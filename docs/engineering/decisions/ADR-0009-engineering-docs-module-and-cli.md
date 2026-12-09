@@ -18,16 +18,22 @@ readWhen: changing docs init, check or update; the ADR index or pointer blocks; 
   - A merge that conflicts only in generated files is resolved by rebuilding them. When other files also conflict, the user resolves those, then Lokkit rebuilds.
 - **Check:**
   - It runs at each task's review and on demand, shows warnings in the review panel, and never blocks a commit.
-  - **Errors:** `id`, `title`, `status` and `date` present; `status` one of Proposed, Active, Superseded or Deprecated; `id` matching `ADR-NNNN`; no duplicate IDs.
-  - **Warning:** a missing `readWhen`.
+  - **It never writes** (user, 2026-12-09). Every write, pointer-block repair included, goes through update.
+  - **Errors:**
+    - `id`, `title`, `status` and `date` present; `status` one of Proposed, Active, Superseded or Deprecated; `id` matching `ADR-NNNN`, with four or more digits as `pi-docs` accepts ([ADR-0010](ADR-0010-pi-docs-compatible-format.md)); no duplicate IDs.
+    - A stale or missing ADR index or `AGENTS.md`/`CLAUDE.md` pointer block, with a hint to run update (user, 2026-12-09).
+    - A repository that isn't initialized: no `docs/engineering/`, or a missing or invalid manifest (version 1, kind `engineering-docs`, a `canonicalDocs` list). It points to init.
+  - **Warnings:** a missing `readWhen`; a missing canonical doc, which also covers the pointer block's links.
   - **Not checked:** other frontmatter and the body sections.
 - **Duplicate ADR IDs** are a check error, and Lokkit warns before completing a merge that would create one. The user renumbers, by hand or in a follow-up Build. There's no automatic renumbering, and the `ADR-NNNN` scheme stays.
 - **Init** is offered for projects without `docs/engineering/`. It previews what it will create, never overwrites existing files, and commits only its own files after the user confirms.
-- **CLI (v1):**
-  - `lokkit docs init`;
-  - `lokkit docs check`: read-only with `--check`, and it exits non-zero on errors, for CI;
-  - `lokkit docs update`: rebuilds the ADR index and pointer blocks.
-  - It's docs-only: there are no commands for plans, Builds, commits, ticks or merges. It ships in the npm package.
+- **CLI (v1)**, amended by the user on 2026-12-09:
+  - `lokkit docs init [--dry-run]`: builds the same init plan as the app and applies it, creating only missing files and adding the pointer blocks. `--dry-run` lists the plan and writes nothing.
+  - `lokkit docs check`: always read-only, and it exits non-zero on errors, for CI. The earlier `--check` flag is dropped.
+  - `lokkit docs update`: rebuilds the ADR index and pointer blocks, writing only files whose bytes change.
+  - Exit codes: 0 for no errors (warnings allowed), 1 for errors or a failed write, 2 for usage.
+  - It's docs-only: there are no commands for plans, Builds, commits, ticks or merges, and it never runs git. The app's init flow adds the preview, the confirmation and the commit.
+  - It ships in the npm package in M6. Until then it runs from source through the package's `bin` entry.
 - **Agents** run the read-only check, using the CLI's absolute path, which Lokkit puts in each mode's prompt.
 - **The MCP server** writes no project files and has no docs tool.
 - **No docs-write gates.** The sandbox already covers agents, including an agent running the CLI ([invariants 2 and 3](../invariants.md), [ADR-0003](ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md)). User actions aren't gated.
@@ -51,6 +57,10 @@ Milestones are in the [roadmap](../../roadmap.md).
 - A duplicate ID needs two parallel Builds that each add an ADR before either merges. Renumbering would rewrite the filename, `id`, heading and links in content the user already reviewed, and a "next number" command can't see other worktrees.
 - A second gate on docs writes would duplicate the sandbox, which already sets each agent's limits at launch.
 - The user chose to put the engineering docs in v1 (option (a); Brain: REVIEW.md LK-2026-12-09-02) and approved this design on 2026-12-09 (`docs/interview-engineering-docs.md`, W1–W3, W5–W7 and W9; W8 is recorded in ADR-0005).
+- The M1 amendments (user, 2026-12-09, M1 discussion):
+  - A check that never writes leaves update as the only command that writes. An agent in a read-only Discuss or Plan sandbox can then run a bare check without hitting a write error.
+  - A stale generated file fails check, so CI catches an ADR edited without update. In Lokkit's own flow it never fires, because Lokkit rebuilds at review.
+  - The interview's W2 wording (`--check` makes it read-only) is kept as history; this ADR is current.
 
 ## Affects
 
@@ -63,7 +73,9 @@ Docs:
 
 Code:
 
-- None yet.
+- `src/docs/format.ts`: the format as pure functions.
+- `src/docs/docs.ts`: init, update and check on a repository.
+- `src/cli/lokkit.ts`: the `lokkit docs` CLI.
 
 ## Consequences
 
