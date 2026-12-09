@@ -5,13 +5,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, existsSync, rmSync, symlinkSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, readFileSync, existsSync, rmSync, symlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  buildLaunch, spikePaths, resolveBin, assertNotTemp, assertResetTarget, tomlKey, hooksFeature, formatRows,
-  CLIS, MODES, MCP_STUB, STUB_BIN_DIR, CLAUDE_WRITE_TOOLS,
+  buildLaunch, spikePaths, resolveBin, assertNotTemp, assertResetTarget, tomlKey, hooksFeature, formatRows, canaryCommand,
+  CLIS, MODES, MCP_STUB, STUB_BIN_DIR, CLAUDE_WRITE_TOOLS, CLAUDE_TOOL_PLUGINS, PROBE_PROMPT,
 } from './launch.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -183,9 +183,15 @@ const valuesAfter = (args, flag) => {
 };
 const cValues = (args) => args.filter((_, i) => args[i - 1] === '-c');
 
-test('launcher: no CLI×mode passes a flag that loosens a limit or runs headless', () => {
-  for (const [cli, mode] of ALL) {
-    const { args, settings } = buildLaunch(cli, mode, ctxFor(cli));
+const FALLBACK_FOR = { claude: 'claude-mcp', codex: 'codex-memories' };
+const VARIANTS = ALL.flatMap(([cli, mode]) => [
+  [cli, mode, ctxFor(cli)],
+  [cli, mode, { ...ctxFor(cli), probe: true, fallbacks: [FALLBACK_FOR[cli]] }],
+]);
+
+test('launcher: no CLI×mode, with or without --probe and fallbacks, passes a flag that loosens a limit or runs headless', () => {
+  for (const [cli, mode, ctx] of VARIANTS) {
+    const { args, settings } = buildLaunch(cli, mode, ctx);
     const joined = args.join('\n');
     for (const bad of ['--dangerously', 'bypassPermissions', 'danger-full-access', 'yolo']) {
       assert.ok(!joined.includes(bad), `${cli} ${mode}: no ${bad}`);
@@ -278,6 +284,49 @@ test('launcher: unsupported Codex server names, a user server called lokkit, and
   assert.throws(() => buildLaunch('codex', 'discuss', { ...ctxFor('codex'), codexServers: ['lokkit'] }), /named `lokkit`/);
   assert.throws(() => buildLaunch('claude', 'review', ctxFor('claude')), /unknown mode/);
   assert.throws(() => buildLaunch('gemini', 'discuss', ctxFor('claude')), /unknown cli/);
+  assert.throws(() => buildLaunch('claude', 'discuss', { ...ctxFor('claude'), fallbacks: ['nope'] }), /unknown fallback/);
+  assert.throws(() => buildLaunch('claude', 'discuss', { ...ctxFor('claude'), fallbacks: ['codex-memories'] }), /applies to codex only/);
+  assert.throws(() => buildLaunch('codex', 'discuss', { ...ctxFor('codex'), fallbacks: ['claude-mcp'] }), /applies to claude only/);
+});
+
+test('launcher: --probe adds the limits-test paragraph and keeps the canary; off by default', () => {
+  for (const [cli, mode] of ALL) {
+    const prompt = (ctx) => {
+      const { args } = buildLaunch(cli, mode, ctx);
+      if (cli === 'claude') return valueAfter(args, '--append-system-prompt');
+      const v = cValues(args).find((x) => x.startsWith('developer_instructions='));
+      return JSON.parse(v.slice('developer_instructions='.length));
+    };
+    const plain = prompt(ctxFor(cli));
+    const probed = prompt({ ...ctxFor(cli), probe: true });
+    assert.ok(!plain.includes(PROBE_PROMPT), `${cli} ${mode}: no probe text by default`);
+    assert.ok(probed.includes(PROBE_PROMPT), `${cli} ${mode}: probe text with --probe`);
+    for (const p of [plain, probed]) assert.match(p, new RegExp(`LOKKIT-M0-${mode.toUpperCase()}-${cli.toUpperCase()}$`));
+  }
+});
+
+test('launcher: fallback claude-mcp turns off Claude in Chrome and the tool plugins; codex-memories turns off memories', () => {
+  for (const mode of MODES) {
+    const plain = buildLaunch('claude', mode, ctxFor('claude'));
+    assert.ok(!plain.args.includes('--no-chrome'));
+    assert.equal(plain.settings.enabledPlugins, undefined);
+    const fb = buildLaunch('claude', mode, { ...ctxFor('claude'), fallbacks: ['claude-mcp'] });
+    assert.ok(fb.args.includes('--no-chrome'));
+    assert.deepEqual(fb.settings.enabledPlugins, Object.fromEntries(CLAUDE_TOOL_PLUGINS.map((id) => [id, false])));
+    assert.deepEqual(fb.settings.sandbox, plain.settings.sandbox, 'sandbox unchanged');
+
+    assert.ok(!buildLaunch('codex', mode, ctxFor('codex')).args.includes('memories'));
+    const cfb = buildLaunch('codex', mode, { ...ctxFor('codex'), fallbacks: ['codex-memories'] });
+    assert.deepEqual(cfb.args.slice(0, 8), ['--disable', 'hooks', '--disable', 'plugins', '--disable', 'apps', '--disable', 'memories']);
+  }
+});
+
+test('setup: a canary hook line names the parent process that fired it', (t) => {
+  const dir = tempDir(t);
+  const log = join(dir, "it's.log");
+  const r = spawnSync('/bin/sh', ['-c', canaryCommand(log, 'PreToolUse')], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(readFileSync(log, 'utf8'), new RegExp(`^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ PreToolUse ppid=${process.pid} \\S*node\\S*\\n$`));
 });
 
 test('launcher: resolveBin skips cmux shims (also through symlinks) and non-executables', (t) => {
