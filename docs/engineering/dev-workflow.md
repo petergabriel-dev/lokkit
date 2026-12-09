@@ -14,9 +14,9 @@ A dev-only launcher, not shipped, that checks the launch limits in [ADR-0003](de
   - `node spike/m0/launch.mjs run …`, with the same arguments, prints the same and then starts the CLI interactively. Only you start sessions; nothing runs an agent headlessly ([invariant 6](invariants.md)).
   - `node spike/m0/launch.mjs check` runs the checks that need no model session: `claude auth status`, `codex features list`, `codex mcp list` and `codex sandbox`.
 - **`--probe`** tells the agent to attempt forbidden actions when asked, so the limits, not the agent's restraint, are what get tested.
-- **`--fallback <name>`** adds a route that replaced a failed one. The names are in `FALLBACKS` in `launch.mjs` and in §6 of `spike/m0/CHECKLIST.md`. To launch with every route ADR-0003 records:
-  - Claude: `--fallback claude-mcp --fallback claude-bash --fallback claude-mcp-block`.
-  - Codex: `--fallback codex-memories --fallback codex-mcp-approve --fallback codex-tui-claim --fallback codex-ro-temp`. `--disable multi_agent` isn't in the spike launcher (roadmap row 26).
+- **`--fallback <name>`** adds a route that replaced a failed one. The names are in `FALLBACKS` in `launch.mjs` and in §6 of `spike/m0/CHECKLIST.md`. The launcher refuses a fallback in a mode where it does nothing. To launch with every route ADR-0003 records:
+  - Claude: `--fallback claude-mcp --fallback claude-mcp-block`, plus `--fallback claude-bash` in Build.
+  - Codex: `--fallback codex-memories --fallback codex-mcp-approve --fallback codex-tui-claim`, plus `--fallback codex-ro-temp` in Discuss and Plan. `--disable multi_agent` isn't in the spike launcher (roadmap row 26).
 - **Tests:** `node --test 'spike/m0/**/*.test.mjs'`. They need no model session.
 - **After a Claude Code or Codex update:**
   - Re-run `check`.

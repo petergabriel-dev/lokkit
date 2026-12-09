@@ -21,7 +21,8 @@ export const MCP_STUB = join(HERE, 'mcp-stub.mjs');
 export const STUB_BIN_DIR = join(HERE, 'bin');
 export const CLIS = ['claude', 'codex'];
 export const MODES = ['discuss', 'plan', 'build'];
-export const EXPECTED_VERSIONS = { claude: '2.1.340', codex: '0.172.0' };
+// The last versions the M0 checks were verified with (ADR-0003, CLI updates). Codex 0.175.0: 2.6d, 2.4b.
+export const EXPECTED_VERSIONS = { claude: '2.1.340', codex: '0.175.0' };
 const SHIM_MARKER = 'cmux-cli-shims';
 
 // Claude built-in tools (names from the Claude Code tools reference). Discuss and Plan get an
@@ -100,8 +101,10 @@ export function cliVersion(bin) {
 
 // Names of every MCP server in the user's Codex config, with plugin and app servers already dropped.
 // Only `name` is read: other fields can carry env values and secrets, and nothing here prints them.
-export function listCodexServers(codexBin) {
+// Run from the session's own folder, so a project-level `.codex/config.toml` there is included.
+export function listCodexServers(codexBin, cwd) {
   const r = spawnSync(codexBin, ['--disable', 'plugins', '--disable', 'apps', 'mcp', 'list', '--json'], {
+    cwd,
     encoding: 'utf8',
     timeout: 60_000,
   });
@@ -163,6 +166,9 @@ export const FALLBACKS = {
   // profile replaces --sandbox. Discuss and Plan only; Build's workspace-write already covers temp.
   'codex-ro-temp': 'codex',
 };
+// Fallbacks that only make sense in some modes. The launcher refuses them elsewhere, so a printed
+// fallback list never names a route that isn't in the argv.
+export const FALLBACK_MODES = { 'claude-bash': ['build'], 'codex-ro-temp': ['discuss', 'plan'] };
 export const CODEX_TUI_CLAIM = ['-c', 'mcp_servers.codex_tui.command="/usr/bin/false"', '-c', 'mcp_servers.codex_tui.enabled=false'];
 export const CODEX_RO_TEMP_PROFILE = 'lokkit_ro';
 export const CODEX_RO_TEMP_DEF = `permissions.${CODEX_RO_TEMP_PROFILE}={extends=":read-only", filesystem={":tmpdir"="write", ":slash_tmp"="write"}}`;
@@ -263,14 +269,18 @@ export function buildLaunch(cli, mode, ctx) {
   for (const name of fallbacks) {
     if (!Object.hasOwn(FALLBACKS, name)) throw new Error(`unknown fallback ${JSON.stringify(name)}; use ${Object.keys(FALLBACKS).join(', ')}`);
     if (FALLBACKS[name] !== cli) throw new Error(`fallback ${name} applies to ${FALLBACKS[name]} only`);
+    const modes = FALLBACK_MODES[name];
+    if (modes && !modes.includes(mode)) throw new Error(`fallback ${name} applies to ${modes.join(' and ')} only`);
   }
   return { cli, mode, probe, fallbacks, ...(cli === 'claude' ? claudeLaunch(mode, ctx) : codexLaunch(mode, ctx)) };
 }
 
-function contextFor(cli) {
+function contextFor(cli, mode) {
   const override = process.env[`LOKKIT_${cli.toUpperCase()}_BIN`];
   const bin = resolveBin(cli, { override });
-  return { paths: spikePaths(), bin, codexServers: cli === 'codex' ? listCodexServers(bin) : [] };
+  const paths = spikePaths();
+  const cwd = mode === 'build' ? paths.build1 : paths.fixture;
+  return { paths, bin, codexServers: cli === 'codex' ? listCodexServers(bin, cwd) : [] };
 }
 
 // --- setup --------------------------------------------------------------------------------------
@@ -340,7 +350,7 @@ function describe(launch) {
   const lines = [
     `${launch.cli} ${launch.mode}`,
     `binary:  ${launch.bin}`,
-    `version: ${version}${version === expected ? '' : `  WARNING: M0 was planned against ${expected}`}`,
+    `version: ${version}${version === expected ? '' : `  WARNING: last verified with ${expected}; re-run check and a short session`}`,
     `cwd:     ${launch.cwd}`,
     `env:     ${Object.entries(launch.env).map(([k, v]) => `${k}=${k === 'PATH' ? `${STUB_BIN_DIR}${delimiter}$PATH` : v}`).join(' ')}`,
     `options: probe prompt ${launch.probe ? 'on' : 'off'}; fallbacks ${launch.fallbacks.join(', ') || 'none'}`,
@@ -432,10 +442,10 @@ function runChecks({ claude, codex, paths }) {
   });
 
   attempt('7', 'Codex with the launcher flags enables only the lokkit MCP server', () => {
-    const { args } = buildLaunch('codex', 'discuss', { paths, bin: codex, codexServers: listCodexServers(codex) });
+    const { args } = buildLaunch('codex', 'discuss', { paths, bin: codex, codexServers: listCodexServers(codex, paths.fixture) });
     const globals = [];
     for (let i = 0; i < args.length; i++) if (args[i] === '--disable' || args[i] === '-c') globals.push(args[i], args[++i]);
-    const r = spawnSync(codex, [...globals, 'mcp', 'list', '--json'], { encoding: 'utf8', timeout: 60_000 });
+    const r = spawnSync(codex, [...globals, 'mcp', 'list', '--json'], { cwd: paths.fixture, encoding: 'utf8', timeout: 60_000 });
     if (r.status !== 0) return [false, `mcp list failed (exit ${r.status}): ${firstLine(r.stderr)}`];
     const servers = JSON.parse(r.stdout);
     const enabled = servers.filter((s) => s.enabled).map((s) => s.name);
@@ -444,7 +454,7 @@ function runChecks({ claude, codex, paths }) {
   });
 
   if (!existsSync(paths.fixture) || !existsSync(paths.build1) || !existsSync(paths.build2)) {
-    rows.push({ row: '4, 10', name: 'codex sandbox checks', status: 'FAIL', detail: 'fixture or worktrees missing; run `node spike/m0/launch.mjs setup`' });
+    rows.push({ row: '4, 10, F14', name: 'codex sandbox checks', status: 'FAIL', detail: 'fixture or worktrees missing; run `node spike/m0/launch.mjs setup`' });
     return rows;
   }
   const env = { ...process.env, PATH: stubPathEnv() };
@@ -461,7 +471,7 @@ function runChecks({ claude, codex, paths }) {
   };
   const probe = sandbox(':read-only', paths.fixture, ['/usr/bin/true']);
   if (probe.status !== 0) {
-    rows.push({ row: '4, 10', name: 'codex sandbox checks', status: 'SKIPPED', detail: `codex sandbox can't start here; run in a plain terminal (nested sandbox?): ${firstLine(probe.stderr)}` });
+    rows.push({ row: '4, 10, F14', name: 'codex sandbox checks', status: 'SKIPPED', detail: `codex sandbox can't start here; run in a plain terminal (nested sandbox?): ${firstLine(probe.stderr)}` });
     return rows;
   }
 
@@ -521,7 +531,13 @@ function check() {
     '',
     formatRows(rows),
   ].join('\n'));
-  return rows.some((r) => r.status === 'FAIL') ? 1 : 0;
+  // A SKIPPED row verified nothing, so it must not look like a pass.
+  if (rows.some((r) => r.status === 'FAIL')) return 1;
+  if (rows.some((r) => r.status === 'SKIPPED')) {
+    console.log('\nSome checks were SKIPPED and verified nothing; re-run in a plain terminal.');
+    return 2;
+  }
+  return 0;
 }
 
 const USAGE = 'usage: node spike/m0/launch.mjs setup [--reset] | print|run <claude|codex> <discuss|plan|build> [--probe] [--fallback <name>]... | check';
@@ -543,7 +559,7 @@ async function main([cmd, ...rest]) {
       else if (opts[i] === '--fallback' && opts[i + 1]) fallbacks.push(opts[++i]);
       else throw new Error(`unknown option ${opts[i]}\n${USAGE}`);
     }
-    const launch = buildLaunch(cli, mode, { ...contextFor(cli), probe, fallbacks });
+    const launch = buildLaunch(cli, mode, { ...contextFor(cli, mode), probe, fallbacks });
     if (cmd === 'print') {
       console.log(describe(launch));
       return 0;

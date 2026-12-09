@@ -19,14 +19,14 @@
 - **What goes wrong:** a script or check that runs `codex` or `claude` by name in a cmux terminal starts cmux's wrapper, not the CLI, so the result says nothing about the plain CLI.
 - **Why:** cmux puts `~/.cmuxterm/cmux-cli-shims/<id>/` first on PATH, ahead of `/opt/homebrew/bin/codex` and `~/.local/bin/claude`. The Codex shim runs cmux's `cmux-codex-wrapper`.
 - **What to do:** resolve each CLI to its real file and skip the shim folders, or run checks in Terminal.app.
-- **Source:** `type -a codex claude` (2026-12-09); `spike/m0/launch.mjs:80` (`resolveBin`); `spike/m0/CHECKLIST.md`, How to run.
+- **Source:** `type -a codex claude` (2026-12-09); `spike/m0/launch.mjs:81` (`resolveBin`); `spike/m0/CHECKLIST.md`, How to run.
 
 ### `codex sandbox` checks can't run inside another Seatbelt sandbox
 
 - **What goes wrong:** from a shell that's already sandboxed, as in Claude Code or Pi, `codex sandbox` can't start, and the spike's `check` marks the Codex sandbox rows SKIPPED.
 - **Why:** macOS Seatbelt sandboxes can't nest.
 - **What to do:** run `check` and every live session in a plain terminal.
-- **Source:** `~/Documents/Projects/pi-extensions/docs/engineering/traps.md:268` (K1); `spike/m0/launch.mjs:464`.
+- **Source:** `~/Documents/Projects/pi-extensions/docs/engineering/traps.md:268` (K1); `spike/m0/launch.mjs:474`.
 
 ### Codex `-c` doesn't clear or switch off MCP servers the way you'd expect
 
@@ -38,7 +38,7 @@
   - List your config's servers by name with `codex --disable plugins --disable apps mcp list --json` and turn each off by name.
   - Keep plugin and app servers out with `--disable plugins --disable apps`.
   - To claim a built-in name, give it a `command` as well: `command="/usr/bin/false"` plus `enabled=false`.
-- **Source:** re-checked on Codex 0.175.0 (2026-12-09); `spike/m0/CHECKLIST.md`, F11 and 2.6c; `spike/m0/launch.mjs:103`.
+- **Source:** re-checked on Codex 0.175.0 (2026-12-09); `spike/m0/CHECKLIST.md`, F11 and 2.6c; `spike/m0/launch.mjs:105`.
 
 ### Codex adds tools at runtime that no config listing shows
 
@@ -64,7 +64,7 @@
 - **What to do:**
   - Use the `lokkit_ro` permissions profile in place of `--sandbox read-only` ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md)).
   - Test a profile without a model: `codex sandbox -c 'permissions.<name>={…}' -P <name> -C <dir> -- <command>`. An undefined `-P` name is an error, not a fallback.
-- **Source:** `spike/m0/CHECKLIST.md`, F14 and 2.4b; `spike/m0/launch.mjs:169`.
+- **Source:** `spike/m0/CHECKLIST.md`, F14 and 2.4b; `spike/m0/launch.mjs:175`.
 
 ### `--strict-mcp-config` doesn't remove every Claude Code tool source
 

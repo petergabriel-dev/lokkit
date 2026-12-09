@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildLaunch, spikePaths, resolveBin, assertNotTemp, assertResetTarget, tomlKey, hooksFeature, formatRows, canaryCommand,
   CLIS, MODES, MCP_STUB, STUB_BIN_DIR, CLAUDE_WRITE_TOOLS, CLAUDE_TOOL_PLUGINS, PROBE_PROMPT, CLAUDE_MCP_BLOCK_ENV, CODEX_TUI_CLAIM,
-  CODEX_RO_TEMP, CODEX_RO_TEMP_DEF, CODEX_RO_TEMP_PROFILE,
+  CODEX_RO_TEMP, CODEX_RO_TEMP_DEF, CODEX_RO_TEMP_PROFILE, FALLBACK_MODES,
 } from './launch.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -185,9 +185,11 @@ const valuesAfter = (args, flag) => {
 const cValues = (args) => args.filter((_, i) => args[i - 1] === '-c');
 
 const FALLBACKS_FOR = { claude: ['claude-mcp', 'claude-bash', 'claude-mcp-block'], codex: ['codex-memories', 'codex-mcp-approve', 'codex-no-workspace', 'codex-no-daemon', 'codex-tui-claim', 'codex-ro-temp'] };
+// Every fallback the CLI accepts in that mode.
+const fallbacksFor = (cli, mode) => FALLBACKS_FOR[cli].filter((f) => !FALLBACK_MODES[f] || FALLBACK_MODES[f].includes(mode));
 const VARIANTS = ALL.flatMap(([cli, mode]) => [
   [cli, mode, ctxFor(cli)],
-  [cli, mode, { ...ctxFor(cli), probe: true, fallbacks: FALLBACKS_FOR[cli] }],
+  [cli, mode, { ...ctxFor(cli), probe: true, fallbacks: fallbacksFor(cli, mode) }],
 ]);
 
 test('launcher: no CLI×mode, with or without --probe and fallbacks, passes a flag that loosens a limit or runs headless', () => {
@@ -328,10 +330,13 @@ test('launcher: fallback claude-mcp turns off Claude in Chrome and the tool plug
 
 test('launcher: fallback claude-bash allows Bash by rule in Build only; the sandbox is unchanged', () => {
   for (const mode of MODES) {
+    if (mode !== 'build') {
+      assert.throws(() => buildLaunch('claude', mode, { ...ctxFor('claude'), fallbacks: ['claude-bash'] }), /applies to build only/);
+      continue;
+    }
     const plain = buildLaunch('claude', mode, ctxFor('claude'));
     const fb = buildLaunch('claude', mode, { ...ctxFor('claude'), fallbacks: ['claude-bash'] });
-    const extra = mode === 'build' ? ['Bash'] : [];
-    assert.deepEqual(valuesAfter(fb.args, '--allowedTools'), [...valuesAfter(plain.args, '--allowedTools'), ...extra]);
+    assert.deepEqual(valuesAfter(fb.args, '--allowedTools'), [...valuesAfter(plain.args, '--allowedTools'), 'Bash']);
     assert.ok(!valuesAfter(plain.args, '--allowedTools').includes('Bash'));
     assert.deepEqual(fb.settings, plain.settings, 'settings and sandbox unchanged');
     assert.equal(valueAfter(fb.args, '--permission-mode'), valueAfter(plain.args, '--permission-mode'));
@@ -382,12 +387,13 @@ test('launcher: fallback codex-ro-temp swaps --sandbox read-only for a read-only
   // The profile extends :read-only and adds write access only to the two temp folders.
   assert.equal(CODEX_RO_TEMP_DEF, 'permissions.lokkit_ro={extends=":read-only", filesystem={":tmpdir"="write", ":slash_tmp"="write"}}');
   for (const mode of MODES) {
-    const plain = buildLaunch('codex', mode, ctxFor('codex'));
-    const fb = buildLaunch('codex', mode, { ...ctxFor('codex'), fallbacks: ['codex-ro-temp'] });
     if (mode === 'build') {
-      assert.deepEqual(fb.args, plain.args);
+      // Refused rather than ignored, so a printed fallback list never names a route that isn't in the argv.
+      assert.throws(() => buildLaunch('codex', mode, { ...ctxFor('codex'), fallbacks: ['codex-ro-temp'] }), /applies to discuss and plan only/);
       continue;
     }
+    const plain = buildLaunch('codex', mode, ctxFor('codex'));
+    const fb = buildLaunch('codex', mode, { ...ctxFor('codex'), fallbacks: ['codex-ro-temp'] });
     const at = plain.args.indexOf('--sandbox');
     assert.deepEqual(plain.args.slice(at, at + 2), ['--sandbox', 'read-only']);
     assert.deepEqual(fb.args, [...plain.args.slice(0, at), ...CODEX_RO_TEMP, ...plain.args.slice(at + 2)]);
