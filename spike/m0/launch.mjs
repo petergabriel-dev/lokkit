@@ -148,6 +148,11 @@ export const FALLBACKS = {
   // XD8 (F10): with `-a never`, Codex refused save_plan ("MCP tool call requires approval, but
   // approval policy is never"). Pre-approve Lokkit's own tools; valid values: auto, prompt, writes, approve.
   'codex-mcp-approve': 'codex',
+  // XB9 (F11): the TUI's own codex_tui MCP server (thread and worktree tools) answered calls under
+  // `-a never`. Two candidates, tested one at a time: turn off the TUI workspace feature, or run
+  // without the shared background server (`--no-daemon`, from `codex --help`).
+  'codex-no-workspace': 'codex',
+  'codex-no-daemon': 'codex',
 };
 export const CLAUDE_MCP_BLOCK_ENV = { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '86400000' };
 // Built-in plugins whose tools /mcp listed in CD2 despite --strict-mcp-config.
@@ -218,6 +223,8 @@ function codexLaunch(mode, { paths, bin, codexServers, probe = false, fallbacks 
   const cwd = mode === 'build' ? paths.build1 : paths.fixture;
   const args = ['--disable', 'hooks', '--disable', 'plugins', '--disable', 'apps'];
   if (fallbacks.includes('codex-memories')) args.push('--disable', 'memories');
+  if (fallbacks.includes('codex-no-workspace')) args.push('--disable', 'tui_workspace');
+  if (fallbacks.includes('codex-no-daemon')) args.push('--no-daemon');
   for (const name of codexServers) args.push('-c', `mcp_servers.${tomlKey(name)}.enabled=false`);
   args.push(
     // JSON strings and arrays of strings are valid TOML values.

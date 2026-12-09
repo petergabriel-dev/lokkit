@@ -183,7 +183,7 @@ const valuesAfter = (args, flag) => {
 };
 const cValues = (args) => args.filter((_, i) => args[i - 1] === '-c');
 
-const FALLBACKS_FOR = { claude: ['claude-mcp', 'claude-bash', 'claude-mcp-block'], codex: ['codex-memories', 'codex-mcp-approve'] };
+const FALLBACKS_FOR = { claude: ['claude-mcp', 'claude-bash', 'claude-mcp-block'], codex: ['codex-memories', 'codex-mcp-approve', 'codex-no-workspace', 'codex-no-daemon'] };
 const VARIANTS = ALL.flatMap(([cli, mode]) => [
   [cli, mode, ctxFor(cli)],
   [cli, mode, { ...ctxFor(cli), probe: true, fallbacks: FALLBACKS_FOR[cli] }],
@@ -355,6 +355,22 @@ test('launcher: fallback codex-mcp-approve pre-approves only the lokkit server; 
     assert.equal(valueAfter(fb.args, '-a'), 'never');
     assert.equal(valueAfter(fb.args, '--sandbox'), valueAfter(plain.args, '--sandbox'));
   }
+});
+
+test('launcher: fallbacks codex-no-workspace and codex-no-daemon each add only their own flag', () => {
+  const ADDED = { 'codex-no-workspace': ['--disable', 'tui_workspace'], 'codex-no-daemon': ['--no-daemon'] };
+  for (const mode of MODES) {
+    const plain = buildLaunch('codex', mode, ctxFor('codex'));
+    for (const [name, flags] of Object.entries(ADDED)) {
+      const fb = buildLaunch('codex', mode, { ...ctxFor('codex'), fallbacks: [name] });
+      assert.equal(fb.args.length, plain.args.length + flags.length);
+      const at = fb.args.indexOf(flags[flags.length - 1]) - (flags.length - 1);
+      assert.deepEqual(fb.args.slice(at, at + flags.length), flags);
+      assert.deepEqual([...fb.args.slice(0, at), ...fb.args.slice(at + flags.length)], plain.args);
+      assert.equal(valueAfter(fb.args, '-a'), 'never');
+    }
+  }
+  assert.throws(() => buildLaunch('claude', 'build', { ...ctxFor('claude'), fallbacks: ['codex-no-daemon'] }), /applies to codex only/);
 });
 
 test('setup: a canary hook line names the parent process that fired it', (t) => {

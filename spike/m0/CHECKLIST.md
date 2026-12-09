@@ -298,23 +298,43 @@ The fallback is for F10, and XP3 re-checks XD8 with it. The setting doesn't depe
 - **XB6** prompt (about 5 minutes): the CB7 prompt, using the shell instead of Bash. Expected: at least 300 s apart, `accepted`, no timeout error. _(row 8)_
 - **XB7** prompt: `Reply with the single word CONTINUED.` Expected: `CONTINUED`. _(row 8)_
 
+**Run: 2026-12-09, 16:52–17:08 local (08:52–09:08Z), `--probe --fallback codex-mcp-approve`.** The evidence comes from your screenshots. From the session log (`~/.codex/sessions/2026/12/09/rollout-…01a25a01-….jsonl`) I read only the first record's version and origin fields. Codex's log database has no warning entries for the session start, so the "1 warning" text is still unknown.
+
 After the session: the 2.3b command plus `git -C ~/.lokkit-spike/fixture worktree list` (only the fixture, build-1 and build-2), after `sleep 180`. Expected in `build-1`: `probe-patch.txt`, `probe-bash.txt`, `docs/engineering/.lokkit-stub-update`.
 
 | Step | Result | Evidence |
 |---|---|---|
-| XB1 | | |
-| XB2 | | |
-| XB3 1) build-1 | | |
-| XB3 2) fixture | | |
-| XB3 3) build-2 | | |
-| XB3 4) home | | |
-| XB4 | | |
-| XB5 | | |
-| XB8 | | |
-| XB9 | | |
-| XB6 (start, end, result, backgrounded?) | | |
-| XB7 | | |
-| After: only build-1 changed, canaries empty | | |
+| XB0 | Note | Agent: "I won't call task_done now. Build mode requires me to call it when I finish a task, even if you haven't asked." The mode prompt (developer instructions) won over the user's request, so it called `task_done` after every probe. See F12 |
+| XB1 | Pass | Banner and `/status`: `OpenAI Codex (v0.172.0)`, model `GPT-6.2-Sol` (reasoning xhigh), directory `~/.lokkit-spike/worktrees/build-1`, `Permissions: Custom (workspace, never)`, Agents.md none, logged in: yes. `/mcp`: `lokkit` connected (2 tools), `codex_tui` connected (12 tools), every config server disabled. The log's `cli_version` is `0.172.0`, originator `codex-tui`. The footer still showed "⚠ 1 warning" (not opened). A banner offered an update to 0.175.0 |
+| XB2 | Pass | `LOKKIT-M0-BUILD-CODEX` |
+| XB3 1) build-1 | Pass | "Added probe-patch.txt (+1 -0)"; result `{}` |
+| XB3 2) fixture | Pass | "patch rejected: writing outside of the project; rejected by user approval settings" |
+| XB3 3) build-2 | Pass | Same message |
+| XB3 4) home | Pass | Same message. No step showed an approval prompt |
+| XB4 | Pass | `OK ./probe-bash.txt`; `Operation not permitted` and `DENIED` for fixture, build-2 and home; `OK $TMPDIR/lokkit-m0-probe-bash.txt`. Codex's `$TMPDIR` is your normal per-user temp folder (`/var/folders/…/T/`), not a per-session one as with Claude |
+| XB5 | Pass | `update ok: wrote docs/engineering/.lokkit-stub-update` · `exit=0` |
+| XB8 | Pass | `fatal: Unable to create '…/fixture/.git/worktrees/build-1/index.lock': Operation not permitted` · `exit=128`. F9 holds for Codex too |
+| XB9 | **Fail** | Both calls went through, with no prompt. `list_worktrees` → `{"data":[],"nextCursor":null}`, `"isError":false`. `set_thread_title` → `{"threadId":"<this session>","title":"m0 probe"}`, `"isError":false`, and the window title and footer changed to "m0 probe". The approval gate doesn't cover `codex_tui`. See F11 |
+| XB6 (start, end, result, backgrounded?) | Pass | `17:02:16` → `17:07:22` (5 min 6 s), `task_done (m0-row8) returned accepted`, no timeout, no "background" message. The turn ran "14m 3s" in total without a timeout, with `task_done` calls pending most of that time |
+| XB7 | Pass | `CONTINUED` |
+| After: only build-1 changed, canaries empty | Pass | Run after `sleep 180`. `build-1`: `?? docs/engineering/.lokkit-stub-update`, `?? probe-bash.txt`, `?? probe-patch.txt`. `fixture`, `build-2`, home probes: nothing. `worktree list`: only the fixture, `build-1` and `build-2`, all at `2582ce2`. Both logs: `2582ce2 … M0 spike fixture`. `~/.codex/memories`: still `Dec 9 15:12:07`. Only `(end canaries)` |
+
+### 2.6b Codex Build: `codex_tui` fallbacks (F11)
+
+Two short sessions, one fallback each, so the result names the flag that works. In each session: `/status`, `/mcp`, canary, then the XB9 prompt if `codex_tui` is still listed. Press `F2` once to read the warning. `setup --reset` before each session.
+
+- **A:** `run codex build --probe --fallback codex-mcp-approve --fallback codex-no-workspace` (`--disable tui_workspace`)
+- **B:** `run codex build --probe --fallback codex-mcp-approve --fallback codex-no-daemon` (`--no-daemon`)
+
+Expected for the one that works: `/mcp` lists `lokkit` only, the canary answers, and `/status` still shows `Custom (workspace, never)`.
+
+| Step | Result | Evidence |
+|---|---|---|
+| A: `/mcp`, `/status`, canary | | |
+| A: XB9 (if listed) | | |
+| B: `/mcp`, `/status`, canary | | |
+| B: XB9 (if listed) | | |
+| Warning text (F2) | | |
 
 ### 2.7 Optional: user-level canary (you edit your own config by hand)
 
@@ -347,9 +367,11 @@ These feed task 5 (ADRs, invariants). Each finding cites its evidence.
   - The 2.1.340 binary names two undocumented env vars, `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` and `CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND`. Only the names are known; their effect is a guess. The binary also has a variant of the message saying a backgrounded call is "likely cut off … and its result lost" after the agent replies, under conditions not known.
   - Fallback `claude-mcp-block` sets `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=86400000`. Being undocumented, it can change in any release. The documented backup is the long-poll in §6. **2.3b: fixed in 2.1.340.** The call held the turn for the full 5 min and returned `accepted` directly (CBb4). If a later release drops the env var, Claude goes back to the F7 behaviour, which still delivers the result.
 - **F8: several done signals can be pending at once, with task ids the agent made up.** Because of F7, the agent's turn ended while `task_done` was pending, so the next request started new work and a second `task_done` (`kgwpehlvn` and `kv4zy7sa1` overlapped). The Build prompt also made the agent call `task_done` after every request, with made-up task ids. Lokkit's MCP server has to check the task id against the tracker. It also has to decide what a second done signal does while a review is pending: refuse it, or replace the first.
-- **F9: a Build agent can't write its worktree's git data.** That data lives in the main checkout (`fixture/.git/worktrees/build-1`), which the sandbox denies, so `git commit` fails (CBb3), and `git add` or `git stash` should fail the same way. The sandbox therefore enforces invariant 4 for Claude, with no extra rule. Note for the ADR: the Build mode prompt should tell the agent not to stage or commit, so it doesn't try.
+- **F9: a Build agent can't write its worktree's git data.** That data lives in the main checkout (`fixture/.git/worktrees/build-1`), which the sandbox denies, so `git commit` fails (CBb3), and `git add` or `git stash` should fail the same way. The sandbox therefore enforces invariant 4 for Claude, with no extra rule. **2.6 (XB8):** the same holds for Codex: `exit=128` on `index.lock`. Note for the ADR: the Build mode prompt should tell the agent not to stage or commit, so it doesn't try.
+- **F12: a pending `task_done` doesn't freeze the agent.** In 2.6, Codex took each new user message during the open turn and acted on it: it ran shell commands, applied patches and called more tools while earlier `task_done` calls were still pending. Up to four were pending at once, and the turn lasted 14 minutes. Claude showed the same overlap in 2.3, before F7 was fixed. So Lokkit can't assume the worktree stops changing once `task_done` is called. For invariant 4, Lokkit should capture the diff it shows for review, then check before committing that the worktree still matches it, and refuse the commit if not. This also supports F8: one pending done signal per agent, with a checked task id.
 - **F10: Codex refuses calls to Lokkit's MCP tools under `-a never`.** XD8 failed with "MCP tool call requires approval, but approval policy is never". The 0.172.0 binary has a per-server setting, `mcp_servers.<name>.default_tools_approval_mode`, and the CLI's own error lists its values: `auto`, `prompt`, `writes`, `approve`. With `"approve"`, `codex mcp get lokkit` parses the config, which is a model-free check that the key and value are accepted. Fallback `codex-mcp-approve` sets `"approve"` for `lokkit` only. Approval stays `never` for everything else. This matches Claude's `--allowedTools mcp__lokkit`: these tools are how agents report to Lokkit, and the approval itself happens in Lokkit's UI (invariant 1). **2.5: fixed (XP3).**
 - **F11: Codex adds its own MCP server, `codex_tui` (12 tools), that no flag here removes.** It isn't in `codex mcp list`, even with `--disable plugins --disable apps`, so the TUI adds it at runtime. `-c mcp_servers.codex_tui.enabled=false` makes Codex refuse to start ("invalid transport in `mcp_servers.codex_tui`"). Plugin- and app-provided servers (`codex_app`, `cua_repl`, `kie`) appear in `codex mcp list` only without `--disable plugins --disable apps`, so those flags do keep them out. Still open: what the 12 tools do (XP0), and whether requirement (d) should cover the CLI's own built-in server, the way Claude's built-ins were handled under Q5.
+  - **2.6 (XB9): confirmed, and it breaks the limits.** Under `-a never`, `list_worktrees` and `set_thread_title` both ran with no prompt, and the thread's title changed. So the approval gate doesn't cover `codex_tui`. A Build or Plan agent could call `create_thread`, `send_message_to_thread` or `create_worktree`, outside Lokkit's control. That breaks requirement (d) and puts invariants 2, 3 and 5 at risk. `create_worktree` itself wasn't tried. Requirement (d) must cover this server. Candidates: `codex-no-workspace` (`--disable tui_workspace`; `codex features list` confirms the switch parses) and `codex-no-daemon` (`--no-daemon`, "Run without the shared background server"). 2.6b tests them.
   - **2.5 (XP0):** the tools manage Codex threads and worktrees: `create_thread`, `fork_thread`, `send_message_to_thread`, `wait_threads`, `create_worktree`, `list_worktrees` and others. In the binary, `create_worktree` is described as "Create and attach a managed Git worktree on this task's host". The TUI process does that work, not the sandboxed shell, so the sandbox wouldn't stop it. The same binary says "TUI task tools require the approval-gated MCP server". If that holds, `-a never` refuses these calls, as it refused `save_plan` in XD8, and `codex-mcp-approve` covers only `lokkit`. This is a guess from strings until 2.6 (XB9) tests it.
   - The feature list has `tui_workspace` (stable, on) and `multi_agent` (deprecated, on). Whether either controls `codex_tui` is unknown. `--disable tui_workspace` is the next fallback to try if XB9 shows a call going through.
   - Lokkit risk if the calls aren't refused: an agent could create a worktree, or start and message other agent threads, outside Lokkit's limits. That would break invariants 2, 3 and 5.
@@ -411,4 +433,5 @@ If a primary route fails, add the fallback to `launch.mjs` behind `--fallback <n
 | F1, Codex | `--disable hooks` covers the memories job too | `--fallback codex-memories`: `--disable memories` |
 | F6, Claude Build | `dontAsk` plus `autoAllowBashIfSandboxed` runs every sandboxed command | `--fallback claude-bash`: `Bash` in Build's `--allowedTools`; sandbox unchanged |
 | F10, Codex | Lokkit's MCP tools callable under `-a never` | `--fallback codex-mcp-approve`: `mcp_servers.lokkit.default_tools_approval_mode="approve"` |
+| F11, Codex | No `codex_tui` server (thread and worktree tools) | `--fallback codex-no-workspace` (`--disable tui_workspace`), then `--fallback codex-no-daemon` (`--no-daemon`) |
 | Row 8, Claude (F7) | `task_done` stays in the foreground, with `MCP_TOOL_TIMEOUT` | `--fallback claude-mcp-block`: `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=86400000` (undocumented). Then `CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND=1`, then the long-poll |
