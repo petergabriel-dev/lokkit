@@ -4,6 +4,7 @@
 //
 // M2 builds Discuss and Plan only. Build flags arrive in M4, so no call here can produce them.
 import { realpathSync, statSync } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, sep } from "node:path";
 
@@ -165,14 +166,14 @@ const SHIM_MARKER = "cmux-cli-shims";
  * cmux's shim folders, resolved to its real file. cmux shims rewrite arguments and inject MCP
  * servers (traps). Throws a user-facing message when none is found.
  */
-export function pickBin(name: Cli, pathEnv: string, override?: string): string {
+export async function pickBin(name: Cli, pathEnv: string, override?: string): Promise<string> {
 	const candidates = override ? [override] : pathEnv.split(delimiter).filter(Boolean).map((dir) => join(dir, name));
 	for (const candidate of candidates) {
 		if (candidate.includes(SHIM_MARKER)) continue;
 		try {
-			const real = realpathSync(candidate);
-			const stat = statSync(real);
-			if (stat.isFile() && (stat.mode & 0o111) !== 0 && !real.includes(SHIM_MARKER)) return real;
+			const real = await realpath(candidate);
+			const info = await stat(real);
+			if (info.isFile() && (info.mode & 0o111) !== 0 && !real.includes(SHIM_MARKER)) return real;
 		} catch {
 			// missing or unreadable; try the next one
 		}
@@ -278,4 +279,95 @@ export function isAllowedNavigation(url: string, indexUrl: string): boolean {
 	}
 	return target.protocol === "file:" && index.protocol === "file:" && target.host === "" && index.host === ""
 		&& target.pathname === index.pathname && target.search === "";
+}
+
+// --- IPC: shared types and payload validators (invariant 10) --------------------------------------
+
+// The renderer sends only these values: no paths, flags or environment, so it can't change what a
+// launch is allowed to do (invariants 1 and 2). Main rejects anything else.
+
+export interface ProjectInfo {
+	path: string;
+	name: string;
+}
+
+export type OpenProjectResult =
+	| { status: "opened"; project: ProjectInfo }
+	| { status: "elsewhere" }
+	| { status: "canceled" }
+	| { status: "error"; error: string };
+
+export interface SessionInfo {
+	id: string;
+	cli: Cli;
+	mode: Mode;
+	/** The CLI's --version, or null when it couldn't be read. */
+	version: string | null;
+	expectedVersion: string;
+}
+
+export type SessionResult = { ok: true; session: SessionInfo } | { ok: false; error: string };
+
+export type MenuCommand =
+	| { type: "open-project" }
+	| { type: "new-session"; cli: Cli; mode: Mode }
+	| { type: "switch-to-plan" }
+	| { type: "close-session" }
+	| { type: "next-session" }
+	| { type: "previous-session" }
+	| { type: "focus-tabs" };
+
+export const MAX_INPUT_BYTES = 64 * 1024;
+
+const isSize = (value: unknown, max: number): value is number => Number.isInteger(value) && (value as number) >= 2 && (value as number) <= max;
+const isSessionId = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
+
+// A plain object with exactly these keys, so nothing extra rides along.
+function record(value: unknown, keys: readonly string[]): Record<string, unknown> | null {
+	if (typeof value !== "object" || value === null || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) return null;
+	const actual = Object.keys(value);
+	if (actual.length !== keys.length || !keys.every((key) => Object.hasOwn(value, key))) return null;
+	return value as Record<string, unknown>;
+}
+
+export function parseStartRequest(value: unknown): { cli: Cli; mode: Mode; cols: number; rows: number } | null {
+	const r = record(value, ["cli", "mode", "cols", "rows"]);
+	if (!r || !CLIS.includes(r.cli as Cli) || !MODES.includes(r.mode as Mode) || !isSize(r.cols, 1000) || !isSize(r.rows, 500)) return null;
+	return { cli: r.cli as Cli, mode: r.mode as Mode, cols: r.cols, rows: r.rows };
+}
+
+export function parseInput(value: unknown): { id: string; data: string } | null {
+	const r = record(value, ["id", "data"]);
+	if (!r || !isSessionId(r.id) || typeof r.data !== "string" || Buffer.byteLength(r.data, "utf8") > MAX_INPUT_BYTES) return null;
+	return { id: r.id, data: r.data };
+}
+
+/** Also the payload of Switch to Plan, which starts a new terminal at the current size. */
+export function parseResize(value: unknown): { id: string; cols: number; rows: number } | null {
+	const r = record(value, ["id", "cols", "rows"]);
+	if (!r || !isSessionId(r.id) || !isSize(r.cols, 1000) || !isSize(r.rows, 500)) return null;
+	return { id: r.id, cols: r.cols, rows: r.rows };
+}
+
+export function parseSessionId(value: unknown): string | null {
+	const r = record(value, ["id"]);
+	return r && isSessionId(r.id) ? r.id : null;
+}
+
+/**
+ * Names from `codex mcp list --json`. Only `name` is read: other fields can carry secrets. Anything
+ * unexpected throws, so the launch fails closed.
+ */
+export function parseCodexServers(stdout: string): string[] {
+	let servers: unknown;
+	try {
+		servers = JSON.parse(stdout);
+	} catch {
+		throw new Error("`codex mcp list --json` printed something Lokkit can't read; not launching.");
+	}
+	if (!Array.isArray(servers)) throw new Error("`codex mcp list --json` printed something Lokkit can't read; not launching.");
+	return servers.map((server: unknown) => {
+		const name = typeof server === "object" && server !== null ? (server as { name?: unknown }).name : undefined;
+		return tomlKey(name as string);
+	});
 }

@@ -6,8 +6,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	buildLaunch, checkProject, childEnv, CLAUDE_READ_ONLY_TOOLS, CLAUDE_WRITE_TOOLS, CLIS, CODEX_DISABLED_FEATURES,
-	CODEX_RO_PROFILE_ARGS, CODEX_TUI_CLAIM, CSP, isAllowedNavigation, MODES, parseVersion, pickBin, planPrompt, tomlKey,
-	windowOptions,
+	CODEX_RO_PROFILE_ARGS, CODEX_TUI_CLAIM, CSP, isAllowedNavigation, MAX_INPUT_BYTES, MODES, parseCodexServers, parseInput,
+	parseResize, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt, tomlKey, windowOptions,
 	type Cli, type Form, type LaunchInput, type Mode,
 } from "./policy.ts";
 
@@ -172,7 +172,7 @@ test("parseVersion reads the first x.y.z", () => {
 	assert.equal(parseVersion("no version here"), null);
 });
 
-test("pickBin skips cmux shims and honours the override", (t) => {
+test("pickBin skips cmux shims and honours the override", async (t) => {
 	const dir = mkdtempSync(join(tmpdir(), "lokkit-pickbin-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const shimDir = join(dir, "cmux-cli-shims", "id");
@@ -185,15 +185,15 @@ test("pickBin skips cmux shims and honours the override", (t) => {
 	}
 	writeFileSync(join(dir, "not-exec"), "");
 	const realBin = realpathSync(join(realDir, "codex"));
-	assert.equal(pickBin("codex", [shimDir, realDir].join(":")), realBin);
+	assert.equal(await pickBin("codex", [shimDir, realDir].join(":")), realBin);
 	// A link from a normal folder into the shim folder still resolves to the shim, so it's skipped.
 	const linkDir = join(dir, "links");
 	mkdirSync(linkDir);
 	symlinkSync(join(shimDir, "codex"), join(linkDir, "codex"));
-	assert.equal(pickBin("codex", [linkDir, realDir].join(":")), realBin);
-	assert.throws(() => pickBin("codex", shimDir), /No real `codex` found on PATH \(cmux shims skipped\)\. Set LOKKIT_CODEX_BIN\./);
-	assert.equal(pickBin("codex", "", join(realDir, "codex")), realBin);
-	assert.throws(() => pickBin("codex", realDir, join(dir, "not-exec")), /LOKKIT_CODEX_BIN points to/);
+	assert.equal(await pickBin("codex", [linkDir, realDir].join(":")), realBin);
+	await assert.rejects(pickBin("codex", shimDir), /No real `codex` found on PATH \(cmux shims skipped\)\. Set LOKKIT_CODEX_BIN\./);
+	assert.equal(await pickBin("codex", "", join(realDir, "codex")), realBin);
+	await assert.rejects(pickBin("codex", realDir, join(dir, "not-exec")), /LOKKIT_CODEX_BIN points to/);
 });
 
 test("invariant 2: checkProject refuses temp folders, folders containing temp, and non-folders", (t) => {
@@ -299,4 +299,52 @@ test("invariant 10: src/app never renders raw HTML", () => {
 		const text = readFileSync(join(root, file), "utf8");
 		assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|document\.write/.test(text), file);
 	}
+});
+
+test("invariant 10: IPC start requests accept only the known CLIs, modes and sane sizes", () => {
+	assert.deepEqual(parseStartRequest({ cli: "claude", mode: "discuss", cols: 80, rows: 24 }), { cli: "claude", mode: "discuss", cols: 80, rows: 24 });
+	assert.deepEqual(parseStartRequest({ cli: "codex", mode: "plan", cols: 1000, rows: 500 }), { cli: "codex", mode: "plan", cols: 1000, rows: 500 });
+	const bad: unknown[] = [
+		null, undefined, "claude", [], 1,
+		{ cli: "claude", mode: "build", cols: 80, rows: 24 },
+		{ cli: "gemini", mode: "discuss", cols: 80, rows: 24 },
+		{ cli: "claude", mode: "discuss", cols: 1, rows: 24 },
+		{ cli: "claude", mode: "discuss", cols: 1001, rows: 24 },
+		{ cli: "claude", mode: "discuss", cols: 80, rows: 501 },
+		{ cli: "claude", mode: "discuss", cols: 80.5, rows: 24 },
+		{ cli: "claude", mode: "discuss", cols: "80", rows: 24 },
+		{ cli: "claude", mode: "discuss", cols: 80 },
+		// Nothing may ride along: no project, args or env from the renderer.
+		{ cli: "claude", mode: "discuss", cols: 80, rows: 24, project: "/" },
+		{ cli: "claude", mode: "discuss", cols: 80, rows: 24, args: ["--dangerously-skip-permissions"] },
+		Object.assign(Object.create({ inherited: 1 }), { cli: "claude", mode: "discuss", cols: 80, rows: 24 }),
+	];
+	for (const value of bad) assert.equal(parseStartRequest(value), null, JSON.stringify(value));
+});
+
+test("invariant 10: IPC input, resize and id payloads are checked", () => {
+	const id = "123e4567-e89b-42d3-a456-426614174000";
+	assert.deepEqual(parseInput({ id, data: "ls\r" }), { id, data: "ls\r" });
+	assert.deepEqual(parseInput({ id, data: "x".repeat(MAX_INPUT_BYTES) }), { id, data: "x".repeat(MAX_INPUT_BYTES) });
+	assert.equal(parseInput({ id, data: "x".repeat(MAX_INPUT_BYTES + 1) }), null);
+	assert.equal(parseInput({ id, data: "é".repeat(MAX_INPUT_BYTES / 2 + 1) }), null, "the limit counts UTF-8 bytes");
+	for (const value of [{ id, data: 1 }, { id: "nope", data: "x" }, { id, data: "x", extra: 1 }, { data: "x" }, null]) {
+		assert.equal(parseInput(value), null, JSON.stringify(value));
+	}
+	assert.deepEqual(parseResize({ id, cols: 2, rows: 2 }), { id, cols: 2, rows: 2 });
+	for (const value of [{ id, cols: 0, rows: 24 }, { id, cols: 80, rows: 1 }, { id, cols: 80, rows: Infinity }, { id: 1, cols: 80, rows: 24 }]) {
+		assert.equal(parseResize(value), null, JSON.stringify(value));
+	}
+	assert.equal(parseSessionId({ id }), id);
+	for (const value of [{ id: "../x" }, { id, more: 1 }, id, null]) assert.equal(parseSessionId(value), null);
+});
+
+test("codex mcp list output: only names are read, and anything odd fails closed", () => {
+	assert.deepEqual(parseCodexServers('[{"name":"github","command":"npx","env":{"TOKEN":"secret"}},{"name":"my-server_2"}]'), ["github", "my-server_2"]);
+	assert.deepEqual(parseCodexServers("[]"), []);
+	assert.throws(() => parseCodexServers("not json"), /can't read; not launching/);
+	assert.throws(() => parseCodexServers('{"name":"github"}'), /can't read; not launching/);
+	assert.throws(() => parseCodexServers('[{"command":"x"}]'), /unsupported name/);
+	assert.throws(() => parseCodexServers('[{"name":"a.b"}]'), /unsupported name/);
+	assert.throws(() => parseCodexServers("[null]"), /unsupported name/);
 });

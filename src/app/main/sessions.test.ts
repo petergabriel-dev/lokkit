@@ -1,0 +1,203 @@
+import { strict as assert } from "node:assert";
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { Sessions } from "./sessions.ts";
+
+// Fake CLIs: print what Lokkit launched them with, then echo input until killed. `exec cat` keeps
+// the PID, so the printed PID is the process Lokkit must end.
+const FAKE_CLAUDE = `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "9.9.9 (Claude Code)"; exit 0; fi
+echo "PID $$"
+for a in "$@"; do
+  case "$prev" in
+    --session-id) echo "START $a" ;;
+    --resume) echo "RESUME $a" ;;
+    --append-system-prompt) echo "PROMPT $a" ;;
+  esac
+  prev="$a"
+done
+exec cat
+`;
+const FAKE_CODEX = `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 0.175.0"; exit 0; fi
+case "$*" in *"mcp list --json"*) exec cat "$(dirname "$0")/servers.json" ;; esac
+echo "PID $$"
+echo "FIRST $1"
+for a in "$@"; do case "$a" in mcp_servers.*.enabled=false) echo "OFF $a" ;; esac; done
+exec cat
+`;
+
+const PROJECT = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)));
+const PROMPTS = { discuss: "DISCUSS-PROMPT", plan: "PLAN-PROMPT" };
+const SIZE = { cols: 80, rows: 24 };
+
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}) {
+	const dir = mkdtempSync(join(tmpdir(), "lokkit-sessions-"));
+	for (const [name, body] of [["claude", FAKE_CLAUDE], ["codex", FAKE_CODEX]] as const) {
+		writeFileSync(join(dir, name), body);
+		chmodSync(join(dir, name), 0o755);
+	}
+	const output = new Map<string, string>();
+	const exits: { owner: number; id: string; exitCode: number }[] = [];
+	const owners = new Map<string, number>();
+	const sessions = new Sessions({
+		prompts: PROMPTS,
+		env: { PATH: "/usr/bin:/bin", HOME: process.env.HOME, LOKKIT_CLAUDE_BIN: join(dir, "claude"), LOKKIT_CODEX_BIN: join(dir, "codex"), ...envExtra },
+		events: {
+			data: (owner, id, data) => {
+				owners.set(id, owner);
+				output.set(id, (output.get(id) ?? "") + data);
+			},
+			exit: (owner, id, exitCode) => exits.push({ owner, id, exitCode }),
+		},
+		killGraceMs: 2000,
+	});
+	t.after(async () => {
+		await sessions.closeAll();
+		rmSync(dir, { recursive: true, force: true });
+	});
+	const waitFor = async (id: string, pattern: RegExp): Promise<RegExpMatchArray> => {
+		for (const deadline = Date.now() + 10_000; Date.now() < deadline;) {
+			const match = (output.get(id) ?? "").match(pattern);
+			if (match) return match;
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+		assert.fail(`no ${pattern} in output of ${id}: ${JSON.stringify(output.get(id))}`);
+	};
+	return { dir, sessions, output, exits, owners, waitFor };
+}
+
+const alive = (pid: number) => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
+test("a Claude session starts with the Discuss prompt, takes input, and ends with no process left", async (t) => {
+	const { sessions, waitFor, exits, owners } = setup(t);
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(result.ok, JSON.stringify(result));
+	const { id } = result.session;
+	assert.deepEqual(result.session, { id, cli: "claude", mode: "discuss", version: "9.9.9", expectedVersion: "2.1.340" });
+	await waitFor(id, /START [0-9a-f-]{36}/);
+	await waitFor(id, /PROMPT DISCUSS-PROMPT/);
+	const pid = Number((await waitFor(id, /PID (\d+)/))[1]);
+	assert.equal(owners.get(id), 1, "output goes to the owner window only");
+
+	assert.equal(sessions.write(1, id, "hello-input\n"), true);
+	await waitFor(id, /hello-input[\s\S]*hello-input/); // the PTY echo, then cat's copy
+	assert.equal(sessions.resize(1, id, 120, 40), true);
+
+	// Another window can't touch it.
+	assert.equal(sessions.write(2, id, "intruder\n"), false);
+	assert.equal(sessions.resize(2, id, 100, 30), false);
+	assert.equal(await sessions.close(2, id), false);
+	assert.deepEqual(await sessions.switchToPlan(2, id, 80, 24), { ok: false, error: "That session isn't open in this window." });
+	assert.ok(alive(pid));
+
+	assert.equal(await sessions.close(1, id), true);
+	assert.equal(alive(pid), false);
+	assert.deepEqual(exits.map((e) => [e.owner, e.id]), [[1, id]]);
+	assert.equal(sessions.size, 0);
+	assert.equal(sessions.write(1, id, "late\n"), false);
+});
+
+test("Switch to Plan ends Discuss first, then resumes the same Claude conversation with the Plan prompt", async (t) => {
+	const { sessions, waitFor, exits, output } = setup(t);
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(result.ok);
+	const { id } = result.session;
+	const conversation = (await waitFor(id, /START ([0-9a-f-]{36})/))[1];
+	const discussPid = Number((await waitFor(id, /PID (\d+)/))[1]);
+
+	const switched = await sessions.switchToPlan(1, id, 100, 30);
+	assert.ok(switched.ok, JSON.stringify(switched));
+	assert.equal(switched.session.id, id);
+	assert.equal(switched.session.mode, "plan");
+	assert.equal(alive(discussPid), false, "the Discuss process is gone before Plan starts");
+	assert.equal((await waitFor(id, /RESUME ([0-9a-f-]{36})/))[1], conversation);
+	await waitFor(id, /PROMPT PLAN-PROMPT/);
+	assert.deepEqual(exits, [], "the switch doesn't report the session as ended");
+	const planPid = Number([...(output.get(id) ?? "").matchAll(/PID (\d+)/g)].at(-1)![1]);
+	assert.notEqual(planPid, discussPid);
+
+	assert.deepEqual(await sessions.switchToPlan(1, id, 80, 24), { ok: false, error: "Only a Discuss session can switch to Plan." });
+	await sessions.close(1, id);
+	assert.equal(alive(planPid), false);
+});
+
+test("Codex turns off every listed MCP server, resumes through its picker, and fails closed", async (t) => {
+	const { dir, sessions, waitFor } = setup(t);
+
+	const missing = await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss", ...SIZE });
+	assert.deepEqual(missing, { ok: false, error: "`codex mcp list --json` failed, so Lokkit can't turn off your Codex MCP servers. Not launching." });
+
+	writeFileSync(join(dir, "servers.json"), '[{"name":"bad.name"}]');
+	const bad = await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss", ...SIZE });
+	assert.equal(bad.ok, false);
+	assert.match(!bad.ok ? bad.error : "", /unsupported name; not launching/);
+	assert.equal(sessions.size, 0, "nothing launched");
+
+	writeFileSync(join(dir, "servers.json"), '[{"name":"github","env":{"TOKEN":"x"}},{"name":"docs"}]');
+	const result = await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss", ...SIZE });
+	assert.ok(result.ok, JSON.stringify(result));
+	const { id } = result.session;
+	assert.equal(result.session.version, "0.175.0");
+	await waitFor(id, /FIRST --disable/);
+	await waitFor(id, /OFF mcp_servers\.github\.enabled=false/);
+	await waitFor(id, /OFF mcp_servers\.docs\.enabled=false/);
+
+	const switched = await sessions.switchToPlan(1, id, 80, 24);
+	assert.ok(switched.ok, JSON.stringify(switched));
+	await waitFor(id, /FIRST resume/);
+});
+
+test("a missing CLI or a temp project fails with a message and launches nothing", async (t) => {
+	const { sessions } = setup(t, { LOKKIT_CLAUDE_BIN: "/no/such/claude" });
+	const missing = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.deepEqual(missing, { ok: false, error: "LOKKIT_CLAUDE_BIN points to /no/such/claude, which isn't an executable file." });
+	const temp = await sessions.start(1, realpathSync(tmpdir()), { cli: "codex", mode: "discuss", ...SIZE });
+	assert.equal(temp.ok, false);
+	assert.match(!temp.ok ? temp.error : "", /temporary folder/);
+	assert.equal(sessions.size, 0);
+});
+
+test("closing a window or quitting ends its sessions and refuses new ones", async (t) => {
+	const { sessions, waitFor } = setup(t);
+	const pids: number[] = [];
+	const ids: string[] = [];
+	for (const owner of [1, 1, 2]) {
+		const result = await sessions.start(owner, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+		assert.ok(result.ok);
+		ids.push(result.session.id);
+		pids.push(Number((await waitFor(result.session.id, /PID (\d+)/))[1]));
+	}
+	await sessions.closeOwner(1, { final: true });
+	assert.deepEqual(pids.map(alive), [false, false, true]);
+	const late = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.deepEqual(late, { ok: false, error: "The window was closed." });
+
+	await sessions.closeAll();
+	assert.deepEqual(pids.map(alive), [false, false, false]);
+	assert.equal(sessions.size, 0);
+	const afterQuit = await sessions.start(3, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.deepEqual(afterQuit, { ok: false, error: "The window was closed." });
+});
+
+test("a session that ignores SIGHUP is killed after the grace period", async (t) => {
+	const { dir, sessions, waitFor } = setup(t);
+	writeFileSync(join(dir, "claude"), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo 2.1.340; exit 0; fi\ntrap '' HUP\necho "PID $$"\nwhile :; do sleep 1; done\n`);
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(result.ok);
+	const pid = Number((await waitFor(result.session.id, /PID (\d+)/))[1]);
+	const started = Date.now();
+	assert.equal(await sessions.close(1, result.session.id), true);
+	assert.equal(alive(pid), false);
+	assert.ok(Date.now() - started >= 1500, "waited for the grace period before SIGKILL");
+});
