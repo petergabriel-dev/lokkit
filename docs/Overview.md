@@ -18,6 +18,10 @@
 - The user confirmed the reading that Lokkit is their own app in the spirit of T3 Code: "that reading is right".
 - After [Interview — Lokkit as "my own T3 Code"](interview-own-t3-code.md), the user approved the revised design below ("approved", 2026-12-09).
 
+**Engineering docs (user, 2026-12-09, while writing Lokkit's engineering docs in its new repository):** "Half-way through, I've realized that the core of pi-extensions includes the engineering docs."
+- This sits beside the 2026-12-08 statement that discuss → plan → build is "pretty much the core of pi-extensions".
+- It bore on the v1 scope approved earlier that day, which kept docs-tag validation but deferred the docs generator. The user then chose option (a), the docs loop, by replying "a" (2026-12-09). The record is Brain: REVIEW.md (LK-2026-12-09-02), and the change is in the [v1 scope](#v1-scope) below.
+
 **Why the user wants it**, chosen from the motives offered on 2026-12-08:
 - They work mostly in Claude Code and Codex, so keeping Pi running is friction.
 - People without Pi should be able to use it.
@@ -77,7 +81,12 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
   - notifications;
   - the MCP server;
   - all 23 skills, with their third-party notices and their Pi sections rewritten;
-  - the frontend design rules.
+  - the frontend design rules;
+  - **the engineering docs** (added 2026-12-09 on the user's choice of option (a); Brain: REVIEW.md, LK-2026-12-09-02):
+    - the `docs/engineering/` layout and ADR format are part of the core workflow;
+    - Discuss and Plan read them, Plan schedules `[DOCS:*]` tasks, and Build writes them back;
+    - Lokkit provides init, check, the ADR index, and the `AGENTS.md` and `CLAUDE.md` pointer blocks.
+    - **Design (user-approved 2026-12-09):** this is delivered through the app and a docs-only `lokkit docs` CLI, in the same on-disk format as `pi-docs`. Details are in [ADR-0009](engineering/decisions/ADR-0009-engineering-docs-module-and-cli.md) and [ADR-0010](engineering/decisions/ADR-0010-pi-docs-compatible-format.md), from [Interview — Lokkit engineering docs](interview-engineering-docs.md).
 - **Later:**
   - chat views, for example Codex through its app-server;
   - checkpoints;
@@ -85,7 +94,8 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
   - remote and mobile access;
   - other agents;
   - scratch worktrees for planning;
-  - Review mode and the engineering-docs generator.
+  - Review mode;
+  - the rest of the engineering-docs extension: patch suggestions, design-docs tooling beyond what the v1 design rules need, and the Open Design pull.
 - **Removed from the 2026-12-08 v1:**
   - the Claude Code and Codex hooks;
   - leases as files and their signing;
@@ -215,6 +225,7 @@ They are kept here as approved on 2026-12-08.
 
 - Lokkit compared with T3 Code (Brain: research/cross-harness-agent-workflow-prior-art.md#lokkit-compared-with-t3-code): assistant comparison from 2026-12-09, written before the revised design. T3 Code is a widely used open-source GUI that runs agents, with permission modes and worktree parallelism. It does not show plan-gated, human-approved writes.
 - [Interview — Lokkit as "my own T3 Code"](interview-own-t3-code.md): the 2026-12-09 interview behind the current conclusions, finalized with the user's approval.
+- [Interview — Lokkit engineering docs](interview-engineering-docs.md): the 2026-12-09 interview behind the engineering-docs design, finalized with the user's approval. The design is recorded in [ADR-0009](engineering/decisions/ADR-0009-engineering-docs-module-and-cli.md) and [ADR-0010](engineering/decisions/ADR-0010-pi-docs-compatible-format.md).
 - [Software specification (v1)](software-spec.md): draft written 2026-12-08 from the earlier approved design and the `pi-extensions` 0.16.0 code. Many sections were superseded on 2026-12-09; the spec's banner lists them. It labels each item Decided, Inherited, Proposed or Open, and its Proposed items still need the user's review.
 - Separating pi-extensions from Pi (Brain: notes/pi-extensions-separation-from-pi.md): the interview record and approved conclusions.
 - Prior art for cross-harness workflows (Brain: research/cross-harness-agent-workflow-prior-art.md) and Tauri vs Electron (Brain: research/desktop-app-shell-tauri-vs-electron.md): the evidence gathered during the 2026-12-08 interview.

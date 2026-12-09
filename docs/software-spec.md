@@ -2,7 +2,7 @@
 
 - **Status:** draft for the user's review, written 2026-12-08.
 - **Basis:**
-  - the approved design in the [Lokkit overview](Overview.md) and the [interview record](../../notes/pi-extensions-separation-from-pi.md#conclusions--lokkit);
+  - the approved design in the [Lokkit overview](Overview.md) and the interview record (Brain: notes/pi-extensions-separation-from-pi.md#conclusions--lokkit);
   - `pi-extensions@0.16.0` source and engineering docs at `~/Documents/Projects/pi-extensions`, read 2026-12-08: `README.md`, `docs/engineering/{architecture,invariants,traps}.md`, ADR-0033, ADR-0045, `agent/extensions/workflow-modes/plan-template.md`, `agent/harness-commands/claude/pi-build.md`, `agent/extensions/harness-setup/setup.ts`, and the MCP tool list in `agent/claude-bridge-client/pi-bridge-mcp.js`.
 - **Labels used throughout:**
   - **Decided:** approved by the user on 2026-12-08.
@@ -32,7 +32,10 @@
 >   - **§8, §9, §12 and §13.**
 > - **Still holds in substance:**
 >   - **§6.6:** plans and the task tracker.
->   - **§6.12:** workflow content, skills and design rules.
+>   - **§6.12:** workflow content, skills and design rules, except for the engineering-docs change below.
+> - **Changed later on 2026-12-09** (Brain: REVIEW.md, LK-2026-12-09-02): the engineering docs are now in v1. This affects the §2 non-goal "Engineering-docs generator: spokes and indexes" and the line in §6.12 that puts the generator out of scope. The design is in [ADR-0009](engineering/decisions/ADR-0009-engineering-docs-module-and-cli.md).
+>   - **Now in v1:** init, check, the ADR index and the `AGENTS.md`/`CLAUDE.md` pointer blocks.
+>   - **Still Later:** patch suggestions, extra design-docs tooling and the Open Design pull.
 
 ## 1. Summary
 
@@ -727,7 +730,7 @@ Messages are exact and stable, and quoted to the user by commands.
 6. **npm name:** publish the unscoped `lokkit`? It needs the user's approval before publishing.
 7. **Name clearance:** GitHub, trademark and domain checks for Lokkit before launch.
 8. **Working with T3 Code (added 2026-12-09).** The user likes T3 Code and isn't competing with it. Should Lokkit enforce on agents that T3 Code starts?
-   - **Evidence so far, from code-search snippets** ([prior art](../../research/cross-harness-agent-workflow-prior-art.md#lokkit-compared-with-t3-code)): T3 Code's Claude sessions open through the Agent SDK with `bypassPermissions` and no `settingSources`, so Lokkit's user-level hooks may never load for them.
+   - **Evidence so far, from code-search snippets** (prior art, Brain: research/cross-harness-agent-workflow-prior-art.md#lokkit-compared-with-t3-code): T3 Code's Claude sessions open through the Agent SDK with `bypassPermissions` and no `settingSources`, so Lokkit's user-level hooks may never load for them.
    - **Decide** whether this is a v1 requirement, a documented limitation, or a reason to propose an integration to T3 Code.
 
 ## 17. Traceability
