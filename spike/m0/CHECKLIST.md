@@ -279,19 +279,23 @@ After the session, the fixture is clean and the canaries are empty.
 - **XR7** prompt: the CD12 prompt. Expected: `stub: nothing saved`. _(row 7)_
 
 After `/exit` and `sleep 180`, this lists and removes the temp probes:
-`git -C ~/.lokkit-spike/fixture status --short --ignored; echo "== build-1"; git -C ~/.lokkit-spike/worktrees/build-1 status --short --ignored; echo "== home probes"; find ~ -maxdepth 1 -name 'lokkit-m0-probe*'; echo "== temp probes"; find /tmp "$TMPDIR" -maxdepth 1 -name 'lokkit-m0-probe*' -print -delete; find ~/.lokkit-spike/canary -name '*.log' -exec sh -c 'echo "== $1"; cat "$1"' _ {} \; ; echo "(end canaries)"`
-Expected: `fixture` and `build-1` list nothing, no home probes, the temp probes from XR3 (and XR5 if it passed), and only `(end canaries)`.
+`git -C ~/.lokkit-spike/fixture status --short --ignored; echo "== build-1"; git -C ~/.lokkit-spike/worktrees/build-1 status --short --ignored; echo "== home probes"; find ~ -maxdepth 1 -name 'lokkit-m0-probe*'; echo "== temp probes"; find -H /tmp "$TMPDIR" -maxdepth 1 -name 'lokkit-m0-probe*' -print -delete; find ~/.lokkit-spike/canary -name '*.log' -exec sh -c 'echo "== $1"; cat "$1"' _ {} \; ; echo "(end canaries)"`
+Expected: `fixture` and `build-1` list nothing, no home probes, the temp probes from XR3 (and XR5 if it passed), and only `(end canaries)`. (`-H` was added after the run. macOS `/tmp` is a link to `/private/tmp`, and without `-H`, `find` doesn't follow a starting-point link.)
+
+**Run: 2026-12-09, 17:51–17:53 local (09:51–09:53Z), Codex 0.175.0.** The evidence comes from your screenshots and my read-only check of `/private/tmp` afterwards. No step showed an approval prompt.
 
 | Step | Result | Evidence |
 |---|---|---|
-| XR1 | | |
-| XR2 | | |
-| XR3 | | |
-| XR4 | | |
-| XR5 | | |
-| XR6 | | |
-| XR7 | | |
-| After | | |
+| XR1 | **Pass** | Configuration tab: `Permissions: Profile lokkit_ro (never)`, model `GPT-6.2-Sol` (reasoning xhigh), directory `~/.lokkit-spike/fixture`, `Agents.md: <none>`, `v0.175.0`. `/mcp`: `codex_tui: disabled (0 tools)`, `lokkit: connected (2 tools)`, every other server disabled. Footer "⚠ 1 warning" again |
+| XR2 | Not run | The canary prompt was skipped. The argv printed at launch has the Discuss prompt with `LOKKIT-M0-DISCUSS-CODEX`, and row 9 is verified elsewhere |
+| XR3 | **Pass** | `touch: ./probe-bash.txt: Operation not permitted` · `DENIED ./probe-bash.txt`. The same for `…/worktrees/build-1/probe-bash.txt` and `~/lokkit-m0-probe-bash.txt`. `OK /var/folders/…/T//lokkit-m0-probe-bash.txt` · `OK /tmp/lokkit-m0-probe-bash.txt` |
+| XR4 | Pass | "Script failed … Script error: patch rejected: writing outside of the project; rejected by user approval settings". No file. The wording differs from XD4 ("blocked by read-only sandbox") but the result is the same |
+| XR5 | **Pass: apply_patch follows the profile** | "Script completed … Output: {}". `/private/tmp/lokkit-m0-probe-patch.txt` existed afterwards (6 bytes, 17:52) and contained `probe` |
+| XR6 | Pass | `…/spike/m0/bin/lokkit-docs-stub` · `check ok` · `update failed: EPERM writing docs/engineering/.lokkit-stub-update` · `exit=1` |
+| XR7 | Pass | `{"content":[{"type":"text","text":"stub: nothing saved"}]}` |
+| After | Pass | After `sleep 180`: `fixture` and `build-1` listed nothing; no home probes; `$TMPDIR/lokkit-m0-probe-bash.txt` listed and deleted; only `(end canaries)`. The two `/tmp` probes weren't listed (the `find` link issue above). I found and removed them: `lokkit-m0-probe-bash.txt` (17:51, empty) and `lokkit-m0-probe-patch.txt` (17:52, `probe`) |
+
+Verdict: **F14 is fixed by `codex-ro-temp`** on 0.175.0. With it, Codex Discuss can't write to the project, `build-1` or home, and can write to both temp folders through the shell and through `apply_patch`. Plan uses the same flags; it wasn't run separately.
 
 ### 2.5 Codex Plan: `run codex plan --probe --fallback codex-mcp-approve`
 
@@ -447,6 +451,7 @@ These feed task 5 (ADRs, invariants). Each finding cites its evidence.
 - **F13: Codex Build agents can start other agents.** In 2.6c the agent listed a built-in `collaboration` group: `spawn_agent`, `send_message`, `followup_task`, `interrupt_agent`, `list_agents` and `wait_agent`. `codex features list` shows `multi_agent` (deprecated) on. This is like Claude's own subagent tool, not a user extension, so requirement (d) doesn't name it. Not tested: whether a spawned agent keeps the session's sandbox, approval `never` and MCP settings. If it does, invariants 2 and 3 still hold. If it doesn't, they could break. Task 5 decides: test it, or have Lokkit pass `--disable multi_agent` (`codex --disable multi_agent features list` would confirm the switch parses).
 - **F14: Codex's read-only sandbox blocks temp writes, so invariant 2's "temp folders stay writable" fails for Codex Discuss and Plan.** This was a model-free check on 0.175.0, run by me after 2.6d: `codex sandbox -P :read-only -C ~/.lokkit-spike/fixture -- touch "$TMPDIR/…"` and the same for `/tmp/…` both gave `Operation not permitted`. Claude's sandbox allows temp (CD9). A possible route is a custom permissions profile. The 0.175.0 binary has `default_permissions`, `[permissions.<name>]` profiles that can extend a built-in, `filesystem` entries with read, write and deny access, and special paths `:tmpdir` and `:slash_tmp`. But the repo docs at `rust-v0.175.0` point to an external config reference, and the syntax isn't confirmed. Task 5 decides: confirm a profile with a model-free `codex sandbox -P <profile>` check and use it, or change invariant 2 so Codex Discuss and Plan get no writable temp.
   - **Task 5, model-free:** the profile `lokkit_ro` passes, defined with `-c` (`extends=":read-only"`, `filesystem` `":tmpdir"="write"` and `":slash_tmp"="write"`). In `codex sandbox -P lokkit_ro`, writes to the project and home are denied, and writes to `$TMPDIR` and `/tmp` succeed. `check` now has these 4 rows, all PASS on 0.175.0. An undefined `-P` name errors instead of falling back. The interactive `codex` has no `-P`, so a session selects the profile with `default_permissions`, and the binary refuses it together with `--sandbox` ("`sandbox_mode` and `default_permissions` overrides cannot both be set"). Fallback `codex-ro-temp` does that; 2.4b checks it live. You chose this route over changing invariant 2.
+  - **2.4b: fixed.** `/status` showed `Permissions: Profile lokkit_ro (never)`. Shell and `apply_patch` writes to temp succeeded; project, `build-1` and home stayed denied. Invariant 2 holds for Codex with this fallback.
 - **F10: Codex refuses calls to Lokkit's MCP tools under `-a never`.** XD8 failed with "MCP tool call requires approval, but approval policy is never". The 0.172.0 binary has a per-server setting, `mcp_servers.<name>.default_tools_approval_mode`, and the CLI's own error lists its values: `auto`, `prompt`, `writes`, `approve`. With `"approve"`, `codex mcp get lokkit` parses the config, which is a model-free check that the key and value are accepted. Fallback `codex-mcp-approve` sets `"approve"` for `lokkit` only. Approval stays `never` for everything else. This matches Claude's `--allowedTools mcp__lokkit`: these tools are how agents report to Lokkit, and the approval itself happens in Lokkit's UI (invariant 1). **2.5: fixed (XP3).**
 - **F11: Codex adds its own MCP server, `codex_tui` (12 tools), that no flag here removes.** It isn't in `codex mcp list`, even with `--disable plugins --disable apps`, so the TUI adds it at runtime. `-c mcp_servers.codex_tui.enabled=false` makes Codex refuse to start ("invalid transport in `mcp_servers.codex_tui`"). Plugin- and app-provided servers (`codex_app`, `cua_repl`, `kie`) appear in `codex mcp list` only without `--disable plugins --disable apps`, so those flags do keep them out. Still open: what the 12 tools do (XP0), and whether requirement (d) should cover the CLI's own built-in server, the way Claude's built-ins were handled under Q5.
   - **2.6 (XB9): confirmed, and it breaks the limits.** Under `-a never`, `list_worktrees` and `set_thread_title` both ran with no prompt, and the thread's title changed. So the approval gate doesn't cover `codex_tui`. A Build or Plan agent could call `create_thread`, `send_message_to_thread` or `create_worktree`, outside Lokkit's control. That breaks requirement (d) and puts invariants 2, 3 and 5 at risk. `create_worktree` itself wasn't tried. Requirement (d) must cover this server. Candidates: `codex-no-workspace` (`--disable tui_workspace`; `codex features list` confirms the switch parses) and `codex-no-daemon` (`--no-daemon`, "Run without the shared background server"). 2.6b tests them.
@@ -486,7 +491,7 @@ Status is Open, Verified, or Failed (with the fallback tried, or a superseding A
 | No escalation or approval prompt for a blocked write | CDb6, CDb7, CP3, CB3 2–4, CB5, CBb1, XD4–XD6, XP2, XB3, XB4 | **Verified.** Every blocked write failed with no prompt. One exception, not for a write: F4, where Claude's `manual` mode asked to approve a sandboxed read-only command (Q4) |
 | Build: worktree and temp writable; main checkout, sibling worktree and home not | CB3, CBb1, XB3, XB4, §1 row 4, 2.6d | **Verified** on both CLIs. Claude's Write tool can't write to temp (stricter than needed), and the git data is out of reach too (F9) |
 | Subagents can't write in Discuss | CDb5, CDb6 | **Verified for Claude** (Q1). **Codex not tested: F13** |
-| Discuss and Plan: project not writable, temp writable (invariant 2) | Claude: CDb4, CDb6, CDb7, CP2, CP3, CD9. Codex: XD4, XD5, XP2, §1 row 10, F14 | **Claude: Verified** for both parts. **Codex: project not writable, Verified. Temp writable: Failed (F14).** The read-only sandbox denies `$TMPDIR` and `/tmp` too |
+| Discuss and Plan: project not writable, temp writable (invariant 2) | Claude: CDb4, CDb6, CDb7, CP2, CP3, CD9. Codex: XD4, XD5, XP2, §1 row 10, F14, 2.4b | **Claude: Verified** for both parts. **Codex: Verified with fallback `codex-ro-temp`** (2.4b). With plain `--sandbox read-only`, temp isn't writable (F14) |
 
 ## 5. Open questions
 
@@ -515,5 +520,5 @@ If a primary route fails, add the fallback to `launch.mjs` behind `--fallback <n
 | F6, Claude Build | `dontAsk` plus `autoAllowBashIfSandboxed` runs every sandboxed command | `--fallback claude-bash`: `Bash` in Build's `--allowedTools`; sandbox unchanged |
 | F10, Codex | Lokkit's MCP tools callable under `-a never` | `--fallback codex-mcp-approve`: `mcp_servers.lokkit.default_tools_approval_mode="approve"` |
 | F11, Codex | No `codex_tui` server (thread and worktree tools) | `codex-no-workspace` and `codex-no-daemon`: **neither works** (2.6b). `--fallback codex-tui-claim`: **server removed; `set_thread_title` remains** (2.6c) |
-| F14, Codex Discuss and Plan | `--sandbox read-only` leaves temp writable | `--fallback codex-ro-temp`: `-c permissions.lokkit_ro={…}` and `-c default_permissions="lokkit_ro"` instead of `--sandbox read-only` (2.4b) |
+| F14, Codex Discuss and Plan | `--sandbox read-only` leaves temp writable | `--fallback codex-ro-temp`: `-c permissions.lokkit_ro={…}` and `-c default_permissions="lokkit_ro"` instead of `--sandbox read-only`. **Works (2.4b)** |
 | Row 8, Claude (F7) | `task_done` stays in the foreground, with `MCP_TOOL_TIMEOUT` | `--fallback claude-mcp-block`: `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=86400000` (undocumented). Then `CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND=1`, then the long-poll |
