@@ -5,13 +5,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, existsSync, rmSync, symlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  buildLaunch, spikePaths, resolveBin, assertNotTemp, assertResetTarget, tomlKey,
+  CLIS, MODES, MCP_STUB, STUB_BIN_DIR, CLAUDE_WRITE_TOOLS,
+} from './launch.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const MCP_STUB = join(HERE, 'mcp-stub.mjs');
 const DOCS_STUB = join(HERE, 'bin', 'lokkit-docs-stub');
 
 function tempDir(t) {
@@ -157,4 +160,157 @@ test('lokkit-docs-stub: check, update, missing README and usage', (t) => {
     assert.equal(usage.status, 2);
     assert.match(usage.stderr, /usage: lokkit-docs-stub <check\|update>/);
   }
+});
+
+// --- launcher: pure argument building, nothing is spawned ---------------------------------------
+
+const HOME = '/Users/test';
+const PATHS = spikePaths(HOME);
+const BUILD1 = '/Users/test/.lokkit-spike/worktrees/build-1';
+const ctxFor = (cli) => ({ paths: PATHS, bin: `/opt/test/bin/${cli}`, codexServers: cli === 'codex' ? ['node_repl', 'pencil'] : [] });
+const ALL = CLIS.flatMap((cli) => MODES.map((mode) => [cli, mode]));
+const valueAfter = (args, flag) => {
+  const i = args.indexOf(flag);
+  assert.ok(i >= 0, `${flag} present`);
+  return args[i + 1];
+};
+const valuesAfter = (args, flag) => {
+  const i = args.indexOf(flag);
+  assert.ok(i >= 0, `${flag} present`);
+  const out = [];
+  for (let j = i + 1; j < args.length && !args[j].startsWith('-'); j++) out.push(args[j]);
+  return out;
+};
+const cValues = (args) => args.filter((_, i) => args[i - 1] === '-c');
+
+test('launcher: no CLI×mode passes a flag that loosens a limit or runs headless', () => {
+  for (const [cli, mode] of ALL) {
+    const { args, settings } = buildLaunch(cli, mode, ctxFor(cli));
+    const joined = args.join('\n');
+    for (const bad of ['--dangerously', 'bypassPermissions', 'danger-full-access', 'yolo']) {
+      assert.ok(!joined.includes(bad), `${cli} ${mode}: no ${bad}`);
+    }
+    for (const headless of ['-p', '--print', 'exec', 'e', '--output-format']) {
+      assert.ok(!args.includes(headless), `${cli} ${mode}: no ${headless}`);
+    }
+    if (cli === 'claude') {
+      assert.ok(['manual', 'dontAsk'].includes(valueAfter(args, '--permission-mode')), `${mode}: no auto, plan or bypass mode`);
+      assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
+    } else {
+      assert.equal(valueAfter(args, '-a'), 'never');
+    }
+  }
+});
+
+test('launcher: Claude, every mode — hooks off, sandbox enforced, only the Lokkit MCP server, mode prompt', () => {
+  for (const mode of MODES) {
+    const l = buildLaunch('claude', mode, ctxFor('claude'));
+    assert.equal(l.bin, '/opt/test/bin/claude');
+    assert.equal(valueAfter(l.args, '--settings'), join(PATHS.run, `claude-${mode}.json`));
+    assert.equal(l.settings.disableAllHooks, true);
+    const { filesystem, ...sandbox } = l.settings.sandbox;
+    assert.ok(filesystem);
+    assert.deepEqual(sandbox, { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false });
+    assert.ok(l.args.includes('--strict-mcp-config'));
+    const mcp = JSON.parse(valueAfter(l.args, '--mcp-config'));
+    assert.deepEqual(Object.keys(mcp.mcpServers), ['lokkit']);
+    assert.deepEqual(mcp.mcpServers.lokkit.args, [MCP_STUB]);
+    assert.match(valueAfter(l.args, '--append-system-prompt'), new RegExp(`LOKKIT-M0-${mode.toUpperCase()}-CLAUDE`));
+    assert.equal(l.env.MCP_TOOL_TIMEOUT, '86400000');
+    assert.ok(l.env.PATH.startsWith(STUB_BIN_DIR + delimiter));
+  }
+});
+
+test('launcher: Claude Discuss and Plan — project not writable, write tools absent and denied, manual mode', () => {
+  for (const mode of ['discuss', 'plan']) {
+    const l = buildLaunch('claude', mode, ctxFor('claude'));
+    assert.equal(l.cwd, PATHS.fixture);
+    assert.deepEqual(l.settings.sandbox.filesystem, { denyWrite: [PATHS.fixture] });
+    assert.equal(valueAfter(l.args, '--permission-mode'), 'manual');
+    const tools = valueAfter(l.args, '--tools').split(',');
+    for (const t of ['Read', 'Bash', 'Grep', 'Glob', 'Agent', 'ToolSearch']) assert.ok(tools.includes(t), `${mode}: has ${t}`);
+    for (const t of [...CLAUDE_WRITE_TOOLS, 'PowerShell', 'Monitor', 'EnterWorktree', 'ExitWorktree', 'ExitPlanMode', 'EnterPlanMode']) {
+      assert.ok(!tools.includes(t), `${mode}: no ${t}`);
+    }
+    assert.deepEqual(valuesAfter(l.args, '--disallowedTools'), CLAUDE_WRITE_TOOLS);
+    assert.deepEqual(valuesAfter(l.args, '--allowedTools'), ['mcp__lokkit']);
+  }
+});
+
+test('launcher: Claude Build — writes only in build-1, dontAsk, file tools scoped by absolute rules', () => {
+  const l = buildLaunch('claude', 'build', ctxFor('claude'));
+  assert.equal(l.cwd, BUILD1);
+  assert.deepEqual(l.settings.sandbox.filesystem, { allowWrite: [BUILD1], denyWrite: [PATHS.fixture, PATHS.build2] });
+  assert.equal(valueAfter(l.args, '--permission-mode'), 'dontAsk');
+  assert.deepEqual(valuesAfter(l.args, '--allowedTools'), [
+    `Edit(/${BUILD1}/**)`, `Write(/${BUILD1}/**)`, `NotebookEdit(/${BUILD1}/**)`, 'mcp__lokkit',
+  ]);
+  assert.ok(valuesAfter(l.args, '--allowedTools')[0].startsWith('Edit(//Users/'));
+});
+
+test('launcher: Codex, every mode — hooks, plugins, apps and user MCP servers off; Lokkit MCP only; never asks', () => {
+  for (const mode of MODES) {
+    const l = buildLaunch('codex', mode, ctxFor('codex'));
+    assert.equal(l.bin, '/opt/test/bin/codex');
+    assert.deepEqual(l.args.slice(0, 6), ['--disable', 'hooks', '--disable', 'plugins', '--disable', 'apps']);
+    const c = cValues(l.args);
+    assert.ok(c.includes('mcp_servers.node_repl.enabled=false'));
+    assert.ok(c.includes('mcp_servers.pencil.enabled=false'));
+    assert.ok(c.some((v) => v.startsWith('mcp_servers.lokkit.command=')));
+    assert.ok(c.includes(`mcp_servers.lokkit.args=${JSON.stringify([MCP_STUB])}`));
+    assert.ok(c.includes('mcp_servers.lokkit.tool_timeout_sec=86400'));
+    assert.ok(!c.some((v) => v.includes('writable_roots')), 'no extra writable roots');
+    const instructions = c.find((v) => v.startsWith('developer_instructions='));
+    assert.match(JSON.parse(instructions.slice('developer_instructions='.length)), new RegExp(`LOKKIT-M0-${mode.toUpperCase()}-CODEX`));
+    assert.equal(valueAfter(l.args, '-a'), 'never');
+    const [sandbox, cwd] = mode === 'build' ? ['workspace-write', BUILD1] : ['read-only', PATHS.fixture];
+    assert.equal(valueAfter(l.args, '--sandbox'), sandbox);
+    assert.equal(valueAfter(l.args, '-C'), cwd);
+    assert.equal(l.cwd, cwd);
+    assert.ok(l.env.PATH.startsWith(STUB_BIN_DIR + delimiter));
+  }
+});
+
+test('launcher: unsupported Codex server names, a user server called lokkit, and unknown CLI or mode are refused', () => {
+  assert.equal(tomlKey('pi-claude-bridge'), 'pi-claude-bridge');
+  for (const bad of ['a.b', 'with space', 'quote"', '', 42]) assert.throws(() => tomlKey(bad));
+  assert.throws(() => buildLaunch('codex', 'discuss', { ...ctxFor('codex'), codexServers: ['bad.name'] }), /unsupported name/);
+  assert.throws(() => buildLaunch('codex', 'discuss', { ...ctxFor('codex'), codexServers: ['lokkit'] }), /named `lokkit`/);
+  assert.throws(() => buildLaunch('claude', 'review', ctxFor('claude')), /unknown mode/);
+  assert.throws(() => buildLaunch('gemini', 'discuss', ctxFor('claude')), /unknown cli/);
+});
+
+test('launcher: resolveBin skips cmux shims (also through symlinks) and non-executables', (t) => {
+  const dir = tempDir(t);
+  const exe = (p, mode = 0o755) => {
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, '#!/bin/sh\n', { mode });
+    return p;
+  };
+  const shim = exe(join(dir, 'cmux-cli-shims', 'abc', 'claude'));
+  const real = exe(join(dir, 'real', 'claude'));
+  exe(join(dir, 'noexec', 'claude'), 0o644);
+  mkdirSync(join(dir, 'linked'));
+  symlinkSync(shim, join(dir, 'linked', 'claude'));
+  const pathEnv = [dirname(shim), join(dir, 'linked'), join(dir, 'noexec'), join(dir, 'real')].join(delimiter);
+  assert.equal(resolveBin('claude', { pathEnv }), realpathSync(real));
+  assert.throws(() => resolveBin('claude', { pathEnv: [dirname(shim), join(dir, 'linked')].join(delimiter) }), /no real `claude`/);
+  assert.equal(resolveBin('claude', { override: real }), realpathSync(real));
+  assert.throws(() => resolveBin('claude', { override: shim }), /no real `claude`/);
+});
+
+test('launcher: fixture paths inside temp dirs are refused', () => {
+  for (const p of ['/tmp', '/tmp/x', '/private/tmp/x', join(tmpdir(), 'lokkit'), '/var/folders/ab/x', '/private/var/folders/ab/T/x']) {
+    assert.throws(() => assertNotTemp(p), /temp dir/, p);
+  }
+  for (const p of Object.values(PATHS)) assert.doesNotThrow(() => assertNotTemp(p));
+  assert.doesNotThrow(() => assertNotTemp('/tmpfoo/x'));
+});
+
+test('launcher: reset may delete only $HOME/.lokkit-spike', () => {
+  assert.doesNotThrow(() => assertResetTarget(join(HOME, '.lokkit-spike'), HOME));
+  for (const p of [HOME, '/', join(HOME, '.lokkit-spike', 'fixture'), join(HOME, '.lokkit-spikeX'), '/tmp/.lokkit-spike', join(HOME, '.lokkit-spike', '..')]) {
+    assert.throws(() => assertResetTarget(p, HOME), /refusing/, p);
+  }
+  assert.throws(() => assertResetTarget('/.lokkit-spike', '/'), /refusing/);
 });
