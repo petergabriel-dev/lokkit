@@ -112,6 +112,109 @@ body {
 	margin: auto;
 }
 
+/* --- SessionTabs --- */
+
+.tabs {
+	box-sizing: border-box;
+	display: flex;
+	flex: none;
+	height: var(--size-tab);
+	background: var(--color-bg);
+	border-bottom: 1px solid var(--color-border);
+}
+
+/* Scrolls on overflow without a scrollbar inside the 32 px strip: trackpad or Shift-wheel, and the
+   focused or selected tab is always scrolled into view. */
+.tablist {
+	display: flex;
+	min-width: 0;
+	overflow-x: auto;
+	overflow-y: hidden;
+	scrollbar-width: none;
+}
+
+.tab-item {
+	--mode-color: var(--color-mode-discuss);
+	display: flex;
+	flex: none;
+	align-items: center;
+	max-width: 240px;
+	border-right: 1px solid var(--color-border);
+}
+
+.tab-item[data-mode="plan"] {
+	--mode-color: var(--color-mode-plan);
+}
+
+.tab-item[data-selected] {
+	background: var(--color-surface);
+	box-shadow: inset 0 -2px 0 var(--mode-color);
+}
+
+.tab {
+	display: flex;
+	align-items: center;
+	min-width: 0;
+	height: 100%;
+	padding: 0 var(--space-1) 0 var(--space-3);
+	font: inherit;
+	color: var(--color-text-muted);
+	background: none;
+	border: 0;
+}
+
+.tab:hover,
+.tab[aria-selected="true"] {
+	color: var(--color-text);
+}
+
+.tab-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tab-status {
+	color: var(--color-text-muted);
+}
+
+.tab-close,
+.tab-new {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	font: inherit;
+	color: var(--color-text-muted);
+	background: none;
+	border: 0;
+	border-radius: var(--radius-1);
+}
+
+/* 24 px: the WCAG 2.2 minimum target size. */
+.tab-close {
+	width: calc(var(--size-tab) - var(--space-2));
+	height: calc(var(--size-tab) - var(--space-2));
+	margin-right: var(--space-1);
+}
+
+.tab-new {
+	width: var(--size-tab);
+	font-size: var(--text-lg);
+}
+
+.tab-close:hover,
+.tab-new:hover {
+	color: var(--color-text);
+}
+
+.tab:focus-visible,
+.tab-new:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: -2px;
+}
+
 /* --- SessionPanel --- */
 
 .panel {
@@ -137,11 +240,6 @@ body {
 	background: var(--color-surface);
 	border-bottom: 1px solid var(--color-border);
 	border-left: 3px solid var(--mode-color);
-}
-
-.panel-header:focus-visible {
-	outline: 2px solid var(--color-focus);
-	outline-offset: -2px;
 }
 
 .panel-title {

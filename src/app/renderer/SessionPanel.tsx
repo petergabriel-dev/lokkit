@@ -173,8 +173,8 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 
 	return (
 		<section className="panel" data-mode={session.mode} role="tabpanel" id={`panel-${session.key}`} hidden={!active}
-			aria-label={`${label} · ${MODE_LABELS[session.mode]}`}>
-			<div className="panel-header" tabIndex={-1} data-focus-chrome="">
+			aria-labelledby={`tab-${session.key}`}>
+			<div className="panel-header">
 				<span className="panel-title">
 					{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span> · read-only: can't change the project
 					<span className="panel-status" aria-live="polite">{status && ` · ${status}`}</span>

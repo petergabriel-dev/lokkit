@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Cli, MenuCommand, Mode, ProjectInfo } from "../main/policy.ts";
 import { dropOutput, SessionPanel, terminalSize, type SessionView } from "./SessionPanel.tsx";
+import { focusTabs, SessionTabs } from "./SessionTabs.tsx";
 
 interface OpenProjectProps {
 	busy: boolean;
@@ -116,8 +117,8 @@ export function App() {
 			case "close-session": return void (active && closeSession(active));
 			case "next-session": return cycle(1);
 			case "previous-session": return cycle(-1);
-			// Leaves the terminal for the window chrome; the tab strip takes this over in task 6.
-			case "focus-tabs": return void document.querySelector<HTMLElement>(".panel:not([hidden]) [data-focus-chrome]")?.focus();
+			// F6 leaves the terminal for the tab strip.
+			case "focus-tabs": return focusTabs();
 		}
 	}
 	const commands = useRef(onCommand);
@@ -138,6 +139,8 @@ export function App() {
 
 	return (
 		<div className="app">
+			<SessionTabs sessions={sessions.map(({ key, cli, mode, status }) => ({ id: key, cli, mode, status }))} activeId={activeKey}
+				onSelect={setActiveKey} onClose={(key) => void closeSession(key)} onNew={() => window.lokkit.showNewSessionMenu()} />
 			{error && <p className="error app-alert" role="alert">{error}</p>}
 			{sessions.length === 0 && <p className="muted empty">Start a session: File → New Session (⌘T).</p>}
 			{sessions.map((session) => (
