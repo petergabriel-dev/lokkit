@@ -1,0 +1,54 @@
+{
+  "cases": [
+    {
+      "name": "no file",
+      "input": null,
+      "expected": "<!-- pi-docs:start (generated — edit docs/engineering/, not this block) -->\n# Project knowledge\nBefore writing code, read:\n- docs/engineering/invariants.md — rules that must not break\n- docs/engineering/conventions.md — how this codebase is written\nFull docs (architecture, ADRs, traps): docs/engineering/\n<!-- pi-docs:end -->\n"
+    },
+    {
+      "name": "empty",
+      "input": "",
+      "expected": "<!-- pi-docs:start (generated — edit docs/engineering/, not this block) -->\n# Project knowledge\nBefore writing code, read:\n- docs/engineering/invariants.md — rules that must not break\n- docs/engineering/conventions.md — how this codebase is written\nFull docs (architecture, ADRs, traps): docs/engineering/\n<!-- pi-docs:end -->\n"
+    },
+    {
+      "name": "no trailing newline",
+      "input": "hand",
+      "expected": "hand\n\n<!-- pi-docs:start (generated — edit docs/engineering/, not this block) -->\n# Project knowledge\nBefore writing code, read:\n- docs/engineering/invariants.md — rules that must not break\n- docs/engineering/conventions.md — how this codebase is written\nFull docs (architecture, ADRs, traps): docs/engineering/\n<!-- pi-docs:end -->\n"
+    },
+    {
+      "name": "one trailing newline",
+      "input": "hand\n",
+      "expected": "hand\n\n<!-- pi-docs:start (generated — edit docs/engineering/, not this block) -->\n# Project knowledge\nBefore writing code, read:\n- docs/engineering/invariants.md — rules that must not break\n- docs/engineering/conventions.md — how this codebase is written\nFull docs (architecture, ADRs, traps): docs/engineering/\n<!-- pi-docs:end -->\n"
+    },
+    {
+      "name": "blank line at end",
+      "input": "hand\n\n",
+      "expected": "hand\n\n<!-- pi-docs:start (generated — edit docs/engineering/, not this block) -->\n# Project knowledge\nBefore writing code, read:\n- docs/engineering/invariants.md — rules that must not break\n- docs/engineering/conventions.md — how this codebase is written\nFull docs (architecture, ADRs, traps): docs/engineering/\n<!-- pi-docs:end -->\n"
+    },
+    {
+      "name": "stale block, LF",
+      "input": "top\n<!-- pi-docs:start (generated — edit docs/engineering/, not this block) -->\nold body\n<!-- pi-docs:end -->\nbottom\n",
+      "expected": "top\n<!-- pi-docs:start (generated — edit docs/engineering/, not this block) -->\n# Project knowledge\nBefore writing code, read:\n- docs/engineering/invariants.md — rules that must not break\n- docs/engineering/conventions.md — how this codebase is written\nFull docs (architecture, ADRs, traps): docs/engineering/\n<!-- pi-docs:end -->\nbottom\n"
+    },
+    {
+      "name": "stale block, CRLF",
+      "input": "top\r\n<!-- pi-docs:start (generated — edit docs/engineering/, not this block) -->\r\nold body\r\n<!-- pi-docs:end -->\r\nbottom\r\n",
+      "expected": "top\r\n<!-- pi-docs:start (generated — edit docs/engineering/, not this block) -->\n# Project knowledge\nBefore writing code, read:\n- docs/engineering/invariants.md — rules that must not break\n- docs/engineering/conventions.md — how this codebase is written\nFull docs (architecture, ADRs, traps): docs/engineering/\n<!-- pi-docs:end -->\nbottom\r\n"
+    },
+    {
+      "name": "current block mid-file",
+      "input": "top\n\n<!-- pi-docs:start (generated — edit docs/engineering/, not this block) -->\n# Project knowledge\nBefore writing code, read:\n- docs/engineering/invariants.md — rules that must not break\n- docs/engineering/conventions.md — how this codebase is written\nFull docs (architecture, ADRs, traps): docs/engineering/\n<!-- pi-docs:end -->\n\nbottom\n",
+      "expected": "top\n\n<!-- pi-docs:start (generated — edit docs/engineering/, not this block) -->\n# Project knowledge\nBefore writing code, read:\n- docs/engineering/invariants.md — rules that must not break\n- docs/engineering/conventions.md — how this codebase is written\nFull docs (architecture, ADRs, traps): docs/engineering/\n<!-- pi-docs:end -->\n\nbottom\n"
+    },
+    {
+      "name": "stale block at end, no newline",
+      "input": "top\n<!-- pi-docs:start (generated — edit docs/engineering/, not this block) -->\nold<!-- pi-docs:end -->",
+      "expected": "top\n<!-- pi-docs:start (generated — edit docs/engineering/, not this block) -->\n# Project knowledge\nBefore writing code, read:\n- docs/engineering/invariants.md — rules that must not break\n- docs/engineering/conventions.md — how this codebase is written\nFull docs (architecture, ADRs, traps): docs/engineering/\n<!-- pi-docs:end -->\n"
+    },
+    {
+      "name": "start marker only",
+      "input": "top\n<!-- pi-docs:start (generated — edit docs/engineering/, not this block) -->\n",
+      "expected": "top\n<!-- pi-docs:start (generated — edit docs/engineering/, not this block) -->\n\n<!-- pi-docs:start (generated — edit docs/engineering/, not this block) -->\n# Project knowledge\nBefore writing code, read:\n- docs/engineering/invariants.md — rules that must not break\n- docs/engineering/conventions.md — how this codebase is written\nFull docs (architecture, ADRs, traps): docs/engineering/\n<!-- pi-docs:end -->\n"
+    }
+  ]
+}

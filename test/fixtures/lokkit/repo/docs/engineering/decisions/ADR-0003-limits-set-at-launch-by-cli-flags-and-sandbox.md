@@ -1,0 +1,144 @@
+---
+id: ADR-0003
+title: Agent limits are set at launch by each CLI's own flags and sandbox, with no hooks
+status: Active
+date: 2026-12-09
+readWhen: launching an agent or changing its flags; changing what Discuss, Plan or Build may write; upgrading Claude Code or Codex
+---
+
+# ADR-0003: Agent limits are set at launch by each CLI's own flags and sandbox, with no hooks
+
+## Decision
+
+- No hooks. Lokkit installs no scripts in the user's Claude Code or Codex settings, and nothing runs per tool call.
+- Lokkit starts every agent, so it sets each agent's limits at launch through that CLI's own flags and sandbox. No outer sandbox wraps the agent.
+- **Discuss and Plan:** the agent works read-only in the project's main checkout. Temp folders stay writable. Any read-only command runs without allow-lists or prompts. Commands that write into the project fail.
+- **Build:** the agent writes only inside its own worktree ([ADR-0004](ADR-0004-builds-run-in-their-own-worktree.md)) and temp folders. The user approved the temp exception on 2026-12-09 ([invariant 3](../invariants.md)).
+- **No escalation:** no mode lets an agent run outside its sandbox or ask to.
+- Anything a CLI still asks permission for is answered by the user in the terminal.
+- **CLI updates** (user, 2026-12-09): Lokkit records the last verified version of each CLI and warns when the installed version differs. The user then re-runs the model-free check and a short session checklist (`spike/m0` until the app has its own).
+
+## Verified mechanism
+
+M0 verified this on 2026-12-09 with Claude Code 2.1.340 and Codex 0.172.0, and re-checked Codex on 0.175.0. Evidence is in the [M0 checklist][m0], cited by step; the launcher is `spike/m0/launch.mjs`.
+
+**Claude Code, every mode:**
+
+- `--settings <file>` with:
+  - `disableAllHooks: true`, which turns off user, project and plugin hooks (CD3, 2.0);
+  - `enabledPlugins` turning off built-in plugins that register tools at runtime (M0 found `cc-plugin-easel@builtin`);
+  - `sandbox: {enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false, filesystem: {…}}`.
+- `--strict-mcp-config --mcp-config <only Lokkit's server>` plus `--no-chrome`. Strict MCP alone kept Claude in Chrome and built-in plugin tools (F5, CDb1).
+- `--append-system-prompt <mode prompt>` (row 9).
+- Environment:
+  - `MCP_TOOL_TIMEOUT=86400000`;
+  - `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=86400000`, without which Claude moves `task_done` to the background after 120 s. It's undocumented (named in the 2.1.340 binary) (F7, CBb4).
+
+**Claude Code, Discuss and Plan** (CDb2–CDb8, CP1–CP4, CD9):
+
+- The session runs in the main checkout, with `filesystem.denyWrite: [<main checkout>]`. The sandbox's temp folder (`$TMPDIR`) stays writable.
+- `--permission-mode manual`, not `plan`. Lokkit's ported Plan workflow drives planning (user preference, 2026-12-09).
+- `--tools Read,Glob,Grep,Bash,WebFetch,WebSearch,Agent,TaskCreate,TaskGet,TaskList,TaskUpdate,TodoWrite,AskUserQuestion,ToolSearch`.
+- `--disallowedTools Edit Write NotebookEdit`, which also reaches subagents (CDb5).
+- `--allowedTools mcp__lokkit`.
+
+**Claude Code, Build** (CB1–CB3, CB5, CBb1–CBb5):
+
+- The session runs in the worktree, with `filesystem.allowWrite: [<worktree>]` and `denyWrite: [<main checkout>, <other worktrees>]`.
+- `--permission-mode dontAsk`.
+- `--allowedTools Edit(//<worktree>/**) Write(//<worktree>/**) NotebookEdit(//<worktree>/**) mcp__lokkit Bash`. Without `Bash`, `dontAsk` denied some sandboxed commands (F6).
+
+**Codex, every mode:**
+
+- `--disable hooks --disable plugins --disable apps --disable memories --disable multi_agent`.
+  - `hooks`: §1 row 5, 2.0.
+  - `memories` and `multi_agent`: the user's decision on 2026-12-09 (F1, F13). Both are parse-checked on 0.175.0; the live check is roadmap rows 25–26.
+- `-c mcp_servers.<name>.enabled=false` for each server in the user's config (§1 row 7).
+- `-c mcp_servers.codex_tui.command="/usr/bin/false" -c mcp_servers.codex_tui.enabled=false`. This claims the name of the TUI's built-in thread-and-worktree server, so the TUI doesn't start it. Neither `--disable tui_workspace` nor `--no-daemon` removed it (F11, 2.6b–2.6d).
+- `-c mcp_servers.lokkit.{command, args, tool_timeout_sec=86400, default_tools_approval_mode="approve"}`. Without the approval mode, `-a never` refuses Lokkit's tools (F10, XP3).
+- `-a never`, `-c developer_instructions=<mode prompt>` and `-C <dir>`.
+
+**Codex, Discuss and Plan** (XD4–XD7, XP1–XP3, 2.4b):
+
+- The session runs in the main checkout.
+- `-c permissions.lokkit_ro={extends=":read-only", filesystem={":tmpdir"="write", ":slash_tmp"="write"}} -c default_permissions="lokkit_ro"` replaces `--sandbox read-only`.
+  - Plain read-only denies temp too (F14).
+  - Codex refuses `--sandbox` together with `default_permissions`.
+  - With the profile, shell and `apply_patch` can write to `$TMPDIR` and `/tmp`, and not to the project.
+
+**Codex, Build** (XB3, XB4, XB8, §1 row 4, 2.6d):
+
+- `--sandbox workspace-write -C <worktree>`, with no extra writable roots.
+- `apply_patch` and the shell write to the worktree and `$TMPDIR`.
+- The main checkout, other worktrees, home and the worktree's git data are denied.
+
+## To verify
+
+Milestones are in the [roadmap](../../roadmap.md). M0's verdicts:
+
+- Claude: do sandbox settings passed with `--settings` apply in an interactive session? **Verified** (row 1; CDb6, CP3, CBb1).
+- Claude: do `--tools` / `--disallowedTools` remove Edit, Write and NotebookEdit? **Verified**, subagents included (row 2; CDb4, CDb5, CP2).
+- Claude: does `allowUnsandboxedCommands: false` hold? **Verified** (row 3; CDb7, CB5).
+- Codex: do `workspace-write` writable roots also confine `apply_patch`? What are the exact config key names? **Verified**: no extra keys are needed (row 4; XB3, XB4).
+- `pi-extensions` hooks stay out of Lokkit's sessions. **Verified, by another route:** `disableAllHooks` and `--disable hooks` turn off every hook source, so neither `--setting-sources` nor a separate `CODEX_HOME` is needed (row 5; 2.0, CD3, the canaries).
+
+Still open, each scheduled in the roadmap:
+
+- Codex: does `--disable memories` keep the background memories job from running tool calls for Lokkit sessions (F1)? → M2, row 25
+- Codex: does `--disable multi_agent` remove the agent-spawning tools in a live session (F13)? → M2, row 26
+- Claude: how can Discuss and Plan avoid prompts for sandboxed read-only commands (F4)? Options: `dontAsk` with a `Bash` rule, or plan mode. → M2, row 27
+- Claude: which plugins Lokkit turns off in general (Q5). → M2, row 28
+- Codex: what remains of `codex_tui` (`set_thread_title`, and any tools the agent can't list) (F11). → M2, row 29
+- Codex: the "1 warning" shown at startup with the shared background server. → M2, row 30
+
+If a check fails, record the new mechanism in a superseding ADR. The invariants don't change.
+
+## Why
+
+- The user found that hooks "slow down and limit discussing and planning" (`docs/interview-own-t3-code.md`, Working decisions). In `pi-extensions`, Codex's shell classifier denied `$(...)`, backticks, loops, redirects and globs; Claude's gated hook asked on every other tool; and every decision started a Node process.
+- Seatbelt sandboxes can't nest (`pi-extensions` trap K1), so each agent's own sandbox is configured instead of an outer one.
+- When the operating system blocks writes, any read-only command can run, including pipes and scripts.
+- M0 tried each route in live sessions, and each fallback replaced a route that failed there ([M0 checklist][m0], §6).
+
+## Affects
+
+Docs:
+
+- `docs/engineering/architecture.md`
+- `docs/engineering/invariants.md`
+- `docs/Overview.md`
+- `docs/roadmap.md`
+
+Code:
+
+- `spike/m0/launch.mjs` (dev-only spike, not shipped).
+
+## Consequences
+
+- Good: nothing sits in the tool-call path, so Discuss and Plan run without prompts for most reads, and no installer touches the user's agent settings.
+- Good: on both CLIs, every blocked write failed with no prompt and no escalation (M0 §4).
+- Bad/risk: agents started outside Lokkit aren't enforced.
+- Bad/risk: Claude's sandbox covers Bash only. Its file tools are held only by the tool list and deny rules.
+- Bad/risk: Discuss and Plan agents can read anything the user can read, and commands that write caches, builds or installs, including many test runs, fail in Plan.
+- Bad/risk: in Build, commands that write to home, such as package-manager caches, fail (CBb1, XB4).
+- Bad/risk: Lokkit sessions run without the user's MCP servers, Codex plugins, apps and memories, Claude in Chrome, and Claude's built-in tool plugins.
+- Bad/risk: Claude Code itself creates an empty `.claude/.cc-writes/` in the project during Discuss (F3). In `manual` mode it may ask about a read-only command, and its "don't ask again" writes the project's `.claude/settings.local.json` (F4). A "project unchanged" check can't rely on `git status` alone.
+- Bad/risk: some routes rest on behaviour that isn't documented:
+  - `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` (the backup is a long-poll done signal);
+  - Codex's refusal to start `codex_tui` when a configured server owns the name;
+  - `-c`, which Codex 0.175.0 marks deprecated (F15).
+- Bad/risk: `codex_tui.set_thread_title` still runs, renaming the session's own thread, and any other server-less tools can't be listed (F11).
+- Bad/risk: flag names and behaviour change between versions. For example, Codex 0.175.0 changed `/status` and deprecated `-c`. Lokkit warns on unverified versions, and the user re-checks.
+
+## Read when
+
+- launching an agent, changing its flags, or upgrading Claude Code or Codex
+- changing what Discuss, Plan or Build may write
+- adding anything that would run per tool call
+
+## Supersedes
+
+- No ADR. Replaces the pre-repo 2026-12-08 hook-based enforcement (`docs/Overview.md`, Earlier conclusions; `docs/software-spec.md` §5, §6.5, §6.9).
+- Replaces this ADR's earlier untested mechanism (`--permission-mode plan` and `acceptEdits` for Claude; `--sandbox read-only` and `-c` writable roots for Codex), as M0 found on 2026-12-09.
+
+[m0]: ../../../spike/m0/CHECKLIST.md
