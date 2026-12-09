@@ -1,4 +1,5 @@
 .DS_Store
+node_modules/
 
 # Personal Claude Code settings; never commit.
 .claude/settings.local.json

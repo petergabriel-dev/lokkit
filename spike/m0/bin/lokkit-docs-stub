@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Lokkit M0 spike: stand-in for the `lokkit docs` CLI (ADR-0009). Dev-only, never shipped.
 // check: read-only. update: writes one file under the cwd, so sandboxes can show whether it's allowed.
-// CommonJS on purpose: an extensionless file outside a package isn't treated as an ES module.
+// CommonJS on purpose: the repo root is "type": "module", so ./package.json marks this folder
+// CommonJS; otherwise Node would load this extensionless file as an ES module.
 'use strict';
 const { readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');

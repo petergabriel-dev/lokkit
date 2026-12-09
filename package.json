@@ -1,0 +1,21 @@
+{
+  "name": "lokkit",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Lokkit: Discuss, Plan and Build with your own Claude Code and Codex.",
+  "type": "module",
+  "bin": {
+    "lokkit": "src/cli/lokkit.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test 'src/**/*.test.ts' 'test/**/*.test.ts' 'spike/m0/**/*.test.mjs'",
+    "typecheck": "tsc"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}
