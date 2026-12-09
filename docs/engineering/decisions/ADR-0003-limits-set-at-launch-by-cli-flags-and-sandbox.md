@@ -25,11 +25,13 @@ readWhen: launching an agent or changing its flags; changing what Discuss, Plan 
 
 ## To verify
 
-- Claude: do sandbox settings passed with `--settings` apply in an interactive session?
-- Claude: do `--tools` / `--disallowedTools` remove Edit, Write and NotebookEdit?
-- Claude: does `allowUnsandboxedCommands: false` hold?
-- Codex: do `workspace-write` writable roots also confine `apply_patch`? What are the exact config key names?
-- `pi-extensions` hooks stay out of Lokkit's sessions while it remains installed: Claude through `--setting-sources` without `user`; Codex through a separate `CODEX_HOME`, which needs its own login.
+Milestones are in the [roadmap](../../roadmap.md).
+
+- Claude: do sandbox settings passed with `--settings` apply in an interactive session? → M0
+- Claude: do `--tools` / `--disallowedTools` remove Edit, Write and NotebookEdit? → M0
+- Claude: does `allowUnsandboxedCommands: false` hold? → M0
+- Codex: do `workspace-write` writable roots also confine `apply_patch`? What are the exact config key names? → M0
+- `pi-extensions` hooks stay out of Lokkit's sessions while it remains installed: Claude through `--setting-sources` without `user`; Codex through a separate `CODEX_HOME`, which needs its own login. → M0
 
 If a check fails, record the new mechanism in a superseding ADR. The invariants don't change.
 

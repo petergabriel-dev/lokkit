@@ -26,8 +26,10 @@ readWhen: changing a mode prompt, the plan template, docs-tag or frontend design
 
 ## To verify
 
-- How Codex can load Lokkit's skills without its app-server. No CLI flag or config key was found. A Lokkit-managed `CODEX_HOME` is an alternative, but it would need its own login.
-- The directory format `--plugin-dir` expects.
+Milestones are in the [roadmap](../../roadmap.md).
+
+- How Codex can load Lokkit's skills without its app-server. No CLI flag or config key was found. A Lokkit-managed `CODEX_HOME` is an alternative, but it would need its own login. → M5
+- The directory format `--plugin-dir` expects. → M5
 
 ## Why
 

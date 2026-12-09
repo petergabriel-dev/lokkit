@@ -50,15 +50,15 @@
 
 ### Open decisions
 
-- **(a) Where Lokkit's state lives:** a per-project `.lokkit/` folder, or the app's own data folder.
-- **(b) The channel from the MCP server to the app:** a Unix socket or watched files, within [invariant 7](invariants.md) and [ADR-0008](decisions/ADR-0008-no-network-listener.md).
-- **(c) Where notifications come from:** terminal bells and notification escape sequences, or Lokkit's own MCP calls.
-- **(d) How each agent gets the MCP server at launch:** Claude `--mcp-config` / `--strict-mcp-config`, Codex `-c`. To verify.
+- **(a) Where Lokkit's state lives:** a per-project `.lokkit/` folder, or the app's own data folder. → M3
+- **(b) The channel from the MCP server to the app:** a Unix socket or watched files, within [invariant 7](invariants.md) and [ADR-0008](decisions/ADR-0008-no-network-listener.md). → M3
+- **(c) Where notifications come from:** terminal bells and notification escape sequences, or Lokkit's own MCP calls. → M6
+- **(d) How each agent gets the MCP server at launch:** Claude `--mcp-config` / `--strict-mcp-config`, Codex `-c`. To verify. → M0
 
-**Prototype questions** are listed in each ADR's To verify section: [ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md#to-verify) (launch limits), [ADR-0005](decisions/ADR-0005-lokkit-commits-after-per-task-review.md#to-verify) (review wait and notifications), [ADR-0007](decisions/ADR-0007-workflow-content-and-skills.md#to-verify) (skills loading), and [ADR-0009](decisions/ADR-0009-engineering-docs-module-and-cli.md#to-verify) (the docs CLI inside the agents' sandboxes).
+**Prototype questions** are listed in each ADR's To verify section: [ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md#to-verify) (launch limits), [ADR-0005](decisions/ADR-0005-lokkit-commits-after-per-task-review.md#to-verify) (review wait and notifications), [ADR-0007](decisions/ADR-0007-workflow-content-and-skills.md#to-verify) (skills loading), [ADR-0009](decisions/ADR-0009-engineering-docs-module-and-cli.md#to-verify) (the docs CLI inside the agents' sandboxes), and [ADR-0010](decisions/ADR-0010-pi-docs-compatible-format.md#to-verify) (golden tests). The [roadmap](../roadmap.md) schedules each item, and each open or deferred item here, in a milestone.
 
 ### Deferred (not decided)
 
-- A cap of 3 parallel Builds per project.
-- A per-project setup command run when a Build worktree is created.
-- The UI stack. The draft spec's proposal of TypeScript, React, Vite and Electron Forge is not adopted.
+- A cap of 3 parallel Builds per project. → M6
+- A per-project setup command run when a Build worktree is created. → M6
+- The UI stack. The draft spec's proposal of TypeScript, React, Vite and Electron Forge is not adopted. → M2

@@ -20,8 +20,10 @@ readWhen: changing the docs manifest, pointer-block markers or the ADR index for
 
 ## To verify
 
-- Golden tests: Lokkit's and `pi-docs`' generators produce byte-identical indexes and pointer blocks on the same fixtures, including `pi-extensions`' 56 ADRs and this repository.
-- Each tool's check passes on a repository the other wrote.
+Milestones are in the [roadmap](../../roadmap.md).
+
+- Golden tests: Lokkit's and `pi-docs`' generators produce byte-identical indexes and pointer blocks on the same fixtures, including `pi-extensions`' 56 ADRs and this repository. → M1
+- Each tool's check passes on a repository the other wrote. → M1
 
 ## Why
 

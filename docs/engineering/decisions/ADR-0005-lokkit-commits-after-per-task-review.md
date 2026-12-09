@@ -18,9 +18,11 @@ readWhen: changing the per-task review loop, commits, ticks or the task-done sig
 
 ## To verify
 
-- Can the agent's done-signal call block until the review finishes, given each CLI's MCP timeouts? If not, the agent needs another way to wait. Commit safety no longer depends on this, because of the match check above; it decides only how the agent waits.
-- A review-match test: a change to the worktree after the review is prepared shows the review again, with no commit.
-- How a waiting agent reaches the user as a notification: terminal bells or notification escape sequences, or Lokkit's own MCP calls.
+Milestones are in the [roadmap](../../roadmap.md).
+
+- Can the agent's done-signal call block until the review finishes, given each CLI's MCP timeouts? If not, the agent needs another way to wait. Commit safety no longer depends on this, because of the match check above; it decides only how the agent waits. → M0
+- A review-match test: a change to the worktree after the review is prepared shows the review again, with no commit. → M4
+- How a waiting agent reaches the user as a notification: terminal bells or notification escape sequences, or Lokkit's own MCP calls. → M6
 
 ## Why
 

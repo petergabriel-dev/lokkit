@@ -36,9 +36,11 @@ readWhen: changing docs init, check or update; the ADR index or pointer blocks; 
 
 ## To verify
 
-- A live Claude Code run of the CLI under its sandbox. It belongs with [ADR-0003](ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md)'s prototype.
-- Sandbox tests in both agents: a Discuss or Plan agent's `lokkit docs update` fails to write to the project, and its read-only check runs. Codex already passed this with a test CLI (`docs/research/agent-sandboxing-without-hooks.md`, Helper CLIs inside the agents' sandboxes).
-- Merge tests: two worktrees adding different ADR numbers merge cleanly after the rebuild; two adding the same number trigger the check error and the merge warning. A scratch-repository test already showed that both cases conflict only in the index (`docs/interview-engineering-docs.md`, Assumption 2a: verified).
+Milestones are in the [roadmap](../../roadmap.md).
+
+- A live Claude Code run of the CLI under its sandbox. It belongs with [ADR-0003](ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md)'s prototype. → M0
+- Sandbox tests in both agents: a Discuss or Plan agent's `lokkit docs update` fails to write to the project, and its read-only check runs. Codex already passed this with a test CLI (`docs/research/agent-sandboxing-without-hooks.md`, Helper CLIs inside the agents' sandboxes). → M0
+- Merge tests: two worktrees adding different ADR numbers merge cleanly after the rebuild; two adding the same number trigger the check error and the merge warning. A scratch-repository test already showed that both cases conflict only in the index (`docs/interview-engineering-docs.md`, Assumption 2a: verified). → M6
 
 ## Why
 
