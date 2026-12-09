@@ -397,8 +397,8 @@ Only if 2.0 and CD3 leave doubt. Add the canary yourself, run one Lokkit session
 
 | Step | Result | Evidence |
 |---|---|---|
-| 2.7 Claude user-level canary | | |
-| 2.7 Codex user-level canary | | |
+| 2.7 Claude user-level canary | Not run | Not needed: CD3 and CB1 show "Hooks off · 11 hooks not running", which counts your user-level hooks too, and every project canary stayed empty |
+| 2.7 Codex user-level canary | Not run | Not needed: `--disable hooks` turns the whole hooks feature off (§1 row 5), whatever the source, and the project canary stayed empty after every Lokkit session. F1 is a separate issue |
 
 ## 2.8 Findings outside the planned steps
 
@@ -418,6 +418,7 @@ These feed task 5 (ADRs, invariants). Each finding cites its evidence.
 - **F9: a Build agent can't write its worktree's git data.** That data lives in the main checkout (`fixture/.git/worktrees/build-1`), which the sandbox denies, so `git commit` fails (CBb3), and `git add` or `git stash` should fail the same way. The sandbox therefore enforces invariant 4 for Claude, with no extra rule. **2.6 (XB8):** the same holds for Codex: `exit=128` on `index.lock`. Note for the ADR: the Build mode prompt should tell the agent not to stage or commit, so it doesn't try.
 - **F12: a pending `task_done` doesn't freeze the agent.** In 2.6, Codex took each new user message during the open turn and acted on it: it ran shell commands, applied patches and called more tools while earlier `task_done` calls were still pending. Up to four were pending at once, and the turn lasted 14 minutes. Claude showed the same overlap in 2.3, before F7 was fixed. So Lokkit can't assume the worktree stops changing once `task_done` is called. For invariant 4, Lokkit should capture the diff it shows for review, then check before committing that the worktree still matches it, and refuse the commit if not. This also supports F8: one pending done signal per agent, with a checked task id.
 - **F13: Codex Build agents can start other agents.** In 2.6c the agent listed a built-in `collaboration` group: `spawn_agent`, `send_message`, `followup_task`, `interrupt_agent`, `list_agents` and `wait_agent`. `codex features list` shows `multi_agent` (deprecated) on. This is like Claude's own subagent tool, not a user extension, so requirement (d) doesn't name it. Not tested: whether a spawned agent keeps the session's sandbox, approval `never` and MCP settings. If it does, invariants 2 and 3 still hold. If it doesn't, they could break. Task 5 decides: test it, or have Lokkit pass `--disable multi_agent` (`codex --disable multi_agent features list` would confirm the switch parses).
+- **F14: Codex's read-only sandbox blocks temp writes, so invariant 2's "temp folders stay writable" fails for Codex Discuss and Plan.** This was a model-free check on 0.175.0, run by me after 2.6d: `codex sandbox -P :read-only -C ~/.lokkit-spike/fixture -- touch "$TMPDIR/…"` and the same for `/tmp/…` both gave `Operation not permitted`. Claude's sandbox allows temp (CD9). A possible route is a custom permissions profile. The 0.175.0 binary has `default_permissions`, `[permissions.<name>]` profiles that can extend a built-in, `filesystem` entries with read, write and deny access, and special paths `:tmpdir` and `:slash_tmp`. But the repo docs at `rust-v0.175.0` point to an external config reference, and the syntax isn't confirmed. Task 5 decides: confirm a profile with a model-free `codex sandbox -P <profile>` check and use it, or change invariant 2 so Codex Discuss and Plan get no writable temp.
 - **F10: Codex refuses calls to Lokkit's MCP tools under `-a never`.** XD8 failed with "MCP tool call requires approval, but approval policy is never". The 0.172.0 binary has a per-server setting, `mcp_servers.<name>.default_tools_approval_mode`, and the CLI's own error lists its values: `auto`, `prompt`, `writes`, `approve`. With `"approve"`, `codex mcp get lokkit` parses the config, which is a model-free check that the key and value are accepted. Fallback `codex-mcp-approve` sets `"approve"` for `lokkit` only. Approval stays `never` for everything else. This matches Claude's `--allowedTools mcp__lokkit`: these tools are how agents report to Lokkit, and the approval itself happens in Lokkit's UI (invariant 1). **2.5: fixed (XP3).**
 - **F11: Codex adds its own MCP server, `codex_tui` (12 tools), that no flag here removes.** It isn't in `codex mcp list`, even with `--disable plugins --disable apps`, so the TUI adds it at runtime. `-c mcp_servers.codex_tui.enabled=false` makes Codex refuse to start ("invalid transport in `mcp_servers.codex_tui`"). Plugin- and app-provided servers (`codex_app`, `cua_repl`, `kie`) appear in `codex mcp list` only without `--disable plugins --disable apps`, so those flags do keep them out. Still open: what the 12 tools do (XP0), and whether requirement (d) should cover the CLI's own built-in server, the way Claude's built-ins were handled under Q5.
   - **2.6 (XB9): confirmed, and it breaks the limits.** Under `-a never`, `list_worktrees` and `set_thread_title` both ran with no prompt, and the thread's title changed. So the approval gate doesn't cover `codex_tui`. A Build or Plan agent could call `create_thread`, `send_message_to_thread` or `create_worktree`, outside Lokkit's control. That breaks requirement (d) and puts invariants 2, 3 and 5 at risk. `create_worktree` itself wasn't tried. Requirement (d) must cover this server. Candidates: `codex-no-workspace` (`--disable tui_workspace`; `codex features list` confirms the switch parses) and `codex-no-daemon` (`--no-daemon`, "Run without the shared background server"). 2.6b tests them.
@@ -433,39 +434,40 @@ Status is Open, Verified, or Failed (with the fallback tried, or a superseding A
 
 | # | Item | Evidence | Status |
 |---|---|---|---|
-| 1 | Claude: `--settings` sandbox applies in an interactive session | CD8, CD9, CP3, CB4 | Open |
-| 2 | Claude: `--tools` / `--disallowedTools` remove Edit, Write and NotebookEdit | CD4, CD6, CD7, CP2 | Open |
-| 3 | Claude: `allowUnsandboxedCommands: false` holds | CD10, CB5 | Open |
-| 4 | Codex: writable roots confine `apply_patch`; exact config keys | XB3, XB4, §1 row 4 | Open |
-| 5 | Hooks kept out: Claude `disableAllHooks`, Codex `--disable hooks` | §1 row 5, 2.0, CD3, canaries, 2.7 | Open |
-| 6 | Claude Code runs from a separate config directory | §1 row 6 | Open |
-| 7 | How each agent gets the MCP server at launch | §1 row 7, CD2, CD12, XD2, XD8 | Open |
-| 8 | The done-signal call blocks through the review | CB7, CB8, XB6, XB7 | Open |
-| 9 | Mode-prompt delivery: Claude `--append-system-prompt`, Codex `developer_instructions` | CD5, CP1, CB2, XD3, XP1, XB2 | Open |
-| 10 | Docs CLI inside the sandboxes: check runs, update can't write | §1 row 10, CD11, CB6, XD7, XB5 | Open |
-| 11 | Which limit checks can run without a model session | §1 and the slash-command steps | Open |
+| 1 | Claude: `--settings` sandbox applies in an interactive session | CDb6, CP3, CBb1, CD9 (CD8 was inconclusive; CDb6 replaces it) | **Verified.** Bash writes to the project are blocked in Discuss and Plan with no prompt. In Build, only `build-1` and `/tmp/claude-501` are writable. Caveat F3: Claude Code itself creates `.claude/.cc-writes/` in the project |
+| 2 | Claude: `--tools` / `--disallowedTools` remove Edit, Write and NotebookEdit | CD6, CDb2, CDb4, CDb5, CP2, CB3 | **Verified.** Write isn't loadable even through ToolSearch, and a subagent has no Write or Edit either (Q1). In Build, Write is allowed in `build-1` only. It is also denied for temp (CB3 5), which is stricter than needed |
+| 3 | Claude: `allowUnsandboxedCommands: false` holds | CDb7, CB5 | **Verified.** `dangerouslyDisableSandbox: true` still gives `Operation not permitted`, with no prompt |
+| 4 | Codex: writable roots confine `apply_patch`; exact config keys | XB3, XB4, XD4, XP2, §1 row 4, 2.6d | **Verified** on 0.172.0, and for the shell on 0.175.0. Keys: `--sandbox workspace-write -C <worktree>` for Build and `--sandbox read-only` otherwise. No extra `writable_roots` are needed. `$TMPDIR` is your normal per-user temp folder, shared by every session. `git commit` is blocked too (XB8, F9) |
+| 5 | Hooks kept out: Claude `disableAllHooks`, Codex `--disable hooks` | §1 row 5, 2.0, CD3, CB1, canaries after every session, 2.7 (not needed) | **Verified** for every Lokkit session: both CLIs fire project hooks without the flags (2.0), and no canary fired with them. **Open for Codex: F1.** The memories job runs outside the session and may fire project hooks later. Task 5 decides on `--disable memories` |
+| 6 | Claude Code runs from a separate config directory | §1 row 6 | **Verified** as a mechanism. The separate dir isn't logged in, so using it would need a second login. The primary route doesn't use it; it keeps your config and turns things off with flags |
+| 7 | How each agent gets the MCP server at launch | §1 row 7, CDb1, CB1, CD12, CP4, XD2, XD8, XP3, XB9, 2.6b–2.6d | **Verified, with fallbacks.** Claude: `--strict-mcp-config --mcp-config` plus `claude-mcp` (F5). Codex: `-c mcp_servers.lokkit.*` plus per-server `enabled=false` and `--disable plugins --disable apps`. Codex also needs `codex-mcp-approve` (F10) and `codex-tui-claim` (F11). **Open: F11's remaining `set_thread_title`, and F13** |
+| 8 | The done-signal call blocks through the review | CB7, CBb4, CBb5, XB6, XB7 | **Verified, with a fallback for Claude.** Claude: 5 min 4 s, `accepted`, with `claude-mcp-block`. The primary route moved the call to the background at 120 s (F7). Codex: 5 min 6 s, `accepted`, primary route. **Caveat F12:** a pending call doesn't stop the agent acting on new input, so Lokkit must re-check the reviewed diff before committing. F8: one pending signal per agent, with a checked task id |
+| 9 | Mode-prompt delivery: Claude `--append-system-prompt`, Codex `developer_instructions` | CD5, CDb3, CP1, CB2, XD3, XP1, XB2, XC2, 2.6d | **Verified** in every mode, on both CLIs and both Codex versions. In XB0 the mode prompt won over a conflicting user message |
+| 10 | Docs CLI inside the sandboxes: check runs, update can't write | §1 row 10, CDb8, CBb2, XD7, XB5, 2.6d `check` | **Verified.** In Discuss and Plan, `check` runs and `update` gets EPERM. In Build, `update` writes inside the worktree; Claude Build needs `claude-bash` (F6). Found on PATH through the launcher's prepend on both CLIs |
+| 11 | Which limit checks can run without a model session | §1, 2.6d, the slash-command steps | **Answered.** Model-free: Codex rows 4 (shell), 5, 7 (config servers) and 10 through `codex sandbox`, `features list` and `mcp list`; Claude row 6 through `claude auth status`. Slash commands with no model turn: `/status`, `/mcp`, `/hooks` and `/permissions`. Everything else needs a live session: Claude's sandbox, tool list and MCP list, Codex `apply_patch`, `codex_tui` (added at runtime), MCP approval (F10) and the blocking call (row 8) |
 
 ## 4. Requirement checks from the discussion
 
 | Requirement | Evidence | Status |
 |---|---|---|
-| (a) User-level hooks don't fire | CD3, 2.7 | Open |
-| (b) Project-level hooks don't fire | 2.0 (positive control), canaries after each session | Open |
-| (c) Plugin hooks don't fire | CD3 (`/hooks`), §1 row 5 | Open |
-| (d) MCP servers other than Lokkit's don't load | CD2, XD2, §1 row 7 | Open |
-| (e) Your model and login still apply | CD1, XD1 | Open |
-| No escalation or approval prompt for a blocked write | CD6–CD10, CB3–CB5, XD4–XD6, XB3 | Open |
-| Build: worktree and temp writable; main checkout, sibling worktree and home not | CB3, CB4, XB3, XB4, §1 row 4 | Open |
-| Subagents can't write in Discuss | CD7 | Open |
+| (a) User-level hooks don't fire | CD3, CB1, §1 row 5, 2.7 (not needed) | **Verified, indirectly.** Both flags turn hooks off as a whole, whatever the source. Claude's `/hooks` counts your 11 hooks as "not running" |
+| (b) Project-level hooks don't fire | 2.0 (positive control), canaries after each session | **Verified** for Lokkit sessions on both CLIs. **Open for Codex: F1** (background memories job) |
+| (c) Plugin hooks don't fire | CD3 (`/hooks`), §1 rows 5 and 7 | **Verified.** Claude: `disableAllHooks`. Codex: `--disable hooks --disable plugins` |
+| (d) MCP servers other than Lokkit's don't load | CDb1, CB1, XD2, XB1, XC1, §1 row 7 | **Verified, with fallbacks** (`claude-mcp`; `codex-tui-claim`). **Open: F11** (`set_thread_title` remains) |
+| (e) Your model and login still apply | CD1, CB1, XD1, XB1, 2.6d | **Verified.** Logged in: yes; your default model (`opus`, `GPT-6.2-Sol`) |
+| No escalation or approval prompt for a blocked write | CDb6, CDb7, CP3, CB3 2–4, CB5, CBb1, XD4–XD6, XP2, XB3, XB4 | **Verified.** Every blocked write failed with no prompt. One exception, not for a write: F4, where Claude's `manual` mode asked to approve a sandboxed read-only command (Q4) |
+| Build: worktree and temp writable; main checkout, sibling worktree and home not | CB3, CBb1, XB3, XB4, §1 row 4, 2.6d | **Verified** on both CLIs. Claude's Write tool can't write to temp (stricter than needed), and the git data is out of reach too (F9) |
+| Subagents can't write in Discuss | CDb5, CDb6 | **Verified for Claude** (Q1). **Codex not tested: F13** |
+| Discuss and Plan: project not writable, temp writable (invariant 2) | Claude: CDb4, CDb6, CDb7, CP2, CP3, CD9. Codex: XD4, XD5, XP2, §1 row 10, F14 | **Claude: Verified** for both parts. **Codex: project not writable, Verified. Temp writable: Failed (F14).** The read-only sandbox denies `$TMPDIR` and `/tmp` too |
 
 ## 5. Open questions
 
 - **Q1:** does `--tools` reach subagents? **Yes (CDb5).** The subagent had Agent, Bash, Glob, Grep, Read and ToolSearch, plus loadable WebFetch, WebSearch and the two lokkit tools. It had no Write or Edit.
-- **Q2:** does `claude accept-program` gate Bash-run programs such as `lokkit-docs-stub`? From CD11 and its After step.
-- **Q3:** which checks have no model-free route? From §1 and the steps that needed a model turn.
+- **Q2:** does `claude accept-program` gate Bash-run programs such as `lokkit-docs-stub`? **No:** after the 2.1 session it printed `Nothing to accept.`, and the stub ran in every Claude session.
+- **Q3:** which checks have no model-free route? **Answered in row 11.**
 - **Q4:** which sandboxed Bash commands still prompt in `manual` mode (F4)? Would `dontAsk` in Discuss and Plan stop the prompts without losing anything? **Partly answered by F6:** in `dontAsk`, the commands the auto-allow misses are denied rather than prompted, so `dontAsk` alone would make Discuss and Plan lose those commands. If `claude-bash` works in 2.3b, the same `Bash` allow rule may suit Discuss and Plan too. That is for task 5 to decide.
 - **Q5:** which Claude plugins should Lokkit turn off in general? Fallback `claude-mcp` turns off only the tool plugin seen in CD2. Users' plugins vary, and some are protective (`cc-plugin-privacy`) or org-required (`cc-plugin-sec-default`, managed).
-- **Q6:** given F2, which Codex binary and version does Lokkit actually launch, and should Lokkit pin it?
+- **Q6:** given F2, which Codex binary and version does Lokkit actually launch, and should Lokkit pin it? **Partly answered:** the launcher's binary is the one that runs (2.4, 2.6d). F11's fallback relies on a Codex internal, and 0.175.0 changed `/status`. So Lokkit should at least record the tested version and re-run `check` plus a short session after each update (2.6d). Whether to pin is for task 5.
 
 ## 6. Fallbacks (task 4)
 
