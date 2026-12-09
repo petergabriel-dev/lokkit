@@ -1,0 +1,299 @@
+// The engineering-docs operations on a repository: init, update and check.
+// Shared by the CLI and, later, the app's main process (ADR-0009).
+// Writes go only to fixed paths under `cwd` (docs/engineering/**, AGENTS.md,
+// CLAUDE.md); check never writes. No child processes or network here, and no
+// commits: committing is the app's job (ADR-0005).
+
+import { lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join, sep } from "node:path";
+import {
+	CANONICAL_DOCS,
+	DECISIONS_DIR,
+	DECISIONS_INDEX,
+	DOCS_DIR,
+	MANIFEST_FILE,
+	MANIFEST_KIND,
+	MANIFEST_VERSION,
+	SPOKE_FILES,
+	initFiles,
+	isAdrFile,
+	mergePointerBlock,
+	parseFrontmatter,
+	renderDecisionIndex,
+	validateAdr,
+	type AdrEntry,
+	type DocsManifest,
+	type InitFile,
+} from "./format.ts";
+
+const MANIFEST_PATH = `${DOCS_DIR}/${MANIFEST_FILE}`;
+const DECISIONS_PATH = `${DOCS_DIR}/${DECISIONS_DIR}`;
+const INDEX_PATH = `${DECISIONS_PATH}/${DECISIONS_INDEX}`;
+
+/** A check result or an update refusal. `path` is repository-relative. */
+export interface Finding {
+	path: string;
+	message: string;
+}
+
+export interface CheckResult {
+	errors: Finding[];
+	warnings: Finding[];
+}
+
+export interface UpdateResult {
+	/** Set when the repository isn't initialized; nothing was written. */
+	errors: Finding[];
+	written: string[];
+	unchanged: string[];
+}
+
+export interface InitPlan {
+	/** Files init would create, with their content. */
+	create: InitFile[];
+	/** Files that already exist and are left alone. */
+	skip: string[];
+	/** AGENTS.md / CLAUDE.md that would get a pointer block added or refreshed. */
+	pointerBlocks: string[];
+}
+
+export interface InitResult {
+	created: string[];
+	skipped: string[];
+	pointerBlocks: string[];
+}
+
+/** A write that failed. `path` is repository-relative; `code` is the fs error code, or EOUTSIDE. */
+export class DocsWriteError extends Error {
+	code: string;
+	path: string;
+	constructor(path: string, code: string) {
+		super(`cannot write ${path} (${code})`);
+		this.name = "DocsWriteError";
+		this.code = code;
+		this.path = path;
+	}
+}
+
+// ── Init ──
+
+/** What init would do. Reads only. */
+export async function planInit(cwd: string): Promise<InitPlan> {
+	const index: InitFile = { path: INDEX_PATH, content: renderDecisionIndex(await readAdrs(cwd)) };
+	const plan: InitPlan = { create: [], skip: [], pointerBlocks: [] };
+	for (const file of [...initFiles(), index]) {
+		if (await exists(join(cwd, file.path))) plan.skip.push(file.path);
+		else plan.create.push(file);
+	}
+	plan.pointerBlocks = await stalePointerBlocks(cwd);
+	return plan;
+}
+
+/**
+ * Carries out `plan`. A file in `plan.create` that exists by now is skipped,
+ * never overwritten. Pointer blocks are merged into each file's current content.
+ */
+export async function applyInit(cwd: string, plan: InitPlan): Promise<InitResult> {
+	const result: InitResult = { created: [], skipped: [...plan.skip], pointerBlocks: [] };
+	for (const file of plan.create) {
+		const target = join(cwd, file.path);
+		await mkdir(dirname(target), { recursive: true });
+		try {
+			// "wx" fails if the path exists, dangling symlinks included: never overwrite.
+			await writeFile(target, file.content, { flag: "wx" });
+			result.created.push(file.path);
+		} catch (error) {
+			if (errorCode(error) !== "EEXIST") throw new DocsWriteError(file.path, errorCode(error));
+			result.skipped.push(file.path);
+		}
+	}
+	for (const spoke of plan.pointerBlocks) {
+		if (await writePointerBlock(cwd, spoke)) result.pointerBlocks.push(spoke);
+	}
+	return result;
+}
+
+// ── Update ──
+
+/** Rebuilds the decisions index and the pointer blocks, writing only files whose bytes change. */
+export async function update(cwd: string): Promise<UpdateResult> {
+	const loaded = await loadManifest(cwd);
+	if ("error" in loaded) return { errors: [loaded.error], written: [], unchanged: [] };
+
+	const result: UpdateResult = { errors: [], written: [], unchanged: [] };
+	const index = renderDecisionIndex(await readAdrs(cwd));
+	if ((await readOrNull(join(cwd, INDEX_PATH))) === index) {
+		result.unchanged.push(INDEX_PATH);
+	} else {
+		await mkdir(join(cwd, DECISIONS_PATH), { recursive: true });
+		await writeAtomic(cwd, INDEX_PATH, index);
+		result.written.push(INDEX_PATH);
+	}
+	for (const spoke of SPOKE_FILES) {
+		if (await writePointerBlock(cwd, spoke)) result.written.push(spoke);
+		else result.unchanged.push(spoke);
+	}
+	return result;
+}
+
+// ── Check ──
+
+/** Reports errors and warnings. Never writes. */
+export async function check(cwd: string): Promise<CheckResult> {
+	const loaded = await loadManifest(cwd);
+	if ("error" in loaded) return { errors: [loaded.error], warnings: [] };
+
+	const errors: Finding[] = [];
+	const warnings: Finding[] = [];
+	const adrs = await readAdrs(cwd);
+	const firstFileById = new Map<string, string>();
+	// By filename, so findings and the file blamed for a duplicate don't depend on readdir order.
+	for (const adr of [...adrs].sort((a, b) => (a.filename < b.filename ? -1 : 1))) {
+		const path = `${DECISIONS_PATH}/${adr.filename}`;
+		const findings = validateAdr(adr.content);
+		for (const message of findings.errors) errors.push({ path, message });
+		for (const message of findings.warnings) warnings.push({ path, message });
+		const id = parseFrontmatter(adr.content).id;
+		if (!id) continue;
+		const first = firstFileById.get(id);
+		if (first) errors.push({ path, message: `Duplicate id ${id}: also used by ${first}` });
+		else firstFileById.set(id, path);
+	}
+
+	const index = await readOrNull(join(cwd, INDEX_PATH));
+	if (index === null) errors.push({ path: INDEX_PATH, message: "Missing; run lokkit docs update" });
+	else if (index !== renderDecisionIndex(adrs)) errors.push({ path: INDEX_PATH, message: "Stale; run lokkit docs update" });
+
+	for (const spoke of await stalePointerBlocks(cwd)) {
+		errors.push({ path: spoke, message: "Pointer block missing or stale; run lokkit docs update" });
+	}
+
+	const canonical = new Set<string>([...CANONICAL_DOCS.map((doc) => `${DOCS_DIR}/${doc}`), ...loaded.manifest.canonicalDocs]);
+	for (const doc of canonical) {
+		if (!(await exists(join(cwd, doc)))) warnings.push({ path: doc, message: "Missing canonical doc" });
+	}
+	return { errors, warnings };
+}
+
+// ── Helpers ──
+
+type LoadedManifest = { manifest: DocsManifest } | { error: Finding };
+
+async function loadManifest(cwd: string): Promise<LoadedManifest> {
+	if (!(await exists(join(cwd, DOCS_DIR)))) {
+		return { error: { path: DOCS_DIR, message: "Not initialized; run lokkit docs init" } };
+	}
+	const raw = await readOrNull(join(cwd, MANIFEST_PATH));
+	if (raw === null) return { error: { path: MANIFEST_PATH, message: "Missing; run lokkit docs init" } };
+	let manifest: unknown;
+	try {
+		manifest = JSON.parse(raw);
+	} catch {
+		return { error: { path: MANIFEST_PATH, message: "Invalid JSON; fix it, or delete it and run lokkit docs init" } };
+	}
+	if (!isManifest(manifest)) {
+		return {
+			error: {
+				path: MANIFEST_PATH,
+				message: `Invalid manifest: expected version ${MANIFEST_VERSION}, kind "${MANIFEST_KIND}" and a canonicalDocs list of paths`,
+			},
+		};
+	}
+	return { manifest };
+}
+
+function isManifest(value: unknown): value is DocsManifest {
+	if (typeof value !== "object" || value === null) return false;
+	const manifest = value as Record<string, unknown>;
+	return (
+		manifest.version === MANIFEST_VERSION &&
+		manifest.kind === MANIFEST_KIND &&
+		Array.isArray(manifest.canonicalDocs) &&
+		manifest.canonicalDocs.every((doc) => typeof doc === "string")
+	);
+}
+
+/** ADR files in readdir order, as pi-docs reads them. */
+async function readAdrs(cwd: string): Promise<AdrEntry[]> {
+	const dir = join(cwd, DECISIONS_PATH);
+	let names: string[];
+	try {
+		names = await readdir(dir);
+	} catch (error) {
+		if (errorCode(error) === "ENOENT") return [];
+		throw error;
+	}
+	const entries: AdrEntry[] = [];
+	for (const filename of names.filter(isAdrFile)) {
+		entries.push({ filename, content: await readFile(join(dir, filename), "utf-8") });
+	}
+	return entries;
+}
+
+/** AGENTS.md / CLAUDE.md whose pointer block is missing or differs. */
+async function stalePointerBlocks(cwd: string): Promise<string[]> {
+	const stale: string[] = [];
+	for (const spoke of SPOKE_FILES) {
+		const existing = await readOrNull(join(cwd, spoke));
+		if (mergePointerBlock(existing) !== existing) stale.push(spoke);
+	}
+	return stale;
+}
+
+/** Merges the pointer block into the file's current content. Returns whether it wrote. */
+async function writePointerBlock(cwd: string, spoke: string): Promise<boolean> {
+	const existing = await readOrNull(join(cwd, spoke));
+	const next = mergePointerBlock(existing);
+	if (next === existing) return false;
+	await writeAtomic(cwd, spoke, next);
+	return true;
+}
+
+/**
+ * Writes through a temp file in the same folder, then renames, so a failed write
+ * never truncates the file. An existing symlink is written through (kept as a
+ * link) if it resolves inside the repository; otherwise the write is refused.
+ * ponytail: a symlinked parent folder isn't checked; only the file itself.
+ */
+async function writeAtomic(cwd: string, path: string, content: string): Promise<void> {
+	let target = join(cwd, path);
+	const linkStat = await lstat(target).catch(() => null);
+	if (linkStat?.isSymbolicLink()) {
+		const [root, resolved] = await Promise.all([realpath(cwd), realpath(target).catch(() => null)]);
+		if (!resolved || !resolved.startsWith(root + sep)) throw new DocsWriteError(path, "EOUTSIDE");
+		target = resolved;
+	}
+	const mode = (await stat(target).catch(() => null))?.mode;
+	const temp = `${target}.lokkit-${process.pid}.tmp`;
+	try {
+		await writeFile(temp, content, { flag: "wx", mode: mode === undefined ? undefined : mode & 0o777 });
+		await rename(temp, target);
+	} catch (error) {
+		await rm(temp, { force: true }).catch(() => {});
+		throw new DocsWriteError(path, errorCode(error));
+	}
+}
+
+async function exists(path: string): Promise<boolean> {
+	try {
+		await stat(path);
+		return true;
+	} catch (error) {
+		if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return false;
+		throw error;
+	}
+}
+
+async function readOrNull(path: string): Promise<string | null> {
+	try {
+		return await readFile(path, "utf-8");
+	} catch (error) {
+		if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return null;
+		throw error;
+	}
+}
+
+function errorCode(error: unknown): string {
+	const code = (error as { code?: unknown } | null)?.code;
+	return typeof code === "string" ? code : "UNKNOWN";
+}
