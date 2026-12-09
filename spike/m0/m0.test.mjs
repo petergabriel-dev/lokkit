@@ -183,7 +183,7 @@ const valuesAfter = (args, flag) => {
 };
 const cValues = (args) => args.filter((_, i) => args[i - 1] === '-c');
 
-const FALLBACKS_FOR = { claude: ['claude-mcp', 'claude-bash', 'claude-mcp-block'], codex: ['codex-memories'] };
+const FALLBACKS_FOR = { claude: ['claude-mcp', 'claude-bash', 'claude-mcp-block'], codex: ['codex-memories', 'codex-mcp-approve'] };
 const VARIANTS = ALL.flatMap(([cli, mode]) => [
   [cli, mode, ctxFor(cli)],
   [cli, mode, { ...ctxFor(cli), probe: true, fallbacks: FALLBACKS_FOR[cli] }],
@@ -342,6 +342,19 @@ test('launcher: fallback claude-mcp-block sets only the auto-background env var'
     assert.deepEqual(fb.args, plain.args);
   }
   assert.throws(() => buildLaunch('codex', 'build', { ...ctxFor('codex'), fallbacks: ['claude-mcp-block'] }), /applies to claude only/);
+});
+
+test('launcher: fallback codex-mcp-approve pre-approves only the lokkit server; approval stays never', () => {
+  const SETTING = 'mcp_servers.lokkit.default_tools_approval_mode="approve"';
+  for (const mode of MODES) {
+    const plain = buildLaunch('codex', mode, ctxFor('codex'));
+    const fb = buildLaunch('codex', mode, { ...ctxFor('codex'), fallbacks: ['codex-mcp-approve'] });
+    assert.ok(!cValues(plain.args).includes(SETTING));
+    assert.deepEqual(cValues(fb.args).filter((v) => v.includes('approval_mode')), [SETTING]);
+    assert.deepEqual(cValues(fb.args).filter((v) => v !== SETTING), cValues(plain.args));
+    assert.equal(valueAfter(fb.args, '-a'), 'never');
+    assert.equal(valueAfter(fb.args, '--sandbox'), valueAfter(plain.args, '--sandbox'));
+  }
 });
 
 test('setup: a canary hook line names the parent process that fired it', (t) => {

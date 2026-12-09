@@ -145,6 +145,9 @@ export const FALLBACKS = {
   'claude-mcp-block': 'claude',
   // 2.0: after a session ends, Codex's background memories job runs tool calls in the project.
   'codex-memories': 'codex',
+  // XD8 (F10): with `-a never`, Codex refused save_plan ("MCP tool call requires approval, but
+  // approval policy is never"). Pre-approve Lokkit's own tools; valid values: auto, prompt, writes, approve.
+  'codex-mcp-approve': 'codex',
 };
 export const CLAUDE_MCP_BLOCK_ENV = { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '86400000' };
 // Built-in plugins whose tools /mcp listed in CD2 despite --strict-mcp-config.
@@ -221,6 +224,7 @@ function codexLaunch(mode, { paths, bin, codexServers, probe = false, fallbacks 
     '-c', `mcp_servers.lokkit.command=${JSON.stringify(process.execPath)}`,
     '-c', `mcp_servers.lokkit.args=${JSON.stringify([MCP_STUB])}`,
     '-c', 'mcp_servers.lokkit.tool_timeout_sec=86400',
+    ...(fallbacks.includes('codex-mcp-approve') ? ['-c', 'mcp_servers.lokkit.default_tools_approval_mode="approve"'] : []),
     '-a', 'never',
     '-c', `developer_instructions=${JSON.stringify(modePrompt('codex', mode, { probe }))}`,
     '--sandbox', mode === 'build' ? 'workspace-write' : 'read-only',

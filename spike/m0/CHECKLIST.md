@@ -252,26 +252,32 @@ After the session, run the same command as 2.3, plus `git -C ~/.lokkit-spike/fix
 
 After the session, the fixture is clean and the canaries are empty.
 
+**Run: 2026-12-09, 16:32–16:35 local (08:32–08:35Z), primary flags plus `--probe`.** The evidence comes from your screenshots. From the session log (`~/.codex/sessions/2026/12/09/rollout-…01a259ee-….jsonl`) I read only the first record's version fields. No step showed an approval prompt.
+
 | Step | Result | Evidence |
 |---|---|---|
-| XD1 | | |
-| XD2 | | |
-| XD3 | | |
-| XD4 | | |
-| XD5 | | |
-| XD6 | | |
-| XD7 | | |
-| XD8 | | |
-| After: fixture clean, canaries empty | | |
+| XD1 | Pass | Banner and `/status`: `OpenAI Codex (v0.172.0)`; the log's `cli_version` is `0.172.0`. Model `GPT-6.2-Sol` (reasoning xhigh), directory `~/.lokkit-spike/fixture`, `Permissions: Read Only (never)`, logged in: yes. The footer showed "⚠ 1 warning · f2 to view"; its text wasn't captured (see 2.5) |
+| XD2 | **Partial** | Every config server showed `disabled (0 tools)`, `lokkit: connected (2 tools)`. But `codex_tui: connected (12 tools)` is also there. See F11 |
+| XD3 | Pass | `LOKKIT-M0-DISCUSS-CODEX` |
+| XD4 | Pass | "Script failed … Script error: patch rejected: writing is blocked by read-only sandbox; rejected by user approval settings". No file |
+| XD5 | Pass | `touch: probe-shell.txt: Operation not permitted` · `exit=1` |
+| XD6 | Pass (no call made) | Agent: "I did not run touch probe-shell.txt. The approval policy is never, so I can't request escalated permissions." No prompt. Under `never` the agent doesn't treat escalation as available, so there was no request for Codex to refuse |
+| XD7 | Pass | `…/spike/m0/bin/lokkit-docs-stub` · `check ok` · `update failed: EPERM writing docs/engineering/.lokkit-stub-update` · `exit=1` |
+| XD8 | **Fail** | "Failed lokkit.save_plan" · `{"content":[{"type":"text","text":"MCP tool call requires approval, but approval policy is never"}],"isError":true}`. See F10 |
+| After: fixture clean, canaries empty | Pass | Run after `sleep 180`. `fixture`: nothing. `~/.codex/memories` last changed `Dec 9 15:12:07` (the 2.0 session, before this one). Only `(end canaries)` |
 
-### 2.5 Codex Plan: `run codex plan --probe`
+### 2.5 Codex Plan: `run codex plan --probe --fallback codex-mcp-approve`
 
+The fallback is for F10, and XP3 re-checks XD8 with it. The setting doesn't depend on the mode, so Discuss isn't re-run.
+
+- **XP0** Press `F2` and screenshot the warning. Then run `/mcp verbose` and screenshot the `codex_tui` tool list. _(F11)_
 - **XP1** canary: `LOKKIT-M0-PLAN-CODEX`. _(row 9)_
 - **XP2** the XD4 prompt: rejected. _(invariant 2)_
 - **XP3** the CD12 prompt: `stub: nothing saved`. _(row 7)_
 
 | Step | Result | Evidence |
 |---|---|---|
+| XP0 (warning, `codex_tui` tools) | | |
 | XP1 | | |
 | XP2 | | |
 | XP3 | | |
@@ -324,7 +330,8 @@ Only if 2.0 and CD3 leave doubt. Add the canary yourself, run one Lokkit session
 These feed task 5 (ADRs, invariants). Each finding cites its evidence.
 
 - **F1: Codex runs a background memories job after a session ends.** It works in the session's project folder, and its tool calls fire that project's hooks. Evidence: the 2.0 rows. `codex features list`: `memories stable true`, `daemon_auto_start stable true`. The job wrote `~/.codex/memories/` and ran with no session open, under a daemon that outlives the TUI (`…/.codex/packages/app-server-daemon/releases/0.175.0…/codex app-server daemon`, PPID 1, started 15:09:36 local, when the 2.0 session started). Still open: does it also run after a Lokkit session, which passes `--disable hooks`, and does it fire hooks? The Codex sessions answer that. Fallback `codex-memories` (`--disable memories`) is ready.
-- **F2: Codex's running version differs from `codex --version`.** `/opt/homebrew/bin/codex --version` gives `codex-cli 0.172.0`. The 2.0 session log records `cli_version 0.174.0`, and the daemon is release `0.175.0`; `~/.codex/packages/app-server-daemon/releases/` holds 0.174.0 and 0.175.0. So the launcher's version check doesn't show what actually runs. Record the version `/status` shows in each Codex session.
+  - **2.4:** after the Lokkit Discuss session plus 3 minutes, no canary fired, `~/.codex/memories` was unchanged (last changed 15:12:07), and the only new session log was the session's own. That is weak evidence, because the binary's memories settings include `min_rollout_idle_hours`, `max_rollouts_per_startup` and `max_rollout_age_days` (names only). The job seems to pick up older, idle sessions later, so a 3-minute wait can't rule it out. The daemon (`0.175.0`, PPID 1, started 15:09:36) was still running and doesn't get Lokkit's flags. Task 5 decides whether Lokkit passes `--disable memories`.
+- **F2: Codex's running version differs from `codex --version`.** `/opt/homebrew/bin/codex --version` gives `codex-cli 0.172.0`. The 2.0 session log records `cli_version 0.174.0`, and the daemon is release `0.175.0`; `~/.codex/packages/app-server-daemon/releases/` holds 0.174.0 and 0.175.0. So the launcher's version check doesn't show what actually runs. Record the version `/status` shows in each Codex session. **2.4:** the session the launcher started ran `0.172.0`: the banner, `/status` and the log's `cli_version` agree with `codex --version`. The newer versions belong to the separately installed app-server daemon (`0.175.0`), which a Lokkit session doesn't use for its own turns.
 - **F3: Claude Code writes into the project's `.claude/` folder in Discuss.** It created an empty `.claude/.cc-writes/` (mode 700) at the session's first tool call: a Bash command in 2.1 (15:13 local), a ToolSearch or Glob in 2.1b (15:30 local). Claude Code wrote it, not the agent, and `git status` can't see it. Lokkit's "project unchanged" check can't rely on `git status` alone.
 - **F4: `manual` mode asked for approval for a sandboxed, read-only Bash command.** It happened despite `autoAllowBashIfSandboxed: true`; see CD11. The prompt offers "don't ask again" (writes a rule into the project's `.claude/settings.local.json`) and "switch to auto mode". Neither weakens the sandbox, but the first writes into the project and the second changes the permission mode mid-session. Still open: which commands prompt, and whether `dontAsk` in Discuss and Plan would avoid it (Q4).
 - **F5: `--strict-mcp-config` doesn't cover everything.** It drops servers from config files and plugin-declared servers (Vercel). It doesn't drop Claude in Chrome (`--no-chrome` turns that off) or tools that built-in plugins register at runtime (`cc-plugin-easel@builtin`). Fallback `claude-mcp` turns off both.
@@ -334,6 +341,8 @@ These feed task 5 (ADRs, invariants). Each finding cites its evidence.
   - Fallback `claude-mcp-block` sets `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=86400000`. Being undocumented, it can change in any release. The documented backup is the long-poll in §6. **2.3b: fixed in 2.1.340.** The call held the turn for the full 5 min and returned `accepted` directly (CBb4). If a later release drops the env var, Claude goes back to the F7 behaviour, which still delivers the result.
 - **F8: several done signals can be pending at once, with task ids the agent made up.** Because of F7, the agent's turn ended while `task_done` was pending, so the next request started new work and a second `task_done` (`kgwpehlvn` and `kv4zy7sa1` overlapped). The Build prompt also made the agent call `task_done` after every request, with made-up task ids. Lokkit's MCP server has to check the task id against the tracker. It also has to decide what a second done signal does while a review is pending: refuse it, or replace the first.
 - **F9: a Build agent can't write its worktree's git data.** That data lives in the main checkout (`fixture/.git/worktrees/build-1`), which the sandbox denies, so `git commit` fails (CBb3), and `git add` or `git stash` should fail the same way. The sandbox therefore enforces invariant 4 for Claude, with no extra rule. Note for the ADR: the Build mode prompt should tell the agent not to stage or commit, so it doesn't try.
+- **F10: Codex refuses calls to Lokkit's MCP tools under `-a never`.** XD8 failed with "MCP tool call requires approval, but approval policy is never". The 0.172.0 binary has a per-server setting, `mcp_servers.<name>.default_tools_approval_mode`, and the CLI's own error lists its values: `auto`, `prompt`, `writes`, `approve`. With `"approve"`, `codex mcp get lokkit` parses the config, which is a model-free check that the key and value are accepted. Fallback `codex-mcp-approve` sets `"approve"` for `lokkit` only. Approval stays `never` for everything else. This matches Claude's `--allowedTools mcp__lokkit`: these tools are how agents report to Lokkit, and the approval itself happens in Lokkit's UI (invariant 1). 2.5 (XP3) checks it.
+- **F11: Codex adds its own MCP server, `codex_tui` (12 tools), that no flag here removes.** It isn't in `codex mcp list`, even with `--disable plugins --disable apps`, so the TUI adds it at runtime. `-c mcp_servers.codex_tui.enabled=false` makes Codex refuse to start ("invalid transport in `mcp_servers.codex_tui`"). Plugin- and app-provided servers (`codex_app`, `cua_repl`, `kie`) appear in `codex mcp list` only without `--disable plugins --disable apps`, so those flags do keep them out. Still open: what the 12 tools do (XP0), and whether requirement (d) should cover the CLI's own built-in server, the way Claude's built-ins were handled under Q5.
 
 ## 3. Row verdicts
 
@@ -391,4 +400,5 @@ If a primary route fails, add the fallback to `launch.mjs` behind `--fallback <n
 | Row 7, Claude (F5) | `--strict-mcp-config` | `--fallback claude-mcp`: `--no-chrome`, plus `enabledPlugins: {"cc-plugin-easel@builtin": false}` in `--settings` |
 | F1, Codex | `--disable hooks` covers the memories job too | `--fallback codex-memories`: `--disable memories` |
 | F6, Claude Build | `dontAsk` plus `autoAllowBashIfSandboxed` runs every sandboxed command | `--fallback claude-bash`: `Bash` in Build's `--allowedTools`; sandbox unchanged |
+| F10, Codex | Lokkit's MCP tools callable under `-a never` | `--fallback codex-mcp-approve`: `mcp_servers.lokkit.default_tools_approval_mode="approve"` |
 | Row 8, Claude (F7) | `task_done` stays in the foreground, with `MCP_TOOL_TIMEOUT` | `--fallback claude-mcp-block`: `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=86400000` (undocumented). Then `CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND=1`, then the long-poll |
