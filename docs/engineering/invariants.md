@@ -8,8 +8,8 @@ These rules describe outcomes, not mechanisms. How each one is met is recorded i
    - Why: Discuss and Plan are for thinking before anything changes. Writes wait for an approved Build. ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md))
 3. **Build agents can't write outside their own worktree.**
    - Why: the worktree keeps unreviewed work out of the main checkout until the user merges. ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md), [ADR-0004](decisions/ADR-0004-builds-run-in-their-own-worktree.md))
-4. **Only Lokkit commits, and only after the user reviews that task's diff.**
-   - Why: every commit is a change the user has accepted. ([ADR-0005](decisions/ADR-0005-lokkit-commits-after-per-task-review.md))
+4. **Only Lokkit commits, and only the exact changes the user reviewed for that task.**
+   - Why: every commit is a change the user has accepted. If the worktree changes after the review is prepared, the review is shown again. ([ADR-0005](decisions/ADR-0005-lokkit-commits-after-per-task-review.md))
 5. **One writer per worktree.**
    - Why: two agents writing to the same files would overwrite each other's work. Parallel Builds each get their own worktree. ([ADR-0004](decisions/ADR-0004-builds-run-in-their-own-worktree.md))
 6. **Lokkit never handles agent logins, never modifies agent binaries, and never drives agents headlessly.**

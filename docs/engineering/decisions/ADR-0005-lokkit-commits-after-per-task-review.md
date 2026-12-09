@@ -11,12 +11,15 @@ readWhen: changing the per-task review loop, commits, ticks or the task-done sig
 ## Decision
 
 - In a Build, the agent works one task at a time and signals that a task is done through a Lokkit MCP tool ([ADR-0006](ADR-0006-plans-tracker-and-mcp-plan-tools.md)).
+- When it prepares the review, Lokkit first rebuilds the generated docs files, so they're part of the diff the user reviews ([ADR-0009](ADR-0009-engineering-docs-module-and-cli.md)).
 - Lokkit shows that task's diff. After the user accepts it, Lokkit runs `git commit` in the worktree and ticks the task with that commit.
+- Lokkit commits only if the worktree still matches what was reviewed. If anything changed after the review was prepared, it prepares the review again instead of committing.
 - The agent never commits.
 
 ## To verify
 
-- Can the agent's done-signal call block until the review finishes, given each CLI's MCP timeouts? If not, the agent needs another way to wait.
+- Can the agent's done-signal call block until the review finishes, given each CLI's MCP timeouts? If not, the agent needs another way to wait. Commit safety no longer depends on this, because of the match check above; it decides only how the agent waits.
+- A review-match test: a change to the worktree after the review is prepared shows the review again, with no commit.
 - How a waiting agent reaches the user as a notification: terminal bells or notification escape sequences, or Lokkit's own MCP calls.
 
 ## Why
@@ -24,6 +27,7 @@ readWhen: changing the per-task review loop, commits, ticks or the task-done sig
 - It keeps the per-task gate: nothing is committed without the user's review (v1 scope: "per-task diff, commit and tick", `docs/Overview.md`).
 - Under Codex's `workspace-write` sandbox, `.git` is read-only, so commits by the agent would fail without escalation. Lokkit committing avoids that (`docs/interview-own-t3-code.md`, Proposed: enforcement through sandboxes and worktrees).
 - Every tick carries a real commit, made by Lokkit.
+- The agent can't be guaranteed to stay paused during the review: the user can interrupt it in the terminal, and Claude can make several tool calls in one turn. The match check keeps every commit equal to the reviewed diff without relying on the pause (`docs/interview-engineering-docs.md`, Verification 2 and W8).
 
 ## Affects
 
@@ -41,8 +45,10 @@ Code:
 
 - Good: the user's review is the only path to a commit.
 - Good: agents need no git write access.
+- Good: every commit equals the diff the user reviewed, including the generated docs files.
 - Bad/risk: a Build pauses at every task until the user reviews it.
 - Bad/risk: if MCP calls can't block that long, the review loop needs a different handshake.
+- Bad/risk: an agent that keeps editing during the review forces another review.
 
 ## Read when
 
