@@ -14,6 +14,16 @@
 - **What to do:** keep the exact markers and a byte-identical body. Rename them only after the switchover, with a `migrate` step that accepts both forms, recorded in an ADR that supersedes ADR-0010.
 - **Source:** `~/Documents/Projects/pi-extensions/agent/extensions/engineering-docs/filesystem.ts:153-169` and `constants.ts:8-9`, and its `README.md:74`; `docs/interview-engineering-docs.md`, Branch 4; [ADR-0010](decisions/ADR-0010-pi-docs-compatible-format.md).
 
+### `pi-docs`' own init isn't a model for Lokkit's
+
+- **What goes wrong:**
+  - `pi-docs`' init always rewrites `manifest.json`, with `managedBy` `pi-docs-extension`.
+  - It writes an empty index ending `|---|\n`, while its generator outputs `|---|\n\n` for zero ADRs. So `pi-docs` reports its own fresh init as stale.
+- **What to do:**
+  - Compare against `pi-docs`' generator, not its init.
+  - Lokkit's init writes the generator's output and never rewrites an existing manifest ([ADR-0010](decisions/ADR-0010-pi-docs-compatible-format.md)). A fresh Lokkit init passes `pi-docs`' check.
+- **Source:** `~/Documents/Projects/pi-extensions/agent/extensions/engineering-docs/filesystem.ts:197-266` and `:661-692`; `scripts/pi-docs-goldens.ts` PASS output (2026-12-09).
+
 ### In cmux, `codex` and `claude` on PATH are cmux shims
 
 - **What goes wrong:** a script or check that runs `codex` or `claude` by name in a cmux terminal starts cmux's wrapper, not the CLI, so the result says nothing about the plain CLI.
@@ -131,3 +141,32 @@
   - Read optional files with `find … -exec`.
   - Search temp with `find -H /tmp` or `/private/tmp`.
 - **Source:** `spike/m0/CHECKLIST.md`, How to run (reading the canaries) and 2.4b (After).
+
+### An older Node first on PATH can't run Lokkit's `.ts` files
+
+- **What goes wrong:** `/usr/local/bin/node` 22.17.0 fails on `src/cli/lokkit.ts` with `ERR_UNKNOWN_FILE_EXTENSION` (`process.features.typescript` is `false`). The `lokkit` bin from `npm link` starts with `#!/usr/bin/env node`, so it uses whichever `node` comes first on PATH.
+- **Why:** this machine has both `/usr/local/bin/node` 22.17.0 and Homebrew's 25.8.2, and the PATH order differs between shells. Claude Code shells have had either one first.
+- **What to do:** put `/opt/homebrew/bin` first, or run `/opt/homebrew/bin/node` explicitly. `node -p process.features.typescript` should print `strip`.
+- **Source:** runs on 2026-12-09 during M1 task 3; `package.json` `engines`.
+
+### The root `"type": "module"` makes extensionless scripts ES modules
+
+- **What goes wrong:** after the root `package.json` gained `"type": "module"`, Node loaded the extensionless CommonJS stub `spike/m0/bin/lokkit-docs-stub` as an ES module, and it failed with "require is not defined in ES module scope".
+- **What to do:**
+  - Give extensionless CommonJS scripts a nearer `package.json` with `"type": "commonjs"`, as `spike/m0/bin/package.json` does;
+  - or write them as ES modules.
+- **Source:** M1 task 1 (commit a6d16bd).
+
+### `node:test` runs `t.after` hooks in the order they were added
+
+- **What goes wrong:** a test that made a temp folder read-only and restored it in `t.after` failed with `ENOTEMPTY` during cleanup. The temp repository's removal, added first, ran before the permissions were restored.
+- **What to do:** restore permissions in `try`/`finally` inside the test.
+- **Source:** `src/docs/docs.test.ts`, "a failed update leaves the old file whole and no temp file" (M1 task 2).
+
+### The golden fixtures contain real `AGENTS.md`, `CLAUDE.md` and `manifest.json` files
+
+- **What goes wrong (not yet observed):** `test/fixtures/<name>/repo/` and `expected/` look like projects of their own. A tool that loads nested instruction files, or a `lokkit docs` or `pi-docs` run started inside them, could treat them as one. Their pointer text matches the root's.
+- **What to do:**
+  - Don't edit fixtures by hand, and don't run docs commands inside `test/fixtures/`.
+  - Regenerate the fixtures with `scripts/pi-docs-goldens.ts` ([dev-workflow](dev-workflow.md)).
+- **Source:** `test/fixtures/SOURCE.md`; M1 plan, risk R4.

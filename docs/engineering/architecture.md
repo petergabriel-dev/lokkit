@@ -1,6 +1,6 @@
 ## Architecture
 
-> **Planned — no code yet.** This page describes the approved design. Rewrite it from the code once code exists.
+> **Mostly planned.** Only the docs module and the `lokkit docs` CLI exist, in `src/docs/` and `src/cli/` (M1). The rest of this page is the approved design, with no code yet. Rewrite each part from the code as it lands.
 
 ### Components
 
@@ -14,7 +14,10 @@
   - **Renderer:** the sandboxed UI. It shows projects, terminal panels, the plan and tracker view, diff review and approvals. It treats everything agents write as untrusted ([invariant 10](invariants.md)).
 - **Agent processes:** the unmodified `claude` and `codex` CLIs, signed in by the user ([ADR-0002](decisions/ADR-0002-users-sign-in-to-their-own-agents.md)).
 - **Lokkit MCP server:** uses stdio, is launched by each agent CLI, offers plan tools only, and writes no project files ([ADR-0006](decisions/ADR-0006-plans-tracker-and-mcp-plan-tools.md), [ADR-0009](decisions/ADR-0009-engineering-docs-module-and-cli.md)).
-- **`lokkit docs` CLI:** docs-only `init`, `check` and `update`, calling the same docs module as the main process. It ships in the npm package of the approved distribution, an npm package plus an unsigned app ([Overview](../Overview.md#unchanged-from-2026-12-08)), and writes the `pi-docs`-compatible format ([ADR-0009](decisions/ADR-0009-engineering-docs-module-and-cli.md), [ADR-0010](decisions/ADR-0010-pi-docs-compatible-format.md)).
+- **`lokkit docs` CLI** (`src/cli/lokkit.ts`, built in M1):
+  - docs-only `init`, `check` and `update`, calling the same docs module the main process will use (`src/docs/`);
+  - writes the `pi-docs`-compatible format ([ADR-0009](decisions/ADR-0009-engineering-docs-module-and-cli.md), [ADR-0010](decisions/ADR-0010-pi-docs-compatible-format.md));
+  - runs from source until M6, then ships in the npm package of the approved distribution, an npm package plus an unsigned app ([Overview](../Overview.md#unchanged-from-2026-12-08)).
 - **State:** saved plans, the task tracker and Build approvals ([ADR-0004](decisions/ADR-0004-builds-run-in-their-own-worktree.md), [ADR-0006](decisions/ADR-0006-plans-tracker-and-mcp-plan-tools.md)). Where it lives is open decision (a).
 
 ```text

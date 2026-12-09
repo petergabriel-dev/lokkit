@@ -1,6 +1,20 @@
 ## Dev-workflow
 
-No app code exists yet. This page covers the M0 spike only.
+The code so far is the `lokkit docs` CLI and its docs module (M1), plus the M0 spike.
+
+### Lokkit (`src/`)
+
+- **Node:** the first `node` on PATH must be 22.18 or newer. Homebrew's Node 25.8.2 (`/opt/homebrew/bin/node`) works; `/usr/local/bin/node` 22.17.0 doesn't ([traps](traps.md)). `node -p process.features.typescript` prints `strip` on a Node that can run the code.
+- **Setup:** `npm install`. It installs the two dev dependencies, `typescript` and `@types/node`.
+- **Tests:** `npm test` runs `src/**/*.test.ts`, `test/**/*.test.ts` and the spike's tests. None of them starts an agent or reads Pi.
+- **Typecheck:** `npm run typecheck` (`tsc`, no output files).
+- **Running the CLI from source**, from the folder of the repository you want to work on:
+  - `node <path-to-lokkit>/src/cli/lokkit.ts docs <init [--dry-run]|check|update>`;
+  - or `npm link` in this repository, then `lokkit docs …` anywhere. This worked on 2026-12-09 with Node 25.8.2. `npm unlink -g lokkit` removes it.
+- **Golden fixtures** (roadmap rows 12–13):
+  - `npx --yes tsx scripts/pi-docs-goldens.ts ~/Documents/Projects/pi-extensions` regenerates `test/fixtures/` from `pi-docs`' own output, then runs `pi-docs`' check on what Lokkit writes. It prints PASS or FAIL per check and exits 1 on any FAIL.
+  - Re-run it after `pi-extensions` changes its docs or `pi-docs`, commit the new fixtures, and run `npm test`.
+  - It reads `pi-extensions` and writes only under `test/fixtures/` and temp folders. `npm test` never runs it ([invariant 8](invariants.md)).
 
 ### M0 launch-limits spike (`spike/m0/`)
 

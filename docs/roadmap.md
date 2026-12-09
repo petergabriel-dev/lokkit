@@ -17,7 +17,7 @@ Decided by the user on 2026-12-09 unless marked otherwise.
   - Those Builds count toward the 3–5 real tasks the switchover needs, and M5 supplies the frontend one.
   - M0–M4 are built with `pi-extensions`, which stays the fallback.
 - **M0 gates M2:** M2 starts only after M0's findings are recorded in [ADR-0003][adr3], or in a superseding ADR if a check fails.
-- **Run from source until M6:** M2–M5 run from source. Packaging, meaning the unsigned macOS app and the npm install path, lands in M6.
+- **Run from source until M6:** M1–M5 run from source. Packaging, meaning the unsigned macOS app and the npm install path, lands in M6.
 - **Nothing unverified is dropped:** every unverified item left out of a milestone is listed in [Deferred to verify](#deferred-to-verify) with its milestone, and each ADR's To verify section points here.
 - **Keeping this page current** (assistant default, 2026-12-09): each milestone's plan ends with a docs task that updates its own rows below and the matching ADR pointers.
 
@@ -45,13 +45,32 @@ Decided by the user on 2026-12-09 unless marked otherwise.
 ### M1 — `lokkit docs` CLI
 
 - **Goal:** ship the docs-only CLI and the docs module the app will share ([ADR-0009][adr9], [ADR-0010][adr10]).
-- **In scope:** the npm package, with `init`, `check` (read-only with `--check`, exiting non-zero on errors) and `update`.
+- **In scope:** the CLI and the docs module, run from source through the package's `bin` entry, with `init` (and `--dry-run`), `check` (always read-only, exiting non-zero on errors) and `update`. The npm package ships in M6 (user, 2026-12-09).
 - **You test it by:**
   - running it on this repository and on `pi-extensions`;
   - checking that `update` leaves `git diff` empty and `check` passes;
-  - checking that `--check` exits non-zero on a repository with errors.
+  - checking that `check` exits non-zero on a repository with errors.
 - **Settles:** rows 12–13.
 - **Invariants covered:** none new.
+- **Result (2026-12-09):**
+  - Rows 12–13 are Verified. [ADR-0009][adr9] records the CLI's final shape, and [ADR-0010][adr10] the evidence.
+  - Code: `src/docs/format.ts`, `src/docs/docs.ts` and `src/cli/lokkit.ts`, with 64 tests (`npm test`).
+  - The golden fixtures come from `pi-extensions` 5a5789d. `scripts/pi-docs-goldens.ts` printed:
+
+    ```text
+    PASS Lokkit check on the pi-docs-written pi-extensions: 0 errors, 11 warnings
+    PASS pi-docs check on pi-extensions after Lokkit's update: status managed, staleIndex false, unhealthy spokes []
+    PASS Lokkit check on the pi-docs-written lokkit: 0 errors, 0 warnings
+    PASS pi-docs check on lokkit after Lokkit's update: status managed, staleIndex false, unhealthy spokes []
+    PASS pi-docs check on a fresh Lokkit init: status managed, staleIndex false, unhealthy spokes []
+    ```
+
+  - Acceptance, run with Node 25.8.2:
+    - On this repository, `lokkit docs update` reported all three generated files unchanged. `check` printed `0 errors, 0 warnings` and exited 0, and `git diff` was empty.
+    - On `pi-extensions`, `update` reported all three unchanged, in 0.094 s. `check` printed `0 errors, 11 warnings` (missing `readWhen`) and exited 0, and `git diff` was empty.
+    - On a copy of this repository with one ADR's status set to `Accepted`, `check` printed the invalid-status and stale-index errors, `2 errors, 0 warnings`, and exited 1.
+  - `npm link` runs the `.ts` bin directly ([dev-workflow](engineering/dev-workflow.md)).
+  - Still open: which milestone carries the app's init flow (offer, preview, confirm and commit), likely M2.
 
 ### M2 — Discuss in Lokkit
 
@@ -121,7 +140,7 @@ Decided by the user on 2026-12-09 unless marked otherwise.
 
 ## Deferred to verify
 
-Status is Open, Verified, Failed (superseding ADR) or Decided. M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0.
+Status is Open, Verified, Failed (superseding ADR) or Decided. M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day.
 
 | # | Item | Source | Milestone | Status |
 |---|---|---|---|---|
@@ -136,8 +155,8 @@ Status is Open, Verified, Failed (superseding ADR) or Decided. M0 settled rows 1
 | 9 | Mode-prompt delivery: Claude `--append-system-prompt`; Codex `-c developer_instructions` | Roadmap discussion, 2026-12-09 | M0 | Verified (CDb3, CP1, CB2, XD3, XP1, XB2) |
 | 10 | Docs CLI inside both sandboxes: check runs, update can't write outside Build (stub CLI) | [ADR-0009][adr9] | M0 | Verified (CDb8, CBb2, XD7, XB5) |
 | 11 | Which Claude limit checks can run without a model session | Roadmap discussion, 2026-12-09 | M0 | Verified: only row 6; the rest need a live session (§3 row 11) |
-| 12 | Golden tests: index and pointer blocks byte-identical to `pi-docs` (`pi-extensions`' 56 ADRs, this repository) | [ADR-0010][adr10] | M1 | Open |
-| 13 | Each tool's check passes on a repository the other wrote | [ADR-0010][adr10] | M1 | Open |
+| 12 | Golden tests: index and pointer blocks byte-identical to `pi-docs` (`pi-extensions`' 56 ADRs, this repository) | [ADR-0010][adr10] | M1 | Verified (`test/golden.test.ts`; fixtures from `pi-extensions` 5a5789d) |
+| 13 | Each tool's check passes on a repository the other wrote | [ADR-0010][adr10] | M1 | Verified (`scripts/pi-docs-goldens.ts` PASS output; golden test) |
 | 14 | UI stack, terminal library, and what to borrow from T3 Code | [architecture](engineering/architecture.md), Deferred | M2 | Open |
 | 15 | Where Lokkit's state lives, open decision (a) | [architecture](engineering/architecture.md) | M3 | Open |
 | 16 | The channel from the MCP server to the app, open decision (b) | [architecture](engineering/architecture.md) | M3 | Open |
