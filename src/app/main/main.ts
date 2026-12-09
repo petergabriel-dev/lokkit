@@ -20,10 +20,10 @@ const PRELOAD = join(import.meta.dirname, "../preload/preload.cjs");
 const INDEX = join(import.meta.dirname, "../renderer/index.html");
 const INDEX_URL = pathToFileURL(INDEX).href;
 
-const NEW_SESSION_ITEMS: readonly { label: string; cli: Cli; mode: Mode }[] = [
-	{ label: "Claude Code · Discuss", cli: "claude", mode: "discuss" },
+const NEW_SESSION_ITEMS: readonly { label: string; cli: Cli; mode: Mode; accelerator?: string }[] = [
+	{ label: "Claude Code · Discuss", cli: "claude", mode: "discuss", accelerator: "CmdOrCtrl+T" },
 	{ label: "Claude Code · Plan", cli: "claude", mode: "plan" },
-	{ label: "Codex · Discuss", cli: "codex", mode: "discuss" },
+	{ label: "Codex · Discuss", cli: "codex", mode: "discuss", accelerator: "Shift+CmdOrCtrl+T" },
 	{ label: "Codex · Plan", cli: "codex", mode: "plan" },
 ];
 
@@ -107,6 +107,53 @@ async function openProject(state: WindowState): Promise<OpenProjectResult> {
 	return { status: "opened", project };
 }
 
+// Every action has a menu path with an accelerator, so the keyboard can always leave a focused
+// terminal. Commands go to the focused window, whose renderer acts on its own sessions.
+function setAppMenu(): void {
+	const toFocused = (command: MenuCommand) => () => {
+		const win = BrowserWindow.getFocusedWindow();
+		if (win) send(win.id, "menu:command", command);
+		else if (command.type === "open-project") createWindow();
+	};
+	Menu.setApplicationMenu(Menu.buildFromTemplate([
+		{ role: "appMenu" },
+		{
+			label: "File",
+			submenu: [
+				{ label: "Open Project…", accelerator: "CmdOrCtrl+O", click: toFocused({ type: "open-project" }) },
+				{
+					label: "New Session",
+					submenu: NEW_SESSION_ITEMS.map(({ label, cli, mode, accelerator }) => ({
+						label, accelerator, click: toFocused({ type: "new-session", cli, mode }),
+					})),
+				},
+				{ type: "separator" },
+				{ role: "close", label: "Close Window" },
+			],
+		},
+		{ role: "editMenu" },
+		{
+			label: "Session",
+			submenu: [
+				{ label: "Switch to Plan", accelerator: "Shift+CmdOrCtrl+P", click: toFocused({ type: "switch-to-plan" }) },
+				{ label: "Close Session", click: toFocused({ type: "close-session" }) },
+				{ type: "separator" },
+				{ label: "Next Session", accelerator: "Shift+CmdOrCtrl+]", click: toFocused({ type: "next-session" }) },
+				{ label: "Previous Session", accelerator: "Shift+CmdOrCtrl+[", click: toFocused({ type: "previous-session" }) },
+			],
+		},
+		{
+			label: "View",
+			submenu: [
+				{ label: "Focus Session Tabs", accelerator: "F6", click: toFocused({ type: "focus-tabs" }) },
+				{ type: "separator" },
+				{ role: "toggleDevTools", accelerator: "Alt+CmdOrCtrl+I" },
+			],
+		},
+		{ role: "windowMenu" },
+	]));
+}
+
 function registerIpc(): void {
 	// Errors come back as user-facing messages; nothing throws across IPC.
 	const guard = async <T>(fallback: (error: string) => T, work: () => Promise<T> | T): Promise<T> => {
@@ -161,10 +208,9 @@ function registerIpc(): void {
 	ipcMain.on("menu:new-session", (event) => {
 		const state = senderWindow(event);
 		if (!state) return;
-		const command = (cli: Cli, mode: Mode): MenuCommand => ({ type: "new-session", cli, mode });
 		Menu.buildFromTemplate(NEW_SESSION_ITEMS.map(({ label, cli, mode }) => ({
 			label,
-			click: () => send(state.id, "menu:command", command(cli, mode)),
+			click: () => send(state.id, "menu:command", { type: "new-session", cli, mode } satisfies MenuCommand),
 		}))).popup({ window: state.win });
 	});
 }
@@ -183,6 +229,7 @@ function start(): void {
 	void app.whenReady().then(() => {
 		session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
 		session.defaultSession.setPermissionCheckHandler(() => false);
+		setAppMenu();
 		createWindow();
 		app.on("activate", () => {
 			if (BrowserWindow.getAllWindows().length === 0) createWindow();

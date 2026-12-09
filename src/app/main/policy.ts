@@ -222,10 +222,10 @@ export function checkProject(path: string): ProjectCheck {
 	if (!statSync(real).isDirectory()) return { ok: false, message: `Lokkit can't open ${real}: it isn't a folder.` };
 	for (const root of tempRoots()) {
 		if (isInside(real, root)) {
-			return { ok: false, message: `Lokkit can't open a project inside a temporary folder (${root}): Discuss and Plan sessions can write there.` };
+			return { ok: false, message: `Lokkit can't open a project inside a temporary folder (${root}): Discuss and Plan sessions can write there. Choose another folder.` };
 		}
 		if (isInside(root, real)) {
-			return { ok: false, message: `Lokkit can't open ${real}: it contains a temporary folder (${root}) that Discuss and Plan sessions can write to.` };
+			return { ok: false, message: `Lokkit can't open ${real}: it contains a temporary folder (${root}) that Discuss and Plan sessions can write to. Choose another folder.` };
 		}
 	}
 	return { ok: true, path: real };
@@ -234,8 +234,10 @@ export function checkProject(path: string): ProjectCheck {
 // --- window and renderer limits (invariants 7 and 10) ---------------------------------------------
 
 // Agent output reaches the renderer, so the renderer runs scripts from the built bundle only and
-// can't fetch, frame or connect anywhere.
-export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'";
+// can't fetch, frame or connect anywhere. Inline styles are allowed because xterm.js writes its
+// font, cell size and colours into <style> elements at run time; without them the terminal renders
+// unstyled. Approved by the user on 2026-12-09. No agent text is ever rendered as HTML.
+export const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'";
 
 export interface WindowOptions {
 	width: number;

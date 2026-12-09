@@ -1,0 +1,149 @@
+import { useEffect, useRef, useState } from "react";
+import type { Cli, MenuCommand, Mode, ProjectInfo } from "../main/policy.ts";
+import { dropOutput, SessionPanel, terminalSize, type SessionView } from "./SessionPanel.tsx";
+
+interface OpenProjectProps {
+	busy: boolean;
+	error?: string;
+	onOpen(): void;
+}
+
+function OpenProject({ busy, error, onOpen }: OpenProjectProps) {
+	return (
+		<main className="open-project">
+			<h1>Open a project</h1>
+			<p className="muted">Lokkit runs Claude Code and Codex read-only in Discuss and Plan.</p>
+			<div>
+				<button type="button" className="button" disabled={busy} aria-busy={busy} aria-keyshortcuts="Meta+O" onClick={onOpen}>
+					Open Project… <span className="hint" aria-hidden="true">⌘O</span>
+				</button>
+			</div>
+			{error && <p className="error" role="alert">{error}</p>}
+		</main>
+	);
+}
+
+let nextKey = 0;
+
+export function App() {
+	const [project, setProject] = useState<ProjectInfo | null>(null);
+	const [opening, setOpening] = useState(false);
+	const [error, setError] = useState<string>();
+	const [sessions, setSessions] = useState<SessionView[]>([]);
+	const [activeKey, setActiveKey] = useState<string>();
+	const [screenReader, setScreenReader] = useState(false);
+	const current = useRef({ project, opening, sessions, activeKey });
+	current.current = { project, opening, sessions, activeKey };
+	// Tabs closed while their session was starting; checked synchronously, unlike React state.
+	const closed = useRef(new Set<string>());
+
+	const patch = (key: string, change: Partial<SessionView>) =>
+		setSessions((list) => list.map((s) => (s.key === key ? { ...s, ...change } : s)));
+
+	async function openProject() {
+		if (current.current.opening) return;
+		setOpening(true);
+		setError(undefined);
+		try {
+			const result = await window.lokkit.openProject();
+			if (result.status === "opened") setProject(result.project);
+			if (result.status === "error") setError(result.error);
+		} finally {
+			setOpening(false);
+		}
+	}
+
+	async function startSession(cli: Cli, mode: Mode) {
+		if (!current.current.project) {
+			setError("Open a project first, then start a session.");
+			return;
+		}
+		setError(undefined);
+		const key = `session-${++nextKey}`;
+		setSessions((list) => [...list, { key, id: null, cli, mode, status: "starting" }]);
+		setActiveKey(key);
+		const { cols, rows } = terminalSize();
+		const result = await window.lokkit.startSession(cli, mode, cols, rows);
+		if (closed.current.has(key)) {
+			closed.current.delete(key);
+			if (result.ok) void window.lokkit.close(result.session.id);
+			return;
+		}
+		patch(key, result.ok
+			? { id: result.session.id, status: "running", version: result.session.version, expectedVersion: result.session.expectedVersion }
+			: { status: "error", error: result.error });
+	}
+
+	async function switchToPlan(key: string) {
+		const session = current.current.sessions.find((s) => s.key === key);
+		if (!session?.id || session.mode !== "discuss" || session.status === "starting" || session.status === "switching") return;
+		patch(key, { status: "switching", error: undefined });
+		const { cols, rows } = terminalSize();
+		const result = await window.lokkit.switchToPlan(session.id, cols, rows);
+		patch(key, result.ok
+			? { mode: "plan", status: "running", version: result.session.version, expectedVersion: result.session.expectedVersion }
+			: { status: "exited", exitCode: undefined, error: result.error });
+	}
+
+	async function closeSession(key: string) {
+		const { sessions: list, activeKey: active } = current.current;
+		const index = list.findIndex((s) => s.key === key);
+		if (index === -1) return;
+		const session = list[index]!;
+		if (!session.id && session.status === "starting") closed.current.add(key);
+		const rest = list.filter((s) => s.key !== key);
+		setSessions(rest);
+		if (active === key) setActiveKey(rest[Math.min(index, rest.length - 1)]?.key);
+		if (session.id) {
+			dropOutput(session.id);
+			await window.lokkit.close(session.id);
+		}
+	}
+
+	function cycle(step: 1 | -1) {
+		const { sessions: list, activeKey: active } = current.current;
+		if (list.length === 0) return;
+		const index = list.findIndex((s) => s.key === active);
+		setActiveKey(list[(index + step + list.length) % list.length]!.key);
+	}
+
+	function onCommand(command: MenuCommand) {
+		const active = current.current.activeKey;
+		switch (command.type) {
+			case "open-project": return void openProject();
+			case "new-session": return void startSession(command.cli, command.mode);
+			case "switch-to-plan": return void (active && switchToPlan(active));
+			case "close-session": return void (active && closeSession(active));
+			case "next-session": return cycle(1);
+			case "previous-session": return cycle(-1);
+			// Leaves the terminal for the window chrome; the tab strip takes this over in task 6.
+			case "focus-tabs": return void document.querySelector<HTMLElement>(".panel:not([hidden]) [data-focus-chrome]")?.focus();
+		}
+	}
+	const commands = useRef(onCommand);
+	commands.current = onCommand;
+
+	useEffect(() => {
+		void window.lokkit.getProject().then(setProject);
+		const unsubscribe = [
+			window.lokkit.onAccessibility(setScreenReader),
+			window.lokkit.onMenuCommand((command) => commands.current(command)),
+			window.lokkit.onExit((id, exitCode) => setSessions((list) => list.map((s) =>
+				s.id === id && s.status !== "switching" ? { ...s, status: "exited", exitCode, error: undefined } : s))),
+		];
+		return () => unsubscribe.forEach((off) => off());
+	}, []);
+
+	if (!project) return <OpenProject busy={opening} error={error} onOpen={() => void openProject()} />;
+
+	return (
+		<div className="app">
+			{error && <p className="error app-alert" role="alert">{error}</p>}
+			{sessions.length === 0 && <p className="muted empty">Start a session: File → New Session (⌘T).</p>}
+			{sessions.map((session) => (
+				<SessionPanel key={session.key} session={session} active={session.key === activeKey} screenReader={screenReader}
+					onSwitchToPlan={(key) => void switchToPlan(key)} />
+			))}
+		</div>
+	);
+}

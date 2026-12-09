@@ -273,11 +273,13 @@ test("invariant 10: the renderer may navigate only to its own index.html", () =>
 	assert.equal(isAllowedNavigation(index, "https://example.com/index.html"), false);
 });
 
-test("invariant 10: the CSP allows only bundled scripts and no network, and index.html carries it", () => {
+test("invariant 10: the CSP allows only bundled scripts, inline styles and no network, and index.html carries it", () => {
 	const directives = new Map(CSP.split(";").map((d) => d.trim().split(/\s+/)).map(([name, ...values]) => [name!, values]));
 	assert.deepEqual(directives.get("default-src"), ["'none'"]);
 	assert.deepEqual(directives.get("script-src"), ["'self'"]);
 	assert.deepEqual(directives.get("connect-src"), ["'none'"]);
+	// Inline styles only, for xterm.js (approved 2026-12-09); scripts never inline.
+	assert.deepEqual(directives.get("style-src"), ["'self'", "'unsafe-inline'"]);
 	assert.ok(!/unsafe-eval|wasm-unsafe-eval|https?:|ws:|\*/.test(CSP), CSP);
 	const html = readFileSync(join(REPO, "src/app/renderer/index.html"), "utf8");
 	const meta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html);

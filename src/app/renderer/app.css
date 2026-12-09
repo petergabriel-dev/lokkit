@@ -1,0 +1,204 @@
+/* Component styles for the M2 app. Colours, sizes and motion come only from tokens.css. */
+
+html,
+body,
+#root {
+	height: 100%;
+	margin: 0;
+}
+
+body {
+	background: var(--color-bg);
+	color: var(--color-text);
+	font-family: var(--font-ui);
+	font-size: var(--text-sm);
+	line-height: 1.4;
+	-webkit-font-smoothing: antialiased;
+}
+
+[hidden] {
+	display: none !important;
+}
+
+.muted {
+	color: var(--color-text-muted);
+}
+
+.error {
+	color: var(--color-danger-text);
+	overflow-wrap: anywhere;
+}
+
+/* --- Button (OpenProject, SessionPanel) --- */
+
+.button {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-4);
+	font: inherit;
+	color: var(--color-text);
+	background: var(--color-bg);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-1);
+}
+
+.button:hover:not(:disabled) {
+	background: var(--color-surface);
+	border-color: var(--color-text-muted);
+}
+
+.button:active:not(:disabled) {
+	box-shadow: inset 0 0 0 1px var(--color-border);
+}
+
+.button:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: 2px;
+}
+
+.button:disabled {
+	color: var(--color-text-muted);
+}
+
+.button-small {
+	padding: 0 var(--space-3);
+	height: calc(var(--size-header) - var(--space-2));
+}
+
+.hint {
+	color: var(--color-text-muted);
+}
+
+/* --- OpenProject --- */
+
+.open-project {
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: var(--space-4);
+	max-width: 480px;
+	height: 100%;
+	margin: 0 auto;
+	padding: var(--space-6);
+}
+
+.open-project h1 {
+	margin: 0;
+	font-size: var(--text-lg);
+	font-weight: 600;
+}
+
+.open-project p {
+	margin: 0;
+}
+
+/* --- App shell --- */
+
+.app {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+}
+
+.app-alert {
+	margin: 0;
+	padding: var(--space-2) var(--space-3);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.empty {
+	margin: auto;
+}
+
+/* --- SessionPanel --- */
+
+.panel {
+	--mode-color: var(--color-mode-discuss);
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+}
+
+.panel[data-mode="plan"] {
+	--mode-color: var(--color-mode-plan);
+}
+
+.panel-header {
+	box-sizing: border-box;
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--space-2);
+	height: var(--size-header);
+	padding: 0 var(--space-3);
+	background: var(--color-surface);
+	border-bottom: 1px solid var(--color-border);
+	border-left: 3px solid var(--mode-color);
+}
+
+.panel-header:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: -2px;
+}
+
+.panel-title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.mode-word {
+	color: var(--mode-color);
+	font-weight: 600;
+}
+
+.panel-status {
+	color: var(--color-text-muted);
+}
+
+.panel-warning {
+	flex: none;
+	padding: var(--space-2) var(--space-3);
+	background: var(--color-warning-bg);
+	color: var(--color-warning-text);
+	animation: fade-in var(--duration-fade) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.panel-warning {
+		animation: none;
+	}
+}
+
+@keyframes fade-in {
+	from {
+		opacity: 0;
+	}
+}
+
+.panel-error {
+	margin: 0;
+	padding: var(--space-3);
+	color: var(--color-danger-text);
+	overflow-wrap: anywhere;
+}
+
+.terminal-wrap {
+	box-sizing: border-box;
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	padding: var(--space-2) var(--space-3);
+	background: var(--color-terminal-bg);
+}
+
+.terminal {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+}
