@@ -1,0 +1,81 @@
+/* Lokkit design tokens: Quiet Native, minimal (M2). See docs/design/README.md.
+   Dark values follow the OS through prefers-color-scheme. Never use a colour outside this file. */
+
+/* @primitive */
+:root {
+	--gray-0: #FFFFFF;
+	--gray-50: #F5F5F7;
+	--gray-200: #D2D2D7;
+	--gray-400: #A1A1A6;
+	--gray-500: #6E6E73;
+	--gray-700: #3A3A3C;
+	--gray-800: #2C2C2E;
+	--gray-900: #1D1D1F;
+	--blue-300: #4DA3FF;
+	--blue-600: #0066CC;
+	--violet-300: #B98CFF;
+	--violet-600: #7A3EC8;
+	--amber-50: #FFF4D6;
+	--amber-200: #FFD666;
+	--amber-800: #7A4B00;
+	--amber-950: #3D2E00;
+	--red-300: #FF6B6B;
+	--red-600: #C4171D;
+	--sel-light: #B3D7FF;
+	--sel-dark: #3A5A86;
+
+	--space-1: 4px;
+	--space-2: 8px;
+	--space-3: 12px;
+	--space-4: 16px;
+	--space-6: 24px;
+	--radius-1: 6px;
+	--size-tab: 32px;
+	--size-header: 28px;
+
+	--font-ui: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+	--font-mono: "SF Mono", ui-monospace, Menlo, monospace;
+	--text-sm: 13px;
+	--text-lg: 20px;
+
+	--duration-fade: 120ms;
+	--ease-out: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* @semantic */
+:root {
+	color-scheme: light dark;
+	--color-bg: var(--gray-50);
+	--color-surface: var(--gray-0);
+	--color-border: var(--gray-200);
+	--color-text: var(--gray-900);
+	--color-text-muted: var(--gray-500);
+	--color-focus: var(--blue-600);
+	--color-mode-discuss: var(--blue-600);
+	--color-mode-plan: var(--violet-600);
+	--color-warning-bg: var(--amber-50);
+	--color-warning-text: var(--amber-800);
+	--color-danger-text: var(--red-600);
+	--color-terminal-bg: var(--gray-0);
+	--color-terminal-fg: var(--gray-900);
+	--color-terminal-selection: var(--sel-light);
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--color-bg: var(--gray-900);
+		--color-surface: var(--gray-800);
+		--color-border: var(--gray-700);
+		--color-text: var(--gray-50);
+		--color-text-muted: var(--gray-400);
+		--color-focus: var(--blue-300);
+		--color-mode-discuss: var(--blue-300);
+		--color-mode-plan: var(--violet-300);
+		--color-warning-bg: var(--amber-950);
+		--color-warning-text: var(--amber-200);
+		--color-danger-text: var(--red-300);
+		--color-terminal-bg: var(--gray-900);
+		--color-terminal-fg: var(--gray-50);
+		--color-terminal-selection: var(--sel-dark);
+	}
+}

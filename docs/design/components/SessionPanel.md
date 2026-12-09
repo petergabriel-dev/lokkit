@@ -1,0 +1,45 @@
+# SessionPanel
+
+One agent session: its limits header, the CLI-version warning and the terminal. Frozen in the M2 plan, task 5.
+
+- **File path:** `src/app/renderer/SessionPanel.tsx`.
+- **Base component:** new.
+- **Props/types:**
+  - `{ session: { id; cli: "claude" | "codex"; mode: "discuss" | "plan"; status: "starting" | "running" | "exited" | "switching" | "error"; exitCode?: number; error?: string; version?: string; expectedVersion: string }; active: boolean; screenReader: boolean; onSwitchToPlan(id): void }`
+- **Variants:** Discuss, which has the Switch to Plan button, and Plan, which has none.
+- **Header (28 px):**
+  - Text: "Claude Code 2.1.340 · Discuss · read-only: can't change the project".
+  - The mode word is in its mode colour, with a 3 px left rule in the same colour.
+  - The Switch to Plan button sits on the right.
+- **Version warning** (shown when the version differs), one line below the header:
+  - "Claude Code 2.1.341 differs from the last verified 2.1.340. Run the live-session checklist before relying on its limits."
+  - It uses `role="status"` and the warning tokens, and can't be dismissed.
+- **Terminal:**
+  - xterm uses `--font-mono` at 13 px. Its theme comes from the `--color-terminal-*` tokens through `getComputedStyle`, read at mount and again when `prefers-color-scheme` changes.
+  - The fit addon refits on resize and when the panel is shown.
+  - `screenReaderMode` follows the `screenReader` prop.
+  - OSC title changes are ignored, and there's no links addon.
+- **States:**
+  - **Default and running:** the live terminal.
+  - **Loading** (`starting`): the header shows "starting…" and the terminal is empty.
+  - **Exited:**
+    - The scrollback stays.
+    - Lokkit writes the line "— session ended (exit N) —" through xterm.
+    - The header shows "ended".
+    - Switch to Plan stays enabled in Discuss.
+  - **Switching:** the button is disabled with `aria-busy`, its label reads "Switching…", and the terminal writes "— switching to Plan —".
+  - **Error:**
+    - No terminal. The message shows in `--color-danger-text` with `role="alert"`.
+    - Example: "No real `codex` found on PATH (cmux shims skipped). Set LOKKIT_CODEX_BIN."
+  - **Hover, active and focus-visible:** on the button, styled as in [OpenProject](OpenProject.md).
+  - **Disabled:** the button, while starting or switching.
+  - **Empty:** none; the App shows "Start a session: File → New Session (⌘T)."
+- **Tokens:** `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-mode-discuss`, `--color-mode-plan`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--color-terminal-bg`, `--color-terminal-fg`, `--color-terminal-selection`, `--size-header`, `--font-ui`, `--font-mono`, `--text-sm`, `--space-2`, `--space-3`, `--duration-fade` and `--ease-out`.
+- **Layout per breakpoint:** a column of header, optional warning, then the terminal taking the rest, the same at every viewport. Inactive panels are hidden but keep their xterm buffer.
+- **Motion:** the warning fades in with `--duration-fade` and `--ease-out` when it first appears, and not at all under `prefers-reduced-motion`.
+- **Accessibility:**
+  - `role="tabpanel"`, labelled by its tab in [SessionTabs](SessionTabs.md).
+  - Switch to Plan is a native button and also a menu item, ⇧⌘P.
+  - Activating a panel focuses its terminal.
+  - F6 and ⇧⌘[ / ⇧⌘] leave the terminal.
+- **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.
