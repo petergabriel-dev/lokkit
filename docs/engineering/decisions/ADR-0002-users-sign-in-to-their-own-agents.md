@@ -1,0 +1,59 @@
+---
+id: ADR-0002
+title: Users sign in to their own agents; Lokkit never handles logins or drives agents headlessly
+status: Active
+date: 2026-12-09
+readWhen: launching an agent; touching agent auth or credentials; considering headless runs, the Agent SDK or the Codex app-server
+---
+
+# ADR-0002: Users sign in to their own agents; Lokkit never handles logins or drives agents headlessly
+
+## Decision
+
+- Every Lokkit user, including its author, runs their own installed Claude Code and Codex inside Lokkit and signs in with their own account or subscription.
+- Lokkit never offers, handles or stores an agent login.
+- Lokkit launches the CLIs interactively, and the person types into them. It never drives an agent headlessly, for example with `claude -p`.
+- Lokkit doesn't use the Claude Agent SDK. Anthropic's approval for subscription use in a third-party app is not sought.
+- Codex runs as its own CLI in a terminal panel. There is no Codex app-server integration in v1.
+
+## Why
+
+- Anthropic's legal and compliance page says its restriction on third-party apps "does not prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription" (`docs/research/claude-and-codex-sign-in-and-skills-for-apps.md`, Claude: sign-in and Anthropic's policy).
+- The same page says products built on Claude "should use API key authentication", and that third parties may not offer Claude.ai login or route requests through a user's plan credentials. The Agent SDK route would need Anthropic's approval, which the user declined.
+- The policy doesn't clearly cover headless `claude -p` driven by another app, so Lokkit doesn't do it.
+- This is the assistant's reading of the policy, not legal advice (`docs/interview-own-t3-code.md`, Working decisions).
+- Rejected (`docs/interview-own-t3-code.md`, Working decisions):
+  - the Agent SDK with an approval request to Anthropic: the user declined the approval route;
+  - API keys only: per-use cost;
+  - keeping Lokkit private: it doesn't settle the user's own use;
+  - Codex chat through its app-server in v1: two interaction styles, about twice the integration work, and OpenAI's terms on apps using a ChatGPT login weren't checked.
+
+## Affects
+
+Docs:
+
+- `docs/engineering/architecture.md`
+- `docs/engineering/invariants.md`
+- `docs/Overview.md`
+
+Code:
+
+- None yet.
+
+## Consequences
+
+- Good: no agent credentials pass through Lokkit.
+- Good: Lokkit works with whatever plan each user already has.
+- Bad/risk: Lokkit can't script or automate agent turns. Every turn is typed by a person in the terminal.
+- Bad/risk: the policy reading hasn't been reviewed by a lawyer. Re-check Anthropic's and OpenAI's terms, and get legal review, before distributing Lokkit to others.
+- Bad/risk: `CLAUDE_CONFIG_DIR` keys Claude's login to that directory, so a separate test setup needs its own login.
+
+## Read when
+
+- launching an agent or changing how it starts
+- touching anything near agent auth or credentials
+- considering headless runs, the Agent SDK or the Codex app-server
+
+## Supersedes
+
+- None.
