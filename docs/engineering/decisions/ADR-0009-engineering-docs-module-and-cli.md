@@ -38,8 +38,8 @@ readWhen: changing docs init, check or update; the ADR index or pointer blocks; 
 
 Milestones are in the [roadmap](../../roadmap.md).
 
-- A live Claude Code run of the CLI under its sandbox. It belongs with [ADR-0003](ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md)'s prototype. → M0
-- Sandbox tests in both agents: a Discuss or Plan agent's `lokkit docs update` fails to write to the project, and its read-only check runs. Codex already passed this with a test CLI (`docs/research/agent-sandboxing-without-hooks.md`, Helper CLIs inside the agents' sandboxes). → M0
+- A live Claude Code run of the CLI under its sandbox. **Verified in M0** with a stub CLI (row 10; CDb8, CBb2). In Build, Claude needs the `Bash` rule from [ADR-0003](ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md) to run it (F6).
+- Sandbox tests in both agents: a Discuss or Plan agent's `lokkit docs update` fails to write to the project, and its read-only check runs. **Verified in M0** for both CLIs (row 10; CDb8, XD7, 2.4b XR6, §1 row 10). A Build agent's `update` writes inside its worktree (CBb2, XB5) ([M0 checklist](../../../spike/m0/CHECKLIST.md)).
 - Merge tests: two worktrees adding different ADR numbers merge cleanly after the rebuild; two adding the same number trigger the check error and the merge warning. A scratch-repository test already showed that both cases conflict only in the index (`docs/interview-engineering-docs.md`, Assumption 2a: verified). → M6
 
 ## Why
@@ -71,7 +71,7 @@ Code:
 - Good: CI and agents get the same check the app runs.
 - Good: the MCP server stays limited to plan tools.
 - Bad/risk: Lokkit writes generated files in the Build worktree while the agent may still be running. ADR-0005's match check keeps those writes from reaching a commit unreviewed.
-- Bad/risk: running the CLI under Claude Code's sandbox is documented but not tested.
+- Good: M0 ran a stub of the CLI under both agents' sandboxes, in every mode.
 - Bad/risk: duplicate ADR numbers are left for the user to fix.
 
 ## Read when

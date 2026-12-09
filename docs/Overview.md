@@ -198,15 +198,15 @@ Each item is scheduled in the [roadmap](roadmap.md).
 
 **Accepted with the 2026-12-09 approval.** To be tested in a prototype before building on them; details are in the [interview record](interview-own-t3-code.md#proposed-final-understanding-assistant-2026-12-09-awaiting-the-users-approval).
 
-- **Claude limits:**
+- **Claude limits:** *answered by M0 (2026-12-09): yes to all three* ([roadmap](roadmap.md#deferred-to-verify) rows 1–3).
   - Do sandbox settings passed through `--settings` work in an interactive Claude Code session?
   - Does `--tools` remove the edit tools?
   - Does `allowUnsandboxedCommands: false` hold?
-- **Codex writes:** does worktree-only writing also stop Codex's patch tool?
+- **Codex writes:** does worktree-only writing also stop Codex's patch tool? *Yes (M0, row 4).*
 - **Codex skills:** how can Codex load Lokkit's skills without its app-server?
 - **Notifications:** can Lokkit pick them up from the terminals?
-- **Per-task review:** can an agent wait on a Lokkit tool while the user reviews, given MCP timeouts?
-- **`pi-extensions`' hooks:** can they be kept out of Lokkit's sessions while `pi-extensions` stays installed?
+- **Per-task review:** can an agent wait on a Lokkit tool while the user reviews, given MCP timeouts? *Yes (M0, row 8).* Claude needs an extra setting, and a waiting agent still acts on new messages ([ADR-0005](engineering/decisions/ADR-0005-lokkit-commits-after-per-task-review.md#to-verify)).
+- **`pi-extensions`' hooks:** can they be kept out of Lokkit's sessions while `pi-extensions` stays installed? *Yes (M0, row 5),* by turning hooks off at launch (`disableAllHooks`, `--disable hooks`). Neither route below was needed.
   - Claude: skip user settings.
   - Codex: a separate `CODEX_HOME` with its own login.
 
@@ -214,7 +214,7 @@ Each item is scheduled in the [roadmap](roadmap.md).
 
 - **Lease integrity:** *no longer applies (2026-12-09).* Builds no longer use lease files; approval is app state.
   - The original question: leases kept as files could be edited by an agent that already holds one. **Idea (assistant):** leases signed by the manager and checked by the hooks.
-- **Test setup:** can Claude Code run from a separate config directory for testing? Codex supports `CODEX_HOME`.
+- **Test setup:** can Claude Code run from a separate config directory for testing? Codex supports `CODEX_HOME`. *Yes (M0, row 6):* `CLAUDE_CONFIG_DIR` gives a separate config directory, which needs its own login. Lokkit's launch doesn't need it.
 - **Electron memory:** how much memory does the app use at idle? Not measured yet.
 - **Name and signing:**
   - Is the name clear on GitHub, trademarks and a domain?

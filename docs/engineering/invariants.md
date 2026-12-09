@@ -6,8 +6,8 @@ These rules describe outcomes, not mechanisms. How each one is met is recorded i
    - Why: the user's approval and review are the only gates on project writes and commits. An agent that could approve or loosen itself would bypass both. ([ADR-0004](decisions/ADR-0004-builds-run-in-their-own-worktree.md), [ADR-0005](decisions/ADR-0005-lokkit-commits-after-per-task-review.md), [ADR-0006](decisions/ADR-0006-plans-tracker-and-mcp-plan-tools.md))
 2. **Discuss and Plan agents can't write to the project.** Temp folders stay writable.
    - Why: Discuss and Plan are for thinking before anything changes. Writes wait for an approved Build. ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md))
-3. **Build agents can't write outside their own worktree.**
-   - Why: the worktree keeps unreviewed work out of the main checkout until the user merges. ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md), [ADR-0004](decisions/ADR-0004-builds-run-in-their-own-worktree.md))
+3. **Build agents can't write outside their own worktree, except temp folders.**
+   - Why: the worktree keeps unreviewed work out of the main checkout until the user merges. Temp folders hold scratch files that never reach the project; the user approved that exception on 2026-12-09. ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md), [ADR-0004](decisions/ADR-0004-builds-run-in-their-own-worktree.md))
 4. **Only Lokkit commits, and only the exact changes the user reviewed for that task.**
    - Why: every commit is a change the user has accepted. If the worktree changes after the review is prepared, the review is shown again. ([ADR-0005](decisions/ADR-0005-lokkit-commits-after-per-task-review.md))
 5. **One writer per worktree.**

@@ -9,7 +9,7 @@
     - handles projects;
     - creates git worktrees and branches, and makes commits and merges, committing only the changes the user reviewed ([ADR-0004](decisions/ADR-0004-builds-run-in-their-own-worktree.md), [ADR-0005](decisions/ADR-0005-lokkit-commits-after-per-task-review.md));
     - runs the docs module: rebuilds the ADR index and the `AGENTS.md`/`CLAUDE.md` pointer blocks when it prepares each task's review and after merges, runs check, and offers init ([ADR-0009](decisions/ADR-0009-engineering-docs-module-and-cli.md));
-    - launches the agent CLIs in terminal panels with each mode's flags ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md));
+    - launches the agent CLIs in terminal panels with each mode's flags, and warns when an installed CLI version differs from the last verified one ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md));
     - owns Build approval and notifications.
   - **Renderer:** the sandboxed UI. It shows projects, terminal panels, the plan and tracker view, diff review and approvals. It treats everything agents write as untrusted ([invariant 10](invariants.md)).
 - **Agent processes:** the unmodified `claude` and `codex` CLIs, signed in by the user ([ADR-0002](decisions/ADR-0002-users-sign-in-to-their-own-agents.md)).
@@ -53,7 +53,7 @@
 - **(a) Where Lokkit's state lives:** a per-project `.lokkit/` folder, or the app's own data folder. → M3
 - **(b) The channel from the MCP server to the app:** a Unix socket or watched files, within [invariant 7](invariants.md) and [ADR-0008](decisions/ADR-0008-no-network-listener.md). → M3
 - **(c) Where notifications come from:** terminal bells and notification escape sequences, or Lokkit's own MCP calls. → M6
-- **(d) How each agent gets the MCP server at launch:** Claude `--mcp-config` / `--strict-mcp-config`, Codex `-c`. To verify. → M0
+- **(d) How each agent gets the MCP server at launch:** *resolved in M0 (2026-12-09).* Claude gets `--strict-mcp-config --mcp-config` with only Lokkit's server, plus `--no-chrome`. Codex gets `-c mcp_servers.lokkit.*` with `default_tools_approval_mode="approve"`; the user's other servers and the TUI's `codex_tui` server are turned off. The flags are in [ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md#verified-mechanism).
 
 **Prototype questions** are listed in each ADR's To verify section: [ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md#to-verify) (launch limits), [ADR-0005](decisions/ADR-0005-lokkit-commits-after-per-task-review.md#to-verify) (review wait and notifications), [ADR-0007](decisions/ADR-0007-workflow-content-and-skills.md#to-verify) (skills loading), [ADR-0009](decisions/ADR-0009-engineering-docs-module-and-cli.md#to-verify) (the docs CLI inside the agents' sandboxes), and [ADR-0010](decisions/ADR-0010-pi-docs-compatible-format.md#to-verify) (golden tests). The [roadmap](../roadmap.md) schedules each item, and each open or deferred item here, in a milestone.
 

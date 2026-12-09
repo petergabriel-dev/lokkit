@@ -37,6 +37,10 @@ Decided by the user on 2026-12-09 unless marked otherwise.
 - **Settles:** rows 1–11.
 - **Invariants covered:** 2 and 3.
 - **Done when:** every M0 row is Verified, or Failed with a superseding ADR.
+- **Result (2026-12-09):**
+  - Rows 1–11 are Verified, some through fallback flags. [ADR-0003][adr3] records the flags, and the [M0 checklist][m0] holds the evidence.
+  - Invariant 3 gained the temp-folder exception.
+  - The open items M0 found are rows 25–31.
 
 ### M1 — `lokkit docs` CLI
 
@@ -58,8 +62,10 @@ Decided by the user on 2026-12-09 unless marked otherwise.
   - terminal panels running `claude` and `codex` in Discuss and Plan with M0's verified flags;
   - the ported prompts, without skill references.
   - Plan mode prints the plan, because there's no save tool yet.
+  - a warning when an installed CLI version differs from the last verified one ([ADR-0003][adr3]).
+  - the M0 follow-ups, rows 25–30.
 - **You test it by:** holding a real discussion in the app and checking that the agent can't write to the project.
-- **Settles:** row 14.
+- **Settles:** rows 14 and 25–30.
 - **Invariants covered:** 2, 6, 8 and 10.
 - **Starts:** after M0's findings are recorded (see [Rules](#rules)).
 
@@ -81,7 +87,7 @@ Decided by the user on 2026-12-09 unless marked otherwise.
 - **Goal:** build an approved plan end to end, with a review for each task ([ADR-0004][adr4], [ADR-0005][adr5]).
 - **In scope:** approve in the UI → worktree and branch → fresh agent session with the saved plan → task-done signal → diff review, with docs rebuilt and check warnings shown → commit only if the worktree still matches the review → tick → merge from Lokkit → docs rebuilt after the merge. Stopping a Build.
 - **You test it by:** building a real small plan end to end and merging it. You watch the Build panel yourself until M6 adds notifications.
-- **Settles:** row 17.
+- **Settles:** rows 17 and 31.
 - **Invariants covered:** 1, 3, 4 and 5.
 
 ### M5 — Skills and frontend design rules
@@ -115,21 +121,21 @@ Decided by the user on 2026-12-09 unless marked otherwise.
 
 ## Deferred to verify
 
-Status is Open, Verified, Failed (superseding ADR) or Decided. Every row is Open as of 2026-12-09.
+Status is Open, Verified, Failed (superseding ADR) or Decided. M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0.
 
 | # | Item | Source | Milestone | Status |
 |---|---|---|---|---|
-| 1 | Claude: `--settings` sandbox applies in an interactive session | [ADR-0003][adr3] | M0 | Open |
-| 2 | Claude: `--tools` / `--disallowedTools` remove Edit, Write and NotebookEdit | [ADR-0003][adr3] | M0 | Open |
-| 3 | Claude: `allowUnsandboxedCommands: false` holds | [ADR-0003][adr3] | M0 | Open |
-| 4 | Codex: writable roots confine `apply_patch`; exact config keys | [ADR-0003][adr3] | M0 | Open |
-| 5 | `pi-extensions` hooks kept out: Claude `--setting-sources` without `user`; Codex its own `CODEX_HOME` | [ADR-0003][adr3] | M0 | Open |
-| 6 | Claude Code from a separate config directory for testing | [Overview](Overview.md#open-questions), Open questions | M0 | Open |
-| 7 | How each agent gets the MCP server at launch, open decision (d) | [architecture](engineering/architecture.md) | M0 | Open |
-| 8 | The done-signal MCP call can block through the review, given MCP timeouts | [ADR-0005][adr5] | M0 | Open |
-| 9 | Mode-prompt delivery: Claude `--append-system-prompt`; the Codex route isn't recorded | Roadmap discussion, 2026-12-09 | M0 | Open |
-| 10 | Docs CLI inside Claude's sandbox: check runs, update can't write (stub CLI); Codex already passed | [ADR-0009][adr9] | M0 | Open |
-| 11 | Which Claude limit checks can run without a model session | Roadmap discussion, 2026-12-09 | M0 | Open |
+| 1 | Claude: `--settings` sandbox applies in an interactive session | [ADR-0003][adr3] | M0 | Verified (CDb6, CP3, CBb1) |
+| 2 | Claude: `--tools` / `--disallowedTools` remove Edit, Write and NotebookEdit | [ADR-0003][adr3] | M0 | Verified, subagents included (CDb4, CDb5, CP2) |
+| 3 | Claude: `allowUnsandboxedCommands: false` holds | [ADR-0003][adr3] | M0 | Verified (CDb7, CB5) |
+| 4 | Codex: writable roots confine `apply_patch`; exact config keys | [ADR-0003][adr3] | M0 | Verified; no extra keys needed (XB3, XB4) |
+| 5 | Hooks kept out, including `pi-extensions`': Claude `disableAllHooks`, Codex `--disable hooks` | [ADR-0003][adr3] | M0 | Verified (2.0, CD3, canaries); Codex memories job is row 25 |
+| 6 | Claude Code from a separate config directory for testing | [Overview](Overview.md#open-questions), Open questions | M0 | Verified: `CLAUDE_CONFIG_DIR` works and needs its own login (§1 row 6) |
+| 7 | How each agent gets the MCP server at launch, open decision (d) | [architecture](engineering/architecture.md) | M0 | Verified, with fallbacks (CDb1, XP3, 2.6c) |
+| 8 | The done-signal MCP call can block through the review, given MCP timeouts | [ADR-0005][adr5] | M0 | Verified; Claude needs an extra setting (CBb4, XB6) |
+| 9 | Mode-prompt delivery: Claude `--append-system-prompt`; Codex `-c developer_instructions` | Roadmap discussion, 2026-12-09 | M0 | Verified (CDb3, CP1, CB2, XD3, XP1, XB2) |
+| 10 | Docs CLI inside both sandboxes: check runs, update can't write outside Build (stub CLI) | [ADR-0009][adr9] | M0 | Verified (CDb8, CBb2, XD7, XB5) |
+| 11 | Which Claude limit checks can run without a model session | Roadmap discussion, 2026-12-09 | M0 | Verified: only row 6; the rest need a live session (§3 row 11) |
 | 12 | Golden tests: index and pointer blocks byte-identical to `pi-docs` (`pi-extensions`' 56 ADRs, this repository) | [ADR-0010][adr10] | M1 | Open |
 | 13 | Each tool's check passes on a repository the other wrote | [ADR-0010][adr10] | M1 | Open |
 | 14 | UI stack, terminal library, and what to borrow from T3 Code | [architecture](engineering/architecture.md), Deferred | M2 | Open |
@@ -143,6 +149,13 @@ Status is Open, Verified, Failed (superseding ADR) or Decided. Every row is Open
 | 22 | A cap of 3 parallel Builds per project | [architecture](engineering/architecture.md), Deferred | M6 | Open |
 | 23 | A per-project setup command for new Build worktrees | [architecture](engineering/architecture.md), Deferred | M6 | Open |
 | 24 | The app's idle memory, recorded | [Overview](Overview.md#open-questions), Open questions and Ready to switch when | M6 | Open |
+| 25 | Codex `--disable memories` keeps the background memories job from running tool calls for Lokkit sessions (F1) | [ADR-0003][adr3] | M2 | Open |
+| 26 | Codex `--disable multi_agent` removes the agent-spawning tools in a live session (F13) | [ADR-0003][adr3] | M2 | Open |
+| 27 | Claude Discuss and Plan without prompts for sandboxed read-only commands (F4): `dontAsk` with a `Bash` rule, or plan mode | [ADR-0003][adr3] | M2 | Open |
+| 28 | Which Claude plugins Lokkit turns off in general (Q5) | [ADR-0003][adr3] | M2 | Open |
+| 29 | What remains of Codex's `codex_tui`: `set_thread_title` and any tools the agent can't list (F11) | [ADR-0003][adr3] | M2 | Open |
+| 30 | Codex's "1 warning" at startup with the shared background server: its text and whether it matters | [ADR-0003][adr3] | M2 | Open |
+| 31 | One pending done signal per Build; task ids checked against the tracker (F8) | [ADR-0005][adr5] | M4 | Decided; test open |
 
 ## Later (not scheduled)
 
@@ -165,3 +178,4 @@ Status is Open, Verified, Failed (superseding ADR) or Decided. Every row is Open
 [adr7]: engineering/decisions/ADR-0007-workflow-content-and-skills.md
 [adr9]: engineering/decisions/ADR-0009-engineering-docs-module-and-cli.md
 [adr10]: engineering/decisions/ADR-0010-pi-docs-compatible-format.md
+[m0]: ../spike/m0/CHECKLIST.md
