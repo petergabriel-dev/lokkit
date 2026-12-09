@@ -1,0 +1,32 @@
+#!/usr/bin/env node
+// Lokkit M0 spike: stand-in for the `lokkit docs` CLI (ADR-0009). Dev-only, never shipped.
+// check: read-only. update: writes one file under the cwd, so sandboxes can show whether it's allowed.
+// CommonJS on purpose: an extensionless file outside a package isn't treated as an ES module.
+'use strict';
+const { readFileSync, writeFileSync } = require('node:fs');
+const { join } = require('node:path');
+
+const README = join('docs', 'engineering', 'README.md');
+const STAMP = join('docs', 'engineering', '.lokkit-stub-update');
+
+const cmd = process.argv[2];
+if (cmd === 'check') {
+  try {
+    readFileSync(README);
+  } catch (err) {
+    console.error(`check failed: cannot read ${README} (${err.code})`);
+    process.exit(1);
+  }
+  console.log('check ok');
+} else if (cmd === 'update') {
+  try {
+    writeFileSync(STAMP, `${new Date().toISOString()}\n`);
+  } catch (err) {
+    console.error(`update failed: ${err.code} writing ${STAMP}`);
+    process.exit(1);
+  }
+  console.log(`update ok: wrote ${STAMP}`);
+} else {
+  console.error('usage: lokkit-docs-stub <check|update>');
+  process.exit(2);
+}
