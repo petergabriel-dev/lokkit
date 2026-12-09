@@ -92,6 +92,47 @@ These are doc-level facts, not tested.
 
 **2026-12-09:** Prior art: T3 Code compatibility (Brain: research/cross-harness-agent-workflow-prior-art.md#lokkit-compared-with-t3-code) assumed the Agent SDK loads no user settings unless `settingSources` is passed. Per the TypeScript reference above, the default loads user, project and local settings. T3 Code's Claude sessions would therefore likely load user-level hooks after all. Not tested live.
 
+## Helper CLIs inside the agents' sandboxes, and MCP tool timeouts (2026-12-09)
+
+Gathered for [Interview — Lokkit engineering docs](../interview-engineering-docs.md).
+
+### Codex: firsthand test
+
+- **Setup:**
+  - `codex-cli 0.172.0` on macOS (Apple silicon), run by the assistant on 2026-12-09.
+  - `codex sandbox -P <profile> -C <dir> -- <command>` runs a command under Codex's Seatbelt policy without a model session.
+  - **Profile names:** this version needs a named permission profile. `-c sandbox_mode=...` alone printed usage. The built-in profile names `:read-only`, `:workspace` and `:danger-full-access` appear in the binary, and the first two were used.
+  - **The test CLI:** a small Node script in a folder outside the test repository. That folder was added to `PATH` in the parent shell.
+- **Observed:**
+  - **`:read-only`:** the command was found on the inherited `PATH` (`command -v` printed its path). It ran and read files in the repository, but a file write failed with `EPERM`.
+  - **`:workspace`:** a write inside `-C <dir>` succeeded, and `touch .git/probe` was denied. This matches the `pi-extensions` trap above.
+- **Limits:**
+  - `codex sandbox` used the test shell's environment. A real Codex session filters the environment of the commands it runs through `shell_environment_policy`. The fetched docs didn't state its default `inherit` value or whether `PATH` is kept (see below).
+  - Only macOS was tested.
+
+### Claude Code: documentation only, not live-tested
+
+Source: [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing), read 2026-12-09 through a fetch agent. The first part of the page was read verbatim, and the rest only as a model summary.
+- **Reads:** "Most of the machine, including credential files such as `~/.ssh` and `~/.aws/credentials`."
+- **Writes:** "The working directory, a per-user temp directory, and directories you've added."
+  - Read-only Discuss and Plan sessions therefore need explicit write denial for the project. That's ADR-0003's concern.
+- **Environment variables:** "Inherited from Claude Code, including any secrets in its environment."
+- **Scope:** "the limits apply to Bash, PowerShell, and Monitor commands and the processes they start." File and web tools, **MCP servers** and hooks run outside the sandbox.
+- **Not stated:** whether programs outside the working directory can be executed, and `PATH` specifically.
+
+### MCP tool-call timeouts: reported, not verified verbatim
+
+These defaults come from model summaries of truncated pages. Check them against the live pages before relying on them.
+- **Claude Code** ([MCP docs](https://code.claude.com/docs/en/mcp)):
+  - `MCP_TOOL_TIMEOUT` sets the tool-call timeout. The summary gives a default of "about 28 hours" when it's unset.
+  - The summary also reports a per-server `timeout` field in milliseconds.
+  - `MCP_TIMEOUT` sets the startup timeout.
+- **Codex** ([config reference](https://developers.openai.com/codex/config-reference), which redirected to `learn.chatgpt.com/docs/config-file/config-reference`):
+  - `tool_timeout_sec` has a reported default of 60 seconds per MCP server.
+  - `startup_timeout_sec` has a reported default of 10 seconds.
+  - `shell_environment_policy.inherit` takes `all | core | none`. Its default isn't stated in the content read.
+  - `set` injects explicit values "after exclusions".
+
 ## Related evidence
 
 - [Sign-in and skills when an app drives Claude Code or Codex](claude-and-codex-sign-in-and-skills-for-apps.md) covers the SDK `sandbox` option's fields (including `allowUnsandboxedCommands`), which `settingSources` load, and Anthropic's sign-in policy for apps.
