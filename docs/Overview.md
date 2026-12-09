@@ -1,0 +1,221 @@
+# Lokkit
+
+- Project ID: `p-42b3594f-6e43-4c98-90e1-c031717468f4`
+- Parent ID: `none`
+- Aliases: pi-extensions successor; separating pi-extensions from Pi
+
+## Purpose
+
+**User statements (2026-12-08, the "Separating pi-extensions from Pi" interview in Claude Code):**
+
+- "I want to remove [pi-extensions] as not an agent harness but like idk man it's hard to explain what I want to do with it. But, I want to separate it from Pi."
+- "I want to keep the workflow of discuss->plan->build because that's pretty much the core of pi-extensions."
+- "I want it to have it's own UI as well. Like a manager thing."
+
+**Relationship to T3 Code (user, 2026-12-09):** "I'm not trying to compete with T3 code, nor am I trying to replace them. I actually really like the features of t3 code." Lokkit is not positioned against T3 Code.
+
+**New direction (user, 2026-12-09), confirmed and approved:** "no you're not understanding me … by how t3 code sounds … with Lokkit, I want to be making my own t3 code."
+- The user confirmed the reading that Lokkit is their own app in the spirit of T3 Code: "that reading is right".
+- After [Interview — Lokkit as "my own T3 Code"](interview-own-t3-code.md), the user approved the revised design below ("approved", 2026-12-09).
+
+**Why the user wants it**, chosen from the motives offered on 2026-12-08:
+- They work mostly in Claude Code and Codex, so keeping Pi running is friction.
+- People without Pi should be able to use it.
+- It should stand on its own as a product.
+
+The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-extensions`, npm `@lopezpetergabriel/pi-extensions@0.16.0`.
+
+## Conclusions
+
+**Conclusion (user-approved 2026-12-09):** in reply to the consolidated design, the user said "approved".
+- **Where it was decided:** [Interview — Lokkit as "my own T3 Code"](interview-own-t3-code.md), which holds the reasoning, the rejected alternatives and the evidence links.
+- **What it replaces:** the 2026-12-08 conclusions where they conflict. Those are kept below for history.
+- **Implementation:** approval doesn't start any.
+
+### What it is
+
+- **Lokkit** is the user's own T3 Code-style desktop app, built with Electron. It opens projects and runs the real, unmodified Claude Code and Codex in terminal panels, with discuss → plan → build built around them.
+- It is not an agent harness and doesn't modify the agents. It has no dependency on Pi.
+- It is built as a new codebase. It may borrow T3 Code's MIT-licensed code with credit, but not T3 Code's name or marks. It doesn't compete with or replace T3 Code.
+
+### How agents run
+
+- **Sign-in:** each user signs in to their own Claude Code and Codex.
+  - Lokkit never handles a login and never drives an agent headlessly, for example with `claude -p`.
+  - Anthropic's approval for subscription use in a third-party app is not sought; the user declined that route.
+  - Anthropic's policy permits an end user signing in to the unmodified Claude Code binary. Evidence: [sign-in and skills](../../research/claude-and-codex-sign-in-and-skills-for-apps.md).
+- **No hooks.** Lokkit sets each agent's limits at launch through the CLI's own flags and sandbox ([sandboxing without hooks](../../research/agent-sandboxing-without-hooks.md)).
+  - Nothing runs per tool call.
+  - The user found that hooks "slow down and limit discussing and planning".
+- **Plan tools:** Lokkit's MCP server gives agents the plan tools: save and read a plan, tick a task, request a Build.
+- **Skills:**
+  - Claude loads them through `--plugin-dir`.
+  - Codex loads them through the user-level skills location, unless the spike finds a better route.
+
+### Workflow and enforcement
+
+- **Discuss and Plan:** read-only in the main checkout, with temp folders writable.
+  - Read-only commands run without allow-lists or prompts.
+  - Commands that write into the project fail.
+- **Build:**
+  - When the user approves in Lokkit, Lokkit creates a worktree and branch, then starts a fresh agent session there with the saved plan.
+  - The agent can write only inside that worktree.
+- **Per task:** the agent signals it's done, the user reviews the diff, and then Lokkit commits and ticks the task. Lokkit commits, not the agent.
+- **Approval lasts** until the plan's tasks are done or the user stops it. There is no timer and there are no lease files.
+- **One writer per worktree,** so several Builds can run at once. The user merges from Lokkit, and conflicts appear at merge.
+
+### v1 scope
+
+- **In:**
+  - projects;
+  - terminal panels for both agents;
+  - the prompts, plan template, saved plans and task tracker;
+  - Build approval and worktrees;
+  - per-task diff, commit and tick;
+  - notifications;
+  - the MCP server;
+  - all 23 skills, with their third-party notices and their Pi sections rewritten;
+  - the frontend design rules.
+- **Later:**
+  - chat views, for example Codex through its app-server;
+  - checkpoints;
+  - push and PRs, and git-host and issue-tracker integrations;
+  - remote and mobile access;
+  - other agents;
+  - scratch worktrees for planning;
+  - Review mode and the engineering-docs generator.
+- **Removed from the 2026-12-08 v1:**
+  - the Claude Code and Codex hooks;
+  - leases as files and their signing;
+  - the hook security corpus, replaced by sandbox tests;
+  - most of the standalone installer.
+- **Dropped,** as on 2026-12-08: Pi, personal memory, the separate discussion-notes store, and all Pi-only extensions.
+
+### Unchanged from 2026-12-08
+
+- the discuss → plan → build core;
+- Claude Code and Codex first;
+- Electron;
+- an npm package plus an unsigned app;
+- the name Lokkit;
+- a new repository;
+- `pi-extensions` kept installed, with fixes only, until the switchover, with Lokkit tested in a separate setup;
+- the switchover order;
+- archiving `pi-extensions` only with the user's go-ahead.
+
+### Ready to switch when
+
+- **The sandbox test suite passes:**
+  - Discuss and Plan agents can't write to the project.
+  - Build agents can't write outside their worktree.
+  - No agent can approve a Build or change Lokkit's state.
+- Three to five real tasks have run end to end, at least one of them frontend.
+- A clean install with no Pi works from the README alone.
+- The app's idle memory has been recorded.
+
+### Provisional assumptions
+
+These can be changed at any time.
+
+- a cap of 3 parallel Builds per project;
+- an optional per-project setup command that runs when a Build worktree is created, for example installing dependencies or copying `.env`;
+- no network listener, as approved on 2026-12-08, while remote access stays deferred.
+
+## Earlier conclusions (approved 2026-12-08, partly superseded)
+
+These were superseded on 2026-12-09 where they conflict with the conclusions above:
+- launching and driving agents;
+- the manager's role;
+- hooks;
+- 4-hour leases;
+- one writer per project;
+- the v1 scope;
+- the switchover bar.
+
+They are kept here as approved on 2026-12-08.
+
+**Conclusion (user-approved 2026-12-08):** the user approved this design when the interview was finalized. The full record, with the reasoning, evidence and rejected alternatives, is in [Separating pi-extensions from Pi](../../notes/pi-extensions-separation-from-pi.md#conclusions--lokkit). The approval doesn't start any implementation.
+
+#### What it is
+
+- **Lokkit** succeeds `pi-extensions` as a workflow layer that sits across coding agents, not an agent harness.
+- **The core is discuss → plan → build, with enforcement.** Agents can't write until the user approves a Build lease, and only one writer is allowed per project.
+- **That enforcement is what sets it apart.** Spec Kit offers a portable workflow without enforcement, and Conductor and Claude Squad manage agents without plan-gated writes (see [prior art](../../research/cross-harness-agent-workflow-prior-art.md)).
+- It has no dependency on Pi.
+
+#### Shape
+
+- **State:** a folder in each project, plus a user-level list of projects for the manager. The agents run Lokkit's own MCP server.
+- **Manager:** an Electron desktop app, the control tower.
+  - It shows sessions across projects with their mode, plan and progress, plus read-only views of plans and reviews.
+  - Leases are approved and revoked here, and notifications appear here.
+  - It runs no local server. Approvals go through the app's IPC only.
+  - Electron was chosen over Tauri on the user's call; the memory evidence is in [Tauri vs Electron](../../research/desktop-app-shell-tauri-vs-electron.md).
+- **Enforcement:** strict in Claude Code and Codex first. Cursor and OpenCode come later or in a softer mode. The docs state the limits: Codex fails open on hook timeouts and untrusted hooks, and the shell sandbox is Mac-only.
+- **Distribution:** an npm package for the CLI parts, plus a downloadable app. The app stays unsigned until others use it.
+
+#### v1 scope
+
+- **In:**
+  - the discuss/plan/build prompts and plan template;
+  - the saved plan and task tracker;
+  - leases and one writer per project;
+  - the MCP server;
+  - the Claude Code and Codex hooks;
+  - the security corpus;
+  - a standalone installer;
+  - all 23 skills, with their third-party notices and their Pi sections rewritten;
+  - the frontend design rules.
+- **Later:** Review mode and the engineering-docs generator.
+- **Dropped:** Pi, personal memory, the separate discussion-notes store, and all Pi-only extensions.
+
+#### Relationship to `pi-extensions`
+
+- **Before the switchover:** Lokkit gets its own new repository. `pi-extensions` stays installed and working in the user's setup, with fixes only, until Lokkit can take over. Lokkit is tested in a separate Claude Code and Codex setup.
+- **Switchover order:** remove the `pi-extensions` harness integrations (Cursor first), install Lokkit, verify it, then remove the Pi package.
+- **Ready to switch when:**
+  - the security corpus passes, including the self-approval cases;
+  - three to five real tasks have run end to end, at least one of them frontend;
+  - a clean install with no Pi works from the README alone;
+  - the manager's idle memory has been recorded.
+- **After the switchover:** archive `pi-extensions`, with the user's go-ahead at the time.
+
+## Open questions
+
+**Accepted with the 2026-12-09 approval.** To be tested in a prototype before building on them; details are in the [interview record](interview-own-t3-code.md#proposed-final-understanding-assistant-2026-12-09-awaiting-the-users-approval).
+
+- **Claude limits:**
+  - Do sandbox settings passed through `--settings` work in an interactive Claude Code session?
+  - Does `--tools` remove the edit tools?
+  - Does `allowUnsandboxedCommands: false` hold?
+- **Codex writes:** does worktree-only writing also stop Codex's patch tool?
+- **Codex skills:** how can Codex load Lokkit's skills without its app-server?
+- **Notifications:** can Lokkit pick them up from the terminals?
+- **Per-task review:** can an agent wait on a Lokkit tool while the user reviews, given MCP timeouts?
+- **`pi-extensions`' hooks:** can they be kept out of Lokkit's sessions while `pi-extensions` stays installed?
+  - Claude: skip user settings.
+  - Codex: a separate `CODEX_HOME` with its own login.
+
+**Accepted with the 2026-12-08 approval:**
+
+- **Lease integrity:** *no longer applies (2026-12-09).* Builds no longer use lease files; approval is app state.
+  - The original question: leases kept as files could be edited by an agent that already holds one. **Idea (assistant):** leases signed by the manager and checked by the hooks.
+- **Test setup:** can Claude Code run from a separate config directory for testing? Codex supports `CODEX_HOME`.
+- **Electron memory:** how much memory does the app use at idle? Not measured yet.
+- **Name and signing:**
+  - Is the name clear on GitHub, trademarks and a domain?
+  - What does Apple signing actually cost? Reported as US$99 a year, unverified.
+- **Evidence for public claims:** does the workflow improve agent results?
+  - There's no evidence yet; the `pi-extensions` bench pilot is unrun.
+  - Public claims wait for evidence.
+
+## Related
+
+- [Lokkit compared with T3 Code](../../research/cross-harness-agent-workflow-prior-art.md#lokkit-compared-with-t3-code): assistant comparison from 2026-12-09, written before the revised design. T3 Code is a widely used open-source GUI that runs agents, with permission modes and worktree parallelism. It does not show plan-gated, human-approved writes.
+- [Interview — Lokkit as "my own T3 Code"](interview-own-t3-code.md): the 2026-12-09 interview behind the current conclusions, finalized with the user's approval.
+- [Software specification (v1)](software-spec.md): draft written 2026-12-08 from the earlier approved design and the `pi-extensions` 0.16.0 code. Many sections were superseded on 2026-12-09; the spec's banner lists them. It labels each item Decided, Inherited, Proposed or Open, and its Proposed items still need the user's review.
+- [Separating pi-extensions from Pi](../../notes/pi-extensions-separation-from-pi.md): the interview record and approved conclusions.
+- [Prior art for cross-harness workflows](../../research/cross-harness-agent-workflow-prior-art.md) and [Tauri vs Electron](../../research/desktop-app-shell-tauri-vs-electron.md): the evidence gathered during the 2026-12-08 interview.
+- [Sandboxing without hooks](../../research/agent-sandboxing-without-hooks.md) and [sign-in and skills](../../research/claude-and-codex-sign-in-and-skills-for-apps.md): the evidence gathered during the 2026-12-09 interview.
+- [Agent Skills portability](../../research/agent-skills-portability.md): the shared skill format, relevant to shipping the 23 skills to Claude Code and Codex.
+- [Freelance automation offer](../freelance-automation-offer/Overview.md#ai-expertise): `pi-extensions` is cited there as evidence of the user's AI expertise. Lokkit would succeed it once built.
