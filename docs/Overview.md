@@ -194,6 +194,8 @@ They are kept here as approved on 2026-12-08.
 
 ## Open questions
 
+Each item is scheduled in the [roadmap](roadmap.md).
+
 **Accepted with the 2026-12-09 approval.** To be tested in a prototype before building on them; details are in the [interview record](interview-own-t3-code.md#proposed-final-understanding-assistant-2026-12-09-awaiting-the-users-approval).
 
 - **Claude limits:**
@@ -231,3 +233,4 @@ They are kept here as approved on 2026-12-08.
 - Prior art for cross-harness workflows (Brain: research/cross-harness-agent-workflow-prior-art.md) and Tauri vs Electron (Brain: research/desktop-app-shell-tauri-vs-electron.md): the evidence gathered during the 2026-12-08 interview.
 - [Sandboxing without hooks](research/agent-sandboxing-without-hooks.md) and [sign-in and skills](research/claude-and-codex-sign-in-and-skills-for-apps.md): the evidence gathered during the 2026-12-09 interview.
 - Agent Skills portability (Brain: research/agent-skills-portability.md): the shared skill format, relevant to shipping the 23 skills to Claude Code and Codex.
+- [Roadmap](roadmap.md): milestones M0–M6 and the Deferred to verify table, from the 2026-12-09 roadmap discussion.

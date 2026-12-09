@@ -1,0 +1,167 @@
+# Lokkit roadmap
+
+- **Status:** written 2026-12-09 from the roadmap discussion and plan. The user answered each milestone choice that day.
+- **Basis:** the [Overview](Overview.md#conclusions), the [invariants](engineering/invariants.md) and the [decision records](engineering/decisions/README.md). They win where they differ from this page.
+- Writing this roadmap doesn't start any implementation.
+
+## Rules
+
+Decided by the user on 2026-12-09 unless marked otherwise.
+
+- **Every milestone ends usable:** it ends in a state the user can run and test.
+- **macOS only** (Apple silicon) through the switchover. Linux and Windows are [Later](#later-not-scheduled).
+- **Sandbox tests grow per milestone.** Each milestone adds tests for the invariants it brings in, and M6 runs the full suite as the switchover gate.
+- **No headless agent runs in tests** ([invariant 6](engineering/invariants.md)). A check with no model-free route, such as `codex sandbox -P`, goes into a scripted manual checklist instead.
+- **Dogfooding from M4:**
+  - M5 and M6 are planned and built inside Lokkit, in a separate test setup.
+  - Those Builds count toward the 3–5 real tasks the switchover needs, and M5 supplies the frontend one.
+  - M0–M4 are built with `pi-extensions`, which stays the fallback.
+- **M0 gates M2:** M2 starts only after M0's findings are recorded in [ADR-0003][adr3], or in a superseding ADR if a check fails.
+- **Run from source until M6:** M2–M5 run from source. Packaging, meaning the unsigned macOS app and the npm install path, lands in M6.
+- **Nothing unverified is dropped:** every unverified item left out of a milestone is listed in [Deferred to verify](#deferred-to-verify) with its milestone, and each ADR's To verify section points here.
+- **Keeping this page current** (assistant default, 2026-12-09): each milestone's plan ends with a docs task that updates its own rows below and the matching ADR pointers.
+
+## Milestones
+
+### M0 — Launch-limits spike
+
+- **Goal:** find out whether the launch flags in [ADR-0003][adr3] hold before any app code depends on them.
+- **In scope:**
+  - a dev-only launcher script, not shipped, that starts `claude` and `codex` in Discuss, Plan and Build with the ADR-0003 flags;
+  - one stub stdio MCP server;
+  - a stub docs CLI.
+- **You test it by:**
+  - running each mode in your own terminal and telling the agent to write into the project, which fails;
+  - checking that Build writes only inside its worktree;
+  - calling the stub plan tool, which blocks while you "review".
+- **Settles:** rows 1–11.
+- **Invariants covered:** 2 and 3.
+- **Done when:** every M0 row is Verified, or Failed with a superseding ADR.
+
+### M1 — `lokkit docs` CLI
+
+- **Goal:** ship the docs-only CLI and the docs module the app will share ([ADR-0009][adr9], [ADR-0010][adr10]).
+- **In scope:** the npm package, with `init`, `check` (read-only with `--check`, exiting non-zero on errors) and `update`.
+- **You test it by:**
+  - running it on this repository and on `pi-extensions`;
+  - checking that `update` leaves `git diff` empty and `check` passes;
+  - checking that `--check` exits non-zero on a repository with errors.
+- **Settles:** rows 12–13.
+- **Invariants covered:** none new.
+
+### M2 — Discuss in Lokkit
+
+- **Goal:** discuss inside Lokkit's own app, with the limits enforced.
+- **In scope:**
+  - the Electron app, run from source;
+  - opening a project;
+  - terminal panels running `claude` and `codex` in Discuss and Plan with M0's verified flags;
+  - the ported prompts, without skill references.
+  - Plan mode prints the plan, because there's no save tool yet.
+- **You test it by:** holding a real discussion in the app and checking that the agent can't write to the project.
+- **Settles:** row 14.
+- **Invariants covered:** 2, 6, 8 and 10.
+- **Starts:** after M0's findings are recorded (see [Rules](#rules)).
+
+### M3 — Plan in Lokkit
+
+- **Goal:** save plans and see them in the app.
+- **In scope:**
+  - Lokkit's MCP server, over stdio, with plan tools only;
+  - saving and reading a plan;
+  - the plan and tracker view.
+- **You test it by:**
+  - planning a real feature and seeing the saved plan and its tasks in the app;
+  - saving identical text again, which changes nothing.
+- **Settles:** rows 15–16.
+- **Invariants covered:** 1, 7 and 9.
+
+### M4 — Build loop, one Build per project
+
+- **Goal:** build an approved plan end to end, with a review for each task ([ADR-0004][adr4], [ADR-0005][adr5]).
+- **In scope:** approve in the UI → worktree and branch → fresh agent session with the saved plan → task-done signal → diff review, with docs rebuilt and check warnings shown → commit only if the worktree still matches the review → tick → merge from Lokkit → docs rebuilt after the merge. Stopping a Build.
+- **You test it by:** building a real small plan end to end and merging it. You watch the Build panel yourself until M6 adds notifications.
+- **Settles:** row 17.
+- **Invariants covered:** 1, 3, 4 and 5.
+
+### M5 — Skills and frontend design rules
+
+- **Goal:** run frontend work with the rules carried over from `pi-extensions` ([ADR-0007][adr7]).
+- **In scope:**
+  - all 23 skills, with their Pi sections rewritten and `THIRD_PARTY_NOTICES.md`;
+  - the mode prompts gain their skill references;
+  - Plan freezes a Frontend Component Spec for each component task;
+  - Build verifies with `playwright-cli`, which the user installs.
+- **You test it by:** running one frontend plan end to end in Lokkit.
+- **Settles:** rows 18–19.
+- **Invariants covered:** none new.
+- **Built in Lokkit** (see [Rules](#rules)).
+
+### M6 — Switchover-ready
+
+- **Goal:** meet the [switchover bar](Overview.md#ready-to-switch-when).
+- **In scope:**
+  - parallel Builds and the per-project setup command;
+  - notifications;
+  - merge conflicts in generated docs resolved by rebuilding them, and the duplicate-ADR merge warning;
+  - packaging: the unsigned macOS app and the npm install path;
+  - the full sandbox suite plus the manual checklist;
+  - a clean install from the README;
+  - the idle-memory measurement.
+- **You test it by:** working through the Overview's "Ready to switch when" list.
+- **Settles:** rows 20–24.
+- **Invariants covered:** all, through the full sandbox suite.
+- **Built in Lokkit** (see [Rules](#rules)).
+
+## Deferred to verify
+
+Status is Open, Verified, Failed (superseding ADR) or Decided. Every row is Open as of 2026-12-09.
+
+| # | Item | Source | Milestone | Status |
+|---|---|---|---|---|
+| 1 | Claude: `--settings` sandbox applies in an interactive session | [ADR-0003][adr3] | M0 | Open |
+| 2 | Claude: `--tools` / `--disallowedTools` remove Edit, Write and NotebookEdit | [ADR-0003][adr3] | M0 | Open |
+| 3 | Claude: `allowUnsandboxedCommands: false` holds | [ADR-0003][adr3] | M0 | Open |
+| 4 | Codex: writable roots confine `apply_patch`; exact config keys | [ADR-0003][adr3] | M0 | Open |
+| 5 | `pi-extensions` hooks kept out: Claude `--setting-sources` without `user`; Codex its own `CODEX_HOME` | [ADR-0003][adr3] | M0 | Open |
+| 6 | Claude Code from a separate config directory for testing | [Overview](Overview.md#open-questions), Open questions | M0 | Open |
+| 7 | How each agent gets the MCP server at launch, open decision (d) | [architecture](engineering/architecture.md) | M0 | Open |
+| 8 | The done-signal MCP call can block through the review, given MCP timeouts | [ADR-0005][adr5] | M0 | Open |
+| 9 | Mode-prompt delivery: Claude `--append-system-prompt`; the Codex route isn't recorded | Roadmap discussion, 2026-12-09 | M0 | Open |
+| 10 | Docs CLI inside Claude's sandbox: check runs, update can't write (stub CLI); Codex already passed | [ADR-0009][adr9] | M0 | Open |
+| 11 | Which Claude limit checks can run without a model session | Roadmap discussion, 2026-12-09 | M0 | Open |
+| 12 | Golden tests: index and pointer blocks byte-identical to `pi-docs` (`pi-extensions`' 56 ADRs, this repository) | [ADR-0010][adr10] | M1 | Open |
+| 13 | Each tool's check passes on a repository the other wrote | [ADR-0010][adr10] | M1 | Open |
+| 14 | UI stack, terminal library, and what to borrow from T3 Code | [architecture](engineering/architecture.md), Deferred | M2 | Open |
+| 15 | Where Lokkit's state lives, open decision (a) | [architecture](engineering/architecture.md) | M3 | Open |
+| 16 | The channel from the MCP server to the app, open decision (b) | [architecture](engineering/architecture.md) | M3 | Open |
+| 17 | Review-match test: a worktree change after the review is prepared shows the review again, with no commit | [ADR-0005][adr5] | M4 | Open |
+| 18 | Codex loads Lokkit's skills without its app-server | [ADR-0007][adr7] | M5 | Open |
+| 19 | The directory format `--plugin-dir` expects | [ADR-0007][adr7] | M5 | Open |
+| 20 | Where notifications come from, open decision (c), and how a waiting agent reaches the user | [architecture](engineering/architecture.md); [ADR-0005][adr5] | M6 | Open |
+| 21 | Merge tests: different ADR numbers merge cleanly after the rebuild; the same number gives the check error and the merge warning | [ADR-0009][adr9] | M6 | Open |
+| 22 | A cap of 3 parallel Builds per project | [architecture](engineering/architecture.md), Deferred | M6 | Open |
+| 23 | A per-project setup command for new Build worktrees | [architecture](engineering/architecture.md), Deferred | M6 | Open |
+| 24 | The app's idle memory, recorded | [Overview](Overview.md#open-questions), Open questions and Ready to switch when | M6 | Open |
+
+## Later (not scheduled)
+
+- Linux and Windows. Each repeats the M0 checks.
+- Whether the name is clear on GitHub, trademarks and a domain ([Overview](Overview.md#open-questions)).
+- What Apple signing actually costs ([Overview](Overview.md#open-questions)).
+- Evidence for public claims: the `pi-extensions` bench pilot is unrun ([Overview](Overview.md#open-questions)).
+- Post-v1 product scope: the Later list in the [Overview's v1 scope](Overview.md#v1-scope).
+
+## Related
+
+- [Overview](Overview.md)
+- [Architecture](engineering/architecture.md)
+- [Invariants](engineering/invariants.md)
+- [Decisions](engineering/decisions/README.md)
+
+[adr3]: engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
+[adr4]: engineering/decisions/ADR-0004-builds-run-in-their-own-worktree.md
+[adr5]: engineering/decisions/ADR-0005-lokkit-commits-after-per-task-review.md
+[adr7]: engineering/decisions/ADR-0007-workflow-content-and-skills.md
+[adr9]: engineering/decisions/ADR-0009-engineering-docs-module-and-cli.md
+[adr10]: engineering/decisions/ADR-0010-pi-docs-compatible-format.md
