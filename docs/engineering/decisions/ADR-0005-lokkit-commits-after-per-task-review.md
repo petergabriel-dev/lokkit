@@ -10,7 +10,7 @@ readWhen: changing the per-task review loop, commits, ticks or the task-done sig
 
 ## Decision
 
-- In a Build, the agent works one task at a time and signals that a task is done through a Lokkit MCP tool (ADR-0006).
+- In a Build, the agent works one task at a time and signals that a task is done through a Lokkit MCP tool ([ADR-0006](ADR-0006-plans-tracker-and-mcp-plan-tools.md)).
 - Lokkit shows that task's diff. After the user accepts it, Lokkit runs `git commit` in the worktree and ticks the task with that commit.
 - The agent never commits.
 

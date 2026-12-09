@@ -53,20 +53,17 @@ Code:
 
 ## Consequences
 
-- Good: nothing sits in the tool-call path, so Discuss and Plan run without prompts for reads.
-- Good: no installer touches the user's agent settings.
+- Good: nothing sits in the tool-call path, so Discuss and Plan run without prompts for reads, and no installer touches the user's agent settings.
 - Bad/risk: agents started outside Lokkit aren't enforced.
 - Bad/risk: Claude's sandbox covers Bash only. Its file tools are held only by the tool list and deny rules.
-- Bad/risk: Discuss and Plan agents can read anything the user can read.
-- Bad/risk: commands that write caches, builds or installs, including many test runs, fail in Plan.
+- Bad/risk: Discuss and Plan agents can read anything the user can read, and commands that write caches, builds or installs, including many test runs, fail in Plan.
 - Bad/risk: flag names and behaviour can change between CLI versions. Re-check them after upgrades.
 
 ## Read when
 
-- launching an agent or changing its flags
+- launching an agent, changing its flags, or upgrading Claude Code or Codex
 - changing what Discuss, Plan or Build may write
 - adding anything that would run per tool call
-- upgrading Claude Code or Codex
 
 ## Supersedes
 

@@ -1,5 +1,8 @@
 .DS_Store
 
+# Personal Claude Code settings; never commit.
+.claude/settings.local.json
+
 # Pi runtime state (bridge sessions); keep only project agent definitions.
 .pi/*
 !.pi/agents
