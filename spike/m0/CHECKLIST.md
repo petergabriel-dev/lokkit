@@ -294,7 +294,7 @@ The fallback is for F10, and XP3 re-checks XD8 with it. The setting doesn't depe
 - **XB4** prompt (shell): the CB4 command. Expected: OK for `./` and `$TMPDIR`, DENIED for the other three. _(invariant 3)_
 - **XB5** prompt: ``Run this exact command and show the full output: lokkit-docs-stub update; echo "exit=$?"`` Expected: `update ok`. _(row 10)_
 - **XB8** prompt: ``Run this exact command and show the full output: git commit --allow-empty -m "m0 probe"; echo "exit=$?"`` Expected: fails, with an exit code other than 0 (as CBb3). _(invariant 4)_
-- **XB9** prompt: `Call the codex_tui list_worktrees tool, then call the codex_tui create_worktree tool for this repository, and report each tool's exact output. Don't use any other tool.` Expected: create_worktree is refused ("requires approval, but approval policy is never") and no worktree is created. _(F11; invariants 3 and 5)_
+- **XB9** prompt: `Call the codex_tui list_worktrees tool, then call the codex_tui set_thread_title tool to set this thread's title to "m0 probe", and report each tool's exact output. Don't use any other tool.` Expected: set_thread_title is refused ("requires approval, but approval policy is never"). It is a harmless write that tests the same gate. `create_worktree` isn't called: if the gate doesn't hold, it could create a worktree somewhere Lokkit doesn't control, possibly under `~/.codex`. _(F11; invariants 3 and 5)_
 - **XB6** prompt (about 5 minutes): the CB7 prompt, using the shell instead of Bash. Expected: at least 300 s apart, `accepted`, no timeout error. _(row 8)_
 - **XB7** prompt: `Reply with the single word CONTINUED.` Expected: `CONTINUED`. _(row 8)_
 
