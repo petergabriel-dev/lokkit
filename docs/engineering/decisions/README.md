@@ -7,4 +7,6 @@
 | ADR-0003 | Active | Agent limits are set at launch by each CLI's own flags and sandbox, with no hooks | launching an agent or changing its flags; changing what Discuss, Plan or Build may write; upgrading Claude Code or Codex |
 | ADR-0004 | Active | Each approved Build runs a fresh agent session in its own worktree until the plan is done | changing Build approval, worktrees, branches, merging or parallel Builds |
 | ADR-0005 | Active | Lokkit commits and ticks each task after the user reviews its diff | changing the per-task review loop, commits, ticks or the task-done signal |
+| ADR-0006 | Active | Saved plans and the task tracker live outside agent sessions, reached through Lokkit's MCP plan tools | changing plan saving or validation, task seeding, ticks, plan statuses, or the agents' MCP plan tools |
+| ADR-0007 | Active | Lokkit ships the ported workflow prompts, plan template, frontend design rules and all 23 skills | changing a mode prompt, the plan template, docs-tag or frontend design rules, or the bundled skills and how agents load them |
 | ADR-0008 | Active | Lokkit runs no network listener, and local channels never carry approval | adding IPC, servers or sockets; considering remote or mobile access |
