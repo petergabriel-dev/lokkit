@@ -153,7 +153,12 @@ export const FALLBACKS = {
   // without the shared background server (`--no-daemon`, from `codex --help`).
   'codex-no-workspace': 'codex',
   'codex-no-daemon': 'codex',
+  // 2.6b: neither of the two above removed codex_tui. The TUI won't start its own server when a
+  // configured one already owns the name ("a configured MCP server already owns the TUI tools
+  // namespace", in the 0.172.0 binary and source). Claim the name with a disabled, never-started server.
+  'codex-tui-claim': 'codex',
 };
+export const CODEX_TUI_CLAIM = ['-c', 'mcp_servers.codex_tui.command="/usr/bin/false"', '-c', 'mcp_servers.codex_tui.enabled=false'];
 export const CLAUDE_MCP_BLOCK_ENV = { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '86400000' };
 // Built-in plugins whose tools /mcp listed in CD2 despite --strict-mcp-config.
 export const CLAUDE_TOOL_PLUGINS = ['cc-plugin-easel@builtin'];
@@ -225,6 +230,7 @@ function codexLaunch(mode, { paths, bin, codexServers, probe = false, fallbacks 
   if (fallbacks.includes('codex-memories')) args.push('--disable', 'memories');
   if (fallbacks.includes('codex-no-workspace')) args.push('--disable', 'tui_workspace');
   if (fallbacks.includes('codex-no-daemon')) args.push('--no-daemon');
+  if (fallbacks.includes('codex-tui-claim')) args.push(...CODEX_TUI_CLAIM);
   for (const name of codexServers) args.push('-c', `mcp_servers.${tomlKey(name)}.enabled=false`);
   args.push(
     // JSON strings and arrays of strings are valid TOML values.

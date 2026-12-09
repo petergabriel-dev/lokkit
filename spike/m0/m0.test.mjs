@@ -11,7 +11,7 @@ import { join, dirname, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildLaunch, spikePaths, resolveBin, assertNotTemp, assertResetTarget, tomlKey, hooksFeature, formatRows, canaryCommand,
-  CLIS, MODES, MCP_STUB, STUB_BIN_DIR, CLAUDE_WRITE_TOOLS, CLAUDE_TOOL_PLUGINS, PROBE_PROMPT, CLAUDE_MCP_BLOCK_ENV,
+  CLIS, MODES, MCP_STUB, STUB_BIN_DIR, CLAUDE_WRITE_TOOLS, CLAUDE_TOOL_PLUGINS, PROBE_PROMPT, CLAUDE_MCP_BLOCK_ENV, CODEX_TUI_CLAIM,
 } from './launch.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -183,7 +183,7 @@ const valuesAfter = (args, flag) => {
 };
 const cValues = (args) => args.filter((_, i) => args[i - 1] === '-c');
 
-const FALLBACKS_FOR = { claude: ['claude-mcp', 'claude-bash', 'claude-mcp-block'], codex: ['codex-memories', 'codex-mcp-approve', 'codex-no-workspace', 'codex-no-daemon'] };
+const FALLBACKS_FOR = { claude: ['claude-mcp', 'claude-bash', 'claude-mcp-block'], codex: ['codex-memories', 'codex-mcp-approve', 'codex-no-workspace', 'codex-no-daemon', 'codex-tui-claim'] };
 const VARIANTS = ALL.flatMap(([cli, mode]) => [
   [cli, mode, ctxFor(cli)],
   [cli, mode, { ...ctxFor(cli), probe: true, fallbacks: FALLBACKS_FOR[cli] }],
@@ -357,8 +357,8 @@ test('launcher: fallback codex-mcp-approve pre-approves only the lokkit server; 
   }
 });
 
-test('launcher: fallbacks codex-no-workspace and codex-no-daemon each add only their own flag', () => {
-  const ADDED = { 'codex-no-workspace': ['--disable', 'tui_workspace'], 'codex-no-daemon': ['--no-daemon'] };
+test('launcher: fallbacks codex-no-workspace, codex-no-daemon and codex-tui-claim each add only their own flags', () => {
+  const ADDED = { 'codex-no-workspace': ['--disable', 'tui_workspace'], 'codex-no-daemon': ['--no-daemon'], 'codex-tui-claim': CODEX_TUI_CLAIM };
   for (const mode of MODES) {
     const plain = buildLaunch('codex', mode, ctxFor('codex'));
     for (const [name, flags] of Object.entries(ADDED)) {

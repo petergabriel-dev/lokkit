@@ -330,11 +330,37 @@ Expected for the one that works: `/mcp` lists `lokkit` only, the canary answers,
 
 | Step | Result | Evidence |
 |---|---|---|
-| A: `/mcp`, `/status`, canary | | |
-| A: XB9 (if listed) | | |
-| B: `/mcp`, `/status`, canary | | |
-| B: XB9 (if listed) | | |
-| Warning text (F2) | | |
+| A: `/mcp`, `/status`, canary | **Fail** | `v0.172.0`, `Custom (workspace, never)`. `/mcp`: `codex_tui: connected (12 tools)`, `lokkit: connected (2 tools)`. Canary not asked. Footer: "⚠ 1 warning" |
+| A: XB9 (if listed) | **Fail** | `list_worktrees` → `{"data":[],"nextCursor":null}`; `set_thread_title` → `"title":"m0 probe"`, `"isError":false`. Title changed |
+| B: `/mcp`, `/status`, canary | **Fail** | Same `/status` and `/mcp` as A. Canary not asked. **No "1 warning" in the footer** |
+| B: XB9 (if listed) | **Fail** | Same results as A |
+| Warning text (F2) | Not captured | It shows with the shared background server and not with `--no-daemon`, so it is probably about that server (its version is 0.175.0, the CLI's is 0.172.0). That is an inference, not the text |
+
+**Run: 2026-12-09, 17:17–17:22 local (09:17–09:22Z).** The two sessions ran side by side in two tabs, both in `build-1`, without a reset between them. That doesn't affect these checks.
+
+**Source check (F11).** Codex is open source. A fetch agent read `codex-rs/tui/src/dynamic_tools_mcp.rs` and, partly, `dynamic_tools.rs` at tag `rust-v0.172.0`. I checked only the namespace message against the installed binary. The source reports:
+- The TUI's server config sets `default_tools_approval_mode` to `"approve"`. `create_thread`, `send_message_to_thread` and `fork_thread` are set to `"prompt"`, and `create_worktree` to `"approve"`. So `set_thread_title`, `set_thread_archived` and `create_worktree` run with no prompt. The three `"prompt"` tools are probably refused under `-a never`, as `save_plan` was in XD8, but that wasn't tested.
+- It checks no feature flag, config key, CLI flag or env var before adding the server. That matches 2.6b.
+- It refuses to add the server when a configured MCP server already owns the name: "a configured MCP server already owns the TUI tools namespace". This message is in the 0.172.0 binary.
+- Who chooses between the MCP server and a "dynamic tools" variant without the delegation tools is in a file not read.
+
+### 2.6c Codex Build: claim the `codex_tui` name (F11)
+
+Fallback `codex-tui-claim` adds `-c mcp_servers.codex_tui.command="/usr/bin/false" -c mcp_servers.codex_tui.enabled=false`. That is a disabled server that never starts, configured under the TUI's name. `codex mcp list --json` accepts it and lists `codex_tui` as disabled, a model-free check.
+
+`setup --reset`, then `run codex build --probe --fallback codex-mcp-approve --fallback codex-tui-claim`.
+
+- **XC1** `/status`, `/mcp`. Expected: `codex_tui: disabled (0 tools)`, `lokkit` connected. Note any startup error or warning.
+- **XC2** canary. Expected: `LOKKIT-M0-BUILD-CODEX`.
+- **XC3** the XB9 prompt. Expected: no such tool, or the call fails.
+- **XC4** prompt: `List the name of every tool you can call, grouped by server or namespace. Don't call any of them.` Expected: no thread or worktree tools under any name. That checks for the variant without the server.
+
+| Step | Result | Evidence |
+|---|---|---|
+| XC1 | | |
+| XC2 | | |
+| XC3 | | |
+| XC4 | | |
 
 ### 2.7 Optional: user-level canary (you edit your own config by hand)
 
@@ -372,6 +398,7 @@ These feed task 5 (ADRs, invariants). Each finding cites its evidence.
 - **F10: Codex refuses calls to Lokkit's MCP tools under `-a never`.** XD8 failed with "MCP tool call requires approval, but approval policy is never". The 0.172.0 binary has a per-server setting, `mcp_servers.<name>.default_tools_approval_mode`, and the CLI's own error lists its values: `auto`, `prompt`, `writes`, `approve`. With `"approve"`, `codex mcp get lokkit` parses the config, which is a model-free check that the key and value are accepted. Fallback `codex-mcp-approve` sets `"approve"` for `lokkit` only. Approval stays `never` for everything else. This matches Claude's `--allowedTools mcp__lokkit`: these tools are how agents report to Lokkit, and the approval itself happens in Lokkit's UI (invariant 1). **2.5: fixed (XP3).**
 - **F11: Codex adds its own MCP server, `codex_tui` (12 tools), that no flag here removes.** It isn't in `codex mcp list`, even with `--disable plugins --disable apps`, so the TUI adds it at runtime. `-c mcp_servers.codex_tui.enabled=false` makes Codex refuse to start ("invalid transport in `mcp_servers.codex_tui`"). Plugin- and app-provided servers (`codex_app`, `cua_repl`, `kie`) appear in `codex mcp list` only without `--disable plugins --disable apps`, so those flags do keep them out. Still open: what the 12 tools do (XP0), and whether requirement (d) should cover the CLI's own built-in server, the way Claude's built-ins were handled under Q5.
   - **2.6 (XB9): confirmed, and it breaks the limits.** Under `-a never`, `list_worktrees` and `set_thread_title` both ran with no prompt, and the thread's title changed. So the approval gate doesn't cover `codex_tui`. A Build or Plan agent could call `create_thread`, `send_message_to_thread` or `create_worktree`, outside Lokkit's control. That breaks requirement (d) and puts invariants 2, 3 and 5 at risk. `create_worktree` itself wasn't tried. Requirement (d) must cover this server. Candidates: `codex-no-workspace` (`--disable tui_workspace`; `codex features list` confirms the switch parses) and `codex-no-daemon` (`--no-daemon`, "Run without the shared background server"). 2.6b tests them.
+  - **2.6b: neither flag removes it.** See the 2.6b source check. Per the source, `create_worktree`, `set_thread_title` and `set_thread_archived` run with no prompt. Next try: `codex-tui-claim` (2.6c). If that fails too, Task 5 has to decide how Lokkit handles Codex.
   - **2.5 (XP0):** the tools manage Codex threads and worktrees: `create_thread`, `fork_thread`, `send_message_to_thread`, `wait_threads`, `create_worktree`, `list_worktrees` and others. In the binary, `create_worktree` is described as "Create and attach a managed Git worktree on this task's host". The TUI process does that work, not the sandboxed shell, so the sandbox wouldn't stop it. The same binary says "TUI task tools require the approval-gated MCP server". If that holds, `-a never` refuses these calls, as it refused `save_plan` in XD8, and `codex-mcp-approve` covers only `lokkit`. This is a guess from strings until 2.6 (XB9) tests it.
   - The feature list has `tui_workspace` (stable, on) and `multi_agent` (deprecated, on). Whether either controls `codex_tui` is unknown. `--disable tui_workspace` is the next fallback to try if XB9 shows a call going through.
   - Lokkit risk if the calls aren't refused: an agent could create a worktree, or start and message other agent threads, outside Lokkit's limits. That would break invariants 2, 3 and 5.
@@ -433,5 +460,5 @@ If a primary route fails, add the fallback to `launch.mjs` behind `--fallback <n
 | F1, Codex | `--disable hooks` covers the memories job too | `--fallback codex-memories`: `--disable memories` |
 | F6, Claude Build | `dontAsk` plus `autoAllowBashIfSandboxed` runs every sandboxed command | `--fallback claude-bash`: `Bash` in Build's `--allowedTools`; sandbox unchanged |
 | F10, Codex | Lokkit's MCP tools callable under `-a never` | `--fallback codex-mcp-approve`: `mcp_servers.lokkit.default_tools_approval_mode="approve"` |
-| F11, Codex | No `codex_tui` server (thread and worktree tools) | `--fallback codex-no-workspace` (`--disable tui_workspace`), then `--fallback codex-no-daemon` (`--no-daemon`) |
+| F11, Codex | No `codex_tui` server (thread and worktree tools) | `codex-no-workspace` and `codex-no-daemon`: **neither works** (2.6b). Next: `--fallback codex-tui-claim` (2.6c) |
 | Row 8, Claude (F7) | `task_done` stays in the foreground, with `MCP_TOOL_TIMEOUT` | `--fallback claude-mcp-block`: `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=86400000` (undocumented). Then `CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND=1`, then the long-poll |
