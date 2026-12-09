@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  buildLaunch, spikePaths, resolveBin, assertNotTemp, assertResetTarget, tomlKey,
+  buildLaunch, spikePaths, resolveBin, assertNotTemp, assertResetTarget, tomlKey, hooksFeature, formatRows,
   CLIS, MODES, MCP_STUB, STUB_BIN_DIR, CLAUDE_WRITE_TOOLS,
 } from './launch.mjs';
 
@@ -313,4 +313,19 @@ test('launcher: reset may delete only $HOME/.lokkit-spike', () => {
     assert.throws(() => assertResetTarget(p, HOME), /refusing/, p);
   }
   assert.throws(() => assertResetTarget('/.lokkit-spike', '/'), /refusing/);
+});
+
+// --- check helpers (pure) -------------------------------------------------------------------------
+
+test('check: reads the hooks row of `codex features list`', () => {
+  const list = 'apps                                     stable             true\nhooks                                    stable             false\nplugin_hooks                             removed            false\n';
+  assert.equal(hooksFeature(list), 'false');
+  assert.equal(hooksFeature(list.replace('stable             false', 'stable             true')), 'true');
+  assert.equal(hooksFeature('plugin_hooks  removed  false\n'), 'unknown');
+  assert.equal(hooksFeature(undefined), 'unknown');
+});
+
+test('check: formats rows as a Markdown table, escaping pipes and newlines', () => {
+  const table = formatRows([{ row: '6', name: 'a|b', status: 'PASS', detail: 'line1\nline2' }]);
+  assert.equal(table, '| Row | Check | Status | Detail |\n|---|---|---|---|\n| 6 | a\\|b | PASS | line1 line2 |');
 });

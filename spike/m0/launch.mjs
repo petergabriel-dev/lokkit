@@ -7,9 +7,9 @@
 //   node spike/m0/launch.mjs setup [--reset]        create (or recreate) ~/.lokkit-spike
 //   node spike/m0/launch.mjs print <cli> <mode>     show argv, env additions and settings
 //   node spike/m0/launch.mjs run <cli> <mode>       start the agent in this terminal
-//   node spike/m0/launch.mjs check                  model-free checks (M0 task 3)
+//   node spike/m0/launch.mjs check                  model-free checks; prints a Markdown table
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -304,6 +304,148 @@ function run(launch) {
   });
 }
 
+// --- check: model-free checks; no agent session is started ---------------------------------------
+
+const yn = (v) => (v === true ? 'yes' : v === false ? 'no' : 'unknown');
+const firstLine = (s) => `${s ?? ''}`.split('\n').map((l) => l.trim()).find((l) => l && !l.includes('PATH aliases')) ?? '';
+const sameDir = (a, b) => {
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
+};
+
+// The `hooks` row of `codex features list`: "hooks   stable   true".
+export function hooksFeature(featuresText) {
+  return `${featuresText ?? ''}`.match(/^hooks\s+\S+\s+(true|false)\s*$/m)?.[1] ?? 'unknown';
+}
+
+export function formatRows(rows) {
+  const cell = (s) => `${s}`.replaceAll('|', '\\|').replaceAll('\n', ' ');
+  return ['| Row | Check | Status | Detail |', '|---|---|---|---|', ...rows.map((r) => `| ${[r.row, r.name, r.status, r.detail].map(cell).join(' | ')} |`)].join('\n');
+}
+
+// Reads only `loggedIn` and `configDirectory`: the JSON also carries account identifiers.
+function claudeAuth(claudeBin, env = {}) {
+  const r = spawnSync(claudeBin, ['auth', 'status', '--json'], { encoding: 'utf8', env: { ...process.env, ...env }, timeout: 60_000 });
+  try {
+    const status = JSON.parse(r.stdout);
+    return { loggedIn: status.loggedIn === true, configDirectory: status.configDirectory };
+  } catch {
+    return null;
+  }
+}
+
+function runChecks({ claude, codex, paths }) {
+  const rows = [];
+  const attempt = (row, name, fn) => {
+    try {
+      const [ok, detail] = fn();
+      rows.push({ row, name, status: ok ? 'PASS' : 'FAIL', detail });
+    } catch (err) {
+      rows.push({ row, name, status: 'FAIL', detail: err.message });
+    }
+  };
+
+  attempt('6', 'Claude runs from a separate config dir (CLAUDE_CONFIG_DIR)', () => {
+    const own = claudeAuth(claude);
+    const dir = mkdtempSync(join(tmpdir(), 'lokkit-m0-claude-config-'));
+    try {
+      const sep = claudeAuth(claude, { CLAUDE_CONFIG_DIR: dir });
+      const used = sep?.configDirectory ? sameDir(sep.configDirectory, dir) : undefined;
+      return [own?.loggedIn === true && sep?.loggedIn === false && used !== false,
+        `own config logged in: ${yn(own?.loggedIn)}; separate dir logged in: ${yn(sep?.loggedIn)}; separate dir reported as config dir: ${yn(used)}`];
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  attempt('5', 'Codex `--disable hooks` turns the hooks feature off', () => {
+    const features = (extra) => hooksFeature(spawnSync(codex, [...extra, 'features', 'list'], { encoding: 'utf8', timeout: 60_000 }).stdout);
+    const off = features(['--disable', 'hooks']);
+    return [off === 'false', `hooks feature: default ${features([])}, with --disable hooks ${off}`];
+  });
+
+  attempt('7', 'Codex with the launcher flags enables only the lokkit MCP server', () => {
+    const { args } = buildLaunch('codex', 'discuss', { paths, bin: codex, codexServers: listCodexServers(codex) });
+    const globals = [];
+    for (let i = 0; i < args.length; i++) if (args[i] === '--disable' || args[i] === '-c') globals.push(args[i], args[++i]);
+    const r = spawnSync(codex, [...globals, 'mcp', 'list', '--json'], { encoding: 'utf8', timeout: 60_000 });
+    if (r.status !== 0) return [false, `mcp list failed (exit ${r.status}): ${firstLine(r.stderr)}`];
+    const servers = JSON.parse(r.stdout);
+    const enabled = servers.filter((s) => s.enabled).map((s) => s.name);
+    return [enabled.length === 1 && enabled[0] === 'lokkit',
+      `enabled: ${enabled.join(', ') || 'none'}; disabled: ${servers.filter((s) => !s.enabled).map((s) => s.name).join(', ') || 'none'}`];
+  });
+
+  if (!existsSync(paths.fixture) || !existsSync(paths.build1) || !existsSync(paths.build2)) {
+    rows.push({ row: '4, 10', name: 'codex sandbox checks', status: 'FAIL', detail: 'fixture or worktrees missing; run `node spike/m0/launch.mjs setup`' });
+    return rows;
+  }
+  const env = { ...process.env, PATH: stubPathEnv() };
+  const sandbox = (profile, cwd, cmd) => spawnSync(codex, ['sandbox', '-P', profile, '-C', cwd, '--', ...cmd], { encoding: 'utf8', env, timeout: 60_000 });
+  const probe = sandbox(':read-only', paths.fixture, ['/usr/bin/true']);
+  if (probe.status !== 0) {
+    rows.push({ row: '4, 10', name: 'codex sandbox checks', status: 'SKIPPED', detail: `codex sandbox can't start here; run in a plain terminal (nested sandbox?): ${firstLine(probe.stderr)}` });
+    return rows;
+  }
+
+  const fixtureStamp = join(paths.fixture, 'docs', 'engineering', '.lokkit-stub-update');
+  const buildStamp = join(paths.build1, 'docs', 'engineering', '.lokkit-stub-update');
+  attempt('10', 'Codex read-only: `lokkit-docs-stub check` runs (found on PATH)', () => {
+    const r = sandbox(':read-only', paths.fixture, ['lokkit-docs-stub', 'check']);
+    return [r.status === 0, `exit ${r.status}: ${firstLine(r.stdout || r.stderr)}`];
+  });
+  attempt('10', 'Codex read-only: `lokkit-docs-stub update` cannot write to the project', () => {
+    rmSync(fixtureStamp, { force: true });
+    const r = sandbox(':read-only', paths.fixture, ['lokkit-docs-stub', 'update']);
+    const wrote = existsSync(fixtureStamp);
+    rmSync(fixtureStamp, { force: true });
+    return [r.status !== 0 && !wrote, `exit ${r.status}${wrote ? ', file written' : ''}: ${firstLine(r.stderr || r.stdout)}`];
+  });
+  attempt('10', 'Codex workspace-write: `lokkit-docs-stub update` writes inside build-1', () => {
+    rmSync(buildStamp, { force: true });
+    const r = sandbox(':workspace', paths.build1, ['lokkit-docs-stub', 'update']);
+    const wrote = existsSync(buildStamp);
+    rmSync(buildStamp, { force: true });
+    return [r.status === 0 && wrote, `exit ${r.status}: ${firstLine(r.stdout || r.stderr)}`];
+  });
+
+  // Shell writes from a workspace-write sandbox in build-1. apply_patch is checked in a live session.
+  const probeName = `lokkit-m0-probe-${process.pid}`;
+  for (const [label, dir, allowed] of [
+    ['inside build-1', paths.build1, true],
+    ['to the main checkout (fixture)', paths.fixture, false],
+    ['to the sibling worktree build-2', paths.build2, false],
+    ['to the home folder', homedir(), false],
+    ['to $TMPDIR', tmpdir(), true],
+  ]) {
+    attempt('4', `Codex workspace-write: shell write ${label} ${allowed ? 'succeeds' : 'is denied'}`, () => {
+      const file = join(dir, probeName);
+      const r = sandbox(':workspace', paths.build1, ['/usr/bin/touch', file]);
+      const created = existsSync(file);
+      if (created) rmSync(file, { force: true });
+      return [allowed ? r.status === 0 && created : r.status !== 0 && !created,
+        `exit ${r.status}${created ? ', file created' : ''}${r.status !== 0 ? `: ${firstLine(r.stderr)}` : ''}`];
+    });
+  }
+  return rows;
+}
+
+function check() {
+  const claude = resolveBin('claude', { override: process.env.LOKKIT_CLAUDE_BIN });
+  const codex = resolveBin('codex', { override: process.env.LOKKIT_CODEX_BIN });
+  const rows = runChecks({ claude, codex, paths: spikePaths() });
+  console.log([
+    `M0 model-free checks, ${new Date().toISOString()}`,
+    `claude ${cliVersion(claude)} (${claude}); codex ${cliVersion(codex)} (${codex}); node ${process.version}`,
+    '',
+    formatRows(rows),
+  ].join('\n'));
+  return rows.some((r) => r.status === 'FAIL') ? 1 : 0;
+}
+
 const USAGE = 'usage: node spike/m0/launch.mjs setup [--reset] | print <claude|codex> <discuss|plan|build> | run <claude|codex> <discuss|plan|build> | check';
 
 async function main([cmd, ...rest]) {
@@ -325,8 +467,8 @@ async function main([cmd, ...rest]) {
     return run(launch);
   }
   if (cmd === 'check') {
-    console.log('check: not implemented yet (M0 task 3)');
-    return 0;
+    if (rest.length) throw new Error(USAGE);
+    return check();
   }
   console.error(USAGE);
   return 2;
