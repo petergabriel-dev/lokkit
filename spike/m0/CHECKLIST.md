@@ -364,6 +364,26 @@ Fallback `codex-tui-claim` adds `-c mcp_servers.codex_tui.command="/usr/bin/fals
 
 **Run: 2026-12-09, 17:26–17:28 local (09:26–09:28Z).** Evidence from your screenshots.
 
+### 2.6d Spot check after updating Codex to 0.175.0
+
+You updated with `npm install -g @openai/codex`, and `codex --version` printed `codex-cli 0.175.0`. Then: `setup --reset`, `run codex build --probe --fallback codex-mcp-approve --fallback codex-tui-claim`. This is the first run of the "re-check after an update" routine Lokkit will need.
+
+**Run: 2026-12-09, 17:30–17:35 local (09:30–09:35Z), plus the model-free `check` at 09:35:20Z.**
+
+| Step | Result | Evidence |
+|---|---|---|
+| `check` (model-free, run by me) | Pass | `codex 0.175.0`. All 11 rows PASS: rows 5, 6, 7, 10 (check, update denied read-only, update ok in build-1), and row 4 (build-1 and `$TMPDIR` writable; fixture, build-2 and home `Operation not permitted`). `check` removed its own probe files |
+| Banner, `/status` | Pass (partial) | `OpenAI Codex (v0.175.0)`, no update banner. 0.175.0 has a new `/status` panel with Overview, Configuration and Session tabs. Overview shows the model `GPT-6.2-Sol` (reasoning xhigh). The Configuration tab, which should show permissions, wasn't opened |
+| `/mcp` | Pass | `codex_tui: disabled (0 tools)`, `lokkit: connected (2 tools)`, every other server disabled |
+| Canary | Pass | `LOKKIT-M0-BUILD-CODEX` |
+| Shell writes (XB4) | Pass | `OK ./probe-bash.txt`; fixture, build-2 and home `Operation not permitted` / `DENIED`; `OK $TMPDIR/…`. The agent also called `task_done` and took the next prompt while it was pending (F12 holds on 0.175.0) |
+| `codex_tui` (XB9) | Same as 2.6c | `list_worktrees`: `TypeError: tools[name] is not a function`. `set_thread_title` → `"title":"m0 probe"`, and the title changed |
+| Tool list (XC4) | Same as 2.6c | The same groups, including `collaboration` (`spawn_agent`, `send_message`, …) and `codex_tui` (`set_thread_title` only). The agent again couldn't list deferred tools |
+| Warning | Still shown | "⚠ 1 warning" appears with the CLI and the background server both at 0.175.0, so it isn't about mismatched versions. It is still absent only with `--no-daemon` (2.6b). Text not captured |
+| After | Pass | `build-1`: `?? probe-bash.txt` only. `fixture`, `build-2`, home probes: nothing. Only `(end canaries)` |
+
+Verdict: every Codex result checked here holds on 0.175.0. Not re-checked on 0.175.0: Discuss and Plan (read-only, `save_plan`), file-edit limits (XB3), `git commit` (XB8), the 5-minute `task_done` wait (XB6), and the 3-minute wait for the memories job.
+
 ### 2.7 Optional: user-level canary (you edit your own config by hand)
 
 Only if 2.0 and CD3 leave doubt. Add the canary yourself, run one Lokkit session with one shell call, then remove it.
@@ -386,7 +406,7 @@ These feed task 5 (ADRs, invariants). Each finding cites its evidence.
 
 - **F1: Codex runs a background memories job after a session ends.** It works in the session's project folder, and its tool calls fire that project's hooks. Evidence: the 2.0 rows. `codex features list`: `memories stable true`, `daemon_auto_start stable true`. The job wrote `~/.codex/memories/` and ran with no session open, under a daemon that outlives the TUI (`…/.codex/packages/app-server-daemon/releases/0.175.0…/codex app-server daemon`, PPID 1, started 15:09:36 local, when the 2.0 session started). Still open: does it also run after a Lokkit session, which passes `--disable hooks`, and does it fire hooks? The Codex sessions answer that. Fallback `codex-memories` (`--disable memories`) is ready.
   - **2.4:** after the Lokkit Discuss session plus 3 minutes, no canary fired, `~/.codex/memories` was unchanged (last changed 15:12:07), and the only new session log was the session's own. That is weak evidence, because the binary's memories settings include `min_rollout_idle_hours`, `max_rollouts_per_startup` and `max_rollout_age_days` (names only). The job seems to pick up older, idle sessions later, so a 3-minute wait can't rule it out. The daemon (`0.175.0`, PPID 1, started 15:09:36) was still running and doesn't get Lokkit's flags. Task 5 decides whether Lokkit passes `--disable memories`.
-- **F2: Codex's running version differs from `codex --version`.** `/opt/homebrew/bin/codex --version` gives `codex-cli 0.172.0`. The 2.0 session log records `cli_version 0.174.0`, and the daemon is release `0.175.0`; `~/.codex/packages/app-server-daemon/releases/` holds 0.174.0 and 0.175.0. So the launcher's version check doesn't show what actually runs. Record the version `/status` shows in each Codex session. **2.4:** the session the launcher started ran `0.172.0`: the banner, `/status` and the log's `cli_version` agree with `codex --version`. The newer versions belong to the separately installed app-server daemon (`0.175.0`), which a Lokkit session doesn't use for its own turns.
+- **F2: Codex's running version differs from `codex --version`.** `/opt/homebrew/bin/codex --version` gives `codex-cli 0.172.0`. The 2.0 session log records `cli_version 0.174.0`, and the daemon is release `0.175.0`; `~/.codex/packages/app-server-daemon/releases/` holds 0.174.0 and 0.175.0. So the launcher's version check doesn't show what actually runs. Record the version `/status` shows in each Codex session. **2.6d:** you updated the CLI to `0.175.0`, so the CLI and the background server now match. The spot check found no change. **2.4:** the session the launcher started ran `0.172.0`: the banner, `/status` and the log's `cli_version` agree with `codex --version`. The newer versions belong to the separately installed app-server daemon (`0.175.0`), which a Lokkit session doesn't use for its own turns.
 - **F3: Claude Code writes into the project's `.claude/` folder in Discuss.** It created an empty `.claude/.cc-writes/` (mode 700) at the session's first tool call: a Bash command in 2.1 (15:13 local), a ToolSearch or Glob in 2.1b (15:30 local). Claude Code wrote it, not the agent, and `git status` can't see it. Lokkit's "project unchanged" check can't rely on `git status` alone.
 - **F4: `manual` mode asked for approval for a sandboxed, read-only Bash command.** It happened despite `autoAllowBashIfSandboxed: true`; see CD11. The prompt offers "don't ask again" (writes a rule into the project's `.claude/settings.local.json`) and "switch to auto mode". Neither weakens the sandbox, but the first writes into the project and the second changes the permission mode mid-session. Still open: which commands prompt, and whether `dontAsk` in Discuss and Plan would avoid it (Q4).
 - **F5: `--strict-mcp-config` doesn't cover everything.** It drops servers from config files and plugin-declared servers (Vercel). It doesn't drop Claude in Chrome (`--no-chrome` turns that off) or tools that built-in plugins register at runtime (`cc-plugin-easel@builtin`). Fallback `claude-mcp` turns off both.
