@@ -6,7 +6,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	buildLaunch, checkProject, childEnv, CLAUDE_READ_ONLY_TOOLS, CLAUDE_WRITE_TOOLS, CLIS, CODEX_DISABLED_FEATURES,
-	CODEX_RO_PROFILE_ARGS, CODEX_TUI_CLAIM, MODES, parseVersion, pickBin, planPrompt, tomlKey,
+	CODEX_RO_PROFILE_ARGS, CODEX_TUI_CLAIM, CSP, isAllowedNavigation, MODES, parseVersion, pickBin, planPrompt, tomlKey,
+	windowOptions,
 	type Cli, type Form, type LaunchInput, type Mode,
 } from "./policy.ts";
 
@@ -240,5 +241,62 @@ test("invariant 8: nothing under src/app imports Pi", () => {
 			const spec = m[1] ?? m[2] ?? m[3] ?? m[4] ?? "";
 			assert.ok(!/pi-extensions|@lopezpetergabriel|(?:^|\/)\.pi\//.test(spec), `${file} imports ${spec}`);
 		}
+	}
+});
+
+test("invariant 10: windows get a sandboxed renderer with no Node access and no webviews", () => {
+	const options = windowOptions("/abs/out/preload/preload.cjs");
+	assert.deepEqual(options.webPreferences, {
+		preload: "/abs/out/preload/preload.cjs",
+		sandbox: true,
+		contextIsolation: true,
+		nodeIntegration: false,
+		webviewTag: false,
+	});
+	assert.equal(options.minWidth, 900);
+	assert.equal(options.minHeight, 600);
+	assert.throws(() => windowOptions("out/preload/preload.cjs"), /absolute/);
+});
+
+test("invariant 10: the renderer may navigate only to its own index.html", () => {
+	const index = "file:///Applications/Lokkit/out/renderer/index.html";
+	assert.equal(isAllowedNavigation(index, index), true);
+	assert.equal(isAllowedNavigation(`${index}#tab`, index), true);
+	for (const url of [
+		"http://localhost:5173/", "https://example.com/", "http://127.0.0.1/index.html",
+		"file:///Applications/Lokkit/out/renderer/other.html", "file:///etc/passwd",
+		"file:///Applications/Lokkit/out/renderer/index.html?x=1", "file://evil.host/Applications/Lokkit/out/renderer/index.html",
+		"javascript:alert(1)", "data:text/html,hi", "about:blank", "not a url", "",
+	]) {
+		assert.equal(isAllowedNavigation(url, index), false, url);
+	}
+	assert.equal(isAllowedNavigation(index, "https://example.com/index.html"), false);
+});
+
+test("invariant 10: the CSP allows only bundled scripts and no network, and index.html carries it", () => {
+	const directives = new Map(CSP.split(";").map((d) => d.trim().split(/\s+/)).map(([name, ...values]) => [name!, values]));
+	assert.deepEqual(directives.get("default-src"), ["'none'"]);
+	assert.deepEqual(directives.get("script-src"), ["'self'"]);
+	assert.deepEqual(directives.get("connect-src"), ["'none'"]);
+	assert.ok(!/unsafe-eval|wasm-unsafe-eval|https?:|ws:|\*/.test(CSP), CSP);
+	const html = readFileSync(join(REPO, "src/app/renderer/index.html"), "utf8");
+	const meta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html);
+	assert.equal(meta?.[1], CSP, "index.html's CSP must match policy.ts");
+});
+
+test("invariant 7: no npm script starts a dev server or a debugging port", () => {
+	const { scripts } = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")) as { scripts: Record<string, string> };
+	for (const [name, script] of Object.entries(scripts)) {
+		assert.ok(!/electron-vite\s+(?:dev|preview|serve)|\bvite(?:\s+(?:dev|serve|preview))?\s*(?:$|&&)|--inspect|remote-debugging/.test(script), `${name}: ${script}`);
+	}
+	assert.match(scripts.start ?? "", /^electron-vite build && electron \.$/);
+});
+
+test("invariant 10: src/app never renders raw HTML", () => {
+	const root = fileURLToPath(new URL("..", import.meta.url));
+	const files = readdirSync(root, { recursive: true }).map(String).filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/\.test\.[jt]s$/.test(f));
+	for (const file of files) {
+		const text = readFileSync(join(root, file), "utf8");
+		assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|document\.write/.test(text), file);
 	}
 });

@@ -229,3 +229,53 @@ export function checkProject(path: string): ProjectCheck {
 	}
 	return { ok: true, path: real };
 }
+
+// --- window and renderer limits (invariants 7 and 10) ---------------------------------------------
+
+// Agent output reaches the renderer, so the renderer runs scripts from the built bundle only and
+// can't fetch, frame or connect anywhere.
+export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'";
+
+export interface WindowOptions {
+	width: number;
+	height: number;
+	minWidth: number;
+	minHeight: number;
+	show: boolean;
+	title: string;
+	webPreferences: {
+		preload: string;
+		sandbox: true;
+		contextIsolation: true;
+		nodeIntegration: false;
+		webviewTag: false;
+	};
+}
+
+/** BrowserWindow options: a sandboxed renderer with no Node access and no webviews. */
+export function windowOptions(preload: string): WindowOptions {
+	if (typeof preload !== "string" || !isAbsolute(preload)) throw new Error("preload must be an absolute path");
+	return {
+		width: 1200,
+		height: 800,
+		minWidth: 900,
+		minHeight: 600,
+		show: false,
+		title: "Lokkit",
+		webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false },
+	};
+}
+
+/** The renderer may only navigate to its own built index.html; everything else is refused. */
+export function isAllowedNavigation(url: string, indexUrl: string): boolean {
+	let target: URL;
+	let index: URL;
+	try {
+		target = new URL(url);
+		index = new URL(indexUrl);
+	} catch {
+		return false;
+	}
+	return target.protocol === "file:" && index.protocol === "file:" && target.host === "" && index.host === ""
+		&& target.pathname === index.pathname && target.search === "";
+}

@@ -1,5 +1,7 @@
 .DS_Store
 node_modules/
+# electron-vite build output (npm start).
+out/
 
 # Personal Claude Code settings; never commit.
 .claude/settings.local.json
