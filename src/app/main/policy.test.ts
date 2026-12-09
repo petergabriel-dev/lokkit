@@ -1,0 +1,244 @@
+import { strict as assert } from "node:assert";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+	buildLaunch, checkProject, childEnv, CLAUDE_READ_ONLY_TOOLS, CLAUDE_WRITE_TOOLS, CLIS, CODEX_DISABLED_FEATURES,
+	CODEX_RO_PROFILE_ARGS, CODEX_TUI_CLAIM, MODES, parseVersion, pickBin, planPrompt, tomlKey,
+	type Cli, type Form, type LaunchInput, type Mode,
+} from "./policy.ts";
+
+const REPO = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)));
+const PROMPTS = fileURLToPath(new URL("../prompts/", import.meta.url));
+const readPrompt = (name: string) => readFileSync(join(PROMPTS, name), "utf8");
+const DISCUSS = readPrompt("discuss.md");
+const PLAN = planPrompt(readPrompt("plan.md"), readPrompt("plan-template.md"));
+const UUID = "123e4567-e89b-42d3-a456-426614174000";
+const FORMS: Form[] = ["start", "resume"];
+
+function input(cli: Cli, mode: Mode, form: Form, extra: Partial<LaunchInput> = {}): LaunchInput {
+	return {
+		cli, mode, form,
+		project: REPO,
+		bin: "/usr/bin/true",
+		prompt: mode === "discuss" ? DISCUSS : PLAN,
+		env: { PATH: "/usr/bin", HOME: "/Users/someone" },
+		claudeSessionId: UUID,
+		codexServers: ["github", "my-server_2"],
+		...extra,
+	};
+}
+
+const every = () => CLIS.flatMap((cli) => MODES.flatMap((mode) => FORMS.map((form) => ({ cli, mode, form }))));
+const after = (args: string[], flag: string) => {
+	const i = args.indexOf(flag);
+	assert.notEqual(i, -1, `${flag} is missing`);
+	return args[i + 1]!;
+};
+// Every arg except the one that carries the prompt text, which may contain any words.
+const nonPromptArgs = (cli: Cli, args: string[]) => cli === "claude"
+	? args.filter((_, i) => args[i - 1] !== "--append-system-prompt")
+	: args.filter((a) => !a.startsWith("developer_instructions="));
+
+test("invariant 2: every Claude Discuss and Plan launch carries the read-only sandbox and tool limits", () => {
+	for (const mode of MODES) for (const form of FORMS) {
+		const { args, cwd } = buildLaunch(input("claude", mode, form));
+		assert.equal(cwd, REPO);
+		const settingsArg = after(args, "--settings");
+		assert.ok(settingsArg.startsWith("{"), "--settings must be inline JSON, never a file path");
+		const settings = JSON.parse(settingsArg);
+		assert.equal(settings.disableAllHooks, true);
+		assert.deepEqual(settings.enabledPlugins, { "cc-plugin-easel@builtin": false });
+		assert.deepEqual(settings.sandbox, {
+			enabled: true,
+			failIfUnavailable: true,
+			autoAllowBashIfSandboxed: true,
+			allowUnsandboxedCommands: false,
+			filesystem: { denyWrite: [REPO] },
+		});
+		assert.equal(after(args, "--tools"), CLAUDE_READ_ONLY_TOOLS.join(","));
+		for (const tool of CLAUDE_WRITE_TOOLS) assert.ok(!CLAUDE_READ_ONLY_TOOLS.includes(tool));
+		const d = args.indexOf("--disallowedTools");
+		assert.deepEqual(args.slice(d + 1, d + 1 + CLAUDE_WRITE_TOOLS.length), CLAUDE_WRITE_TOOLS);
+		assert.equal(after(args, "--permission-mode"), "manual");
+		assert.equal(after(args, "--allowedTools"), "Bash");
+		assert.ok(args.includes("--strict-mcp-config"));
+		assert.deepEqual(JSON.parse(after(args, "--mcp-config")), { mcpServers: {} });
+		assert.ok(args.includes("--no-chrome"));
+		assert.equal(after(args, "--system-prompt-snapshot"), "off");
+		assert.equal(after(args, "--append-system-prompt"), mode === "discuss" ? DISCUSS : PLAN);
+	}
+});
+
+test("invariant 2: every Codex Discuss and Plan launch carries the lokkit_ro profile and never --sandbox", () => {
+	for (const mode of MODES) for (const form of FORMS) {
+		const { args, cwd } = buildLaunch(input("codex", mode, form));
+		assert.equal(cwd, REPO);
+		for (const feature of CODEX_DISABLED_FEATURES) {
+			assert.ok(args.some((a, i) => a === "--disable" && args[i + 1] === feature), `--disable ${feature} is missing`);
+		}
+		const joined = args.join("\n");
+		for (const part of [...CODEX_RO_PROFILE_ARGS, ...CODEX_TUI_CLAIM]) assert.ok(args.includes(part), `${part} is missing`);
+		assert.ok(!args.includes("--sandbox") && !args.includes("-s"), "--sandbox must never be passed");
+		assert.ok(!joined.includes("workspace-write") && !joined.includes("danger-full-access"));
+		assert.equal(after(args, "-a"), "never");
+		assert.deepEqual(args.slice(-2), ["-C", REPO]);
+		assert.ok(args.includes("mcp_servers.github.enabled=false"));
+		assert.ok(args.includes("mcp_servers.my-server_2.enabled=false"));
+		const instructions = args.find((a) => a.startsWith("developer_instructions="))!;
+		assert.equal(JSON.parse(instructions.slice("developer_instructions=".length)), mode === "discuss" ? DISCUSS : PLAN);
+	}
+});
+
+test("invariant 1: prompts and settings are passed inline, never as files", () => {
+	for (const { cli, mode, form } of every()) {
+		const { args } = buildLaunch(input(cli, mode, form));
+		for (const arg of args) {
+			if (arg.startsWith("--")) assert.ok(!arg.endsWith("-file"), `${arg} would read a file the agent could rewrite`);
+		}
+	}
+});
+
+test("invariant 6: no launch runs headlessly or bypasses permissions", () => {
+	const banned = new Set(["-p", "--print", "exec", "--bg", "--background", "--yolo", "--full-auto"]);
+	for (const { cli, mode, form } of every()) {
+		const { args } = buildLaunch(input(cli, mode, form));
+		for (const arg of nonPromptArgs(cli, args)) {
+			assert.ok(!banned.has(arg), `${cli} ${mode} ${form}: ${arg}`);
+			assert.ok(!arg.startsWith("--dangerously"), `${cli} ${mode} ${form}: ${arg}`);
+			assert.ok(!/bypassPermissions|acceptEdits|dontAsk/.test(arg), `${cli} ${mode} ${form}: ${arg}`);
+		}
+	}
+});
+
+test("resume keeps the same limits: only the session flag, the prompt and Codex's subcommand differ", () => {
+	const claudeStart = buildLaunch(input("claude", "discuss", "start")).args;
+	const claudeResume = buildLaunch(input("claude", "plan", "resume")).args;
+	const normalize = (args: string[]) => args.map((a, i) => (args[i - 1] === "--append-system-prompt" ? "<prompt>" : a));
+	assert.deepEqual(normalize(claudeStart).slice(0, -2), normalize(claudeResume).slice(0, -2));
+	assert.deepEqual(claudeStart.slice(-2), ["--session-id", UUID]);
+	assert.deepEqual(claudeResume.slice(-2), ["--resume", UUID]);
+
+	const codexStart = buildLaunch(input("codex", "discuss", "start")).args;
+	const codexResume = buildLaunch(input("codex", "plan", "resume")).args;
+	const strip = (args: string[]) => args.map((a) => (a.startsWith("developer_instructions=") ? "<prompt>" : a));
+	assert.equal(codexResume[0], "resume");
+	assert.deepEqual(strip(codexStart), strip(codexResume.slice(1)));
+});
+
+test("Build and unknown values can't be launched", () => {
+	assert.throws(() => buildLaunch(input("claude", "build" as Mode, "start")), /Discuss and Plan only/);
+	assert.throws(() => buildLaunch(input("codex", "build" as Mode, "resume")), /Discuss and Plan only/);
+	assert.throws(() => buildLaunch(input("gemini" as Cli, "discuss", "start")), /unknown cli/);
+	assert.throws(() => buildLaunch(input("claude", "discuss", "fork" as Form)), /unknown form/);
+	assert.throws(() => buildLaunch(input("claude", "discuss", "start", { project: "relative/dir" })), /absolute/);
+	assert.throws(() => buildLaunch(input("claude", "discuss", "start", { bin: "claude" })), /absolute/);
+	assert.throws(() => buildLaunch(input("claude", "discuss", "start", { claudeSessionId: "not-a-uuid" })), /UUID/);
+	assert.throws(() => buildLaunch(input("codex", "discuss", "start", { codexServers: undefined })), /codexServers/);
+	assert.throws(() => buildLaunch(input("codex", "discuss", "start", { prompt: "" })), /prompt/);
+	assert.throws(() => buildLaunch(input("codex", "discuss", "start", { prompt: "a\u0007b" })), /prompt/);
+	assert.throws(() => buildLaunch(input("codex", "discuss", "start", { prompt: "a\u007Fb" })), /prompt/);
+	assert.throws(() => buildLaunch(input("codex", "discuss", "start", { prompt: "a\uD800b" })), /prompt/);
+});
+
+test("Codex server names that aren't bare TOML keys fail closed", () => {
+	assert.equal(tomlKey("ok_name-1"), "ok_name-1");
+	for (const bad of ["a.b", "a b", "a=b", 'a"b', "", "ünï"]) {
+		assert.throws(() => buildLaunch(input("codex", "discuss", "start", { codexServers: [bad] })), /unsupported name/);
+	}
+});
+
+test("argv stays well under the OS limit with the full Plan prompt", () => {
+	for (const cli of CLIS) {
+		const { args } = buildLaunch(input(cli, "plan", "resume"));
+		const bytes = args.reduce((n, a) => n + Buffer.byteLength(a) + 1, 0);
+		assert.ok(bytes < 256 * 1024, `${cli}: ${bytes} bytes`);
+	}
+});
+
+test("childEnv drops Electron's variables and NODE_OPTIONS and sets the terminal type", () => {
+	const env = childEnv({ PATH: "/usr/bin", HOME: "/h", NODE_OPTIONS: "--inspect", ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ATTACH_CONSOLE: "1", GONE: undefined });
+	assert.deepEqual(env, { PATH: "/usr/bin", HOME: "/h", TERM: "xterm-256color", COLORTERM: "truecolor" });
+	assert.deepEqual(buildLaunch(input("claude", "discuss", "start", { env: { PATH: "/x", NODE_OPTIONS: "-r evil" } })).env,
+		{ PATH: "/x", TERM: "xterm-256color", COLORTERM: "truecolor" });
+});
+
+test("parseVersion reads the first x.y.z", () => {
+	assert.equal(parseVersion("2.1.340 (Claude Code)"), "2.1.340");
+	assert.equal(parseVersion("WARNING: proceeding, even though we could not create PATH aliases\ncodex-cli 0.175.0"), "0.175.0");
+	assert.equal(parseVersion("no version here"), null);
+});
+
+test("pickBin skips cmux shims and honours the override", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "lokkit-pickbin-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const shimDir = join(dir, "cmux-cli-shims", "id");
+	const realDir = join(dir, "bin");
+	mkdirSync(shimDir, { recursive: true });
+	mkdirSync(realDir);
+	for (const d of [shimDir, realDir]) {
+		writeFileSync(join(d, "codex"), "#!/bin/sh\n");
+		chmodSync(join(d, "codex"), 0o755);
+	}
+	writeFileSync(join(dir, "not-exec"), "");
+	const realBin = realpathSync(join(realDir, "codex"));
+	assert.equal(pickBin("codex", [shimDir, realDir].join(":")), realBin);
+	// A link from a normal folder into the shim folder still resolves to the shim, so it's skipped.
+	const linkDir = join(dir, "links");
+	mkdirSync(linkDir);
+	symlinkSync(join(shimDir, "codex"), join(linkDir, "codex"));
+	assert.equal(pickBin("codex", [linkDir, realDir].join(":")), realBin);
+	assert.throws(() => pickBin("codex", shimDir), /No real `codex` found on PATH \(cmux shims skipped\)\. Set LOKKIT_CODEX_BIN\./);
+	assert.equal(pickBin("codex", "", join(realDir, "codex")), realBin);
+	assert.throws(() => pickBin("codex", realDir, join(dir, "not-exec")), /LOKKIT_CODEX_BIN points to/);
+});
+
+test("invariant 2: checkProject refuses temp folders, folders containing temp, and non-folders", (t) => {
+	assert.deepEqual(checkProject(REPO), { ok: true, path: REPO });
+	const scratch = mkdtempSync(join(tmpdir(), "lokkit-project-"));
+	t.after(() => rmSync(scratch, { recursive: true, force: true }));
+	for (const path of [tmpdir(), scratch, "/tmp", "/private/tmp", "/var/folders", "/tmp/../tmp"]) {
+		const r = checkProject(path);
+		assert.equal(r.ok, false, path);
+		if (!r.ok) assert.match(r.message, /temporary folder/, path);
+	}
+	for (const path of ["/", "/private", "/var", "/private/var"]) {
+		const r = checkProject(path);
+		assert.equal(r.ok, false, path);
+		if (!r.ok) assert.match(r.message, /contains a temporary folder/, path);
+	}
+	if (process.platform === "darwin") assert.equal(checkProject("/TMP").ok, false);
+	const notDir = checkProject(join(REPO, "package.json"));
+	assert.equal(notDir.ok, false);
+	if (!notDir.ok) assert.match(notDir.message, /isn't a folder/);
+	assert.equal(checkProject("/no/such/lokkit/folder").ok, false);
+	assert.equal(checkProject("relative/path").ok, false);
+});
+
+test("the ported prompts carry no Pi tools, skills or paths", () => {
+	const banned = ["ccc_search", "discussion_notes", "recall_memory", "spawn_explorer", "capture_note", "explorer",
+		"/mode", "workflow_plan", "impeccable", "SKILL.md", "pi-extensions", ".pi/", "IMPECCABLE"];
+	for (const name of ["discuss.md", "plan.md", "plan-template.md"]) {
+		const text = readPrompt(name);
+		for (const word of banned) assert.ok(!text.includes(word), `${name} mentions ${word}`);
+		assert.ok(!/\bPi\b/.test(text), `${name} mentions Pi`);
+	}
+	assert.ok(PLAN.includes("# Structured Plan Template"), "the Plan prompt carries the template");
+	assert.ok(DISCUSS.startsWith("You are in Lokkit's Discuss mode."));
+	assert.ok(PLAN.startsWith("You are in Lokkit's Plan mode."));
+});
+
+test("invariant 8: nothing under src/app imports Pi", () => {
+	const root = fileURLToPath(new URL("..", import.meta.url));
+	const specifier = /\bfrom\s*["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)|\brequire\s*\(\s*["']([^"']+)["']\s*\)|^\s*import\s*["']([^"']+)["']/gm;
+	const files = readdirSync(root, { recursive: true }).map(String).filter((f) => /\.(?:[cm]?[jt]sx?)$/.test(f));
+	assert.ok(files.length > 0);
+	for (const file of files) {
+		for (const m of readFileSync(join(root, file), "utf8").matchAll(specifier)) {
+			const spec = m[1] ?? m[2] ?? m[3] ?? m[4] ?? "";
+			assert.ok(!/pi-extensions|@lopezpetergabriel|(?:^|\/)\.pi\//.test(spec), `${file} imports ${spec}`);
+		}
+	}
+});

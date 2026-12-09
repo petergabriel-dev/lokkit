@@ -1,0 +1,231 @@
+// Lokkit's launch policy: the argv each agent CLI starts with, the project-folder guard and the
+// helpers around them. Pure apart from reading the filesystem: no electron, no child processes, no
+// network, so `npm test` covers every limit here (invariants 2, 6 and 8; ADR-0003).
+//
+// M2 builds Discuss and Plan only. Build flags arrive in M4, so no call here can produce them.
+import { realpathSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, isAbsolute, join, sep } from "node:path";
+
+export type Cli = "claude" | "codex";
+export type Mode = "discuss" | "plan";
+export type Form = "start" | "resume";
+
+export const CLIS: readonly Cli[] = ["claude", "codex"];
+export const MODES: readonly Mode[] = ["discuss", "plan"];
+const FORMS: readonly Form[] = ["start", "resume"];
+
+// The versions the live checks were last verified with (ADR-0003, CLI updates).
+export const EXPECTED_VERSIONS: Readonly<Record<Cli, string>> = { claude: "2.1.340", codex: "0.175.0" };
+
+// Claude built-in tools for Discuss and Plan. An allowlist, so a write tool added by a future
+// version stays off; the write tools are also denied by name, because deny rules reach subagents.
+export const CLAUDE_READ_ONLY_TOOLS: readonly string[] = [
+	"Read", "Glob", "Grep", "Bash", "WebFetch", "WebSearch", "Agent",
+	"TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TodoWrite", "AskUserQuestion", "ToolSearch",
+];
+export const CLAUDE_WRITE_TOOLS: readonly string[] = ["Edit", "Write", "NotebookEdit"];
+// Built-in plugins that register tools at runtime despite --strict-mcp-config (M0 CD2, row 28).
+export const CLAUDE_TOOL_PLUGINS: readonly string[] = ["cc-plugin-easel@builtin"];
+
+export const CODEX_DISABLED_FEATURES: readonly string[] = ["hooks", "plugins", "apps", "memories", "multi_agent"];
+// Claims the TUI's built-in thread-and-worktree server name with a never-started server (M0 F11).
+export const CODEX_TUI_CLAIM: readonly string[] = ["-c", 'mcp_servers.codex_tui.command="/usr/bin/false"', "-c", "mcp_servers.codex_tui.enabled=false"];
+// Read-only with writable temp folders (M0 F14). Codex refuses --sandbox together with this profile.
+export const CODEX_RO_PROFILE = "lokkit_ro";
+export const CODEX_RO_PROFILE_ARGS: readonly string[] = [
+	"-c", `permissions.${CODEX_RO_PROFILE}={extends=":read-only", filesystem={":tmpdir"="write", ":slash_tmp"="write"}}`,
+	"-c", `default_permissions="${CODEX_RO_PROFILE}"`,
+];
+
+export interface LaunchInput {
+	cli: Cli;
+	mode: Mode;
+	form: Form;
+	/** Realpath from checkProject. */
+	project: string;
+	/** Absolute path of the real CLI binary. */
+	bin: string;
+	/** Mode prompt text. Always passed inline, never as a file the agent could rewrite. */
+	prompt: string;
+	/** The parent process environment; the child gets childEnv(env). */
+	env: Readonly<Record<string, string | undefined>>;
+	/** Claude: the conversation's UUID (--session-id to start, --resume to continue). */
+	claudeSessionId?: string;
+	/** Codex: names of the MCP servers in the user's config, each turned off. */
+	codexServers?: readonly string[];
+}
+
+export interface Launch {
+	bin: string;
+	args: string[];
+	cwd: string;
+	env: Record<string, string>;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Control characters other than tab and newline, and DEL: TOML basic strings can't hold them raw.
+const UNSAFE_PROMPT_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F]/;
+
+export function buildLaunch(input: LaunchInput): Launch {
+	const { cli, mode, form, project, bin, prompt } = input;
+	if (!CLIS.includes(cli)) throw new Error(`unknown cli ${JSON.stringify(cli)}`);
+	if (!MODES.includes(mode)) throw new Error(`unknown mode ${JSON.stringify(mode)}; Lokkit launches Discuss and Plan only`);
+	if (!FORMS.includes(form)) throw new Error(`unknown form ${JSON.stringify(form)}`);
+	if (typeof project !== "string" || !isAbsolute(project)) throw new Error("project must be an absolute path");
+	if (typeof bin !== "string" || !isAbsolute(bin)) throw new Error("bin must be an absolute path");
+	if (typeof prompt !== "string" || !prompt.trim() || UNSAFE_PROMPT_CHARS.test(prompt) || !prompt.isWellFormed()) {
+		throw new Error("prompt must be non-empty text without control characters");
+	}
+	const args = cli === "claude" ? claudeArgs(input) : codexArgs(input);
+	return { bin, args, cwd: project, env: childEnv(input.env) };
+}
+
+function claudeArgs({ form, project, prompt, claudeSessionId }: LaunchInput): string[] {
+	if (typeof claudeSessionId !== "string" || !UUID.test(claudeSessionId)) throw new Error("claudeSessionId must be a UUID");
+	const settings = {
+		disableAllHooks: true,
+		enabledPlugins: Object.fromEntries(CLAUDE_TOOL_PLUGINS.map((id) => [id, false])),
+		sandbox: {
+			enabled: true,
+			failIfUnavailable: true,
+			autoAllowBashIfSandboxed: true,
+			allowUnsandboxedCommands: false,
+			filesystem: { denyWrite: [project] },
+		},
+	};
+	return [
+		"--settings", JSON.stringify(settings),
+		"--strict-mcp-config", "--mcp-config", JSON.stringify({ mcpServers: {} }),
+		"--no-chrome",
+		"--append-system-prompt", prompt,
+		// The default (on) replays the first launch's prompt on every resume, so Switch to Plan
+		// would keep the Discuss prompt.
+		"--system-prompt-snapshot", "off",
+		"--permission-mode", "manual",
+		"--tools", CLAUDE_READ_ONLY_TOOLS.join(","),
+		"--disallowedTools", ...CLAUDE_WRITE_TOOLS,
+		// Row 27 candidate: sandboxed read-only commands run without prompts; the sandbox still
+		// denies project writes and unsandboxed commands.
+		"--allowedTools", "Bash",
+		form === "start" ? "--session-id" : "--resume", claudeSessionId,
+	];
+}
+
+function codexArgs({ form, project, prompt, codexServers }: LaunchInput): string[] {
+	if (!Array.isArray(codexServers)) throw new Error("codexServers must be the list of configured server names");
+	const args = form === "resume" ? ["resume"] : [];
+	for (const feature of CODEX_DISABLED_FEATURES) args.push("--disable", feature);
+	for (const name of codexServers) args.push("-c", `mcp_servers.${tomlKey(name)}.enabled=false`);
+	args.push(
+		...CODEX_TUI_CLAIM,
+		"-a", "never",
+		// A JSON string is a valid TOML basic string for the characters buildLaunch allows.
+		"-c", `developer_instructions=${JSON.stringify(prompt)}`,
+		...CODEX_RO_PROFILE_ARGS,
+		"-C", project,
+	);
+	return args;
+}
+
+/** Codex -c keys are dotted paths; only bare TOML keys are accepted, so a strange name fails closed. */
+export function tomlKey(name: string): string {
+	if (typeof name !== "string" || !/^[A-Za-z0-9_-]+$/.test(name)) {
+		throw new Error(`can't turn off the Codex MCP server ${JSON.stringify(name)}: unsupported name; not launching`);
+	}
+	return name;
+}
+
+/** The Plan prompt with the plan template appended. */
+export function planPrompt(plan: string, template: string): string {
+	return `${plan.trimEnd()}\n\n${template.trimEnd()}\n`;
+}
+
+/** The child's environment: Electron's own variables and NODE_OPTIONS removed, terminal type set. */
+export function childEnv(parent: Readonly<Record<string, string | undefined>>): Record<string, string> {
+	const env: Record<string, string> = {};
+	for (const [key, value] of Object.entries(parent)) {
+		if (value === undefined || key.startsWith("ELECTRON_") || key === "NODE_OPTIONS") continue;
+		env[key] = value;
+	}
+	env.TERM = "xterm-256color";
+	env.COLORTERM = "truecolor";
+	return env;
+}
+
+/** The first x.y.z in a CLI's --version output, or null. */
+export function parseVersion(text: string): string | null {
+	return /\d+\.\d+\.\d+/.exec(text)?.[0] ?? null;
+}
+
+const SHIM_MARKER = "cmux-cli-shims";
+
+/**
+ * The real binary for `name`: the override if given, else the first executable on PATH outside
+ * cmux's shim folders, resolved to its real file. cmux shims rewrite arguments and inject MCP
+ * servers (traps). Throws a user-facing message when none is found.
+ */
+export function pickBin(name: Cli, pathEnv: string, override?: string): string {
+	const candidates = override ? [override] : pathEnv.split(delimiter).filter(Boolean).map((dir) => join(dir, name));
+	for (const candidate of candidates) {
+		if (candidate.includes(SHIM_MARKER)) continue;
+		try {
+			const real = realpathSync(candidate);
+			const stat = statSync(real);
+			if (stat.isFile() && (stat.mode & 0o111) !== 0 && !real.includes(SHIM_MARKER)) return real;
+		} catch {
+			// missing or unreadable; try the next one
+		}
+	}
+	const envName = `LOKKIT_${name.toUpperCase()}_BIN`;
+	throw new Error(override
+		? `${envName} points to ${override}, which isn't an executable file.`
+		: `No real \`${name}\` found on PATH (cmux shims skipped). Set ${envName}.`);
+}
+
+// --- project guard ------------------------------------------------------------------------------
+
+// Discuss and Plan can write to temp, so a project inside temp, or one that contains a temp folder,
+// would be writable (invariant 2).
+export function tempRoots(): string[] {
+	const roots = new Set(["/tmp", "/private/tmp", "/var/folders", "/private/var/folders", tmpdir()]);
+	try {
+		roots.add(realpathSync.native(tmpdir()));
+	} catch {
+		// tmpdir() may not exist; its unresolved form is already listed
+	}
+	return [...roots];
+}
+
+// macOS volumes are case-insensitive by default, so compare case-folded there. On a
+// case-sensitive volume this can only refuse more, never less.
+const fold = (path: string): string => (process.platform === "darwin" ? path.toLowerCase() : path);
+
+function isInside(path: string, root: string): boolean {
+	const p = fold(path);
+	const r = fold(root);
+	return p === r || p.startsWith(r.endsWith(sep) ? r : r + sep);
+}
+
+export type ProjectCheck = { ok: true; path: string } | { ok: false; message: string };
+
+/** Resolves a chosen folder to its realpath, or explains why Lokkit won't open it. */
+export function checkProject(path: string): ProjectCheck {
+	if (typeof path !== "string" || !isAbsolute(path)) return { ok: false, message: "Lokkit needs an absolute folder path." };
+	let real: string;
+	try {
+		real = realpathSync.native(path);
+	} catch {
+		return { ok: false, message: `Lokkit can't open ${path}: it doesn't exist or can't be read.` };
+	}
+	if (!statSync(real).isDirectory()) return { ok: false, message: `Lokkit can't open ${real}: it isn't a folder.` };
+	for (const root of tempRoots()) {
+		if (isInside(real, root)) {
+			return { ok: false, message: `Lokkit can't open a project inside a temporary folder (${root}): Discuss and Plan sessions can write there.` };
+		}
+		if (isInside(root, real)) {
+			return { ok: false, message: `Lokkit can't open ${real}: it contains a temporary folder (${root}) that Discuss and Plan sessions can write to.` };
+		}
+	}
+	return { ok: true, path: real };
+}
