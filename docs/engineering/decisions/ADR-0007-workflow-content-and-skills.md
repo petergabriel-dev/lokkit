@@ -10,7 +10,7 @@ readWhen: changing a mode prompt, the plan template, docs-tag or frontend design
 
 ## Decision
 
-- **Prompts:** port the `pi-extensions` Discuss, Plan and Build prompts, with Pi tool names replaced by Lokkit's MCP tools ([ADR-0006](ADR-0006-plans-tracker-and-mcp-plan-tools.md)) and each agent's own tools.
+- **Prompts:** port the `pi-extensions` Discuss, Plan and Build prompts, with Pi tool names replaced by Lokkit's MCP tools ([ADR-0006](ADR-0006-plans-tracker-and-mcp-plan-tools.md)) and each agent's own tools. Docs instructions in the prompts follow [ADR-0009](ADR-0009-engineering-docs-module-and-cli.md).
 - **Plan template:** port it unchanged: Sections 1–5, the task format (Given/When/Then, NFRs, Verification Gate, Checkpoint, Files, Findings), the `[LOAD-BEARING]` prefix, skill tags, docs tags and the Definition of Done. Only two things change: saving calls Lokkit's save tool after the user confirms, and progress lives in Lokkit's tracker.
 - **Docs tags:** a docs tag without an area, such as a bare `[DOCS]`, is invalid. A decisions-area tag also needs an ADR action: new, update or supersede.
 - **Frontend design rules:**

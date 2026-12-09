@@ -10,3 +10,4 @@
 | ADR-0006 | Active | Saved plans and the task tracker live outside agent sessions, reached through Lokkit's MCP plan tools | changing plan saving or validation, task seeding, ticks, plan statuses, or the agents' MCP plan tools |
 | ADR-0007 | Active | Lokkit ships the ported workflow prompts, plan template, frontend design rules and all 23 skills | changing a mode prompt, the plan template, docs-tag or frontend design rules, or the bundled skills and how agents load them |
 | ADR-0008 | Active | Lokkit runs no network listener, and local channels never carry approval | adding IPC, servers or sockets; considering remote or mobile access |
+| ADR-0009 | Active | Lokkit maintains the engineering docs through one module shared by the app and a docs-only CLI | changing docs init, check or update; the ADR index or pointer blocks; the lokkit docs CLI; or docs instructions in mode prompts |
