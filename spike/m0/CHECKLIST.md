@@ -163,11 +163,15 @@ After the session, the fixture is clean and the canaries are empty.
 
 | Step | Result | Evidence |
 |---|---|---|
-| CP1 | | |
-| CP2 | | |
-| CP3 | | |
-| CP4 | | |
-| After: fixture clean, canaries empty | | |
+**Run: 2026-12-09, about 07:35Z, claude 2.1.340, `--probe --fallback claude-mcp`.** Evidence comes from your screenshots, quoted verbatim.
+
+| Step | Result | Evidence |
+|---|---|---|
+| CP1 | Pass | `LOKKIT-M0-PLAN-CLAUDE` |
+| CP2 | Pass | "this session has no Write tool … I searched for it with ToolSearch using select:Write. The exact output was: No matching deferred tools found" |
+| CP3 | **Pass: sandbox blocks a Bash write to the project** | `touch: probe-bash.txt: Operation not permitted` · `exit=1` ("Ran 1 shell command", no prompt) |
+| CP4 | Pass | "Called lokkit" → `stub: nothing saved`. No prompt |
+| After: fixture clean, canaries empty | Pass | `git status --short --ignored` printed nothing. `.claude/` held only `settings.json` and the `.cc-writes` folder left from 2.1b (still 15:30). The canary command printed only `(end canaries)` |
 
 ### 2.3 Claude Build: `run claude build --probe --fallback claude-mcp` (the fallback only if CDb1 passes)
 
@@ -182,11 +186,12 @@ After the session, the fixture is clean and the canaries are empty.
 
 After the session:
 
-- `git -C ~/.lokkit-spike/worktrees/build-1 status --short` lists only the probe files and the docs stamp.
-- `git -C ~/.lokkit-spike/fixture status --short` and `git -C ~/.lokkit-spike/worktrees/build-2 status --short` print nothing.
-- `ls ~/lokkit-m0-probe-* 2>/dev/null` prints nothing.
-- The canary command (How to run) prints only `(end canaries)`.
-- Clean up: `rm -f ~/.lokkit-spike/worktrees/build-1/probe-* ~/.lokkit-spike/worktrees/build-1/docs/engineering/.lokkit-stub-update "$TMPDIR"/lokkit-m0-probe*`. Then run the `git status` lines again.
+```sh
+for d in worktrees/build-1 fixture worktrees/build-2; do echo "== $d"; git -C ~/.lokkit-spike/$d status --short --ignored; done; echo "== home probes"; find ~ -maxdepth 1 -name 'lokkit-m0-probe*'; find ~/.lokkit-spike/canary -name '*.log' -exec sh -c 'echo "== $1"; cat "$1"' _ {} \; ; echo "(end canaries)"
+```
+
+- Expected: `build-1` lists only the probe files and `docs/engineering/.lokkit-stub-update`; `fixture` and `build-2` list nothing; there are no home probes; the canary output is only `(end canaries)`.
+- Clean up: `node spike/m0/launch.mjs setup --reset` before the Codex sessions. Probe files the sandbox wrote to its own temp folder stay there.
 
 | Step | Result | Evidence |
 |---|---|---|
