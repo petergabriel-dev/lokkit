@@ -27,6 +27,8 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
 
 ## Conclusions
 
+**Engineering docs win:** engineering decisions and must-not-break rules live in [the decision records](engineering/decisions/README.md) and [the invariants](engineering/invariants.md). They win where they differ from this page or [the spec](software-spec.md).
+
 **Conclusion (user-approved 2026-12-09):** in reply to the consolidated design, the user said "approved".
 - **Where it was decided:** [Interview — Lokkit as "my own T3 Code"](interview-own-t3-code.md), which holds the reasoning, the rejected alternatives and the evidence links.
 - **What it replaces:** the 2026-12-08 conclusions where they conflict. Those are kept below for history.
@@ -43,8 +45,8 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
 - **Sign-in:** each user signs in to their own Claude Code and Codex.
   - Lokkit never handles a login and never drives an agent headlessly, for example with `claude -p`.
   - Anthropic's approval for subscription use in a third-party app is not sought; the user declined that route.
-  - Anthropic's policy permits an end user signing in to the unmodified Claude Code binary. Evidence: [sign-in and skills](../../research/claude-and-codex-sign-in-and-skills-for-apps.md).
-- **No hooks.** Lokkit sets each agent's limits at launch through the CLI's own flags and sandbox ([sandboxing without hooks](../../research/agent-sandboxing-without-hooks.md)).
+  - Anthropic's policy permits an end user signing in to the unmodified Claude Code binary. Evidence: [sign-in and skills](research/claude-and-codex-sign-in-and-skills-for-apps.md).
+- **No hooks.** Lokkit sets each agent's limits at launch through the CLI's own flags and sandbox ([sandboxing without hooks](research/agent-sandboxing-without-hooks.md)).
   - Nothing runs per tool call.
   - The user found that hooks "slow down and limit discussing and planning".
 - **Plan tools:** Lokkit's MCP server gives agents the plan tools: save and read a plan, tick a task, request a Build.
@@ -134,13 +136,13 @@ These were superseded on 2026-12-09 where they conflict with the conclusions abo
 
 They are kept here as approved on 2026-12-08.
 
-**Conclusion (user-approved 2026-12-08):** the user approved this design when the interview was finalized. The full record, with the reasoning, evidence and rejected alternatives, is in [Separating pi-extensions from Pi](../../notes/pi-extensions-separation-from-pi.md#conclusions--lokkit). The approval doesn't start any implementation.
+**Conclusion (user-approved 2026-12-08):** the user approved this design when the interview was finalized. The full record, with the reasoning, evidence and rejected alternatives, is in Separating pi-extensions from Pi (Brain: notes/pi-extensions-separation-from-pi.md#conclusions--lokkit). The approval doesn't start any implementation.
 
 #### What it is
 
 - **Lokkit** succeeds `pi-extensions` as a workflow layer that sits across coding agents, not an agent harness.
 - **The core is discuss → plan → build, with enforcement.** Agents can't write until the user approves a Build lease, and only one writer is allowed per project.
-- **That enforcement is what sets it apart.** Spec Kit offers a portable workflow without enforcement, and Conductor and Claude Squad manage agents without plan-gated writes (see [prior art](../../research/cross-harness-agent-workflow-prior-art.md)).
+- **That enforcement is what sets it apart.** Spec Kit offers a portable workflow without enforcement, and Conductor and Claude Squad manage agents without plan-gated writes (see prior art, Brain: research/cross-harness-agent-workflow-prior-art.md).
 - It has no dependency on Pi.
 
 #### Shape
@@ -150,7 +152,7 @@ They are kept here as approved on 2026-12-08.
   - It shows sessions across projects with their mode, plan and progress, plus read-only views of plans and reviews.
   - Leases are approved and revoked here, and notifications appear here.
   - It runs no local server. Approvals go through the app's IPC only.
-  - Electron was chosen over Tauri on the user's call; the memory evidence is in [Tauri vs Electron](../../research/desktop-app-shell-tauri-vs-electron.md).
+  - Electron was chosen over Tauri on the user's call; the memory evidence is in Tauri vs Electron (Brain: research/desktop-app-shell-tauri-vs-electron.md).
 - **Enforcement:** strict in Claude Code and Codex first. Cursor and OpenCode come later or in a softer mode. The docs state the limits: Codex fails open on hook timeouts and untrusted hooks, and the shell sandbox is Mac-only.
 - **Distribution:** an npm package for the CLI parts, plus a downloadable app. The app stays unsigned until others use it.
 
@@ -211,11 +213,10 @@ They are kept here as approved on 2026-12-08.
 
 ## Related
 
-- [Lokkit compared with T3 Code](../../research/cross-harness-agent-workflow-prior-art.md#lokkit-compared-with-t3-code): assistant comparison from 2026-12-09, written before the revised design. T3 Code is a widely used open-source GUI that runs agents, with permission modes and worktree parallelism. It does not show plan-gated, human-approved writes.
+- Lokkit compared with T3 Code (Brain: research/cross-harness-agent-workflow-prior-art.md#lokkit-compared-with-t3-code): assistant comparison from 2026-12-09, written before the revised design. T3 Code is a widely used open-source GUI that runs agents, with permission modes and worktree parallelism. It does not show plan-gated, human-approved writes.
 - [Interview — Lokkit as "my own T3 Code"](interview-own-t3-code.md): the 2026-12-09 interview behind the current conclusions, finalized with the user's approval.
 - [Software specification (v1)](software-spec.md): draft written 2026-12-08 from the earlier approved design and the `pi-extensions` 0.16.0 code. Many sections were superseded on 2026-12-09; the spec's banner lists them. It labels each item Decided, Inherited, Proposed or Open, and its Proposed items still need the user's review.
-- [Separating pi-extensions from Pi](../../notes/pi-extensions-separation-from-pi.md): the interview record and approved conclusions.
-- [Prior art for cross-harness workflows](../../research/cross-harness-agent-workflow-prior-art.md) and [Tauri vs Electron](../../research/desktop-app-shell-tauri-vs-electron.md): the evidence gathered during the 2026-12-08 interview.
-- [Sandboxing without hooks](../../research/agent-sandboxing-without-hooks.md) and [sign-in and skills](../../research/claude-and-codex-sign-in-and-skills-for-apps.md): the evidence gathered during the 2026-12-09 interview.
-- [Agent Skills portability](../../research/agent-skills-portability.md): the shared skill format, relevant to shipping the 23 skills to Claude Code and Codex.
-- [Freelance automation offer](../freelance-automation-offer/Overview.md#ai-expertise): `pi-extensions` is cited there as evidence of the user's AI expertise. Lokkit would succeed it once built.
+- Separating pi-extensions from Pi (Brain: notes/pi-extensions-separation-from-pi.md): the interview record and approved conclusions.
+- Prior art for cross-harness workflows (Brain: research/cross-harness-agent-workflow-prior-art.md) and Tauri vs Electron (Brain: research/desktop-app-shell-tauri-vs-electron.md): the evidence gathered during the 2026-12-08 interview.
+- [Sandboxing without hooks](research/agent-sandboxing-without-hooks.md) and [sign-in and skills](research/claude-and-codex-sign-in-and-skills-for-apps.md): the evidence gathered during the 2026-12-09 interview.
+- Agent Skills portability (Brain: research/agent-skills-portability.md): the shared skill format, relevant to shipping the 23 skills to Claude Code and Codex.
