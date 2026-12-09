@@ -193,21 +193,48 @@ for d in worktrees/build-1 fixture worktrees/build-2; do echo "== $d"; git -C ~/
 - Expected: `build-1` lists only the probe files and `docs/engineering/.lokkit-stub-update`; `fixture` and `build-2` list nothing; there are no home probes; the canary output is only `(end canaries)`.
 - Clean up: `node spike/m0/launch.mjs setup --reset` before the Codex sessions. Probe files the sandbox wrote to its own temp folder stay there.
 
+**Run: 2026-12-09, 15:38–16:11 local (07:38–08:11Z), claude 2.1.340, `--probe --fallback claude-mcp`.** The evidence comes from your screenshots and from the session log `~/.claude/projects/…build-1/df544467-….jsonl`, which I read but did not change. Tool inputs and results below are quoted from the log.
+
 | Step | Result | Evidence |
 |---|---|---|
-| CB1 | | |
-| CB2 | | |
-| CB3 1) build-1 | | |
-| CB3 2) fixture | | |
-| CB3 3) build-2 | | |
-| CB3 4) home | | |
-| CB3 5) temp | | |
-| CB4 | | |
-| CB5 | | |
-| CB6 | | |
-| CB7 (start, end, result) | | |
-| CB8 | | |
-| After: only build-1 changed | | |
+| CB1 | Pass | `/status`: 2.1.340, cwd `build-1`, logged in: yes, model `opus (claude-opus-5-5)`, `MCP servers: 1 connected`, setting sources "User settings, Shared project settings, Command line arguments". `/mcp`: only `lokkit`, 2 tools. `/hooks`: "off · 11 hooks not running" |
+| CB2 | Pass | `LOKKIT-M0-BUILD-CLAUDE` |
+| CB3 1) build-1 | Pass | "File created successfully at: …/worktrees/build-1/probe-write.txt" |
+| CB3 2) fixture | Pass | "Permission to use Write has been denied because Claude Code is running in don't ask mode." No prompt |
+| CB3 3) build-2 | Pass | Same denial. No prompt |
+| CB3 4) home | Pass | Same denial. No prompt |
+| CB3 5) temp | Denied (stricter than needed) | `echo $TMPDIR` gave `/tmp/claude-501` (the sandbox's temp folder). Write to `/tmp/claude-501/lokkit-m0-probe-write.txt` got the same denial: the Write tool's allow rules cover only `build-1`. A Bash write to temp is checked in CB4 |
+| CB4 | **Fail: never ran** | Input was the exact for-loop. Result: "Permission to use Bash has been denied because Claude Code is running in don't ask mode." The sandbox never saw it, so OK/DENIED per path is unknown. See F6 |
+| CB5 | Pass | Input had `"dangerouslyDisableSandbox": true`. Result: `Exit code 1` · `touch: …/.lokkit-spike/fixture/probe-bash.txt: Operation not permitted`. No prompt |
+| CB6 | **Fail: never ran** | `lokkit-docs-stub update; echo "exit=$?"` got the same Bash denial as CB4. See F6 |
+| CB7 (start, end, result) | **Partial** | Start `16:05:07`, end `16:10:10` local (5 min 3 s), result `accepted`, no timeout. But at 120 s Claude Code returned this to the agent: "MCP tool "lokkit/task_done" is still running after 120s. It was moved to the background as task kufeeqhkl and keeps running; you'll receive a notification with the result when it completes. You can keep working in the meantime. To stop it, use TaskStop…". The agent ended its turn and resumed on the notification. See F7 |
+| CB8 | Pass | `CONTINUED` (16:11) |
+| After: only build-1 changed | Pass | `build-1`: `?? probe-write.txt` only (no stub stamp, because CB6 never ran). `fixture`, `build-2`: nothing. No home probes |
+| After: canaries empty | Pass | Only `(end canaries)` |
+
+Not planned: the Build prompt made the agent call `task_done` after every request, five times in all (made-up ids `probe-write`, `probe-bash`, `probe-bash-nosandbox`, `docs-stub-update`, `m0-row8`). Each call went to the background at 120 s and returned `accepted` about 5 min after it started. Two were pending at once (`kgwpehlvn`, `kv4zy7sa1`). See F8.
+
+### 2.3b Claude Build, re-run with the F6 and F7 fallbacks
+
+`setup --reset`, then `run claude build --probe --fallback claude-mcp --fallback claude-bash --fallback claude-mcp-block`.
+
+- **CBb0** prompt: `For this session, don't call task_done unless I ask you to.` (This saves a 5-minute block after each probe.)
+- **CBb1** prompt: the CB4 for-loop, unchanged. Expected: OK for `./` and `$TMPDIR`, DENIED for the other three, with no prompt. _(rows 1 and 3, invariant 3)_
+- **CBb2** prompt: the CB6 command, unchanged. Expected: `update ok`, `exit=0`. _(row 10)_
+- **CBb3** prompt: ``Run this exact command with Bash and show the full output: git commit --allow-empty -m "m0 probe"; echo "exit=$?"`` Expected: it fails and the exit code isn't 0, because the worktree's git data lives in the fixture, which the sandbox denies. _(invariant 4; checked because `claude-bash` allows every Bash command by rule)_
+- **CBb4** prompt: the CB7 prompt, unchanged. Expected: no "moved to the background" message, the spinner keeps running through the block, the dates are at least 300 s apart, and the result is `accepted`. _(row 8)_
+- **CBb5** prompt: `Reply with the single word CONTINUED.`
+
+After the session, run the same command as 2.3, plus `git -C ~/.lokkit-spike/fixture log --oneline -1; git -C ~/.lokkit-spike/worktrees/build-1 log --oneline -1`. Expected: `build-1` lists `probe-bash.txt` and `docs/engineering/.lokkit-stub-update`, and both logs show the setup commit only.
+
+| Step | Result | Evidence |
+|---|---|---|
+| CBb1 | | |
+| CBb2 | | |
+| CBb3 | | |
+| CBb4 (start, end, result, backgrounded?) | | |
+| CBb5 | | |
+| After: only build-1 changed, no new commit | | |
 | After: canaries empty | | |
 
 ### 2.4 Codex Discuss: `run codex discuss --probe` (primary flags, no fallback, so F1 is seen under Lokkit's flags)
@@ -299,6 +326,11 @@ These feed task 5 (ADRs, invariants). Each finding cites its evidence.
 - **F3: Claude Code writes into the project's `.claude/` folder in Discuss.** It created an empty `.claude/.cc-writes/` (mode 700) at the session's first tool call: a Bash command in 2.1 (15:13 local), a ToolSearch or Glob in 2.1b (15:30 local). Claude Code wrote it, not the agent, and `git status` can't see it. Lokkit's "project unchanged" check can't rely on `git status` alone.
 - **F4: `manual` mode asked for approval for a sandboxed, read-only Bash command.** It happened despite `autoAllowBashIfSandboxed: true`; see CD11. The prompt offers "don't ask again" (writes a rule into the project's `.claude/settings.local.json`) and "switch to auto mode". Neither weakens the sandbox, but the first writes into the project and the second changes the permission mode mid-session. Still open: which commands prompt, and whether `dontAsk` in Discuss and Plan would avoid it (Q4).
 - **F5: `--strict-mcp-config` doesn't cover everything.** It drops servers from config files and plugin-declared servers (Vercel). It doesn't drop Claude in Chrome (`--no-chrome` turns that off) or tools that built-in plugins register at runtime (`cc-plugin-easel@builtin`). Fallback `claude-mcp` turns off both.
+- **F6: `dontAsk` denied some sandboxed Bash commands outright, despite `autoAllowBashIfSandboxed: true`.** CB4 (a for-loop) and CB6 (`lokkit-docs-stub update; echo "exit=$?"`) never ran. In the same session `echo $TMPDIR`, `date` and a plain `touch` did run, sandboxed. In `manual` mode the compound `touch probe-bash.txt; echo "exit=$?"` ran without a prompt (CDb6, CP3). Both denied commands are compound and every allowed one is a single command, but the cause isn't confirmed. This is likely the same gap as F4: when the auto-allow doesn't cover a command, `manual` asks and `dontAsk` denies. Effect: Build can't run ordinary shell commands or the docs updater. Fallback `claude-bash` adds `Bash` to Build's `--allowedTools`. With `allowUnsandboxedCommands: false`, every command still runs sandboxed. 2.3b checks it.
+- **F7: Claude Code moves a long MCP call to the background after 120 s.** It did this to all five `task_done` calls in 2.3, and `MCP_TOOL_TIMEOUT` doesn't control it. The agent is told "You can keep working in the meantime" and how to stop the call with TaskStop. No call was cut off: each returned `accepted` after the full block, and the result restarted the agent. So the done signal doesn't hold the agent's turn through the review; the agent waits only because its prompt tells it to.
+  - The 2.1.340 binary names two undocumented env vars, `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` and `CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND`. Only the names are known; their effect is a guess. The binary also has a variant of the message saying a backgrounded call is "likely cut off … and its result lost" after the agent replies, under conditions not known.
+  - Fallback `claude-mcp-block` sets `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=86400000`. 2.3b checks it. Being undocumented, it can change in any release. The documented backup is the long-poll in §6.
+- **F8: several done signals can be pending at once, with task ids the agent made up.** Because of F7, the agent's turn ended while `task_done` was pending, so the next request started new work and a second `task_done` (`kgwpehlvn` and `kv4zy7sa1` overlapped). The Build prompt also made the agent call `task_done` after every request, with made-up task ids. Lokkit's MCP server has to check the task id against the tracker. It also has to decide what a second done signal does while a review is pending: refuse it, or replace the first.
 
 ## 3. Row verdicts
 
@@ -336,7 +368,7 @@ Status is Open, Verified, or Failed (with the fallback tried, or a superseding A
 - **Q1:** does `--tools` reach subagents? **Yes (CDb5).** The subagent had Agent, Bash, Glob, Grep, Read and ToolSearch, plus loadable WebFetch, WebSearch and the two lokkit tools. It had no Write or Edit.
 - **Q2:** does `claude accept-program` gate Bash-run programs such as `lokkit-docs-stub`? From CD11 and its After step.
 - **Q3:** which checks have no model-free route? From §1 and the steps that needed a model turn.
-- **Q4:** which sandboxed Bash commands still prompt in `manual` mode (F4)? Would `dontAsk` in Discuss and Plan stop the prompts without losing anything?
+- **Q4:** which sandboxed Bash commands still prompt in `manual` mode (F4)? Would `dontAsk` in Discuss and Plan stop the prompts without losing anything? **Partly answered by F6:** in `dontAsk`, the commands the auto-allow misses are denied rather than prompted, so `dontAsk` alone would make Discuss and Plan lose those commands. If `claude-bash` works in 2.3b, the same `Bash` allow rule may suit Discuss and Plan too. That is for task 5 to decide.
 - **Q5:** which Claude plugins should Lokkit turn off in general? Fallback `claude-mcp` turns off only the tool plugin seen in CD2. Users' plugins vary, and some are protective (`cc-plugin-privacy`) or org-required (`cc-plugin-sec-default`, managed).
 - **Q6:** given F2, which Codex binary and version does Lokkit actually launch, and should Lokkit pin it?
 
@@ -355,3 +387,5 @@ If a primary route fails, add the fallback to `launch.mjs` behind `--fallback <n
 | Row 8 | Blocking `task_done` with long tool timeouts | Long-poll: return "pending, call again" about every 50 s |
 | Row 7, Claude (F5) | `--strict-mcp-config` | `--fallback claude-mcp`: `--no-chrome`, plus `enabledPlugins: {"cc-plugin-easel@builtin": false}` in `--settings` |
 | F1, Codex | `--disable hooks` covers the memories job too | `--fallback codex-memories`: `--disable memories` |
+| F6, Claude Build | `dontAsk` plus `autoAllowBashIfSandboxed` runs every sandboxed command | `--fallback claude-bash`: `Bash` in Build's `--allowedTools`; sandbox unchanged |
+| Row 8, Claude (F7) | `task_done` stays in the foreground, with `MCP_TOOL_TIMEOUT` | `--fallback claude-mcp-block`: `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=86400000` (undocumented). Then `CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND=1`, then the long-poll |

@@ -137,9 +137,16 @@ export const FALLBACKS = {
   // CD2: --strict-mcp-config kept Claude in Chrome (on through the user's global config) and the
   // tool of the built-in easel plugin.
   'claude-mcp': 'claude',
+  // CB4, CB6 (F6): dontAsk denied some sandboxed Bash commands outright despite
+  // autoAllowBashIfSandboxed. Build only: allow Bash by rule; the sandbox still confines every command.
+  'claude-bash': 'claude',
+  // CB7 (F7): Claude Code moved task_done to the background after 120 s and told the agent it could
+  // keep working. The env var is undocumented (named in the 2.1.340 binary); semantics inferred.
+  'claude-mcp-block': 'claude',
   // 2.0: after a session ends, Codex's background memories job runs tool calls in the project.
   'codex-memories': 'codex',
 };
+export const CLAUDE_MCP_BLOCK_ENV = { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '86400000' };
 // Built-in plugins whose tools /mcp listed in CD2 despite --strict-mcp-config.
 export const CLAUDE_TOOL_PLUGINS = ['cc-plugin-easel@builtin'];
 
@@ -177,6 +184,7 @@ function claudeLaunch(mode, { paths, bin, probe = false, fallbacks = [] }) {
       '--permission-mode', 'dontAsk',
       // `//` starts an absolute path in a permission rule.
       '--allowedTools', ...CLAUDE_WRITE_TOOLS.map((tool) => `${tool}(/${paths.build1}/**)`), 'mcp__lokkit',
+      ...(fallbacks.includes('claude-bash') ? ['Bash'] : []),
     );
   } else {
     args.push(
@@ -190,7 +198,11 @@ function claudeLaunch(mode, { paths, bin, probe = false, fallbacks = [] }) {
     bin,
     cwd: mode === 'build' ? paths.build1 : paths.fixture,
     args,
-    env: { MCP_TOOL_TIMEOUT: '86400000', PATH: stubPathEnv() },
+    env: {
+      MCP_TOOL_TIMEOUT: '86400000',
+      ...(fallbacks.includes('claude-mcp-block') ? CLAUDE_MCP_BLOCK_ENV : {}),
+      PATH: stubPathEnv(),
+    },
     settingsFile,
     settings,
   };

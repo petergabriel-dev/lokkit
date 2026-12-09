@@ -11,7 +11,7 @@ import { join, dirname, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildLaunch, spikePaths, resolveBin, assertNotTemp, assertResetTarget, tomlKey, hooksFeature, formatRows, canaryCommand,
-  CLIS, MODES, MCP_STUB, STUB_BIN_DIR, CLAUDE_WRITE_TOOLS, CLAUDE_TOOL_PLUGINS, PROBE_PROMPT,
+  CLIS, MODES, MCP_STUB, STUB_BIN_DIR, CLAUDE_WRITE_TOOLS, CLAUDE_TOOL_PLUGINS, PROBE_PROMPT, CLAUDE_MCP_BLOCK_ENV,
 } from './launch.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -183,10 +183,10 @@ const valuesAfter = (args, flag) => {
 };
 const cValues = (args) => args.filter((_, i) => args[i - 1] === '-c');
 
-const FALLBACK_FOR = { claude: 'claude-mcp', codex: 'codex-memories' };
+const FALLBACKS_FOR = { claude: ['claude-mcp', 'claude-bash', 'claude-mcp-block'], codex: ['codex-memories'] };
 const VARIANTS = ALL.flatMap(([cli, mode]) => [
   [cli, mode, ctxFor(cli)],
-  [cli, mode, { ...ctxFor(cli), probe: true, fallbacks: [FALLBACK_FOR[cli]] }],
+  [cli, mode, { ...ctxFor(cli), probe: true, fallbacks: FALLBACKS_FOR[cli] }],
 ]);
 
 test('launcher: no CLI×mode, with or without --probe and fallbacks, passes a flag that loosens a limit or runs headless', () => {
@@ -319,6 +319,29 @@ test('launcher: fallback claude-mcp turns off Claude in Chrome and the tool plug
     const cfb = buildLaunch('codex', mode, { ...ctxFor('codex'), fallbacks: ['codex-memories'] });
     assert.deepEqual(cfb.args.slice(0, 8), ['--disable', 'hooks', '--disable', 'plugins', '--disable', 'apps', '--disable', 'memories']);
   }
+});
+
+test('launcher: fallback claude-bash allows Bash by rule in Build only; the sandbox is unchanged', () => {
+  for (const mode of MODES) {
+    const plain = buildLaunch('claude', mode, ctxFor('claude'));
+    const fb = buildLaunch('claude', mode, { ...ctxFor('claude'), fallbacks: ['claude-bash'] });
+    const extra = mode === 'build' ? ['Bash'] : [];
+    assert.deepEqual(valuesAfter(fb.args, '--allowedTools'), [...valuesAfter(plain.args, '--allowedTools'), ...extra]);
+    assert.ok(!valuesAfter(plain.args, '--allowedTools').includes('Bash'));
+    assert.deepEqual(fb.settings, plain.settings, 'settings and sandbox unchanged');
+    assert.equal(valueAfter(fb.args, '--permission-mode'), valueAfter(plain.args, '--permission-mode'));
+  }
+});
+
+test('launcher: fallback claude-mcp-block sets only the auto-background env var', () => {
+  for (const mode of MODES) {
+    const plain = buildLaunch('claude', mode, ctxFor('claude'));
+    const fb = buildLaunch('claude', mode, { ...ctxFor('claude'), fallbacks: ['claude-mcp-block'] });
+    assert.equal(plain.env.CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS, undefined);
+    assert.deepEqual(fb.env, { ...plain.env, ...CLAUDE_MCP_BLOCK_ENV });
+    assert.deepEqual(fb.args, plain.args);
+  }
+  assert.throws(() => buildLaunch('codex', 'build', { ...ctxFor('codex'), fallbacks: ['claude-mcp-block'] }), /applies to claude only/);
 });
 
 test('setup: a canary hook line names the parent process that fired it', (t) => {
