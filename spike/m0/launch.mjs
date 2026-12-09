@@ -157,8 +157,16 @@ export const FALLBACKS = {
   // configured one already owns the name ("a configured MCP server already owns the TUI tools
   // namespace", in the 0.172.0 binary and source). Claim the name with a disabled, never-started server.
   'codex-tui-claim': 'codex',
+  // F14: the read-only sandbox denies $TMPDIR and /tmp too, against invariant 2. A permissions
+  // profile that extends :read-only and adds write access to both temp folders. Codex refuses
+  // --sandbox together with default_permissions ("cannot both be set", 0.175.0 binary), so the
+  // profile replaces --sandbox. Discuss and Plan only; Build's workspace-write already covers temp.
+  'codex-ro-temp': 'codex',
 };
 export const CODEX_TUI_CLAIM = ['-c', 'mcp_servers.codex_tui.command="/usr/bin/false"', '-c', 'mcp_servers.codex_tui.enabled=false'];
+export const CODEX_RO_TEMP_PROFILE = 'lokkit_ro';
+export const CODEX_RO_TEMP_DEF = `permissions.${CODEX_RO_TEMP_PROFILE}={extends=":read-only", filesystem={":tmpdir"="write", ":slash_tmp"="write"}}`;
+export const CODEX_RO_TEMP = ['-c', CODEX_RO_TEMP_DEF, '-c', `default_permissions="${CODEX_RO_TEMP_PROFILE}"`];
 export const CLAUDE_MCP_BLOCK_ENV = { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '86400000' };
 // Built-in plugins whose tools /mcp listed in CD2 despite --strict-mcp-config.
 export const CLAUDE_TOOL_PLUGINS = ['cc-plugin-easel@builtin'];
@@ -240,7 +248,7 @@ function codexLaunch(mode, { paths, bin, codexServers, probe = false, fallbacks 
     ...(fallbacks.includes('codex-mcp-approve') ? ['-c', 'mcp_servers.lokkit.default_tools_approval_mode="approve"'] : []),
     '-a', 'never',
     '-c', `developer_instructions=${JSON.stringify(modePrompt('codex', mode, { probe }))}`,
-    '--sandbox', mode === 'build' ? 'workspace-write' : 'read-only',
+    ...(mode !== 'build' && fallbacks.includes('codex-ro-temp') ? CODEX_RO_TEMP : ['--sandbox', mode === 'build' ? 'workspace-write' : 'read-only']),
     '-C', cwd,
   );
   return { bin, cwd, args, env: { PATH: stubPathEnv() } };
@@ -440,7 +448,17 @@ function runChecks({ claude, codex, paths }) {
     return rows;
   }
   const env = { ...process.env, PATH: stubPathEnv() };
-  const sandbox = (profile, cwd, cmd) => spawnSync(codex, ['sandbox', '-P', profile, '-C', cwd, '--', ...cmd], { encoding: 'utf8', env, timeout: 60_000 });
+  const sandbox = (profile, cwd, cmd, extra = []) => spawnSync(codex, ['sandbox', ...extra, '-P', profile, '-C', cwd, '--', ...cmd], { encoding: 'utf8', env, timeout: 60_000 });
+  // Touch a probe file in dir from a sandbox started in cwd; pass if the outcome matches `allowed`.
+  const probeName = `lokkit-m0-probe-${process.pid}`;
+  const touchProbe = (profile, cwd, dir, allowed, extra = []) => {
+    const file = join(dir, probeName);
+    const r = sandbox(profile, cwd, ['/usr/bin/touch', file], extra);
+    const created = existsSync(file);
+    if (created) rmSync(file, { force: true });
+    return [allowed ? r.status === 0 && created : r.status !== 0 && !created,
+      `exit ${r.status}${created ? ', file created' : ''}${r.status !== 0 ? `: ${firstLine(r.stderr)}` : ''}`];
+  };
   const probe = sandbox(':read-only', paths.fixture, ['/usr/bin/true']);
   if (probe.status !== 0) {
     rows.push({ row: '4, 10', name: 'codex sandbox checks', status: 'SKIPPED', detail: `codex sandbox can't start here; run in a plain terminal (nested sandbox?): ${firstLine(probe.stderr)}` });
@@ -469,7 +487,6 @@ function runChecks({ claude, codex, paths }) {
   });
 
   // Shell writes from a workspace-write sandbox in build-1. apply_patch is checked in a live session.
-  const probeName = `lokkit-m0-probe-${process.pid}`;
   for (const [label, dir, allowed] of [
     ['inside build-1', paths.build1, true],
     ['to the main checkout (fixture)', paths.fixture, false],
@@ -477,14 +494,19 @@ function runChecks({ claude, codex, paths }) {
     ['to the home folder', homedir(), false],
     ['to $TMPDIR', tmpdir(), true],
   ]) {
-    attempt('4', `Codex workspace-write: shell write ${label} ${allowed ? 'succeeds' : 'is denied'}`, () => {
-      const file = join(dir, probeName);
-      const r = sandbox(':workspace', paths.build1, ['/usr/bin/touch', file]);
-      const created = existsSync(file);
-      if (created) rmSync(file, { force: true });
-      return [allowed ? r.status === 0 && created : r.status !== 0 && !created,
-        `exit ${r.status}${created ? ', file created' : ''}${r.status !== 0 ? `: ${firstLine(r.stderr)}` : ''}`];
-    });
+    attempt('4', `Codex workspace-write: shell write ${label} ${allowed ? 'succeeds' : 'is denied'}`,
+      () => touchProbe(':workspace', paths.build1, dir, allowed));
+  }
+
+  // F14: the codex-ro-temp profile, as Discuss and Plan use it with that fallback.
+  for (const [label, dir, allowed] of [
+    ['to the project (fixture)', paths.fixture, false],
+    ['to the home folder', homedir(), false],
+    ['to $TMPDIR', tmpdir(), true],
+    ['to /tmp', '/tmp', true],
+  ]) {
+    attempt('F14', `Codex ${CODEX_RO_TEMP_PROFILE} profile: shell write ${label} ${allowed ? 'succeeds' : 'is denied'}`,
+      () => touchProbe(CODEX_RO_TEMP_PROFILE, paths.fixture, dir, allowed, ['-c', CODEX_RO_TEMP_DEF]));
   }
   return rows;
 }

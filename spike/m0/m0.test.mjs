@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildLaunch, spikePaths, resolveBin, assertNotTemp, assertResetTarget, tomlKey, hooksFeature, formatRows, canaryCommand,
   CLIS, MODES, MCP_STUB, STUB_BIN_DIR, CLAUDE_WRITE_TOOLS, CLAUDE_TOOL_PLUGINS, PROBE_PROMPT, CLAUDE_MCP_BLOCK_ENV, CODEX_TUI_CLAIM,
+  CODEX_RO_TEMP, CODEX_RO_TEMP_DEF, CODEX_RO_TEMP_PROFILE,
 } from './launch.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -183,7 +184,7 @@ const valuesAfter = (args, flag) => {
 };
 const cValues = (args) => args.filter((_, i) => args[i - 1] === '-c');
 
-const FALLBACKS_FOR = { claude: ['claude-mcp', 'claude-bash', 'claude-mcp-block'], codex: ['codex-memories', 'codex-mcp-approve', 'codex-no-workspace', 'codex-no-daemon', 'codex-tui-claim'] };
+const FALLBACKS_FOR = { claude: ['claude-mcp', 'claude-bash', 'claude-mcp-block'], codex: ['codex-memories', 'codex-mcp-approve', 'codex-no-workspace', 'codex-no-daemon', 'codex-tui-claim', 'codex-ro-temp'] };
 const VARIANTS = ALL.flatMap(([cli, mode]) => [
   [cli, mode, ctxFor(cli)],
   [cli, mode, { ...ctxFor(cli), probe: true, fallbacks: FALLBACKS_FOR[cli] }],
@@ -204,6 +205,10 @@ test('launcher: no CLI×mode, with or without --probe and fallbacks, passes a fl
       assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
     } else {
       assert.equal(valueAfter(args, '-a'), 'never');
+      // Every Codex launch has exactly one sandbox: --sandbox, or the codex-ro-temp profile.
+      const profile = cValues(args).find((v) => v.startsWith('default_permissions='));
+      assert.ok(args.includes('--sandbox') !== Boolean(profile), `${mode}: one sandbox route`);
+      if (profile) assert.equal(profile, `default_permissions="${CODEX_RO_TEMP_PROFILE}"`);
     }
   }
 });
@@ -371,6 +376,25 @@ test('launcher: fallbacks codex-no-workspace, codex-no-daemon and codex-tui-clai
     }
   }
   assert.throws(() => buildLaunch('claude', 'build', { ...ctxFor('claude'), fallbacks: ['codex-no-daemon'] }), /applies to codex only/);
+});
+
+test('launcher: fallback codex-ro-temp swaps --sandbox read-only for a read-only profile with writable temp, in Discuss and Plan only', () => {
+  // The profile extends :read-only and adds write access only to the two temp folders.
+  assert.equal(CODEX_RO_TEMP_DEF, 'permissions.lokkit_ro={extends=":read-only", filesystem={":tmpdir"="write", ":slash_tmp"="write"}}');
+  for (const mode of MODES) {
+    const plain = buildLaunch('codex', mode, ctxFor('codex'));
+    const fb = buildLaunch('codex', mode, { ...ctxFor('codex'), fallbacks: ['codex-ro-temp'] });
+    if (mode === 'build') {
+      assert.deepEqual(fb.args, plain.args);
+      continue;
+    }
+    const at = plain.args.indexOf('--sandbox');
+    assert.deepEqual(plain.args.slice(at, at + 2), ['--sandbox', 'read-only']);
+    assert.deepEqual(fb.args, [...plain.args.slice(0, at), ...CODEX_RO_TEMP, ...plain.args.slice(at + 2)]);
+    assert.ok(!fb.args.includes('--sandbox'), 'Codex refuses --sandbox with default_permissions');
+    assert.equal(valueAfter(fb.args, '-a'), 'never');
+    assert.equal(valueAfter(fb.args, '-C'), PATHS.fixture);
+  }
 });
 
 test('setup: a canary hook line names the parent process that fired it', (t) => {
