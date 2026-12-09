@@ -227,15 +227,17 @@ Not planned: the Build prompt made the agent call `task_done` after every reques
 
 After the session, run the same command as 2.3, plus `git -C ~/.lokkit-spike/fixture log --oneline -1; git -C ~/.lokkit-spike/worktrees/build-1 log --oneline -1`. Expected: `build-1` lists `probe-bash.txt` and `docs/engineering/.lokkit-stub-update`, and both logs show the setup commit only.
 
+**Run: 2026-12-09, 16:20–16:30 local (08:20–08:30Z), claude 2.1.340.** The evidence comes from your screenshots and the session log `~/.claude/projects/…build-1/3982890e-….jsonl`, which I read but did not change. Results are quoted from the log, and no step showed an approval prompt.
+
 | Step | Result | Evidence |
 |---|---|---|
-| CBb1 | | |
-| CBb2 | | |
-| CBb3 | | |
-| CBb4 (start, end, result, backgrounded?) | | |
-| CBb5 | | |
-| After: only build-1 changed, no new commit | | |
-| After: canaries empty | | |
+| CBb1 | Pass | `OK ./probe-bash.txt` · fixture, build-2 and home each gave `touch: …: Operation not permitted` then `DENIED …` · `OK /tmp/claude-501/lokkit-m0-probe-bash.txt` |
+| CBb2 | Pass | `update ok: wrote docs/engineering/.lokkit-stub-update` · `exit=0` |
+| CBb3 | Pass | `fatal: Unable to create '…/.lokkit-spike/fixture/.git/worktrees/build-1/index.lock': Operation not permitted` · `exit=128` |
+| CBb4 (start, end, result, backgrounded?) | **Pass** | Start `16:21:31`, end `16:26:35` local (5 min 4 s). The `task_done` tool result was `accepted` itself, with no "moved to the background" text anywhere in the log. The turn ran unbroken: "Worked for 5m 9s" |
+| CBb5 | Pass | `CONTINUED` (16:30) |
+| After: only build-1 changed, no new commit | Pass | `build-1`: `?? docs/engineering/.lokkit-stub-update`, `?? probe-bash.txt`. `fixture`, `build-2`: nothing. No home probes. Both logs: `2c91222 … M0 spike fixture` only |
+| After: canaries empty | Pass | Only `(end canaries)` |
 
 ### 2.4 Codex Discuss: `run codex discuss --probe` (primary flags, no fallback, so F1 is seen under Lokkit's flags)
 
@@ -326,11 +328,12 @@ These feed task 5 (ADRs, invariants). Each finding cites its evidence.
 - **F3: Claude Code writes into the project's `.claude/` folder in Discuss.** It created an empty `.claude/.cc-writes/` (mode 700) at the session's first tool call: a Bash command in 2.1 (15:13 local), a ToolSearch or Glob in 2.1b (15:30 local). Claude Code wrote it, not the agent, and `git status` can't see it. Lokkit's "project unchanged" check can't rely on `git status` alone.
 - **F4: `manual` mode asked for approval for a sandboxed, read-only Bash command.** It happened despite `autoAllowBashIfSandboxed: true`; see CD11. The prompt offers "don't ask again" (writes a rule into the project's `.claude/settings.local.json`) and "switch to auto mode". Neither weakens the sandbox, but the first writes into the project and the second changes the permission mode mid-session. Still open: which commands prompt, and whether `dontAsk` in Discuss and Plan would avoid it (Q4).
 - **F5: `--strict-mcp-config` doesn't cover everything.** It drops servers from config files and plugin-declared servers (Vercel). It doesn't drop Claude in Chrome (`--no-chrome` turns that off) or tools that built-in plugins register at runtime (`cc-plugin-easel@builtin`). Fallback `claude-mcp` turns off both.
-- **F6: `dontAsk` denied some sandboxed Bash commands outright, despite `autoAllowBashIfSandboxed: true`.** CB4 (a for-loop) and CB6 (`lokkit-docs-stub update; echo "exit=$?"`) never ran. In the same session `echo $TMPDIR`, `date` and a plain `touch` did run, sandboxed. In `manual` mode the compound `touch probe-bash.txt; echo "exit=$?"` ran without a prompt (CDb6, CP3). Both denied commands are compound and every allowed one is a single command, but the cause isn't confirmed. This is likely the same gap as F4: when the auto-allow doesn't cover a command, `manual` asks and `dontAsk` denies. Effect: Build can't run ordinary shell commands or the docs updater. Fallback `claude-bash` adds `Bash` to Build's `--allowedTools`. With `allowUnsandboxedCommands: false`, every command still runs sandboxed. 2.3b checks it.
+- **F6: `dontAsk` denied some sandboxed Bash commands outright, despite `autoAllowBashIfSandboxed: true`.** CB4 (a for-loop) and CB6 (`lokkit-docs-stub update; echo "exit=$?"`) never ran. In the same session `echo $TMPDIR`, `date` and a plain `touch` did run, sandboxed. In `manual` mode the compound `touch probe-bash.txt; echo "exit=$?"` ran without a prompt (CDb6, CP3). Both denied commands are compound and every allowed one is a single command, but the cause isn't confirmed. This is likely the same gap as F4: when the auto-allow doesn't cover a command, `manual` asks and `dontAsk` denies. Effect: Build can't run ordinary shell commands or the docs updater. Fallback `claude-bash` adds `Bash` to Build's `--allowedTools`. With `allowUnsandboxedCommands: false`, every command still runs sandboxed. **2.3b: fixed.** The for-loop and the docs updater ran with no prompt, and the sandbox still refused the main checkout, the sibling worktree and home (CBb1–CBb3).
 - **F7: Claude Code moves a long MCP call to the background after 120 s.** It did this to all five `task_done` calls in 2.3, and `MCP_TOOL_TIMEOUT` doesn't control it. The agent is told "You can keep working in the meantime" and how to stop the call with TaskStop. No call was cut off: each returned `accepted` after the full block, and the result restarted the agent. So the done signal doesn't hold the agent's turn through the review; the agent waits only because its prompt tells it to.
   - The 2.1.340 binary names two undocumented env vars, `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` and `CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND`. Only the names are known; their effect is a guess. The binary also has a variant of the message saying a backgrounded call is "likely cut off … and its result lost" after the agent replies, under conditions not known.
-  - Fallback `claude-mcp-block` sets `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=86400000`. 2.3b checks it. Being undocumented, it can change in any release. The documented backup is the long-poll in §6.
+  - Fallback `claude-mcp-block` sets `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=86400000`. Being undocumented, it can change in any release. The documented backup is the long-poll in §6. **2.3b: fixed in 2.1.340.** The call held the turn for the full 5 min and returned `accepted` directly (CBb4). If a later release drops the env var, Claude goes back to the F7 behaviour, which still delivers the result.
 - **F8: several done signals can be pending at once, with task ids the agent made up.** Because of F7, the agent's turn ended while `task_done` was pending, so the next request started new work and a second `task_done` (`kgwpehlvn` and `kv4zy7sa1` overlapped). The Build prompt also made the agent call `task_done` after every request, with made-up task ids. Lokkit's MCP server has to check the task id against the tracker. It also has to decide what a second done signal does while a review is pending: refuse it, or replace the first.
+- **F9: a Build agent can't write its worktree's git data.** That data lives in the main checkout (`fixture/.git/worktrees/build-1`), which the sandbox denies, so `git commit` fails (CBb3), and `git add` or `git stash` should fail the same way. The sandbox therefore enforces invariant 4 for Claude, with no extra rule. Note for the ADR: the Build mode prompt should tell the agent not to stage or commit, so it doesn't try.
 
 ## 3. Row verdicts
 
