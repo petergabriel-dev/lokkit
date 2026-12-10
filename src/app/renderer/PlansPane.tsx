@@ -22,6 +22,7 @@ const NOTE_HEADINGS: Record<NoteRecord["type"], string> = {
 	requirement: "Requirements", decision: "Decisions", constraint: "Constraints", question: "Questions",
 	preference: "Preferences", implementation: "Implementation", lesson: "Lessons",
 };
+const BACK = "\u0000back";
 const CHANGE: Record<SectionDiff["change"], string> = { same: "same", changed: "changed", added: "added", removed: "removed" };
 
 /** Focuses the pane's selected tab (⇧F6). */
@@ -40,10 +41,26 @@ export function PlansPane({ state, activeThreadId, onClear, onRestore }: Props) 
 		return planThreadName(state.threads.find((t) => t.id === id));
 	};
 
+	// Where focus goes after the user opens or closes a plan (F8, F9). Switching tabs sets nothing,
+	// so focus stays on the tab; a detail that closes on its own (re-link) moves no focus either.
+	const focusAfter = useRef<string | undefined>(undefined);
+
 	const openPlan = (id: string | undefined) => {
+		focusAfter.current = id === undefined ? (planId ?? "") : BACK;
 		setPlanId(id);
 		scroller.current?.scrollTo({ top: 0 });
 	};
+
+	useEffect(() => {
+		const target = focusAfter.current;
+		if (target === undefined) return;
+		focusAfter.current = undefined;
+		const body = scroller.current;
+		const element = target === BACK
+			? body?.querySelector<HTMLElement>("[data-back]")
+			: body?.querySelector<HTMLElement>(`[data-plan-id="${CSS.escape(target)}"]`) ?? body?.querySelector<HTMLElement>("button");
+		element?.focus();
+	}, [planId]);
 
 	// A plan that's no longer in the state (after a re-link, say) closes its detail.
 	const plan = state.plans.find((p) => p.id === planId);
@@ -99,7 +116,7 @@ function PlanList({ plans, threadName, onOpen }: ListProps) {
 				<ul className="pane-list">
 					{shown.map((p) => (
 						<li key={p.id}>
-							<button type="button" className="pane-row" onClick={() => onOpen(p.id)}>
+							<button type="button" className="pane-row" data-plan-id={p.id} onClick={() => onOpen(p.id)}>
 								<span className="pane-row-title">{p.title}</span>
 								<span className="pane-row-meta">
 									{STATUS[p.status]} · saved {when(p.createdAt)} · {threadName(p.thread)} · 0/{p.taskCount} tasks
@@ -133,13 +150,11 @@ function PlanDetail({ plan, plans, threadName, onOpen, onClear, onRestore }: Det
 	const [showChanges, setShowChanges] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string>();
-	const back = useRef<HTMLButtonElement>(null);
 
 	// A plan's text never changes after it's saved, so it's read once per plan.
 	useEffect(() => {
 		let live = true;
 		void window.lokkit.getPlan(plan.id).then((result) => live && setBody(result));
-		back.current?.focus();
 		return () => {
 			live = false;
 		};
@@ -167,7 +182,7 @@ function PlanDetail({ plan, plans, threadName, onOpen, onClear, onRestore }: Det
 
 	return (
 		<div className="plan">
-			<button type="button" className="pane-link" ref={back} onClick={() => onOpen(undefined)}>← Plans</button>
+			<button type="button" className="pane-link" data-back onClick={() => onOpen(undefined)}>← Plans</button>
 			<h2 className="plan-title">{plan.title}</h2>
 			<p className="muted plan-meta">{STATUS[plan.status]} · saved {when(plan.createdAt)} · {threadName(plan.thread)}</p>
 			{(plan.basedOn || plan.replacedBy) && (
