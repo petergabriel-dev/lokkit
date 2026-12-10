@@ -7,7 +7,7 @@
 ## Surface
 
 - **Kind:** Operate. Lokkit is a tool you work in, not a page you read.
-- **Primary path:** open a project → start or resume a thread → discuss → plan → save (M3).
+- **Primary path:** open a project → start or resume a thread → discuss → plan → save (M3) → approve → build → review → merge (M4a, 2026-12-10).
 - **Impression:** the terminal is the product. The chrome only says which agent is running, in which mode, and with which limits, and shows the threads, plans and notes around it.
 
 ## Direction: Quiet Native
@@ -15,12 +15,13 @@
 - **Type:**
   - Chrome: `--font-ui` (the macOS system font), 13 px regular and semibold, with a 20 px semibold empty-state title.
   - Terminal: `--font-mono` (SF Mono), 13 px.
-- **Colour:** cool neutrals that follow the OS light or dark theme, plus one colour per mode: blue for Discuss, violet for Plan. Mode is always also shown in words.
+- **Colour:** cool neutrals that follow the OS light or dark theme, plus one colour per mode: blue for Discuss, violet for Plan, green for Build (M4a, 2026-12-10). Mode is always also shown in words.
 - **Layout** (M3, 2026-12-10):
   - One window per project, at least 900×600.
   - Three columns, a CSS grid: the [ThreadList](components/ThreadList.md) on the left (`--size-sidebar`, 220 px), the selected thread's panel in the centre (`minmax(320px, 1fr)`), and the [PlansPane](components/PlansPane.md) on the right (`--size-pane`, 360 px).
   - At window load both side columns are open when the window is 1100 px wide or wider; below that the plans pane starts closed. View → Toggle Threads (⌥⌘1) and Toggle Plans & Notes (⌥⌘2) open and close each.
   - The centre is a 28 px panel header (`--size-header`), then the terminal fills the rest. A past thread shows [PastThreadPanel](components/SessionPanel.md#pastthreadpanel) instead.
+  - M4a (2026-12-10): a Build's review view replaces its terminal in the centre column while it's open. The terminal stays mounted, and a button switches back to it.
   - Lists use 28 px rows (`--size-row`).
   - The ThreadList replaced M2's top tab strip (SessionTabs), deleted in M3's cleanup task.
 - **Motion:** only the CLI-version warning fades in (`--duration-fade`, `--ease-out`), and not at all under `prefers-reduced-motion`.
@@ -35,7 +36,7 @@
 
 ## Contrast
 
-WCAG 2.2 AA: 4.5:1 for text, 3:1 for the focus ring. Computed on 2026-12-09 from the token values with the WCAG relative-luminance formula, by a one-off script that isn't committed.
+WCAG 2.2 AA: 4.5:1 for text, 3:1 for the focus ring. Computed on 2026-12-09 from the token values with the WCAG relative-luminance formula, by a one-off script that isn't committed. The `--color-mode-build` rows were computed the same way on 2026-12-10.
 
 | Pair | Light | Dark |
 |---|---|---|
@@ -47,6 +48,8 @@ WCAG 2.2 AA: 4.5:1 for text, 3:1 for the focus ring. Computed on 2026-12-09 from
 | `--color-mode-discuss` on `--color-surface` | 5.57 | 5.31 |
 | `--color-mode-plan` on `--color-bg` | 5.76 | 6.62 |
 | `--color-mode-plan` on `--color-surface` | 6.27 | 5.48 |
+| `--color-mode-build` on `--color-bg` | 5.30 | 7.94 |
+| `--color-mode-build` on `--color-surface` | 5.77 | 6.58 |
 | `--color-warning-text` on `--color-warning-bg` | 6.76 | 9.48 |
 | `--color-danger-text` on `--color-bg` | 5.53 | 6.06 |
 | `--color-danger-text` on `--color-surface` | 6.02 | 5.02 |
