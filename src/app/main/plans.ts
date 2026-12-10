@@ -45,6 +45,8 @@ export interface PlanCheck {
 // Control characters other than tab, LF and CR, and DEL: plan text is shown and stored as text.
 const UNSAFE_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 const FENCE = /^\s*(`{3,}|~{3,})/;
+/** A plan's title line: "# " and some text, outside code fences. */
+const TITLE = /^#\s+\S/;
 
 /** Checks plan text against the plan template's rules and seeds its tasks. Never throws. */
 export function checkPlan(text: unknown): PlanCheck {
@@ -71,6 +73,7 @@ export function checkPlan(text: unknown): PlanCheck {
 	for (const [number, name] of [["1", "Non-Functional Requirements"], ["2", "Success Metrics"], ["3", "Risks and Assumptions"], ["5", "Definition of Done"]] as const) {
 		if (!headings.has(number)) warnings.push(`The plan has no "## Section ${number} — ${name}" heading.`);
 	}
+	if (!proseLines(text).some((line) => TITLE.test(line))) warnings.push("The plan has no \"# \" title line, so Lokkit uses its first line as the title.");
 	return { errors, warnings, bytes, sha256, title: planTitle(text), tasks };
 }
 
@@ -104,7 +107,7 @@ function sectionNumbers(text: string): Set<string> {
 /** The first "# " heading, else the first non-empty line, at most 120 characters. */
 export function planTitle(text: string): string {
 	const lines = proseLines(text);
-	const heading = lines.find((line) => /^#\s+\S/.test(line));
+	const heading = lines.find((line) => TITLE.test(line));
 	const title = (heading ? heading.replace(/^#\s+/, "") : lines.find((line) => line.trim()) ?? "").replace(/\s+/g, " ").trim();
 	return title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE - 1)}…` : title;
 }

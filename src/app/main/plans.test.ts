@@ -65,6 +65,16 @@ test("checkPlan warns, without erroring, when Sections 1, 2, 3 or 5 are missing;
 	assert.deepEqual(result.warnings.map((w) => w.match(/Section (\d)/)![1]), ["1", "2", "3", "5"]);
 });
 
+test("checkPlan warns, without erroring, when the plan has no \"# \" title; a fenced one doesn't count (F4)", () => {
+	const untitled = checkPlan(plan(TASK, ""));
+	assert.deepEqual(untitled.errors, []);
+	assert.deepEqual(untitled.warnings, ["The plan has no \"# \" title line, so Lokkit uses its first line as the title."]);
+	assert.equal(untitled.title, "## Section 1 — Non-Functional Requirements");
+	const fenced = checkPlan(plan(TASK, "```\n# fenced\n```"));
+	assert.equal(fenced.warnings.length, 1);
+	assert.deepEqual(checkPlan(plan()).warnings, []);
+});
+
 test("checkPlan: headings and tasks inside code fences don't count", () => {
 	const fenced = "# P\n\n```markdown\n## Section 4 — Tasks\n- [ ] fenced\n```\n";
 	assert.ok(checkPlan(fenced).errors.some((e) => e.includes("Section 4")));

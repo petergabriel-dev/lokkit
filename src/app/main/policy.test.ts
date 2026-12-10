@@ -405,6 +405,7 @@ test("the ported prompts carry no Pi tools, skills or paths", () => {
 		assert.ok(!/\bPi\b/.test(text), `${name} mentions Pi`);
 	}
 	assert.ok(PLAN.includes("# Structured Plan Template"), "the Plan prompt carries the template");
+	assert.ok(PLAN.includes("starting with a `# <title>` line"), "the Plan prompt asks for a title line (F4)");
 	assert.ok(DISCUSS.startsWith("You are in Lokkit's Discuss mode."));
 	assert.ok(PLAN.startsWith("You are in Lokkit's Plan mode."));
 	// Live finding R1: a resumed agent sees only the Plan prompt and took its Discuss turns for mistakes.
