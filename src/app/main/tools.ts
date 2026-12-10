@@ -116,7 +116,8 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		if (thread !== undefined && thread !== "all" && (typeof thread !== "string" || !THREAD_ID.test(thread))) {
 			throw new ArgumentError("thread must be \"all\" or a thread id.");
 		}
-		const notes = store.listNotes(project, thread === "all" ? undefined : (thread as string | undefined) ?? id);
+		// Thread ids are stored lower-case (randomUUID), and the check above accepts either case.
+		const notes = store.listNotes(project, thread === "all" ? undefined : (thread as string | undefined)?.toLowerCase() ?? id);
 		return ok({ notes });
 	},
 };

@@ -118,11 +118,15 @@ test("add_notes and get_notes", async (t) => {
 	assert.equal(json(await call(A, "get_notes")).notes.length, 2);
 	assert.equal(json(await call(A, "get_notes", { thread: B })).notes.length, 1);
 	assert.equal(json(await call(A, "get_notes", { thread: "all" })).notes.length, 3);
+	// Thread ids are lower-case, as randomUUID makes them; an agent may pass one upper-cased.
+	const C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+	json(await call(C, "add_notes", { notes: [{ type: "decision", text: "case" }] }));
+	assert.equal(json(await call(A, "get_notes", { thread: C.toUpperCase() })).notes.length, 1, "either case names the thread");
 	assert.match(error(await call(A, "get_notes", { thread: "../x" })), /thread must be/);
 	assert.match(error(await call(A, "add_notes", { notes: [{ type: "decision", text: "x", extra: 1 }] })), /Unknown argument: extra/);
 	assert.match(error(await call(A, "add_notes", { notes: [{ type: "idea", text: "x" }] })), /type must be one of/);
 	assert.match(error(await call(A, "add_notes", { notes: "x" })), /list/);
-	assert.equal(json(await call(A, "get_notes", { thread: "all" })).notes.length, 3);
+	assert.equal(json(await call(A, "get_notes", { thread: "all" })).notes.length, 4, "the refused calls added nothing");
 });
 
 test("bad arguments are error results, never throws", async (t) => {
