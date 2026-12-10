@@ -5,7 +5,7 @@
 import { check as docsCheck } from "../../docs/docs.ts";
 import { TOOL_NAMES } from "../../mcp/tools.ts";
 import { checkPlan, diffPlans, type PlanTask } from "./plans.ts";
-import { StoreError, type PlanRecord, type Store } from "./store.ts";
+import { StoreError, type PlanRecord, type Store, type ThreadRecord } from "./store.ts";
 
 export interface ToolSession {
 	/** The Lokkit session id, which is also its thread id. */
@@ -49,7 +49,7 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		const basedOn = args.basedOn === undefined ? undefined : planId(args.basedOn, "basedOn");
 		const { plan, saved } = store.savePlan(project, id, text, basedOn);
 		const check = checkPlan(text);
-		return ok({ saved, plan: summary(plan, id), warnings: check.warnings, tasks: briefTasks(check.tasks) });
+		return ok({ saved, plan: summary(plan, id, store.snapshot(project).threads), warnings: check.warnings, tasks: briefTasks(check.tasks) });
 	},
 
 	check_plan(_store, _session, raw) {
@@ -61,41 +61,46 @@ export const handlers: Readonly<Record<string, Handler>> = {
 	get_plan(store, { id, project }, raw) {
 		const args = parse(raw, [], ["id"]);
 		let planIdValue: string;
+		const state = store.snapshot(project);
 		if (args.id === undefined) {
-			const draft = store.snapshot(project).plans.find((p) => p.thread === id && p.status === "draft");
+			const draft = state.plans.find((p) => p.thread === id && p.status === "draft");
 			if (!draft) throw new ArgumentError("This thread has no draft plan. Pass an id from list_plans.");
 			planIdValue = draft.id;
 		} else {
 			planIdValue = planId(args.id, "id");
 		}
 		const { plan, text, tasks, warnings } = store.getPlan(project, planIdValue);
-		return ok({ plan: summary(plan, id), warnings, tasks }, text);
+		return ok({ plan: summary(plan, id, state.threads), warnings, tasks }, text);
 	},
 
 	list_plans(store, { id, project }, raw) {
 		const { status } = parse(raw, [], ["status"]);
 		if (status !== undefined && !STATUSES.includes(status as string)) throw new ArgumentError(`status must be one of ${STATUSES.join(", ")}.`);
-		const plans = store.snapshot(project).plans
+		const state = store.snapshot(project);
+		const plans = state.plans
 			.filter((p) => (status === undefined ? p.status !== "cleared" : status === "all" || p.status === status))
 			.reverse();
-		return ok({ plans: plans.map((p) => summary(p, id)) });
+		return ok({ plans: plans.map((p) => summary(p, id, state.threads)) });
 	},
 
 	clear_plan(store, { id, project }, raw) {
 		const args = parse(raw, ["id"]);
-		return ok({ plan: summary(store.clearPlan(project, planId(args.id, "id"), { thread: id }), id) });
+		const plan = store.clearPlan(project, planId(args.id, "id"), { thread: id });
+		return ok({ plan: summary(plan, id, store.snapshot(project).threads) });
 	},
 
 	restore_plan(store, { id, project }, raw) {
 		const args = parse(raw, ["id"]);
-		return ok({ plan: summary(store.restorePlan(project, planId(args.id, "id"), { thread: id }), id) });
+		const plan = store.restorePlan(project, planId(args.id, "id"), { thread: id });
+		return ok({ plan: summary(plan, id, store.snapshot(project).threads) });
 	},
 
 	diff_plans(store, { id, project }, raw) {
 		const args = parse(raw, ["a", "b"]);
 		const a = store.getPlan(project, planId(args.a, "a"));
 		const b = store.getPlan(project, planId(args.b, "b"));
-		return ok({ a: summary(a.plan, id), b: summary(b.plan, id), sections: diffPlans(a.text, b.text) });
+		const { threads } = store.snapshot(project);
+		return ok({ a: summary(a.plan, id, threads), b: summary(b.plan, id, threads), sections: diffPlans(a.text, b.text) });
 	},
 
 	async docs_check(_store, { project }, raw) {
@@ -143,8 +148,10 @@ function planId(value: unknown, name: string): string {
 	return value;
 }
 
-function summary(plan: PlanRecord, thread: string): PlanRecord & { own: boolean } {
-	return { ...plan, own: plan.thread === thread };
+/** A plan for an agent: `own` when its thread saved it, and the CLI and current mode of the thread that did (F5). */
+function summary(plan: PlanRecord, thread: string, threads: readonly ThreadRecord[]): PlanRecord & { own: boolean; cli?: ThreadRecord["cli"]; mode?: ThreadRecord["mode"] } {
+	const owner = threads.find((t) => t.id === plan.thread);
+	return { ...plan, own: plan.thread === thread, ...(owner ? { cli: owner.cli, mode: owner.mode } : {}) };
 }
 
 function briefTasks(tasks: PlanTask[]): { id: string; title: string }[] {

@@ -32,6 +32,7 @@ readWhen: changing plan saving or validation, task seeding, ticks, plan statuses
 - **The agents' MCP tools:** save a plan, read the plan and its tasks, signal a task done, and request a Build. Agents can't approve a Build, tick a task or commit.
 - Exact tool names and schemas are decided when the MCP code is written.
   - *M3 (2026-12-10):* ten tools, defined in `src/mcp/tools.ts`: `check_plan`, `save_plan`, `list_plans`, `get_plan`, `clear_plan`, `restore_plan`, `diff_plans`, `docs_check`, `add_notes` and `get_notes`. Each call acts for the session its relay was launched for, never for an id in its arguments. Signalling a task done and requesting a Build arrive with Build in M4.
+  - *M3 findings (2026-12-10):* every plan the tools return also gives `cli` and `mode`: the CLI of the thread that saved it and that thread's current mode, left out for a thread Lokkit didn't save. An agent no longer has to search other folders to learn who saved a plan (finding F5).
 
 **Not carried over** from the 2026-12-08 lease-and-hook design (`docs/software-spec.md` §6.6):
 
@@ -71,7 +72,7 @@ Code:
 - Bad/risk: changing a saved plan means saving a new one.
 - Bad/risk: the storage location and MCP tool schemas are still open. *Settled in M3 (2026-12-10)*, by [ADR-0014](ADR-0014-state-in-app-data-reached-over-unix-socket.md) and the ten tools above.
 - Bad/risk (M3, 2026-12-10): a same-thread revision shows "Show changes" only when the agent passes `basedOn` (§9.2, finding F3). *Resolved (2026-12-10):* the store now links it (see Revisions above).
-- Bad/risk (M3, 2026-12-10): a plan's title is its first heading of any level, so a plan with no `# ` title is listed by a `##` heading (§9.2, finding F4).
+- Bad/risk (M3, 2026-12-10): a plan's title is its first heading of any level, so a plan with no `# ` title is listed by a `##` heading (§9.2, finding F4). *Mitigated (2026-12-10):* `check_plan` and `save_plan` warn when a plan has no `# ` title, and the Plan prompt asks for one.
 
 ## Read when
 

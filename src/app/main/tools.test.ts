@@ -96,6 +96,25 @@ test("revisions, list_plans, clear and restore", async (t) => {
 	assert.match(error(await call(A, "get_plan")), /no draft/);
 });
 
+test("plan summaries say which CLI saved each plan, and its thread's current mode (F5)", async (t) => {
+	const { store, project, call } = setup(t);
+	const C = "33333333-3333-4333-8333-333333333333"; // never saved as a thread
+	const at = "2026-12-10T12:00:00.000Z";
+	store.upsertThread(project, { id: A, cli: "claude", mode: "plan", createdAt: at, lastActiveAt: at });
+	store.upsertThread(project, { id: B, cli: "codex", mode: "discuss", createdAt: at, lastActiveAt: at });
+	const saved = json(await call(A, "save_plan", { text: plan("a") })).plan;
+	assert.deepEqual([saved.cli, saved.mode], ["claude", "plan"]);
+	const b = json(await call(B, "save_plan", { text: plan("b") })).plan;
+	json(await call(C, "save_plan", { text: plan("c") }));
+	const listed = json(await call(A, "list_plans")).plans;
+	assert.deepEqual(listed.map((p: { cli?: string; mode?: string }) => [p.cli, p.mode]), [[undefined, undefined], ["codex", "discuss"], ["claude", "plan"]]);
+	assert.equal(json(await call(A, "get_plan", { id: b.id })).plan.cli, "codex");
+	assert.equal(json(await call(B, "clear_plan", { id: b.id })).plan.cli, "codex");
+	assert.equal(json(await call(B, "restore_plan", { id: b.id })).plan.mode, "discuss");
+	const diff = json(await call(A, "diff_plans", { a: saved.id, b: b.id }));
+	assert.deepEqual([diff.a.cli, diff.b.cli], ["claude", "codex"]);
+});
+
 test("diff_plans and docs_check", async (t) => {
 	const { call, project } = setup(t);
 	const a = json(await call(A, "save_plan", { text: plan("one") })).plan;
