@@ -1,9 +1,9 @@
 # ThreadList
 
-The project's threads, live and past, in the window's left column. Frozen in the M3 plan, task 9 (2026-12-10). It replaces [SessionTabs](SessionTabs.md).
+The project's threads, live and past, in the window's left column. Frozen in the M3 plan, task 9 (2026-12-10). It replaced M2's SessionTabs, a 32 px top strip of sessions, deleted in M3's cleanup task.
 
 - **File path:** `src/app/renderer/ThreadList.tsx`; layout in `App.tsx` and `app.css`.
-- **Base component:** replace `SessionTabs`.
+- **Base component:** replaced M2's `SessionTabs`.
 - **Design delta:** not a redesign; same tokens and type. Sessions move from a 32 px top strip to a 220 px left column.
 - **Props/types:** `{ threads: { id; cli; mode; title?; lastActiveAt; live?: SessionStatus; planCount; noteCount; resumable }[]; activeId?; onSelect(id); onClose(id); onRename(id, title); onNew() }`.
 - **Variants:** live thread (status suffix as in the old tabs) and past thread (muted, "ended").

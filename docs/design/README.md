@@ -22,7 +22,7 @@
   - At window load both side columns are open when the window is 1100 px wide or wider; below that the plans pane starts closed. View → Toggle Threads (⌥⌘1) and Toggle Plans & Notes (⌥⌘2) open and close each.
   - The centre is a 28 px panel header (`--size-header`), then the terminal fills the rest. A past thread shows [PastThreadPanel](components/SessionPanel.md#pastthreadpanel) instead.
   - Lists use 28 px rows (`--size-row`).
-  - The M2 top tab strip ([SessionTabs](components/SessionTabs.md)) is superseded by the ThreadList and is deleted in M3's cleanup task.
+  - The ThreadList replaced M2's top tab strip (SessionTabs), deleted in M3's cleanup task.
 - **Motion:** only the CLI-version warning fades in (`--duration-fade`, `--ease-out`), and not at all under `prefers-reduced-motion`.
 - **Verification viewports** (a desktop app): 900×600, 1280×800 and 1680×1050, in light and dark.
 
@@ -63,7 +63,6 @@ Every pair passes. The terminal's own ANSI colours come from the agent CLIs and 
 - [ThreadList](components/ThreadList.md): the project's threads, live and past, in the left column (M3).
 - [SessionPanel](components/SessionPanel.md): one session's header, version warning and terminal, and PastThreadPanel for a thread that isn't running (M3).
 - [PlansPane](components/PlansPane.md): saved plans, their tasks and lineage, and discussion notes, in the right column (M3).
-- [SessionTabs](components/SessionTabs.md): *superseded in M3 by ThreadList*; the M2 strip of agent sessions.
 
 ## Accessibility (non-negotiable)
 

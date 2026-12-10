@@ -48,7 +48,7 @@ One agent session: its limits header, the CLI-version warning and the terminal. 
 - **Layout per breakpoint:** a column of header, optional warning, then the terminal taking the rest, the same at every viewport. Inactive panels are hidden but keep their xterm buffer. M3: the terminal still refits when a side column opens or closes.
 - **Motion:** the warning fades in with `--duration-fade` and `--ease-out` when it first appears, and not at all under `prefers-reduced-motion`.
 - **Accessibility:**
-  - M3: `main` with an `aria-label` of the thread's title, replacing M2's `role="tabpanel"` labelled by its tab in [SessionTabs](SessionTabs.md). The notice uses the existing `aria-live="polite"` status.
+  - M3: `main` with an `aria-label` of the thread's title, replacing M2's `role="tabpanel"` labelled by its tab in M2's SessionTabs (deleted in M3). The notice uses the existing `aria-live="polite"` status.
   - Switch to Plan is a native button and also a menu item, ⇧⌘P. The menu item does nothing in other sessions.
   - Activating a panel focuses its terminal.
   - F6, ⇧F6 and ⇧⌘[ / ⇧⌘] leave the terminal. xterm leaves F6 and ⇧F6 unhandled, so they reach the menu's Focus Threads and Focus Plans (live check AP5).
