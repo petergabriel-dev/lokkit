@@ -19,6 +19,8 @@ const PLAN = planPrompt(readPrompt("plan.md"), readPrompt("plan-template.md"));
 const COMBINED = combinedPrompt(DISCUSS, PLAN);
 const UUID = "123e4567-e89b-42d3-a456-426614174000";
 const FORMS: Form[] = ["start", "resume"];
+const TOKEN = "ab".repeat(32);
+const MCP = { command: "/Applications/Lokkit.app/Contents/MacOS/Lokkit", args: ["/Applications/Lokkit.app/out/main/mcp.js"], env: { ELECTRON_RUN_AS_NODE: "1", LOKKIT_SOCKET: "/Users/someone/Library/Application Support/Lokkit/run/mcp.sock", LOKKIT_TOKEN: TOKEN } };
 
 function input(cli: Cli, mode: Mode, form: Form, extra: Partial<LaunchInput> = {}): LaunchInput {
 	return {
@@ -29,6 +31,7 @@ function input(cli: Cli, mode: Mode, form: Form, extra: Partial<LaunchInput> = {
 		env: { PATH: "/usr/bin", HOME: "/Users/someone" },
 		claudeSessionId: UUID,
 		codexServers: ["github", "my-server_2"],
+		mcp: MCP,
 		...extra,
 	};
 }
@@ -65,9 +68,11 @@ test("invariant 2: every Claude Discuss and Plan launch carries the read-only sa
 		const d = args.indexOf("--disallowedTools");
 		assert.deepEqual(args.slice(d + 1, d + 1 + CLAUDE_WRITE_TOOLS.length), CLAUDE_WRITE_TOOLS);
 		assert.equal(after(args, "--permission-mode"), "manual");
-		assert.equal(after(args, "--allowedTools"), "Bash");
+		const allowed = args.indexOf("--allowedTools");
+		assert.deepEqual(args.slice(allowed + 1, allowed + 3), ["Bash", "mcp__lokkit"]);
 		assert.ok(args.includes("--strict-mcp-config"));
-		assert.deepEqual(JSON.parse(after(args, "--mcp-config")), { mcpServers: {} });
+		// Only Lokkit's relay, inline.
+		assert.deepEqual(JSON.parse(after(args, "--mcp-config")), { mcpServers: { lokkit: MCP } });
 		assert.ok(args.includes("--no-chrome"));
 		assert.equal(after(args, "--system-prompt-snapshot"), "off");
 		assert.equal(after(args, "--append-system-prompt"), mode === "discuss" ? DISCUSS : PLAN);
@@ -89,6 +94,19 @@ test("invariant 2: every Codex Discuss and Plan launch carries the lokkit_ro pro
 		assert.deepEqual(args.slice(-2), ["-C", REPO]);
 		assert.ok(args.includes("mcp_servers.github.enabled=false"));
 		assert.ok(args.includes("mcp_servers.my-server_2.enabled=false"));
+		// Lokkit's relay, inline, and nothing else enabled.
+		const lokkit = args.filter((a) => a.startsWith("mcp_servers.lokkit."));
+		assert.deepEqual(lokkit, [
+			`mcp_servers.lokkit.command=${JSON.stringify(MCP.command)}`,
+			`mcp_servers.lokkit.args=${JSON.stringify(MCP.args)}`,
+			'mcp_servers.lokkit.env.ELECTRON_RUN_AS_NODE="1"',
+			`mcp_servers.lokkit.env.LOKKIT_SOCKET=${JSON.stringify(MCP.env.LOKKIT_SOCKET)}`,
+			`mcp_servers.lokkit.env.LOKKIT_TOKEN="${TOKEN}"`,
+			'mcp_servers.lokkit.default_tools_approval_mode="approve"',
+		]);
+		for (const a of lokkit) assert.equal(args[args.indexOf(a) - 1], "-c");
+		const others = args.filter((a) => /^mcp_servers\./.test(a) && !a.startsWith("mcp_servers.lokkit."));
+		assert.ok(others.every((a) => a.endsWith(".enabled=false") || a.startsWith("mcp_servers.codex_tui.")), others.join(" "));
 		const instructions = args.find((a) => a.startsWith("developer_instructions="))!;
 		assert.equal(JSON.parse(instructions.slice("developer_instructions=".length)), mode === "discuss" ? DISCUSS : PLAN);
 	}
@@ -139,6 +157,17 @@ test("Build and unknown values can't be launched", () => {
 	assert.throws(() => buildLaunch(input("claude", "discuss", "start", { bin: "claude" })), /absolute/);
 	assert.throws(() => buildLaunch(input("claude", "discuss", "start", { claudeSessionId: "not-a-uuid" })), /UUID/);
 	assert.throws(() => buildLaunch(input("codex", "discuss", "start", { codexServers: undefined })), /codexServers/);
+	assert.throws(() => buildLaunch(input("codex", "plan", "start", { codexServers: ["github", "lokkit"] })), /already has an MCP server named "lokkit"/);
+	for (const bad of [
+		undefined,
+		{ ...MCP, command: "electron" },
+		{ ...MCP, args: [""] },
+		{ ...MCP, args: ["a\u0000b"] },
+		{ ...MCP, env: { lower_case: "x" } },
+		{ ...MCP, env: { LOKKIT_TOKEN: "a\nb" } },
+	]) {
+		for (const cli of CLIS) assert.throws(() => buildLaunch(input(cli, "discuss", "start", { mcp: bad as never })), /mcp\./);
+	}
 	assert.throws(() => buildLaunch(input("codex", "discuss", "start", { prompt: "" })), /prompt/);
 	assert.throws(() => buildLaunch(input("codex", "discuss", "start", { prompt: "a\u0007b" })), /prompt/);
 	assert.throws(() => buildLaunch(input("codex", "discuss", "start", { prompt: "a\u007Fb" })), /prompt/);

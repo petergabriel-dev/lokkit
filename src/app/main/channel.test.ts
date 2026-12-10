@@ -230,16 +230,20 @@ test("a 256 KiB plan saves and reads back through the socket in under 200 ms", a
 	assert.ok(Math.max(...times) < 200, `round trips took ${times.map((ms) => ms.toFixed(1)).join(", ")} ms`);
 });
 
-test("invariant 7: only channel.ts calls listen, and nothing in src/ imports http, https, http2 or dgram", () => {
+test("invariant 7: only channel.ts creates a server, it listens on a path, and nothing in src/ imports http, https, http2 or dgram", () => {
 	const files = readdirSync(SRC, { recursive: true }).map(String).filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/\.test\.[jt]sx?$/.test(f));
 	assert.ok(files.length > 10);
-	const listeners: string[] = [];
+	const servers: string[] = [];
 	for (const file of files) {
 		const source = readFileSync(join(SRC, file), "utf8");
-		assert.doesNotMatch(source, /["'](?:node:)?(?:http|https|http2|dgram)["']/, file);
-		if (/\.listen\s*\(/.test(source)) listeners.push(file);
+		assert.doesNotMatch(source, /["'](?:node:)?(?:http|https|http2|dgram|tls)["']/, file);
+		if (/createServer|new\s+(?:net\.)?Server\s*\(/.test(source)) servers.push(file);
+		// Any other listen call is the channel's, given the socket path.
+		if (file !== join("app", "main", "channel.ts")) {
+			for (const call of source.match(/\w*\.listen\s*\([^)]*\)/g) ?? []) assert.equal(call, "channel.listen(SOCKET)", file);
+		}
 	}
-	assert.deepEqual(listeners, [join("app", "main", "channel.ts")]);
-	// And it listens on a path: the only listen call takes the variable `path`.
+	assert.deepEqual(servers, [join("app", "main", "channel.ts")]);
 	assert.deepEqual(readFileSync(join(SRC, "app", "main", "channel.ts"), "utf8").match(/\.listen\s*\([^,)]*/g), [".listen(path"]);
+	assert.match(readFileSync(join(SRC, "app", "main", "main.ts"), "utf8"), /const SOCKET = join\(USER_DATA, "run", "mcp\.sock"\);/);
 });

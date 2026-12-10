@@ -1,5 +1,6 @@
 {
   "name": "lokkit",
+  "productName": "Lokkit",
   "version": "0.0.0",
   "private": true,
   "description": "Lokkit: Discuss, Plan and Build with your own Claude Code and Codex.",

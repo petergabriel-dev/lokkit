@@ -55,7 +55,20 @@ export interface LaunchInput {
 	claudeSessionId?: string;
 	/** Codex: names of the MCP servers in the user's config, each turned off. */
 	codexServers?: readonly string[];
+	/** Lokkit's MCP relay, the only MCP server either CLI gets. Its env carries the session's token. */
+	mcp: McpLaunch;
 }
+
+/** How a CLI starts Lokkit's MCP relay: passed inline in the launch arguments, never as a file. */
+export interface McpLaunch {
+	command: string;
+	args: readonly string[];
+	env: Readonly<Record<string, string>>;
+}
+
+/** The server name both CLIs know Lokkit's relay by; Claude's tool names start mcp__lokkit__. */
+export const MCP_SERVER = "lokkit";
+const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
 export interface Launch {
 	bin: string;
@@ -78,11 +91,23 @@ export function buildLaunch(input: LaunchInput): Launch {
 	if (typeof prompt !== "string" || !prompt.trim() || UNSAFE_PROMPT_CHARS.test(prompt) || !prompt.isWellFormed()) {
 		throw new Error("prompt must be non-empty text without control characters");
 	}
+	checkMcp(input.mcp);
 	const args = cli === "claude" ? claudeArgs(input) : codexArgs(input);
 	return { bin, args, cwd: project, env: childEnv(input.env) };
 }
 
-function claudeArgs({ form, project, prompt, claudeSessionId }: LaunchInput): string[] {
+function checkMcp(mcp: McpLaunch | undefined): void {
+	// No control characters at all, newlines included: these are paths, arguments and tokens.
+	const text = (value: unknown) => typeof value === "string" && !/[\u0000-\u001F\u007F]/.test(value) && value.isWellFormed();
+	if (!mcp || typeof mcp.command !== "string" || !isAbsolute(mcp.command)) throw new Error("mcp.command must be an absolute path");
+	if (!text(mcp.command) || !Array.isArray(mcp.args) || !mcp.args.every((arg) => text(arg) && arg !== "")) throw new Error("mcp.args must be text");
+	if (typeof mcp.env !== "object" || mcp.env === null) throw new Error("mcp.env must be an object");
+	for (const [name, value] of Object.entries(mcp.env)) {
+		if (!ENV_NAME.test(name) || !text(value)) throw new Error(`mcp.env.${name} must be an upper-case name with a text value`);
+	}
+}
+
+function claudeArgs({ form, project, prompt, claudeSessionId, mcp }: LaunchInput): string[] {
 	if (typeof claudeSessionId !== "string" || !UUID.test(claudeSessionId)) throw new Error("claudeSessionId must be a UUID");
 	const settings = {
 		disableAllHooks: true,
@@ -97,7 +122,8 @@ function claudeArgs({ form, project, prompt, claudeSessionId }: LaunchInput): st
 	};
 	return [
 		"--settings", JSON.stringify(settings),
-		"--strict-mcp-config", "--mcp-config", JSON.stringify({ mcpServers: {} }),
+		// Lokkit's relay only: --strict-mcp-config ignores every other MCP configuration.
+		"--strict-mcp-config", "--mcp-config", JSON.stringify({ mcpServers: { [MCP_SERVER]: { command: mcp.command, args: mcp.args, env: mcp.env } } }),
 		"--no-chrome",
 		"--append-system-prompt", prompt,
 		// The default (on) replays the first launch's prompt on every resume, so Switch to Plan
@@ -107,19 +133,28 @@ function claudeArgs({ form, project, prompt, claudeSessionId }: LaunchInput): st
 		"--tools", CLAUDE_READ_ONLY_TOOLS.join(","),
 		"--disallowedTools", ...CLAUDE_WRITE_TOOLS,
 		// Row 27 candidate: sandboxed read-only commands run without prompts; the sandbox still
-		// denies project writes and unsandboxed commands.
-		"--allowedTools", "Bash",
+		// denies project writes and unsandboxed commands. Lokkit's own tools run without prompts too:
+		// they change only this thread's drafts and notes (invariant 1).
+		"--allowedTools", "Bash", `mcp__${MCP_SERVER}`,
 		form === "start" ? "--session-id" : "--resume", claudeSessionId,
 	];
 }
 
-function codexArgs({ form, project, prompt, codexServers }: LaunchInput): string[] {
+function codexArgs({ form, project, prompt, codexServers, mcp }: LaunchInput): string[] {
 	if (!Array.isArray(codexServers)) throw new Error("codexServers must be the list of configured server names");
+	if (codexServers.includes(MCP_SERVER)) {
+		throw new Error(`Your Codex configuration already has an MCP server named "${MCP_SERVER}", which Lokkit needs for its own. Rename or remove it to use Codex in Lokkit.`);
+	}
 	const args = form === "resume" ? ["resume"] : [];
 	for (const feature of CODEX_DISABLED_FEATURES) args.push("--disable", feature);
 	for (const name of codexServers) args.push("-c", `mcp_servers.${tomlKey(name)}.enabled=false`);
 	args.push(
 		...CODEX_TUI_CLAIM,
+		// Lokkit's relay. JSON strings and string arrays are valid TOML for the text checkMcp allows.
+		"-c", `mcp_servers.${MCP_SERVER}.command=${JSON.stringify(mcp.command)}`,
+		"-c", `mcp_servers.${MCP_SERVER}.args=${JSON.stringify(mcp.args)}`,
+		...Object.entries(mcp.env).flatMap(([name, value]) => ["-c", `mcp_servers.${MCP_SERVER}.env.${name}=${JSON.stringify(value)}`]),
+		"-c", `mcp_servers.${MCP_SERVER}.default_tools_approval_mode="approve"`,
 		"-a", "never",
 		// A JSON string is a valid TOML basic string for the characters buildLaunch allows.
 		"-c", `developer_instructions=${JSON.stringify(prompt)}`,

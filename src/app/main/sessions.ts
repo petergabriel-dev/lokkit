@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import pty from "node-pty";
 import type { IPty } from "node-pty";
+import { newToken } from "./channel.ts";
 import {
 	buildLaunch, canSwitchToPlan, checkEscapes, checkProject, childEnv, EXPECTED_VERSIONS, launchPrompt, parseCodexServers, parseVersion, pickBin,
 	type Cli, type Form, type Mode, type Prompts, type SessionInfo, type SessionResult, type SystemPaths,
@@ -28,6 +29,16 @@ export interface SessionOptions {
 	killGraceMs?: number;
 	/** Claude's managed settings and Codex's system folder; tests replace them. */
 	system?: SystemPaths;
+	/** Lokkit's MCP relay: the command and arguments that start it, and the app's socket. */
+	mcp: { command: string; args: readonly string[]; socket: string };
+}
+
+/** What the channel needs to act for a session: its thread id and its checked project. */
+export interface TokenSession {
+	id: string;
+	project: string;
+	cli: Cli;
+	mode: Mode;
 }
 
 interface Session {
@@ -49,6 +60,8 @@ interface Session {
 export class Sessions {
 	readonly #options: SessionOptions;
 	readonly #sessions = new Map<string, Session>();
+	// One token per running CLI process, given to its relay; dropped when the process exits.
+	readonly #tokens = new Map<string, Session>();
 	readonly #closedOwners = new Set<number>();
 	// Bumped when a window closes or reloads, so a start begun before that never spawns (review F4).
 	readonly #generations = new Map<number, number>();
@@ -167,6 +180,13 @@ export class Sessions {
 		return this.#sessions.size;
 	}
 
+	/** The session whose running process was given `token`, or undefined. */
+	byToken(token: string): TokenSession | undefined {
+		const session = typeof token === "string" ? this.#tokens.get(token) : undefined;
+		if (!session || this.#sessions.get(session.id) !== session) return undefined;
+		return { id: session.id, project: session.project, cli: session.cli, mode: session.mode };
+	}
+
 	#generation(owner: number): number {
 		return this.#generations.get(owner) ?? 0;
 	}
@@ -187,12 +207,14 @@ export class Sessions {
 	}
 
 	async #spawn(session: Session, mode: Mode, form: Form, cols: number, rows: number, generation: number): Promise<void> {
-		const { env, prompts, events } = this.#options;
+		const { env, prompts, events, mcp } = this.#options;
 		await this.#preflight(session);
 		const codexServers = session.cli === "codex" ? await listCodexServers(session.bin, session.project, env) : undefined;
 		if (this.#quitting || this.#closedOwners.has(session.owner)) throw new Error("The window was closed.");
 		if (this.#generation(session.owner) !== generation) throw new Error("The window was reloaded.");
 		if (form === "resume" && this.#sessions.get(session.id) !== session) throw new Error("The session was closed.");
+		// A new token for every process: Switch to Plan's relaunch gets its own, and the old one ends with its process.
+		const token = newToken();
 		const launch = buildLaunch({
 			cli: session.cli, mode, form,
 			project: session.project,
@@ -201,6 +223,7 @@ export class Sessions {
 			env,
 			claudeSessionId: session.claudeSessionId,
 			codexServers,
+			mcp: { command: mcp.command, args: mcp.args, env: relayEnv(mcp.socket, token, env) },
 		});
 		// The tag lets close find the session's processes after they lose their parent (live check RF7).
 		const tagged = { ...launch.env, [SESSION_TAG]: session.id };
@@ -208,8 +231,10 @@ export class Sessions {
 		let exited!: () => void;
 		session.exited = new Promise((resolve) => (exited = resolve));
 		session.pty = child;
+		this.#tokens.set(token, session);
 		child.onData((data) => events.data(session.owner, session.id, data));
 		child.onExit(({ exitCode, signal }) => {
+			this.#tokens.delete(token);
 			if (session.pty === child) session.pty = undefined;
 			exited();
 			// A switch ends the Discuss process on purpose; the session carries on as Plan.
@@ -237,6 +262,19 @@ export class Sessions {
 		clearTimeout(timer);
 		for (const group of [pid, ...groups]) killGroup(group, "SIGKILL");
 	}
+}
+
+/**
+ * The relay's environment. It runs on Electron's own Node. The token appears only in the CLI's
+ * launch arguments and the relay's environment, never in the CLI's own environment.
+ */
+function relayEnv(socket: string, token: string, env: Readonly<Record<string, string | undefined>>): Record<string, string> {
+	return {
+		ELECTRON_RUN_AS_NODE: "1",
+		LOKKIT_SOCKET: socket,
+		LOKKIT_TOKEN: token,
+		...(env.LOKKIT_MCP_TRACE === "1" ? { LOKKIT_MCP_TRACE: "1" } : {}),
+	};
 }
 
 function info(session: Session): SessionInfo {

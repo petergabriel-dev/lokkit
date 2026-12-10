@@ -28,6 +28,7 @@ for a in "$@"; do
     --session-id) echo "START $a" ;;
     --resume) echo "RESUME $a" ;;
     --append-system-prompt) echo "PROMPT $a" ;;
+    --mcp-config) echo "MCP $a" ;;
   esac
   prev="$a"
 done
@@ -38,7 +39,8 @@ if [ "$1" = "--version" ]; then echo "codex-cli 0.175.0"; exit 0; fi
 case "$*" in *"mcp list --json"*) [ -f "$(dirname "$0")/slow" ] && sleep 1; exec cat "$(dirname "$0")/servers.json" ;; esac
 echo "PID $$"
 echo "FIRST $1"
-for a in "$@"; do case "$a" in mcp_servers.*.enabled=false) echo "OFF $a" ;; developer_instructions=*) echo "PROMPT \${a#developer_instructions=}" ;; esac; done
+echo "CLI-ENV-TOKEN \${LOKKIT_TOKEN:-none}"
+for a in "$@"; do case "$a" in mcp_servers.*.enabled=false) echo "OFF $a" ;; developer_instructions=*) echo "PROMPT \${a#developer_instructions=}" ;; mcp_servers.lokkit.env.LOKKIT_TOKEN=*) echo "TOKEN \${a#*=}" ;; esac; done
 exec cat
 `;
 
@@ -71,6 +73,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			exit: (owner, id, exitCode) => exits.push({ owner, id, exitCode }),
 		},
 		killGraceMs: 2000,
+		mcp: { command: process.execPath, args: ["/lokkit/out/main/mcp.js"], socket: join(dir, "run", "mcp.sock") },
 	});
 	t.after(async () => {
 		await sessions.closeAll();
@@ -387,4 +390,55 @@ test("a session that ignores SIGHUP is killed after the grace period", async (t)
 	assert.equal(await sessions.close(1, result.session.id), true);
 	assert.equal(alive(pid), false);
 	assert.ok(Date.now() - started >= 1500, "waited for the grace period before SIGKILL");
+});
+
+test("invariant 1: each CLI process gets its own relay token, found by byToken until that process exits", async (t) => {
+	const { dir, sessions, waitFor, output } = setup(t);
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(result.ok, JSON.stringify(result));
+	const { id } = result.session;
+	const config = JSON.parse((await waitFor(id, /MCP (\{.*\})/))[1]!);
+	assert.deepEqual(Object.keys(config.mcpServers), ["lokkit"]);
+	const relay = config.mcpServers.lokkit;
+	assert.equal(relay.command, process.execPath);
+	assert.deepEqual(relay.args, ["/lokkit/out/main/mcp.js"]);
+	assert.deepEqual(Object.keys(relay.env).sort(), ["ELECTRON_RUN_AS_NODE", "LOKKIT_SOCKET", "LOKKIT_TOKEN"]);
+	assert.equal(relay.env.ELECTRON_RUN_AS_NODE, "1");
+	assert.equal(relay.env.LOKKIT_SOCKET, join(dir, "run", "mcp.sock"));
+	const first = relay.env.LOKKIT_TOKEN as string;
+	assert.match(first, /^[0-9a-f]{64}$/);
+	assert.deepEqual(sessions.byToken(first), { id, project: PROJECT, cli: "claude", mode: "discuss" });
+	assert.equal(sessions.byToken("0".repeat(64)), undefined);
+
+	// Switch to Plan: the Discuss process's token ends with it; the Plan process gets a new one.
+	sessions.write(1, id, "first message\r");
+	assert.ok((await sessions.switchToPlan(1, id, 80, 24)).ok);
+	await waitFor(id, /RESUME/);
+	const configs = [...(output.get(id) ?? "").matchAll(/MCP (\{.*\})/g)].map((m) => JSON.parse(m[1]!));
+	const second = configs.at(-1).mcpServers.lokkit.env.LOKKIT_TOKEN as string;
+	assert.notEqual(second, first);
+	assert.equal(sessions.byToken(first), undefined);
+	assert.deepEqual(sessions.byToken(second), { id, project: PROJECT, cli: "claude", mode: "plan" });
+
+	await sessions.close(1, id);
+	assert.equal(sessions.byToken(second), undefined);
+});
+
+test("Codex gets the relay through -c, the token stays out of the CLI's own environment, and a server named lokkit is refused", async (t) => {
+	const { dir, sessions, waitFor } = setup(t, { LOKKIT_MCP_TRACE: "1" });
+	writeFileSync(join(dir, "servers.json"), '[{"name":"lokkit"}]');
+	const clash = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", ...SIZE });
+	assert.equal(clash.ok, false);
+	assert.match(!clash.ok ? clash.error : "", /already has an MCP server named "lokkit"/);
+	assert.equal(sessions.size, 0);
+
+	writeFileSync(join(dir, "servers.json"), "[]");
+	const result = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", ...SIZE });
+	assert.ok(result.ok, JSON.stringify(result));
+	const { id } = result.session;
+	const token = JSON.parse((await waitFor(id, /TOKEN (".*")/))[1]!) as string;
+	assert.deepEqual(sessions.byToken(token), { id, project: PROJECT, cli: "codex", mode: "plan" });
+	await waitFor(id, /CLI-ENV-TOKEN none/);
+	await sessions.close(1, id);
+	assert.equal(sessions.byToken(token), undefined);
 });

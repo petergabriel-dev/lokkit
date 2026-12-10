@@ -14,11 +14,19 @@ import {
 	checkProject, combinedPrompt, isAllowedNavigation, parseInput, parseResize, parseSessionId, parseStartRequest, planPrompt, windowOptions,
 	type Cli, type MenuCommand, type Mode, type OpenProjectResult, type ProjectInfo, type SessionResult,
 } from "./policy.ts";
-import { Sessions } from "./sessions.ts";
+import { Channel } from "./channel.ts";
+import { Sessions, type TokenSession } from "./sessions.ts";
+import { Store } from "./store.ts";
+import { callTool } from "./tools.ts";
 
 const PRELOAD = join(import.meta.dirname, "../preload/preload.cjs");
 const INDEX = join(import.meta.dirname, "../renderer/index.html");
 const INDEX_URL = pathToFileURL(INDEX).href;
+// The MCP relay each session's CLI starts, on this same binary as Node (ELECTRON_RUN_AS_NODE=1).
+const RELAY = join(import.meta.dirname, "mcp.js");
+const USER_DATA = app.getPath("userData");
+// Lokkit's only listener: a Unix socket in a 0700 folder (invariant 7).
+const SOCKET = join(USER_DATA, "run", "mcp.sock");
 
 const NEW_SESSION_ITEMS: readonly { label: string; cli: Cli; mode: Mode; accelerator?: string }[] = [
 	{ label: "Claude Code · Discuss", cli: "claude", mode: "discuss", accelerator: "CmdOrCtrl+T" },
@@ -48,6 +56,19 @@ const sessions = new Sessions({
 	events: {
 		data: (owner, id, data) => send(owner, "session:data", { id, data }),
 		exit: (owner, id, exitCode, signal) => send(owner, "session:exit", { id, exitCode, signal }),
+	},
+	mcp: { command: process.execPath, args: [RELAY], socket: SOCKET },
+});
+
+// Saved plans, threads and notes. Only this process writes them; agents reach them only through the
+// MCP tools, each acting for the session its token was issued to (invariant 1).
+const store = new Store(join(USER_DATA, "projects"));
+const channel = new Channel<TokenSession>({
+	session: (token) => sessions.byToken(token),
+	call: (session, tool, args) => callTool(store, session, tool, args),
+	// Key names only, never values (LOKKIT_MCP_TRACE in the relay; live check, part 1).
+	trace: (session, trace) => {
+		if (process.env.LOKKIT_TRACE === "1") console.error(`[lokkit trace] ${session.cli} · ${session.mode}: ${JSON.stringify(trace)}`);
 	},
 });
 
@@ -218,6 +239,21 @@ function registerIpc(): void {
 }
 
 function start(): void {
+	// One instance, so the store and the socket have one writer. A second start focuses the first.
+	if (!app.requestSingleInstanceLock()) {
+		app.exit(0);
+		return;
+	}
+	app.on("second-instance", () => {
+		const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+		if (win) {
+			if (win.isMinimized()) win.restore();
+			win.focus();
+		} else if (app.isReady()) {
+			createWindow();
+		}
+	});
+
 	app.on("web-contents-created", (_event, contents) => {
 		contents.on("will-navigate", (event) => {
 			if (!isAllowedNavigation(event.url, INDEX_URL)) event.preventDefault();
@@ -228,9 +264,17 @@ function start(): void {
 
 	registerIpc();
 
-	void app.whenReady().then(() => {
+	void app.whenReady().then(async () => {
 		session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
 		session.defaultSession.setPermissionCheckHandler(() => false);
+		// Before any window: a session started without the channel would have tools that can't save.
+		try {
+			await channel.listen(SOCKET);
+		} catch (error) {
+			dialog.showErrorBox("Lokkit can't start", `Lokkit couldn't open its local channel for agents' tools: ${error instanceof Error ? error.message : String(error)}`);
+			app.exit(1);
+			return;
+		}
 		setAppMenu();
 		createWindow();
 		app.on("activate", () => {
@@ -253,7 +297,7 @@ function start(): void {
 		event.preventDefault();
 		if (quitting) return;
 		quitting = true;
-		void sessions.closeAll().finally(() => app.exit(0));
+		void sessions.closeAll().finally(() => channel.close()).finally(() => app.exit(0));
 	});
 }
 

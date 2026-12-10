@@ -9,6 +9,7 @@
 // (invariant 6). This file runs only the model-free `codex … mcp list --json`. Used by the
 // live-session checklist, §4.6 and §4.7.
 
+import electronBin from "electron";
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -45,8 +46,16 @@ const discuss = read("discuss.md");
 const plan = planPrompt(read("plan.md"), read("plan-template.md"));
 const prompts = { discuss, plan, combined: combinedPrompt(discuss, plan) };
 
+// Lokkit's relay on Electron's Node, as the app passes it, but with no socket and no token: the
+// probe's MCP tools answer that Lokkit's app can't be reached, and nothing is saved.
+const mcp = {
+	command: electronBin as unknown as string,
+	args: [join(import.meta.dirname, "../out/main/mcp.js")],
+	env: { ELECTRON_RUN_AS_NODE: "1" },
+};
+
 const base = {
-	cli: cli as Cli, mode: mode as Mode, form: form as Form, project, bin, env: process.env,
+	cli: cli as Cli, mode: mode as Mode, form: form as Form, project, bin, env: process.env, mcp,
 	claudeSessionId: cli === "claude" ? (rest[1] ?? randomUUID()) : undefined,
 	// Same command as sessions.ts listCodexServers.
 	codexServers: cli === "codex"
