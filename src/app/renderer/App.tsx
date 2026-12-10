@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Cli, MenuCommand, Mode, ProjectInfo, ProjectStateView } from "../main/policy.ts";
 import { dropOutput, SessionPanel, terminalSize, type SessionView } from "./SessionPanel.tsx";
+import { focusPlans, PlansPane } from "./PlansPane.tsx";
 import { focusThreads, threadLabel, ThreadList, type ThreadRow } from "./ThreadList.tsx";
 
 interface OpenProjectProps {
@@ -170,6 +171,12 @@ export function App() {
 		requestAnimationFrame(focusThreads);
 	}
 
+	// ⇧F6: opens the plans pane if it's closed, then focuses it.
+	function showPlans() {
+		setPlansOpen(true);
+		requestAnimationFrame(focusPlans);
+	}
+
 	function cycle(step: 1 | -1) {
 		const { sessions: list, activeKey: active } = current.current;
 		if (list.length === 0) return;
@@ -190,8 +197,7 @@ export function App() {
 			case "toggle-plans": return setPlansOpen((open) => !open);
 			// F6 leaves the terminal for the threads list.
 			case "focus-threads": return showThreads();
-			// ⇧F6: the plans pane arrives in M3 task 11.
-			case "focus-plans": return;
+			case "focus-plans": return showPlans();
 		}
 	}
 	const commands = useRef(onCommand);
@@ -232,6 +238,8 @@ export function App() {
 	const activeRow = rows.find((row) => row.id === activeKey);
 	// ponytail: a past thread's centre is one line until PastThreadPanel (M3 task 12).
 	const past = activeRow && !activeRow.live ? activeRow : undefined;
+	// The selected thread's saved id: a session's id, or a past thread's.
+	const activeThreadId = past?.id ?? sessions.find((s) => s.key === activeKey)?.id ?? undefined;
 
 	return (
 		<div className="app" data-threads={threadsOpen || undefined} data-plans={plansOpen || undefined}>
@@ -249,8 +257,17 @@ export function App() {
 						onSwitchToPlan={(key) => void switchToPlan(key)} />
 				))}
 			</div>
-			{/* ponytail: the column is empty until PlansPane (M3 task 11). */}
-			{plansOpen && <div className="plans-column" />}
+			{plansOpen && (
+				<PlansPane state={state} activeThreadId={activeThreadId}
+					onClear={async (id) => {
+						const result = await window.lokkit.clearPlan(id);
+						return result.ok ? undefined : result.error;
+					}}
+					onRestore={async (id) => {
+						const result = await window.lokkit.restorePlan(id);
+						return result.ok ? undefined : result.error;
+					}} />
+			)}
 		</div>
 	);
 }

@@ -122,10 +122,6 @@ body {
 	min-height: 0;
 }
 
-.plans-column {
-	background: var(--color-bg);
-	border-left: 1px solid var(--color-border);
-}
 
 .app-alert {
 	margin: 0;
@@ -267,6 +263,182 @@ body {
 .thread-rename:focus-visible {
 	outline: 2px solid var(--color-focus);
 	outline-offset: -2px;
+}
+
+/* --- PlansPane --- */
+
+.pane {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+	background: var(--color-bg);
+	border-left: 1px solid var(--color-border);
+}
+
+.pane-tabs {
+	box-sizing: border-box;
+	display: flex;
+	flex: none;
+	height: var(--size-tab);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.pane-tab {
+	padding: 0 var(--space-3);
+	font: inherit;
+	color: var(--color-text-muted);
+	background: none;
+	border: 0;
+	border-right: 1px solid var(--color-border);
+}
+
+.pane-tab:hover,
+.pane-tab[aria-selected="true"] {
+	color: var(--color-text);
+}
+
+.pane-tab[aria-selected="true"] {
+	background: var(--color-surface);
+	box-shadow: inset 0 -2px 0 var(--color-mode-plan);
+}
+
+.pane-body {
+	flex: 1;
+	min-height: 0;
+	padding: var(--space-3);
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+}
+
+.pane-body h2,
+.pane-body h3 {
+	margin: var(--space-4) 0 var(--space-2);
+	font-size: var(--text-sm);
+	font-weight: 600;
+}
+
+.pane-body p {
+	margin: 0 0 var(--space-2);
+}
+
+.pane-message {
+	margin: 0;
+}
+
+.pane-list,
+.notes ul,
+.plan-changes ul {
+	margin: 0 0 var(--space-2);
+	padding: 0;
+	list-style: none;
+}
+
+.pane-row {
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	min-height: var(--size-row);
+	padding: var(--space-1) var(--space-2);
+	font: inherit;
+	text-align: left;
+	color: var(--color-text-muted);
+	background: none;
+	border: 0;
+	border-radius: var(--radius-1);
+}
+
+.pane-row:hover {
+	color: var(--color-text);
+}
+
+.pane-row:active {
+	background: var(--color-surface);
+}
+
+.pane-row-title {
+	color: var(--color-text);
+	font-weight: 600;
+}
+
+.pane-link {
+	display: inline-block;
+	margin: 0 var(--space-2) var(--space-2) 0;
+	padding: var(--space-1) 0;
+	font: inherit;
+	text-align: left;
+	color: var(--color-text-muted);
+	background: none;
+	border: 0;
+}
+
+.pane-link:hover {
+	color: var(--color-text);
+}
+
+.pane-tab:focus-visible,
+.pane-row:focus-visible,
+.pane-link:focus-visible,
+.pane-scope select:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: -2px;
+}
+
+.plan-title {
+	margin-top: var(--space-1);
+}
+
+.plan-lineage {
+	display: flex;
+	flex-wrap: wrap;
+}
+
+.plan-warnings,
+.plan-tasks {
+	margin: 0 0 var(--space-2);
+	padding-left: var(--space-4);
+}
+
+.plan-text {
+	margin: 0 0 var(--space-2);
+	padding: var(--space-2);
+	font-family: var(--font-mono);
+	font-size: var(--text-sm);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-1);
+}
+
+.plan-changes li {
+	margin-bottom: var(--space-2);
+}
+
+.plan-section {
+	font-weight: 600;
+}
+
+.pane-scope {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	margin-bottom: var(--space-2);
+}
+
+.pane-scope select {
+	font: inherit;
+}
+
+.notes li {
+	display: flex;
+	flex-direction: column;
+	padding: var(--space-1) 0;
+	border-bottom: 1px solid var(--color-border);
+}
+
+.note-text {
+	white-space: pre-wrap;
 }
 
 /* --- SessionTabs (unused since M3 task 10; deleted in the cleanup task) --- */
