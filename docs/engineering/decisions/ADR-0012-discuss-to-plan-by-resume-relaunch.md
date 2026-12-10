@@ -1,0 +1,69 @@
+---
+id: ADR-0012
+title: Switch to Plan relaunches Claude Code in the same conversation; Codex gets Discuss and Plan in one prompt
+status: Active
+date: 2026-12-10
+readWhen: changing Switch to Plan, session ids or resume; changing the mode prompts; upgrading Claude Code or Codex
+---
+
+# ADR-0012: Switch to Plan relaunches Claude Code in the same conversation; Codex gets Discuss and Plan in one prompt
+
+## Decision
+
+- **Claude Code:**
+  - Each session starts with `--session-id <uuid>`, an id Lokkit generates and keeps.
+  - Switch to Plan ends the Discuss process (SIGHUP to its process group, SIGKILL after 3 s) and waits for it to exit. Then it starts `claude --resume <uuid>` with the Plan prompt, so two processes never share a conversation.
+  - Every launch passes `--system-prompt-snapshot off`, so a resumed session gets the new prompt.
+  - The Plan prompt tells an agent whose conversation began in Discuss that Lokkit switched it.
+- **Codex:**
+  - No Switch to Plan. The panel hides the button, and the main process refuses the switch.
+  - Codex · Discuss launches with one combined prompt: Discuss, then Plan when the user asks to plan or to move to Plan.
+  - Codex · Plan launches with the Plan prompt alone.
+- **Limits:** a resumed launch carries the same limits as a fresh one. Only the session flag, the prompt and Codex's `resume` subcommand differ.
+- **No Build by resume:** `buildLaunch` launches only Discuss and Plan, and throws on anything else.
+- Only a user action switches: the button or Session → Switch to Plan (⇧⌘P).
+
+## Why
+
+- On 2026-12-09 the user decided that Discuss → Plan continues the same conversation, so the plan builds on the discussion (M2 plan inputs).
+- **Claude, row A Verified:** `--system-prompt-snapshot` is on by default, and reuses the first prompt on every resume (`claude --help`). With it off, the resumed session recalled the Discuss codename and answered as Plan (LCR2), and its write probes were denied (LCR3–LCR5). Run 1 found that the agent then called its Discuss answer wrong (R1); the Plan prompt's added sentence fixed that in run 2. The planned fallback, the Plan prompt as the first user message, wasn't needed.
+- **Codex, row B Failed:** the plan was `codex resume` with its picker, since Codex has no flag to set a thread id at start. The resume kept `lokkit_ro` (LXR2) but ignored the new `-c developer_instructions`, so the agent stayed in Discuss (LXR3, confirmed in Codex's log). The recorded fallback passed: no button and ⇧⌘P does nothing (LXF1), `Discuss` (LXF3), then `Plan` when asked to move (LXF7).
+- Discuss and Plan are equally read-only, so the combined prompt changes only the agent's instructions, not its limits. With Lokkit's exact Codex launch, project writes were denied and temp writes worked (LTP1–LTP3).
+- Evidence: [live-session checklist](../../checklists/live-sessions.md), §3.2, §4.2, §4.5, §4.6 and §7 rows A and B (2026-12-10, Claude Code 2.1.341, Codex 0.175.0).
+
+## Affects
+
+Docs:
+
+- `docs/engineering/architecture.md`
+- `docs/engineering/traps.md`
+- `docs/checklists/live-sessions.md`
+- `docs/design/components/SessionPanel.md`
+
+Code:
+
+- `src/app/main/policy.ts`
+- `src/app/main/sessions.ts`
+- `src/app/main/main.ts`
+- `src/app/prompts/plan.md`
+- `src/app/renderer/App.tsx`
+- `src/app/renderer/SessionPanel.tsx`
+
+## Consequences
+
+- Good: a Claude Plan session keeps the whole discussion, with nothing to copy across.
+- Good: start and resume share one launch builder, and a test checks that their limits match.
+- Bad/risk: Codex moves to Plan only by following its prompt. Its tab and header still say Discuss, and Lokkit can't tell which mode the agent is in. The limits are the same either way.
+- Bad/risk: Claude Code redraws the screen on resume, so Lokkit's `— switching to Plan —` line doesn't stay (R2). The tab and header show the mode.
+- Bad/risk: an update could change how either CLI resumes. The checklist's re-run routine covers it (§8).
+- Bad/risk: the ⇧⌘P menu item stays enabled, and does nothing in Codex and Plan sessions.
+
+## Read when
+
+- changing Switch to Plan, session ids or resume
+- changing the mode prompts
+- upgrading Claude Code or Codex
+
+## Supersedes
+
+- No ADR.

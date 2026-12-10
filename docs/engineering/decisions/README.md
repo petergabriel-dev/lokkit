@@ -12,3 +12,5 @@
 | ADR-0008 | Active | Lokkit runs no network listener, and local channels never carry approval | adding IPC, servers or sockets; considering remote or mobile access |
 | ADR-0009 | Active | Lokkit maintains the engineering docs through one module shared by the app and a docs-only CLI | changing docs init, check or update; the ADR index or pointer blocks; the lokkit docs CLI; or docs instructions in mode prompts |
 | ADR-0010 | Active | Lokkit writes the same engineering-docs format as pi-docs until the switchover | changing the docs manifest, pointer-block markers or the ADR index format; planning the switchover or a migrate step |
+| ADR-0011 | Active | The app is React and xterm.js in a sandboxed renderer, built by electron-vite with no dev server, one window per project | changing the app's dependencies, build or windows; touching the renderer, preload or IPC; considering T3 Code reuse |
+| ADR-0012 | Active | Switch to Plan relaunches Claude Code in the same conversation; Codex gets Discuss and Plan in one prompt | changing Switch to Plan, session ids or resume; changing the mode prompts; upgrading Claude Code or Codex |
