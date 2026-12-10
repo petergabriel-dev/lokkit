@@ -109,6 +109,25 @@ test("a revision replaces only its own thread's draft; other threads keep theirs
 	assert.equal(store.savePlan(project, A, plan("one")).saved, true);
 });
 
+test("a same-thread revision is based on the draft it replaces unless the agent names another (F3)", (t) => {
+	const { project, store } = setup(t);
+	const first = store.savePlan(project, A, plan("one")).plan;
+	assert.equal(first.basedOn, undefined); // nothing to revise yet
+	const second = store.savePlan(project, A, plan("two")).plan;
+	assert.equal(second.basedOn, first.id);
+	assert.equal(store.snapshot(project).plans.find((p) => p.id === second.id)!.basedOn, first.id);
+	// Identical text saves nothing and changes nothing.
+	const same = store.savePlan(project, A, plan("two"));
+	assert.equal(same.saved, false);
+	assert.equal(same.plan.basedOn, first.id);
+	// An explicit basedOn wins over the thread's draft.
+	const other = store.savePlan(project, B, plan("other")).plan;
+	const third = store.savePlan(project, A, plan("three"), other.id).plan;
+	assert.equal(third.basedOn, other.id);
+	// Another thread's first save has nothing of its own to revise.
+	assert.equal(other.basedOn, undefined);
+});
+
 test("invariant 1: an agent clears or restores only its own thread's plans; the user any; nothing reaches active or completed", (t) => {
 	const { project, store } = setup(t);
 	const a = store.savePlan(project, A, plan("a")).plan;

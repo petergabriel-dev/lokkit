@@ -124,7 +124,7 @@ export class Store {
 	/**
 	 * Saves a plan as a draft of `thread`. Text identical to a plan that isn't cleared returns that
 	 * plan and writes nothing. Otherwise the body is written once, and the thread's earlier draft is
-	 * cleared, pointing at the new one.
+	 * cleared, pointing at the new one. With no `basedOn`, the new plan is based on that draft.
 	 */
 	savePlan(project: string, thread: string, text: string, basedOn?: string): { plan: PlanRecord; saved: boolean } {
 		requireId(thread, "thread");
@@ -140,9 +140,11 @@ export class Store {
 		const dir = this.#dir(project, true);
 		mkdirSync(join(dir, "plans"), { recursive: true, mode: 0o700 });
 		writeFileSync(join(dir, "plans", `${id}.md`), text, { flag: "wx", mode: 0o600 });
+		// A revision without a named base is based on the thread's draft it replaces (F3).
+		const base = basedOn ?? state.plans.find((p) => p.thread === thread && p.status === "draft")?.id;
 		const plan: PlanRecord = {
 			id, thread, title: check.title || "Untitled plan", status: "draft", sha256: check.sha256, bytes: check.bytes,
-			taskCount: check.tasks.length, createdAt: this.#now(), ...(basedOn !== undefined ? { basedOn } : {}),
+			taskCount: check.tasks.length, createdAt: this.#now(), ...(base !== undefined ? { basedOn: base } : {}),
 		};
 		for (const previous of state.plans) {
 			if (previous.thread === thread && previous.status === "draft") Object.assign(previous, { status: "cleared", replacedBy: id });

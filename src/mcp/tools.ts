@@ -21,7 +21,7 @@ const tool = (name: string, description: string, properties: Record<string, unkn
 export const TOOLS: readonly ToolDefinition[] = [
 	tool("save_plan",
 		"Save a plan in Lokkit after the user confirms it. A saved plan never changes: saving again makes a new plan, which replaces this thread's earlier draft. Text identical to a saved plan returns that plan. Refused if check_plan would report errors. Saving doesn't start a Build; only the user can, in Lokkit.",
-		{ text: PLAN_TEXT, basedOn: { ...PLAN_ID, description: "The id of a plan, from any thread, that this plan revises." } }, ["text"]),
+		{ text: PLAN_TEXT, basedOn: { ...PLAN_ID, description: "The id of a plan, from any thread, that this plan revises. Leave it out to revise this thread's own draft: Lokkit links that one itself." } }, ["text"]),
 	tool("check_plan",
 		"Check plan text without saving it: the errors that would refuse it, warnings, its size, and the tasks it would seed from Section 4.",
 		{ text: PLAN_TEXT }, ["text"]),

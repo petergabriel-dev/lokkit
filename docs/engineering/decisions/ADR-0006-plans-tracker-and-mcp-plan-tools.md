@@ -14,6 +14,7 @@ readWhen: changing plan saving or validation, task seeding, ticks, plan statuses
 - **A project holds several plans** (M3, 2026-12-10): each saved plan belongs to the thread that saved it ([ADR-0015](ADR-0015-threads-notes-resume-and-relink.md)), and any number of threads can each have a draft.
   - **One draft per thread.** Saving in a thread that already has a draft clears that draft and marks it "replaced by" the new plan. Restoring a cleared plan clears its thread's current draft.
   - **Revisions:** a new plan may name the plan it revises (`basedOn`), in its own thread or another's. Only the agent names it; the store doesn't add it. A revision of another thread's plan leaves that plan as it is.
+    - *Amended (M3 findings, 2026-12-10):* when the agent names no plan, the store bases the new plan on the thread's draft it replaces, so a same-thread revision always has "Based on" and Show changes. A plan the agent names still wins (finding F3).
   - **Own thread only:** an agent can clear or restore only its own thread's plans. The user can clear and restore any plan in the plans pane.
 - A saved plan's body never changes. Its SHA-256 is recorded.
 - **Saving:**
@@ -69,7 +70,7 @@ Code:
 - Good: task progress always points at a reviewed commit.
 - Bad/risk: changing a saved plan means saving a new one.
 - Bad/risk: the storage location and MCP tool schemas are still open. *Settled in M3 (2026-12-10)*, by [ADR-0014](ADR-0014-state-in-app-data-reached-over-unix-socket.md) and the ten tools above.
-- Bad/risk (M3, 2026-12-10): a same-thread revision shows "Show changes" only when the agent passes `basedOn` (§9.2, finding F3).
+- Bad/risk (M3, 2026-12-10): a same-thread revision shows "Show changes" only when the agent passes `basedOn` (§9.2, finding F3). *Resolved (2026-12-10):* the store now links it (see Revisions above).
 - Bad/risk (M3, 2026-12-10): a plan's title is its first heading of any level, so a plan with no `# ` title is listed by a `##` heading (§9.2, finding F4).
 
 ## Read when
