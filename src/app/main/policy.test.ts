@@ -411,6 +411,14 @@ test("the ported prompts carry no Pi tools, skills or paths", () => {
 	assert.ok(PLAN.includes("Lokkit has switched it to Plan"), "the Plan prompt tells a resumed agent about Switch to Plan");
 });
 
+test("Plan saves and records through Lokkit's tools; Discuss records notes", () => {
+	for (const tool of ["check_plan", "save_plan", "get_notes", "add_notes"]) assert.ok(PLAN.includes(`\`${tool}\``), `Plan names ${tool}`);
+	assert.ok(DISCUSS.includes("`add_notes`"), "Discuss names add_notes");
+	for (const [name, text] of [["discuss", DISCUSS], ["plan", PLAN], ["combined", COMBINED]] as const) {
+		assert.ok(!text.includes("can't save plans yet"), `${name} still says plans can't be saved`);
+	}
+});
+
 // src/app and the MCP relay in src/mcp.
 const appAndMcpFiles = (filter: RegExp) => ["../", "../../mcp/"].flatMap((dir) => {
 	const root = fileURLToPath(new URL(dir, import.meta.url));
