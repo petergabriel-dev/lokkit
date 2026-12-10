@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-	buildLaunch, checkProject, childEnv, CLAUDE_READ_ONLY_TOOLS, CLAUDE_WRITE_TOOLS, CLIS, CODEX_DISABLED_FEATURES,
-	CODEX_RO_PROFILE_ARGS, CODEX_TUI_CLAIM, CSP, isAllowedNavigation, MAX_INPUT_BYTES, MODES, parseCodexServers, parseInput,
+	buildLaunch, canSwitchToPlan, checkProject, childEnv, CLAUDE_READ_ONLY_TOOLS, CLAUDE_WRITE_TOOLS, CLIS, CODEX_DISABLED_FEATURES,
+	CODEX_RO_PROFILE_ARGS, CODEX_TUI_CLAIM, combinedPrompt, CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, MODES, parseCodexServers, parseInput,
 	parseResize, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt, tomlKey, windowOptions,
 	type Cli, type Form, type LaunchInput, type Mode,
 } from "./policy.ts";
@@ -16,6 +16,7 @@ const PROMPTS = fileURLToPath(new URL("../prompts/", import.meta.url));
 const readPrompt = (name: string) => readFileSync(join(PROMPTS, name), "utf8");
 const DISCUSS = readPrompt("discuss.md");
 const PLAN = planPrompt(readPrompt("plan.md"), readPrompt("plan-template.md"));
+const COMBINED = combinedPrompt(DISCUSS, PLAN);
 const UUID = "123e4567-e89b-42d3-a456-426614174000";
 const FORMS: Form[] = ["start", "resume"];
 
@@ -151,12 +152,29 @@ test("Codex server names that aren't bare TOML keys fail closed", () => {
 	}
 });
 
-test("argv stays well under the OS limit with the full Plan prompt", () => {
-	for (const cli of CLIS) {
-		const { args } = buildLaunch(input(cli, "plan", "resume"));
+test("argv stays well under the OS limit with the full Plan and combined prompts", () => {
+	for (const extra of [{}, { prompt: COMBINED }]) for (const cli of CLIS) {
+		const { args } = buildLaunch(input(cli, "plan", "resume", extra));
 		const bytes = args.reduce((n, a) => n + Buffer.byteLength(a) + 1, 0);
 		assert.ok(bytes < 256 * 1024, `${cli}: ${bytes} bytes`);
 	}
+});
+
+test("row B fallback: Codex Discuss carries Discuss then Plan, and only Claude can switch to Plan", () => {
+	const prompts = { discuss: DISCUSS, plan: PLAN, combined: COMBINED };
+	assert.equal(launchPrompt(prompts, "codex", "discuss"), COMBINED);
+	assert.equal(launchPrompt(prompts, "codex", "plan"), PLAN);
+	assert.equal(launchPrompt(prompts, "claude", "discuss"), DISCUSS);
+	assert.equal(launchPrompt(prompts, "claude", "plan"), PLAN);
+	assert.ok(COMBINED.startsWith(DISCUSS.trimEnd()), "Discuss comes first");
+	assert.ok(COMBINED.trimEnd().endsWith(PLAN.trimEnd()), "the whole Plan prompt follows");
+	assert.ok(COMBINED.indexOf("asks you to move to Plan") < COMBINED.indexOf("You are in Lokkit's Plan mode."), "Plan applies only on request");
+	assert.ok(COMBINED.includes("Session → Switch to Plan isn't available"), "it overrides Discuss's Switch to Plan suggestion");
+	assert.deepEqual(CLIS.flatMap((cli) => MODES.filter((mode) => canSwitchToPlan(cli, mode)).map((mode) => `${cli} ${mode}`)), ["claude discuss"]);
+	// The combined prompt is still a Discuss launch: same read-only limits, and buildLaunch accepts it.
+	const { args } = buildLaunch(input("codex", "discuss", "start", { prompt: COMBINED }));
+	assert.ok(args.includes(`developer_instructions=${JSON.stringify(COMBINED)}`));
+	for (const arg of CODEX_RO_PROFILE_ARGS) assert.ok(args.includes(arg));
 });
 
 test("childEnv drops Electron's variables and NODE_OPTIONS and sets the terminal type", () => {
@@ -229,6 +247,8 @@ test("the ported prompts carry no Pi tools, skills or paths", () => {
 	assert.ok(PLAN.includes("# Structured Plan Template"), "the Plan prompt carries the template");
 	assert.ok(DISCUSS.startsWith("You are in Lokkit's Discuss mode."));
 	assert.ok(PLAN.startsWith("You are in Lokkit's Plan mode."));
+	// Live finding R1: a resumed agent sees only the Plan prompt and took its Discuss turns for mistakes.
+	assert.ok(PLAN.includes("Lokkit has switched it to Plan"), "the Plan prompt tells a resumed agent about Switch to Plan");
 });
 
 test("invariant 8: nothing under src/app imports Pi", () => {

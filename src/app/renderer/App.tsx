@@ -77,7 +77,8 @@ export function App() {
 
 	async function switchToPlan(key: string) {
 		const session = current.current.sessions.find((s) => s.key === key);
-		if (!session?.id || session.mode !== "discuss" || session.status === "starting" || session.status === "switching") return;
+		// canSwitchToPlan in policy.ts: Claude Discuss only. Main refuses the rest too.
+		if (!session?.id || session.cli !== "claude" || session.mode !== "discuss" || session.status === "starting" || session.status === "switching") return;
 		patch(key, { status: "switching", error: undefined });
 		const { cols, rows } = terminalSize();
 		const result = await window.lokkit.switchToPlan(session.id, cols, rows);

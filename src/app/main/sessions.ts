@@ -7,8 +7,8 @@ import { promisify } from "node:util";
 import pty from "node-pty";
 import type { IPty } from "node-pty";
 import {
-	buildLaunch, checkProject, childEnv, EXPECTED_VERSIONS, parseCodexServers, parseVersion, pickBin,
-	type Cli, type Form, type Mode, type SessionInfo, type SessionResult,
+	buildLaunch, canSwitchToPlan, checkProject, childEnv, EXPECTED_VERSIONS, launchPrompt, parseCodexServers, parseVersion, pickBin,
+	type Cli, type Form, type Mode, type Prompts, type SessionInfo, type SessionResult,
 } from "./policy.ts";
 
 const run = promisify(execFile);
@@ -19,8 +19,8 @@ export interface SessionEvents {
 }
 
 export interface SessionOptions {
-	/** Mode prompts, passed inline at every launch. */
-	prompts: Readonly<Record<Mode, string>>;
+	/** Mode prompts, passed inline at every launch (launchPrompt picks one). */
+	prompts: Readonly<Prompts>;
 	/** The main process environment: PATH, LOKKIT_*_BIN, and the base of each child's environment. */
 	env: Readonly<Record<string, string | undefined>>;
 	events: SessionEvents;
@@ -76,12 +76,13 @@ export class Sessions {
 
 	/**
 	 * Relaunches a Discuss session as Plan in the same conversation: the Discuss process exits first,
-	 * so two processes never share one conversation. Claude resumes its own id; Codex opens its picker.
+	 * so two processes never share one conversation. Claude only: Codex ignores a new prompt on resume (row B).
 	 */
 	async switchToPlan(owner: number, id: string, cols: number, rows: number): Promise<SessionResult> {
 		const session = this.#own(owner, id);
 		if (!session) return { ok: false, error: "That session isn't open in this window." };
 		if (session.mode !== "discuss") return { ok: false, error: "Only a Discuss session can switch to Plan." };
+		if (!canSwitchToPlan(session.cli, session.mode)) return { ok: false, error: "Codex can't switch to Plan. Ask the agent to plan, or start a Codex · Plan session." };
 		if (session.switching) return { ok: false, error: "This session is already switching to Plan." };
 		session.switching = true;
 		try {
@@ -157,7 +158,7 @@ export class Sessions {
 			cli: session.cli, mode, form,
 			project: session.project,
 			bin: session.bin,
-			prompt: prompts[mode],
+			prompt: launchPrompt(prompts, session.cli, mode),
 			env,
 			claudeSessionId: session.claudeSessionId,
 			codexServers,

@@ -142,6 +142,34 @@ export function planPrompt(plan: string, template: string): string {
 	return `${plan.trimEnd()}\n\n${template.trimEnd()}\n`;
 }
 
+const PLAN_ON_REQUEST = "The rest of this prompt is Lokkit's Plan mode. In this session Session → Switch to Plan isn't available, so where the Discuss instructions above suggest it, suggest instead that the user asks you to move to Plan. You move to Plan only when the user asks you to plan or to move to Plan. From then on, for the rest of this conversation, the Plan instructions below replace the Discuss instructions above, and their opening paragraph describes that moment. Until then you're in Discuss mode, and the Plan instructions don't apply. Both modes are equally read-only.";
+
+/**
+ * Codex's Discuss prompt: Discuss, then Plan for when the user asks. `codex resume` keeps the
+ * thread's first developer instructions and ignores a new -c developer_instructions (live check,
+ * row B), so Codex can't switch to Plan by relaunching.
+ */
+export function combinedPrompt(discuss: string, plan: string): string {
+	return `${discuss.trimEnd()}\n\n${PLAN_ON_REQUEST}\n\n${plan.trimEnd()}\n`;
+}
+
+export interface Prompts {
+	discuss: string;
+	plan: string;
+	/** combinedPrompt(discuss, plan), for Codex Discuss. */
+	combined: string;
+}
+
+/** The prompt a launch carries. Only the text differs: every Discuss and Plan launch is equally read-only. */
+export function launchPrompt(prompts: Readonly<Prompts>, cli: Cli, mode: Mode): string {
+	return cli === "codex" && mode === "discuss" ? prompts.combined : prompts[mode];
+}
+
+/** Switch to Plan relaunches with a new prompt, which only Claude applies on resume (rows A and B). */
+export function canSwitchToPlan(cli: Cli, mode: Mode): boolean {
+	return cli === "claude" && mode === "discuss";
+}
+
 /** The child's environment: Electron's own variables and NODE_OPTIONS removed, terminal type set. */
 export function childEnv(parent: Readonly<Record<string, string | undefined>>): Record<string, string> {
 	const env: Record<string, string> = {};

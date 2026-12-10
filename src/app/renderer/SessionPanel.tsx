@@ -98,6 +98,10 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 		const fitAddon = new FitAddon();
 		term.loadAddon(fitAddon);
 		term.open(mount.current!);
+		// F6 must leave the terminal (spec; live check AP5). xterm would send it to the CLI as ESC[17~
+		// and cancel the event; returning false leaves it unhandled, so Electron hands it to the app
+		// menu's Focus Session Tabs.
+		term.attachCustomKeyEventHandler((event) => !(event.key === "F6" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey));
 		terminal.current = term;
 		fit.current = fitAddon;
 		refit();
@@ -179,7 +183,8 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 					{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span> · read-only: can't change the project
 					<span className="panel-status" aria-live="polite">{status && ` · ${status}`}</span>
 				</span>
-				{session.mode === "discuss" && (
+				{/* canSwitchToPlan in policy.ts: Codex ignores a new prompt on resume (row B). */}
+				{session.cli === "claude" && session.mode === "discuss" && (
 					<button type="button" className="button button-small" aria-keyshortcuts="Meta+Shift+P"
 						disabled={!session.id || session.status === "starting" || switching || session.status === "error"}
 						aria-busy={switching} onClick={() => onSwitchToPlan(session.key)}>

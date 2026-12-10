@@ -11,7 +11,7 @@ import discussPrompt from "../prompts/discuss.md?raw";
 import planTemplate from "../prompts/plan-template.md?raw";
 import planBase from "../prompts/plan.md?raw";
 import {
-	checkProject, isAllowedNavigation, parseInput, parseResize, parseSessionId, parseStartRequest, planPrompt, windowOptions,
+	checkProject, combinedPrompt, isAllowedNavigation, parseInput, parseResize, parseSessionId, parseStartRequest, planPrompt, windowOptions,
 	type Cli, type MenuCommand, type Mode, type OpenProjectResult, type ProjectInfo, type SessionResult,
 } from "./policy.ts";
 import { Sessions } from "./sessions.ts";
@@ -41,8 +41,9 @@ function send(owner: number, channel: string, payload: unknown): void {
 	if (state && !state.win.isDestroyed()) state.win.webContents.send(channel, payload);
 }
 
+const PLAN_PROMPT = planPrompt(planBase, planTemplate);
 const sessions = new Sessions({
-	prompts: { discuss: discussPrompt, plan: planPrompt(planBase, planTemplate) },
+	prompts: { discuss: discussPrompt, plan: PLAN_PROMPT, combined: combinedPrompt(discussPrompt, PLAN_PROMPT) },
 	env: process.env,
 	events: {
 		data: (owner, id, data) => send(owner, "session:data", { id, data }),
@@ -128,7 +129,7 @@ function setAppMenu(): void {
 					})),
 				},
 				{ type: "separator" },
-				{ role: "close", label: "Close Window" },
+				{ role: "close", label: "Close Window", accelerator: "Shift+CmdOrCtrl+W" },
 			],
 		},
 		{ role: "editMenu" },
@@ -136,7 +137,8 @@ function setAppMenu(): void {
 			label: "Session",
 			submenu: [
 				{ label: "Switch to Plan", accelerator: "Shift+CmdOrCtrl+P", click: toFocused({ type: "switch-to-plan" }) },
-				{ label: "Close Session", click: toFocused({ type: "close-session" }) },
+				// ⌘W closes the active session, as tabs do in Terminal; Ctrl-F2 doesn't reach the menu bar in Lokkit (live check AP7).
+				{ label: "Close Session", accelerator: "CmdOrCtrl+W", click: toFocused({ type: "close-session" }) },
 				{ type: "separator" },
 				{ label: "Next Session", accelerator: "Shift+CmdOrCtrl+]", click: toFocused({ type: "next-session" }) },
 				{ label: "Previous Session", accelerator: "Shift+CmdOrCtrl+[", click: toFocused({ type: "previous-session" }) },

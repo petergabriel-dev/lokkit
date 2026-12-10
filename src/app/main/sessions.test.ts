@@ -26,12 +26,12 @@ if [ "$1" = "--version" ]; then echo "codex-cli 0.175.0"; exit 0; fi
 case "$*" in *"mcp list --json"*) exec cat "$(dirname "$0")/servers.json" ;; esac
 echo "PID $$"
 echo "FIRST $1"
-for a in "$@"; do case "$a" in mcp_servers.*.enabled=false) echo "OFF $a" ;; esac; done
+for a in "$@"; do case "$a" in mcp_servers.*.enabled=false) echo "OFF $a" ;; developer_instructions=*) echo "PROMPT \${a#developer_instructions=}" ;; esac; done
 exec cat
 `;
 
 const PROJECT = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)));
-const PROMPTS = { discuss: "DISCUSS-PROMPT", plan: "PLAN-PROMPT" };
+const PROMPTS = { discuss: "DISCUSS-PROMPT", plan: "PLAN-PROMPT", combined: "COMBINED-PROMPT" };
 const SIZE = { cols: 80, rows: 24 };
 
 function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}) {
@@ -132,7 +132,7 @@ test("Switch to Plan ends Discuss first, then resumes the same Claude conversati
 	assert.equal(alive(planPid), false);
 });
 
-test("Codex turns off every listed MCP server, resumes through its picker, and fails closed", async (t) => {
+test("Codex turns off every listed MCP server, can't switch to Plan, and fails closed", async (t) => {
 	const { dir, sessions, waitFor } = setup(t);
 
 	const missing = await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss", ...SIZE });
@@ -153,9 +153,16 @@ test("Codex turns off every listed MCP server, resumes through its picker, and f
 	await waitFor(id, /OFF mcp_servers\.github\.enabled=false/);
 	await waitFor(id, /OFF mcp_servers\.docs\.enabled=false/);
 
-	const switched = await sessions.switchToPlan(1, id, 80, 24);
-	assert.ok(switched.ok, JSON.stringify(switched));
-	await waitFor(id, /FIRST resume/);
+	await waitFor(id, /PROMPT "COMBINED-PROMPT"/);
+	const pid = Number((await waitFor(id, /PID (\d+)/))[1]);
+
+	// Row B: codex resume keeps the first prompt, so Discuss carries Plan and there's no switch.
+	assert.deepEqual(await sessions.switchToPlan(1, id, 80, 24), { ok: false, error: "Codex can't switch to Plan. Ask the agent to plan, or start a Codex · Plan session." });
+	assert.ok(alive(pid), "the Discuss session keeps running");
+
+	const plan = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", ...SIZE });
+	assert.ok(plan.ok, JSON.stringify(plan));
+	await waitFor(plan.session.id, /PROMPT "PLAN-PROMPT"/);
 });
 
 test("a missing CLI or a temp project fails with a message and launches nothing", async (t) => {
