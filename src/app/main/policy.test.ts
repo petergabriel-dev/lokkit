@@ -7,9 +7,10 @@ import { fileURLToPath } from "node:url";
 import {
 	buildLaunch, canSwitchToPlan, checkEscapes, checkProject, childEnv, CLAUDE_READ_ONLY_TOOLS, CLAUDE_WRITE_TOOLS, CLIS, CODEX_DISABLED_FEATURES,
 	CODEX_RO_PROFILE_ARGS, CODEX_TUI_CLAIM, combinedPrompt, CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, MODES, parseCodexServers, parseInput,
-	excludesCommands, hasContent, parseResize, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt, tomlKey, windowOptions,
-	type Cli, type Form, type LaunchInput, type Mode,
+	excludesCommands, hasContent, MAX_THREAD_TITLE, parsePlanId, parseRename, parseResize, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
+	tomlKey, windowOptions, type Cli, type Form, type LaunchInput, type Mode,
 } from "./policy.ts";
+import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
 
 const REPO = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)));
 const PROMPTS = fileURLToPath(new URL("../prompts/", import.meta.url));
@@ -410,13 +411,18 @@ test("the ported prompts carry no Pi tools, skills or paths", () => {
 	assert.ok(PLAN.includes("Lokkit has switched it to Plan"), "the Plan prompt tells a resumed agent about Switch to Plan");
 });
 
-test("invariant 8: nothing under src/app imports Pi", () => {
-	const root = fileURLToPath(new URL("..", import.meta.url));
+// src/app and the MCP relay in src/mcp.
+const appAndMcpFiles = (filter: RegExp) => ["../", "../../mcp/"].flatMap((dir) => {
+	const root = fileURLToPath(new URL(dir, import.meta.url));
+	return readdirSync(root, { recursive: true }).map(String).filter((f) => filter.test(f)).map((f) => join(root, f));
+});
+
+test("invariant 8: nothing under src/app or src/mcp imports Pi", () => {
 	const specifier = /\bfrom\s*["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)|\brequire\s*\(\s*["']([^"']+)["']\s*\)|^\s*import\s*["']([^"']+)["']/gm;
-	const files = readdirSync(root, { recursive: true }).map(String).filter((f) => /\.(?:[cm]?[jt]sx?)$/.test(f));
-	assert.ok(files.length > 0);
+	const files = appAndMcpFiles(/\.(?:[cm]?[jt]sx?)$/);
+	assert.ok(files.some((f) => f.includes(`${join("src", "mcp")}`)), "src/mcp is covered");
 	for (const file of files) {
-		for (const m of readFileSync(join(root, file), "utf8").matchAll(specifier)) {
+		for (const m of readFileSync(file, "utf8").matchAll(specifier)) {
 			const spec = m[1] ?? m[2] ?? m[3] ?? m[4] ?? "";
 			assert.ok(!/pi-extensions|@lopezpetergabriel|(?:^|\/)\.pi\//.test(spec), `${file} imports ${spec}`);
 		}
@@ -479,11 +485,11 @@ test("invariant 7: main takes SIGUSR1, so the signal can't open Node's inspector
 	assert.match(main, /^process\.on\("SIGUSR1", \(\) => \{\}\);$/m);
 });
 
-test("invariant 10: src/app never renders raw HTML", () => {
-	const root = fileURLToPath(new URL("..", import.meta.url));
-	const files = readdirSync(root, { recursive: true }).map(String).filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/\.test\.[jt]s$/.test(f));
+test("invariant 10: src/app and src/mcp never render raw HTML", () => {
+	const files = appAndMcpFiles(/^(?!.*\.test\.[jt]s$).*\.[cm]?[jt]sx?$/);
+	assert.ok(files.some((f) => f.includes(`${join("src", "mcp")}`)), "src/mcp is covered");
 	for (const file of files) {
-		const text = readFileSync(join(root, file), "utf8");
+		const text = readFileSync(file, "utf8");
 		assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|document\.write/.test(text), file);
 	}
 });
@@ -534,4 +540,25 @@ test("codex mcp list output: only names are read, and anything odd fails closed"
 	assert.throws(() => parseCodexServers('[{"command":"x"}]'), /unsupported name/);
 	assert.throws(() => parseCodexServers('[{"name":"a.b"}]'), /unsupported name/);
 	assert.throws(() => parseCodexServers("[null]"), /unsupported name/);
+});
+
+test("invariant 10: plan ids for get, diff, clear and restore are exact", () => {
+	assert.equal(parsePlanId({ id: "p-0123456789ab" }), "p-0123456789ab");
+	const bad: unknown[] = [
+		null, undefined, "p-0123456789ab", [], { id: "p-0123456789AB" }, { id: "p-0123456789a" }, { id: "../p-0123456789ab" },
+		{ id: "p-0123456789ab", extra: 1 }, {}, { id: 1 }, Object.create({ id: "p-0123456789ab" }),
+	];
+	for (const value of bad) assert.equal(parsePlanId(value), null, JSON.stringify(value));
+});
+
+test("invariant 10: a thread rename takes a session id and a 1 to 80 character title of text", () => {
+	const id = "123e4567-e89b-42d3-a456-426614174000";
+	assert.equal(MAX_THREAD_TITLE, STORE_MAX_THREAD_TITLE, "the parser and the store agree");
+	assert.deepEqual(parseRename({ id, title: "  Plans\tpane\n review " }), { id, title: "Plans pane review" });
+	assert.deepEqual(parseRename({ id, title: "x".repeat(80) }), { id, title: "x".repeat(80) });
+	const bad: unknown[] = [
+		null, { id, title: "" }, { id, title: " \n " }, { id, title: "x".repeat(81) }, { id, title: "a\u0007b" }, { id, title: "a\u007Fb" },
+		{ id, title: "a\u009Bb" }, { id, title: "a\uD800b" }, { id, title: 7 }, { id: "nope", title: "ok" }, { id, title: "ok", extra: true }, { title: "ok" },
+	];
+	for (const value of bad) assert.equal(parseRename(value), null, JSON.stringify(value));
 });

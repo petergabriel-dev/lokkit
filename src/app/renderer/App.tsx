@@ -131,8 +131,8 @@ export function App() {
 			case "close-session": return void (active && closeSession(active));
 			case "next-session": return cycle(1);
 			case "previous-session": return cycle(-1);
-			// F6 leaves the terminal for the tab strip.
-			case "focus-tabs": return focusTabs();
+			// F6 leaves the terminal for the tab strip, until the threads list replaces it (M3 task 10).
+			case "focus-threads": return focusTabs();
 		}
 	}
 	const commands = useRef(onCommand);

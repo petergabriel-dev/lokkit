@@ -3,7 +3,9 @@
 // preload can't be an ES module, and it imports only types from policy.ts (node: modules aren't
 // available here).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import type { Cli, MenuCommand, Mode, OpenProjectResult, ProjectInfo, SessionResult } from "../main/policy.ts";
+import type {
+	Cli, DiffResult, MenuCommand, Mode, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo, ProjectStateView, SessionResult, ThreadResult,
+} from "../main/policy.ts";
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
 	const listener = (_event: IpcRendererEvent, payload: T) => callback(payload);
@@ -39,6 +41,18 @@ const api = {
 	onExit: (callback: (id: string, exitCode: number, signal?: number) => void): (() => void) =>
 		subscribe<{ id: string; exitCode: number; signal?: number }>("session:exit", ({ id, exitCode, signal }) => callback(id, exitCode, signal)),
 	onMenuCommand: (callback: (command: MenuCommand) => void): (() => void) => subscribe("menu:command", callback),
+	/** This window's project state: saved threads, plans and notes, or why they can't be read. */
+	getState: (): Promise<ProjectStateView> => ipcRenderer.invoke("state:get"),
+	/** Calls back with the whole state after every change to this window's project. */
+	onState: (callback: (state: ProjectStateView) => void): (() => void) => subscribe("state:changed", callback),
+	getPlan: (id: string): Promise<PlanResult> => ipcRenderer.invoke("plan:get", { id }),
+	/** The plan against the plan it revises. */
+	diffPlan: (id: string): Promise<DiffResult> => ipcRenderer.invoke("plan:diff", { id }),
+	clearPlan: (id: string): Promise<PlanChangeResult> => ipcRenderer.invoke("plan:clear", { id }),
+	restorePlan: (id: string): Promise<PlanChangeResult> => ipcRenderer.invoke("plan:restore", { id }),
+	renameThread: (id: string, title: string): Promise<ThreadResult> => ipcRenderer.invoke("thread:rename", { id, title }),
+	/** Resumes a saved thread of this project in a new terminal. */
+	resumeThread: (id: string, cols = 80, rows = 24): Promise<SessionResult> => ipcRenderer.invoke("thread:resume", { id, cols, rows }),
 	/** Calls back now with the current state, then on every change. */
 	onAccessibility: (callback: (enabled: boolean) => void): (() => void) => {
 		callback(accessibility);

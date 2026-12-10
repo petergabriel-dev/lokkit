@@ -7,6 +7,8 @@ import { realpathSync, statSync } from "node:fs";
 import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, sep } from "node:path";
+import type { PlanTask, SectionDiff } from "./plans.ts";
+import type { NoteRecord, PlanRecord, ThreadRecord } from "./store.ts";
 
 export type Cli = "claude" | "codex";
 export type Mode = "discuss" | "plan";
@@ -520,7 +522,29 @@ export type MenuCommand =
 	| { type: "close-session" }
 	| { type: "next-session" }
 	| { type: "previous-session" }
-	| { type: "focus-tabs" };
+	| { type: "toggle-threads" }
+	| { type: "toggle-plans" }
+	| { type: "focus-threads" }
+	| { type: "focus-plans" };
+
+/** A window's project state, sent on request and pushed after every change. `error` when it can't be read. */
+export interface ProjectStateView {
+	threads: ThreadRecord[];
+	plans: PlanRecord[];
+	notes: NoteRecord[];
+	error?: string;
+}
+
+/** A store action's result: what it returns, or the message for why it was refused. */
+export type StoreResult<T> = ({ ok: true } & T) | { ok: false; error: string };
+export type PlanResult = StoreResult<{ plan: PlanRecord; text: string; tasks: PlanTask[]; warnings: string[] }>;
+/** A plan against the plan it revises (`basedOn`). */
+export type DiffResult = StoreResult<{ base: PlanRecord; plan: PlanRecord; sections: SectionDiff[] }>;
+export type PlanChangeResult = StoreResult<{ plan: PlanRecord }>;
+export type ThreadResult = StoreResult<{ thread: ThreadRecord }>;
+
+export const MAX_THREAD_TITLE = 80;
+const PLAN_ID = /^p-[0-9a-f]{12}$/;
 
 export const MAX_INPUT_BYTES = 64 * 1024;
 
@@ -557,6 +581,21 @@ export function parseResize(value: unknown): { id: string; cols: number; rows: n
 export function parseSessionId(value: unknown): string | null {
 	const r = record(value, ["id"]);
 	return r && isSessionId(r.id) ? r.id : null;
+}
+
+/** `{ id }` naming a saved plan: get, diff, clear and restore. */
+export function parsePlanId(value: unknown): string | null {
+	const r = record(value, ["id"]);
+	return r && typeof r.id === "string" && PLAN_ID.test(r.id) ? r.id : null;
+}
+
+/** `{ id, title }`: runs of white space become one space; then 1 to 80 characters with no control characters. */
+export function parseRename(value: unknown): { id: string; title: string } | null {
+	const r = record(value, ["id", "title"]);
+	if (!r || !isSessionId(r.id) || typeof r.title !== "string" || r.title.length > 4 * MAX_THREAD_TITLE) return null;
+	const title = r.title.replace(/\s+/g, " ").trim();
+	if (!title || title.length > MAX_THREAD_TITLE || /[\u0000-\u001F\u007F-\u009F]/.test(title) || !title.isWellFormed()) return null;
+	return { id: r.id, title };
 }
 
 /**

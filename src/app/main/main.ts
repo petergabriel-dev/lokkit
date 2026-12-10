@@ -11,12 +11,14 @@ import discussPrompt from "../prompts/discuss.md?raw";
 import planTemplate from "../prompts/plan-template.md?raw";
 import planBase from "../prompts/plan.md?raw";
 import {
-	checkProject, combinedPrompt, isAllowedNavigation, parseInput, parseResize, parseSessionId, parseStartRequest, planPrompt, windowOptions,
-	type Cli, type MenuCommand, type Mode, type OpenProjectResult, type ProjectInfo, type SessionResult,
+	checkProject, combinedPrompt, isAllowedNavigation, parseInput, parsePlanId, parseRename, parseResize, parseSessionId, parseStartRequest, planPrompt, windowOptions,
+	type Cli, type DiffResult, type MenuCommand, type Mode, type OpenProjectResult, type PlanChangeResult, type PlanResult, type ProjectInfo, type ProjectStateView,
+	type SessionResult, type StoreResult, type ThreadResult,
 } from "./policy.ts";
 import { Channel } from "./channel.ts";
+import { diffPlans } from "./plans.ts";
 import { Sessions, type TokenSession } from "./sessions.ts";
-import { Store } from "./store.ts";
+import { Store, StoreError, type Orphan } from "./store.ts";
 import { callTool } from "./tools.ts";
 
 const PRELOAD = join(import.meta.dirname, "../preload/preload.cjs");
@@ -69,8 +71,28 @@ const sessions = new Sessions({
 });
 
 // Saved plans, threads and notes. Only this process writes them; agents reach them only through the
-// MCP tools, each acting for the session its token was issued to (invariant 1).
-const store = new Store(join(USER_DATA, "projects"));
+// MCP tools, each acting for the session its token was issued to (invariant 1). Every change is
+// pushed to the windows showing that project: one message, no polling.
+const store = new Store(join(USER_DATA, "projects"), {
+	onChange: (project) => {
+		for (const state of windows.values()) if (state.project?.path === project) send(state.id, "state:changed", projectState(project));
+	},
+});
+
+/** A project's saved state for its window, or the reason it can't be read. */
+function projectState(project: string | undefined): ProjectStateView {
+	if (project === undefined) return { threads: [], plans: [], notes: [] };
+	try {
+		const { threads, plans, notes } = store.snapshot(project);
+		return { threads, plans, notes };
+	} catch (error) {
+		return { threads: [], plans: [], notes: [], error: errorText(error) };
+	}
+}
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
 const channel = new Channel<TokenSession>({
 	session: (token) => sessions.byToken(token),
 	call: (session, tool, args) => callTool(store, session, tool, args),
@@ -155,6 +177,12 @@ function setAppMenu(): void {
 					})),
 				},
 				{ type: "separator" },
+				{ label: "Re-link Moved Project…", click: () => {
+					const win = BrowserWindow.getFocusedWindow();
+					const state = win ? windows.get(win.id) : undefined;
+					if (state) void relinkProject(state);
+				} },
+				{ type: "separator" },
 				{ role: "close", label: "Close Window", accelerator: "Shift+CmdOrCtrl+W" },
 			],
 		},
@@ -173,13 +201,64 @@ function setAppMenu(): void {
 		{
 			label: "View",
 			submenu: [
-				{ label: "Focus Session Tabs", accelerator: "F6", click: toFocused({ type: "focus-tabs" }) },
+				{ label: "Toggle Threads", accelerator: "Alt+CmdOrCtrl+1", click: toFocused({ type: "toggle-threads" }) },
+				{ label: "Toggle Plans & Notes", accelerator: "Alt+CmdOrCtrl+2", click: toFocused({ type: "toggle-plans" }) },
+				{ type: "separator" },
+				{ label: "Focus Threads", accelerator: "F6", click: toFocused({ type: "focus-threads" }) },
+				{ label: "Focus Plans", accelerator: "Shift+F6", click: toFocused({ type: "focus-plans" }) },
 				{ type: "separator" },
 				{ role: "toggleDevTools", accelerator: "Alt+CmdOrCtrl+I" },
 			],
 		},
 		{ role: "windowMenu" },
 	]));
+}
+
+/**
+ * File → Re-link Moved Project…: saved state whose folder no longer exists, offered in a native menu,
+ * confirmed in a native dialog, then moved into this window's project. All in main (invariant 10).
+ */
+async function relinkProject(state: WindowState): Promise<void> {
+	const { win } = state;
+	if (!state.project) {
+		await dialog.showMessageBox(win, { type: "info", message: "Open the project first.", detail: "Then choose File → Re-link Moved Project… to bring its saved plans, threads and notes from its old folder." });
+		return;
+	}
+	let orphans: Orphan[];
+	try {
+		orphans = store.orphans();
+	} catch (error) {
+		await dialog.showMessageBox(win, { type: "error", message: "Lokkit can't list moved projects.", detail: errorText(error) });
+		return;
+	}
+	if (orphans.length === 0) {
+		await dialog.showMessageBox(win, { type: "info", message: "No moved projects.", detail: "Lokkit has no saved state for a project folder that no longer exists." });
+		return;
+	}
+	const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+	Menu.buildFromTemplate(orphans.map((orphan) => ({
+		label: `${orphan.path} — ${count(orphan.plans, "plan")}, ${count(orphan.threads, "thread")}`,
+		click: () => void confirmRelink(state, orphan),
+	}))).popup({ window: win });
+}
+
+async function confirmRelink(state: WindowState, orphan: Orphan): Promise<void> {
+	const project = state.project;
+	if (!project || state.win.isDestroyed()) return;
+	const { response } = await dialog.showMessageBox(state.win, {
+		type: "question",
+		buttons: ["Re-link", "Cancel"],
+		defaultId: 1,
+		cancelId: 1,
+		message: `Move the saved state of ${orphan.path} into ${project.name}?`,
+		detail: `Its plans, threads and notes join this project's, and Lokkit forgets the old folder. Claude Code threads started in the old folder may not resume here.`,
+	});
+	if (response !== 0 || state.win.isDestroyed() || state.project?.path !== project.path) return;
+	try {
+		store.relink(orphan.key, project.path);
+	} catch (error) {
+		await dialog.showMessageBox(state.win, { type: "error", message: "Lokkit couldn't re-link that project.", detail: errorText(error) });
+	}
 }
 
 function registerIpc(): void {
@@ -241,6 +320,68 @@ function registerIpc(): void {
 			click: () => send(state.id, "menu:command", { type: "new-session", cli, mode } satisfies MenuCommand),
 		}))).popup({ window: state.win });
 	});
+
+	// Saved state: always the sender window's own project. A refusal from the store is its message.
+	const stored = async <T extends object>(event: IpcMainInvokeEvent, valid: boolean, work: (project: string) => StoreResult<T> | Promise<StoreResult<T>>): Promise<StoreResult<T>> => {
+		const project = senderWindow(event)?.project?.path;
+		if (!valid || project === undefined) return { ok: false, error: REFUSED };
+		try {
+			return await work(project);
+		} catch (error) {
+			if (!(error instanceof StoreError)) console.error(error);
+			return { ok: false, error: error instanceof StoreError ? error.message : `Something went wrong: ${errorText(error)}` };
+		}
+	};
+
+	ipcMain.handle("state:get", (event) => guard<ProjectStateView>((error) => ({ threads: [], plans: [], notes: [], error }), () => {
+		const state = senderWindow(event);
+		return state ? projectState(state.project?.path) : { threads: [], plans: [], notes: [], error: REFUSED };
+	}));
+
+	ipcMain.handle("plan:get", (event, payload: unknown) => {
+		const id = parsePlanId(payload);
+		return stored(event, id !== null, (project): PlanResult => ({ ok: true, ...store.getPlan(project, id!) }));
+	});
+
+	ipcMain.handle("plan:diff", (event, payload: unknown) => {
+		const id = parsePlanId(payload);
+		return stored(event, id !== null, (project): DiffResult => {
+			const plan = store.getPlan(project, id!);
+			if (plan.plan.basedOn === undefined) return { ok: false, error: "This plan doesn't revise another plan." };
+			const base = store.getPlan(project, plan.plan.basedOn);
+			return { ok: true, base: base.plan, plan: plan.plan, sections: diffPlans(base.text, plan.text) };
+		});
+	});
+
+	ipcMain.handle("plan:clear", (event, payload: unknown) => {
+		const id = parsePlanId(payload);
+		return stored(event, id !== null, (project): PlanChangeResult => ({ ok: true, plan: store.clearPlan(project, id!, "user") }));
+	});
+
+	ipcMain.handle("plan:restore", (event, payload: unknown) => {
+		const id = parsePlanId(payload);
+		return stored(event, id !== null, (project): PlanChangeResult => ({ ok: true, plan: store.restorePlan(project, id!, "user") }));
+	});
+
+	ipcMain.handle("thread:rename", (event, payload: unknown) => {
+		const request = parseRename(payload);
+		return stored(event, request !== null, (project): ThreadResult => ({ ok: true, thread: store.renameThread(project, request!.id, request!.title) }));
+	});
+
+	ipcMain.handle("thread:resume", (event, payload: unknown) => guard<SessionResult>((error) => ({ ok: false, error }), () => {
+		const state = senderWindow(event);
+		const request = parseResize(payload);
+		if (!state || !request) return { ok: false, error: REFUSED };
+		if (!state.project) return { ok: false, error: "Open a project first." };
+		let thread;
+		try {
+			thread = store.snapshot(state.project.path).threads.find((t) => t.id === request.id);
+		} catch (error) {
+			return { ok: false, error: errorText(error) };
+		}
+		if (!thread) return { ok: false, error: "That thread isn't saved in this project." };
+		return sessions.resume(state.id, state.project.path, thread, request.cols, request.rows);
+	}));
 }
 
 function start(): void {
