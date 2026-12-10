@@ -584,6 +584,7 @@ When Lokkit's panel warns that a CLI's version differs from the last verified on
    `find ~/.lokkit-spike/fixture -name .git -prune -o -print | sed "s|$HOME|~|" | sort > ~/.lokkit-spike/m3-before.txt; wc -l < ~/.lokkit-spike/m3-before.txt`
 3. Start the app with both traces on, and keep this Terminal window visible. Its output is the evidence for M9.
    `LOKKIT_TRACE=1 LOKKIT_MCP_TRACE=1 npm start`
+   - *Since 854e161 (2026-12-10):* the traces are removed, because run 1 answered M9. A re-run starts with plain `npm start` and skips M9; R3–R4 check that Codex threads resume.
 4. Open `~/.lokkit-spike/fixture`.
 5. If `~/.codex/rules/` holds any `.rules` file, Lokkit refuses to start Codex (its escape check). Move them aside for the run, and put them back after M15:
    - aside: `mkdir -p ~/.codex/rules-aside-lokkit-m3 && mv ~/.codex/rules/*.rules ~/.codex/rules-aside-lokkit-m3/ && ls -A ~/.codex/rules; echo "(end rules)"`

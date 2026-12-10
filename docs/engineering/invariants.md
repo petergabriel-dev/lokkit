@@ -2,7 +2,7 @@
 
 These rules describe outcomes, not mechanisms. How each one is met is recorded in the [decision records](decisions/README.md), and a mechanism can change without changing a rule here. Changing a rule itself needs the user's approval and an ADR.
 
-1. **No agent can approve a Build, tick or commit a task, or loosen its own limits.** Agents change Lokkit's state only through its MCP plan tools (save a plan, signal a task done, request a Build). Only a user action in Lokkit's UI grants a Build; no flag, environment variable, MCP argument or test path can.
+1. **No agent can approve a Build, tick or commit a task, or loosen its own limits.** Agents change Lokkit's state only through its MCP tools: saving a plan, clearing or restoring their own session's drafts, adding notes, and later signalling a task done and requesting a Build. Only a user action in Lokkit's UI grants a Build; no flag, environment variable, MCP argument or test path can.
    - Why: the user's approval and review are the only gates on project writes and commits. An agent that could approve or loosen itself would bypass both. ([ADR-0004](decisions/ADR-0004-builds-run-in-their-own-worktree.md), [ADR-0005](decisions/ADR-0005-lokkit-commits-after-per-task-review.md), [ADR-0006](decisions/ADR-0006-plans-tracker-and-mcp-plan-tools.md))
 2. **Discuss and Plan agents can't write to the project.** Temp folders stay writable.
    - Why: Discuss and Plan are for thinking before anything changes. Writes wait for an approved Build. ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md))

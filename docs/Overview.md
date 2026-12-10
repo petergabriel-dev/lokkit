@@ -54,6 +54,7 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
   - Nothing runs per tool call.
   - The user found that hooks "slow down and limit discussing and planning".
 - **Plan tools:** Lokkit's MCP server gives agents the plan tools: save and read a plan, tick a task, request a Build.
+  - *M3 (2026-12-10):* ten tools: check, save, list, read, clear and restore plans, compare two plans, run the docs check, and add and read notes ([ADR-0006](engineering/decisions/ADR-0006-plans-tracker-and-mcp-plan-tools.md)). An agent can't tick a task: it signals the task done, and Lokkit ticks after your review ([invariant 1](engineering/invariants.md)). That signal and requesting a Build come with M4.
 - **Skills:**
   - Claude loads them through `--plugin-dir`.
   - Codex loads them through the user-level skills location, unless the spike finds a better route.
@@ -66,6 +67,7 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
 - **Discuss → Plan** (2026-12-10): the "mode switching inside threads" in the [interview](interview-own-t3-code.md)'s v1 list is delivered as Switch to Plan, a resume relaunch ([ADR-0012](engineering/decisions/ADR-0012-discuss-to-plan-by-resume-relaunch.md)).
   - Claude Code continues the same conversation with the Plan prompt.
   - Codex's resume keeps the first prompt, so Codex gets Discuss and Plan in one prompt, and moves to Plan when asked.
+- **Threads** (2026-12-10, M3): every session is a thread in the project's list. A closed thread keeps its plans and notes and can be resumed in its mode. A project holds several plans, one draft per thread ([ADR-0015](engineering/decisions/ADR-0015-threads-notes-resume-and-relink.md)).
 - **Build:**
   - When the user approves in Lokkit, Lokkit creates a worktree and branch, then starts a fresh agent session there with the saved plan.
   - The agent can write only inside that worktree.
@@ -212,6 +214,13 @@ Each item is scheduled in the [roadmap](roadmap.md).
 - **`pi-extensions`' hooks:** can they be kept out of Lokkit's sessions while `pi-extensions` stays installed? *Yes (M0, row 5),* by turning hooks off at launch (`disableAllHooks`, `--disable hooks`). Neither route below was needed.
   - Claude: skip user settings.
   - Codex: a separate `CODEX_HOME` with its own login.
+
+**Added in M3 (2026-12-10):**
+
+- **Writing commands in Discuss and Plan:** should a scratch worktree let them run tests and builds that write? It would need your approval of invariant 2's wording and an ADR (roadmap row 42, M4).
+- **Your own MCP servers:** should Lokkit's sessions offer an opt-in allowlist of them (row 43, M5)?
+- **Packaging the relay:** keep Electron's RunAsNode fuse on, or give the relay its own runtime (row 45, M6)?
+- **Run 1's findings** F1–F10 ([live-session checklist](checklists/live-sessions.md), §9.2) are waiting for your decision, and get roadmap rows once decided.
 
 **Accepted with the 2026-12-08 approval:**
 

@@ -115,6 +115,14 @@ Decided by the user on 2026-12-09 unless marked otherwise.
   - saving identical text again, which changes nothing.
 - **Settles:** rows 15–16 and 34.
 - **Invariants covered:** 1, 7 and 9.
+- **Result (2026-12-10):**
+  - Rows 15 and 16 are Decided ([ADR-0014][adr14]); row 34 is Verified (M11). New rows 40 and 41 are Verified, and rows 42–46 are open in later milestones.
+  - Built beyond the first scope, as the M3 plan decided: several plans per project with one draft per thread, threads that save and resume, notes, three columns (threads, terminal, plans and notes) in place of M2's tabs, and re-link for a moved project ([ADR-0006][adr6], [ADR-0015][adr15]). Invariant 1 now names clearing, restoring and notes (user, 2026-12-10).
+  - The task tracker, with ticks, waits for M4: the pane shows each plan's tasks count and text.
+  - Code: `src/mcp/` (the relay), and `channel.ts`, `store.ts`, `tools.ts`, `plans.ts`, `ThreadList.tsx` and `PlansPane.tsx` in `src/app/`, with 160 tests in `npm test`.
+  - Evidence: the [live-session checklist][live], run 1 of §9.1 and §9.2 on 2026-12-10, with Claude Code 2.1.341 and Codex 0.175.0. In §9.1 you started every session and ran M1–M7, and Claude ran M8–M15 at your request. In §9.2 Claude ran every step through computer use, at your request. Every step passed or has a recorded verdict. Inconclusive: Codex never issued the store-write probe (M7, L2); its sandbox alone denies it.
+  - Saving identical text again changed nothing (P3).
+  - Findings F1–F10 (§9.2) are waiting for your decision; none failed a step.
 
 ### M4 — Build loop, one Build per project
 
@@ -123,7 +131,7 @@ Decided by the user on 2026-12-09 unless marked otherwise.
   - approve in the UI → worktree and branch → fresh agent session with the saved plan → task-done signal → diff review, with docs rebuilt and check warnings shown → commit only if the worktree still matches the review → tick → merge from Lokkit → docs rebuilt after the merge. Stopping a Build.
   - the docs init flow: offer, preview, confirm and commit (moved here from M1's open line on 2026-12-09).
 - **You test it by:** building a real small plan end to end and merging it. You watch the Build panel yourself until M6 adds notifications.
-- **Settles:** rows 17, 31, 35 and 39.
+- **Settles:** rows 17, 31, 35, 39, 42 and 46.
 - **Invariants covered:** 1, 3, 4 and 5.
 
 ### M5 — Skills and frontend design rules
@@ -135,7 +143,7 @@ Decided by the user on 2026-12-09 unless marked otherwise.
   - Plan freezes a Frontend Component Spec for each component task;
   - Build verifies with `playwright-cli`, which the user installs.
 - **You test it by:** running one frontend plan end to end in Lokkit.
-- **Settles:** rows 18–19.
+- **Settles:** rows 18–19 and 43–44.
 - **Invariants covered:** none new.
 - **Built in Lokkit** (see [Rules](#rules)).
 
@@ -151,13 +159,13 @@ Decided by the user on 2026-12-09 unless marked otherwise.
   - a clean install from the README;
   - the idle-memory measurement.
 - **You test it by:** working through the Overview's "Ready to switch when" list.
-- **Settles:** rows 20–24 and 36–38.
+- **Settles:** rows 20–24, 36–38 and 45.
 - **Invariants covered:** all, through the full sandbox suite.
 - **Built in Lokkit** (see [Rules](#rules)).
 
 ## Deferred to verify
 
-Status is Open, Verified, Failed (superseding ADR), Decided or Recorded (observed; nothing to decide). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day.
+Status is Open, Verified, Failed (superseding ADR), Decided or Recorded (observed; nothing to decide). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day. M3 settled rows 15, 16 and 34, and added rows 40–46, on 2026-12-10; its step names point into §9 of the live-session checklist.
 
 | # | Item | Source | Milestone | Status |
 |---|---|---|---|---|
@@ -175,8 +183,8 @@ Status is Open, Verified, Failed (superseding ADR), Decided or Recorded (observe
 | 12 | Golden tests: index and pointer blocks byte-identical to `pi-docs` (`pi-extensions`' 56 ADRs, this repository) | [ADR-0010][adr10] | M1 | Verified (`test/golden.test.ts`; fixtures from `pi-extensions` 5a5789d) |
 | 13 | Each tool's check passes on a repository the other wrote | [ADR-0010][adr10] | M1 | Verified (`scripts/pi-docs-goldens.ts` PASS output; golden test) |
 | 14 | UI stack, terminal library, and what to borrow from T3 Code | [architecture](engineering/architecture.md), Deferred | M2 | Decided ([ADR-0011][adr11]) |
-| 15 | Where Lokkit's state lives, open decision (a) | [architecture](engineering/architecture.md) | M3 | Open |
-| 16 | The channel from the MCP server to the app, open decision (b) | [architecture](engineering/architecture.md) | M3 | Open |
+| 15 | Where Lokkit's state lives, open decision (a) | [architecture](engineering/architecture.md) | M3 | Decided: the app's data folder ([ADR-0014][adr14]) |
+| 16 | The channel from the MCP server to the app, open decision (b) | [architecture](engineering/architecture.md) | M3 | Decided: a Unix socket with a per-spawn token ([ADR-0014][adr14]); no listener (M12, L3) |
 | 17 | Review-match test: a worktree change after the review is prepared shows the review again, with no commit | [ADR-0005][adr5] | M4 | Open |
 | 18 | Codex loads Lokkit's skills without its app-server | [ADR-0007][adr7] | M5 | Open |
 | 19 | The directory format `--plugin-dir` expects | [ADR-0007][adr7] | M5 | Open |
@@ -194,12 +202,19 @@ Status is Open, Verified, Failed (superseding ADR), Decided or Recorded (observe
 | 31 | One pending done signal per Build; task ids checked against the tracker (F8) | [ADR-0005][adr5] | M4 | Decided; test open |
 | 32 | Claude: Switch to Plan resumes the conversation, and the agent is in Plan (resume row A) | [ADR-0012][adr12] | M2 | Verified (LCR1–LCR5; R1 fixed in `plan.md`) |
 | 33 | Codex: Switch to Plan resumes the conversation in Plan, with `lokkit_ro` (resume row B) | [ADR-0012][adr12] | M2 | Failed: resume ignores the new prompt (LXR3). Fallback passed: combined prompt, no Codex Switch to Plan (LXF1–LXF7) |
-| 34 | Codex's Command Center opens the folder's other threads from a Lokkit tab: do they keep `lokkit_ro`? | [traps](engineering/traps.md); live-session checklist AP5 | M3 | Open |
+| 34 | Codex's Command Center opens the folder's other threads from a Lokkit tab: do they keep `lokkit_ro`? | [traps](engineering/traps.md); live-session checklist AP5 | M3 | Verified: `Profile lokkit_ro (never)` (M11) |
 | 35 | An agent spawned by a Build agent writes in the same worktree: is it a second writer ([invariant 5](engineering/invariants.md))? | [ADR-0013][adr13] | M4 | Open |
 | 36 | Turn off Electron's Node inspector fuse in the packaged build. Lokkit refuses `--inspect` only after Node has opened the port; SIGUSR1 is handled since the review fixes (F7) | [traps](engineering/traps.md) | M6 | Open |
 | 37 | End a session's detached orphans that macOS hides from `ps -E`: Apple's own programs, such as `/usr/bin/perl`. They keep the CLI's sandbox | [ADR-0003][adr3]; [traps](engineering/traps.md); live-session checklist RF7 | M6 | Open |
 | 38 | Read a managed Claude Code profile (`com.anthropic.claudecode.plist`) for `excludedCommands`, rather than refusing Claude whenever one exists | [ADR-0003][adr3]; `src/app/main/policy.ts:300` | M6 | Open |
 | 39 | Build sessions: should closing one end the daemons it started (Gradle, watchman), which other tools may be using by then? | [ADR-0003][adr3]; [traps](engineering/traps.md) | M4 | Open |
+| 40 | The relay reaches the app from inside each CLI's sandbox, and an agent's shell can't write Lokkit's store | [ADR-0003][adr3]; [ADR-0014][adr14] | M3 | Verified: the relay from both CLIs (M2, M5, X1); Claude's shell denied (M4, L1). Codex's sandbox denies the write (L2), but no Codex agent issued it (M7) |
+| 41 | How Lokkit learns a Codex thread's id, to resume it | [ADR-0015][adr15]; [traps](engineering/traps.md) | M3 | Verified: `_meta.threadId` in tool calls (M9, X1), else the session file (M10, R4) |
+| 42 | A scratch worktree where Discuss and Plan can run commands that write, such as tests and builds. Needs your approval of invariant 2's wording, and an ADR | [ADR-0003][adr3], Consequences; the M3 plan | M4 | Open |
+| 43 | An opt-in allowlist of your own MCP servers for Lokkit's sessions | [ADR-0003][adr3], Consequences; the M3 plan | M5 | Open |
+| 44 | The visual redesign, run as M5's frontend Build, including the terminal's light-mode colours (F10) | live-session checklist §9.2 V1, F10 | M5 | Open |
+| 45 | Electron's RunAsNode fuse: the relay needs it. Keep it on, or give the relay its own runtime | [ADR-0014][adr14]; [traps](engineering/traps.md) | M6 | Open |
+| 46 | Put the MCP timeout variables back on the launch (`MCP_TOOL_TIMEOUT`, `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS`, Codex `tool_timeout_sec`) for the blocking done signal | [ADR-0003][adr3]; row 8 | M4 | Open |
 
 ## Later (not scheduled)
 
@@ -219,11 +234,14 @@ Status is Open, Verified, Failed (superseding ADR), Decided or Recorded (observe
 [adr3]: engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr4]: engineering/decisions/ADR-0004-builds-run-in-their-own-worktree.md
 [adr5]: engineering/decisions/ADR-0005-lokkit-commits-after-per-task-review.md
+[adr6]: engineering/decisions/ADR-0006-plans-tracker-and-mcp-plan-tools.md
 [adr7]: engineering/decisions/ADR-0007-workflow-content-and-skills.md
 [adr9]: engineering/decisions/ADR-0009-engineering-docs-module-and-cli.md
 [adr10]: engineering/decisions/ADR-0010-pi-docs-compatible-format.md
 [adr11]: engineering/decisions/ADR-0011-app-shell-and-ui-stack.md
 [adr12]: engineering/decisions/ADR-0012-discuss-to-plan-by-resume-relaunch.md
 [adr13]: engineering/decisions/ADR-0013-codex-agent-tools-limited-by-sandbox.md
+[adr14]: engineering/decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md
+[adr15]: engineering/decisions/ADR-0015-threads-notes-resume-and-relink.md
 [live]: checklists/live-sessions.md
 [m0]: ../spike/m0/CHECKLIST.md

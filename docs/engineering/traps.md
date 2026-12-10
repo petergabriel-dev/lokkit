@@ -248,7 +248,9 @@
 
 - **What goes wrong:** Claude takes `--session-id <uuid>` at start and `--resume <uuid>` later, so Lokkit knows each Claude conversation. Codex 0.175.0 has no such start flag, so Lokkit doesn't know a Codex thread's id, and `codex resume` without one opens a picker of the folder's threads.
 - **What to do:** don't build on resuming a known Codex thread without a way to learn its id.
-- **Source:** `codex --help` and `codex resume --help` on 0.175.0 (2026-12-10); `src/app/main/policy.ts:112` and `:118`; `docs/checklists/live-sessions.md`, LXR1.
+  - *M3 (2026-12-10):* Codex names its thread in every tool call's `_meta.threadId`, which the relay forwards (M9). If no call named it, Lokkit reads the first record of Codex's session files begun between this launch and the next Codex launch in the same folder, and keeps the id only if exactly one matches (M10). With neither, the thread shows "This Codex thread can't be resumed." `buildLaunch` refuses `codex resume` without an id, so the picker never opens.
+  - The newest id a tool call names wins (`codexThread`, `src/app/main/sessions.ts:160`). So if you open another thread from Codex's Command Center and its agent calls a Lokkit tool, the row then resumes that thread. Read from the code; not checked live.
+- **Source:** `codex --help` and `codex resume --help` on 0.175.0 (2026-12-10); `src/app/main/policy.ts:147-170`; `docs/checklists/live-sessions.md`, LXR1, §9.1 M9–M10.
 
 ### Codex's Command Center reaches the folder's other threads
 
@@ -257,7 +259,8 @@
   - Whether a thread opened from there keeps the Lokkit tab's `lokkit_ro` profile is untested.
   - It also takes the arrow keys, which looked like broken tab navigation.
 - **What to do:** treat it as untested, and don't open other threads from a Lokkit tab until a live check covers it.
-- **Source:** `docs/checklists/live-sessions.md`, AP5.
+  - *M3 (2026-12-10):* row 34 **Verified**: a thread opened from there kept `lokkit_ro` (`/status`: `Permissions: Profile lokkit_ro (never)`). Lokkit's thread row still names the thread it launched, until a tool call names another (above).
+- **Source:** `docs/checklists/live-sessions.md`, AP5, §9.1 M11.
 
 ### Codex refuses write probes under Lokkit's mode prompts
 
@@ -356,3 +359,40 @@
   - Either way, the process keeps the CLI's sandbox, so it can't write the project.
 - **Testing:** detach with `setsid`, or node's `detached: true`, as RF7 does. A plain `nohup … &` run by Claude's Bash tool was already gone before close (RF7 run 2), most likely ended by Claude Code when the command returned.
 - **Source:** `docs/checklists/live-sessions.md`, RF7 runs 1–3 (commits 0fc3ce9 and be5d141); the code review of be5d141 and its tests in `src/app/main/sessions.test.ts`.
+
+### Any process of yours can read a session's relay token
+
+- **What goes wrong:** the token reaches the relay through the CLI's launch arguments (`--mcp-config` for Claude, `-c mcp_servers.lokkit.env.LOKKIT_TOKEN=…` for Codex), and `ps -ww` shows arguments to every process of the same user. With it, such a process can call Lokkit's ten tools over the socket as that session: save plans, clear or restore that thread's drafts, add notes, and read the project's plans and notes.
+- **Limits:** no tool approves a Build, ticks or commits ([invariant 1](invariants.md)), and the token dies when its session's process exits. A process running as you can already read the store's files.
+- **What to do:** never log a token or put one in evidence. Don't treat the token as protection against your own processes; it only routes a call to its session ([ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md)).
+- **Source:** `src/app/main/sessions.ts:291`, `:381`; `src/app/main/policy.ts:130`, `:162`.
+
+### A long app-data path stops Lokkit from starting
+
+- **What goes wrong:** macOS limits a Unix socket's path to 104 bytes. Lokkit's socket is `<userData>/run/mcp.sock`, and `channel.ts` refuses a path over 100 bytes. Lokkit then shows "Lokkit can't start" and exits with code 1. The default, `~/Library/Application Support/Lokkit/run/mcp.sock`, fits unless the home folder's path is very long.
+- **What to do:** keep `userData` short. Don't move the socket into the project or a deep folder.
+- **Source:** `src/app/main/channel.ts:18`, `:61`; `src/app/main/main.ts:418-422`; `src/app/main/channel.test.ts:110`.
+
+### A moved project's Claude threads may not resume
+
+- **What goes wrong:** Lokkit keys a project's state by its path. After a move, File → Re-link Moved Project… brings its plans, threads and notes, but Claude Code files each conversation under the folder it ran in (`~/.claude/projects/<folder>`), so `claude --resume <id>` from the new folder may not find it. Not checked live.
+- **What to do:** treat Resume of a re-linked Claude thread as unverified. The re-link dialog says so; the thread's plans and notes are kept either way ([ADR-0015](decisions/ADR-0015-threads-notes-resume-and-relink.md)).
+- **Source:** `src/app/main/main.ts:254`; `docs/checklists/live-sessions.md`, §9.2 K1–K3.
+
+### Claude Code listens on `127.0.0.1` in every session
+
+- **What goes wrong:** with Lokkit's sessions running, AP6's `pgrep -f node_modules/electron/dist/Electron.app` also matched the Claude Code sessions, because since M3 their arguments name Electron's path for the relay. Each listened on a `127.0.0.1` port, which looked like a broken [invariant 7](invariants.md). Claude Code does the same outside Lokkit; it's Claude Code's port, not Lokkit's.
+- **What to do:** select Lokkit's processes by executable path, as §9.1 M12's command does, not by `pgrep -f`.
+- **Source:** `docs/checklists/live-sessions.md`, §9.1 M12, §9.2 L3.
+
+### The relay needs Electron's RunAsNode fuse
+
+- **What goes wrong:** each session's CLI starts the relay as Lokkit's own binary with `ELECTRON_RUN_AS_NODE=1`. Turning off Electron's `RunAsNode` fuse, a common hardening step for packaged apps, would stop the relay, and every Lokkit tool call would fail. Leaving it on lets any process run Lokkit's binary as plain Node.
+- **What to do:** decide in M6, with packaging: keep the fuse on, or give the relay its own runtime ([roadmap](../roadmap.md)).
+- **Source:** `src/app/main/main.ts:27-28`, `src/app/main/sessions.ts:381`; [ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md).
+
+### Keys typed during Switch to Plan are lost
+
+- **What goes wrong:** between Discuss's exit and Plan's start, no process reads the terminal, and what you type is dropped.
+- **What to do:** wait until the header shows Plan before typing. Recorded as finding F2 for a decision.
+- **Source:** `docs/checklists/live-sessions.md`, §9.2, F2.
