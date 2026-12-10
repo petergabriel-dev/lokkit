@@ -1,0 +1,38 @@
+# ThreadList
+
+The project's threads, live and past, in the window's left column. Frozen in the M3 plan, task 9 (2026-12-10). It replaces [SessionTabs](SessionTabs.md).
+
+- **File path:** `src/app/renderer/ThreadList.tsx`; layout in `App.tsx` and `app.css`.
+- **Base component:** replace `SessionTabs`.
+- **Design delta:** not a redesign; same tokens and type. Sessions move from a 32 px top strip to a 220 px left column.
+- **Props/types:** `{ threads: { id; cli; mode; title?; lastActiveAt; live?: SessionStatus; planCount; noteCount; resumable }[]; activeId?; onSelect(id); onClose(id); onRename(id, title); onNew() }`.
+- **Variants:** live thread (status suffix as in the old tabs) and past thread (muted, "ended").
+- **Row content:**
+  - The title, or "Claude Code · Discuss · Dec 10, 14:32" when unnamed, with the mode word in its mode colour.
+  - A second line "2 plans · 5 notes" when non-zero.
+  - A "+" New thread button sits at the top.
+- **States:**
+  - **Default:** `--color-text-muted`.
+  - **Hover:** `--color-text`.
+  - **Focus-visible:** a 2 px `--color-focus` outline.
+  - **Active (selected):** `--color-surface`, `--color-text`, and a 3 px left rule in the mode colour.
+  - **Disabled:** none.
+  - **Loading:** "starting…".
+  - **Empty:** "No threads yet. Start one: File → New Session (⌘T)."
+  - **Error:** the "failed" suffix.
+  - **Renaming:** an inline text field: Enter saves, Escape cancels.
+- **Tokens:** `--color-bg`, `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-mode-discuss`, `--color-mode-plan`, `--color-focus`, `--size-sidebar`, `--size-row`, `--font-ui`, `--text-sm`, `--space-1`, `--space-2`, `--space-3`, `--radius-1`.
+- **Layout per breakpoint:**
+  - A CSS grid of `--size-sidebar`, `minmax(320px, 1fr)` and `--size-pane`.
+  - At window load, both side columns are open at 1100 px or wider; below that the plans pane starts closed.
+  - Each toggles from the View menu.
+  - The list scrolls vertically.
+- **Motion:** none.
+- **Accessibility:**
+  - `nav` with `aria-label="Threads"`.
+  - A list of buttons with roving `tabindex` and `aria-current` on the selected one.
+  - Up/Down and Home/End move focus, Enter and Space select, F2 renames.
+  - The close button is a sibling with `tabindex="-1"` and an `aria-label`.
+  - ⌘W closes the selected live thread; F6 focuses the list.
+- **Behaviour:** live sessions and saved threads merge by id, so a resumed thread shows once. Closing a live thread keeps its saved row.
+- **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.

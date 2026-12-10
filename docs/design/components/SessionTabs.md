@@ -1,5 +1,7 @@
 # SessionTabs
 
+> **Superseded in M3 (2026-12-10)** by [ThreadList](ThreadList.md). M3's cleanup task deletes this page and `SessionTabs.tsx`.
+
 The strip of agent sessions in a project window. Frozen in the M2 plan, task 6.
 
 - **File path:** `src/app/renderer/SessionTabs.tsx`.

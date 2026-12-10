@@ -1,4 +1,4 @@
-/* Lokkit design tokens: Quiet Native, minimal (M2). See docs/design/README.md.
+/* Lokkit design tokens: Quiet Native, minimal (M2; M3 adds layout sizes only). See docs/design/README.md.
    Dark values follow the OS through prefers-color-scheme. Never use a colour outside this file. */
 
 /* @primitive */
@@ -32,6 +32,9 @@
 	--radius-1: 6px;
 	--size-tab: 32px;
 	--size-header: 28px;
+	--size-sidebar: 220px;
+	--size-pane: 360px;
+	--size-row: 28px;
 
 	--font-ui: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
 	--font-mono: "SF Mono", ui-monospace, Menlo, monospace;

@@ -1,0 +1,43 @@
+# PlansPane
+
+Saved plans, their tasks and lineage, and discussion notes, in the window's right column. Frozen in the M3 plan, task 10 (2026-12-10).
+
+- **File path:** `src/app/renderer/PlansPane.tsx`.
+- **Base component:** new.
+- **Design delta:** not a redesign; existing tokens.
+- **Props/types:** `{ state: ProjectState; activeThreadId?; onClear(id); onRestore(id) }`; it calls `window.lokkit.getPlan` and `diffPlan` itself.
+- **Variants:** Plans tab (list, then detail) and Notes tab.
+- **Plans list:**
+  - Each row has the title, the status in words, the thread's title, the date and "0/7 tasks".
+  - Drafts first.
+  - A "Show cleared (n)" toggle.
+- **Plan detail:**
+  - A "← Plans" button.
+  - Title, status, saved date, thread.
+  - "Based on <title>" and "Replaced by <title>" as buttons that open that plan.
+  - A "Show changes" toggle listing each section as same, changed, added or removed, with `+`/`-` prefixed lines.
+  - Warnings.
+  - The tasks as an ordered list.
+  - The body as wrapped monospace text.
+  - Clear on a draft and Restore on a cleared plan.
+- **Notes tab:** a "This thread / All threads" select; notes grouped under a heading per type with a count, each with its text and time.
+- **States:**
+  - **Default.**
+  - **Hover:** `--color-text`.
+  - **Focus-visible:** a 2 px `--color-focus` outline.
+  - **Active (selected tab or row):** `--color-surface`.
+  - **Disabled:** Clear and Restore while a request runs, with `aria-busy`.
+  - **Loading:** "Loading…" while the body loads.
+  - **Empty:** "No plans yet. In Plan, ask the agent to save the plan." and "No notes yet."
+  - **Error:** the store's or the request's message with `role="alert"`.
+- **Tokens:** `--color-bg`, `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--color-mode-plan`, `--size-pane`, `--size-tab`, `--size-row`, `--font-ui`, `--font-mono`, `--text-sm`, `--space-1` to `--space-4`, `--radius-1`.
+- **Layout per breakpoint:** a fixed 360 px column with its own vertical scroll, the same at every viewport; long lines wrap.
+- **Motion:** none.
+- **Accessibility:**
+  - `aside` with `aria-label="Plans and notes"`.
+  - ARIA tabs with roving `tabindex`.
+  - Lists of buttons; headings in order.
+  - Status and changes in words and symbols, never colour alone.
+  - ⇧F6 focuses the pane.
+- **Agent text** (invariant 10): plan text, titles and notes render as text only; nothing in them is a link.
+- **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.

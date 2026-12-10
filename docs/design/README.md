@@ -7,8 +7,8 @@
 ## Surface
 
 - **Kind:** Operate. Lokkit is a tool you work in, not a page you read.
-- **Primary path:** open a project → start a session → discuss → Switch to Plan.
-- **Impression:** the terminal is the product. The chrome only says which agent is running, in which mode, and with which limits.
+- **Primary path:** open a project → start or resume a thread → discuss → plan → save (M3).
+- **Impression:** the terminal is the product. The chrome only says which agent is running, in which mode, and with which limits, and shows the threads, plans and notes around it.
 
 ## Direction: Quiet Native
 
@@ -16,9 +16,13 @@
   - Chrome: `--font-ui` (the macOS system font), 13 px regular and semibold, with a 20 px semibold empty-state title.
   - Terminal: `--font-mono` (SF Mono), 13 px.
 - **Colour:** cool neutrals that follow the OS light or dark theme, plus one colour per mode: blue for Discuss, violet for Plan. Mode is always also shown in words.
-- **Layout:**
+- **Layout** (M3, 2026-12-10):
   - One window per project, at least 900×600.
-  - A 32 px tab strip (`--size-tab`), then a 28 px panel header (`--size-header`), then the terminal fills the rest.
+  - Three columns, a CSS grid: the [ThreadList](components/ThreadList.md) on the left (`--size-sidebar`, 220 px), the selected thread's panel in the centre (`minmax(320px, 1fr)`), and the [PlansPane](components/PlansPane.md) on the right (`--size-pane`, 360 px).
+  - At window load both side columns are open when the window is 1100 px wide or wider; below that the plans pane starts closed. View → Toggle Threads (⌥⌘1) and Toggle Plans & Notes (⌥⌘2) open and close each.
+  - The centre is a 28 px panel header (`--size-header`), then the terminal fills the rest. A past thread shows [PastThreadPanel](components/SessionPanel.md#pastthreadpanel) instead.
+  - Lists use 28 px rows (`--size-row`).
+  - The M2 top tab strip ([SessionTabs](components/SessionTabs.md)) is superseded by the ThreadList and is deleted in M3's cleanup task.
 - **Motion:** only the CLI-version warning fades in (`--duration-fade`, `--ease-out`), and not at all under `prefers-reduced-motion`.
 - **Verification viewports** (a desktop app): 900×600, 1280×800 and 1680×1050, in light and dark.
 
@@ -56,13 +60,16 @@ Every pair passes. The terminal's own ANSI colours come from the agent CLIs and 
 ## Components
 
 - [OpenProject](components/OpenProject.md): the empty window, before a project is open.
-- [SessionTabs](components/SessionTabs.md): the strip of agent sessions.
-- [SessionPanel](components/SessionPanel.md): one session's header, version warning and terminal.
+- [ThreadList](components/ThreadList.md): the project's threads, live and past, in the left column (M3).
+- [SessionPanel](components/SessionPanel.md): one session's header, version warning and terminal, and PastThreadPanel for a thread that isn't running (M3).
+- [PlansPane](components/PlansPane.md): saved plans, their tasks and lineage, and discussion notes, in the right column (M3).
+- [SessionTabs](components/SessionTabs.md): *superseded in M3 by ThreadList*; the M2 strip of agent sessions.
 
 ## Accessibility (non-negotiable)
 
 - AA contrast in both themes (table above) and a visible `:focus-visible` ring.
-- Every action is reachable from the macOS menu with accelerators, including leaving a focused terminal.
+- Every action is reachable from the macOS menu with accelerators, including leaving a focused terminal: F6 focuses the threads list and ⇧F6 the plans pane (M3).
+- Agent-written text (plan bodies, titles, notes, diff lines) is shown only as text: no raw HTML and no links ([invariant 10](../engineering/invariants.md)).
 - Mode and limits are shown in words, never by colour alone.
 - xterm.js screen reader mode follows macOS accessibility.
 - Motion respects `prefers-reduced-motion`.

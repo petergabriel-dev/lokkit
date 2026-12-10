@@ -1,12 +1,13 @@
 # SessionPanel
 
-One agent session: its limits header, the CLI-version warning and the terminal. Frozen in the M2 plan, task 5. Refused switches and inert links added in the M2 review fixes, task 1 (2026-12-10).
+One agent session: its limits header, the CLI-version warning and the terminal. Frozen in the M2 plan, task 5. Refused switches and inert links added in the M2 review fixes, task 1 (2026-12-10). The plan-saved notice and PastThreadPanel added in the M3 plan, task 11 (2026-12-10).
 
 - **File path:** `src/app/renderer/SessionPanel.tsx`.
 - **Base component:** new.
 - **Props/types:**
   - `{ session: { id; cli: "claude" | "codex"; mode: "discuss" | "plan"; status: "starting" | "running" | "exited" | "switching" | "error"; exitCode?: number; error?: string; notice?: string; version?: string; expectedVersion: string }; active: boolean; screenReader: boolean; onSwitchToPlan(id): void }`
   - `notice` is the reason for a refused switch, set only while the session is running.
+  - M3: `notice` also carries "Plan saved: <title>" when a plan is saved for the active thread. Otherwise `SessionPanel` is unchanged.
 - **Variants:** Claude Code · Discuss, which has the Switch to Plan button; Codex · Discuss and both Plan variants, which have none. Codex can't switch, because `codex resume` keeps a thread's first prompt; its Discuss prompt covers Plan on request instead (live-session checklist, row B, 2026-12-10).
 - **Header (28 px):**
   - Text: "Claude Code 2.1.340 · Discuss · read-only: can't change the project".
@@ -44,11 +45,36 @@ One agent session: its limits header, the CLI-version warning and the terminal. 
   - **Disabled:** the button, while starting or switching.
   - **Empty:** none; the App shows "Start a session: File → New Session (⌘T)."
 - **Tokens:** `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-mode-discuss`, `--color-mode-plan`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--color-terminal-bg`, `--color-terminal-fg`, `--color-terminal-selection`, `--size-header`, `--font-ui`, `--font-mono`, `--text-sm`, `--space-2`, `--space-3`, `--duration-fade` and `--ease-out`.
-- **Layout per breakpoint:** a column of header, optional warning, then the terminal taking the rest, the same at every viewport. Inactive panels are hidden but keep their xterm buffer.
+- **Layout per breakpoint:** a column of header, optional warning, then the terminal taking the rest, the same at every viewport. Inactive panels are hidden but keep their xterm buffer. M3: the terminal still refits when a side column opens or closes.
 - **Motion:** the warning fades in with `--duration-fade` and `--ease-out` when it first appears, and not at all under `prefers-reduced-motion`.
 - **Accessibility:**
-  - `role="tabpanel"`, labelled by its tab in [SessionTabs](SessionTabs.md).
+  - M3: `main` with an `aria-label` of the thread's title, replacing M2's `role="tabpanel"` labelled by its tab in [SessionTabs](SessionTabs.md). The notice uses the existing `aria-live="polite"` status.
   - Switch to Plan is a native button and also a menu item, ⇧⌘P. The menu item does nothing in other sessions.
   - Activating a panel focuses its terminal.
   - F6 and ⇧⌘[ / ⇧⌘] leave the terminal. xterm leaves a bare F6 unhandled, so it reaches the menu (live check AP5).
+- **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.
+
+## PastThreadPanel
+
+The centre of the window for a selected thread that isn't running. Frozen in the M3 plan, task 11 (2026-12-10).
+
+- **File path:** `src/app/renderer/SessionPanel.tsx` (adds the `PastThreadPanel` export).
+- **Base component:** new.
+- **Design delta:** not a redesign; existing tokens.
+- **Props/types:** `{ thread: { id; cli; mode; title?; lastActiveAt; resumable; planCount; noteCount }; busy: boolean; error?: string; onResume(id) }`.
+- **Variants:**
+  - Resumable.
+  - Not resumable (Codex without a thread id): "This Codex thread can't be resumed. Its plans and notes are still here."
+- **States:**
+  - **Default:** the header line as in `SessionPanel`, "ended", and a Resume button.
+  - **Hover and focus-visible:** as the existing `.button`.
+  - **Active:** the pressed button.
+  - **Disabled:** not resumable.
+  - **Loading:** "Resuming…" with `aria-busy`.
+  - **Empty:** not applicable: it always has a thread.
+  - **Error:** the refusal or failure with `role="alert"`.
+- **Tokens:** those of `SessionPanel`, plus `--color-danger-text`.
+- **Layout per breakpoint:** fills the centre column, content centred, the same at every viewport.
+- **Motion:** none.
+- **Accessibility:** `main` with an `aria-label` of the thread's title.
 - **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.
