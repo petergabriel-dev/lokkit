@@ -56,6 +56,14 @@ const sessions = new Sessions({
 	events: {
 		data: (owner, id, data) => send(owner, "session:data", { id, data }),
 		exit: (owner, id, exitCode, signal) => send(owner, "session:exit", { id, exitCode, signal }),
+		thread: (_owner, project, thread) => {
+			try {
+				store.upsertThread(project, thread);
+			} catch (error) {
+				// ponytail: logged only; the threads list (task 10) will show state errors.
+				console.error(`lokkit: couldn't save a thread: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		},
 	},
 	mcp: { command: process.execPath, args: [RELAY], socket: SOCKET },
 });
@@ -66,10 +74,7 @@ const store = new Store(join(USER_DATA, "projects"));
 const channel = new Channel<TokenSession>({
 	session: (token) => sessions.byToken(token),
 	call: (session, tool, args) => callTool(store, session, tool, args),
-	// Key names only, never values (LOKKIT_MCP_TRACE in the relay; live check, part 1).
-	trace: (session, trace) => {
-		if (process.env.LOKKIT_TRACE === "1") console.error(`[lokkit trace] ${session.cli} · ${session.mode}: ${JSON.stringify(trace)}`);
-	},
+	thread: (session, id) => sessions.codexThread(session.id, id),
 });
 
 function bindProject(state: WindowState, project: ProjectInfo): void {

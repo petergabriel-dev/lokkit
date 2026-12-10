@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
 import { TOOL_NAMES } from "../../mcp/tools.ts";
-import { Channel, MAX_CONNECTIONS, MAX_LINE_BYTES, newToken, type Trace } from "./channel.ts";
+import { Channel, MAX_CONNECTIONS, MAX_LINE_BYTES, newToken } from "./channel.ts";
 import { MAX_PLAN_BYTES } from "./plans.ts";
 import { Store } from "./store.ts";
 import { callTool, type ToolSession } from "./tools.ts";
@@ -28,16 +28,16 @@ async function setup(t: TestContext, options: { idleMs?: number } = {}) {
 	const store = new Store(join(base, "s"));
 	const token = newToken();
 	const sessions = new Map<string, ToolSession>([[token, { id: THREAD, project }]]);
-	const traces: Trace[] = [];
+	const threads: [string, string][] = [];
 	const channel = new Channel<ToolSession>({
 		session: (value) => sessions.get(value),
 		call: (session, tool, args) => callTool(store, session, tool, args),
-		trace: (_session, trace) => traces.push(trace),
+		thread: (session, id) => threads.push([session.id, id]),
 	}, options);
 	const path = join(base, "run", "mcp.sock");
 	await channel.listen(path);
 	t.after(() => channel.close());
-	return { base, project, store, token, sessions, channel, path, traces };
+	return { base, project, store, token, sessions, channel, path, threads };
 }
 
 /** Sends raw bytes on one connection; resolves with the reply line, or null if closed without one. */
@@ -115,7 +115,7 @@ test("listen refuses a long path and anything but a socket at the path", async (
 });
 
 test("the relay answers initialize, ping and tools/list itself and forwards tools/call through the socket", async (t) => {
-	const { path, token, store, project, traces } = await setup(t);
+	const { path, token, store, project, threads } = await setup(t);
 	const { rpc, child, stdout } = relay(t, { LOKKIT_SOCKET: path, LOKKIT_TOKEN: token });
 	const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
 	assert.deepEqual(init.result, { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "lokkit", version: "0.0.0" } });
@@ -129,7 +129,7 @@ test("the relay answers initialize, ping and tools/list itself and forwards tool
 	const refused = (await rpc("tools/call", { name: "clear_plan", arguments: { id: "nope" } })).result as { isError?: boolean };
 	assert.equal(refused.isError, true);
 	assert.equal(((await rpc("resources/list")).error as { code: number }).code, -32601);
-	assert.deepEqual(traces, []); // no trace unless LOKKIT_MCP_TRACE=1
+	assert.deepEqual(threads, []); // Claude's calls name no thread
 	// stdout is protocol messages only.
 	for (const line of stdout) assert.equal(JSON.parse(line).jsonrpc, "2.0");
 	child.stdin.end();
@@ -147,32 +147,30 @@ test("the relay's error result when the app can't be reached; it writes nothing"
 	assert.deepEqual(readdirSync(base), []);
 });
 
-test("with LOKKIT_MCP_TRACE=1 the first call carries key names and UUID flags, never values", async (t) => {
-	const { path, token, traces } = await setup(t);
-	const secret = "9f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f";
-	const { rpc } = relay(t, { LOKKIT_SOCKET: path, LOKKIT_TOKEN: token, LOKKIT_MCP_TRACE: "1", CODEX_THREAD_ID: secret, MY_SESSION: "plain" });
-	await rpc("initialize", { protocolVersion: "2025-06-18", clientInfo: { name: "codex-mcp-client", version: "0.175.0" } });
-	await rpc("tools/call", { name: "list_plans", arguments: {}, _meta: { threadId: secret } });
+test("the relay forwards Codex's thread id from a call's _meta, and only a UUID", async (t) => {
+	const { path, token, threads } = await setup(t);
+	const codex = "9f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f";
+	const { rpc } = relay(t, { LOKKIT_SOCKET: path, LOKKIT_TOKEN: token });
+	await rpc("tools/call", { name: "list_plans", arguments: {}, _meta: { threadId: codex, sessionId: "8e0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d" } });
+	await rpc("tools/call", { name: "list_plans", arguments: {}, _meta: { threadId: "not-a-uuid" } });
+	await rpc("tools/call", { name: "list_plans", arguments: {}, _meta: { threadId: 7 } });
 	await rpc("tools/call", { name: "list_plans", arguments: {} });
-	assert.equal(traces.length, 1);
-	const trace = traces[0]!;
-	assert.deepEqual(trace.initialize.map((k) => k.name), ["protocolVersion", "clientInfo", "clientInfo.name", "clientInfo.version"]);
-	assert.deepEqual(trace.meta, [{ name: "threadId", uuid: true }]);
-	assert.deepEqual(trace.env, [{ name: "CODEX_THREAD_ID", uuid: true }, { name: "MY_SESSION", uuid: false }]);
-	const text = JSON.stringify(trace);
-	for (const value of [secret, "codex-mcp-client", "0.175.0", "plain", token]) assert.ok(!text.includes(value), value);
+	assert.deepEqual(threads, [[THREAD, codex]]);
 });
 
-test("the channel refuses an unknown token, invalid JSON, extra keys and a bad trace, saving nothing", async (t) => {
-	const { path, token, store, project, sessions } = await setup(t);
+test("the channel refuses an unknown token, invalid JSON, extra keys and a bad thread id, saving nothing", async (t) => {
+	const { path, token, store, project, sessions, threads } = await setup(t);
 	assert.match(errorText(await raw(path, request(newToken(), "list_plans", {}))), /doesn't know this session/);
 	assert.match(errorText(await raw(path, "{not json\n")), /not JSON/);
 	assert.match(errorText(await raw(path, request(token, "save_plan", { text: plan() }, { session: THREAD }))), /unknown key "session"/);
 	assert.match(errorText(await raw(path, `${JSON.stringify({ v: 2, token, tool: "list_plans", arguments: {} })}\n`)), /version/);
 	assert.match(errorText(await raw(path, `${JSON.stringify({ v: 1, token: "short", tool: "list_plans", arguments: {} })}\n`)), /token/);
 	assert.match(errorText(await raw(path, `${JSON.stringify({ v: 1, token, tool: "list_plans" })}\n`)), /arguments are missing/);
-	const valueInTrace = { trace: { initialize: [{ name: "a", uuid: false, value: "x" }], meta: [], env: [] } };
-	assert.match(errorText(await raw(path, request(token, "list_plans", {}, valueInTrace))), /key names only/);
+	assert.match(errorText(await raw(path, request(token, "list_plans", {}, { thread: "../x" }))), /thread id isn't a UUID/);
+	assert.match(errorText(await raw(path, request(token, "list_plans", {}, { trace: {} }))), /unknown key "trace"/);
+	// An unknown token never reaches the thread handler.
+	assert.match(errorText(await raw(path, request(newToken(), "list_plans", {}, { thread: THREAD }))), /doesn't know this session/);
+	assert.deepEqual(threads, []);
 	// A session that ended loses its token.
 	sessions.clear();
 	assert.match(errorText(await raw(path, request(token, "save_plan", { text: plan() }))), /doesn't know this session/);

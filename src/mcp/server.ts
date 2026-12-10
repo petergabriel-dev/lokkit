@@ -17,13 +17,9 @@ const UNREACHABLE = "Lokkit's app can't be reached, so nothing was saved.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Result = { content: { type: "text"; text: string }[]; isError?: true };
-type TraceKey = { name: string; uuid: boolean };
 
 const socketPath = process.env.LOKKIT_SOCKET ?? "";
 const token = process.env.LOKKIT_TOKEN ?? "";
-const tracing = process.env.LOKKIT_MCP_TRACE === "1";
-let initializeKeys: TraceKey[] = [];
-let traced = false;
 let pending = 0;
 let closing = false;
 
@@ -31,31 +27,13 @@ const log = (...args: unknown[]) => console.error("[lokkit-mcp]", ...args);
 const send = (message: Record<string, unknown>) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 const errorResult = (text: string): Result => ({ content: [{ type: "text", text }], isError: true });
 
-/** Key names, one level of nesting deep, each flagged if its value looks like a UUID. Never values. */
-function keyNames(value: unknown, prefix = ""): TraceKey[] {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return [];
-	return Object.entries(value).flatMap(([key, inner]) => {
-		const name = `${prefix}${key}`.replace(/[^\w.$:-]/g, "_").slice(0, 128);
-		const own = { name, uuid: typeof inner === "string" && UUID.test(inner) };
-		return prefix ? [own] : [own, ...keyNames(inner, `${name}.`)];
-	}).slice(0, 100);
-}
-
-function envNames(): TraceKey[] {
-	return Object.entries(process.env)
-		.filter(([name]) => /CODEX|THREAD|SESSION/i.test(name))
-		.map(([name, value]) => ({ name: name.replace(/[^\w.$:-]/g, "_").slice(0, 128), uuid: typeof value === "string" && UUID.test(value) }))
-		.slice(0, 100);
-}
-
 /** One call to the app: connect, write one line, read one line. Never rejects. */
 function forward(tool: unknown, args: unknown, meta: unknown): Promise<Result> {
 	if (!socketPath || !token) return Promise.resolve(errorResult(UNREACHABLE));
 	const request: Record<string, unknown> = { v: 1, token, tool, arguments: args ?? {} };
-	if (tracing && !traced) {
-		traced = true;
-		request.trace = { initialize: initializeKeys, meta: keyNames(meta), env: envNames() };
-	}
+	// Codex names its thread in every call's _meta (live check 9.1, M9): Lokkit keeps it so the thread can resume.
+	const thread = typeof meta === "object" && meta !== null ? (meta as { threadId?: unknown }).threadId : undefined;
+	if (typeof thread === "string" && UUID.test(thread)) request.thread = thread;
 	return new Promise((resolve) => {
 		let settled = false;
 		const chunks: Buffer[] = [];
@@ -109,7 +87,6 @@ async function handle(message: unknown): Promise<void> {
 	try {
 		switch (method) {
 			case "initialize": {
-				if (tracing) initializeKeys = keyNames(params);
 				const version = typeof params?.protocolVersion === "string" ? params.protocolVersion : "2025-06-18";
 				return void send({ id, result: { protocolVersion: version, capabilities: { tools: {} }, serverInfo: { name: "lokkit", version: "0.0.0" } } });
 			}

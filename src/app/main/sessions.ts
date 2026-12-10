@@ -3,20 +3,36 @@
 // async (the main process never blocks), and anything Lokkit can't check fails closed.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { lstat, open, readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import pty from "node-pty";
 import type { IPty } from "node-pty";
 import { newToken } from "./channel.ts";
 import {
-	buildLaunch, canSwitchToPlan, checkEscapes, checkProject, childEnv, EXPECTED_VERSIONS, launchPrompt, parseCodexServers, parseVersion, pickBin,
+	buildLaunch, canSwitchToPlan, checkEscapes, checkProject, childEnv, codexHome, EXPECTED_VERSIONS, launchPrompt, parseCodexServers, parseVersion, pickBin, UUID,
 	type Cli, type Form, type Mode, type Prompts, type SessionInfo, type SessionResult, type SystemPaths,
 } from "./policy.ts";
 
 const run = promisify(execFile);
 
+/** A session as a saved thread: what `main.ts` keeps in the store, and what `resume` takes back. */
+export interface ThreadInfo {
+	/** The Lokkit session id, kept across resumes. */
+	id: string;
+	cli: Cli;
+	mode: Mode;
+	createdAt: string;
+	lastActiveAt: string;
+	claudeSessionId?: string;
+	codexThreadId?: string;
+}
+
 export interface SessionEvents {
 	data(owner: number, id: string, data: string): void;
 	exit(owner: number, id: string, exitCode: number, signal: number | undefined): void;
+	/** Save this thread: at its first message, after Switch to Plan, when Codex names its thread, and at exit. */
+	thread(owner: number, project: string, thread: ThreadInfo): void;
 }
 
 export interface SessionOptions {
@@ -50,6 +66,9 @@ interface Session {
 	bin: string;
 	version: string | null;
 	claudeSessionId: string | undefined;
+	/** Codex's id for this session's thread, once known: from its tool calls, else its session files. */
+	codexThreadId: string | undefined;
+	createdAt: string;
 	pty: IPty | undefined;
 	exited: Promise<void>;
 	switching: boolean;
@@ -63,6 +82,8 @@ export class Sessions {
 	// One token per running CLI process, given to its relay; dropped when the process exits.
 	readonly #tokens = new Map<string, Session>();
 	readonly #closedOwners = new Set<number>();
+	// Every Codex launch time per project: a session file belongs to the last launch before it began.
+	readonly #codexLaunches = new Map<string, number[]>();
 	// Bumped when a window closes or reloads, so a start begun before that never spawns (review F4).
 	readonly #generations = new Map<number, number>();
 	#quitting = false;
@@ -82,6 +103,8 @@ export class Sessions {
 				id: randomUUID(),
 				owner, cli, mode, project, bin, version,
 				claudeSessionId: cli === "claude" ? randomUUID() : undefined,
+				codexThreadId: undefined,
+				createdAt: new Date().toISOString(),
 				pty: undefined,
 				exited: Promise.resolve(),
 				switching: false,
@@ -93,6 +116,54 @@ export class Sessions {
 		} catch (error) {
 			return { ok: false, error: message(error) };
 		}
+	}
+
+	/**
+	 * Continues a saved thread in its saved mode, keeping its id. `project` must be the owner window's
+	 * checked project, and `thread` one saved for it. A thread that's already running is refused.
+	 */
+	async resume(owner: number, project: string, thread: ThreadInfo, cols: number, rows: number): Promise<SessionResult> {
+		const { id, cli, mode } = thread;
+		if (typeof id !== "string" || !UUID.test(id) || (cli !== "claude" && cli !== "codex")) return { ok: false, error: "Lokkit can't resume that thread." };
+		if (this.#sessions.has(id)) return { ok: false, error: "That thread is already open." };
+		const saved = cli === "claude" ? thread.claudeSessionId : thread.codexThreadId;
+		if (typeof saved !== "string" || !UUID.test(saved)) {
+			return { ok: false, error: cli === "claude" ? "Lokkit didn't save this thread's Claude Code conversation, so it can't resume." : "Lokkit didn't learn this thread's Codex id, so it can't resume." };
+		}
+		const generation = this.#generation(owner);
+		const session: Session = {
+			id, owner, cli, mode, project, bin: "", version: null,
+			claudeSessionId: cli === "claude" ? saved : undefined,
+			codexThreadId: cli === "codex" ? saved : undefined,
+			createdAt: thread.createdAt,
+			pty: undefined,
+			exited: Promise.resolve(),
+			switching: false,
+			// A saved thread has a conversation, so it's saved again at exit.
+			messaged: true,
+		};
+		// Held from now on, so a second resume of this thread is refused while this one starts.
+		this.#sessions.set(id, session);
+		try {
+			const { env } = this.#options;
+			session.bin = await pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined);
+			session.version = await readVersion(session.bin, env);
+			await this.#spawn(session, mode, "resume", cols, rows, generation);
+			return { ok: true, session: info(session) };
+		} catch (error) {
+			if (this.#sessions.get(id) === session && !session.pty) this.#sessions.delete(id);
+			return { ok: false, error: message(error) };
+		}
+	}
+
+	/** Codex named the thread a session is in, through one of Lokkit's tools. The newest name wins. */
+	codexThread(id: string, threadId: string): void {
+		const session = this.#sessions.get(id);
+		if (!session || session.cli !== "codex" || typeof threadId !== "string" || !UUID.test(threadId)) return;
+		const value = threadId.toLowerCase();
+		if (session.codexThreadId === value) return;
+		session.codexThreadId = value;
+		if (session.messaged) this.#saveThread(session);
 	}
 
 	/**
@@ -127,6 +198,7 @@ export class Sessions {
 			if (this.#sessions.get(id) !== session) return { ok: false, error: "The session was closed." };
 			await this.#spawn(session, "plan", "resume", cols, rows, generation);
 			session.mode = "plan";
+			this.#saveThread(session);
 			return { ok: true, session: info(session) };
 		} catch (error) {
 			return { ok: false, error: message(error) };
@@ -140,7 +212,10 @@ export class Sessions {
 		const child = session?.pty;
 		if (!session || !child) return false;
 		child.write(data);
-		if (data.includes("\r")) session.messaged = true;
+		if (data.includes("\r") && !session.messaged) {
+			session.messaged = true;
+			this.#saveThread(session);
+		}
 		return true;
 	}
 
@@ -222,12 +297,15 @@ export class Sessions {
 			prompt: launchPrompt(prompts, session.cli, mode),
 			env,
 			claudeSessionId: session.claudeSessionId,
+			codexThreadId: session.codexThreadId,
 			codexServers,
-			mcp: { command: mcp.command, args: mcp.args, env: relayEnv(mcp.socket, token, env) },
+			mcp: { command: mcp.command, args: mcp.args, env: relayEnv(mcp.socket, token) },
 		});
 		// The tag lets close find the session's processes after they lose their parent (live check RF7).
 		const tagged = { ...launch.env, [SESSION_TAG]: session.id };
+		const launchedAt = Date.now();
 		const child = pty.spawn(launch.bin, launch.args, { name: "xterm-256color", cols, rows, cwd: launch.cwd, env: tagged });
+		if (session.cli === "codex") this.#codexLaunches.set(session.project, [...this.#codexLaunches.get(session.project) ?? [], launchedAt]);
 		let exited!: () => void;
 		session.exited = new Promise((resolve) => (exited = resolve));
 		session.pty = child;
@@ -236,10 +314,42 @@ export class Sessions {
 		child.onExit(({ exitCode, signal }) => {
 			this.#tokens.delete(token);
 			if (session.pty === child) session.pty = undefined;
-			exited();
 			// A switch ends the Discuss process on purpose; the session carries on as Plan.
-			if (!session.switching) events.exit(session.owner, session.id, exitCode, signal);
+			if (session.switching) return exited();
+			// The thread is saved before `exited` resolves, so quitting waits for it.
+			void this.#threadAtExit(session, launchedAt).finally(() => {
+				exited();
+				events.exit(session.owner, session.id, exitCode, signal);
+			});
 		});
+	}
+
+	/** Saves a thread with a conversation as its process ends. A Codex thread with no id yet looks in Codex's session files. */
+	async #threadAtExit(session: Session, launchedAt: number): Promise<void> {
+		if (!session.messaged) return;
+		if (session.cli === "codex" && !session.codexThreadId) {
+			const later = (this.#codexLaunches.get(session.project) ?? []).filter((t) => t > launchedAt);
+			const until = later.length ? Math.min(...later) : Date.now();
+			try {
+				session.codexThreadId = await findCodexThread(codexHome(this.#options.env), session.project, launchedAt, until);
+			} catch {
+				// No id: the thread is saved, and can't resume.
+			}
+		}
+		this.#saveThread(session);
+	}
+
+	#saveThread(session: Session): void {
+		const thread: ThreadInfo = {
+			id: session.id, cli: session.cli, mode: session.mode, createdAt: session.createdAt, lastActiveAt: new Date().toISOString(),
+			...(session.claudeSessionId ? { claudeSessionId: session.claudeSessionId } : {}),
+			...(session.codexThreadId ? { codexThreadId: session.codexThreadId } : {}),
+		};
+		try {
+			this.#options.events.thread(session.owner, session.project, thread);
+		} catch {
+			// Saving is main's job; a failure there never ends the session.
+		}
 	}
 
 	// SIGHUP to the session's process group, as a terminal does when its window closes; SIGKILL if it
@@ -268,13 +378,74 @@ export class Sessions {
  * The relay's environment. It runs on Electron's own Node. The token appears only in the CLI's
  * launch arguments and the relay's environment, never in the CLI's own environment.
  */
-function relayEnv(socket: string, token: string, env: Readonly<Record<string, string | undefined>>): Record<string, string> {
-	return {
-		ELECTRON_RUN_AS_NODE: "1",
-		LOKKIT_SOCKET: socket,
-		LOKKIT_TOKEN: token,
-		...(env.LOKKIT_MCP_TRACE === "1" ? { LOKKIT_MCP_TRACE: "1" } : {}),
-	};
+function relayEnv(socket: string, token: string): Record<string, string> {
+	return { ELECTRON_RUN_AS_NODE: "1", LOKKIT_SOCKET: socket, LOKKIT_TOKEN: token };
+}
+
+const DAY = 86_400_000;
+const MAX_FIRST_RECORD = 64 * 1024;
+const SESSION_FILE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
+
+/**
+ * Codex's id for the thread a launch began, from its session files (`<codexHome>/sessions/Y/M/D/*.jsonl`):
+ * the one file whose first record names this folder and a start in [from - 1 s, until), from the
+ * launch to the next Codex launch in the same folder. Sub-agents' files (whose `source` isn't a
+ * string) don't count. No match, or two, gives undefined. Only the first record is read, at most
+ * 64 KiB, and only the id is returned; nothing is stored or logged (Section 1 privacy).
+ * Codex writes the file at the first message, but its first record has the process's start time.
+ */
+export async function findCodexThread(home: string, project: string, from: number, until: number): Promise<string | undefined> {
+	const found = new Set<string>();
+	for (const dir of dayDirs(join(home, "sessions"), from)) {
+		let names: string[];
+		try {
+			names = await readdir(dir);
+		} catch {
+			continue;
+		}
+		for (const name of names) {
+			const id = SESSION_FILE.exec(name)?.[1]?.toLowerCase();
+			if (!id) continue;
+			const payload = (await firstRecord(join(dir, name), from))?.payload as Record<string, unknown> | undefined;
+			const started = typeof payload?.timestamp === "string" ? Date.parse(payload.timestamp) : NaN;
+			if (typeof payload?.id === "string" && payload.id.toLowerCase() === id && payload.cwd === project && typeof payload.source === "string"
+				&& started >= from - 1000 && started < until) found.add(id);
+		}
+	}
+	return found.size === 1 ? [...found][0] : undefined;
+}
+
+/** Codex's dated folders from the day before `from` to tomorrow, by local and UTC date, at most 9 days. */
+function dayDirs(root: string, from: number): string[] {
+	const dirs = new Set<string>();
+	const pad = (n: number) => String(n).padStart(2, "0");
+	for (let t = from - DAY; t <= Math.min(Date.now(), from + 7 * DAY) + DAY; t += DAY) {
+		const d = new Date(t);
+		dirs.add(join(root, String(d.getFullYear()), pad(d.getMonth() + 1), pad(d.getDate())));
+		dirs.add(join(root, String(d.getUTCFullYear()), pad(d.getUTCMonth() + 1), pad(d.getUTCDate())));
+	}
+	return [...dirs];
+}
+
+/** A regular file's first JSON line, if it changed since `since` and the line is at most 64 KiB. */
+async function firstRecord(file: string, since: number): Promise<{ payload?: unknown } | undefined> {
+	try {
+		const stat = await lstat(file);
+		if (!stat.isFile() || stat.mtimeMs < since) return undefined;
+		const handle = await open(file, "r");
+		try {
+			const buffer = Buffer.alloc(MAX_FIRST_RECORD + 1);
+			const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+			const end = buffer.subarray(0, bytesRead).indexOf(0x0a);
+			if (end === -1) return undefined;
+			const record = JSON.parse(buffer.subarray(0, end).toString("utf8")) as unknown;
+			return typeof record === "object" && record !== null ? record as { payload?: unknown } : undefined;
+		} finally {
+			await handle.close();
+		}
+	} catch {
+		return undefined;
+	}
 }
 
 function info(session: Session): SessionInfo {

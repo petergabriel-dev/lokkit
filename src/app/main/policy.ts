@@ -53,6 +53,8 @@ export interface LaunchInput {
 	env: Readonly<Record<string, string | undefined>>;
 	/** Claude: the conversation's UUID (--session-id to start, --resume to continue). */
 	claudeSessionId?: string;
+	/** Codex, resume only: the UUID of the Codex thread to continue (`codex resume <id>`). */
+	codexThreadId?: string;
 	/** Codex: names of the MCP servers in the user's config, each turned off. */
 	codexServers?: readonly string[];
 	/** Lokkit's MCP relay, the only MCP server either CLI gets. Its env carries the session's token. */
@@ -77,7 +79,7 @@ export interface Launch {
 	env: Record<string, string>;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Control characters other than tab and newline, and DEL: TOML basic strings can't hold them raw.
 const UNSAFE_PROMPT_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F]/;
 
@@ -140,8 +142,10 @@ function claudeArgs({ form, project, prompt, claudeSessionId, mcp }: LaunchInput
 	];
 }
 
-function codexArgs({ form, project, prompt, codexServers, mcp }: LaunchInput): string[] {
+function codexArgs({ form, project, prompt, codexServers, codexThreadId, mcp }: LaunchInput): string[] {
 	if (!Array.isArray(codexServers)) throw new Error("codexServers must be the list of configured server names");
+	// Without an id, `codex resume` opens its picker, and the user could continue any thread.
+	if (form === "resume" && (typeof codexThreadId !== "string" || !UUID.test(codexThreadId))) throw new Error("codexThreadId must be a UUID to resume a Codex thread");
 	if (codexServers.includes(MCP_SERVER)) {
 		throw new Error(`Your Codex configuration already has an MCP server named "${MCP_SERVER}", which Lokkit needs for its own. Rename or remove it to use Codex in Lokkit.`);
 	}
@@ -161,6 +165,7 @@ function codexArgs({ form, project, prompt, codexServers, mcp }: LaunchInput): s
 		...CODEX_RO_PROFILE_ARGS,
 		"-C", project,
 	);
+	if (form === "resume") args.push(codexThreadId!);
 	return args;
 }
 
@@ -170,6 +175,11 @@ export function tomlKey(name: string): string {
 		throw new Error(`can't turn off the Codex MCP server ${JSON.stringify(name)}: unsupported name; not launching`);
 	}
 	return name;
+}
+
+/** Codex's own folder: its rules, config and session files. */
+export function codexHome(env: Readonly<Record<string, string | undefined>>): string {
+	return env.CODEX_HOME || join(env.HOME || homedir(), ".codex");
 }
 
 /** The Plan prompt with the plan template appended. */
@@ -349,7 +359,7 @@ export async function checkEscapes(cli: Cli, project: string, env: Readonly<Reco
 		}
 		return;
 	}
-	const dirs = new Set([join(env.CODEX_HOME || join(home, ".codex"), "rules"), join(system.codexSystem, "rules")]);
+	const dirs = new Set([join(codexHome(env), "rules"), join(system.codexSystem, "rules")]);
 	for (const dir of await projectFolders(project)) dirs.add(join(dir, ".codex", "rules"));
 	for (const dir of dirs) {
 		for (const file of await listFiles(dir, ".rules")) {

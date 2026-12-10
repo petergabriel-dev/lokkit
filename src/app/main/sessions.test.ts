@@ -1,12 +1,13 @@
 import { strict as assert } from "node:assert";
 import { execFile, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { killGroup, Sessions } from "./sessions.ts";
+import { findCodexThread, killGroup, Sessions, type ThreadInfo } from "./sessions.ts";
 
 // Fake CLIs: print what Lokkit launched them with, then echo input until killed. `exec cat` keeps
 // the PID, so the printed PID is the process Lokkit must end.
@@ -39,6 +40,7 @@ if [ "$1" = "--version" ]; then echo "codex-cli 0.175.0"; exit 0; fi
 case "$*" in *"mcp list --json"*) [ -f "$(dirname "$0")/slow" ] && sleep 1; exec cat "$(dirname "$0")/servers.json" ;; esac
 echo "PID $$"
 echo "FIRST $1"
+for a in "$@"; do last="$a"; done; echo "LAST $last"
 echo "CLI-ENV-TOKEN \${LOKKIT_TOKEN:-none}"
 for a in "$@"; do case "$a" in mcp_servers.*.enabled=false) echo "OFF $a" ;; developer_instructions=*) echo "PROMPT \${a#developer_instructions=}" ;; mcp_servers.lokkit.env.LOKKIT_TOKEN=*) echo "TOKEN \${a#*=}" ;; esac; done
 exec cat
@@ -56,6 +58,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	}
 	const output = new Map<string, string>();
 	const exits: { owner: number; id: string; exitCode: number }[] = [];
+	const threads: { owner: number; project: string; thread: ThreadInfo }[] = [];
 	const owners = new Map<string, number>();
 	const sessions = new Sessions({
 		prompts: PROMPTS,
@@ -71,6 +74,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 				output.set(id, (output.get(id) ?? "") + data);
 			},
 			exit: (owner, id, exitCode) => exits.push({ owner, id, exitCode }),
+			thread: (owner, project, thread) => threads.push({ owner, project, thread }),
 		},
 		killGraceMs: 2000,
 		mcp: { command: process.execPath, args: ["/lokkit/out/main/mcp.js"], socket: join(dir, "run", "mcp.sock") },
@@ -87,7 +91,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		}
 		assert.fail(`no ${pattern} in output of ${id}: ${JSON.stringify(output.get(id))}`);
 	};
-	return { dir, sessions, output, exits, owners, waitFor };
+	return { dir, sessions, output, exits, owners, threads, waitFor };
 }
 
 const run = promisify(execFile);
@@ -425,7 +429,7 @@ test("invariant 1: each CLI process gets its own relay token, found by byToken u
 });
 
 test("Codex gets the relay through -c, the token stays out of the CLI's own environment, and a server named lokkit is refused", async (t) => {
-	const { dir, sessions, waitFor } = setup(t, { LOKKIT_MCP_TRACE: "1" });
+	const { dir, sessions, waitFor } = setup(t);
 	writeFileSync(join(dir, "servers.json"), '[{"name":"lokkit"}]');
 	const clash = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", ...SIZE });
 	assert.equal(clash.ok, false);
@@ -441,4 +445,156 @@ test("Codex gets the relay through -c, the token stays out of the CLI's own envi
 	await waitFor(id, /CLI-ENV-TOKEN none/);
 	await sessions.close(1, id);
 	assert.equal(sessions.byToken(token), undefined);
+});
+
+/** A Codex session file in the dated folder for `at`, as Codex writes it at the first message. */
+function codexSessionFile(home: string, { id, cwd, started, source = "cli" as unknown, at = Date.now(), pad = "" }: { id: string; cwd: string; started: number; source?: unknown; at?: number; pad?: string }): string {
+	const d = new Date(at);
+	const two = (n: number) => String(n).padStart(2, "0");
+	const dir = join(home, "sessions", String(d.getFullYear()), two(d.getMonth() + 1), two(d.getDate()));
+	mkdirSync(dir, { recursive: true });
+	const file = join(dir, `rollout-${d.toISOString().slice(0, 19).replace(/:/g, "-")}-${id}.jsonl`);
+	const first = { timestamp: new Date(at).toISOString(), type: "session_meta", payload: { id, timestamp: new Date(started).toISOString(), cwd, source, base_instructions: pad } };
+	writeFileSync(file, `${JSON.stringify(first)}\n{"type":"event_msg"}\n`);
+	return file;
+}
+
+test("a thread is saved at its first message, after Switch to Plan and at exit, with the same id", async (t) => {
+	const { sessions, waitFor, threads } = setup(t);
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(result.ok, JSON.stringify(result));
+	const { id } = result.session;
+	const claudeSessionId = (await waitFor(id, /START ([0-9a-f-]{36})/))[1];
+	sessions.write(1, id, "typing");
+	assert.equal(threads.length, 0, "no thread before the first Enter");
+	sessions.write(1, id, "\r");
+	sessions.write(1, id, "more\r");
+	assert.equal(threads.length, 1, "once at the first message");
+	const first = threads[0]!;
+	assert.equal(first.owner, 1);
+	assert.equal(first.project, PROJECT);
+	assert.deepEqual(Object.keys(first.thread).sort(), ["claudeSessionId", "cli", "createdAt", "id", "lastActiveAt", "mode"]);
+	assert.deepEqual({ ...first.thread, createdAt: "", lastActiveAt: "" }, { id, cli: "claude", mode: "discuss", createdAt: "", lastActiveAt: "", claudeSessionId });
+	assert.ok(Date.parse(first.thread.lastActiveAt) >= Date.parse(first.thread.createdAt));
+
+	assert.ok((await sessions.switchToPlan(1, id, 80, 24)).ok);
+	assert.equal(threads.length, 2);
+	assert.equal(threads[1]!.thread.mode, "plan");
+	await sessions.close(1, id);
+	assert.equal(threads.length, 3);
+	assert.deepEqual([threads[2]!.thread.id, threads[2]!.thread.mode, threads[2]!.thread.createdAt, threads[2]!.thread.claudeSessionId], [id, "plan", first.thread.createdAt, claudeSessionId]);
+
+	// A session closed before its first message saves no thread.
+	const silent = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan", ...SIZE });
+	assert.ok(silent.ok);
+	await waitFor(silent.session.id, /PID/);
+	await sessions.close(1, silent.session.id);
+	assert.equal(threads.length, 3);
+});
+
+test("resume continues a saved Claude thread in its mode with its ids, and refuses one already running", async (t) => {
+	const { sessions, waitFor, threads } = setup(t);
+	const thread: ThreadInfo = { id: randomUUID(), cli: "claude", mode: "plan", createdAt: "2026-12-01T10:00:00.000Z", lastActiveAt: "2026-12-01T11:00:00.000Z", claudeSessionId: randomUUID() };
+	const result = await sessions.resume(1, PROJECT, thread, 80, 24);
+	assert.ok(result.ok, JSON.stringify(result));
+	assert.equal(result.session.id, thread.id, "the thread keeps its id");
+	assert.equal(result.session.mode, "plan");
+	await waitFor(thread.id, new RegExp(`RESUME ${thread.claudeSessionId}`));
+	await waitFor(thread.id, /PROMPT PLAN-PROMPT/);
+	for (const owner of [1, 2]) assert.deepEqual(await sessions.resume(owner, PROJECT, thread, 80, 24), { ok: false, error: "That thread is already open." });
+
+	await sessions.close(1, thread.id);
+	const saved = threads.at(-1)!.thread;
+	assert.deepEqual([saved.id, saved.mode, saved.createdAt, saved.claudeSessionId], [thread.id, "plan", thread.createdAt, thread.claudeSessionId]);
+	assert.ok(saved.lastActiveAt > thread.lastActiveAt);
+
+	const refused = async (bad: Partial<ThreadInfo>, error: RegExp) => {
+		const r = await sessions.resume(1, PROJECT, { ...thread, ...bad } as ThreadInfo, 80, 24);
+		assert.ok(!r.ok && error.test(r.error), JSON.stringify(r));
+	};
+	await refused({ claudeSessionId: undefined }, /didn't save this thread's Claude Code conversation/);
+	await refused({ id: "../../x" }, /can't resume that thread/);
+	await refused({ cli: "gemini" as never }, /can't resume that thread/);
+	await refused({ mode: "build" as never }, /Discuss and Plan only/);
+	assert.equal(sessions.size, 0, "a refused resume holds nothing");
+});
+
+test("Codex: the id its tool calls give is saved, and resume passes it to codex resume", async (t) => {
+	const { dir, sessions, waitFor, threads } = setup(t);
+	writeFileSync(join(dir, "servers.json"), "[]");
+	const started = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", ...SIZE });
+	assert.ok(started.ok, JSON.stringify(started));
+	const { id } = started.session;
+	await waitFor(id, /PID/);
+	sessions.write(1, id, "\r");
+	assert.equal(threads.at(-1)!.thread.codexThreadId, undefined);
+	const codexId = randomUUID();
+	sessions.codexThread(id, "not-a-uuid");
+	sessions.codexThread(id, codexId);
+	sessions.codexThread(id, codexId);
+	assert.equal(threads.length, 2, "saved once when Codex names the thread");
+	assert.equal(threads[1]!.thread.codexThreadId, codexId);
+	await sessions.close(1, id);
+	assert.equal(threads.at(-1)!.thread.codexThreadId, codexId);
+
+	// A Claude session never takes a Codex id.
+	const claude = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan", ...SIZE });
+	assert.ok(claude.ok);
+	sessions.write(1, claude.session.id, "\r");
+	sessions.codexThread(claude.session.id, codexId);
+	assert.equal(threads.at(-1)!.thread.codexThreadId, undefined);
+	await sessions.close(1, claude.session.id);
+
+	const saved = threads.find((e) => e.thread.id === id)!.thread;
+	const resumed = await sessions.resume(1, PROJECT, { ...saved, codexThreadId: codexId }, 80, 24);
+	assert.ok(resumed.ok, JSON.stringify(resumed));
+	await waitFor(id, /FIRST resume/);
+	await waitFor(id, new RegExp(`LAST ${codexId}`));
+	await sessions.close(1, id);
+	const without = await sessions.resume(1, PROJECT, { ...saved, codexThreadId: undefined }, 80, 24);
+	assert.deepEqual(without, { ok: false, error: "Lokkit didn't learn this thread's Codex id, so it can't resume." });
+});
+
+test("Codex: with no id from its tools, the exit finds it in Codex's session files", async (t) => {
+	const { dir, sessions, waitFor, threads } = setup(t);
+	writeFileSync(join(dir, "servers.json"), "[]");
+	const result = await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss", ...SIZE });
+	assert.ok(result.ok, JSON.stringify(result));
+	const { id } = result.session;
+	await waitFor(id, /PID/);
+	sessions.write(1, id, "\r");
+	const codexId = randomUUID();
+	codexSessionFile(join(dir, "codex-home"), { id: codexId, cwd: PROJECT, started: Date.now() });
+	await sessions.close(1, id);
+	assert.equal(threads.at(-1)!.thread.codexThreadId, codexId);
+});
+
+test("findCodexThread: one file of this folder begun in the launch's window, read no further than its first record", async (t) => {
+	const home = mkdtempSync(join(tmpdir(), "lokkit-codex-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const project = "/Users/someone/project";
+	const from = Date.now() - 60_000;
+	const until = Date.now() - 10_000;
+	assert.equal(await findCodexThread(join(home, "missing"), project, from, until), undefined);
+
+	const mine = randomUUID();
+	codexSessionFile(home, { id: mine, cwd: project, started: from + 1500 });
+	// Not this launch's: a sub-agent, another folder, an older thread written to again, the next launch's.
+	codexSessionFile(home, { id: randomUUID(), cwd: project, started: from + 3000, source: { subagent: { thread_spawn: {} } } });
+	codexSessionFile(home, { id: randomUUID(), cwd: "/Users/someone/other", started: from + 2000 });
+	codexSessionFile(home, { id: randomUUID(), cwd: project, started: from - 3_600_000 });
+	codexSessionFile(home, { id: randomUUID(), cwd: project, started: until });
+	// A first record over 64 KiB isn't read; nor is a file untouched since the launch.
+	codexSessionFile(home, { id: randomUUID(), cwd: project, started: from + 2000, pad: "x".repeat(70 * 1024) });
+	const stale = codexSessionFile(home, { id: randomUUID(), cwd: project, started: from + 2000 });
+	utimesSync(stale, new Date(from - 120_000), new Date(from - 120_000));
+	// A file name that doesn't carry the record's id.
+	const other = codexSessionFile(home, { id: randomUUID(), cwd: project, started: from + 2000 });
+	writeFileSync(other.replace(/[0-9a-f-]{36}\.jsonl$/, `${randomUUID()}.jsonl`), JSON.stringify({ payload: { id: randomUUID(), cwd: project, source: "cli", timestamp: new Date(from + 2000).toISOString() } }) + "\n");
+	rmSync(other);
+	assert.equal(await findCodexThread(home, project, from, until), mine);
+
+	// Two in the window: Lokkit can't tell which, so neither.
+	codexSessionFile(home, { id: randomUUID(), cwd: project, started: from + 5000 });
+	assert.equal(await findCodexThread(home, project, from, until), undefined);
 });

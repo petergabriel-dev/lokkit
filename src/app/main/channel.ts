@@ -19,31 +19,19 @@ export const MAX_SOCKET_PATH = 100;
 
 const TOKEN = /^[0-9a-f]{64}$/;
 const TOOL = /^[a-z_]{1,64}$/;
-const TRACE_NAME = /^[\w.$:-]{1,128}$/;
-const MAX_TRACE_ENTRIES = 100;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A per-launch token for one session: 32 random bytes, as hex. */
 export function newToken(): string {
 	return randomBytes(32).toString("hex");
 }
 
-/** Key names only, never values, from a relay run with LOKKIT_MCP_TRACE=1. */
-export interface TraceKey {
-	name: string;
-	/** The value looked like a UUID. */
-	uuid: boolean;
-}
-export interface Trace {
-	initialize: TraceKey[];
-	meta: TraceKey[];
-	env: TraceKey[];
-}
-
 export interface ChannelHandlers<S> {
 	/** The session a token was issued to; undefined once it's unknown or ended. */
 	session(token: string): S | undefined;
 	call(session: S, tool: string, args: unknown): Promise<ToolResult>;
-	trace?(session: S, trace: Trace): void;
+	/** Codex named the thread the session is in (its tool calls carry it), before the call runs. */
+	thread?(session: S, id: string): void;
 }
 
 const refusal = (text: string): ToolResult => ({ content: [{ type: "text", text }], isError: true });
@@ -162,8 +150,8 @@ export class Channel<S> {
 		if (typeof parsed === "string") return refusal(`Lokkit refused the request: ${parsed}`);
 		const session = this.#handlers.session(parsed.token);
 		if (session === undefined) return refusal("Lokkit doesn't know this session (it may have ended), so nothing was saved. Start a new session in Lokkit.");
-		if (parsed.trace) this.#handlers.trace?.(session, parsed.trace);
 		try {
+			if (parsed.thread) this.#handlers.thread?.(session, parsed.thread);
 			return await this.#handlers.call(session, parsed.tool, parsed.arguments);
 		} catch (error) {
 			return refusal(`Lokkit couldn't do that: ${error instanceof Error ? error.message : String(error)}`);
@@ -175,45 +163,24 @@ interface Request {
 	token: string;
 	tool: string;
 	arguments: unknown;
-	trace?: Trace;
+	/** Codex's thread id, from the call's _meta. */
+	thread?: string;
 }
 
 /** The request, or why it's refused. Exact keys only. */
 export function parseRequest(value: unknown): Request | string {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return "it isn't an object.";
 	const keys = Object.keys(value);
-	const extra = keys.filter((k) => !["v", "token", "tool", "arguments", "trace"].includes(k));
+	const extra = keys.filter((k) => !["v", "token", "tool", "arguments", "thread"].includes(k));
 	if (extra.length) return `unknown key ${extra.map((k) => JSON.stringify(k)).join(", ")}.`;
-	const { v, token, tool, arguments: args, trace } = value as Record<string, unknown>;
+	const { v, token, tool, arguments: args, thread } = value as Record<string, unknown>;
 	if (v !== 1) return "unknown protocol version.";
 	if (typeof token !== "string" || !TOKEN.test(token)) return "the token is missing or malformed.";
 	if (typeof tool !== "string" || !TOOL.test(tool)) return "the tool name is missing or malformed.";
 	if (!Object.hasOwn(value, "arguments")) return "arguments are missing.";
-	if (trace === undefined) return { token, tool, arguments: args };
-	const parsedTrace = parseTrace(trace);
-	if (!parsedTrace) return "the trace isn't key names only.";
-	return { token, tool, arguments: args, trace: parsedTrace };
-}
-
-function parseTrace(value: unknown): Trace | undefined {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-	const keys = Object.keys(value).sort().join(",");
-	if (keys !== "env,initialize,meta") return undefined;
-	const lists = value as Record<string, unknown>;
-	const out: Partial<Trace> = {};
-	for (const name of ["initialize", "meta", "env"] as const) {
-		const list = lists[name];
-		if (!Array.isArray(list) || list.length > MAX_TRACE_ENTRIES) return undefined;
-		const entries: TraceKey[] = [];
-		for (const entry of list) {
-			if (typeof entry !== "object" || entry === null || Object.keys(entry).sort().join(",") !== "name,uuid") return undefined;
-			const { name: key, uuid } = entry as Record<string, unknown>;
-			if (typeof key !== "string" || !TRACE_NAME.test(key) || typeof uuid !== "boolean") return undefined;
-			entries.push({ name: key, uuid });
-		}
-		out[name] = entries;
-	}
-	return out as Trace;
+	if (thread === undefined) return { token, tool, arguments: args };
+	if (typeof thread !== "string" || !UUID.test(thread)) return "the thread id isn't a UUID.";
+	return { token, tool, arguments: args, thread };
 }
 
 function line(result: ToolResult): string {

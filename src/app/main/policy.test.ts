@@ -22,6 +22,8 @@ const FORMS: Form[] = ["start", "resume"];
 const TOKEN = "ab".repeat(32);
 const MCP = { command: "/Applications/Lokkit.app/Contents/MacOS/Lokkit", args: ["/Applications/Lokkit.app/out/main/mcp.js"], env: { ELECTRON_RUN_AS_NODE: "1", LOKKIT_SOCKET: "/Users/someone/Library/Application Support/Lokkit/run/mcp.sock", LOKKIT_TOKEN: TOKEN } };
 
+const CODEX_THREAD = "0b5c6d7e-8f90-4a1b-9c2d-3e4f5a6b7c8d";
+
 function input(cli: Cli, mode: Mode, form: Form, extra: Partial<LaunchInput> = {}): LaunchInput {
 	return {
 		cli, mode, form,
@@ -30,6 +32,7 @@ function input(cli: Cli, mode: Mode, form: Form, extra: Partial<LaunchInput> = {
 		prompt: mode === "discuss" ? DISCUSS : PLAN,
 		env: { PATH: "/usr/bin", HOME: "/Users/someone" },
 		claudeSessionId: UUID,
+		codexThreadId: CODEX_THREAD,
 		codexServers: ["github", "my-server_2"],
 		mcp: MCP,
 		...extra,
@@ -91,7 +94,7 @@ test("invariant 2: every Codex Discuss and Plan launch carries the lokkit_ro pro
 		assert.ok(!args.includes("--sandbox") && !args.includes("-s"), "--sandbox must never be passed");
 		assert.ok(!joined.includes("workspace-write") && !joined.includes("danger-full-access"));
 		assert.equal(after(args, "-a"), "never");
-		assert.deepEqual(args.slice(-2), ["-C", REPO]);
+		assert.deepEqual(args.slice(form === "resume" ? -3 : -2).slice(0, 2), ["-C", REPO]);
 		assert.ok(args.includes("mcp_servers.github.enabled=false"));
 		assert.ok(args.includes("mcp_servers.my-server_2.enabled=false"));
 		// Lokkit's relay, inline, and nothing else enabled.
@@ -133,7 +136,7 @@ test("invariant 6: no launch runs headlessly or bypasses permissions", () => {
 	}
 });
 
-test("resume keeps the same limits: only the session flag, the prompt and Codex's subcommand differ", () => {
+test("resume keeps the same limits: only the session flag, the prompt, and Codex's subcommand and thread id differ", () => {
 	const claudeStart = buildLaunch(input("claude", "discuss", "start")).args;
 	const claudeResume = buildLaunch(input("claude", "plan", "resume")).args;
 	const normalize = (args: string[]) => args.map((a, i) => (args[i - 1] === "--append-system-prompt" ? "<prompt>" : a));
@@ -145,7 +148,13 @@ test("resume keeps the same limits: only the session flag, the prompt and Codex'
 	const codexResume = buildLaunch(input("codex", "plan", "resume")).args;
 	const strip = (args: string[]) => args.map((a) => (a.startsWith("developer_instructions=") ? "<prompt>" : a));
 	assert.equal(codexResume[0], "resume");
-	assert.deepEqual(strip(codexStart), strip(codexResume.slice(1)));
+	assert.equal(codexResume.at(-1), CODEX_THREAD);
+	assert.deepEqual(strip(codexStart), strip(codexResume.slice(1, -1)));
+	// Without an id, `codex resume` opens its picker, where the user could pick any thread.
+	for (const codexThreadId of [undefined, "", "not-a-uuid", "--last"]) {
+		assert.throws(() => buildLaunch(input("codex", "plan", "resume", { codexThreadId })), /codexThreadId must be a UUID/);
+	}
+	assert.ok(!buildLaunch(input("codex", "plan", "start")).args.includes(CODEX_THREAD), "a start names no thread");
 });
 
 test("Build and unknown values can't be launched", () => {
