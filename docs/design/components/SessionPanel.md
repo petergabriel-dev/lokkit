@@ -78,3 +78,33 @@ The centre of the window for a selected thread that isn't running. Frozen in the
 - **Motion:** none.
 - **Accessibility:** `main` with an `aria-label` of the thread's title.
 - **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.
+
+## Build session and paused Build
+
+A Build session's header and actions, in `SessionPanel` and `PastThreadPanel`. Frozen in the M4a plan, task 20 (2026-12-10).
+
+- **File path:** `src/app/renderer/SessionPanel.tsx` (`SessionPanel` and `PastThreadPanel`).
+- **Base component:** reuse both.
+- **Design delta:** not a redesign.
+- **Props/types:** `mode` accepts `"build"`; adds `build?: { id; done; total; ready; needsUser?; pendingChange?; setup?; status }`, `onStop(id)`, `onReview(buildId)` and `onDiscard(buildId)`.
+- **Variants:**
+  - Build live.
+  - Build paused (`PastThreadPanel`).
+  - Build merged or discarded (`PastThreadPanel`, no actions).
+- **States:**
+  - **Default:** the header reads "Claude Code 2.1.341 · Build · can change only its worktree · 2/7". The limits text comes from `MODE_LIMITS` for all modes, so Discuss and Plan still read "read-only: can't change the project".
+  - **Needs you:** a line under the header, "Needs you: <reason>", in the warning tokens with `role="status"`.
+  - **Setup warning:** a line, "Setup command failed (exit 1). See Review."
+  - **Ready:** "Ready to review".
+  - **Hover, focus-visible and active:** as `.button`.
+  - **Disabled:** the buttons while starting.
+  - **Loading:** "starting…" and "Resuming…" with `aria-busy`.
+  - **Error:** with `role="alert"`.
+  - **Empty:** none.
+- **Buttons:** the live header has Review and Stop Build. A paused Build has Resume, Review and Discard Build. There's no Switch to Plan in Build.
+- **Tokens:** those of `SessionPanel`, plus `--color-mode-build`.
+- **Layout per breakpoint:** the column is unchanged. The needs-you and setup lines sit where the version warning does.
+- **Motion:** none beyond the existing warning fade.
+- **Accessibility:** status goes through the existing `aria-live="polite"` region. Lokkit still writes nothing into a running terminal.
+- **Agent text** (invariant 10): the reason and the setup text go through `plain()` and React escaping.
+- **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.

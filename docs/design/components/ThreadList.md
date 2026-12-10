@@ -36,3 +36,27 @@ The project's threads, live and past, in the window's left column. Frozen in the
   - ⌘W closes the selected live thread; F6 focuses the list.
 - **Behaviour:** live sessions and saved threads merge by id, so a resumed thread shows once. Closing a live thread keeps its saved row.
 - **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.
+
+## Build rows
+
+A Build thread's row: its mode, progress and state. Frozen in the M4a plan, task 18 (2026-12-10).
+
+- **File path:** `src/app/renderer/ThreadList.tsx`, `labels.ts` and `app.css`.
+- **Base component:** reuse ThreadList.
+- **Design delta:** not a redesign; one new mode colour.
+- **Props/types:** `ThreadRow.mode` accepts `"build"`; a new optional `build: { done; total; ready; needsUser?; status }`.
+- **Variants:** Build row, live or paused.
+- **States:**
+  - **Default:** "Claude Code · Build · 2/7".
+  - **Ready:** " · ready to review".
+  - **Needs you:** " · needs you", in the warning tokens.
+  - **Paused:** " · paused".
+  - **Merged:** " · merged".
+  - **Discarded:** " · discarded".
+  - **Hover, focus-visible, active and selected:** as today.
+  - **Loading, empty and error:** none of its own.
+- **Tokens:** `--color-mode-build`, `--color-warning-bg`, `--color-warning-text`, and those already used.
+- **Layout per breakpoint:** unchanged, 28 px rows. The title attribute carries the full label and the needs-you reason.
+- **Motion:** none.
+- **Accessibility:** the state is words, never colour alone; the row's accessible name includes it; keyboard as today.
+- **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.

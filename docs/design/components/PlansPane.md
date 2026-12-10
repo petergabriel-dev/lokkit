@@ -43,3 +43,31 @@ Saved plans, their tasks and lineage, and discussion notes, in the window's righ
   - **Focus** (M3 findings F8, F9, 2026-12-10): opening a plan from the list, "Based on" or "Replaced by" focuses "← Plans". Moving between tabs keeps focus on the tab. "← Plans" returns focus to the closed plan's row, or to the first item in the list if that row is gone.
 - **Agent text** (invariant 10): plan text, titles and notes render as text only; nothing in them is a link.
 - **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.
+
+## Build controls and progress
+
+Approve Build on a draft, and real task progress on every plan. Frozen in the M4a plan, task 19 (2026-12-10).
+
+- **File path:** `src/app/renderer/PlansPane.tsx`.
+- **Base component:** reuse PlansPane.
+- **Design delta:** not a redesign.
+- **Props/types:** adds `builds`, `onApprove(planId)`, `busy?: planId` and `error?`.
+- **Variants:**
+  - Draft.
+  - Draft with a Build request: "Build requested · Codex".
+  - Active: "Building · 2/7".
+  - Completed: "Built · merged <date>".
+  - Cleared.
+- **States:**
+  - **Default.**
+  - **Hover, focus-visible and active:** as `.button`.
+  - **Disabled:** Approve while busy, or when the plan has no tasks; Clear on an active or completed plan.
+  - **Loading:** "Starting…" with `aria-busy`, which also covers the setup command.
+  - **Empty:** as today.
+  - **Error:** the refusal, with `role="alert"`.
+- **Tokens:** existing, plus `--color-mode-build` for the progress text.
+- **Layout per breakpoint:** Approve Build is the first button in the plan's detail. The task list shows a check mark and the short commit for done tasks. Widths are unchanged. The plans list's "0/7 tasks" becomes the plan's real progress.
+- **Motion:** none.
+- **Accessibility:** native buttons; progress as text, "2 of 7 tasks done"; done tasks marked in words for screen readers.
+- **Behaviour:** Approve only sends the request. The confirmation is the main process's dialog ([invariant 10](../../engineering/invariants.md)).
+- **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.
