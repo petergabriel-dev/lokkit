@@ -13,6 +13,7 @@ readWhen: launching an agent; touching agent auth or credentials; considering he
 - Every Lokkit user, including its author, runs their own installed Claude Code and Codex inside Lokkit and signs in with their own account or subscription.
 - Lokkit never offers, handles or stores an agent login.
 - Lokkit launches the CLIs interactively, and the person types into them. It never drives an agent headlessly, for example with `claude -p`.
+  - *Amended (M4a, user, 2026-12-10):* when the user clicks Approve, Resume or Request changes on a Build, Lokkit starts the CLI interactively with one fixed first message as its startup argument, so the Build starts without typing ([ADR-0016](ADR-0016-builds-run-straight-through-review-at-merge.md)). This isn't headless driving: the session is the same interactive terminal, the user sees the message and can type at any time, and Lokkit sends nothing after launch. The message is fixed Lokkit text, never agent-written or free text.
 - Lokkit doesn't use the Claude Agent SDK. Anthropic's approval for subscription use in a third-party app is not sought.
 - Codex runs as its own CLI in a terminal panel. There is no Codex app-server integration in v1.
 
@@ -45,6 +46,7 @@ Code:
 - Good: no agent credentials pass through Lokkit.
 - Good: Lokkit works with whatever plan each user already has.
 - Bad/risk: Lokkit can't script or automate agent turns. Every turn is typed by a person in the terminal.
+  - *M4a (2026-12-10):* the one exception is a Build launch's fixed first message, which follows a click of the user's.
 - Bad/risk: the policy reading hasn't been reviewed by a lawyer. Re-check Anthropic's and OpenAI's terms, and get legal review, before distributing Lokkit to others.
 - Bad/risk: `CLAUDE_CONFIG_DIR` keys Claude's login to that directory, so a separate test setup needs its own login.
 

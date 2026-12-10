@@ -16,10 +16,29 @@ readWhen: changing Build approval, worktrees, branches, merging or parallel Buil
 - One writer per worktree. Several Builds can run at once, each in its own worktree.
 - At the end of the plan, the user reviews the branch and merges it from Lokkit. Conflicts surface at merge.
 
+**Amended for M4a (user, 2026-12-10; the points marked "assistant default" were accepted with the M4a plan):**
+
+- **Where worktrees live:** `~/.lokkit/worktrees/<project key>/<build id>`, with `<project key>` the key of the project's state folder ([ADR-0014](ADR-0014-state-in-app-data-reached-over-unix-socket.md)). The path has no spaces, sits outside the project and outside temp folders, and has the shape M0 verified.
+- **Branch:** `lokkit/<build id>` (assistant default), created from the main checkout's HEAD at approval. The branch the main checkout is on at that moment is the Build's base branch. A detached HEAD refuses the Build. Uncommitted changes in the main checkout aren't in the Build, and the confirmation says so.
+- **Which CLI:** the planner thread's CLI by default. The user can name the other in the conversation, and the agent passes it when it requests the Build ([ADR-0006](ADR-0006-plans-tracker-and-mcp-plan-tools.md)). The approval confirmation shows the CLI.
+- **Setup command** (roadmap row 23, brought forward from M6):
+  - one command per project, set in Lokkit's UI and confirmed in the main process, stored only in Lokkit's app data, never in the repository, so no agent can change it;
+  - run after each Build worktree is created, in the worktree and outside any sandbox, with `LOKKIT_PROJECT` (the main checkout) and `LOKKIT_WORKTREE` set; an empty command runs nothing;
+  - a command that fails, or runs past 10 minutes, doesn't stop the Build: the Build shows a warning and the end of the command's output (assistant default).
+- **Pause and resume:** Stop Build, closing the Build's thread and quitting all pause it. The worktree, branch, commits and approval stay, and Resume continues the same conversation in the worktree. If that conversation can't be resumed, a fresh one starts in the same worktree and reads the tracker from Lokkit (assistant default).
+- **Discard** is a separate action, confirmed in the main process. It removes the worktree and the branch, and the plan becomes a draft again.
+- **Merge:**
+  - Lokkit fast-forwards the base branch when it hasn't moved. Otherwise the confirmation says so, and Lokkit makes a merge commit.
+  - A merge that would conflict is refused before anything changes, with the conflicting files listed.
+  - A merge is also refused when the main checkout isn't on the base branch or has uncommitted tracked changes (assistant default), when the worktree has uncommitted changes, or when the Build branch has moved since the review was shown ([ADR-0016](ADR-0016-builds-run-straight-through-review-at-merge.md)).
+  - After a merge, Lokkit rebuilds the generated docs files ([ADR-0009](ADR-0009-engineering-docs-module-and-cli.md)) and removes the worktree and the branch.
+- **One Build per plan at a time.** Approving sets the plan to active; merging sets it to completed.
+
 ## Why
 
 - The one-writer-per-project rule existed because every agent shared one checkout. Separate worktrees remove that risk. The user: "Yes, I agree with the one per worktree" (`docs/interview-own-t3-code.md`, Working decisions).
 - The worktree, the per-task review ([ADR-0005](ADR-0005-lokkit-commits-after-per-task-review.md)) and the user-owned merge already contain the risk the 4-hour lease limited, so the timer was dropped (same source).
+  - *M4a (2026-12-10):* the per-task review was replaced by the review at merge ([ADR-0016](ADR-0016-builds-run-straight-through-review-at-merge.md)). The worktree and the user-owned merge still contain that risk.
 - With no lease files there's nothing for an agent to forge or restore, so the 2026-12-08 lease-integrity question no longer applies.
 - A fresh session in the worktree is how the unmodified CLI gets its Build limits ([ADR-0003](ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md)). Continuing the planning conversation across directories with `--resume` is unverified and not needed.
 
@@ -40,10 +59,13 @@ Code:
 - Good: several plans can build in parallel.
 - Good: Build writes never touch the main checkout until the user merges.
 - Bad/risk: a new worktree lacks dependencies and untracked files such as `.env`.
+  - *M4a (2026-12-10):* the setup command is the way to install or copy them.
+- Bad/risk (M4a, 2026-12-10): the setup command runs outside any sandbox, as the user. It's the user's own command, kept where agents can't write.
+- Bad/risk (M4a, 2026-12-10): from `~/.lokkit/worktrees`, relative paths to folders beside the project (`../other-repo`) don't resolve.
 - Bad/risk: the Build session gets the saved plan, not the planning conversation.
 - Bad/risk: parallel Builds can conflict at merge.
 
-**Deferred** (provisional, no ADR yet): a cap of 3 parallel Builds per project; an optional per-project setup command run when a Build worktree is created, for example to install dependencies or copy `.env`.
+**Deferred** (provisional, no ADR yet): a cap of 3 parallel Builds per project. *M4a (2026-12-10):* the per-project setup command is no longer deferred; see the amendment above.
 
 ## Read when
 

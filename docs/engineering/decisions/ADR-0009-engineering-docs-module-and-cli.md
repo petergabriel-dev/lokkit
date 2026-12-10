@@ -16,8 +16,10 @@ readWhen: changing docs init, check or update; the ADR index or pointer blocks; 
   - Lokkit rebuilds the ADR index and the `AGENTS.md`/`CLAUDE.md` pointer blocks when it prepares each task's review, so they're part of the diff the user reviews. What Lokkit then commits is set by [ADR-0005](ADR-0005-lokkit-commits-after-per-task-review.md).
   - It rebuilds them again after merges.
   - A merge that conflicts only in generated files is resolved by rebuilding them. When other files also conflict, the user resolves those, then Lokkit rebuilds.
+  - *Amended (M4a, 2026-12-10):* there's no per-task review any more ([ADR-0016](ADR-0016-builds-run-straight-through-review-at-merge.md)). Lokkit rebuilds the generated files when it commits each task at the agent's done signal, so they're in that task's commit and in the branch the user reviews at merge. After a merge it rebuilds them in the main checkout and, if anything changed, commits only those generated files on the base branch (assistant default, accepted with the M4a plan). In M4a every conflicting merge is refused; resolving generated-file conflicts by rebuilding stays in M6.
 - **Check:**
   - It runs at each task's review and on demand, shows warnings in the review panel, and never blocks a commit.
+  - *Amended (M4a, 2026-12-10):* it runs when the merge review is opened, on the Build's worktree, and its findings show in the review. It never blocks a commit or a merge.
   - **It never writes** (user, 2026-12-09). Every write, pointer-block repair included, goes through update.
   - **Errors:**
     - `id`, `title`, `status` and `date` present; `status` one of Proposed, Active, Superseded or Deprecated; `id` matching `ADR-NNNN`, with four or more digits as `pi-docs` accepts ([ADR-0010](ADR-0010-pi-docs-compatible-format.md)); no duplicate IDs.
@@ -52,6 +54,7 @@ Milestones are in the [roadmap](../../roadmap.md).
 
 - Rebuilding in Lokkit doesn't depend on the agent remembering. In `pi-extensions` the Build prompt asks the agent to regenerate the index, and its ADR-0016 records that "Hidden model extraction/tool compliance proved unreliable" (`~/Documents/Projects/pi-extensions/docs/engineering/decisions/ADR-0016-memory-engineering-docs-and-personal-memory.md`).
 - Lokkit already commits every task ([ADR-0005](ADR-0005-lokkit-commits-after-per-task-review.md)), so rebuilding at review keeps the generated files inside the reviewed diff.
+  - *M4a (2026-12-10):* Lokkit still commits every task ([ADR-0016](ADR-0016-builds-run-straight-through-review-at-merge.md)), so rebuilding at each commit keeps the generated files inside the branch the user reviews.
 - Keeping project writes out of the MCP server protects invariants 1 and 2, and keeps it to plan tools ([ADR-0006](ADR-0006-plans-tracker-and-mcp-plan-tools.md)).
 - A docs-only CLI has no route to approval or commits (invariant 1), and gives CI and agents the same check the app runs.
 - A duplicate ID needs two parallel Builds that each add an ADR before either merges. Renumbering would rewrite the filename, `id`, heading and links in content the user already reviewed, and a "next number" command can't see other worktrees.
@@ -68,6 +71,7 @@ Docs:
 
 - `docs/engineering/architecture.md`
 - `docs/engineering/decisions/ADR-0005-lokkit-commits-after-per-task-review.md`
+- `docs/engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md`
 - `docs/engineering/decisions/ADR-0007-workflow-content-and-skills.md`
 - `docs/Overview.md`
 
@@ -83,6 +87,7 @@ Code:
 - Good: CI and agents get the same check the app runs.
 - Good: the MCP server stays limited to plan tools.
 - Bad/risk: Lokkit writes generated files in the Build worktree while the agent may still be running. ADR-0005's match check keeps those writes from reaching a commit unreviewed.
+  - *M4a (2026-12-10):* the check is now at merge: Lokkit merges only the commit the review showed ([ADR-0016](ADR-0016-builds-run-straight-through-review-at-merge.md)). Lokkit's docs writes into a worktree refuse a target whose folder resolves outside it, since the agent controls the worktree's contents.
 - Good: M0 ran a stub of the CLI under both agents' sandboxes, in every mode.
 - Bad/risk: duplicate ADR numbers are left for the user to fix.
 
