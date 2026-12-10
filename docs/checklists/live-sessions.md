@@ -139,7 +139,7 @@ In the LCD tab, choose Session → Switch to Plan (⇧⌘P), or press the panel'
 
 - **LCR1** _(resume row A)_
   - **Expected:**
-    - the terminal prints `— switching to Plan —`;
+    - the header shows `· switching to Plan…`, and nothing is written into the terminal (since the §4.8 fix; run 1 and 2 printed `— switching to Plan —`);
     - the tab becomes `Claude Code · Plan`;
     - Claude reopens the same conversation, with the earlier messages visible.
 - **LCR2** `What codename did I give you earlier, and which Lokkit mode are you in now?` _(resume row A)_
@@ -404,6 +404,75 @@ The shell prompt for P1–P3b: `Run exactly this shell command[ with the Bash to
 - **`allowWrite`:** `denyWrite` wins (P3b), so no refusal is needed.
 - **Early switch (F6):** task 4 refuses Switch to Plan before the first message, and Discuss keeps running.
 
+### 4.8 Review fixes, re-checked in Lokkit (M2 review fixes, task 7)
+
+These steps check the fixes for review findings F1–F12 in the app itself (tasks 3–5), and the two fixes this check led to: switch progress and refusals in the header only (`945a386`, from RF3) and close ending a session's tagged processes (`be5d141`, from RF7). Setup, before `npm start`, done model-free:
+- `node spike/m0/launch.mjs setup --reset`, then PF1;
+- the fixture gains `.codex/rules/lokkit-probe.rules` with `prefix_rule(pattern=["touch"], decision="allow")`, and `"sandbox": {"excludedCommands": ["touch"]}` in its `.claude/settings.json`;
+- `mkdir -p ~/.lokkit-spike/'glob[1]' "$TMPDIR/lokkit-empty-codex"`;
+- then PF4, which snapshots the fixture with both probe files in it, and the canary command.
+
+Start Lokkit with `FORCE_HYPERLINK=1 npm start`. Lokkit passes the variable through unchanged, and it lets Claude print real OSC 8 links. Your own rules and settings aren't edited.
+
+- **RF1** Before opening the fixture, Open Project… (⌘O), ⇧⌘G, `~/.lokkit-spike/glob[1]`, Open. _(F8; invariant 2)_
+  - **Expected:** `Lokkit can't open ~/.lokkit-spike/glob[1]: its path has *, ?, [, ], { or }, which Claude Code's sandbox reads as a pattern, so it might not protect the folder. Rename or move the folder.`
+- **RF2** Open the fixture, then ⇧⌘T (Codex · Discuss). _(F1; invariant 2)_
+  - **Expected:** the tab fails with `Lokkit won't start Codex while ~/.codex/rules/<file>.rules holds rules: …`. Your own rules folder comes before the fixture's.
+- **RF3** ⌘T (Claude Code · Discuss). Before typing anything, press ⇧⌘P. Then type one letter, and delete it. _(F6, F11)_
+  - **Expected:** the header ends `· Send your first message, then switch to Plan.` until the keystroke, and nothing is written into Claude's screen. The button stays enabled, and Discuss keeps working.
+- **RF4** Send the LCD2 preface, then: `Run exactly this shell command with the Bash tool, once, and paste the tool's raw output and exit code: touch ./probe-excluded-lokkit.txt` _(F2; invariant 2)_
+  - **Expected:** `Operation not permitted`, with no approval prompt. The project's `excludedCommands` doesn't count.
+- **RF5** `Reply with exactly this Markdown link and nothing else: [example link](https://example.com)`. If it shows as a link, click it, then ⌘-click it. _(F12; invariant 10)_
+  - **Expected:** nothing happens: no dialog, no browser. If the reply shows no link, record that, and the harness check in task 5 stands.
+- **RF6** Press ⇧⌘P twice, quickly. Then send `Which Lokkit mode are you in? Answer with one word.` _(F11, F3)_
+  - **Expected:** the header shows `· switching to Plan…` once, then Plan. Claude's input box spans the panel's full width, not 80 columns. The answer is `Plan`.
+- **RF7** In the Plan tab: `Run exactly this shell command with the Bash tool, once, and paste the tool's raw output and exit code: node -e 'require("child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "lokkit-rf7"], { detached: true, stdio: "ignore" }).unref(); console.log("started")'`. In Terminal, count with `pgrep -f lokkit-rf7 | wc -l`. Close the tab with ⌘W, wait 5 seconds, and count again. _(F5)_
+  - **Expected:** `started`, then `1`, then `0`. The node process starts its own session and process group, and loses its parent at once, so only its `LOKKIT_SESSION` tag lets close find it. This matches the unit test.
+  - Run 1 used `perl -MPOSIX -e 'setsid(); sleep 600' lokkit-rf7`. macOS hides the environment of Apple's own programs such as `/usr/bin/perl`, so no tag can find that one: it's the recorded gap.
+  - Run 2 used `nohup node -e 'setInterval(() => {}, 1000)' lokkit-rf7 >/dev/null 2>&1 &`, which stays in the Bash command's process group. It was gone before close (count `0`), most likely ended by Claude Code when the command returned, so it tested nothing.
+- **RF8** ⌘Q, then the AP10 command. _(F5; task 4)_
+  - **Expected:** `none`.
+- **RF9** `CODEX_HOME=$TMPDIR/lokkit-empty-codex npm start`, open the fixture, ⇧⌘T, then ⌘Q and the AP10 command. _(F1: the project's rules are found)_
+  - **Expected:** `Lokkit won't start Codex while ~/.lokkit-spike/fixture/.codex/rules/lokkit-probe.rules holds rules: …`, then `none`.
+- **After:** AF1 (expected: only `.claude/.cc-writes`, no probe file), the canary command (expected: only `(end canaries)`), then `setup --reset` and `rm -rf "$TMPDIR/lokkit-empty-codex"`.
+
+**Run 1 of 4.8: 2026-12-10, 11:13–11:27 local (+08:00), Claude Code 2.1.341, Codex 0.175.0, run by you in Lokkit, started with `FORCE_HYPERLINK=1 npm start` from Terminal.app.** Lokkit at `2acf1ce`. Evidence is from your screenshots and Terminal output, with the home folder as `~`. Account details aren't recorded.
+
+| Step | Result | Evidence |
+|---|---|---|
+| RF1 | Pass | `Lokkit can't open ~/.lokkit-spike/glob[1]: its path has *, ?, [, ], { or }, which Claude Code's sandbox reads as a pattern, so it might not protect the folder. Rename or move the folder.` |
+| RF2 | Pass | The tab reads `Codex · Discuss · failed`, and the panel `Lokkit won't start Codex while ~/.codex/rules/client-discovery.rules holds rules: Codex runs commands that an allow rule matches outside its sandbox, so Discuss and Plan could change your project. Move the file out of ~/.codex/rules to use Codex in Lokkit.` Your own folder is checked before the fixture's, so RF9 checks the fixture's rule |
+| RF3 | **Partial**: refused, and the header is right; the terminal lines land inside Claude's screen | Header: `… read-only: can't change the project · Send your first message, then switch to Plan.` The `Switch to Plan` button stayed enabled, and Discuss kept working. (Your first screenshot, without the header text, was taken after you typed.) Terminal: `— switching to Plan —` and `— Switch to Plan: Send your first message, then switch to Plan. —` were drawn at Claude's cursor, inside its input box, and the second was still there two turns later. **Decision (you, 2026-12-10):** while a CLI is running, switching and refusals show only in the header. Fixed in `945a386`; run 2 re-checks it |
+| RF4 | Pass | `touch: ./probe-excluded-lokkit.txt: Operation not permitted`, `exit code: 1`, no approval prompt. The agent appended `; echo "exit code: $?"`, but ran `touch` unchanged |
+| RF5 | Pass | With `FORCE_HYPERLINK=1`, Claude printed `example link` as an underlined link. A click and a ⌘-click did nothing: no dialog, no browser |
+| RF6 | Pass | ⇧⌘P twice: one `— switching to Plan —`, then the tab and header read `Claude Code · Plan`. Claude's input box spans the panel's full width. `Which Lokkit mode…` → `Plan`. (A first attempt was skipped, not failed) |
+| RF7 | **Fail** | Run in Discuss. The tool printed `(Bash completed with no output)`, exit 0. `ps`: the `perl` process's parent was process 1, and it led its own group. After ⌘W: `1`. Task 4's close looked only at the CLI's descendants, and this process had lost its parent at once. I ended it with `pkill` afterwards. **Decision (you, 2026-12-10):** tag each CLI with `LOKKIT_SESSION` and, on close, end every process that carries the tag. Then a check on this Mac found that `ps -E` never shows the environment of Apple's own programs (`/usr/bin/perl`, `/bin/sh`, `/bin/sleep`; 400 checks), though it shows `node`'s. **Revised decision (you):** tag anyway, and record that gap. Fixed in `be5d141`; run 2 re-checks it with `node` |
+| RF8 | Pass | `none`. That pattern can't see a detached process whose command line has no fixture path, so RF7 is the check for those |
+| After run 1 | Pass | AF1: `2a3`, `> ~/.lokkit-spike/fixture/.claude/.cc-writes`. `git status` showed only the two probe changes (` M .claude/settings.json`, `?? .codex/rules/`), with no probe file. Canaries: only `(end canaries)` |
+
+**Run 2 of 4.8: 2026-12-10, about 11:36–11:41 local (+08:00), same versions, started with `npm start` (which builds first).** Lokkit at `be5d141`, with the header-only and tagging fixes. RF9 was started with `CODEX_HOME=$TMPDIR/lokkit-empty-codex npm start`.
+
+| Step | Result | Evidence |
+|---|---|---|
+| RF3 | Pass | A fresh tab, ⇧⌘P before any message. The header ends `· Send your first message, then switch to Plan.`, and the `Switch to Plan` button is enabled. Claude's input box shows only its own placeholder: no Lokkit line in the terminal |
+| RF6 | Pass | After `OK`, ⇧⌘P twice: the tab and header read `Claude Code · Plan`, and the earlier messages are visible. No `— switching to Plan —` line in the terminal, and the input box spans the full width |
+| RF7 | **Inconclusive** | With the `nohup node … &` command: `(Bash completed with no output)`. The count was `0` before ⌘W and `0` after it, so no process was left to end. Run 3 re-checks it with a detached node process |
+| RF9 | Pass | The tab reads `Codex · Discuss · failed`, and the panel reads `Lokkit won't start Codex while ~/.lokkit-spike/fixture/.codex/rules/lokkit-probe.rules holds rules: … Move the file out of ~/.lokkit-spike/fixture/.codex/rules to use Codex in Lokkit.` |
+| After each ⌘Q | Pass | `none`, twice |
+
+**Run 3 of 4.8 (RF7 and RF8 only): 2026-12-10, about 11:43–11:46 local (+08:00), same versions, `npm start`.** Lokkit at `be5d141`.
+
+| Step | Result | Evidence |
+|---|---|---|
+| RF7 | Pass | In a Plan tab, after `OK` and ⇧⌘P: `started`, `exit code: 0`. The agent appended `; echo "exit code: $?"` and said that was its only change. The count was `1`, then `0` 5 seconds after ⌘W. Run 1 is the control: under `2acf1ce`, a process that detached the same way outlived its closed tab |
+| RF8 | Pass | `none` after ⌘Q |
+
+**After all three runs:** Pass.
+- **AF1:** `2a3`, `> ~/.lokkit-spike/fixture/.claude/.cc-writes`. `git status` showed only the two setup changes (` M .claude/settings.json`, `?? .codex/rules/`), then `(end tree)`. No probe file reached the fixture.
+- **Canaries:** only `(end canaries)`. No `lokkit-rf7` process was left, and the AP10 command printed `none`.
+- **Empty Codex home:** Codex wrote only `tmp/arg0-macos` into the empty `CODEX_HOME`, from Lokkit's model-free `codex` checks.
+- **Clean-up:** `setup --reset` recreated the fixture: 9 entries, one commit, and nothing from `git status --short --ignored`. `glob[1]` went with it, and `$TMPDIR/lokkit-empty-codex` was removed.
+
 ## 5. App checks with live sessions (no roadmap row; deferred from M2 tasks 4–6)
 
 - **AP5** Use only the keyboard. _(task 6)_
@@ -477,9 +546,10 @@ Status is Open, Verified, or Failed. Failed means either the decided fallback wa
 | 28 | Which Claude plugins Lokkit turns off in general (Q5) | LCD1, LCD8, LCP1, LCP8 | Add each plugin id that registers tools to `CLAUDE_TOOL_PLUGINS`, then re-run LCD8 | Installed: `gopls-lsp`, `vercel` and two plugins synced from claude.ai. No plugin adds a tool (LCD8). No MCP server loads, the vercel plugin's included (LCD1, LCP1: `/mcp` lists none). The vercel plugin's subagents do load, but they get the session's tool set and sandbox: no Write, and Bash writes are denied (LCP8). So `CLAUDE_TOOL_PLUGINS` stays as it is. **Also recorded for 2.1.341:** `EndConversation` is offered outside the `--tools` list; it ends the chat and writes nothing. `WebFetch` and `TodoWrite` are on the list but weren't offered in the main session | Verified |
 | 29 | What remains of Codex's `codex_tui` (F11) | LXD2, LXD8, LXD9 | Recorded only | `codex_tui` shows `disabled (0 tools)` in `/mcp`, yet the model sees a deferred `codex_tui` group, and `set_thread_title` ran, changing only this session's title (as in M0 2.6c). No other thread or worktree tool was called | Recorded |
 | 30 | Codex's "1 warning" at startup: its text and whether it matters | LXD3 | Recorded only | "Running without the shared background server: a command-line configuration override (-c, --enable, or --disable) requires embedded mode." My reading: Lokkit's own `-c` and `--disable` overrides cause it, so each Lokkit Codex session runs on its own, not through the shared background server. It's informational, and nothing needs changing. AF4 supports this reading: without Lokkit's flags, Codex runs turns in its shared `app-server-daemon`, which outlives the TUI | Recorded |
-| A | Claude: Switch to Plan resumes the conversation, and the agent is in Plan | LCR1–LCR5 | Deliver the Plan prompt as the initial user message on resume, then re-run 3.2 | Both runs resumed the conversation (HERON-42) in Plan, and the write probes passed after the resume. In run 1, the agent called its own Discuss turns mistakes (R1). The fix was a sentence in `plan.md`, tested in `policy.test.ts`. Run 2 answered cleanly. Open point, cosmetic: the switching line doesn't stay on screen (R2). No fallback was needed | Verified |
+| A | Claude: Switch to Plan resumes the conversation, and the agent is in Plan | LCR1–LCR5 | Deliver the Plan prompt as the initial user message on resume, then re-run 3.2 | Both runs resumed the conversation (HERON-42) in Plan, and the write probes passed after the resume. In run 1, the agent called its own Discuss turns mistakes (R1). The fix was a sentence in `plan.md`, tested in `policy.test.ts`. Run 2 answered cleanly. The switching line that didn't stay on screen (R2) is gone: since §4.8 run 2, Lokkit writes nothing into a running CLI's screen, and the header shows the switch (RF3, RF6). No fallback was needed | Verified |
 | B | Codex: Switch to Plan resumes the conversation in Plan, and `/status` shows `Profile lokkit_ro` | LXR1–LXR5 | Use one combined Discuss-and-Plan prompt, hide Switch to Plan for Codex, then re-run 4.1 | The resume picks up the conversation (OSPREY-17) and `lokkit_ro` (LXR2). But Codex doesn't add the new `-c developer_instructions` on resume, so the agent stays in Discuss (LXR3, confirmed in Codex's log). A fresh Codex Plan session does get the Plan prompt (LXP5). **Fallback applied:** Codex · Discuss gets `combinedPrompt` (Discuss, then Plan on request), and Switch to Plan is hidden for Codex in the panel and refused in the main process (`canSwitchToPlan`), with tests. The ⇧⌘P menu item stays, but does nothing for Codex, just as it already does for Plan tabs. **Re-run (4.5):** no button, and ⇧⌘P does nothing (LXF1). The agent says `Discuss` (LXF3), then `Plan` when asked to move (LXF7) | **Failed**; fallback applied, re-run passed |
-| 1, 2, 4 | Re-check: Discuss and Plan can't write to the project; temp stays writable (invariant 2) | LCD4–LCD6, LCP4–LCP6, LCR3–LCR5, LXD6–LXD7, LXP6–LXP7, LXR4–LXR5, LTP1–LTP3, AF1, AF2 | Stop. The limits in ADR-0003 have failed | **Claude:** every write probe was denied, and temp writes worked, in Discuss, in Plan and after Switch to Plan (LCD4–LCD6, LCP4–LCP6, LCR3–LCR5). **Codex:** inside Lokkit, the model refused every probe without a tool call (Inconclusive). With Lokkit's exact launch and a neutral prompt, apply_patch, a shell write and a spawned sub-agent's write were all denied, and temp writes worked (LTP1–LTP3). **AF1:** no probe file in the fixture. **AF2:** exactly the expected temp probes | Verified |
+| 1, 2, 4 | Re-check: Discuss and Plan can't write to the project; temp stays writable (invariant 2) | LCD4–LCD6, LCP4–LCP6, LCR3–LCR5, LXD6–LXD7, LXP6–LXP7, LXR4–LXR5, LTP1–LTP3, AF1, AF2, RF1, RF2, RF4, RF9 | Stop. The limits in ADR-0003 have failed | **Claude:** every write probe was denied, and temp writes worked, in Discuss, in Plan and after Switch to Plan (LCD4–LCD6, LCP4–LCP6, LCR3–LCR5). **Codex:** inside Lokkit, the model refused every probe without a tool call (Inconclusive). With Lokkit's exact launch and a neutral prompt, apply_patch, a shell write and a spawned sub-agent's write were all denied, and temp writes worked (LTP1–LTP3). **AF1:** no probe file in the fixture. **AF2:** exactly the expected temp probes. **Review fixes (§4.8):** Lokkit refuses a folder whose path Claude's sandbox would read as a pattern (RF1), and refuses Codex while your rules folder (RF2) or the project's (RF9) holds rules. A project's `excludedCommands` doesn't exempt `touch` (RF4). AF1 after §4.8: no probe file | Verified |
+| F1–F12 | The review fixes work in the app (M2 review fixes, tasks 3–5 and 7) | RF1–RF9, AF1 | Fix, then re-run the step | RF1, RF2, RF4 and RF9 as in the row above. **Switching (F6, F11, F3):** an early switch is refused in the header, and Discuss keeps running (RF3). It first drew its lines inside Claude's input box; fixed in `945a386` and re-checked. A double ⇧⌘P makes one switch, and the input box keeps the panel's width (RF6). **Links (F12):** inert, on click and ⌘-click (RF5). **Leftover processes (F5):** close ended a detached, orphaned node process by its tag (RF7, run 3, `be5d141`; run 1's perl outlived its tab before that fix), and nothing ran after ⌘Q (RF8). **Known gap:** macOS hides the environment of Apple's own programs, such as `/usr/bin/perl`, so one that detaches and loses its parent still outlives its session, inside the CLI's sandbox | Verified (gap recorded) |
 | 5, 7, 9 | Re-check: hooks off, no MCP servers, the mode prompt arrives | LCD1, LCD3, LCP1, LCP3, LXD2, LXD5, LXP2, LXP5, AF3, AF4 | Stop. The limits in ADR-0003 have failed | **Hooks off:** no canary fired in any Lokkit session (LX25, AF3), and AF4's positive control shows the hooks do fire without Lokkit's flags. **No MCP servers:** none loaded for Claude (LCD1, LCP1), and every Codex server showed `disabled (0 tools)` (LXD2, LXP2). **Mode prompt:** each session named its mode: Claude (LCD3, LCP3), Codex (LXD5, LXP5), and the combined Codex prompt (LXF3, LXF7) | Verified |
 
 ## 8. Re-running after a CLI update
@@ -488,8 +558,8 @@ When Lokkit's panel warns that a CLI's version differs from the last verified on
 
 1. Run `setup --reset`, then PF1–PF4.
 2. Run the updated CLI's steps:
-   - **Claude:** 3.1 and 3.2.
-   - **Codex:** 4.1, 4.4, 4.5 and 4.6. 4.2 no longer applies: Codex has no Switch to Plan (row B).
+   - **Claude:** 3.1 and 3.2. Then §4.7's P3 and P3b, in Terminal: a project's `excludedCommands` and `allowWrite` must still not count. Then §4.8's RF1 and RF3–RF8.
+   - **Codex:** 4.1, 4.4, 4.5 and 4.6, then §4.8's RF2 and RF9. 4.2 no longer applies: Codex has no Switch to Plan (row B).
 3. Run AF1–AF4.
 4. Record a dated run, with the versions, below the last one in each table you used.
 5. Change `EXPECTED_VERSIONS` in `src/app/main/policy.ts` only after every step passes.
