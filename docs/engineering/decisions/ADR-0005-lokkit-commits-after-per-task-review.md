@@ -1,12 +1,14 @@
 ---
 id: ADR-0005
 title: Lokkit commits and ticks each task after the user reviews its diff
-status: Active
+status: Superseded
 date: 2026-12-09
 readWhen: changing the per-task review loop, commits, ticks or the task-done signal
 ---
 
 # ADR-0005: Lokkit commits and ticks each task after the user reviews its diff
+
+> **Superseded on 2026-12-10 by [ADR-0016](ADR-0016-builds-run-straight-through-review-at-merge.md).** A Build now runs straight through, Lokkit commits each task on the Build branch at its done signal, and the user reviews at merge. The text below is kept as the record of the earlier design.
 
 ## Decision
 
