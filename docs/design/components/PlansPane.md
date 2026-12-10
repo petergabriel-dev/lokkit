@@ -8,18 +8,19 @@ Saved plans, their tasks and lineage, and discussion notes, in the window's righ
 - **Props/types:** `{ state: ProjectState; activeThreadId?; onClear(id); onRestore(id) }`; it calls `window.lokkit.getPlan` and `diffPlan` itself.
 - **Variants:** Plans tab (list, then detail) and Notes tab.
 - **Plans list:**
-  - Each row has the title, the status in words, the thread's title, the date and "0/7 tasks".
+  - Each row has the title, then "<Status> · saved <date> · <thread> · 0/7 tasks".
   - Drafts first.
   - A "Show cleared (n)" toggle.
 - **Plan detail:**
   - A "← Plans" button.
-  - Title, status, saved date, thread.
+  - Title, then "<Status> · saved <date> · <thread>".
   - "Based on <title>" and "Replaced by <title>" as buttons that open that plan.
   - A "Show changes" toggle listing each section as same, changed, added or removed, with `+`/`-` prefixed lines.
   - Warnings.
   - The tasks as an ordered list.
   - The body as wrapped monospace text.
   - Clear on a draft and Restore on a cleared plan.
+- **Dates and threads** (M3 findings F1, F7, 2026-12-10): a plan shows one date, labelled "saved". A thread is named by its title, else "<CLI> · <Mode>" without its date; a thread Lokkit didn't save is "an unsaved thread". Times use a numeric hour ("Dec 10, 4:10 PM"), the same as the thread list.
 - **Notes tab:** a "This thread / All threads" select; notes grouped under a heading per type with a count, each with its text and time.
 - **States:**
   - **Default.**
@@ -39,5 +40,6 @@ Saved plans, their tasks and lineage, and discussion notes, in the window's righ
   - Lists of buttons; headings in order.
   - Status and changes in words and symbols, never colour alone.
   - ⇧F6 focuses the pane.
+  - **Focus** (M3 findings F8, F9, 2026-12-10): opening a plan from the list, "Based on" or "Replaced by" focuses "← Plans". Moving between tabs keeps focus on the tab. "← Plans" returns focus to the closed plan's row, or to the first item in the list if that row is gone.
 - **Agent text** (invariant 10): plan text, titles and notes render as text only; nothing in them is a link.
 - **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.
