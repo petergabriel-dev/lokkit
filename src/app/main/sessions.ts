@@ -202,7 +202,9 @@ export class Sessions {
 			claudeSessionId: session.claudeSessionId,
 			codexServers,
 		});
-		const child = pty.spawn(launch.bin, launch.args, { name: "xterm-256color", cols, rows, cwd: launch.cwd, env: launch.env });
+		// The tag lets close find the session's processes after they lose their parent (live check RF7).
+		const tagged = { ...launch.env, [SESSION_TAG]: session.id };
+		const child = pty.spawn(launch.bin, launch.args, { name: "xterm-256color", cols, rows, cwd: launch.cwd, env: tagged });
 		let exited!: () => void;
 		session.exited = new Promise((resolve) => (exited = resolve));
 		session.pty = child;
@@ -216,14 +218,15 @@ export class Sessions {
 	}
 
 	// SIGHUP to the session's process group, as a terminal does when its window closes; SIGKILL if it
-	// is still running after the grace period. Descendants that left the group, such as a detached
-	// child, get the same signals, and SIGKILL once the CLI has exited (review F5).
-	// ponytail: a process that detached and lost its parent before this snapshot isn't found (R3).
+	// is still running after the grace period. The session's other processes, found by descent or by
+	// their tag, get the same signals, and SIGKILL once the CLI has exited (review F5, live check RF7).
+	// ponytail: macOS hides the environment of Apple's own programs (/usr/bin/perl, /bin/sh), so one
+	// that both detached and lost its parent escapes, still inside the CLI's sandbox (traps).
 	async #terminate(session: Session): Promise<void> {
 		const child = session.pty;
 		if (!child) return;
 		const pid = child.pid;
-		const groups = new Set((await descendants(pid)).map((p) => p.pgid).filter((g) => g !== pid));
+		const groups = new Set((await sessionProcesses(pid, `${SESSION_TAG}=${session.id}`)).map((p) => p.pgid).filter((g) => g !== pid));
 		signalGroup(pid, "SIGHUP");
 		for (const group of groups) killGroup(group, "SIGHUP");
 		const timer = setTimeout(() => signalGroup(pid, "SIGKILL"), this.#options.killGraceMs ?? 3000);
@@ -249,28 +252,38 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
 	}
 }
 
-/** Every process below `pid`, from one `ps` snapshot. Empty if ps fails: the group signals still apply. */
-async function descendants(pid: number): Promise<{ pid: number; pgid: number }[]> {
+/** Set in each CLI's environment; its child processes inherit it. */
+const SESSION_TAG = "LOKKIT_SESSION";
+
+/**
+ * A session's processes, from one `ps` snapshot: every process below `pid`, and every process of
+ * this user whose environment or arguments carry `tag`, orphans included. `ps -E` prints each
+ * process's environment; it's matched in memory, never stored or logged. Empty if ps fails: the
+ * group signals still apply.
+ */
+async function sessionProcesses(pid: number, tag: string): Promise<{ pid: number; pgid: number }[]> {
 	let stdout: string;
 	try {
-		({ stdout } = await run("/bin/ps", ["-A", "-o", "pid=,ppid=,pgid="], { timeout: 5_000, maxBuffer: 8 << 20 }));
+		({ stdout } = await run("/bin/ps", ["-A", "-E", "-ww", "-o", "pid=,ppid=,pgid=,command="], { timeout: 5_000, maxBuffer: 64 << 20 }));
 	} catch {
 		return [];
 	}
 	const children = new Map<number, { pid: number; pgid: number }[]>();
+	const found = new Map<number, { pid: number; pgid: number }>();
 	for (const line of stdout.split("\n")) {
-		const [p, parent, group] = line.trim().split(/\s+/).map(Number);
-		if (!p || !parent || !group) continue;
+		const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s(.*)$/.exec(line);
+		if (!match) continue;
+		const [p, parent, group] = [Number(match[1]), Number(match[2]), Number(match[3])];
 		children.set(parent, [...(children.get(parent) ?? []), { pid: p, pgid: group }]);
+		if (` ${match[4]} `.includes(` ${tag} `)) found.set(p, { pid: p, pgid: group });
 	}
-	const found: { pid: number; pgid: number }[] = [];
 	for (const queue = [pid]; queue.length;) {
 		for (const c of children.get(queue.shift()!) ?? []) {
-			found.push(c);
+			found.set(c.pid, c);
 			queue.push(c.pid);
 		}
 	}
-	return found;
+	return [...found.values()];
 }
 
 /**

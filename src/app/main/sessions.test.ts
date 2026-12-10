@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +16,11 @@ echo "PID $$"
 # notes SIGHUP in a file and carries on, as a nohup'd process does.
 if [ -f "$(dirname "$0")/detach" ]; then
   perl -MPOSIX -e '$|=1; my $d = $ARGV[0]; $SIG{HUP} = sub { open my $f, ">", "$d/hup"; close $f }; setsid(); print "DETACHED $$\\n"; sleep 1 while 1' "$(dirname "$0")" &
+fi
+# A detached child whose parent exits at once, so it's no longer below the CLI (live check RF7).
+# node, not perl: macOS hides the environment of Apple's own programs from ps.
+if [ -f "$(dirname "$0")/orphan" ]; then
+  "$NODE_BIN" -e 'const c = require("child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" }); console.log("ORPHAN " + c.pid); c.unref()'
 fi
 for a in "$@"; do
   case "$prev" in
@@ -53,7 +59,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		// Empty config folders, so the user's own settings and rules never decide a test.
 		env: {
 			PATH: "/usr/bin:/bin", HOME: process.env.HOME, CLAUDE_CONFIG_DIR: join(dir, "claude-config"), CODEX_HOME: join(dir, "codex-home"),
-			LOKKIT_CLAUDE_BIN: join(dir, "claude"), LOKKIT_CODEX_BIN: join(dir, "codex"), ...envExtra,
+			LOKKIT_CLAUDE_BIN: join(dir, "claude"), LOKKIT_CODEX_BIN: join(dir, "codex"), NODE_BIN: process.execPath, ...envExtra,
 		},
 		system: { claudeManaged: join(dir, "managed"), claudeMdm: join(dir, "mdm.plist"), codexSystem: join(dir, "etc-codex") },
 		events: {
@@ -299,6 +305,22 @@ test("closing a session also ends a descendant that left its process group", asy
 	for (const deadline = Date.now() + 2000; alive(detached) && Date.now() < deadline;) await new Promise((r) => setTimeout(r, 20));
 	assert.equal(alive(detached), false, "the detached child is gone");
 	assert.ok(existsSync(join(dir, "hup")), "it was sent SIGHUP before SIGKILL");
+});
+
+test("closing a session ends its tagged processes, even one that lost its parent", async (t) => {
+	const { dir, sessions, waitFor } = setup(t);
+	writeFileSync(join(dir, "orphan"), "");
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(result.ok);
+	const { id } = result.session;
+	const orphan = Number((await waitFor(id, /ORPHAN (\d+)/))[1]);
+	t.after(() => { try { process.kill(orphan, "SIGKILL"); } catch { /* gone */ } });
+	const parent = () => Number(execFileSync("/bin/ps", ["-o", "ppid=", "-p", String(orphan)], { encoding: "utf8" }).trim());
+	for (const deadline = Date.now() + 2000; parent() !== 1 && Date.now() < deadline;) await new Promise((r) => setTimeout(r, 20));
+	assert.equal(parent(), 1, "the test process really is an orphan");
+	await sessions.close(1, id);
+	for (const deadline = Date.now() + 2000; alive(orphan) && Date.now() < deadline;) await new Promise((r) => setTimeout(r, 20));
+	assert.equal(alive(orphan), false, "the orphan is gone");
 });
 
 test("closing a window or quitting ends its sessions and refuses new ones", async (t) => {
