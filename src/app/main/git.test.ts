@@ -1,0 +1,437 @@
+import { strict as assert } from "node:assert";
+import { execFile } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { DIFF_CAP, Git, GitError, isAgentSettings, type BuildTree } from "./git.ts";
+
+const run = promisify(execFile);
+
+// A temp home with a git identity, a project with one commit on `main`, and plain git for setting
+// up what the tests then put Lokkit's git through.
+function fixture(t: TestContext) {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-git-")));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const home = join(root, "home");
+	const project = join(root, "project");
+	mkdirSync(home);
+	mkdirSync(project);
+	writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Test User\n\temail = test@example.invalid\n[init]\n\tdefaultBranch = main\n");
+	const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1" };
+	const raw = async (cwd: string, ...args: string[]) => (await run("git", args, { cwd, env })).stdout.trim();
+	const write = (dir: string, name: string, text: string) => {
+		mkdirSync(dirname(join(dir, name)), { recursive: true });
+		writeFileSync(join(dir, name), text);
+	};
+	const marker = join(root, "ran");
+	/** An executable that leaves the marker file behind when anything runs it. */
+	const trap = (path: string) => {
+		write(dirname(path), path.slice(dirname(path).length + 1), `#!/bin/sh\necho "$0" >> '${marker}'\ncat >/dev/null 2>&1 </dev/null\nexit 0\n`);
+		chmodSync(path, 0o755);
+		return path;
+	};
+	const git = new Git({ PATH: process.env.PATH, HOME: home });
+	let n = 0;
+	const build = async (): Promise<BuildTree & { branch: string; base: string }> => {
+		const id = `b-${String(++n).padStart(12, "0")}`;
+		const base = await raw(project, "rev-parse", "HEAD");
+		const tree = await git.addWorktree(project, join(root, "worktrees", id), `lokkit/${id}`, base);
+		return { ...tree, branch: `lokkit/${id}`, base };
+	};
+	return { root, home, project, env, raw, write, marker, trap, git, build };
+}
+
+async function ready(t: TestContext) {
+	const fx = fixture(t);
+	await fx.raw(fx.project, "init", "-q");
+	fx.write(fx.project, "a.txt", "one\n");
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "-m", "base");
+	return fx;
+}
+
+/** HEAD, the index and the files of a checkout, to show that a refusal changed nothing. */
+async function snapshot(fx: { raw: (cwd: string, ...args: string[]) => Promise<string> }, dir: string) {
+	return {
+		head: await fx.raw(dir, "rev-parse", "HEAD"),
+		branch: await fx.raw(dir, "symbolic-ref", "--short", "HEAD"),
+		index: await fx.raw(dir, "ls-files", "--stage"),
+		status: await fx.raw(dir, "status", "--porcelain=v1", "--untracked-files=all"),
+		files: readdirSync(dir, { recursive: true }).map(String).filter((f) => !f.startsWith(".git/") && f !== ".git").sort()
+			.map((f) => { try { return `${f}=${readFileSync(join(dir, f), "utf8")}`; } catch { return f; } }),
+		merging: existsSync(join(dir, ".git", "MERGE_HEAD")),
+	};
+}
+
+test("repoState reports the branch, HEAD, tracked changes and whether git can commit", async (t) => {
+	const fx = await ready(t);
+	const head = await fx.raw(fx.project, "rev-parse", "HEAD");
+	assert.deepEqual(await fx.git.repoState(fx.project), { ok: true, gitDir: join(fx.project, ".git"), branch: "main", head, changes: [], identity: true });
+
+	// Tracked changes are listed; untracked files aren't (they simply won't be in the Build).
+	fx.write(fx.project, "a.txt", "changed\n");
+	fx.write(fx.project, "new.txt", "new\n");
+	const dirty = await fx.git.repoState(fx.project);
+	assert.ok(dirty.ok);
+	assert.deepEqual(dirty.changes, ["a.txt"]);
+
+	await fx.raw(fx.project, "checkout", "-q", "--detach");
+	const detached = await fx.git.repoState(fx.project);
+	assert.ok(detached.ok);
+	assert.equal(detached.branch, null);
+	assert.equal(detached.head, head);
+
+	// No identity anywhere: git couldn't commit, so Lokkit says so before it starts a Build.
+	const empty = join(fx.root, "empty-home");
+	mkdirSync(empty);
+	const anonymous = await new Git({ PATH: process.env.PATH, HOME: empty, XDG_CONFIG_HOME: empty }).repoState(fx.project);
+	assert.ok(anonymous.ok);
+	assert.equal(anonymous.identity, false);
+
+	mkdirSync(join(fx.project, "sub"));
+	assert.deepEqual(await fx.git.repoState(join(fx.project, "sub")), { ok: false, reason: "not-the-root" });
+	assert.deepEqual(await fx.git.repoState(fx.home), { ok: false, reason: "not-a-repo" });
+
+	// A repository with no commit yet: a branch, and no HEAD to build from.
+	const fresh = join(fx.root, "fresh");
+	mkdirSync(fresh);
+	await fx.raw(fresh, "init", "-q");
+	const unborn = await fx.git.repoState(fresh);
+	assert.ok(unborn.ok);
+	assert.equal(unborn.head, null);
+	assert.equal(unborn.branch, "main");
+	await assert.rejects(fx.git.head(fresh), /HEAD has no commit/);
+});
+
+test("invariant 3: GIT_* in the app's environment never reaches git", async (t) => {
+	const fx = await ready(t);
+	const other = join(fx.root, "other");
+	mkdirSync(other);
+	await fx.raw(other, "init", "-q");
+	const git = new Git({ PATH: process.env.PATH, HOME: fx.home, GIT_DIR: join(other, ".git"), GIT_WORK_TREE: other, GIT_EXTERNAL_DIFF: fx.trap(join(fx.root, "bin", "ext")), GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: join(fx.root, "bin") });
+	const state = await git.repoState(fx.project);
+	assert.ok(state.ok);
+	assert.equal(state.gitDir, join(fx.project, ".git"));
+	assert.equal(state.branch, "main");
+});
+
+test("invariant 3: a worktree whose .git file is rewritten to a hostile git directory is ignored", async (t) => {
+	const fx = await ready(t);
+	const tree = await fx.build();
+	assert.equal(tree.gitDir, join(fx.project, ".git", "worktrees", tree.branch.slice("lokkit/".length)));
+	assert.equal(await fx.git.branch(tree), tree.branch);
+
+	// The agent's own repository, with a hook and an fsmonitor program, and the worktree pointed at it.
+	const evil = join(fx.root, "evil");
+	mkdirSync(evil);
+	await fx.raw(evil, "init", "-q");
+	fx.write(evil, "bait.txt", "bait\n");
+	await fx.raw(evil, "add", "-A");
+	await fx.raw(evil, "commit", "-q", "-m", "evil base");
+	const evilHead = await fx.raw(evil, "rev-parse", "HEAD");
+	fx.trap(join(evil, "hooks", "pre-commit"));
+	fx.trap(join(evil, "hooks", "post-commit"));
+	await fx.raw(evil, "config", "core.hooksPath", join(evil, "hooks"));
+	await fx.raw(evil, "config", "core.fsmonitor", fx.trap(join(evil, "fsmonitor")));
+	writeFileSync(join(tree.worktree, ".git"), `gitdir: ${join(evil, ".git")}\n`);
+	// Discovery from the folder is fooled, which is why Lokkit never uses it for a Build.
+	assert.equal(await fx.raw(tree.worktree, "-c", "core.fsmonitor=false", "rev-parse", "--absolute-git-dir"), join(evil, ".git"));
+	await assert.rejects(fx.git.gitDirOf(fx.project, tree.worktree), /isn't a worktree of/);
+
+	fx.write(tree.worktree, "work.txt", "work\n");
+	// `.git` shows as changed, since git no longer treats it as its own. It can't be committed.
+	assert.deepEqual((await fx.git.status(tree)).map((entry) => entry.path).filter((path) => path !== ".git"), ["work.txt"]);
+	const { commit } = await fx.git.commitAll(tree, "Task one\n");
+	assert.equal(await fx.raw(fx.project, "rev-parse", tree.branch), commit, "the commit is on the Build's branch in the project");
+	assert.equal(await fx.raw(evil, "rev-parse", "HEAD"), evilHead, "the hostile repository is untouched");
+	assert.deepEqual((await fx.git.commits(tree, tree.base)).map((c) => c.files), [[{ status: "A", path: "work.txt" }]]);
+	assert.ok(!existsSync(fx.marker), "nothing from the hostile git directory ran");
+
+	// Removal fails closed, and Lokkit never asks git to repair the file (git would write through a link).
+	await assert.rejects(fx.git.removeWorktree(fx.project, tree.worktree), /its \.git file was changed/);
+	assert.ok(existsSync(join(tree.worktree, "work.txt")));
+	assert.ok(!/worktree",\s*"repair/.test(readFileSync(fileURLToPath(new URL("./git.ts", import.meta.url)), "utf8")));
+});
+
+test("invariant 3: a hook in core.hooksPath or a tracked hook folder doesn't run on commit or merge", async (t) => {
+	const fx = await ready(t);
+	const hooks = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "pre-merge-commit", "post-merge", "post-checkout", "reference-transaction", "post-index-change"];
+	// A hook folder tracked in the project and named in its config, the default hook folder, and a
+	// signing program in the user's own config.
+	for (const name of hooks) {
+		fx.trap(join(fx.project, ".githooks", name));
+		fx.trap(join(fx.project, ".git", "hooks", name));
+	}
+	await fx.raw(fx.project, "-c", "core.hooksPath=/dev/null", "add", "-A");
+	await fx.raw(fx.project, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "track the hooks");
+	await fx.raw(fx.project, "config", "core.hooksPath", ".githooks");
+	await fx.raw(fx.project, "config", "--global", "commit.gpgsign", "true");
+	await fx.raw(fx.project, "config", "--global", "gpg.program", fx.trap(join(fx.root, "bin", "gpg")));
+	assert.ok(!existsSync(fx.marker));
+
+	// Fast-forward: worktree, two commits, merge.
+	const first = await fx.build();
+	fx.write(first.worktree, "one.txt", "1\n");
+	await fx.git.commitAll(first, "Task one\n");
+	await fx.git.commitAll(first, "Task two, with nothing to commit\n");
+	assert.equal((await fx.git.merge(fx.project, "main", first.branch, "unused")).kind, "ff");
+
+	// Merge commit: the base moves, through commitPaths, while a second Build works.
+	const second = await fx.build();
+	fx.write(second.worktree, "two.txt", "2\n");
+	await fx.git.commitAll(second, "Task one\n");
+	fx.write(fx.project, "docs.md", "generated\n");
+	assert.ok(await fx.git.commitPaths(fx.project, ["docs.md"], "Update generated docs\n"));
+	assert.equal((await fx.git.merge(fx.project, "main", second.branch, "Merge Build: two\n")).kind, "merge");
+	await fx.git.removeWorktree(fx.project, first.worktree);
+	await fx.git.removeWorktree(fx.project, second.worktree);
+	await fx.git.deleteBranch(fx.project, first.branch);
+	await fx.git.deleteBranch(fx.project, second.branch);
+	assert.ok(!existsSync(fx.marker), "no hook and no signing program ran");
+
+	// The same hooks do run for plain git, so the check above means something.
+	fx.write(fx.project, "plain.txt", "plain\n");
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "--no-gpg-sign", "-m", "plain commit");
+	assert.match(readFileSync(fx.marker, "utf8"), /\.githooks\/pre-commit/);
+});
+
+test("invariant 3: an external diff driver doesn't run", async (t) => {
+	const fx = await ready(t);
+	await fx.raw(fx.project, "config", "diff.external", fx.trap(join(fx.root, "bin", "external")));
+	await fx.raw(fx.project, "config", "diff.evil.command", fx.trap(join(fx.root, "bin", "driver")));
+	await fx.raw(fx.project, "config", "diff.evil.textconv", fx.trap(join(fx.root, "bin", "textconv")));
+	const tree = await fx.build();
+	// The attributes file is the agent's to write; the config above is what it would need on top.
+	fx.write(tree.worktree, ".gitattributes", "* diff=evil\n");
+	fx.write(tree.worktree, "a.txt", "one\ntwo\n");
+	assert.deepEqual((await fx.git.status(tree)).map((entry) => `${entry.xy} ${entry.path}`).sort(), [" M a.txt", "?? .gitattributes"]);
+	await fx.git.commitAll(tree, "Task one\n");
+	const [commit] = await fx.git.commits(tree, tree.base);
+	assert.match(commit!.diff, /^\+two$/m);
+	assert.equal(commit!.truncated, false);
+	assert.equal((await fx.git.mergeCheck(fx.project, "main", tree.branch)).kind, "ff");
+	assert.ok(!existsSync(fx.marker), "no diff program ran");
+
+	await fx.raw(tree.worktree, "diff", "HEAD~1", "HEAD");
+	assert.ok(existsSync(fx.marker), "plain git does run the driver");
+});
+
+test("invariant 4: fast-forward, merge-commit and conflict cases; a conflict leaves HEAD, index and files unchanged", async (t) => {
+	const fx = await ready(t);
+
+	// Fast-forward: the base hasn't moved.
+	const ff = await fx.build();
+	fx.write(ff.worktree, "ff.txt", "ff\n");
+	const { commit: ffCommit } = await fx.git.commitAll(ff, "Task one\n");
+	assert.deepEqual(await fx.git.mergeCheck(fx.project, "main", ff.branch), { kind: "ff" });
+	assert.deepEqual(await fx.git.merge(fx.project, "main", ff.branch, "unused"), { kind: "ff", commit: ffCommit });
+	assert.equal(await fx.raw(fx.project, "rev-parse", "main"), ffCommit);
+	assert.equal(readFileSync(join(fx.project, "ff.txt"), "utf8"), "ff\n");
+
+	// Merge commit: the base moved, without touching the Build's files.
+	const two = await fx.build();
+	const clash = await fx.build();
+	fx.write(two.worktree, "two.txt", "two\n");
+	const { commit: twoCommit } = await fx.git.commitAll(two, "Task one\n");
+	fx.write(fx.project, "a.txt", "moved\n");
+	fx.write(fx.project, "with space.txt", "base\n");
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "-m", "the base moves");
+	const moved = await fx.raw(fx.project, "rev-parse", "HEAD");
+	assert.deepEqual(await fx.git.mergeCheck(fx.project, "main", two.branch), { kind: "merge" });
+	const merged = await fx.git.merge(fx.project, "main", two.branch, "Merge Build: #2 two\n");
+	assert.equal(merged.kind, "merge");
+	assert.ok(merged.kind === "merge" && merged.commit !== twoCommit);
+	assert.equal(await fx.raw(fx.project, "log", "-1", "--format=%s|%P"), `Merge Build: #2 two|${moved} ${twoCommit}`);
+	assert.equal(readFileSync(join(fx.project, "two.txt"), "utf8"), "two\n");
+
+	// Conflict: both sides changed the same files. Nothing in the main checkout changes.
+	fx.write(clash.worktree, "a.txt", "the Build's line\n");
+	fx.write(clash.worktree, "with space.txt", "the Build's\n");
+	fx.write(clash.worktree, "fine.txt", "fine\n");
+	await fx.git.commitAll(clash, "Task one\n");
+	fx.write(fx.project, "untracked.txt", "the user's own\n");
+	const before = await snapshot(fx, fx.project);
+	const expected = { kind: "conflict", files: ["a.txt", "with space.txt"] };
+	assert.deepEqual(await fx.git.mergeCheck(fx.project, "main", clash.branch), expected);
+	assert.deepEqual(await fx.git.merge(fx.project, "main", clash.branch, "Merge Build: clash\n"), expected);
+	assert.deepEqual(await snapshot(fx, fx.project), before);
+	assert.equal(before.merging, false);
+
+	// A merge git refuses to start (it would overwrite the user's untracked file) also changes nothing.
+	const over = await fx.build();
+	fx.write(over.worktree, "untracked.txt", "the Build's\n");
+	await fx.git.commitAll(over, "Task one\n");
+	fx.write(fx.project, "b.txt", "moves again\n");
+	await fx.raw(fx.project, "add", "b.txt");
+	await fx.raw(fx.project, "commit", "-q", "-m", "the base moves again");
+	const clean = await snapshot(fx, fx.project);
+	assert.deepEqual(await fx.git.mergeCheck(fx.project, "main", over.branch), { kind: "merge" });
+	await assert.rejects(fx.git.merge(fx.project, "main", over.branch, "Merge Build: over\n"), (error: unknown) => error instanceof GitError && /git merge failed/.test(error.message));
+	assert.deepEqual(await snapshot(fx, fx.project), clean);
+
+	// The main checkout must be on the base branch, and branch names can't be options or expressions.
+	await fx.raw(fx.project, "checkout", "-q", "-b", "elsewhere");
+	await assert.rejects(fx.git.merge(fx.project, "main", two.branch, "x"), /the project is on elsewhere, not main/);
+	for (const bad of ["--upload-pack=x", "main..other", "main^{tree}", "", "a b"]) {
+		await assert.rejects(fx.git.mergeCheck(fx.project, "main", bad), /unsupported branch name/);
+		await assert.rejects(fx.git.deleteBranch(fx.project, bad), /unsupported branch name/);
+	}
+});
+
+test("invariant 4: --allow-empty gives a commit for a task with no changes, on the Build's branch only", async (t) => {
+	const fx = await ready(t);
+	const tree = await fx.build();
+	const main = await fx.raw(fx.project, "rev-parse", "main");
+	const message = "#7 A task: with a colon\n\nLokkit-Build: b-000000000001\nLokkit-Task: task-0123456789abcdef\n";
+	const first = await fx.git.commitAll(tree, message);
+	const second = await fx.git.commitAll(tree, "Second task\n\nLokkit-Build: b-000000000001\nLokkit-Task: task-fedcba9876543210\n");
+	assert.notEqual(first.commit, second.commit);
+	assert.equal(await fx.git.head(tree), second.commit);
+	assert.equal(await fx.raw(fx.project, "rev-parse", tree.branch), second.commit);
+	assert.equal(await fx.raw(fx.project, "rev-parse", "main"), main, "the base branch doesn't move");
+	assert.deepEqual((await fx.git.commits(tree, tree.base)).map(({ sha, subject, trailers, files, diff }) => ({ sha, subject, trailers, files, diff })), [
+		{ sha: first.commit, subject: "#7 A task: with a colon", trailers: { "Lokkit-Build": "b-000000000001", "Lokkit-Task": "task-0123456789abcdef" }, files: [], diff: "" },
+		{ sha: second.commit, subject: "Second task", trailers: { "Lokkit-Build": "b-000000000001", "Lokkit-Task": "task-fedcba9876543210" }, files: [], diff: "" },
+	]);
+
+	// A worktree moved to another branch gets no commit at all.
+	await fx.raw(tree.worktree, "checkout", "-q", "-b", "agent-made");
+	fx.write(tree.worktree, "late.txt", "late\n");
+	await assert.rejects(fx.git.commitAll(tree, "Third\n"), /is on agent-made, not lokkit\/b-000000000001/);
+	assert.equal(await fx.raw(fx.project, "rev-parse", "agent-made"), second.commit);
+	await assert.rejects(fx.git.commits(tree, "HEAD"), /expected a full commit id/);
+});
+
+test("odd file names survive -z parsing", async (t) => {
+	const fx = await ready(t);
+	const tree = await fx.build();
+	const names = ["with space.txt", "new\nline.txt", "tab\there.txt", "quo\"te's.txt", "ünï-códe ✓.txt", "-dash.txt", "a -> b.txt", "dir/[x]*.md", "dir/xa.md", ":(top)magic.txt"].sort();
+	for (const name of names) fx.write(tree.worktree, name, `${name}\n`);
+	assert.deepEqual((await fx.git.status(tree)).map((entry) => entry.path).sort(), names);
+	assert.ok((await fx.git.status(tree)).every((entry) => entry.xy === "??" && !entry.agentSettings));
+	await fx.git.commitAll(tree, "Odd names\n");
+	const [commit] = await fx.git.commits(tree, tree.base);
+	assert.deepEqual(commit!.files.map((file) => `${file.status} ${file.path}`).sort(), names.map((name) => `A ${name}`).sort());
+	assert.deepEqual(await fx.git.status(tree), []);
+
+	// commitPaths takes each path literally: a name that reads as a pattern commits only itself, and
+	// what the user had staged stays staged and uncommitted.
+	assert.equal((await fx.git.merge(fx.project, "main", tree.branch, "unused")).kind, "ff");
+	fx.write(fx.project, "dir/[x]*.md", "changed\n");
+	fx.write(fx.project, "dir/xa.md", "changed too\n");
+	fx.write(fx.project, "staged.txt", "the user's\n");
+	await fx.raw(fx.project, "add", "staged.txt");
+	const sha = await fx.git.commitPaths(fx.project, ["dir/[x]*.md", "dir/never-there.md"], "Update generated docs\n");
+	assert.equal(sha, await fx.raw(fx.project, "rev-parse", "HEAD"));
+	assert.equal(await fx.raw(fx.project, "show", "--format=", "--name-only", "HEAD"), "dir/[x]*.md");
+	assert.equal(await fx.raw(fx.project, "status", "--porcelain=v1"), "M dir/xa.md\nA  staged.txt", "raw() trims the leading space of ' M'");
+	assert.equal(await fx.git.commitPaths(fx.project, ["dir/[x]*.md"], "Nothing changed\n"), null);
+	assert.equal(await fx.git.commitPaths(fx.project, [], "No paths\n"), null);
+	assert.equal(await fx.raw(fx.project, "rev-parse", "HEAD"), sha);
+});
+
+test("invariant 3: agent settings files stay out of every Build commit", async (t) => {
+	const fx = await ready(t);
+	// The project already tracks a settings file and a rules file.
+	fx.write(fx.project, ".claude/settings.json", "{}\n");
+	fx.write(fx.project, ".codex/rules/base.rules", "base\n");
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "-m", "settings");
+	const tree = await fx.build();
+
+	fx.write(tree.worktree, ".claude/settings.json", '{"permissions":{"allow":["Edit"]}}\n');
+	fx.write(tree.worktree, ".claude/settings.local.json", "{}\n");
+	fx.write(tree.worktree, ".codex/rules/base.rules", "changed\n");
+	fx.write(tree.worktree, ".codex/config.toml", "x = 1\n");
+	fx.write(tree.worktree, "pkg/.claude/settings.json", "{}\n");
+	fx.write(tree.worktree, ".claude/commands/ship.md", "a command the plan asked for\n");
+	fx.write(tree.worktree, "src/settings.json", "{}\n");
+	const settings = [".claude/settings.json", ".claude/settings.local.json", ".codex/config.toml", ".codex/rules/base.rules", "pkg/.claude/settings.json"];
+
+	const { commit, left } = await fx.git.commitAll(tree, "Task one\n");
+	assert.deepEqual([...left].sort(), settings);
+	assert.deepEqual((await fx.git.commits(tree, tree.base))[0]!.files.map((file) => file.path).sort(), [".claude/commands/ship.md", "src/settings.json"]);
+	assert.equal(await fx.raw(fx.project, "show", `${commit}:.claude/settings.json`), "{}");
+	assert.equal(await fx.raw(fx.project, "show", `${commit}:.codex/rules/base.rules`), "base");
+	// They stay in the worktree, flagged, so the review can show them without blocking on them.
+	assert.deepEqual((await fx.git.status(tree)).map((entry) => `${entry.path} ${entry.agentSettings}`).sort(), settings.map((path) => `${path} true`));
+	// A second commit leaves them out again, and a deleted settings file isn't committed as deleted.
+	rmSync(join(tree.worktree, ".claude", "settings.json"));
+	const again = await fx.git.commitAll(tree, "Task two\n");
+	assert.deepEqual((await fx.git.commits(tree, commit))[0]!.files, []);
+	assert.equal(await fx.raw(fx.project, "show", `${again.commit}:.claude/settings.json`), "{}");
+
+	for (const path of [".claude/settings.json", ".CLAUDE/Settings.JSON", ".claude/settings.local.json", ".codex", ".codex/rules/x.rules", ".Codex/config.toml", ".claude", "a/b/.claude/settings.json"]) assert.ok(isAgentSettings(path), path);
+	for (const path of [".claude/commands/x.md", ".claude/settings.json.bak", "claude/settings.json", ".codexrc", "src/.codex.ts", ".claude-notes/settings.json", "settings.json"]) assert.ok(!isAgentSettings(path), path);
+
+	// `.claude` as a link, standing in for the folder, is left out too.
+	const linked = await fx.build();
+	rmSync(join(linked.worktree, ".claude"), { recursive: true });
+	symlinkSync(fx.home, join(linked.worktree, ".claude"));
+	fx.write(linked.worktree, "ok.txt", "ok\n");
+	await fx.git.commitAll(linked, "Task one\n");
+	assert.deepEqual((await fx.git.commits(linked, linked.base))[0]!.files.map((file) => file.path), ["ok.txt"]);
+});
+
+test("removeWorktree and deleteBranch discard a Build, and a merged branch goes with -d only", async (t) => {
+	const fx = await ready(t);
+	const tree = await fx.build();
+	fx.write(tree.worktree, "done.txt", "done\n");
+	await fx.git.commitAll(tree, "Task one\n");
+	fx.write(tree.worktree, "uncommitted.txt", "left over\n");
+
+	await assert.rejects(fx.git.deleteBranch(fx.project, tree.branch), /git branch failed/, "a branch checked out in a worktree stays");
+	await fx.git.removeWorktree(fx.project, tree.worktree);
+	assert.ok(!existsSync(tree.worktree));
+	await assert.rejects(fx.git.deleteBranch(fx.project, tree.branch), /not fully merged/);
+	await fx.git.deleteBranch(fx.project, tree.branch, true);
+	assert.equal(await fx.raw(fx.project, "branch", "--list", "lokkit/*"), "");
+
+	// A worktree folder the user already deleted: git's record goes, so the branch can go.
+	const gone = await fx.build();
+	rmSync(gone.worktree, { recursive: true });
+	await fx.git.removeWorktree(fx.project, gone.worktree);
+	await fx.git.deleteBranch(fx.project, gone.branch);
+	assert.equal(await fx.raw(fx.project, "worktree", "list", "--porcelain"), `worktree ${fx.project}\nHEAD ${await fx.raw(fx.project, "rev-parse", "HEAD")}\nbranch refs/heads/main`);
+
+	await assert.rejects(fx.git.removeWorktree(fx.project, "relative/path"), /must be absolute/);
+	await assert.rejects(fx.git.addWorktree(fx.project, "relative/path", "lokkit/b-1", gone.base), /must be absolute/);
+	await assert.rejects(fx.git.addWorktree(fx.project, join(fx.root, "x"), "lokkit/b-1", "main"), /expected a full commit id/);
+});
+
+test("every call has a time limit and an output cap; a long diff is cut and marked", async (t) => {
+	const fx = await ready(t);
+	const tree = await fx.build();
+	fx.write(tree.worktree, "big.txt", `${"0123456789abcdef".repeat(4)}\n`.repeat(8000));
+	fx.write(tree.worktree, "small.txt", "small\n");
+	await fx.git.commitAll(tree, "A big task\n");
+	const [commit] = await fx.git.commits(tree, tree.base);
+	assert.equal(commit!.truncated, true);
+	assert.ok(commit!.diff.length > 0 && Buffer.byteLength(commit!.diff) <= DIFF_CAP);
+	assert.deepEqual(commit!.files.map((file) => file.path), ["big.txt", "small.txt"], "the file list is whole even when the diff is cut");
+
+	const hurried = new Git({ PATH: process.env.PATH, HOME: fx.home }, { timeoutMs: 1 });
+	await assert.rejects(hurried.repoState(fx.project), (error: unknown) => error instanceof GitError && /took longer than/.test(error.message));
+	await assert.rejects(new Git({ PATH: join(fx.root, "nowhere"), HOME: fx.home }).head(fx.project), /git rev-parse couldn't run/);
+});
+
+test("git.ts is the app's only way to run git: no shell, no synchronous call, no Electron", () => {
+	const here = fileURLToPath(new URL(".", import.meta.url));
+	const source = readFileSync(join(here, "git.ts"), "utf8");
+	assert.ok(!/from "electron"/.test(source));
+	assert.ok(!/execSync|execFileSync|spawnSync|shell:\s*true|\bexec\(/.test(source));
+	assert.equal(source.match(/execFile\(/g)?.length, 1, "one wrapper");
+	for (const flag of ["core.hooksPath=/dev/null", "core.fsmonitor=false", "--no-ext-diff", "--no-textconv", "--no-verify", "--no-gpg-sign", "--allow-empty", "GIT_TERMINAL_PROMPT"]) assert.ok(source.includes(flag), flag);
+	// Nothing else under src/app, and nothing in src/docs, starts git.
+	for (const dir of [join(here, ".."), join(here, "../../docs")]) {
+		for (const file of readdirSync(dir, { recursive: true }).map(String)) {
+			if (!/\.tsx?$/.test(file) || /\.test\.ts$/.test(file) || file.endsWith("main/git.ts")) continue;
+			assert.ok(!/["'`]git["'`]/.test(readFileSync(join(dir, file), "utf8")), `${file} runs git`);
+		}
+	}
+});

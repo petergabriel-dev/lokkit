@@ -1,0 +1,362 @@
+// Lokkit's only way to run git (M4a; ADR-0004, ADR-0016). No Electron, so tests run it under plain Node.
+//
+// A Build worktree holds files an agent wrote, and Lokkit's git runs outside every sandbox, so no call
+// here trusts the worktree (invariants 3 and 4):
+// - a Build call names its git directory and work tree itself, from the Build record. The worktree's
+//   own `.git` file is never read, so rewriting it changes nothing;
+// - hooks and fsmonitor are off for every call, whatever the repository's config or a tracked hook
+//   folder says, and no diff runs an external driver or a textconv program;
+// - every call is one execFile with an argument list: no shell, GIT_* removed from the environment,
+//   no terminal prompt, a time limit and an output cap;
+// - a commit goes only to the branch the caller names, and a merge that would conflict changes nothing.
+import { execFile, type ExecFileException } from "node:child_process";
+import { access } from "node:fs/promises";
+import { isAbsolute, sep } from "node:path";
+
+/** A Build's worktree with the git directory Lokkit recorded when it made it, before any agent ran. */
+export interface BuildTree {
+	worktree: string;
+	gitDir: string;
+}
+
+/** The project's main checkout (a folder path), or a Build's worktree. */
+export type Where = string | BuildTree;
+
+export interface StatusEntry {
+	/** Git's two status letters, such as " M" or "??". */
+	xy: string;
+	path: string;
+	/** An agent settings file, which Lokkit never commits. */
+	agentSettings: boolean;
+}
+
+export interface FileChange {
+	/** A (added), M (modified), D (deleted) or T (type changed). */
+	status: string;
+	path: string;
+}
+
+export interface CommitInfo {
+	sha: string;
+	subject: string;
+	/** Trailers by name, such as "Lokkit-Task". The last value wins. */
+	trailers: Record<string, string>;
+	files: FileChange[];
+	diff: string;
+	/** The diff was cut at the output cap. */
+	truncated: boolean;
+}
+
+export type RepoState =
+	| { ok: false; reason: "not-a-repo" | "not-the-root" }
+	| {
+		ok: true;
+		gitDir: string;
+		/** null when HEAD is detached. */
+		branch: string | null;
+		/** null before the first commit. */
+		head: string | null;
+		/** Tracked files with uncommitted changes. */
+		changes: string[];
+		/** user.name and user.email are both set, so git can commit. */
+		identity: boolean;
+	};
+
+export type MergeCheck = { kind: "ff" } | { kind: "merge" } | { kind: "conflict"; files: string[] };
+export type MergeResult = { kind: "ff" | "merge"; commit: string } | { kind: "conflict"; files: string[] };
+
+export class GitError extends Error {
+	readonly code: number | null;
+	readonly stderr: string;
+	constructor(message: string, code: number | null, stderr: string) {
+		super(message);
+		this.name = "GitError";
+		this.code = code;
+		this.stderr = stderr;
+	}
+}
+
+export const GIT_TIMEOUT_MS = 120_000;
+export const GIT_OUTPUT_CAP = 4 * 1024 * 1024;
+/** The most diff text kept for one commit; a longer diff is cut and marked truncated. */
+export const DIFF_CAP = 256 * 1024;
+
+// Passed before the subcommand on every call. `-c` values also reach any git process git starts itself.
+const SAFE: readonly string[] = [
+	"--no-pager",
+	"-c", "core.hooksPath=/dev/null",
+	"-c", "core.fsmonitor=false",
+	// No background git left running after a call returns.
+	"-c", "gc.auto=0",
+	"-c", "maintenance.auto=false",
+	"-c", "advice.addEmbeddedRepo=false",
+];
+const NO_DRIVERS: readonly string[] = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"];
+const SHA = /^[0-9a-f]{40,64}$/;
+
+// Files that set an agent's own limits or hooks. A Build never changes them in the project: the
+// sandbox denies a Claude Code Build the writes, and Lokkit leaves them out of every Build commit
+// (user decision, 2026-12-10; live-session checklist 10.1, BF2). Any letter case, since macOS volumes
+// ignore it, and `.claude` itself when it isn't a folder, since a link there would stand in for the files.
+const AGENT_SETTINGS = /(^|\/)(\.claude(\/settings(\.local)?\.json)?|\.codex(\/.*)?)$/i;
+
+/** True for a path, relative to the repository root, that Lokkit never commits for a Build. */
+export function isAgentSettings(path: string): boolean {
+	return AGENT_SETTINGS.test(path);
+}
+
+interface RunOptions {
+	stdin?: string;
+	/** Exit codes that aren't errors. Default [0]. */
+	ok?: readonly number[];
+	/** Cut the output at this many bytes and report `truncated`, instead of failing at the cap. */
+	truncateAt?: number;
+}
+
+interface Run {
+	stdout: string;
+	code: number;
+	truncated: boolean;
+}
+
+export class Git {
+	readonly #env: Record<string, string>;
+	readonly #timeoutMs: number;
+
+	/** `env` is the app's environment: PATH finds git, HOME finds the user's own git config. */
+	constructor(env: Readonly<Record<string, string | undefined>>, options: { timeoutMs?: number } = {}) {
+		const clean: Record<string, string> = {};
+		for (const [name, value] of Object.entries(env)) {
+			// GIT_DIR, GIT_WORK_TREE, GIT_CONFIG_*, GIT_EXTERNAL_DIFF, GIT_SSH_COMMAND and the rest.
+			if (value !== undefined && !name.startsWith("GIT_")) clean[name] = value;
+		}
+		this.#env = { ...clean, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" };
+		this.#timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
+	}
+
+	// --- reading ---------------------------------------------------------------------------------
+
+	/** What Lokkit needs to know about the project's main checkout before it starts or merges a Build. */
+	async repoState(project: string): Promise<RepoState> {
+		const found = await this.#run(project, ["rev-parse", "--show-toplevel", "--absolute-git-dir"], { ok: [0, 128] });
+		if (found.code !== 0) return { ok: false, reason: "not-a-repo" };
+		const [root, gitDir] = found.stdout.split("\n");
+		if (root !== project || !gitDir) return { ok: false, reason: "not-the-root" };
+		const changes = (await this.#statusEntries(project, ["--untracked-files=no"])).map((entry) => entry.path);
+		const name = await this.#run(project, ["config", "--get", "user.name"], { ok: [0, 1] });
+		const email = await this.#run(project, ["config", "--get", "user.email"], { ok: [0, 1] });
+		return {
+			ok: true, gitDir, changes,
+			branch: await this.branch(project),
+			head: await this.#revParse(project, "HEAD"),
+			identity: name.stdout.trim() !== "" && email.stdout.trim() !== "",
+		};
+	}
+
+	/** The commit HEAD is at. Throws when there is none. */
+	async head(where: Where): Promise<string> {
+		const sha = await this.#revParse(where, "HEAD");
+		if (!sha) throw new GitError("git: HEAD has no commit", null, "");
+		return sha;
+	}
+
+	/** The branch HEAD is on, or null when it's detached. */
+	async branch(where: Where): Promise<string | null> {
+		const ref = await this.#run(where, ["symbolic-ref", "--quiet", "--short", "HEAD"], { ok: [0, 1] });
+		return ref.code === 0 ? ref.stdout.trim() : null;
+	}
+
+	/** Uncommitted changes in a Build's worktree, untracked files included. */
+	status(tree: BuildTree): Promise<StatusEntry[]> {
+		return this.#statusEntries(tree, ["--untracked-files=all"]);
+	}
+
+	/** The Build's commits after `baseSha`, oldest first, each with its files and its diff. */
+	async commits(tree: BuildTree, baseSha: string): Promise<CommitInfo[]> {
+		checkSha(baseSha);
+		// The subject comes last, so a stray separator in it can't shift the other fields.
+		const log = await this.#run(tree, ["log", "-z", "--reverse", "--format=%H%x1f%(trailers:only,unfold,separator=%x1e)%x1f%s", `${baseSha}..HEAD`]);
+		const commits: CommitInfo[] = [];
+		for (const record of log.stdout.split("\0").filter(Boolean)) {
+			const [sha = "", trailerText = "", ...subject] = record.split("\x1f");
+			checkSha(sha);
+			const trailers: Record<string, string> = {};
+			for (const line of trailerText.split("\x1e")) {
+				const colon = line.indexOf(": ");
+				if (colon > 0) trailers[line.slice(0, colon)] = line.slice(colon + 2).trim();
+			}
+			const names = await this.#run(tree, ["diff-tree", "-r", "--root", "--no-commit-id", "--name-status", "-z", ...NO_DRIVERS, sha]);
+			const tokens = names.stdout.split("\0").filter(Boolean);
+			const files: FileChange[] = [];
+			for (let i = 0; i + 1 < tokens.length; i += 2) files.push({ status: tokens[i]!, path: tokens[i + 1]! });
+			const diff = await this.#run(tree, ["diff-tree", "-p", "-r", "--root", "--no-commit-id", ...NO_DRIVERS, sha], { truncateAt: DIFF_CAP });
+			commits.push({ sha, subject: subject.join("\x1f"), trailers, files, diff: diff.stdout, truncated: diff.truncated });
+		}
+		return commits;
+	}
+
+	/** How `branch` would merge into `base`, without touching HEAD, the index or any file. */
+	async mergeCheck(project: string, base: string, branch: string): Promise<MergeCheck> {
+		const [into, from] = [plain(base), plain(branch)];
+		const ancestor = await this.#run(project, ["merge-base", "--is-ancestor", into, from], { ok: [0, 1] });
+		if (ancestor.code === 0) return { kind: "ff" };
+		// Exit 1 means conflicts. With -z: the tree's id, then each conflicted file, then an empty field.
+		const tree = await this.#run(project, ["merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", into, from], { ok: [0, 1] });
+		if (tree.code === 0) return { kind: "merge" };
+		const fields = tree.stdout.split("\0").slice(1);
+		const end = fields.indexOf("");
+		return { kind: "conflict", files: [...new Set(end === -1 ? fields : fields.slice(0, end))] };
+	}
+
+	// --- writing ---------------------------------------------------------------------------------
+
+	/**
+	 * Makes a worktree at `path` on the new branch `branch`, starting at commit `baseSha`, and returns
+	 * its git directory. Call it before any agent can write there: this is the one moment Lokkit asks
+	 * git where the worktree's git directory is, and every later call passes the answer back.
+	 */
+	async addWorktree(project: string, path: string, branch: string, baseSha: string): Promise<BuildTree> {
+		checkSha(baseSha);
+		if (!isAbsolute(path)) throw new GitError("git: a worktree path must be absolute", null, "");
+		await this.#run(project, ["worktree", "add", "-b", plain(branch), "--", path, baseSha]);
+		return { worktree: path, gitDir: await this.gitDirOf(project, path) };
+	}
+
+	/** A new worktree's git directory, which must sit in the project's own `worktrees` folder. */
+	async gitDirOf(project: string, worktree: string): Promise<string> {
+		const common = (await this.#run(project, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).stdout.trim();
+		const gitDir = (await this.#run(worktree, ["rev-parse", "--absolute-git-dir"])).stdout.trim();
+		if (!gitDir.startsWith(`${common}${sep}worktrees${sep}`)) throw new GitError(`git: ${worktree} isn't a worktree of ${project}`, null, "");
+		return gitDir;
+	}
+
+	/**
+	 * Commits everything in a Build's worktree, except agent settings files, on the Build's branch.
+	 * An unchanged worktree still gets a commit, so every task has one. `left` lists what was left out.
+	 */
+	async commitAll(tree: BuildTree & { branch: string }, message: string): Promise<{ commit: string; left: string[] }> {
+		// The branch is in the recorded git directory, which the agent can't write; checked all the same.
+		const on = await this.branch(tree);
+		if (on !== tree.branch) throw new GitError(`git: the Build's worktree is on ${on ?? "no branch"}, not ${tree.branch}`, null, "");
+		await this.#run(tree, ["add", "-A"]);
+		const staged = (await this.#run(tree, ["diff", "--cached", "--name-only", "-z", ...NO_DRIVERS])).stdout.split("\0").filter(Boolean);
+		const left = staged.filter(isAgentSettings);
+		// Back to what HEAD has for them: a new file leaves the index, a changed one is unstaged.
+		if (left.length) await this.#run(tree, ["reset", "--quiet", "HEAD", "--", ...left.map(literal)]);
+		await this.#run(tree, ["commit", "--no-verify", "--no-gpg-sign", "--allow-empty", "--cleanup=whitespace", "-F", "-"], { stdin: message });
+		return { commit: await this.head(tree), left };
+	}
+
+	/** Commits only `paths` in the project's main checkout, or returns null when none of them changed. */
+	async commitPaths(project: string, paths: readonly string[], message: string): Promise<string | null> {
+		if (!paths.length) return null;
+		// Only the paths that changed: `git add` fails on one that is ignored or was never there.
+		const changed = await this.#statusEntries(project, ["--untracked-files=all", "--", ...paths.map(literal)]);
+		if (!changed.length) return null;
+		const specs = changed.map((entry) => literal(entry.path));
+		await this.#run(project, ["add", "--", ...specs]);
+		await this.#run(project, ["commit", "--no-verify", "--no-gpg-sign", "--cleanup=whitespace", "--only", "-F", "-", "--", ...specs], { stdin: message });
+		return this.head(project);
+	}
+
+	/**
+	 * Merges `branch` into `base` in the project's main checkout: a fast-forward when `base` hasn't
+	 * moved, else a merge commit with `message`. A merge that would conflict changes nothing. The
+	 * caller has already checked that the checkout is clean.
+	 */
+	async merge(project: string, base: string, branch: string, message: string): Promise<MergeResult> {
+		const on = await this.branch(project);
+		if (on !== base) throw new GitError(`git: the project is on ${on ?? "no branch"}, not ${base}`, null, "");
+		const check = await this.mergeCheck(project, base, branch);
+		if (check.kind === "conflict") return check;
+		const how = check.kind === "ff" ? ["--ff-only"] : ["--no-ff", "--no-edit", "--no-gpg-sign", "--cleanup=whitespace", "-m", message];
+		try {
+			await this.#run(project, ["merge", "--no-verify", "--no-stat", ...how, plain(branch)]);
+		} catch (error) {
+			// Only a merge that started can be aborted; a refused one left nothing behind.
+			await this.#run(project, ["merge", "--abort"], { ok: [0, 128] });
+			throw error;
+		}
+		return { kind: check.kind, commit: await this.head(project) };
+	}
+
+	/** Removes a Build's worktree, changes and all. The caller has checked that `path` is Lokkit's own. */
+	async removeWorktree(project: string, path: string): Promise<void> {
+		if (!isAbsolute(path)) throw new GitError("git: a worktree path must be absolute", null, "");
+		const gone = await access(path).then(() => false, () => true);
+		// A folder already deleted by hand: forget git's record of it.
+		if (gone) return void await this.#run(project, ["worktree", "prune"]);
+		try {
+			await this.#run(project, ["worktree", "remove", "--force", "--", path]);
+		} catch (error) {
+			// git checks the worktree's `.git` file before it deletes anything, so a rewritten one stops here.
+			// ponytail: no repair. `git worktree repair` writes through a `.git` that is a link, to a file
+			// outside the worktree, so Lokkit never runs it. Upgrade path: replace `.git` without following
+			// links (unlink, then an exclusive create), then remove again.
+			if (error instanceof GitError && error.stderr.includes("validation failed")) {
+				throw new GitError(`Lokkit can't remove ${path}: its .git file was changed. Delete that folder yourself, then try again.`, error.code, error.stderr);
+			}
+			throw error;
+		}
+	}
+
+	/** Deletes a branch. Without `force`, git refuses one that isn't merged. */
+	async deleteBranch(project: string, branch: string, force = false): Promise<void> {
+		await this.#run(project, ["branch", force ? "-D" : "-d", "--", plain(branch)]);
+	}
+
+	// --- one way in --------------------------------------------------------------------------------
+
+	async #revParse(where: Where, rev: string): Promise<string | null> {
+		const out = await this.#run(where, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`], { ok: [0, 1] });
+		return out.code === 0 ? out.stdout.trim() : null;
+	}
+
+	async #statusEntries(where: Where, more: readonly string[]): Promise<StatusEntry[]> {
+		const out = await this.#run(where, ["status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", ...more]);
+		return out.stdout.split("\0").filter(Boolean).map((entry) => {
+			const path = entry.slice(3);
+			return { xy: entry.slice(0, 2), path, agentSettings: isAgentSettings(path) };
+		});
+	}
+
+	#run(where: Where, args: readonly string[], options: RunOptions = {}): Promise<Run> {
+		// A Build: the recorded git directory and the work tree, never discovery from the folder.
+		const [cwd, place] = typeof where === "string" ? [where, []] : [where.worktree, ["--git-dir", where.gitDir, "--work-tree", where.worktree]];
+		const ok = options.ok ?? [0];
+		const cap = options.truncateAt ?? GIT_OUTPUT_CAP;
+		const what = `git ${args[0]}`;
+		return new Promise((resolve, reject) => {
+			const child = execFile("git", [...SAFE, ...place, ...args], { cwd, env: this.#env, timeout: this.#timeoutMs, maxBuffer: cap, encoding: "utf8", windowsHide: true },
+				(error: ExecFileException | null, stdout: string, stderr: string) => {
+					if (!error) return resolve({ stdout, code: 0, truncated: false });
+					if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+						if (options.truncateAt !== undefined) return resolve({ stdout, code: 0, truncated: true });
+						return reject(new GitError(`${what} printed more than Lokkit reads (${cap} bytes)`, null, stderr));
+					}
+					if (error.killed) return reject(new GitError(`${what} took longer than ${this.#timeoutMs / 1000} seconds`, null, stderr));
+					if (typeof error.code === "number" && ok.includes(error.code)) return resolve({ stdout, code: error.code, truncated: false });
+					const line = stderr.trim().split("\n").find(Boolean);
+					reject(new GitError(typeof error.code === "number" ? `${what} failed: ${line ?? `exit ${error.code}`}` : `${what} couldn't run: ${error.message}`, typeof error.code === "number" ? error.code : null, stderr));
+				});
+			// A closed pipe is reported through the callback above.
+			child.stdin?.on("error", () => {});
+			child.stdin?.end(options.stdin ?? "");
+		});
+	}
+}
+
+function checkSha(sha: string): void {
+	if (typeof sha !== "string" || !SHA.test(sha)) throw new GitError("git: expected a full commit id", null, "");
+}
+
+/** A branch name passed as an argument: never one git could read as an option or a revision expression. */
+function plain(name: string): string {
+	if (typeof name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(name) || name.includes("..")) throw new GitError(`git: unsupported branch name ${JSON.stringify(name)}`, null, "");
+	return name;
+}
+
+/** A path as a pathspec that matches that exact path: no glob, no pathspec magic. */
+function literal(path: string): string {
+	return `:(literal,top)${path}`;
+}
