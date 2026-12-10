@@ -1,32 +1,70 @@
 ## Conventions
 
-Verified from the M1 code on 2026-12-09. The M0 spike (`spike/m0/`) came first: it's plain `.mjs` with two-space indents and isn't held to this page.
+Verified from the code on 2026-12-10: the docs module and CLI (M1) and the Electron app (M2). The M0 spike (`spike/m0/`) came first: it's plain `.mjs` with two-space indents and isn't held to this page.
 
 ### Language and runtime
 
-- **TypeScript, erasable syntax only** (`erasableSyntaxOnly` in `tsconfig.json`): no enums, namespaces or parameter properties. Node runs the `.ts` files directly by stripping the types. There's no build step until packaging in M6.
+- **TypeScript, erasable syntax only** (`erasableSyntaxOnly` in `tsconfig.json`): no enums, namespaces or parameter properties.
 - **Imports:**
-  - Relative imports name the `.ts` file: `import { check } from "./docs.ts"`.
+  - Relative imports name the file with its extension: `import { check } from "./docs.ts"`, `from "./SessionPanel.tsx"`.
   - Type-only imports are marked `type` (`verbatimModuleSyntax`).
 - **Node 22.18 or newer** (`engines` in `package.json`). Node 22.17 can't run the `.ts` files; 25.8.2 can ([traps](traps.md)).
-- **No runtime dependencies:** use Node's standard library. The only dev dependencies are `typescript` and `@types/node`, for `npm run typecheck`.
 - **Indents:** tabs in `src/`, `test/` and `scripts/`.
+
+### Two kinds of code
+
+- **`src/docs/` and `src/cli/`:**
+  - Node runs the `.ts` files directly by stripping the types. There's no build step until packaging in M6.
+  - No runtime dependencies: Node's standard library only.
+  - They never import code from `src/app/`.
+- **`src/app/`, the Electron app:**
+  - electron-vite builds it: `npm start` bundles the main process, preload and renderer into `out/`, then starts Electron ([dev-workflow](dev-workflow.md)).
+  - Its dependencies are pinned to exact versions in `package.json`: `electron` 45.6.2, `react` and `react-dom` 19.3.1, `@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0 and `node-pty` 1.1.0. The build-only ones are too: `electron-vite` 6.0.0, `vite` 8.4.2, `@types/react` 19.3.3 and `@types/react-dom` 19.3.0.
+- `typescript` and `@types/node` serve both, for `npm run typecheck`.
 
 ### Layout
 
 - `src/docs/format.ts`: the engineering-docs format as pure functions, with no filesystem access. It's ported from `pi-docs` and must keep its output byte-identical ([ADR-0010](decisions/ADR-0010-pi-docs-compatible-format.md)). Any change from `pi-docs`' logic is called out in the commit.
 - `src/docs/docs.ts`: init, update and check on a repository. The CLI uses it, and the app's main process will ([ADR-0009](decisions/ADR-0009-engineering-docs-module-and-cli.md)).
 - `src/cli/lokkit.ts`: the CLI, a thin layer over `docs.ts`.
+- `src/app/main/`:
+  - `main.ts`: the Electron wiring: windows, the application menu, IPC handlers, opening projects and quitting.
+  - `policy.ts`: every launch flag, prompt choice, IPC payload parser, window setting and the CSP. It imports only `node:fs`, `node:os` and `node:path`: no Electron and no child processes. `policy.test.ts` tests it, and names the invariant each test guards.
+  - `sessions.ts`: starts, switches and ends agent sessions in `node-pty`. It imports no Electron, so its tests run it under plain Node.
+- `src/app/preload/preload.ts`: the typed `window.lokkit` API. It's built as CommonJS ([traps](traps.md)).
+- `src/app/renderer/`: the React UI. `tokens.css` holds every colour value.
+- `src/app/prompts/`: the Discuss and Plan prompts. `main.ts` bundles them at build time (`?raw` imports); they're never read from disk at run time.
 - `scripts/`: dev-only scripts, run by hand. They aren't shipped and aren't type-checked.
 - Nothing in `src/docs/` starts processes, opens network connections or runs git.
+
+### Renderer
+
+- **Text reaches the page only through React's escaping.** No `innerHTML`, `dangerouslySetInnerHTML` or HTML parsing: the test "invariant 10: src/app never renders raw HTML" in `policy.test.ts` fails on any ([invariant 10](invariants.md)).
+- **Agent output goes only into xterm,** as terminal data. There's no links addon, and OSC title changes are ignored. Lokkit's own terminal lines pass through `plain()` in `SessionPanel.tsx`, which replaces control characters.
+- **Colours come only from tokens:** colour values live in `tokens.css`, and components use `var(--…)`. Components follow their frozen specs in `docs/design/components/`.
+- **The CSP** is `CSP` in `policy.ts` and the meta tag in `index.html`, and a test keeps them identical. Scripts are `'self'` only and `connect-src` is `'none'`. Inline styles are allowed, for xterm ([traps](traps.md)).
+
+### IPC
+
+- **The renderer gets only `window.lokkit`** from `preload.ts`: one typed function per action, and `on…` subscriptions that return an unsubscribe function. Never the raw `ipcRenderer`.
+- **The main process checks every message:**
+  - Its sender must be the main frame of a Lokkit window showing the app's own `index.html` (`senderWindow` in `main.ts`).
+  - Its payload must pass a parser in `policy.ts`: `parseStartRequest`, `parseInput` (at most 64 KiB), `parseResize` or `parseSessionId`. They accept plain objects with exact keys only.
+- **A session belongs to the window that started it.** Its output goes only to that window. Write, resize, close and Switch to Plan do nothing for another window's session (`#own` in `sessions.ts`).
+- **Handlers return results** such as `{ ok: false, error }`. Nothing throws across IPC.
+- **Child processes are started asynchronously only.** There's no `spawnSync`, `execSync` or `execFileSync` in `src/app/`.
 
 ### Tests
 
 - `node:test` with `node:assert/strict`.
 - Unit tests sit next to the code as `*.test.ts`. `test/` holds the golden tests and their frozen `test/fixtures/`.
+- **App tests:**
+  - `policy.test.ts` checks the launch arguments, the parsers, the window options and the CSP.
+  - `sessions.test.ts` runs real PTYs with fake `claude` and `codex` shell scripts.
+  - No test starts a real agent ([invariant 6](invariants.md)). Live behaviour is checked by hand with the [live-session checklist](../checklists/live-sessions.md).
 - Tests work in temp folders made with `mkdtemp` and removed in `t.after`. Restore changed permissions in `finally`, not in `t.after` ([traps](traps.md)).
 - CLI tests run `process.execPath` on `src/cli/lokkit.ts`.
-- Nothing in a test imports or reads Pi ([invariant 8](invariants.md)). Only `scripts/pi-docs-goldens.ts` touches `pi-docs`, by hand.
+- Nothing in a test imports or reads Pi ([invariant 8](invariants.md)), and a test checks that nothing under `src/app/` imports Pi. Only `scripts/pi-docs-goldens.ts` touches `pi-docs`, by hand.
 
 ### Writing files
 

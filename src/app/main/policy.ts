@@ -17,7 +17,7 @@ export const MODES: readonly Mode[] = ["discuss", "plan"];
 const FORMS: readonly Form[] = ["start", "resume"];
 
 // The versions the live checks were last verified with (ADR-0003, CLI updates).
-export const EXPECTED_VERSIONS: Readonly<Record<Cli, string>> = { claude: "2.1.340", codex: "0.175.0" };
+export const EXPECTED_VERSIONS: Readonly<Record<Cli, string>> = { claude: "2.1.341", codex: "0.175.0" };
 
 // Claude built-in tools for Discuss and Plan. An allowlist, so a write tool added by a future
 // version stays off; the write tools are also denied by name, because deny rules reach subagents.

@@ -6,11 +6,11 @@ One agent session: its limits header, the CLI-version warning and the terminal. 
 - **Base component:** new.
 - **Props/types:**
   - `{ session: { id; cli: "claude" | "codex"; mode: "discuss" | "plan"; status: "starting" | "running" | "exited" | "switching" | "error"; exitCode?: number; error?: string; version?: string; expectedVersion: string }; active: boolean; screenReader: boolean; onSwitchToPlan(id): void }`
-- **Variants:** Discuss, which has the Switch to Plan button, and Plan, which has none.
+- **Variants:** Claude Code · Discuss, which has the Switch to Plan button; Codex · Discuss and both Plan variants, which have none. Codex can't switch, because `codex resume` keeps a thread's first prompt; its Discuss prompt covers Plan on request instead (live-session checklist, row B, 2026-12-10).
 - **Header (28 px):**
   - Text: "Claude Code 2.1.340 · Discuss · read-only: can't change the project".
   - The mode word is in its mode colour, with a 3 px left rule in the same colour.
-  - The Switch to Plan button sits on the right.
+  - The Switch to Plan button, in Claude Code · Discuss only, sits on the right.
 - **Version warning** (shown when the version differs), one line below the header:
   - "Claude Code 2.1.341 differs from the last verified 2.1.340. Run the live-session checklist before relying on its limits."
   - It uses `role="status"` and the warning tokens, and can't be dismissed.
@@ -26,7 +26,7 @@ One agent session: its limits header, the CLI-version warning and the terminal. 
     - The scrollback stays.
     - Lokkit writes the line "— session ended (exit N) —" through xterm.
     - The header shows "ended".
-    - Switch to Plan stays enabled in Discuss.
+    - Switch to Plan stays enabled in Claude Code · Discuss.
   - **Switching:** the button is disabled with `aria-busy`, its label reads "Switching…", and the terminal writes "— switching to Plan —".
   - **Error:**
     - No terminal. The message shows in `--color-danger-text` with `role="alert"`.
@@ -39,7 +39,7 @@ One agent session: its limits header, the CLI-version warning and the terminal. 
 - **Motion:** the warning fades in with `--duration-fade` and `--ease-out` when it first appears, and not at all under `prefers-reduced-motion`.
 - **Accessibility:**
   - `role="tabpanel"`, labelled by its tab in [SessionTabs](SessionTabs.md).
-  - Switch to Plan is a native button and also a menu item, ⇧⌘P.
+  - Switch to Plan is a native button and also a menu item, ⇧⌘P. The menu item does nothing in other sessions.
   - Activating a panel focuses its terminal.
-  - F6 and ⇧⌘[ / ⇧⌘] leave the terminal.
+  - F6 and ⇧⌘[ / ⇧⌘] leave the terminal. xterm leaves a bare F6 unhandled, so it reaches the menu (live check AP5).
 - **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.

@@ -1,11 +1,13 @@
 ## Dev-workflow
 
-The code so far is the `lokkit docs` CLI and its docs module (M1), plus the M0 spike.
+The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron app with Discuss and Plan sessions (M2), and the M0 spike.
 
 ### Lokkit (`src/`)
 
 - **Node:** the first `node` on PATH must be 22.18 or newer. Homebrew's Node 25.8.2 (`/opt/homebrew/bin/node`) works; `/usr/local/bin/node` 22.17.0 doesn't ([traps](traps.md)). `node -p process.features.typescript` prints `strip` on a Node that can run the code.
-- **Setup:** `npm install`. It installs the two dev dependencies, `typescript` and `@types/node`.
+- **Setup:** `npm install`.
+  - Its `postinstall` script sets the execute bit on node-pty's prebuilt `spawn-helper`, which npm unpacks without it ([traps](traps.md)).
+  - No native rebuild is needed: node-pty 1.1.0's N-API prebuilds load under Electron 45 (M2 task 3).
 - **Tests:** `npm test` runs `src/**/*.test.ts`, `test/**/*.test.ts` and the spike's tests. None of them starts an agent or reads Pi.
 - **Typecheck:** `npm run typecheck` (`tsc`, no output files).
 - **Running the CLI from source**, from the folder of the repository you want to work on:
@@ -16,24 +18,39 @@ The code so far is the `lokkit docs` CLI and its docs module (M1), plus the M0 s
   - Re-run it after `pi-extensions` changes its docs or `pi-docs`, commit the new fixtures, and run `npm test`.
   - It reads `pi-extensions` and writes only under `test/fixtures/` and temp folders. `npm test` never runs it ([invariant 8](invariants.md)).
 
+### The app (`src/app/`)
+
+- **Start it from a plain terminal** (Terminal.app), not cmux, Claude Code or Pi: `cd <path-to-lokkit> && npm start`.
+  - It runs `electron-vite build`, then Electron on `out/`.
+  - There's no dev server and no hot reload ([invariant 7](invariants.md)). After any change, prompts included, quit and run `npm start` again: the prompts are bundled at build time.
+  - A plain terminal, because an agent's shell is already inside a Seatbelt sandbox, and Claude sessions need their own ([traps](traps.md)).
+- **Choosing a CLI:** `LOKKIT_CLAUDE_BIN` and `LOKKIT_CODEX_BIN` replace the PATH lookup. A path that isn't an executable file gives the panel's failed state (live check AP11).
+- **DevTools:** View → Toggle Developer Tools (⌥⌘I). Lokkit refuses to start with `--inspect…` or `--remote-debugging-port`, and exits with code 1.
+- **Checking for a listener:** with sessions running, the AP6 command in the [live-session checklist](../checklists/live-sessions.md) lists Lokkit's pids, then should print only `(end lsof)`.
+- **Checking for leftover processes:** a few seconds after quitting, the AP10 command should print `none`: no Lokkit process and no session process is left.
+
+### After a Claude Code or Codex update
+
+The session panel warns when an installed CLI's version differs from `EXPECTED_VERSIONS` in `src/app/main/policy.ts` ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md), CLI updates).
+
+1. Follow §8 of the [live-session checklist](../checklists/live-sessions.md): the fixture, the preflight, the updated CLI's steps and the After checks, recorded as a dated run.
+2. Change `EXPECTED_VERSIONS` only after every step passes.
+
+- **§4.6's probe script isn't in the repository.** To re-run it, build Codex · Discuss's arguments with `buildLaunch`, change only `developer_instructions` to the neutral prompt, and start the result yourself in Terminal.
+- **Evidence:** quote output verbatim, and leave out:
+  - account emails and org names, including inside plugin ids. `/status` shows both, and the session id: record only "logged in: yes" and the model;
+  - session and thread ids, including the resume ids the CLIs print on exit;
+  - tokens, and the home folder's username. Write the home folder as `~` and the temp folder as `$TMPDIR`.
+
 ### M0 launch-limits spike (`spike/m0/`)
 
-A dev-only launcher, not shipped, that checks the launch limits in [ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md) against the installed Claude Code and Codex. It has no dependencies; it was run with Node 25.8.2.
+A dev-only launcher, not shipped. It's kept for the fixture the live-session checklist uses, and for `check`'s model-free Codex sandbox probes (checklist PF2). It has no dependencies.
 
 - **Run it in a plain terminal** (Terminal.app), not cmux, Claude Code or Pi ([traps](traps.md)). Commands run from the repo root.
 - **Commands:**
   - `node spike/m0/launch.mjs setup` creates `~/.lokkit-spike`: a fixture repo, worktrees `build-1` and `build-2`, and canary hooks.
   - `node spike/m0/launch.mjs setup --reset` deletes `~/.lokkit-spike`, and nothing else, then creates it again.
-  - `node spike/m0/launch.mjs print <claude|codex> <discuss|plan|build> [--probe] [--fallback <name>]...` prints the binary, version, folder, flags and settings without starting anything.
-  - `node spike/m0/launch.mjs run …`, with the same arguments, prints the same and then starts the CLI interactively. Only you start sessions; nothing runs an agent headlessly ([invariant 6](invariants.md)).
-  - `node spike/m0/launch.mjs check` runs the checks that need no model session: `claude auth status`, `codex features list`, `codex mcp list` and `codex sandbox`.
-- **`--probe`** tells the agent to attempt forbidden actions when asked, so the limits, not the agent's restraint, are what get tested.
-- **`--fallback <name>`** adds a route that replaced a failed one. The names are in `FALLBACKS` in `launch.mjs` and in §6 of `spike/m0/CHECKLIST.md`. The launcher refuses a fallback in a mode where it does nothing. To launch with every route ADR-0003 records:
-  - Claude: `--fallback claude-mcp --fallback claude-mcp-block`, plus `--fallback claude-bash` in Build.
-  - Codex: `--fallback codex-memories --fallback codex-mcp-approve --fallback codex-tui-claim`, plus `--fallback codex-ro-temp` in Discuss and Plan. `--disable multi_agent` isn't in the spike launcher (roadmap row 26).
-- **Tests:** `node --test 'spike/m0/**/*.test.mjs'`. They need no model session.
-- **After a Claude Code or Codex update:**
-  - Re-run `check`.
-  - Run a short session per CLI; checklist section 2.6d is the template.
-  - Record the version the session shows ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md), CLI updates).
-- **Evidence** goes in `spike/m0/CHECKLIST.md`, quoted from the terminal. Leave out account emails, org names, session ids, tokens and the home folder's username.
+  - `node spike/m0/launch.mjs check` runs the checks that need no model session: `claude auth status`, `codex features list`, `codex mcp list` and `codex sandbox`, including the `lokkit_ro` profile rows.
+- **`print` and `run` are the M0 record, not Lokkit's launch.** Unlike `buildLaunch`, they pass no `--system-prompt-snapshot off` and no `--disable multi_agent`, allow `mcp__lokkit` rather than `Bash` in Discuss and Plan, and add `--disable memories` only as a fallback (`spike/m0/launch.mjs:207-256`). Test Lokkit's limits through Lokkit, with the live-session checklist. The fallbacks are listed in §6 of `spike/m0/CHECKLIST.md`.
+- **Tests:** `node --test 'spike/m0/**/*.test.mjs'`, also part of `npm test`. They need no model session.
+- **Evidence** for M0 is in `spike/m0/CHECKLIST.md`.

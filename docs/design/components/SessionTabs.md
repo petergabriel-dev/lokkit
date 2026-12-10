@@ -12,7 +12,7 @@ The strip of agent sessions in a project window. Frozen in the M2 plan, task 6.
   - The active tab has a 2 px bottom rule in its mode colour.
   - Max width 240 px, with an ellipsis and the full label in `title`.
 - **The "+" button:** `aria-label="New session"`. It calls `showNewSessionMenu`, which opens the native menu of four session types.
-- **The close button:** a sibling of the tab, not nested, with `tabindex="-1"` and `aria-label="Close <label> session"`. The keyboard path is Session → Close Session.
+- **The close button:** a sibling of the tab, not nested, with `tabindex="-1"` and `aria-label="Close <label> session"`. The keyboard path is Session → Close Session, ⌘W. Close Window is ⇧⌘W (live check AP7: Ctrl-F2 doesn't reach the menu bar in Lokkit).
 - **States:**
   - **Default:** the label in `--color-text-muted`.
   - **Hover:** `--color-text`.

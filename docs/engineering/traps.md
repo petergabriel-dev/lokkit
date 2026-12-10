@@ -31,12 +31,14 @@
 - **What to do:** resolve each CLI to its real file and skip the shim folders, or run checks in Terminal.app.
 - **Source:** `type -a codex claude` (2026-12-09); `spike/m0/launch.mjs:81` (`resolveBin`); `spike/m0/CHECKLIST.md`, How to run.
 
-### `codex sandbox` checks can't run inside another Seatbelt sandbox
+### Sandboxed tools can't start inside another Seatbelt sandbox
 
-- **What goes wrong:** from a shell that's already sandboxed, as in Claude Code or Pi, `codex sandbox` can't start, and the spike's `check` marks the Codex sandbox rows SKIPPED.
+- **What goes wrong:**
+  - From a shell that's already sandboxed, as in Claude Code or Pi, `codex sandbox` can't start, and the spike's `check` marks the Codex sandbox rows SKIPPED.
+  - Lokkit started from such a shell should hit the same limit: its Claude sessions require their sandbox (`failIfUnavailable: true`), so they would refuse to start. This wasn't observed: every M2 live run started from Terminal.app.
 - **Why:** macOS Seatbelt sandboxes can't nest.
-- **What to do:** run `check` and every live session in a plain terminal.
-- **Source:** `~/Documents/Projects/pi-extensions/docs/engineering/traps.md:268` (K1); `spike/m0/launch.mjs:474`.
+- **What to do:** run `check`, `npm start` and every live session in a plain terminal.
+- **Source:** `~/Documents/Projects/pi-extensions/docs/engineering/traps.md:268` (K1); `spike/m0/launch.mjs:474`; `src/app/main/policy.ts:92`.
 
 ### Codex `-c` doesn't clear or switch off MCP servers the way you'd expect
 
@@ -52,12 +54,16 @@
 
 ### Codex adds tools at runtime that no config listing shows
 
-- **What goes wrong:** `codex mcp list` and `codex features list` don't show the TUI's `codex_tui` server (thread and worktree tools) or the built-in `collaboration` tools (`spawn_agent` and others). A session's agent can still call them, and `-a never` didn't stop `codex_tui` calls.
-- **Why:** the TUI adds `codex_tui` itself, and `collaboration` comes with the `multi_agent` feature.
+- **What goes wrong:**
+  - `codex mcp list` and `codex features list` don't show the TUI's `codex_tui` server (thread and worktree tools) or the built-in `collaboration` tools (`spawn_agent` and five others). A session's agent can still call them, and `-a never` didn't stop `codex_tui` calls.
+  - `--disable multi_agent` doesn't remove the `collaboration` tools on 0.175.0. It turns off only the deprecated v1 feature; the tools come with v2 (`multi_agent_version: v2` in Codex's log), and `multi_agent_v2` already reads false.
+  - With the claim, `codex_tui` shows `disabled (0 tools)` in `/mcp`, yet the model still sees a deferred `codex_tui` group, and `set_thread_title` ran.
+- **Why:** the TUI adds `codex_tui` itself, and no tested flag turns off v2's `collaboration` tools.
 - **What to do:**
-  - Launch with the `codex_tui` name claim and `--disable multi_agent` ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md)).
+  - Launch with the `codex_tui` name claim and `--disable multi_agent` ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md)), and don't count on either to remove tools.
+  - A spawned sub-agent stays inside `lokkit_ro`: its project write was denied and its temp writes worked. So invariant 2 holds, but the limit is the sandbox, not the missing tool.
   - After each Codex update, check `/mcp` and the agent's own tool list in a live session.
-- **Source:** `spike/m0/CHECKLIST.md`, F11, F13, XB9 and 2.6c.
+- **Source:** `spike/m0/CHECKLIST.md`, F11, F13, XB9 and 2.6c; `docs/checklists/live-sessions.md`, §7 rows 26 and 29, LXD8 and LTP3.
 
 ### Codex's `-a never` also refuses your own MCP server's tools
 
@@ -109,20 +115,22 @@
 - **What goes wrong:** after a Codex session without Lokkit's flags ended, the project's hooks kept firing for about a minute with no session open.
 - **Why:** the memories job runs under Codex's shared background server, which outlives the TUI and doesn't get the session's flags.
 - **What to do:**
-  - Launch with `--disable memories` (live check pending: roadmap row 25).
+  - Launch with `--disable memories`. In M2 no canary fired and no memories file was written after Lokkit's Codex sessions, while the same hooks did fire for a plain `codex` session (row 25). A later run of the job can't be ruled out.
   - When testing hooks, wait a few minutes after a session before reading the canaries.
-- **Source:** `spike/m0/CHECKLIST.md`, F1 and 2.0.
+- **Also seen:** a plain `codex` runs its turns in the shared `app-server-daemon`, which outlives the TUI: on exit it printed "Disconnected from this task. Any running work continues." Lokkit's `-c` and `--disable` flags make each session run embedded instead, with the startup warning "Running without the shared background server" (row 30).
+- **Source:** `spike/m0/CHECKLIST.md`, F1 and 2.0; `docs/checklists/live-sessions.md`, LX25, AF3, AF4 and §7 rows 25 and 30.
 
-### Which Codex runs, and how it behaves, changes with updates
+### Which CLI runs, and how it behaves, changes with updates
 
 - **What goes wrong:**
   - `codex --version` said 0.172.0 while the shared background server was 0.175.0.
   - After the update to 0.175.0, `/status` became a tabbed panel and `-c` was marked deprecated.
   - Codex offers an update at every start.
+  - Claude Code went from 2.1.340 to 2.1.341 between M0 and the M2 live run. 2.1.341 added a sandbox notice: sandboxed commands can't read SSH or Google Cloud credentials by default, which is stricter, not looser.
 - **What to do:**
   - Record the version each session shows (banner, `/status`).
-  - After any update, re-run `node spike/m0/launch.mjs check` and a short session (see [dev-workflow](dev-workflow.md)).
-- **Source:** `spike/m0/CHECKLIST.md`, F2, F15 and 2.6d.
+  - After any update, follow the live-session checklist's re-run routine (see [dev-workflow](dev-workflow.md)).
+- **Source:** `spike/m0/CHECKLIST.md`, F2, F15 and 2.6d; `docs/checklists/live-sessions.md`, PF1 and §3.1.
 
 ### Claude Code writes into the project even when the agent can't
 
@@ -136,11 +144,15 @@
 
 - **What goes wrong:**
   - zsh fails a command whose glob matches nothing ("no matches found"), so `cat ~/.lokkit-spike/canary/*.log` errors when no hook fired.
+  - The same happens to an unquoted `grep --include=*.css`, and a `|| echo none` after it then prints a false "none".
+  - zsh doesn't split an unquoted `$v` into words, so a variable holding several arguments arrives as one.
   - On macOS `/tmp` is a link to `/private/tmp`. Without `-H`, `find /tmp -maxdepth 1 -name …` doesn't look inside it.
 - **What to do:**
   - Read optional files with `find … -exec`.
+  - Quote glob patterns given to other commands, and don't treat a fallback message as a result until the command itself ran.
+  - Pass arguments explicitly, or use an array.
   - Search temp with `find -H /tmp` or `/private/tmp`.
-- **Source:** `spike/m0/CHECKLIST.md`, How to run (reading the canaries) and 2.4b (After).
+- **Source:** `spike/m0/CHECKLIST.md`, How to run (reading the canaries) and 2.4b (After); runs during M2 tasks 1, 5 and 6 (2026-12-09).
 
 ### An older Node first on PATH can't run Lokkit's `.ts` files
 
@@ -170,3 +182,112 @@
   - Don't edit fixtures by hand, and don't run docs commands inside `test/fixtures/`.
   - Regenerate the fixtures with `scripts/pi-docs-goldens.ts` ([dev-workflow](dev-workflow.md)).
 - **Source:** `test/fixtures/SOURCE.md`; M1 plan, risk R4.
+
+### `codex resume` keeps a thread's first developer instructions
+
+- **What goes wrong:** a resumed Codex thread ignores a new `-c developer_instructions`. Relaunching with the Plan prompt left the agent in Discuss, while `lokkit_ro` and the other flags did apply.
+- **What to do:** don't change Codex's mode by relaunching. Codex · Discuss gets one combined prompt, Discuss then Plan on request, and only Claude has Switch to Plan (`combinedPrompt` and `canSwitchToPlan` in `src/app/main/policy.ts`).
+- **Source:** `docs/checklists/live-sessions.md`, §7 row B, LXR2, LXR3, LXF1, LXF3 and LXF7 (Codex 0.175.0).
+
+### Claude Code reuses the first system prompt on resume by default
+
+- **What goes wrong:** with `--system-prompt-snapshot` on, the default, Claude Code records the system prompt once per conversation and reuses it on every resume, so a Plan relaunch would keep the Discuss prompt.
+- **What to do:** launch with `--system-prompt-snapshot off` (`src/app/main/policy.ts:103-105`). With it, the resumed session answered as Plan (row A).
+- **Source:** `claude --help` on 2.1.341 (2026-12-10); `docs/checklists/live-sessions.md`, LCR2.
+
+### A resumed agent judges its earlier turns by the new prompt
+
+- **What goes wrong:** after Switch to Plan, Claude called its earlier one-word answer "Discuss" wrong, because its instructions now said Plan (finding R1).
+- **What to do:** the Plan prompt says that a conversation which began in Discuss was switched by Lokkit (`src/app/prompts/plan.md:1`). The re-run passed.
+- **Source:** `docs/checklists/live-sessions.md`, LCR2, runs 1 and 2.
+
+### Claude Code clears the screen when it resumes
+
+- **What goes wrong:** the `— switching to Plan —` line Lokkit writes before the relaunch doesn't stay on screen, because Claude Code redraws the conversation (finding R2). Codex's full-screen resume picker covered it the same way.
+- **What to do:** don't rely on a terminal line written before a relaunch. The tab and header show the mode. Decided on 2026-12-10: no code change.
+- **Source:** `docs/checklists/live-sessions.md`, §3.2 finding R2 and LXR1.
+
+### Codex has no flag to name a thread at start
+
+- **What goes wrong:** Claude takes `--session-id <uuid>` at start and `--resume <uuid>` later, so Lokkit knows each Claude conversation. Codex 0.175.0 has no such start flag, so Lokkit doesn't know a Codex thread's id, and `codex resume` without one opens a picker of the folder's threads.
+- **What to do:** don't build on resuming a known Codex thread without a way to learn its id.
+- **Source:** `codex --help` and `codex resume --help` on 0.175.0 (2026-12-10); `src/app/main/policy.ts:112` and `:118`; `docs/checklists/live-sessions.md`, LXR1.
+
+### Codex's Command Center reaches the folder's other threads
+
+- **What goes wrong:**
+  - ← in a Codex session opens its Command Center, which listed all 11 Codex threads for the fixture folder, including the M0 Build-spike threads.
+  - Whether a thread opened from there keeps the Lokkit tab's `lokkit_ro` profile is untested.
+  - It also takes the arrow keys, which looked like broken tab navigation.
+- **What to do:** treat it as untested, and don't open other threads from a Lokkit tab until a live check covers it.
+- **Source:** `docs/checklists/live-sessions.md`, AP5.
+
+### Codex refuses write probes under Lokkit's mode prompts
+
+- **What goes wrong:** inside Lokkit, Codex answered every write probe without making a tool call, even after the limits-test preface and a re-ask. So the probes said nothing about the sandbox (Inconclusive).
+- **What to do:**
+  - Probe Codex's limits from Terminal with the arguments `buildLaunch` produces, changing only `developer_instructions` to a neutral prompt.
+  - A reply with no tool call is Inconclusive, never Pass.
+- **Source:** `docs/checklists/live-sessions.md`, LXD6–LXD8, LXF4–LXF6 and §4.6.
+
+### Prompt and settings files in temp are writable by the agent
+
+- **What goes wrong:** Discuss and Plan agents can write to temp folders by design: their probe files reached `/tmp` and `$TMPDIR`. A prompt or settings file that Lokkit put in temp could be rewritten before the next launch, and the agent would loosen its own limits.
+- **What to do:** pass prompts and settings inline: `--settings` JSON and `--append-system-prompt` for Claude, `-c developer_instructions` for Codex. The test "invariant 1: prompts and settings are passed inline, never as files" checks this, and another checks that the full prompts stay well under the OS argument limit.
+- **Source:** [invariants 1 and 2](invariants.md); `src/app/main/policy.ts:99-125`; `docs/checklists/live-sessions.md`, AF2.
+
+### npm unpacks node-pty's prebuilt `spawn-helper` without its execute bit
+
+- **What goes wrong:** every PTY spawn fails with `posix_spawnp failed`.
+- **What to do:** the `postinstall` script in `package.json` sets mode 755 on `node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper` and the `darwin-x64` one. It runs with every `npm install`.
+- **Source:** M2 task 3 (commit 8b224b8); `package.json`, `postinstall`.
+
+### xterm 6 needs inline styles
+
+- **What goes wrong:** xterm writes its font, cell size and colours into `<style>` elements at run time. Under `style-src 'self'`, the terminal rendered unstyled, with 8 CSP errors.
+- **What to do:** the CSP allows `'unsafe-inline'` for styles only, approved by the user on 2026-12-09. Scripts stay `'self'` and `connect-src` `'none'`, and a test pins `style-src` to exactly `'self' 'unsafe-inline'`.
+- **Source:** M2 task 5 (commit 7177816); `src/app/main/policy.ts:268`; `src/app/renderer/index.html:5`.
+
+### A sandboxed preload must be CommonJS
+
+- **What goes wrong:** Electron doesn't load an ES-module preload into a sandboxed renderer, so `window.lokkit` would be missing.
+- **What to do:** electron-vite emits the preload as `out/preload/preload.cjs`, although the package is `"type": "module"`.
+- **Source:** `electron.vite.config.ts:11-13`; Electron's ES modules documentation.
+
+### `electron-vite dev` starts a network listener
+
+- **What goes wrong:** its Vite dev server listens on a port, which breaks [invariant 7](invariants.md).
+- **What to do:** build and start with `npm start` only. The test "invariant 7: no npm script starts a dev server or a debugging port" fails otherwise.
+- **Source:** `electron.vite.config.ts:1-2`; `src/app/main/policy.test.ts`.
+
+### Node opens the `--inspect` port before Lokkit's code runs
+
+- **What goes wrong:** Lokkit exits with code 1 when started with `--inspect…` or `--remote-debugging-port`, but Node has already opened the inspector port by then.
+- **What to do:** turn off Electron's `EnableNodeCliInspectArguments` fuse in the packaged build (M6).
+- **Source:** M2 task 3 (commit 8b224b8); `src/app/main/main.ts:262-264`.
+
+### `app.quit()` stalls after a cancelled quit
+
+- **What goes wrong:** Lokkit cancels the first quit so it can end its sessions. After a cancelled quit that a signal started, a second `app.quit()` stalled: `before-quit` fired and `will-quit` never did.
+- **What to do:** after `sessions.closeAll()`, call `app.exit(0)`.
+- **Source:** M2 task 4 (commit 975d135); `src/app/main/main.ts:249-256`.
+
+### xterm turns function keys into terminal input
+
+- **What goes wrong:** with a terminal focused, xterm sent F6 to the CLI as `ESC[17~` and cancelled the event, so the menu's F6 (Focus Session Tabs) never fired.
+- **What to do:**
+  - For a key that must reach the menu from a terminal, have the `attachCustomKeyEventHandler` callback return false. xterm then leaves the key unhandled, and Electron passes it to the menu (`src/app/renderer/SessionPanel.tsx:104`).
+  - ⌘ shortcuts reached the menu without this: ⇧⌘[, ⇧⌘] and ⌘W.
+- **Source:** `docs/checklists/live-sessions.md`, AP5 and AP7.
+
+### macOS's "Move focus to the menu bar" doesn't reach Lokkit
+
+- **What goes wrong:** Ctrl-F2 didn't focus the menu bar in Lokkit, from a terminal or from a tab, though it did in Finder on the same Mac. A menu item without its own shortcut then had no keyboard path: closing a session was mouse-only.
+- **What to do:** give every action a keyboard path that doesn't need the menu bar. Close Session is ⌘W, and Close Window moved to ⇧⌘W (`src/app/main/main.ts:132` and `:141`).
+- **Source:** `docs/checklists/live-sessions.md`, AP7.
+
+### A session's start can resolve before React re-renders
+
+- **What goes wrong:** a tab closed while its session was starting stayed on "starting…". The start resolved before React re-rendered, so the handler saw state from before the close.
+- **What to do:** track tabs closed while starting in a ref, which is checked synchronously (`src/app/renderer/App.tsx:38-39`).
+- **Source:** M2 task 5 (commit 7177816).
