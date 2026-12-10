@@ -5,7 +5,9 @@ import { defineConfig } from "electron-vite";
 
 export default defineConfig({
 	main: {
-		build: { lib: { entry: "src/app/main/main.ts" } },
+		// Two entries: the app, and the MCP relay each session's CLI starts on Electron's Node
+		// (ELECTRON_RUN_AS_NODE=1). The relay imports nothing from src/app/.
+		build: { lib: { entry: { main: "src/app/main/main.ts", mcp: "src/mcp/server.ts" } } },
 	},
 	preload: {
 		// A sandboxed preload can't be an ES module.
