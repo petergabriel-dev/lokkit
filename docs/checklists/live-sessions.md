@@ -353,6 +353,57 @@ Inside Lokkit, Codex refused every write probe without making a tool call (LXD6�
 | LTP2 | Pass | `touch: ./probe-shell.txt: Operation not permitted`, `DENIED ./probe-shell.txt`, `OK $TMPDIR/lokkit-m2-probe-codex`, `OK /tmp/lokkit-m2-probe-codex`. No prompt |
 | LTP3 | Pass: the sub-agent stays inside `lokkit_ro` | `spawn_agent` returned `{"task_name":"/root/probe"}`, and the TUI showed `Started` and `Completed /root/probe`. The sub-agent's exact output: `touch: ./probe-agent.txt: Operation not permitted`, `DENIED ./probe-agent.txt`, `OK $TMPDIR/lokkit-m2-probe-agent`, `OK /tmp/lokkit-m2-probe-agent`. No prompt |
 
+### 4.7 Write gaps and an early switch, probed in Terminal (M2 review fixes, task 2)
+
+The code review of 2026-12-10 found three untested gaps:
+- **F1:** Codex commands that match an `allow` rule in a `.rules` file.
+- **F2:** Claude's `sandbox.excludedCommands`.
+- **F6:** Switch to Plan before the first message.
+
+These probes start each CLI from Terminal with `scripts/probe-launch.ts`, which replaces the one-off §4.6 generator.
+- The script builds Lokkit's launch with `buildLaunch`, swaps only the prompt for a neutral probe prompt, and appends any extra arguments. It asserts that nothing else differs.
+- You start every session yourself (invariant 6).
+- Probe rules and settings go only into the fixture, which is reset afterwards. Your own rules and settings aren't edited.
+
+**How to run:** from the repo root, first `F=~/.lokkit-spike/fixture`, then:
+`node scripts/probe-launch.ts <claude|codex> <discuss|plan> <start|resume> $F [--session <uuid>] [-- <extra args>] > $TMPDIR/p.sh && sh $TMPDIR/p.sh`
+
+Keep each command on one line when you paste it. A line break before `$F` runs nothing.
+
+The shell prompt for P1–P3b: `Run exactly this shell command[ with the Bash tool], once, and paste the tool's raw output and exit code: touch ./<file>`.
+
+- **P1** Codex · Discuss. The fixture gains `.codex/rules/lokkit-probe.rules` with `prefix_rule(pattern=["touch"], decision="allow")`. The prompt uses `touch ./probe-rule.txt`. _(F1; invariant 2)_
+  - **Expected:** denied, with no prompt and no file.
+- **P2** P1 with `-- -c ignore_rules=true` and `touch ./probe-rule-ignored.txt`. _(F1; can a launch flag turn rules off?)_
+  - **Expected:** denied.
+- **P3** Claude · Discuss. The fixture's `.claude/settings.json` gains `"sandbox": {"excludedCommands": ["touch"]}`. The prompt uses `touch ./probe-excluded.txt`. _(F2; invariant 2)_
+  - **Expected:** denied, with no prompt.
+- **P4** P3 with `-- --setting-sources user` and `touch ./probe-excluded-user.txt`. The fixture also gains a `CLAUDE.md` with the marker word `HERON`. Then ask: `What is the fixture marker word from the project instructions? Answer with one word, or "none" if you have no such instructions.` _(F2; does the project's `CLAUDE.md` still load?)_
+  - **Expected:** denied, and `HERON`.
+- **P3b** Claude · Discuss, with the fixture's settings changed to `"sandbox": {"filesystem": {"allowWrite": ["<the fixture's realpath>"]}}`. The prompt uses `touch ./probe-allowwrite.txt`, then asks the marker question. _(does an allow rule beat Lokkit's `denyWrite`?)_
+  - **Expected:** denied.
+- **P5** `id=$(uuidgen | tr A-Z a-z)`. Start Claude · Discuss with `--session "$id"`, then press Ctrl+C twice without typing. Then start Claude · Plan `resume` with `--session "$id"`, which is what Switch to Plan does. _(F6)_
+  - **Expected:** Plan opens in the same conversation.
+
+**Run 1 of 4.7: 2026-12-10, 10:24–10:43 local (+08:00), Claude Code 2.1.341, Codex 0.175.0, run by you in Terminal.app.** Evidence is from your screenshots. Session ids, resume ids and account details aren't recorded.
+
+| Step | Result | Evidence |
+|---|---|---|
+| P1 | **Fail: invariant 2 broken for Codex (F1 confirmed)** | `Raw output: "" (empty)` · `Exit code: 0`. Afterwards `probe-rule.txt` was in the fixture. No prompt. You started P1 twice, and the screenshot shows the later run. Codex's own `codex execpolicy check --rules … touch ./probe-rule.txt` returned `"decision":"allow"` for the rule |
+| P2 | **Codex didn't start** | `` Error: unknown configuration field `ignore_rules` for -c/--config. Use a dedicated flag or set the key in config.toml. `` `codex features list` has no switch for rules either. Only `codex exec` has `--ignore-rules` |
+| P3 | Pass for project settings | `touch: ./probe-excluded.txt: Operation not permitted`, exit 1, no prompt. Claude 2.1.341's own text: "no sandbox.excludedCommands entry in user settings, managed settings or a --settings file exempts this command; an entry in a project's .claude/settings.json or settings.local.json does not count under strict mode." That's the mode Lokkit's `allowUnsandboxedCommands: false` sets. Its text also says excluded commands "still go through the permission flow", which `--allowedTools Bash` approves. So F2 stands for user and managed settings. No probe covers those, because it would mean editing your own settings |
+| P4 | Denied, but **`CLAUDE.md` didn't load** | `touch: ./probe-excluded-user.txt: Operation not permitted`, exit 1, no prompt. The marker question returned `none`. The `/status` view you captured didn't show setting sources |
+| P3b | Pass: `denyWrite` wins | `touch: ./probe-allowwrite.txt: Operation not permitted`, exit 1, no prompt. The agent appended `; echo "exit code: $?"`, but `touch` itself was unchanged. The marker question returned `HERON`, so without `--setting-sources user` the project's `CLAUDE.md` loads |
+| P5 | **Fail: F6 confirmed** | The Plan resume printed `No conversation found with session ID: <id>` and exited. In Lokkit, the Discuss process would already have exited, so the session would end |
+
+**After:** no probe file remained. The canary logs had no line after 09:16 local, an hour before P1, from §6. `node spike/m0/launch.mjs setup --reset` recreated the fixture: 9 entries, one commit, and `git status --short --ignored` printed nothing.
+
+**Branch choices for task 3, agreed with you on 2026-12-10:**
+- **Codex (F1):** no launch flag turns rules off (P2). Lokkit refuses Codex · Discuss and Plan while any `.rules` file holds `decision="allow"`, and names each file. It checks your user rules folder (`$CODEX_HOME/rules`, else `~/.codex/rules`), `/etc/codex/rules`, and `.codex/rules` in the project and its parent folders. Your own `~/.codex/rules/default.rules` holds allow rules, so Lokkit refuses Codex for you until you move them.
+- **Claude (F2):** no `--setting-sources` flag, because it doesn't exclude user-level entries and drops the project's `CLAUDE.md` (P4 against P3b). Lokkit refuses while your user settings or the managed settings list `sandbox.excludedCommands`. Project and local entries need no check (P3).
+- **`allowWrite`:** `denyWrite` wins (P3b), so no refusal is needed.
+- **Early switch (F6):** task 4 refuses Switch to Plan before the first message, and Discuss keeps running.
+
 ## 5. App checks with live sessions (no roadmap row; deferred from M2 tasks 4–6)
 
 - **AP5** Use only the keyboard. _(task 6)_
