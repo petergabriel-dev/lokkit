@@ -55,6 +55,7 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
   - The user found that hooks "slow down and limit discussing and planning".
 - **Plan tools:** Lokkit's MCP server gives agents the plan tools: save and read a plan, tick a task, request a Build.
   - *M3 (2026-12-10):* ten tools: check, save, list, read, clear and restore plans, compare two plans, run the docs check, and add and read notes ([ADR-0006](engineering/decisions/ADR-0006-plans-tracker-and-mcp-plan-tools.md)). An agent can't tick a task: it signals the task done, and Lokkit ticks after your review ([invariant 1](engineering/invariants.md)). That signal and requesting a Build come with M4.
+  - *M4a (planned 2026-12-10):* five more tools: request a Build, read the Build's plan and tracker, signal a task done, signal follow-up changes done, and flag that the agent needs you. A done signal makes Lokkit commit and tick the task on the Build branch, with no wait for a review ([ADR-0016](engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md)).
 - **Skills:**
   - Claude loads them through `--plugin-dir`.
   - Codex loads them through the user-level skills location, unless the spike finds a better route.
@@ -71,8 +72,10 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
 - **Build:**
   - When the user approves in Lokkit, Lokkit creates a worktree and branch, then starts a fresh agent session there with the saved plan.
   - The agent can write only inside that worktree.
-- **Per task:** the agent signals it's done, the user reviews the diff, and then Lokkit commits and ticks the task. Lokkit commits, not the agent.
-- **Approval lasts** until the plan's tasks are done or the user stops it. There is no timer and there are no lease files.
+- **Straight through** (changed by the user on 2026-12-10; [ADR-0016](engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md)): the agent works through the plan's tasks without stopping between them. It stops only for a blocker, a real question, or a plan that needs changing, and the Build then shows "Needs you".
+- **Per task:** the agent signals it's done, and Lokkit commits the task on the Build branch and ticks it. Lokkit commits, not the agent. Until 2026-12-10 the design had the user review each task's diff before the commit.
+- **Review at merge:** you review the Build branch task by task, then merge it or request changes with a short note. Nothing reaches the base branch before that.
+- **Approval lasts** until the Build is merged or discarded. Stopping a Build, closing its thread or quitting only pauses it (2026-12-10). There is no timer and there are no lease files.
 - **One writer per worktree,** so several Builds can run at once. The user merges from Lokkit, and conflicts appear at merge.
 
 ### v1 scope
@@ -82,7 +85,7 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
   - terminal panels for both agents;
   - the prompts, plan template, saved plans and task tracker;
   - Build approval and worktrees;
-  - per-task diff, commit and tick;
+  - a commit and tick per task, and a review of the Build branch at merge (changed on 2026-12-10 from a per-task diff review);
   - notifications;
   - the MCP server;
   - all 23 skills, with their third-party notices and their Pi sections rewritten;
@@ -98,7 +101,7 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
   - push and PRs, and git-host and issue-tracker integrations;
   - remote and mobile access;
   - other agents;
-  - scratch worktrees for planning;
+  - scratch worktrees for planning (*2026-12-10: brought into v1 as M4b, [roadmap](roadmap.md) row 42*);
   - Review mode;
   - the rest of the engineering-docs extension: patch suggestions, design-docs tooling beyond what the v1 design rules need, and the Open Design pull.
 - **Removed from the 2026-12-08 v1:**
@@ -135,7 +138,7 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
 These can be changed at any time.
 
 - a cap of 3 parallel Builds per project;
-- an optional per-project setup command that runs when a Build worktree is created, for example installing dependencies or copying `.env`;
+- an optional per-project setup command that runs when a Build worktree is created, for example installing dependencies or copying `.env`. *No longer provisional (user, 2026-12-10):* it's in M4a, set in Lokkit's UI and stored only in Lokkit's app data ([ADR-0004](engineering/decisions/ADR-0004-builds-run-in-their-own-worktree.md));
 - no network listener, as approved on 2026-12-08, while remote access stays deferred.
 
 ## Earlier conclusions (approved 2026-12-08, partly superseded)
@@ -210,17 +213,17 @@ Each item is scheduled in the [roadmap](roadmap.md).
 - **Codex writes:** does worktree-only writing also stop Codex's patch tool? *Yes (M0, row 4).*
 - **Codex skills:** how can Codex load Lokkit's skills without its app-server?
 - **Notifications:** can Lokkit pick them up from the terminals?
-- **Per-task review:** can an agent wait on a Lokkit tool while the user reviews, given MCP timeouts? *Yes (M0, row 8).* Claude needs an extra setting, and a waiting agent still acts on new messages ([ADR-0005](engineering/decisions/ADR-0005-lokkit-commits-after-per-task-review.md#to-verify)).
+- **Per-task review:** can an agent wait on a Lokkit tool while the user reviews, given MCP timeouts? *Yes (M0, row 8).* Claude needs an extra setting, and a waiting agent still acts on new messages ([ADR-0005](engineering/decisions/ADR-0005-lokkit-commits-after-per-task-review.md#to-verify)). *No longer needed (2026-12-10):* the per-task review was replaced by a review at merge, so no call waits on you ([ADR-0016](engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md)).
 - **`pi-extensions`' hooks:** can they be kept out of Lokkit's sessions while `pi-extensions` stays installed? *Yes (M0, row 5),* by turning hooks off at launch (`disableAllHooks`, `--disable hooks`). Neither route below was needed.
   - Claude: skip user settings.
   - Codex: a separate `CODEX_HOME` with its own login.
 
 **Added in M3 (2026-12-10):**
 
-- **Writing commands in Discuss and Plan:** should a scratch worktree let them run tests and builds that write? It would need your approval of invariant 2's wording and an ADR (roadmap row 42, M4).
+- **Writing commands in Discuss and Plan:** should a scratch worktree let them run tests and builds that write? It would need your approval of invariant 2's wording and an ADR (roadmap row 42, M4). *2026-12-10:* you approved the wording; the scratch worktree and its ADR are M4b.
 - **Your own MCP servers:** should Lokkit's sessions offer an opt-in allowlist of them (row 43, M5)?
 - **Packaging the relay:** keep Electron's RunAsNode fuse on, or give the relay its own runtime (row 45, M6)?
-- **Run 1's findings** F1–F10 ([live-session checklist](checklists/live-sessions.md), §9.2) were settled on 2026-12-10. F1, F3–F5 and F7–F9 are fixed and re-checked in §9.4 (F4 by unit tests only), and F6 is recorded in the traps. Two stay open: keeping keys typed during Switch to Plan (F2, roadmap row 47, M4) and the terminal's light-mode colours (F10, row 44, M5).
+- **Run 1's findings** F1–F10 ([live-session checklist](checklists/live-sessions.md), §9.2) were settled on 2026-12-10. F1, F3–F5 and F7–F9 are fixed and re-checked in §9.4 (F4 by unit tests only), and F6 is recorded in the traps. Two stay open: keeping keys typed during Switch to Plan (F2, roadmap row 47, M4b) and the terminal's light-mode colours (F10, row 44, M5).
 
 **Accepted with the 2026-12-08 approval:**
 
