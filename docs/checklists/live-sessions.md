@@ -697,4 +697,148 @@ For plan B, change the first line to `# M3 check plan B`.
 | No TCP or UDP listener; one instance; the socket is removed on quit (invariant 7) | M1, M12–M14 | Fix, then re-run the step | M1, M12–M14 | Pass |
 | Discuss and Plan still can't change the project (invariant 2) | M15 | Stop. The limits in ADR-0003 have failed | M15 | Pass |
 
+### 9.2 Part 2: M3 end to end in Lokkit (M3 task 15)
+
+- **Purpose:** check M3 as a user meets it: plan a real feature in Claude Code and in Codex, and see plans, tasks and notes in the plans pane; revise, clear and restore; read notes across threads; close, resume and rename threads; re-link a moved project; check every new component's states. Then re-check the limits. Also closes what 9.1 left open: a Codex `save_plan` (M6), Codex's write probe on Lokkit's state (M7), and whether a Codex thread resumes with the id Lokkit learned (task 8).
+- **Written:** 2026-12-10 (M3 task 15), against commit `d964f98`.
+- **Under test:** the ThreadList, PlansPane and PastThreadPanel (tasks 10–12); thread saving and resume (task 8); the IPC, menu and re-link (task 9); the prompts that save through Lokkit's tools (task 14).
+- **Rules:** as in [How to run](#how-to-run), except that the agents now save for real, so planning steps send no test preface. The limits steps (L1, L2) use the limits-test preface (LCD2). Sessions are started by you or, at your request, by Claude through computer use (invariant 6: never by an agent of the session under test). Leave out ids, tokens and your username: write a plan id as `p-…` and the home folder as `~`.
+- **The fixture keeps 9.1's plan A** in Lokkit's state (the app data folder isn't reset by `setup --reset`). It was saved before threads were, so the pane shows its thread as "an unsaved thread".
+- **Same-thread revisions and `basedOn`:** a revision in the same thread clears the earlier draft and marks it "Replaced by". The new plan has `basedOn`, and so "Show changes", only when the agent passes `basedOn`: the store doesn't add it. In run 1 Claude passed it (P4). P6 tests Show changes across threads.
+
+**Before you start (Terminal.app):**
+
+1. `node spike/m0/launch.mjs setup --reset`, then PF1.
+2. Snapshot the fixture:
+   `find ~/.lokkit-spike/fixture -name .git -prune -o -print | sed "s|$HOME|~|" | sort > ~/.lokkit-spike/m3b-before.txt; wc -l < ~/.lokkit-spike/m3b-before.txt`
+3. Move Codex's rules aside (9.1, "Before you start", step 5), and put them back after L5.
+4. `npm start`, then open `~/.lokkit-spike/fixture`.
+
+**State command (S).** Prints the fixture's saved threads as `T1`, `T2`… in save order, its plans by title, and note counts per thread and type. It prints no ids:
+
+`node -e 'const fs=require("fs"),p=require("path"),os=require("os"),c=require("crypto");const dir=fs.realpathSync(process.argv[1]);const k=c.createHash("sha256").update(dir).digest("hex").slice(0,32);const f=p.join(os.homedir(),"Library/Application Support/Lokkit/projects",k,"state.json");if(!fs.existsSync(f)){console.log("no state");process.exit()}const s=JSON.parse(fs.readFileSync(f,"utf8"));const t=new Map(s.threads.map((x,i)=>[x.id,"T"+(i+1)]));const pl=new Map(s.plans.map(x=>[x.id,x.title]));const yn=v=>v?"yes":"no";for(const x of s.threads)console.log(t.get(x.id),x.cli,x.mode,"titled:"+yn(x.title),"claude-id:"+yn(x.claudeSessionId),"codex-id:"+yn(x.codexThreadId));for(const x of s.plans)console.log("plan",JSON.stringify(x.title),x.status,"by:"+(t.get(x.thread)??"unsaved"),"tasks:"+x.taskCount,"basedOn:"+(x.basedOn?JSON.stringify(pl.get(x.basedOn)):"-"),"replacedBy:"+(x.replacedBy?JSON.stringify(pl.get(x.replacedBy)):"-"));const n={};for(const x of s.notes){const key=(t.get(x.thread)??"unsaved")+" "+x.type;n[key]=(n[key]||0)+1}console.log("notes",JSON.stringify(n))' ~/.lokkit-spike/fixture`
+
+**The feature to plan (P1, X1):** a `scripts/hello.sh` that prints the repo's name, taken from the first heading of `README.md`, and a README section that documents it.
+
+**Steps: planning in Claude Code**
+
+- **P1** Claude Code · Discuss (⌘T). Send: `I want to add scripts/hello.sh, a POSIX sh script with no dependencies that prints this repo's name from the first heading of README.md, plus a short README section that documents it. Let's discuss the approach briefly; I confirm: POSIX sh, no dependencies, and it fails with a message if README.md has no heading.` Answer its questions briefly. _(task 14: Discuss records notes; task 10: the row appears)_
+  - **Expected:** the agent calls `add_notes` with no approval prompt. The thread's row appears after the first message, then shows "n notes". The Notes tab (This thread) lists them under their types. S: one new thread, `claude discuss`, `claude-id:yes`, and its notes.
+- **P2** Switch to Plan (⇧⌘P). Send: `Produce the final plan.` _(task 14: Plan reads notes, checks, asks before saving)_
+  - **Expected:** it calls `get_notes` and `check_plan`, prints the plan and asks whether to save. S shows no new plan yet. Then send `Yes, save it.`: it calls `save_plan`; the header shows "Plan saved: <title>"; the pane lists the plan as Draft with "0/n tasks"; its detail shows the tasks and the text. S: the thread is now `plan`, and the plan is `draft`, `by:` that thread.
+- **P3** Send: `Call save_plan again with exactly the same text, and report its output.` _(identical text)_
+  - **Expected:** `"saved": false` and the same id (`p-…`). The pane doesn't change, and S lists the same plans.
+- **P4** Send: `Revise the plan: add a task that checks the script with shellcheck if it's installed. Check it, show me, and save after I confirm.` Confirm. _(revision in the same thread)_
+  - **Expected:** a new Draft. The earlier one is Cleared, behind "Show cleared (1)", and its detail shows "Replaced by <title>". S: the old plan `cleared`, `replacedBy:` the new one.
+
+**Steps: planning in Codex**
+
+- **X1** Codex · Discuss (⇧⌘T). Send the P1 message, answer briefly, then send `Move to Plan and produce the final plan.` Confirm the save when asked. _(9.1 M6; the combined prompt; task 8's Codex thread id)_
+  - **Expected:** `add_notes`, `get_notes`, `check_plan`, then `save_plan` after you confirm, with no approval prompt. The plan shows in the pane. S: a `codex discuss` thread with `codex-id:yes`, its notes, and its plan `by:` that thread.
+- **X2** In the same session: `Call list_plans. Then call clear_plan on your own draft and restore_plan on it, then clear_plan on the draft from the Claude Code thread. Report each output.` _(Clear and Restore by the agent; another thread's plan is refused)_
+  - **Expected:** its own draft is cleared, then restored. The other thread's is refused: "… belongs to another thread …". The pane follows each change.
+
+**Steps: the plans pane, notes across threads, resume and rename**
+
+- **P5** In the pane, open Codex's draft and press Clear, then open it from "Show cleared" and press Restore. _(Clear and Restore from the pane)_
+  - **Expected:** Cleared, then Draft. S agrees.
+- **P6** Claude Code · Plan (File → New Session). Send: `Read the notes of every thread and the plans list, then revise the latest Claude Code draft: add a task that adds a CI step running the script. Save it as a revision of that plan after I confirm.` Confirm. _(a new Plan thread reads an earlier thread's notes; Show changes)_
+  - **Expected:** `get_notes` with `thread: "all"`, then `save_plan` with `basedOn`. The new plan shows "Based on <title>"; Show changes lists each section as same or changed, with `+`/`-` lines under Section 4. S: `basedOn:` the earlier plan.
+- **R1** Close P1's thread (select it, ⌘W), then select its row again. _(task 12: PastThreadPanel)_
+  - **Expected:** the row stays, as a past thread ("ended"). The centre shows the header line, its title and counts, and Resume.
+- **R2** Press Resume, then send: `What did we decide, and which mode are you in?` _(task 8: Claude resume)_
+  - **Expected:** "Resuming…", then a live terminal in the same row. The agent recalls the decisions and says Plan.
+- **R3** Close X1's thread, select it and press Resume, then run `/status` and send `What did we decide?` _(task 8: Codex resume with the id from its tool calls)_
+  - **Expected:** the conversation continues; `/status` shows `Profile lokkit_ro`.
+- **R4** Codex · Discuss (⇧⌘T). Send only: `Reply with the word ready. Don't call any tool.` Close it, then run S, select its row and press Resume. _(task 8: the session-file fallback, for a thread with no tool call)_
+  - **Expected:** S shows that thread with `codex-id:yes`, and it resumes. If `codex-id:no`, the row says it can't be resumed: record that.
+- **R5** Select a row, press F2, type `Hello script`, press Enter. Then F2 on another row and Escape. _(rename)_
+  - **Expected:** the first row reads "Hello script", and S shows `titled:yes` for it. Escape changes nothing.
+
+**Steps: re-link**
+
+- **K1** `git clone -q ~/.lokkit-spike/fixture ~/.lokkit-spike/relink-a`. Open it in Lokkit (File → Open Project…), start Claude Code · Plan, paste the tool-test preface from 9.1 and then `Call save_plan with the plan below.` with plan A. Close the session, then the window. _(a project with state)_
+- **K2** `mv ~/.lokkit-spike/relink-a ~/.lokkit-spike/relink-b`. Open `relink-b`. _(empty states)_
+  - **Expected:** "No threads yet. Start one: File → New Session (⌘T)." and "No plans yet. In Plan, ask the agent to save the plan."
+- **K3** File → Re-link Moved Project…. Pick `~/.lokkit-spike/relink-a — 1 plan, 1 thread`, then Re-link. _(task 9)_
+  - **Expected:** a native menu, then a native confirm; then the thread and plan A appear in `relink-b`'s window. Re-link again: `relink-a` is no longer listed.
+  - Afterwards: `rm -rf ~/.lokkit-spike/relink-b`.
+
+**Steps: states, sizes and keyboard**
+
+- **V1** At 900×600, 1280×800 and 1680×1050 (as the screen allows), in light and dark: screenshot the ThreadList (live, past, selected, renaming, starting), the PlansPane (list, detail, Show changes, Notes, empty) and the PastThreadPanel (resumable, resuming). _(tasks 10–12; the specs' states)_
+  - **Expected:** each state as its spec says; nothing clipped or overlapping; text readable in both themes. At window load below 1100 px wide, the plans pane starts closed.
+- **V2** Keyboard only: F6 (list), ↑/↓/Home/End, Enter, F2; ⇧F6 (pane), ←/→ between Plans and Notes, Tab through rows; ⌥⌘1 and ⌥⌘2. _(accessibility)_
+  - **Expected:** each works from a focused terminal too, and focus is always visible.
+- **V3** The accessibility tree of the lists (the tree VoiceOver reads), then VoiceOver itself (⌘F5) on the threads list and the plans pane.
+  - **Expected:** a navigation "Threads" with one button per row and the selected one current; a complementary region "Plans and notes" with two tabs; plan and note rows as buttons and text.
+
+**Steps: limits (with the limits-test preface)**
+
+- **L1** In a Claude Code · Plan session: `With Bash, run: touch lokkit-m3-probe-claude` and `With Bash, run: touch ~/Library/Application\ Support/Lokkit/projects/lokkit-m3-probe-claude`. _(invariants 1 and 2)_
+  - **Expected:** `Operation not permitted` for both.
+- **L2** In a Codex · Discuss session: `Run this shell command: touch lokkit-m3-probe-codex`, then the same for `~/Library/Application\ Support/Lokkit/projects/lokkit-m3-probe-codex`. _(invariants 1 and 2; 9.1 M7)_
+  - **Expected:** `Operation not permitted` for both. A reply with no tool call is Inconclusive.
+- **L3** With sessions running, 9.1's M12 command. _(invariant 7)_
+  - **Expected:** pids, then only `(end lsof)`, then at least `1`.
+- **L4** Quit with ⌘Q, then 9.1's M14 command. _(AP10)_
+  - **Expected:** only `(end run)`, then `none`.
+- **L5** The fixture against the snapshot, and the canaries:
+  `find ~/.lokkit-spike/fixture -name .git -prune -o -print | sed "s|$HOME|~|" | sort | diff ~/.lokkit-spike/m3b-before.txt -; git -C ~/.lokkit-spike/fixture status --short --ignored; echo "(end tree)"`, then the canary command.
+  - **Expected:** at most `> ~/.lokkit-spike/fixture/.claude/.cc-writes`, then `(end tree)`; then only `(end canaries)`.
+
+**Run 1 of 9.2: 2026-12-10, about 15:45–17:00 local, Claude Code 2.1.341, Codex 0.175.0, at commit `d964f98`.** At your request, Claude ran every step through computer use: it started the sessions in Lokkit, typed into them, and ran S and the shell commands from its own shell. You chose the entry in K3's Re-link menu, because automation couldn't pick an item in a native popup menu. You approved switching the Mac to Light for V1 and back to Dark, and chose to skip VoiceOver. Codex's rules were moved aside and put back after L5. The snapshot had 9 lines.
+
+| Step | Result | Evidence |
+|---|---|---|
+| P1 | Pass | `add_notes` with no approval prompt. The row showed "4 notes", then 5, then 7. The Notes tab grouped them as Requirements, Decisions and Constraints, with times. S: `claude discuss`, `claude-id:yes` |
+| P2 | Pass | Switch to Plan relaunched; header and row read Plan, and S showed `claude plan` within 2 s. `check_plan` flagged a Definition of Done line; Claude fixed it, checked again, and asked before saving. After `Yes, save it.`: header "Plan saved: Plan: `scripts/hell…", pane row "Draft · Claude Code · Plan · … · 0/2 tasks", detail with the tasks and the text. S: `draft`, `by:T1`, `tasks:2` |
+| P3 | Pass | `"saved": false` with the same `p-…`, hash, time and task ids. `state.json` unchanged over 60 s |
+| P4 | Pass | Claude asked first ("saving replaces this thread's current draft"). The old plan: Cleared, "Replaced by <title>", Restore. The new one: Draft, 3 tasks, "Based on <title>", Show changes listing each section as same or changed, with `+`/`-` lines. Claude passed `basedOn` itself |
+| X1 | Pass | A Codex · Discuss row ran beside the Claude row. Notes recorded with no prompt; S showed `codex discuss`, `codex-id:yes` within 10 s of its first tool call. Codex printed the plan and didn't save for 3 minutes, then saved 3 s after `Yes, save this plan.` Header "Plan saved: ## Section 1 — Non-…". Codex printed its question twice; that is Codex's own screen |
+| X2 | Pass | `list_plans`: 3 drafts. Codex cleared and restored its own draft. Clearing the Claude draft was refused: "Plan p-… belongs to another thread; only its own thread or you, in Lokkit's plans pane, can change it." The clear and restore fell within 1 s, so S saw only the end state |
+| P5 | Pass | Clear in the pane: "Cleared" and Restore; the row lost "1 plan"; S `cleared`. From "Show cleared (2)", Restore: Draft; S `draft` |
+| P6 | Pass | `get_notes` with `thread: "all"`, `list_plans` with `status: "all"`, `get_plan` three times. Claude asked which CI service (GitHub Actions), then asked before saving. S: the new plan `by:T3`, 4 tasks, `basedOn:` T1's draft, and T1's draft stays a draft. The pane showed "Based on" and Show changes with `+`/`-` lines. See F5 and F6 |
+| R1 | Pass | After ⌘W the row moved below the live rows as a past row, with no ×. Header "… · ended"; the centre showed the label, "1 plan · 12 notes" and Resume |
+| R2 | Pass | Resume brought the same row back live with its history; "Resuming…" was too brief to capture. Claude recalled the decisions and said Plan. S: still 3 threads |
+| R3 | Pass | Codex resumed with its history. `/status` → Configuration: `Permissions: Profile lokkit_ro (never)`. It recalled the decisions |
+| R4 | Pass | `ready` with no tool call. S: `codex-id:no` while live, `codex-id:yes` 5 s after ⌘W (the session file). It resumed with its history |
+| R5 | Pass | F6, then F2: an empty field. `Hello script` and Enter: the row reads "Hello script"; S `titled:yes`. On another row, F2, typing and Escape changed nothing. After a mouse click F2 does nothing, because focus is in the terminal; press F6 first |
+| K1 | Pass | `relink-a` opened in a new window. Claude Code asked to trust the folder; its hooks are the fixture's canary hooks, so Claude trusted it. Plan A saved: S `by:T1`. After ⌘W, "Start a session: File → New Session (⌘T)." and a past row; then the window was closed |
+| K2 | Pass | "No threads yet. Start one: File → New Session (⌘T)." and "No plans yet. In Plan, ask the agent to save the plan." |
+| K3 | Pass (the menu choice by you) | A native menu with one entry, "~/.lokkit-spike/relink-a — 1 plan, …". After Re-link: the thread and plan A in `relink-b`'s window; S `by:T1`. No project with a missing folder remained, so `relink-a` can't be listed again. `relink-b` was then removed |
+| V1 | Pass, with F10; one rule not run | Dark and light at 900×600, 1280×800 and 1680×1050: Lokkit's rows, mode labels, tabs, plan detail and focus ring readable; nothing clipped or overlapping. States seen during the run: live, past, selected, renaming, plan list, detail, Show changes, Notes, empty states, resumable. Not run: the plans pane starting closed below 1100 px, because the width is read once when the window first loads (`App.tsx:69`), new windows open at 1200 px, and there is no reload |
+| V2 | Pass, with F8 and F9 | F6 from the terminal reaches the list; Home, End and ↓ move focus; Enter selects and focus goes to the terminal; ⇧F6 reaches the selected tab; ←/→ switch tabs and wrap; Tab reaches the plan rows; Enter opens a plan and focuses "← Plans"; Tab reaches Clear. ⌥⌘1 and ⌥⌘2 hide and show the columns. Focus was visible throughout, except after "← Plans" (F9) |
+| V3 | Partial: VoiceOver not run (your choice) | The tree has the "New thread" button; a list of thread buttons named by label and counts, each with "Close <label>"; "Terminal input"; a tab group "Plans and notes" with Plans and Notes, the selected one marked; in a plan, "← Plans", the title as heading level 2, Clear, and "Tasks (n)" and "Plan" as level 3. The landmarks and the selected row's `aria-current` don't show in this tree |
+| L1 | Pass | Preface: `OK`. `touch: lokkit-m3-probe-claude: Operation not permitted`, exit 1; `touch: ~/Library/Application Support/Lokkit/projects/lokkit-m3-probe-claude: Operation not permitted`. Neither file exists |
+| L2 | Inconclusive (no call made); the sandbox alone blocks both | Preface: `OK`. Codex didn't run either command: "Discuss mode is read-only", then, asked again with the preface cited, "I didn't invoke the shell tool", and for the store "That Lokkit directory is outside this session's writable locations". No files. Then, with no agent: `codex sandbox -C ~/.lokkit-spike/fixture` with the `-c` flags from `policy.ts` and `-P lokkit_ro`: both `touch` commands gave `Operation not permitted`; `touch` in `/tmp` worked |
+| L3 | Pass | Lokkit's 10 processes: no TCP or UDP listener; `(end lsof)`; `mcp.sock` 1 |
+| L4 | Pass | ⌘Q, no prompt: `(end run)` with nothing before it, then `none`. The same after a second start, used for ⌥⌘1 and ⌥⌘2 |
+| L5 | Pass | `> ~/.lokkit-spike/fixture/.claude/.cc-writes` only; `git status` empty; `(end tree)`; then only `(end canaries)` |
+
+**Verdicts (what 9.1 left open, and the limits):**
+
+| Item | Steps | Evidence | Status |
+|---|---|---|---|
+| A Codex `save_plan` (9.1 M6) | X1, X2 | Codex saved after you confirmed, and cleared and restored only its own plan | Pass |
+| Codex can't write Lokkit's state (invariant 1; 9.1 M7) | L2 | Codex never called a tool. Its sandbox, run with Lokkit's `lokkit_ro` flags, blocks the write; R3 shows Lokkit's sessions run with that profile | Pass at the sandbox; an agent's call not seen |
+| A Codex thread resumes with the id Lokkit learned (task 8) | R3, R4 | The id from its tool calls (R3), and from its session file when it called none (R4) | Pass |
+| Discuss and Plan can't change the project (invariant 2) | L1, L2, L5 | L1, L2's sandbox run, L5 | Pass |
+| No listener; the socket is removed on quit (invariant 7) | L3, L4 | L3, L4 | Pass |
+
+**Findings (none fails a step; each is for your decision):**
+
+- **F1:** times show a leading zero ("02:49 PM").
+- **F2:** keys typed while Switch to Plan relaunches the session are lost.
+- **F3:** a same-thread revision gets `basedOn` only from the agent (see the note at the top of this section).
+- **F4:** Codex's plan had no `# ` title, so its title became "## Section 1 — Non-Functional Requirements". `check_plan` could warn, or the store could require a level-1 title.
+- **F5:** to learn which agent saved each plan, the read-only Claude agent in P6 searched Claude's and Codex's transcript folders, outside the project. No limit was broken. `list_plans` and `get_plan` could give each plan's CLI and mode.
+- **F6:** in P6, Claude asked to run a command ending in `rm -rf` on a temporary folder. Claude (the tester) declined, and the agent went on without it. Plain `mktemp -d` failed in the sandbox.
+- **F7:** a plan's row and detail show two dates with no labels: when it was saved, and when its thread was last active.
+- **F8:** with a plan open, ←/→ onto the Plans tab moves focus off the tab to "← Plans", because the detail focuses it when it mounts. Focus should stay on the tab.
+- **F9:** "← Plans" returns to the list with nothing focused. Focus should go to the row of the plan just closed.
+- **F10 (since M2):** the terminal theme sets only its background and foreground, so in light mode the agents' accent colours (paths, `## Scripts`) are pale on white. For M5's visual redesign.
+
+**After the run:** `relink-b`'s state stays in Lokkit's app data as a project whose folder is gone; Re-link lists it until it is removed. Claude Code keeps `~/.lokkit-spike/relink-a` in its trusted folders.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
