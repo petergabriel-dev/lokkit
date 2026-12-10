@@ -1,11 +1,12 @@
 # SessionPanel
 
-One agent session: its limits header, the CLI-version warning and the terminal. Frozen in the M2 plan, task 5.
+One agent session: its limits header, the CLI-version warning and the terminal. Frozen in the M2 plan, task 5. Refused switches and inert links added in the M2 review fixes, task 1 (2026-12-10).
 
 - **File path:** `src/app/renderer/SessionPanel.tsx`.
 - **Base component:** new.
 - **Props/types:**
-  - `{ session: { id; cli: "claude" | "codex"; mode: "discuss" | "plan"; status: "starting" | "running" | "exited" | "switching" | "error"; exitCode?: number; error?: string; version?: string; expectedVersion: string }; active: boolean; screenReader: boolean; onSwitchToPlan(id): void }`
+  - `{ session: { id; cli: "claude" | "codex"; mode: "discuss" | "plan"; status: "starting" | "running" | "exited" | "switching" | "error"; exitCode?: number; error?: string; notice?: string; version?: string; expectedVersion: string }; active: boolean; screenReader: boolean; onSwitchToPlan(id): void }`
+  - `notice` is the reason for a refused switch, set only while the session is running.
 - **Variants:** Claude Code · Discuss, which has the Switch to Plan button; Codex · Discuss and both Plan variants, which have none. Codex can't switch, because `codex resume` keeps a thread's first prompt; its Discuss prompt covers Plan on request instead (live-session checklist, row B, 2026-12-10).
 - **Header (28 px):**
   - Text: "Claude Code 2.1.340 · Discuss · read-only: can't change the project".
@@ -19,6 +20,7 @@ One agent session: its limits header, the CLI-version warning and the terminal. 
   - The fit addon refits on resize and when the panel is shown.
   - `screenReaderMode` follows the `screenReader` prop.
   - OSC title changes are ignored, and there's no links addon.
+  - Links carried in output (OSC 8 hyperlinks) do nothing when clicked: no dialog and no navigation.
 - **States:**
   - **Default and running:** the live terminal.
   - **Loading** (`starting`): the header shows "starting…" and the terminal is empty.
@@ -27,7 +29,14 @@ One agent session: its limits header, the CLI-version warning and the terminal. 
     - Lokkit writes the line "— session ended (exit N) —" through xterm.
     - The header shows "ended".
     - Switch to Plan stays enabled in Claude Code · Discuss.
-  - **Switching:** the button is disabled with `aria-busy`, its label reads "Switching…", and the terminal writes "— switching to Plan —".
+    - **Failed switch:** the relaunch itself failed. The session ends as above, but the line reads "— Switch to Plan failed: <reason> —".
+  - **Switching:** the button is disabled with `aria-busy`, its label reads "Switching…", and the terminal writes "— switching to Plan —". ⇧⌘P does nothing while switching.
+  - **Refused switch:**
+    - Main refused Switch to Plan before touching the Discuss process, for example "Send your first message, then switch to Plan."
+    - The session returns to running and keeps its input and scrollback.
+    - The terminal writes "— Switch to Plan: <reason> —".
+    - The header status shows " · <reason>" in the existing `aria-live="polite"` status, so screen readers announce it; like the rest of the title, it ends in an ellipsis when it doesn't fit. It clears at the next keystroke in the terminal, the next switch, or the session's next status change.
+    - The button stays enabled.
   - **Error:**
     - No terminal. The message shows in `--color-danger-text` with `role="alert"`.
     - Example: "No real `codex` found on PATH (cmux shims skipped). Set LOKKIT_CODEX_BIN."
