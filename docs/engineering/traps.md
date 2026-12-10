@@ -345,11 +345,14 @@
 
 - **What goes wrong:** closing a session signalled the CLI's process group. A process that started its own group survived it. One whose parent then exited became an orphan (parent 1), which no walk down from the CLI finds. In RF7 run 1, an agent's `perl -MPOSIX -e 'setsid(); sleep 600' &` outlived its closed tab (review F5).
 - **What to do:**
-  - Each CLI gets `LOKKIT_SESSION=<session id>` in its environment, and its processes inherit it. On close, one `ps -A -E -ww` snapshot finds the processes below the CLI and those carrying the tag. Their groups get SIGHUP, then SIGKILL (`src/app/main/sessions.ts:206`, `:225`, `:256-285`). `killGroup` never signals group 0 or 1.
+  - Each CLI gets `LOKKIT_SESSION=<session id>` in its environment, and its processes inherit it. On close, Lokkit finds the processes below the CLI and those carrying the tag, and their groups get SIGHUP, then SIGKILL (`src/app/main/sessions.ts:206`, `:228`, `:259-327`). `killGroup` never signals group 0 or 1.
+  - Take the tree from `ps -A -o pid=,ppid=,pgid=`, which prints numbers only. Scan for the tag with a separate `ps -A -E -ww`, so either still works when the other fails.
+  - Check each tagged pid again on its own, comparing `ps -o command=` with `ps -E -o command=`, and accept the tag only in the environment part. A process that names the tag in its arguments, such as a `grep`, isn't the session's. And a whole-system listing is text a process can write into. macOS `ps` prints a newline as `\012`, so a fake line didn't reproduce, but the recheck doesn't rely on that.
   - The environments are matched in memory, never stored or logged.
+  - Closing a session also ends daemons it started, such as watchman or a Gradle daemon (ADR-0003).
 - **Limits:**
   - macOS's `ps -E` doesn't show the environment of Apple's own programs, such as `/usr/bin/perl`, `/bin/sh` and `/bin/sleep`, even for the same user (0 of 400 checks). It does show `node`'s. So an Apple program that detaches and loses its parent isn't found.
   - A command that clears its environment escapes too.
   - Either way, the process keeps the CLI's sandbox, so it can't write the project.
 - **Testing:** detach with `setsid`, or node's `detached: true`, as RF7 does. A plain `nohup … &` run by Claude's Bash tool was already gone before close (RF7 run 2), most likely ended by Claude Code when the command returned.
-- **Source:** `docs/checklists/live-sessions.md`, RF7 runs 1–3 (commits 0fc3ce9 and be5d141).
+- **Source:** `docs/checklists/live-sessions.md`, RF7 runs 1–3 (commits 0fc3ce9 and be5d141); the code review of be5d141 and its tests in `src/app/main/sessions.test.ts`.

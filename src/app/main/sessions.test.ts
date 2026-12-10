@@ -1,10 +1,11 @@
 import { strict as assert } from "node:assert";
-import { execFileSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { killGroup, Sessions } from "./sessions.ts";
 
 // Fake CLIs: print what Lokkit launched them with, then echo input until killed. `exec cat` keeps
@@ -85,6 +86,17 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	};
 	return { dir, sessions, output, exits, owners, waitFor };
 }
+
+const run = promisify(execFile);
+/** The parent of `pid`, or null once it's gone. */
+const parentOf = async (pid: number) => {
+	try {
+		return Number((await run("/bin/ps", ["-o", "ppid=", "-p", String(pid)])).stdout.trim());
+	} catch {
+		return null;
+	}
+};
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const alive = (pid: number) => {
 	try {
@@ -314,13 +326,33 @@ test("closing a session ends its tagged processes, even one that lost its parent
 	assert.ok(result.ok);
 	const { id } = result.session;
 	const orphan = Number((await waitFor(id, /ORPHAN (\d+)/))[1]);
-	t.after(() => { try { process.kill(orphan, "SIGKILL"); } catch { /* gone */ } });
-	const parent = () => Number(execFileSync("/bin/ps", ["-o", "ppid=", "-p", String(orphan)], { encoding: "utf8" }).trim());
-	for (const deadline = Date.now() + 2000; parent() !== 1 && Date.now() < deadline;) await new Promise((r) => setTimeout(r, 20));
-	assert.equal(parent(), 1, "the test process really is an orphan");
+	t.after(() => { if (alive(orphan)) process.kill(orphan, "SIGKILL"); });
+	for (const deadline = Date.now() + 2000; await parentOf(orphan) !== 1 && Date.now() < deadline;) await pause(20);
+	assert.equal(await parentOf(orphan), 1, "the test process really is an orphan");
 	await sessions.close(1, id);
-	for (const deadline = Date.now() + 2000; alive(orphan) && Date.now() < deadline;) await new Promise((r) => setTimeout(r, 20));
+	for (const deadline = Date.now() + 2000; alive(orphan) && Date.now() < deadline;) await pause(20);
 	assert.equal(alive(orphan), false, "the orphan is gone");
+});
+
+test("closing a session spares processes that only mention its tag", async (t) => {
+	const { sessions } = setup(t);
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(result.ok);
+	const tag = `LOKKIT_SESSION=${result.session.id}`;
+	// Started by the test, so none carries the tag in its environment.
+	const start = (...args: string[]) => {
+		const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", ...args], { detached: true, stdio: "ignore" });
+		child.unref();
+		t.after(() => { if (alive(child.pid!)) process.kill(child.pid!, "SIGKILL"); });
+		return child.pid!;
+	};
+	const victim = start();
+	const mention = start(tag); // like a grep for the tag
+	const injector = start(`x\n${victim} ${tag}`); // a newline that could fake the victim's ps line
+	for (const deadline = Date.now() + 2000; await parentOf(injector) === null && Date.now() < deadline;) await pause(20);
+	await sessions.close(1, result.session.id);
+	await pause(300);
+	assert.deepEqual([alive(victim), alive(mention), alive(injector)], [true, true, true]);
 });
 
 test("closing a window or quitting ends its sessions and refuses new ones", async (t) => {

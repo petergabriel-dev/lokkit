@@ -220,8 +220,11 @@ export class Sessions {
 	// SIGHUP to the session's process group, as a terminal does when its window closes; SIGKILL if it
 	// is still running after the grace period. The session's other processes, found by descent or by
 	// their tag, get the same signals, and SIGKILL once the CLI has exited (review F5, live check RF7).
+	// That includes daemons the session started, such as a build or file-watching daemon (ADR-0003).
 	// ponytail: macOS hides the environment of Apple's own programs (/usr/bin/perl, /bin/sh), so one
-	// that both detached and lost its parent escapes, still inside the CLI's sandbox (traps).
+	// that both detached and lost its parent escapes, still inside the CLI's sandbox (traps). The
+	// groups are recorded before SIGHUP, so a group number reused within the grace period would get
+	// the SIGKILL: improbable, since pids would have to wrap around first.
 	async #terminate(session: Session): Promise<void> {
 		const child = session.pty;
 		if (!child) return;
@@ -254,36 +257,73 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
 
 /** Set in each CLI's environment; its child processes inherit it. */
 const SESSION_TAG = "LOKKIT_SESSION";
+/** The most tagged processes outside the CLI's tree that close checks, two `ps` runs each. */
+const MAX_TAGGED = 64;
+
+type Proc = { pid: number; pgid: number };
 
 /**
- * A session's processes, from one `ps` snapshot: every process below `pid`, and every process of
- * this user whose environment or arguments carry `tag`, orphans included. `ps -E` prints each
- * process's environment; it's matched in memory, never stored or logged. Empty if ps fails: the
- * group signals still apply.
+ * A session's processes: every process below `pid`, and up to MAX_TAGGED others whose environment
+ * carries `tag`, orphans included. The tree and the tag scan fail independently, so one failing
+ * still leaves the other. Environments are matched in memory, never stored or logged.
+ * ponytail: past MAX_TAGGED, tagged orphans escape, still inside the CLI's sandbox.
  */
-async function sessionProcesses(pid: number, tag: string): Promise<{ pid: number; pgid: number }[]> {
-	let stdout: string;
-	try {
-		({ stdout } = await run("/bin/ps", ["-A", "-E", "-ww", "-o", "pid=,ppid=,pgid=,command="], { timeout: 5_000, maxBuffer: 64 << 20 }));
-	} catch {
-		return [];
-	}
-	const children = new Map<number, { pid: number; pgid: number }[]>();
-	const found = new Map<number, { pid: number; pgid: number }>();
-	for (const line of stdout.split("\n")) {
-		const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s(.*)$/.exec(line);
-		if (!match) continue;
-		const [p, parent, group] = [Number(match[1]), Number(match[2]), Number(match[3])];
-		children.set(parent, [...(children.get(parent) ?? []), { pid: p, pgid: group }]);
-		if (` ${match[4]} `.includes(` ${tag} `)) found.set(p, { pid: p, pgid: group });
-	}
+async function sessionProcesses(pid: number, tag: string): Promise<Proc[]> {
+	const [tree, candidates] = await Promise.all([processTree(), tagCandidates(tag)]);
+	const children = new Map<number, Proc[]>();
+	for (const p of tree) children.set(p.ppid, [...(children.get(p.ppid) ?? []), { pid: p.pid, pgid: p.pgid }]);
+	const found = new Map<number, Proc>();
 	for (const queue = [pid]; queue.length;) {
 		for (const c of children.get(queue.shift()!) ?? []) {
 			found.set(c.pid, c);
 			queue.push(c.pid);
 		}
 	}
+	for (const candidate of candidates.filter((p) => p !== pid && !found.has(p)).slice(0, MAX_TAGGED)) {
+		const pgid = await taggedGroup(candidate, tag);
+		if (pgid !== undefined) found.set(candidate, { pid: candidate, pgid });
+	}
 	return [...found.values()];
+}
+
+/** Every process's pid, parent and group: numbers only, so no process's own text can fake a line. */
+async function processTree(): Promise<{ pid: number; ppid: number; pgid: number }[]> {
+	return (await ps(["-A", "-o", "pid=,ppid=,pgid="], 8 << 20)).split("\n").flatMap((line) => {
+		const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
+		return match ? [{ pid: Number(match[1]), ppid: Number(match[2]), pgid: Number(match[3]) }] : [];
+	});
+}
+
+/**
+ * Pids whose `ps -E` line mentions `tag`. A process's arguments or environment may hold a newline
+ * that fakes another process's line here, so `taggedGroup` checks each pid again on its own.
+ */
+async function tagCandidates(tag: string): Promise<number[]> {
+	return (await ps(["-A", "-E", "-ww", "-o", "pid=,command="], 64 << 20)).split("\n").flatMap((line) => {
+		const match = /^\s*(\d+)\s(.*)$/.exec(line);
+		return match && ` ${match[2]} `.includes(` ${tag} `) ? [Number(match[1])] : [];
+	});
+}
+
+/**
+ * The process group of `pid` if its environment, not just its arguments, carries `tag`. `ps -E`
+ * prints the arguments, then the environment, so the environment is what follows the plain line.
+ */
+async function taggedGroup(pid: number, tag: string): Promise<number | undefined> {
+	const fields = ["-ww", "-o", "pgid=,command=", "-p", String(pid)];
+	const [plain, withEnv] = (await Promise.all([ps(fields, 1 << 20), ps(["-E", ...fields], 1 << 20)])).map((out) => out.replace(/\n$/, ""));
+	const group = /^\s*(\d+)\s/.exec(withEnv);
+	if (!plain || !group || !withEnv.startsWith(plain)) return undefined;
+	return ` ${withEnv.slice(plain.length)} `.includes(` ${tag} `) ? Number(group[1]) : undefined;
+}
+
+/** `ps`'s output, or "" if it fails: the group signals still apply. */
+async function ps(args: string[], maxBuffer: number): Promise<string> {
+	try {
+		return (await run("/bin/ps", args, { timeout: 5_000, maxBuffer })).stdout;
+	} catch {
+		return "";
+	}
 }
 
 /**

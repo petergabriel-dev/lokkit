@@ -101,7 +101,7 @@ Decided by the user on 2026-12-09 unless marked otherwise.
   - Three gaps in the limits are closed by refusing the launch ([ADR-0003][adr3]): Codex allow rules (F1), Claude's user and managed `excludedCommands` (F2), and glob characters in a project path (F8).
   - Switch to Plan is refused before the first message, and Discuss keeps running ([ADR-0012][adr12]). Closing a session also ends its processes that left the CLI's process group.
   - The fixes were re-checked live: Terminal probes (§4.7 of the [live-session checklist][live]) and Lokkit itself (§4.8). Every step passes. RF3 and RF7 passed after fixes made during the check: Lokkit's messages moved to the header, and sessions got the `LOKKIT_SESSION` tag.
-  - New open rows: 36–38.
+  - New open rows: 36–39.
 
 ### M3 — Plan in Lokkit
 
@@ -123,7 +123,7 @@ Decided by the user on 2026-12-09 unless marked otherwise.
   - approve in the UI → worktree and branch → fresh agent session with the saved plan → task-done signal → diff review, with docs rebuilt and check warnings shown → commit only if the worktree still matches the review → tick → merge from Lokkit → docs rebuilt after the merge. Stopping a Build.
   - the docs init flow: offer, preview, confirm and commit (moved here from M1's open line on 2026-12-09).
 - **You test it by:** building a real small plan end to end and merging it. You watch the Build panel yourself until M6 adds notifications.
-- **Settles:** rows 17, 31 and 35.
+- **Settles:** rows 17, 31, 35 and 39.
 - **Invariants covered:** 1, 3, 4 and 5.
 
 ### M5 — Skills and frontend design rules
@@ -157,7 +157,7 @@ Decided by the user on 2026-12-09 unless marked otherwise.
 
 ## Deferred to verify
 
-Status is Open, Verified, Failed (superseding ADR), Decided or Recorded (observed; nothing to decide). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–38 the same day.
+Status is Open, Verified, Failed (superseding ADR), Decided or Recorded (observed; nothing to decide). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day.
 
 | # | Item | Source | Milestone | Status |
 |---|---|---|---|---|
@@ -199,6 +199,7 @@ Status is Open, Verified, Failed (superseding ADR), Decided or Recorded (observe
 | 36 | Turn off Electron's Node inspector fuse in the packaged build. Lokkit refuses `--inspect` only after Node has opened the port; SIGUSR1 is handled since the review fixes (F7) | [traps](engineering/traps.md) | M6 | Open |
 | 37 | End a session's detached orphans that macOS hides from `ps -E`: Apple's own programs, such as `/usr/bin/perl`. They keep the CLI's sandbox | [ADR-0003][adr3]; [traps](engineering/traps.md); live-session checklist RF7 | M6 | Open |
 | 38 | Read a managed Claude Code profile (`com.anthropic.claudecode.plist`) for `excludedCommands`, rather than refusing Claude whenever one exists | [ADR-0003][adr3]; `src/app/main/policy.ts:300` | M6 | Open |
+| 39 | Build sessions: should closing one end the daemons it started (Gradle, watchman), which other tools may be using by then? | [ADR-0003][adr3]; [traps](engineering/traps.md) | M4 | Open |
 
 ## Later (not scheduled)
 
