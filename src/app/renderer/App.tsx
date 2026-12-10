@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { Cli, MenuCommand, Mode, ProjectInfo } from "../main/policy.ts";
+import type { Cli, MenuCommand, Mode, ProjectInfo, ProjectStateView } from "../main/policy.ts";
 import { dropOutput, SessionPanel, terminalSize, type SessionView } from "./SessionPanel.tsx";
-import { focusTabs, SessionTabs } from "./SessionTabs.tsx";
+import { focusThreads, threadLabel, ThreadList, type ThreadRow } from "./ThreadList.tsx";
 
 interface OpenProjectProps {
 	busy: boolean;
@@ -25,6 +25,36 @@ function OpenProject({ busy, error, onOpen }: OpenProjectProps) {
 }
 
 let nextKey = 0;
+// Below this width at window load, the plans pane starts closed (ThreadList spec).
+const WIDE = 1100;
+const EMPTY_STATE: ProjectStateView = { threads: [], plans: [], notes: [] };
+
+/**
+ * One row per thread: this window's sessions first, in the order they started, then the project's
+ * past threads, newest first. A session and its saved thread share an id, so each shows once.
+ */
+function threadRows(sessions: SessionView[], state: ProjectStateView, started: Map<string, string>): ThreadRow[] {
+	const saved = new Map(state.threads.map((t) => [t.id, t]));
+	const counts = (id: string | null) => ({
+		planCount: id ? state.plans.filter((p) => p.thread === id && p.status !== "cleared").length : 0,
+		noteCount: id ? state.notes.filter((n) => n.thread === id).length : 0,
+	});
+	const resumable = (t: ProjectStateView["threads"][number]) => (t.cli === "claude" ? t.claudeSessionId : t.codexThreadId) !== undefined;
+	const live = sessions.map((s): ThreadRow => {
+		const thread = s.id ? saved.get(s.id) : undefined;
+		return {
+			id: s.key, cli: s.cli, mode: s.mode, title: thread?.title, live: s.status,
+			lastActiveAt: thread?.lastActiveAt ?? started.get(s.key) ?? new Date(0).toISOString(),
+			resumable: thread ? resumable(thread) : false,
+			...counts(s.id),
+		};
+	});
+	const open = new Set(sessions.map((s) => s.id));
+	const past = state.threads.filter((t) => !open.has(t.id))
+		.sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))
+		.map((t): ThreadRow => ({ id: t.id, cli: t.cli, mode: t.mode, title: t.title, lastActiveAt: t.lastActiveAt, resumable: resumable(t), ...counts(t.id) }));
+	return [...live, ...past];
+}
 
 export function App() {
 	const [project, setProject] = useState<ProjectInfo | null>(null);
@@ -33,8 +63,13 @@ export function App() {
 	const [sessions, setSessions] = useState<SessionView[]>([]);
 	const [activeKey, setActiveKey] = useState<string>();
 	const [screenReader, setScreenReader] = useState(false);
-	const current = useRef({ project, opening, sessions, activeKey });
-	current.current = { project, opening, sessions, activeKey };
+	const [state, setState] = useState<ProjectStateView>(EMPTY_STATE);
+	const [threadsOpen, setThreadsOpen] = useState(true);
+	const [plansOpen, setPlansOpen] = useState(() => window.innerWidth >= WIDE);
+	const current = useRef({ project, opening, sessions, activeKey, state });
+	current.current = { project, opening, sessions, activeKey, state };
+	// When each session started: the time in an unnamed thread's label until it's saved.
+	const started = useRef(new Map<string, string>());
 	// Tabs closed while their session was starting, and sessions being switched to Plan; checked
 	// synchronously, unlike React state, so a second ⇧⌘P before a re-render does nothing.
 	const closed = useRef(new Set<string>());
@@ -63,6 +98,7 @@ export function App() {
 		}
 		setError(undefined);
 		const key = `session-${++nextKey}`;
+		started.current.set(key, new Date().toISOString());
 		setSessions((list) => [...list, { key, id: null, cli, mode, status: "starting" }]);
 		setActiveKey(key);
 		const { cols, rows } = terminalSize();
@@ -106,6 +142,7 @@ export function App() {
 		if (index === -1) return;
 		const session = list[index]!;
 		if (!session.id && session.status === "starting") closed.current.add(key);
+		started.current.delete(key);
 		const rest = list.filter((s) => s.key !== key);
 		setSessions(rest);
 		if (active === key) setActiveKey(rest[Math.min(index, rest.length - 1)]?.key);
@@ -113,6 +150,24 @@ export function App() {
 			dropOutput(session.id);
 			await window.lokkit.close(session.id);
 		}
+	}
+
+	// A row is a session's key or a past thread's id. Lokkit saves a thread at its first message.
+	async function renameThread(rowId: string, title: string) {
+		const { sessions: list, state: saved } = current.current;
+		const id = list.find((s) => s.key === rowId)?.id ?? rowId;
+		if (!saved.threads.some((t) => t.id === id)) {
+			setError("Lokkit saves a thread at its first message, so this one can't be renamed yet.");
+			return;
+		}
+		const result = await window.lokkit.renameThread(id, title);
+		setError(result.ok ? undefined : result.error);
+	}
+
+	// F6: opens the threads column if it's closed, then focuses the list.
+	function showThreads() {
+		setThreadsOpen(true);
+		requestAnimationFrame(focusThreads);
 	}
 
 	function cycle(step: 1 | -1) {
@@ -131,8 +186,12 @@ export function App() {
 			case "close-session": return void (active && closeSession(active));
 			case "next-session": return cycle(1);
 			case "previous-session": return cycle(-1);
-			// F6 leaves the terminal for the tab strip, until the threads list replaces it (M3 task 10).
-			case "focus-threads": return focusTabs();
+			case "toggle-threads": return setThreadsOpen((open) => !open);
+			case "toggle-plans": return setPlansOpen((open) => !open);
+			// F6 leaves the terminal for the threads list.
+			case "focus-threads": return showThreads();
+			// ⇧F6: the plans pane arrives in M3 task 11.
+			case "focus-plans": return;
 		}
 	}
 	const commands = useRef(onCommand);
@@ -153,18 +212,45 @@ export function App() {
 		return () => unsubscribe.forEach((off) => off());
 	}, []);
 
+	// The project's saved threads, plans and notes: read once, then pushed by main after every change.
+	useEffect(() => {
+		if (!project) return;
+		let live = true;
+		const off = window.lokkit.onState((next) => {
+			live = false; // a push is newer than any read still in flight
+			setState(next);
+		});
+		void window.lokkit.getState().then((next) => {
+			if (live) setState(next);
+		});
+		return off;
+	}, [project]);
+
 	if (!project) return <OpenProject busy={opening} error={error} onOpen={() => void openProject()} />;
 
+	const rows = threadRows(sessions, state, started.current);
+	const activeRow = rows.find((row) => row.id === activeKey);
+	// ponytail: a past thread's centre is one line until PastThreadPanel (M3 task 12).
+	const past = activeRow && !activeRow.live ? activeRow : undefined;
+
 	return (
-		<div className="app">
-			<SessionTabs sessions={sessions.map(({ key, cli, mode, status }) => ({ id: key, cli, mode, status }))} activeId={activeKey}
-				onSelect={setActiveKey} onClose={(key) => void closeSession(key)} onNew={() => window.lokkit.showNewSessionMenu()} />
-			{error && <p className="error app-alert" role="alert">{error}</p>}
-			{sessions.length === 0 && <p className="muted empty">Start a session: File → New Session (⌘T).</p>}
-			{sessions.map((session) => (
-				<SessionPanel key={session.key} session={session} active={session.key === activeKey} screenReader={screenReader}
-					onSwitchToPlan={(key) => void switchToPlan(key)} />
-			))}
+		<div className="app" data-threads={threadsOpen || undefined} data-plans={plansOpen || undefined}>
+			{threadsOpen && (
+				<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey}
+					onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)}
+					onNew={() => window.lokkit.showNewSessionMenu()} />
+			)}
+			<div className="centre">
+				{error && <p className="error app-alert" role="alert">{error}</p>}
+				{!activeRow && <p className="muted empty">Start a session: File → New Session (⌘T).</p>}
+				{past && <p className="muted empty">{threadLabel(past)} · ended</p>}
+				{sessions.map((session) => (
+					<SessionPanel key={session.key} session={session} active={session.key === activeKey} screenReader={screenReader}
+						onSwitchToPlan={(key) => void switchToPlan(key)} />
+				))}
+			</div>
+			{/* ponytail: the column is empty until PlansPane (M3 task 11). */}
+			{plansOpen && <div className="plans-column" />}
 		</div>
 	);
 }

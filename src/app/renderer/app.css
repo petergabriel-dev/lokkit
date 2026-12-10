@@ -96,10 +96,35 @@ body {
 
 /* --- App shell --- */
 
+/* Threads, the selected thread, then plans and notes. Each side column opens and closes from the View menu. */
 .app {
+	display: grid;
+	grid-template-columns: minmax(320px, 1fr);
+	height: 100%;
+}
+
+.app[data-threads] {
+	grid-template-columns: var(--size-sidebar) minmax(320px, 1fr);
+}
+
+.app[data-plans] {
+	grid-template-columns: minmax(320px, 1fr) var(--size-pane);
+}
+
+.app[data-threads][data-plans] {
+	grid-template-columns: var(--size-sidebar) minmax(320px, 1fr) var(--size-pane);
+}
+
+.centre {
 	display: flex;
 	flex-direction: column;
-	height: 100%;
+	min-width: 0;
+	min-height: 0;
+}
+
+.plans-column {
+	background: var(--color-bg);
+	border-left: 1px solid var(--color-border);
 }
 
 .app-alert {
@@ -112,7 +137,139 @@ body {
 	margin: auto;
 }
 
-/* --- SessionTabs --- */
+/* --- ThreadList --- */
+
+.threads {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+	background: var(--color-bg);
+	border-right: 1px solid var(--color-border);
+}
+
+.thread-new {
+	flex: none;
+	height: var(--size-row);
+	padding: 0 var(--space-3);
+	font: inherit;
+	text-align: left;
+	color: var(--color-text-muted);
+	background: none;
+	border: 0;
+	border-bottom: 1px solid var(--color-border);
+}
+
+.thread-new:hover {
+	color: var(--color-text);
+}
+
+.threads-empty,
+.threads-error {
+	margin: 0;
+	padding: var(--space-3);
+}
+
+.thread-list {
+	flex: 1;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	overflow-y: auto;
+	list-style: none;
+}
+
+.thread-item {
+	--mode-color: var(--color-mode-discuss);
+	display: flex;
+	align-items: center;
+	border-left: 3px solid transparent;
+}
+
+.thread-item[data-mode="plan"] {
+	--mode-color: var(--color-mode-plan);
+}
+
+.thread-item[data-selected] {
+	background: var(--color-surface);
+	border-left-color: var(--mode-color);
+}
+
+.thread {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	justify-content: center;
+	min-width: 0;
+	min-height: var(--size-row);
+	padding: var(--space-1) var(--space-1) var(--space-1) calc(var(--space-3) - 3px);
+	font: inherit;
+	text-align: left;
+	color: var(--color-text-muted);
+	background: none;
+	border: 0;
+}
+
+.thread:hover,
+.thread[aria-current="true"] {
+	color: var(--color-text);
+}
+
+.thread-label,
+.thread-counts {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.thread-status,
+.thread-counts {
+	color: var(--color-text-muted);
+}
+
+/* 24 px: the WCAG 2.2 minimum target size. */
+.thread-close {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: calc(var(--size-row) - var(--space-1));
+	height: calc(var(--size-row) - var(--space-1));
+	margin-right: var(--space-1);
+	padding: 0;
+	font: inherit;
+	color: var(--color-text-muted);
+	background: none;
+	border: 0;
+	border-radius: var(--radius-1);
+}
+
+.thread-close:hover {
+	color: var(--color-text);
+}
+
+.thread-rename {
+	flex: 1;
+	min-width: 0;
+	height: calc(var(--size-row) - var(--space-1));
+	margin: var(--space-1) var(--space-1) var(--space-1) calc(var(--space-2) - 3px);
+	padding: 0 var(--space-1);
+	font: inherit;
+	color: var(--color-text);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-1);
+}
+
+.thread:focus-visible,
+.thread-new:focus-visible,
+.thread-rename:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: -2px;
+}
+
+/* --- SessionTabs (unused since M3 task 10; deleted in the cleanup task) --- */
 
 .tabs {
 	box-sizing: border-box;

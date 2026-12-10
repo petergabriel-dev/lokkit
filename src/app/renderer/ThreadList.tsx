@@ -1,0 +1,164 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import type { Cli, Mode } from "../main/policy.ts";
+import { CLI_LABELS, MODE_LABELS, type SessionStatus } from "./SessionPanel.tsx";
+
+export interface ThreadRow {
+	/** The row's stable key; its button is `thread-<id>`. */
+	id: string;
+	cli: Cli;
+	mode: Mode;
+	title?: string;
+	lastActiveAt: string;
+	/** Set for a thread with a session in this window; a past thread has none. */
+	live?: SessionStatus;
+	planCount: number;
+	noteCount: number;
+	resumable: boolean;
+}
+
+interface Props {
+	threads: ThreadRow[];
+	activeId?: string;
+	/** Why the project's saved threads can't be shown, from the store. */
+	error?: string;
+	onSelect(id: string): void;
+	onClose(id: string): void;
+	onRename(id: string, title: string): void;
+	onNew(): void;
+}
+
+const SUFFIX: Record<SessionStatus, string> = { starting: "starting…", running: "", switching: "", exited: "ended", error: "failed" };
+const WHEN = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+/** "Claude Code · Discuss · Dec 10, 14:32": the label of a thread with no title. */
+export function threadLabel(thread: Pick<ThreadRow, "cli" | "mode" | "title" | "lastActiveAt">): string {
+	return thread.title ?? `${CLI_LABELS[thread.cli]} · ${MODE_LABELS[thread.mode]} · ${when(thread.lastActiveAt)}`;
+}
+
+function when(iso: string): string {
+	const date = new Date(iso);
+	return Number.isNaN(date.getTime()) ? "" : WHEN.format(date);
+}
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/** Focuses the list's current row, or the New thread button when there are no threads (F6). */
+export function focusThreads(): void {
+	(document.querySelector<HTMLElement>('.thread[tabindex="0"]') ?? document.querySelector<HTMLElement>(".thread-new"))?.focus();
+}
+
+// A list of buttons with a roving tabindex: Up/Down and Home/End move focus, Enter/Space select (the
+// native button click), F2 renames. Close buttons are mouse targets; the keyboard path is ⌘W.
+export function ThreadList({ threads, activeId, error, onSelect, onClose, onRename, onNew }: Props) {
+	const list = useRef<HTMLUListElement>(null);
+	const [renaming, setRenaming] = useState<string>();
+	const [focusId, setFocusId] = useState<string>();
+	// The row that takes Tab: the focused one, else the selected one, else the first.
+	const ids = threads.map((t) => t.id);
+	const current = [focusId, activeId].find((id) => id !== undefined && ids.includes(id)) ?? ids[0];
+
+	const labels = threads.map((t) => `${t.id}:${t.title ?? ""}:${t.live ?? ""}`).join();
+	useEffect(() => {
+		list.current?.querySelector(`#thread-${CSS.escape(activeId ?? "")}`)?.scrollIntoView({ block: "nearest" });
+	}, [activeId, labels]);
+
+	const focusRow = (id: string) => list.current?.querySelector<HTMLElement>(`#thread-${CSS.escape(id)}`)?.focus();
+
+	const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+		if (renaming !== undefined) return;
+		const index = ids.indexOf(focusId ?? "");
+		if (index === -1 || !(event.target as HTMLElement).classList.contains("thread")) return;
+		if (event.key === "F2") {
+			event.preventDefault();
+			setRenaming(ids[index]);
+			return;
+		}
+		const target = { ArrowDown: Math.min(index + 1, ids.length - 1), ArrowUp: Math.max(index - 1, 0), Home: 0, End: ids.length - 1 }[event.key];
+		if (target === undefined) return;
+		event.preventDefault();
+		focusRow(ids[target]!);
+	};
+
+	const finishRename = (id: string, title: string | undefined) => {
+		setRenaming(undefined);
+		// Back to the row, which the field replaced; after React has put it back.
+		requestAnimationFrame(() => focusRow(id));
+		if (title !== undefined) onRename(id, title);
+	};
+
+	return (
+		<nav className="threads" aria-label="Threads">
+			<button type="button" className="thread-new" onClick={onNew}>
+				<span aria-hidden="true">+</span> New thread
+			</button>
+			{error && <p className="error threads-error" role="alert">{error}</p>}
+			{threads.length === 0 && !error && <p className="muted threads-empty">No threads yet. Start one: File → New Session (⌘T).</p>}
+			<ul className="thread-list" ref={list} onKeyDown={onKeyDown} hidden={threads.length === 0}>
+				{threads.map((thread) => {
+					const selected = thread.id === activeId;
+					const label = threadLabel(thread);
+					const suffix = thread.live ? SUFFIX[thread.live] : "ended";
+					const counts = [thread.planCount && count(thread.planCount, "plan"), thread.noteCount && count(thread.noteCount, "note")].filter(Boolean).join(" · ");
+					return (
+						<li key={thread.id} className="thread-item" data-mode={thread.mode} data-selected={selected || undefined} data-past={!thread.live || undefined}>
+							{renaming === thread.id ? (
+								<RenameField initial={thread.title ?? ""} label={label} onDone={(title) => finishRename(thread.id, title)} />
+							) : (
+								<button type="button" id={`thread-${thread.id}`} className="thread" aria-current={selected ? "true" : undefined}
+									aria-keyshortcuts="F2" tabIndex={thread.id === current ? 0 : -1} title={suffix ? `${label} · ${suffix}` : label}
+									onFocus={() => setFocusId(thread.id)} onClick={() => onSelect(thread.id)}>
+									<span className="thread-label">
+										{thread.title ?? <>{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span> · {when(thread.lastActiveAt)}</>}
+										{suffix && <span className="thread-status"> · {suffix}</span>}
+									</span>
+									{counts && <span className="thread-counts">{counts}</span>}
+								</button>
+							)}
+							{thread.live && (
+								<button type="button" className="thread-close" tabIndex={-1} aria-label={`Close ${label}`} onClick={() => onClose(thread.id)}>
+									<span aria-hidden="true">×</span>
+								</button>
+							)}
+						</li>
+					);
+				})}
+			</ul>
+		</nav>
+	);
+}
+
+interface RenameProps {
+	initial: string;
+	label: string;
+	/** The new title, or undefined when cancelled. */
+	onDone(title: string | undefined): void;
+}
+
+// Enter saves, Escape cancels; leaving the field cancels too, so a stray click never renames.
+function RenameField({ initial, label, onDone }: RenameProps) {
+	const input = useRef<HTMLInputElement>(null);
+	const done = useRef(false);
+	const finish = (title: string | undefined) => {
+		if (done.current) return;
+		done.current = true;
+		onDone(title);
+	};
+	useEffect(() => {
+		input.current?.focus();
+		input.current?.select();
+	}, []);
+	return (
+		<input ref={input} className="thread-rename" type="text" defaultValue={initial} maxLength={80} aria-label={`Rename ${label}`}
+			onBlur={() => finish(undefined)}
+			onKeyDown={(event) => {
+				if (event.key === "Enter") {
+					event.preventDefault();
+					const title = event.currentTarget.value.trim();
+					finish(title && title !== initial ? title : undefined);
+				} else if (event.key === "Escape") {
+					event.preventDefault();
+					finish(undefined);
+				}
+			}} />
+	);
+}
