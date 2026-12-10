@@ -94,6 +94,10 @@ export interface StoreOptions {
 
 const KEY = /^[0-9a-f]{32}$/;
 const PLAN_ID = /^p-[0-9a-f]{12}$/;
+const NOTE_ID = /^n-[0-9a-f]{12}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SHA256 = /^[0-9a-f]{64}$/;
+const PLAN_STATUSES: readonly string[] = ["draft", "active", "completed", "cleared"];
 // Control characters other than tab and LF, and DEL.
 const UNSAFE = /[\u0000-\u0008\u000B-\u001F\u007F]/;
 
@@ -364,12 +368,42 @@ function readProjectFile(dir: string): { path: string } {
 	return { path: data.path };
 }
 
+/**
+ * Every record is checked, so a damaged or hand-edited state.json, or an orphan's at re-link, is
+ * refused whole: never shown half-formed, and never used to build a path (plan ids name files).
+ * Dropping a bad record instead would erase it from disk at the next write.
+ */
 function parseState(text: string): ProjectState {
 	const data = JSON.parse(text) as Partial<ProjectState> | null;
 	if (data?.version !== STATE_VERSION || !Array.isArray(data.threads) || !Array.isArray(data.plans) || !Array.isArray(data.notes)) {
 		throw new Error("unknown state.json");
 	}
+	if (!data.threads.every(isThread) || !data.plans.every(isPlan) || !data.notes.every(isNote)) throw new Error("bad record in state.json");
 	return data as ProjectState;
+}
+
+type Fields = Record<string, unknown>;
+const isObject = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
+const isText = (value: unknown) => typeof value === "string";
+const isCount = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
+const optional = (value: unknown, check: (v: unknown) => boolean) => value === undefined || check(value);
+const matches = (pattern: RegExp) => (value: unknown) => typeof value === "string" && pattern.test(value);
+
+function isThread(t: unknown): boolean {
+	return isObject(t) && matches(UUID)(t.id) && (t.cli === "claude" || t.cli === "codex") && (t.mode === "discuss" || t.mode === "plan")
+		&& optional(t.title, isText) && isText(t.createdAt) && isText(t.lastActiveAt)
+		&& optional(t.claudeSessionId, matches(UUID)) && optional(t.codexThreadId, matches(UUID));
+}
+
+function isPlan(p: unknown): boolean {
+	return isObject(p) && matches(PLAN_ID)(p.id) && isText(p.thread) && isText(p.title) && PLAN_STATUSES.includes(p.status as string)
+		&& matches(SHA256)(p.sha256) && isCount(p.bytes) && isCount(p.taskCount) && isText(p.createdAt)
+		&& optional(p.basedOn, matches(PLAN_ID)) && optional(p.replacedBy, matches(PLAN_ID));
+}
+
+function isNote(n: unknown): boolean {
+	return isObject(n) && matches(NOTE_ID)(n.id) && isText(n.thread) && (NOTE_TYPES as readonly string[]).includes(n.type as string)
+		&& isText(n.text) && isText(n.createdAt);
 }
 
 function find(state: ProjectState, id: string): PlanRecord {

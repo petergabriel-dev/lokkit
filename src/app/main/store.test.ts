@@ -198,6 +198,49 @@ test("a corrupt or unknown state.json is never overwritten", (t) => {
 	assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith(".tmp")), []);
 });
 
+test("a state.json with a malformed record is refused whole, and never overwritten", (t) => {
+	const { project, store, dir } = setup(t);
+	store.savePlan(project, A, plan());
+	store.upsertThread(project, thread(A));
+	store.addNotes(project, A, [{ type: "decision", text: "x" }]);
+	const path = join(dir, "state.json");
+	const good = JSON.parse(readFileSync(path, "utf8"));
+	const broken = [
+		{ ...good, threads: [{ ...good.threads[0], lastActiveAt: undefined }] },
+		{ ...good, threads: [{ ...good.threads[0], cli: "gemini" }] },
+		{ ...good, plans: [{ ...good.plans[0], id: "../../escape" }] },
+		{ ...good, plans: [{ ...good.plans[0], basedOn: "../x" }] },
+		{ ...good, plans: [{ ...good.plans[0], status: "approved" }] },
+		{ ...good, notes: [{ ...good.notes[0], type: "secret" }] },
+		{ ...good, notes: [null] },
+	];
+	for (const bad of broken) {
+		const text = JSON.stringify(bad);
+		writeFileSync(path, text);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, text);
+		assert.throws(() => store.addNotes(project, A, [{ type: "decision", text: "y" }]), StoreError);
+		assert.equal(readFileSync(path, "utf8"), text);
+	}
+	writeFileSync(path, JSON.stringify(good));
+	assert.equal(store.snapshot(project).plans.length, 1, "the untouched state still reads");
+});
+
+test("relink refuses an orphan whose plan id would name a path outside the store, and keeps it", (t) => {
+	const { base, root, project, store } = setup(t);
+	store.savePlan(project, A, plan());
+	const from = join(root, projectKey(project));
+	const statePath = join(from, "state.json");
+	const state = JSON.parse(readFileSync(statePath, "utf8"));
+	state.plans[0].id = "../../../escape";
+	writeFileSync(statePath, JSON.stringify(state));
+	const moved = join(base, "work", "moved");
+	renameSync(project, moved);
+	assert.throws(() => store.relink(projectKey(project), moved), /can't read that saved project/);
+	assert.equal(existsSync(join(base, "escape.md")), false);
+	assert.equal(existsSync(statePath), true, "the orphan's folder is kept");
+	assert.equal(existsSync(join(root, projectKey(moved))), false, "nothing was written for the open project");
+});
+
 test("orphans and relink: a moved project's state merges into the open project's", (t) => {
 	const { base, root, project, store } = setup(t);
 	const moved = join(base, "work", "moved");
