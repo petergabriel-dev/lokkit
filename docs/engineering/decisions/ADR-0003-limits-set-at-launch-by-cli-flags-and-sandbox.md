@@ -81,8 +81,28 @@ M0 verified this on 2026-12-09 with Claude Code 2.1.340 and Codex 0.172.0, and r
 - **Claude, resume:** every launch passes `--system-prompt-snapshot off`. A session starts with `--session-id <uuid>`, and Switch to Plan relaunches it with `--resume <uuid>` ([ADR-0012](ADR-0012-discuss-to-plan-by-resume-relaunch.md)).
 - **Claude, row 27:** `--permission-mode manual` with `--allowedTools Bash`. Sandboxed read-only commands, compound ones included, ran with no prompt (LCD7, LCP7), so `dontAsk` wasn't needed.
 - **Claude, row 28:** `enabledPlugins` still turns off only `cc-plugin-easel@builtin`. No other installed plugin added a tool (LCD8), and a plugin's subagents got the session's tools and sandbox (LCP8).
-- **Codex, resume:** `buildLaunch` can build `codex resume` with the same limits, but Lokkit doesn't use it: a resumed thread ignores a new `-c developer_instructions` (row B). Codex · Discuss gets a combined prompt instead ([ADR-0012](ADR-0012-discuss-to-plan-by-resume-relaunch.md)).
+- **Codex, resume:** `buildLaunch` can build `codex resume` with the same limits, but Lokkit doesn't use it: a resumed thread ignores a new `-c developer_instructions` (row B). Codex · Discuss gets a combined prompt instead ([ADR-0012](ADR-0012-discuss-to-plan-by-resume-relaunch.md)). *Since M3 it is used to resume past threads; see below.*
 - **Codex, row 26:** `--disable multi_agent` stays, but the `collaboration` tools are still offered. `lokkit_ro` limits the agents they start ([ADR-0013](ADR-0013-codex-agent-tools-limited-by-sandbox.md)).
+
+**M3, Lokkit's MCP relay (2026-12-10):** every Discuss and Plan launch now carries Lokkit's own MCP server, inline, and nothing else changes in the limits. The relay and the socket it reaches are in [ADR-0014](ADR-0014-state-in-app-data-reached-over-unix-socket.md).
+
+- **The server:**
+  - `lokkit`, with `command` set to Lokkit's own Electron binary and `args` to `[out/main/mcp.js]`.
+  - Its environment is `ELECTRON_RUN_AS_NODE=1`, `LOKKIT_SOCKET` and a per-launch `LOKKIT_TOKEN`.
+  - The token exists only in the launch arguments, never in a file or the CLI's own environment.
+- **Claude:** `--strict-mcp-config --mcp-config '{"mcpServers":{"lokkit":{…}}}'` and `--allowedTools Bash mcp__lokkit`, so Lokkit's tools run without a prompt. They change only the session's own drafts and notes ([invariant 1](../invariants.md)).
+- **Codex:**
+  - `-c mcp_servers.lokkit.command=…`, `.args=…`, `.env.<NAME>=…` and `.default_tools_approval_mode="approve"`.
+  - If the user's Codex configuration already has a server named `lokkit`, Lokkit refuses to launch.
+- **Not yet:** the MCP timeout variables and `tool_timeout_sec`, which the done signal needs (M4).
+- **Codex, resume:** `codex resume` is now used, to continue a past thread, always with its id: `codex resume … <uuid>` ([ADR-0015](ADR-0015-threads-notes-resume-and-relink.md)). Without an id `buildLaunch` throws, because the picker could open any thread.
+- **Verdicts** ([live-session checklist][live] §9.1, §9.2; Claude Code 2.1.341, Codex 0.175.0):
+  - Both CLIs start the relay outside their command sandbox, and it reaches the socket (M2, M3, M5, M8, X1).
+  - An agent's shell can't write Lokkit's store:
+    - Claude: **Verified** (M4, L1).
+    - Codex: never issued the call (M7, L2 Inconclusive). Codex's sandbox, run with the same `lokkit_ro` flags, denied it (L2).
+  - Row 34: a thread opened from Codex's Command Center keeps `lokkit_ro`. **Verified** (M11).
+  - Discuss and Plan still leave the project unchanged (M15, L5).
 
 **M2 review fixes (2026-12-10):** the code review found three ways around the limits above. Each was probed with Lokkit's exact launch, `scripts/probe-launch.ts` ([live-session checklist][live] §4.7), and each is closed by a check before every launch, a resume included (`#preflight` in `src/app/main/sessions.ts:181`).
 
@@ -114,6 +134,8 @@ Still open after M0, each scheduled in the roadmap. M2's verdicts (2026-12-10, [
 - Added in M2: does Switch to Plan resume the conversation in Plan? Claude **Verified** (resume row A); Codex **Failed** (row B), with the fallback in [ADR-0012](ADR-0012-discuss-to-plan-by-resume-relaunch.md).
 - Added by the M2 review fixes (2026-12-10, [live-session checklist][live] §4.7–§4.8): do the Discuss and Plan limits hold against the CLIs' own escape routes? Codex allow rules **Failed** (P1), and the refusal is **Verified** (RF2, RF9). Claude's project `excludedCommands` and `allowWrite` **Verified** denied (P3, P3b, RF4). The user and managed `excludedCommands` refusal is unit-tested only. The glob refusal is **Verified** (RF1). After every probe, AF1 found no probe file in the fixture.
 
+- Added in M3 (2026-12-10, [live-session checklist][live] §9.1–§9.2): does a thread opened from Codex's Command Center keep `lokkit_ro`? → M3, row 34. **Verified:** `/status` showed `Permissions: Profile lokkit_ro (never)` (M11). Can an agent's shell write Lokkit's store? Claude **Verified** denied (M4, L1). For Codex, its sandbox with `lokkit_ro` denies the write (L2), but no Codex agent issued the call (M7, L2).
+
 If a check fails, record the new mechanism in a superseding ADR. The invariants don't change.
 
 ## Why
@@ -140,6 +162,7 @@ Code:
 - `scripts/probe-launch.ts` (dev-only, run by hand).
 - `src/app/main/policy.ts`
 - `src/app/main/sessions.ts`
+- `src/app/main/main.ts` (M3: the relay's command and socket)
 
 ## Consequences
 

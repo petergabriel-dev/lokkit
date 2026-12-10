@@ -23,6 +23,12 @@ readWhen: changing Switch to Plan, session ids or resume; changing the mode prom
   - Codex · Plan launches with the Plan prompt alone.
 - **Limits:** a resumed launch carries the same limits as a fresh one. Only the session flag, the prompt and Codex's `resume` subcommand differ.
 - **No Build by resume:** `buildLaunch` launches only Discuss and Plan, and throws on anything else.
+- **Resuming past threads** (M3, 2026-12-10): the same resume launch also continues a past thread when the user presses Resume ([ADR-0015](ADR-0015-threads-notes-resume-and-relink.md)).
+  - It runs in the thread's saved mode, with the same limits.
+  - Claude uses `--resume <uuid>`.
+  - Codex now uses `codex resume <uuid>`, with the id Lokkit learned from Codex's tool calls or session files, never the picker.
+  - This doesn't change Switch to Plan for Codex: a resumed Codex thread still ignores a new prompt (row B), so a past thread resumes in the mode it ran in.
+  - Live: [live-session checklist](../../checklists/live-sessions.md) §9.2 R2–R4.
 - Only a user action switches: the button or Session → Switch to Plan (⇧⌘P).
 
 ## Why
@@ -55,7 +61,7 @@ Code:
 
 - Good: a Claude Plan session keeps the whole discussion, with nothing to copy across.
 - Good: start and resume share one launch builder, and a test checks that their limits match.
-- Bad/risk: Codex moves to Plan only by following its prompt. Its tab and header still say Discuss, and Lokkit can't tell which mode the agent is in. The limits are the same either way.
+- Bad/risk: Codex moves to Plan only by following its prompt. Its tab and header still say Discuss, and Lokkit can't tell which mode the agent is in. The limits are the same either way. Since M3 its thread row says Discuss too.
 - Bad/risk: Claude Code redraws the screen on resume, so Lokkit's `— switching to Plan —` line doesn't stay (R2). The tab and header show the mode. Since 2026-12-10 Lokkit no longer writes that line: it landed inside Claude's input box (RF3, [traps](../traps.md)).
 - Bad/risk: an update could change how either CLI resumes. The checklist's re-run routine covers it (§8).
 - Bad/risk: the ⇧⌘P menu item stays enabled, and does nothing in Codex and Plan sessions.

@@ -12,7 +12,7 @@ readWhen: changing the app's dependencies, build or windows; touching the render
 
 - **UI stack:** the renderer is React, bundled with Vite through electron-vite. Terminals are xterm.js with its fit addon, attached to node-pty in the main process. Every dependency is pinned to an exact version in `package.json`.
 - **Build:** `npm start` builds main, preload and renderer into `out/`, then starts Electron. There's no dev server and no debugging port, and Lokkit exits if started with `--inspect…` or `--remote-debugging-port`. Packaging waits for M6.
-- **Windows:** one project per window. The main process shows the folder dialog and checks the choice; the renderer never passes a path. A session belongs to the window that started it, and ends when its tab or window closes or the app quits.
+- **Windows:** one project per window. The main process shows the folder dialog and checks the choice; the renderer never passes a path. A session belongs to the window that started it, and ends when its tab or window closes or the app quits. *M3 (2026-12-10):* sessions are rows in a thread list, not tabs, and closing one keeps its row as a past thread ([ADR-0015](ADR-0015-threads-notes-resume-and-relink.md), which supersedes this tabs detail only).
 - **Renderer baseline:**
   - sandboxed, with context isolation, no Node integration and no webviews;
   - navigation only to the app's own `index.html`, `window.open` denied, every permission request denied;
@@ -53,7 +53,7 @@ Code:
 - `src/app/renderer/index.html`
 - `src/app/renderer/App.tsx`
 - `src/app/renderer/SessionPanel.tsx`
-- `src/app/renderer/SessionTabs.tsx`
+- `src/app/renderer/SessionTabs.tsx` (removed in M3; `ThreadList.tsx` replaces it)
 
 ## Consequences
 

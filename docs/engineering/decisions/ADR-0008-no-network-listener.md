@@ -11,7 +11,7 @@ readWhen: adding IPC, servers or sockets; considering remote or mobile access
 ## Decision
 
 - Lokkit opens no TCP or UDP listener while remote and mobile access are deferred.
-- A local channel that only the user's own account can reach, such as a Unix socket or watched files, is allowed between Lokkit's MCP server and the app. Which one is still an open decision in [architecture](../architecture.md).
+- A local channel that only the user's own account can reach, such as a Unix socket or watched files, is allowed between Lokkit's MCP server and the app. Which one is still an open decision in [architecture](../architecture.md). *Settled in M3 (2026-12-10):* a Unix socket at `<userData>/run/mcp.sock`, in a 0700 folder, mode 0600, listened on only in `src/app/main/channel.ts` ([ADR-0014](ADR-0014-state-in-app-data-reached-over-unix-socket.md)). Live: no TCP or UDP listener, and the socket is removed on quit ([live-session checklist](../../checklists/live-sessions.md) §9.1 M12–M14, §9.2 L3–L4).
 - That channel never carries Build approval. Approval comes only from a user action in Lokkit's UI.
 - Adding any network listener, including for remote access, needs a superseding ADR.
 
@@ -31,13 +31,15 @@ Docs:
 
 Code:
 
-- None yet.
+- `src/app/main/channel.ts` (M3)
+- `src/app/main/main.ts` (M3)
+- `src/mcp/server.ts` (M3)
 
 ## Consequences
 
 - Good: no remote process can reach Lokkit or trigger an approval.
 - Good: the MCP server can reach the app without polling state files.
-- Bad/risk: other processes running as the same user can reach the local channel. It must expose only agent-side operations.
+- Bad/risk: other processes running as the same user can reach the local channel. It must expose only agent-side operations. *M3 (2026-12-10):* the socket serves only the ten agent tools, each acting for the session a valid token names. A same-user process that reads a token from the process list can act as that session ([ADR-0014](ADR-0014-state-in-app-data-reached-over-unix-socket.md)).
 - Bad/risk: no remote or mobile access in v1.
 
 ## Read when

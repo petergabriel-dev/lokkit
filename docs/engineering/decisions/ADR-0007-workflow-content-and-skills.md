@@ -15,6 +15,14 @@ readWhen: changing a mode prompt, the plan template, docs-tag or frontend design
   - **Removed in the port:** the Pi tools and paths (`ccc_search`, `discussion_notes`, `recall_memory`, `/mode`, the template's `impeccable` path), the rules for running without a sandbox, and the `impeccable` critique line. A test in `src/app/main/policy.test.ts` checks that no Pi tool, skill or path remains.
   - **Not ported yet:** `PLAN_FRONTEND_PROMPT`, `PLAN_DESIGN_DIRECTION_PROMPT` and `PLAN_REFERENCE_PROMPT` (frontend rules and skills, M5). Caveman mode, a Pi preference, isn't ported.
   - **Changed for the app:** Plan prints the plan in the conversation, because Lokkit can't save plans until M3. Since 2026-12-10 the Plan prompt also says that a conversation begun in Discuss was switched by Lokkit (finding R1), and Codex · Discuss combines both prompts ([ADR-0012](ADR-0012-discuss-to-plan-by-resume-relaunch.md)).
+  - **Saving through Lokkit's tools** (M3, 2026-12-10, commit d964f98):
+    - Plan starts by calling `get_notes`, with `thread: "all"` for the whole project, and `list_plans` when the user refers to an earlier plan.
+    - It runs `check_plan` and fixes every error, prints the plan, asks, and calls `save_plan` only after the user confirms.
+    - Discuss and Plan record confirmed requirements, decisions and the like with `add_notes`.
+    - The plan template's save line names `save_plan`.
+    - The "can't save plans yet" text is gone.
+    - The prompt test in `src/app/main/policy.test.ts` checks these tool names.
+    - Live: [live-session checklist](../../checklists/live-sessions.md) §9.2 P1–P6 and X1.
   - Skills stay in M5.
 - **Plan template:** port it unchanged: Sections 1–5, the task format (Given/When/Then, NFRs, Verification Gate, Checkpoint, Files, Findings), the `[LOAD-BEARING]` prefix, skill tags, docs tags and the Definition of Done. Only two things change: saving calls Lokkit's save tool after the user confirms, and progress lives in Lokkit's tracker.
 - **Docs tags:** a docs tag without an area, such as a bare `[DOCS]`, is invalid. A decisions-area tag also needs an ADR action: new, update or supersede.
@@ -33,8 +41,8 @@ readWhen: changing a mode prompt, the plan template, docs-tag or frontend design
 
 Milestones are in the [roadmap](../../roadmap.md).
 
-- How Codex can load Lokkit's skills without its app-server. No CLI flag or config key was found. A Lokkit-managed `CODEX_HOME` is an alternative, but it would need its own login. → M5
-- The directory format `--plugin-dir` expects. → M5
+- How Codex can load Lokkit's skills without its app-server. No CLI flag or config key was found. A Lokkit-managed `CODEX_HOME` is an alternative, but it would need its own login. → M5, row 18
+- The directory format `--plugin-dir` expects. → M5, row 19
 
 ## Why
 

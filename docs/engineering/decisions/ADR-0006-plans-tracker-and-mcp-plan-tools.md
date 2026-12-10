@@ -10,14 +10,19 @@ readWhen: changing plan saving or validation, task seeding, ticks, plan statuses
 
 ## Decision
 
-- Plans live outside agent sessions, so a fresh Build session gets the saved plan ([ADR-0004](ADR-0004-builds-run-in-their-own-worktree.md)). Where they are stored is an open decision in [architecture](../architecture.md).
+- Plans live outside agent sessions, so a fresh Build session gets the saved plan ([ADR-0004](ADR-0004-builds-run-in-their-own-worktree.md)). Where they are stored is an open decision in [architecture](../architecture.md). *Settled in M3 (2026-12-10):* in the app's data folder, written only by the app ([ADR-0014](ADR-0014-state-in-app-data-reached-over-unix-socket.md)).
+- **A project holds several plans** (M3, 2026-12-10): each saved plan belongs to the thread that saved it ([ADR-0015](ADR-0015-threads-notes-resume-and-relink.md)), and any number of threads can each have a draft.
+  - **One draft per thread.** Saving in a thread that already has a draft clears that draft and marks it "replaced by" the new plan. Restoring a cleared plan clears its thread's current draft.
+  - **Revisions:** a new plan may name the plan it revises (`basedOn`), in its own thread or another's. Only the agent names it; the store doesn't add it. A revision of another thread's plan leaves that plan as it is.
+  - **Own thread only:** an agent can clear or restore only its own thread's plans. The user can clear and restore any plan in the plans pane.
 - A saved plan's body never changes. Its SHA-256 is recorded.
 - **Saving:**
   - checks the plan template's Sections 1–5: Section 4 is required, and the others only warn;
   - checks docs tags ([ADR-0007](ADR-0007-workflow-content-and-skills.md)) and a 256 KiB size cap;
   - seeds the task list from the unchecked top-level checkboxes in Section 4;
-  - saving text identical to the active plan returns that plan and changes nothing.
+  - saving text identical to the active plan returns that plan and changes nothing. *M3 (2026-12-10):* identical to any plan that isn't cleared, which returns that plan with `"saved": false`.
 - **Statuses:** draft, active, completed and cleared. Clearing a plan deactivates it and never deletes its files.
+  - *M3 (2026-12-10):* agents and the plans pane use only draft and cleared. No tool sets a plan to active or completed ([invariant 1](../invariants.md)); only Lokkit sets them, with Build in M4.
 - **Ticks:**
   - A tick names exactly one of a task id or a title. Titles match after whitespace is normalised; unknown or ambiguous references are rejected.
   - Ticking out of order is allowed but flagged. Re-ticking a completed task changes nothing and keeps the first tick's details.
@@ -25,6 +30,7 @@ readWhen: changing plan saving or validation, task seeding, ticks, plan statuses
   - Lokkit writes the tick after the user accepts the task's diff ([ADR-0005](ADR-0005-lokkit-commits-after-per-task-review.md)).
 - **The agents' MCP tools:** save a plan, read the plan and its tasks, signal a task done, and request a Build. Agents can't approve a Build, tick a task or commit.
 - Exact tool names and schemas are decided when the MCP code is written.
+  - *M3 (2026-12-10):* ten tools, defined in `src/mcp/tools.ts`: `check_plan`, `save_plan`, `list_plans`, `get_plan`, `clear_plan`, `restore_plan`, `diff_plans`, `docs_check`, `add_notes` and `get_notes`. Each call acts for the session its relay was launched for, never for an id in its arguments. Signalling a task done and requesting a Build arrive with Build in M4.
 
 **Not carried over** from the 2026-12-08 lease-and-hook design (`docs/software-spec.md` §6.6):
 
@@ -52,14 +58,19 @@ Docs:
 
 Code:
 
-- None yet.
+- `src/app/main/plans.ts` (M3)
+- `src/app/main/store.ts` (M3)
+- `src/app/main/tools.ts` (M3)
+- `src/mcp/tools.ts` (M3)
 
 ## Consequences
 
 - Good: a plan made with one agent can be built with the other, because neither agent session holds it.
 - Good: task progress always points at a reviewed commit.
 - Bad/risk: changing a saved plan means saving a new one.
-- Bad/risk: the storage location and MCP tool schemas are still open.
+- Bad/risk: the storage location and MCP tool schemas are still open. *Settled in M3 (2026-12-10)*, by [ADR-0014](ADR-0014-state-in-app-data-reached-over-unix-socket.md) and the ten tools above.
+- Bad/risk (M3, 2026-12-10): a same-thread revision shows "Show changes" only when the agent passes `basedOn` (§9.2, finding F3).
+- Bad/risk (M3, 2026-12-10): a plan's title is its first heading of any level, so a plan with no `# ` title is listed by a `##` heading (§9.2, finding F4).
 
 ## Read when
 
