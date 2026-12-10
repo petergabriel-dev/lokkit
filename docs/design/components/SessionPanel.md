@@ -30,11 +30,11 @@ One agent session: its limits header, the CLI-version warning and the terminal. 
     - The header shows "ended".
     - Switch to Plan stays enabled in Claude Code · Discuss.
     - **Failed switch:** the relaunch itself failed. The session ends as above, but the line reads "— Switch to Plan failed: <reason> —".
-  - **Switching:** the button is disabled with `aria-busy`, its label reads "Switching…", and the terminal writes "— switching to Plan —". ⇧⌘P does nothing while switching.
+  - **Switching:** the button is disabled with `aria-busy`, its label reads "Switching…", and the header status shows " · switching to Plan…". ⇧⌘P does nothing while switching.
+  - **While a CLI is running, Lokkit writes nothing into the terminal.** The CLI draws the whole screen, so a line Lokkit writes lands inside it, for example in Claude's input box (live check RF3). Lokkit's terminal lines are only for a session whose CLI has ended: the Exited and Failed switch lines.
   - **Refused switch:**
     - Main refused Switch to Plan before touching the Discuss process, for example "Send your first message, then switch to Plan."
     - The session returns to running and keeps its input and scrollback.
-    - The terminal writes "— Switch to Plan: <reason> —".
     - The header status shows " · <reason>" in the existing `aria-live="polite"` status, so screen readers announce it; like the rest of the title, it ends in an ellipsis when it doesn't fit. It clears at the next keystroke in the terminal, the next switch, or the session's next status change.
     - The button stays enabled.
   - **Error:**

@@ -170,16 +170,14 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 		const before = previous.current;
 		previous.current = session.status;
 		if (!term || before === session.status) return;
-		if (session.status === "switching") term.write("\r\n— switching to Plan —\r\n");
-		if (before === "switching" && session.status === "running" && session.notice) {
-			term.write(`\r\n— Switch to Plan: ${plain(session.notice)} —\r\n`);
-		}
+		// Only once the CLI has ended: while it runs, it draws the whole screen, and a line written
+		// now lands inside it (spec; live check RF3). Switching and refusals show in the header.
 		if (session.status === "exited") {
 			term.write(session.error
 				? `\r\n— Switch to Plan failed: ${plain(session.error)} —\r\n`
 				: `\r\n— session ended (exit ${session.exitCode ?? "?"}) —\r\n`);
 		}
-	}, [session.status, session.exitCode, session.error, session.notice]);
+	}, [session.status, session.exitCode, session.error]);
 
 	useEffect(() => {
 		if (terminal.current) terminal.current.options.screenReaderMode = screenReader;
@@ -194,7 +192,7 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 	const switching = session.status === "switching";
 	const status = session.status === "running" && noticeShown && session.notice
 		? session.notice
-		: { starting: "starting…", running: "", exited: "ended", switching: "", error: "failed" }[session.status];
+		: { starting: "starting…", running: "", exited: "ended", switching: "switching to Plan…", error: "failed" }[session.status];
 	const warn = session.expectedVersion !== undefined && session.version !== session.expectedVersion;
 
 	return (
