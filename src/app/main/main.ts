@@ -7,6 +7,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, session, type IpcMainEvent, 
 import inspector from "node:inspector";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import buildPrompt from "../prompts/build.md?raw";
 import discussPrompt from "../prompts/discuss.md?raw";
 import planTemplate from "../prompts/plan-template.md?raw";
 import planBase from "../prompts/plan.md?raw";
@@ -53,7 +54,7 @@ function send(owner: number, channel: string, payload: unknown): void {
 
 const PLAN_PROMPT = planPrompt(planBase, planTemplate);
 const sessions = new Sessions({
-	prompts: { discuss: discussPrompt, plan: PLAN_PROMPT, combined: combinedPrompt(discussPrompt, PLAN_PROMPT) },
+	prompts: { discuss: discussPrompt, plan: PLAN_PROMPT, combined: combinedPrompt(discussPrompt, PLAN_PROMPT), build: buildPrompt },
 	env: process.env,
 	events: {
 		data: (owner, id, data) => send(owner, "session:data", { id, data }),

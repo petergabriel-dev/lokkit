@@ -18,7 +18,7 @@ import electronBin from "electron";
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -66,9 +66,7 @@ const bin = await pickBin(cli as Cli, process.env.PATH ?? "", process.env[envNam
 const read = (name: string) => readFileSync(join(import.meta.dirname, "../src/app/prompts", name), "utf8");
 const discuss = read("discuss.md");
 const plan = planPrompt(read("plan.md"), read("plan-template.md"));
-// ponytail: build.md arrives with the Build prompt task; until then a stand-in keeps the comparison below running.
-const buildPrompt = existsSync(join(import.meta.dirname, "../src/app/prompts/build.md")) ? read("build.md") : "Lokkit's Build prompt isn't written yet.";
-const prompts = { discuss, plan, combined: combinedPrompt(discuss, plan), build: buildPrompt };
+const prompts = { discuss, plan, combined: combinedPrompt(discuss, plan), build: read("build.md") };
 
 // Lokkit's relay on Electron's Node, as the app passes it, but with no socket and no token: the
 // probe's MCP tools answer that Lokkit's app can't be reached, and nothing is saved.

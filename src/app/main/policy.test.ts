@@ -19,6 +19,7 @@ const readPrompt = (name: string) => readFileSync(join(PROMPTS, name), "utf8");
 const DISCUSS = readPrompt("discuss.md");
 const PLAN = planPrompt(readPrompt("plan.md"), readPrompt("plan-template.md"));
 const COMBINED = combinedPrompt(DISCUSS, PLAN);
+const BUILD = readPrompt("build.md");
 const UUID = "123e4567-e89b-42d3-a456-426614174000";
 const FORMS: Form[] = ["start", "resume"];
 const TOKEN = "ab".repeat(32);
@@ -633,7 +634,7 @@ test("excludesCommands and hasContent read settings and rules strictly", () => {
 test("the ported prompts carry no Pi tools, skills or paths", () => {
 	const banned = ["ccc_search", "discussion_notes", "recall_memory", "spawn_explorer", "capture_note", "explorer",
 		"/mode", "workflow_plan", "impeccable", "SKILL.md", "pi-extensions", ".pi/", "IMPECCABLE"];
-	for (const name of ["discuss.md", "plan.md", "plan-template.md"]) {
+	for (const name of ["discuss.md", "plan.md", "plan-template.md", "build.md"]) {
 		const text = readPrompt(name);
 		for (const word of banned) assert.ok(!text.includes(word), `${name} mentions ${word}`);
 		assert.ok(!/\bPi\b/.test(text), `${name} mentions Pi`);
@@ -652,6 +653,35 @@ test("Plan saves and records through Lokkit's tools; Discuss records notes", () 
 	for (const [name, text] of [["discuss", DISCUSS], ["plan", PLAN], ["combined", COMBINED]] as const) {
 		assert.ok(!text.includes("can't save plans yet"), `${name} still says plans can't be saved`);
 	}
+});
+
+test("the Build prompt is what a Build launch carries, and the planner knows request_build", () => {
+	const prompts = { discuss: DISCUSS, plan: PLAN, combined: COMBINED, build: BUILD };
+	for (const cli of CLIS) {
+		assert.equal(launchPrompt(prompts, cli, "build"), BUILD);
+		// The real text passes buildLaunch's prompt checks and stays far under the argv limit.
+		const { args } = buildLaunch(buildInput(cli, "resume", { prompt: BUILD }));
+		assert.ok(args.some((a) => a.includes("You are in Lokkit's Build mode.")));
+		assert.ok(args.reduce((n, a) => n + Buffer.byteLength(a) + 1, 0) < 256 * 1024);
+	}
+	assert.ok(BUILD.startsWith("You are in Lokkit's Build mode."));
+	// The order the plan fixed: limits, get_build, the task loop, stopping, sub-agents, docs, frontend, the end.
+	const order = ["Never stage, commit", "`get_build` tool first", "Work straight through the tracker", "`task_done`", "Stop only for one of these", "`needs_user`",
+		"sub-agents", "`docs_check`", "frontend tasks", "ready for the user to review", "`changes_done`"].map((text) => BUILD.indexOf(text));
+	assert.ok(order.every((at) => at >= 0), `missing: ${order}`);
+	assert.deepEqual(order, [...order].sort((a, b) => a - b));
+	// Dropped from the port: confirmation gates and the agent's own commit and tick steps.
+	for (const gone of ["Ready to start", "ask whether to proceed", "commit hash", "workflow_plan_tick", "worker-orchestration", "browser_"]) assert.ok(!BUILD.includes(gone), gone);
+	// User decision of 2026-12-10 (checklist 10.1, BF2): agent settings files stay out of a Build.
+	assert.ok(BUILD.includes("`.claude/settings.json`") && BUILD.includes("`.codex`"));
+	const main = readFileSync(fileURLToPath(new URL("./main.ts", import.meta.url)), "utf8");
+	assert.match(main, /import buildPrompt from "\.\.\/prompts\/build\.md\?raw";/);
+	assert.match(main, /prompts: \{[^}]*build: buildPrompt[^}]*\}/);
+	for (const text of [PLAN, COMBINED]) {
+		assert.ok(text.includes("call Lokkit's `request_build` tool with the plan's id"));
+		assert.ok(text.includes("The tool starts nothing: the user approves the Build in Lokkit's Plans pane. Never say a Build has started."));
+	}
+	assert.ok(!DISCUSS.includes("request_build"));
 });
 
 // src/app and the MCP relay in src/mcp.
