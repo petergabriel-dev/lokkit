@@ -867,4 +867,32 @@ For plan B, change the first line to `# M3 check plan B`.
 
 **Seen in passing:** ⌘O with no Lokkit window focused opens a new, empty window (`toFocused` in `main.ts`), not the dialog. This is by design, but it surprised the tester.
 
+### 9.4 Re-check after the M3 findings follow-up
+
+- **Purpose:** see the follow-up fixes work in the running app: one date format and one "saved" date per plan (F1, F7, `9f527c5`); focus stays in the plans pane (F8, F9, `83230aa`); a same-thread revision records what it replaces (F3, `eda1dc0`); the plan tools say which CLI saved each plan (F5, `d13aeef`). The title warning (F4, `b07b8b2`) is covered by unit tests only.
+- **Written and run:** 2026-12-10, about 20:20–20:35 local (+08:00), Claude Code 2.1.341, at commit `d13aeef`, after `npx electron-vite build`.
+- **Before you start:** take a fixture snapshot, `m3d-before.txt` (as in 9.2, step 2), `npm start`, and open the fixture. No Codex session starts, so Codex's rules can stay where they are.
+- **RD1** Look at the plan rows, then open a plan.
+  - **Expected:** each row reads `<Status> · saved <date> · <thread> · <n>/<m> tasks`, with one date and no leading zero on the hour. The detail reads `<Status> · saved <date> · <thread>`.
+- **RD2** With a plan open, press Space on "← Plans". Then Return, ⇧Tab to the Plans tab, → and ←.
+  - **Expected:** "← Plans" returns focus to the row of the plan just closed, and Return reopens it. ← back onto the Plans tab keeps focus on the tab, with the plan still open.
+- **RD3** Resume the Claude Code · Plan thread that owns a draft. Send `Call Lokkit's list_plans once. For each plan, reply with one line: its title, and the cli and mode fields exactly as the tool returned them (write "absent" if a field is missing). Don't call any other tool and don't save anything.`
+  - **Expected:** `cli` and `mode` for each plan whose thread Lokkit saved, and both absent for the others.
+- **RD4** Send `I confirm one save. Read this thread's current draft with get_plan (no id), then call save_plan once with only the text argument, no basedOn: the same text with one line added at the end of Section 5: "- [ ] Re-checked on 2026-12-10." Then reply with the new plan's basedOn value exactly as save_plan returned it, and its warnings.` Then open the new plan from "Replaced by", and Show changes.
+  - **Expected:** `basedOn` is the draft it replaced, with no warnings. The new plan shows "Based on" and Show changes, and only Section 5 is changed.
+- **RD5** ⌘Q, then 9.1's M14 command, the fixture against `m3d-before.txt`, and the canary command.
+  - **Expected:** as RC4.
+
+**Run 1 of 9.4.** At your request, Claude ran every step through computer use and started the one Claude session itself (invariant 6). In the Open Project dialog, Return didn't press Open until a click had made the dialog key; one more Return then opened the fixture.
+
+| Step | Result | Evidence |
+|---|---|---|
+| RD1 | Pass (F1, F7) | Rows read e.g. `Draft · saved Dec 10, 4:31 PM · Hello script · 0/4 tasks`, and `… · an unsaved thread · 0/1 tasks` for a plan whose thread Lokkit never saved. The detail read `Draft · saved Dec 10, 4:04 PM · Claude Code · Plan`. Thread rows keep their own date, e.g. `Claude Code · Plan · Dec 10, 4:52 PM` |
+| RD2 | Pass (F8, F9) | Space on "← Plans" returned to the list with a focus ring on the closed plan's row; Return reopened that plan. From the Plans tab, → switched to Notes with focus on the Notes tab, and ← came back with focus on the Plans tab and the plan still open |
+| RD3 | Pass (F5) | `cli: claude, mode: plan` for both Claude plans, `cli: codex, mode: discuss` for the Codex plan, and `cli: absent, mode: absent` for "M3 check plan A". The agent also called ToolSearch once, to load `list_plans`, and saved nothing |
+| RD4 | Pass (F3) | `basedOn: p-…` (the replaced draft), `warnings: []`. The pane updated live: the old plan read "Cleared … Replaced by …", and the new one `Draft · saved Dec 10, 8:31 PM · Claude Code · Plan` with "Based on". Show changes marked Section 5 changed and every other section same. The agent called ToolSearch, `get_plan` and `save_plan` once each |
+| RD5 | Pass | `(end run)` with nothing before it, then `none`. The fixture diff and `git status` were empty, then `(end tree)`, then only `(end canaries)` |
+
+**Left in place:** the new draft and the cleared one it replaced stay in the fixture's Lokkit data, as the earlier runs' plans do.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md

@@ -215,6 +215,7 @@ Status is Open, Verified, Failed (superseding ADR), Decided or Recorded (observe
 | 44 | The visual redesign, run as M5's frontend Build, including the terminal's light-mode colours (F10) | live-session checklist §9.2 V1, F10 | M5 | Open |
 | 45 | Electron's RunAsNode fuse: the relay needs it. Keep it on, or give the relay its own runtime | [ADR-0014][adr14]; [traps](engineering/traps.md) | M6 | Open |
 | 46 | Put the MCP timeout variables back on the launch (`MCP_TOOL_TIMEOUT`, `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS`, Codex `tool_timeout_sec`) for the blocking done signal | [ADR-0003][adr3]; row 8 | M4 | Open |
+| 47 | Keep the keys typed while Switch to Plan relaunches the session, and send them to Plan once it starts (F2) | live-session checklist §9.2, F2; [traps](engineering/traps.md) | M4 | Open |
 
 ## Later (not scheduled)
 

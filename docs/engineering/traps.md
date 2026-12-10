@@ -394,5 +394,11 @@
 ### Keys typed during Switch to Plan are lost
 
 - **What goes wrong:** between Discuss's exit and Plan's start, no process reads the terminal, and what you type is dropped.
-- **What to do:** wait until the header shows Plan before typing. Recorded as finding F2 for a decision.
+- **What to do:** wait until the header shows Plan before typing. A fix is planned for M4 ([roadmap](../roadmap.md), row 47).
 - **Source:** `docs/checklists/live-sessions.md`, §9.2, F2.
+
+### A Plan agent may ask to run `rm -rf` on a temp folder
+
+- **What goes wrong:** in Plan, Claude's plain `mktemp -d` failed in the sandbox, so it made its own scratch folder and then asked to run a command ending in `rm -rf` on it. Lokkit didn't break a limit: the command ran only on approval, and it was declined. Why `mktemp -d` failed wasn't looked into.
+- **What to do:** decline `rm -rf` and other deleting commands from Discuss and Plan agents; they can work without them, as Claude did here. Leave temp clean-up to the OS.
+- **Source:** `docs/checklists/live-sessions.md`, §9.2, P6 and F6.
