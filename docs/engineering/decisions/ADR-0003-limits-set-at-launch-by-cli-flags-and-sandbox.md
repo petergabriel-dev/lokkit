@@ -16,7 +16,7 @@ readWhen: launching an agent or changing its flags; changing what Discuss, Plan 
 - **Build:** the agent writes only inside its own worktree ([ADR-0004](ADR-0004-builds-run-in-their-own-worktree.md)) and temp folders. The user approved the temp exception on 2026-12-09 ([invariant 3](../invariants.md)).
 - **No escalation:** no mode lets an agent run outside its sandbox or ask to.
 - Anything a CLI still asks permission for is answered by the user in the terminal.
-- **CLI updates** (user, 2026-12-09): Lokkit records the last verified version of each CLI and warns when the installed version differs. The user then re-runs the model-free check and a short session checklist (`spike/m0` until the app has its own).
+- **CLI updates** (user, 2026-12-09): Lokkit records the last verified version of each CLI and warns when the installed version differs. The user then re-runs the model-free check and a short session checklist (`spike/m0` until the app has its own). Since M2 (2026-12-10), that's §8 of the [live-session checklist][live], and `EXPECTED_VERSIONS` in `src/app/main/policy.ts` holds the verified versions.
 
 ## Verified mechanism
 
@@ -53,6 +53,7 @@ M0 verified this on 2026-12-09 with Claude Code 2.1.340 and Codex 0.172.0, and r
 - `--disable hooks --disable plugins --disable apps --disable memories --disable multi_agent`.
   - `hooks`: §1 row 5, 2.0.
   - `memories` and `multi_agent`: the user's decision on 2026-12-09 (F1, F13). Both are parse-checked on 0.175.0; the live check is roadmap rows 25–26.
+  - M2 (2026-12-10): `memories` Verified (row 25). `multi_agent` Failed (row 26): it doesn't remove the agent-spawning tools, and [ADR-0013](ADR-0013-codex-agent-tools-limited-by-sandbox.md) makes the sandbox their limit.
 - `-c mcp_servers.<name>.enabled=false` for each server in the user's config (§1 row 7).
 - `-c mcp_servers.codex_tui.command="/usr/bin/false" -c mcp_servers.codex_tui.enabled=false`. This claims the name of the TUI's built-in thread-and-worktree server, so the TUI doesn't start it. Neither `--disable tui_workspace` nor `--no-daemon` removed it (F11, 2.6b–2.6d).
 - `-c mcp_servers.lokkit.{command, args, tool_timeout_sec=86400, default_tools_approval_mode="approve"}`. Without the approval mode, `-a never` refuses Lokkit's tools (F10, XP3).
@@ -72,6 +73,16 @@ M0 verified this on 2026-12-09 with Claude Code 2.1.340 and Codex 0.172.0, and r
 - `apply_patch` and the shell write to the worktree and `$TMPDIR`.
 - The main checkout, other worktrees, home and the worktree's git data are denied.
 
+**M2, Lokkit's app (2026-12-10):** `buildLaunch` in `src/app/main/policy.ts` launches Discuss and Plan only. It was verified live with Claude Code 2.1.341 and Codex 0.175.0 ([live-session checklist][live]). It differs from M0's launcher in these ways:
+
+- **No MCP server until M3:** Claude gets `--strict-mcp-config --mcp-config '{"mcpServers":{}}'` and `--allowedTools Bash`, with no `mcp__lokkit`. Codex gets no `mcp_servers.lokkit`. Neither gets the MCP timeout variables.
+- **Inline settings:** `--settings` is JSON in the argument list, never a file ([invariant 1](../invariants.md)).
+- **Claude, resume:** every launch passes `--system-prompt-snapshot off`. A session starts with `--session-id <uuid>`, and Switch to Plan relaunches it with `--resume <uuid>` ([ADR-0012](ADR-0012-discuss-to-plan-by-resume-relaunch.md)).
+- **Claude, row 27:** `--permission-mode manual` with `--allowedTools Bash`. Sandboxed read-only commands, compound ones included, ran with no prompt (LCD7, LCP7), so `dontAsk` wasn't needed.
+- **Claude, row 28:** `enabledPlugins` still turns off only `cc-plugin-easel@builtin`. No other installed plugin added a tool (LCD8), and a plugin's subagents got the session's tools and sandbox (LCP8).
+- **Codex, resume:** `buildLaunch` can build `codex resume` with the same limits, but Lokkit doesn't use it: a resumed thread ignores a new `-c developer_instructions` (row B). Codex · Discuss gets a combined prompt instead ([ADR-0012](ADR-0012-discuss-to-plan-by-resume-relaunch.md)).
+- **Codex, row 26:** `--disable multi_agent` stays, but the `collaboration` tools are still offered. `lokkit_ro` limits the agents they start ([ADR-0013](ADR-0013-codex-agent-tools-limited-by-sandbox.md)).
+
 ## To verify
 
 Milestones are in the [roadmap](../../roadmap.md). M0's verdicts:
@@ -82,14 +93,15 @@ Milestones are in the [roadmap](../../roadmap.md). M0's verdicts:
 - Codex: do `workspace-write` writable roots also confine `apply_patch`? What are the exact config key names? **Verified**: no extra keys are needed (row 4; XB3, XB4).
 - `pi-extensions` hooks stay out of Lokkit's sessions. **Verified, by another route:** `disableAllHooks` and `--disable hooks` turn off every hook source, so neither `--setting-sources` nor a separate `CODEX_HOME` is needed (row 5; 2.0, CD3, the canaries).
 
-Still open, each scheduled in the roadmap:
+Still open after M0, each scheduled in the roadmap. M2's verdicts (2026-12-10, [live-session checklist][live] §7) follow each question:
 
-- Codex: does `--disable memories` keep the background memories job from running tool calls for Lokkit sessions (F1)? → M2, row 25
-- Codex: does `--disable multi_agent` remove the agent-spawning tools in a live session (F13)? → M2, row 26
-- Claude: how can Discuss and Plan avoid prompts for sandboxed read-only commands (F4)? Options: `dontAsk` with a `Bash` rule, or plan mode. → M2, row 27
-- Claude: which plugins Lokkit turns off in general (Q5). → M2, row 28
-- Codex: what remains of `codex_tui` (`set_thread_title`, and any tools the agent can't list) (F11). → M2, row 29
-- Codex: the "1 warning" shown at startup with the shared background server. → M2, row 30
+- Codex: does `--disable memories` keep the background memories job from running tool calls for Lokkit sessions (F1)? → M2, row 25. **Verified:** no canary fired and no memories file was written after Lokkit's Codex sessions, while the hooks did fire for a plain `codex` (LX25, AF3, AF4). A later run of the job can't be ruled out.
+- Codex: does `--disable multi_agent` remove the agent-spawning tools in a live session (F13)? → M2, row 26. **Failed:** the `collaboration` tools are still offered (LXD8). A spawned agent stays inside `lokkit_ro` (LTP3). Superseded in part by [ADR-0013](ADR-0013-codex-agent-tools-limited-by-sandbox.md).
+- Claude: how can Discuss and Plan avoid prompts for sandboxed read-only commands (F4)? Options: `dontAsk` with a `Bash` rule, or plan mode. → M2, row 27. **Verified:** `manual` with `--allowedTools Bash` is enough on 2.1.341 (LCD7, LCP7).
+- Claude: which plugins Lokkit turns off in general (Q5). → M2, row 28. **Verified:** only `cc-plugin-easel@builtin` (LCD8, LCP8).
+- Codex: what remains of `codex_tui` (`set_thread_title`, and any tools the agent can't list) (F11). → M2, row 29. **Recorded:** `codex_tui` shows `disabled (0 tools)`, but the model sees a deferred `codex_tui` group, and `set_thread_title` renamed only the session's own thread (LXD2, LXD8, LXD9).
+- Codex: the "1 warning" shown at startup with the shared background server. → M2, row 30. **Recorded:** "Running without the shared background server: a command-line configuration override (-c, --enable, or --disable) requires embedded mode." It's informational: each Lokkit Codex session runs embedded (LXD3, AF4).
+- Added in M2: does Switch to Plan resume the conversation in Plan? Claude **Verified** (resume row A); Codex **Failed** (row B), with the fallback in [ADR-0012](ADR-0012-discuss-to-plan-by-resume-relaunch.md).
 
 If a check fails, record the new mechanism in a superseding ADR. The invariants don't change.
 
@@ -108,10 +120,14 @@ Docs:
 - `docs/engineering/invariants.md`
 - `docs/Overview.md`
 - `docs/roadmap.md`
+- `docs/checklists/live-sessions.md`
+- `docs/engineering/traps.md`
 
 Code:
 
 - `spike/m0/launch.mjs` (dev-only spike, not shipped).
+- `src/app/main/policy.ts`
+- `src/app/main/sessions.ts`
 
 ## Consequences
 
@@ -128,6 +144,8 @@ Code:
   - Codex's refusal to start `codex_tui` when a configured server owns the name;
   - `-c`, which Codex 0.175.0 marks deprecated (F15).
 - Bad/risk: `codex_tui.set_thread_title` still runs, renaming the session's own thread, and any other server-less tools can't be listed (F11).
+- Bad/risk (M2, 2026-12-10): Codex's agent-spawning tools stay available in Discuss and Plan, and only the sandbox limits the agents they start ([ADR-0013](ADR-0013-codex-agent-tools-limited-by-sandbox.md)).
+- Bad/risk (M2, 2026-12-10): Claude Code can offer a tool outside `--tools`. On 2.1.341 it offered `EndConversation`, which ends the chat and writes nothing (row 28).
 - Bad/risk: flag names and behaviour change between versions. For example, Codex 0.175.0 changed `/status` and deprecated `-c`. Lokkit warns on unverified versions, and the user re-checks.
 
 ## Read when
@@ -142,3 +160,4 @@ Code:
 - Replaces this ADR's earlier untested mechanism (`--permission-mode plan` and `acceptEdits` for Claude; `--sandbox read-only` and `-c` writable roots for Codex), as M0 found on 2026-12-09.
 
 [m0]: ../../../spike/m0/CHECKLIST.md
+[live]: ../../checklists/live-sessions.md

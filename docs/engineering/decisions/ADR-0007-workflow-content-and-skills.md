@@ -11,6 +11,11 @@ readWhen: changing a mode prompt, the plan template, docs-tag or frontend design
 ## Decision
 
 - **Prompts:** port the `pi-extensions` Discuss, Plan and Build prompts, with Pi tool names replaced by Lokkit's MCP tools ([ADR-0006](ADR-0006-plans-tracker-and-mcp-plan-tools.md)) and each agent's own tools. Docs instructions in the prompts follow [ADR-0009](ADR-0009-engineering-docs-module-and-cli.md).
+  - **Ported in M2** (2026-12-09, commit 18a314f): `src/app/prompts/discuss.md`, `plan.md` and `plan-template.md`, from `pi-extensions` 5a5789d. The sources are `DISCUSS_PROMPT` and `PLAN_BASE_PROMPT` in `agent/extensions/workflow-modes/index.ts`, `QUESTION_TOOL_PROMPT` in `caveman.ts`, and `plan-template.md`.
+  - **Removed in the port:** the Pi tools and paths (`ccc_search`, `discussion_notes`, `recall_memory`, `/mode`, the template's `impeccable` path), the rules for running without a sandbox, and the `impeccable` critique line. A test in `src/app/main/policy.test.ts` checks that no Pi tool, skill or path remains.
+  - **Not ported yet:** `PLAN_FRONTEND_PROMPT`, `PLAN_DESIGN_DIRECTION_PROMPT` and `PLAN_REFERENCE_PROMPT` (frontend rules and skills, M5). Caveman mode, a Pi preference, isn't ported.
+  - **Changed for the app:** Plan prints the plan in the conversation, because Lokkit can't save plans until M3. Since 2026-12-10 the Plan prompt also says that a conversation begun in Discuss was switched by Lokkit (finding R1), and Codex · Discuss combines both prompts ([ADR-0012](ADR-0012-discuss-to-plan-by-resume-relaunch.md)).
+  - Skills stay in M5.
 - **Plan template:** port it unchanged: Sections 1–5, the task format (Given/When/Then, NFRs, Verification Gate, Checkpoint, Files, Findings), the `[LOAD-BEARING]` prefix, skill tags, docs tags and the Definition of Done. Only two things change: saving calls Lokkit's save tool after the user confirms, and progress lives in Lokkit's tracker.
 - **Docs tags:** a docs tag without an area, such as a bare `[DOCS]`, is invalid. A decisions-area tag also needs an ADR action: new, update or supersede.
 - **Frontend design rules:**
@@ -49,7 +54,10 @@ Docs:
 
 Code:
 
-- None yet.
+- `src/app/prompts/discuss.md`
+- `src/app/prompts/plan.md`
+- `src/app/prompts/plan-template.md`
+- `src/app/main/policy.ts`
 
 ## Consequences
 

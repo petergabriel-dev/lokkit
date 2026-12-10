@@ -63,6 +63,9 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
 - **Discuss and Plan:** read-only in the main checkout, with temp folders writable.
   - Read-only commands run without allow-lists or prompts.
   - Commands that write into the project fail.
+- **Discuss → Plan** (2026-12-10): the "mode switching inside threads" in the [interview](interview-own-t3-code.md)'s v1 list is delivered as Switch to Plan, a resume relaunch ([ADR-0012](engineering/decisions/ADR-0012-discuss-to-plan-by-resume-relaunch.md)).
+  - Claude Code continues the same conversation with the Plan prompt.
+  - Codex's resume keeps the first prompt, so Codex gets Discuss and Plan in one prompt, and moves to Plan when asked.
 - **Build:**
   - When the user approves in Lokkit, Lokkit creates a worktree and branch, then starts a fresh agent session there with the saved plan.
   - The agent can write only inside that worktree.
