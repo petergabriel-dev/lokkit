@@ -33,6 +33,11 @@ for a in "$@"; do
   esac
   prev="$a"
 done
+# A CLI that takes a second to exit after SIGHUP, printing a last line, as Claude Code can.
+if [ -f "$(dirname "$0")/slowexit" ]; then
+  trap 'echo BYE; sleep 1; exit 0' HUP
+  while :; do sleep 0.1; done
+fi
 exec cat
 `;
 const FAKE_CODEX = `#!/bin/sh
@@ -138,7 +143,8 @@ test("a Claude session starts with the Discuss prompt, takes input, and ends wit
 
 	assert.equal(await sessions.close(1, id), true);
 	assert.equal(alive(pid), false);
-	assert.deepEqual(exits.map((e) => [e.owner, e.id]), [[1, id]]);
+	// A closed session's exit isn't forwarded: its tab is gone, and a resume may own its id.
+	assert.deepEqual(exits.map((e) => [e.owner, e.id]), []);
 	assert.equal(sessions.size, 0);
 	assert.equal(sessions.write(1, id, "late\n"), false);
 });
@@ -517,6 +523,27 @@ test("resume continues a saved Claude thread in its mode with its ids, and refus
 	await refused({ cli: "gemini" as never }, /can't resume that thread/);
 	await refused({ mode: "build" as never }, /Discuss and Plan only/);
 	assert.equal(sessions.size, 0, "a refused resume holds nothing");
+});
+
+test("resume right after close waits for the old process, and its last output and exit don't reach the resumed thread", async (t) => {
+	const { dir, sessions, output, exits, waitFor } = setup(t);
+	writeFileSync(join(dir, "slowexit"), "");
+	const thread: ThreadInfo = { id: randomUUID(), cli: "claude", mode: "plan", createdAt: "2026-12-01T10:00:00.000Z", lastActiveAt: "2026-12-01T11:00:00.000Z", claudeSessionId: randomUUID() };
+	assert.ok((await sessions.resume(1, PROJECT, thread, 80, 24)).ok);
+	const oldPid = Number((await waitFor(thread.id, /PID (\d+)/))[1]);
+	await waitFor(thread.id, /RESUME /);
+
+	const closing = sessions.close(1, thread.id);
+	output.set(thread.id, "");
+	const again = await sessions.resume(1, PROJECT, thread, 80, 24);
+	assert.ok(again.ok, JSON.stringify(again));
+	assert.throws(() => process.kill(oldPid, 0), "the old process exited before the resume started");
+	assert.equal(await closing, true);
+	const newPid = Number((await waitFor(thread.id, /PID (\d+)/))[1]);
+	assert.notEqual(newPid, oldPid);
+	await waitFor(thread.id, new RegExp(`RESUME ${thread.claudeSessionId}`));
+	assert.doesNotMatch(output.get(thread.id)!, /BYE/, "the old process's last output isn't forwarded");
+	assert.deepEqual(exits.filter((e) => e.id === thread.id), [], "the old process's exit isn't forwarded");
 });
 
 test("Codex: the id its tool calls give is saved, and resume passes it to codex resume", async (t) => {

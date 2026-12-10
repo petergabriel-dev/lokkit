@@ -79,6 +79,8 @@ interface Session {
 export class Sessions {
 	readonly #options: SessionOptions;
 	readonly #sessions = new Map<string, Session>();
+	// Sessions closed but not yet exited, by id: a resume of the thread waits for its old process (review).
+	readonly #closing = new Map<string, Promise<void>>();
 	// One token per running CLI process, given to its relay; dropped when the process exits.
 	readonly #tokens = new Map<string, Session>();
 	readonly #closedOwners = new Set<number>();
@@ -125,6 +127,9 @@ export class Sessions {
 	async resume(owner: number, project: string, thread: ThreadInfo, cols: number, rows: number): Promise<SessionResult> {
 		const { id, cli, mode } = thread;
 		if (typeof id !== "string" || !UUID.test(id) || (cli !== "claude" && cli !== "codex")) return { ok: false, error: "Lokkit can't resume that thread." };
+		// Just closed: two processes never share a conversation, so its old process exits first.
+		await this.#closing.get(id);
+		// No await from here until the session is held, so two resumes can't both pass this check.
 		if (this.#sessions.has(id)) return { ok: false, error: "That thread is already open." };
 		const saved = cli === "claude" ? thread.claudeSessionId : thread.codexThreadId;
 		if (typeof saved !== "string" || !UUID.test(saved)) {
@@ -234,7 +239,13 @@ export class Sessions {
 		const session = this.#own(owner, id);
 		if (!session) return false;
 		this.#sessions.delete(id);
-		await this.#terminate(session);
+		const done = this.#terminate(session);
+		this.#closing.set(id, done);
+		try {
+			await done;
+		} finally {
+			if (this.#closing.get(id) === done) this.#closing.delete(id);
+		}
 		return true;
 	}
 
@@ -310,7 +321,11 @@ export class Sessions {
 		session.exited = new Promise((resolve) => (exited = resolve));
 		session.pty = child;
 		this.#tokens.set(token, session);
-		child.onData((data) => events.data(session.owner, session.id, data));
+		// A closed session's last output and exit aren't forwarded: a resume may already own its id.
+		const current = () => this.#sessions.get(session.id) === session;
+		child.onData((data) => {
+			if (current()) events.data(session.owner, session.id, data);
+		});
 		child.onExit(({ exitCode, signal }) => {
 			this.#tokens.delete(token);
 			if (session.pty === child) session.pty = undefined;
@@ -319,7 +334,7 @@ export class Sessions {
 			// The thread is saved before `exited` resolves, so quitting waits for it.
 			void this.#threadAtExit(session, launchedAt).finally(() => {
 				exited();
-				events.exit(session.owner, session.id, exitCode, signal);
+				if (current()) events.exit(session.owner, session.id, exitCode, signal);
 			});
 		});
 	}
