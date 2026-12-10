@@ -2,6 +2,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "react";
 import type { Cli, Mode } from "../main/policy.ts";
+import { CLI_LABELS, MODE_LABELS } from "./labels.ts";
 
 export type SessionStatus = "starting" | "running" | "exited" | "switching" | "error";
 
@@ -22,8 +23,6 @@ export interface SessionView {
 	expectedVersion?: string;
 }
 
-export const CLI_LABELS: Record<Cli, string> = { claude: "Claude Code", codex: "Codex" };
-export const MODE_LABELS: Record<Mode, string> = { discuss: "Discuss", plan: "Plan" };
 
 // One output subscription for the page, so output that arrives before a panel attaches is kept.
 // Output for a session the page has dropped is discarded, not kept forever (review F10).

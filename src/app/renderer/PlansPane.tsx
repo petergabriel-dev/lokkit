@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { DiffResult, PlanResult, ProjectStateView } from "../main/policy.ts";
 import type { SectionDiff } from "../main/plans.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
-import { threadLabel } from "./ThreadList.tsx";
+import { planThreadName, when } from "./labels.ts";
 
 interface Props {
 	state: ProjectStateView;
@@ -23,12 +23,6 @@ const NOTE_HEADINGS: Record<NoteRecord["type"], string> = {
 	preference: "Preferences", implementation: "Implementation", lesson: "Lessons",
 };
 const CHANGE: Record<SectionDiff["change"], string> = { same: "same", changed: "changed", added: "added", removed: "removed" };
-const WHEN = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-
-function when(iso: string): string {
-	const date = new Date(iso);
-	return Number.isNaN(date.getTime()) ? "" : WHEN.format(date);
-}
 
 /** Focuses the pane's selected tab (⇧F6). */
 export function focusPlans(): void {
@@ -43,8 +37,7 @@ export function PlansPane({ state, activeThreadId, onClear, onRestore }: Props) 
 	const scroller = useRef<HTMLDivElement>(null);
 
 	const threadName = (id: string): string => {
-		const thread = state.threads.find((t) => t.id === id);
-		return thread ? threadLabel(thread) : "an unsaved thread";
+		return planThreadName(state.threads.find((t) => t.id === id));
 	};
 
 	const openPlan = (id: string | undefined) => {
@@ -109,7 +102,7 @@ function PlanList({ plans, threadName, onOpen }: ListProps) {
 							<button type="button" className="pane-row" onClick={() => onOpen(p.id)}>
 								<span className="pane-row-title">{p.title}</span>
 								<span className="pane-row-meta">
-									{STATUS[p.status]} · {threadName(p.thread)} · {when(p.createdAt)} · 0/{p.taskCount} tasks
+									{STATUS[p.status]} · saved {when(p.createdAt)} · {threadName(p.thread)} · 0/{p.taskCount} tasks
 								</span>
 							</button>
 						</li>

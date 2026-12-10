@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Cli, Mode } from "../main/policy.ts";
-import { CLI_LABELS, MODE_LABELS, type SessionStatus } from "./SessionPanel.tsx";
+import { CLI_LABELS, MODE_LABELS, threadLabel, when } from "./labels.ts";
+import type { SessionStatus } from "./SessionPanel.tsx";
 
 export interface ThreadRow {
 	/** The row's stable key; its button is `thread-<id>`. */
@@ -28,18 +29,6 @@ interface Props {
 }
 
 const SUFFIX: Record<SessionStatus, string> = { starting: "starting…", running: "", switching: "", exited: "ended", error: "failed" };
-const WHEN = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-
-/** "Claude Code · Discuss · Dec 10, 14:32": the label of a thread with no title. */
-export function threadLabel(thread: Pick<ThreadRow, "cli" | "mode" | "title" | "lastActiveAt">): string {
-	return thread.title ?? `${CLI_LABELS[thread.cli]} · ${MODE_LABELS[thread.mode]} · ${when(thread.lastActiveAt)}`;
-}
-
-function when(iso: string): string {
-	const date = new Date(iso);
-	return Number.isNaN(date.getTime()) ? "" : WHEN.format(date);
-}
-
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** Focuses the list's current row, or the New thread button when there are no threads (F6). */

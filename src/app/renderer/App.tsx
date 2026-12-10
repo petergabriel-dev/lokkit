@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { Cli, MenuCommand, Mode, ProjectInfo, ProjectStateView } from "../main/policy.ts";
 import { acceptOutput, dropOutput, PastThreadPanel, SessionPanel, terminalSize, type SessionView } from "./SessionPanel.tsx";
 import { focusPlans, PlansPane } from "./PlansPane.tsx";
-import { focusThreads, threadLabel, ThreadList, type ThreadRow } from "./ThreadList.tsx";
+import { threadLabel } from "./labels.ts";
+import { focusThreads, ThreadList, type ThreadRow } from "./ThreadList.tsx";
 
 interface OpenProjectProps {
 	busy: boolean;
