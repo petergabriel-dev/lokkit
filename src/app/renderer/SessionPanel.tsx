@@ -1,6 +1,6 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Cli, Mode } from "../main/policy.ts";
 
 export type SessionStatus = "starting" | "running" | "exited" | "switching" | "error";
@@ -14,6 +14,8 @@ export interface SessionView {
 	status: SessionStatus;
 	exitCode?: number;
 	error?: string;
+	/** Why Switch to Plan was refused; the session kept running. */
+	notice?: string;
 	version?: string | null;
 	expectedVersion?: string;
 }
@@ -76,6 +78,9 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 	const live = useRef(session);
 	live.current = session;
 	const label = CLI_LABELS[session.cli];
+	// A refused switch's reason shows in the status until the next keystroke (spec).
+	const [noticeShown, setNoticeShown] = useState(false);
+	useEffect(() => setNoticeShown(Boolean(session.notice)), [session.notice]);
 
 	const refit = () => {
 		if (!mount.current || mount.current.offsetParent === null) return; // hidden: no size to fit
@@ -111,6 +116,7 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 			if (!id || status !== "running") return;
 			for (const chunk of chunks(data)) window.lokkit.write(id, chunk);
 		});
+		const keyed = term.onKey(() => setNoticeShown(false));
 		const resized = term.onResize(({ cols, rows }) => {
 			lastSize = { cols, rows };
 			const { id } = live.current;
@@ -127,6 +133,7 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 			scheme.removeEventListener("change", onScheme);
 			observer.disconnect();
 			resized.dispose();
+			keyed.dispose();
 			input.dispose();
 			term.dispose();
 		};
@@ -154,12 +161,15 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 		previous.current = session.status;
 		if (!term || before === session.status) return;
 		if (session.status === "switching") term.write("\r\n— switching to Plan —\r\n");
+		if (before === "switching" && session.status === "running" && session.notice) {
+			term.write(`\r\n— Switch to Plan: ${plain(session.notice)} —\r\n`);
+		}
 		if (session.status === "exited") {
 			term.write(session.error
 				? `\r\n— Switch to Plan failed: ${plain(session.error)} —\r\n`
 				: `\r\n— session ended (exit ${session.exitCode ?? "?"}) —\r\n`);
 		}
-	}, [session.status, session.exitCode, session.error]);
+	}, [session.status, session.exitCode, session.error, session.notice]);
 
 	useEffect(() => {
 		if (terminal.current) terminal.current.options.screenReaderMode = screenReader;
@@ -172,7 +182,9 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 	}, [active]);
 
 	const switching = session.status === "switching";
-	const status = { starting: "starting…", running: "", exited: "ended", switching: "", error: "failed" }[session.status];
+	const status = session.status === "running" && noticeShown && session.notice
+		? session.notice
+		: { starting: "starting…", running: "", exited: "ended", switching: "", error: "failed" }[session.status];
 	const warn = session.expectedVersion !== undefined && session.version !== session.expectedVersion;
 
 	return (

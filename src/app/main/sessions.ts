@@ -42,12 +42,16 @@ interface Session {
 	pty: IPty | undefined;
 	exited: Promise<void>;
 	switching: boolean;
+	/** Input with Enter has reached the CLI, so Claude has a conversation to resume (checklist §4.7, P5). */
+	messaged: boolean;
 }
 
 export class Sessions {
 	readonly #options: SessionOptions;
 	readonly #sessions = new Map<string, Session>();
 	readonly #closedOwners = new Set<number>();
+	// Bumped when a window closes or reloads, so a start begun before that never spawns (review F4).
+	readonly #generations = new Map<number, number>();
 	#quitting = false;
 
 	constructor(options: SessionOptions) {
@@ -56,6 +60,7 @@ export class Sessions {
 
 	/** Starts a session for a user action. `project` must be the owner window's checked project. */
 	async start(owner: number, project: string, { cli, mode, cols, rows }: { cli: Cli; mode: Mode; cols: number; rows: number }): Promise<SessionResult> {
+		const generation = this.#generation(owner);
 		try {
 			const { env } = this.#options;
 			const bin = await pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined);
@@ -67,8 +72,9 @@ export class Sessions {
 				pty: undefined,
 				exited: Promise.resolve(),
 				switching: false,
+				messaged: false,
 			};
-			await this.#spawn(session, mode, "start", cols, rows);
+			await this.#spawn(session, mode, "start", cols, rows, generation);
 			this.#sessions.set(session.id, session);
 			return { ok: true, session: info(session) };
 		} catch (error) {
@@ -83,14 +89,30 @@ export class Sessions {
 	async switchToPlan(owner: number, id: string, cols: number, rows: number): Promise<SessionResult> {
 		const session = this.#own(owner, id);
 		if (!session) return { ok: false, error: "That session isn't open in this window." };
-		if (session.mode !== "discuss") return { ok: false, error: "Only a Discuss session can switch to Plan." };
-		if (!canSwitchToPlan(session.cli, session.mode)) return { ok: false, error: "Codex can't switch to Plan. Ask the agent to plan, or start a Codex · Plan session." };
-		if (session.switching) return { ok: false, error: "This session is already switching to Plan." };
+		// Refused before the Discuss process is touched, so it carries on (SessionPanel spec: refused switch).
+		const refuse = (error: string): SessionResult => ({ ok: false, error, running: session.pty !== undefined });
+		if (session.mode !== "discuss") return refuse("Only a Discuss session can switch to Plan.");
+		if (!canSwitchToPlan(session.cli, session.mode)) return refuse("Codex can't switch to Plan. Ask the agent to plan, or start a Codex · Plan session.");
+		if (session.switching) return refuse("This session is already switching to Plan.");
+		// Claude saves a conversation only once it has a message; resuming one without fails (§4.7, P5).
+		// ponytail: any Enter counts, even one that answers a prompt rather than sends a message; the
+		// resume then fails in the terminal as before. Upgrade: look for Claude's saved conversation.
+		if (!session.messaged) {
+			return refuse(session.pty
+				? "Send your first message, then switch to Plan."
+				: "This Discuss session ended before its first message, so Plan has no conversation to continue. Start a new session.");
+		}
+		const generation = this.#generation(owner);
 		session.switching = true;
 		try {
+			try {
+				await this.#preflight(session);
+			} catch (error) {
+				return refuse(message(error));
+			}
 			await this.#terminate(session);
 			if (this.#sessions.get(id) !== session) return { ok: false, error: "The session was closed." };
-			await this.#spawn(session, "plan", "resume", cols, rows);
+			await this.#spawn(session, "plan", "resume", cols, rows, generation);
 			session.mode = "plan";
 			return { ok: true, session: info(session) };
 		} catch (error) {
@@ -101,9 +123,11 @@ export class Sessions {
 	}
 
 	write(owner: number, id: string, data: string): boolean {
-		const child = this.#own(owner, id)?.pty;
-		if (!child) return false;
+		const session = this.#own(owner, id);
+		const child = session?.pty;
+		if (!session || !child) return false;
 		child.write(data);
+		if (data.includes("\r")) session.messaged = true;
 		return true;
 	}
 
@@ -129,6 +153,7 @@ export class Sessions {
 	/** A window closed or reloaded: end its sessions. A closed window's starts in flight are refused. */
 	async closeOwner(owner: number, { final }: { final: boolean }): Promise<void> {
 		if (final) this.#closedOwners.add(owner);
+		this.#generations.set(owner, this.#generation(owner) + 1);
 		await Promise.all([...this.#sessions.values()].filter((s) => s.owner === owner).map((s) => this.close(owner, s.id)));
 	}
 
@@ -142,21 +167,31 @@ export class Sessions {
 		return this.#sessions.size;
 	}
 
+	#generation(owner: number): number {
+		return this.#generations.get(owner) ?? 0;
+	}
+
 	#own(owner: number, id: string): Session | undefined {
 		const session = this.#sessions.get(id);
 		return session && session.owner === owner ? session : undefined;
 	}
 
-	async #spawn(session: Session, mode: Mode, form: Form, cols: number, rows: number): Promise<void> {
-		const { env, prompts, events } = this.#options;
+	// Checks that can refuse a launch. Every launch runs them, a resume included: the folder or the
+	// user's settings may have changed since the last one.
+	async #preflight(session: Session): Promise<void> {
 		// The folder may have moved or become a link since it was opened.
 		const checked = checkProject(session.project);
 		if (!checked.ok) throw new Error(checked.message);
 		if (checked.path !== session.project) throw new Error("The project folder moved or changed since it was opened. Open it again.");
-		// Every launch, a resume included: the user's settings may have changed since the last one.
-		await checkEscapes(session.cli, session.project, env, this.#options.system);
+		await checkEscapes(session.cli, session.project, this.#options.env, this.#options.system);
+	}
+
+	async #spawn(session: Session, mode: Mode, form: Form, cols: number, rows: number, generation: number): Promise<void> {
+		const { env, prompts, events } = this.#options;
+		await this.#preflight(session);
 		const codexServers = session.cli === "codex" ? await listCodexServers(session.bin, session.project, env) : undefined;
 		if (this.#quitting || this.#closedOwners.has(session.owner)) throw new Error("The window was closed.");
+		if (this.#generation(session.owner) !== generation) throw new Error("The window was reloaded.");
 		if (form === "resume" && this.#sessions.get(session.id) !== session) throw new Error("The session was closed.");
 		const launch = buildLaunch({
 			cli: session.cli, mode, form,
@@ -181,15 +216,20 @@ export class Sessions {
 	}
 
 	// SIGHUP to the session's process group, as a terminal does when its window closes; SIGKILL if it
-	// is still running after the grace period.
+	// is still running after the grace period. Descendants that left the group, such as a detached
+	// child, get the same signals, and SIGKILL once the CLI has exited (review F5).
+	// ponytail: a process that detached and lost its parent before this snapshot isn't found (R3).
 	async #terminate(session: Session): Promise<void> {
 		const child = session.pty;
 		if (!child) return;
 		const pid = child.pid;
+		const groups = new Set((await descendants(pid)).map((p) => p.pgid).filter((g) => g !== pid));
 		signalGroup(pid, "SIGHUP");
+		for (const group of groups) killGroup(group, "SIGHUP");
 		const timer = setTimeout(() => signalGroup(pid, "SIGKILL"), this.#options.killGraceMs ?? 3000);
 		await session.exited;
 		clearTimeout(timer);
+		for (const group of [pid, ...groups]) killGroup(group, "SIGKILL");
 	}
 }
 
@@ -206,6 +246,43 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
 		} catch {
 			// already gone
 		}
+	}
+}
+
+/** Every process below `pid`, from one `ps` snapshot. Empty if ps fails: the group signals still apply. */
+async function descendants(pid: number): Promise<{ pid: number; pgid: number }[]> {
+	let stdout: string;
+	try {
+		({ stdout } = await run("/bin/ps", ["-A", "-o", "pid=,ppid=,pgid="], { timeout: 5_000, maxBuffer: 8 << 20 }));
+	} catch {
+		return [];
+	}
+	const children = new Map<number, { pid: number; pgid: number }[]>();
+	for (const line of stdout.split("\n")) {
+		const [p, parent, group] = line.trim().split(/\s+/).map(Number);
+		if (!p || !parent || !group) continue;
+		children.set(parent, [...(children.get(parent) ?? []), { pid: p, pgid: group }]);
+	}
+	const found: { pid: number; pgid: number }[] = [];
+	for (const queue = [pid]; queue.length;) {
+		for (const c of children.get(queue.shift()!) ?? []) {
+			found.push(c);
+			queue.push(c.pid);
+		}
+	}
+	return found;
+}
+
+/**
+ * Signals a whole process group, never a lone PID that may have been reused. Never group 0 or 1:
+ * kill(-1) would signal every process the user owns.
+ */
+export function killGroup(group: number, signal: NodeJS.Signals): void {
+	if (!Number.isInteger(group) || group <= 1) return;
+	try {
+		process.kill(-group, signal);
+	} catch {
+		// the group is gone
 	}
 }
 

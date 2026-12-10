@@ -457,7 +457,11 @@ export interface SessionInfo {
 	expectedVersion: string;
 }
 
-export type SessionResult = { ok: true; session: SessionInfo } | { ok: false; error: string };
+/**
+ * `running` is set when Switch to Plan was refused before the Discuss process was touched: whether
+ * that process is still running. Without it, a failed switch has ended the session.
+ */
+export type SessionResult = { ok: true; session: SessionInfo } | { ok: false; error: string; running?: boolean };
 
 export type MenuCommand =
 	| { type: "open-project" }

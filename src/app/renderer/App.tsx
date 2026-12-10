@@ -35,8 +35,10 @@ export function App() {
 	const [screenReader, setScreenReader] = useState(false);
 	const current = useRef({ project, opening, sessions, activeKey });
 	current.current = { project, opening, sessions, activeKey };
-	// Tabs closed while their session was starting; checked synchronously, unlike React state.
+	// Tabs closed while their session was starting, and sessions being switched to Plan; checked
+	// synchronously, unlike React state, so a second ⇧⌘P before a re-render does nothing.
 	const closed = useRef(new Set<string>());
+	const switching = useRef(new Set<string>());
 
 	const patch = (key: string, change: Partial<SessionView>) =>
 		setSessions((list) => list.map((s) => (s.key === key ? { ...s, ...change } : s)));
@@ -79,12 +81,20 @@ export function App() {
 		const session = current.current.sessions.find((s) => s.key === key);
 		// canSwitchToPlan in policy.ts: Claude Discuss only. Main refuses the rest too.
 		if (!session?.id || session.cli !== "claude" || session.mode !== "discuss" || session.status === "starting" || session.status === "switching") return;
-		patch(key, { status: "switching", error: undefined });
-		const { cols, rows } = terminalSize();
-		const result = await window.lokkit.switchToPlan(session.id, cols, rows);
-		patch(key, result.ok
-			? { mode: "plan", status: "running", version: result.session.version, expectedVersion: result.session.expectedVersion }
-			: { status: "exited", exitCode: undefined, error: result.error });
+		if (switching.current.has(key)) return;
+		switching.current.add(key);
+		patch(key, { status: "switching", error: undefined, notice: undefined });
+		try {
+			const { cols, rows } = terminalSize();
+			const result = await window.lokkit.switchToPlan(session.id, cols, rows);
+			patch(key, result.ok
+				? { mode: "plan", status: "running", version: result.session.version, expectedVersion: result.session.expectedVersion }
+				// Refused before Discuss was touched: it carries on (SessionPanel spec: refused switch).
+				: result.running ? { status: "running", notice: result.error }
+				: { status: "exited", exitCode: undefined, error: result.error });
+		} finally {
+			switching.current.delete(key);
+		}
 	}
 
 	async function closeSession(key: string) {
@@ -131,7 +141,7 @@ export function App() {
 			window.lokkit.onAccessibility(setScreenReader),
 			window.lokkit.onMenuCommand((command) => commands.current(command)),
 			window.lokkit.onExit((id, exitCode) => setSessions((list) => list.map((s) =>
-				s.id === id && s.status !== "switching" ? { ...s, status: "exited", exitCode, error: undefined } : s))),
+				s.id === id && s.status !== "switching" ? { ...s, status: "exited", exitCode, error: undefined, notice: undefined } : s))),
 		];
 		return () => unsubscribe.forEach((off) => off());
 	}, []);

@@ -1,16 +1,21 @@
 import { strict as assert } from "node:assert";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { Sessions } from "./sessions.ts";
+import { killGroup, Sessions } from "./sessions.ts";
 
 // Fake CLIs: print what Lokkit launched them with, then echo input until killed. `exec cat` keeps
 // the PID, so the printed PID is the process Lokkit must end.
 const FAKE_CLAUDE = `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "9.9.9 (Claude Code)"; exit 0; fi
 echo "PID $$"
+# A child that leaves the CLI's process group and session, as a detached tool process does. It
+# notes SIGHUP in a file and carries on, as a nohup'd process does.
+if [ -f "$(dirname "$0")/detach" ]; then
+  perl -MPOSIX -e '$|=1; my $d = $ARGV[0]; $SIG{HUP} = sub { open my $f, ">", "$d/hup"; close $f }; setsid(); print "DETACHED $$\\n"; sleep 1 while 1' "$(dirname "$0")" &
+fi
 for a in "$@"; do
   case "$prev" in
     --session-id) echo "START $a" ;;
@@ -23,7 +28,7 @@ exec cat
 `;
 const FAKE_CODEX = `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "codex-cli 0.175.0"; exit 0; fi
-case "$*" in *"mcp list --json"*) exec cat "$(dirname "$0")/servers.json" ;; esac
+case "$*" in *"mcp list --json"*) [ -f "$(dirname "$0")/slow" ] && sleep 1; exec cat "$(dirname "$0")/servers.json" ;; esac
 echo "PID $$"
 echo "FIRST $1"
 for a in "$@"; do case "$a" in mcp_servers.*.enabled=false) echo "OFF $a" ;; developer_instructions=*) echo "PROMPT \${a#developer_instructions=}" ;; esac; done
@@ -120,6 +125,7 @@ test("Switch to Plan ends Discuss first, then resumes the same Claude conversati
 	const { id } = result.session;
 	const conversation = (await waitFor(id, /START ([0-9a-f-]{36})/))[1];
 	const discussPid = Number((await waitFor(id, /PID (\d+)/))[1]);
+	sessions.write(1, id, "first message\r");
 
 	const switched = await sessions.switchToPlan(1, id, 100, 30);
 	assert.ok(switched.ok, JSON.stringify(switched));
@@ -132,7 +138,7 @@ test("Switch to Plan ends Discuss first, then resumes the same Claude conversati
 	const planPid = Number([...(output.get(id) ?? "").matchAll(/PID (\d+)/g)].at(-1)![1]);
 	assert.notEqual(planPid, discussPid);
 
-	assert.deepEqual(await sessions.switchToPlan(1, id, 80, 24), { ok: false, error: "Only a Discuss session can switch to Plan." });
+	assert.deepEqual(await sessions.switchToPlan(1, id, 80, 24), { ok: false, error: "Only a Discuss session can switch to Plan.", running: true });
 	await sessions.close(1, id);
 	assert.equal(alive(planPid), false);
 });
@@ -162,7 +168,7 @@ test("Codex turns off every listed MCP server, can't switch to Plan, and fails c
 	const pid = Number((await waitFor(id, /PID (\d+)/))[1]);
 
 	// Row B: codex resume keeps the first prompt, so Discuss carries Plan and there's no switch.
-	assert.deepEqual(await sessions.switchToPlan(1, id, 80, 24), { ok: false, error: "Codex can't switch to Plan. Ask the agent to plan, or start a Codex · Plan session." });
+	assert.deepEqual(await sessions.switchToPlan(1, id, 80, 24), { ok: false, error: "Codex can't switch to Plan. Ask the agent to plan, or start a Codex · Plan session.", running: true });
 	assert.ok(alive(pid), "the Discuss session keeps running");
 
 	const plan = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", ...SIZE });
@@ -208,6 +214,91 @@ test("invariant 2: user excludedCommands or a Codex rules file refuses the launc
 	writeFileSync(join(rules, "default.rules"), "# no rules\n\n");
 	assert.equal((await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE })).ok, true);
 	assert.equal((await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss", ...SIZE })).ok, true);
+});
+
+test("Switch to Plan before the first message, or with unsafe settings, is refused and Discuss keeps running", async (t) => {
+	const { dir, sessions, waitFor, exits } = setup(t);
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(result.ok);
+	const { id } = result.session;
+	const pid = Number((await waitFor(id, /PID (\d+)/))[1]);
+	sessions.write(1, id, "typed but not sent");
+	assert.deepEqual(await sessions.switchToPlan(1, id, 80, 24), { ok: false, error: "Send your first message, then switch to Plan.", running: true });
+	assert.equal(alive(pid), true);
+	sessions.write(1, id, "\r");
+	await waitFor(id, /typed but not sent/);
+
+	mkdirSync(join(dir, "claude-config"));
+	writeFileSync(join(dir, "claude-config", "settings.json"), JSON.stringify({ sandbox: { excludedCommands: ["git"] } }));
+	const refused = await sessions.switchToPlan(1, id, 80, 24);
+	assert.equal(refused.ok, false);
+	if (!refused.ok) {
+		assert.equal(refused.running, true);
+		assert.match(refused.error, /excludedCommands/);
+	}
+	assert.equal(alive(pid), true, "Discuss wasn't touched");
+	assert.doesNotMatch((await waitFor(id, /typed/)).input ?? "", /RESUME/);
+	assert.deepEqual(exits, []);
+
+	// A Discuss session that ended before its first message has nothing to resume either.
+	rmSync(join(dir, "claude-config", "settings.json"));
+	const ended = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(ended.ok);
+	await waitFor(ended.session.id, /PID \d+/);
+	sessions.write(1, ended.session.id, "\x04");
+	for (const deadline = Date.now() + 2000; !exits.length && Date.now() < deadline;) await new Promise((r) => setTimeout(r, 20));
+	assert.equal(exits.length, 1);
+	const late = await sessions.switchToPlan(1, ended.session.id, 80, 24);
+	assert.equal(late.ok, false);
+	if (!late.ok) {
+		assert.equal(late.running, false);
+		assert.match(late.error, /ended before its first message/);
+	}
+	assert.doesNotMatch((await waitFor(ended.session.id, /PID/)).input ?? "", /RESUME/);
+});
+
+test("a start in flight when its window reloads is refused and launches nothing", async (t) => {
+	const { dir, sessions, output } = setup(t);
+	writeFileSync(join(dir, "servers.json"), "[]");
+	writeFileSync(join(dir, "slow"), "");
+	const starting = sessions.start(1, PROJECT, { cli: "codex", mode: "discuss", ...SIZE });
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	await sessions.closeOwner(1, { final: false });
+	assert.deepEqual(await starting, { ok: false, error: "The window was reloaded." });
+	assert.equal(sessions.size, 0);
+	assert.equal(output.size, 0, "no CLI was launched");
+	// The reloaded page can start sessions again.
+	rmSync(join(dir, "slow"));
+	assert.equal((await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss", ...SIZE })).ok, true);
+});
+
+test("killGroup never signals group 0, group 1 or every process", () => {
+	const kill = process.kill;
+	const calls: number[] = [];
+	process.kill = ((pid: number) => (calls.push(pid), true)) as typeof process.kill;
+	try {
+		for (const group of [-1, 0, 1, 1.5, Number.NaN]) killGroup(group, "SIGKILL");
+		killGroup(4242, "SIGHUP");
+	} finally {
+		process.kill = kill;
+	}
+	assert.deepEqual(calls, [-4242]);
+});
+
+test("closing a session also ends a descendant that left its process group", async (t) => {
+	const { dir, sessions, waitFor } = setup(t);
+	writeFileSync(join(dir, "detach"), "");
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(result.ok);
+	const { id } = result.session;
+	const pid = Number((await waitFor(id, /PID (\d+)/))[1]);
+	const detached = Number((await waitFor(id, /DETACHED (\d+)/))[1]);
+	assert.equal(alive(detached), true);
+	await sessions.close(1, id);
+	assert.equal(alive(pid), false);
+	for (const deadline = Date.now() + 2000; alive(detached) && Date.now() < deadline;) await new Promise((r) => setTimeout(r, 20));
+	assert.equal(alive(detached), false, "the detached child is gone");
+	assert.ok(existsSync(join(dir, "hup")), "it was sent SIGHUP before SIGKILL");
 });
 
 test("closing a window or quitting ends its sessions and refuses new ones", async (t) => {
