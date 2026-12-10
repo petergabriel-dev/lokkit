@@ -24,16 +24,23 @@ export const CLI_LABELS: Record<Cli, string> = { claude: "Claude Code", codex: "
 export const MODE_LABELS: Record<Mode, string> = { discuss: "Discuss", plan: "Plan" };
 
 // One output subscription for the page, so output that arrives before a panel attaches is kept.
+// Output for a session the page has dropped is discarded, not kept forever (review F10).
 const sinks = new Map<string, (data: string) => void>();
 const pending = new Map<string, string[]>();
+const dropped = new Set<string>();
 window.lokkit.onData((id, data) => {
 	const sink = sinks.get(id);
 	if (sink) sink(data);
-	else pending.set(id, [...(pending.get(id) ?? []), data]);
+	else if (!dropped.has(id)) {
+		const list = pending.get(id);
+		if (list) list.push(data);
+		else pending.set(id, [data]);
+	}
 });
 
-/** Forget a closed session's output. */
+/** Forget a session's output, now and from now on: its tab closed, or it ended with no tab. */
 export function dropOutput(id: string): void {
+	dropped.add(id);
 	sinks.delete(id);
 	pending.delete(id);
 }
@@ -99,6 +106,8 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 			scrollback: 10_000,
 			theme: theme(),
 			screenReaderMode: screenReader,
+			// OSC 8 links in output do nothing: no confirm dialog, no navigation (spec; review F12).
+			linkHandler: { activate: () => {} },
 		});
 		const fitAddon = new FitAddon();
 		term.loadAddon(fitAddon);
@@ -109,6 +118,12 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 		term.attachCustomKeyEventHandler((event) => !(event.key === "F6" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey));
 		terminal.current = term;
 		fit.current = fitAddon;
+		// Before the first fit, so that fit sets the size new sessions and Switch to Plan use (review F3).
+		const resized = term.onResize(({ cols, rows }) => {
+			lastSize = { cols, rows };
+			const { id } = live.current;
+			if (id) window.lokkit.resize(id, cols, rows);
+		});
 		refit();
 		// No title handler: OSC title changes are ignored. No links addon.
 		const input = term.onData((data) => {
@@ -117,11 +132,6 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 			for (const chunk of chunks(data)) window.lokkit.write(id, chunk);
 		});
 		const keyed = term.onKey(() => setNoticeShown(false));
-		const resized = term.onResize(({ cols, rows }) => {
-			lastSize = { cols, rows };
-			const { id } = live.current;
-			if (id) window.lokkit.resize(id, cols, rows);
-		});
 		const observer = new ResizeObserver(refit);
 		observer.observe(mount.current!);
 		const scheme = matchMedia("(prefers-color-scheme: dark)");

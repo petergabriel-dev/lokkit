@@ -257,8 +257,12 @@ function start(): void {
 	});
 }
 
-// A debugging port is a network listener. Refuse to run if one was opened from the command line
-// (--inspect*, --remote-debugging-port) rather than serve it.
+// A debugging port is a network listener. SIGUSR1 opens Node's inspector on 127.0.0.1:9229 unless a
+// listener takes the signal (review F7; checked with the built app, dev-workflow). M6's fuse ends it
+// at build time.
+process.on("SIGUSR1", () => {});
+// Refuse to run if one was opened from the command line (--inspect*, --remote-debugging-port)
+// rather than serve it.
 if (inspector.url() !== undefined || app.commandLine.hasSwitch("remote-debugging-port")) {
 	console.error("Lokkit won't run with a debugging port open: it opens no network listener.");
 	app.exit(1);

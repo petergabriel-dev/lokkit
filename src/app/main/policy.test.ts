@@ -211,7 +211,11 @@ test("pickBin skips cmux shims and honours the override", async (t) => {
 	assert.equal(await pickBin("codex", [linkDir, realDir].join(":")), realBin);
 	await assert.rejects(pickBin("codex", shimDir), /No real `codex` found on PATH \(cmux shims skipped\)\. Set LOKKIT_CODEX_BIN\./);
 	assert.equal(await pickBin("codex", "", join(realDir, "codex")), realBin);
-	await assert.rejects(pickBin("codex", realDir, join(dir, "not-exec")), /LOKKIT_CODEX_BIN points to/);
+	await assert.rejects(pickBin("codex", realDir, join(dir, "not-exec")), /LOKKIT_CODEX_BIN points to .*which isn't an executable file\./);
+	// An override into the shim folder, directly or through a link, names the real problem (review F13).
+	for (const shim of [join(shimDir, "codex"), join(linkDir, "codex")]) {
+		await assert.rejects(pickBin("codex", realDir, shim), /LOKKIT_CODEX_BIN points to .*, which is a cmux shim; Lokkit needs the real CLI\./);
+	}
 });
 
 test("invariant 2: checkProject refuses temp folders, folders containing temp, and non-folders", (t) => {
@@ -429,6 +433,12 @@ test("invariant 7: no npm script starts a dev server or a debugging port", () =>
 		assert.ok(!/electron-vite\s+(?:dev|preview|serve)|\bvite(?:\s+(?:dev|serve|preview))?\s*(?:$|&&)|--inspect|remote-debugging/.test(script), `${name}: ${script}`);
 	}
 	assert.match(scripts.start ?? "", /^electron-vite build && electron \.$/);
+});
+
+test("invariant 7: main takes SIGUSR1, so the signal can't open Node's inspector", () => {
+	// A structural guard; the behaviour was checked with the built app (review F7, 2026-12-10).
+	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
+	assert.match(main, /^process\.on\("SIGUSR1", \(\) => \{\}\);$/m);
 });
 
 test("invariant 10: src/app never renders raw HTML", () => {

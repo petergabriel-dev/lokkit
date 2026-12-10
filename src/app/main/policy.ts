@@ -196,17 +196,22 @@ const SHIM_MARKER = "cmux-cli-shims";
  */
 export async function pickBin(name: Cli, pathEnv: string, override?: string): Promise<string> {
 	const candidates = override ? [override] : pathEnv.split(delimiter).filter(Boolean).map((dir) => join(dir, name));
+	let shim = false;
 	for (const candidate of candidates) {
-		if (candidate.includes(SHIM_MARKER)) continue;
 		try {
-			const real = await realpath(candidate);
+			const real = candidate.includes(SHIM_MARKER) ? candidate : await realpath(candidate);
+			if (real.includes(SHIM_MARKER)) {
+				shim = true;
+				continue;
+			}
 			const info = await stat(real);
-			if (info.isFile() && (info.mode & 0o111) !== 0 && !real.includes(SHIM_MARKER)) return real;
+			if (info.isFile() && (info.mode & 0o111) !== 0) return real;
 		} catch {
 			// missing or unreadable; try the next one
 		}
 	}
 	const envName = `LOKKIT_${name.toUpperCase()}_BIN`;
+	if (override && shim) throw new Error(`${envName} points to ${override}, which is a cmux shim; Lokkit needs the real CLI.`);
 	throw new Error(override
 		? `${envName} points to ${override}, which isn't an executable file.`
 		: `No real \`${name}\` found on PATH (cmux shims skipped). Set ${envName}.`);

@@ -69,7 +69,10 @@ export function App() {
 		const result = await window.lokkit.startSession(cli, mode, cols, rows);
 		if (closed.current.has(key)) {
 			closed.current.delete(key);
-			if (result.ok) void window.lokkit.close(result.session.id);
+			if (result.ok) {
+				dropOutput(result.session.id);
+				void window.lokkit.close(result.session.id);
+			}
 			return;
 		}
 		patch(key, result.ok
@@ -140,8 +143,12 @@ export function App() {
 		const unsubscribe = [
 			window.lokkit.onAccessibility(setScreenReader),
 			window.lokkit.onMenuCommand((command) => commands.current(command)),
-			window.lokkit.onExit((id, exitCode) => setSessions((list) => list.map((s) =>
-				s.id === id && s.status !== "switching" ? { ...s, status: "exited", exitCode, error: undefined, notice: undefined } : s))),
+			window.lokkit.onExit((id, exitCode) => {
+				// No tab shows it, so nothing will read its output.
+				if (!current.current.sessions.some((s) => s.id === id)) dropOutput(id);
+				setSessions((list) => list.map((s) =>
+					s.id === id && s.status !== "switching" ? { ...s, status: "exited", exitCode, error: undefined, notice: undefined } : s));
+			}),
 		];
 		return () => unsubscribe.forEach((off) => off());
 	}, []);
