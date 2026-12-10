@@ -15,7 +15,7 @@ readWhen: changing what a thread saves or when; changing resume for Claude Code 
 - **Titles:** a thread has no title until the user names it (F2 on its row, at most 80 characters). Untitled rows show the CLI, the mode and the last-active time. Agents can't set titles.
 - **Resume, Claude Code:** Lokkit starts each Claude conversation with `--session-id <uuid>` and saves that id, then resumes it with `--resume <uuid>`.
 - **Resume, Codex:**
-  - Lokkit saves the thread id Codex passes in each Lokkit tool call's `_meta`.
+  - Lokkit saves the thread id Codex passes in each Lokkit tool call's `_meta`. *M3 code review (2026-12-10):* only the first one, so a sub-agent's or another thread's call can't change which thread Resume opens. A resumed thread keeps its saved id.
   - **Fallback:** if Codex never called a Lokkit tool, Lokkit reads the id at exit from Codex's session files. It takes the one file whose first record names this folder and starts between this launch and the next Codex launch there. It reads only that first record, at most 64 KiB, and keeps only the id.
   - With no id, or with two matching files, the thread can't be resumed, and its row says so; its plans and notes stay.
   - Lokkit resumes with `codex resume <uuid>`, never the bare `codex resume`: that opens Codex's picker, where any thread could be chosen.

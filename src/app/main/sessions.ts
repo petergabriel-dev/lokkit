@@ -161,12 +161,16 @@ export class Sessions {
 		}
 	}
 
-	/** Codex named the thread a session is in, through one of Lokkit's tools. The newest name wins. */
+	/**
+	 * Codex named the thread a session is in, through one of Lokkit's tools. The first name is kept:
+	 * a sub-agent, or a thread opened from Codex's Command Center, can call a tool under its own id,
+	 * and Resume must still continue the thread Lokkit launched (code review). A resumed thread keeps
+	 * its saved id.
+	 */
 	codexThread(id: string, threadId: string): void {
 		const session = this.#sessions.get(id);
-		if (!session || session.cli !== "codex" || typeof threadId !== "string" || !UUID.test(threadId)) return;
+		if (!session || session.cli !== "codex" || session.codexThreadId || typeof threadId !== "string" || !UUID.test(threadId)) return;
 		const value = threadId.toLowerCase();
-		if (session.codexThreadId === value) return;
 		session.codexThreadId = value;
 		if (session.messaged) this.#saveThread(session);
 	}

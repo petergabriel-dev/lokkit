@@ -561,6 +561,9 @@ test("Codex: the id its tool calls give is saved, and resume passes it to codex 
 	sessions.codexThread(id, codexId);
 	assert.equal(threads.length, 2, "saved once when Codex names the thread");
 	assert.equal(threads[1]!.thread.codexThreadId, codexId);
+	// A sub-agent's or another thread's tool call names a different id: the first is kept.
+	sessions.codexThread(id, randomUUID());
+	assert.equal(threads.length, 2, "a later, different id isn't saved");
 	await sessions.close(1, id);
 	assert.equal(threads.at(-1)!.thread.codexThreadId, codexId);
 
@@ -577,7 +580,9 @@ test("Codex: the id its tool calls give is saved, and resume passes it to codex 
 	assert.ok(resumed.ok, JSON.stringify(resumed));
 	await waitFor(id, /FIRST resume/);
 	await waitFor(id, new RegExp(`LAST ${codexId}`));
+	sessions.codexThread(id, randomUUID());
 	await sessions.close(1, id);
+	assert.equal(threads.at(-1)!.thread.codexThreadId, codexId, "a resumed thread keeps its saved id");
 	const without = await sessions.resume(1, PROJECT, { ...saved, codexThreadId: undefined }, 80, 24);
 	assert.deepEqual(without, { ok: false, error: "Lokkit didn't learn this thread's Codex id, so it can't resume." });
 });

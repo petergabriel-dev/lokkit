@@ -249,7 +249,7 @@
 - **What goes wrong:** Claude takes `--session-id <uuid>` at start and `--resume <uuid>` later, so Lokkit knows each Claude conversation. Codex 0.175.0 has no such start flag, so Lokkit doesn't know a Codex thread's id, and `codex resume` without one opens a picker of the folder's threads.
 - **What to do:** don't build on resuming a known Codex thread without a way to learn its id.
   - *M3 (2026-12-10):* Codex names its thread in every tool call's `_meta.threadId`, which the relay forwards (M9). If no call named it, Lokkit reads the first record of Codex's session files begun between this launch and the next Codex launch in the same folder, and keeps the id only if exactly one matches (M10). With neither, the thread shows "This Codex thread can't be resumed." `buildLaunch` refuses `codex resume` without an id, so the picker never opens.
-  - The newest id a tool call names wins (`codexThread`, `src/app/main/sessions.ts:160`). So if you open another thread from Codex's Command Center and its agent calls a Lokkit tool, the row then resumes that thread. Read from the code; not checked live.
+  - The first id a tool call names is kept, and a resumed thread keeps its saved one (`codexThread`, `src/app/main/sessions.ts:170`). A sub-agent, or a thread opened from Codex's Command Center, can call a Lokkit tool under its own id; until the M3 code review the newest id won, so Resume could then open that thread. Limit: if a sub-agent calls a Lokkit tool before the main agent does, its id is the one kept. Read from the code; not checked live.
 - **Source:** `codex --help` and `codex resume --help` on 0.175.0 (2026-12-10); `src/app/main/policy.ts:147-170`; `docs/checklists/live-sessions.md`, LXR1, §9.1 M9–M10.
 
 ### Codex's Command Center reaches the folder's other threads
@@ -259,7 +259,7 @@
   - Whether a thread opened from there keeps the Lokkit tab's `lokkit_ro` profile is untested.
   - It also takes the arrow keys, which looked like broken tab navigation.
 - **What to do:** treat it as untested, and don't open other threads from a Lokkit tab until a live check covers it.
-  - *M3 (2026-12-10):* row 34 **Verified**: a thread opened from there kept `lokkit_ro` (`/status`: `Permissions: Profile lokkit_ro (never)`). Lokkit's thread row still names the thread it launched, until a tool call names another (above).
+  - *M3 (2026-12-10):* row 34 **Verified**: a thread opened from there kept `lokkit_ro` (`/status`: `Permissions: Profile lokkit_ro (never)`). Lokkit's thread row still names the thread it launched (above).
 - **Source:** `docs/checklists/live-sessions.md`, AP5, §9.1 M11.
 
 ### Codex refuses write probes under Lokkit's mode prompts
