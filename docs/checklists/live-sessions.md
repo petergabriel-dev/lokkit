@@ -840,6 +840,8 @@ For plan B, change the first line to `# M3 check plan B`.
 - **F9:** "← Plans" returns to the list with nothing focused. Focus should go to the row of the plan just closed.
 - **F10 (since M2):** the terminal theme sets only its background and foreground, so in light mode the agents' accent colours (paths, `## Scripts`) are pale on white. For M5's visual redesign.
 
+**Outcomes (2026-12-10):** F1, F3, F5, F7, F8 and F9 were fixed and re-checked in §9.4; F4 was fixed with unit tests only; F6 went into the engineering traps; F2 became roadmap row 47 (M4) and F10 row 44 (M5).
+
 **After the run:** `relink-b`'s state stays in Lokkit's app data as a project whose folder is gone; Re-link lists it until it is removed. Claude Code keeps `~/.lokkit-spike/relink-a` in its trusted folders.
 
 ### 9.3 Short re-check after the M3 review fixes

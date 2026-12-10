@@ -220,7 +220,7 @@ Each item is scheduled in the [roadmap](roadmap.md).
 - **Writing commands in Discuss and Plan:** should a scratch worktree let them run tests and builds that write? It would need your approval of invariant 2's wording and an ADR (roadmap row 42, M4).
 - **Your own MCP servers:** should Lokkit's sessions offer an opt-in allowlist of them (row 43, M5)?
 - **Packaging the relay:** keep Electron's RunAsNode fuse on, or give the relay its own runtime (row 45, M6)?
-- **Run 1's findings** F1–F10 ([live-session checklist](checklists/live-sessions.md), §9.2) are waiting for your decision, and get roadmap rows once decided.
+- **Run 1's findings** F1–F10 ([live-session checklist](checklists/live-sessions.md), §9.2) were settled on 2026-12-10. F1, F3–F5 and F7–F9 are fixed and re-checked in §9.4 (F4 by unit tests only), and F6 is recorded in the traps. Two stay open: keeping keys typed during Switch to Plan (F2, roadmap row 47, M4) and the terminal's light-mode colours (F10, row 44, M5).
 
 **Accepted with the 2026-12-08 approval:**
 

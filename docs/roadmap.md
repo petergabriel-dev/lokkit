@@ -116,13 +116,13 @@ Decided by the user on 2026-12-09 unless marked otherwise.
 - **Settles:** rows 15–16 and 34.
 - **Invariants covered:** 1, 7 and 9.
 - **Result (2026-12-10):**
-  - Rows 15 and 16 are Decided ([ADR-0014][adr14]); row 34 is Verified (M11). New rows 40 and 41 are Verified, and rows 42–46 are open in later milestones.
+  - Rows 15 and 16 are Decided ([ADR-0014][adr14]); row 34 is Verified (M11). New rows 40 and 41 are Verified, and rows 42–47 are open in later milestones; row 47 came from the findings.
   - Built beyond the first scope, as the M3 plan decided: several plans per project with one draft per thread, threads that save and resume, notes, three columns (threads, terminal, plans and notes) in place of M2's tabs, and re-link for a moved project ([ADR-0006][adr6], [ADR-0015][adr15]). Invariant 1 now names clearing, restoring and notes (user, 2026-12-10).
   - The task tracker, with ticks, waits for M4: the pane shows each plan's tasks count and text.
-  - Code: `src/mcp/` (the relay), and `channel.ts`, `store.ts`, `tools.ts`, `plans.ts`, `ThreadList.tsx` and `PlansPane.tsx` in `src/app/`, with 160 tests in `npm test`.
+  - Code: `src/mcp/` (the relay), and `channel.ts`, `store.ts`, `tools.ts`, `plans.ts`, `ThreadList.tsx` and `PlansPane.tsx` in `src/app/`, with 172 tests in `npm test` after the findings follow-up.
   - Evidence: the [live-session checklist][live], run 1 of §9.1 and §9.2 on 2026-12-10, with Claude Code 2.1.341 and Codex 0.175.0. In §9.1 you started every session and ran M1–M7, and Claude ran M8–M15 at your request. In §9.2 Claude ran every step through computer use, at your request. Every step passed or has a recorded verdict. Inconclusive: Codex never issued the store-write probe (M7, L2); its sandbox alone denies it.
   - Saving identical text again changed nothing (P3).
-  - Findings F1–F10 (§9.2) are waiting for your decision; none failed a step.
+  - Findings F1–F10 (§9.2), none of which failed a step, were settled on 2026-12-10. F1, F3, F5, F7, F8 and F9 are fixed and re-checked live (§9.4, run 1), and F4 is fixed and unit-tested only. F6 is recorded in [traps](engineering/traps.md). F2 moved to row 47 (M4) and F10 to row 44 (M5).
 
 ### M4 — Build loop, one Build per project
 
@@ -165,7 +165,7 @@ Decided by the user on 2026-12-09 unless marked otherwise.
 
 ## Deferred to verify
 
-Status is Open, Verified, Failed (superseding ADR), Decided or Recorded (observed; nothing to decide). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day. M3 settled rows 15, 16 and 34, and added rows 40–46, on 2026-12-10; its step names point into §9 of the live-session checklist.
+Status is Open, Verified, Failed (superseding ADR), Decided or Recorded (observed; nothing to decide). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day. M3 settled rows 15, 16 and 34, and added rows 40–46, on 2026-12-10; its step names point into §9 of the live-session checklist. M3's findings added row 47 the same day.
 
 | # | Item | Source | Milestone | Status |
 |---|---|---|---|---|
