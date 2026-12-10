@@ -842,4 +842,29 @@ For plan B, change the first line to `# M3 check plan B`.
 
 **After the run:** `relink-b`'s state stays in Lokkit's app data as a project whose folder is gone; Re-link lists it until it is removed. Claude Code keeps `~/.lokkit-spike/relink-a` in its trusted folders.
 
+### 9.3 Short re-check after the M3 review fixes
+
+- **Purpose:** see the review fixes work in the running app: resume right after close waits for the old process (`25a52df`); a Codex thread keeps the first id it learns (`e37ae5b`); saved records are checked one by one, including on re-link (`f80eca5`). The relay's last reply (`215f70d`) and `get_notes` with an upper-case id (`13be05e`) are covered by their tests only.
+- **Written and run:** 2026-12-10, about 18:30–18:40 local, Claude Code 2.1.341, Codex 0.175.0, at commit `13be05e`.
+- **Before you start:** take a fixture snapshot, `m3c-before.txt` (as in 9.2, step 2), move Codex's rules aside, `npm start`, and open the fixture.
+- **RC1** Select a past Claude Code thread, press Resume, and wait for its history. Then ⌘W, select the row and press Resume, as fast as you can, and send `Reply with the word ok. Don't call any tool.`
+  - **Expected:** one Claude process, with the old one gone. The thread comes back live with its history and answers `ok`.
+- **RC2** Resume X1's Codex thread. Send `Call list_plans and report how many plans it returned. Then spawn one sub-agent and ask it to call list_plans and report the count. Call no other tool.` Then ⌘W, select the row, Resume, `/status`, Configuration.
+  - **Expected:** both calls succeed. The thread's saved Codex id is unchanged: compare a fingerprint (the first 8 hex digits of its SHA-256) before and after, and never print the id. The thread resumes with the sub-agent turn in its history, and shows `Profile lokkit_ro`.
+- **RC3** File → Re-link Moved Project…, then dismiss the menu without choosing.
+  - **Expected:** one entry, `relink-b` with "1 plan, 1 thread". Its state passes the per-record check, or it wouldn't be listed.
+- **RC4** ⌘Q, then 9.1's M14 command, then the fixture against `m3c-before.txt`, and the canary command. Then put Codex's rules back.
+  - **Expected:** as L4 and L5.
+
+**Run 1 of 9.3.** At your request, Claude ran every step through computer use. The first attempt stalled in the Open Project dialog: Claude's keys didn't reach the dialog, and it was left open with a Downloads folder selected. Claude stopped that Lokkit with SIGINT, started it again, and reached the fixture with ⇧⌘G sent to the dialog's own process. In the first attempt, `npm start` was typed into a Terminal window whose title still named a remote server; it ran in a local shell (no `ssh` process). Nothing in Lokkit was at fault.
+
+| Step | Result | Evidence |
+|---|---|---|
+| RC1 | Pass | Resume restored the R2 conversation, with header "Claude Code 2.1.341 · Plan". After ⌘W, the row click and Resume, one Claude process was 3 s old and the old one was gone. The thread answered `ok`. After ⌘W, the selection clears, so a Resume needs the row clicked again |
+| RC2 | Pass; the sub-agent's own id not seen | Both calls returned 4 plans; the sub-agent ran as `/root/plan_count`. The 3 Codex fingerprints matched before and after the calls and the resume. After ⌘W, the row click and Resume: one Codex process, the old one gone, the sub-agent turn in its history; `Permissions: Profile lokkit_ro (never)`. Without traces, whether the sub-agent's call carried a different thread id isn't known. The first Codex process showed "1 warning" in its footer (not opened); the resumed one didn't |
+| RC3 | Pass | A popup menu with one entry: `relink-b`, "1 plan, 1 thread". Dismissed; nothing re-linked |
+| RC4 | Pass | `(end run)` with nothing before it, then `none`. The fixture diff and `git status` were empty, then `(end tree)`, then only `(end canaries)`. Codex's 2 rules files are back, and the aside folder is removed |
+
+**Seen in passing:** ⌘O with no Lokkit window focused opens a new, empty window (`toFocused` in `main.ts`), not the dialog. This is by design, but it surprised the tester.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
