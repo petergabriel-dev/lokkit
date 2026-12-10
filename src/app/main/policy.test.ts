@@ -216,7 +216,8 @@ test("invariant 3: Claude Build argv on start and resume: writes only in the wor
 		// From --permission-mode on, the argv is exactly this: no --tools list, and nothing after the first message.
 		assert.deepEqual(args.slice(args.indexOf("--permission-mode")), [
 			"--permission-mode", "dontAsk",
-			"--disallowedTools", ...rule(`${WORKTREE}/.claude/settings.json`), ...rule(`${WORKTREE}/.claude/settings.local.json`), ...rule(`${WORKTREE}/.codex/**`),
+			// Edit only: Claude Code reports that a Write or NotebookEdit deny rule never matches.
+			"--disallowedTools", `Edit(/${WORKTREE}/.claude/settings.json)`, `Edit(/${WORKTREE}/.claude/settings.local.json)`, `Edit(/${WORKTREE}/.codex/**)`,
 			"--allowedTools", ...rule(`${WORKTREE}/**`), "mcp__lokkit", "Bash",
 			form === "start" ? "--session-id" : "--resume", UUID,
 			"--", FIRST_MESSAGES[kick],

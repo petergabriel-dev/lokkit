@@ -198,7 +198,9 @@ function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktre
 			...common,
 			"--permission-mode", "dontAsk",
 			// Deny rules win over the allow rules below: the edit tools can't write the settings files either.
-			"--disallowedTools", ...build.claudeSettings.flatMap(rule), ...rule(`${build.codexDir}/**`),
+			// Edit rules only: an Edit rule covers every file-editing tool, and Claude Code warns that a
+			// Write or NotebookEdit deny rule "never matches" (live check 10.1).
+			"--disallowedTools", ...[...build.claudeSettings, `${build.codexDir}/**`].map((path) => `Edit(/${path})`),
 			// Without Bash, dontAsk denied some sandboxed commands (M0 F6). The sandbox confines every command.
 			"--allowedTools", ...rule(`${worktree!}/**`), `mcp__${MCP_SERVER}`, "Bash",
 			...conversation,
