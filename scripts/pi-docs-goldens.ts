@@ -16,7 +16,7 @@
 // Re-run it after pi-extensions updates (see docs/engineering/dev-workflow.md).
 
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -41,9 +41,16 @@ function readOrNull(path: string): string | null {
 	return existsSync(path) ? readFileSync(path, "utf-8") : null;
 }
 
+/** Through a temp file and a rename, so a failed write never leaves a fixture half written (review F14). */
 function write(path: string, content: string): void {
 	mkdirSync(dirname(path), { recursive: true });
-	writeFileSync(path, content);
+	const temp = `${path}.${process.pid}.tmp`;
+	try {
+		writeFileSync(temp, content, { flag: "wx" });
+		renameSync(temp, path);
+	} finally {
+		rmSync(temp, { force: true });
+	}
 }
 
 function git(dir: string, ...args: string[]): string {

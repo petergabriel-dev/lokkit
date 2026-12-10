@@ -15,6 +15,8 @@ import {
 	MANIFEST_KIND,
 	MANIFEST_VERSION,
 	SPOKE_FILES,
+	SPOKE_MARKER_END,
+	SPOKE_MARKER_START,
 	initFiles,
 	isAdrFile,
 	mergePointerBlock,
@@ -42,7 +44,10 @@ export interface CheckResult {
 }
 
 export interface UpdateResult {
-	/** Set when the repository isn't initialized; nothing was written. */
+	/**
+	 * The repository isn't initialized, and nothing was written; or a pointer file's markers
+	 * can't be merged safely, and that file was left alone.
+	 */
 	errors: Finding[];
 	written: string[];
 	unchanged: string[];
@@ -130,7 +135,9 @@ export async function update(cwd: string): Promise<UpdateResult> {
 		result.written.push(INDEX_PATH);
 	}
 	for (const spoke of SPOKE_FILES) {
-		if (await writePointerBlock(cwd, spoke)) result.written.push(spoke);
+		const problem = pointerMarkerProblem(await readOrNull(join(cwd, spoke)));
+		if (problem) result.errors.push({ path: spoke, message: `Left unchanged: ${problem}` });
+		else if (await writePointerBlock(cwd, spoke)) result.written.push(spoke);
 		else result.unchanged.push(spoke);
 	}
 	return result;
@@ -164,6 +171,10 @@ export async function check(cwd: string): Promise<CheckResult> {
 	if (index === null) errors.push({ path: INDEX_PATH, message: "Missing; run lokkit docs update" });
 	else if (index !== renderDecisionIndex(adrs)) errors.push({ path: INDEX_PATH, message: "Stale; run lokkit docs update" });
 
+	for (const spoke of SPOKE_FILES) {
+		const problem = pointerMarkerProblem(await readOrNull(join(cwd, spoke)));
+		if (problem) errors.push({ path: spoke, message: problem });
+	}
 	for (const spoke of await stalePointerBlocks(cwd)) {
 		errors.push({ path: spoke, message: "Pointer block missing or stale; run lokkit docs update" });
 	}
@@ -230,19 +241,41 @@ async function readAdrs(cwd: string): Promise<AdrEntry[]> {
 	return entries;
 }
 
-/** AGENTS.md / CLAUDE.md whose pointer block is missing or differs. */
+/**
+ * Why the file's pointer markers can't be merged safely, or null. With a start marker and no end
+ * after it, the merge appends a block; the next merge then replaces everything from the stray start
+ * to the new end, the user's text included (review F9). The ported merge stays as pi-docs has it
+ * (ADR-0010), so these files are refused instead.
+ */
+function pointerMarkerProblem(content: string | null): string | null {
+	if (content === null) return null;
+	if (content.split(SPOKE_MARKER_START).length > 2) {
+		return "More than one pointer start marker; keep one pointer block, then run lokkit docs update";
+	}
+	const start = content.indexOf(SPOKE_MARKER_START);
+	if (start !== -1 && content.indexOf(SPOKE_MARKER_END, start + SPOKE_MARKER_START.length) === -1) {
+		return "Pointer start marker with no end marker after it; fix the markers by hand, then run lokkit docs update";
+	}
+	return null;
+}
+
+/** AGENTS.md / CLAUDE.md whose pointer block is missing or differs. Files with marker problems aren't listed. */
 async function stalePointerBlocks(cwd: string): Promise<string[]> {
 	const stale: string[] = [];
 	for (const spoke of SPOKE_FILES) {
 		const existing = await readOrNull(join(cwd, spoke));
-		if (mergePointerBlock(existing) !== existing) stale.push(spoke);
+		if (!pointerMarkerProblem(existing) && mergePointerBlock(existing) !== existing) stale.push(spoke);
 	}
 	return stale;
 }
 
-/** Merges the pointer block into the file's current content. Returns whether it wrote. */
+/**
+ * Merges the pointer block into the file's current content. Returns whether it wrote. Never writes
+ * a file with marker problems: check and update report those.
+ */
 async function writePointerBlock(cwd: string, spoke: string): Promise<boolean> {
 	const existing = await readOrNull(join(cwd, spoke));
+	if (pointerMarkerProblem(existing)) return false;
 	const next = mergePointerBlock(existing);
 	if (next === existing) return false;
 	await writeAtomic(cwd, spoke, next);

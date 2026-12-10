@@ -107,6 +107,50 @@ test("update rebuilds stale files, keeps hand-written text, then writes nothing"
 	assert.deepEqual(snapshot(root), before);
 });
 
+test("a pointer file with a stray or extra start marker is reported and never written", async (t) => {
+	const root = await initialized(t);
+	// The reviewer's case (F9): a merge appends a block, and the next one would delete "my own notes".
+	const orphan = `top\n${SPOKE_MARKER_START}\nmy own notes\n`;
+	const twice = `${pointerBlock()}\nmine\n${pointerBlock()}`;
+	put(root, "AGENTS.md", orphan);
+	put(root, "CLAUDE.md", twice);
+	const before = snapshot(root);
+
+	const checked = await check(root);
+	assert.deepEqual(checked.errors, [
+		{ path: "AGENTS.md", message: "Pointer start marker with no end marker after it; fix the markers by hand, then run lokkit docs update" },
+		{ path: "CLAUDE.md", message: "More than one pointer start marker; keep one pointer block, then run lokkit docs update" },
+	]);
+	for (let run = 0; run < 2; run++) {
+		const result = await update(root);
+		assert.deepEqual(result.errors.map((e) => e.path), ["AGENTS.md", "CLAUDE.md"]);
+		assert.match(result.errors[0]!.message, /^Left unchanged: Pointer start marker with no end marker/);
+		assert.deepEqual(result.written, []);
+	}
+	assert.deepEqual(await planInit(root).then((plan) => plan.pointerBlocks), []);
+	await applyInit(root, await planInit(root));
+	assert.deepEqual(snapshot(root), before, "nothing was written");
+	assert.equal(read(root, "AGENTS.md"), orphan);
+
+	// A file that gains a stray marker between planning and applying init isn't written either.
+	put(root, "AGENTS.md", "top\n");
+	const plan = await planInit(root);
+	assert.deepEqual(plan.pointerBlocks, ["AGENTS.md"]);
+	put(root, "AGENTS.md", orphan);
+	assert.deepEqual((await applyInit(root, plan)).pointerBlocks, []);
+	assert.equal(read(root, "AGENTS.md"), orphan);
+
+	// Fixed by hand, the file updates as usual and keeps the user's text.
+	put(root, "AGENTS.md", "top\nmy own notes\n");
+	assert.deepEqual((await update(root)).written, ["AGENTS.md"]);
+	assert.equal(read(root, "AGENTS.md"), `top\nmy own notes\n\n${pointerBlock()}`);
+	// An end marker alone is harmless: the merge appends a block and later replaces only that block.
+	put(root, "AGENTS.md", `a\n${SPOKE_MARKER_END}\nb\n`);
+	await update(root);
+	await update(root);
+	assert.equal(read(root, "AGENTS.md"), `a\n${SPOKE_MARKER_END}\nb\n\n${pointerBlock()}`);
+});
+
 test("update on a repository that isn't initialized writes nothing", async (t) => {
 	const root = tempRepo(t);
 	put(root, "AGENTS.md", "Hand-written\n");
