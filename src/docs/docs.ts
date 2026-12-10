@@ -102,6 +102,7 @@ export async function applyInit(cwd: string, plan: InitPlan): Promise<InitResult
 	const result: InitResult = { created: [], skipped: [...plan.skip], pointerBlocks: [] };
 	for (const file of plan.create) {
 		const target = join(cwd, file.path);
+		await refuseOutside(cwd, file.path);
 		await mkdir(dirname(target), { recursive: true });
 		try {
 			// "wx" fails if the path exists, dangling symlinks included: never overwrite.
@@ -130,6 +131,7 @@ export async function update(cwd: string): Promise<UpdateResult> {
 	if ((await readOrNull(join(cwd, INDEX_PATH))) === index) {
 		result.unchanged.push(INDEX_PATH);
 	} else {
+		await refuseOutside(cwd, INDEX_PATH);
 		await mkdir(join(cwd, DECISIONS_PATH), { recursive: true });
 		await writeAtomic(cwd, INDEX_PATH, index);
 		result.written.push(INDEX_PATH);
@@ -285,10 +287,11 @@ async function writePointerBlock(cwd: string, spoke: string): Promise<boolean> {
 /**
  * Writes through a temp file in the same folder, then renames, so a failed write
  * never truncates the file. An existing symlink is written through (kept as a
- * link) if it resolves inside the repository; otherwise the write is refused.
- * ponytail: a symlinked parent folder isn't checked; only the file itself.
+ * link) if it resolves inside the repository; otherwise the write is refused,
+ * and so is a file whose folder resolves outside it.
  */
 async function writeAtomic(cwd: string, path: string, content: string): Promise<void> {
+	await refuseOutside(cwd, path);
 	let target = join(cwd, path);
 	const linkStat = await lstat(target).catch(() => null);
 	if (linkStat?.isSymbolicLink()) {
@@ -304,6 +307,22 @@ async function writeAtomic(cwd: string, path: string, content: string): Promise<
 	} catch (error) {
 		await rm(temp, { force: true }).catch(() => {});
 		throw new DocsWriteError(path, errorCode(error));
+	}
+}
+
+/**
+ * Refuses, with EOUTSIDE, a file whose folder isn't inside the repository's real path: one reached
+ * through a symlinked folder that leads elsewhere. Call it before any mkdir or write. A Build's
+ * worktree holds what an agent wrote, and Lokkit's own writes there run outside every sandbox
+ * (invariant 3). For a folder that doesn't exist yet, the nearest existing one above it decides.
+ */
+async function refuseOutside(cwd: string, path: string): Promise<void> {
+	const root = await realpath(cwd);
+	for (let folder = dirname(join(cwd, path)); ; folder = dirname(folder)) {
+		const resolved = await realpath(folder).catch(() => null);
+		if (resolved === root || resolved?.startsWith(root + sep)) return;
+		// Resolved elsewhere, a link that leads nowhere, or the top of the disk: not the repository's.
+		if (resolved !== null || (await lstat(folder).catch(() => null)) || dirname(folder) === folder) throw new DocsWriteError(path, "EOUTSIDE");
 	}
 }
 

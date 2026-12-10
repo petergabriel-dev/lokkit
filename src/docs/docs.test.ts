@@ -264,3 +264,61 @@ test("update refuses a symlink that leads outside the repository", async (t) => 
 	});
 	assert.equal(read(outside, "AGENTS.md"), "outside\n");
 });
+
+test("invariant 3: update and init refuse a symlinked parent folder that leads outside the repository", async (t) => {
+	const refused = (path: string) => (error: unknown) => {
+		assert.ok(error instanceof DocsWriteError);
+		assert.equal(error.code, "EOUTSIDE");
+		assert.equal(error.path, path);
+		return true;
+	};
+
+	// update: docs/engineering/decisions is a link to a folder outside, holding a new ADR.
+	const root = await initialized(t);
+	const outside = tempRepo(t);
+	put(outside, "ADR-0001-first.md", adr("ADR-0001"));
+	put(outside, "ADR-0002-second.md", adr("ADR-0002"));
+	rmSync(join(root, "docs/engineering/decisions"), { recursive: true });
+	symlinkSync(outside, join(root, "docs/engineering/decisions"));
+	const before = snapshot(outside);
+	await assert.rejects(update(root), refused(INDEX));
+	assert.deepEqual(snapshot(outside), before, "nothing is created or changed outside");
+	assert.deepEqual(readdirSync(outside).sort(), ["ADR-0001-first.md", "ADR-0002-second.md"]);
+
+	// The same with a link higher up, and no index outside yet for update to compare with.
+	const higher = await initialized(t);
+	const elsewhere = tempRepo(t);
+	put(elsewhere, "manifest.json", read(higher, MANIFEST));
+	rmSync(join(higher, "docs/engineering"), { recursive: true });
+	symlinkSync(elsewhere, join(higher, "docs/engineering"));
+	await assert.rejects(update(higher), refused(INDEX));
+	assert.deepEqual(readdirSync(elsewhere), ["manifest.json"], "no decisions folder is made outside");
+
+	// init: docs is a link to an empty folder outside. No folder and no file appears there.
+	const fresh = tempRepo(t);
+	const empty = tempRepo(t);
+	symlinkSync(empty, join(fresh, "docs"));
+	const plan = await planInit(fresh);
+	await assert.rejects(applyInit(fresh, plan), refused(plan.create[0].path));
+	assert.deepEqual(readdirSync(empty), []);
+	assert.deepEqual(readdirSync(fresh), ["docs"]);
+
+	// A link that leads nowhere is refused too, and nothing is made where it points.
+	const dangling = tempRepo(t);
+	const nowhere = join(tempRepo(t), "missing");
+	symlinkSync(nowhere, join(dangling, "docs"));
+	await assert.rejects(applyInit(dangling, await planInit(dangling)), (error: unknown) => error instanceof DocsWriteError && error.code === "EOUTSIDE");
+	assert.throws(() => statSync(nowhere), /ENOENT/);
+
+	// A link that stays inside the repository still works, and so does a repository opened through a link.
+	const inside = tempRepo(t);
+	mkdirSync(join(inside, "real-docs"));
+	symlinkSync("real-docs", join(inside, "docs"));
+	await applyInit(inside, await planInit(inside));
+	assert.deepEqual((await check(inside)).errors, []);
+	const alias = join(tempRepo(t), "alias");
+	symlinkSync(inside, alias);
+	put(inside, "real-docs/engineering/decisions/ADR-0001-first.md", adr("ADR-0001"));
+	assert.deepEqual((await update(alias)).written, [INDEX]);
+	assert.match(read(inside, "real-docs/engineering/decisions/README.md"), /ADR-0001/);
+});
