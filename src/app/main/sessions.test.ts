@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -45,7 +45,12 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	const owners = new Map<string, number>();
 	const sessions = new Sessions({
 		prompts: PROMPTS,
-		env: { PATH: "/usr/bin:/bin", HOME: process.env.HOME, LOKKIT_CLAUDE_BIN: join(dir, "claude"), LOKKIT_CODEX_BIN: join(dir, "codex"), ...envExtra },
+		// Empty config folders, so the user's own settings and rules never decide a test.
+		env: {
+			PATH: "/usr/bin:/bin", HOME: process.env.HOME, CLAUDE_CONFIG_DIR: join(dir, "claude-config"), CODEX_HOME: join(dir, "codex-home"),
+			LOKKIT_CLAUDE_BIN: join(dir, "claude"), LOKKIT_CODEX_BIN: join(dir, "codex"), ...envExtra,
+		},
+		system: { claudeManaged: join(dir, "managed"), claudeMdm: join(dir, "mdm.plist"), codexSystem: join(dir, "etc-codex") },
 		events: {
 			data: (owner, id, data) => {
 				owners.set(id, owner);
@@ -173,6 +178,36 @@ test("a missing CLI or a temp project fails with a message and launches nothing"
 	assert.equal(temp.ok, false);
 	assert.match(!temp.ok ? temp.error : "", /temporary folder/);
 	assert.equal(sessions.size, 0);
+});
+
+test("invariant 2: user excludedCommands or a Codex rules file refuses the launch, and nothing starts", async (t) => {
+	const { dir, sessions, output } = setup(t);
+	const settings = join(dir, "claude-config", "settings.json");
+	mkdirSync(join(dir, "claude-config"));
+	writeFileSync(settings, JSON.stringify({ sandbox: { excludedCommands: ["touch"] } }));
+	const claude = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.equal(claude.ok, false);
+	if (!claude.ok) assert.match(claude.error, /settings\.json lists sandbox\.excludedCommands/);
+	writeFileSync(settings, "{ not json");
+	const invalid = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.equal(invalid.ok, false);
+	if (!invalid.ok) assert.match(invalid.error, /isn't valid JSON/);
+
+	const rules = join(dir, "codex-home", "rules");
+	mkdirSync(rules, { recursive: true });
+	writeFileSync(join(dir, "servers.json"), "[]");
+	writeFileSync(join(rules, "default.rules"), 'prefix_rule(pattern=["touch"])\n');
+	const codex = await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss", ...SIZE });
+	assert.equal(codex.ok, false);
+	if (!codex.ok) assert.match(codex.error, /default\.rules holds rules/);
+	assert.equal(sessions.size, 0);
+	assert.equal(output.size, 0, "no CLI was launched");
+
+	// The same launches start once the settings and rules are gone or empty.
+	writeFileSync(settings, JSON.stringify({ sandbox: { excludedCommands: [] } }));
+	writeFileSync(join(rules, "default.rules"), "# no rules\n\n");
+	assert.equal((await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE })).ok, true);
+	assert.equal((await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss", ...SIZE })).ok, true);
 });
 
 test("closing a window or quitting ends its sessions and refuses new ones", async (t) => {

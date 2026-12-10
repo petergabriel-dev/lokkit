@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-	buildLaunch, canSwitchToPlan, checkProject, childEnv, CLAUDE_READ_ONLY_TOOLS, CLAUDE_WRITE_TOOLS, CLIS, CODEX_DISABLED_FEATURES,
+	buildLaunch, canSwitchToPlan, checkEscapes, checkProject, childEnv, CLAUDE_READ_ONLY_TOOLS, CLAUDE_WRITE_TOOLS, CLIS, CODEX_DISABLED_FEATURES,
 	CODEX_RO_PROFILE_ARGS, CODEX_TUI_CLAIM, combinedPrompt, CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, MODES, parseCodexServers, parseInput,
-	parseResize, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt, tomlKey, windowOptions,
+	excludesCommands, hasContent, parseResize, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt, tomlKey, windowOptions,
 	type Cli, type Form, type LaunchInput, type Mode,
 } from "./policy.ts";
 
@@ -234,6 +234,123 @@ test("invariant 2: checkProject refuses temp folders, folders containing temp, a
 	if (!notDir.ok) assert.match(notDir.message, /isn't a folder/);
 	assert.equal(checkProject("/no/such/lokkit/folder").ok, false);
 	assert.equal(checkProject("relative/path").ok, false);
+});
+
+test("invariant 2: checkProject refuses a path that Claude's sandbox would read as a pattern", (t) => {
+	const scratch = mkdtempSync(join(tmpdir(), "lokkit-glob-"));
+	t.after(() => rmSync(scratch, { recursive: true, force: true }));
+	for (const name of ["a*b", "a?b", "a[b]", "a{b}", "[", "}"]) {
+		mkdirSync(join(scratch, name));
+		const r = checkProject(join(scratch, name));
+		assert.equal(r.ok, false, name);
+		if (!r.ok) assert.match(r.message, /reads as a pattern/, name);
+	}
+});
+
+// A temp layout for checkEscapes: a home with Claude and Codex config, system folders, and projects.
+function escapeLayout(t: { after(fn: () => unknown): void }) {
+	const root = mkdtempSync(join(tmpdir(), "lokkit-escapes-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const put = (path: string, text: string) => {
+		mkdirSync(join(path, ".."), { recursive: true });
+		writeFileSync(path, text);
+		return path;
+	};
+	const system = { claudeManaged: join(root, "managed"), claudeMdm: join(root, "mdm.plist"), codexSystem: join(root, "etc-codex") };
+	const env = { HOME: join(root, "home") };
+	const project = join(root, "outer", "repo", "app");
+	mkdirSync(join(root, "outer", "repo", ".git"), { recursive: true });
+	mkdirSync(project, { recursive: true });
+	const check = async (cli: Cli, where = project, extraEnv: Record<string, string> = {}) => {
+		try {
+			await checkEscapes(cli, where, { ...env, ...extraEnv }, system);
+			return "ok";
+		} catch (error) {
+			return (error as Error).message;
+		}
+	};
+	return { root, put, project, check };
+}
+
+test("invariant 2: Claude refuses while user or managed settings list sandbox.excludedCommands", async (t) => {
+	const { root, put, project, check } = escapeLayout(t);
+	assert.equal(await check("claude"), "ok");
+	const excluded = JSON.stringify({ sandbox: { excludedCommands: ["docker"] } });
+	// Project and local entries don't count under Lokkit's strict sandbox (checklist §4.7, P3).
+	put(join(project, ".claude", "settings.json"), excluded);
+	put(join(project, ".claude", "settings.local.json"), excluded);
+	assert.equal(await check("claude"), "ok");
+	for (const file of [
+		join(root, "home", ".claude", "settings.json"), join(root, "home", ".claude", "remote-settings.json"),
+		join(root, "managed", "managed-settings.json"), join(root, "managed", "managed-settings.d", "10-team.json"),
+	]) {
+		put(file, excluded);
+		assert.match(await check("claude"), /lists sandbox\.excludedCommands/, file);
+		put(file, JSON.stringify({ sandbox: { excludedCommands: [] }, permissions: {} }));
+		assert.equal(await check("claude"), "ok", file);
+	}
+	put(join(root, "config", "settings.json"), excluded);
+	assert.match(await check("claude", project, { CLAUDE_CONFIG_DIR: join(root, "config") }), /config\/settings\.json lists/);
+	put(join(root, "home", ".claude", "settings.json"), "{ // comments aren't JSON");
+	assert.match(await check("claude"), /isn't valid JSON/);
+	put(join(root, "home", ".claude", "settings.json"), "{}");
+	put(join(root, "mdm.plist"), "");
+	assert.match(await check("claude"), /manages in .*mdm\.plist/);
+});
+
+test("invariant 2: Codex refuses while any rules file it would load has content", async (t) => {
+	const { root, put, project, check } = escapeLayout(t);
+	assert.equal(await check("codex"), "ok");
+	// Codex treats a rule with no decision, or a computed one, as allow (codex execpolicy check, 2026-12-10).
+	const rule = 'd = "al" + "low"\nprefix_rule(pattern=["touch"], decision=d)\n';
+	for (const dir of [
+		join(root, "home", ".codex", "rules"), join(root, "etc-codex", "rules"),
+		join(project, ".codex", "rules"), join(root, "outer", "repo", ".codex", "rules"),
+	]) {
+		const file = put(join(dir, "x.rules"), rule);
+		assert.match(await check("codex"), /x\.rules holds rules/, dir);
+		put(file, "# only a comment\n\n   # another\n");
+		assert.equal(await check("codex"), "ok", dir);
+		rmSync(file);
+	}
+	put(join(root, "codexhome", "rules", "y.rules"), "prefix_rule(pattern=['ls'])");
+	assert.match(await check("codex", project, { CODEX_HOME: join(root, "codexhome") }), /y\.rules holds rules/);
+	// Above the folder that holds .git, Codex looks no further; without one, every folder up to / counts.
+	put(join(root, "outer", ".codex", "rules", "z.rules"), "prefix_rule(pattern=['ls'])");
+	assert.equal(await check("codex"), "ok");
+	rmSync(join(root, "outer", "repo", ".git"), { recursive: true });
+	assert.match(await check("codex"), /z\.rules holds rules/);
+	// Other files and Claude are unaffected.
+	assert.equal(await check("claude"), "ok");
+});
+
+test("invariant 2: a settings or rules location Lokkit can't read refuses the launch", async (t) => {
+	if (process.getuid?.() === 0) return t.skip("root reads everything");
+	const { root, put, check } = escapeLayout(t);
+	const settings = put(join(root, "home", ".claude", "settings.json"), "{}");
+	chmodSync(settings, 0o000);
+	const claude = await check("claude");
+	chmodSync(settings, 0o644);
+	assert.match(claude, /can't read .*settings\.json \(EACCES\)/);
+	const rules = join(root, "home", ".codex", "rules");
+	put(join(rules, "x.rules"), "");
+	chmodSync(rules, 0o000);
+	const codex = await check("codex");
+	chmodSync(rules, 0o755);
+	assert.match(codex, /can't read .*rules \(EACCES\)/);
+});
+
+test("excludesCommands and hasContent read settings and rules strictly", () => {
+	assert.equal(excludesCommands("f", "{}"), false);
+	assert.equal(excludesCommands("f", "null"), false);
+	assert.equal(excludesCommands("f", '{"sandbox":{"excludedCommands":[]}}'), false);
+	assert.equal(excludesCommands("f", '{"sandbox":{"excludedCommands":["git"]}}'), true);
+	assert.equal(excludesCommands("f", '{"sandbox":{"excludedCommands":"git"}}'), true, "any other value counts");
+	assert.throws(() => excludesCommands("f", ""), /isn't valid JSON/);
+	assert.equal(hasContent(""), false);
+	assert.equal(hasContent("# a\n  # b\n\n"), false);
+	assert.equal(hasContent("x = 1  # set"), true);
+	assert.equal(hasContent('"""\n# looks like a comment\n"""'), true);
 });
 
 test("the ported prompts carry no Pi tools, skills or paths", () => {

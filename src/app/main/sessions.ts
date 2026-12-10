@@ -7,8 +7,8 @@ import { promisify } from "node:util";
 import pty from "node-pty";
 import type { IPty } from "node-pty";
 import {
-	buildLaunch, canSwitchToPlan, checkProject, childEnv, EXPECTED_VERSIONS, launchPrompt, parseCodexServers, parseVersion, pickBin,
-	type Cli, type Form, type Mode, type Prompts, type SessionInfo, type SessionResult,
+	buildLaunch, canSwitchToPlan, checkEscapes, checkProject, childEnv, EXPECTED_VERSIONS, launchPrompt, parseCodexServers, parseVersion, pickBin,
+	type Cli, type Form, type Mode, type Prompts, type SessionInfo, type SessionResult, type SystemPaths,
 } from "./policy.ts";
 
 const run = promisify(execFile);
@@ -26,6 +26,8 @@ export interface SessionOptions {
 	events: SessionEvents;
 	/** How long a session gets to exit after SIGHUP before SIGKILL. */
 	killGraceMs?: number;
+	/** Claude's managed settings and Codex's system folder; tests replace them. */
+	system?: SystemPaths;
 }
 
 interface Session {
@@ -151,6 +153,8 @@ export class Sessions {
 		const checked = checkProject(session.project);
 		if (!checked.ok) throw new Error(checked.message);
 		if (checked.path !== session.project) throw new Error("The project folder moved or changed since it was opened. Open it again.");
+		// Every launch, a resume included: the user's settings may have changed since the last one.
+		await checkEscapes(session.cli, session.project, env, this.#options.system);
 		const codexServers = session.cli === "codex" ? await listCodexServers(session.bin, session.project, env) : undefined;
 		if (this.#quitting || this.#closedOwners.has(session.owner)) throw new Error("The window was closed.");
 		if (form === "resume" && this.#sessions.get(session.id) !== session) throw new Error("The session was closed.");

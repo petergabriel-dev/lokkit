@@ -4,9 +4,9 @@
 //
 // M2 builds Discuss and Plan only. Build flags arrive in M4, so no call here can produce them.
 import { realpathSync, statSync } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { delimiter, isAbsolute, join, sep } from "node:path";
+import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, dirname, isAbsolute, join, sep } from "node:path";
 
 export type Cli = "claude" | "codex";
 export type Mode = "discuss" | "plan";
@@ -248,6 +248,10 @@ export function checkProject(path: string): ProjectCheck {
 		return { ok: false, message: `Lokkit can't open ${path}: it doesn't exist or can't be read.` };
 	}
 	if (!statSync(real).isDirectory()) return { ok: false, message: `Lokkit can't open ${real}: it isn't a folder.` };
+	// Claude's sandbox reads these as a pattern in denyWrite, which might then miss the folder (review F8).
+	if (/[*?[\]{}]/.test(real)) {
+		return { ok: false, message: `Lokkit can't open ${real}: its path has *, ?, [, ], { or }, which Claude Code's sandbox reads as a pattern, so it might not protect the folder. Rename or move the folder.` };
+	}
 	for (const root of tempRoots()) {
 		if (isInside(real, root)) {
 			return { ok: false, message: `Lokkit can't open a project inside a temporary folder (${root}): Discuss and Plan sessions can write there. Choose another folder.` };
@@ -257,6 +261,123 @@ export function checkProject(path: string): ProjectCheck {
 		}
 	}
 	return { ok: true, path: real };
+}
+
+// --- settings that let commands leave the sandbox (invariant 2) ----------------------------------
+
+export interface SystemPaths {
+	/** Folder of Claude Code's managed-settings.json and managed-settings.d. */
+	claudeManaged: string;
+	/** Claude Code's MDM profile, a property list Lokkit can't read. */
+	claudeMdm: string;
+	/** Codex's system folder; its rules are in rules/. */
+	codexSystem: string;
+}
+
+export const SYSTEM_PATHS: Readonly<SystemPaths> = {
+	claudeManaged: process.platform === "darwin" ? "/Library/Application Support/ClaudeCode" : "/etc/claude-code",
+	claudeMdm: "/Library/Managed Preferences/com.anthropic.claudecode.plist",
+	codexSystem: "/etc/codex",
+};
+
+/**
+ * Throws a user-facing message when the user's or the system's own configuration would let a
+ * Discuss or Plan command run outside the sandbox (live-session checklist §4.7). A file that exists
+ * but can't be read or parsed refuses too.
+ * - Claude runs `sandbox.excludedCommands` from user and managed settings unsandboxed, and
+ *   --allowedTools Bash approves them. Project and local entries don't count under Lokkit's strict sandbox.
+ * - Codex runs a command that an allow rule matches outside lokkit_ro. A rule's decision defaults to
+ *   allow and can be computed, so any .rules file with content refuses.
+ */
+export async function checkEscapes(cli: Cli, project: string, env: Readonly<Record<string, string | undefined>>, system: Readonly<SystemPaths> = SYSTEM_PATHS): Promise<void> {
+	const home = env.HOME || homedir();
+	if (cli === "claude") {
+		// ponytail: the MDM profile is a property list, so its presence alone refuses. Upgrade: read it with plutil.
+		if (await exists(system.claudeMdm)) {
+			throw new Error(`Lokkit can't check the Claude Code settings your organization manages in ${system.claudeMdm}, so it won't start Claude Code.`);
+		}
+		const config = env.CLAUDE_CONFIG_DIR || join(home, ".claude");
+		const files = [
+			join(config, "settings.json"), join(config, "remote-settings.json"), join(system.claudeManaged, "managed-settings.json"),
+			...await listFiles(join(system.claudeManaged, "managed-settings.d"), ".json"),
+		];
+		for (const file of files) {
+			const text = await readIfPresent(file);
+			if (text !== undefined && excludesCommands(file, text)) {
+				throw new Error(`Lokkit won't start Claude Code while ${file} lists sandbox.excludedCommands: Claude Code runs those commands outside its sandbox, so Discuss and Plan could change your project. Remove the list to use Claude Code in Lokkit.`);
+			}
+		}
+		return;
+	}
+	const dirs = new Set([join(env.CODEX_HOME || join(home, ".codex"), "rules"), join(system.codexSystem, "rules")]);
+	for (const dir of await projectFolders(project)) dirs.add(join(dir, ".codex", "rules"));
+	for (const dir of dirs) {
+		for (const file of await listFiles(dir, ".rules")) {
+			const text = await readIfPresent(file);
+			if (text !== undefined && hasContent(text)) {
+				throw new Error(`Lokkit won't start Codex while ${file} holds rules: Codex runs commands that an allow rule matches outside its sandbox, so Discuss and Plan could change your project. Move the file out of ${dir} to use Codex in Lokkit.`);
+			}
+		}
+	}
+}
+
+/** True when settings text sets a non-empty sandbox.excludedCommands. Invalid JSON throws. */
+export function excludesCommands(file: string, text: string): boolean {
+	let settings: unknown;
+	try {
+		settings = JSON.parse(text);
+	} catch {
+		throw new Error(`Lokkit can't check ${file}: it isn't valid JSON. Fix it to start a session.`);
+	}
+	const list = (settings as { sandbox?: { excludedCommands?: unknown } } | null)?.sandbox?.excludedCommands;
+	return list !== undefined && list !== null && !(Array.isArray(list) && list.length === 0);
+}
+
+/** True when a Starlark file has anything besides comments and blank lines. */
+export function hasContent(text: string): boolean {
+	return text.split("\n").some((line) => line.replace(/#.*/, "").trim() !== "");
+}
+
+// The project and the folders above it, up to the first that holds .git (Codex's default project
+// root marker), or up to / when none does.
+async function projectFolders(project: string): Promise<string[]> {
+	const folders = [];
+	for (let dir = project; ; dir = dirname(dir)) {
+		folders.push(dir);
+		if (await exists(join(dir, ".git")) || dirname(dir) === dir) return folders;
+	}
+}
+
+const missing = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
+const unreadable = (path: string, error: unknown) => new Error(`Lokkit can't read ${path} (${(error as NodeJS.ErrnoException).code ?? "error"}), so it can't check it. Fix its permissions to start a session.`);
+
+async function exists(path: string): Promise<boolean> {
+	try {
+		await access(path);
+		return true;
+	} catch (error) {
+		if (missing(error)) return false;
+		return true; // there, but unreachable: treat as present (fail closed)
+	}
+}
+
+async function readIfPresent(file: string): Promise<string | undefined> {
+	try {
+		return await readFile(file, "utf8");
+	} catch (error) {
+		if (missing(error)) return undefined;
+		throw unreadable(file, error);
+	}
+}
+
+async function listFiles(dir: string, extension: string): Promise<string[]> {
+	try {
+		const entries = await readdir(dir, { withFileTypes: true });
+		return entries.filter((e) => e.name.endsWith(extension) && !e.isDirectory()).map((e) => join(dir, e.name)).sort();
+	} catch (error) {
+		if (missing(error)) return [];
+		throw unreadable(dir, error);
+	}
 }
 
 // --- window and renderer limits (invariants 7 and 10) ---------------------------------------------
