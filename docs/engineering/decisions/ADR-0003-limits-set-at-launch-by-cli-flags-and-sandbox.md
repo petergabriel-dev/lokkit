@@ -15,6 +15,7 @@ readWhen: launching an agent or changing its flags; changing what Discuss, Plan 
 - **Discuss and Plan:** the agent works read-only in the project's main checkout. Temp folders stay writable. Any read-only command runs without allow-lists or prompts. Commands that write into the project fail.
 - **Build:** the agent writes only inside its own worktree ([ADR-0004](ADR-0004-builds-run-in-their-own-worktree.md)) and temp folders. The user approved the temp exception on 2026-12-09 ([invariant 3](../invariants.md)).
 - **No escalation:** no mode lets an agent run outside its sandbox or ask to.
+- **Refusal where no flag helps** (M2 review fixes, 2026-12-10): when the user's or the system's own CLI configuration would let a Discuss or Plan command run outside the sandbox, and no launch flag turns it off, Lokkit doesn't start the session. It names the file and says what to change. Lokkit never edits that configuration.
 - Anything a CLI still asks permission for is answered by the user in the terminal.
 - **CLI updates** (user, 2026-12-09): Lokkit records the last verified version of each CLI and warns when the installed version differs. The user then re-runs the model-free check and a short session checklist (`spike/m0` until the app has its own). Since M2 (2026-12-10), that's §8 of the [live-session checklist][live], and `EXPECTED_VERSIONS` in `src/app/main/policy.ts` holds the verified versions.
 
@@ -83,14 +84,23 @@ M0 verified this on 2026-12-09 with Claude Code 2.1.340 and Codex 0.172.0, and r
 - **Codex, resume:** `buildLaunch` can build `codex resume` with the same limits, but Lokkit doesn't use it: a resumed thread ignores a new `-c developer_instructions` (row B). Codex · Discuss gets a combined prompt instead ([ADR-0012](ADR-0012-discuss-to-plan-by-resume-relaunch.md)).
 - **Codex, row 26:** `--disable multi_agent` stays, but the `collaboration` tools are still offered. `lokkit_ro` limits the agents they start ([ADR-0013](ADR-0013-codex-agent-tools-limited-by-sandbox.md)).
 
+**M2 review fixes (2026-12-10):** the code review found three ways around the limits above. Each was probed with Lokkit's exact launch, `scripts/probe-launch.ts` ([live-session checklist][live] §4.7), and each is closed by a check before every launch, a resume included (`#preflight` in `src/app/main/sessions.ts:181`).
+
+- **Codex allow rules (F1):** Codex runs a command that an `allow` rule in a `.rules` file matches outside `lokkit_ro`. P1 wrote a probe file into the fixture this way, with no prompt. No launch flag turns rules off: `-c ignore_rules=true` is an unknown field, and only `codex exec` has `--ignore-rules` (P2). So `checkEscapes` (`src/app/main/policy.ts:297`) refuses Codex while any `.rules` file has content other than comments. It checks `$CODEX_HOME/rules` (else `~/.codex/rules`), `/etc/codex/rules`, and `.codex/rules` in the project and each folder above it, up to the first that holds `.git`. Any content counts, because a rule's decision defaults to allow and can be computed. Live: RF2 (your rules folder) and RF9 (the project's) were refused.
+- **Claude `excludedCommands` (F2):** Claude merges `sandbox.excludedCommands` from other settings sources into Lokkit's `--settings`, runs those commands outside the sandbox, and `--allowedTools Bash` approves them. Under Lokkit's strict sandbox (`allowUnsandboxedCommands: false`), project and local entries don't count: P3 and RF4 were denied. User and managed entries do, by Claude 2.1.341's own account (P3). So `checkEscapes` refuses Claude while your user settings, `remote-settings.json` or the managed settings list `excludedCommands`, or a managed profile exists (`/Library/Managed Preferences/com.anthropic.claudecode.plist`, refused on presence because it isn't read). A settings file that isn't valid JSON refuses too. No live probe covers user settings, because it would mean editing yours; unit tests do.
+- **`--setting-sources user` was rejected:** it doesn't exclude user-level entries, and it drops the project's `CLAUDE.md` (P4 against P3b).
+- **`allowWrite` needs no check:** a project's `sandbox.filesystem.allowWrite` naming the project was denied: `denyWrite` wins (P3b).
+- **Glob characters (F8):** Claude's sandbox reads `*`, `?`, `[`, `]`, `{` and `}` in a `denyWrite` path as a pattern, which might then miss the folder. `checkProject` refuses such a path when the project is opened and again before each launch (`src/app/main/policy.ts:258`). Live: RF1.
+- **Processes a session leaves behind (F5):** closing a session also ends the processes that left the CLI's process group. They're found by descent, and by `LOKKIT_SESSION=<session id>`, which Lokkit puts in the CLI's environment and its processes inherit (`src/app/main/sessions.ts:206`, `:256-285`). Live: RF7. An orphan that escapes this keeps the CLI's sandbox, so it can't write the project either.
+
 ## To verify
 
 Milestones are in the [roadmap](../../roadmap.md). M0's verdicts:
 
-- Claude: do sandbox settings passed with `--settings` apply in an interactive session? **Verified** (row 1; CDb6, CP3, CBb1).
+- Claude: do sandbox settings passed with `--settings` apply in an interactive session? **Verified** (row 1; CDb6, CP3, CBb1). **Limit found in M2** (2026-12-10): they apply to every command that user or managed `sandbox.excludedCommands` don't exempt. Lokkit refuses those settings (F2; P3, RF4).
 - Claude: do `--tools` / `--disallowedTools` remove Edit, Write and NotebookEdit? **Verified**, subagents included (row 2; CDb4, CDb5, CP2).
-- Claude: does `allowUnsandboxedCommands: false` hold? **Verified** (row 3; CDb7, CB5).
-- Codex: do `workspace-write` writable roots also confine `apply_patch`? What are the exact config key names? **Verified**: no extra keys are needed (row 4; XB3, XB4).
+- Claude: does `allowUnsandboxedCommands: false` hold? **Verified** (row 3; CDb7, CB5). In M2 it also kept a project's `excludedCommands` sandboxed (P3, RF4).
+- Codex: do `workspace-write` writable roots also confine `apply_patch`? What are the exact config key names? **Verified**: no extra keys are needed (row 4; XB3, XB4). **Limit found in M2** (2026-12-10): no sandbox mode or profile confines a command that an `allow` rule matches. Lokkit refuses Codex while a rules file has content (F1; P1, RF2, RF9).
 - `pi-extensions` hooks stay out of Lokkit's sessions. **Verified, by another route:** `disableAllHooks` and `--disable hooks` turn off every hook source, so neither `--setting-sources` nor a separate `CODEX_HOME` is needed (row 5; 2.0, CD3, the canaries).
 
 Still open after M0, each scheduled in the roadmap. M2's verdicts (2026-12-10, [live-session checklist][live] §7) follow each question:
@@ -102,6 +112,7 @@ Still open after M0, each scheduled in the roadmap. M2's verdicts (2026-12-10, [
 - Codex: what remains of `codex_tui` (`set_thread_title`, and any tools the agent can't list) (F11). → M2, row 29. **Recorded:** `codex_tui` shows `disabled (0 tools)`, but the model sees a deferred `codex_tui` group, and `set_thread_title` renamed only the session's own thread (LXD2, LXD8, LXD9).
 - Codex: the "1 warning" shown at startup with the shared background server. → M2, row 30. **Recorded:** "Running without the shared background server: a command-line configuration override (-c, --enable, or --disable) requires embedded mode." It's informational: each Lokkit Codex session runs embedded (LXD3, AF4).
 - Added in M2: does Switch to Plan resume the conversation in Plan? Claude **Verified** (resume row A); Codex **Failed** (row B), with the fallback in [ADR-0012](ADR-0012-discuss-to-plan-by-resume-relaunch.md).
+- Added by the M2 review fixes (2026-12-10, [live-session checklist][live] §4.7–§4.8): do the Discuss and Plan limits hold against the CLIs' own escape routes? Codex allow rules **Failed** (P1), and the refusal is **Verified** (RF2, RF9). Claude's project `excludedCommands` and `allowWrite` **Verified** denied (P3, P3b, RF4). The user and managed `excludedCommands` refusal is unit-tested only. The glob refusal is **Verified** (RF1). After every probe, AF1 found no probe file in the fixture.
 
 If a check fails, record the new mechanism in a superseding ADR. The invariants don't change.
 
@@ -126,6 +137,7 @@ Docs:
 Code:
 
 - `spike/m0/launch.mjs` (dev-only spike, not shipped).
+- `scripts/probe-launch.ts` (dev-only, run by hand).
 - `src/app/main/policy.ts`
 - `src/app/main/sessions.ts`
 
@@ -138,6 +150,9 @@ Code:
 - Bad/risk: Discuss and Plan agents can read anything the user can read, and commands that write caches, builds or installs, including many test runs, fail in Plan.
 - Bad/risk: in Build, commands that write to home, such as package-manager caches, fail (CBb1, XB4).
 - Bad/risk: Lokkit sessions run without the user's MCP servers, Codex plugins, apps and memories, Claude in Chrome, and Claude's built-in tool plugins.
+- Bad/risk (M2 review fixes, 2026-12-10): Lokkit won't start Codex while any rules file has content, your own included. On the M2 test Mac, `~/.codex/rules` held allow rules, so Codex in Lokkit needs them moved first. Claude is refused while your user or managed settings list `excludedCommands`, and on any Mac with a managed Claude Code profile.
+- Bad/risk (M2 review fixes, 2026-12-10): the checks run before each launch, not during a session. A rules file or setting added while a session runs isn't checked until that session's next launch.
+- Bad/risk (M2 review fixes, 2026-12-10): macOS hides the environment of Apple's own programs, such as `/usr/bin/perl` and `/bin/sh`, from `ps`. So one that detaches and loses its parent outlives its session, still inside the CLI's sandbox (RF7, [traps](../traps.md)).
 - Bad/risk: Claude Code itself creates an empty `.claude/.cc-writes/` in the project during Discuss (F3). In `manual` mode it may ask about a read-only command, and its "don't ask again" writes the project's `.claude/settings.local.json` (F4). A "project unchanged" check can't rely on `git status` alone.
 - Bad/risk: some routes rest on behaviour that isn't documented:
   - `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` (the backup is a long-poll done signal);

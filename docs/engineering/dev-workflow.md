@@ -27,7 +27,8 @@ The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron 
 - **Choosing a CLI:** `LOKKIT_CLAUDE_BIN` and `LOKKIT_CODEX_BIN` replace the PATH lookup. A path that isn't an executable file gives the panel's failed state (live check AP11).
 - **DevTools:** View → Toggle Developer Tools (⌥⌘I). Lokkit refuses to start with `--inspect…` or `--remote-debugging-port`, and exits with code 1.
 - **Checking for a listener:** with sessions running, the AP6 command in the [live-session checklist](../checklists/live-sessions.md) lists Lokkit's pids, then should print only `(end lsof)`.
-- **Checking for leftover processes:** a few seconds after quitting, the AP10 command should print `none`: no Lokkit process and no session process is left.
+- **Checking for leftover processes:** a few seconds after quitting, the AP10 command should print `none`: no Lokkit process and no session process is left. For a process that detached from its session, use RF7 in the checklist.
+- **Checking SIGUSR1:** with Lokkit running, no session needed, run `kill -USR1 "$(pgrep -o -f node_modules/electron/dist/Electron.app)"`. The oldest match is the main process, which starts before its helpers. The AP6 command should then still print only `(end lsof)`. Before the fix, the signal opened `127.0.0.1:9229` (review F7). The test "invariant 7: main takes SIGUSR1" guards the listener.
 
 ### After a Claude Code or Codex update
 
@@ -36,7 +37,7 @@ The session panel warns when an installed CLI's version differs from `EXPECTED_V
 1. Follow §8 of the [live-session checklist](../checklists/live-sessions.md): the fixture, the preflight, the updated CLI's steps and the After checks, recorded as a dated run.
 2. Change `EXPECTED_VERSIONS` only after every step passes.
 
-- **§4.6's probe script isn't in the repository.** To re-run it, build Codex · Discuss's arguments with `buildLaunch`, change only `developer_instructions` to the neutral prompt, and start the result yourself in Terminal.
+- **Probing Lokkit's exact launch from Terminal:** `scripts/probe-launch.ts` prints a shell script that starts a CLI with `buildLaunch`'s arguments, swapping only the mode prompt for a neutral probe prompt. It asserts that nothing else differs. Usage is in the file's header and in §4.7 of the checklist. You run the script, so you start the session (invariant 6). Put probe rules and settings only in the fixture, then `setup --reset`.
 - **Evidence:** quote output verbatim, and leave out:
   - account emails and org names, including inside plugin ids. `/status` shows both, and the session id: record only "logged in: yes" and the model;
   - session and thread ids, including the resume ids the CLIs print on exit;

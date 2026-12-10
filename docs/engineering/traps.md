@@ -82,12 +82,37 @@
   - Test a profile without a model: `codex sandbox -c 'permissions.<name>={…}' -P <name> -C <dir> -- <command>`. An undefined `-P` name is an error, not a fallback.
 - **Source:** `spike/m0/CHECKLIST.md`, F14 and 2.4b; `spike/m0/launch.mjs:175`.
 
+### Codex runs a command an `allow` rule matches outside its sandbox
+
+- **What goes wrong:** a command that a `prefix_rule(…, decision="allow")` in a `.rules` file matches runs outside `lokkit_ro`, with no prompt. In a Discuss session, P1's `touch` wrote a file into the fixture this way (review F1).
+- **Why:** Codex reads rules from `$CODEX_HOME/rules` (else `~/.codex/rules`), `/etc/codex/rules`, and `.codex/rules` in the project and the folders above it. A rule's decision defaults to allow.
+- **What to do:**
+  - Don't look for a launch flag. `-c ignore_rules=true` stops Codex with "unknown configuration field", and only `codex exec` has `--ignore-rules` (P2).
+  - Lokkit refuses Codex while any of those rules files has content other than comments (`checkEscapes`, `src/app/main/policy.ts:297`).
+  - `codex execpolicy check --rules <file> <command…>` shows a rule's decision without a model.
+- **Source:** `docs/checklists/live-sessions.md`, P1, P2, RF2 and RF9 (Codex 0.175.0, 2026-12-10).
+
 ### `--strict-mcp-config` doesn't remove every Claude Code tool source
 
 - **What goes wrong:** with `--strict-mcp-config` and only Lokkit's server in `--mcp-config`, `/mcp` still listed Claude in Chrome and the built-in easel plugin's tool.
 - **Why:** strict MCP drops servers from config files and plugin-declared servers. It doesn't cover Chrome or tools that built-in plugins register at runtime.
 - **What to do:** add `--no-chrome`, and turn off such plugins with `enabledPlugins` in `--settings`.
 - **Source:** `spike/m0/CHECKLIST.md`, F5, CD2 and CDb1.
+
+### Claude Code adds other settings' sandbox lists to Lokkit's
+
+- **What goes wrong:** Lokkit's `--settings` isn't the only source of sandbox settings. A `sandbox.excludedCommands` list in user or managed settings runs those commands outside the sandbox, and Discuss and Plan's `--allowedTools Bash` approves them (review F2).
+- **What to do:**
+  - Lokkit refuses Claude while user, remote or managed settings list `excludedCommands` (`checkEscapes`, `src/app/main/policy.ts:297`).
+  - Project and local entries need no check: under `allowUnsandboxedCommands: false` they don't count (P3, RF4). A project's `allowWrite` loses to Lokkit's `denyWrite` (P3b).
+  - Don't pass `--setting-sources user`. It doesn't drop user entries, and it drops the project's `CLAUDE.md` (P4).
+- **Source:** Claude Code 2.1.341's own explanation, quoted in `docs/checklists/live-sessions.md`, P3; P3b, P4 and RF4 (2026-12-10).
+
+### Glob characters in a project path become a sandbox pattern
+
+- **What goes wrong:** Claude's sandbox reads `*`, `?`, `[`, `]`, `{` and `}` in a filesystem path as a pattern. Lokkit's `denyWrite: [<project>]` for a folder such as `glob[1]` might then miss the folder itself (review F8).
+- **What to do:** refuse such a path when the project is opened and before each launch (`checkProject`, `src/app/main/policy.ts:258`).
+- **Source:** `docs/checklists/live-sessions.md`, RF1.
 
 ### Claude Code moves a long MCP call to the background after 120 seconds
 
@@ -204,8 +229,20 @@
 ### Claude Code clears the screen when it resumes
 
 - **What goes wrong:** the `— switching to Plan —` line Lokkit writes before the relaunch doesn't stay on screen, because Claude Code redraws the conversation (finding R2). Codex's full-screen resume picker covered it the same way.
-- **What to do:** don't rely on a terminal line written before a relaunch. The tab and header show the mode. Decided on 2026-12-10: no code change.
+- **What to do:** don't rely on a terminal line written before a relaunch. The tab and header show the mode. Decided on 2026-12-10: no code change. Later that day the line was removed altogether (next trap).
 - **Source:** `docs/checklists/live-sessions.md`, §3.2 finding R2 and LXR1.
+
+### A line written into a running full-screen CLI lands inside it
+
+- **What goes wrong:** Lokkit wrote `— switching to Plan —` and a refused switch's reason into the terminal while Claude was running. Both were drawn at Claude's cursor, inside its input box, and one was still there two turns later (RF3, run 1).
+- **What to do:** while a CLI runs, write nothing into its terminal. Lokkit's own messages go in the panel header, an `aria-live` region. Terminal lines are only for a session whose CLI has ended: the ended and failed-switch lines (`src/app/renderer/SessionPanel.tsx:173`; `docs/design/components/SessionPanel.md`).
+- **Source:** `docs/checklists/live-sessions.md`, RF3 and RF6, runs 1 and 2 (commit 945a386).
+
+### Claude can't resume a conversation with no messages
+
+- **What goes wrong:** `claude --resume <uuid>` for a session that never got a message printed `No conversation found with session ID: <id>` and exited. So Switch to Plan before the first message would have ended Discuss and then failed (review F6).
+- **What to do:** refuse the switch until input with Enter has reached the CLI, and keep Discuss running (`src/app/main/sessions.ts:102`, `:130`). A Discuss session that ended before its first message can't switch.
+- **Source:** `docs/checklists/live-sessions.md`, P5 and RF3.
 
 ### Codex has no flag to name a thread at start
 
@@ -246,7 +283,7 @@
 
 - **What goes wrong:** xterm writes its font, cell size and colours into `<style>` elements at run time. Under `style-src 'self'`, the terminal rendered unstyled, with 8 CSP errors.
 - **What to do:** the CSP allows `'unsafe-inline'` for styles only, approved by the user on 2026-12-09. Scripts stay `'self'` and `connect-src` `'none'`, and a test pins `style-src` to exactly `'self' 'unsafe-inline'`.
-- **Source:** M2 task 5 (commit 7177816); `src/app/main/policy.ts:268`; `src/app/renderer/index.html:5`.
+- **Source:** M2 task 5 (commit 7177816); `src/app/main/policy.ts:394`; `src/app/renderer/index.html:5`.
 
 ### A sandboxed preload must be CommonJS
 
@@ -264,7 +301,13 @@
 
 - **What goes wrong:** Lokkit exits with code 1 when started with `--inspect…` or `--remote-debugging-port`, but Node has already opened the inspector port by then.
 - **What to do:** turn off Electron's `EnableNodeCliInspectArguments` fuse in the packaged build (M6).
-- **Source:** M2 task 3 (commit 8b224b8); `src/app/main/main.ts:262-264`.
+- **Source:** M2 task 3 (commit 8b224b8); `src/app/main/main.ts:264-268`.
+
+### SIGUSR1 opens Node's inspector, a network listener
+
+- **What goes wrong:** SIGUSR1 sent to Lokkit's main process opened Node's inspector on `127.0.0.1:9229`, which breaks [invariant 7](invariants.md) (review F7).
+- **What to do:** the main process listens for SIGUSR1 and does nothing (`src/app/main/main.ts:263`). With the listener installed, the signal no longer opened the port. The test "invariant 7: main takes SIGUSR1" guards it. M6's fuse turns off the inspector at build time.
+- **Source:** `lsof` on the built app before and after the fix, 2026-12-10 (commit 6d9afcd); [dev-workflow](dev-workflow.md), Checking SIGUSR1.
 
 ### `app.quit()` stalls after a cancelled quit
 
@@ -276,9 +319,15 @@
 
 - **What goes wrong:** with a terminal focused, xterm sent F6 to the CLI as `ESC[17~` and cancelled the event, so the menu's F6 (Focus Session Tabs) never fired.
 - **What to do:**
-  - For a key that must reach the menu from a terminal, have the `attachCustomKeyEventHandler` callback return false. xterm then leaves the key unhandled, and Electron passes it to the menu (`src/app/renderer/SessionPanel.tsx:104`).
+  - For a key that must reach the menu from a terminal, have the `attachCustomKeyEventHandler` callback return false. xterm then leaves the key unhandled, and Electron passes it to the menu (`src/app/renderer/SessionPanel.tsx:118`).
   - ⌘ shortcuts reached the menu without this: ⇧⌘[, ⇧⌘] and ⌘W.
 - **Source:** `docs/checklists/live-sessions.md`, AP5 and AP7.
+
+### xterm makes agent output's OSC 8 links clickable
+
+- **What goes wrong:** xterm 6 shows OSC 8 hyperlinks in terminal output as links. By default a click raises a native confirm dialog that opens the address (review F12), and the address comes from untrusted agent output ([invariant 10](invariants.md)).
+- **What to do:** give the terminal a `linkHandler` whose `activate` does nothing (`src/app/renderer/SessionPanel.tsx:110`). Claude prints OSC 8 links only when it believes the terminal supports them; `FORCE_HYPERLINK=1` makes it print them for a test.
+- **Source:** `docs/checklists/live-sessions.md`, RF5: click and ⌘-click did nothing.
 
 ### macOS's "Move focus to the menu bar" doesn't reach Lokkit
 
@@ -289,5 +338,18 @@
 ### A session's start can resolve before React re-renders
 
 - **What goes wrong:** a tab closed while its session was starting stayed on "starting…". The start resolved before React re-rendered, so the handler saw state from before the close.
-- **What to do:** track tabs closed while starting in a ref, which is checked synchronously (`src/app/renderer/App.tsx:38-39`).
+- **What to do:** track tabs closed while starting in a ref, which is checked synchronously (`src/app/renderer/App.tsx:38-40`).
 - **Source:** M2 task 5 (commit 7177816).
+
+### A session's processes can leave its process group, and its parent
+
+- **What goes wrong:** closing a session signalled the CLI's process group. A process that started its own group survived it. One whose parent then exited became an orphan (parent 1), which no walk down from the CLI finds. In RF7 run 1, an agent's `perl -MPOSIX -e 'setsid(); sleep 600' &` outlived its closed tab (review F5).
+- **What to do:**
+  - Each CLI gets `LOKKIT_SESSION=<session id>` in its environment, and its processes inherit it. On close, one `ps -A -E -ww` snapshot finds the processes below the CLI and those carrying the tag. Their groups get SIGHUP, then SIGKILL (`src/app/main/sessions.ts:206`, `:225`, `:256-285`). `killGroup` never signals group 0 or 1.
+  - The environments are matched in memory, never stored or logged.
+- **Limits:**
+  - macOS's `ps -E` doesn't show the environment of Apple's own programs, such as `/usr/bin/perl`, `/bin/sh` and `/bin/sleep`, even for the same user (0 of 400 checks). It does show `node`'s. So an Apple program that detaches and loses its parent isn't found.
+  - A command that clears its environment escapes too.
+  - Either way, the process keeps the CLI's sandbox, so it can't write the project.
+- **Testing:** detach with `setsid`, or node's `detached: true`, as RF7 does. A plain `nohup … &` run by Claude's Bash tool was already gone before close (RF7 run 2), most likely ended by Claude Code when the command returned.
+- **Source:** `docs/checklists/live-sessions.md`, RF7 runs 1–3 (commits 0fc3ce9 and be5d141).

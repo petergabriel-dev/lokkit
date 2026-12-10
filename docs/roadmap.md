@@ -96,6 +96,12 @@ Decided by the user on 2026-12-09 unless marked otherwise.
   - Fixed during the run: F6 from a focused terminal (AP5), a keyboard path to close a session, now ⌘W (AP7), and the Plan prompt's wording after a switch (R1).
   - Checked: no listener with sessions running (AP6), and no process left after quitting (AP10, AP11). Not measured: the 50 ms keystroke-echo target in the M2 plan.
   - New open rows: 34 (Codex's Command Center) and 35 (spawned agents in a Build worktree).
+- **Review fixes (2026-12-10),** before the branch merges:
+  - All 14 findings of the code review (F1–F14) are fixed, with 106 tests in `npm test`.
+  - Three gaps in the limits are closed by refusing the launch ([ADR-0003][adr3]): Codex allow rules (F1), Claude's user and managed `excludedCommands` (F2), and glob characters in a project path (F8).
+  - Switch to Plan is refused before the first message, and Discuss keeps running ([ADR-0012][adr12]). Closing a session also ends its processes that left the CLI's process group.
+  - The fixes were re-checked live: Terminal probes (§4.7 of the [live-session checklist][live]) and Lokkit itself (§4.8). Every step passes. RF3 and RF7 passed after fixes made during the check: Lokkit's messages moved to the header, and sessions got the `LOKKIT_SESSION` tag.
+  - New open rows: 36–38.
 
 ### M3 — Plan in Lokkit
 
@@ -145,13 +151,13 @@ Decided by the user on 2026-12-09 unless marked otherwise.
   - a clean install from the README;
   - the idle-memory measurement.
 - **You test it by:** working through the Overview's "Ready to switch when" list.
-- **Settles:** rows 20–24.
+- **Settles:** rows 20–24 and 36–38.
 - **Invariants covered:** all, through the full sandbox suite.
 - **Built in Lokkit** (see [Rules](#rules)).
 
 ## Deferred to verify
 
-Status is Open, Verified, Failed (superseding ADR), Decided or Recorded (observed; nothing to decide). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live].
+Status is Open, Verified, Failed (superseding ADR), Decided or Recorded (observed; nothing to decide). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–38 the same day.
 
 | # | Item | Source | Milestone | Status |
 |---|---|---|---|---|
@@ -190,6 +196,9 @@ Status is Open, Verified, Failed (superseding ADR), Decided or Recorded (observe
 | 33 | Codex: Switch to Plan resumes the conversation in Plan, with `lokkit_ro` (resume row B) | [ADR-0012][adr12] | M2 | Failed: resume ignores the new prompt (LXR3). Fallback passed: combined prompt, no Codex Switch to Plan (LXF1–LXF7) |
 | 34 | Codex's Command Center opens the folder's other threads from a Lokkit tab: do they keep `lokkit_ro`? | [traps](engineering/traps.md); live-session checklist AP5 | M3 | Open |
 | 35 | An agent spawned by a Build agent writes in the same worktree: is it a second writer ([invariant 5](engineering/invariants.md))? | [ADR-0013][adr13] | M4 | Open |
+| 36 | Turn off Electron's Node inspector fuse in the packaged build. Lokkit refuses `--inspect` only after Node has opened the port; SIGUSR1 is handled since the review fixes (F7) | [traps](engineering/traps.md) | M6 | Open |
+| 37 | End a session's detached orphans that macOS hides from `ps -E`: Apple's own programs, such as `/usr/bin/perl`. They keep the CLI's sandbox | [ADR-0003][adr3]; [traps](engineering/traps.md); live-session checklist RF7 | M6 | Open |
+| 38 | Read a managed Claude Code profile (`com.anthropic.claudecode.plist`) for `excludedCommands`, rather than refusing Claude whenever one exists | [ADR-0003][adr3]; `src/app/main/policy.ts:300` | M6 | Open |
 
 ## Later (not scheduled)
 

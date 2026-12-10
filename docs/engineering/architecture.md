@@ -47,16 +47,18 @@ renderer (sandboxed)          preload                 main process
                                                        policy.ts: buildLaunch, prompts
 ```
 
-1. **Open a project:** File → Open Project… (⌘O). The main process shows the folder dialog itself and checks the choice with `checkProject`, which refuses temp folders, folders that contain one, and anything that isn't a folder. Each window has one project. A second project opens in a new window, and a project that's already open has its window focused.
+1. **Open a project:** File → Open Project… (⌘O). The main process shows the folder dialog itself and checks the choice with `checkProject`, which refuses temp folders, folders that contain one, paths with `*`, `?`, `[`, `]`, `{` or `}`, and anything that isn't a folder. Each window has one project. A second project opens in a new window, and a project that's already open has its window focused.
 2. **Start a session:** File → New Session (⌘T, ⇧⌘T, or the "+" button) sends the command to the focused window, whose renderer calls `startSession`. The main process then:
    - resolves the real binary: `LOKKIT_CLAUDE_BIN` or `LOKKIT_CODEX_BIN`, else the first one on PATH outside cmux's shim folders (`pickBin`);
    - reads its `--version` and sends it with `EXPECTED_VERSIONS`, so the panel can warn;
    - for Codex, lists the configured MCP servers with `codex --disable plugins --disable apps mcp list --json`, and launches nothing if that fails;
-   - builds the arguments with `buildLaunch`, which carries the limits in [ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md), and spawns the CLI in node-pty in the project folder, with Electron's variables removed from its environment (`childEnv`).
-3. **Terminal I/O:** PTY output goes over IPC to the owner window's xterm. Keystrokes go back through `write`, at most 64 KiB per message.
-4. **Switch to Plan, Claude Code · Discuss only:** the main process sends SIGHUP to the session's process group (SIGKILL after 3 s) and waits for it to exit. Then it starts `claude --resume` with the same conversation id and the Plan prompt, so two processes never share a conversation (row A).
+   - runs the launch checks before every launch, a resume included (`#preflight`). The folder must pass `checkProject` again and resolve to the same path. Then `checkEscapes` refuses Claude while user or managed settings list `sandbox.excludedCommands`, and Codex while a `.rules` file has content ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md), M2 review fixes);
+   - refuses a launch begun before its window was reloaded or closed: each window has a generation number, bumped by both;
+   - builds the arguments with `buildLaunch`, which carries the limits in [ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md), and spawns the CLI in node-pty in the project folder. Electron's variables are removed from its environment (`childEnv`), and `LOKKIT_SESSION=<session id>` is added.
+3. **Terminal I/O:** PTY output goes over IPC to the owner window's xterm. Output for a session the page has closed, or seen exit, is dropped. Keystrokes go back through `write`, at most 64 KiB per message. While a CLI runs, Lokkit writes nothing into its terminal; its own messages go in the panel header.
+4. **Switch to Plan, Claude Code · Discuss only:** the main process runs the launch checks first, then ends the Discuss session as in step 6 and waits for it to exit. Then it starts `claude --resume` with the same conversation id and the Plan prompt, so two processes never share a conversation (row A). Before the first message, during another switch, or when a check fails, the switch is refused and Discuss keeps running ([ADR-0012](decisions/ADR-0012-discuss-to-plan-by-resume-relaunch.md)).
 5. **Codex · Discuss** gets one combined prompt: Discuss, then Plan when the user asks. Codex has no Switch to Plan, because `codex resume` keeps a thread's first prompt (row B, [traps](traps.md)).
-6. **Ending:** closing a tab (⌘W) or a window ends its sessions the same way. Quitting waits for every session to exit, then exits.
+6. **Ending:** closing a tab (⌘W) or a window ends its sessions. One `ps` snapshot finds the session's other processes: those below the CLI, and those carrying its `LOKKIT_SESSION` tag, orphans included. The CLI's process group and theirs get SIGHUP, SIGKILL for the CLI after 3 s, and SIGKILL for them all once it exits. Quitting waits for every session to exit, then exits. A detached orphan of Apple's own programs isn't found ([traps](traps.md)).
 
 Discuss and Plan launches are equally read-only: only the prompt differs (`launchPrompt` in `src/app/main/policy.ts`).
 
@@ -71,10 +73,10 @@ Discuss and Plan launches are equally read-only: only the prompt differs (`launc
 
 - **Agents to Lokkit's state:** only through the MCP plan tools ([invariant 1](invariants.md)).
 - **Renderer to main process (built in M2):** only through the typed `window.lokkit` API. The main process checks each message's sender and payload, and a window reaches only its own sessions ([conventions](conventions.md)).
-- **Agent-written content to the renderer:** untrusted, so it can't trigger privileged actions ([invariant 10](invariants.md)). In M2 it reaches the page only as xterm terminal data.
+- **Agent-written content to the renderer:** untrusted, so it can't trigger privileged actions ([invariant 10](invariants.md)). In M2 it reaches the page only as xterm terminal data, and its OSC 8 links do nothing when clicked.
 - **Approvals:** only from a user action in the UI, confirmed in the main process ([invariants 1 and 10](invariants.md)).
 - **MCP server to project files:** none; it writes no project files ([ADR-0009](decisions/ADR-0009-engineering-docs-module-and-cli.md)).
-- **Network:** no listener ([invariant 7](invariants.md), [ADR-0008](decisions/ADR-0008-no-network-listener.md)).
+- **Network:** no listener ([invariant 7](invariants.md), [ADR-0008](decisions/ADR-0008-no-network-listener.md)). The main process takes SIGUSR1, so the signal can't open Node's inspector port. M6 turns off the inspector at build time ([traps](traps.md)).
 
 ### Open decisions
 
