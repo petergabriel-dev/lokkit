@@ -2,7 +2,8 @@
 // helpers around them. Pure apart from reading the filesystem: no electron, no child processes, no
 // network, so `npm test` covers every limit here (invariants 2, 6 and 8; ADR-0003).
 //
-// M2 builds Discuss and Plan only. Build flags arrive in M4, so no call here can produce them.
+// Discuss and Plan since M2; Build since M4a. A Build launch needs a worktree and a first message,
+// and the renderer can't ask for one: parseStartRequest accepts MODES only (invariant 1).
 import { realpathSync, statSync } from "node:fs";
 import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -11,11 +12,23 @@ import type { PlanTask, SectionDiff } from "./plans.ts";
 import type { NoteRecord, PlanRecord, ThreadRecord } from "./store.ts";
 
 export type Cli = "claude" | "codex";
-export type Mode = "discuss" | "plan";
+/** The modes a window may start itself. Build starts only from the main process, after the user's approval. */
+export type StartMode = "discuss" | "plan";
+export type Mode = StartMode | "build";
 export type Form = "start" | "resume";
+/** Why a Build session is being launched; picks its first message. */
+export type Kick = "start" | "resume" | "changes";
 
 export const CLIS: readonly Cli[] = ["claude", "codex"];
-export const MODES: readonly Mode[] = ["discuss", "plan"];
+export const MODES: readonly StartMode[] = ["discuss", "plan"];
+const LAUNCH_MODES: readonly Mode[] = [...MODES, "build"];
+// A Build's first message, passed as the CLI's prompt argument so the Build starts without typing
+// (ADR-0002, ADR-0016). Fixed text only: the plan and any change note reach the agent through get_build.
+export const FIRST_MESSAGES: Readonly<Record<Kick, string>> = {
+	start: "Start the Build. Call Lokkit's get_build tool first.",
+	resume: "Continue the Build. Call Lokkit's get_build tool first.",
+	changes: "The user asked for changes. Call Lokkit's get_build tool to read them.",
+};
 const FORMS: readonly Form[] = ["start", "resume"];
 
 // The versions the live checks were last verified with (ADR-0003, CLI updates).
@@ -61,6 +74,12 @@ export interface LaunchInput {
 	codexServers?: readonly string[];
 	/** Lokkit's MCP relay, the only MCP server either CLI gets. Its env carries the session's token. */
 	mcp: McpLaunch;
+	/** Build only: the Build's worktree, as checkWorktree returned it. The session runs and writes there. */
+	worktree?: string;
+	/** Build only, Claude: the project's other Build worktrees, denied like the main checkout. */
+	otherWorktrees?: readonly string[];
+	/** Build only: which first message the launch carries. */
+	kick?: Kick;
 }
 
 /** How a CLI starts Lokkit's MCP relay: passed inline in the launch arguments, never as a file. */
@@ -82,13 +101,15 @@ export interface Launch {
 }
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A Build's id, which is also its worktree's folder name. */
+export const BUILD_ID = /^b-[0-9a-f]{12}$/;
 // Control characters other than tab and newline, and DEL: TOML basic strings can't hold them raw.
 const UNSAFE_PROMPT_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F]/;
 
 export function buildLaunch(input: LaunchInput): Launch {
 	const { cli, mode, form, project, bin, prompt } = input;
 	if (!CLIS.includes(cli)) throw new Error(`unknown cli ${JSON.stringify(cli)}`);
-	if (!MODES.includes(mode)) throw new Error(`unknown mode ${JSON.stringify(mode)}; Lokkit launches Discuss and Plan only`);
+	if (!LAUNCH_MODES.includes(mode)) throw new Error(`unknown mode ${JSON.stringify(mode)}`);
 	if (!FORMS.includes(form)) throw new Error(`unknown form ${JSON.stringify(form)}`);
 	if (typeof project !== "string" || !isAbsolute(project)) throw new Error("project must be an absolute path");
 	if (typeof bin !== "string" || !isAbsolute(bin)) throw new Error("bin must be an absolute path");
@@ -96,8 +117,36 @@ export function buildLaunch(input: LaunchInput): Launch {
 		throw new Error("prompt must be non-empty text without control characters");
 	}
 	checkMcp(input.mcp);
+	const worktree = checkBuildInput(input);
 	const args = cli === "claude" ? claudeArgs(input) : codexArgs(input);
-	return { bin, args, cwd: project, env: childEnv(input.env) };
+	return { bin, args, cwd: worktree ?? project, env: childEnv(input.env) };
+}
+
+const GLOB_CHARS = /[*?[\]{}]/;
+// A path Lokkit puts in a sandbox list or a permission rule: absolute, no pattern characters, no control characters.
+const plainPath = (path: unknown): path is string => typeof path === "string" && isAbsolute(path) && !GLOB_CHARS.test(path) && !/[\u0000-\u001F\u007F]/.test(path);
+
+/**
+ * The Build worktree, or undefined for Discuss and Plan, which must carry no Build field: only a
+ * Build launch can produce Build flags (invariants 2 and 3).
+ */
+function checkBuildInput({ mode, project, worktree, otherWorktrees, kick }: LaunchInput): string | undefined {
+	if (mode !== "build") {
+		if (worktree !== undefined || otherWorktrees !== undefined || kick !== undefined) throw new Error("worktree, otherWorktrees and kick are for Build launches only");
+		return undefined;
+	}
+	if (!plainPath(worktree)) throw new Error("a Build launch needs its worktree: an absolute path without *, ?, [, ], { or }");
+	if (isInside(worktree, project) || isInside(project, worktree)) throw new Error("a Build's worktree must be outside the project folder");
+	if (otherWorktrees !== undefined && (!Array.isArray(otherWorktrees) || !otherWorktrees.every(plainPath))) throw new Error("otherWorktrees must be absolute paths without pattern characters");
+	// A denied folder that held this worktree would deny the Build's own writes.
+	if (otherWorktrees?.some((other) => isInside(worktree, other) || isInside(other, worktree))) throw new Error("otherWorktrees must not overlap the Build's own worktree");
+	if (typeof kick !== "string" || !Object.hasOwn(FIRST_MESSAGES, kick)) throw new Error("a Build launch needs a kick: start, resume or changes");
+	return worktree;
+}
+
+/** Settings files inside a Build worktree that could widen the Build's own limits (invariants 1 and 3). */
+export function guardedBuildPaths(worktree: string): { claudeSettings: string[]; codexDir: string } {
+	return { claudeSettings: [join(worktree, ".claude", "settings.json"), join(worktree, ".claude", "settings.local.json")], codexDir: join(worktree, ".codex") };
 }
 
 function checkMcp(mcp: McpLaunch | undefined): void {
@@ -111,8 +160,15 @@ function checkMcp(mcp: McpLaunch | undefined): void {
 	}
 }
 
-function claudeArgs({ form, project, prompt, claudeSessionId, mcp }: LaunchInput): string[] {
+function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktree, otherWorktrees, kick }: LaunchInput): string[] {
 	if (typeof claudeSessionId !== "string" || !UUID.test(claudeSessionId)) throw new Error("claudeSessionId must be a UUID");
+	const build = mode === "build" ? guardedBuildPaths(worktree!) : undefined;
+	// Build (M0: CB1–CB3, CBb1–CBb5): only the worktree is writable. denyWrite wins over allowWrite
+	// (live check P3b), so the main checkout, the other worktrees and the worktree's own settings
+	// files stay denied whatever a settings file adds.
+	const filesystem = build
+		? { allowWrite: [worktree!], denyWrite: [project, ...(otherWorktrees ?? []), ...build.claudeSettings, build.codexDir] }
+		: { denyWrite: [project] };
 	const settings = {
 		disableAllHooks: true,
 		enabledPlugins: Object.fromEntries(CLAUDE_TOOL_PLUGINS.map((id) => [id, false])),
@@ -121,10 +177,10 @@ function claudeArgs({ form, project, prompt, claudeSessionId, mcp }: LaunchInput
 			failIfUnavailable: true,
 			autoAllowBashIfSandboxed: true,
 			allowUnsandboxedCommands: false,
-			filesystem: { denyWrite: [project] },
+			filesystem,
 		},
 	};
-	return [
+	const common = [
 		"--settings", JSON.stringify(settings),
 		// Lokkit's relay only: --strict-mcp-config ignores every other MCP configuration.
 		"--strict-mcp-config", "--mcp-config", JSON.stringify({ mcpServers: { [MCP_SERVER]: { command: mcp.command, args: mcp.args, env: mcp.env } } }),
@@ -133,6 +189,25 @@ function claudeArgs({ form, project, prompt, claudeSessionId, mcp }: LaunchInput
 		// The default (on) replays the first launch's prompt on every resume, so Switch to Plan
 		// would keep the Discuss prompt.
 		"--system-prompt-snapshot", "off",
+	];
+	const conversation = [form === "start" ? "--session-id" : "--resume", claudeSessionId];
+	if (build) {
+		// `//` starts an absolute path in a permission rule (M0).
+		const rule = (path: string) => CLAUDE_WRITE_TOOLS.map((tool) => `${tool}(/${path})`);
+		return [
+			...common,
+			"--permission-mode", "dontAsk",
+			// Deny rules win over the allow rules below: the edit tools can't write the settings files either.
+			"--disallowedTools", ...build.claudeSettings.flatMap(rule), ...rule(`${build.codexDir}/**`),
+			// Without Bash, dontAsk denied some sandboxed commands (M0 F6). The sandbox confines every command.
+			"--allowedTools", ...rule(`${worktree!}/**`), `mcp__${MCP_SERVER}`, "Bash",
+			...conversation,
+			// --allowedTools takes several values, so the first message follows `--`.
+			"--", FIRST_MESSAGES[kick!],
+		];
+	}
+	return [
+		...common,
 		"--permission-mode", "manual",
 		"--tools", CLAUDE_READ_ONLY_TOOLS.join(","),
 		"--disallowedTools", ...CLAUDE_WRITE_TOOLS,
@@ -140,11 +215,11 @@ function claudeArgs({ form, project, prompt, claudeSessionId, mcp }: LaunchInput
 		// denies project writes and unsandboxed commands. Lokkit's own tools run without prompts too:
 		// they change only this thread's drafts and notes (invariant 1).
 		"--allowedTools", "Bash", `mcp__${MCP_SERVER}`,
-		form === "start" ? "--session-id" : "--resume", claudeSessionId,
+		...conversation,
 	];
 }
 
-function codexArgs({ form, project, prompt, codexServers, codexThreadId, mcp }: LaunchInput): string[] {
+function codexArgs({ mode, form, project, prompt, codexServers, codexThreadId, mcp, worktree, kick }: LaunchInput): string[] {
 	if (!Array.isArray(codexServers)) throw new Error("codexServers must be the list of configured server names");
 	// Without an id, `codex resume` opens its picker, and the user could continue any thread.
 	if (form === "resume" && (typeof codexThreadId !== "string" || !UUID.test(codexThreadId))) throw new Error("codexThreadId must be a UUID to resume a Codex thread");
@@ -164,10 +239,13 @@ function codexArgs({ form, project, prompt, codexServers, codexThreadId, mcp }: 
 		"-a", "never",
 		// A JSON string is a valid TOML basic string for the characters buildLaunch allows.
 		"-c", `developer_instructions=${JSON.stringify(prompt)}`,
-		...CODEX_RO_PROFILE_ARGS,
-		"-C", project,
+		// Build (M0: XB3, XB4, XB8): workspace-write in the worktree, with no extra writable roots.
+		// Codex refuses --sandbox together with a permissions profile, so Build carries no lokkit_ro.
+		...(mode === "build" ? ["--sandbox", "workspace-write", "-C", worktree!] : [...CODEX_RO_PROFILE_ARGS, "-C", project]),
 	);
 	if (form === "resume") args.push(codexThreadId!);
+	// `codex [OPTIONS] [PROMPT]` and `codex resume [OPTIONS] [SESSION_ID] [PROMPT]`.
+	if (mode === "build") args.push(FIRST_MESSAGES[kick!]);
 	return args;
 }
 
@@ -205,11 +283,15 @@ export interface Prompts {
 	plan: string;
 	/** combinedPrompt(discuss, plan), for Codex Discuss. */
 	combined: string;
+	/** The Build prompt. */
+	build?: string;
 }
 
-/** The prompt a launch carries. Only the text differs: every Discuss and Plan launch is equally read-only. */
+/** The prompt a launch carries. Discuss and Plan differ only in this text: both are equally read-only. */
 export function launchPrompt(prompts: Readonly<Prompts>, cli: Cli, mode: Mode): string {
-	return cli === "codex" && mode === "discuss" ? prompts.combined : prompts[mode];
+	const prompt = cli === "codex" && mode === "discuss" ? prompts.combined : prompts[mode];
+	if (prompt === undefined) throw new Error(`Lokkit has no ${mode} prompt`);
+	return prompt;
 }
 
 /** Switch to Plan relaunches with a new prompt, which only Claude applies on resume (rows A and B). */
@@ -301,7 +383,7 @@ export function checkProject(path: string): ProjectCheck {
 	}
 	if (!statSync(real).isDirectory()) return { ok: false, message: `Lokkit can't open ${real}: it isn't a folder.` };
 	// Claude's sandbox reads these as a pattern in denyWrite, which might then miss the folder (review F8).
-	if (/[*?[\]{}]/.test(real)) {
+	if (GLOB_CHARS.test(real)) {
 		return { ok: false, message: `Lokkit can't open ${real}: its path has *, ?, [, ], { or }, which Claude Code's sandbox reads as a pattern, so it might not protect the folder. Rename or move the folder.` };
 	}
 	for (const root of tempRoots()) {
@@ -315,7 +397,47 @@ export function checkProject(path: string): ProjectCheck {
 	return { ok: true, path: real };
 }
 
-// --- settings that let commands leave the sandbox (invariant 2) ----------------------------------
+/** Where Lokkit keeps Build worktrees: `<root>/<project key>/<build id>` (ADR-0004). */
+export function worktreesRoot(home: string): string {
+	return join(home, ".lokkit", "worktrees");
+}
+
+/**
+ * Resolves a Build's worktree to its realpath, or explains why Lokkit won't use it. It must be the
+ * folder `<root>/<32 hex>/b-<12 hex>` itself, outside every temp folder (a Discuss or Plan session
+ * could write it there), with no pattern characters. `temps` is a parameter for tests only.
+ */
+export function checkWorktree(path: string, root: string, temps: readonly string[] = tempRoots()): ProjectCheck {
+	if (typeof path !== "string" || !isAbsolute(path) || typeof root !== "string" || !isAbsolute(root)) return { ok: false, message: "Lokkit needs an absolute worktree path." };
+	let real: string;
+	try {
+		real = realpathSync.native(path);
+	} catch {
+		return { ok: false, message: `Lokkit can't use the Build worktree ${path}: it doesn't exist or can't be read.` };
+	}
+	if (!statSync(real).isDirectory()) return { ok: false, message: `Lokkit can't use the Build worktree ${real}: it isn't a folder.` };
+	let realRoot = root;
+	try {
+		realRoot = realpathSync.native(root);
+	} catch {
+		// no worktrees folder yet, so nothing is under it
+	}
+	const parts = real.startsWith(realRoot + sep) ? real.slice(realRoot.length + 1).split(sep) : [];
+	if (parts.length !== 2 || !/^[0-9a-f]{32}$/.test(parts[0]!) || !BUILD_ID.test(parts[1]!)) {
+		return { ok: false, message: `Lokkit can't use ${real} as a Build worktree: it isn't one of Lokkit's own, under ${realRoot}.` };
+	}
+	if (GLOB_CHARS.test(real)) {
+		return { ok: false, message: `Lokkit can't use the Build worktree ${real}: its path has *, ?, [, ], { or }, which Claude Code's sandbox reads as a pattern.` };
+	}
+	for (const temp of temps) {
+		if (isInside(real, temp) || isInside(temp, real)) {
+			return { ok: false, message: `Lokkit can't use the Build worktree ${real}: it is inside, or contains, a temporary folder (${temp}) that Discuss and Plan sessions can write to.` };
+		}
+	}
+	return { ok: true, path: real };
+}
+
+// --- settings that let commands leave the sandbox (invariants 2 and 3) ---------------------------
 
 export interface SystemPaths {
 	/** Folder of Claude Code's managed-settings.json and managed-settings.d. */
@@ -340,9 +462,16 @@ export const SYSTEM_PATHS: Readonly<SystemPaths> = {
  *   --allowedTools Bash approves them. Project and local entries don't count under Lokkit's strict sandbox.
  * - Codex runs a command that an allow rule matches outside lokkit_ro. A rule's decision defaults to
  *   allow and can be computed, so any .rules file with content refuses.
+ *
+ * `folder` is where the session runs: the project, or for Build its worktree. A Build agent can
+ * write inside its worktree, so a Build launch, a resume included, also reads the worktree's own
+ * Claude settings and refuses every entry that could let a write land outside the worktree
+ * (invariants 1 and 3; ADR-0003, M4a). Codex's rules search already starts at `folder`.
  */
-export async function checkEscapes(cli: Cli, project: string, env: Readonly<Record<string, string | undefined>>, system: Readonly<SystemPaths> = SYSTEM_PATHS): Promise<void> {
+export async function checkEscapes(cli: Cli, folder: string, env: Readonly<Record<string, string | undefined>>, system: Readonly<SystemPaths> = SYSTEM_PATHS, mode: Mode = "discuss"): Promise<void> {
 	const home = env.HOME || homedir();
+	const build = mode === "build";
+	const risk = build ? "a Build could write outside its worktree" : "Discuss and Plan could change your project";
 	if (cli === "claude") {
 		// ponytail: the MDM profile is a property list, so its presence alone refuses. Upgrade: read it with plutil.
 		if (await exists(system.claudeMdm)) {
@@ -356,18 +485,26 @@ export async function checkEscapes(cli: Cli, project: string, env: Readonly<Reco
 		for (const file of files) {
 			const text = await readIfPresent(file);
 			if (text !== undefined && excludesCommands(file, text)) {
-				throw new Error(`Lokkit won't start Claude Code while ${file} lists sandbox.excludedCommands: Claude Code runs those commands outside its sandbox, so Discuss and Plan could change your project. Remove the list to use Claude Code in Lokkit.`);
+				throw new Error(`Lokkit won't start Claude Code while ${file} lists sandbox.excludedCommands: Claude Code runs those commands outside its sandbox, so ${risk}. Remove the list to use Claude Code in Lokkit.`);
+			}
+		}
+		if (!build) return;
+		for (const file of [...files, ...guardedBuildPaths(folder).claudeSettings]) {
+			const text = await readIfPresent(file);
+			const entry = text === undefined ? null : buildEscape(file, text);
+			if (entry) {
+				throw new Error(`Lokkit won't start a Claude Code Build while ${file} sets ${entry}: with it, a Build could write outside its worktree. Remove the entry to build with Claude Code in Lokkit.`);
 			}
 		}
 		return;
 	}
 	const dirs = new Set([join(codexHome(env), "rules"), join(system.codexSystem, "rules")]);
-	for (const dir of await projectFolders(project)) dirs.add(join(dir, ".codex", "rules"));
+	for (const dir of await projectFolders(folder)) dirs.add(join(dir, ".codex", "rules"));
 	for (const dir of dirs) {
 		for (const file of await listFiles(dir, ".rules")) {
 			const text = await readIfPresent(file);
 			if (text !== undefined && hasContent(text)) {
-				throw new Error(`Lokkit won't start Codex while ${file} holds rules: Codex runs commands that an allow rule matches outside its sandbox, so Discuss and Plan could change your project. Move the file out of ${dir} to use Codex in Lokkit.`);
+				throw new Error(`Lokkit won't start Codex while ${file} holds rules: Codex runs commands that an allow rule matches outside its sandbox, so ${risk}. Move the file out of ${dir} to use Codex in Lokkit.`);
 			}
 		}
 	}
@@ -383,6 +520,28 @@ export function excludesCommands(file: string, text: string): boolean {
 	}
 	const list = (settings as { sandbox?: { excludedCommands?: unknown } } | null)?.sandbox?.excludedCommands;
 	return list !== undefined && list !== null && !(Array.isArray(list) && list.length === 0);
+}
+
+const filled = (value: unknown) => value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0);
+
+/**
+ * The first entry in Claude settings text that would let a Build write outside its worktree, or
+ * null. Invalid JSON throws. In Build the edit tools run under allow rules for the worktree only,
+ * so an allow rule for one of them, an extra directory or an extra writable path widens that.
+ */
+export function buildEscape(file: string, text: string): string | null {
+	if (excludesCommands(file, text)) return "sandbox.excludedCommands";
+	const settings = JSON.parse(text) as { permissions?: { allow?: unknown; additionalDirectories?: unknown }; sandbox?: { filesystem?: { allowWrite?: unknown } } } | null;
+	const allow = settings?.permissions?.allow;
+	if (filled(allow)) {
+		// Anything that isn't a list of rule strings refuses too: Lokkit can't tell what it allows.
+		if (!Array.isArray(allow)) return "permissions.allow";
+		const rule = allow.find((entry) => typeof entry !== "string" || CLAUDE_WRITE_TOOLS.some((tool) => new RegExp(`^\\s*${tool}\\s*(\\(|$)`).test(entry)));
+		if (rule !== undefined) return `the permissions.allow rule ${JSON.stringify(rule)}`;
+	}
+	if (filled(settings?.permissions?.additionalDirectories)) return "permissions.additionalDirectories";
+	if (filled(settings?.sandbox?.filesystem?.allowWrite)) return "sandbox.filesystem.allowWrite";
+	return null;
 }
 
 /** True when a Starlark file has anything besides comments and blank lines. */
@@ -559,10 +718,11 @@ function record(value: unknown, keys: readonly string[]): Record<string, unknown
 	return value as Record<string, unknown>;
 }
 
-export function parseStartRequest(value: unknown): { cli: Cli; mode: Mode; cols: number; rows: number } | null {
+// MODES only: a window can't start a Build. That takes the main process's approve handler (invariant 1).
+export function parseStartRequest(value: unknown): { cli: Cli; mode: StartMode; cols: number; rows: number } | null {
 	const r = record(value, ["cli", "mode", "cols", "rows"]);
-	if (!r || !CLIS.includes(r.cli as Cli) || !MODES.includes(r.mode as Mode) || !isSize(r.cols, 1000) || !isSize(r.rows, 500)) return null;
-	return { cli: r.cli as Cli, mode: r.mode as Mode, cols: r.cols, rows: r.rows };
+	if (!r || !CLIS.includes(r.cli as Cli) || !MODES.includes(r.mode as StartMode) || !isSize(r.cols, 1000) || !isSize(r.rows, 500)) return null;
+	return { cli: r.cli as Cli, mode: r.mode as StartMode, cols: r.cols, rows: r.rows };
 }
 
 export function parseInput(value: unknown): { id: string; data: string } | null {

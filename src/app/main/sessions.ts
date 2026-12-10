@@ -10,8 +10,8 @@ import pty from "node-pty";
 import type { IPty } from "node-pty";
 import { newToken } from "./channel.ts";
 import {
-	buildLaunch, canSwitchToPlan, checkEscapes, checkProject, childEnv, codexHome, EXPECTED_VERSIONS, launchPrompt, parseCodexServers, parseVersion, pickBin, UUID,
-	type Cli, type Form, type Mode, type Prompts, type SessionInfo, type SessionResult, type SystemPaths,
+	buildLaunch, canSwitchToPlan, checkEscapes, checkProject, childEnv, codexHome, EXPECTED_VERSIONS, launchPrompt, MODES, parseCodexServers, parseVersion, pickBin, UUID,
+	type Cli, type Form, type StartMode as Mode, type Prompts, type SessionInfo, type SessionResult, type SystemPaths,
 } from "./policy.ts";
 
 const run = promisify(execFile);
@@ -298,6 +298,9 @@ export class Sessions {
 
 	async #spawn(session: Session, mode: Mode, form: Form, cols: number, rows: number, generation: number): Promise<void> {
 		const { env, prompts, events, mcp } = this.#options;
+		// buildLaunch accepts Build since M4a. Until Build sessions are added here, with a worktree and
+		// the user's approval behind them, no start or resume may carry that mode (invariant 1).
+		if (!MODES.includes(mode)) throw new Error("Lokkit starts sessions in Discuss and Plan only.");
 		await this.#preflight(session);
 		const codexServers = session.cli === "codex" ? await listCodexServers(session.bin, session.project, env) : undefined;
 		if (this.#quitting || this.#closedOwners.has(session.owner)) throw new Error("The window was closed.");

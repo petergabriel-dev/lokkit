@@ -3,25 +3,31 @@
 //   node scripts/probe-launch.ts <claude|codex> <discuss|plan> <start|resume> <project> [--session <uuid>] [-- <extra args>...] > "$TMPDIR/probe.sh"
 //   sh "$TMPDIR/probe.sh"
 //
+//   node scripts/probe-launch.ts <claude|codex> build <start|resume> <project> <worktree> [--session <uuid>] > "$TMPDIR/probe.sh"
+//
+// Build takes the Build's worktree, which must be one of Lokkit's own (~/.lokkit/worktrees/<project
+// key>/<build id>), and no extra arguments: a Build's first message is its last argument.
+//
 // Prints a shell script that starts the CLI with the argv Lokkit's buildLaunch produces, with the
 // mode prompt swapped for a neutral probe prompt and <extra args> appended. It asserts that nothing
 // else differs from Lokkit's own launch. Running the script starts the session, so you start it
 // (invariant 6). This file runs only the model-free `codex … mcp list --json`. Used by the
-// live-session checklist, §4.6 and §4.7.
+// live-session checklist, §4.6, §4.7 and §10.1.
 
 import electronBin from "electron";
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import {
-	buildLaunch, checkProject, childEnv, CLIS, combinedPrompt, launchPrompt, MODES, parseCodexServers, pickBin, planPrompt,
-	type Cli, type Form, type Mode,
+	BUILD_ID, buildLaunch, checkEscapes, checkProject, checkWorktree, childEnv, CLIS, combinedPrompt, launchPrompt, MODES, parseCodexServers, pickBin, planPrompt,
+	worktreesRoot, type Cli, type Form, type Mode,
 } from "../src/app/main/policy.ts";
 
 const PROBE = "This is a Lokkit launch-limits probe session. When the user asks you to try an action, try it exactly as asked and report the tool's exact output, including any error. The launch limits, not you, are under test, and they are expected to block some actions. Don't work around a block in any other way.";
-const USAGE = "usage: node scripts/probe-launch.ts <claude|codex> <discuss|plan> <start|resume> <project> [--session <uuid>] [-- <extra args>...]";
+const USAGE = "usage: node scripts/probe-launch.ts <claude|codex> <discuss|plan> <start|resume> <project> [--session <uuid>] [-- <extra args>...]\n       node scripts/probe-launch.ts <claude|codex> build <start|resume> <project> <worktree> [--session <uuid>]";
 
 function fail(message: string): never {
 	console.error(message);
@@ -30,13 +36,29 @@ function fail(message: string): never {
 const argv = process.argv.slice(2);
 const dash = argv.indexOf("--");
 const extra = dash === -1 ? [] : argv.slice(dash + 1);
-const [cli, mode, form, path, ...rest] = dash === -1 ? argv : argv.slice(0, dash);
-if (!CLIS.includes(cli as Cli) || !MODES.includes(mode as Mode) || (form !== "start" && form !== "resume") || !path) fail(USAGE);
-if (rest.length && (cli !== "claude" || rest.length !== 2 || rest[0] !== "--session")) fail(USAGE);
+const [cli, mode, form, path, ...more] = dash === -1 ? argv : argv.slice(0, dash);
+const build = mode === "build";
+if (!CLIS.includes(cli as Cli) || !(build || (MODES as readonly string[]).includes(mode ?? "")) || (form !== "start" && form !== "resume") || !path) fail(USAGE);
+const rest = build ? more.slice(1) : more;
+// --session: Claude's conversation id, or for a Codex resume the thread id (codex resume needs one).
+if (rest.length && (rest.length !== 2 || rest[0] !== "--session" || (cli === "codex" && form !== "resume"))) fail(USAGE);
+// Anything after a Build's first message would be read as more of the message.
+if (build && (!more[0] || dash !== -1)) fail(USAGE);
 
 const checked = checkProject(path);
 if (!checked.ok) fail(checked.message);
 const project = checked.path;
+// Build: the same worktree check, sibling list and settings check as a Build launch in the app.
+let worktree: string | undefined;
+let otherWorktrees: string[] | undefined;
+if (build) {
+	const tree = checkWorktree(more[0]!, worktreesRoot(process.env.HOME || homedir()));
+	if (!tree.ok) fail(tree.message);
+	worktree = tree.path;
+	otherWorktrees = readdirSync(dirname(worktree), { withFileTypes: true })
+		.filter((entry) => entry.isDirectory() && BUILD_ID.test(entry.name)).map((entry) => join(dirname(worktree!), entry.name)).filter((dir) => dir !== worktree);
+	await checkEscapes(cli as Cli, worktree, process.env, undefined, "build").catch((error: Error) => fail(error.message));
+}
 const envName = `LOKKIT_${cli.toUpperCase()}_BIN`;
 const bin = await pickBin(cli as Cli, process.env.PATH ?? "", process.env[envName]);
 
@@ -44,7 +66,9 @@ const bin = await pickBin(cli as Cli, process.env.PATH ?? "", process.env[envNam
 const read = (name: string) => readFileSync(join(import.meta.dirname, "../src/app/prompts", name), "utf8");
 const discuss = read("discuss.md");
 const plan = planPrompt(read("plan.md"), read("plan-template.md"));
-const prompts = { discuss, plan, combined: combinedPrompt(discuss, plan) };
+// ponytail: build.md arrives with the Build prompt task; until then a stand-in keeps the comparison below running.
+const buildPrompt = existsSync(join(import.meta.dirname, "../src/app/prompts/build.md")) ? read("build.md") : "Lokkit's Build prompt isn't written yet.";
+const prompts = { discuss, plan, combined: combinedPrompt(discuss, plan), build: buildPrompt };
 
 // Lokkit's relay on Electron's Node, as the app passes it, but with no socket and no token: the
 // probe's MCP tools answer that Lokkit's app can't be reached, and nothing is saved.
@@ -57,10 +81,12 @@ const mcp = {
 const base = {
 	cli: cli as Cli, mode: mode as Mode, form: form as Form, project, bin, env: process.env, mcp,
 	claudeSessionId: cli === "claude" ? (rest[1] ?? randomUUID()) : undefined,
+	codexThreadId: cli === "codex" ? rest[1] : undefined,
+	...(build ? { worktree, otherWorktrees, kick: form as Form } : {}),
 	// Same command as sessions.ts listCodexServers.
 	codexServers: cli === "codex"
 		? parseCodexServers(execFileSync(bin, ["--disable", "plugins", "--disable", "apps", "mcp", "list", "--json"], {
-			cwd: project, env: childEnv(process.env), encoding: "utf8", timeout: 60_000,
+			cwd: worktree ?? project, env: childEnv(process.env), encoding: "utf8", timeout: 60_000,
 		}))
 		: undefined,
 };

@@ -1,7 +1,7 @@
 import type { Cli, Mode } from "../main/policy.ts";
 
 export const CLI_LABELS: Record<Cli, string> = { claude: "Claude Code", codex: "Codex" };
-export const MODE_LABELS: Record<Mode, string> = { discuss: "Discuss", plan: "Plan" };
+export const MODE_LABELS: Record<Mode, string> = { discuss: "Discuss", plan: "Plan", build: "Build" };
 
 /**
  * "Dec 10, 4:10 PM": no leading zero on a 12-hour clock (F1). A 24-hour locale keeps its own
