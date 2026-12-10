@@ -14,8 +14,10 @@ export interface SessionView {
 	status: SessionStatus;
 	exitCode?: number;
 	error?: string;
-	/** Why Switch to Plan was refused; the session kept running. */
+	/** Why Switch to Plan was refused, or "Plan saved: <title>"; shown while the session runs. */
 	notice?: string;
+	/** When the notice was set, so the same text set again shows again. */
+	noticeAt?: number;
 	version?: string | null;
 	expectedVersion?: string;
 }
@@ -38,11 +40,16 @@ window.lokkit.onData((id, data) => {
 	}
 });
 
-/** Forget a session's output, now and from now on: its tab closed, or it ended with no tab. */
+/** Forget a session's output, now and from now on: its row closed, or it ended with no row. */
 export function dropOutput(id: string): void {
 	dropped.add(id);
 	sinks.delete(id);
 	pending.delete(id);
+}
+
+/** Keep a session's output again: a resumed thread runs under the id it had when it was dropped. */
+export function acceptOutput(id: string): void {
+	dropped.delete(id);
 }
 
 // Every panel fills the same area, so the last fitted size is the best size for a new session.
@@ -73,12 +80,14 @@ const plain = (text: string): string => text.replace(/[\u0000-\u001F\u007F-\u009
 
 interface Props {
 	session: SessionView;
+	/** The thread's title or default label: the panel's accessible name. */
+	label: string;
 	active: boolean;
 	screenReader: boolean;
 	onSwitchToPlan(key: string): void;
 }
 
-export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: Props) {
+export function SessionPanel({ session, label: name, active, screenReader, onSwitchToPlan }: Props) {
 	const mount = useRef<HTMLDivElement>(null);
 	const terminal = useRef<Terminal | null>(null);
 	const fit = useRef<FitAddon | null>(null);
@@ -87,7 +96,7 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 	const label = CLI_LABELS[session.cli];
 	// A refused switch's reason shows in the status until the next keystroke (spec).
 	const [noticeShown, setNoticeShown] = useState(false);
-	useEffect(() => setNoticeShown(Boolean(session.notice)), [session.notice]);
+	useEffect(() => setNoticeShown(Boolean(session.notice)), [session.notice, session.noticeAt]);
 
 	const refit = () => {
 		if (!mount.current || mount.current.offsetParent === null) return; // hidden: no size to fit
@@ -112,10 +121,10 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 		const fitAddon = new FitAddon();
 		term.loadAddon(fitAddon);
 		term.open(mount.current!);
-		// F6 must leave the terminal (spec; live check AP5). xterm would send it to the CLI as ESC[17~
-		// and cancel the event; returning false leaves it unhandled, so Electron hands it to the app
-		// menu's Focus Session Tabs.
-		term.attachCustomKeyEventHandler((event) => !(event.key === "F6" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey));
+		// F6 and ⇧F6 must leave the terminal (spec; live check AP5). xterm would send them to the CLI
+		// and cancel the event; returning false leaves them unhandled, so Electron hands them to the app
+		// menu's Focus Threads and Focus Plans.
+		term.attachCustomKeyEventHandler((event) => !(event.key === "F6" && !event.altKey && !event.ctrlKey && !event.metaKey));
 		terminal.current = term;
 		fit.current = fitAddon;
 		// Before the first fit, so that fit sets the size new sessions and Switch to Plan use (review F3).
@@ -196,8 +205,7 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 	const warn = session.expectedVersion !== undefined && session.version !== session.expectedVersion;
 
 	return (
-		<section className="panel" data-mode={session.mode} role="tabpanel" id={`panel-${session.key}`} hidden={!active}
-			aria-labelledby={`thread-${session.key}`}>
+		<main className="panel" data-mode={session.mode} id={`panel-${session.key}`} hidden={!active} aria-label={name}>
 			<div className="panel-header">
 				<span className="panel-title">
 					{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span> · read-only: can't change the project
@@ -223,6 +231,60 @@ export function SessionPanel({ session, active, screenReader, onSwitchToPlan }: 
 			<div className="terminal-wrap" hidden={session.status === "error"}>
 				<div className="terminal" ref={mount} />
 			</div>
-		</section>
+		</main>
+	);
+}
+
+export interface PastThread {
+	id: string;
+	cli: Cli;
+	mode: Mode;
+	title?: string;
+	lastActiveAt: string;
+	resumable: boolean;
+	planCount: number;
+	noteCount: number;
+}
+
+interface PastProps {
+	thread: PastThread;
+	/** The thread's title or default label. */
+	label: string;
+	busy: boolean;
+	error?: string;
+	onResume(id: string): void;
+}
+
+/** The centre for a selected thread that isn't running: what it was, and Resume. */
+export function PastThreadPanel({ thread, label: name, busy, error, onResume }: PastProps) {
+	const counts = [thread.planCount && `${thread.planCount} plan${thread.planCount === 1 ? "" : "s"}`, thread.noteCount && `${thread.noteCount} note${thread.noteCount === 1 ? "" : "s"}`]
+		.filter(Boolean).join(" · ");
+	return (
+		<main className="panel" data-mode={thread.mode} aria-label={name}>
+			<div className="panel-header">
+				<span className="panel-title">
+					{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span> · read-only: can't change the project
+					<span className="panel-status"> · {busy ? "resuming…" : "ended"}</span>
+				</span>
+			</div>
+			<div className="past">
+				<p className="past-title">{name}</p>
+				{counts && <p className="muted">{counts}</p>}
+				{thread.resumable ? (
+					<p>
+						<button type="button" className="button" disabled={busy} aria-busy={busy} onClick={() => onResume(thread.id)}>
+							{busy ? "Resuming…" : "Resume"}
+						</button>
+					</p>
+				) : (
+					<p className="muted">
+						{thread.cli === "codex"
+							? "This Codex thread can't be resumed. Its plans and notes are still here."
+							: "This thread can't be resumed. Its plans and notes are still here."}
+					</p>
+				)}
+				{error && <p className="error" role="alert">{error}</p>}
+			</div>
+		</main>
 	);
 }

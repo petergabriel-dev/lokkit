@@ -51,7 +51,7 @@ One agent session: its limits header, the CLI-version warning and the terminal. 
   - M3: `main` with an `aria-label` of the thread's title, replacing M2's `role="tabpanel"` labelled by its tab in [SessionTabs](SessionTabs.md). The notice uses the existing `aria-live="polite"` status.
   - Switch to Plan is a native button and also a menu item, ⇧⌘P. The menu item does nothing in other sessions.
   - Activating a panel focuses its terminal.
-  - F6 and ⇧⌘[ / ⇧⌘] leave the terminal. xterm leaves a bare F6 unhandled, so it reaches the menu (live check AP5).
+  - F6, ⇧F6 and ⇧⌘[ / ⇧⌘] leave the terminal. xterm leaves F6 and ⇧F6 unhandled, so they reach the menu's Focus Threads and Focus Plans (live check AP5).
 - **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.
 
 ## PastThreadPanel

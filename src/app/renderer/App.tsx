@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Cli, MenuCommand, Mode, ProjectInfo, ProjectStateView } from "../main/policy.ts";
-import { dropOutput, SessionPanel, terminalSize, type SessionView } from "./SessionPanel.tsx";
+import { acceptOutput, dropOutput, PastThreadPanel, SessionPanel, terminalSize, type SessionView } from "./SessionPanel.tsx";
 import { focusPlans, PlansPane } from "./PlansPane.tsx";
 import { focusThreads, threadLabel, ThreadList, type ThreadRow } from "./ThreadList.tsx";
 
@@ -71,6 +71,11 @@ export function App() {
 	current.current = { project, opening, sessions, activeKey, state };
 	// When each session started: the time in an unnamed thread's label until it's saved.
 	const started = useRef(new Map<string, string>());
+	// Past threads being resumed, and why a resume failed, by thread id.
+	const [resuming, setResuming] = useState<Record<string, { busy: boolean; error?: string }>>({});
+	const resumingNow = useRef(new Set<string>());
+	// The plans already seen, so a new one can be announced in its session's header; null until the first state.
+	const seenPlans = useRef<Set<string> | null>(null);
 	// Tabs closed while their session was starting, and sessions being switched to Plan; checked
 	// synchronously, unlike React state, so a second ⇧⌘P before a re-render does nothing.
 	const closed = useRef(new Set<string>());
@@ -153,6 +158,50 @@ export function App() {
 		}
 	}
 
+	// Continues a past thread in a new terminal. Main runs the launch checks and refuses a thread
+	// that's already open, in this window or another.
+	async function resumeThread(id: string) {
+		if (resumingNow.current.has(id) || current.current.sessions.some((s) => s.id === id)) return;
+		resumingNow.current.add(id);
+		setResuming((all) => ({ ...all, [id]: { busy: true } }));
+		// Output may arrive before the call returns, under the id this thread had before.
+		acceptOutput(id);
+		const { cols, rows } = terminalSize();
+		try {
+			const result = await window.lokkit.resumeThread(id, cols, rows);
+			if (!result.ok) {
+				dropOutput(id);
+				setResuming((all) => ({ ...all, [id]: { busy: false, error: result.error } }));
+				return;
+			}
+			const { session } = result;
+			const key = `session-${++nextKey}`;
+			started.current.set(key, new Date().toISOString());
+			setSessions((list) => [...list, {
+				key, id: session.id, cli: session.cli, mode: session.mode, status: "running", version: session.version, expectedVersion: session.expectedVersion,
+			}]);
+			setResuming(({ [id]: _done, ...rest }) => rest);
+			// The past row becomes this session's row; keep it selected.
+			setActiveKey((active) => (active === id ? key : active));
+		} finally {
+			resumingNow.current.delete(id);
+		}
+	}
+
+	// A new plan from a running session shows in its header: "Plan saved: <title>".
+	function onProjectState(next: ProjectStateView) {
+		const seen = seenPlans.current;
+		const added = seen ? next.plans.filter((p) => !seen.has(p.id)) : [];
+		seenPlans.current = new Set(next.plans.map((p) => p.id));
+		setState(next);
+		if (added.length === 0) return;
+		const noticeAt = Date.now();
+		setSessions((list) => list.map((s) => {
+			const plan = added.findLast((p) => p.thread === s.id);
+			return plan && s.status === "running" ? { ...s, notice: `Plan saved: ${plan.title}`, noticeAt } : s;
+		}));
+	}
+
 	// A row is a session's key or a past thread's id. Lokkit saves a thread at its first message.
 	async function renameThread(rowId: string, title: string) {
 		const { sessions: list, state: saved } = current.current;
@@ -221,13 +270,14 @@ export function App() {
 	// The project's saved threads, plans and notes: read once, then pushed by main after every change.
 	useEffect(() => {
 		if (!project) return;
+		seenPlans.current = null;
 		let live = true;
 		const off = window.lokkit.onState((next) => {
 			live = false; // a push is newer than any read still in flight
-			setState(next);
+			onProjectState(next);
 		});
 		void window.lokkit.getState().then((next) => {
-			if (live) setState(next);
+			if (live) onProjectState(next);
 		});
 		return off;
 	}, [project]);
@@ -236,7 +286,6 @@ export function App() {
 
 	const rows = threadRows(sessions, state, started.current);
 	const activeRow = rows.find((row) => row.id === activeKey);
-	// ponytail: a past thread's centre is one line until PastThreadPanel (M3 task 12).
 	const past = activeRow && !activeRow.live ? activeRow : undefined;
 	// The selected thread's saved id: a session's id, or a past thread's.
 	const activeThreadId = past?.id ?? sessions.find((s) => s.key === activeKey)?.id ?? undefined;
@@ -251,11 +300,17 @@ export function App() {
 			<div className="centre">
 				{error && <p className="error app-alert" role="alert">{error}</p>}
 				{!activeRow && <p className="muted empty">Start a session: File → New Session (⌘T).</p>}
-				{past && <p className="muted empty">{threadLabel(past)} · ended</p>}
-				{sessions.map((session) => (
-					<SessionPanel key={session.key} session={session} active={session.key === activeKey} screenReader={screenReader}
-						onSwitchToPlan={(key) => void switchToPlan(key)} />
-				))}
+				{past && (
+					<PastThreadPanel key={past.id} thread={past} label={threadLabel(past)} busy={resuming[past.id]?.busy ?? false}
+						error={resuming[past.id]?.error} onResume={(id) => void resumeThread(id)} />
+				)}
+				{sessions.map((session) => {
+					const row = rows.find((r) => r.id === session.key);
+					return (
+						<SessionPanel key={session.key} session={session} label={row ? threadLabel(row) : ""} active={session.key === activeKey}
+							screenReader={screenReader} onSwitchToPlan={(key) => void switchToPlan(key)} />
+					);
+				})}
 			</div>
 			{plansOpen && (
 				<PlansPane state={state} activeThreadId={activeThreadId}
