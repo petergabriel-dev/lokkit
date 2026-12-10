@@ -136,6 +136,21 @@ test("the relay answers initialize, ping and tools/list itself and forwards tool
 	assert.equal(await new Promise((resolve) => child.on("exit", resolve)), 0);
 });
 
+test("the relay sends its last reply in full when its input closes during the call", async (t) => {
+	const { path, token } = await setup(t);
+	const { rpc, child } = relay(t, { LOKKIT_SOCKET: path, LOKKIT_TOKEN: token });
+	const text = plan("y".repeat(MAX_PLAN_BYTES - Buffer.byteLength(plan())));
+	await rpc("tools/call", { name: "save_plan", arguments: { text } });
+	const exited = new Promise((resolve) => child.on("exit", resolve));
+	// A 256 KiB reply is more than the pipe holds, so it's still being written when the call ends.
+	const reply = rpc("tools/call", { name: "get_plan", arguments: {} });
+	child.stdin.end();
+	assert.equal(await exited, 0);
+	const read = await Promise.race([reply, new Promise<null>((resolve) => setTimeout(() => resolve(null), 500))]);
+	assert.ok(read, "the reply arrived");
+	assert.equal((read.result as { content: { text: string }[] }).content[1]!.text, text);
+});
+
 test("the relay's error result when the app can't be reached; it writes nothing", async (t) => {
 	const base = mkdtempSync(join(tmpdir(), "lk-"));
 	t.after(() => rmSync(base, { recursive: true, force: true }));

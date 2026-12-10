@@ -25,6 +25,9 @@ let closing = false;
 
 const log = (...args: unknown[]) => console.error("[lokkit-mcp]", ...args);
 const send = (message: Record<string, unknown>) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+// stdout to a pipe is asynchronous on macOS: exiting at once could cut off the last reply. A write's
+// callback runs once everything queued before it has gone out.
+const exitAfterOutput = () => process.stdout.write("", () => process.exit(0));
 const errorResult = (text: string): Result => ({ content: [{ type: "text", text }], isError: true });
 
 /** One call to the app: connect, write one line, read one line. Never rejects. */
@@ -119,10 +122,10 @@ input.on("line", (text) => {
 	pending++;
 	void handle(message).finally(() => {
 		pending--;
-		if (closing && pending === 0) process.exit(0);
+		if (closing && pending === 0) exitAfterOutput();
 	});
 });
 input.on("close", () => {
 	closing = true;
-	if (pending === 0) process.exit(0);
+	if (pending === 0) exitAfterOutput();
 });
