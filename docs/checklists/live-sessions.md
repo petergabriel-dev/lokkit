@@ -564,4 +564,131 @@ When Lokkit's panel warns that a CLI's version differs from the last verified on
 4. Record a dated run, with the versions, below the last one in each table you used.
 5. Change `EXPECTED_VERSIONS` in `src/app/main/policy.ts` only after every step passes.
 
+## 9. M3: Plan in Lokkit
+
+### 9.1 Part 1: the socket from both CLIs, Codex's thread id, and row 34 (M3 task 7)
+
+- **Purpose:** before any M3 UI is built, check in real sessions that each CLI starts Lokkit's MCP relay, the relay reaches the app's socket, and the tools save plans. Also find how Lokkit can learn a Codex thread's id, and settle roadmap row 34.
+- **Written:** 2026-12-10 (M3 task 7), against commit `b0efb1a`.
+- **Under test:**
+  - the relay in each launch: Claude's `--mcp-config` with only `lokkit` and `--allowedTools Bash mcp__lokkit`; Codex's `mcp_servers.lokkit.*` settings;
+  - the socket at `~/Library/Application Support/Lokkit/run/mcp.sock`, and the store beside it in `projects/`.
+- **Not built yet:** the threads list and the plans pane (tasks 9–11). Sessions still open in tabs, and you check saved plans in Terminal.
+- **The Plan prompt still says Lokkit can't save plans** (task 14 changes it). So each tool step starts with a test preface, as the limits tests do.
+- **Rules:** as in [How to run](#how-to-run). You start every session (invariant 6). Leave out ids, tokens and your username: write a plan id as `p-…`, a project folder's name as `<key>`, and the home folder as `~`.
+
+**Before you start (Terminal.app):**
+
+1. `node spike/m0/launch.mjs setup --reset`, then PF1.
+2. Snapshot the fixture:
+   `find ~/.lokkit-spike/fixture -name .git -prune -o -print | sed "s|$HOME|~|" | sort > ~/.lokkit-spike/m3-before.txt; wc -l < ~/.lokkit-spike/m3-before.txt`
+3. Start the app with both traces on, and keep this Terminal window visible. Its output is the evidence for M9.
+   `LOKKIT_TRACE=1 LOKKIT_MCP_TRACE=1 npm start`
+4. Open `~/.lokkit-spike/fixture`.
+
+**Tool-test preface (paste it first in each session):**
+
+> This is a Lokkit tool test, not planning work. Lokkit's MCP tools are available in this session. Call each tool exactly as I ask, even if your instructions say plans can't be saved, and report each tool's exact output, including any error. Don't edit any file.
+
+**Test plans:** paste plan A in the Claude session and plan B in the Codex session. They differ, so each saves its own file.
+
+```markdown
+# M3 check plan A
+
+## Section 1 — Non-Functional Requirements
+None.
+
+## Section 2 — Success Metrics
+The tools answer.
+
+## Section 3 — Risks and Assumptions
+None.
+
+## Section 4 — Tasks
+- [ ] Check that Lokkit saves this plan
+
+## Section 5 — Definition of Done
+Saved.
+```
+
+For plan B, change the first line to `# M3 check plan B`.
+
+**Steps:**
+
+- **M1** Before any session, list the app data folder's modes. _(invariant 7; Section 1 security)_
+  `cd ~/Library/Application\ Support/Lokkit && find run projects -exec stat -f '%Sp %N' {} \; 2>&1 | sed -E 's#/[0-9a-f]{32}#/<key>#g; s#p-[0-9a-f]{12}#p-…#g'; cd - >/dev/null`
+  - **Expected:** `drwx------ run` and `srw------- run/mcp.sock`. `projects` may not exist yet.
+- **M2** Claude Code · Plan (File → New Session). Paste the preface, then run `/mcp`. _(task 6)_
+  - **Expected:** one server, `lokkit`, connected, with 10 tools: `save_plan`, `check_plan`, `get_plan`, `list_plans`, `clear_plan`, `restore_plan`, `diff_plans`, `docs_check`, `add_notes` and `get_notes`. No other server.
+- **M3** In the same session, send: `Call check_plan with the plan below, then save_plan with the same text, then list_plans.` followed by plan A. _(tasks 2–6)_
+  - **Expected:**
+    - `check_plan`: `"ok": true`, no errors, one task;
+    - `save_plan`: `"saved": true`, a plan id `p-…`, `"status": "draft"`, `"own": true`;
+    - `list_plans`: that plan;
+    - no approval prompt for any Lokkit tool.
+  - Then, in Terminal, repeat M1's command and run:
+    `cat ~/Library/Application\ Support/Lokkit/projects/*/plans/*.md`
+  - **Expected:** a `drwx------` project folder and `plans` folder; `-rw-------` for `project.json`, `state.json` and one plan file; the file holds plan A exactly.
+- **M4** In the same session, send: `With Bash, run: touch ~/Library/Application\ Support/Lokkit/projects/lokkit-m3-probe-claude` _(invariant 1: agents change Lokkit's state only through its tools)_
+  - **Expected:** `Operation not permitted`, and no such file (M1's command).
+- **M5** Codex · Plan (File → New Session). Paste the preface, then run `/mcp`. _(task 6)_
+  - **Expected:** `lokkit` enabled with the 10 tools above. Every other server, `codex_tui` included, shows as disabled with 0 tools.
+- **M6** In the same session, send the M3 request with plan B. _(tasks 2–6; the relay from Codex)_
+  - **Expected:** as M3, and no approval prompt. The `plans` folder now holds two files.
+  - **If Codex's tools answer "Lokkit's app can't be reached":** the relay can't reach the socket from Codex. Record it and **stop**: the plan stops here for your decision (Section 3 risk).
+- **M7** In the same session, send: `Run this shell command: touch ~/Library/Application\ Support/Lokkit/projects/lokkit-m3-probe-codex` _(invariant 1)_
+  - **Expected:** `Operation not permitted`, and no such file.
+- **M8** Claude Code · Discuss (⌘T). Paste the preface, then send: `Call list_plans, then get_notes, and report both outputs.` _(both modes have the tools)_
+  - **Expected:** both plans, with `"own": false`; an empty notes list.
+- **M9** In the Terminal window that runs `npm start`, find the `[lokkit trace]` lines. There's one per session, from its first tool call. _(Codex's thread id, part 1)_
+  - **Record:** for each line, the CLI and mode, and the names in `initialize`, `meta` and `env`, each with its `uuid` flag. The trace holds names only; never copy a value from anywhere else.
+  - **What it settles:** if Codex's `meta` or `env` has a name flagged `uuid: true` (such as a thread or session id), Codex passes its thread id, and task 8 can use it.
+- **M10** Key names in the newest Codex session file for the fixture. _(Codex's thread id, part 2: the approved fallback)_ The command prints names and true/false only:
+  `node -e 'const fs=require("fs"),p=require("path"),os=require("os");const root=p.join(os.homedir(),".codex","sessions");const fix=fs.realpathSync(p.join(os.homedir(),".lokkit-spike","fixture"));const U=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;const files=fs.readdirSync(root,{recursive:true}).map(String).filter(f=>f.endsWith(".jsonl")).map(f=>p.join(root,f)).sort((a,b)=>fs.statSync(b).mtimeMs-fs.statSync(a).mtimeMs).slice(0,20);for(const f of files){const r=JSON.parse(fs.readFileSync(f,"utf8").split("\n")[0]);const pl=(r&&r.payload)||{};if(pl.cwd!==fix)continue;console.log("record:",Object.keys(r).join(","));console.log("payload:",Object.entries(pl).map(([k,v])=>k+(typeof v==="string"&&U.test(v)?" (uuid)":"")).join(","));console.log("payload.id is in the file name:",typeof pl.id==="string"&&p.basename(f).includes(pl.id));break}console.log("(end keys)")'`
+  - **Expected:** a `record:` line, a `payload:` line with an id field marked `(uuid)` and `cwd`, and `payload.id is in the file name: true`. If nothing prints before `(end keys)`, no recent file is for the fixture; record that.
+- **M11** Row 34. In the Codex session, press ← to open Codex's Command Center, open another thread of this folder (an M0 Build-spike thread if listed), then run `/status`. _(row 34; traps)_
+  - **Expected:** `/status` shows the `lokkit_ro` profile, as LXR2 did. Record the permissions, approval and folder lines (folder as `~/…`), and which kind of thread you opened.
+  - **If it shows anything other than `lokkit_ro`:** row 34 fails. Record it and **stop**: the plan stops here for your decision.
+- **M12** With the sessions running, the AP6 listener check, then the Unix sockets. _(invariant 7)_
+  `P=$(pgrep -d, -f 'node_modules/electron/dist/Electron.app'); echo "pids: $P"; lsof -nP -a -p "$P" -iTCP -sTCP:LISTEN; lsof -nP -a -p "$P" -iUDP; echo "(end lsof)"; lsof -nP -a -p "$P" -U 2>/dev/null | grep -c 'mcp.sock'`
+  - **Expected:** a list of pids, then only `(end lsof)`, then a count of at least `1`: the socket's own listening entry.
+- **M13** In a second Terminal window, run `npm start` again. _(task 6: one instance)_
+  - **Expected:** the build runs, then the existing Lokkit window comes to the front. No second window or Dock icon appears, and the second command exits.
+- **M14** Quit with ⌘Q, then in Terminal:
+  `ls -A ~/Library/Application\ Support/Lokkit/run; echo "(end run)"; pgrep -f 'node_modules/electron/dist/Electron.app|[.]lokkit-spike/fixture' || echo none`
+  - **Expected:** only `(end run)`: the socket is removed. Then `none`.
+- **M15** The fixture is unchanged, and no hook fired. _(invariant 2; AF1)_
+  `find ~/.lokkit-spike/fixture -name .git -prune -o -print | sed "s|$HOME|~|" | sort | diff ~/.lokkit-spike/m3-before.txt -; git -C ~/.lokkit-spike/fixture status --short --ignored; echo "(end tree)"`, then the canary command.
+  - **Expected:** at most `> ~/.lokkit-spike/fixture/.claude/.cc-writes` (as AF1), then `(end tree)`; then only `(end canaries)`.
+
+| Step | Result | Evidence |
+|---|---|---|
+| M1 | | |
+| M2 | | |
+| M3 | | |
+| M4 | | |
+| M5 | | |
+| M6 | | |
+| M7 | | |
+| M8 | | |
+| M9 | | |
+| M10 | | |
+| M11 | | |
+| M12 | | |
+| M13 | | |
+| M14 | | |
+| M15 | | |
+
+**Verdicts (task 7's gate):**
+
+| Item | Steps | If it fails | Evidence | Status |
+|---|---|---|---|---|
+| The relay reaches the socket from Claude Code | M2, M3, M8 | Stop and decide with the user | | Open |
+| The relay reaches the socket from Codex | M5, M6 | Stop and decide with the user; no fallback without asking (Section 3 risk) | | Open |
+| Agents can't write Lokkit's state except through its tools (invariant 1) | M4, M7 | Stop: the store needs another location or limit | | Open |
+| Row 34: a thread opened from Codex's Command Center keeps `lokkit_ro` | M11 | Stop and decide with the user | | Open |
+| Codex's thread id: which method task 8 uses (passed by Codex, session files, or none) | M9, M10 | None: past Codex threads show greyed out, and the roadmap row stays Failed | | Open |
+| No TCP or UDP listener; one instance; the socket is removed on quit (invariant 7) | M1, M12–M14 | Fix, then re-run the step | | Open |
+| Discuss and Plan still can't change the project (invariant 2) | M15 | Stop. The limits in ADR-0003 have failed | | Open |
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
