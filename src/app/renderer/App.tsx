@@ -1,9 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import type { Cli, MenuCommand, Mode, ProjectInfo, ProjectStateView } from "../main/policy.ts";
+import type { BuildView, Cli, MenuCommand, Mode, ProjectInfo, ProjectStateView, SessionInfo } from "../main/policy.ts";
+import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { acceptOutput, dropOutput, PastThreadPanel, SessionPanel, terminalSize, type SessionView } from "./SessionPanel.tsx";
 import { focusPlans, PlansPane } from "./PlansPane.tsx";
+import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList, type ThreadRow } from "./ThreadList.tsx";
+
+/** A Build's review in this window: open in place of its terminal, with what was last loaded. */
+interface ReviewState {
+	open: boolean;
+	loading: boolean;
+	review?: ReviewData;
+	error?: string;
+	/** What the last Merge did. */
+	notice?: string;
+	busy?: "merge" | "changes";
+}
 
 interface OpenProjectProps {
 	busy: boolean;
@@ -42,19 +55,24 @@ function threadRows(sessions: SessionView[], state: ProjectStateView, started: M
 		noteCount: id ? state.notes.filter((n) => n.thread === id).length : 0,
 	});
 	const resumable = (t: ProjectStateView["threads"][number]) => (t.cli === "claude" ? t.claudeSessionId : t.codexThreadId) !== undefined;
+	// A Build thread's row shows its Build's progress and state.
+	const build = (id: string | null) => {
+		const found = id ? state.builds.find((b) => b.thread === id) : undefined;
+		return found ? { build: found } : {};
+	};
 	const live = sessions.map((s): ThreadRow => {
 		const thread = s.id ? saved.get(s.id) : undefined;
 		return {
 			id: s.key, cli: s.cli, mode: s.mode, title: thread?.title, live: s.status,
 			lastActiveAt: thread?.lastActiveAt ?? started.get(s.key) ?? new Date(0).toISOString(),
 			resumable: thread ? resumable(thread) : false,
-			...counts(s.id),
+			...counts(s.id), ...build(s.id),
 		};
 	});
 	const open = new Set(sessions.map((s) => s.id));
 	const past = state.threads.filter((t) => !open.has(t.id))
 		.sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))
-		.map((t): ThreadRow => ({ id: t.id, cli: t.cli, mode: t.mode, title: t.title, lastActiveAt: t.lastActiveAt, resumable: resumable(t), ...counts(t.id) }));
+		.map((t): ThreadRow => ({ id: t.id, cli: t.cli, mode: t.mode, title: t.title, lastActiveAt: t.lastActiveAt, resumable: resumable(t), ...counts(t.id), ...build(t.id) }));
 	return [...live, ...past];
 }
 
@@ -81,6 +99,12 @@ export function App() {
 	// synchronously, unlike React state, so a second ⇧⌘P before a re-render does nothing.
 	const closed = useRef(new Set<string>());
 	const switching = useRef(new Set<string>());
+	// Builds: the plan whose Build is starting, each Build's review, and the setup-command dialog.
+	const [approving, setApproving] = useState<string>();
+	const [approveError, setApproveError] = useState<string>();
+	const [reviews, setReviews] = useState<Record<string, ReviewState>>({});
+	const [setup, setSetup] = useState<{ open: boolean; error?: string }>({ open: false });
+	const busyBuilds = useRef(new Set<string>());
 
 	const patch = (key: string, change: Partial<SessionView>) =>
 		setSessions((list) => list.map((s) => (s.key === key ? { ...s, ...change } : s)));
@@ -152,7 +176,8 @@ export function App() {
 		started.current.delete(key);
 		const rest = list.filter((s) => s.key !== key);
 		setSessions(rest);
-		if (active === key) setActiveKey(rest[Math.min(index, rest.length - 1)]?.key);
+		// A stopped Build stays selected, as its paused thread: Resume, Review and Discard are there.
+		if (active === key) setActiveKey(session.mode === "build" && session.id ? session.id : rest[Math.min(index, rest.length - 1)]?.key);
 		if (session.id) {
 			dropOutput(session.id);
 			await window.lokkit.close(session.id);
@@ -175,18 +200,128 @@ export function App() {
 				setResuming((all) => ({ ...all, [id]: { busy: false, error: result.error } }));
 				return;
 			}
-			const { session } = result;
-			const key = `session-${++nextKey}`;
-			started.current.set(key, new Date().toISOString());
-			setSessions((list) => [...list, {
-				key, id: session.id, cli: session.cli, mode: session.mode, status: "running", version: session.version, expectedVersion: session.expectedVersion,
-			}]);
-			setResuming(({ [id]: _done, ...rest }) => rest);
 			// The past row becomes this session's row; keep it selected.
-			setActiveKey((active) => (active === id ? key : active));
+			addSession(result.session, false);
+			setResuming(({ [id]: _done, ...rest }) => rest);
 		} finally {
 			resumingNow.current.delete(id);
 		}
+	}
+
+	/** Adds a session main has started for a thread, and selects it if that thread's row was selected. */
+	function addSession(session: SessionInfo, select: boolean): string {
+		const key = `session-${++nextKey}`;
+		started.current.set(key, new Date().toISOString());
+		setSessions((list) => [...list, {
+			key, id: session.id, cli: session.cli, mode: session.mode, status: "running", version: session.version, expectedVersion: session.expectedVersion,
+		}]);
+		setActiveKey((active) => (select || active === session.id ? key : active));
+		return key;
+	}
+
+	const patchReview = (buildId: string, change: Partial<ReviewState>) =>
+		setReviews((all) => ({ ...all, [buildId]: { ...(all[buildId] ?? { open: false, loading: false }), ...change } }));
+
+	// Approve only sends the request: the main process shows what will start and asks the user there.
+	async function approveBuild(planId: string) {
+		if (busyBuilds.current.has("approve")) return;
+		busyBuilds.current.add("approve");
+		setApproving(planId);
+		setApproveError(undefined);
+		const { cols, rows } = terminalSize();
+		try {
+			const result = await window.lokkit.approveBuild(planId, cols, rows);
+			if (!result.ok) {
+				if (!result.canceled) setApproveError(result.error);
+				return;
+			}
+			if (result.session.ok) addSession(result.session.session, true);
+			else setError(`The Build started, but its session didn't: ${result.session.error} Select the Build's thread and choose Resume to try again.`);
+		} finally {
+			busyBuilds.current.delete("approve");
+			setApproving(undefined);
+		}
+	}
+
+	async function loadReview(buildId: string) {
+		patchReview(buildId, { open: true, loading: true, error: undefined });
+		const result = await window.lokkit.reviewBuild(buildId);
+		patchReview(buildId, result.ok ? { loading: false, review: result.review } : { loading: false, error: result.error });
+	}
+
+	// Merge is of the commit the review showed. The main process confirms with the user, then ends the Build's session.
+	async function mergeBuild(buildId: string, head: string) {
+		if (busyBuilds.current.has(buildId)) return;
+		busyBuilds.current.add(buildId);
+		patchReview(buildId, { busy: "merge", error: undefined, notice: undefined });
+		try {
+			const result = await window.lokkit.mergeBuild(buildId, head);
+			if (result.ok) {
+				patchReview(buildId, {
+					busy: undefined,
+					notice: [`Merged as ${result.commit.slice(0, 7)}${result.kind === "ff" ? " (fast-forward)" : " (merge commit)"}.`, ...result.warnings].join(" "),
+				});
+			} else if (result.canceled) {
+				patchReview(buildId, { busy: undefined });
+			} else {
+				patchReview(buildId, { busy: undefined, error: [result.error, ...(result.files ?? [])].join("\n") });
+				void loadReview(buildId);
+			}
+		} finally {
+			busyBuilds.current.delete(buildId);
+		}
+	}
+
+	// Sends the Build back to its agent. A session of the Build in this window carries on in its
+	// terminal; a paused Build gets a new one.
+	async function requestChanges(build: BuildView, note: string) {
+		if (busyBuilds.current.has(build.id)) return;
+		busyBuilds.current.add(build.id);
+		patchReview(build.id, { busy: "changes", error: undefined, notice: undefined });
+		const held = current.current.sessions.find((s) => s.id === build.thread);
+		// As in Switch to Plan: the old process ending while main restarts it isn't the session's end.
+		if (held) patch(held.key, { status: "switching", error: undefined, notice: undefined });
+		else acceptOutput(build.thread);
+		const { cols, rows } = terminalSize();
+		try {
+			const result = await window.lokkit.requestBuildChanges(build.id, note, cols, rows);
+			if (!result.ok) {
+				// Refused before anything was touched.
+				if (held) patch(held.key, { status: held.status });
+				else dropOutput(build.thread);
+				return patchReview(build.id, { busy: undefined, error: result.error });
+			}
+			if (!result.session.ok) {
+				// The note is saved. Unless the old session still runs, the Build is paused: Resume carries the request.
+				if (held) patch(held.key, result.session.running ? { status: "running" } : { status: "exited", exitCode: undefined });
+				else dropOutput(build.thread);
+				return patchReview(build.id, { busy: undefined, error: `Your request is saved, but the Build's session didn't start: ${result.session.error}` });
+			}
+			const { session } = result.session;
+			if (held) patch(held.key, { status: "running", exitCode: undefined, error: undefined, version: session.version, expectedVersion: session.expectedVersion });
+			else addSession(session, false);
+			patchReview(build.id, { busy: undefined, open: false });
+		} finally {
+			busyBuilds.current.delete(build.id);
+		}
+	}
+
+	async function discardBuild(build: BuildView) {
+		if (busyBuilds.current.has(build.id)) return;
+		busyBuilds.current.add(build.id);
+		try {
+			const result = await window.lokkit.discardBuild(build.id);
+			if (!result.ok && !result.canceled) setResuming((all) => ({ ...all, [build.thread]: { busy: false, error: result.error } }));
+		} finally {
+			busyBuilds.current.delete(build.id);
+		}
+	}
+
+	async function saveSetupCommand(command: string) {
+		setSetup({ open: true });
+		const result = await window.lokkit.setSetupCommand(command);
+		// Cancel in the main process's confirmation leaves the dialog open, with the text as typed.
+		setSetup(result.ok ? { open: false } : { open: true, ...(result.canceled ? {} : { error: result.error }) });
 	}
 
 	// A new plan from a running session shows in its header: "Plan saved: <title>".
@@ -195,6 +330,23 @@ export function App() {
 		const added = seen ? next.plans.filter((p) => !seen.has(p.id)) : [];
 		seenPlans.current = new Set(next.plans.map((p) => p.id));
 		setState(next);
+		// A merged or discarded Build has no session: the main process ended it. Its thread's row stays, selected if it was.
+		const over = new Set(next.builds.filter((b) => b.status !== "active").map((b) => b.thread));
+		const gone = current.current.sessions.filter((s) => s.id !== null && over.has(s.id));
+		if (gone.length > 0) {
+			for (const s of gone) {
+				dropOutput(s.id!);
+				started.current.delete(s.key);
+			}
+			setSessions((list) => list.filter((s) => s.id === null || !over.has(s.id)));
+			setActiveKey((active) => gone.find((s) => s.key === active)?.id ?? active);
+		}
+		// A Build whose session the main process ended (before a merge it then refused) is paused, not running.
+		const ended = new Set(next.builds.filter((b) => b.status === "active" && b.live === false).map((b) => b.thread));
+		if (current.current.sessions.some((s) => s.id !== null && s.status === "running" && ended.has(s.id))) {
+			setSessions((list) => list.map((s) =>
+				s.id !== null && s.status === "running" && ended.has(s.id) ? { ...s, status: "exited", exitCode: undefined, error: undefined, notice: undefined } : s));
+		}
 		if (added.length === 0) return;
 		const noticeAt = Date.now();
 		setSessions((list) => list.map((s) => {
@@ -248,6 +400,7 @@ export function App() {
 			// F6 leaves the terminal for the threads list.
 			case "focus-threads": return showThreads();
 			case "focus-plans": return showPlans();
+			case "setup-command": return current.current.project ? setSetup({ open: true }) : setError("Open a project first, then set its Build setup command.");
 		}
 	}
 	const commands = useRef(onCommand);
@@ -290,6 +443,11 @@ export function App() {
 	const past = activeRow && !activeRow.live ? activeRow : undefined;
 	// The selected thread's saved id: a session's id, or a past thread's.
 	const activeThreadId = past?.id ?? sessions.find((s) => s.key === activeKey)?.id ?? undefined;
+	// The selected thread's Build, and its review when that's open in place of the terminal.
+	const buildOf = (thread: string | null | undefined) => (thread ? state.builds.find((b) => b.thread === thread) : undefined);
+	const activeBuild = buildOf(activeThreadId);
+	const review = activeBuild && reviews[activeBuild.id]?.open ? reviews[activeBuild.id] : undefined;
+	const closeReview = (buildId: string) => patchReview(buildId, { open: false });
 
 	return (
 		<div className="app" data-threads={threadsOpen || undefined} data-plans={plansOpen || undefined}>
@@ -301,20 +459,31 @@ export function App() {
 			<div className="centre">
 				{error && <p className="error app-alert" role="alert">{error}</p>}
 				{!activeRow && <p className="muted empty">Start a session: File → New Session (⌘T).</p>}
-				{past && (
+				{activeBuild && review && (
+					<BuildReview key={activeBuild.id} build={activeBuild} title={state.plans.find((p) => p.id === activeBuild.plan)?.title ?? "Build"}
+						review={review.review} loading={review.loading} error={review.error} notice={review.notice} busy={review.busy}
+						onBack={() => closeReview(activeBuild.id)} onRefresh={() => void loadReview(activeBuild.id)}
+						onMerge={(head) => void mergeBuild(activeBuild.id, head)} onRequestChanges={(note) => void requestChanges(activeBuild, note)} />
+				)}
+				{past && !review && (
 					<PastThreadPanel key={past.id} thread={past} label={threadLabel(past)} busy={resuming[past.id]?.busy ?? false}
-						error={resuming[past.id]?.error} onResume={(id) => void resumeThread(id)} />
+						error={resuming[past.id]?.error} onResume={(id) => void resumeThread(id)}
+						build={activeBuild} onReview={(id) => void loadReview(id)} onDiscard={() => activeBuild && void discardBuild(activeBuild)} />
 				)}
 				{sessions.map((session) => {
 					const row = rows.find((r) => r.id === session.key);
+					const build = buildOf(session.id);
+					// The terminal stays mounted under an open review, so its buffer survives the toggle.
 					return (
-						<SessionPanel key={session.key} session={session} label={row ? threadLabel(row) : ""} active={session.key === activeKey}
-							screenReader={screenReader} onSwitchToPlan={(key) => void switchToPlan(key)} />
+						<SessionPanel key={session.key} session={session} label={row ? threadLabel(row) : ""} active={session.key === activeKey && !review}
+							screenReader={screenReader} onSwitchToPlan={(key) => void switchToPlan(key)}
+							build={build} onStop={(key) => void closeSession(key)} onReview={(id) => void loadReview(id)} />
 					);
 				})}
 			</div>
+			<SetupCommandDialog open={setup.open} value={state.setupCommand ?? ""} error={setup.error} onSave={saveSetupCommand} onClose={() => setSetup({ open: false })} />
 			{plansOpen && (
-				<PlansPane state={state} activeThreadId={activeThreadId}
+				<PlansPane state={state} activeThreadId={activeThreadId} onApprove={(planId) => void approveBuild(planId)} busy={approving} error={approveError}
 					onClear={async (id) => {
 						const result = await window.lokkit.clearPlan(id);
 						return result.ok ? undefined : result.error;

@@ -658,3 +658,128 @@ body {
 	gap: var(--space-2);
 	margin-top: var(--space-2);
 }
+
+/* --- BuildReview --- */
+
+.review-body {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: var(--space-2);
+	min-height: 0;
+	padding: var(--space-3);
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+}
+
+.review-body p,
+.review-body h2 {
+	margin: 0;
+}
+
+.review-body h2 {
+	font-size: inherit;
+	font-weight: 600;
+}
+
+.review-error {
+	white-space: pre-wrap;
+}
+
+/* Always there for announcements; takes no room while empty. */
+.review-notice:empty {
+	display: none;
+}
+
+.review-notice {
+	color: var(--color-mode-build);
+}
+
+/* The review has no motion: its warnings don't fade in. */
+.review-warning {
+	border-radius: var(--radius-1);
+	animation: none;
+}
+
+.review-commit {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+	padding-top: var(--space-2);
+	border-top: 1px solid var(--color-border);
+}
+
+.review-sha,
+.review-files {
+	font-family: var(--font-mono);
+	font-size: var(--text-sm);
+}
+
+.review-sha {
+	font-weight: 400;
+}
+
+.review-files {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+/* A diff scrolls sideways on its own, so long lines never widen the column. */
+.review-diff {
+	max-height: 60vh;
+	margin: var(--space-1) 0 0;
+	padding: var(--space-2);
+	overflow: auto;
+	font-family: var(--font-mono);
+	font-size: var(--text-sm);
+	white-space: pre;
+	overflow-wrap: normal;
+	color: var(--color-text);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-1);
+}
+
+.review-diff:focus-visible,
+.review-note:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: -2px;
+}
+
+/* Request changes, Merge and Back stay in reach under a long review. */
+.review-actions {
+	position: sticky;
+	bottom: calc(-1 * var(--space-3));
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	margin: auto calc(-1 * var(--space-3)) calc(-1 * var(--space-3));
+	padding: var(--space-2) var(--space-3);
+	background: var(--color-bg);
+	border-top: 1px solid var(--color-border);
+}
+
+.review-field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+}
+
+.review-note {
+	box-sizing: border-box;
+	width: 100%;
+	padding: var(--space-1) var(--space-2);
+	font: inherit;
+	color: var(--color-text);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-1);
+	resize: vertical;
+}
+
+.review-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}

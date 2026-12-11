@@ -235,7 +235,12 @@ export function SessionPanel({ session, label: name, active, screenReader, onSwi
 					<span className="panel-status" aria-live="polite">{status && ` · ${status}`}</span>
 				</span>
 				{build && onReview && <button type="button" className="button button-small" disabled={starting} onClick={() => onReview(build.id)}>Review</button>}
-				{build && onStop && <button type="button" className="button button-small" disabled={starting} onClick={() => onStop(session.key)}>Stop Build</button>}
+				{build && onStop && (
+					// Once the session has ended, the Build is already paused: closing it shows Resume.
+					<button type="button" className="button button-small" disabled={starting} onClick={() => onStop(session.key)}>
+						{session.status === "exited" || session.status === "error" ? "Close" : "Stop Build"}
+					</button>
+				)}
 				{/* canSwitchToPlan in policy.ts: Codex ignores a new prompt on resume (row B). */}
 				{session.cli === "claude" && session.mode === "discuss" && (
 					<button type="button" className="button button-small" aria-keyshortcuts="Meta+Shift+P"
