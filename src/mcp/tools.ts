@@ -74,6 +74,9 @@ export const TOOLS: readonly ToolDefinition[] = [
 	tool("needs_user",
 		"Build sessions only. Tell Lokkit you have stopped and need the user: a blocker, a question whose answer changes what gets built, a gate you can't make pass, or a plan that needs a change. Lokkit marks the Build as needing them. Then say what you need in the conversation and wait.",
 		{ reason: { type: "string", minLength: 1, maxLength: 200, description: "One line on why you stopped." } }, ["reason"]),
+	tool("scratch",
+		"Discuss and Plan sessions only. Ask for this session's scratch worktree: a throwaway copy of the project at its last commit, without uncommitted changes, where your commands can write, so you can run tests or builds. The first call starts preparing it and answers preparing: call again in about 30 seconds. Ready gives its path; run commands there with `cd <path> && …`. Nothing in it is kept, committed or merged, and it is removed when this session ends. fresh: true throws the copy away and makes a new one from the current commit.",
+		{ fresh: { type: "boolean", description: "Throw the current copy away and make a new one from the project's current commit." } }),
 ];
 
 export const TOOL_NAMES: readonly string[] = TOOLS.map((t) => t.name);

@@ -10,6 +10,7 @@ import { TOOL_NAMES, TOOLS } from "../../mcp/tools.ts";
 import { ALL_DONE, Builds } from "./builds.ts";
 import { Git } from "./git.ts";
 import { worktreesRoot, type Mode } from "./policy.ts";
+import type { ScratchAnswer } from "./scratch.ts";
 import { callTool, handlers, type ToolResult, type ToolSession } from "./tools.ts";
 import { Store } from "./store.ts";
 
@@ -37,10 +38,10 @@ const error = (result: ToolResult) => {
 	return result.content[0]!.text;
 };
 
-test("invariant 1: agents get exactly these fifteen tools, each with a handler, and none that approves, merges, discards or commits", () => {
+test("invariant 1: agents get exactly these sixteen tools, each with a handler, and none that approves, merges, discards or commits", () => {
 	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "changes_done", "check_plan", "clear_plan", "diff_plans", "docs_check", "get_build", "get_notes", "get_plan", "list_plans",
-		"needs_user", "request_build", "restore_plan", "save_plan", "task_done"]);
-	assert.equal(TOOL_NAMES.length, 15);
+		"needs_user", "request_build", "restore_plan", "save_plan", "scratch", "task_done"]);
+	assert.equal(TOOL_NAMES.length, 16);
 	assert.deepEqual(Object.keys(handlers).sort(), [...TOOL_NAMES].sort());
 	for (const tool of TOOLS) {
 		assert.doesNotMatch(tool.name, /approve|start|merge|discard|tick|commit|activ|complet|limit|setup|review/);
@@ -50,7 +51,34 @@ test("invariant 1: agents get exactly these fifteen tools, each with a handler, 
 		assert.deepEqual(Object.keys(tool.inputSchema.properties).filter((key) => /build|commit|branch|worktree|path|thread_id|session/i.test(key)), [], tool.name);
 	}
 	const props = (name: string) => Object.keys(TOOLS.find((tool) => tool.name === name)!.inputSchema.properties).sort();
-	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user")], [["cli", "plan"], [], ["summary", "task"], ["summary"], ["reason"]]);
+	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user"), props("scratch")], [["cli", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["fresh"]]);
+});
+
+test("invariants 1 and 2: scratch answers preparing, ready or failed for the session's own thread, and refuses a Build session", async (t) => {
+	const { store, session, project } = setup(t);
+	const asked: [string, string, boolean][] = [];
+	let answer: ScratchAnswer = { status: "preparing" };
+	const scratches = { request: (p: string, thread: string, fresh = false) => (asked.push([p, thread, fresh]), answer) };
+	const call = (mode: Mode, args?: unknown) => callTool(store, session(A, mode), "scratch", args, undefined, scratches);
+
+	const preparing = await call("discuss");
+	assert.deepEqual(json(preparing), { status: "preparing" });
+	assert.equal(preparing.content[1]?.text, "Call scratch again in about 30 seconds.");
+	answer = { status: "ready", path: "/home/.lokkit/worktrees/k/s-1", head: "a".repeat(40), setup: { exit: 0, timedOut: false, tail: "" } };
+	const ready = await call("plan", { fresh: true });
+	assert.deepEqual(json(ready), answer);
+	assert.match(ready.content[1]!.text, /cd \/home\/\.lokkit\/worktrees\/k\/s-1 && …/);
+	answer = { status: "failed", error: "Lokkit can't make a scratch worktree: no commit." };
+	const failed = await call("plan");
+	assert.equal(failed.isError, true);
+	assert.deepEqual(JSON.parse(failed.content[0]!.text), answer);
+	assert.deepEqual(asked, [[project, A, false], [project, A, true], [project, A, false]], "always the session's own project and thread");
+
+	assert.match(error(await call("build")), /Discuss and Plan sessions only/);
+	assert.match(error(await call("plan", { fresh: "yes" })), /fresh must be true or false/);
+	assert.match(error(await call("plan", { path: "/tmp/x" })), /Unknown argument: path/);
+	assert.match(error(await callTool(store, session(A, "plan"), "scratch", {})), /can't make scratch worktrees right now/);
+	assert.equal(asked.length, 3, "a refused call asks for nothing");
 });
 
 test("invariant 1: no tool call can make a plan active or completed, or change another thread's plan", async (t) => {

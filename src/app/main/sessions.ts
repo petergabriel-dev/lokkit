@@ -62,7 +62,18 @@ export interface SessionEvents {
 	buildEnded?(owner: number, project: string, build: string): void;
 	/** The user sent a line to a Build session: an answer, if the Build was waiting for one. */
 	buildInput?(owner: number, project: string, build: string): void;
+	/** Removing a thread's scratch worktree failed. It isn't tried again until the project is next opened. */
+	scratchFailed?(owner: number, project: string, thread: string, error: string): void;
 }
+
+/** Scratch worktrees (ADR-0017): the final path a Discuss or Plan launch carries, and removal when its session ends. */
+export interface ScratchLifetime {
+	paths(project: string, thread: string): { path: string };
+	remove(project: string, thread: string): Promise<void>;
+}
+
+/** How long quitting waits for scratch worktrees to be removed. */
+export const QUIT_SCRATCH_WAIT_MS = 5000;
 
 export interface SessionOptions {
 	/** Mode prompts, passed inline at every launch (launchPrompt picks one). */
@@ -78,6 +89,8 @@ export interface SessionOptions {
 	mcp: { command: string; args: readonly string[]; socket: string };
 	/** Where Lokkit keeps Build worktrees (worktreesRoot). Without it no Build session starts. `temps` is for tests only. */
 	worktrees?: { root: string; temps?: readonly string[] };
+	/** Scratch worktrees for Discuss and Plan. Without it their launches carry no scratch path. */
+	scratch?: ScratchLifetime;
 }
 
 /** What the channel needs to act for a session: its thread id and its checked project. */
@@ -129,6 +142,8 @@ export class Sessions {
 	readonly #codexLaunches = new Map<string, number[]>();
 	// Bumped when a window closes or reloads, so a start begun before that never spawns (review F4).
 	readonly #generations = new Map<number, number>();
+	// Scratch removals under way, by thread: a resume of the thread waits for its old scratch to go.
+	readonly #removals = new Map<string, Promise<void>>();
 	#quitting = false;
 
 	constructor(options: SessionOptions) {
@@ -173,8 +188,10 @@ export class Sessions {
 		if (typeof id !== "string" || !UUID.test(id) || (cli !== "claude" && cli !== "codex")) return { ok: false, error: "Lokkit can't resume that thread." };
 		// A Build's thread opens through resumeBuild only, in its worktree.
 		if (!MODES.includes(mode as StartMode)) return { ok: false, error: ONLY_DISCUSS_AND_PLAN };
-		// Just closed: two processes never share a conversation, so its old process exits first.
+		// Just closed: two processes never share a conversation, so its old process exits first, and
+		// its scratch worktree is gone before the new process could ask for one at the same path.
 		await this.#closing.get(id);
+		await this.#removals.get(id);
 		// No await from here until the session is held, so two resumes can't both pass this check.
 		if (this.#sessions.has(id)) return { ok: false, error: "That thread is already open." };
 		const saved = cli === "claude" ? thread.claudeSessionId : thread.codexThreadId;
@@ -425,10 +442,21 @@ export class Sessions {
 		await Promise.all([...this.#sessions.values()].filter((s) => s.owner === owner).map((s) => this.close(owner, s.id)));
 	}
 
-	/** Quit: end every session and refuse new ones. */
+	/** Quit: end every session and refuse new ones, then wait at most 5 s for scratch worktrees to go. */
 	async closeAll(): Promise<void> {
 		this.#quitting = true;
 		await Promise.all([...this.#sessions.values()].map((s) => this.close(s.owner, s.id)));
+		let timer: NodeJS.Timeout | undefined;
+		await Promise.race([
+			Promise.all(this.#removals.values()),
+			new Promise<void>((resolve) => (timer = setTimeout(resolve, QUIT_SCRATCH_WAIT_MS))),
+		]);
+		clearTimeout(timer);
+	}
+
+	/** The threads of this project's open sessions: the scratch worktrees a sweep keeps. */
+	threads(project: string): string[] {
+		return [...this.#sessions.values()].filter((s) => s.project === project && !s.build).map((s) => s.id);
 	}
 
 	get size(): number {
@@ -513,6 +541,8 @@ export class Sessions {
 			codexServers,
 			mcp: { command: mcp.command, args: mcp.args, env: relayEnv(mcp.socket, token) },
 			...(session.build ? { worktree: session.build.worktree, otherWorktrees: session.build.others, kick } : {}),
+			// A Discuss or Plan session's own scratch path, writable from launch; the worktree is made there on first use.
+			...(!session.build && this.#options.scratch ? { scratch: this.#options.scratch.paths(session.project, session.id).path } : {}),
 		});
 		// The tag lets close find the session's processes after they lose their parent (live check RF7).
 		const tagged = { ...launch.env, [SESSION_TAG]: session.id };
@@ -538,6 +568,7 @@ export class Sessions {
 				exited();
 				if (current()) events.exit(session.owner, session.id, exitCode, signal);
 				this.#buildEnded(session);
+				this.#removeScratch(session);
 			});
 		});
 	}
@@ -571,6 +602,23 @@ export class Sessions {
 		} catch {
 			// Saving is main's job; a failure there never ends the session.
 		}
+	}
+
+	/** A Discuss or Plan session's process ended for good: its scratch worktree goes. A failure is reported once. */
+	#removeScratch(session: Session): void {
+		const { scratch, events } = this.#options;
+		if (session.build || !scratch) return;
+		const previous = this.#removals.get(session.id) ?? Promise.resolve();
+		const removal: Promise<void> = previous.then(() => scratch.remove(session.project, session.id)).catch((error: unknown) => {
+			try {
+				events.scratchFailed?.(session.owner, session.project, session.id, message(error));
+			} catch {
+				// Reporting is main's job.
+			}
+		}).finally(() => {
+			if (this.#removals.get(session.id) === removal) this.#removals.delete(session.id);
+		});
+		this.#removals.set(session.id, removal);
 	}
 
 	#buildEnded(session: Session): void {

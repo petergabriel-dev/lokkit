@@ -24,6 +24,7 @@ import { Builds } from "./builds.ts";
 import { Channel } from "./channel.ts";
 import { Git } from "./git.ts";
 import { diffPlans } from "./plans.ts";
+import { Scratches } from "./scratch.ts";
 import { Sessions, type TokenSession } from "./sessions.ts";
 import { buildViews, Store, StoreError, type Orphan } from "./store.ts";
 import { callTool } from "./tools.ts";
@@ -61,6 +62,11 @@ function send(owner: number, channel: string, payload: unknown): void {
 }
 
 const PLAN_PROMPT = planPrompt(planBase, planTemplate);
+// Lokkit's only way to run git, shared by Builds and scratch worktrees.
+const git = new Git(process.env);
+// Scratch worktrees for Discuss and Plan sessions (ADR-0017): made when an agent first asks, through
+// its `scratch` tool, and removed when its session ends. State lives only in this process.
+const scratches = new Scratches({ git, env: process.env, root: WORKTREES, setupCommand: (project) => store.snapshot(project).setupCommand });
 const sessions = new Sessions({
 	prompts: { discuss: discussPrompt, plan: PLAN_PROMPT, combined: combinedPrompt(discussPrompt, PLAN_PROMPT), build: buildPrompt },
 	env: process.env,
@@ -79,9 +85,12 @@ const sessions = new Sessions({
 		buildEnded: (_owner, project) => pushState(project),
 		// The user answered a Build that was waiting for them. The store writes only if a marker was set.
 		buildInput: (_owner, project, build) => void builds.userReplied(project, build),
+		// ponytail: logged only, like a failed thread save; the next open of the project sweeps it.
+		scratchFailed: (_owner, _project, _thread, error) => console.error(`lokkit: couldn't remove a scratch worktree: ${error}`),
 	},
 	mcp: { command: process.execPath, args: [RELAY], socket: SOCKET },
 	worktrees: { root: WORKTREES },
+	scratch: scratches,
 });
 
 // Saved plans, threads and notes. Only this process writes them; agents reach them only through the
@@ -96,7 +105,7 @@ function pushState(project: string): void {
 // Builds: worktrees, commits at the agents' done signals, review and merge. Agents reach only the
 // done signals, through their tools. Starting, merging and discarding go through `actions`, each
 // behind a native confirmation in this process (invariants 1 and 10).
-const builds = new Builds({ store, git: new Git(process.env), env: process.env, root: WORKTREES });
+const builds = new Builds({ store, git, env: process.env, root: WORKTREES });
 const actions = new BuildActions({ store, builds, sessions, confirm });
 
 /** A native dialog on the owner's window. True only when the user picks the confirm button. */
@@ -126,12 +135,17 @@ function errorText(error: unknown): string {
 }
 const channel = new Channel<TokenSession>({
 	session: (token) => sessions.byToken(token),
-	call: (session, tool, args) => callTool(store, session, tool, args, builds),
+	call: (session, tool, args) => callTool(store, session, tool, args, builds, scratches),
 	thread: (session, id) => sessions.codexThread(session.id, id),
 });
 
 function bindProject(state: WindowState, project: ProjectInfo): void {
 	state.project = project;
+	// Scratch worktrees a crash left behind, except those of this project's open sessions. Never a Build's.
+	void scratches.sweep(project.path, sessions.threads(project.path)).then(
+		({ failed }) => failed.forEach(({ path, error }) => console.error(`lokkit: couldn't remove the scratch worktree ${path}: ${error}`)),
+		(error: unknown) => console.error(`lokkit: couldn't look for leftover scratch worktrees: ${errorText(error)}`),
+	);
 	state.win.setTitle(`${project.name} — Lokkit`);
 }
 

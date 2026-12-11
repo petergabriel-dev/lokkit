@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { FIRST_MESSAGES, type Cli } from "./policy.ts";
-import { findCodexThread, killGroup, Sessions, type BuildTarget, type ThreadInfo } from "./sessions.ts";
+import { findCodexThread, killGroup, Sessions, type BuildTarget, type ScratchLifetime, type ThreadInfo } from "./sessions.ts";
 import { projectKey } from "./store.ts";
 
 // Fake CLIs: print what Lokkit launched them with, then echo input until killed. `exec cat` keeps
@@ -59,6 +59,7 @@ for a in "$@"; do
   prev="$a"
 done
 echo "CLI-ENV-TOKEN \${LOKKIT_TOKEN:-none}"
+for a in "$@"; do case "$a" in permissions.lokkit_ro=*) echo "PROFILE \${a#*=}" ;; esac; done
 for a in "$@"; do case "$a" in mcp_servers.*.enabled=false) echo "OFF $a" ;; developer_instructions=*) echo "PROMPT \${a#developer_instructions=}" ;; mcp_servers.lokkit.env.LOKKIT_TOKEN=*) echo "TOKEN \${a#*=}" ;; esac; done
 exec cat
 `;
@@ -67,7 +68,7 @@ const PROJECT = realpathSync(fileURLToPath(new URL("../../..", import.meta.url))
 const PROMPTS = { discuss: "DISCUSS-PROMPT", plan: "PLAN-PROMPT", combined: "COMBINED-PROMPT", build: "BUILD-PROMPT" };
 const SIZE = { cols: 80, rows: 24 };
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, scratch }: { worktrees?: boolean; scratch?: ScratchLifetime } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	for (const [name, body] of [["claude", FAKE_CLAUDE], ["codex", FAKE_CODEX]] as const) {
 		writeFileSync(join(dir, name), body);
@@ -79,6 +80,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	const owners = new Map<string, number>();
 	const ended: { owner: number; project: string; build: string }[] = [];
 	const inputs: string[] = [];
+	const scratchFailures: { project: string; thread: string; error: string }[] = [];
 	const sessions = new Sessions({
 		prompts: PROMPTS,
 		// Empty config folders, so the user's own settings and rules never decide a test.
@@ -96,11 +98,13 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			thread: (owner, project, thread) => threads.push({ owner, project, thread }),
 			buildEnded: (owner, project, build) => ended.push({ owner, project, build }),
 			buildInput: (_owner, _project, build) => inputs.push(build),
+			scratchFailed: (_owner, project, thread, error) => scratchFailures.push({ project, thread, error }),
 		},
 		killGraceMs: 2000,
 		mcp: { command: process.execPath, args: ["/lokkit/out/main/mcp.js"], socket: join(dir, "run", "mcp.sock") },
 		// The fixture is in a temp folder, which a real Build worktree may not be.
 		...(worktrees ? { worktrees: { root: join(dir, "worktrees"), temps: [] } } : {}),
+		...(scratch ? { scratch } : {}),
 	});
 	t.after(async () => {
 		await sessions.closeAll();
@@ -114,7 +118,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		}
 		assert.fail(`no ${pattern} in output of ${id}: ${JSON.stringify(output.get(id))}`);
 	};
-	return { dir, sessions, output, exits, owners, threads, waitFor, ended, inputs };
+	return { dir, sessions, output, exits, owners, threads, waitFor, ended, inputs, scratchFailures };
 }
 
 /** A Build of this project with an empty folder where Lokkit would have made its worktree. */
@@ -946,4 +950,105 @@ test("a Build session's tagged daemon ends on close, and the app hears that the 
 	for (const deadline = Date.now() + 5000; !exited().length && Date.now() < deadline;) await pause(20);
 	assert.deepEqual(exited(), [third.thread]);
 	assert.deepEqual(ended.at(-1), { owner: 1, project: PROJECT, build: third.id });
+});
+
+// Scratch worktrees (ADR-0017). The paths needn't exist: a launch carries the final path before the
+// worktree is made. They sit outside the project and every temp folder, as a launch requires.
+const SCRATCH_ROOT = "/lokkit-test-home/.lokkit/worktrees";
+function fakeScratch(remove: (project: string, thread: string) => Promise<void> = async () => {}) {
+	const removed: [string, string][] = [];
+	const scratch: ScratchLifetime = {
+		paths: (project, thread) => ({ path: join(SCRATCH_ROOT, projectKey(project), `s-${thread}`) }),
+		remove: async (project, thread) => {
+			removed.push([project, thread]);
+			await remove(project, thread);
+		},
+	};
+	return { scratch, removed, path: (thread: string) => scratch.paths(PROJECT, thread).path };
+}
+const until = async (check: () => boolean) => {
+	for (const deadline = Date.now() + 10_000; Date.now() < deadline;) {
+		if (check()) return;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	assert.fail("timed out");
+};
+
+test("invariant 2: a Discuss or Plan launch carries its own scratch path, and the session's end removes the scratch worktree", async (t) => {
+	const fake = fakeScratch();
+	const { sessions, waitFor, dir } = setup(t, {}, { scratch: fake.scratch });
+	writeFileSync(join(dir, "servers.json"), "[]");
+	const claude = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(claude.ok);
+	const settings = JSON.parse((await waitFor(claude.session.id, /SETTINGS (\{.*\})\r?\n/))[1]!);
+	assert.deepEqual(settings.sandbox.filesystem, { allowWrite: [fake.path(claude.session.id)], denyWrite: [PROJECT] });
+	const codex = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", ...SIZE });
+	assert.ok(codex.ok);
+	const profile = (await waitFor(codex.session.id, /PROFILE (.*)\r?\n/))[1]!;
+	assert.ok(profile.includes(`${JSON.stringify(fake.path(codex.session.id))}="write"`), profile);
+	assert.deepEqual(sessions.threads(PROJECT).sort(), [claude.session.id, codex.session.id].sort());
+
+	assert.deepEqual(fake.removed, [], "nothing is removed while the sessions run");
+	await sessions.close(1, claude.session.id);
+	await until(() => fake.removed.length === 1);
+	assert.deepEqual(fake.removed, [[PROJECT, claude.session.id]]);
+	await sessions.closeOwner(1, { final: false });
+	await until(() => fake.removed.length === 2);
+	assert.deepEqual(fake.removed[1], [PROJECT, codex.session.id], "a window closing removes its sessions' scratch worktrees");
+});
+
+test("Switch to Plan keeps the scratch worktree; the session's end then removes it once", async (t) => {
+	const fake = fakeScratch();
+	const { sessions, waitFor } = setup(t, {}, { scratch: fake.scratch });
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(started.ok);
+	const id = started.session.id;
+	await waitFor(id, /SETTINGS/);
+	assert.ok(sessions.write(1, id, "hello\r"));
+	const switched = await sessions.switchToPlan(1, id, SIZE.cols, SIZE.rows);
+	assert.ok(switched.ok, switched.ok ? "" : switched.error);
+	await waitFor(id, /RESUME/);
+	assert.ok((await waitFor(id, /SETTINGS (\{.*\})\r?\n[\s\S]*SETTINGS (\{.*\})\r?\n/))[2]!.includes(fake.path(id)), "the Plan launch carries the same path");
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	assert.deepEqual(fake.removed, []);
+	await sessions.close(1, id);
+	await until(() => fake.removed.length === 1);
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	assert.deepEqual(fake.removed, [[PROJECT, id]]);
+});
+
+test("a failed scratch removal is reported once, and quitting waits for removals", async (t) => {
+	const failing = fakeScratch(async () => { throw new Error("git worktree remove failed: busy"); });
+	const one = setup(t, {}, { scratch: failing.scratch });
+	const started = await one.sessions.start(1, PROJECT, { cli: "claude", mode: "plan", ...SIZE });
+	assert.ok(started.ok);
+	await one.waitFor(started.session.id, /SETTINGS/);
+	await one.sessions.close(1, started.session.id);
+	await until(() => one.scratchFailures.length === 1);
+	assert.deepEqual(one.scratchFailures, [{ project: PROJECT, thread: started.session.id, error: "git worktree remove failed: busy" }]);
+	assert.equal(failing.removed.length, 1, "not tried again");
+
+	let done = false;
+	const slow = fakeScratch(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); done = true; });
+	const two = setup(t, {}, { scratch: slow.scratch });
+	const other = await two.sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(other.ok);
+	await two.waitFor(other.session.id, /SETTINGS/);
+	await two.sessions.closeAll();
+	assert.equal(done, true, "closeAll returned after the removal ended");
+});
+
+test("invariant 3: a Build session carries no scratch path, and its end removes no scratch worktree", async (t) => {
+	const fake = fakeScratch();
+	const { sessions, waitFor, dir, ended } = setup(t, {}, { scratch: fake.scratch });
+	const build = target(dir);
+	const started = await sessions.startBuild(1, PROJECT, build, "start", 80, 24);
+	assert.ok(started.ok, started.ok ? "" : started.error);
+	const settings = JSON.parse((await waitFor(build.thread, /SETTINGS (\{.*\})\r?\n/))[1]!);
+	assert.ok(!JSON.stringify(settings).includes(SCRATCH_ROOT));
+	assert.deepEqual(sessions.threads(PROJECT), [], "a sweep doesn't keep a Build's thread: it never touches a Build's worktree");
+	await sessions.close(1, build.thread);
+	await until(() => ended.length === 1);
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	assert.deepEqual(fake.removed, []);
 });

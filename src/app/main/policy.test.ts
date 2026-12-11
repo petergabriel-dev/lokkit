@@ -1035,7 +1035,7 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 	assert.doesNotMatch(main, /\b(?:builds|store)\.(?:start|merge|mergePreflight|discard|preflight|requestChanges|setSetupCommand|finishMerge|createBuild|discardBuild)\(/);
 	assert.doesNotMatch(main, /\.(?:startBuild|resumeBuild|endBuild)\(|sessions\.requestChanges\(/);
 	assert.deepEqual(main.match(/\bbuilds\.\w+\(/g), ["builds.userReplied("], "the only Builds method main.ts calls itself");
-	assert.ok(main.includes("callTool(store, session, tool, args, builds)"));
+	assert.ok(main.includes("callTool(store, session, tool, args, builds, scratches)"));
 	// Across the main process, the guarded calls are made in actions.ts only, each once, after its confirmation.
 	const dir = join(REPO, "src/app/main");
 	const sources = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
