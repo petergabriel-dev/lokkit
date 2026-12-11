@@ -4,6 +4,7 @@
 // navigate or open windows, and gets no permissions. Every IPC message is checked: it must come from
 // the app's own page, carry a valid payload, and touch only its own window's sessions (invariant 10).
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { existsSync } from "node:fs";
 import inspector from "node:inspector";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -15,7 +16,7 @@ import planBase from "../prompts/plan.md?raw";
 import {
 	checkProject, combinedPrompt, CONFIRM_BUTTON, confirmOptions, EMPTY_PROJECT_STATE, isAllowedNavigation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseRevisionApprove,
 	parseBuildResume, parseInput, parsePlanId, parseRename, parseResize, parseSessionId, parseSetupCommand, parseStartRequest, planPrompt, windowOptions, worktreesRoot,
-	type ApproveResult, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type MenuCommand, type MergeResult, type OpenProjectResult,
+	type ApproveResult, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DocsInitResult, type DiffResult, type DiscardResult, type DismissResult, type MenuCommand, type MergeResult, type OpenProjectResult,
 	type PlanChangeResult, type PlanResult, type ProjectInfo, type ProjectStateView, type ReviewResult, type RevisionResult, type SessionResult, type SetupCommandResult, type StartMode as Mode,
 	type StoreResult, type ThreadResult,
 } from "./policy.ts";
@@ -106,7 +107,7 @@ function pushState(project: string): void {
 // done signals, through their tools. Starting, merging and discarding go through `actions`, each
 // behind a native confirmation in this process (invariants 1 and 10).
 const builds = new Builds({ store, git, env: process.env, root: WORKTREES });
-const actions = new BuildActions({ store, builds, sessions, confirm });
+const actions = new BuildActions({ store, builds, sessions, git, confirm });
 
 /** A native dialog on the owner's window. True only when the user picks the confirm button. */
 async function confirm(owner: number, confirmation: Confirmation): Promise<boolean> {
@@ -124,7 +125,9 @@ function projectState(project: string | undefined): ProjectStateView {
 		const { threads, plans, notes, setupCommand } = state;
 		// Whether a Build's session is running is the one thing here that isn't saved state.
 		const builds = buildViews(state).map((build) => ({ ...build, live: sessions.live(build.thread) }));
-		return { threads, plans, notes, builds, ...(setupCommand !== undefined ? { setupCommand } : {}) };
+		// Read each time the state is sent: docs setup, or the user, may add the manifest at any time.
+		const docsMissing = !existsSync(join(project, "docs", "engineering", "manifest.json"));
+		return { threads, plans, notes, builds, ...(setupCommand !== undefined ? { setupCommand } : {}), ...(docsMissing ? { docsMissing } : {}) };
 	} catch (error) {
 		return { ...EMPTY_PROJECT_STATE, error: errorText(error) };
 	}
@@ -223,6 +226,7 @@ function setAppMenu(): void {
 				},
 				{ type: "separator" },
 				{ label: "Build Setup Command…", click: toFocused({ type: "setup-command" }) },
+				{ label: "Set Up Engineering Docs…", click: toFocused({ type: "docs-init" }) },
 				{ label: "Re-link Moved Project…", click: () => {
 					const win = BrowserWindow.getFocusedWindow();
 					const state = win ? windows.get(win.id) : undefined;
@@ -492,6 +496,14 @@ function registerIpc(): void {
 	ipcMain.handle("build:dismiss-plan-change", (event, payload: unknown): Promise<DismissResult> => {
 		const id = parseBuildId(payload);
 		return build(event, id !== null, (_state, project) => actions.dismissPlanChange(project, id!));
+	});
+
+	// Docs setup: the window names nothing, not even a path; the action reads the project itself.
+	ipcMain.handle("docs:init", async (event, payload: unknown): Promise<DocsInitResult> => {
+		const result = await build(event, payload === undefined, (state, project) => actions.initDocs(state.id, project));
+		const project = senderWindow(event)?.project?.path;
+		if (project !== undefined) pushState(project);
+		return result;
 	});
 
 	ipcMain.handle("setup-command:set", (event, payload: unknown): Promise<SetupCommandResult> => {

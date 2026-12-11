@@ -392,9 +392,17 @@ test("invariant 1: builds.ts has no Electron, deletes nothing itself, and no MCP
 	// Invariant 4: one call merges into the base branch, and one commits on it afterwards, both inside Builds.merge.
 	assert.equal(source.match(/git\.merge\(/g)?.length, 1);
 	assert.equal(source.match(/git\.commitPaths\(/g)?.length, 1);
+	// Its second exception: docs setup's one commit on the user's branch, in actions.ts, after the user's confirmation (M4b).
 	for (const file of readdirSync(here).filter((name) => /\.ts$/.test(name) && !/\.test\.ts$/.test(name) && name !== "builds.ts" && name !== "git.ts")) {
-		assert.ok(!/\.(commitPaths|commitAll|mergeCheck)\(|git\.merge\(/.test(readFileSync(join(here, file), "utf8")), `${file} commits or merges`);
+		const text = readFileSync(join(here, file), "utf8");
+		const allowed = file === "actions.ts" ? text.replace("await git.commitPaths(project, paths, ", "") : text;
+		assert.ok(!/\.(commitPaths|commitAll|mergeCheck)\(|git\.merge\(/.test(allowed), `${file} commits or merges`);
 	}
+	const actions = readFileSync(join(here, "actions.ts"), "utf8");
+	const commit = actions.indexOf("await git.commitPaths(project, paths, ");
+	const body = actions.slice(actions.indexOf("\tinitDocs(owner: number, project: string)"), actions.indexOf("\n\t}\n", actions.indexOf("\tinitDocs(owner")));
+	assert.ok(commit > 0 && body.includes("await git.commitPaths(project, paths, "), "the commit is docs setup's own");
+	assert.ok(body.indexOf("if (!await confirm(owner, docsInitConfirmation(") < body.indexOf("await git.commitPaths(") && body.includes("return CANCELED;"), "after the confirmation");
 });
 
 // ── Done signals ──

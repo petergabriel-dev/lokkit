@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -70,8 +70,14 @@ async function fixture(t: TestContext) {
 		return state.session;
 	};
 	const shown: Confirmation[] = [];
+	// Docs setup's one commit is logged, like the other guarded calls.
+	const realGit = new Git(env);
+	const git = {
+		repoState: realGit.repoState.bind(realGit), untracked: realGit.untracked.bind(realGit),
+		commitPaths: (...args: Parameters<Git["commitPaths"]>) => (log.push("git.commitPaths"), realGit.commitPaths(...args)),
+	};
 	const actions = new BuildActions({
-		store, builds,
+		store, builds, git,
 		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), endBuild: async (thread) => void (log.push("sessions.endBuild"), calls.push({ name: "endBuild", args: [thread] })) },
 		confirm: async (owner, confirmation) => {
 			log.push("confirm");
@@ -425,4 +431,102 @@ test("approve revision refuses a revision replaced while the dialog was open, an
 	assert.equal(calls.length, 0, "the Build's session wasn't ended");
 	assert.equal(store.snapshot(project).builds[0]!.plan, saved.id);
 	assert.equal(store.snapshot(project).builds[0]!.planChange!.revision, second);
+});
+
+// ── Docs setup (ADR-0009; invariant 4's second exception) ──
+
+/** A second git project in the fixture, with one commit and no engineering docs. */
+async function plainProject(fx: Awaited<ReturnType<typeof fixture>>, files: Record<string, string> = {}) {
+	const dir = join(fx.base, "plain");
+	mkdirSync(dir);
+	await fx.raw(dir, "init", "-q");
+	writeFileSync(join(dir, "app.txt"), "app\n");
+	for (const [path, text] of Object.entries(files)) {
+		mkdirSync(join(dir, path, ".."), { recursive: true });
+		writeFileSync(join(dir, path), text);
+	}
+	await fx.raw(dir, "add", "-A");
+	await fx.raw(dir, "commit", "-q", "-m", "base");
+	/** Every file but .git, with its text. */
+	const files_ = () => readdirSync(dir, { recursive: true }).map(String).filter((f) => f !== ".git" && !f.startsWith(".git/") && statSync(join(dir, f)).isFile()).sort()
+		.map((f) => `${f}=${readFileSync(join(dir, f), "utf8")}`);
+	return { dir, files: files_ };
+}
+
+test("docs setup: a cancelled confirmation writes nothing; confirmed, it commits only its files, skipping hooks, and overwrites nothing", async (t) => {
+	const fx = await fixture(t);
+	const { dir, files } = await plainProject(fx, { "docs/engineering/README.md": "# Mine\n" });
+	// A hook that would fail any commit: Lokkit's commits skip hooks.
+	writeFileSync(join(dir, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n");
+	chmodSync(join(dir, ".git", "hooks", "pre-commit"), 0o755);
+	const head = await fx.raw(dir, "rev-parse", "HEAD");
+	const before = files();
+
+	assert.deepEqual(await fx.actions.initDocs(7, dir), CANCELED);
+	assert.deepEqual([files(), await fx.raw(dir, "rev-parse", "HEAD"), fx.count("git.commitPaths")], [before, head, 0], "nothing written or committed");
+	const shownText = fx.shown.at(-1)!;
+	assert.equal(shownText.message, "Set up engineering docs in this project?");
+	assert.match(shownText.detail, /^Lokkit creates:\n[\s\S]*docs\/engineering\/manifest\.json[\s\S]*\n\nAlready there, left alone:\ndocs\/engineering\/README\.md\n\nLokkit adds its pointer block to:\nAGENTS\.md\nCLAUDE\.md\n\nLokkit commits only the files it creates or changes/);
+
+	fx.state.answers.push(true);
+	const done = await fx.actions.initDocs(7, dir);
+	assert.ok(done.ok, JSON.stringify(done));
+	assert.equal(readFileSync(join(dir, "docs/engineering/README.md"), "utf8"), "# Mine\n", "never overwritten");
+	assert.ok(done.skipped.includes("docs/engineering/README.md"));
+	assert.deepEqual([done.pointerBlocks, done.left, done.message], [["AGENTS.md", "CLAUDE.md"], [], undefined]);
+	assert.equal(await fx.raw(dir, "rev-parse", "HEAD"), done.commit);
+	assert.equal(await fx.raw(dir, "rev-parse", "HEAD^"), head, "one commit on the branch");
+	const committed = (await fx.raw(dir, "show", "--format=", "--name-only", done.commit!)).split("\n").sort();
+	assert.deepEqual(committed, [...done.created, "AGENTS.md", "CLAUDE.md"].sort());
+	assert.ok(!committed.includes("docs/engineering/README.md") && !committed.includes("app.txt"));
+	assert.equal(await fx.raw(dir, "log", "-1", "--format=%s%n%b", done.commit!), "Set up engineering docs\nLokkit-Docs: init");
+	assert.equal(await fx.raw(dir, "status", "--porcelain=v1", "--untracked-files=all"), "");
+	assert.deepEqual(await fx.actions.initDocs(7, dir), { ok: false, error: "This project's engineering docs are already set up." });
+});
+
+test("docs setup: a pointer-block file with the user's uncommitted changes is written and left for them", async (t) => {
+	const fx = await fixture(t);
+	const { dir } = await plainProject(fx, { "AGENTS.md": "# Agents\n" });
+	writeFileSync(join(dir, "AGENTS.md"), "# Agents\n\nMy unsaved note.\n");
+	// Something the user has staged elsewhere stays staged and out of Lokkit's commit.
+	writeFileSync(join(dir, "app.txt"), "staged\n");
+	await fx.raw(dir, "add", "app.txt");
+	fx.state.answers.push(true);
+	const done = await fx.actions.initDocs(7, dir);
+	assert.ok(done.ok, JSON.stringify(done));
+	assert.match(fx.shown.at(-1)!.detail, /AGENTS\.md has uncommitted changes of yours: Lokkit adds the pointer block and leaves it for you to commit\./);
+	assert.deepEqual(done.left, ["AGENTS.md"]);
+	const committed = (await fx.raw(dir, "show", "--format=", "--name-only", done.commit!)).split("\n");
+	assert.ok(!committed.includes("AGENTS.md") && committed.includes("CLAUDE.md") && !committed.includes("app.txt"), committed.join(" "));
+	assert.match(readFileSync(join(dir, "AGENTS.md"), "utf8"), /My unsaved note\.[\s\S]*pi-docs:start/);
+	assert.deepEqual([await fx.raw(dir, "diff", "--name-only"), await fx.raw(dir, "diff", "--cached", "--name-only")], ["AGENTS.md", "app.txt"], "AGENTS.md unstaged, app.txt still staged");
+});
+
+test("docs setup: a detached HEAD gets the files and no commit; a change while the dialog is open writes nothing", async (t) => {
+	const fx = await fixture(t);
+	const { dir } = await plainProject(fx);
+	const head = await fx.raw(dir, "rev-parse", "HEAD");
+	await fx.raw(dir, "checkout", "-q", "--detach");
+	fx.state.answers.push(true);
+	const done = await fx.actions.initDocs(7, dir);
+	assert.ok(done.ok, JSON.stringify(done));
+	assert.equal(done.commit, null);
+	assert.match(done.message!, /committed nothing: the project isn't on a branch/);
+	assert.match(fx.shown.at(-1)!.detail, /isn't on a branch of a git repository Lokkit can commit to, so Lokkit writes the files and commits nothing/);
+	assert.ok(existsSync(join(dir, "docs/engineering/manifest.json")));
+	assert.equal(await fx.raw(dir, "rev-parse", "HEAD"), head);
+
+	// The user adds a file init would have created while the dialog is open: nothing is written.
+	const fresh = join(fx.base, "fresh");
+	mkdirSync(fresh);
+	await fx.raw(fresh, "init", "-q");
+	writeFileSync(join(fresh, "a.txt"), "a\n");
+	await fx.raw(fresh, "add", "-A");
+	await fx.raw(fresh, "commit", "-q", "-m", "base");
+	fx.state.answers.push(true);
+	fx.state.during = () => writeFileSync(join(fresh, "CLAUDE.md"), "# Mine\n");
+	const changed = await fx.actions.initDocs(7, fresh);
+	assert.deepEqual(changed, { ok: false, error: "The project's files changed while the confirmation was open, so Lokkit wrote nothing. Set up the docs again." });
+	assert.equal(existsSync(join(fresh, "docs")), false);
+	assert.equal(readFileSync(join(fresh, "CLAUDE.md"), "utf8"), "# Mine\n");
 });

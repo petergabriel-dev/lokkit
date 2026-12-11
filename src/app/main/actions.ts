@@ -1,16 +1,20 @@
 // The user's Build actions: approve, resume, review, request changes, merge, discard, a plan change's
-// delivery, approval and dismissal, and saving the setup command. `main.ts` calls them from its IPC handlers, always for the sender window's own
+// delivery, approval and dismissal, saving the setup command, and setting up the engineering docs. `main.ts` calls them from its IPC handlers, always for the sender window's own
 // project. No Electron here, so tests drive every path with a fake confirmation.
 //
 // Invariants 1 and 10: starting, merging and discarding a Build, switching it to a revised plan, and
-// saving the setup command each happen only after `confirm` resolves true. `main.ts` answers it from a
+// saving the setup command each happen only after `confirm` resolves true, and so does docs setup,
+// which is invariant 4's second exception: the one commit Lokkit makes on the user's branch outside a merge. `main.ts` answers it from a
 // native dialog whose text is built in policy.ts from this process's own data. Nothing else in the app
 // calls Builds.start, merge, discard or switchPlan, or Store.setSetupCommand (a test checks). Every
 // answer is a result: nothing throws.
+import { applyInit, planInit, type InitPlan } from "../../docs/docs.ts";
+import { SPOKE_FILES } from "../../docs/format.ts";
 import type { Builds } from "./builds.ts";
+import type { Git } from "./git.ts";
 import {
-	approveConfirmation, discardConfirmation, mergeConfirmation, revisionConfirmation, setupConfirmation,
-	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DiscardResult, type DismissResult, type MergeResult, type ReviewResult,
+	approveConfirmation, discardConfirmation, docsInitConfirmation, mergeConfirmation, revisionConfirmation, setupConfirmation,
+	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DocsInitResult, type DiscardResult, type DismissResult, type MergeResult, type ReviewResult,
 	type RevisionResult, type SessionResult, type SetupCommandResult,
 } from "./policy.ts";
 import type { BuildTarget, Sessions } from "./sessions.ts";
@@ -21,12 +25,15 @@ export interface ActionsOptions {
 	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "merge" | "discard"
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
 	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner">;
+	/** Docs setup's reads, and its one commit. */
+	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
 	confirm(owner: number, confirmation: Confirmation): Promise<boolean>;
 }
 
 const CANCELED = { ok: false, error: "Canceled.", canceled: true } as const;
 const CHANGED = "The project changed while the confirmation was open, so nothing was started. Approve the plan again.";
+const DOCS_CHANGED = "The project's files changed while the confirmation was open, so Lokkit wrote nothing. Set up the docs again.";
 const REVISION_CHANGED = "The revision or the Build changed while the confirmation was open, so nothing was switched. Read the revision again.";
 
 export class BuildActions {
@@ -170,6 +177,39 @@ export class BuildActions {
 		});
 	}
 
+	/**
+	 * Docs setup (ADR-0009): the confirmation lists what the init plan read just before it, and
+	 * nothing is written unless the plan reads the same afterwards. Never overwrites a file. Commits
+	 * only the files it created and the pointer-block files that had no uncommitted changes, with no
+	 * hooks and no signing; a pointer-block file with the user's changes is written and left for them.
+	 */
+	initDocs(owner: number, project: string): Promise<DocsInitResult> {
+		return answer<DocsInitResult>(async () => {
+			const { git, confirm } = this.#o;
+			const shown = await planInit(project);
+			if (!shown.create.length && !shown.pointerBlocks.length) return { ok: false, error: "This project's engineering docs are already set up." };
+			// Whether Lokkit can commit, and the pointer-block files with the user's own uncommitted changes, which stay theirs to commit.
+			const read = async (plan: InitPlan) => {
+				const repo = await git.repoState(project);
+				const dirty = repo.ok ? [...repo.changes, ...(await Promise.all(SPOKE_FILES.map((file) => git.untracked(project, file)))).flat()] : [];
+				return { commits: repo.ok && repo.branch !== null && repo.identity, left: plan.pointerBlocks.filter((file) => dirty.includes(file)) };
+			};
+			const { commits, left } = await read(shown);
+			if (!await confirm(owner, docsInitConfirmation(shown, left, commits))) return CANCELED;
+			const now = await planInit(project);
+			const again = await read(now);
+			if (!samePlan(shown, now) || again.commits !== commits || JSON.stringify(again.left) !== JSON.stringify(left)) return { ok: false, error: DOCS_CHANGED };
+			const result = await applyInit(project, now);
+			const base = { created: result.created, pointerBlocks: result.pointerBlocks, skipped: result.skipped, left: result.pointerBlocks.filter((file) => left.includes(file)) };
+			if (!commits) {
+				return { ok: true, ...base, commit: null, message: "Lokkit wrote the docs and committed nothing: the project isn't on a branch of a git repository Lokkit can commit to." };
+			}
+			const paths = [...result.created, ...result.pointerBlocks.filter((file) => !left.includes(file))];
+			const commit = await git.commitPaths(project, paths, "Set up engineering docs\n\nLokkit-Docs: init\n");
+			return { ok: true, ...base, commit, ...(commit === null ? { message: "Nothing Lokkit wrote needed a commit." } : {}) };
+		});
+	}
+
 	/** Saves the project's setup command, or removes it when `command` is empty. It runs outside any sandbox, so the user confirms the exact text. */
 	setSetupCommand(owner: number, project: string, command: string): Promise<SetupCommandResult> {
 		return answer<SetupCommandResult>(async () => {
@@ -211,6 +251,12 @@ export class BuildActions {
 			},
 		};
 	}
+}
+
+/** The same files to create, with the same content, the same skipped, and the same pointer blocks. */
+function samePlan(a: InitPlan, b: InitPlan): boolean {
+	const key = (plan: InitPlan) => JSON.stringify([plan.create.map((file) => [file.path, file.content]), plan.skip, plan.pointerBlocks]);
+	return key(a) === key(b);
 }
 
 /** A session's refusal as the one line a plan change records. */

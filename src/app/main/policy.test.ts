@@ -1068,7 +1068,13 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 	assert.match(main, /const build = async [^\n]*\n\t\tconst state = senderWindow\(event\);\n\t\tif \(!state \|\| !valid\) return \{ ok: false, error: REFUSED \};/);
 	// The confirmation is a native dialog here, and only its confirm button counts.
 	assert.match(main, /const \{ response \} = await dialog\.showMessageBox\(state\.win, confirmOptions\(confirmation\)\);\n\treturn response === CONFIRM_BUTTON && !state\.win\.isDestroyed\(\);/);
-	assert.ok(main.includes("new BuildActions({ store, builds, sessions, confirm })"));
+	assert.ok(main.includes("new BuildActions({ store, builds, sessions, git, confirm })"));
+	// Docs setup: the window sends nothing, and main reads its project; the state is sent again after.
+	const docs = main.slice(main.indexOf('ipcMain.handle("docs:init"'), main.indexOf("\n\t});", main.indexOf('ipcMain.handle("docs:init"')));
+	assert.ok(docs.includes("build(event, payload === undefined, (state, project) => actions.initDocs(state.id, project))") && docs.includes("pushState(project)"), docs);
+	assert.ok(main.includes('{ label: "Set Up Engineering Docs…", click: toFocused({ type: "docs-init" }) }'));
+	assert.ok(main.includes('const docsMissing = !existsSync(join(project, "docs", "engineering", "manifest.json"));'), "docsMissing is read from the manifest's path");
+	assert.doesNotMatch(main, /\b(?:applyInit|planInit|commitPaths)\(/, "main.ts sets up docs only through the action");
 	// main.ts itself never reaches what the actions guard, and gives agents' tools only the done signals.
 	assert.doesNotMatch(main, /\b(?:builds|store)\.(?:start|merge|mergePreflight|discard|preflight|requestChanges|setSetupCommand|finishMerge|createBuild|discardBuild|switchPlan|switchBuildPlan|revisionPreflight|dismissPlanChange|clearPlanChange|planChangeDelivered|markPlanChangeDelivered)\(/);
 	assert.doesNotMatch(main, /\.(?:startBuild|resumeBuild|endBuild)\(|sessions\.requestChanges\(/);
@@ -1101,6 +1107,7 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 		'deliverPlanChange: (buildId: string, cols = 80, rows = 24): Promise<DeliverResult> => ipcRenderer.invoke("build:deliver-plan-change", { buildId, cols, rows })',
 		'ipcRenderer.invoke("build:approve-revision", { buildId, planId, cols, rows })',
 		'dismissPlanChange: (buildId: string): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId })',
+		'initDocs: (): Promise<DocsInitResult> => ipcRenderer.invoke("docs:init")',
 	]) assert.ok(preload.includes(call), call);
 	assert.ok(main.includes('{ label: "Build Setup Command…", click: toFocused({ type: "setup-command" }) }'));
 });

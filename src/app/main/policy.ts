@@ -756,7 +756,8 @@ export type MenuCommand =
 	| { type: "toggle-plans" }
 	| { type: "focus-threads" }
 	| { type: "focus-plans" }
-	| { type: "setup-command" };
+	| { type: "setup-command" }
+	| { type: "docs-init" };
 
 /** A window's project state, sent on request and pushed after every change. `error` when it can't be read. */
 export interface ProjectStateView {
@@ -766,6 +767,8 @@ export interface ProjectStateView {
 	builds: BuildView[];
 	/** Run in each new Build worktree, outside any sandbox. Only the user sets it, in Lokkit. */
 	setupCommand?: string;
+	/** The project has no `docs/engineering/manifest.json`: Lokkit offers to set up its engineering docs. */
+	docsMissing?: boolean;
 	error?: string;
 }
 
@@ -823,6 +826,11 @@ export type DeliverResult = ActionResult<{ session: SessionResult }>;
 /** Approving a revision: the Build's session, resumed on its new plan. */
 export type RevisionResult = ActionResult<{ session: SessionResult }>;
 export type DismissResult = ActionResult<object>;
+/**
+ * Docs setup: what was created, the pointer blocks added, and the commit, or null with `message`
+ * saying why nothing was committed. `left` names pointer-block files written but left for the user.
+ */
+export type DocsInitResult = ActionResult<{ created: string[]; pointerBlocks: string[]; skipped: string[]; commit: string | null; left: string[]; message?: string }>;
 
 // ── Confirmations ──
 // Starting, merging and discarding a Build, and saving the setup command, each take a native dialog
@@ -907,6 +915,27 @@ export function revisionConfirmation(pre: RevisionPreflight): Confirmation {
 			"The Build's session restarts and carries on from the first unfinished task. The old plan stays saved, cleared.",
 		].join("\n\n"),
 		confirm: "Approve Revision",
+	};
+}
+
+/**
+ * Docs setup: the files Lokkit creates, the ones it leaves alone, and the pointer blocks it adds, as
+ * the init plan read them; which of them it commits, and which it leaves for the user.
+ */
+export function docsInitConfirmation(plan: { create: readonly { path: string }[]; skip: readonly string[]; pointerBlocks: readonly string[] }, left: readonly string[], commits: boolean): Confirmation {
+	const list = (heading: string, paths: readonly string[]) => paths.length ? [`${heading}:\n${paths.slice(0, SHOWN_FILES * 2).map((p) => shown(p)).join("\n")}${paths.length > SHOWN_FILES * 2 ? `\nand ${paths.length - SHOWN_FILES * 2} more` : ""}`] : [];
+	return {
+		message: "Set up engineering docs in this project?",
+		detail: [
+			...list("Lokkit creates", plan.create.map((file) => file.path)),
+			...list("Already there, left alone", plan.skip),
+			...list("Lokkit adds its pointer block to", plan.pointerBlocks),
+			...(left.length ? [`${left.map((p) => shown(p)).join(" and ")} ${left.length === 1 ? "has" : "have"} uncommitted changes of yours: Lokkit adds the pointer block and leaves ${left.length === 1 ? "it" : "them"} for you to commit.`] : []),
+			commits
+				? "Lokkit commits only the files it creates or changes, on the current branch, in one commit of its own. Nothing is overwritten."
+				: "The project isn't on a branch of a git repository Lokkit can commit to, so Lokkit writes the files and commits nothing. Nothing is overwritten.",
+		].join("\n\n"),
+		confirm: "Set Up Docs",
 	};
 }
 

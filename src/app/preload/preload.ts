@@ -4,7 +4,7 @@
 // available here).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
-	ApproveResult, ChangesResult, Cli, DeliverResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, Mode, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
+	ApproveResult, ChangesResult, Cli, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, Mode, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	ProjectStateView, ReviewResult, RevisionResult, SessionResult, SetupCommandResult, ThreadResult,
 } from "../main/policy.ts";
 
@@ -74,6 +74,8 @@ const api = {
 		ipcRenderer.invoke("build:approve-revision", { buildId, planId, cols, rows }),
 	/** Drops the Build's proposed plan change; the Build carries on with its plan. */
 	dismissPlanChange: (buildId: string): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId }),
+	/** Sets up the project's engineering docs, after main's native confirmation lists the files. Sends nothing: main reads the project. */
+	initDocs: (): Promise<DocsInitResult> => ipcRenderer.invoke("docs:init"),
 	/** Saves the command run in every new Build worktree, or removes it when empty, after main's native confirmation. */
 	setSetupCommand: (command: string): Promise<SetupCommandResult> => ipcRenderer.invoke("setup-command:set", { command }),
 	/** Calls back now with the current state, then on every change. */
