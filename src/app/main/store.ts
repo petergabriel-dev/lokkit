@@ -696,9 +696,9 @@ export function buildViews(state: ProjectState): BuildView[] {
 		const done = build.ticks.length;
 		return {
 			id: build.id, plan: build.plan, thread: build.thread, cli: build.cli, status: build.status, baseBranch: build.baseBranch, branch: build.branch,
-			done, total, ready: build.status === "active" && done >= total && !build.pendingChange,
+			done, total, ticks: build.ticks.map(({ task, commit }) => ({ task, commit })), ready: build.status === "active" && done >= total && !build.pendingChange,
 			...(build.needsUser ? { needsUser: build.needsUser } : {}), ...(build.pendingChange ? { pendingChange: build.pendingChange } : {}),
-			...(build.setup ? { setup: build.setup } : {}),
+			...(build.setup ? { setup: build.setup } : {}), ...(build.mergedAt !== undefined ? { mergedAt: build.mergedAt } : {}),
 		};
 	});
 }

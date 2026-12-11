@@ -505,7 +505,7 @@ test("change requests, needs-user, follow-ups and setup results are checked, and
 	assert.deepEqual(store.setSetup(project, build.id, { exit: null, timedOut: true, tail: "npm ci\n…", extra: 1 } as never).setup, { exit: null, timedOut: true, tail: "npm ci\n…" });
 
 	assert.deepEqual(buildViews(store.snapshot(project)), [{
-		id: build.id, plan: saved.id, thread: buildThread.id, cli: "codex", status: "active", baseBranch: "main", branch: "lokkit/b-000000000001", done: 2, total: 2, ready: false,
+		id: build.id, plan: saved.id, thread: buildThread.id, cli: "codex", status: "active", baseBranch: "main", branch: "lokkit/b-000000000001", done: 2, total: 2, ticks: store.snapshot(project).builds[0]!.ticks.map(({ task, commit }) => ({ task, commit })), ready: false,
 		needsUser: { reason: "Which database?", at: "2026-12-10T12:00:00.000Z" }, pendingChange: { note: "Rename it.\nAnd add a test.", at: "2026-12-10T12:00:00.000Z" },
 		setup: { exit: null, timedOut: true, tail: "npm ci\n…" },
 	}]);

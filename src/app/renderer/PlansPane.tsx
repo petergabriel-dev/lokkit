@@ -1,16 +1,24 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { DiffResult, PlanResult, ProjectStateView } from "../main/policy.ts";
+import type { BuildView, DiffResult, PlanResult, ProjectStateView } from "../main/policy.ts";
 import type { SectionDiff } from "../main/plans.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
-import { planThreadName, when } from "./labels.ts";
+import { CLI_LABELS, planThreadName, when } from "./labels.ts";
 
 interface Props {
 	state: ProjectStateView;
+	/** The project's Builds; `state.builds` when left out. */
+	builds?: BuildView[];
 	/** The selected thread's saved id, for the notes of "This thread". */
 	activeThreadId?: string;
 	/** Each resolves with the refusal's message, or undefined when done. */
 	onClear(id: string): Promise<string | undefined>;
 	onRestore(id: string): Promise<string | undefined>;
+	/** Asks to build a draft. It only sends the request: the main process confirms with the user (invariant 10). */
+	onApprove?(planId: string): void;
+	/** The plan whose Build is starting. */
+	busy?: string;
+	/** Why the last approval was refused. */
+	error?: string;
 }
 
 type Tab = "plans" | "notes";
@@ -25,13 +33,25 @@ const NOTE_HEADINGS: Record<NoteRecord["type"], string> = {
 const BACK = "\u0000back";
 const CHANGE: Record<SectionDiff["change"], string> = { same: "same", changed: "changed", added: "added", removed: "removed" };
 
+/** A plan's Build: the one that's running or merged; a discarded Build left its plan a draft. */
+const buildOf = (builds: BuildView[], plan: PlanRecord): BuildView | undefined =>
+	plan.status === "active" || plan.status === "completed" ? builds.find((b) => b.plan === plan.id && b.status !== "discarded") : undefined;
+
+/** A plan's status in words, with its Build's: "Build requested · Codex", "Building · 2/7", "Built · merged Dec 11, 4:10 PM". */
+function PlanStatus({ plan, build }: { plan: PlanRecord; build: BuildView | undefined }) {
+	if (plan.status === "draft" && plan.buildRequest) return <>Build requested · {CLI_LABELS[plan.buildRequest.cli]}</>;
+	if (plan.status === "active" && build) return <span className="plan-progress">Building · {build.done}/{build.total}</span>;
+	if (plan.status === "completed" && build?.mergedAt) return <>Built · merged {when(build.mergedAt)}</>;
+	return <>{STATUS[plan.status]}</>;
+}
+
 /** Focuses the pane's selected tab (⇧F6). */
 export function focusPlans(): void {
 	document.querySelector<HTMLElement>('.pane-tab[aria-selected="true"]')?.focus();
 }
 
 // Agent text (titles, plan bodies, notes) is rendered only as React text: never markup, never a link (invariant 10).
-export function PlansPane({ state, activeThreadId, onClear, onRestore }: Props) {
+export function PlansPane({ state, builds = state.builds, activeThreadId, onClear, onRestore, onApprove, busy, error }: Props) {
 	const [tab, setTab] = useState<Tab>("plans");
 	const [planId, setPlanId] = useState<string>();
 	const tabs = useRef<HTMLDivElement>(null);
@@ -90,8 +110,9 @@ export function PlansPane({ state, activeThreadId, onClear, onRestore }: Props) 
 			<div className="pane-body" ref={scroller} role="tabpanel" id={`pane-panel-${tab}`} aria-labelledby={`pane-tab-${tab}`}>
 				{state.error && <p className="error pane-message" role="alert">{state.error}</p>}
 				{tab === "plans" && (plan
-					? <PlanDetail key={plan.id} plan={plan} plans={state.plans} threadName={threadName} onOpen={openPlan} onClear={onClear} onRestore={onRestore} />
-					: <PlanList plans={state.plans} threadName={threadName} onOpen={openPlan} />)}
+					? <PlanDetail key={plan.id} plan={plan} plans={state.plans} build={buildOf(builds, plan)} threadName={threadName} onOpen={openPlan} onClear={onClear} onRestore={onRestore}
+						onApprove={onApprove} approving={busy} approveError={error} />
+					: <PlanList plans={state.plans} builds={builds} threadName={threadName} onOpen={openPlan} />)}
 				{tab === "notes" && <NoteList notes={state.notes} activeThreadId={activeThreadId} />}
 			</div>
 		</aside>
@@ -100,11 +121,12 @@ export function PlansPane({ state, activeThreadId, onClear, onRestore }: Props) 
 
 interface ListProps {
 	plans: PlanRecord[];
+	builds: BuildView[];
 	threadName(id: string): string;
 	onOpen(id: string): void;
 }
 
-function PlanList({ plans, threadName, onOpen }: ListProps) {
+function PlanList({ plans, builds, threadName, onOpen }: ListProps) {
 	const [showCleared, setShowCleared] = useState(false);
 	const cleared = plans.filter((p) => p.status === "cleared").length;
 	const shown = plans.filter((p) => showCleared || p.status !== "cleared")
@@ -119,7 +141,7 @@ function PlanList({ plans, threadName, onOpen }: ListProps) {
 							<button type="button" className="pane-row" data-plan-id={p.id} onClick={() => onOpen(p.id)}>
 								<span className="pane-row-title">{p.title}</span>
 								<span className="pane-row-meta">
-									{STATUS[p.status]} · saved {when(p.createdAt)} · {threadName(p.thread)} · 0/{p.taskCount} tasks
+									<PlanStatus plan={p} build={buildOf(builds, p)} /> · saved {when(p.createdAt)} · {threadName(p.thread)} · {buildOf(builds, p)?.done ?? 0}/{p.taskCount} tasks
 								</span>
 							</button>
 						</li>
@@ -138,13 +160,18 @@ function PlanList({ plans, threadName, onOpen }: ListProps) {
 interface DetailProps {
 	plan: PlanRecord;
 	plans: PlanRecord[];
+	build: BuildView | undefined;
 	threadName(id: string): string;
 	onOpen(id: string | undefined): void;
 	onClear(id: string): Promise<string | undefined>;
 	onRestore(id: string): Promise<string | undefined>;
+	onApprove?(planId: string): void;
+	/** The plan whose Build is starting, if any. */
+	approving?: string;
+	approveError?: string;
 }
 
-function PlanDetail({ plan, plans, threadName, onOpen, onClear, onRestore }: DetailProps) {
+function PlanDetail({ plan, plans, build, threadName, onOpen, onClear, onRestore, onApprove, approving, approveError }: DetailProps) {
 	const [body, setBody] = useState<PlanResult>();
 	const [diff, setDiff] = useState<DiffResult>();
 	const [showChanges, setShowChanges] = useState(false);
@@ -184,22 +211,34 @@ function PlanDetail({ plan, plans, threadName, onOpen, onClear, onRestore }: Det
 		<div className="plan">
 			<button type="button" className="pane-link" data-back onClick={() => onOpen(undefined)}>← Plans</button>
 			<h2 className="plan-title">{plan.title}</h2>
-			<p className="muted plan-meta">{STATUS[plan.status]} · saved {when(plan.createdAt)} · {threadName(plan.thread)}</p>
+			<p className="muted plan-meta"><PlanStatus plan={plan} build={build} /> · saved {when(plan.createdAt)} · {threadName(plan.thread)}</p>
+			{build && <p className="plan-progress">{build.done} of {build.total} tasks done</p>}
 			{(plan.basedOn || plan.replacedBy) && (
 				<p className="plan-lineage">
 					{plan.basedOn && <button type="button" className="pane-link" onClick={() => onOpen(plan.basedOn)}>Based on {title(plan.basedOn)}</button>}
 					{plan.replacedBy && <button type="button" className="pane-link" onClick={() => onOpen(plan.replacedBy)}>Replaced by {title(plan.replacedBy)}</button>}
 				</p>
 			)}
-			{(plan.status === "draft" || plan.status === "cleared") && (
-				<p>
-					<button type="button" className="button button-small" disabled={busy} aria-busy={busy}
-						onClick={() => void change(plan.status === "draft" ? onClear : onRestore)}>
-						{plan.status === "draft" ? "Clear" : "Restore"}
+			<p className="plan-actions">
+				{plan.status === "draft" && onApprove && (
+					// Starting covers the setup command too, which can take minutes.
+					<button type="button" className="button button-small" disabled={approving !== undefined || plan.taskCount === 0} aria-busy={approving === plan.id}
+						title={plan.taskCount === 0 ? "This plan has no tasks to build." : undefined} onClick={() => onApprove(plan.id)}>
+						{approving === plan.id ? "Starting…" : "Approve Build"}
 					</button>
-				</p>
-			)}
+				)}
+				{plan.status === "cleared" ? (
+					<button type="button" className="button button-small" disabled={busy} aria-busy={busy} onClick={() => void change(onRestore)}>Restore</button>
+				) : (
+					// A plan that's being built, or was built, stays: its Build's history points at it.
+					<button type="button" className="button button-small" disabled={busy || plan.status !== "draft" || approving === plan.id} aria-busy={busy}
+						title={plan.status === "draft" ? undefined : "A plan that is being built, or was built, can't be cleared."} onClick={() => void change(onClear)}>
+						Clear
+					</button>
+				)}
+			</p>
 			{error && <p className="error" role="alert">{error}</p>}
+			{approveError && plan.status === "draft" && <p className="error" role="alert">{approveError}</p>}
 			{plan.basedOn && (
 				<>
 					<button type="button" className="pane-link" aria-pressed={showChanges} onClick={() => setShowChanges((v) => !v)}>
@@ -220,7 +259,21 @@ function PlanDetail({ plan, plans, threadName, onOpen, onClear, onRestore }: Det
 					)}
 					<h3>Tasks ({body.tasks.length})</h3>
 					{body.tasks.length > 0
-						? <ol className="plan-tasks">{body.tasks.map((t) => <li key={t.id}>{t.title}</li>)}</ol>
+						? (
+							<ol className="plan-tasks">
+								{body.tasks.map((t) => {
+									const commit = build?.ticks.find((tick) => tick.task === t.id)?.commit;
+									return (
+										<li key={t.id} data-done={commit !== undefined || undefined}>
+											{t.title}
+											{commit !== undefined && (
+												<span className="plan-task-done"> <span aria-hidden="true">✓</span><span className="visually-hidden">done, commit</span> <code>{commit.slice(0, 7)}</code></span>
+											)}
+										</li>
+									);
+								})}
+							</ol>
+						)
 						: <p className="muted">No tasks.</p>}
 					<h3>Plan</h3>
 					<pre className="plan-text">{body.text}</pre>

@@ -713,11 +713,15 @@ export interface BuildView {
 	/** Tasks committed, of `total`. */
 	done: number;
 	total: number;
+	/** The committed tasks, in order, each with the commit Lokkit made for it. */
+	ticks: { task: string; commit: string }[];
 	/** Every task is committed and no change request is waiting: it can be reviewed and merged. */
 	ready: boolean;
 	needsUser?: { reason: string; at: string };
 	pendingChange?: { note: string; at: string };
 	setup?: { exit: number | null; timedOut: boolean; tail: string };
+	/** When it was merged into its base branch. */
+	mergedAt?: string;
 	/** Its session is running in a window. The main process sets it: only it knows the sessions. */
 	live?: boolean;
 }
