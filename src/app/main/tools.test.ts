@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -370,4 +370,10 @@ test("docs_check runs on the session's folder, so a Build checks its worktree", 
 	const inWorktree = json(await call("docs_check"));
 	assert.deepEqual(inWorktree.errors.map((e: { path: string }) => e.path), ["docs/engineering/decisions/README.md"]);
 	assert.deepEqual(json(await call("docs_check", {}, { ...own, cwd: project })).errors, [], "the project itself is unchanged");
+});
+
+test("invariant 1: no tool reaches a Build's plan switch, its dismissal or its delivery; a revision goes through save_plan only", () => {
+	const source = readFileSync(join(import.meta.dirname, "tools.ts"), "utf8");
+	assert.doesNotMatch(source, /switchBuildPlan|clearPlanChange|markPlanChangeDelivered|switchPlan|dismissPlanChange/);
+	assert.match(source, /store\.savePlan\(/);
 });

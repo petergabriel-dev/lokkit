@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { checkPlan, diffPlans, MAX_PLAN_BYTES, MAX_PLAN_TASKS, parsePlanTasks, planTitle, validatePlanDocsTags } from "./plans.ts";
+import { carryOver, checkPlan, diffPlans, MAX_PLAN_BYTES, MAX_PLAN_TASKS, parsePlanTasks, planTitle, validatePlanDocsTags } from "./plans.ts";
 
 const TASK = "- [ ] Do the thing\n  - **Given** a **When** b **Then** c\n";
 const plan = (tasks = TASK, title = "# A plan") =>
@@ -136,4 +136,22 @@ test("diffPlans: same, changed, added and removed sections, with +/- lines", () 
 	assert.ok(diffPlans(a, a).every((s) => s.change === "same"));
 	// A heading inside a fence doesn't start a section; CRLF and LF compare equal.
 	assert.deepEqual(diffPlans("## A\n```\n## B\n```\n", "## A\r\n```\r\n## B\r\n```\r\n"), [{ heading: "## A", change: "same" }]);
+});
+
+test("carryOver: a revision keeps the finished tasks first, unchanged and in order; later tasks are free", () => {
+	const tasks = (...lines: string[]) => parsePlanTasks(`## Section 4 — Tasks\n${lines.join("\n")}\n`);
+	const finished = tasks("- [ ] one", "  - **Verification Gate:** tests pass", "- [ ] two");
+	const [one, two] = finished;
+	assert.deepEqual(carryOver(finished, tasks("- [ ] one", "  - **Verification Gate:** tests pass", "- [ ] two", "- [ ] new")), []);
+	assert.deepEqual(carryOver(finished, tasks("- [ ]   one  ", "  - **Verification Gate:** tests pass", "- [ ] two")), [], "the same title by whitespace is the same task");
+	assert.deepEqual(carryOver([], tasks("- [ ] anything")), []);
+	assert.deepEqual(carryOver(finished, tasks("- [ ] two", "- [ ] three")), [
+		{ task: one!.id, title: "one", problem: "missing" }, { task: two!.id, title: "two", problem: "out of order" },
+	]);
+	assert.deepEqual(carryOver(finished, tasks("- [ ] one", "  - **Verification Gate:** all tests pass", "- [ ] two")), [{ task: one!.id, title: "one", problem: "changed" }]);
+	assert.deepEqual(carryOver(finished, tasks("- [ ] one", "- [ ] two")), [{ task: one!.id, title: "one", problem: "changed" }], "dropped metadata is a change");
+	assert.deepEqual(carryOver(finished, tasks("- [ ] two", "- [ ] one", "  - **Verification Gate:** tests pass")), [
+		{ task: one!.id, title: "one", problem: "out of order" }, { task: two!.id, title: "two", problem: "out of order" },
+	]);
+	assert.deepEqual(carryOver(finished, tasks("- [ ] new", "- [ ] one", "  - **Verification Gate:** tests pass", "- [ ] two")).map((p) => p.problem), ["out of order", "out of order"], "nothing goes before them");
 });

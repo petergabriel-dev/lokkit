@@ -203,6 +203,33 @@ function metadataKey(label: string): keyof PlanTaskMetadata {
 
 // --- docs tags: ported from pi-extensions engineering-docs filesystem.ts (ADR-0007) ----------------
 
+/** A finished task that a revision of a Build's plan doesn't keep as it was (ADR-0018). */
+export interface CarryOverProblem {
+	task: string;
+	title: string;
+	problem: "missing" | "changed" | "out of order";
+}
+
+/**
+ * The carry-over rule: a revision's task list starts with the Build's finished tasks, with the same ids
+ * and the same parsed metadata, in the same order. Tasks after them may be added, removed or changed.
+ * Returns each finished task the revision breaks the rule for; none means the revision keeps them all.
+ */
+export function carryOver(finished: readonly PlanTask[], revision: readonly PlanTask[]): CarryOverProblem[] {
+	const problems: CarryOverProblem[] = [];
+	finished.forEach((task, i) => {
+		const at = revision.findIndex((t) => t.id === task.id);
+		const problem = at === -1 ? "missing" : at !== i ? "out of order" : sameMetadata(task.metadata, revision[at]!.metadata) ? undefined : "changed";
+		if (problem) problems.push({ task: task.id, title: task.title, problem });
+	});
+	return problems;
+}
+
+function sameMetadata(a: PlanTaskMetadata, b: PlanTaskMetadata): boolean {
+	const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof PlanTaskMetadata>;
+	return [...keys].every((key) => a[key] === b[key]);
+}
+
 export const DOCS_AREAS = ["architecture", "dev-workflow", "conventions", "invariants", "traps", "decisions", "design"] as const;
 export const ADR_ACTIONS = ["new", "update", "supersede"] as const;
 

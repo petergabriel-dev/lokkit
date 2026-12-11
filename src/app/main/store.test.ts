@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { buildViews, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_SETUP_COMMAND, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
+import { buildViews, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_PLAN_CHANGE_PROPOSAL, MAX_SETUP_COMMAND, PLAN_CHANGE_WAITING, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -660,4 +660,166 @@ test("relink carries a moved project's Builds and setup command", (t) => {
 	assert.equal(merged.setupCommand, "npm ci");
 	assert.deepEqual(merged.threads.map((x) => x.mode), ["plan", "build"]);
 	assert.deepEqual(store.snapshot(moved), merged);
+});
+
+// ── Plan changes (M4b; ADR-0018) ──
+
+const tasksPlan = (title: string, ...tasks: string[]) =>
+	`# ${title}\n\n## Section 1 — Non-Functional Requirements\nx\n## Section 2 — Success Metrics\nx\n## Section 3 — Risks and Assumptions\nx\n## Section 4 — Tasks\n${tasks.join("\n")}\n## Section 5 — Definition of Done\nx\n`;
+const ONE = "- [ ] one\n  - **Verification Gate:** tests pass";
+const TWO = "- [ ] two";
+const THREE = "- [ ] three";
+
+/** A Build of a three-task plan by thread A, its first two tasks committed, and a plan change waiting. */
+function changing(t: TestContext, { propose = true } = {}) {
+	const fx = setup(t);
+	fx.store.upsertThread(fx.project, thread(A, { cli: "codex", mode: "plan" }));
+	const saved = fx.store.savePlan(fx.project, A, tasksPlan("Plan", ONE, TWO, THREE)).plan;
+	const { build } = fx.store.createBuild(fx.project, buildInput(saved.id));
+	const [one, two, three] = fx.store.tracker(fx.project, build.id).tasks;
+	fx.store.tick(fx.project, build.id, one!.id, sha("1"));
+	fx.store.tick(fx.project, build.id, two!.id, sha("2"));
+	if (propose) fx.store.setPlanChange(fx.project, build.id, "Task three can't work: the API is gone.", "Replace task three with a task that uses the new API.");
+	const files = () => Object.fromEntries(readdirSync(join(fx.dir, "plans")).map((f) => [f, readFileSync(join(fx.dir, "plans", f), "utf8")]));
+	return { ...fx, saved, build, one: one!, two: two!, three: three!, files, path: join(fx.dir, "state.json") };
+}
+
+test("a plan change is set once on an active Build, delivered, and cleared; it's checked like every record", (t) => {
+	const { project, store, build, changes, path } = changing(t);
+	assert.deepEqual(store.snapshot(project).builds[0]!.planChange, {
+		reason: "Task three can't work: the API is gone.", proposal: "Replace task three with a task that uses the new API.", at: "2026-12-10T12:00:00.000Z",
+	});
+	const before = changes.length;
+	assert.throws(() => store.setPlanChange(project, build.id, "again", "again"), new RegExp(PLAN_CHANGE_WAITING));
+	for (const [reason, proposal] of [["", "x"], ["x".repeat(201), "x"], ["x", ""], ["x", "x".repeat(MAX_PLAN_CHANGE_PROPOSAL + 1)], ["x", "a\u0007b"]]) {
+		assert.throws(() => store.setPlanChange(project, build.id, reason!, proposal!), StoreError, JSON.stringify([reason, proposal]));
+	}
+	assert.equal(changes.length, before, "refusals write nothing");
+
+	assert.equal(store.markPlanChangeDelivered(project, build.id, "Lokkit couldn't reopen the planner.").planChange!.error, "Lokkit couldn't reopen the planner.");
+	const delivered = store.markPlanChangeDelivered(project, build.id).planChange!;
+	assert.equal(delivered.deliveredAt, "2026-12-10T12:00:00.000Z");
+	assert.equal(delivered.error, undefined);
+	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).builds[0].planChange, delivered, "saved, and read back");
+
+	assert.equal(store.clearPlanChange(project, build.id).planChange, undefined);
+	assert.throws(() => store.markPlanChangeDelivered(project, build.id), /no plan change waiting/);
+	assert.throws(() => store.switchBuildPlan(project, build.id, "p-000000000000"), /no plan change waiting/);
+
+	// A damaged plan change is refused whole, as any bad record is.
+	const state = JSON.parse(readFileSync(path, "utf8"));
+	state.builds[0].planChange = { reason: "x", proposal: "y", at: "now", revision: "../escape" };
+	writeFileSync(path, JSON.stringify(state));
+	assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/);
+});
+
+test("a version 2 file without plan changes reads unchanged", (t) => {
+	const { project, store, path } = changing(t, { propose: false });
+	const text = readFileSync(path, "utf8");
+	assert.ok(!text.includes("planChange"));
+	assert.deepEqual(`${JSON.stringify(store.snapshot(project))}\n`, text);
+});
+
+test("a revision that changes, drops or reorders a finished task is refused", (t) => {
+	const { project, store, build, saved, one, two, files, changes } = changing(t);
+	const before = { files: files(), changes: changes.length };
+	const refused = (text: string, ...problems: string[]) => {
+		const error = (() => {
+			try {
+				store.savePlan(project, A, text, saved.id);
+			} catch (e) {
+				return e as StoreError;
+			}
+			assert.fail("saved");
+		})();
+		assert.ok(error instanceof StoreError);
+		assert.match(error.message, new RegExp(`can't replace Build ${build.id}'s plan.*Nothing was saved`));
+		assert.deepEqual(error.details, problems);
+	};
+	refused(tasksPlan("Dropped", TWO, "- [ ] new"), `one (${one.id}): missing from the revision`, `two (${two.id}): not in its place`);
+	refused(tasksPlan("Changed", "- [ ] one\n  - **Verification Gate:** all tests pass", TWO, "- [ ] new"), `one (${one.id}): its text or details changed`);
+	refused(tasksPlan("Reordered", TWO, ONE, "- [ ] new"), `one (${one.id}): not in its place`, `two (${two.id}): not in its place`);
+	assert.deepEqual(files(), before.files, "no plan file written");
+	assert.equal(changes.length, before.changes);
+	assert.equal(store.snapshot(project).builds[0]!.planChange!.revision, undefined);
+
+	// One that keeps them is saved and linked; a later save from the same thread, based on it, is checked too.
+	const first = store.savePlan(project, A, tasksPlan("Revised", ONE, TWO, "- [ ] four"), saved.id).plan;
+	assert.equal(store.snapshot(project).builds[0]!.planChange!.revision, first.id);
+	assert.equal(first.basedOn, saved.id);
+	refused(tasksPlan("Revised badly", TWO, ONE), `one (${one.id}): not in its place`, `two (${two.id}): not in its place`);
+	assert.throws(() => store.savePlan(project, A, tasksPlan("Revised badly", TWO, ONE)), /can't replace Build/, "based on the linked revision, the thread's draft");
+	const second = store.savePlan(project, A, tasksPlan("Revised again", ONE, TWO, "- [ ] five")).plan;
+	assert.equal(second.basedOn, first.id);
+	assert.equal(store.snapshot(project).builds[0]!.planChange!.revision, second.id);
+
+	// A plan based on something else isn't checked or linked.
+	const other = store.savePlan(project, B, tasksPlan("Unrelated", TWO)).plan;
+	assert.equal(other.status, "draft");
+	assert.equal(store.snapshot(project).builds[0]!.planChange!.revision, second.id);
+});
+
+test("without a plan change waiting, a revision of a Build's plan is an ordinary draft", (t) => {
+	const { project, store, saved } = changing(t, { propose: false });
+	const draft = store.savePlan(project, A, tasksPlan("Anything", TWO), saved.id).plan;
+	assert.equal(draft.status, "draft");
+	assert.equal(store.snapshot(project).builds[0]!.planChange, undefined);
+});
+
+test("invariant 9: a switch changes no plan file", (t) => {
+	const { project, store, build, saved, files, dir } = changing(t);
+	store.setNeedsUser(project, build.id, "The plan is wrong.");
+	const revision = store.savePlan(project, A, tasksPlan("Revised", ONE, TWO, "- [ ] four"), saved.id).plan;
+	const before = files();
+	const stats = Object.fromEntries(Object.keys(before).map((f) => [f, statSync(join(dir, "plans", f)).mtimeMs]));
+
+	assert.throws(() => store.switchBuildPlan(project, build.id, saved.id), /isn't the revision waiting/);
+	const switched = store.switchBuildPlan(project, build.id, revision.id);
+	assert.equal(switched.plan, revision.id);
+	assert.equal(switched.planChange, undefined);
+	assert.equal(switched.needsUser, undefined);
+	assert.deepEqual(files(), before, "every plan file has the same bytes");
+	for (const [f, mtime] of Object.entries(stats)) assert.equal(statSync(join(dir, "plans", f)).mtimeMs, mtime, f);
+	const plans = store.snapshot(project).plans;
+	assert.deepEqual(plans.find((p) => p.id === saved.id), { ...saved, status: "cleared", replacedBy: revision.id });
+	assert.equal(plans.find((p) => p.id === revision.id)!.status, "active");
+	assert.equal(store.getPlan(project, saved.id).text, tasksPlan("Plan", ONE, TWO, THREE), "the old plan reads as saved");
+	assert.throws(() => store.switchBuildPlan(project, build.id, revision.id), /no plan change waiting/, "once");
+});
+
+test("ticks carry over a switch and the next task is the first unfinished one", (t) => {
+	const { project, store, build, saved, one, two } = changing(t);
+	const revision = store.savePlan(project, A, tasksPlan("Revised", ONE, TWO, "- [ ] four", "- [ ] five"), saved.id).plan;
+	store.switchBuildPlan(project, build.id, revision.id);
+	const tracker = store.tracker(project, build.id);
+	assert.equal(tracker.plan.id, revision.id);
+	assert.deepEqual(tracker.tasks.map(({ title, done, commit }) => [title, done, commit]), [["one", true, sha("1")], ["two", true, sha("2")], ["four", false, undefined], ["five", false, undefined]]);
+	assert.equal(tracker.next!.title, "four");
+	assert.deepEqual(store.snapshot(project).builds[0]!.ticks.map((x) => x.task), [one.id, two.id]);
+	store.tick(project, build.id, tracker.next!.id, sha("4"));
+	store.tick(project, build.id, store.tracker(project, build.id).next!.id, sha("5"));
+	assert.equal(store.tracker(project, build.id).ready, true);
+	assert.deepEqual(buildViews(store.snapshot(project)).map(({ done, total, ready }) => ({ done, total, ready })), [{ done: 4, total: 4, ready: true }]);
+});
+
+test("a done signal is refused while a plan change waits", (t) => {
+	const { project, store, build, three, changes } = changing(t);
+	const before = changes.length;
+	assert.throws(() => store.tick(project, build.id, three.id, sha("3")), new RegExp(PLAN_CHANGE_WAITING));
+	assert.throws(() => store.addFollowUp(project, build.id, sha("4"), "more"), new RegExp(PLAN_CHANGE_WAITING));
+	assert.equal(changes.length, before, "nothing written");
+	assert.equal(store.tracker(project, build.id).next!.id, three.id);
+	// A repeat of a task already committed still answers as before.
+	assert.equal(store.tick(project, build.id, store.tracker(project, build.id).tasks[0]!.id, sha("1")).ticks.length, 2);
+
+	// Dismissed: the Build carries on with its plan.
+	store.clearPlanChange(project, build.id);
+	store.tick(project, build.id, three.id, sha("3"));
+	assert.equal(store.tracker(project, build.id).ready, true);
+	// A change proposed after every task is done holds the Build back from review until it's settled.
+	store.setPlanChange(project, build.id, "One more thing.", "Add a task.");
+	assert.equal(store.tracker(project, build.id).ready, false);
+	assert.equal(buildViews(store.snapshot(project))[0]!.ready, false);
+	store.discardBuild(project, build.id);
+	assert.equal(store.snapshot(project).builds[0]!.planChange, undefined, "a discarded Build keeps no waiting change");
 });

@@ -10,7 +10,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { checkPlan, type PlanTask } from "./plans.ts";
+import { carryOver, checkPlan, type PlanTask } from "./plans.ts";
 import type { BuildView } from "./policy.ts";
 
 /** state.json's version. Version 1 (M3) had no Builds; it's read as version 2 and written back as 2. */
@@ -27,6 +27,11 @@ export const MAX_NOTES = 5000;
 export const MAX_NOTES_PER_CALL = 20;
 export const MAX_NOTE_CHARS = 1000;
 export const MAX_THREAD_TITLE = 80;
+/** A plan change's reason: one line. */
+export const MAX_PLAN_CHANGE_REASON = 200;
+/** A plan change's proposal: what the Build agent says should change. */
+export const MAX_PLAN_CHANGE_PROPOSAL = 8000;
+export const PLAN_CHANGE_WAITING = "A plan change is waiting for the user's decision.";
 
 export type PlanStatus = "draft" | "active" | "completed" | "cleared";
 export type BuildStatus = "active" | "merged" | "discarded";
@@ -99,6 +104,12 @@ export interface BuildRecord {
 	pendingChange?: { note: string; at: string };
 	/** The agent stopped and is waiting for the user. */
 	needsUser?: { reason: string; at: string };
+	/**
+	 * The Build's agent proposed a change to its plan (ADR-0018). While it waits, no task is ticked.
+	 * `deliveredAt` is when the planner was reopened with it, `error` why that failed, and `revision`
+	 * the planner's draft that would replace the Build's plan, once the user approves it.
+	 */
+	planChange?: { reason: string; proposal: string; at: string; deliveredAt?: string; error?: string; revision?: string };
 	/** How the project's setup command ended in this worktree. `exit` is null when it was killed. */
 	setup?: { exit: number | null; timedOut: boolean; tail: string };
 	mergedAt?: string;
@@ -203,13 +214,21 @@ export class Store {
 		if (same) return { plan: same, saved: false };
 		if (basedOn !== undefined && !state.plans.some((p) => p.id === basedOn)) throw new StoreError(`There's no plan ${JSON.stringify(basedOn)} in this project to base the new plan on.`);
 		if (state.plans.length >= MAX_PLANS) throw new StoreError(`This project already has ${MAX_PLANS} plans, Lokkit's limit.`);
+		// A revision without a named base is based on the thread's draft it replaces (F3).
+		const base = basedOn ?? state.plans.find((p) => p.thread === thread && p.status === "draft")?.id;
+		// A revision of a Build's plan, or of the revision linked to it, while a change waits: it must keep
+		// the Build's finished tasks (ADR-0018). It's then linked as the revision the user may approve.
+		const waiting = base === undefined ? undefined
+			: state.builds.find((b) => b.status === "active" && b.planChange && (b.plan === base || b.planChange.revision === base));
+		if (waiting) {
+			const problems = this.#carryOverProblems(project, state, waiting, check.tasks);
+			if (problems.length) throw new StoreError(`This revision can't replace Build ${waiting.id}'s plan: it must start with the Build's finished tasks, unchanged and in order. Nothing was saved.`, problems);
+		}
 		let id: string;
 		do id = `p-${randomBytes(6).toString("hex")}`; while (state.plans.some((p) => p.id === id));
 		const dir = this.#dir(project, true);
 		mkdirSync(join(dir, "plans"), { recursive: true, mode: 0o700 });
 		writeFileSync(join(dir, "plans", `${id}.md`), text, { flag: "wx", mode: 0o600 });
-		// A revision without a named base is based on the thread's draft it replaces (F3).
-		const base = basedOn ?? state.plans.find((p) => p.thread === thread && p.status === "draft")?.id;
 		const plan: PlanRecord = {
 			id, thread, title: check.title || "Untitled plan", status: "draft", sha256: check.sha256, bytes: check.bytes,
 			taskCount: check.tasks.length, createdAt: this.#now(), ...(base !== undefined ? { basedOn: base } : {}),
@@ -220,6 +239,7 @@ export class Store {
 			delete previous.buildRequest;
 		}
 		state.plans.push(plan);
+		if (waiting?.planChange) waiting.planChange.revision = id;
 		this.#write(project, state);
 		return { plan, saved: true };
 	}
@@ -336,6 +356,7 @@ export class Store {
 		const done = build.ticks.find((t) => t.task === taskId);
 		if (done && done.commit === commit) return build;
 		active(build);
+		if (build.planChange) throw new StoreError(PLAN_CHANGE_WAITING);
 		if (!COMMIT.test(String(commit))) throw new StoreError("A tick needs the task's full commit id.");
 		if (done) throw new StoreError(`Task ${taskId} is already committed as ${done.commit}.`);
 		if (!next) throw new StoreError("Every task in this Build is already committed.");
@@ -352,7 +373,72 @@ export class Store {
 	addFollowUp(project: string, buildId: string, commit: string, summary = ""): BuildRecord {
 		if (!COMMIT.test(String(commit))) throw new StoreError("A follow-up needs its full commit id.");
 		const line = summary === "" ? "" : words(summary, MAX_SUMMARY, "A summary");
-		return this.#change(project, buildId, (build) => void build.followUps.push({ commit, summary: line, at: this.#now() }));
+		return this.#change(project, buildId, (build) => {
+			if (build.planChange) throw new StoreError(PLAN_CHANGE_WAITING);
+			build.followUps.push({ commit, summary: line, at: this.#now() });
+		});
+	}
+
+	// ── Plan changes (M4b; ADR-0018) ──
+
+	/** The Build's agent proposes a change to its plan. One at a time: a second is refused until this one is settled. */
+	setPlanChange(project: string, buildId: string, reason: string, proposal: string): BuildRecord {
+		const line = words(reason, MAX_PLAN_CHANGE_REASON, "A reason");
+		const body = typeof proposal === "string" ? proposal.trim() : "";
+		if (!body || body.length > MAX_PLAN_CHANGE_PROPOSAL || UNSAFE.test(body) || !body.isWellFormed()) {
+			throw new StoreError(`A proposal is 1 to ${MAX_PLAN_CHANGE_PROPOSAL} characters of text.`);
+		}
+		return this.#change(project, buildId, (build) => {
+			if (build.planChange) throw new StoreError(PLAN_CHANGE_WAITING);
+			build.planChange = { reason: line, proposal: body, at: this.#now() };
+		});
+	}
+
+	/** The planner was reopened with the proposal, or couldn't be: `error` says why. */
+	markPlanChangeDelivered(project: string, buildId: string, error?: string): BuildRecord {
+		const reason = error === undefined ? undefined : words(error, MAX_PLAN_CHANGE_REASON, "An error");
+		return this.#change(project, buildId, (build) => {
+			const change = waitingChange(build);
+			change.deliveredAt = this.#now();
+			if (reason === undefined) delete change.error;
+			else change.error = reason;
+		});
+	}
+
+	/** The user dismissed the proposal. The Build carries on with its plan; nothing else changes. */
+	clearPlanChange(project: string, buildId: string): BuildRecord {
+		return this.#change(project, buildId, (build) => build.planChange !== undefined && delete build.planChange);
+	}
+
+	/**
+	 * The user approved the revision linked to the Build's waiting change: the Build now follows it. The
+	 * carry-over rule is checked again. The old plan is cleared, replaced by the revision, which becomes
+	 * active; the change and "needs you" are cleared. Ticks stay, since the finished tasks keep their
+	 * ids. No plan file changes (invariant 9). Reached only from the user's confirmed action (invariant 1).
+	 */
+	switchBuildPlan(project: string, buildId: string, revisionId: string): BuildRecord {
+		return this.#change(project, buildId, (build, state) => {
+			const change = waitingChange(build);
+			if (change.revision === undefined || change.revision !== revisionId) throw new StoreError("That isn't the revision waiting for this Build. Look at the Build again.");
+			const revision = find(state, revisionId);
+			if (revision.status !== "draft") throw new StoreError(`Plan ${revision.id} is ${revision.status}; only a draft can replace a Build's plan.`);
+			if (revision.taskCount < 1) throw new StoreError(`Plan ${revision.id} has no tasks.`);
+			const problems = this.#carryOverProblems(project, state, build, this.getPlan(project, revision.id).tasks);
+			if (problems.length) throw new StoreError(`Plan ${revision.id} can't replace Build ${build.id}'s plan: it must start with the Build's finished tasks, unchanged and in order.`, problems);
+			const old = state.plans.find((p) => p.id === build.plan);
+			if (old) Object.assign(old, { status: "cleared", replacedBy: revision.id });
+			revision.status = "active";
+			delete revision.buildRequest;
+			build.plan = revision.id;
+			delete build.planChange;
+			delete build.needsUser;
+		});
+	}
+
+	/** Each of the Build's finished tasks that `tasks` doesn't keep, as lines for the agent or the user. */
+	#carryOverProblems(project: string, state: ProjectState, build: BuildRecord, tasks: readonly PlanTask[]): string[] {
+		const finished = this.#tracker(project, state, build.id).tasks.filter((task) => task.done);
+		return carryOver(finished, tasks).map(({ task, title, problem }) => `${title} (${task}): ${problem === "missing" ? "missing from the revision" : problem === "changed" ? "its text or details changed" : "not in its place"}`);
 	}
 
 	/** The user's change request, kept until the agent signals the changes done. */
@@ -404,6 +490,7 @@ export class Store {
 			build.status = "discarded";
 			delete build.needsUser;
 			delete build.pendingChange;
+			delete build.planChange;
 			const plan = state.plans.find((p) => p.id === build.plan);
 			if (plan) plan.status = state.plans.some((p) => p.thread === plan.thread && p.status === "draft") ? "cleared" : "draft";
 		});
@@ -439,7 +526,7 @@ export class Store {
 			return { ...task, done: tick !== undefined, ...(tick ? { commit: tick.commit } : {}) };
 		});
 		const next = tasks.find((task) => !task.done);
-		return { build, plan, text, tasks, ...(next ? { next } : {}), ready: build.status === "active" && !next && !build.pendingChange };
+		return { build, plan, text, tasks, ...(next ? { next } : {}), ready: build.status === "active" && !next && !build.pendingChange && !build.planChange };
 	}
 
 	/** Adds notes to a thread. Each is checked; one bad note refuses the whole call. */
@@ -674,6 +761,7 @@ function isBuild(b: unknown): boolean {
 		&& Array.isArray(b.followUps) && b.followUps.every((f) => isObject(f) && matches(COMMIT)(f.commit) && (f.summary === "" || isLine(f.summary, MAX_SUMMARY)) && isText(f.at))
 		&& optional(b.pendingChange, (c) => isObject(c) && isText(c.note) && (c.note as string).length >= 1 && (c.note as string).length <= MAX_CHANGE_NOTE && !UNSAFE.test(c.note as string) && isText(c.at))
 		&& optional(b.needsUser, (n) => isObject(n) && isLine(n.reason, MAX_NEEDS_USER) && isText(n.at))
+		&& optional(b.planChange, isPlanChange)
 		&& optional(b.setup, isSetup) && optional(b.mergedAt, isText) && optional(b.mergeCommit, matches(COMMIT));
 }
 
@@ -684,6 +772,12 @@ const isCli = (value: unknown) => value === "claude" || value === "codex";
 const isLine = (value: unknown, max: number) => typeof value === "string" && value.length >= 1 && value.length <= max && !/[\u0000-\u001F\u007F]/.test(value);
 const isPath = (value: unknown) => typeof value === "string" && isAbsolute(value) && value.length <= 4096 && !/[\u0000-\u001F\u007F]/.test(value);
 const isSetupCommand = (value: unknown) => isLine(value, MAX_SETUP_COMMAND);
+
+function isPlanChange(c: unknown): boolean {
+	return isObject(c) && isLine(c.reason, MAX_PLAN_CHANGE_REASON) && isText(c.proposal) && (c.proposal as string).length >= 1 && (c.proposal as string).length <= MAX_PLAN_CHANGE_PROPOSAL
+		&& !UNSAFE.test(c.proposal as string) && isText(c.at) && optional(c.deliveredAt, isText) && optional(c.error, (e) => isLine(e, MAX_PLAN_CHANGE_REASON))
+		&& optional(c.revision, matches(PLAN_ID));
+}
 
 function isSetup(s: unknown): boolean {
 	return isObject(s) && (s.exit === null || Number.isSafeInteger(s.exit)) && typeof s.timedOut === "boolean" && isText(s.tail) && (s.tail as string).length <= MAX_SETUP_TAIL;
@@ -696,7 +790,7 @@ export function buildViews(state: ProjectState): BuildView[] {
 		const done = build.ticks.length;
 		return {
 			id: build.id, plan: build.plan, thread: build.thread, cli: build.cli, status: build.status, baseBranch: build.baseBranch, branch: build.branch,
-			done, total, ticks: build.ticks.map(({ task, commit }) => ({ task, commit })), ready: build.status === "active" && done >= total && !build.pendingChange,
+			done, total, ticks: build.ticks.map(({ task, commit }) => ({ task, commit })), ready: build.status === "active" && done >= total && !build.pendingChange && !build.planChange,
 			...(build.needsUser ? { needsUser: build.needsUser } : {}), ...(build.pendingChange ? { pendingChange: build.pendingChange } : {}),
 			...(build.setup ? { setup: build.setup } : {}), ...(build.mergedAt !== undefined ? { mergedAt: build.mergedAt } : {}),
 		};
@@ -707,6 +801,11 @@ function findBuild(state: ProjectState, id: string): BuildRecord {
 	const build = typeof id === "string" && BUILD_ID.test(id) ? state.builds.find((b) => b.id === id) : undefined;
 	if (!build) throw new StoreError(`There's no Build ${JSON.stringify(id)} in this project.`);
 	return build;
+}
+
+function waitingChange(build: BuildRecord): NonNullable<BuildRecord["planChange"]> {
+	if (!build.planChange) throw new StoreError(`Build ${build.id} has no plan change waiting.`);
+	return build.planChange;
 }
 
 function active(build: BuildRecord): BuildRecord {
