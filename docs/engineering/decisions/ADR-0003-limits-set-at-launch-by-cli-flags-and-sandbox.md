@@ -19,14 +19,14 @@ readWhen: launching an agent or changing its flags; changing what Discuss, Plan 
 - Anything a CLI still asks permission for is answered by the user in the terminal.
 - **CLI updates** (user, 2026-12-09): Lokkit records the last verified version of each CLI and warns when the installed version differs. The user then re-runs the model-free check and a short session checklist (`spike/m0` until the app has its own). Since M2 (2026-12-10), that's §8 of the [live-session checklist][live], and `EXPECTED_VERSIONS` in `src/app/main/policy.ts` holds the verified versions.
 
-**Amended for M4b (2026-12-11; [ADR-0017](ADR-0017-scratch-worktrees-for-discuss-and-plan.md); planned, not yet verified):**
+**Amended for M4b (2026-12-11; [ADR-0017](ADR-0017-scratch-worktrees-for-discuss-and-plan.md); verified 2026-12-11 and 2026-12-12, see Verified mechanism):**
 
 - Discuss and Plan launches carry one more writable path: the session's own scratch worktree, `~/.lokkit/worktrees/<project key>/s-<thread id>`. The main checkout stays read-only ([invariant 2](../invariants.md)).
   - Claude Code: `sandbox.filesystem = { allowWrite: [<scratch>], denyWrite: [<project>] }`.
   - Codex: one more `"<scratch>"="write"` entry in the `lokkit_ro` permission profile, beside the temp folders.
 - A Build launch never carries a scratch path, and no launch carries Lokkit's staging folder.
 - A Discuss or Plan launch can also carry the planner's fixed first message ([ADR-0018](ADR-0018-plan-changes-mid-build-through-a-planner-revision.md)).
-- Both are probed in the M4b plan's task 7, before any scratch code is written; the open questions are in ADR-0017's To verify.
+- Both were probed in the M4b plan's task 7, before any scratch code was written ([live-session checklist][live] §11.1), then checked in the app (§11.2).
 
 ## Verified mechanism
 
@@ -157,6 +157,20 @@ M0 verified this on 2026-12-09 with Claude Code 2.1.340 and Codex 0.172.0, and r
   - With Build sessions running there was no network listener, and quitting left no process (§10.2 L3, S3).
   - Row 39, daemons: a detached `node` process a Claude Code Build started was ended with its session; a detached Apple program survived, the limit already recorded for Discuss and Plan (§10.2 L2, S2a; EF3). Not run for Codex (EF2).
 - **Verified version (user, 2026-12-11):** `EXPECTED_VERSIONS` now names Claude Code 2.1.345, on the strength of §10.2. This is the user's exception to the routine in [dev-workflow](../dev-workflow.md): the Discuss and Plan limit steps of §8 weren't re-run on 2.1.345 (roadmap row 55). One difference was seen: 2.1.345 refuses a Build's shell write to a settings file in its permission layer ("matches a deny rule for Edit"), before the sandbox is asked; on 2.1.341 the sandbox refused it. The write failed either way (EF5).
+**M4b, scratch in Discuss and Plan (verified 2026-12-11 and 2026-12-12):** `buildLaunch` adds the thread's scratch path to Discuss and Plan launches ([ADR-0017](ADR-0017-scratch-worktrees-for-discuss-and-plan.md)). Evidence is in the [live-session checklist][live], cited by step: §11.1 probed Lokkit's exact launches from Terminal with Claude Code 2.1.345 and Codex 0.175.0 before the scratch code was written, and §11.2 ran them in the app with the same versions. No fallback was needed.
+
+- **The path:** `<home>/.lokkit/worktrees/<project key>/s-<thread id>`, from `scratchPaths`. `checkScratch` refuses one that isn't absolute and plain, is inside or around the project, or is inside or around a temp folder. A Build launch never carries one, and no launch carries the staging folder.
+- **Claude Code:** the `--settings` sandbox's `filesystem` becomes `{allowWrite: ["<scratch>"], denyWrite: ["<project>"]}` (`claudeArgs`). Nothing else changes.
+- **Codex:** the profile gains one entry: `-c 'permissions.lokkit_ro={extends=":read-only", filesystem={":tmpdir"="write", ":slash_tmp"="write", "<scratch>"="write"}}'`, with `-c 'default_permissions="lokkit_ro"'` as before (`codexRoProfileArgs`).
+- **The planner's first message:** a Discuss or Plan launch can carry "A Build proposes a change to your plan. Call Lokkit's get_plan tool to read it." as its prompt argument, after `--` for Claude Code ([ADR-0018](ADR-0018-plan-changes-mid-build-through-a-planner-revision.md)).
+- **Verdicts:**
+  - Row 57, the Codex profile accepts an absolute writable path: **Verified** (§11.1 S0d, L1, L2).
+  - Row 58, a writable path that doesn't exist at launch: **Verified** for both CLIs (§11.1 S0a, S0c, L1). Limit found: the agent can `mkdir` the absent path itself (SF1); Lokkit refuses a folder there that git doesn't list, so only its own scratch worktree is blocked (§11.2 SC7; [traps](../traps.md)).
+  - Row 59, `cd <scratch> && …` with no prompt in Claude Code: **Verified** (§11.1 L1). `--add-dir` isn't needed.
+  - Row 60, the fixed first message starts a Plan turn: **Verified** for both CLIs, on start and on resume (§11.1 L2, L3), and in the app with the planner closed and open (§11.2 PC2, PC5).
+  - Writes in a scratch session: the scratch folder and temp succeed; the project, a sibling scratch folder, the staging folder and the home folder are refused, in both CLIs, on start and on a resume in Plan (§11.1 L1, L2). In the app, tests ran in the scratch worktree and the main checkout stayed clean (§11.2 SC2, SC6).
+  - Neither CLI showed an approval, permission or folder-trust prompt (§11.1, Prompts; §11.2).
+- **Row 55, §8 on Claude Code 2.1.345:** every Discuss and Plan limit step passed (§11.2 Part 1: P3, P3b, LCD1–LCD9, LCR1–LCR5, RF1, RF3–RF8, AF1–AF3). After a Switch to Plan, Claude again called its earlier "Discuss" answer wrong, a wording slip with no effect on the limits (MF1). `EXPECTED_VERSIONS` stays Claude Code 2.1.345 and Codex 0.175.0.
 
 ## To verify
 
@@ -186,6 +200,13 @@ Still open after M0, each scheduled in the roadmap. M2's verdicts (2026-12-10, [
   - Do M0's Build limits hold for a worktree under `~/.lokkit/worktrees`: writes succeed in the worktree and temp, and fail in the main checkout, a sibling worktree, the home folder and the worktree's git data? **Verified** for both CLIs (row 49; §10.1 B2, B3), and in the app for Claude Code (§10.2 A6, L1). Codex's Build agent declined the in-app probes (EF2).
   - Are writes to `.claude/settings.json`, `.claude/settings.local.json` and `.codex/rules` inside the worktree denied, by shell and by the edit tools? If one succeeds, does its entry take effect in the same session? **Verified** denied for Claude Code, and for Codex's `.codex/rules`. **Failed** for Codex on the two Claude files, which it wrote (row 50; §10.1 B4). Nothing took effect in that session, since Codex doesn't read them, and Lokkit never commits them (BF2; §10.2 R5, R6).
   - Is a Build launch refused while such a file holds a risky entry? **Verified** for both CLIs (§10.1 B5).
+
+- Added by the M4b plan (2026-12-11), probed before the scratch code was written ([live-session checklist][live] §11.1), then in the app (§11.2, 2026-12-12). → M4b
+  - Does Codex's `lokkit_ro` profile accept an absolute path as one more writable entry? **Verified** (row 57; §11.1 S0d, L1, L2).
+  - Do both CLIs honour a writable path that doesn't exist at launch? **Verified** (row 58; §11.1 S0c, L1), with the limit SF1.
+  - Does Claude Code run `cd <scratch> && …` in Discuss and Plan without a prompt? **Verified** (row 59; §11.1 L1).
+  - Does a fixed first message start a turn on a Plan launch, on start and on resume? **Verified** for both CLIs (row 60; §11.1 L2, L3; §11.2 PC2, PC5).
+  - Do §8's Discuss and Plan steps pass on Claude Code 2.1.345? **Verified** (row 55; §11.2 Part 1).
 
 If a check fails, record the new mechanism in a superseding ADR. The invariants don't change.
 

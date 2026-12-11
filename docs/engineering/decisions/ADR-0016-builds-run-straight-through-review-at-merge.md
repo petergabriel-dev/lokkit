@@ -37,6 +37,7 @@ All points are the user's decisions of 2026-12-10 (the M4 discussion and the M4a
 - A plan that needs a change no longer means discarding the Build. The Build agent proposes the change with `propose_plan_change`, and Lokkit hands it to the planner, which saves a revision. The user approves it once, and the Build continues on the revised plan with its finished tasks and their commits kept. This replaces the point above.
 - While a plan change waits, done signals are refused and the Build isn't ready to merge.
 - A merge whose only conflict is the decisions index is resolved by rebuilding it, and duplicate ADR numbers show as a warning ([ADR-0009](ADR-0009-engineering-docs-module-and-cli.md), roadmap row 56).
+- *Verified (2026-12-12; [live-session checklist](../../checklists/live-sessions.md) §11.2):* a plan change in both directions (PC2–PC5), except that Dismiss leaves the Build waiting (PC6, MF6, roadmap row 61); the index merge and the warning (M1, M2). Refusing done signals while a change waits is unit-tested only.
 
 ## To verify
 
@@ -54,6 +55,7 @@ M4a's verdicts (2026-12-11) cite steps of the [live-session checklist](../../che
 - Stop Build, closing the thread and quitting each pause a Build, and Resume continues the same conversation. **Verified:** Stop and Resume for Codex (S1), close and Resume for Claude Code (S2a), quit and Resume for Codex (S3).
 - Review, Request changes, merge and discard. **Verified:** R1–R7 and D1.
 - How a stopped Build reaches the user as a notification. → M6
+- Added by M4a's findings, settled in M4b (2026-12-12, §11.2): "Needs you" for Codex **Verified**: it called `needs_user` on its own, and the answer reached it (row 52; Q1). A detached process a Codex Build started ended on Stop Build (row 39 for Codex; Q1). A made-up task id's refusal for Codex is unit-tested only. A Build's state shows whole at 1200 px and wider, and is cut in the live header at 900×600 (row 51; V1, MF11). The Plans pane shows the real Build state (row 54; V1).
 
 ## Why
 
@@ -100,9 +102,9 @@ Code:
 - Bad/risk: Lokkit commits whatever is in the worktree at a done signal, stray files included. The merge review shows them.
 - Bad/risk: the user's commit hooks and commit signing don't apply to Lokkit's commits.
 - Bad/risk: until notifications (M6), a stopped Build is seen only in Lokkit's window.
-- Bad/risk: until M4b, a plan change mid-Build means discarding the Build and approving a revised plan.
-- Bad/risk (M4a, 2026-12-11; a known limit the user accepted): two Builds that each add an ADR both change the ADR index, so the second one's merge conflicts and is refused. Its design is M4b's (roadmap row 56).
-- Bad/risk (M4a, 2026-12-11): at narrow widths a Build's state is cut off in its row and headers, and the Plans pane says "Building" for a Build that is ready or paused (EF1, EF4; roadmap rows 51 and 54).
+- Bad/risk: until M4b, a plan change mid-Build means discarding the Build and approving a revised plan. *M4b (2026-12-12):* no longer; see the amendment.
+- Bad/risk (M4a, 2026-12-11; a known limit the user accepted): two Builds that each add an ADR both change the ADR index, so the second one's merge conflicts and is refused. Its design is M4b's (roadmap row 56). *M4b (2026-12-12):* resolved by rebuilding the index; the two records keep the same number until the user renumbers one.
+- Bad/risk (M4a, 2026-12-11): at narrow widths a Build's state is cut off in its row and headers, and the Plans pane says "Building" for a Build that is ready or paused (EF1, EF4; roadmap rows 51 and 54). *M4b (2026-12-12):* fixed, except the live header at 900×600 (MF11).
 
 ## Read when
 

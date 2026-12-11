@@ -26,6 +26,7 @@ Points marked "user" are the user's decisions in the M4b discussion of 2026-12-1
   - Approve revision… opens a confirmation in the main process ([invariant 10](../invariants.md)) that names both plans and lists the tasks kept, added and removed. Lokkit builds the list, confirms, then builds it again and refuses if it changed.
   - On approval, Lokkit ends the Build's session, switches the Build to the revised plan, and resumes the Build with the existing "Continue the Build…" first message. The old plan becomes cleared and replaced by the revision; the revision becomes active. Finished tasks keep their commits and ticks, and the next task is the first unfinished one.
 - **Dismiss proposal** clears the proposal without a confirmation, because it changes nothing in the Build (assistant default). The Build agent can then go on or propose again.
+  - *Live check (2026-12-12):* not so as built. The agent had been told to stop and wait, nothing told it of the dismissal, and the Build stayed idle (§11.2 PC6, MF6). You decided on 2026-12-12 to fix it in M4b, by restarting the Build's session on Dismiss as approval does (roadmap row 61).
 - **Only the user switches a Build's plan** ([invariant 1](../invariants.md), wording approved 2026-12-11). No MCP tool, flag or renderer call can. `save_plan` only saves the revision as a draft linked to the proposal.
 - **Seventeen tools.** `propose_plan_change` and `scratch` ([ADR-0017](ADR-0017-scratch-worktrees-for-discuss-and-plan.md)) join the fifteen of M4a ([ADR-0006](ADR-0006-plans-tracker-and-mcp-plan-tools.md)).
 
@@ -33,8 +34,8 @@ Points marked "user" are the user's decisions in the M4b discussion of 2026-12-1
 
 Milestones are in the [roadmap](../../roadmap.md).
 
-- The fixed first message starts a turn on a Plan launch, on start and on resume, in both CLIs. M4a verified it for Build launches only (row 48). → M4b, plan task 7
-- End to end with a Codex Build and a Claude Code planner, then the other way round: no click to reach the planner, a revision that changes a finished task refused, one approval, the Build continuing with its finished tasks kept, Dismiss, and the planner both open and closed. → M4b, plan task 23
+- The fixed first message starts a turn on a Plan launch, on start and on resume, in both CLIs. M4a verified it for Build launches only (row 48). → M4b, plan task 7. **Verified** (row 60; [live-session checklist](../../checklists/live-sessions.md) §11.1 L2, L3).
+- End to end with a Codex Build and a Claude Code planner, then the other way round: no click to reach the planner, a revision that changes a finished task refused, one approval, the Build continuing with its finished tasks kept, Dismiss, and the planner both open and closed. → M4b, plan task 23. **Verified** in both directions (§11.2 PC2–PC5): the closed planner was resumed and the open one restarted in place, each with no click; a revision that dropped a finished task was refused; one approval switched the Build, which went on to 3/3 with its first commit kept. **Failed** for Dismiss (PC6, MF6; above). Both planners asked the user a question before saving, which Lokkit doesn't show (MF4, roadmap row 65).
 
 ## Why
 
@@ -53,7 +54,7 @@ Docs:
 - `docs/roadmap.md`
 - `docs/checklists/live-sessions.md`
 
-Code (planned in M4b):
+Code (built in M4b; tests beside each file):
 
 - `src/app/main/store.ts`, `src/app/main/plans.ts`: the proposal, the carry-over check and the switch
 - `src/app/main/builds.ts`: propose, preflight, switch and dismiss

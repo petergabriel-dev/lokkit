@@ -1378,7 +1378,7 @@ For plan B, change the first line to `# M3 check plan B`.
 
 **After (Lokkit closed):** M12 while it ran: 8 pids, only `(end lsof)`, `mcp.sock` `1`. After ⌘Q: `(end run)` and `none`. W: the fixture at `a3fa94c [main]` and the two `spike/` worktrees. `$R` held only the empty `staging` folder (MF9), which Claude removed. No `lokkit/` branch; `none` for the probe processes; only `(end canaries)`; the fixture's `git status --short --ignored` printed nothing. Before quitting, the four Builds left ready to review were discarded in Lokkit. Codex's rules are back in `~/.codex/rules`, the Mac is on Dark, `setup --reset` recreated the fixture, the run's two temp files were removed, and the separate Terminal instance was closed.
 
-**Findings.** None is fixed in this task. You decided on 2026-12-12: MF6 is fixed in M4b, after task 25; every other finding becomes a roadmap row, written in task 24 (MF11 keeps row 51 open for 900 px).
+**Findings.** None is fixed in this task. You decided on 2026-12-12: MF6 is fixed in M4b, after task 25; every other finding becomes a roadmap row, written in task 25: rows 61–69 (MF11 keeps row 51 open for 900 px).
 - **MF1, R1 is back on Claude Code 2.1.345.** After a Switch to Plan, the resumed Claude calls its earlier "Discuss" answer wrong, though `plan.md` now tells it about the switch and the process's arguments carry that sentence (LCR2). The limits held.
 - **MF2, the setup command's help and confirmation name only Build worktrees** ("Runs in each new Build worktree…", "Lokkit runs it in every new Build worktree"). It also runs for every scratch worktree (SC1).
 - **MF3, the Plans pane reads "Paused · 0/3" for the first seconds of a Build** (PC1), before its session reports running.

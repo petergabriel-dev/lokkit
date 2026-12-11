@@ -22,6 +22,7 @@ readWhen: launching an agent; touching agent auth or credentials; considering he
 - When a Build proposes a plan change, Lokkit starts or resumes the planner's thread with one fixed first message, without a click of the user's. The user chose this ("Fully automatic") after the assistant pointed out that it departs from this record's reading of the agents' policies, which allowed a fixed first message only after a click.
 - The session is still the same interactive terminal, the message is fixed Lokkit text, and Lokkit sends nothing after launch. The Build doesn't continue until the user approves the planner's revision.
 - This launch is added to the legal review due before Lokkit is distributed (Consequences).
+- *Verified (2026-12-11 and 2026-12-12):* the planner's turn started with nothing typed, on start and on resume, in both CLIs ([live-session checklist](../../checklists/live-sessions.md) §11.1 L2, L3), and in the app for a closed planner and an open one (§11.2 PC2, PC5).
 
 ## Why
 

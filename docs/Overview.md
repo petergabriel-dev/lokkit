@@ -56,6 +56,7 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
 - **Plan tools:** Lokkit's MCP server gives agents the plan tools: save and read a plan, tick a task, request a Build.
   - *M3 (2026-12-10):* ten tools: check, save, list, read, clear and restore plans, compare two plans, run the docs check, and add and read notes ([ADR-0006](engineering/decisions/ADR-0006-plans-tracker-and-mcp-plan-tools.md)). An agent can't tick a task: it signals the task done, and Lokkit ticks after your review ([invariant 1](engineering/invariants.md)). That signal and requesting a Build come with M4.
   - *M4a (built and checked live, 2026-12-11):* five more tools: request a Build, read the Build's plan and tracker, signal a task done, signal follow-up changes done, and flag that the agent needs you. A done signal makes Lokkit commit and tick the task on the Build branch, with no wait for a review ([ADR-0016](engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md)).
+  - *M4b (built and checked live, 2026-12-12):* two more, seventeen in all: `scratch`, which gives a Discuss or Plan session a scratch worktree to run commands that write in ([ADR-0017](engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md)), and `propose_plan_change`, with which a Build asks its planner for a revised plan that you approve ([ADR-0018](engineering/decisions/ADR-0018-plan-changes-mid-build-through-a-planner-revision.md)).
 - **Skills:**
   - Claude loads them through `--plugin-dir`.
   - Codex loads them through the user-level skills location, unless the spike finds a better route.
@@ -223,7 +224,7 @@ Each item is scheduled in the [roadmap](roadmap.md).
 - **Writing commands in Discuss and Plan:** should a scratch worktree let them run tests and builds that write? It would need your approval of invariant 2's wording and an ADR (roadmap row 42, M4). *2026-12-10:* you approved the wording; the scratch worktree and its ADR are M4b.
 - **Your own MCP servers:** should Lokkit's sessions offer an opt-in allowlist of them (row 43, M5)?
 - **Packaging the relay:** keep Electron's RunAsNode fuse on, or give the relay its own runtime (row 45, M6)?
-- **Run 1's findings** F1–F10 ([live-session checklist](checklists/live-sessions.md), §9.2) were settled on 2026-12-10. F1, F3–F5 and F7–F9 are fixed and re-checked in §9.4 (F4 by unit tests only), and F6 is recorded in the traps. Two stay open: keeping keys typed during Switch to Plan (F2, roadmap row 47, M4b) and the terminal's light-mode colours (F10, row 44, M5).
+- **Run 1's findings** F1–F10 ([live-session checklist](checklists/live-sessions.md), §9.2) were settled on 2026-12-10. F1, F3–F5 and F7–F9 are fixed and re-checked in §9.4 (F4 by unit tests only), and F6 is recorded in the traps. Two stay open: keeping keys typed during Switch to Plan (F2, roadmap row 47, M4b; *verified 2026-12-12*) and the terminal's light-mode colours (F10, row 44, M5).
 
 **Added in M4a (2026-12-11):** the core Build loop is built and was checked live ([roadmap](roadmap.md), M4a Result; [live-session checklist](checklists/live-sessions.md), §10.1–§10.2). It is on the branch `m4a-core-build-loop`, not merged or pushed. Open from that check, all in the roadmap:
 
@@ -233,6 +234,11 @@ Each item is scheduled in the [roadmap](roadmap.md).
 - **Two Builds that each add an ADR** conflict at merge, a limit you accepted for now (row 56; design in M4b).
 
 *2026-12-11:* all four are in the M4b plan, `m4b-scratch-plan-change-docs-init`, with scratch worktrees ([ADR-0017](engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md)), plan changes mid-Build ([ADR-0018](engineering/decisions/ADR-0018-plan-changes-mid-build-through-a-planner-revision.md)), docs setup from the app and keys kept during a restart ([roadmap](roadmap.md), M4b). M4a's branch was moved into `main` on this Mac before the plan started; nothing is pushed.
+
+**Added in M4b (2026-12-12):** scratch worktrees, plan changes mid-Build, docs setup from the app, keys kept during a restart, and the index-only merge are built and were checked live ([roadmap](roadmap.md), M4b Result; [live-session checklist](checklists/live-sessions.md), §11.1–§11.2). The four items above are settled, except a Build's state at the 900×600 minimum window (row 51). It is on the branch `m4b-scratch-plan-change-docs-init`, not merged or pushed. Open from that check:
+
+- **Dismiss proposal leaves the Build waiting** (row 61). You decided to fix it in M4b.
+- **Eight smaller findings** became roadmap rows 62–69, not yet scheduled.
 
 **Accepted with the 2026-12-08 approval:**
 

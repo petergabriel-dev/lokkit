@@ -55,6 +55,7 @@ readWhen: changing plan saving or validation, task seeding, ticks, plan statuses
 - `save_plan` checks a revision of a Build's plan while a plan change waits: its task list must start with the Build's finished tasks, with the same ids and metadata in the same order, or the save is refused and nothing is written. A valid revision is linked to the proposal and stays a draft.
 - `task_done` and `changes_done` are refused while a plan change waits.
 - **Statuses at a switch**, which only the user makes ([invariant 1](../invariants.md)): the Build's old plan becomes cleared and replaced by the revision, and the revision becomes active. It's the one case where an active plan is replaced by a revision. Ticks carry over by task id, so finished tasks keep their commits.
+- *Verified in the app (2026-12-12; [live-session checklist](../../checklists/live-sessions.md) §11.2):* seventeen tools listed (LCD1); `get_plan` gave each planner the proposal (PC2, PC5); a revision without the finished task was refused and nothing saved (PC3); at the switch the old plan read "Cleared" and the revision went on with task 1's commit kept (PC4). Refusing `task_done` and `changes_done` while a change waits is unit-tested only (`builds.test.ts`).
 
 ## Why
 

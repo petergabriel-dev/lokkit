@@ -36,6 +36,7 @@ readWhen: changing Switch to Plan, session ids or resume; changing the mode prom
 - **Keys typed during a restart are held** (roadmap row 47). While a session restarts (Switch to Plan, Request changes, or a planner reopened for a plan change), the user's keys are held, up to 64 KiB, and passed to the new process after its first output. If the restart fails they're dropped, and the refusal says so. Before M4b they were lost ([traps](../traps.md)).
 - A scratch worktree survives Switch to Plan ([ADR-0017](ADR-0017-scratch-worktrees-for-discuss-and-plan.md)).
 - Lokkit also resumes a planner's thread by itself when a Build proposes a plan change ([ADR-0018](ADR-0018-plan-changes-mid-build-through-a-planner-revision.md)): Claude Code in Plan, Codex in its saved mode. That isn't a switch; only a user action switches.
+- *Verified (2026-12-12; [live-session checklist](../../checklists/live-sessions.md) §11.2):* keys typed during Switch to Plan reached Plan's input, and nothing was sent (K1); Request changes and a planner's restart hold keys through the same code (`#holding` in `sessions.ts`), not checked live; `sessions.test.ts` tests a Switch to Plan relaunch. The scratch worktree kept its path across Switch to Plan (SC4). A closed planner was resumed and an open one restarted by Lokkit (PC2, PC5). On Claude Code 2.1.345 the resumed Plan session again called its earlier "Discuss" answer wrong (LCR2, MF1, roadmap row 62).
 
 ## Why
 

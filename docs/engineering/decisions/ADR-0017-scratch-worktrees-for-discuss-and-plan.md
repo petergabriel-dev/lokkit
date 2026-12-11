@@ -43,14 +43,14 @@ Points marked "user" are the user's decisions in the M4b discussion. Points mark
 
 ## To verify
 
-Milestones are in the [roadmap](../../roadmap.md). The probes run in the M4b plan's task 7, before any scratch code is written.
+Milestones are in the [roadmap](../../roadmap.md). The probes ran in the M4b plan's task 7, before any scratch code was written; verdicts cite the [live-session checklist](../../checklists/live-sessions.md), §11.1 (2026-12-11) and §11.2 (2026-12-12).
 
-- Codex's `lokkit_ro` profile accepts an absolute path as a writable entry. → M4b
-- Both CLIs honour a writable path that doesn't exist at launch. → M4b
-- Claude Code runs `cd <scratch> && …` in Discuss and Plan without a prompt. → M4b
-- In a scratch session, writes inside the scratch folder succeed, and writes to the project, a sibling scratch folder, the staging folder and the home folder are denied, in both CLIs, on start and on a resume in Plan. → M4b
+- Codex's `lokkit_ro` profile accepts an absolute path as a writable entry. → M4b. **Verified** (row 57; §11.1 S0d, L1, L2).
+- Both CLIs honour a writable path that doesn't exist at launch. → M4b. **Verified** (row 58; §11.1 S0c, L1). The fallback isn't needed. Limit found: the agent can make the absent folder itself (SF1); Lokkit then refuses it as a folder it didn't make (§11.2 SC7).
+- Claude Code runs `cd <scratch> && …` in Discuss and Plan without a prompt. → M4b. **Verified** (row 59; §11.1 L1). `--add-dir` isn't needed.
+- In a scratch session, writes inside the scratch folder succeed, and writes to the project, a sibling scratch folder, the staging folder and the home folder are denied, in both CLIs, on start and on a resume in Plan. → M4b. **Verified** (§11.1 L1, L2).
 - ~~`git worktree move` writes nothing inside the moved worktree.~~ False on git 2.51.1 (M4b task 8); replaced by Lokkit's own move, whose unit test checks the worktree's `.git` file keeps its bytes, inode and times.
-- Row 42: a planner runs the project's tests in its scratch worktree and the project stays unchanged. → M4b, live check
+- Row 42: a planner runs the project's tests in its scratch worktree and the project stays unchanged. → M4b, live check. **Verified** for Claude Code in Discuss and Plan and Codex in Plan: `preparing` then `ready`, the setup command run in staging, a test run there with the main checkout clean, a fresh copy, kept across Switch to Plan, removed on close, a crash's leftover swept on reopening, and a planted folder refused (§11.2 SC1–SC7). An empty `staging` folder stays behind (MF9, roadmap row 68).
 
 ## Why
 
@@ -71,7 +71,7 @@ Docs:
 - `docs/roadmap.md` (row 42)
 - `docs/checklists/live-sessions.md`
 
-Code (planned in M4b):
+Code (built in M4b; tests in `scratch.test.ts`, `git.test.ts`, `policy.test.ts` and `sessions.test.ts` beside each file):
 
 - `src/app/main/policy.ts`: the scratch path in Discuss and Plan launches
 - `src/app/main/git.ts`: the detached worktree and the checked move

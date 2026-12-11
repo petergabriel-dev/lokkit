@@ -53,6 +53,7 @@ readWhen: changing docs init, check or update; the ADR index or pointer blocks; 
   - Lokkit resolves a merge only when the conflicted files are exactly `docs/engineering/decisions/README.md`, the one wholly generated file. It merges without committing, rebuilds the index, stages it, checks that nothing is unmerged, and commits. Any failure aborts the merge and leaves the main checkout as it was.
   - A conflict in `AGENTS.md` or `CLAUDE.md`, or in any other file, still refuses the merge.
   - ADR numbers that would exist twice after the merge, found on both branches, show as a warning in the merge confirmation, as decided above.
+- *Verified (2026-12-12; [live-session checklist](../../checklists/live-sessions.md) §11.2):* setup from the Plans pane, with Cancel writing nothing, one commit `Lokkit-Docs: init` of the created files and `AGENTS.md`, and a `CLAUDE.md` with the user's changes left uncommitted (D1–D3); the File-menu item wasn't used live. Two Builds that each added ADR-0001: the second merge rebuilt the index, listed both records with no conflict markers, warned of the duplicate in the review and the confirmation, and `lokkit docs check` reported it (M1, M2).
 
 ## To verify
 
@@ -60,7 +61,7 @@ Milestones are in the [roadmap](../../roadmap.md).
 
 - A live Claude Code run of the CLI under its sandbox. **Verified in M0** with a stub CLI (row 10; CDb8, CBb2). In Build, Claude needs the `Bash` rule from [ADR-0003](ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md) to run it (F6).
 - Sandbox tests in both agents: a Discuss or Plan agent's `lokkit docs update` fails to write to the project, and its read-only check runs. **Verified in M0** for both CLIs (row 10; CDb8, XD7, 2.4b XR6, §1 row 10). A Build agent's `update` writes inside its worktree (CBb2, XB5) ([M0 checklist](../../../spike/m0/CHECKLIST.md)).
-- Merge tests: two worktrees adding different ADR numbers merge cleanly after the rebuild; two adding the same number trigger the check error and the merge warning. A scratch-repository test already showed that both cases conflict only in the index (`docs/interview-engineering-docs.md`, Assumption 2a: verified). → M6. *M4a (2026-12-11):* not built. Until then two Builds that each add an ADR conflict at merge and the second is refused; the design moved to M4b (roadmap row 56).
+- Merge tests: two worktrees adding different ADR numbers merge cleanly after the rebuild; two adding the same number trigger the check error and the merge warning. A scratch-repository test already showed that both cases conflict only in the index (`docs/interview-engineering-docs.md`, Assumption 2a: verified). → M6. *M4a (2026-12-11):* not built. Until then two Builds that each add an ADR conflict at merge and the second is refused; the design moved to M4b (roadmap row 56). *M4b (2026-12-12):* **Verified**: the same number gave the warning and the check error live (§11.2 M2), and `builds.test.ts` and `git.test.ts` cover different numbers merging after the rebuild.
 
 ## Why
 
