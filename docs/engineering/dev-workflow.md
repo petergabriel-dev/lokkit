@@ -1,6 +1,6 @@
 ## Dev-workflow
 
-The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron app with Discuss and Plan sessions (M2), its MCP relay, saved plans, threads and notes (M3), Builds (M4a), and the M0 spike.
+The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron app with Discuss and Plan sessions (M2), its MCP relay, saved plans, threads and notes (M3), Builds (M4a), scratch worktrees, plan changes and docs setup (M4b), and the M0 spike.
 
 ### Lokkit (`src/`)
 
@@ -52,12 +52,22 @@ The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron 
   - Use Discard Build in Lokkit whenever the Build still has a row. It works when the folder or the branch was already deleted by hand: Lokkit then only makes git forget them.
   - If Lokkit has no record of it, such as after its state folder was moved aside, quit Lokkit and use git itself: `git -C <project> worktree remove --force <path>`, then `git -C <project> worktree prune` and `git -C <project> branch -D lokkit/<build id>`.
   - Don't delete a folder under `~/.lokkit/worktrees` with `rm` while its Build is active and you still want its work: the commits are on the branch, but uncommitted work is only in the folder.
-  - An empty `~/.lokkit/worktrees/<project key>/` folder stays after its last Build is merged or discarded. It's harmless.
-- **The setup command:** File → Build Setup Command… saves one line per project in `state.json` (`setupCommand`), never in the project. It runs in each new worktree before the agent starts, outside any sandbox, with `LOKKIT_PROJECT` and `LOKKIT_WORKTREE` set. To see that it ran, have it write a file under `$TMPDIR`, as U1 of §10.2 does.
+  - An empty `~/.lokkit/worktrees/<project key>/` folder, and an empty `staging` folder in it, stay after the last Build or scratch worktree goes. They're harmless.
+- **The setup command:** File → Build Setup Command… saves one line per project in `state.json` (`setupCommand`), never in the project. It runs in each new Build worktree before the agent starts, and since M4b in each new scratch worktree while it's still in staging, outside any sandbox, with `LOKKIT_PROJECT` and `LOKKIT_WORKTREE` set. To see that it ran, have it write a file under `$TMPDIR`, as U1 of §10.2 and §11.2 does; for a scratch worktree it records the staging path.
 - **Commits Lokkit makes** carry the trailers `Lokkit-Build`, and `Lokkit-Task` or `Lokkit-Change`: `git log --format='%h %s%n%(trailers)' main..lokkit/<build id>`.
 - **Probing a Build launch from Terminal:** `node scripts/probe-launch.ts <claude|codex> build <start|resume> <project> <worktree> [--session <uuid>] > "$TMPDIR/probe.sh"`, then `sh "$TMPDIR/probe.sh"`. The worktree must be one of Lokkit's own, under `~/.lokkit/worktrees/<project key>/`; §10.1 of the checklist shows how to make one by hand. A Build launch takes no extra arguments, because its first message is its last argument.
 - **Live checks after changing Build code:** §10.1 for the launch limits and §10.2 for the loop in the app. Ask a Build's own agent only for what its plan needs: Codex's Build agent declines probe commands, so probe Codex's limits with `probe-launch.ts` ([traps](traps.md)).
 - **Driving Lokkit by automation:** File-menu items act on the focused window, so they do nothing while Lokkit isn't the active app. Bring it to the front first.
+
+### Scratch worktrees, plan changes and docs setup (M4b)
+
+- **Where a scratch worktree lives:** `~/.lokkit/worktrees/<project key>/s-<thread id>`, a detached worktree of the project at the HEAD it was made from. It's made in `~/.lokkit/worktrees/<project key>/staging/s-<thread id>` and moved into place once the setup command has run. `git -C <project> worktree list` shows both kinds while they exist. Lokkit keeps no record of them in `state.json`.
+- **When it goes:** when its thread's session ends for good, such as on closing the thread; not on Switch to Plan. A worktree left by a crash, in either folder, goes the next time a window opens the project.
+- **Cleaning up a leftover by hand:** open the project in Lokkit first; that usually removes it. Otherwise quit Lokkit and run `git -C <project> worktree remove --force <path>`, then `git -C <project> worktree prune`. A scratch worktree has no branch, and anything in it is meant to be thrown away.
+- **"…holds something Lokkit didn't make":** a folder at a scratch or staging path that git doesn't list. Lokkit never deletes it; look at it, then delete it yourself.
+- **Reading a plan change:** the PC command in §11.2 of the [live-session checklist](../checklists/live-sessions.md) prints, per Build, `planChange:none`, `proposed` or `revised`. S2's `pending:` field is a review's requested changes, not a plan change.
+- **Docs setup** from the Plans pane does what `lokkit docs init` does, then commits; in a project that isn't on a branch of a git repository it can commit to, it writes the docs and commits nothing. Its commit carries `Lokkit-Docs: init`: `git log --format='%h %s%n%(trailers)' -1`.
+- **Live checks after changing this code:** §11.1 for the scratch launch, probed in Terminal, and §11.2 for the app.
 
 ### After a Claude Code or Codex update
 

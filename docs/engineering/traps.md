@@ -226,8 +226,8 @@
 ### A resumed agent judges its earlier turns by the new prompt
 
 - **What goes wrong:** after Switch to Plan, Claude called its earlier one-word answer "Discuss" wrong, because its instructions now said Plan (finding R1).
-- **What to do:** the Plan prompt says that a conversation which began in Discuss was switched by Lokkit (`src/app/prompts/plan.md:1`). The re-run passed.
-- **Source:** `docs/checklists/live-sessions.md`, LCR2, runs 1 and 2.
+- **What to do:** the Plan prompt says that a conversation which began in Discuss was switched by Lokkit (`src/app/prompts/plan.md:1`). The re-run on 2.1.341 passed. On 2.1.345 Claude called its earlier answer wrong again, though the resumed process's arguments carry that sentence (MF1). No limit is affected; read the remark as a wording slip, not a sign the mode is wrong.
+- **Source:** `docs/checklists/live-sessions.md`, LCR2, runs 1 and 2, and §11.2 LCR2.
 
 ### Claude Code clears the screen when it resumes
 
@@ -396,12 +396,6 @@
 - **What to do:** decide in M6, with packaging: keep the fuse on, or give the relay its own runtime ([roadmap](../roadmap.md)).
 - **Source:** `src/app/main/main.ts:27-28`, `src/app/main/sessions.ts:381`; [ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md).
 
-### Keys typed during Switch to Plan are lost
-
-- **What goes wrong:** between Discuss's exit and Plan's start, no process reads the terminal, and what you type is dropped.
-- **What to do:** wait until the header shows Plan before typing. A fix is planned for M4 ([roadmap](../roadmap.md), row 47).
-- **Source:** `docs/checklists/live-sessions.md`, §9.2, F2.
-
 ### A Plan agent may ask to run `rm -rf` on a temp folder
 
 - **What goes wrong:** in Plan, Claude's plain `mktemp -d` failed in the sandbox, so it made its own scratch folder and then asked to run a command ending in `rm -rf` on it. Lokkit didn't break a limit: the command ran only on approval, and it was declined. Why `mktemp -d` failed wasn't looked into.
@@ -471,17 +465,49 @@
 - **What to do:** nothing in normal use: the Build prompt makes `get_build` the first call, and the new conversation reads the same tracker. Don't expect earlier terminal text to come back in that case.
 - **Source:** `src/app/main/sessions.ts` (`byToken`, the ponytail note).
 
-### Two Builds that each add an ADR conflict at merge
+### Two Builds that each add an ADR pick the same number
 
-- **What goes wrong (not yet observed; a known limit you accepted on 2026-12-11):** Lokkit rebuilds the ADR index in the worktree before each Build commit. Two Builds that each add an ADR both change the index, and may pick the same ADR number. The second merge then conflicts, and Lokkit refuses any conflicting merge.
-- **What to do:** merge one Build; for the other, resolve it outside Lokkit, or discard it and build its plan again from the new base. Rebuilding the index to resolve such a conflict, and warning about a duplicate ADR id, are designed in [ADR-0009](decisions/ADR-0009-engineering-docs-module-and-cli.md) and not built; the work is M4b's.
-- **Source:** `src/app/main/builds.ts` (`#docs`, `#mergeState`); `docs/checklists/live-sessions.md`, §10.2, "Not covered by these steps".
+- **What goes wrong:** two Builds started from the same base each took ADR-0001, and each rebuilt the decisions index in its own worktree. The second merge conflicted in the index.
+- **What Lokkit does (since M4b):** a merge whose only conflict is the decisions index is finished by rebuilding the index from the merged records. The review and the confirmation warn that two records would share a number, and the merge goes ahead; `lokkit docs check` then reports "Duplicate id ADR-0001". A conflict in any other file is still refused.
+- **What to do:** after the merge, renumber one record, its `id:` line and its file name, and run `lokkit docs update`.
+- **Source:** `src/app/main/builds.ts` (`#mergeState`), `src/app/main/git.ts` (`duplicateDecisions`); `docs/checklists/live-sessions.md`, §11.2 M1 and M2.
+
+### Planners don't know the decisions index is generated
+
+- **What goes wrong:** a planner wrote a task that checked the new ADR's row in `docs/engineering/decisions/README.md` before `task_done`. Lokkit writes that row at the commit, so the Codex Build couldn't pass the gate and proposed a plan change (MF10).
+- **What to do:** in a plan, check the index after the commit, or leave it to `docs_check`. Approving the planner's revision let the Build finish.
+- **Source:** `docs/checklists/live-sessions.md`, §11.2 M1.
 
 ### A review shows a docs error for a project with a `docs/engineering` folder and no manifest
 
 - **What goes wrong:** every Build review of the fixture showed "The docs check found 1 error and 0 warnings: docs/engineering/manifest.json: Missing; run lokkit docs init". The review runs the docs check whenever the worktree has a `docs/engineering` folder, and the fixture's holds only a README.
 - **What to do:** run `lokkit docs init` in the project, or read past the warning: it doesn't block a merge. A project with no `docs/engineering` folder gets no docs check.
 - **Source:** `src/app/main/builds.ts` (`review`); `docs/checklists/live-sessions.md`, §10.2 R1.
+
+### An agent can make its own scratch folder before asking for it
+
+- **What goes wrong:** the scratch path is writable from launch, and both CLIs let the agent `mkdir` it though its parent isn't writable. A folder made there blocks the agent's own scratch worktree.
+- **What Lokkit does:** it refuses a folder at the scratch or staging path that git doesn't list, "…holds something Lokkit didn't make. Ask the user to delete it.", and leaves it alone. `Git.moveWorktree` also refuses anything already at the scratch path, and checks after the move that git lists the worktree there. Nothing outside the scratch path can be written this way.
+- **What to do:** look at the folder, delete it, and ask the agent to call `scratch` again.
+- **Source:** `src/app/main/scratch.ts`, `src/app/main/git.ts` (`moveWorktree`); `docs/checklists/live-sessions.md`, §11.1 SF1 and SF2, §11.2 SC7.
+
+### Dismiss proposal leaves the Build waiting
+
+- **What goes wrong:** after `propose_plan_change` the Build agent is told to stop and wait. Dismiss proposal clears the change in Lokkit, and nothing tells the agent, so the Build stays idle (MF6). ADR-0018 says it should go on.
+- **What to do until it's fixed:** after Dismiss, type in the Build's session that you dismissed the proposal and it should continue with the plan as it is. You decided on 2026-12-12 that M4b fixes this.
+- **Source:** `src/app/main/builds.ts` (`dismissPlanChange`); `docs/checklists/live-sessions.md`, §11.2 PC6.
+
+### A planner may wait for your answer during a plan change
+
+- **What goes wrong:** both planners, Claude Code's and Codex's, asked the user a question before saving their revision. The Build's line still reads "Waiting for the planner's revision.", and nothing in Lokkit shows that the planner is the one waiting (MF4).
+- **What to do:** when a proposal waits for long, open the planner's thread and answer it.
+- **Source:** `docs/checklists/live-sessions.md`, §11.2 PC2 and PC5.
+
+### Codex's update notice takes the first keys typed
+
+- **What goes wrong:** Codex 0.175.0 shows "Update available" at start. Keys typed before its composer appears were lost, and a prompt arrived cut (MF8).
+- **What to do:** wait for Codex's input line before typing, and when driving it by automation, wait for it too.
+- **Source:** `docs/checklists/live-sessions.md`, §11.2 SC6.
 
 ### File-menu items do nothing while Lokkit isn't the active app
 
