@@ -72,7 +72,7 @@ async function fixture(t: TestContext) {
 	const shown: Confirmation[] = [];
 	const actions = new BuildActions({
 		store, builds,
-		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), endBuild: async (thread) => void (log.push("sessions.endBuild"), calls.push({ name: "endBuild", args: [thread] })) },
+		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), endBuild: async (thread) => void (log.push("sessions.endBuild"), calls.push({ name: "endBuild", args: [thread] })) },
 		confirm: async (owner, confirmation) => {
 			log.push("confirm");
 			shown.push(confirmation);
@@ -330,4 +330,99 @@ test("merge, discard and setup-command confirmations say what will happen, and a
 	state.answers.push(true);
 	assert.deepEqual(await actions.setSetupCommand(7, project, ""), { ok: true });
 	assert.equal(store.snapshot(project).setupCommand, undefined);
+});
+
+// ── A plan change (ADR-0018) ──
+
+const revised = (...extra: string[]) => `# Build it, revised\n\n## Section 1 — NFRs\nx\n## Section 2 — Metrics\nx\n## Section 3 — Risks\nx\n## Section 4 — Tasks\n- [ ] first task\n${extra.map((title) => `- [ ] ${title}`).join("\n")}\n## Section 5 — Done\nx\n`;
+
+/** A started Build with its first task committed and its agent's plan change waiting. */
+async function changing(t: TestContext) {
+	const fx = await fixture(t);
+	const build = await fx.start();
+	const { tasks } = fx.store.tracker(fx.project, build.id);
+	writeFileSync(join(build.worktree, "one.txt"), "1\n");
+	assert.ok((await fx.real.taskDone(fx.project, build.id, tasks[0]!.id)).ok);
+	assert.ok((await fx.real.proposePlanChange(fx.project, build.id, "The second task is two tasks.", "Split it.")).ok);
+	fx.log.length = 0;
+	fx.calls.length = 0;
+	const change = () => fx.store.snapshot(fx.project).builds[0]!.planChange;
+	return { ...fx, build, change };
+}
+
+test("a plan change is delivered to the planner once, with no confirmation; a failure is recorded and can be retried", async (t) => {
+	const { project, store, actions, build, calls, log, state, change } = await changing(t);
+	const delivered = await actions.deliverPlanChange(7, project, { buildId: build.id, cols: 90, rows: 20 });
+	assert.deepEqual(delivered, { ok: true, session: SESSION });
+	const [opened] = calls;
+	assert.equal(opened!.name, "openPlanner");
+	assert.deepEqual([opened!.args[0], opened!.args[1], (opened!.args[2] as { id: string }).id, opened!.args[3], opened!.args[4]], [7, project, A, 90, 20], "the thread that wrote the plan");
+	assert.equal(change()!.deliveredAt !== undefined, true);
+	assert.ok(!log.includes("confirm"));
+	assert.deepEqual(await actions.deliverPlanChange(7, project, { buildId: build.id, cols: 80, rows: 24 }), { ok: false, error: "The planner already has this proposal." });
+
+	// A failed delivery: recorded on the change, and the user's retry is allowed.
+	store.clearPlanChange(project, build.id);
+	store.setPlanChange(project, build.id, "Again.", "Again.");
+	state.session = { ok: false, error: "The planner's folder\nmoved." };
+	const failed = await actions.deliverPlanChange(7, project, { buildId: build.id, cols: 80, rows: 24 });
+	assert.deepEqual(failed, { ok: true, session: state.session });
+	assert.equal(change()!.error, "The planner's folder moved.");
+	state.session = SESSION;
+	assert.ok((await actions.deliverPlanChange(7, project, { buildId: build.id, cols: 80, rows: 24 })).ok);
+	assert.equal(change()!.error, undefined);
+	assert.equal(calls.filter((c) => c.name === "openPlanner").length, 3);
+
+	// Dismissed: no confirmation, and the Build carries on with its plan.
+	assert.deepEqual(await actions.dismissPlanChange(project, build.id), { ok: true });
+	assert.equal(change(), undefined);
+	assert.match((await actions.dismissPlanChange(project, build.id) as { error: string }).error, /no plan change waiting/);
+	assert.match((await actions.deliverPlanChange(7, project, { buildId: build.id, cols: 80, rows: 24 }) as { error: string }).error, /no plan change waiting/);
+	assert.ok(!log.includes("confirm"));
+});
+
+test("invariant 1: approve revision switches only after the confirm button, and a cancelled confirmation changes nothing", async (t) => {
+	const { project, store, actions, build, saved, log, calls, shown, state, change, count } = await changing(t);
+	const dialogs = shown.length;
+	assert.match((await actions.approveRevision(7, project, { buildId: build.id, planId: saved.id, cols: 80, rows: 24 }) as { error: string }).error, /hasn't saved a revision/);
+	assert.equal(shown.length, dialogs, "a refusal shows no dialog");
+	const revision = store.savePlan(project, A, revised("split one", "split two"), saved.id).plan;
+	const before = JSON.stringify(store.snapshot(project));
+
+	assert.deepEqual(await actions.approveRevision(7, project, { buildId: build.id, planId: revision.id, cols: 80, rows: 24 }), CANCELED);
+	state.answers.push(new Error("no window"));
+	assert.ok(!(await actions.approveRevision(7, project, { buildId: build.id, planId: revision.id, cols: 80, rows: 24 })).ok);
+	assert.equal(JSON.stringify(store.snapshot(project)), before, "nothing changed");
+	assert.equal(count("builds.switchPlan"), 0);
+	assert.equal(calls.length, 0);
+
+	log.length = 0;
+	state.answers.push(true);
+	const approved = await actions.approveRevision(7, project, { buildId: build.id, planId: revision.id, cols: 100, rows: 30 });
+	assert.deepEqual(approved, { ok: true, session: SESSION });
+	assert.deepEqual(log, ["builds.revisionPreflight", "confirm", "builds.revisionPreflight", "sessions.endBuild", "builds.switchPlan", "sessions.resumeBuild"]);
+	const resumed = calls.find((c) => c.name === "resumeBuild")!;
+	assert.deepEqual([(resumed.args[2] as { id: string }).id, resumed.args[3], resumed.args[4], resumed.args[5]], [build.id, "resume", 100, 30]);
+	assert.deepEqual(shown.at(-1), {
+		message: "Switch the Build to “Build it, revised”?",
+		detail: "It replaces “Build it”. 1 finished task keeps its commit.\n\nKept (1):\n• first task\n\nAdded (2):\n• split one\n• split two\n\nRemoved (1):\n• second task\n\nThe Build's session restarts and carries on from the first unfinished task. The old plan stays saved, cleared.",
+		confirm: "Approve Revision",
+	});
+	assert.equal(store.snapshot(project).builds[0]!.plan, revision.id);
+	assert.equal(change(), undefined);
+});
+
+test("approve revision refuses a revision replaced while the dialog was open, and changes nothing", async (t) => {
+	const { project, store, actions, build, saved, state, count, calls } = await changing(t);
+	const first = store.savePlan(project, A, revised("split one"), saved.id).plan;
+	state.answers.push(true);
+	let second = "";
+	state.during = () => (second = store.savePlan(project, A, revised("split one", "and two"), first.id).plan.id);
+	const result = await actions.approveRevision(7, project, { buildId: build.id, planId: first.id, cols: 80, rows: 24 });
+	assert.ok(!result.ok);
+	assert.match(result.error, /isn't the revision waiting/);
+	assert.equal(count("builds.switchPlan"), 0);
+	assert.equal(calls.length, 0, "the Build's session wasn't ended");
+	assert.equal(store.snapshot(project).builds[0]!.plan, saved.id);
+	assert.equal(store.snapshot(project).builds[0]!.planChange!.revision, second);
 });

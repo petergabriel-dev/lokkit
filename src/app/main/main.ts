@@ -13,10 +13,10 @@ import discussPrompt from "../prompts/discuss.md?raw";
 import planTemplate from "../prompts/plan-template.md?raw";
 import planBase from "../prompts/plan.md?raw";
 import {
-	checkProject, combinedPrompt, CONFIRM_BUTTON, confirmOptions, EMPTY_PROJECT_STATE, isAllowedNavigation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge,
+	checkProject, combinedPrompt, CONFIRM_BUTTON, confirmOptions, EMPTY_PROJECT_STATE, isAllowedNavigation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseRevisionApprove,
 	parseBuildResume, parseInput, parsePlanId, parseRename, parseResize, parseSessionId, parseSetupCommand, parseStartRequest, planPrompt, windowOptions, worktreesRoot,
-	type ApproveResult, type ChangesResult, type Cli, type Confirmation, type DiffResult, type DiscardResult, type MenuCommand, type MergeResult, type OpenProjectResult,
-	type PlanChangeResult, type PlanResult, type ProjectInfo, type ProjectStateView, type ReviewResult, type SessionResult, type SetupCommandResult, type StartMode as Mode,
+	type ApproveResult, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type MenuCommand, type MergeResult, type OpenProjectResult,
+	type PlanChangeResult, type PlanResult, type ProjectInfo, type ProjectStateView, type ReviewResult, type RevisionResult, type SessionResult, type SetupCommandResult, type StartMode as Mode,
 	type StoreResult, type ThreadResult,
 } from "./policy.ts";
 import { BuildActions } from "./actions.ts";
@@ -476,6 +476,22 @@ function registerIpc(): void {
 	ipcMain.handle("build:discard", (event, payload: unknown): Promise<DiscardResult> => {
 		const id = parseBuildId(payload);
 		return build(event, id !== null, (state, project) => actions.discard(state.id, project, id!));
+	});
+
+	// A plan change (ADR-0018). Delivery and dismissal need no confirmation; the switch takes the native one in actions.ts.
+	ipcMain.handle("build:deliver-plan-change", (event, payload: unknown): Promise<DeliverResult> => {
+		const request = parseBuildResume(payload);
+		return build(event, request !== null, (state, project) => actions.deliverPlanChange(state.id, project, request!));
+	});
+
+	ipcMain.handle("build:approve-revision", (event, payload: unknown): Promise<RevisionResult> => {
+		const request = parseRevisionApprove(payload);
+		return build(event, request !== null, (state, project) => actions.approveRevision(state.id, project, request!));
+	});
+
+	ipcMain.handle("build:dismiss-plan-change", (event, payload: unknown): Promise<DismissResult> => {
+		const id = parseBuildId(payload);
+		return build(event, id !== null, (_state, project) => actions.dismissPlanChange(project, id!));
 	});
 
 	ipcMain.handle("setup-command:set", (event, payload: unknown): Promise<SetupCommandResult> => {

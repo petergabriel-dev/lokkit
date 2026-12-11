@@ -11,7 +11,7 @@ import {
 	CODEX_RO_PROFILE_ARGS, CODEX_TUI_CLAIM, combinedPrompt, CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, MODES, parseCodexServers, parseInput,
 	excludesCommands, hasContent, MAX_THREAD_TITLE, parsePlanId, parseRename, parseResize, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
 	tomlKey, windowOptions, type Cli, type Form, type LaunchInput, type Mode,
-	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume,
+	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseRevisionApprove,
 	parseSetupCommand, setupConfirmation,
 } from "./policy.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
@@ -951,10 +951,16 @@ test("invariant 10: Build payloads are exact: extra keys, wrong types and other 
 	assert.deepEqual(parseBuildMerge({ buildId, head: "b".repeat(64) }), { buildId, head: "b".repeat(64) });
 	assert.equal(parseSetupCommand({ command: "npm ci" }), "npm ci");
 	assert.equal(parseSetupCommand({ command: "" }), "", "empty removes the saved command");
-
 	const shapes: unknown[] = [null, undefined, "x", 7, [], {}, Object.create({ planId, buildId, head, command: "x", note: "x", ...size })];
 	const badIds: unknown[] = ["b-0123456789AB", "b-0123456789a", "b-0123456789abc", "../b-0123456789ab", planId, "", 7, null, ["b-0123456789ab"], "lokkit/b-0123456789ab", "/tmp/b-0123456789ab"];
 	const badSizes = [{ cols: 1, rows: 24 }, { cols: 80, rows: 501 }, { cols: "80", rows: 24 }, { cols: 80.5, rows: 24 }, { cols: 80 }];
+	assert.deepEqual(parseRevisionApprove({ buildId, planId, ...size }), { buildId, planId, ...size });
+	// The revision is named by its id only: never a preflight, a confirmation or a session.
+	for (const bad of [{ buildId, ...size }, { planId, ...size }, { buildId, planId }, { buildId, planId: buildId, ...size }, { buildId: planId, planId, ...size },
+		{ buildId, planId, ...size, preflight: {} }, { buildId, planId, ...size, confirmed: true }, ...badSizes.map((x) => ({ buildId, planId, ...x }))]) {
+		assert.equal(parseRevisionApprove(bad), null, JSON.stringify(bad));
+	}
+
 	const cases: [string, (value: unknown) => unknown, unknown[]][] = [
 		["approve", parseBuildApprove, [
 			...shapes, { planId }, { planId: buildId, ...size }, { planId: "p-0123456789AB", ...size }, { planId: 7, ...size }, ...badSizes.map((bad) => ({ planId, ...bad })),
@@ -1020,6 +1026,9 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 		["build:merge", "parseBuildMerge", "actions.merge(state.id, project, request!)"],
 		["build:discard", "parseBuildId", "actions.discard(state.id, project, id!)"],
 		["setup-command:set", "parseSetupCommand", "actions.setSetupCommand(state.id, project, command!)"],
+		["build:deliver-plan-change", "parseBuildResume", "actions.deliverPlanChange(state.id, project, request!)"],
+		["build:approve-revision", "parseRevisionApprove", "actions.approveRevision(state.id, project, request!)"],
+		["build:dismiss-plan-change", "parseBuildId", "actions.dismissPlanChange(project, id!)"],
 	];
 	for (const [channel, parser, call] of handlers) {
 		const at = main.indexOf(`ipcMain.handle("${channel}"`);
@@ -1032,7 +1041,7 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 	assert.match(main, /const \{ response \} = await dialog\.showMessageBox\(state\.win, confirmOptions\(confirmation\)\);\n\treturn response === CONFIRM_BUTTON && !state\.win\.isDestroyed\(\);/);
 	assert.ok(main.includes("new BuildActions({ store, builds, sessions, confirm })"));
 	// main.ts itself never reaches what the actions guard, and gives agents' tools only the done signals.
-	assert.doesNotMatch(main, /\b(?:builds|store)\.(?:start|merge|mergePreflight|discard|preflight|requestChanges|setSetupCommand|finishMerge|createBuild|discardBuild)\(/);
+	assert.doesNotMatch(main, /\b(?:builds|store)\.(?:start|merge|mergePreflight|discard|preflight|requestChanges|setSetupCommand|finishMerge|createBuild|discardBuild|switchPlan|switchBuildPlan|revisionPreflight|dismissPlanChange|clearPlanChange|planChangeDelivered|markPlanChangeDelivered)\(/);
 	assert.doesNotMatch(main, /\.(?:startBuild|resumeBuild|endBuild)\(|sessions\.requestChanges\(/);
 	assert.deepEqual(main.match(/\bbuilds\.\w+\(/g), ["builds.userReplied("], "the only Builds method main.ts calls itself");
 	assert.ok(main.includes("callTool(store, session, tool, args, builds, scratches)"));
@@ -1040,7 +1049,8 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 	const dir = join(REPO, "src/app/main");
 	const sources = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
 	const actions = read("main/actions.ts");
-	for (const [call, confirmation] of [["builds.start(", "approveConfirmation"], ["builds.merge(", "mergeConfirmation"], ["builds.discard(", "discardConfirmation"], ["store.setSetupCommand(", "setupConfirmation"]] as const) {
+	for (const [call, confirmation] of [["builds.start(", "approveConfirmation"], ["builds.merge(", "mergeConfirmation"], ["builds.discard(", "discardConfirmation"], ["store.setSetupCommand(", "setupConfirmation"],
+		["builds.switchPlan(", "revisionConfirmation"]] as const) {
 		const users = sources.filter((f) => readFileSync(join(dir, f), "utf8").includes(call));
 		assert.deepEqual(users, ["actions.ts"], call);
 		assert.equal(actions.split(call).length, 2, `${call} once`);
@@ -1059,6 +1069,9 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 		'mergeBuild: (buildId: string, head: string): Promise<MergeResult> => ipcRenderer.invoke("build:merge", { buildId, head })',
 		'discardBuild: (buildId: string): Promise<DiscardResult> => ipcRenderer.invoke("build:discard", { buildId })',
 		'setSetupCommand: (command: string): Promise<SetupCommandResult> => ipcRenderer.invoke("setup-command:set", { command })',
+		'deliverPlanChange: (buildId: string, cols = 80, rows = 24): Promise<DeliverResult> => ipcRenderer.invoke("build:deliver-plan-change", { buildId, cols, rows })',
+		'ipcRenderer.invoke("build:approve-revision", { buildId, planId, cols, rows })',
+		'dismissPlanChange: (buildId: string): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId })',
 	]) assert.ok(preload.includes(call), call);
 	assert.ok(main.includes('{ label: "Build Setup Command…", click: toFocused({ type: "setup-command" }) }'));
 });

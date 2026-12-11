@@ -8,7 +8,7 @@ import { realpathSync, statSync } from "node:fs";
 import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, normalize, sep } from "node:path";
-import type { BuildReview, MergePreflight, StartPreflight } from "./builds.ts";
+import type { BuildReview, MergePreflight, RevisionPreflight, StartPreflight, TaskNames } from "./builds.ts";
 import type { PlanTask, SectionDiff } from "./plans.ts";
 import type { NoteRecord, PlanRecord, ThreadRecord } from "./store.ts";
 
@@ -787,6 +787,11 @@ export interface BuildView {
 	ready: boolean;
 	needsUser?: { reason: string; at: string };
 	pendingChange?: { note: string; at: string };
+	/**
+	 * Its agent proposed a change to its plan (ADR-0018): `delivered` once the planner was opened with
+	 * it, `error` why that failed, `revision` the planner's draft waiting for the user's approval.
+	 */
+	planChange?: { reason: string; at: string; delivered: boolean; error?: string; revision?: string };
 	setup?: { exit: number | null; timedOut: boolean; tail: string };
 	/** When it was merged into its base branch. */
 	mergedAt?: string;
@@ -813,6 +818,11 @@ export type ChangesResult = ActionResult<{ session: SessionResult }>;
 export type MergeResult = ActionResult<{ kind: "ff" | "merge"; commit: string; warnings: string[] }>;
 export type DiscardResult = ActionResult<object>;
 export type SetupCommandResult = ActionResult<{ setupCommand?: string }>;
+/** Delivering a plan change: the planner's session, opened with it. */
+export type DeliverResult = ActionResult<{ session: SessionResult }>;
+/** Approving a revision: the Build's session, resumed on its new plan. */
+export type RevisionResult = ActionResult<{ session: SessionResult }>;
+export type DismissResult = ActionResult<object>;
 
 // ── Confirmations ──
 // Starting, merging and discarding a Build, and saving the setup command, each take a native dialog
@@ -879,6 +889,22 @@ export function discardConfirmation(title: string, commits: number): Confirmatio
 		message: `Discard the Build of “${shown(title)}”?`,
 		detail: `Lokkit deletes its ${count(commits, "commit")}, its worktree with anything uncommitted in it, and its branch. The plan becomes a draft again. This can't be undone.`,
 		confirm: "Discard Build",
+	};
+}
+
+/** Switching a Build to the planner's revision: both plans, and the tasks kept, added and removed, as the preflight read them. */
+export function revisionConfirmation(pre: RevisionPreflight): Confirmation {
+	const list = (heading: string, names: TaskNames) => names.count === 0 ? [] : [
+		`${heading} (${names.count}):\n${names.titles.map((title) => `• ${shown(title)}`).join("\n")}${names.count > names.titles.length ? `\nand ${names.count - names.titles.length} more` : ""}`,
+	];
+	return {
+		message: `Switch the Build to “${shown(pre.to.title)}”?`,
+		detail: [
+			`It replaces “${shown(pre.from.title)}”. ${count(pre.done, "finished task keeps its commit", "finished tasks keep their commits")}.`,
+			...list("Kept", pre.kept), ...list("Added", pre.added), ...list("Removed", pre.removed),
+			"The Build's session restarts and carries on from the first unfinished task. The old plan stays saved, cleared.",
+		].join("\n\n"),
+		confirm: "Approve Revision",
 	};
 }
 
@@ -983,6 +1009,13 @@ export function parseBuildMerge(value: unknown): { buildId: string; head: string
 	const r = record(value, ["buildId", "head"]);
 	if (!r || !isBuildId(r.buildId) || typeof r.head !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(r.head)) return null;
 	return { buildId: r.buildId, head: r.head };
+}
+
+/** `build:approve-revision`. The revision is named so the user approves the one they read, never a later one. */
+export function parseRevisionApprove(value: unknown): { buildId: string; planId: string; cols: number; rows: number } | null {
+	const r = record(value, ["buildId", "planId", "cols", "rows"]);
+	if (!r || !isBuildId(r.buildId) || typeof r.planId !== "string" || !PLAN_ID.test(r.planId) || !isSize(r.cols, 1000) || !isSize(r.rows, 500)) return null;
+	return { buildId: r.buildId, planId: r.planId, cols: r.cols, rows: r.rows };
 }
 
 /** `setup-command:set`. The store checks the command, and says what's wrong with it; empty removes it. */

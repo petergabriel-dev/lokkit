@@ -1,29 +1,33 @@
-// The user's Build actions: approve, resume, review, request changes, merge, discard, and saving the
-// setup command. `main.ts` calls them from its IPC handlers, always for the sender window's own
+// The user's Build actions: approve, resume, review, request changes, merge, discard, a plan change's
+// delivery, approval and dismissal, and saving the setup command. `main.ts` calls them from its IPC handlers, always for the sender window's own
 // project. No Electron here, so tests drive every path with a fake confirmation.
 //
-// Invariants 1 and 10: starting, merging and discarding a Build, and saving the setup command, each
-// happen only after `confirm` resolves true. `main.ts` answers it from a native dialog whose text is
-// built in policy.ts from this process's own data. Nothing else in the app calls Builds.start, merge
-// or discard, or Store.setSetupCommand (a test checks). Every answer is a result: nothing throws.
+// Invariants 1 and 10: starting, merging and discarding a Build, switching it to a revised plan, and
+// saving the setup command each happen only after `confirm` resolves true. `main.ts` answers it from a
+// native dialog whose text is built in policy.ts from this process's own data. Nothing else in the app
+// calls Builds.start, merge, discard or switchPlan, or Store.setSetupCommand (a test checks). Every
+// answer is a result: nothing throws.
 import type { Builds } from "./builds.ts";
 import {
-	approveConfirmation, discardConfirmation, mergeConfirmation, setupConfirmation,
-	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DiscardResult, type MergeResult, type ReviewResult, type SessionResult, type SetupCommandResult,
+	approveConfirmation, discardConfirmation, mergeConfirmation, revisionConfirmation, setupConfirmation,
+	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DiscardResult, type DismissResult, type MergeResult, type ReviewResult,
+	type RevisionResult, type SessionResult, type SetupCommandResult,
 } from "./policy.ts";
 import type { BuildTarget, Sessions } from "./sessions.ts";
 import { MAX_SETUP_COMMAND, StoreError, type BuildRecord, type Store } from "./store.ts";
 
 export interface ActionsOptions {
 	store: Store;
-	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "merge" | "discard">;
-	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild">;
+	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "merge" | "discard"
+		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
 	confirm(owner: number, confirmation: Confirmation): Promise<boolean>;
 }
 
 const CANCELED = { ok: false, error: "Canceled.", canceled: true } as const;
 const CHANGED = "The project changed while the confirmation was open, so nothing was started. Approve the plan again.";
+const REVISION_CHANGED = "The revision or the Build changed while the confirmation was open, so nothing was switched. Read the revision again.";
 
 export class BuildActions {
 	readonly #o: ActionsOptions;
@@ -107,6 +111,65 @@ export class BuildActions {
 		});
 	}
 
+	// ── A plan change (ADR-0018) ──
+
+	/**
+	 * Opens the planner thread that wrote the Build's plan with the fixed planChange message. No
+	 * confirmation: it only starts the planner on a proposal that exists, and nothing in the Build
+	 * changes (ADR-0002's amendment). Once per proposal; again only after a failed delivery, on the
+	 * user's retry. A failure is recorded on the change.
+	 */
+	deliverPlanChange(owner: number, project: string, { buildId, cols, rows }: { buildId: string; cols: number; rows: number }): Promise<DeliverResult> {
+		return answer<DeliverResult>(async () => {
+			const { store, builds, sessions } = this.#o;
+			const build = this.#build(project, buildId);
+			const change = build.planChange;
+			if (build.status !== "active" || !change) return { ok: false, error: `Build ${build.id} has no plan change waiting.` };
+			if (change.deliveredAt !== undefined && change.error === undefined) return { ok: false, error: "The planner already has this proposal." };
+			const state = store.snapshot(project);
+			const plan = state.plans.find((p) => p.id === build.plan);
+			const thread = state.threads.find((t) => t.id === plan?.thread);
+			const marked = builds.planChangeDelivered(project, build.id);
+			if (!marked.ok) return marked;
+			const session = thread
+				? await sessions.openPlanner(owner, project, thread, cols, rows)
+				: { ok: false as const, error: "Lokkit has no saved thread for the planner that wrote this plan." };
+			if (!session.ok) builds.planChangeDelivered(project, build.id, oneLine(session.error));
+			return { ok: true, session };
+		});
+	}
+
+	/**
+	 * Approve revision: the confirmation shows what the preflight read just before it, and the switch
+	 * happens only if the preflight reads the same afterwards. The Build's session ends, the Build
+	 * switches to the revision, and its session resumes on it.
+	 */
+	approveRevision(owner: number, project: string, { buildId, planId, cols, rows }: { buildId: string; planId: string; cols: number; rows: number }): Promise<RevisionResult> {
+		return answer<RevisionResult>(async () => {
+			const { builds, sessions, confirm } = this.#o;
+			const shown = builds.revisionPreflight(project, buildId, planId);
+			if (!shown.ok) return shown;
+			if (!await confirm(owner, revisionConfirmation(shown.preflight))) return CANCELED;
+			const now = builds.revisionPreflight(project, buildId, planId);
+			if (!now.ok) return now;
+			if (JSON.stringify(now.preflight) !== JSON.stringify(shown.preflight)) return { ok: false, error: REVISION_CHANGED };
+			// One writer per worktree (invariant 5): the agent is gone before its plan changes under it.
+			await sessions.endBuild(this.#build(project, buildId).thread);
+			// Checked again inside, in the Build's queue, against what the user saw.
+			const switched = await builds.switchPlan(project, buildId, planId, shown.preflight);
+			if (!switched.ok) return switched;
+			return { ok: true, session: await sessions.resumeBuild(owner, project, this.#target(project, buildId).target, "resume", cols, rows) };
+		});
+	}
+
+	/** Dismiss proposal: no confirmation, since nothing in the Build changes. */
+	dismissPlanChange(project: string, buildId: string): Promise<DismissResult> {
+		return answer<DismissResult>(async () => {
+			const dismissed = await this.#o.builds.dismissPlanChange(project, buildId);
+			return dismissed.ok ? { ok: true } : dismissed;
+		});
+	}
+
 	/** Saves the project's setup command, or removes it when `command` is empty. It runs outside any sandbox, so the user confirms the exact text. */
 	setSetupCommand(owner: number, project: string, command: string): Promise<SetupCommandResult> {
 		return answer<SetupCommandResult>(async () => {
@@ -148,6 +211,11 @@ export class BuildActions {
 			},
 		};
 	}
+}
+
+/** A session's refusal as the one line a plan change records. */
+function oneLine(text: string): string {
+	return text.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200).toWellFormed().trim() || "Lokkit couldn't open the planner.";
 }
 
 /** Turns anything thrown into a refusal, so an action always answers. */

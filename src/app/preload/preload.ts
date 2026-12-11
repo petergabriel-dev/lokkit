@@ -4,8 +4,8 @@
 // available here).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
-	ApproveResult, ChangesResult, Cli, DiffResult, DiscardResult, MenuCommand, MergeResult, Mode, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo, ProjectStateView,
-	ReviewResult, SessionResult, SetupCommandResult, ThreadResult,
+	ApproveResult, ChangesResult, Cli, DeliverResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, Mode, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
+	ProjectStateView, ReviewResult, RevisionResult, SessionResult, SetupCommandResult, ThreadResult,
 } from "../main/policy.ts";
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
@@ -67,6 +67,13 @@ const api = {
 	mergeBuild: (buildId: string, head: string): Promise<MergeResult> => ipcRenderer.invoke("build:merge", { buildId, head }),
 	/** Deletes the Build's worktree and branch, after main's native confirmation. */
 	discardBuild: (buildId: string): Promise<DiscardResult> => ipcRenderer.invoke("build:discard", { buildId }),
+	/** Opens the planner with the Build's proposed plan change: once, or again after a failed delivery. No confirmation; nothing in the Build changes. */
+	deliverPlanChange: (buildId: string, cols = 80, rows = 24): Promise<DeliverResult> => ipcRenderer.invoke("build:deliver-plan-change", { buildId, cols, rows }),
+	/** Switches the Build to the planner's revision `planId`, after main's native confirmation, and resumes its session. */
+	approveRevision: (buildId: string, planId: string, cols = 80, rows = 24): Promise<RevisionResult> =>
+		ipcRenderer.invoke("build:approve-revision", { buildId, planId, cols, rows }),
+	/** Drops the Build's proposed plan change; the Build carries on with its plan. */
+	dismissPlanChange: (buildId: string): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId }),
 	/** Saves the command run in every new Build worktree, or removes it when empty, after main's native confirmation. */
 	setSetupCommand: (command: string): Promise<SetupCommandResult> => ipcRenderer.invoke("setup-command:set", { command }),
 	/** Calls back now with the current state, then on every change. */
