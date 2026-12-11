@@ -1074,6 +1074,10 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 	assert.ok(docs.includes("build(event, payload === undefined, (state, project) => actions.initDocs(state.id, project))") && docs.includes("pushState(project)"), docs);
 	assert.ok(main.includes('{ label: "Set Up Engineering Docs…", click: toFocused({ type: "docs-init" }) }'));
 	assert.ok(main.includes('const docsMissing = !existsSync(join(project, "docs", "engineering", "manifest.json"));'), "docsMissing is read from the manifest's path");
+	// The Build agent's proposal reaches the window only with the revision it led to, and nowhere else.
+	assert.equal(main.match(/\.proposal\b/g)?.length, 1, "one read of the proposal in main.ts");
+	assert.ok(main.includes('const build = all.find((b) => b.status === "active" && b.planChange?.revision === id);'));
+	assert.ok(main.includes("text: change.proposal"));
 	assert.doesNotMatch(main, /\b(?:applyInit|planInit|commitPaths)\(/, "main.ts sets up docs only through the action");
 	// main.ts itself never reaches what the actions guard, and gives agents' tools only the done signals.
 	assert.doesNotMatch(main, /\b(?:builds|store)\.(?:start|merge|mergePreflight|discard|preflight|requestChanges|setSetupCommand|finishMerge|createBuild|discardBuild|switchPlan|switchBuildPlan|revisionPreflight|dismissPlanChange|clearPlanChange|planChangeDelivered|markPlanChangeDelivered)\(/);

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { BuildReview as ReviewData } from "../main/builds.ts";
 import type { BuildView } from "../main/policy.ts";
+import { reviewSummary } from "./labels.ts";
 
 export type { ReviewData };
 
@@ -38,12 +39,13 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 
 	return (
 		<main className="panel review" data-mode="build" aria-label={`Review: ${title}`}>
+			{/* The plan's title alone, so it isn't cut off; how the Build would merge wraps under it (row 54). */}
 			<div className="panel-header">
-				<span className="panel-title">
-					{title} · {build.baseBranch} ← {build.branch}
-					{review && <> · {count(review.commits.length, "commit")} · {review.baseMoved ? `${review.baseBranch} has moved: Lokkit will make a merge commit` : "Fast-forward"}</>}
-				</span>
+				<span className="panel-title"><span className="panel-what">{title}</span></span>
 			</div>
+			<p className="review-summary">
+				{review ? reviewSummary(review) : `${build.baseBranch} ← ${build.branch}`}
+			</p>
 			<div className="review-body">
 				{loading && <p className="muted" aria-live="polite">Loading review…</p>}
 				{error && <p className="error review-error" role="alert">{error}</p>}
@@ -92,36 +94,36 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 						))}
 					</>
 				)}
-				<div className="review-actions">
+			</div>
+			<div className="review-actions">
+				{active && (
+					<>
+						<label className="review-field">
+							<span>Request changes</span>
+							<textarea className="review-note" rows={2} maxLength={MAX_NOTE} value={note} disabled={!build.ready || busy !== undefined}
+								onChange={(event) => setNote(event.target.value)} />
+						</label>
+						{refused && (
+							<div className="muted review-reason">
+								{refused.refused}
+								{refused.files && <ul className="review-files">{refused.files.map((path) => <li key={path}>{path}</li>)}</ul>}
+							</div>
+						)}
+					</>
+				)}
+				<div className="review-buttons">
 					{active && (
 						<>
-							<label className="review-field">
-								<span>Request changes</span>
-								<textarea className="review-note" rows={2} maxLength={MAX_NOTE} value={note} disabled={!build.ready || busy !== undefined}
-									onChange={(event) => setNote(event.target.value)} />
-							</label>
-							{refused && (
-								<div className="muted review-reason">
-									{refused.refused}
-									{refused.files && <ul className="review-files">{refused.files.map((path) => <li key={path}>{path}</li>)}</ul>}
-								</div>
-							)}
+							<button type="button" className="button button-small" disabled={!canRequest} aria-busy={busy === "changes"} onClick={() => onRequestChanges(note.trim())}>
+								{busy === "changes" ? "Sending…" : "Request changes"}
+							</button>
+							<button type="button" className="button button-small" disabled={!canMerge} aria-busy={busy === "merge"} onClick={() => review && onMerge(review.head)}>
+								{busy === "merge" ? "Merging…" : "Merge"}
+							</button>
+							<button type="button" className="button button-small" disabled={loading || busy !== undefined} onClick={onRefresh}>Refresh</button>
 						</>
 					)}
-					<div className="review-buttons">
-						{active && (
-							<>
-								<button type="button" className="button button-small" disabled={!canRequest} aria-busy={busy === "changes"} onClick={() => onRequestChanges(note.trim())}>
-									{busy === "changes" ? "Sending…" : "Request changes"}
-								</button>
-								<button type="button" className="button button-small" disabled={!canMerge} aria-busy={busy === "merge"} onClick={() => review && onMerge(review.head)}>
-									{busy === "merge" ? "Merging…" : "Merge"}
-								</button>
-								<button type="button" className="button button-small" disabled={loading || busy !== undefined} onClick={onRefresh}>Refresh</button>
-							</>
-						)}
-						<button type="button" className="button button-small" onClick={onBack}>Back to terminal</button>
-					</div>
+					<button type="button" className="button button-small" onClick={onBack}>Back to terminal</button>
 				</div>
 			</div>
 		</main>

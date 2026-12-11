@@ -361,6 +361,22 @@ body {
 	margin: 0;
 }
 
+/* A project with no engineering docs: the offer, in words, at the top of the Plans tab. */
+.pane-offer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	margin-bottom: var(--space-2);
+	padding-bottom: var(--space-2);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.plan-proposal p {
+	margin: 0 0 var(--space-2);
+	overflow-wrap: anywhere;
+}
+
 .pane-list,
 .notes ul,
 .plan-changes ul {
@@ -722,6 +738,16 @@ body {
 	overflow-wrap: anywhere;
 }
 
+/* How the Build would merge: wraps under the title, never cut off. */
+.review-summary {
+	flex: none;
+	margin: 0;
+	padding: var(--space-2) var(--space-3);
+	overflow-wrap: anywhere;
+	color: var(--color-text-muted);
+	border-bottom: 1px solid var(--color-border);
+}
+
 .review-body p,
 .review-body h2 {
 	margin: 0;
@@ -797,14 +823,14 @@ body {
 	outline-offset: -2px;
 }
 
-/* Request changes, Merge and Back stay in reach under a long review. */
+/* Request changes, Merge and Back stay in reach under a long review: at most 40% of the column, scrolling on its own (row 54). */
 .review-actions {
-	position: sticky;
-	bottom: calc(-1 * var(--space-3));
 	display: flex;
+	flex: none;
 	flex-direction: column;
 	gap: var(--space-2);
-	margin: auto calc(-1 * var(--space-3)) calc(-1 * var(--space-3));
+	max-height: 40%;
+	overflow-y: auto;
 	padding: var(--space-2) var(--space-3);
 	background: var(--color-bg);
 	border-top: 1px solid var(--color-border);

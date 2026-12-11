@@ -67,6 +67,47 @@ export function buildState(build: BuildProgress, running: boolean): BuildState {
 	return running ? "" : "paused";
 }
 
+const ACTIVE_WORDS: Record<BuildState, string> = {
+	"": "Building", paused: "Paused", "needs you": "Needs you", "plan change": "Plan change", "ready to review": "Ready to review",
+	merged: "Merged", discarded: "Discarded",
+};
+
+/**
+ * A plan's status in the Plans pane, in words, with its Build's: "Build requested · Codex",
+ * "Building · 2/7", "Paused · 2/7", "Needs you · 2/7", "Plan change · 2/7", "Ready to review · 3/3",
+ * "Built · merged Dec 11, 4:10 PM", or "Revision for a Build · waiting for your approval".
+ */
+export function planStatus(
+	plan: { status: "draft" | "active" | "completed" | "cleared"; buildRequest?: { cli: Cli } },
+	build: (BuildProgress & { live?: boolean; mergedAt?: string }) | undefined,
+	revision: boolean,
+	format: Intl.DateTimeFormat = WHEN,
+): string {
+	if (plan.status === "draft" && revision) return "Revision for a Build · waiting for your approval";
+	if (plan.status === "draft" && plan.buildRequest) return `Build requested · ${CLI_LABELS[plan.buildRequest.cli]}`;
+	if (plan.status === "active" && build) return `${ACTIVE_WORDS[buildState(build, build.live ?? false)]} · ${build.done}/${build.total}`;
+	if (plan.status === "completed" && build?.mergedAt) return `Built · merged ${when(build.mergedAt, format)}`;
+	return { draft: "Draft", active: "Active", completed: "Completed", cleared: "Cleared" }[plan.status];
+}
+
+/**
+ * The line under a review's title: "main ← lokkit/b-1 · 3 commits · Fast-forward", with how a merge
+ * commit would go, the decisions index Lokkit rebuilds, and decision numbers that would be shared.
+ */
+export function reviewSummary(review: {
+	baseBranch: string; branch: string; commits: readonly unknown[];
+	merge: { kind: "ff" | "merge"; regenerate: boolean; duplicateAdrs: string[] } | { refused: string };
+}): string {
+	const commits = `${review.commits.length} commit${review.commits.length === 1 ? "" : "s"}`;
+	const parts = [`${review.baseBranch} ← ${review.branch}`, commits];
+	if ("refused" in review.merge) return [...parts, "Can't merge yet"].join(" · ");
+	parts.push(review.merge.kind === "ff" ? "Fast-forward" : `${review.baseBranch} has moved: Lokkit will make a merge commit`);
+	if (review.merge.regenerate) parts.push("Lokkit will rebuild the decisions index");
+	const shared = review.merge.duplicateAdrs.map(plain);
+	if (shared.length) parts.push(`${shared.join(", ")} would be used by two decision records: renumber one afterwards`);
+	return parts.join(" · ");
+}
+
 /**
  * "Dec 10, 4:10 PM": no leading zero on a 12-hour clock (F1). A 24-hour locale keeps its own
  * two-digit hour ("10 Dec, 09:05"), because `hour: "numeric"` would drop that zero too.

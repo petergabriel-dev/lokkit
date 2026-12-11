@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { BuildView, DiffResult, PlanResult, ProjectStateView } from "../main/policy.ts";
 import type { SectionDiff } from "../main/plans.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
-import { CLI_LABELS, planThreadName, when } from "./labels.ts";
+import { planStatus, planThreadName, when } from "./labels.ts";
 
 interface Props {
 	state: ProjectStateView;
@@ -15,15 +15,22 @@ interface Props {
 	onRestore(id: string): Promise<string | undefined>;
 	/** Asks to build a draft. It only sends the request: the main process confirms with the user (invariant 10). */
 	onApprove?(planId: string): void;
-	/** The plan whose Build is starting. */
+	/** Asks to switch a Build to its planner's revision. The main process confirms with the user (invariant 1). */
+	onApproveRevision?(buildId: string, planId: string): void;
+	/** Asks to set up the project's engineering docs. The main process confirms with the user. */
+	onInitDocs?(): void;
+	/** The plan whose Build is starting, or the revision being approved. */
 	busy?: string;
 	/** Why the last approval was refused. */
 	error?: string;
+	/** Docs setup is waiting for the user's confirmation, or running. */
+	docsBusy?: boolean;
+	/** Why docs setup was refused, or what it couldn't do. */
+	docsError?: string;
 }
 
 type Tab = "plans" | "notes";
 const TABS: { id: Tab; label: string }[] = [{ id: "plans", label: "Plans" }, { id: "notes", label: "Notes" }];
-const STATUS: Record<PlanRecord["status"], string> = { draft: "Draft", active: "Active", completed: "Completed", cleared: "Cleared" };
 const ORDER: Record<PlanRecord["status"], number> = { draft: 0, active: 1, completed: 2, cleared: 3 };
 const NOTE_TYPES = ["requirement", "decision", "constraint", "question", "preference", "implementation", "lesson"] as const satisfies readonly NoteRecord["type"][];
 const NOTE_HEADINGS: Record<NoteRecord["type"], string> = {
@@ -37,12 +44,14 @@ const CHANGE: Record<SectionDiff["change"], string> = { same: "same", changed: "
 const buildOf = (builds: BuildView[], plan: PlanRecord): BuildView | undefined =>
 	plan.status === "active" || plan.status === "completed" ? builds.find((b) => b.plan === plan.id && b.status !== "discarded") : undefined;
 
-/** A plan's status in words, with its Build's: "Build requested · Codex", "Building · 2/7", "Built · merged Dec 11, 4:10 PM". */
-function PlanStatus({ plan, build }: { plan: PlanRecord; build: BuildView | undefined }) {
-	if (plan.status === "draft" && plan.buildRequest) return <>Build requested · {CLI_LABELS[plan.buildRequest.cli]}</>;
-	if (plan.status === "active" && build) return <span className="plan-progress">Building · {build.done}/{build.total}</span>;
-	if (plan.status === "completed" && build?.mergedAt) return <>Built · merged {when(build.mergedAt)}</>;
-	return <>{STATUS[plan.status]}</>;
+/** The active Build whose waiting plan change this draft revises. */
+const revisionOf = (builds: BuildView[], plan: PlanRecord): BuildView | undefined =>
+	plan.status === "draft" ? builds.find((b) => b.status === "active" && b.planChange?.revision === plan.id) : undefined;
+
+/** A plan's status in words, with its Build's (labels.ts `planStatus`). */
+function PlanStatus({ plan, builds }: { plan: PlanRecord; builds: BuildView[] }) {
+	const words = planStatus(plan, buildOf(builds, plan), revisionOf(builds, plan) !== undefined);
+	return plan.status === "active" ? <span className="plan-progress">{words}</span> : <>{words}</>;
 }
 
 /** Focuses the pane's selected tab (⇧F6). */
@@ -51,7 +60,7 @@ export function focusPlans(): void {
 }
 
 // Agent text (titles, plan bodies, notes) is rendered only as React text: never markup, never a link (invariant 10).
-export function PlansPane({ state, builds = state.builds, activeThreadId, onClear, onRestore, onApprove, busy, error }: Props) {
+export function PlansPane({ state, builds = state.builds, activeThreadId, onClear, onRestore, onApprove, onApproveRevision, onInitDocs, busy, error, docsBusy, docsError }: Props) {
 	const [tab, setTab] = useState<Tab>("plans");
 	const [planId, setPlanId] = useState<string>();
 	const tabs = useRef<HTMLDivElement>(null);
@@ -110,9 +119,24 @@ export function PlansPane({ state, builds = state.builds, activeThreadId, onClea
 			<div className="pane-body" ref={scroller} role="tabpanel" id={`pane-panel-${tab}`} aria-labelledby={`pane-tab-${tab}`}>
 				{state.error && <p className="error pane-message" role="alert">{state.error}</p>}
 				{tab === "plans" && (plan
-					? <PlanDetail key={plan.id} plan={plan} plans={state.plans} build={buildOf(builds, plan)} threadName={threadName} onOpen={openPlan} onClear={onClear} onRestore={onRestore}
-						onApprove={onApprove} approving={busy} approveError={error} />
-					: <PlanList plans={state.plans} builds={builds} threadName={threadName} onOpen={openPlan} />)}
+					? <PlanDetail key={plan.id} plan={plan} plans={state.plans} builds={builds} threadName={threadName} onOpen={openPlan} onClear={onClear} onRestore={onRestore}
+						onApprove={onApprove} onApproveRevision={onApproveRevision} approving={busy} approveError={error} />
+					: (
+						<>
+							{state.docsMissing && (
+								<div className="pane-offer">
+									<p className="pane-message">This project has no engineering docs.</p>
+									{onInitDocs && (
+										<button type="button" className="button button-small" disabled={docsBusy} aria-busy={docsBusy || undefined} onClick={onInitDocs}>
+											{docsBusy ? "Setting up…" : "Set up docs…"}
+										</button>
+									)}
+								</div>
+							)}
+							{docsError && <p className="error pane-message" role="alert">{docsError}</p>}
+							<PlanList plans={state.plans} builds={builds} threadName={threadName} onOpen={openPlan} />
+						</>
+					))}
 				{tab === "notes" && <NoteList notes={state.notes} activeThreadId={activeThreadId} />}
 			</div>
 		</aside>
@@ -141,7 +165,7 @@ function PlanList({ plans, builds, threadName, onOpen }: ListProps) {
 							<button type="button" className="pane-row" data-plan-id={p.id} onClick={() => onOpen(p.id)}>
 								<span className="pane-row-title">{p.title}</span>
 								<span className="pane-row-meta">
-									<PlanStatus plan={p} build={buildOf(builds, p)} /> · saved {when(p.createdAt)} · {threadName(p.thread)} · {buildOf(builds, p)?.done ?? 0}/{p.taskCount} tasks
+									<PlanStatus plan={p} builds={builds} /> · saved {when(p.createdAt)} · {threadName(p.thread)} · {buildOf(builds, p)?.done ?? 0}/{p.taskCount} tasks
 								</span>
 							</button>
 						</li>
@@ -160,21 +184,26 @@ function PlanList({ plans, builds, threadName, onOpen }: ListProps) {
 interface DetailProps {
 	plan: PlanRecord;
 	plans: PlanRecord[];
-	build: BuildView | undefined;
+	builds: BuildView[];
 	threadName(id: string): string;
 	onOpen(id: string | undefined): void;
 	onClear(id: string): Promise<string | undefined>;
 	onRestore(id: string): Promise<string | undefined>;
 	onApprove?(planId: string): void;
-	/** The plan whose Build is starting, if any. */
+	onApproveRevision?(buildId: string, planId: string): void;
+	/** The plan whose Build is starting, or the revision being approved, if any. */
 	approving?: string;
 	approveError?: string;
 }
 
-function PlanDetail({ plan, plans, build, threadName, onOpen, onClear, onRestore, onApprove, approving, approveError }: DetailProps) {
+function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, onRestore, onApprove, onApproveRevision, approving, approveError }: DetailProps) {
+	const build = buildOf(builds, plan);
+	// A draft the planner saved as a Build's revision: approving it switches that Build, not starts one.
+	const revisionFor = revisionOf(builds, plan);
 	const [body, setBody] = useState<PlanResult>();
 	const [diff, setDiff] = useState<DiffResult>();
-	const [showChanges, setShowChanges] = useState(false);
+	// A revision opens with its changes shown: they are what the user approves.
+	const [showChanges, setShowChanges] = useState(revisionFor !== undefined);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string>();
 
@@ -211,7 +240,7 @@ function PlanDetail({ plan, plans, build, threadName, onOpen, onClear, onRestore
 		<div className="plan">
 			<button type="button" className="pane-link" data-back onClick={() => onOpen(undefined)}>← Plans</button>
 			<h2 className="plan-title">{plan.title}</h2>
-			<p className="muted plan-meta"><PlanStatus plan={plan} build={build} /> · saved {when(plan.createdAt)} · {threadName(plan.thread)}</p>
+			<p className="muted plan-meta"><PlanStatus plan={plan} builds={builds} /> · saved {when(plan.createdAt)} · {threadName(plan.thread)}</p>
 			{build && <p className="plan-progress">{build.done} of {build.total} tasks done</p>}
 			{(plan.basedOn || plan.replacedBy) && (
 				<p className="plan-lineage">
@@ -220,7 +249,13 @@ function PlanDetail({ plan, plans, build, threadName, onOpen, onClear, onRestore
 				</p>
 			)}
 			<p className="plan-actions">
-				{plan.status === "draft" && onApprove && (
+				{revisionFor && onApproveRevision && (
+					<button type="button" className="button button-small" disabled={approving !== undefined} aria-busy={approving === plan.id || undefined}
+						onClick={() => onApproveRevision(revisionFor.id, plan.id)}>
+						{approving === plan.id ? "Approving…" : "Approve revision…"}
+					</button>
+				)}
+				{plan.status === "draft" && !revisionFor && onApprove && (
 					// Starting covers the setup command too, which can take minutes.
 					<button type="button" className="button button-small" disabled={approving !== undefined || plan.taskCount === 0} aria-busy={approving === plan.id}
 						title={plan.taskCount === 0 ? "This plan has no tasks to build." : undefined} onClick={() => onApprove(plan.id)}>
@@ -246,6 +281,14 @@ function PlanDetail({ plan, plans, build, threadName, onOpen, onClear, onRestore
 					</button>
 					{showChanges && <Changes diff={diff} />}
 				</>
+			)}
+			{body?.ok && body.proposal && (
+				// Written by the Build's agent, not the user: shown only as text (invariant 10).
+				<section className="plan-proposal" aria-label="The Build agent's proposal">
+					<h3>The Build agent's proposal</h3>
+					<p>{body.proposal.reason}</p>
+					<pre className="plan-text">{body.proposal.text}</pre>
+				</section>
 			)}
 			{!body && <p className="muted" aria-live="polite">Loading…</p>}
 			{body && !body.ok && <p className="error" role="alert">{body.error}</p>}

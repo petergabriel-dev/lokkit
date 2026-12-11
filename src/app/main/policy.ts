@@ -806,7 +806,11 @@ export const EMPTY_PROJECT_STATE: Readonly<ProjectStateView> = { threads: [], pl
 
 /** A store action's result: what it returns, or the message for why it was refused. */
 export type StoreResult<T> = ({ ok: true } & T) | { ok: false; error: string };
-export type PlanResult = StoreResult<{ plan: PlanRecord; text: string; tasks: PlanTask[]; warnings: string[] }>;
+/**
+ * A plan, its tasks and warnings. A draft that is a Build's revision waiting for the user's approval
+ * also carries `proposal`: the Build agent's reason and proposal, which the window shows as its text.
+ */
+export type PlanResult = StoreResult<{ plan: PlanRecord; text: string; tasks: PlanTask[]; warnings: string[]; proposal?: { build: string; reason: string; text: string } }>;
 /** A plan against the plan it revises (`basedOn`). */
 export type DiffResult = StoreResult<{ base: PlanRecord; plan: PlanRecord; sections: SectionDiff[] }>;
 export type PlanChangeResult = StoreResult<{ plan: PlanRecord }>;

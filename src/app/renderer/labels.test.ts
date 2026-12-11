@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { buildState, dateFormat, MODE_LABELS, MODE_LIMITS, planChangeLine, planThreadName, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
+import { buildState, dateFormat, MODE_LABELS, MODE_LIMITS, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
 
 const MORNING = "2026-12-10T09:05:00Z";
 const AFTERNOON = "2026-12-10T16:10:00Z";
@@ -75,4 +75,27 @@ test("a waiting plan change is the Build's state, and its line says where it sta
 	assert.deepEqual(planChangeLine({ ...change, delivered: true, reason: "Split\u001b[2Jtask 4" }), { kind: "planner", text: "Plan change proposed: Split [2Jtask 4. Waiting for the planner's revision." }, "agent text is plain");
 	assert.deepEqual(planChangeLine({ ...change, delivered: true, revision: "p-2" }), { kind: "revision", text: "The planner revised the plan." });
 	assert.deepEqual(planChangeLine({ ...change, delivered: true, error: "The planner's thread is open in another window.\n" }), { kind: "failed", text: "Lokkit couldn't open the planner: The planner's thread is open in another window. " });
+});
+
+test("an active plan's status says what its Build waits for, and a revision says it waits for approval", () => {
+	const build = { done: 2, total: 7, ready: false, status: "active" as const };
+	const active = { status: "active" as const };
+	assert.equal(planStatus(active, { ...build, live: true }, false), "Building · 2/7");
+	assert.equal(planStatus(active, build, false), "Paused · 2/7");
+	assert.equal(planStatus(active, { ...build, live: true, needsUser: { reason: "x" } }, false), "Needs you · 2/7");
+	assert.equal(planStatus(active, { ...build, live: true, planChange: { reason: "x", delivered: true } }, false), "Plan change · 2/7");
+	assert.equal(planStatus(active, { ...build, done: 3, total: 3, ready: true }, false), "Ready to review · 3/3");
+	assert.equal(planStatus({ status: "draft" }, undefined, true), "Revision for a Build · waiting for your approval");
+	assert.equal(planStatus({ status: "draft", buildRequest: { cli: "codex" } }, undefined, false), "Build requested · Codex");
+	assert.equal(planStatus({ status: "completed" }, { ...build, status: "merged", mergedAt: AFTERNOON }, false, dateFormat("en-US", "UTC")), "Built · merged Dec 10, 4:10 PM");
+	assert.equal(planStatus({ status: "draft" }, undefined, false), "Draft");
+	assert.equal(planStatus({ status: "cleared" }, undefined, false), "Cleared");
+});
+
+test("a review's summary says how it merges, the index Lokkit rebuilds and any shared decision number", () => {
+	const review = { baseBranch: "main", branch: "lokkit/b-1", commits: [1, 2, 3] };
+	assert.equal(reviewSummary({ ...review, merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } }), "main ← lokkit/b-1 · 3 commits · Fast-forward");
+	assert.equal(reviewSummary({ ...review, commits: [1], merge: { kind: "merge", regenerate: true, duplicateAdrs: ["ADR-0019"] } }),
+		"main ← lokkit/b-1 · 1 commit · main has moved: Lokkit will make a merge commit · Lokkit will rebuild the decisions index · ADR-0019 would be used by two decision records: renumber one afterwards");
+	assert.equal(reviewSummary({ ...review, merge: { refused: "It conflicts with main." } }), "main ← lokkit/b-1 · 3 commits · Can't merge yet");
 });

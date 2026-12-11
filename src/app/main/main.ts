@@ -390,7 +390,14 @@ function registerIpc(): void {
 
 	ipcMain.handle("plan:get", (event, payload: unknown) => {
 		const id = parsePlanId(payload);
-		return stored(event, id !== null, (project): PlanResult => ({ ok: true, ...store.getPlan(project, id!) }));
+		return stored(event, id !== null, (project): PlanResult => {
+			const read = store.getPlan(project, id!);
+			// The one place the proposal leaves the main process for the window: the revision it led to, read by the user.
+			const { builds: all } = store.snapshot(project);
+			const build = all.find((b) => b.status === "active" && b.planChange?.revision === id);
+			const change = build?.planChange;
+			return { ok: true, ...read, ...(build && change ? { proposal: { build: build.id, reason: change.reason, text: change.proposal } } : {}) };
+		});
 	});
 
 	ipcMain.handle("plan:diff", (event, payload: unknown) => {

@@ -818,7 +818,7 @@ export function buildViews(state: ProjectState): BuildView[] {
 			id: build.id, plan: build.plan, thread: build.thread, cli: build.cli, status: build.status, baseBranch: build.baseBranch, branch: build.branch,
 			done, total, ticks: build.ticks.map(({ task, commit }) => ({ task, commit })), ready: build.status === "active" && done >= total && !build.pendingChange && !build.planChange,
 			...(build.needsUser ? { needsUser: build.needsUser } : {}), ...(build.pendingChange ? { pendingChange: build.pendingChange } : {}),
-			// The proposal's text stays in the main process: the planner reads it through get_plan.
+			// The proposal's text isn't sent with every state: the planner reads it through get_plan, the user with the revision (plan:get).
 			...(build.planChange ? { planChange: {
 				reason: build.planChange.reason, at: build.planChange.at, delivered: build.planChange.deliveredAt !== undefined,
 				...(build.planChange.error !== undefined ? { error: build.planChange.error } : {}), ...(build.planChange.revision ? { revision: build.planChange.revision } : {}),
