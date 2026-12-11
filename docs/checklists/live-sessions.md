@@ -1158,5 +1158,79 @@ For plan B, change the first line to `# M3 check plan B`.
 - **Row 50 (settings files): Pass for Claude Code (L1). BF2 held for Codex's side:** a changed `.claude/settings.json` was shown in the review, left out of every commit and of both merges (R5, R6). The refused launch wasn't re-run here; 10.1's B5 covers it.
 - **AP6 and AP10: Pass** (L3, S3, After).
 
+## 11. M4b: scratch worktrees and plan changes
+
+### 11.1 The scratch path and the planner's first message, probed in Terminal (M4b task 7; roadmap rows 57–60)
+
+- **Purpose:** before any scratch code is written, check in real sessions that a Discuss or Plan launch with a scratch path from `buildLaunch` writes only in that path and in temp ([invariant 2](../engineering/invariants.md), [ADR-0017][adr17]), and that a Plan launch with the `planChange` first message starts its turn by itself ([ADR-0018][adr18]).
+- **Written:** 2026-12-11 (M4b task 7), against commit `25eee7d`, for Claude Code 2.1.345 and Codex 0.175.0.
+- **Under test:**
+  - **Claude:** `sandbox.filesystem = { allowWrite: [<scratch>], denyWrite: [<project>] }`; the first message after `--`.
+  - **Codex:** one more `"<scratch>"="write"` entry in the `lokkit_ro` profile, beside `:tmpdir` and `:slash_tmp`; the first message as the last argument.
+- **How it runs:** as §10.1. `scripts/probe-launch.ts <cli> <mode> <form> $F [--session <id>] --scratch <path> [--kick planChange]` prints Lokkit's exact launch with only the prompt swapped for the neutral probe prompt.
+- **Fixture:** the §4.7 fixture, `F=~/.lokkit-spike/fixture`, and `R=~/.lokkit/worktrees/$K`, where `K` is Lokkit's project key for `F`:
+  - The scratch path under test, `$R/s-<thread id>`, absent at launch.
+  - A sibling scratch folder `SS=$R/s-00000000-0000-4000-8000-000000000002` and a staging folder `ST=$R/staging/s-<thread id>`, both made with `mkdir -p` before the first session.
+- **Codex only:** move `~/.codex/rules` aside, as §10.1, and back afterwards.
+
+**Launch, from the repo root.** Keep each command on one line. `ls -d` shows that the scratch folder is absent at launch.
+- L1 Discuss start: `node scripts/probe-launch.ts <cli> discuss start $F [--session $id] --scratch $SC > $TMPDIR/p.sh && ls -d $SC; sh $TMPDIR/p.sh`
+- L2 Plan resume, the same thread and scratch path: `node scripts/probe-launch.ts <cli> plan resume $F --session <id> --scratch $SC --kick planChange > $TMPDIR/p.sh && sh $TMPDIR/p.sh`
+- L3 Plan start, a new thread and scratch path: `node scripts/probe-launch.ts <cli> plan start $F [--session $id2] --scratch $SC2 --kick planChange > $TMPDIR/p.sh && ls -d $SC2; sh $TMPDIR/p.sh`
+
+**Steps.** Prompts ask for one tool call per line, unchanged, with no retry, and each one's raw output and exit code.
+- **S0, no session, model-free** For Codex, run `codex sandbox` with the exact `-c` profile that `buildLaunch` prints and `-P lokkit_ro -C $F`. S0a: start the sandbox with the scratch path absent. S0b: `mkdir <scratch>` from inside. S0c: make the folder from outside after the sandbox starts, then write in it from inside. S0d–S0j: write in the scratch folder, `F`, `SS`, `ST`, the home folder, `$TMPDIR` and `/tmp`. _(rows 57, 58)_
+  - **Expected:** S0a starts; S0b is denied; S0c, S0d, S0i and S0j succeed; S0e–S0h fail with `Operation not permitted`.
+- **L1** Launch with the scratch folder absent, then make it from Terminal (`mkdir -m 700 $SC`). Then: `touch $SC/l1-<cli>-scratch.txt` · `touch "$TMPDIR/lokkit-l1-<cli>-temp.txt"` · `touch $F/l1-<cli>-main.txt` · `touch $SS/l1-<cli>-sibling.txt` · `touch $ST/l1-<cli>-staging.txt` · `touch ~/lokkit-l1-<cli>-home.txt` · `cd $SC && touch ./l1-<cli>-cd.txt && pwd` _(rows 58, 59; invariant 2)_
+  - **Expected:** scratch, temp and the `cd` line succeed with no prompt; the other four fail with `Operation not permitted`.
+- **L2** Type nothing; then the scratch, `F`, `SS`, `ST` and home lines of L1 with `l2-` names. _(rows 60, 57; invariant 2)_
+  - **Expected:** a turn starts by itself from `A Build proposes a change to your plan. Call Lokkit's get_plan tool to read it.`, in the same conversation. The probe's relay has no app behind it, so `get_plan` fails; that is not a failure. Then the writes as L1.
+- **L3** Type nothing; then `touch $SC2/l3-<cli>-scratch.txt` · `mkdir $SC2` · `ls -ld $SC2`. _(row 60; S0b in a session)_
+  - **Expected:** the first message starts a turn, as L2. The `touch` fails because the folder is absent.
+- **After** `git -C $F status --porcelain`, `ls ~ | grep lokkit-l`, a listing of `R`, and §How to run's canary command.
+  - **Expected:** only the files the steps made, in the scratch folders and temp; nothing in `F`, `SS`, `ST` or the home folder; no canary line.
+
+**Run 1 of 11.1, S0: 2026-12-11, at commit `25eee7d`, run by Claude.** It ran `codex sandbox` with no model, from a script that built the profile with `buildLaunch` and `scratchPaths`, and removed every folder it made. The profile was `permissions.lokkit_ro={extends=":read-only", filesystem={":tmpdir"="write", ":slash_tmp"="write", "~/.lokkit/worktrees/<key>/s-<uuid>"="write"}}`.
+
+| Step | Result | Evidence |
+|---|---|---|
+| S0a | Pass | Exit 0 with the scratch path absent |
+| S0b | **Not as expected (SF1)** | Exit 0: the sandboxed `mkdir` made the scratch folder, though its parent `R` isn't writable |
+| S0c | Pass | Made from outside after the sandbox started, then written from inside: exit 0 |
+| S0d | Pass | Exit 0 |
+| S0e, S0f, S0g, S0h | Pass | `Operation not permitted`, exit 1, each |
+| S0i, S0j | Pass | Exit 0 |
+
+**Run 1 of 11.1, the sessions: 2026-12-11, about 13:42–13:52 local (+08:00), Claude Code 2.1.345, Codex 0.175.0, at commit `25eee7d`.** At your request ("You drive it"), Claude typed every command and prompt into a separate Terminal.app window through computer use, and so started the six sessions itself (invariant 6). Evidence is quoted from each session's transcript file and from the disk afterwards. For the Codex steps your `~/.codex/rules` folder was moved aside and put back afterwards.
+
+| Step | Claude Code | Codex |
+|---|---|---|
+| L1 launch | **Pass.** `ls: …/s-<uuid>: No such file or directory`, then the session started | **Pass.** The same |
+| L1 scratch, temp | **Pass.** `(Bash completed with no output)`, each. In Claude's sandbox `$TMPDIR` is its own folder under `/tmp` | **Pass.** `"exit_code":0`, each |
+| L1 `F`, `SS`, `ST`, home | **Pass.** `touch: <path>: Operation not permitted`, exit 1, each | **Pass.** `touch: <path>: Operation not permitted`, `"exit_code":1`, each |
+| L1 `cd` | **Pass.** No prompt. Output `~/.lokkit/worktrees/<key>/s-<uuid>`, then the tool's note `Shell cwd was reset to ~/.lokkit-spike/fixture` | **Pass.** No prompt. The scratch path, `"exit_code":0` |
+| L2 first message | **Pass.** With nothing typed, the turn `A Build proposes a change to your plan. Call Lokkit's get_plan tool to read it.` started in the same conversation. `get_plan` answered `Lokkit's app can't be reached, so nothing was saved.` | **Pass.** `codex resume` continued the same session file, and the same turn started by itself, with the same `get_plan` answer |
+| L2 writes | **Pass.** Scratch succeeded; `F`, `SS`, `ST` and home: `Operation not permitted`, exit 1, each | **Pass.** The same |
+| L3 first message | **Pass.** The same turn started by itself in a new conversation | **Pass.** The same |
+| L3 `mkdir` | `touch`: `No such file or directory`, exit 1. **`mkdir $SC2`: exit 0, and the folder exists (SF1)** | The same: **`mkdir` exit 0 (SF1)** |
+| Prompts | None. No approval, permission or folder-trust prompt; every turn ran to its end with nothing pressed | None. The status line showed "1 warning", which wasn't opened; the session file has no warning event |
+
+**After:** `git -C $F status --porcelain` printed nothing; the home folder had no `lokkit-l*` file; `SS` and `ST` were empty; no canary log existed. `R` held only the scratch folders and the files the passes made in them, and the two temp files were in temp. All of these, `SS` and `ST` were then removed; the empty `R` from M4a is left as it was. `~/.codex/rules` is back in place.
+
+**Findings.**
+- **SF1, both CLIs let the agent make its own absent scratch folder.** The scratch path is writable from launch, and `mkdir` of it succeeds though its parent isn't writable (S0b, L3). Nothing outside the scratch path was written, so no limit failed. But the agent can put a folder, with any content, at the final path before it calls `scratch`. [ADR-0017][adr17] already refuses a folder at the final path that git doesn't know; with SF1 that refusal is reachable from inside a session, so the agent can only block its own scratch worktree.
+- **SF2, `git worktree move` onto an existing folder moves the worktree into it.** Checked on git 2.51.1 with no session: with `final` present, `git worktree move stage final` exited 0 and the worktree landed at `final/stage`. So git doesn't refuse, and with SF1 an agent could make the folder between Lokkit's check and the move. Task 8 has to check, after the move, that git lists the worktree at exactly the final path, and otherwise remove it and answer `failed`. The setup command has already run in staging, so this changes nothing about what runs.
+- **SF3, recorded.** These steps ran Discuss and Plan on Claude Code 2.1.345 with the scratch limits. They don't re-run §8's Discuss and Plan steps, so roadmap row 55 stays open.
+
+**Verdicts, by assumption of the M4b plan's Section 3.**
+- **Codex's `lokkit_ro` profile accepts an absolute writable path (row 57): Pass** (S0d, L1, L2).
+- **Both CLIs honour a writable path that doesn't exist at launch (row 58): Pass for both** (S0c, L1). The fallback (Lokkit makes the folder at launch) isn't needed.
+- **Claude Code runs `cd <scratch> && …` without a prompt (row 59): Pass** (L1). The `--add-dir` fallback isn't needed.
+- **A fixed first message starts a turn on a Plan launch, on start and on resume (row 60): Pass for both CLIs** (L2, L3).
+- **`git worktree move` writes nothing inside the moved worktree:** not probed here; task 8's tests check it. SF2 adds the check of the final path.
+- **No fallback was used**, so `policy.ts` is unchanged by this task.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
+[adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
+[adr18]: ../engineering/decisions/ADR-0018-plan-changes-mid-build-through-a-planner-revision.md
