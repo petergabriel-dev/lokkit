@@ -297,7 +297,7 @@ export class Store {
 	 * Records a new Build, its own thread, and its plan as active, in one write. The caller has
 	 * already made the worktree and the branch `lokkit/<id>`. A plan has one active Build at most.
 	 */
-	createBuild(project: string, input: { id: string; plan: string; cli: Cli; baseBranch: string; baseSha: string; worktree: string; gitDir: string }): { build: BuildRecord; thread: ThreadRecord } {
+	createBuild(project: string, input: { id: string; plan: string; cli: Cli; baseBranch: string; baseSha: string; worktree: string; gitDir: string; setup?: BuildRecord["setup"] }): { build: BuildRecord; thread: ThreadRecord } {
 		const state = this.#read(project);
 		const plan = find(state, input.plan);
 		if (state.builds.some((b) => b.plan === plan.id && b.status === "active")) throw new StoreError(`Plan ${plan.id} already has a Build.`);
@@ -308,6 +308,7 @@ export class Store {
 		const build: BuildRecord = {
 			id: input.id, plan: plan.id, thread: randomUUID(), cli: input.cli, status: "active", baseBranch: input.baseBranch, baseSha: input.baseSha,
 			branch: `lokkit/${input.id}`, worktree: input.worktree, gitDir: input.gitDir, createdAt: at, ticks: [], followUps: [],
+			...(input.setup ? { setup: { exit: input.setup.exit, timedOut: input.setup.timedOut, tail: input.setup.tail } } : {}),
 		};
 		if (!isBuild(build) || state.builds.some((b) => b.id === build.id)) throw new StoreError("Lokkit can't record this Build: its details aren't in the form Lokkit expects.");
 		const title = plan.title.slice(0, MAX_THREAD_TITLE).trim();
