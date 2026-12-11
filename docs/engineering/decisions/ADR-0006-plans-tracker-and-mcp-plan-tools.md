@@ -24,17 +24,17 @@ readWhen: changing plan saving or validation, task seeding, ticks, plan statuses
   - saving text identical to the active plan returns that plan and changes nothing. *M3 (2026-12-10):* identical to any plan that isn't cleared, which returns that plan with `"saved": false`.
 - **Statuses:** draft, active, completed and cleared. Clearing a plan deactivates it and never deletes its files.
   - *M3 (2026-12-10):* agents and the plans pane use only draft and cleared. No tool sets a plan to active or completed ([invariant 1](../invariants.md)); only Lokkit sets them, with Build in M4.
-  - *M4a (2026-12-10):* Lokkit sets a plan to active when the user approves its Build and to completed when the user merges it. Discarding the Build returns the plan to draft. An active or completed plan can't be cleared or replaced by a revision. A plan has at most one Build at a time ([ADR-0004](ADR-0004-builds-run-in-their-own-worktree.md)).
+  - *M4a (2026-12-10):* Lokkit sets a plan to active when the user approves its Build and to completed when the user merges it. Discarding the Build returns the plan to draft. An active or completed plan can't be cleared or replaced by a revision. A plan has at most one Build at a time ([ADR-0004](ADR-0004-builds-run-in-their-own-worktree.md)). **Verified** (2026-12-11; [live-session checklist](../../checklists/live-sessions.md), §10.2): active on approval (A1), completed at merge (R3, R6), a draft again after discard (D1).
 - **Ticks:**
   - A tick names exactly one of a task id or a title. Titles match after whitespace is normalised; unknown or ambiguous references are rejected.
   - Ticking out of order is allowed but flagged. Re-ticking a completed task changes nothing and keeps the first tick's details.
   - Each tick stores the task's full commit SHA.
   - Lokkit writes the tick after the user accepts the task's diff ([ADR-0005](ADR-0005-lokkit-commits-after-per-task-review.md)).
-  - *Amended (M4a, 2026-12-10):* Lokkit writes the tick when it commits the task at the agent's done signal, with no wait for the user ([ADR-0016](ADR-0016-builds-run-straight-through-review-at-merge.md)). In a Build, ticks are in order only: a done signal must name the tracker's next task by its id, and a repeated signal for a ticked task returns its commit. Commits made for a change request are stored beside the ticks as follow-ups.
+  - *Amended (M4a, 2026-12-10):* Lokkit writes the tick when it commits the task at the agent's done signal, with no wait for the user ([ADR-0016](ADR-0016-builds-run-straight-through-review-at-merge.md)). In a Build, ticks are in order only: a done signal must name the tracker's next task by its id, and a repeated signal for a ticked task returns its commit. Commits made for a change request are stored beside the ticks as follow-ups. **Verified** (2026-12-11, §10.2): one tick and one commit per task, in order (A1, A3, A4), a made-up id refused for Claude Code (A2), and a follow-up commit per change request (R2, R5). Codex's Build agent didn't make the made-up call (A5).
 - **The agents' MCP tools:** save a plan, read the plan and its tasks, signal a task done, and request a Build. Agents can't approve a Build, tick a task or commit.
 - Exact tool names and schemas are decided when the MCP code is written.
   - *M3 (2026-12-10):* ten tools, defined in `src/mcp/tools.ts`: `check_plan`, `save_plan`, `list_plans`, `get_plan`, `clear_plan`, `restore_plan`, `diff_plans`, `docs_check`, `add_notes` and `get_notes`. Each call acts for the session its relay was launched for, never for an id in its arguments. Signalling a task done and requesting a Build arrive with Build in M4.
-  - *M4a (2026-12-10):* five more tools, fifteen in all.
+  - *M4a (2026-12-10):* five more tools, fifteen in all: `request_build`, `get_build`, `task_done`, `changes_done` and `needs_user`. **Verified** live on 2026-12-11 (§10.2): `request_build` from both CLIs' planners (Q1–Q4), and the Build tools in Builds by both CLIs (A1–A4, R2, R5). `needs_user` was seen for Claude Code only (A2).
     - `request_build { plan, cli? }`, from Discuss and Plan sessions only: marks the calling thread's own draft as requested, with the CLI to build it (`claude` or `codex`; the thread's own when left out). It starts nothing: the user approves in the plans pane.
     - From Build sessions only, each acting on the caller's own Build: `get_build` (the plan, the tracker with task ids, the current task, any change request), `task_done { task, summary? }`, `changes_done { summary? }` for the follow-up to a change request, and `needs_user { reason }`.
     - `docs_check` runs on the folder the session runs in, so a Build checks its worktree.
@@ -69,8 +69,9 @@ Code:
 
 - `src/app/main/plans.ts` (M3)
 - `src/app/main/store.ts` (M3)
-- `src/app/main/tools.ts` (M3)
-- `src/mcp/tools.ts` (M3)
+- `src/app/main/tools.ts` (M3; M4a: the five Build tools)
+- `src/mcp/tools.ts` (M3; M4a)
+- `src/app/main/builds.ts` (M4a: the done signals, ticks and follow-ups)
 
 ## Consequences
 

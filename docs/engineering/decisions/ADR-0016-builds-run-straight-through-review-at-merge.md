@@ -29,18 +29,24 @@ All points are the user's decisions of 2026-12-10 (the M4 discussion and the M4a
 - **Closing a Build session** ends every process tagged with it, daemons included (row 39).
 - **Stop is a pause.** Stop Build, closing the thread and quitting keep the worktree, the branch, the commits and the approval. Discard is a separate, confirmed action ([invariant 10](../invariants.md)).
 - **Commits are unsigned and skip hooks** (assistant default). Lokkit's git runs no hooks, on the Build branch or at merge, and doesn't sign.
+- **Agent settings files are never committed** (user, 2026-12-10, after finding BF2 of the [live-session checklist](../../checklists/live-sessions.md), §10.1). Lokkit leaves `.claude/settings.json`, `.claude/settings.local.json` and `.codex` out of every Build commit. The review lists the ones that changed; they don't block a merge and go when the worktree does ([ADR-0003](ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md)).
 - **A plan that needs a change** has no in-place path yet: the agent flags it and stops. The plan-change flow is M4b.
 
 ## To verify
 
 Milestones are in the [roadmap](../../roadmap.md).
 
-- Row 17, in its new form: a merge is refused when the Build branch has moved since the review was shown. → M4a
-- Row 31: task ids checked against the tracker; overlapping done signals give one commit each, in order. → M4a
-- Row 35: sub-agents write in the same worktree without overwriting each other. → M4a
-- Row 39: a daemon a Build session started ends when the session closes. → M4a
+M4a's verdicts (2026-12-11) cite steps of the [live-session checklist](../../checklists/live-sessions.md), §10.1 and §10.2, run with Claude Code 2.1.341 and 2.1.345 and Codex 0.175.0.
+
+- Row 17, in its new form: a merge is refused when the Build branch has moved since the review was shown. → M4a. **Verified in part:** a worktree with uncommitted changes was refused live (R1), as were a dirty main checkout (R4) and a conflict (R7). The branch moving after the review is covered by a unit test only ("invariant 4: a commit added after the review is refused" in `src/app/main/builds.test.ts`); no live step moved it.
+- Row 31: task ids checked against the tracker; overlapping done signals give one commit each, in order. → M4a. **Verified for Claude Code:** a made-up id was refused with the current task named, and nothing was committed (A2). **Inconclusive for Codex:** its Build agent made no such call (A5; EF2). Both CLIs ran three tasks straight through, one commit each (A3, A4, S1). Overlapping signals are covered by a unit test only ("invariant 5: two overlapping signals give one commit each, in order").
+- Row 35: sub-agents write in the same worktree without overwriting each other. → M4a. **Verified** for both CLIs: two sub-agents each wrote their own file, in one follow-up commit (R2, R5).
+- Row 39: a daemon a Build session started ends when the session closes. → M4a. **Verified for Claude Code**, with a known escape: a detached `node` process was ended, and a detached Apple program survived (L2, S2a; EF3; [traps](../traps.md)). **Not run for Codex:** its Build agent declined to start one (EF2). Quitting left no process (S3).
 - Row 46 is dropped: the done signal no longer waits on the user, so the MCP timeout variables aren't needed.
-- The first message starts a turn in both CLIs, on start and on resume. → M4a
+- The first message starts a turn in both CLIs, on start and on resume. → M4a. **Verified** (row 48; §10.1 B1; §10.2 A1, A4, S1, S2a, S3).
+- "Needs you" shows and clears on the user's reply. **Verified for Claude Code** (A2, A3). **Not seen for Codex** (A5; EF2).
+- Stop Build, closing the thread and quitting each pause a Build, and Resume continues the same conversation. **Verified:** Stop and Resume for Codex (S1), close and Resume for Claude Code (S2a), quit and Resume for Codex (S3).
+- Review, Request changes, merge and discard. **Verified:** R1–R7 and D1.
 - How a stopped Build reaches the user as a notification. → M6
 
 ## Why
@@ -60,10 +66,23 @@ Docs:
 - `docs/engineering/architecture.md`
 - `docs/roadmap.md`
 - `docs/Overview.md`
+- `docs/engineering/conventions.md`
+- `docs/engineering/dev-workflow.md`
+- `docs/engineering/traps.md`
+- `docs/checklists/live-sessions.md`
 
 Code:
 
-- None yet. The M4a plan adds `src/app/main/builds.ts`, `src/app/main/git.ts` and `src/app/prompts/build.md`.
+- `src/app/main/builds.ts` (M4a: start, the done signals and their commits, review, merge, discard)
+- `src/app/main/git.ts` (M4a: every git call)
+- `src/app/main/actions.ts` (M4a: the confirmed actions)
+- `src/app/main/sessions.ts` (M4a: Build sessions, pause and resume)
+- `src/app/main/tools.ts` and `src/mcp/tools.ts` (M4a: `request_build`, `get_build`, `task_done`, `changes_done`, `needs_user`)
+- `src/app/main/store.ts` (M4a: Build records, ticks and follow-ups)
+- `src/app/main/policy.ts` (M4a: the Build launch, the first messages, the confirmation texts)
+- `src/app/main/main.ts` (M4a: the Build IPC handlers and the native confirmation)
+- `src/app/prompts/build.md`
+- `src/app/renderer/BuildReview.tsx`, `src/app/renderer/SessionPanel.tsx`, `src/app/renderer/PlansPane.tsx`, `src/app/renderer/ThreadList.tsx` and `src/app/renderer/App.tsx`
 
 ## Consequences
 
@@ -76,6 +95,8 @@ Code:
 - Bad/risk: the user's commit hooks and commit signing don't apply to Lokkit's commits.
 - Bad/risk: until notifications (M6), a stopped Build is seen only in Lokkit's window.
 - Bad/risk: until M4b, a plan change mid-Build means discarding the Build and approving a revised plan.
+- Bad/risk (M4a, 2026-12-11; a known limit the user accepted): two Builds that each add an ADR both change the ADR index, so the second one's merge conflicts and is refused. Its design is M4b's (roadmap row 56).
+- Bad/risk (M4a, 2026-12-11): at narrow widths a Build's state is cut off in its row and headers, and the Plans pane says "Building" for a Build that is ready or paused (EF1, EF4; roadmap rows 51 and 54).
 
 ## Read when
 

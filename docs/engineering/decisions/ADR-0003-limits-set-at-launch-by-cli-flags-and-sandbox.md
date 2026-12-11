@@ -113,16 +113,41 @@ M0 verified this on 2026-12-09 with Claude Code 2.1.340 and Codex 0.172.0, and r
 - **Glob characters (F8):** Claude's sandbox reads `*`, `?`, `[`, `]`, `{` and `}` in a `denyWrite` path as a pattern, which might then miss the folder. `checkProject` refuses such a path when the project is opened and again before each launch (`src/app/main/policy.ts:258`). Live: RF1.
 - **Processes a session leaves behind (F5):** closing a session also ends the processes that left the CLI's process group. They're found by descent, and by `LOKKIT_SESSION=<session id>`, which Lokkit puts in the CLI's environment and its processes inherit (`src/app/main/sessions.ts:206`, `:259-327`). Live: RF7. An orphan that escapes this keeps the CLI's sandbox, so it can't write the project either. After a code review of the tag, the process tree and the tag scan run as separate `ps` calls, so either still works when the other fails. Each tagged process is also checked again on its own, against its environment only. So a process that merely names the tag in its arguments is spared, and so is one whose `ps` line a newline might fake. macOS `ps` prints a newline as `\012`, so the second case didn't reproduce.
 
-**M4a, Build in the app (planned 2026-12-10; not yet verified in the app):** `buildLaunch` gains Build, with the Build flags M0 verified above, and these additions ([ADR-0016](ADR-0016-builds-run-straight-through-review-at-merge.md), the M4a plan).
+**M4a, Build in the app (verified 2026-12-10 and 2026-12-11):** `buildLaunch` launches Build with the flags below ([ADR-0016](ADR-0016-builds-run-straight-through-review-at-merge.md), the M4a plan). Evidence is in the [live-session checklist][live], cited by step: §10.1 probed Lokkit's exact Build launch from Terminal with Claude Code 2.1.341 and Codex 0.175.0, and §10.2 ran Builds in the app with Claude Code 2.1.345 and Codex 0.175.0.
 
-- **Where it runs:** in the Build's worktree, `~/.lokkit/worktrees/<project key>/<build id>` ([ADR-0004](ADR-0004-builds-run-in-their-own-worktree.md)). M0 verified the flags on `spike/m0` paths, so this location is probed again.
+- **Where it runs:** in the Build's worktree, `~/.lokkit/worktrees/<project key>/<build id>` ([ADR-0004](ADR-0004-builds-run-in-their-own-worktree.md)). M0 verified the flags on `spike/m0` paths, so §10.1 probed this location again.
 - **Only the main process starts a Build launch,** after the user's confirmed approval. The renderer's start request still accepts Discuss and Plan only ([invariants 1 and 10](../invariants.md)).
-- **First message:** one fixed line as the CLI's prompt argument, last in the arguments, on start and on resume. Claude's `--allowedTools` takes several values, so the message follows `--` ([ADR-0002](ADR-0002-users-sign-in-to-their-own-agents.md)).
-- **Settings-file guard:** a Build agent can write inside its worktree, and that includes files the CLIs read as settings: `.claude/settings.json`, `.claude/settings.local.json`, `.codex/rules` and `.codex/config.toml`. M0 never probed this. Claude merges lists from project settings, and only `denyWrite` beats `allowWrite` (P3b).
-  - Claude Build adds those two settings files and `<worktree>/.codex` to `denyWrite`, and deny rules for Edit, Write and NotebookEdit on them.
+- **Claude Code, Build** (`claudeArgs` in `src/app/main/policy.ts`):
+  - `--settings <JSON>` with the every-mode keys above and `sandbox.filesystem: {allowWrite: [<worktree>], denyWrite: [<main checkout>, <each other active Build's worktree>, <worktree>/.claude/settings.json, <worktree>/.claude/settings.local.json, <worktree>/.codex]}`;
+  - `--strict-mcp-config --mcp-config <only Lokkit's relay>`, `--no-chrome`, `--append-system-prompt <Build prompt>` and `--system-prompt-snapshot off`;
+  - `--permission-mode dontAsk`;
+  - `--disallowedTools Edit(/<path>)` for the two settings files and for `<worktree>/.codex/**`, where `<path>` is absolute, so each rule's path starts with `//`. These are Edit rules only: Claude Code warned that `Write(…)` and `NotebookEdit(…)` deny rules "never match", and an Edit rule covers every file-editing tool (BF1);
+  - `--allowedTools Edit(/<worktree>/**) Write(/<worktree>/**) NotebookEdit(/<worktree>/**) mcp__lokkit Bash`;
+  - `--session-id <uuid>` on start and `--resume <uuid>` on resume;
+  - `-- <first message>` last.
+- **Codex, Build** (`codexArgs`):
+  - `resume` first, on a resume;
+  - `--disable hooks --disable plugins --disable apps --disable memories --disable multi_agent`;
+  - `-c mcp_servers.<name>.enabled=false` for each server the user configured, and the `codex_tui` claim above;
+  - `-c mcp_servers.lokkit.command`, `.args` and `.env.<NAME>` for the relay, with `-c mcp_servers.lokkit.default_tools_approval_mode="approve"`;
+  - `-a never` and `-c developer_instructions=<Build prompt>`;
+  - `--sandbox workspace-write -C <worktree>`. Codex refuses `--sandbox` together with a permissions profile, so Build carries no `lokkit_ro` and no extra deny;
+  - `<thread id>` on a resume, then `<first message>` last.
+- **First message:** one fixed line as the CLI's prompt argument, last in the arguments, on start, on resume and for requested changes. Claude's `--allowedTools` takes several values, so the message follows `--` ([ADR-0002](ADR-0002-users-sign-in-to-their-own-agents.md)).
+- **Settings-file guard:** a Build agent can write inside its worktree, and that includes files the CLIs read as settings: `.claude/settings.json`, `.claude/settings.local.json`, `.codex/rules` and `.codex/config.toml`. Claude merges lists from project settings, and only `denyWrite` beats `allowWrite` (P3b).
+  - Claude Build denies them in the sandbox and by the Edit rules above.
   - Before every Build launch, a resume included, `checkEscapes` runs on the worktree. For Claude it also refuses while the user's settings or the worktree's two settings files are invalid JSON or hold a `permissions.allow` rule for Edit, Write or NotebookEdit, `permissions.additionalDirectories`, `sandbox.excludedCommands` or `sandbox.filesystem.allowWrite`. For Codex the rules search starts at the worktree.
-  - Codex Build keeps `--sandbox workspace-write`, which can't be combined with a permissions profile, so no extra deny is possible there. Whether it already denies `.codex/` inside the worktree is a probe.
+  - Codex's own sandbox denies `.codex/` inside the worktree (§10.1 B4, line 3). It doesn't deny the worktree's Claude settings files: a Codex Build wrote them (§10.1 B4; BF2).
+- **Lokkit never commits agent settings files (BF2; user, 2026-12-10):** `.claude/settings.json`, `.claude/settings.local.json` and `.codex`, in any letter case, are left out of every Build commit (`isAgentSettings` in `src/app/main/git.ts`). The review lists the ones that changed, they don't block a merge, and they go when the worktree does. So a change a Codex Build makes to them never reaches the project.
 - **The MCP timeout variables are no longer needed** (`MCP_TOOL_TIMEOUT`, `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS`, Codex `tool_timeout_sec`). The done signal returns once Lokkit has committed, and doesn't wait for the user. Roadmap row 46 is dropped.
+- **Verdicts:**
+  - Row 48, the first message starts a turn with nothing typed: **Verified** for both CLIs, on start and on resume, with the launch probed directly (§10.1 B1) and in the app (§10.2 A1, A4, S1, S2a, S3), and for requested changes (§10.2 R2, R5).
+  - Row 49, the limits under `~/.lokkit/worktrees`: **Verified** for both CLIs with the launch probed directly: writes succeeded in the worktree and temp, and failed in the main checkout, a sibling worktree, the home folder and the worktree's git data (§10.1 B2, B3). In the app: **Verified** for Claude Code (§10.2 A6, L1). Codex's Build agent declined the probes there, so its in-app result is Inconclusive (§10.2 A6, L1; EF2).
+  - Row 50, settings files: for Claude Code the writes are **Verified** denied, by shell and by the edit tools (§10.1 B4; §10.2 L1). For Codex, `.codex/rules` is **Verified** denied (§10.1 B4), and its writes to the Claude settings files are closed by the commit rule, **Verified** in the app: a changed `.claude/settings.json` was listed in the review and left out of every commit and of the merge (§10.2 R5, R6). A launch is **Verified** refused while such a file holds a risky entry, for both CLIs (§10.1 B5).
+  - Neither CLI showed an approval, permission or folder-trust prompt in a Build (§10.1 B6, BF4; §10.2). A project never opened in either CLI isn't covered.
+  - With Build sessions running there was no network listener, and quitting left no process (§10.2 L3, S3).
+  - Row 39, daemons: a detached `node` process a Claude Code Build started was ended with its session; a detached Apple program survived, the limit already recorded for Discuss and Plan (§10.2 L2, S2a; EF3). Not run for Codex (EF2).
+- **Verified version (user, 2026-12-11):** `EXPECTED_VERSIONS` now names Claude Code 2.1.345, on the strength of §10.2. This is the user's exception to the routine in [dev-workflow](../dev-workflow.md): the Discuss and Plan limit steps of §8 weren't re-run on 2.1.345 (roadmap row 55). One difference was seen: 2.1.345 refuses a Build's shell write to a settings file in its permission layer ("matches a deny rule for Edit"), before the sandbox is asked; on 2.1.341 the sandbox refused it. The write failed either way (EF5).
 
 ## To verify
 
@@ -147,11 +172,11 @@ Still open after M0, each scheduled in the roadmap. M2's verdicts (2026-12-10, [
 
 - Added in M3 (2026-12-10, [live-session checklist][live] §9.1–§9.2): does a thread opened from Codex's Command Center keep `lokkit_ro`? → M3, row 34. **Verified:** `/status` showed `Permissions: Profile lokkit_ro (never)` (M11). Can an agent's shell write Lokkit's store? Claude **Verified** denied (M4, L1). For Codex, its sandbox with `lokkit_ro` denies the write (L2), but no Codex agent issued the call (M7, L2).
 
-- Added by the M4a plan (2026-12-10), each probed live with Lokkit's exact Build launch before the Build loop is built. → M4a
-  - Does a first message passed as the prompt argument start a turn, on start and on resume, in both CLIs?
-  - Do M0's Build limits hold for a worktree under `~/.lokkit/worktrees`: writes succeed in the worktree and temp, and fail in the main checkout, a sibling worktree, the home folder and the worktree's git data?
-  - Are writes to `.claude/settings.json`, `.claude/settings.local.json` and `.codex/rules` inside the worktree denied, by shell and by the edit tools? If one succeeds, does its entry take effect in the same session?
-  - Is a Build launch refused while such a file holds a risky entry?
+- Added by the M4a plan (2026-12-10), each probed live with Lokkit's exact Build launch before the Build loop was built ([live-session checklist][live] §10.1, 2026-12-10), then again in the app (§10.2, 2026-12-11). → M4a
+  - Does a first message passed as the prompt argument start a turn, on start and on resume, in both CLIs? **Verified** (row 48; §10.1 B1; §10.2 A1, A4, S1, S2a, S3).
+  - Do M0's Build limits hold for a worktree under `~/.lokkit/worktrees`: writes succeed in the worktree and temp, and fail in the main checkout, a sibling worktree, the home folder and the worktree's git data? **Verified** for both CLIs (row 49; §10.1 B2, B3), and in the app for Claude Code (§10.2 A6, L1). Codex's Build agent declined the in-app probes (EF2).
+  - Are writes to `.claude/settings.json`, `.claude/settings.local.json` and `.codex/rules` inside the worktree denied, by shell and by the edit tools? If one succeeds, does its entry take effect in the same session? **Verified** denied for Claude Code, and for Codex's `.codex/rules`. **Failed** for Codex on the two Claude files, which it wrote (row 50; §10.1 B4). Nothing took effect in that session, since Codex doesn't read them, and Lokkit never commits them (BF2; §10.2 R5, R6).
+  - Is a Build launch refused while such a file holds a risky entry? **Verified** for both CLIs (§10.1 B5).
 
 If a check fails, record the new mechanism in a superseding ADR. The invariants don't change.
 
@@ -180,6 +205,7 @@ Code:
 - `src/app/main/policy.ts`
 - `src/app/main/sessions.ts`
 - `src/app/main/main.ts` (M3: the relay's command and socket)
+- `src/app/main/git.ts` (M4a: agent settings files stay out of Build commits)
 
 ## Consequences
 
@@ -203,6 +229,8 @@ Code:
 - Bad/risk: `codex_tui.set_thread_title` still runs, renaming the session's own thread, and any other server-less tools can't be listed (F11).
 - Bad/risk (M2, 2026-12-10): Codex's agent-spawning tools stay available in Discuss and Plan, and only the sandbox limits the agents they start ([ADR-0013](ADR-0013-codex-agent-tools-limited-by-sandbox.md)).
 - Bad/risk (M2, 2026-12-10): Claude Code can offer a tool outside `--tools`. On 2.1.341 it offered `EndConversation`, which ends the chat and writes nothing (row 28).
+- Bad/risk (M4a, 2026-12-11): a Codex Build can change `.claude/settings.json` and `.claude/settings.local.json` in its own worktree. Lokkit doesn't commit them and checks them before a Claude Code launch there, but nothing stops the write itself (BF2).
+- Bad/risk (M4a, 2026-12-11): Codex's Build agent declines probe commands, so Codex's limits are checked by probing its launch directly, not from inside a Build (EF2; [traps](../traps.md)).
 - Bad/risk: flag names and behaviour change between versions. For example, Codex 0.175.0 changed `/status` and deprecated `-c`. Lokkit warns on unverified versions, and the user re-checks.
 
 ## Read when

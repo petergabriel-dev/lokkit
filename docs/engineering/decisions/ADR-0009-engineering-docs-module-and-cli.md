@@ -16,10 +16,10 @@ readWhen: changing docs init, check or update; the ADR index or pointer blocks; 
   - Lokkit rebuilds the ADR index and the `AGENTS.md`/`CLAUDE.md` pointer blocks when it prepares each task's review, so they're part of the diff the user reviews. What Lokkit then commits is set by [ADR-0005](ADR-0005-lokkit-commits-after-per-task-review.md).
   - It rebuilds them again after merges.
   - A merge that conflicts only in generated files is resolved by rebuilding them. When other files also conflict, the user resolves those, then Lokkit rebuilds.
-  - *Amended (M4a, 2026-12-10):* there's no per-task review any more ([ADR-0016](ADR-0016-builds-run-straight-through-review-at-merge.md)). Lokkit rebuilds the generated files when it commits each task at the agent's done signal, so they're in that task's commit and in the branch the user reviews at merge. After a merge it rebuilds them in the main checkout and, if anything changed, commits only those generated files on the base branch (assistant default, accepted with the M4a plan). In M4a every conflicting merge is refused; resolving generated-file conflicts by rebuilding stays in M6.
+  - *Amended (M4a, 2026-12-10):* there's no per-task review any more ([ADR-0016](ADR-0016-builds-run-straight-through-review-at-merge.md)). Lokkit rebuilds the generated files when it commits each task at the agent's done signal, so they're in that task's commit and in the branch the user reviews at merge. After a merge it rebuilds them in the main checkout and, if anything changed, commits only those generated files on the base branch (assistant default, accepted with the M4a plan). In M4a every conflicting merge is refused; resolving generated-file conflicts by rebuilding stays in M6. *2026-12-11:* the user accepted this as a known limit and moved its design to M4b (roadmap row 56). The rebuild at each commit and after a merge is covered by unit tests only ("generated docs files are in the task's commit" and "the post-merge docs commit touches only generated files" in `src/app/main/builds.test.ts`): the live check's fixture has no docs manifest, so nothing was rebuilt there.
 - **Check:**
   - It runs at each task's review and on demand, shows warnings in the review panel, and never blocks a commit.
-  - *Amended (M4a, 2026-12-10):* it runs when the merge review is opened, on the Build's worktree, and its findings show in the review. It never blocks a commit or a merge.
+  - *Amended (M4a, 2026-12-10):* it runs when the merge review is opened, on the Build's worktree, and its findings show in the review. It never blocks a commit or a merge. **Verified** (2026-12-11; [live-session checklist](../../checklists/live-sessions.md), §10.2): the review showed the check's one error (R1), and the Build merged with it showing (R3).
   - **It never writes** (user, 2026-12-09). Every write, pointer-block repair included, goes through update.
   - **Errors:**
     - `id`, `title`, `status` and `date` present; `status` one of Proposed, Active, Superseded or Deprecated; `id` matching `ADR-NNNN`, with four or more digits as `pi-docs` accepts ([ADR-0010](ADR-0010-pi-docs-compatible-format.md)); no duplicate IDs.
@@ -48,7 +48,7 @@ Milestones are in the [roadmap](../../roadmap.md).
 
 - A live Claude Code run of the CLI under its sandbox. **Verified in M0** with a stub CLI (row 10; CDb8, CBb2). In Build, Claude needs the `Bash` rule from [ADR-0003](ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md) to run it (F6).
 - Sandbox tests in both agents: a Discuss or Plan agent's `lokkit docs update` fails to write to the project, and its read-only check runs. **Verified in M0** for both CLIs (row 10; CDb8, XD7, 2.4b XR6, §1 row 10). A Build agent's `update` writes inside its worktree (CBb2, XB5) ([M0 checklist](../../../spike/m0/CHECKLIST.md)).
-- Merge tests: two worktrees adding different ADR numbers merge cleanly after the rebuild; two adding the same number trigger the check error and the merge warning. A scratch-repository test already showed that both cases conflict only in the index (`docs/interview-engineering-docs.md`, Assumption 2a: verified). → M6
+- Merge tests: two worktrees adding different ADR numbers merge cleanly after the rebuild; two adding the same number trigger the check error and the merge warning. A scratch-repository test already showed that both cases conflict only in the index (`docs/interview-engineering-docs.md`, Assumption 2a: verified). → M6. *M4a (2026-12-11):* not built. Until then two Builds that each add an ADR conflict at merge and the second is refused; the design moved to M4b (roadmap row 56).
 
 ## Why
 
@@ -80,6 +80,8 @@ Code:
 - `src/docs/format.ts`: the format as pure functions.
 - `src/docs/docs.ts`: init, update and check on a repository.
 - `src/cli/lokkit.ts`: the `lokkit docs` CLI.
+- `src/app/main/builds.ts` (M4a): rebuilds the generated files before each Build commit and after a merge, and runs check for the review.
+- `src/app/main/tools.ts` (M3): the `docs_check` tool.
 
 ## Consequences
 

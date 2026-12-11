@@ -55,7 +55,7 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
   - The user found that hooks "slow down and limit discussing and planning".
 - **Plan tools:** Lokkit's MCP server gives agents the plan tools: save and read a plan, tick a task, request a Build.
   - *M3 (2026-12-10):* ten tools: check, save, list, read, clear and restore plans, compare two plans, run the docs check, and add and read notes ([ADR-0006](engineering/decisions/ADR-0006-plans-tracker-and-mcp-plan-tools.md)). An agent can't tick a task: it signals the task done, and Lokkit ticks after your review ([invariant 1](engineering/invariants.md)). That signal and requesting a Build come with M4.
-  - *M4a (planned 2026-12-10):* five more tools: request a Build, read the Build's plan and tracker, signal a task done, signal follow-up changes done, and flag that the agent needs you. A done signal makes Lokkit commit and tick the task on the Build branch, with no wait for a review ([ADR-0016](engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md)).
+  - *M4a (built and checked live, 2026-12-11):* five more tools: request a Build, read the Build's plan and tracker, signal a task done, signal follow-up changes done, and flag that the agent needs you. A done signal makes Lokkit commit and tick the task on the Build branch, with no wait for a review ([ADR-0016](engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md)).
 - **Skills:**
   - Claude loads them through `--plugin-dir`.
   - Codex loads them through the user-level skills location, unless the spike finds a better route.
@@ -224,6 +224,13 @@ Each item is scheduled in the [roadmap](roadmap.md).
 - **Your own MCP servers:** should Lokkit's sessions offer an opt-in allowlist of them (row 43, M5)?
 - **Packaging the relay:** keep Electron's RunAsNode fuse on, or give the relay its own runtime (row 45, M6)?
 - **Run 1's findings** F1–F10 ([live-session checklist](checklists/live-sessions.md), §9.2) were settled on 2026-12-10. F1, F3–F5 and F7–F9 are fixed and re-checked in §9.4 (F4 by unit tests only), and F6 is recorded in the traps. Two stay open: keeping keys typed during Switch to Plan (F2, roadmap row 47, M4b) and the terminal's light-mode colours (F10, row 44, M5).
+
+**Added in M4a (2026-12-11):** the core Build loop is built and was checked live ([roadmap](roadmap.md), M4a Result; [live-session checklist](checklists/live-sessions.md), §10.1–§10.2). It is on the branch `m4a-core-build-loop`, not merged or pushed. Open from that check, all in the roadmap:
+
+- **A Build's state is cut off in narrow layouts,** and the Plans pane says "Building" for a Build that is ready or paused (rows 51 and 54, M4b).
+- **Codex in a Build** has no live evidence yet for a refused task id, "Needs you" or daemon clean-up, because its Build agent declined the probes (row 52, M4b).
+- **Claude Code 2.1.345** is now the verified version by your decision; the Discuss and Plan limit steps haven't been re-run on it (row 55).
+- **Two Builds that each add an ADR** conflict at merge, a limit you accepted for now (row 56; design in M4b).
 
 **Accepted with the 2026-12-08 approval:**
 

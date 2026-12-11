@@ -34,6 +34,16 @@ readWhen: changing Build approval, worktrees, branches, merging or parallel Buil
   - After a merge, Lokkit rebuilds the generated docs files ([ADR-0009](ADR-0009-engineering-docs-module-and-cli.md)) and removes the worktree and the branch.
 - **One Build per plan at a time.** Approving sets the plan to active; merging sets it to completed.
 
+**Verified in M4a (2026-12-11;** [live-session checklist](../../checklists/live-sessions.md), §10.2, run with Claude Code 2.1.345 and Codex 0.175.0**):**
+
+- The worktree's place and the branch name, and two Builds side by side in their own worktrees (A1, A4).
+- Which CLI: a planner's request without a name, with the other CLI's name, and with its own (Q1–Q4); the confirmation showed the CLI (A1, A4, Q4).
+- The setup command: saved only after its confirmation (U1, U2); it ran with `LOKKIT_PROJECT` (A1); a failing one warned and didn't stop the Build (Q4, R7). The fixture stayed clean, so the command is only in app data (After). Roadmap row 23.
+- Pause and resume: Stop Build, closing the thread and quitting (S1, S2a, S3).
+- Discard, after its confirmation: the worktree and branch were gone and the plan was a draft again (D1).
+- Merge: a fast-forward (R3); a merge commit after the base moved (R6); a conflict refused with its file (R7); a dirty main checkout refused (R4); a worktree with uncommitted changes refused (R1). After each merge the worktree and branch were gone.
+- Not run live: a main checkout on another branch, a detached HEAD, a setup command that runs past its time limit, and the docs rebuild after a merge (the fixture has no docs manifest). Unit tests in `src/app/main/builds.test.ts` cover them.
+
 ## Why
 
 - The one-writer-per-project rule existed because every agent shared one checkout. Separate worktrees remove that risk. The user: "Yes, I agree with the one per worktree" (`docs/interview-own-t3-code.md`, Working decisions).
@@ -49,10 +59,17 @@ Docs:
 - `docs/engineering/architecture.md`
 - `docs/engineering/invariants.md`
 - `docs/Overview.md`
+- `docs/engineering/dev-workflow.md`
+- `docs/checklists/live-sessions.md`
 
 Code:
 
-- None yet.
+- `src/app/main/builds.ts` (M4a: worktree, branch, setup command, merge, discard)
+- `src/app/main/git.ts` (M4a)
+- `src/app/main/actions.ts` (M4a: approve, merge and discard behind confirmations)
+- `src/app/main/policy.ts` (M4a: `worktreesRoot`, `checkWorktree`)
+- `src/app/main/store.ts` (M4a: Build records and the setup command)
+- `src/app/renderer/SetupCommandDialog.tsx`
 
 ## Consequences
 

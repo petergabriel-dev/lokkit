@@ -157,7 +157,7 @@ test("a Claude session starts with the Discuss prompt, takes input, and ends wit
 	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
-	assert.deepEqual(result.session, { id, cli: "claude", mode: "discuss", version: "9.9.9", expectedVersion: "2.1.341" });
+	assert.deepEqual(result.session, { id, cli: "claude", mode: "discuss", version: "9.9.9", expectedVersion: "2.1.345" });
 	await waitFor(id, /START [0-9a-f-]{36}/);
 	await waitFor(id, /PROMPT DISCUSS-PROMPT/);
 	const pid = Number((await waitFor(id, /PID (\d+)/))[1]);
