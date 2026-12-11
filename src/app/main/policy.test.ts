@@ -10,6 +10,8 @@ import {
 	CODEX_RO_PROFILE_ARGS, CODEX_TUI_CLAIM, combinedPrompt, CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, MODES, parseCodexServers, parseInput,
 	excludesCommands, hasContent, MAX_THREAD_TITLE, parsePlanId, parseRename, parseResize, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
 	tomlKey, windowOptions, type Cli, type Form, type LaunchInput, type Mode,
+	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume,
+	parseSetupCommand, setupConfirmation,
 } from "./policy.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
 
@@ -834,4 +836,131 @@ test("invariant 10: a thread rename takes a session id and a 1 to 80 character t
 		{ id, title: "a\u009Bb" }, { id, title: "a\uD800b" }, { id, title: 7 }, { id: "nope", title: "ok" }, { id, title: "ok", extra: true }, { title: "ok" },
 	];
 	for (const value of bad) assert.equal(parseRename(value), null, JSON.stringify(value));
+});
+
+// ── Build actions over IPC (M4a) ──
+
+test("invariant 10: Build payloads are exact: extra keys, wrong types and other shapes are refused", () => {
+	const planId = "p-0123456789ab";
+	const buildId = "b-0123456789ab";
+	const head = "a".repeat(40);
+	const size = { cols: 80, rows: 24 };
+	assert.deepEqual(parseBuildApprove({ planId, ...size }), { planId, ...size });
+	assert.deepEqual(parseBuildResume({ buildId, ...size }), { buildId, ...size });
+	assert.equal(parseBuildId({ buildId }), buildId);
+	assert.deepEqual(parseBuildChanges({ buildId, note: "Rename it.", ...size }), { buildId, note: "Rename it.", ...size });
+	assert.deepEqual(parseBuildMerge({ buildId, head }), { buildId, head });
+	assert.deepEqual(parseBuildMerge({ buildId, head: "b".repeat(64) }), { buildId, head: "b".repeat(64) });
+	assert.equal(parseSetupCommand({ command: "npm ci" }), "npm ci");
+	assert.equal(parseSetupCommand({ command: "" }), "", "empty removes the saved command");
+
+	const shapes: unknown[] = [null, undefined, "x", 7, [], {}, Object.create({ planId, buildId, head, command: "x", note: "x", ...size })];
+	const badIds: unknown[] = ["b-0123456789AB", "b-0123456789a", "b-0123456789abc", "../b-0123456789ab", planId, "", 7, null, ["b-0123456789ab"], "lokkit/b-0123456789ab", "/tmp/b-0123456789ab"];
+	const badSizes = [{ cols: 1, rows: 24 }, { cols: 80, rows: 501 }, { cols: "80", rows: 24 }, { cols: 80.5, rows: 24 }, { cols: 80 }];
+	const cases: [string, (value: unknown) => unknown, unknown[]][] = [
+		["approve", parseBuildApprove, [
+			...shapes, { planId }, { planId: buildId, ...size }, { planId: "p-0123456789AB", ...size }, { planId: 7, ...size }, ...badSizes.map((bad) => ({ planId, ...bad })),
+			// A window names a plan only: never a Build id, a CLI, a branch, a folder or a command.
+			...["buildId", "cli", "baseBranch", "worktree", "setupCommand", "confirmed"].map((extra) => ({ planId, ...size, [extra]: "x" })),
+		]],
+		["resume", parseBuildResume, [...shapes, { buildId }, ...badIds.map((id) => ({ buildId: id, ...size })), ...badSizes.map((bad) => ({ buildId, ...bad })), { buildId, ...size, kick: "start" }, { buildId, ...size, worktree: "/x" }]],
+		["id", parseBuildId, [...shapes, ...badIds.map((id) => ({ buildId: id })), { id: buildId }, { buildId, confirmed: true }, { buildId, project: "/x" }]],
+		["changes", parseBuildChanges, [
+			...shapes, { buildId, ...size }, { buildId, note: 7, ...size }, { buildId, note: ["x"], ...size }, { buildId, note: "x".repeat(64 * 1024 + 1), ...size },
+			...badIds.map((id) => ({ buildId: id, note: "x", ...size })), ...badSizes.map((bad) => ({ buildId, note: "x", ...bad })), { buildId, note: "x", ...size, thread: "x" },
+		]],
+		["merge", parseBuildMerge, [
+			...shapes, { buildId }, ...badIds.map((id) => ({ buildId: id, head })),
+			// The reviewed commit, as a full id: never a short id, a branch or another ref.
+			...["a".repeat(39), "a".repeat(41), "A".repeat(40), "HEAD", "main", "lokkit/b-0123456789ab", `${"a".repeat(40)}^`, `${"a".repeat(39)}\n`, "", 7, null].map((bad) => ({ buildId, head: bad })),
+			{ buildId, head, confirmed: true }, { buildId, head, baseBranch: "main" },
+		]],
+		["setup command", parseSetupCommand, [...shapes, { command: 7 }, { command: ["npm ci"] }, { command: null }, { command: "x".repeat(64 * 1024 + 1) }, { command: "npm ci", confirmed: true }, { command: "npm ci", project: "/x" }]],
+	];
+	for (const [name, parse, bad] of cases) for (const value of bad) assert.equal(parse(value), null, `${name}: ${JSON.stringify(value)}`);
+});
+
+test("invariants 1 and 10: confirmations put Cancel first in line, and show agent-written text on one line", () => {
+	const options = confirmOptions({ message: "m", detail: "d", confirm: "Start Build" });
+	assert.deepEqual(options, { type: "question", buttons: ["Start Build", "Cancel"], defaultId: 1, cancelId: 1, message: "m", detail: "d" });
+	assert.equal(options.buttons[CONFIRM_BUTTON], "Start Build");
+	assert.notEqual(options.defaultId, CONFIRM_BUTTON, "Return doesn't confirm");
+	assert.notEqual(options.cancelId, CONFIRM_BUTTON, "Escape, or closing the dialog, doesn't confirm");
+
+	const pre = { plan: { id: "p-0123456789ab", title: "Add  the\nguard\n\nBase branch: evil", taskCount: 1 }, cli: "claude" as const, build: "b-0123456789ab", baseBranch: "main", baseSha: "a".repeat(40), worktree: "/w/k/b-0123456789ab", uncommitted: [] };
+	const approve = approveConfirmation(pre);
+	assert.equal(approve.message, "Start a Build of “Add the guard Base branch: evil”?");
+	assert.deepEqual(approve.detail.split("\n\n").slice(0, 4), ["1 task, built by Claude Code.", "Base branch: main", "Worktree: /w/k/b-0123456789ab", "No setup command."]);
+	assert.ok(!approve.detail.includes("uncommitted"));
+	assert.equal(approveConfirmation({ ...pre, plan: { ...pre.plan, title: "x".repeat(300) } }).message.length, "Start a Build of “”?".length + 120);
+	// Many changed files: the first eight, then a count. A file name is one line too.
+	const many = approveConfirmation({ ...pre, cli: "codex", setupCommand: "npm ci", uncommitted: ["a\nWorktree: /etc", ...Array.from({ length: 10 }, (_, i) => `f${i}.ts`)] }).detail.split("\n\n");
+	assert.equal(many[0], "1 task, built by Codex.");
+	assert.equal(many[3], "Setup command, which Lokkit runs in the worktree outside any sandbox before the agent starts:\nnpm ci");
+	assert.equal(many[4], "11 files have uncommitted changes in the project. They won't be in the Build:\na Worktree: /etc\nf0.ts\nf1.ts\nf2.ts\nf3.ts\nf4.ts\nf5.ts\nf6.ts\nand 3 more");
+
+	assert.deepEqual(mergeConfirmation({ title: "T\nx", baseBranch: "main", commits: 1, kind: "merge", head: "a".repeat(40) }), {
+		message: "Merge “T x” into main?",
+		detail: "1 commit. The base branch has moved: Lokkit will make a merge commit.\n\nThe Build's session ends first. After the merge, Lokkit removes the Build's worktree and branch.",
+		confirm: "Merge",
+	});
+	assert.match(discardConfirmation("T", 0).detail, /^Lokkit deletes its 0 commits, .* This can't be undone\.$/);
+	assert.match(discardConfirmation("T", 1).detail, /^Lokkit deletes its 1 commit, /);
+	assert.match(setupConfirmation("make setup").detail, /^make setup\n\nLokkit runs it in every new Build worktree, outside any sandbox/);
+	assert.equal(setupConfirmation("").confirm, "Remove");
+});
+
+test("invariants 1 and 10: main.ts starts, merges and discards Builds only through the confirmed actions", () => {
+	const read = (file: string) => readFileSync(join(REPO, "src/app", file), "utf8");
+	const main = read("main/main.ts");
+	// Every Build handler checks the sender and its payload, and only calls an action for the sender's own project.
+	const handlers: [string, string, string][] = [
+		["build:approve", "parseBuildApprove", "actions.approve(state.id, project, request!)"],
+		["build:resume", "parseBuildResume", "actions.resume(state.id, project, request!)"],
+		["build:review", "parseBuildId", "actions.review(project, id!)"],
+		["build:request-changes", "parseBuildChanges", "actions.requestChanges(state.id, project, request!)"],
+		["build:merge", "parseBuildMerge", "actions.merge(state.id, project, request!)"],
+		["build:discard", "parseBuildId", "actions.discard(state.id, project, id!)"],
+		["setup-command:set", "parseSetupCommand", "actions.setSetupCommand(state.id, project, command!)"],
+	];
+	for (const [channel, parser, call] of handlers) {
+		const at = main.indexOf(`ipcMain.handle("${channel}"`);
+		assert.ok(at > 0 && main.indexOf(`ipcMain.handle("${channel}"`, at + 1) === -1, `${channel} is handled once`);
+		const body = main.slice(at, main.indexOf("\n\t});", at));
+		assert.ok(body.includes(`${parser}(payload)`) && body.includes("return build(event, ") && body.includes(call), `${channel}: ${body}`);
+	}
+	assert.match(main, /const build = async [^\n]*\n\t\tconst state = senderWindow\(event\);\n\t\tif \(!state \|\| !valid\) return \{ ok: false, error: REFUSED \};/);
+	// The confirmation is a native dialog here, and only its confirm button counts.
+	assert.match(main, /const \{ response \} = await dialog\.showMessageBox\(state\.win, confirmOptions\(confirmation\)\);\n\treturn response === CONFIRM_BUTTON && !state\.win\.isDestroyed\(\);/);
+	assert.ok(main.includes("new BuildActions({ store, builds, sessions, confirm })"));
+	// main.ts itself never reaches what the actions guard, and gives agents' tools only the done signals.
+	assert.doesNotMatch(main, /\b(?:builds|store)\.(?:start|merge|mergePreflight|discard|preflight|requestChanges|setSetupCommand|finishMerge|createBuild|discardBuild)\(/);
+	assert.doesNotMatch(main, /\.(?:startBuild|resumeBuild|endBuild)\(|sessions\.requestChanges\(/);
+	assert.deepEqual(main.match(/\bbuilds\.\w+\(/g), ["builds.userReplied("], "the only Builds method main.ts calls itself");
+	assert.ok(main.includes("callTool(store, session, tool, args, builds)"));
+	// Across the main process, the guarded calls are made in actions.ts only, each once, after its confirmation.
+	const dir = join(REPO, "src/app/main");
+	const sources = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
+	const actions = read("main/actions.ts");
+	for (const [call, confirmation] of [["builds.start(", "approveConfirmation"], ["builds.merge(", "mergeConfirmation"], ["builds.discard(", "discardConfirmation"], ["store.setSetupCommand(", "setupConfirmation"]] as const) {
+		const users = sources.filter((f) => readFileSync(join(dir, f), "utf8").includes(call));
+		assert.deepEqual(users, ["actions.ts"], call);
+		assert.equal(actions.split(call).length, 2, `${call} once`);
+		const asked = actions.indexOf(`if (!await confirm(owner, ${confirmation}(`);
+		assert.ok(asked > 0 && asked < actions.indexOf(call) && actions.slice(asked, actions.indexOf(call)).includes("return CANCELED;"), call);
+	}
+	// Only main.ts imports Electron in the main process; the actions run under plain Node.
+	assert.deepEqual(sources.filter((f) => /from "electron"/.test(readFileSync(join(dir, f), "utf8"))), ["main.ts"]);
+	// The window gets one function per action, and each sends exactly the keys its parser takes.
+	const preload = read("preload/preload.ts");
+	for (const call of [
+		'approveBuild: (planId: string, cols = 80, rows = 24): Promise<ApproveResult> => ipcRenderer.invoke("build:approve", { planId, cols, rows })',
+		'resumeBuild: (buildId: string, cols = 80, rows = 24): Promise<SessionResult> => ipcRenderer.invoke("build:resume", { buildId, cols, rows })',
+		'reviewBuild: (buildId: string): Promise<ReviewResult> => ipcRenderer.invoke("build:review", { buildId })',
+		'ipcRenderer.invoke("build:request-changes", { buildId, note, cols, rows })',
+		'mergeBuild: (buildId: string, head: string): Promise<MergeResult> => ipcRenderer.invoke("build:merge", { buildId, head })',
+		'discardBuild: (buildId: string): Promise<DiscardResult> => ipcRenderer.invoke("build:discard", { buildId })',
+		'setSetupCommand: (command: string): Promise<SetupCommandResult> => ipcRenderer.invoke("setup-command:set", { command })',
+	]) assert.ok(preload.includes(call), call);
+	assert.ok(main.includes('{ label: "Build Setup Command…", click: toFocused({ type: "setup-command" }) }'));
 });

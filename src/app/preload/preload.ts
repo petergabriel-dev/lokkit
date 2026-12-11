@@ -4,7 +4,8 @@
 // available here).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
-	Cli, DiffResult, MenuCommand, Mode, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo, ProjectStateView, SessionResult, ThreadResult,
+	ApproveResult, ChangesResult, Cli, DiffResult, DiscardResult, MenuCommand, MergeResult, Mode, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo, ProjectStateView,
+	ReviewResult, SessionResult, SetupCommandResult, ThreadResult,
 } from "../main/policy.ts";
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
@@ -51,8 +52,23 @@ const api = {
 	clearPlan: (id: string): Promise<PlanChangeResult> => ipcRenderer.invoke("plan:clear", { id }),
 	restorePlan: (id: string): Promise<PlanChangeResult> => ipcRenderer.invoke("plan:restore", { id }),
 	renameThread: (id: string, title: string): Promise<ThreadResult> => ipcRenderer.invoke("thread:rename", { id, title }),
-	/** Resumes a saved thread of this project in a new terminal. */
+	/** Resumes a saved thread of this project in a new terminal. A Build's thread resumes its Build. */
 	resumeThread: (id: string, cols = 80, rows = 24): Promise<SessionResult> => ipcRenderer.invoke("thread:resume", { id, cols, rows }),
+	/** Asks to build a saved plan. Main shows what will start in a native dialog; nothing starts unless the user confirms there. */
+	approveBuild: (planId: string, cols = 80, rows = 24): Promise<ApproveResult> => ipcRenderer.invoke("build:approve", { planId, cols, rows }),
+	/** Opens a paused Build's session again, in its worktree. */
+	resumeBuild: (buildId: string, cols = 80, rows = 24): Promise<SessionResult> => ipcRenderer.invoke("build:resume", { buildId, cols, rows }),
+	/** The Build's branch as it is now: commits, diffs, warnings, and whether it can merge. */
+	reviewBuild: (buildId: string): Promise<ReviewResult> => ipcRenderer.invoke("build:review", { buildId }),
+	/** Sends the Build back to its agent with a note. A running session of the Build ends and starts again. */
+	requestBuildChanges: (buildId: string, note: string, cols = 80, rows = 24): Promise<ChangesResult> =>
+		ipcRenderer.invoke("build:request-changes", { buildId, note, cols, rows }),
+	/** Merges the commit the review showed (`head`), after main's native confirmation. */
+	mergeBuild: (buildId: string, head: string): Promise<MergeResult> => ipcRenderer.invoke("build:merge", { buildId, head }),
+	/** Deletes the Build's worktree and branch, after main's native confirmation. */
+	discardBuild: (buildId: string): Promise<DiscardResult> => ipcRenderer.invoke("build:discard", { buildId }),
+	/** Saves the command run in every new Build worktree, or removes it when empty, after main's native confirmation. */
+	setSetupCommand: (command: string): Promise<SetupCommandResult> => ipcRenderer.invoke("setup-command:set", { command }),
 	/** Calls back now with the current state, then on every change. */
 	onAccessibility: (callback: (enabled: boolean) => void): (() => void) => {
 		callback(accessibility);

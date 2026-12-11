@@ -1,0 +1,161 @@
+// The user's Build actions: approve, resume, review, request changes, merge, discard, and saving the
+// setup command. `main.ts` calls them from its IPC handlers, always for the sender window's own
+// project. No Electron here, so tests drive every path with a fake confirmation.
+//
+// Invariants 1 and 10: starting, merging and discarding a Build, and saving the setup command, each
+// happen only after `confirm` resolves true. `main.ts` answers it from a native dialog whose text is
+// built in policy.ts from this process's own data. Nothing else in the app calls Builds.start, merge
+// or discard, or Store.setSetupCommand (a test checks). Every answer is a result: nothing throws.
+import type { Builds } from "./builds.ts";
+import {
+	approveConfirmation, discardConfirmation, mergeConfirmation, setupConfirmation,
+	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DiscardResult, type MergeResult, type ReviewResult, type SessionResult, type SetupCommandResult,
+} from "./policy.ts";
+import type { BuildTarget, Sessions } from "./sessions.ts";
+import { MAX_SETUP_COMMAND, StoreError, type BuildRecord, type Store } from "./store.ts";
+
+export interface ActionsOptions {
+	store: Store;
+	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "merge" | "discard">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild">;
+	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
+	confirm(owner: number, confirmation: Confirmation): Promise<boolean>;
+}
+
+const CANCELED = { ok: false, error: "Canceled.", canceled: true } as const;
+const CHANGED = "The project changed while the confirmation was open, so nothing was started. Approve the plan again.";
+
+export class BuildActions {
+	readonly #o: ActionsOptions;
+
+	constructor(options: ActionsOptions) {
+		this.#o = options;
+	}
+
+	/**
+	 * Approve: the confirmation shows what Lokkit read just before it, and the Build starts only if
+	 * that still holds afterwards. An agent's request_build, or a branch switch in a terminal, while
+	 * the dialog is open can't change what the user agreed to.
+	 */
+	approve(owner: number, project: string, { planId, cols, rows }: { planId: string; cols: number; rows: number }): Promise<ApproveResult> {
+		return answer<ApproveResult>(async () => {
+			const { builds, sessions, confirm } = this.#o;
+			const shown = await builds.preflight(project, planId);
+			if (!shown.ok) return shown;
+			if (!await confirm(owner, approveConfirmation(shown.preflight))) return CANCELED;
+			const now = await builds.preflight(project, planId);
+			if (!now.ok) return now;
+			const [a, b] = [shown.preflight, now.preflight];
+			if (a.cli !== b.cli || a.baseBranch !== b.baseBranch || a.baseSha !== b.baseSha || a.setupCommand !== b.setupCommand || a.plan.title !== b.plan.title || a.plan.taskCount !== b.plan.taskCount) {
+				return { ok: false, error: CHANGED };
+			}
+			// The id the confirmation's worktree path was made from.
+			const started = await builds.start(project, planId, a.build);
+			if (!started.ok) return started;
+			const session = await sessions.startBuild(owner, project, this.#target(project, started.build.id).target, "start", cols, rows);
+			return { ok: true, build: started.build.id, session };
+		});
+	}
+
+	/** Opens a paused Build's session again. No confirmation: the user approved this Build, and it gets nothing more. */
+	resume(owner: number, project: string, { buildId, cols, rows }: { buildId: string; cols: number; rows: number }): Promise<SessionResult> {
+		return answer<SessionResult>(() => {
+			const { build, target } = this.#target(project, buildId);
+			return this.#o.sessions.resumeBuild(owner, project, target, build.pendingChange ? "changes" : "resume", cols, rows);
+		});
+	}
+
+	review(project: string, buildId: string): Promise<ReviewResult> {
+		return answer<ReviewResult>(() => this.#o.builds.review(project, buildId));
+	}
+
+	/** Stores the user's note, then ends the Build's running session and relaunches it to make the changes. */
+	requestChanges(owner: number, project: string, { buildId, note, cols, rows }: { buildId: string; note: string; cols: number; rows: number }): Promise<ChangesResult> {
+		return answer<ChangesResult>(async () => {
+			const marked = await this.#o.builds.requestChanges(project, buildId, note);
+			if (!marked.ok) return marked;
+			return { ok: true, session: await this.#o.sessions.requestChanges(owner, project, this.#target(project, buildId).target, cols, rows) };
+		});
+	}
+
+	/** Merge: of the commit the review showed, after the confirmation, with the Build's session ended first. */
+	merge(owner: number, project: string, { buildId, head }: { buildId: string; head: string }): Promise<MergeResult> {
+		return answer<MergeResult>(async () => {
+			const { builds, sessions, confirm } = this.#o;
+			const shown = await builds.mergePreflight(project, buildId, head);
+			if (!shown.ok) return shown;
+			if (!await confirm(owner, mergeConfirmation(shown.preflight))) return CANCELED;
+			// One writer per worktree (invariant 5): the agent is gone before Lokkit merges and removes it.
+			await sessions.endBuild(this.#build(project, buildId).thread);
+			// Checked again inside: the Build must still be the one reviewed, and still mergeable.
+			const merged = await builds.merge(project, buildId, head);
+			if (!merged.ok) return merged;
+			return { ok: true, kind: merged.kind, commit: merged.commit, warnings: merged.warnings };
+		});
+	}
+
+	discard(owner: number, project: string, buildId: string): Promise<DiscardResult> {
+		return answer<DiscardResult>(async () => {
+			const { store, builds, sessions, confirm } = this.#o;
+			const build = this.#build(project, buildId);
+			if (build.status !== "active") return { ok: false, error: `Build ${build.id} is ${build.status}, so there's nothing to discard.` };
+			const title = store.snapshot(project).plans.find((plan) => plan.id === build.plan)?.title ?? build.plan;
+			if (!await confirm(owner, discardConfirmation(title, build.ticks.length + build.followUps.length))) return CANCELED;
+			await sessions.endBuild(build.thread);
+			const discarded = await builds.discard(project, buildId);
+			return discarded.ok ? { ok: true } : discarded;
+		});
+	}
+
+	/** Saves the project's setup command, or removes it when `command` is empty. It runs outside any sandbox, so the user confirms the exact text. */
+	setSetupCommand(owner: number, project: string, command: string): Promise<SetupCommandResult> {
+		return answer<SetupCommandResult>(async () => {
+			const { store, confirm } = this.#o;
+			const clean = command.trim();
+			// The store's rule, checked before the dialog: its text must be the one line that would be saved.
+			if (clean.length > MAX_SETUP_COMMAND || /[\u0000-\u001F\u007F]/.test(clean) || !clean.isWellFormed()) {
+				return { ok: false, error: `A setup command is one line of at most ${MAX_SETUP_COMMAND} characters.` };
+			}
+			const current = store.snapshot(project).setupCommand;
+			if ((current ?? "") === clean) return { ok: true, ...(current !== undefined ? { setupCommand: current } : {}) };
+			if (!await confirm(owner, setupConfirmation(clean))) return CANCELED;
+			const saved = store.setSetupCommand(project, clean);
+			return { ok: true, ...(saved !== undefined ? { setupCommand: saved } : {}) };
+		});
+	}
+
+	/** A Build of this project, from the store. Another project's id isn't here. */
+	#build(project: string, buildId: string): BuildRecord {
+		const build = this.#o.store.snapshot(project).builds.find((b) => b.id === buildId);
+		if (!build) throw new StoreError(`There's no Build ${JSON.stringify(buildId)} in this project.`);
+		return build;
+	}
+
+	/** What a session needs to run an active Build: all of it from the store's records. */
+	#target(project: string, buildId: string): { build: BuildRecord; target: BuildTarget } {
+		const state = this.#o.store.snapshot(project);
+		const build = this.#build(project, buildId);
+		if (build.status !== "active") throw new StoreError(`Build ${build.id} is ${build.status}, so it has no session to open.`);
+		const thread = state.threads.find((t) => t.id === build.thread);
+		return {
+			build,
+			target: {
+				id: build.id, thread: build.thread, cli: build.cli, worktree: build.worktree,
+				otherWorktrees: state.builds.filter((b) => b.status === "active" && b.id !== build.id).map((b) => b.worktree),
+				createdAt: thread?.createdAt ?? build.createdAt,
+				...(thread?.claudeSessionId ? { claudeSessionId: thread.claudeSessionId } : {}),
+				...(thread?.codexThreadId ? { codexThreadId: thread.codexThreadId } : {}),
+			},
+		};
+	}
+}
+
+/** Turns anything thrown into a refusal, so an action always answers. */
+async function answer<R extends ActionResult<object> | SessionResult>(work: () => Promise<R> | R): Promise<R> {
+	try {
+		return await work();
+	} catch (error) {
+		const text = error instanceof Error ? error.message : String(error);
+		return { ok: false, error: error instanceof StoreError ? text : `Lokkit couldn't do that: ${text}` } as R;
+	}
+}

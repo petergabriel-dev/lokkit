@@ -435,6 +435,11 @@ export class Sessions {
 		return this.#sessions.size;
 	}
 
+	/** Whether the session with this id has a running process. */
+	live(id: string): boolean {
+		return this.#sessions.get(id)?.pty !== undefined;
+	}
+
 	/**
 	 * The session whose running process was given `token`, or undefined. The channel asks only when
 	 * that process calls one of Lokkit's tools.

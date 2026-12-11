@@ -5,6 +5,7 @@
 // the app's own page, carry a valid payload, and touch only its own window's sessions (invariant 10).
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import inspector from "node:inspector";
+import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import buildPrompt from "../prompts/build.md?raw";
@@ -12,11 +13,16 @@ import discussPrompt from "../prompts/discuss.md?raw";
 import planTemplate from "../prompts/plan-template.md?raw";
 import planBase from "../prompts/plan.md?raw";
 import {
-	checkProject, combinedPrompt, EMPTY_PROJECT_STATE, isAllowedNavigation, parseInput, parsePlanId, parseRename, parseResize, parseSessionId, parseStartRequest, planPrompt, windowOptions,
-	type Cli, type DiffResult, type MenuCommand, type Mode, type OpenProjectResult, type PlanChangeResult, type PlanResult, type ProjectInfo, type ProjectStateView,
-	type SessionResult, type StoreResult, type ThreadResult,
+	checkProject, combinedPrompt, CONFIRM_BUTTON, confirmOptions, EMPTY_PROJECT_STATE, isAllowedNavigation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge,
+	parseBuildResume, parseInput, parsePlanId, parseRename, parseResize, parseSessionId, parseSetupCommand, parseStartRequest, planPrompt, windowOptions, worktreesRoot,
+	type ApproveResult, type ChangesResult, type Cli, type Confirmation, type DiffResult, type DiscardResult, type MenuCommand, type MergeResult, type OpenProjectResult,
+	type PlanChangeResult, type PlanResult, type ProjectInfo, type ProjectStateView, type ReviewResult, type SessionResult, type SetupCommandResult, type StartMode as Mode,
+	type StoreResult, type ThreadResult,
 } from "./policy.ts";
+import { BuildActions } from "./actions.ts";
+import { Builds } from "./builds.ts";
 import { Channel } from "./channel.ts";
+import { Git } from "./git.ts";
 import { diffPlans } from "./plans.ts";
 import { Sessions, type TokenSession } from "./sessions.ts";
 import { buildViews, Store, StoreError, type Orphan } from "./store.ts";
@@ -30,6 +36,8 @@ const RELAY = join(import.meta.dirname, "mcp.js");
 const USER_DATA = app.getPath("userData");
 // Lokkit's only listener: a Unix socket in a 0700 folder (invariant 7).
 const SOCKET = join(USER_DATA, "run", "mcp.sock");
+// Build worktrees live outside app data and outside every project (ADR-0004).
+const WORKTREES = worktreesRoot(homedir());
 
 const NEW_SESSION_ITEMS: readonly { label: string; cli: Cli; mode: Mode; accelerator?: string }[] = [
 	{ label: "Claude Code · Discuss", cli: "claude", mode: "discuss", accelerator: "CmdOrCtrl+T" },
@@ -67,18 +75,37 @@ const sessions = new Sessions({
 				console.error(`lokkit: couldn't save a thread: ${error instanceof Error ? error.message : String(error)}`);
 			}
 		},
+		// A paused Build shows as paused in its project's window: nothing saved changed, so main pushes the state.
+		buildEnded: (_owner, project) => pushState(project),
+		// The user answered a Build that was waiting for them. The store writes only if a marker was set.
+		buildInput: (_owner, project, build) => void builds.userReplied(project, build),
 	},
 	mcp: { command: process.execPath, args: [RELAY], socket: SOCKET },
+	worktrees: { root: WORKTREES },
 });
 
 // Saved plans, threads and notes. Only this process writes them; agents reach them only through the
 // MCP tools, each acting for the session its token was issued to (invariant 1). Every change is
 // pushed to the windows showing that project: one message, no polling.
-const store = new Store(join(USER_DATA, "projects"), {
-	onChange: (project) => {
-		for (const state of windows.values()) if (state.project?.path === project) send(state.id, "state:changed", projectState(project));
-	},
-});
+const store = new Store(join(USER_DATA, "projects"), { onChange: pushState });
+
+function pushState(project: string): void {
+	for (const state of windows.values()) if (state.project?.path === project) send(state.id, "state:changed", projectState(project));
+}
+
+// Builds: worktrees, commits at the agents' done signals, review and merge. Agents reach only the
+// done signals, through their tools. Starting, merging and discarding go through `actions`, each
+// behind a native confirmation in this process (invariants 1 and 10).
+const builds = new Builds({ store, git: new Git(process.env), env: process.env, root: WORKTREES });
+const actions = new BuildActions({ store, builds, sessions, confirm });
+
+/** A native dialog on the owner's window. True only when the user picks the confirm button. */
+async function confirm(owner: number, confirmation: Confirmation): Promise<boolean> {
+	const state = windows.get(owner);
+	if (!state || state.win.isDestroyed()) return false;
+	const { response } = await dialog.showMessageBox(state.win, confirmOptions(confirmation));
+	return response === CONFIRM_BUTTON && !state.win.isDestroyed();
+}
 
 /** A project's saved state for its window, or the reason it can't be read. */
 function projectState(project: string | undefined): ProjectStateView {
@@ -86,7 +113,9 @@ function projectState(project: string | undefined): ProjectStateView {
 	try {
 		const state = store.snapshot(project);
 		const { threads, plans, notes, setupCommand } = state;
-		return { threads, plans, notes, builds: buildViews(state), ...(setupCommand !== undefined ? { setupCommand } : {}) };
+		// Whether a Build's session is running is the one thing here that isn't saved state.
+		const builds = buildViews(state).map((build) => ({ ...build, live: sessions.live(build.thread) }));
+		return { threads, plans, notes, builds, ...(setupCommand !== undefined ? { setupCommand } : {}) };
 	} catch (error) {
 		return { ...EMPTY_PROJECT_STATE, error: errorText(error) };
 	}
@@ -97,7 +126,7 @@ function errorText(error: unknown): string {
 }
 const channel = new Channel<TokenSession>({
 	session: (token) => sessions.byToken(token),
-	call: (session, tool, args) => callTool(store, session, tool, args),
+	call: (session, tool, args) => callTool(store, session, tool, args, builds),
 	thread: (session, id) => sessions.codexThread(session.id, id),
 });
 
@@ -179,6 +208,7 @@ function setAppMenu(): void {
 					})),
 				},
 				{ type: "separator" },
+				{ label: "Build Setup Command…", click: toFocused({ type: "setup-command" }) },
 				{ label: "Re-link Moved Project…", click: () => {
 					const win = BrowserWindow.getFocusedWindow();
 					const state = win ? windows.get(win.id) : undefined;
@@ -383,9 +413,61 @@ function registerIpc(): void {
 		}
 		if (!thread) return { ok: false, error: "That thread isn't saved in this project." };
 		// A Build's thread opens through its Build, in its worktree, never as a Discuss or Plan session.
-		if (thread.mode === "build") return { ok: false, error: "Lokkit can't open a Build's thread from here yet." };
-		return sessions.resume(state.id, state.project.path, { ...thread, mode: thread.mode }, request.cols, request.rows);
+		if (thread.mode === "build") {
+			if (thread.build === undefined) return { ok: false, error: "That thread has no Build." };
+			return actions.resume(state.id, state.project.path, { buildId: thread.build, cols: request.cols, rows: request.rows });
+		}
+		return sessions.resume(state.id, state.project.path, thread, request.cols, request.rows);
 	}));
+
+	// Builds: always the sender window's own project, and only its Builds. `actions` asks the user in
+	// a native dialog before it starts, merges or discards one, or saves the setup command.
+	const build = async <R extends { ok: boolean }>(event: IpcMainInvokeEvent, valid: boolean, work: (state: WindowState, project: string) => Promise<R>): Promise<R | { ok: false; error: string }> => {
+		const state = senderWindow(event);
+		if (!state || !valid) return { ok: false, error: REFUSED };
+		if (!state.project) return { ok: false, error: "Open a project first." };
+		try {
+			return await work(state, state.project.path);
+		} catch (error) {
+			console.error(error);
+			return { ok: false, error: `Something went wrong: ${errorText(error)}` };
+		}
+	};
+
+	ipcMain.handle("build:approve", (event, payload: unknown): Promise<ApproveResult> => {
+		const request = parseBuildApprove(payload);
+		return build(event, request !== null, (state, project) => actions.approve(state.id, project, request!));
+	});
+
+	ipcMain.handle("build:resume", (event, payload: unknown): Promise<SessionResult> => {
+		const request = parseBuildResume(payload);
+		return build(event, request !== null, (state, project) => actions.resume(state.id, project, request!));
+	});
+
+	ipcMain.handle("build:review", (event, payload: unknown): Promise<ReviewResult> => {
+		const id = parseBuildId(payload);
+		return build(event, id !== null, (_state, project) => actions.review(project, id!));
+	});
+
+	ipcMain.handle("build:request-changes", (event, payload: unknown): Promise<ChangesResult> => {
+		const request = parseBuildChanges(payload);
+		return build(event, request !== null, (state, project) => actions.requestChanges(state.id, project, request!));
+	});
+
+	ipcMain.handle("build:merge", (event, payload: unknown): Promise<MergeResult> => {
+		const request = parseBuildMerge(payload);
+		return build(event, request !== null, (state, project) => actions.merge(state.id, project, request!));
+	});
+
+	ipcMain.handle("build:discard", (event, payload: unknown): Promise<DiscardResult> => {
+		const id = parseBuildId(payload);
+		return build(event, id !== null, (state, project) => actions.discard(state.id, project, id!));
+	});
+
+	ipcMain.handle("setup-command:set", (event, payload: unknown): Promise<SetupCommandResult> => {
+		const command = parseSetupCommand(payload);
+		return build(event, command !== null, (state, project) => actions.setSetupCommand(state.id, project, command!));
+	});
 }
 
 function start(): void {

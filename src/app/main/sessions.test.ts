@@ -915,7 +915,9 @@ test("a Build session's tagged daemon ends on close, and the app hears that the 
 	t.after(() => { if (alive(orphan)) process.kill(orphan, "SIGKILL"); });
 	for (const deadline = Date.now() + 2000; await parentOf(orphan) !== 1 && Date.now() < deadline;) await pause(20);
 	assert.equal(await parentOf(orphan), 1, "the test process really is an orphan");
+	assert.equal(sessions.live(build.thread), true);
 	await sessions.close(1, build.thread);
+	assert.equal(sessions.live(build.thread), false, "the Build shows as paused");
 	for (const deadline = Date.now() + 2000; alive(orphan) && Date.now() < deadline;) await pause(20);
 	assert.equal(alive(orphan), false, "the orphan is gone");
 	assert.deepEqual(ended, [{ owner: 1, project: PROJECT, build: build.id }], "sent for a closed session too");

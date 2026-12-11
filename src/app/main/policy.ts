@@ -8,6 +8,7 @@ import { realpathSync, statSync } from "node:fs";
 import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, sep } from "node:path";
+import type { BuildReview, MergePreflight, StartPreflight } from "./builds.ts";
 import type { PlanTask, SectionDiff } from "./plans.ts";
 import type { NoteRecord, PlanRecord, ThreadRecord } from "./store.ts";
 
@@ -686,7 +687,8 @@ export type MenuCommand =
 	| { type: "toggle-threads" }
 	| { type: "toggle-plans" }
 	| { type: "focus-threads" }
-	| { type: "focus-plans" };
+	| { type: "focus-plans" }
+	| { type: "setup-command" };
 
 /** A window's project state, sent on request and pushed after every change. `error` when it can't be read. */
 export interface ProjectStateView {
@@ -716,6 +718,8 @@ export interface BuildView {
 	needsUser?: { reason: string; at: string };
 	pendingChange?: { note: string; at: string };
 	setup?: { exit: number | null; timedOut: boolean; tail: string };
+	/** Its session is running in a window. The main process sets it: only it knows the sessions. */
+	live?: boolean;
 }
 
 export const EMPTY_PROJECT_STATE: Readonly<ProjectStateView> = { threads: [], plans: [], notes: [], builds: [] };
@@ -727,6 +731,94 @@ export type PlanResult = StoreResult<{ plan: PlanRecord; text: string; tasks: Pl
 export type DiffResult = StoreResult<{ base: PlanRecord; plan: PlanRecord; sections: SectionDiff[] }>;
 export type PlanChangeResult = StoreResult<{ plan: PlanRecord }>;
 export type ThreadResult = StoreResult<{ thread: ThreadRecord }>;
+
+/** What a Build action answers. `canceled` when the user chose Cancel in its confirmation; `files` names what blocks a merge. */
+export type ActionResult<T> = ({ ok: true } & T) | { ok: false; error: string; canceled?: true; files?: string[] };
+/** The Build is started even when its session couldn't launch: `session` then carries why, and Resume tries again. */
+export type ApproveResult = ActionResult<{ build: string; session: SessionResult }>;
+export type ReviewResult = ActionResult<{ review: BuildReview }>;
+export type ChangesResult = ActionResult<{ session: SessionResult }>;
+export type MergeResult = ActionResult<{ kind: "ff" | "merge"; commit: string; warnings: string[] }>;
+export type DiscardResult = ActionResult<object>;
+export type SetupCommandResult = ActionResult<{ setupCommand?: string }>;
+
+// ── Confirmations ──
+// Starting, merging and discarding a Build, and saving the setup command, each take a native dialog
+// in the main process (invariants 1 and 10). Its text is built here, from the main process's own
+// data: never from anything a window sent, except the setup command the user is being asked about.
+
+export interface Confirmation {
+	message: string;
+	detail: string;
+	/** The confirm button's label. */
+	confirm: string;
+}
+
+/** The index of the confirm button in confirmOptions. Any other answer, or a closed dialog, is a cancel. */
+export const CONFIRM_BUTTON = 0;
+
+/** Options for Electron's showMessageBox: Cancel is the default and the Escape button. */
+export function confirmOptions({ message, detail, confirm }: Confirmation): { type: "question"; buttons: string[]; defaultId: number; cancelId: number; message: string; detail: string } {
+	return { type: "question", buttons: [confirm, "Cancel"], defaultId: 1, cancelId: 1, message, detail };
+}
+
+const CLI_NAMES: Readonly<Record<Cli, string>> = { claude: "Claude Code", codex: "Codex" };
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** Agent-written text on one line of a dialog, so it can't pass for a line of Lokkit's own. */
+const shown = (text: string, max = 120) => {
+	const line = text.replace(/\s+/g, " ").trim();
+	return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+const SHOWN_FILES = 8;
+
+export function approveConfirmation(pre: StartPreflight): Confirmation {
+	const files = pre.uncommitted;
+	return {
+		message: `Start a Build of “${shown(pre.plan.title)}”?`,
+		detail: [
+			`${count(pre.plan.taskCount, "task")}, built by ${CLI_NAMES[pre.cli]}.`,
+			`Base branch: ${pre.baseBranch}`,
+			`Worktree: ${pre.worktree}`,
+			pre.setupCommand === undefined
+				? "No setup command."
+				: `Setup command, which Lokkit runs in the worktree outside any sandbox before the agent starts:\n${pre.setupCommand}`,
+			...(files.length
+				? [`${count(files.length, "file has", "files have")} uncommitted changes in the project. They won't be in the Build:\n${files.slice(0, SHOWN_FILES).map((f) => shown(f)).join("\n")}${files.length > SHOWN_FILES ? `\nand ${files.length - SHOWN_FILES} more` : ""}`]
+				: []),
+			`The agent works through the tasks without stopping, and Lokkit commits each one on a branch of its own. Nothing reaches ${pre.baseBranch} until you review the Build and merge it.`,
+		].join("\n\n"),
+		confirm: "Start Build",
+	};
+}
+
+export function mergeConfirmation(pre: MergePreflight): Confirmation {
+	return {
+		message: `Merge “${shown(pre.title)}” into ${pre.baseBranch}?`,
+		detail: [
+			`${count(pre.commits, "commit")}. ${pre.kind === "ff" ? "Fast-forward." : "The base branch has moved: Lokkit will make a merge commit."}`,
+			"The Build's session ends first. After the merge, Lokkit removes the Build's worktree and branch.",
+		].join("\n\n"),
+		confirm: "Merge",
+	};
+}
+
+export function discardConfirmation(title: string, commits: number): Confirmation {
+	return {
+		message: `Discard the Build of “${shown(title)}”?`,
+		detail: `Lokkit deletes its ${count(commits, "commit")}, its worktree with anything uncommitted in it, and its branch. The plan becomes a draft again. This can't be undone.`,
+		confirm: "Discard Build",
+	};
+}
+
+/** `command` as the store will save it: trimmed, and empty to remove the saved one. */
+export function setupConfirmation(command: string): Confirmation {
+	if (!command) return { message: "Remove the setup command?", detail: "New Builds will start without one.", confirm: "Remove" };
+	return {
+		message: "Save this setup command?",
+		detail: `${command}\n\nLokkit runs it in every new Build worktree, outside any sandbox, before the agent starts.`,
+		confirm: "Save",
+	};
+}
 
 export const MAX_THREAD_TITLE = 80;
 const PLAN_ID = /^p-[0-9a-f]{12}$/;
@@ -782,6 +874,49 @@ export function parseRename(value: unknown): { id: string; title: string } | nul
 	const title = r.title.replace(/\s+/g, " ").trim();
 	if (!title || title.length > MAX_THREAD_TITLE || /[\u0000-\u001F\u007F-\u009F]/.test(title) || !title.isWellFormed()) return null;
 	return { id: r.id, title };
+}
+
+const isBuildId = (value: unknown): value is string => typeof value === "string" && BUILD_ID.test(value);
+const isText = (value: unknown): value is string => typeof value === "string" && Buffer.byteLength(value, "utf8") <= MAX_INPUT_BYTES;
+
+/** `build:approve`. The window names a plan only: the Build's id, branch and folder are Lokkit's to choose. */
+export function parseBuildApprove(value: unknown): { planId: string; cols: number; rows: number } | null {
+	const r = record(value, ["planId", "cols", "rows"]);
+	if (!r || typeof r.planId !== "string" || !PLAN_ID.test(r.planId) || !isSize(r.cols, 1000) || !isSize(r.rows, 500)) return null;
+	return { planId: r.planId, cols: r.cols, rows: r.rows };
+}
+
+/** `build:resume`. */
+export function parseBuildResume(value: unknown): { buildId: string; cols: number; rows: number } | null {
+	const r = record(value, ["buildId", "cols", "rows"]);
+	if (!r || !isBuildId(r.buildId) || !isSize(r.cols, 1000) || !isSize(r.rows, 500)) return null;
+	return { buildId: r.buildId, cols: r.cols, rows: r.rows };
+}
+
+/** `{ buildId }`: `build:review` and `build:discard`. */
+export function parseBuildId(value: unknown): string | null {
+	const r = record(value, ["buildId"]);
+	return r && isBuildId(r.buildId) ? r.buildId : null;
+}
+
+/** `build:request-changes`. The store checks the note's length and content, and says what's wrong with it. */
+export function parseBuildChanges(value: unknown): { buildId: string; note: string; cols: number; rows: number } | null {
+	const r = record(value, ["buildId", "note", "cols", "rows"]);
+	if (!r || !isBuildId(r.buildId) || !isText(r.note) || !isSize(r.cols, 1000) || !isSize(r.rows, 500)) return null;
+	return { buildId: r.buildId, note: r.note, cols: r.cols, rows: r.rows };
+}
+
+/** `build:merge`. `head` is the commit the review showed: a full id, never a branch or another ref. */
+export function parseBuildMerge(value: unknown): { buildId: string; head: string } | null {
+	const r = record(value, ["buildId", "head"]);
+	if (!r || !isBuildId(r.buildId) || typeof r.head !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(r.head)) return null;
+	return { buildId: r.buildId, head: r.head };
+}
+
+/** `setup-command:set`. The store checks the command, and says what's wrong with it; empty removes it. */
+export function parseSetupCommand(value: unknown): string | null {
+	const r = record(value, ["command"]);
+	return r && isText(r.command) ? r.command : null;
 }
 
 /**
