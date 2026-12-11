@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Builds, SETUP_TAIL_BYTES } from "./builds.ts";
+import { applyInit, planInit } from "../../docs/docs.ts";
+import { ALL_DONE, Builds, SETUP_TAIL_BYTES } from "./builds.ts";
 import { Git } from "./git.ts";
 import { worktreesRoot } from "./policy.ts";
 import { projectKey, Store } from "./store.ts";
@@ -18,7 +19,7 @@ const plan = (body = "do it") => `# Plan ${body}\n\n## Section 1 — Non-Functio
 
 // A temp home, a git project with one commit on `main`, fake CLIs, a store with a Codex thread and
 // its saved plan, and Builds whose worktrees root sits in the temp home (so the temp check is off).
-async function fixture(t: TestContext, options: { init?: boolean; setupTimeoutMs?: number } = {}) {
+async function fixture(t: TestContext, options: { init?: boolean; setupTimeoutMs?: number; docs?: boolean; firstTask?: string } = {}) {
 	const base = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-builds-")));
 	t.after(() => rmSync(base, { recursive: true, force: true }));
 	const home = join(base, "home");
@@ -35,12 +36,13 @@ async function fixture(t: TestContext, options: { init?: boolean; setupTimeoutMs
 	if (options.init !== false) {
 		await raw(project, "init", "-q");
 		writeFileSync(join(project, "a.txt"), "one\n");
+		if (options.docs) await applyInit(project, await planInit(project));
 		await raw(project, "add", "-A");
 		await raw(project, "commit", "-q", "-m", "base");
 	}
 	const store = new Store(join(base, "data"), { now: () => new Date("2026-12-11T12:00:00Z") });
 	store.upsertThread(project, { id: THREAD, cli: "codex", mode: "plan", createdAt: "2026-12-11T12:00:00.000Z", lastActiveAt: "2026-12-11T12:00:00.000Z" });
-	const saved = store.savePlan(project, THREAD, plan()).plan;
+	const saved = store.savePlan(project, THREAD, plan(options.firstTask)).plan;
 	const root = worktreesRoot(home);
 	const git = new Git(env);
 	const builds = new Builds({ store, git, env, root, temps: [], ...(options.setupTimeoutMs ? { setupTimeoutMs: options.setupTimeoutMs } : {}) });
@@ -366,4 +368,324 @@ test("invariant 1: builds.ts has no Electron, deletes nothing itself, and no MCP
 	for (const file of ["tools.ts", "channel.ts"]) {
 		assert.ok(!/\.(start|discard|preflight)\(|new Builds\(/.test(readFileSync(join(here, file), "utf8")), `${file} reaches a Build's start or discard`);
 	}
+});
+
+// ── Done signals ──
+
+/** A started Build, its two tasks, and what's on its branch. */
+async function building(t: TestContext, options: Parameters<typeof fixture>[1] = {}) {
+	const fx = await fixture(t, options);
+	const started = await fx.builds.start(fx.project, fx.saved.id);
+	assert.ok(started.ok, JSON.stringify(started));
+	const { build } = started;
+	const [first, second] = fx.store.tracker(fx.project, build.id).tasks;
+	const wt = build.worktree;
+	/** The Build's commits after its base, oldest first: subject and full message. */
+	const log = async () => (await fx.raw(fx.project, "log", "--reverse", "--format=%H%x1f%B%x1e", `${build.baseSha}..${build.branch}`)).split("\x1e").map((entry) => entry.trim()).filter(Boolean)
+		.map((entry) => ({ sha: entry.split("\x1f")[0]!, message: entry.split("\x1f")[1]!.trim() }));
+	const files = async (commit: string) => (await fx.raw(fx.project, "show", "--format=", "--name-only", commit)).split("\n").filter(Boolean).sort();
+	const ticks = () => fx.store.snapshot(fx.project).builds.find((b) => b.id === build.id)!.ticks.map((tick) => tick.commit);
+	const statePath = join(fx.base, "data", projectKey(fx.project), "state.json");
+	return { ...fx, build, first: first!, second: second!, wt, log, files, ticks, statePath };
+}
+
+test("invariant 4: task_done commits the worktree on the Build's branch, ticks the task, and names the next", async (t) => {
+	const fx = await building(t, { firstTask: "Add the `socket` guard,   with a title that runs on well past seventy-two characters to be cut" });
+	const { builds, project, build, first, second, wt } = fx;
+	const main = await fx.raw(project, "rev-parse", "main");
+	writeFileSync(join(wt, "guard.ts"), "export const guard = true;\n");
+	writeFileSync(join(wt, "a.txt"), "changed\n");
+	builds.needsUser(project, build.id, "Which socket?");
+
+	const done = await builds.taskDone(project, build.id, first.id, "  Added the guard\nand its test.  ");
+	assert.ok(done.ok, JSON.stringify(done));
+	assert.deepEqual({ ...done, commit: "" }, { ok: true, commit: "", repeated: false, ready: false, left: [], next: { id: second.id, title: "then more" }, message: `Committed. The next task is ${second.id}: then more` });
+	assert.equal(await fx.raw(project, "rev-parse", build.branch), done.commit);
+	assert.equal(await fx.raw(project, "rev-parse", `${done.commit}^`), build.baseSha);
+	assert.equal(await fx.raw(project, "rev-parse", "main"), main, "the base branch doesn't move");
+	assert.deepEqual(await fx.files(done.commit), ["a.txt", "guard.ts"]);
+	// One line, runs of spaces made one, cut at 72 characters.
+	const subject = "Add the `socket` guard, with a title that runs on well past seventy-two characters to be cut".slice(0, 72).trim();
+	assert.equal(subject, "Add the `socket` guard, with a title that runs on well past seventy-two");
+	assert.deepEqual(await fx.log(), [{ sha: done.commit, message: `${subject}\n\nAdded the guard and its test.\n\nLokkit-Build: ${build.id}\nLokkit-Task: ${first.id}` }]);
+	assert.equal(await fx.raw(project, "log", "-1", "--format=%an <%ae>", done.commit), "Test User <test@example.invalid>");
+	assert.deepEqual(fx.ticks(), [done.commit]);
+	assert.equal(fx.store.snapshot(project).builds[0]!.needsUser, undefined, "the agent moved on, so it no longer waits");
+	assert.equal(await fx.raw(wt, "status", "--porcelain"), "");
+
+	// The last task: the Build is ready for review.
+	const last = await builds.taskDone(project, build.id, second.id);
+	assert.ok(last.ok);
+	assert.deepEqual([last.ready, last.next, last.message], [true, undefined, ALL_DONE]);
+	assert.equal(fx.store.snapshot(project).plans[0]!.status, "active", "nothing is merged or completed by a done signal");
+});
+
+test("invariant 1: wrong and made-up task ids are refused and nothing is committed", async (t) => {
+	const fx = await building(t);
+	const { builds, project, build, first, second, wt } = fx;
+	writeFileSync(join(wt, "work.txt"), "work\n");
+	const refusedAndUnchanged = async (result: Promise<{ ok: boolean; error?: string }>, pattern: RegExp) => {
+		await refused(result, pattern);
+		assert.deepEqual(await fx.log(), []);
+		assert.deepEqual(fx.ticks(), []);
+		assert.equal(await fx.raw(wt, "status", "--porcelain"), "?? work.txt", "the work is still there, unstaged");
+	};
+	const current = new RegExp(`so nothing was committed\\. The current task is ${first.id}: do it`);
+	await refusedAndUnchanged(builds.taskDone(project, build.id, second.id), new RegExp(`"${second.id}" isn't the next task, ${current.source}`));
+	await refusedAndUnchanged(builds.taskDone(project, build.id, "task-0000000000000000"), new RegExp(`isn't a task in this plan, ${current.source}`));
+	for (const made of ["1", "", "do it", first.id.toUpperCase(), `${first.id} `, 7, null, undefined, { id: first.id }]) {
+		await refusedAndUnchanged(builds.taskDone(project, build.id, made as string), current);
+	}
+	await refusedAndUnchanged(builds.taskDone(project, "b-999999999999", first.id), /no Build/);
+	await refusedAndUnchanged(builds.taskDone(project, "../x", first.id), /no Build/);
+	await refusedAndUnchanged(builds.changesDone(project, build.id), new RegExp(`isn't finished.*The current task is ${first.id}: do it`));
+
+	// Once every task is committed there's no task left to signal.
+	assert.ok((await builds.taskDone(project, build.id, first.id)).ok);
+	assert.ok((await builds.taskDone(project, build.id, second.id)).ok);
+	await refused(builds.taskDone(project, build.id, "task-0000000000000000"), /Every task in this Build is already committed/);
+	assert.equal((await fx.log()).length, 2);
+});
+
+test("a repeated signal returns the same commit", async (t) => {
+	const fx = await building(t);
+	const { builds, project, build, first, second, wt } = fx;
+	writeFileSync(join(wt, "one.txt"), "1\n");
+	const done = await builds.taskDone(project, build.id, first.id);
+	assert.ok(done.ok);
+	writeFileSync(join(wt, "two.txt"), "work on the next task, not yet done\n");
+	for (let i = 0; i < 3; i++) {
+		const again = await builds.taskDone(project, build.id, first.id, "a different summary");
+		assert.ok(again.ok);
+		assert.deepEqual([again.commit, again.repeated, again.next?.id], [done.commit, true, second.id]);
+	}
+	assert.deepEqual((await fx.log()).map((c) => c.sha), [done.commit]);
+	assert.deepEqual(fx.ticks(), [done.commit]);
+	assert.equal(await fx.raw(wt, "status", "--porcelain"), "?? two.txt", "a repeat commits nothing of the next task");
+});
+
+test("invariant 5: two overlapping signals give one commit each, in order", async (t) => {
+	const fx = await building(t);
+	const { builds, project, build, first, second, wt } = fx;
+	writeFileSync(join(wt, "one.txt"), "1\n");
+	// Sent together, as a session and its sub-agent might: the second waits for the first.
+	const [a, dup, b, early] = await Promise.all([
+		builds.taskDone(project, build.id, first.id), builds.taskDone(project, build.id, first.id), builds.taskDone(project, build.id, second.id), builds.taskDone(project, build.id, second.id),
+	]);
+	assert.ok(a.ok && dup.ok && b.ok && early.ok, JSON.stringify([a, dup, b, early]));
+	assert.deepEqual([a.repeated, dup.repeated, b.repeated, early.repeated], [false, true, false, true]);
+	assert.equal(dup.commit, a.commit);
+	assert.equal(early.commit, b.commit);
+	assert.notEqual(a.commit, b.commit);
+	assert.deepEqual((await fx.log()).map((c) => c.sha), [a.commit, b.commit], "one commit each, the first task's first");
+	assert.equal(await fx.raw(project, "rev-parse", `${b.commit}^`), a.commit);
+	assert.deepEqual(fx.ticks(), [a.commit, b.commit]);
+	assert.deepEqual(await fx.files(a.commit), ["one.txt"]);
+
+	// Out of order at the same moment: the later task is refused, the current one commits.
+	const other = await building(t);
+	const [late, now] = await Promise.all([other.builds.taskDone(other.project, other.build.id, other.second.id), other.builds.taskDone(other.project, other.build.id, other.first.id)]);
+	assert.equal(late.ok, false);
+	assert.ok(now.ok);
+	assert.equal((await other.log()).length, 1);
+});
+
+test("invariant 4: a branch moved outside Lokkit refuses", async (t) => {
+	const fx = await building(t);
+	const { builds, project, build, first, second, wt } = fx;
+	const done = await builds.taskDone(project, build.id, first.id);
+	assert.ok(done.ok);
+	const moved = /branch was changed outside Lokkit.*Lokkit commits nothing on top of that/;
+	const gitIn = (...args: string[]) => fx.raw(wt, "-c", "commit.gpgsign=false", ...args);
+
+	// A commit someone else made on the Build's branch.
+	writeFileSync(join(wt, "by-hand.txt"), "by hand\n");
+	await gitIn("add", "-A");
+	await gitIn("commit", "-q", "-m", "a commit made by hand");
+	const byHand = await gitIn("rev-parse", "HEAD");
+	writeFileSync(join(wt, "task-two.txt"), "2\n");
+	await refused(builds.taskDone(project, build.id, second.id), moved);
+	await refused(builds.changesDone(project, build.id), moved);
+	assert.equal(await gitIn("rev-parse", "HEAD"), byHand, "nothing was committed on top");
+	assert.deepEqual(fx.ticks(), [done.commit]);
+	assert.equal(await gitIn("status", "--porcelain"), "?? task-two.txt");
+
+	// A hand-made commit that carries Lokkit's trailers for another task or another Build isn't taken as Lokkit's.
+	for (const trailers of [`Lokkit-Build: ${build.id}\nLokkit-Task: ${first.id}`, `Lokkit-Build: b-999999999999\nLokkit-Task: ${second.id}`, `Lokkit-Task: ${second.id}`]) {
+		await gitIn("reset", "-q", "--soft", done.commit);
+		await gitIn("commit", "-q", "-m", `forged\n\n${trailers}`);
+		await refused(builds.taskDone(project, build.id, second.id), moved);
+		assert.deepEqual(fx.ticks(), [done.commit]);
+	}
+	// Two commits on top, even with the right trailers on the last, and a branch moved back.
+	await gitIn("reset", "-q", "--soft", byHand);
+	await gitIn("commit", "-q", "--allow-empty", "-m", `second on top\n\nLokkit-Build: ${build.id}\nLokkit-Task: ${second.id}`);
+	await refused(builds.taskDone(project, build.id, second.id), moved);
+	await gitIn("reset", "-q", "--soft", build.baseSha);
+	await refused(builds.taskDone(project, build.id, second.id), moved);
+	assert.deepEqual(fx.ticks(), [done.commit]);
+
+	// Back where Lokkit left it, the Build goes on.
+	await gitIn("reset", "-q", "--soft", done.commit);
+	const resumed = await builds.taskDone(project, build.id, second.id);
+	assert.ok(resumed.ok, JSON.stringify(resumed));
+	assert.equal(await fx.raw(project, "rev-parse", `${resumed.commit}^`), done.commit);
+});
+
+test("crash repair: a commit Lokkit made but didn't record is ticked first, never made twice", async (t) => {
+	const fx = await building(t);
+	const { builds, project, build, first, second, wt, statePath } = fx;
+	writeFileSync(join(wt, "one.txt"), "1\n");
+	const done = await builds.taskDone(project, build.id, first.id);
+	assert.ok(done.ok);
+	// The app stopped after the commit and before the tick: the state has no tick for it.
+	const forget = (field: "ticks" | "followUps") => {
+		const state = JSON.parse(readFileSync(statePath, "utf8"));
+		state.builds[0][field].pop();
+		writeFileSync(statePath, JSON.stringify(state));
+	};
+	forget("ticks");
+	assert.deepEqual(fx.ticks(), []);
+
+	// The agent, resumed, signals the same task again.
+	writeFileSync(join(wt, "two.txt"), "started on the next task\n");
+	const again = await builds.taskDone(project, build.id, first.id);
+	assert.ok(again.ok, JSON.stringify(again));
+	assert.deepEqual([again.commit, again.repeated, again.next?.id], [done.commit, true, second.id]);
+	assert.deepEqual(fx.ticks(), [done.commit]);
+	assert.deepEqual((await fx.log()).map((c) => c.sha), [done.commit], "no second commit for the task");
+
+	// Or it signals the next task: the lost tick is recorded first, then the next task is committed.
+	forget("ticks");
+	const next = await builds.taskDone(project, build.id, second.id);
+	assert.ok(next.ok, JSON.stringify(next));
+	assert.deepEqual(fx.ticks(), [done.commit, next.commit]);
+	assert.deepEqual(await fx.files(next.commit), ["two.txt"]);
+	assert.equal(next.ready, true);
+
+	// The same for a follow-up commit.
+	writeFileSync(join(wt, "fix.txt"), "fix\n");
+	const change = await builds.changesDone(project, build.id, "Fixed it");
+	assert.ok(change.ok && change.committed);
+	forget("followUps");
+	const after = await builds.changesDone(project, build.id);
+	assert.ok(after.ok, JSON.stringify(after));
+	assert.equal(after.committed, false);
+	assert.deepEqual(fx.store.snapshot(project).builds[0]!.followUps.map((f) => [f.commit, f.summary]), [[change.commit, "Fixed it"]]);
+	assert.equal((await fx.log()).length, 3);
+});
+
+test("generated docs files are in the task's commit", async (t) => {
+	const fx = await building(t, { docs: true });
+	const { builds, project, build, first, second, wt } = fx;
+	const index = "docs/engineering/decisions/README.md";
+	const before = readFileSync(join(wt, index), "utf8");
+	const adr = "docs/engineering/decisions/ADR-0001-first.md";
+	writeFileSync(join(wt, adr), "---\nid: ADR-0001\ntitle: The first decision\nstatus: Active\ndate: 2026-12-11\nreadWhen: always\n---\n\n# ADR-0001\n");
+	const done = await builds.taskDone(project, build.id, first.id);
+	assert.ok(done.ok, JSON.stringify(done));
+	assert.deepEqual(await fx.files(done.commit), [adr, index]);
+	const after = await fx.raw(project, "show", `${done.commit}:${index}`);
+	assert.notEqual(`${after}\n`, before);
+	assert.match(after, /ADR-0001/);
+	assert.equal(await fx.raw(wt, "status", "--porcelain"), "");
+
+	// A docs folder turned into a link that leads out of the worktree: refused, nothing written there, nothing committed.
+	const outside = join(fx.base, "outside");
+	mkdirSync(outside);
+	rmSync(join(wt, "docs/engineering/decisions"), { recursive: true });
+	symlinkSync(outside, join(wt, "docs/engineering/decisions"));
+	await refused(builds.taskDone(project, build.id, second.id), /couldn't update the generated docs.*EOUTSIDE.*Nothing was committed/);
+	assert.deepEqual(readdirSync(outside), []);
+	assert.deepEqual(fx.ticks(), [done.commit]);
+	assert.equal((await fx.log()).length, 1);
+});
+
+test("an empty task still gets a commit, and agent settings files stay out of it", async (t) => {
+	const fx = await building(t);
+	const { builds, project, build, first, second, wt } = fx;
+	const empty = await builds.taskDone(project, build.id, first.id);
+	assert.ok(empty.ok, JSON.stringify(empty));
+	assert.deepEqual(await fx.files(empty.commit), []);
+	assert.notEqual(empty.commit, build.baseSha);
+	assert.deepEqual(fx.ticks(), [empty.commit]);
+
+	// User decision of 2026-12-10 (checklist 10.1, BF2).
+	mkdirSync(join(wt, ".claude"));
+	writeFileSync(join(wt, ".claude", "settings.json"), '{"permissions":{"allow":["Edit"]}}\n');
+	mkdirSync(join(wt, ".codex", "rules"), { recursive: true });
+	writeFileSync(join(wt, ".codex", "rules", "x.rules"), "x\n");
+	writeFileSync(join(wt, "real.txt"), "real work\n");
+	const done = await builds.taskDone(project, build.id, second.id);
+	assert.ok(done.ok);
+	assert.deepEqual([...done.left].sort(), [".claude/settings.json", ".codex/rules/x.rules"]);
+	assert.deepEqual(await fx.files(done.commit), ["real.txt"]);
+	// With only settings files changed, changes_done has nothing to commit.
+	const change = await builds.changesDone(project, build.id);
+	assert.ok(change.ok);
+	assert.deepEqual([change.committed, [...change.left].sort()], [false, [".claude/settings.json", ".codex/rules/x.rules"]]);
+	assert.equal((await fx.log()).length, 2);
+});
+
+test("changes_done waits for every task, commits a follow-up when there are changes, and clears the change request either way", async (t) => {
+	const fx = await building(t);
+	const { builds, project, build, first, second, wt, store } = fx;
+	await builds.taskDone(project, build.id, first.id);
+	await refused(builds.changesDone(project, build.id, "too early"), /isn't finished/);
+	const last = await builds.taskDone(project, build.id, second.id);
+	assert.ok(last.ok);
+
+	// The user asks for changes: the Build isn't ready until the agent signals them done.
+	store.setPendingChange(project, build.id, "Rename it.");
+	const repeat = await builds.taskDone(project, build.id, second.id);
+	assert.ok(repeat.ok);
+	assert.deepEqual([repeat.ready, repeat.message], [false, "Every task is committed. The user's change request is still open: call get_build."]);
+	writeFileSync(join(wt, "renamed.txt"), "renamed\n");
+	builds.needsUser(project, build.id, "Rename to what?");
+	const changed = await builds.changesDone(project, build.id, "Renamed it,\nas asked");
+	assert.ok(changed.ok, JSON.stringify(changed));
+	assert.deepEqual({ ...changed, commit: "" }, { ok: true, committed: true, commit: "", left: [], message: "Committed your changes. Tell the user the Build is ready for review in Lokkit." });
+	assert.equal(await fx.raw(project, "rev-parse", `${changed.commit}^`), last.commit);
+	assert.equal((await fx.log()).at(-1)!.message, `Renamed it, as asked\n\nLokkit-Build: ${build.id}\nLokkit-Change: 1`);
+	const recorded = store.snapshot(project).builds[0]!;
+	assert.deepEqual(recorded.followUps.map((f) => [f.commit, f.summary]), [[changed.commit, "Renamed it, as asked"]]);
+	assert.deepEqual([recorded.pendingChange, recorded.needsUser], [undefined, undefined]);
+	assert.equal(store.tracker(project, build.id).ready, true);
+
+	// Nothing changed: no commit, and the request is cleared all the same.
+	store.setPendingChange(project, build.id, "Never mind.");
+	const nothing = await builds.changesDone(project, build.id);
+	assert.ok(nothing.ok);
+	assert.deepEqual([nothing.committed, nothing.commit, nothing.message], [false, undefined, "Nothing had changed, so there's no new commit. Tell the user the Build is ready for review in Lokkit."]);
+	assert.equal(store.snapshot(project).builds[0]!.pendingChange, undefined);
+	assert.equal((await fx.log()).length, 3);
+	// A second follow-up, with no summary.
+	writeFileSync(join(wt, "more.txt"), "more\n");
+	const more = await builds.changesDone(project, build.id);
+	assert.ok(more.ok && more.committed);
+	assert.equal((await fx.log()).at(-1)!.message, `Changes after review\n\nLokkit-Build: ${build.id}\nLokkit-Change: 2`);
+});
+
+test("needs_user stores a reason of 1 to 200 characters, user_replied clears it, and a finished Build takes no signal", async (t) => {
+	const fx = await building(t);
+	const { builds, project, build, first, store } = fx;
+	for (const bad of ["", "  ", "x".repeat(201), 5, null]) await refused(Promise.resolve(builds.needsUser(project, build.id, bad as string)), /A reason is one line of 1 to 200 characters/);
+	await refused(Promise.resolve(builds.needsUser(project, "b-999999999999", "x")), /no Build/);
+	const waiting = builds.needsUser(project, build.id, "The plan names a table\nthat doesn't exist.");
+	assert.ok(waiting.ok);
+	assert.equal(store.snapshot(project).builds[0]!.needsUser!.reason, "The plan names a table that doesn't exist.");
+	assert.equal((await fx.log()).length, 0, "it commits nothing");
+	assert.ok(builds.userReplied(project, build.id).ok);
+	assert.equal(store.snapshot(project).builds[0]!.needsUser, undefined);
+	assert.ok(builds.userReplied(project, build.id).ok, "clearing twice is fine");
+
+	const done = await builds.taskDone(project, build.id, first.id);
+	assert.ok(done.ok);
+	const discarded = await builds.discard(project, build.id);
+	assert.ok(discarded.ok);
+	await refused(builds.taskDone(project, build.id, fx.second.id), /is discarded; there's nothing left to do in it/);
+	await refused(builds.changesDone(project, build.id), /is discarded/);
+	await refused(Promise.resolve(builds.needsUser(project, build.id, "x")), /is discarded/);
+	const repeat = await builds.taskDone(project, build.id, first.id);
+	assert.ok(repeat.ok && repeat.repeated && repeat.commit === done.commit);
 });

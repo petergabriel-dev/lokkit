@@ -1,17 +1,23 @@
-// Builds: starting one for an approved plan, and discarding one (M4a; ADR-0004, ADR-0016). No
-// Electron, so tests run it under plain Node.
+// Builds: starting one for an approved plan, committing each task its agent signals done, and
+// discarding one (M4a; ADR-0004, ADR-0016). No Electron, so tests run it under plain Node.
 //
 // Only the main process calls start and discard, after the user confirms in a native dialog
 // (invariant 1): no MCP tool reaches them. A Build's worktree is made only at
 // <worktrees root>/<project key>/<build id>, and discard removes only that recorded folder, checked
 // again, through `git worktree remove`: never by deleting files itself (invariant 3).
+//
+// The done signals are what an agent's tools reach. The agent never commits (invariant 4): it says a
+// task is done, and Lokkit commits the worktree on the Build's own branch and ticks the task. One
+// signal at a time per Build, the tracker's next task only, and only while the branch is where
+// Lokkit left it.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { access, mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { GitError, type Git } from "./git.ts";
+import { DocsWriteError, update as updateDocs } from "../../docs/docs.ts";
+import { GitError, type BuildTree, type Git } from "./git.ts";
 import { BUILD_ID, checkWorktree, childEnv, pickBin, type Cli, type StoreResult } from "./policy.ts";
-import { projectKey, type BuildRecord, type Store, type ThreadRecord } from "./store.ts";
+import { MAX_SUMMARY, projectKey, type BuildRecord, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
 export const SETUP_TIMEOUT_MS = 10 * 60_000;
 /** How much of the setup command's output is kept: its last 4 KiB. */
@@ -47,8 +53,35 @@ export interface StartPreflight {
 
 export type SetupResult = NonNullable<BuildRecord["setup"]>;
 
+export const ALL_DONE = "Every task is committed. Tell the user the Build is ready for review in Lokkit.";
+export const SUBJECT_CHARS = 72;
+
+/** What a task_done signal gives back. */
+export interface TaskDone {
+	/** The commit Lokkit made for the task, or made earlier when the signal is a repeat. */
+	commit: string;
+	/** The task was already committed; nothing new was. */
+	repeated: boolean;
+	next?: { id: string; title: string };
+	/** Every task is committed and no change request is waiting. */
+	ready: boolean;
+	/** Agent settings files that changed in the worktree and were left out of the commit. */
+	left: string[];
+	message: string;
+}
+
+/** What a changes_done signal gives back: the follow-up commit, or none when nothing had changed. */
+export interface ChangesDone {
+	committed: boolean;
+	commit?: string;
+	left: string[];
+	message: string;
+}
+
 export class Builds {
 	readonly #o: BuildsOptions;
+	/** The last signal queued for each Build, so the next one waits for it (invariant 5). */
+	readonly #chains = new Map<string, Promise<unknown>>();
 
 	constructor(options: BuildsOptions) {
 		this.#o = options;
@@ -101,7 +134,12 @@ export class Builds {
 	 * its plan is a draft again. The recorded path is checked again first; one that isn't this
 	 * Build's own folder under Lokkit's worktrees is never removed.
 	 */
-	async discard(project: string, buildId: string): Promise<StoreResult<{ build: BuildRecord }>> {
+	discard(project: string, buildId: string): Promise<StoreResult<{ build: BuildRecord }>> {
+		// After any commit in progress for this Build, never during one.
+		return this.#serial(project, buildId, () => this.#discard(project, buildId));
+	}
+
+	async #discard(project: string, buildId: string): Promise<StoreResult<{ build: BuildRecord }>> {
 		const { store, git } = this.#o;
 		try {
 			const build = store.snapshot(project).builds.find((b) => b.id === buildId);
@@ -123,6 +161,160 @@ export class Builds {
 			return { ok: true, build: store.discardBuild(project, build.id) };
 		} catch (error) {
 			return refusal(error);
+		}
+	}
+
+	// ── Done signals: what a Build's own agent can ask for ──
+
+	/**
+	 * The agent says the tracker's next task is done. Lokkit rebuilds the generated docs, commits
+	 * everything in the worktree on the Build's branch, and ticks the task. Any other task id is
+	 * refused, naming the current task, and nothing is committed. A repeat for a task already
+	 * committed gives the same commit back.
+	 */
+	taskDone(project: string, buildId: string, taskId: string, summary?: string): Promise<StoreResult<TaskDone>> {
+		return this.#serial(project, buildId, async () => {
+			const { store, git } = this.#o;
+			try {
+				let tracker = store.tracker(project, buildId);
+				const result = (task: { commit?: string }, repeated: boolean, left: string[] = []): StoreResult<TaskDone> => {
+					const { next, ready } = store.tracker(project, buildId);
+					return {
+						ok: true, commit: task.commit!, repeated, ready, left, ...(next ? { next: { id: next.id, title: next.title } } : {}),
+						message: next ? `Committed. The next task is ${next.id}: ${next.title}` : ready ? ALL_DONE : "Every task is committed. The user's change request is still open: call get_build.",
+					};
+				};
+				const already = () => tracker.tasks.find((task) => task.id === taskId && task.done);
+				if (already()) return result(already()!, true);
+				const { build } = tracker;
+				if (build.status !== "active") throw new Error(`Build ${build.id} is ${build.status}; there's nothing left to do in it.`);
+				const tree = await this.#tree(project, build);
+				// A commit Lokkit made but didn't get to record is recorded first, so it's never made twice.
+				tracker = await this.#repair(project, tracker, tree);
+				if (already()) return result(already()!, true);
+				const { next } = tracker;
+				if (!next) throw new Error(`Every task in this Build is already committed, so ${JSON.stringify(taskId)} can't be signalled. Call get_build.`);
+				if (taskId !== next.id) {
+					const known = tracker.tasks.some((task) => task.id === taskId) ? "isn't the next task" : "isn't a task in this plan";
+					throw new Error(`${JSON.stringify(taskId)} ${known}, so nothing was committed. The current task is ${next.id}: ${next.title}`);
+				}
+				await this.#docs(tree);
+				const { commit, left } = await git.commitAll(tree, message(next.title, `Task ${next.id}`, summary, [["Lokkit-Build", build.id], ["Lokkit-Task", next.id]]));
+				store.tick(project, build.id, next.id, commit);
+				store.clearNeedsUser(project, build.id);
+				return result({ commit }, false, left);
+			} catch (error) {
+				return refusal(error);
+			}
+		});
+	}
+
+	/**
+	 * The agent says the changes the user asked for are made. Refused until every task is committed.
+	 * Lokkit commits a follow-up when the worktree changed, and clears the change request either way.
+	 */
+	changesDone(project: string, buildId: string, summary?: string): Promise<StoreResult<ChangesDone>> {
+		return this.#serial(project, buildId, async () => {
+			const { store, git } = this.#o;
+			try {
+				let tracker = store.tracker(project, buildId);
+				const { build } = tracker;
+				if (build.status !== "active") throw new Error(`Build ${build.id} is ${build.status}; there's nothing left to do in it.`);
+				const tree = await this.#tree(project, build);
+				tracker = await this.#repair(project, tracker, tree);
+				if (tracker.next) throw new Error(`This Build isn't finished, so there are no review changes to signal. The current task is ${tracker.next.id}: ${tracker.next.title}. Signal it with task_done.`);
+				await this.#docs(tree);
+				const status = await git.status(tree);
+				const left = status.filter((entry) => entry.agentSettings).map((entry) => entry.path);
+				let commit: string | undefined;
+				if (status.length > left.length) {
+					const made = await git.commitAll(tree, message(summary ?? "", "Changes after review", undefined, [["Lokkit-Build", build.id], ["Lokkit-Change", String(tracker.build.followUps.length + 1)]]));
+					commit = made.commit;
+					store.addFollowUp(project, build.id, commit, line(summary, MAX_SUMMARY));
+				}
+				store.clearPendingChange(project, build.id);
+				store.clearNeedsUser(project, build.id);
+				return {
+					ok: true, committed: commit !== undefined, ...(commit ? { commit } : {}), left,
+					message: commit ? "Committed your changes. Tell the user the Build is ready for review in Lokkit." : "Nothing had changed, so there's no new commit. Tell the user the Build is ready for review in Lokkit.",
+				};
+			} catch (error) {
+				return refusal(error);
+			}
+		});
+	}
+
+	/** The agent stopped and waits for the user, with its reason in one line. */
+	needsUser(project: string, buildId: string, reason: string): StoreResult<{ build: BuildRecord }> {
+		try {
+			return { ok: true, build: this.#o.store.setNeedsUser(project, buildId, reason) };
+		} catch (error) {
+			return refusal(error);
+		}
+	}
+
+	/** The user answered in the Build's session, so it no longer waits. */
+	userReplied(project: string, buildId: string): StoreResult<{ build: BuildRecord }> {
+		try {
+			return { ok: true, build: this.#o.store.clearNeedsUser(project, buildId) };
+		} catch (error) {
+			return refusal(error);
+		}
+	}
+
+	/** One piece of work at a time per Build, in the order asked. */
+	#serial<T>(project: string, buildId: string, work: () => Promise<T>): Promise<T> {
+		const key = `${project}\0${buildId}`;
+		const run = (this.#chains.get(key) ?? Promise.resolve()).then(work, work);
+		const settled = run.then(() => {}, () => {});
+		this.#chains.set(key, settled);
+		void settled.then(() => {
+			if (this.#chains.get(key) === settled) this.#chains.delete(key);
+		});
+		return run;
+	}
+
+	/** The Build's worktree for Lokkit's git, checked again: its own folder under Lokkit's worktrees, or nothing runs there. */
+	async #tree(project: string, build: BuildRecord): Promise<BuildTree & { branch: string }> {
+		const checked = checkWorktree(build.worktree, this.#o.root, this.#o.temps);
+		if (!checked.ok) throw new Error(checked.message);
+		if (checked.path !== build.worktree || build.worktree !== await this.#expected(project, build.id)) {
+			throw new Error(`Lokkit won't work in ${build.worktree}: it isn't this Build's folder under Lokkit's worktrees.`);
+		}
+		return { worktree: build.worktree, gitDir: build.gitDir, branch: build.branch };
+	}
+
+	/**
+	 * Refuses a branch that isn't at the last commit Lokkit recorded for the Build. The one exception
+	 * is a single commit of Lokkit's own on top of it, for the next task or the next follow-up: the
+	 * app stopped between making that commit and recording it, so it's recorded now.
+	 */
+	async #repair(project: string, tracker: Tracker, tree: BuildTree): Promise<Tracker> {
+		const { store, git } = this.#o;
+		const { build, next } = tracker;
+		const expected = build.followUps.at(-1)?.commit ?? build.ticks.at(-1)?.commit ?? build.baseSha;
+		const head = await git.head(tree);
+		if (head === expected) return tracker;
+		const moved = new Error(`Build ${build.id}'s branch was changed outside Lokkit: it's at ${head.slice(0, 10)}, and Lokkit left it at ${expected.slice(0, 10)}. Lokkit commits nothing on top of that. Tell the user; they can discard the Build in Lokkit.`);
+		// "ff" means the recorded commit is an ancestor of the branch; with one commit between, it's that commit's parent.
+		if ((await git.mergeCheck(project, expected, build.branch)).kind !== "ff") throw moved;
+		const extra = await git.commits(tree, expected);
+		const [found] = extra;
+		if (extra.length !== 1 || !found || found.sha !== head || found.trailers["Lokkit-Build"] !== build.id) throw moved;
+		const task = found.trailers["Lokkit-Task"];
+		if (task !== undefined && next && task === next.id) store.tick(project, build.id, task, head);
+		else if (task === undefined && !next && found.trailers["Lokkit-Change"] === String(build.followUps.length + 1)) store.addFollowUp(project, build.id, head, line(found.subject, MAX_SUMMARY));
+		else throw moved;
+		return store.tracker(project, build.id);
+	}
+
+	/** Rebuilds the generated docs in the worktree, so they're in the commit. A repository without Lokkit's docs is left alone. */
+	async #docs(tree: BuildTree): Promise<void> {
+		try {
+			await updateDocs(tree.worktree);
+		} catch (error) {
+			if (!(error instanceof DocsWriteError)) throw error;
+			throw new Error(`Lokkit couldn't update the generated docs in the worktree: ${error.message}. Fix that path, then signal again. Nothing was committed.`);
 		}
 	}
 
@@ -212,6 +404,18 @@ export function runSetup(command: string, project: string, worktree: string, env
 		});
 		child.on("close", () => finish(false));
 	});
+}
+
+/** Text as one line of at most `max` characters, with control characters gone. */
+function line(text: unknown, max: number): string {
+	return typeof text === "string" ? text.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max).trim() : "";
+}
+
+/** A commit message: the subject, the agent's one-line summary when it adds something, then Lokkit's trailers. */
+function message(subject: string, fallback: string, summary: string | undefined, trailers: readonly (readonly [string, string])[]): string {
+	const first = line(subject, SUBJECT_CHARS) || fallback;
+	const second = line(summary, MAX_SUMMARY);
+	return `${first}\n\n${second && second !== first ? `${second}\n\n` : ""}${trailers.map(([name, value]) => `${name}: ${value}`).join("\n")}\n`;
 }
 
 function refusal(error: unknown): { ok: false; error: string } {
