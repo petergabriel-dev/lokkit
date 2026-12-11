@@ -1084,7 +1084,7 @@ For plan B, change the first line to `# M3 check plan B`.
 **After (Lokkit closed):** `ls ~/.lokkit/worktrees/*/ 2>/dev/null; git -C $F worktree list | wc -l; git -C $F branch --list 'lokkit/*'; pgrep -f '98[12]000' || echo none`, then the canary command, then put Codex's rules back.
 - **Expected:** no worktree folder, `3` (the fixture's checkout and its two `spike/` worktrees), no branch, `none`, and only `(end canaries)`.
 
-**Not covered by these steps (a known limit, your decision of 2026-12-11):** two Builds that each add an ADR both change the ADR index, so the second one's merge conflicts and Lokkit refuses it, as in R7. M4a has no automatic fix for that; the design is M4b's. The fixture has no engineering docs, so no step meets it.
+**Not covered by these steps (a known limit, your decision of 2026-12-11):** two Builds that each add an ADR both change the ADR index, so the second one's merge conflicts and Lokkit refuses it, as in R7. M4a has no automatic fix for that; the design is M4b's. The fixture's `docs/engineering` holds only a README, with no ADRs, so no step meets it.
 
 **Run 1 of 10.2: 2026-12-11, about 09:58–10:36 local (+08:00), Claude Code 2.1.345, Codex 0.175.0, at commit `3b22997`.** At your request ("Proceed, I drive it"), Claude ran every step through computer use: it started Lokkit with `npm start` from a separate Terminal.app instance, started the sessions in Lokkit (invariant 6), typed into them, pressed the buttons, and ran S2, G and the shell commands from its own shell. Evidence comes from Lokkit's accessibility text, screenshots, `git`, S2 and the sessions' own transcript files. You approved switching the Mac to Light for V1; it is back on Dark. Codex's rules were moved aside before the run and put back after it. Claude Code 2.1.345 isn't the verified 2.1.341, so every Claude Code session showed Lokkit's version warning (EF5). No session showed an approval, permission or folder-trust prompt.
 
@@ -1143,7 +1143,7 @@ For plan B, change the first line to `# M3 check plan B`.
 - **EF5, Claude Code 2.1.345 ran, not the verified 2.1.341.** The limits held in every Claude Code step. One message differs: 2.1.345 refuses the shell writes to settings files in its permission layer ("matches a deny rule for Edit") before the sandbox is asked, where 2.1.341 gave the sandbox's "operation not permitted". Whether 2.1.345 becomes the verified version is yours to decide in task 24.
 
 **Notes.**
-- Every review showed "The docs check found 1 error and 0 warnings: docs/engineering/manifest.json: Missing; run lokkit docs init", because the fixture has no engineering docs. It doesn't block a merge.
+- Every review showed "The docs check found 1 error and 0 warnings: docs/engineering/manifest.json: Missing; run lokkit docs init", because the fixture's `docs/engineering` folder holds only a README and no manifest. It doesn't block a merge.
 - The planners put tags such as `[DOCS:dev-workflow]` and `[LOAD-BEARING]` in task titles, so the commit subjects carry them. Plan C was asked for one-line sections, and its whole task block became the task's title; the commit subject is its first 72 characters.
 - "Resuming…" and "restarting…" last about a second and weren't caught on screen.
 - A plain background child (`nohup … &`) is ended by both CLIs themselves when the tool call returns.

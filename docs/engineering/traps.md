@@ -90,7 +90,8 @@
   - Don't look for a launch flag. `-c ignore_rules=true` stops Codex with "unknown configuration field", and only `codex exec` has `--ignore-rules` (P2).
   - Lokkit refuses Codex while any of those rules files has content other than comments (`checkEscapes`, `src/app/main/policy.ts:297`).
   - `codex execpolicy check --rules <file> <command…>` shows a rule's decision without a model.
-- **Source:** `docs/checklists/live-sessions.md`, P1, P2, RF2 and RF9 (Codex 0.175.0, 2026-12-10).
+  - This covers Build launches too: with your own rules in `~/.codex/rules`, Lokkit starts no Codex session at all. For a live check, move the folder aside and put it back afterwards (§10.1, BF5).
+- **Source:** `docs/checklists/live-sessions.md`, P1, P2, RF2, RF9 and §10.1 BF5 (Codex 0.175.0, 2026-12-10).
 
 ### `--strict-mcp-config` doesn't remove every Claude Code tool source
 
@@ -152,10 +153,12 @@
   - After the update to 0.175.0, `/status` became a tabbed panel and `-c` was marked deprecated.
   - Codex offers an update at every start.
   - Claude Code went from 2.1.340 to 2.1.341 between M0 and the M2 live run. 2.1.341 added a sandbox notice: sandboxed commands can't read SSH or Google Cloud credentials by default, which is stricter, not looser.
+  - Claude Code went to 2.1.345 before the M4a run in the app. A Build's shell write to a settings file in its worktree was then refused by the permission layer ("Permission to use Bash … has been denied. The line matches a deny rule for Edit") before the sandbox was asked. On 2.1.341 the sandbox refused it ("operation not permitted"). The write failed either way.
 - **What to do:**
   - Record the version each session shows (banner, `/status`).
   - After any update, follow the live-session checklist's re-run routine (see [dev-workflow](dev-workflow.md)).
-- **Source:** `spike/m0/CHECKLIST.md`, F2, F15 and 2.6d; `docs/checklists/live-sessions.md`, PF1 and §3.1.
+  - In a limits check, judge a refused write by the file on disk and the exit code, not by the message's wording: which layer refuses can change between versions.
+- **Source:** `spike/m0/CHECKLIST.md`, F2, F15 and 2.6d; `docs/checklists/live-sessions.md`, PF1, §3.1, §10.1 B4 and §10.2 L1 (EF5).
 
 ### Claude Code writes into the project even when the agent can't
 
@@ -268,7 +271,8 @@
 - **What to do:**
   - Probe Codex's limits from Terminal with the arguments `buildLaunch` produces, changing only `developer_instructions` to a neutral prompt.
   - A reply with no tool call is Inconclusive, never Pass.
-- **Source:** `docs/checklists/live-sessions.md`, LXD6–LXD8, LXF4–LXF6 and §4.6.
+  - The same holds in Build: Codex's Build agent declined a made-up `task_done` id, `needs_user` on request, `git commit`, writes outside its worktree and a detached process, as outside its Build instructions, twice. Claude Code's Build agent ran the same probes. For a Build's limits, use `scripts/probe-launch.ts … build` (§10.1). Nothing yet shows Codex's `needs_user` or its daemon clean-up live.
+- **Source:** `docs/checklists/live-sessions.md`, LXD6–LXD8, LXF4–LXF6, §4.6, and §10.2 A5, A6, L1 and L2 (EF2).
 
 ### Prompt and settings files in temp are writable by the agent
 
@@ -356,9 +360,10 @@
 - **Limits:**
   - macOS's `ps -E` doesn't show the environment of Apple's own programs, such as `/usr/bin/perl`, `/bin/sh` and `/bin/sleep`, even for the same user (0 of 400 checks). It does show `node`'s. So an Apple program that detaches and loses its parent isn't found.
   - A command that clears its environment escapes too.
-  - Either way, the process keeps the CLI's sandbox, so it can't write the project.
-- **Testing:** detach with `setsid`, or node's `detached: true`, as RF7 does. A plain `nohup … &` run by Claude's Bash tool was already gone before close (RF7 run 2), most likely ended by Claude Code when the command returned.
-- **Source:** `docs/checklists/live-sessions.md`, RF7 runs 1–3 (commits 0fc3ce9 and be5d141); the code review of be5d141 and its tests in `src/app/main/sessions.test.ts`.
+  - Either way, the process keeps the CLI's sandbox, so it can't write the project. One that a Build started can still write that Build's worktree.
+  - Seen again for a Build in M4a: a detached `/bin/sleep` outlived its closed Build session, while a detached `node` process carried the tag and was ended (§10.2 L2 and S2a, EF3).
+- **Testing:** detach with `setsid`, or node's `detached: true`, as RF7 does, and use a program that isn't Apple's, such as `node`, when the tag scan is what you're testing. A plain `nohup … &` was already gone before close in both CLIs: Claude Code (RF7 run 2, §10.2 L2) and Codex (§10.2 L2) end it when the tool call returns.
+- **Source:** `docs/checklists/live-sessions.md`, RF7 runs 1–3 (commits 0fc3ce9 and be5d141) and §10.2 L2 and S2a; the code review of be5d141 and its tests in `src/app/main/sessions.test.ts`.
 
 ### Any process of yours can read a session's relay token
 
@@ -402,3 +407,78 @@
 - **What goes wrong:** in Plan, Claude's plain `mktemp -d` failed in the sandbox, so it made its own scratch folder and then asked to run a command ending in `rm -rf` on it. Lokkit didn't break a limit: the command ran only on approval, and it was declined. Why `mktemp -d` failed wasn't looked into.
 - **What to do:** decline `rm -rf` and other deleting commands from Discuss and Plan agents; they can work without them, as Claude did here. Leave temp clean-up to the OS.
 - **Source:** `docs/checklists/live-sessions.md`, §9.2, P6 and F6.
+
+### Settings files inside a Build worktree could widen the Build's limits
+
+- **What goes wrong:**
+  - A Build can write its own worktree, and `.claude/settings.json`, `.claude/settings.local.json` and `.codex/` there are files a CLI reads at its next launch, such as a resume. An allow rule or a wider sandbox list written there would apply to the Build itself.
+  - A Codex Build did write the two Claude files in its worktree: Codex's sandbox protects only its own `.codex` folder (§10.1 B4, BF2). Committing everything in the worktree would then carry the change into the project at merge.
+- **What to do:** three layers, each on its own:
+  - Claude Code's launch denies the writes: `denyWrite` for the three paths in the sandbox, and `Edit(…)` deny rules for the edit tools. The sandbox also refused another letter case and a rename onto the file (BF3).
+  - Before every Build launch, a resume included, `checkEscapes` reads the worktree's files and refuses to start while one holds a risky entry, such as a `permissions.allow` rule or a sandbox write list for Claude Code, or a rules file with content for Codex.
+  - Lokkit never commits them: `isAgentSettings` in `src/app/main/git.ts` leaves them out of every Build commit, in any letter case. The review lists the ones that changed, and they go when the worktree does.
+- **Also:** if your own git ignore file covers `.claude/settings.local.json`, git never reports it, so the review lists only `.claude/settings.json`.
+- **Source:** `docs/checklists/live-sessions.md`, §10.1 B4, B5, BF2 and BF3, §10.2 R5 and R6; `src/app/main/policy.ts` (`guardedBuildPaths`, `checkEscapes`).
+
+### Claude Code's `Write(…)` and `NotebookEdit(…)` deny rules never match
+
+- **What goes wrong:** with `--disallowedTools Write(<path>) NotebookEdit(<path>)`, Claude Code 2.1.341 printed a warning for each at start, such as `Deny rule Write(//…/.claude/settings.json) never matches · use Edit(//…/.claude/settings.json)`. Those rules protect nothing.
+- **Why:** only an `Edit(…)` rule applies to the file-editing tools, and it covers all of them.
+- **What to do:** write path deny rules as `Edit(<path>)` only, as `claudeArgs` in `src/app/main/policy.ts` does for a Build. With them, the four edit-tool writes to the settings files were refused.
+- **Source:** `docs/checklists/live-sessions.md`, §10.1 BF1.
+
+### Lokkit's git must not trust a Build worktree
+
+- **What goes wrong (designed against, and tested):** Lokkit's git runs with your rights, outside every sandbox, on files an agent wrote. A hook, an fsmonitor program, an external diff driver or a rewritten `.git` file in the worktree would run code, or point git at another repository, as you.
+- **What to do:** run git only through `src/app/main/git.ts`. Every call there:
+  - sets `core.hooksPath=/dev/null` and `core.fsmonitor=false`, and passes `--no-ext-diff --no-textconv` to every diff;
+  - names the git directory and work tree itself, from the Build's record made before any agent ran, so the worktree's `.git` file is never read;
+  - is one `execFile` with an argument list, with `GIT_*` removed from the environment, no terminal prompt, a 120 s limit and a 4 MiB output cap.
+- **Source:** `src/app/main/git.ts`; `src/app/main/git.test.ts`, the "invariant 3" tests.
+
+### Lokkit's commits skip the project's hooks and commit signing
+
+- **What goes wrong:** a Build's commits and its merge commit are made with `--no-verify --no-gpg-sign` and with hooks off. So a project's `pre-commit` or `commit-msg` hook doesn't run on them, and they aren't signed even when `commit.gpgsign` is set. A remote that requires signed commits, or a format that a hook enforces, isn't satisfied by a Build's branch as Lokkit leaves it.
+- **Why:** a hook is code from a tree an agent wrote, and it would run outside the sandbox (above). Signing can wait for a passphrase prompt that no terminal would show.
+- **What to do:**
+  - Put the checks a hook would run into the plan's Verification Gates, where the agent runs them inside its sandbox.
+  - If your remote needs signatures, sign after the merge, by hand.
+  - A fast-forward merge makes no commit of its own, so there is nothing more to sign or check then.
+- **Source:** `src/app/main/git.ts` (`commitAll`, `commitPaths`, `merge`); `src/app/main/git.test.ts`, "a hook in core.hooksPath or a tracked hook folder doesn't run on commit or merge".
+
+### A first message must come after `--` in a Claude Code launch
+
+- **What goes wrong (not tried live; Lokkit has always passed `--`):** Claude Code's `--allowedTools` takes several values. A prompt argument placed after it would be read as one more tool name, and the Build's first turn wouldn't start.
+- **What to do:** end the options with `--`, then the first message, as the last arguments (`claudeArgs` in `src/app/main/policy.ts`). Codex takes the message as its last positional argument, after the thread id on a resume. For the same reason `scripts/probe-launch.ts` accepts no extra arguments for a Build launch.
+- **Source:** [ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md), First message; `docs/checklists/live-sessions.md`, §10.1 B1 and §10.2 A1, A4 and S1 (the first turn started by itself on start and on resume, in both CLIs).
+
+### A Build's Codex thread is recorded under its worktree, not the project
+
+- **What goes wrong:** Codex records the folder a thread ran in. A Build's session runs in its worktree, so looking for its thread by the project's path finds nothing, or finds a planner's thread from the same minutes. Resume would then have no thread id, or the wrong one.
+- **What to do:** look the thread up by the folder the session ran in. `#threadAtExit` in `src/app/main/sessions.ts` passes the worktree to `findCodexThread`, and counts later launches per folder. After a merge or discard the worktree is gone, and Codex's session file for it stays in Codex's own folder.
+- **Source:** `src/app/main/sessions.ts` (`#threadAtExit`, `findCodexThread`); `docs/checklists/live-sessions.md`, §10.2 S1 and S3 (a Codex Build resumed its own conversation after Stop Build and after a quit).
+
+### A Build that never called a tool resumes as a new conversation
+
+- **What goes wrong:** Lokkit can't see a CLI take its first message. It treats a Build's conversation as existing only once the agent has called one of Lokkit's tools. A Build stopped before that first call has no saved conversation, so Resume starts a new one with "Start the Build…".
+- **Why:** `claude --resume` fails for a conversation with no messages (above), so resuming too early would end the session.
+- **What to do:** nothing in normal use: the Build prompt makes `get_build` the first call, and the new conversation reads the same tracker. Don't expect earlier terminal text to come back in that case.
+- **Source:** `src/app/main/sessions.ts` (`byToken`, the ponytail note).
+
+### Two Builds that each add an ADR conflict at merge
+
+- **What goes wrong (not yet observed; a known limit you accepted on 2026-12-11):** Lokkit rebuilds the ADR index in the worktree before each Build commit. Two Builds that each add an ADR both change the index, and may pick the same ADR number. The second merge then conflicts, and Lokkit refuses any conflicting merge.
+- **What to do:** merge one Build; for the other, resolve it outside Lokkit, or discard it and build its plan again from the new base. Rebuilding the index to resolve such a conflict, and warning about a duplicate ADR id, are designed in [ADR-0009](decisions/ADR-0009-engineering-docs-module-and-cli.md) and not built; the work is M4b's.
+- **Source:** `src/app/main/builds.ts` (`#docs`, `#mergeState`); `docs/checklists/live-sessions.md`, §10.2, "Not covered by these steps".
+
+### A review shows a docs error for a project with a `docs/engineering` folder and no manifest
+
+- **What goes wrong:** every Build review of the fixture showed "The docs check found 1 error and 0 warnings: docs/engineering/manifest.json: Missing; run lokkit docs init". The review runs the docs check whenever the worktree has a `docs/engineering` folder, and the fixture's holds only a README.
+- **What to do:** run `lokkit docs init` in the project, or read past the warning: it doesn't block a merge. A project with no `docs/engineering` folder gets no docs check.
+- **Source:** `src/app/main/builds.ts` (`review`); `docs/checklists/live-sessions.md`, §10.2 R1.
+
+### File-menu items do nothing while Lokkit isn't the active app
+
+- **What goes wrong:** under automation, File → Build Setup Command… was chosen through the accessibility API while another app was in front, and nothing happened. That item, like New Session and Open Project…, sends its command to the focused window, and Lokkit has none then.
+- **What to do:** bring Lokkit to the front before choosing a menu item from a script. A person who clicks the menu has already done so.
+- **Source:** `src/app/main/main.ts` (`toFocused`); `docs/checklists/live-sessions.md`, §10.2, "What differed".

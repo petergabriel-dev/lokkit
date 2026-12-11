@@ -1,6 +1,6 @@
 ## Dev-workflow
 
-The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron app with Discuss and Plan sessions (M2), its MCP relay, saved plans, threads and notes (M3), and the M0 spike.
+The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron app with Discuss and Plan sessions (M2), its MCP relay, saved plans, threads and notes (M3), Builds (M4a), and the M0 spike.
 
 ### Lokkit (`src/`)
 
@@ -8,7 +8,7 @@ The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron 
 - **Setup:** `npm install`.
   - Its `postinstall` script sets the execute bit on node-pty's prebuilt `spawn-helper`, which npm unpacks without it ([traps](traps.md)).
   - No native rebuild is needed: node-pty 1.1.0's N-API prebuilds load under Electron 45 (M2 task 3).
-- **Tests:** `npm test` runs `src/**/*.test.ts`, `test/**/*.test.ts` and the spike's tests. None of them starts an agent or reads Pi.
+- **Tests:** `npm test` runs `src/**/*.test.ts`, `test/**/*.test.ts` and the spike's tests. None of them starts an agent or reads Pi. The Build tests (`git.test.ts`, `builds.test.ts`, `actions.test.ts`) run the real `git` on repositories in temp folders, so `git` must be on PATH.
 - **Typecheck:** `npm run typecheck` (`tsc`, no output files).
 - **Running the CLI from source**, from the folder of the repository you want to work on:
   - `node <path-to-lokkit>/src/cli/lokkit.ts docs <init [--dry-run]|check|update>`;
@@ -40,6 +40,25 @@ The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron 
 - **Read only.** Quit Lokkit before changing anything there. A `state.json` it can't read stops all writes to that project until fixed, and a plan file whose SHA-256 no longer matches is refused when read ([ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md)). To start a project over, quit Lokkit and move its folder aside.
 - **No trace switch.** The relay and main process log nothing per call. The traces used for live check M9 (`LOKKIT_TRACE`, `LOKKIT_MCP_TRACE`) were removed once M9 was answered (854e161). To see what an agent did, read the thread's plans and notes in the pane or in `state.json`.
 
+### Builds (M4a)
+
+- **Where a Build lives:**
+  - its worktree: `~/.lokkit/worktrees/<project key>/<build id>`, with `<project key>` as under Lokkit's state above and `<build id>` as `b-` plus 12 hex characters;
+  - its branch: `lokkit/<build id>`, in the project's own repository;
+  - its record: `builds` in the project's `state.json`, with its base branch and commit, its ticks (one commit per task), follow-up commits, any waiting change request or question, and how the setup command ended.
+- **Reading a project's Builds:** the S2 command in §10.2 of the [live-session checklist](../checklists/live-sessions.md) prints the setup command, each plan's Build request and each Build's status, with no ids. The G command there lists the Build branches and their commits. `git -C <project> worktree list` shows the worktrees git knows.
+- **A paused Build** is an active Build with no running session: Stop Build, closing its thread or window, or quitting. Its worktree and branch stay until you merge or discard it.
+- **Cleaning up a leftover worktree:**
+  - Use Discard Build in Lokkit whenever the Build still has a row. It works when the folder or the branch was already deleted by hand: Lokkit then only makes git forget them.
+  - If Lokkit has no record of it, such as after its state folder was moved aside, quit Lokkit and use git itself: `git -C <project> worktree remove --force <path>`, then `git -C <project> worktree prune` and `git -C <project> branch -D lokkit/<build id>`.
+  - Don't delete a folder under `~/.lokkit/worktrees` with `rm` while its Build is active and you still want its work: the commits are on the branch, but uncommitted work is only in the folder.
+  - An empty `~/.lokkit/worktrees/<project key>/` folder stays after its last Build is merged or discarded. It's harmless.
+- **The setup command:** File → Build Setup Command… saves one line per project in `state.json` (`setupCommand`), never in the project. It runs in each new worktree before the agent starts, outside any sandbox, with `LOKKIT_PROJECT` and `LOKKIT_WORKTREE` set. To see that it ran, have it write a file under `$TMPDIR`, as U1 of §10.2 does.
+- **Commits Lokkit makes** carry the trailers `Lokkit-Build`, and `Lokkit-Task` or `Lokkit-Change`: `git log --format='%h %s%n%(trailers)' main..lokkit/<build id>`.
+- **Probing a Build launch from Terminal:** `node scripts/probe-launch.ts <claude|codex> build <start|resume> <project> <worktree> [--session <uuid>] > "$TMPDIR/probe.sh"`, then `sh "$TMPDIR/probe.sh"`. The worktree must be one of Lokkit's own, under `~/.lokkit/worktrees/<project key>/`; §10.1 of the checklist shows how to make one by hand. A Build launch takes no extra arguments, because its first message is its last argument.
+- **Live checks after changing Build code:** §10.1 for the launch limits and §10.2 for the loop in the app. Ask a Build's own agent only for what its plan needs: Codex's Build agent declines probe commands, so probe Codex's limits with `probe-launch.ts` ([traps](traps.md)).
+- **Driving Lokkit by automation:** File-menu items act on the focused window, so they do nothing while Lokkit isn't the active app. Bring it to the front first.
+
 ### After a Claude Code or Codex update
 
 The session panel warns when an installed CLI's version differs from `EXPECTED_VERSIONS` in `src/app/main/policy.ts` ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md), CLI updates).
@@ -47,7 +66,7 @@ The session panel warns when an installed CLI's version differs from `EXPECTED_V
 1. Follow §8 of the [live-session checklist](../checklists/live-sessions.md): the fixture, the preflight, the updated CLI's steps and the After checks, recorded as a dated run.
 2. Change `EXPECTED_VERSIONS` only after every step passes.
 
-- **Probing Lokkit's exact launch from Terminal:** `scripts/probe-launch.ts` prints a shell script that starts a CLI with `buildLaunch`'s arguments, swapping only the mode prompt for a neutral probe prompt. It asserts that nothing else differs. Usage is in the file's header and in §4.7 of the checklist. You run the script, so you start the session (invariant 6). Put probe rules and settings only in the fixture, then `setup --reset`.
+- **Probing Lokkit's exact launch from Terminal:** `scripts/probe-launch.ts` prints a shell script that starts a CLI with `buildLaunch`'s arguments, swapping only the mode prompt for a neutral probe prompt. It asserts that nothing else differs. Usage is in the file's header and in §4.7 of the checklist; for a Build launch, see Builds above. You run the script, so you start the session (invariant 6). Put probe rules and settings only in the fixture, then `setup --reset`.
 - **Evidence:** quote output verbatim, and leave out:
   - account emails and org names, including inside plugin ids. `/status` shows both, and the session id: record only "logged in: yes" and the model;
   - session and thread ids, including the resume ids the CLIs print on exit;

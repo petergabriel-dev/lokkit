@@ -1,6 +1,6 @@
 ## Conventions
 
-Verified from the code on 2026-12-10: the docs module and CLI (M1), the Electron app (M2), and the MCP relay, store and tools (M3). The M0 spike (`spike/m0/`) came first: it's plain `.mjs` with two-space indents and isn't held to this page.
+Verified from the code on 2026-12-11: the docs module and CLI (M1), the Electron app (M2), the MCP relay, store and tools (M3), and Builds (M4a). The M0 spike (`spike/m0/`) came first: it's plain `.mjs` with two-space indents and isn't held to this page.
 
 ### Language and runtime
 
@@ -28,20 +28,34 @@ Verified from the code on 2026-12-10: the docs module and CLI (M1), the Electron
 - `src/docs/docs.ts`: init, update and check on a repository. The CLI uses it, and the app's main process will ([ADR-0009](decisions/ADR-0009-engineering-docs-module-and-cli.md)).
 - `src/cli/lokkit.ts`: the CLI, a thin layer over `docs.ts`.
 - `src/app/main/`:
-  - `main.ts`: the Electron wiring: windows, the application menu, IPC handlers, opening projects and quitting.
-  - `policy.ts`: every launch flag, prompt choice, IPC payload parser, window setting and the CSP. It imports only `node:fs`, `node:os` and `node:path`: no Electron and no child processes. `policy.test.ts` tests it, and names the invariant each test guards.
+  - `main.ts`: the Electron wiring: windows, the application menu, IPC handlers, native dialogs, opening projects and quitting.
+  - `policy.ts`: every launch flag, prompt choice, IPC payload parser, confirmation text, window setting and the CSP. It imports only `node:fs`, `node:os` and `node:path`: no Electron and no child processes. `policy.test.ts` tests it, and names the invariant each test guards.
   - `sessions.ts`: starts, switches, resumes and ends agent sessions in `node-pty`, and holds each running process's relay token. It imports no Electron, so its tests run it under plain Node.
   - `channel.ts`: the Unix-socket server the relays call (M3). It parses each request line and hands it to a handler; it knows nothing of plans.
-  - `tools.ts`: the ten tools' handlers. Each acts for the session the token names, and checks its arguments' exact keys.
-  - `store.ts`: the only writer of Lokkit's state: projects, threads, plans and notes, with every limit.
+  - `tools.ts`: the fifteen tools' handlers. Each acts for the session the token names, and checks its arguments' exact keys. The Build tools act only for the Build whose session calls them.
+  - `store.ts`: the only writer of Lokkit's state: projects, threads, plans, notes, Builds and the setup command, with every limit.
+  - `git.ts`: the only code that runs git (M4a).
+  - `builds.ts`: a Build's life: start, the done signals and their commits, review, merge and discard (M4a).
+  - `actions.ts`: the user's Build actions, each in its order: read, confirm, read again, act (M4a).
   - `plans.ts`: pure functions on plan text: `checkPlan`, `planTitle`, `parsePlanTasks`, `validatePlanDocsTags` and `diffPlans`.
   - Only `main.ts` imports Electron; the other modules run under plain Node.
 - `src/mcp/`: the relay (M3). `server.ts` speaks MCP on stdio and forwards calls to the socket; `tools.ts` holds the tool definitions the relay lists. Neither imports `src/app/`.
 - `src/app/preload/preload.ts`: the typed `window.lokkit` API. It's built as CommonJS ([traps](traps.md)).
 - `src/app/renderer/`: the React UI. `tokens.css` holds every colour value.
-- `src/app/prompts/`: the Discuss and Plan prompts. `main.ts` bundles them at build time (`?raw` imports); they're never read from disk at run time.
+- `src/app/prompts/`: the Discuss, Plan and Build prompts. `main.ts` bundles them at build time (`?raw` imports); they're never read from disk at run time.
 - `scripts/`: dev-only scripts, run by hand. They aren't shipped and aren't type-checked.
 - Nothing in `src/docs/` starts processes, opens network connections or runs git.
+
+### Builds and git (M4a)
+
+- **All git goes through `git.ts`.** No other file in `src/app/` starts `git`. Each call is one `execFile` with an argument list and no shell, with hooks and fsmonitor off, no external diff driver, a time limit and an output cap. A call on a Build's worktree names the git directory Lokkit recorded when it made the worktree; the worktree's own `.git` file is never read ([traps](traps.md)).
+- **`builds.ts` has no Electron import,** like every module but `main.ts`. It takes the store, the `Git` object and the environment as options, so `builds.test.ts` runs it under plain Node against real repositories in temp folders.
+- **Build actions are confirmed in `main.ts`.** Starting, merging and discarding a Build, and saving the setup command, happen only in `actions.ts`, after its `confirm` resolves true. `main.ts` answers `confirm` from a native dialog (`dialog.showMessageBox` with `confirmOptions`), where Cancel is the default and the Escape button. Tests check that `main.ts` reaches Builds only through these actions, and that nothing else calls `Builds.start`, `merge` or `discard`, or `Store.setSetupCommand` ([invariants 1 and 10](invariants.md)).
+- **Read, confirm, read again.** A confirmation shows what Lokkit read just before it. After the user confirms, the action reads the same facts again and stops if they changed: Approve compares the CLI, base branch and commit, setup command, plan title and task count, and Merge is of the commit the review showed. So a tool call or a terminal command made while the dialog is open can't change what the user agreed to.
+- **Confirmation text is built in `policy.ts`** (`approveConfirmation`, `mergeConfirmation`, `discardConfirmation`, `setupConfirmation`) from the main process's own data. Agent-written text, such as a plan title, goes on one line and is cut at 120 characters.
+- **An agent never commits, and Lokkit never commits agent settings files.** `Git.commitAll` leaves out `.claude/settings.json`, `.claude/settings.local.json` and `.codex` in any letter case (`isAgentSettings`).
+- **A Build's folder is derived, not trusted.** Before Lokkit runs git in a worktree, starts a session there or removes it, `checkWorktree` must accept the path and it must equal `<worktrees root>/<project key>/<build id>` for that Build ([invariant 3](invariants.md)).
+- **One piece of work at a time per Build:** signals, review, merge and discard for one Build queue behind each other (`#serial` in `builds.ts`).
 
 ### Renderer
 
@@ -55,11 +69,11 @@ Verified from the code on 2026-12-10: the docs module and CLI (M1), the Electron
 - **The renderer gets only `window.lokkit`** from `preload.ts`: one typed function per action, and `on…` subscriptions that return an unsubscribe function. Never the raw `ipcRenderer`.
 - **The main process checks every message:**
   - Its sender must be the main frame of a Lokkit window showing the app's own `index.html` (`senderWindow` in `main.ts`).
-  - Its payload must pass a parser in `policy.ts`: `parseStartRequest`, `parseInput` (at most 64 KiB), `parseResize`, `parseSessionId`, `parsePlanId` or `parseRename`. They accept plain objects with exact keys only.
+  - Its payload must pass a parser in `policy.ts`: `parseStartRequest`, `parseInput` (at most 64 KiB), `parseResize`, `parseSessionId`, `parsePlanId`, `parseRename`, and for Builds `parseBuildApprove`, `parseBuildResume`, `parseBuildId`, `parseBuildChanges`, `parseBuildMerge` or `parseSetupCommand`. They accept plain objects with exact keys only.
 - **A session belongs to the window that started it.** Its output goes only to that window. Write, resize, close and Switch to Plan do nothing for another window's session (`#own` in `sessions.ts`).
 - **State is pushed, not polled:** after any change to a project's store, the main process sends the project's state to its windows (`onState`). A window reads and changes only its own project's plans and threads.
 - **Handlers return results** such as `{ ok: false, error }`. Nothing throws across IPC.
-- **Child processes are started asynchronously only.** There's no `spawnSync`, `execSync` or `execFileSync` in `src/app/`.
+- **Child processes are started asynchronously only.** There's no `spawnSync`, `execSync` or `execFileSync` in `src/app/`. Three files start any: `sessions.ts` (the CLIs, their `--version`, `codex mcp list` and `ps`), `git.ts` (git) and `builds.ts` (the setup command).
 
 ### Tests
 
@@ -70,6 +84,7 @@ Verified from the code on 2026-12-10: the docs module and CLI (M1), the Electron
   - `sessions.test.ts` runs real PTYs with fake `claude` and `codex` shell scripts, and fake Codex session files for the thread-id fallback.
   - `channel.test.ts` runs the real socket and the relay itself (`process.execPath` on `src/mcp/server.ts`), with a fake handler.
   - `store.test.ts` and `tools.test.ts` work on stores in temp folders, and `plans.test.ts` on plan text; none needs Electron.
+  - `git.test.ts` and `builds.test.ts` run the real `git` on repositories in temp folders, including hostile ones: a hook, a rewritten `.git` file, an external diff driver. `actions.test.ts` drives every action with a fake confirmation.
   - No test starts a real agent ([invariant 6](invariants.md)). Live behaviour is checked by hand with the [live-session checklist](../checklists/live-sessions.md).
 - Tests work in temp folders made with `mkdtemp` and removed in `t.after`. Restore changed permissions in `finally`, not in `t.after` ([traps](traps.md)).
 - CLI tests run `process.execPath` on `src/cli/lokkit.ts`.
