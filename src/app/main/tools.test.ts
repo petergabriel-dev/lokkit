@@ -1,10 +1,16 @@
 import { strict as assert } from "node:assert";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { promisify } from "node:util";
+import { applyInit, planInit } from "../../docs/docs.ts";
 import { TOOL_NAMES, TOOLS } from "../../mcp/tools.ts";
-import { callTool, handlers, type ToolResult } from "./tools.ts";
+import { ALL_DONE, Builds } from "./builds.ts";
+import { Git } from "./git.ts";
+import { worktreesRoot, type Mode } from "./policy.ts";
+import { callTool, handlers, type ToolResult, type ToolSession } from "./tools.ts";
 import { Store } from "./store.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
@@ -17,8 +23,9 @@ function setup(t: TestContext) {
 	const project = join(base, "app");
 	mkdirSync(project);
 	const store = new Store(join(base, "state"));
-	const call = (session: string, name: string, args?: unknown) => callTool(store, { id: session, project }, name, args);
-	return { base, project, store, call };
+	const session = (id: string, mode: Mode = "plan"): ToolSession => ({ id, project, mode, cwd: project });
+	const call = (id: string, name: string, args?: unknown) => callTool(store, session(id), name, args);
+	return { base, project, store, call, session };
 }
 
 const json = (result: ToolResult) => {
@@ -30,14 +37,20 @@ const error = (result: ToolResult) => {
 	return result.content[0]!.text;
 };
 
-test("invariant 1: agents get exactly these ten tools, each with a handler, and none that approves, ticks or commits", () => {
-	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "check_plan", "clear_plan", "diff_plans", "docs_check", "get_notes", "get_plan", "list_plans", "restore_plan", "save_plan"]);
+test("invariant 1: agents get exactly these fifteen tools, each with a handler, and none that approves, merges, discards or commits", () => {
+	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "changes_done", "check_plan", "clear_plan", "diff_plans", "docs_check", "get_build", "get_notes", "get_plan", "list_plans",
+		"needs_user", "request_build", "restore_plan", "save_plan", "task_done"]);
+	assert.equal(TOOL_NAMES.length, 15);
 	assert.deepEqual(Object.keys(handlers).sort(), [...TOOL_NAMES].sort());
 	for (const tool of TOOLS) {
-		assert.doesNotMatch(tool.name, /approve|tick|commit|build|activ|complet|merge/);
+		assert.doesNotMatch(tool.name, /approve|start|merge|discard|tick|commit|activ|complet|limit|setup|review/);
 		assert.equal(tool.inputSchema.additionalProperties, false);
 		assert.ok(tool.description.length > 20);
+		// No tool takes a Build's id, a commit, a branch or a path: a Build agent acts on its own Build only.
+		assert.deepEqual(Object.keys(tool.inputSchema.properties).filter((key) => /build|commit|branch|worktree|path|thread_id|session/i.test(key)), [], tool.name);
 	}
+	const props = (name: string) => Object.keys(TOOLS.find((tool) => tool.name === name)!.inputSchema.properties).sort();
+	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user")], [["cli", "plan"], [], ["summary", "task"], ["summary"], ["reason"]]);
 });
 
 test("invariant 1: no tool call can make a plan active or completed, or change another thread's plan", async (t) => {
@@ -157,6 +170,176 @@ test("bad arguments are error results, never throws", async (t) => {
 	assert.match(error(await call(A, "save_plan", { text: 5 })), /text must be/);
 	assert.match(error(await call(A, "clear_plan", { id: "../../etc" })), /plan id/);
 	assert.match(error(await call(A, "docs_check", { x: 1 })), /Unknown argument/);
-	assert.match(error(await callTool(null as never, { id: A, project: "/x" }, "list_plans", {})), /couldn't do that/);
-	assert.match(error(await callTool(null as never, { id: A, project: "/x" }, 7, {})), /no tool named/);
+	assert.match(error(await callTool(null as never, { id: A, project: "/x", mode: "plan", cwd: "/x" }, "list_plans", {})), /couldn't do that/);
+	assert.match(error(await callTool(null as never, { id: A, project: "/x", mode: "plan", cwd: "/x" }, 7, {})), /no tool named/);
+});
+
+// ── The Build tools (M4a) ──
+
+test("invariant 1: request_build only marks the plan, and is refused in a Build session", async (t) => {
+	const { call, store, project, session } = setup(t);
+	store.upsertThread(project, { id: A, cli: "codex", mode: "plan", createdAt: "x", lastActiveAt: "x" });
+	const mine = json(await call(A, "save_plan", { text: plan("mine") })).plan;
+	const asked = await call(A, "request_build", { plan: mine.id });
+	assert.deepEqual(json(asked).plan.buildRequest.cli, "codex", "this thread's own agent by default");
+	assert.match(asked.content[1]!.text, /Nothing has started\. Tell the user the plan is waiting for their approval/);
+	assert.equal(json(await call(A, "request_build", { plan: mine.id, cli: "claude" })).plan.buildRequest.cli, "claude");
+	// It marked the plan and nothing else: no Build, no thread, no status change, nothing on disk in the project.
+	const state = store.snapshot(project);
+	assert.deepEqual([state.builds, state.threads.length, state.plans.map((p) => p.status)], [[], 1, ["draft"]]);
+	assert.deepEqual(readdirSync(project), []);
+
+	assert.match(error(await call(B, "request_build", { plan: mine.id })), /another thread/);
+	assert.match(error(await call(A, "request_build", { plan: mine.id, cli: "gemini" })), /cli must be "claude" or "codex"/);
+	assert.match(error(await call(A, "request_build", { plan: "p-1" })), /plan must be a plan id/);
+	assert.match(error(await call(A, "request_build", {})), /Missing argument: plan/);
+	for (const extra of ["approve", "start", "worktree", "build", "setupCommand"]) {
+		assert.match(error(await call(A, "request_build", { plan: mine.id, [extra]: true })), new RegExp(`Unknown argument: ${extra}`));
+	}
+	assert.match(error(await callTool(store, { ...session(A, "build"), build: "b-000000000001" }, "request_build", { plan: mine.id })), /isn't available in a Build session/);
+	assert.equal(store.snapshot(project).plans[0]!.status, "draft");
+});
+
+test("invariant 1: the Build tools are refused outside a Build session, for each mode", async (t) => {
+	const { store, session } = setup(t);
+	const signals = { taskDone: () => assert.fail("reached"), changesDone: () => assert.fail("reached"), needsUser: () => assert.fail("reached") } as never;
+	const calls: [string, unknown][] = [["get_build", {}], ["task_done", { task: "task-0123456789abcdef" }], ["changes_done", {}], ["needs_user", { reason: "stuck" }]];
+	for (const mode of ["discuss", "plan"] as const) {
+		for (const [name, args] of calls) {
+			assert.match(error(await callTool(store, session(A, mode), name, args, signals)), new RegExp(`${name} is for Build sessions only\\. This is a ${mode} session`));
+			// Naming a Build in a session that isn't one changes nothing.
+			assert.match(error(await callTool(store, { ...session(A, mode), build: "b-000000000001" }, name, args, signals)), /is for Build sessions only/);
+		}
+	}
+	for (const [name, args] of calls) {
+		assert.match(error(await callTool(store, session(A, "build"), name, args, signals)), /is for Build sessions only\. This is a session without a Build/);
+		assert.match(error(await callTool(store, { ...session(A, "build"), build: "b-000000000001" }, name, args, signals)), /no Build/);
+	}
+});
+
+const run = promisify(execFile);
+const buildPlan = "# Build it\n\n## Section 1 — NFRs\nx\n## Section 2 — Metrics\nx\n## Section 3 — Risks\nx\n## Section 4 — Tasks\n- [ ] first task\n  - **Verification Gate:** tests pass\n- [ ] second task\n## Section 5 — Done\nx\n";
+
+/** A started Build in a temp git project, and `call` for its own Build session. */
+async function building(t: TestContext) {
+	const base = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-tools-build-")));
+	t.after(() => rmSync(base, { recursive: true, force: true }));
+	const home = join(base, "home");
+	const project = join(base, "app");
+	const bin = join(base, "codex");
+	mkdirSync(home);
+	mkdirSync(project);
+	writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Test User\n\temail = test@example.invalid\n[init]\n\tdefaultBranch = main\n");
+	writeFileSync(bin, "#!/bin/sh\nexit 0\n");
+	chmodSync(bin, 0o755);
+	const env = { PATH: process.env.PATH, HOME: home, LOKKIT_CODEX_BIN: bin };
+	const raw = async (cwd: string, ...args: string[]) => (await run("git", args, { cwd, env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1" } })).stdout.trim();
+	await raw(project, "init", "-q");
+	await applyInit(project, await planInit(project));
+	await raw(project, "add", "-A");
+	await raw(project, "commit", "-q", "-m", "base");
+	const store = new Store(join(base, "state"));
+	store.upsertThread(project, { id: A, cli: "codex", mode: "plan", createdAt: "x", lastActiveAt: "x" });
+	const saved = store.savePlan(project, A, buildPlan).plan;
+	const builds = new Builds({ store, git: new Git(env), env, root: worktreesRoot(home), temps: [] });
+	const started = await builds.start(project, saved.id);
+	assert.ok(started.ok, JSON.stringify(started));
+	const { build, thread } = started;
+	const own: ToolSession = { id: thread.id, project, mode: "build", cwd: build.worktree, build: build.id };
+	const call = (name: string, args?: unknown, session: ToolSession = own) => callTool(store, session, name, args, builds);
+	return { base, project, store, builds, saved, build, thread, own, call, raw };
+}
+
+test("get_build, task_done, needs_user and changes_done act on the caller's own Build", async (t) => {
+	const { project, store, build, saved, call, raw } = await building(t);
+	const first = await call("get_build");
+	const got = json(first);
+	assert.equal(first.content[1]!.text, buildPlan, "the plan's full text");
+	const [one, two] = got.tasks;
+	assert.deepEqual(got, {
+		build: { id: build.id, status: "active", branch: build.branch, baseBranch: "main", worktree: build.worktree },
+		plan: { id: saved.id, title: "Build it" },
+		tasks: [{ id: one.id, title: "first task", done: false }, { id: two.id, title: "second task", done: false }],
+		current: { id: one.id, title: "first task", metadata: { verificationGate: "tests pass" } },
+		changeRequest: null, ready: false,
+	});
+
+	// A wrong or made-up id commits nothing and names the current task.
+	writeFileSync(join(build.worktree, "one.txt"), "1\n");
+	assert.match(error(await call("task_done", { task: two.id })), new RegExp(`isn't the next task, so nothing was committed\\. The current task is ${one.id}: first task`));
+	assert.match(error(await call("task_done", { task: "task-0000000000000000" })), /isn't a task in this plan/);
+	assert.equal(await raw(project, "rev-parse", build.branch), build.baseSha);
+
+	// needs_user marks the Build; the next task_done clears it.
+	const waiting = await call("needs_user", { reason: "Which table?" });
+	assert.deepEqual(json(waiting), { waiting: true, reason: "Which table?" });
+	assert.equal(store.snapshot(project).builds[0]!.needsUser!.reason, "Which table?");
+
+	const done = await call("task_done", { task: one.id, summary: "Added one.txt" });
+	const result = json(done);
+	assert.deepEqual({ ...result, commit: "" }, { commit: "", repeated: false, ready: false, left: [], next: { id: two.id, title: "second task" } });
+	assert.equal(done.content[1]!.text, `Committed. The next task is ${two.id}: second task`);
+	assert.equal(await raw(project, "rev-parse", build.branch), result.commit);
+	assert.equal(store.snapshot(project).builds[0]!.needsUser, undefined);
+	assert.equal(json(await call("task_done", { task: one.id })).repeated, true);
+
+	assert.match(error(await call("changes_done")), /isn't finished/);
+	const last = await call("task_done", { task: two.id });
+	assert.deepEqual([json(last).ready, last.content[1]!.text], [true, ALL_DONE]);
+	const after = json(await call("get_build"));
+	assert.deepEqual([after.current, after.ready, after.tasks.map((x: { done: boolean; commit?: string }) => [x.done, x.commit])], [null, true, [[true, result.commit], [true, json(last).commit]]]);
+
+	// The user asks for changes: get_build carries the note, and changes_done commits and clears it.
+	store.setPendingChange(project, build.id, "Rename one.txt.");
+	assert.equal(json(await call("get_build")).changeRequest, "Rename one.txt.");
+	writeFileSync(join(build.worktree, "renamed.txt"), "1\n");
+	const changed = await call("changes_done", { summary: "Renamed it" });
+	assert.equal(json(changed).committed, true);
+	assert.match(changed.content[1]!.text, /Committed your changes/);
+	assert.equal(json(await call("get_build")).changeRequest, null);
+	// Nothing reached the base branch, and the plan is still only active.
+	assert.equal(await raw(project, "rev-parse", "main"), build.baseSha);
+	assert.equal(store.snapshot(project).plans[0]!.status, "active");
+});
+
+test("invariant 1: a Build tool acts only for the Build's own session, and no argument names another Build", async (t) => {
+	const { project, store, build, thread, own, call, raw } = await building(t);
+	const { tasks } = json(await call("get_build"));
+	// Another session, even a Build-mode one, that names this Build isn't its own.
+	const other: ToolSession = { ...own, id: B };
+	for (const [name, args] of [["get_build", {}], ["task_done", { task: tasks[0].id }], ["changes_done", {}], ["needs_user", { reason: "x" }]] as const) {
+		assert.match(error(await call(name, args, other)), /That Build belongs to another session/);
+	}
+	// Arguments can't name a Build, a branch, a commit or a folder.
+	for (const [name, args] of [["get_build", {}], ["task_done", { task: tasks[0].id }], ["changes_done", {}], ["needs_user", { reason: "x" }]] as const) {
+		for (const extra of ["build", "branch", "commit", "worktree", "cwd", "project", "thread"]) {
+			assert.match(error(await call(name, { ...args, [extra]: "b-000000000002" })), new RegExp(`Unknown argument: ${extra}`), `${name} ${extra}`);
+		}
+	}
+	assert.match(error(await call("task_done", {})), /Missing argument: task/);
+	assert.match(error(await call("task_done", { task: 7 })), /task must be the current task's id/);
+	assert.match(error(await call("task_done", { task: tasks[0].id, summary: "x".repeat(201) })), /summary must be one line of at most 200 characters/);
+	assert.match(error(await call("task_done", { task: tasks[0].id, summary: 5 })), /summary must be/);
+	assert.match(error(await call("changes_done", { summary: ["x"] })), /summary must be/);
+	assert.match(error(await call("needs_user", {})), /Missing argument: reason/);
+	assert.match(error(await call("needs_user", { reason: "" })), /A reason is one line of 1 to 200 characters/);
+	assert.match(error(await call("needs_user", { reason: "x".repeat(201) })), /reason must be one line of at most 200 characters/);
+	assert.match(error(await call("needs_user", { reason: 5 })), /reason must be one line of text/);
+	for (const args of [[], "x", 5]) assert.match(error(await call("get_build", args)), /must be an object/);
+	// Without the signals wired, a Build tool is an error result, not a throw.
+	assert.match(error(await callTool(store, own, "task_done", { task: tasks[0].id })), /can't take Build signals right now/);
+	// None of that committed, ticked or marked anything.
+	assert.equal(await raw(project, "rev-parse", build.branch), build.baseSha);
+	const recorded = store.snapshot(project).builds[0]!;
+	assert.deepEqual([recorded.ticks, recorded.needsUser, recorded.thread], [[], undefined, thread.id]);
+});
+
+test("docs_check runs on the session's folder, so a Build checks its worktree", async (t) => {
+	const { project, build, call, own } = await building(t);
+	assert.deepEqual(json(await call("docs_check")).errors, []);
+	// A stale index in the worktree only.
+	writeFileSync(join(build.worktree, "docs/engineering/decisions/ADR-0001-first.md"), "---\nid: ADR-0001\ntitle: First\nstatus: Active\ndate: 2026-12-11\nreadWhen: always\n---\n\n# ADR-0001\n");
+	const inWorktree = json(await call("docs_check"));
+	assert.deepEqual(inWorktree.errors.map((e: { path: string }) => e.path), ["docs/engineering/decisions/README.md"]);
+	assert.deepEqual(json(await call("docs_check", {}, { ...own, cwd: project })).errors, [], "the project itself is unchanged");
 });

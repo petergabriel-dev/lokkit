@@ -27,7 +27,7 @@ async function setup(t: TestContext, options: { idleMs?: number } = {}) {
 	mkdirSync(project);
 	const store = new Store(join(base, "s"));
 	const token = newToken();
-	const sessions = new Map<string, ToolSession>([[token, { id: THREAD, project }]]);
+	const sessions = new Map<string, ToolSession>([[token, { id: THREAD, project, mode: "plan", cwd: project }]]);
 	const threads: [string, string][] = [];
 	const channel = new Channel<ToolSession>({
 		session: (value) => sessions.get(value),

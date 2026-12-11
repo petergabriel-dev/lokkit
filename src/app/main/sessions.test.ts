@@ -417,7 +417,7 @@ test("invariant 1: each CLI process gets its own relay token, found by byToken u
 	assert.equal(relay.env.LOKKIT_SOCKET, join(dir, "run", "mcp.sock"));
 	const first = relay.env.LOKKIT_TOKEN as string;
 	assert.match(first, /^[0-9a-f]{64}$/);
-	assert.deepEqual(sessions.byToken(first), { id, project: PROJECT, cli: "claude", mode: "discuss" });
+	assert.deepEqual(sessions.byToken(first), { id, project: PROJECT, cli: "claude", mode: "discuss", cwd: PROJECT });
 	assert.equal(sessions.byToken("0".repeat(64)), undefined);
 
 	// Switch to Plan: the Discuss process's token ends with it; the Plan process gets a new one.
@@ -428,7 +428,7 @@ test("invariant 1: each CLI process gets its own relay token, found by byToken u
 	const second = configs.at(-1).mcpServers.lokkit.env.LOKKIT_TOKEN as string;
 	assert.notEqual(second, first);
 	assert.equal(sessions.byToken(first), undefined);
-	assert.deepEqual(sessions.byToken(second), { id, project: PROJECT, cli: "claude", mode: "plan" });
+	assert.deepEqual(sessions.byToken(second), { id, project: PROJECT, cli: "claude", mode: "plan", cwd: PROJECT });
 
 	await sessions.close(1, id);
 	assert.equal(sessions.byToken(second), undefined);
@@ -447,7 +447,7 @@ test("Codex gets the relay through -c, the token stays out of the CLI's own envi
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
 	const token = JSON.parse((await waitFor(id, /TOKEN (".*")/))[1]!) as string;
-	assert.deepEqual(sessions.byToken(token), { id, project: PROJECT, cli: "codex", mode: "plan" });
+	assert.deepEqual(sessions.byToken(token), { id, project: PROJECT, cli: "codex", mode: "plan", cwd: PROJECT });
 	await waitFor(id, /CLI-ENV-TOKEN none/);
 	await sessions.close(1, id);
 	assert.equal(sessions.byToken(token), undefined);

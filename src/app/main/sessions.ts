@@ -55,6 +55,8 @@ export interface TokenSession {
 	project: string;
 	cli: Cli;
 	mode: Mode;
+	/** The folder the session runs in. */
+	cwd: string;
 }
 
 interface Session {
@@ -274,7 +276,7 @@ export class Sessions {
 	byToken(token: string): TokenSession | undefined {
 		const session = typeof token === "string" ? this.#tokens.get(token) : undefined;
 		if (!session || this.#sessions.get(session.id) !== session) return undefined;
-		return { id: session.id, project: session.project, cli: session.cli, mode: session.mode };
+		return { id: session.id, project: session.project, cli: session.cli, mode: session.mode, cwd: session.project };
 	}
 
 	#generation(owner: number): number {

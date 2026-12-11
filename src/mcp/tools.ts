@@ -2,8 +2,10 @@
 // `tools/list` from this list and forwards each call to the app, which handles it
 // (`src/app/main/tools.ts`). Node's standard library only, and nothing from `src/app/`.
 //
-// Invariant 1: these are the only things an agent can ask of Lokkit. None approves a Build, ticks or
-// commits a task, or changes a launch limit. An agent changes only its own thread's drafts and notes.
+// Invariant 1: these are the only things an agent can ask of Lokkit. None approves, merges or discards
+// a Build, or changes a launch limit. An agent changes only its own thread's drafts and notes, and a
+// Build's agent signals only its own Build: no tool takes a Build's id, a commit or a path. Lokkit
+// does the committing (invariant 4).
 
 export interface ToolDefinition {
 	name: string;
@@ -57,6 +59,21 @@ export const TOOLS: readonly ToolDefinition[] = [
 	tool("get_notes",
 		"Read notes, oldest first. By default this thread's; pass thread \"all\" for every thread in this project, or a thread id from list_plans.",
 		{ thread: { type: "string", description: "\"all\", or a thread id." } }),
+	tool("request_build",
+		"Ask for one of this thread's draft plans to be built, after it is saved and the user wants it built. This starts nothing: the user approves the Build in Lokkit's Plans pane. Pass cli only when the user names the agent that should build it; otherwise this thread's own agent does. Not available in a Build session.",
+		{ plan: PLAN_ID, cli: { type: "string", enum: ["claude", "codex"], description: "The agent that should build the plan, only when the user names one." } }, ["plan"]),
+	tool("get_build",
+		"Build sessions only. Read this Build: its plan's title and full text, the tasks with their ids and which are committed, the current task, any change request from the user, the worktree path and the base branch. Call it first, and again after this session is resumed or its context is summarized.",
+		{}),
+	tool("task_done",
+		"Build sessions only. Signal that the current task is done and verified. Lokkit commits the worktree on this Build's branch and marks the task done: you never commit. Pass the task's id exactly as get_build gave it; any other id is refused and nothing is committed. The reply names the next task, or says every task is committed.",
+		{ task: { type: "string", maxLength: 64, description: "The current task's id from get_build, such as task-0123456789abcdef." }, summary: { type: "string", maxLength: 200, description: "One line on what was done." } }, ["task"]),
+	tool("changes_done",
+		"Build sessions only, after every task is committed. Signal that the changes the user asked for at review are made and verified. Lokkit commits them if anything changed, and clears the request.",
+		{ summary: { type: "string", maxLength: 200, description: "One line on what was changed." } }),
+	tool("needs_user",
+		"Build sessions only. Tell Lokkit you have stopped and need the user: a blocker, a question whose answer changes what gets built, a gate you can't make pass, or a plan that needs a change. Lokkit marks the Build as needing them. Then say what you need in the conversation and wait.",
+		{ reason: { type: "string", minLength: 1, maxLength: 200, description: "One line on why you stopped." } }, ["reason"]),
 ];
 
 export const TOOL_NAMES: readonly string[] = TOOLS.map((t) => t.name);

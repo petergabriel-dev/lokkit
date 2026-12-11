@@ -4,15 +4,25 @@
 // agent sees: nothing throws.
 import { check as docsCheck } from "../../docs/docs.ts";
 import { TOOL_NAMES } from "../../mcp/tools.ts";
+import type { Builds } from "./builds.ts";
 import { checkPlan, diffPlans, type PlanTask } from "./plans.ts";
-import { StoreError, type PlanRecord, type Store, type ThreadRecord } from "./store.ts";
+import type { Mode } from "./policy.ts";
+import { MAX_NEEDS_USER, MAX_SUMMARY, StoreError, type PlanRecord, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
 export interface ToolSession {
 	/** The Lokkit session id, which is also its thread id. */
 	id: string;
 	/** The session's project, a realpath checked when the project was opened. */
 	project: string;
+	mode: Mode;
+	/** The folder the session runs in: the project, or a Build's worktree. */
+	cwd: string;
+	/** A Build session's own Build. Lokkit sets it at launch; no tool argument can. */
+	build?: string;
 }
+
+/** The done signals: all of Builds that a tool can reach (invariant 1). */
+export type BuildSignals = Pick<Builds, "taskDone" | "changesDone" | "needsUser">;
 
 export interface ToolResult {
 	content: { type: "text"; text: string }[];
@@ -28,18 +38,18 @@ class ArgumentError extends Error {}
 const ok = (value: unknown, ...more: string[]): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(value, null, 2) }, ...more.map((text) => ({ type: "text" as const, text }))] });
 const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }], isError: true });
 
-/** Runs one tool for one session. Never throws. */
-export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown): Promise<ToolResult> {
+/** Runs one tool for one session. Never throws. `builds` carries the done signals for Build sessions. */
+export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals): Promise<ToolResult> {
 	try {
 		if (typeof name !== "string" || !TOOL_NAMES.includes(name)) return fail(`Lokkit has no tool named ${JSON.stringify(name)}.`);
-		return await handlers[name]!(store, session, args ?? {});
+		return await handlers[name]!(store, session, args ?? {}, builds);
 	} catch (error) {
 		if (error instanceof ArgumentError || error instanceof StoreError) return fail(error.message);
 		return fail(`Lokkit couldn't do that: ${error instanceof Error ? error.message : String(error)}`);
 	}
 }
 
-type Handler = (store: Store, session: ToolSession, args: unknown) => Promise<ToolResult> | ToolResult;
+type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals) => Promise<ToolResult> | ToolResult;
 
 // One handler per tool in src/mcp/tools.ts; a test checks the two lists match.
 export const handlers: Readonly<Record<string, Handler>> = {
@@ -103,9 +113,10 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		return ok({ a: summary(a.plan, id, threads), b: summary(b.plan, id, threads), sections: diffPlans(a.text, b.text) });
 	},
 
-	async docs_check(_store, { project }, raw) {
+	// On the folder the session runs in, so a Build checks its worktree.
+	async docs_check(_store, { cwd }, raw) {
 		parse(raw, []);
-		return ok(await docsCheck(project));
+		return ok(await docsCheck(cwd));
 	},
 
 	add_notes(store, { id, project }, raw) {
@@ -125,7 +136,81 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		const notes = store.listNotes(project, thread === "all" ? undefined : (thread as string | undefined)?.toLowerCase() ?? id);
 		return ok({ notes });
 	},
+
+	// Marks the plan as asked for, and nothing more: only the user, in Lokkit, starts a Build.
+	request_build(store, session, raw) {
+		const args = parse(raw, ["plan"], ["cli"]);
+		if (session.mode === "build") throw new ArgumentError("request_build isn't available in a Build session. This session builds one approved plan.");
+		if (args.cli !== undefined && args.cli !== "claude" && args.cli !== "codex") throw new ArgumentError('cli must be "claude" or "codex".');
+		const plan = store.requestBuild(session.project, { thread: session.id }, planId(args.plan, "plan"), args.cli);
+		return ok({ requested: true, plan: summary(plan, session.id, store.snapshot(session.project).threads) },
+			"Nothing has started. Tell the user the plan is waiting for their approval in Lokkit's Plans pane.");
+	},
+
+	get_build(store, session, raw) {
+		parse(raw, []);
+		const { build, plan, text, tasks, next, ready } = ownBuild(store, session, "get_build");
+		return ok({
+			build: { id: build.id, status: build.status, branch: build.branch, baseBranch: build.baseBranch, worktree: build.worktree },
+			plan: { id: plan.id, title: plan.title },
+			tasks: tasks.map(({ id, title, done, commit }) => ({ id, title, done, ...(commit ? { commit } : {}) })),
+			current: next ? { id: next.id, title: next.title, metadata: next.metadata } : null,
+			changeRequest: build.pendingChange?.note ?? null,
+			ready,
+		}, text);
+	},
+
+	async task_done(store, session, raw, builds) {
+		const args = parse(raw, ["task"], ["summary"]);
+		if (typeof args.task !== "string") throw new ArgumentError("task must be the current task's id, as get_build gave it.");
+		const { build } = ownBuild(store, session, "task_done");
+		return signal(await signals(builds).taskDone(session.project, build.id, args.task, oneLine(args.summary, "summary", MAX_SUMMARY)));
+	},
+
+	async changes_done(store, session, raw, builds) {
+		const args = parse(raw, [], ["summary"]);
+		const { build } = ownBuild(store, session, "changes_done");
+		return signal(await signals(builds).changesDone(session.project, build.id, oneLine(args.summary, "summary", MAX_SUMMARY)));
+	},
+
+	needs_user(store, session, raw, builds) {
+		const args = parse(raw, ["reason"]);
+		if (typeof args.reason !== "string") throw new ArgumentError("reason must be one line of text.");
+		const { build } = ownBuild(store, session, "needs_user");
+		const result = signals(builds).needsUser(session.project, build.id, oneLine(args.reason, "reason", MAX_NEEDS_USER)!);
+		return result.ok ? ok({ waiting: true, reason: result.build.needsUser?.reason }, "Lokkit has marked the Build as needing the user. Say what you need in the conversation, then wait.") : fail(result.error);
+	},
 };
+
+/**
+ * The calling session's own Build, or a refusal. The Build comes from the session Lokkit launched,
+ * never from an argument, and must name this session's thread back (invariant 1).
+ */
+function ownBuild(store: Store, session: ToolSession, tool: string): Tracker {
+	if (session.mode !== "build" || session.build === undefined) throw new ArgumentError(`${tool} is for Build sessions only. This is a ${session.mode === "build" ? "session without a Build" : `${session.mode} session`}.`);
+	const tracker = store.tracker(session.project, session.build);
+	if (tracker.build.thread !== session.id) throw new ArgumentError("That Build belongs to another session.");
+	return tracker;
+}
+
+function signals(builds: BuildSignals | undefined): BuildSignals {
+	if (!builds) throw new ArgumentError("Lokkit can't take Build signals right now.");
+	return builds;
+}
+
+/** A done signal's answer as a tool result: what happened, or the refusal. */
+function signal(result: { ok: true; message: string } | { ok: false; error: string }): ToolResult {
+	if (!result.ok) return fail(result.error);
+	const { ok: _ok, message, ...rest } = result;
+	return ok(rest, message);
+}
+
+/** An optional argument that must be text of at most `max` characters. */
+function oneLine(value: unknown, name: string, max: number): string | undefined {
+	if (value === undefined) return undefined;
+	if (typeof value !== "string" || value.length > max) throw new ArgumentError(`${name} must be one line of at most ${max} characters.`);
+	return value;
+}
 
 /** A plain object with every required key, and no key outside required and optional. */
 function parse(value: unknown, required: readonly string[], optional: readonly string[] = []): Record<string, unknown> {
