@@ -4,15 +4,17 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, open, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import pty from "node-pty";
 import type { IPty } from "node-pty";
 import { newToken } from "./channel.ts";
 import {
-	buildLaunch, canSwitchToPlan, checkEscapes, checkProject, childEnv, codexHome, EXPECTED_VERSIONS, launchPrompt, MODES, parseCodexServers, parseVersion, pickBin, UUID,
-	type Cli, type Form, type StartMode as Mode, type Prompts, type SessionInfo, type SessionResult, type SystemPaths,
+	BUILD_ID, buildLaunch, canSwitchToPlan, checkEscapes, checkProject, checkWorktree, childEnv, codexHome, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, parseCodexServers,
+	parseVersion, pickBin, UUID,
+	type Cli, type Form, type Kick, type Mode, type Prompts, type SessionInfo, type SessionResult, type StartMode, type SystemPaths,
 } from "./policy.ts";
+import { projectKey } from "./store.ts";
 
 const run = promisify(execFile);
 
@@ -22,8 +24,31 @@ export interface ThreadInfo {
 	id: string;
 	cli: Cli;
 	mode: Mode;
+	/** A Build thread's Build. */
+	build?: string;
 	createdAt: string;
 	lastActiveAt: string;
+	claudeSessionId?: string;
+	codexThreadId?: string;
+}
+
+/**
+ * A Build to run a session for. `main.ts` fills it from the store's own records, after the user's
+ * approval: nothing here comes from a window or an agent (invariant 1).
+ */
+export interface BuildTarget {
+	/** The Build's id. */
+	id: string;
+	/** The Build's thread, which is its session's id. */
+	thread: string;
+	cli: Cli;
+	/** The Build's worktree, as recorded when it was made. */
+	worktree: string;
+	/** The project's other Builds' worktrees, which a Claude Build is denied like the main checkout. */
+	otherWorktrees: readonly string[];
+	/** When the Build's thread was made. */
+	createdAt: string;
+	/** The thread's saved conversation, if it has one: resumeBuild continues it. */
 	claudeSessionId?: string;
 	codexThreadId?: string;
 }
@@ -33,6 +58,10 @@ export interface SessionEvents {
 	exit(owner: number, id: string, exitCode: number, signal: number | undefined): void;
 	/** Save this thread: at its first message, after Switch to Plan, when Codex names its thread, and at exit. */
 	thread(owner: number, project: string, thread: ThreadInfo): void;
+	/** A Build session's process ended and isn't being relaunched, so the Build is paused. Sent for a closed session too. */
+	buildEnded?(owner: number, project: string, build: string): void;
+	/** The user sent a line to a Build session: an answer, if the Build was waiting for one. */
+	buildInput?(owner: number, project: string, build: string): void;
 }
 
 export interface SessionOptions {
@@ -47,6 +76,8 @@ export interface SessionOptions {
 	system?: SystemPaths;
 	/** Lokkit's MCP relay: the command and arguments that start it, and the app's socket. */
 	mcp: { command: string; args: readonly string[]; socket: string };
+	/** Where Lokkit keeps Build worktrees (worktreesRoot). Without it no Build session starts. `temps` is for tests only. */
+	worktrees?: { root: string; temps?: readonly string[] };
 }
 
 /** What the channel needs to act for a session: its thread id and its checked project. */
@@ -55,8 +86,10 @@ export interface TokenSession {
 	project: string;
 	cli: Cli;
 	mode: Mode;
-	/** The folder the session runs in. */
+	/** The folder the session runs in: the project, or a Build's worktree. */
 	cwd: string;
+	/** A Build session's Build. */
+	build?: string;
 }
 
 interface Session {
@@ -74,8 +107,14 @@ interface Session {
 	pty: IPty | undefined;
 	exited: Promise<void>;
 	switching: boolean;
-	/** Input with Enter has reached the CLI, so Claude has a conversation to resume (checklist §4.7, P5). */
+	/**
+	 * The session has a conversation to resume. Discuss and Plan: input with Enter has reached the CLI
+	 * (checklist §4.7, P5). Build: the CLI has called one of Lokkit's tools, so it took the first
+	 * message its launch carried.
+	 */
 	messaged: boolean;
+	/** A Build session's Build. The session runs in its worktree, never in the project. */
+	build: { id: string; worktree: string; others: readonly string[] } | undefined;
 }
 
 export class Sessions {
@@ -97,9 +136,11 @@ export class Sessions {
 	}
 
 	/** Starts a session for a user action. `project` must be the owner window's checked project. */
-	async start(owner: number, project: string, { cli, mode, cols, rows }: { cli: Cli; mode: Mode; cols: number; rows: number }): Promise<SessionResult> {
+	async start(owner: number, project: string, { cli, mode, cols, rows }: { cli: Cli; mode: StartMode; cols: number; rows: number }): Promise<SessionResult> {
 		const generation = this.#generation(owner);
 		try {
+			// A Build starts through startBuild only, with a worktree and the user's approval behind it (invariant 1).
+			if (!MODES.includes(mode)) throw new Error(ONLY_DISCUSS_AND_PLAN);
 			const { env } = this.#options;
 			const bin = await pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined);
 			const version = await readVersion(bin, env);
@@ -113,6 +154,7 @@ export class Sessions {
 				exited: Promise.resolve(),
 				switching: false,
 				messaged: false,
+				build: undefined,
 			};
 			await this.#spawn(session, mode, "start", cols, rows, generation);
 			this.#sessions.set(session.id, session);
@@ -129,6 +171,8 @@ export class Sessions {
 	async resume(owner: number, project: string, thread: ThreadInfo, cols: number, rows: number): Promise<SessionResult> {
 		const { id, cli, mode } = thread;
 		if (typeof id !== "string" || !UUID.test(id) || (cli !== "claude" && cli !== "codex")) return { ok: false, error: "Lokkit can't resume that thread." };
+		// A Build's thread opens through resumeBuild only, in its worktree.
+		if (!MODES.includes(mode as StartMode)) return { ok: false, error: ONLY_DISCUSS_AND_PLAN };
 		// Just closed: two processes never share a conversation, so its old process exits first.
 		await this.#closing.get(id);
 		// No await from here until the session is held, so two resumes can't both pass this check.
@@ -148,6 +192,7 @@ export class Sessions {
 			switching: false,
 			// A saved thread has a conversation, so it's saved again at exit.
 			messaged: true,
+			build: undefined,
 		};
 		// Held from now on, so a second resume of this thread is refused while this one starts.
 		this.#sessions.set(id, session);
@@ -161,6 +206,115 @@ export class Sessions {
 			if (this.#sessions.get(id) === session && !session.pty) this.#sessions.delete(id);
 			return { ok: false, error: message(error) };
 		}
+	}
+
+	/**
+	 * Starts an approved Build's session in its worktree, in a new conversation. `project` must be the
+	 * owner window's checked project and `build` one of its Builds, from the store. The kick picks the
+	 * first message, which the launch carries, so the Build starts without typing.
+	 */
+	startBuild(owner: number, project: string, build: BuildTarget, kick: Kick, cols: number, rows: number): Promise<SessionResult> {
+		return this.#openBuild(owner, project, { ...build, claudeSessionId: undefined, codexThreadId: undefined }, kick, cols, rows);
+	}
+
+	/**
+	 * Opens a paused Build's session again, in the same worktree. It continues the thread's saved
+	 * conversation, or starts a new one when there is none to continue: a Codex thread whose id Lokkit
+	 * never learned, or a launch that ended before the agent took its first message. The agent reads
+	 * where the Build stands from get_build either way.
+	 */
+	resumeBuild(owner: number, project: string, build: BuildTarget, kick: Kick, cols: number, rows: number): Promise<SessionResult> {
+		return this.#openBuild(owner, project, build, kick, cols, rows);
+	}
+
+	async #openBuild(owner: number, project: string, build: BuildTarget, kick: Kick, cols: number, rows: number): Promise<SessionResult> {
+		const { id: buildId, thread: id, cli } = build;
+		if (typeof buildId !== "string" || !BUILD_ID.test(buildId) || typeof id !== "string" || !UUID.test(id) || (cli !== "claude" && cli !== "codex")
+			|| typeof build.worktree !== "string" || !Array.isArray(build.otherWorktrees) || !Object.hasOwn(FIRST_MESSAGES, kick)) {
+			return { ok: false, error: "Lokkit can't open that Build." };
+		}
+		// Just closed: its old process exits first, so the worktree never has two writers (invariant 5).
+		await this.#closing.get(id);
+		// No await from here until the session is held, so two opens can't both pass this check.
+		if (this.#sessions.has(id) || [...this.#sessions.values()].some((s) => s.build?.id === buildId && s.project === project)) {
+			return { ok: false, error: "That Build's session is already open." };
+		}
+		const saved = cli === "claude" ? build.claudeSessionId : build.codexThreadId;
+		const resume = typeof saved === "string" && UUID.test(saved);
+		const generation = this.#generation(owner);
+		const session: Session = {
+			id, owner, cli, mode: "build", project, bin: "", version: null,
+			claudeSessionId: cli === "claude" ? (resume ? saved : randomUUID()) : undefined,
+			codexThreadId: cli === "codex" && resume ? saved : undefined,
+			createdAt: build.createdAt,
+			pty: undefined,
+			exited: Promise.resolve(),
+			switching: false,
+			messaged: resume,
+			build: { id: buildId, worktree: build.worktree, others: [...build.otherWorktrees] },
+		};
+		this.#sessions.set(id, session);
+		try {
+			const { env } = this.#options;
+			session.bin = await pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined);
+			session.version = await readVersion(session.bin, env);
+			await this.#spawn(session, "build", resume ? "resume" : "start", cols, rows, generation, kick);
+			return { ok: true, session: info(session) };
+		} catch (error) {
+			if (this.#sessions.get(id) === session && !session.pty) this.#sessions.delete(id);
+			return { ok: false, error: message(error) };
+		}
+	}
+
+	/**
+	 * The user asked for changes at review. A running session of the Build ends first, as in Switch to
+	 * Plan, so two processes never share its conversation or its worktree; then the Build's session
+	 * starts again with the fixed "changes" message. The note itself reaches the agent through get_build.
+	 */
+	async requestChanges(owner: number, project: string, build: BuildTarget, cols: number, rows: number): Promise<SessionResult> {
+		const session = typeof build.thread === "string" ? this.#sessions.get(build.thread) : undefined;
+		if (!session) return this.resumeBuild(owner, project, build, "changes", cols, rows);
+		// Refused before the running process is touched, so it carries on.
+		const refuse = (error: string): SessionResult => ({ ok: false, error, running: session.pty !== undefined });
+		if (session.build?.id !== build.id || session.project !== project) return refuse("That session isn't this Build's.");
+		if (session.owner !== owner) return refuse("That Build's session is open in another window. Close it there first.");
+		if (session.switching) return refuse("This Build's session is already restarting.");
+		const generation = this.#generation(owner);
+		session.switching = true;
+		try {
+			try {
+				await this.#preflight(session);
+			} catch (error) {
+				return refuse(message(error));
+			}
+			await this.#terminate(session);
+			if (this.#sessions.get(session.id) !== session) return { ok: false, error: "The session was closed." };
+			const resume = session.cli === "claude" ? session.messaged : session.codexThreadId !== undefined;
+			// A conversation Claude never saved can't be continued: a new one, in the same worktree.
+			if (session.cli === "claude" && !resume) session.claudeSessionId = randomUUID();
+			await this.#spawn(session, "build", resume ? "resume" : "start", cols, rows, generation, "changes");
+			if (session.messaged) this.#saveThread(session);
+			return { ok: true, session: info(session) };
+		} catch (error) {
+			// Its process has ended and nothing replaced it: the Build is paused, and Resume can open it.
+			if (this.#sessions.get(session.id) === session && !session.pty) {
+				this.#sessions.delete(session.id);
+				this.#buildEnded(session);
+			}
+			return { ok: false, error: message(error) };
+		} finally {
+			session.switching = false;
+		}
+	}
+
+	/**
+	 * Ends a Build's session, in whichever window it is open, and waits for its processes to exit:
+	 * before Lokkit merges or discards the Build. `thread` is the Build's thread id.
+	 */
+	async endBuild(thread: string): Promise<void> {
+		const session = this.#sessions.get(thread);
+		if (session?.build) await this.close(session.owner, thread);
+		await this.#closing.get(thread);
 	}
 
 	/**
@@ -223,7 +377,16 @@ export class Sessions {
 		const child = session?.pty;
 		if (!session || !child) return false;
 		child.write(data);
-		if (data.includes("\r") && !session.messaged) {
+		if (!data.includes("\r")) return true;
+		if (session.build) {
+			// Enter in a Build can answer a prompt before the agent has begun (Claude Code's trust question),
+			// so it doesn't show a conversation. It may be the answer the Build was waiting for.
+			try {
+				this.#options.events.buildInput?.(session.owner, session.project, session.build.id);
+			} catch {
+				// Clearing the marker is main's job; a failure there never drops the user's input.
+			}
+		} else if (!session.messaged) {
 			session.messaged = true;
 			this.#saveThread(session);
 		}
@@ -272,11 +435,24 @@ export class Sessions {
 		return this.#sessions.size;
 	}
 
-	/** The session whose running process was given `token`, or undefined. */
+	/**
+	 * The session whose running process was given `token`, or undefined. The channel asks only when
+	 * that process calls one of Lokkit's tools.
+	 */
 	byToken(token: string): TokenSession | undefined {
 		const session = typeof token === "string" ? this.#tokens.get(token) : undefined;
 		if (!session || this.#sessions.get(session.id) !== session) return undefined;
-		return { id: session.id, project: session.project, cli: session.cli, mode: session.mode, cwd: session.project };
+		// A Build's agent calls a tool only after taking the first message its launch carried, so its
+		// conversation now exists and Resume can continue it.
+		// ponytail: a Build whose agent never called a tool starts a new conversation on Resume.
+		if (session.build && !session.messaged) {
+			session.messaged = true;
+			this.#saveThread(session);
+		}
+		return {
+			id: session.id, project: session.project, cli: session.cli, mode: session.mode, cwd: folder(session),
+			...(session.build ? { build: session.build.id } : {}),
+		};
 	}
 
 	#generation(owner: number): number {
@@ -295,19 +471,30 @@ export class Sessions {
 		const checked = checkProject(session.project);
 		if (!checked.ok) throw new Error(checked.message);
 		if (checked.path !== session.project) throw new Error("The project folder moved or changed since it was opened. Open it again.");
-		await checkEscapes(session.cli, session.project, this.#options.env, this.#options.system);
+		const { env, system, worktrees } = this.#options;
+		if (!session.build) return checkEscapes(session.cli, session.project, env, system);
+		// A Build runs where its agent can write, so its folder and the settings in it are checked again
+		// before every launch: either may have changed since the last one (invariants 2 and 3).
+		if (!worktrees) throw new Error("Lokkit has no worktrees folder to check a Build against, so it won't start one.");
+		const tree = checkWorktree(session.build.worktree, worktrees.root, worktrees.temps);
+		if (!tree.ok) throw new Error(tree.message);
+		if (tree.path !== session.build.worktree || basename(tree.path) !== session.build.id || basename(dirname(tree.path)) !== projectKey(session.project)) {
+			throw new Error(`Lokkit can't run this Build in ${session.build.worktree}: that isn't the worktree Lokkit made for it.`);
+		}
+		await checkEscapes(session.cli, tree.path, env, system, "build");
 	}
 
-	async #spawn(session: Session, mode: Mode, form: Form, cols: number, rows: number, generation: number): Promise<void> {
+	async #spawn(session: Session, mode: Mode, form: Form, cols: number, rows: number, generation: number, kick?: Kick): Promise<void> {
 		const { env, prompts, events, mcp } = this.#options;
-		// buildLaunch accepts Build since M4a. Until Build sessions are added here, with a worktree and
-		// the user's approval behind them, no start or resume may carry that mode (invariant 1).
-		if (!MODES.includes(mode)) throw new Error("Lokkit starts sessions in Discuss and Plan only.");
+		// Build mode and a Build go together: only startBuild, resumeBuild and requestChanges make a
+		// session with a Build, each for a Build the user approved (invariant 1).
+		if ((mode === "build") !== (session.build !== undefined) || (mode === "build") !== (kick !== undefined)) throw new Error(ONLY_DISCUSS_AND_PLAN);
 		await this.#preflight(session);
-		const codexServers = session.cli === "codex" ? await listCodexServers(session.bin, session.project, env) : undefined;
+		const cwd = folder(session);
+		const codexServers = session.cli === "codex" ? await listCodexServers(session.bin, cwd, env) : undefined;
 		if (this.#quitting || this.#closedOwners.has(session.owner)) throw new Error("The window was closed.");
 		if (this.#generation(session.owner) !== generation) throw new Error("The window was reloaded.");
-		if (form === "resume" && this.#sessions.get(session.id) !== session) throw new Error("The session was closed.");
+		if ((form === "resume" || session.build) && this.#sessions.get(session.id) !== session) throw new Error("The session was closed.");
 		// A new token for every process: Switch to Plan's relaunch gets its own, and the old one ends with its process.
 		const token = newToken();
 		const launch = buildLaunch({
@@ -320,12 +507,13 @@ export class Sessions {
 			codexThreadId: session.codexThreadId,
 			codexServers,
 			mcp: { command: mcp.command, args: mcp.args, env: relayEnv(mcp.socket, token) },
+			...(session.build ? { worktree: session.build.worktree, otherWorktrees: session.build.others, kick } : {}),
 		});
 		// The tag lets close find the session's processes after they lose their parent (live check RF7).
 		const tagged = { ...launch.env, [SESSION_TAG]: session.id };
 		const launchedAt = Date.now();
 		const child = pty.spawn(launch.bin, launch.args, { name: "xterm-256color", cols, rows, cwd: launch.cwd, env: tagged });
-		if (session.cli === "codex") this.#codexLaunches.set(session.project, [...this.#codexLaunches.get(session.project) ?? [], launchedAt]);
+		if (session.cli === "codex") this.#codexLaunches.set(cwd, [...this.#codexLaunches.get(cwd) ?? [], launchedAt]);
 		let exited!: () => void;
 		session.exited = new Promise((resolve) => (exited = resolve));
 		session.pty = child;
@@ -338,12 +526,13 @@ export class Sessions {
 		child.onExit(({ exitCode, signal }) => {
 			this.#tokens.delete(token);
 			if (session.pty === child) session.pty = undefined;
-			// A switch ends the Discuss process on purpose; the session carries on as Plan.
+			// A switch ends the process on purpose; the session carries on as Plan, or as the same Build.
 			if (session.switching) return exited();
 			// The thread is saved before `exited` resolves, so quitting waits for it.
 			void this.#threadAtExit(session, launchedAt).finally(() => {
 				exited();
 				if (current()) events.exit(session.owner, session.id, exitCode, signal);
+				this.#buildEnded(session);
 			});
 		});
 	}
@@ -352,10 +541,12 @@ export class Sessions {
 	async #threadAtExit(session: Session, launchedAt: number): Promise<void> {
 		if (!session.messaged) return;
 		if (session.cli === "codex" && !session.codexThreadId) {
-			const later = (this.#codexLaunches.get(session.project) ?? []).filter((t) => t > launchedAt);
+			// Codex records the folder it ran in: the project, or a Build's worktree.
+			const cwd = folder(session);
+			const later = (this.#codexLaunches.get(cwd) ?? []).filter((t) => t > launchedAt);
 			const until = later.length ? Math.min(...later) : Date.now();
 			try {
-				session.codexThreadId = await findCodexThread(codexHome(this.#options.env), session.project, launchedAt, until);
+				session.codexThreadId = await findCodexThread(codexHome(this.#options.env), cwd, launchedAt, until);
 			} catch {
 				// No id: the thread is saved, and can't resume.
 			}
@@ -366,6 +557,7 @@ export class Sessions {
 	#saveThread(session: Session): void {
 		const thread: ThreadInfo = {
 			id: session.id, cli: session.cli, mode: session.mode, createdAt: session.createdAt, lastActiveAt: new Date().toISOString(),
+			...(session.build ? { build: session.build.id } : {}),
 			...(session.claudeSessionId ? { claudeSessionId: session.claudeSessionId } : {}),
 			...(session.codexThreadId ? { codexThreadId: session.codexThreadId } : {}),
 		};
@@ -373,6 +565,15 @@ export class Sessions {
 			this.#options.events.thread(session.owner, session.project, thread);
 		} catch {
 			// Saving is main's job; a failure there never ends the session.
+		}
+	}
+
+	#buildEnded(session: Session): void {
+		if (!session.build) return;
+		try {
+			this.#options.events.buildEnded?.(session.owner, session.project, session.build.id);
+		} catch {
+			// Telling the windows is main's job; a failure there changes nothing here.
 		}
 	}
 
@@ -470,6 +671,13 @@ async function firstRecord(file: string, since: number): Promise<{ payload?: unk
 	} catch {
 		return undefined;
 	}
+}
+
+const ONLY_DISCUSS_AND_PLAN = "Lokkit starts sessions in Discuss and Plan only. A Build starts when you approve its plan.";
+
+/** Where a session runs: its project, or its Build's worktree. */
+function folder(session: Session): string {
+	return session.build?.worktree ?? session.project;
 }
 
 function info(session: Session): SessionInfo {
