@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	BUILD_ID, buildEscape, checkWorktree, FIRST_MESSAGES, guardedBuildPaths, worktreesRoot, type Kick,
+	PLANNER_FIRST_MESSAGES, scratchPaths, type PlannerKick,
 	buildLaunch, canSwitchToPlan, checkEscapes, checkProject, childEnv, CLAUDE_READ_ONLY_TOOLS, CLAUDE_WRITE_TOOLS, CLIS, CODEX_DISABLED_FEATURES,
 	CODEX_RO_PROFILE_ARGS, CODEX_TUI_CLAIM, combinedPrompt, CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, MODES, parseCodexServers, parseInput,
 	excludesCommands, hasContent, MAX_THREAD_TITLE, parsePlanId, parseRename, parseResize, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
@@ -296,6 +297,103 @@ test("invariant 3: a Build launch needs its worktree and kick, and Discuss and P
 	const prompts = { discuss: "d", plan: "p", combined: "c", build: "b" };
 	for (const cli of CLIS) assert.equal(launchPrompt(prompts, cli, "build"), "b");
 	assert.throws(() => launchPrompt({ discuss: "d", plan: "p", combined: "c" }, "claude", "build"), /no build prompt/);
+});
+
+// --- Scratch worktrees and the planner's first message (M4b) ----------------------------------------
+
+const KEY = "0123456789abcdef0123456789abcdef";
+const SCRATCH = `/Users/someone/.lokkit/worktrees/${KEY}/s-${UUID}`;
+const STAGING = `/Users/someone/.lokkit/worktrees/${KEY}/staging/s-${UUID}`;
+const PROFILE = (extra = "") => `permissions.lokkit_ro={extends=":read-only", filesystem={":tmpdir"="write", ":slash_tmp"="write"${extra}}}`;
+const claudeFilesystem = (args: string[]) => JSON.parse(after(args, "--settings")).sandbox.filesystem;
+
+test("invariant 2: a Discuss or Plan launch can write only its own scratch path", () => {
+	for (const { cli, mode, form } of every()) {
+		const plain = buildLaunch(input(cli, mode, form));
+		const scratch = buildLaunch(input(cli, mode, form, { scratch: SCRATCH }));
+		// The session still runs in the project, read-only; the scratch path is the one writable addition.
+		assert.equal(scratch.cwd, REPO);
+		assert.deepEqual(scratch.env, plain.env);
+		assert.equal(scratch.args.length, plain.args.length);
+		const changed = scratch.args.flatMap((arg, i) => (arg === plain.args[i] ? [] : [i]));
+		assert.equal(changed.length, 1, `${cli} ${mode} ${form}: only one argument differs`);
+		if (cli === "claude") {
+			assert.equal(scratch.args[changed[0]! - 1], "--settings");
+			assert.deepEqual(claudeFilesystem(scratch.args), { allowWrite: [SCRATCH], denyWrite: [REPO] });
+		} else {
+			assert.equal(scratch.args[changed[0]!], PROFILE(`, "${SCRATCH}"="write"`));
+			assert.ok(!scratch.args.includes("--sandbox") && !scratch.args.join("\n").includes("workspace-write"));
+		}
+		assert.ok(!scratch.args.join("\n").includes(STAGING), "the staging folder is in no launch");
+	}
+	// Anything but the session's own final scratch folder is refused: the staging folder, a Build's
+	// worktree, another shape, a pattern, the project, temp, or a path that names one through `..`.
+	const refused = [
+		STAGING, WORKTREE, `s-${UUID}`, `${SCRATCH}/`, `${SCRATCH}/sub`, `${SCRATCH}*`, `/Users/someone/.lokkit/worktrees/${KEY}/s-${UUID.toUpperCase()}`,
+		`/Users/someone/.lokkit/worktrees/${KEY}/../${KEY}/s-${UUID}`, `/Users/someone/.lokkit/other/${KEY}/s-${UUID}`, `/Users/someone/lokkit/worktrees/${KEY}/s-${UUID}`,
+		`/Users/someone/.lokkit/worktrees/not-a-key/s-${UUID}`, `/Users/someone/.lokkit/worktrees/${KEY}/s-not-a-uuid`, `/Users/someone/.lokkit/worktrees/${KEY}/b-0123456789ab`,
+		`/Users/someone/.lokkit/worktrees/${KEY}/s-${UUID}\nx`, "", 7 as never,
+	];
+	for (const cli of CLIS) for (const mode of MODES) for (const scratch of refused) {
+		assert.throws(() => buildLaunch(input(cli, mode, "start", { scratch })), /scratch path must be/, `${cli} ${mode} ${JSON.stringify(scratch)}`);
+	}
+	for (const root of [join(REPO, ".lokkit/worktrees"), "/tmp/.lokkit/worktrees", join(tmpdir(), ".lokkit/worktrees")]) {
+		assert.throws(() => buildLaunch(input("claude", "plan", "start", { scratch: `${root}/${KEY}/s-${UUID}` })), /must be outside the (project|temporary) folder/, root);
+	}
+});
+
+test("invariant 3: a Build launch carries no scratch path and no planner message", () => {
+	for (const cli of CLIS) for (const form of FORMS) {
+		assert.throws(() => buildLaunch(buildInput(cli, form, { scratch: SCRATCH })), /carries no scratch path/);
+		assert.throws(() => buildLaunch(buildInput(cli, form, { kick: "planChange" as Kick })), /needs a kick/);
+	}
+});
+
+test("a launch without a scratch path is unchanged", () => {
+	for (const { cli, mode, form } of every()) {
+		const { args } = buildLaunch(input(cli, mode, form));
+		if (cli === "claude") {
+			assert.deepEqual(claudeFilesystem(args), { denyWrite: [REPO] });
+			// No planner message: the conversation's id is still last, with no `--` after it.
+			assert.equal(args.at(-1), UUID);
+			assert.ok(!nonPromptArgs(cli, args).includes("--"));
+		} else {
+			// The profile text as it was before M4b, spelled out so a change to it fails here.
+			assert.deepEqual(CODEX_RO_PROFILE_ARGS, ["-c", PROFILE(), "-c", 'default_permissions="lokkit_ro"']);
+			assert.equal(args.filter((arg) => arg.startsWith("permissions.")).join(), PROFILE());
+			assert.equal(args.at(-1), form === "resume" ? CODEX_THREAD : REPO);
+		}
+		for (const message of Object.values(PLANNER_FIRST_MESSAGES)) assert.ok(!args.includes(message));
+	}
+});
+
+test("a planner's first message: Discuss and Plan only, fixed text, the last argument", () => {
+	for (const { cli, mode, form } of every()) for (const scratch of [undefined, SCRATCH]) {
+		const plain = buildLaunch(input(cli, mode, form, { scratch })).args;
+		const { args } = buildLaunch(input(cli, mode, form, { scratch, kick: "planChange" }));
+		// The message is added at the end and nothing else moves.
+		assert.deepEqual(args.slice(0, plain.length), plain);
+		assert.deepEqual(args.slice(plain.length), cli === "claude" ? ["--", PLANNER_FIRST_MESSAGES.planChange] : [PLANNER_FIRST_MESSAGES.planChange]);
+	}
+	// Build's messages stay Build's, and no other name is a planner kick.
+	for (const cli of CLIS) for (const mode of MODES) for (const kick of ["start", "resume", "changes", "planchange", "toString", "__proto__", ""]) {
+		assert.throws(() => buildLaunch(input(cli, mode, "start", { kick: kick as PlannerKick })), /Build launches only/, `${cli} ${mode} ${kick}`);
+	}
+	assert.deepEqual(Object.keys(PLANNER_FIRST_MESSAGES), ["planChange"]);
+	for (const message of Object.values(PLANNER_FIRST_MESSAGES)) assert.match(message, /^[A-Za-z' ._]+get_plan[A-Za-z' ._]+$/, "plain text that can't be read as a flag");
+});
+
+test("scratchPaths: the session's folder and Lokkit's staging folder, apart", () => {
+	const root = worktreesRoot("/Users/someone");
+	assert.deepEqual(scratchPaths(root, KEY, UUID), { path: SCRATCH, staging: STAGING });
+	assert.deepEqual(scratchPaths(root, KEY, UUID.toUpperCase()), { path: SCRATCH, staging: STAGING });
+	// The path it gives is one a launch accepts; the staging path is not.
+	const { path, staging } = scratchPaths(root, KEY, UUID);
+	assert.doesNotThrow(() => buildLaunch(input("codex", "discuss", "start", { scratch: path })));
+	assert.throws(() => buildLaunch(input("codex", "discuss", "start", { scratch: staging })), /scratch path must be/);
+	assert.throws(() => scratchPaths("relative", KEY, UUID), /root/);
+	for (const key of ["", KEY.toUpperCase(), KEY.slice(1), "../x"]) assert.throws(() => scratchPaths(root, key, UUID), /key/, key);
+	for (const thread of ["", "../x", `${UUID}/..`, "not-a-uuid"]) assert.throws(() => scratchPaths(root, KEY, thread), /thread/, thread);
 });
 
 test("invariant 1: parseStartRequest refuses build, so a window can't start a Build", () => {

@@ -7,7 +7,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, normalize, sep } from "node:path";
 import type { BuildReview, MergePreflight, StartPreflight } from "./builds.ts";
 import type { PlanTask, SectionDiff } from "./plans.ts";
 import type { NoteRecord, PlanRecord, ThreadRecord } from "./store.ts";
@@ -19,6 +19,8 @@ export type Mode = StartMode | "build";
 export type Form = "start" | "resume";
 /** Why a Build session is being launched; picks its first message. */
 export type Kick = "start" | "resume" | "changes";
+/** Why a Discuss or Plan session is being launched with a first message: a Build proposed a plan change (ADR-0018). */
+export type PlannerKick = "planChange";
 
 export const CLIS: readonly Cli[] = ["claude", "codex"];
 export const MODES: readonly StartMode[] = ["discuss", "plan"];
@@ -29,6 +31,11 @@ export const FIRST_MESSAGES: Readonly<Record<Kick, string>> = {
 	start: "Start the Build. Call Lokkit's get_build tool first.",
 	resume: "Continue the Build. Call Lokkit's get_build tool first.",
 	changes: "The user asked for changes. Call Lokkit's get_build tool to read them.",
+};
+// A planner's first message when a Build proposes a plan change (ADR-0018). Fixed text only: the
+// proposal, which the Build agent wrote, reaches the planner through get_plan.
+export const PLANNER_FIRST_MESSAGES: Readonly<Record<PlannerKick, string>> = {
+	planChange: "A Build proposes a change to your plan. Call Lokkit's get_plan tool to read it.",
 };
 const FORMS: readonly Form[] = ["start", "resume"];
 
@@ -50,10 +57,19 @@ export const CODEX_DISABLED_FEATURES: readonly string[] = ["hooks", "plugins", "
 export const CODEX_TUI_CLAIM: readonly string[] = ["-c", 'mcp_servers.codex_tui.command="/usr/bin/false"', "-c", "mcp_servers.codex_tui.enabled=false"];
 // Read-only with writable temp folders (M0 F14). Codex refuses --sandbox together with this profile.
 export const CODEX_RO_PROFILE = "lokkit_ro";
-export const CODEX_RO_PROFILE_ARGS: readonly string[] = [
-	"-c", `permissions.${CODEX_RO_PROFILE}={extends=":read-only", filesystem={":tmpdir"="write", ":slash_tmp"="write"}}`,
-	"-c", `default_permissions="${CODEX_RO_PROFILE}"`,
-];
+export const CODEX_RO_PROFILE_ARGS: readonly string[] = codexRoProfileArgs();
+
+/**
+ * The lokkit_ro profile, with the session's scratch worktree as one more writable entry when it has
+ * one (ADR-0017). A JSON string is a valid TOML quoted key for the paths checkScratch allows.
+ */
+function codexRoProfileArgs(scratch?: string): string[] {
+	const extra = scratch === undefined ? "" : `, ${JSON.stringify(scratch)}="write"`;
+	return [
+		"-c", `permissions.${CODEX_RO_PROFILE}={extends=":read-only", filesystem={":tmpdir"="write", ":slash_tmp"="write"${extra}}}`,
+		"-c", `default_permissions="${CODEX_RO_PROFILE}"`,
+	];
+}
 
 export interface LaunchInput {
 	cli: Cli;
@@ -79,8 +95,14 @@ export interface LaunchInput {
 	worktree?: string;
 	/** Build only, Claude: the project's other Build worktrees, denied like the main checkout. */
 	otherWorktrees?: readonly string[];
-	/** Build only: which first message the launch carries. */
-	kick?: Kick;
+	/** Which first message the launch carries: a Kick for Build (required), a PlannerKick for Discuss and Plan (optional). */
+	kick?: Kick | PlannerKick;
+	/**
+	 * Discuss and Plan only: the session's own scratch worktree, the one folder besides temp that it
+	 * can write (invariant 2, ADR-0017). Its final path from scratchPaths, never the staging path; it
+	 * needn't exist yet.
+	 */
+	scratch?: string;
 }
 
 /** How a CLI starts Lokkit's MCP relay: passed inline in the launch arguments, never as a file. */
@@ -129,13 +151,18 @@ const plainPath = (path: unknown): path is string => typeof path === "string" &&
 
 /**
  * The Build worktree, or undefined for Discuss and Plan, which must carry no Build field: only a
- * Build launch can produce Build flags (invariants 2 and 3).
+ * Build launch can produce Build flags (invariants 2 and 3). Discuss and Plan may carry a scratch
+ * path and a planner kick; a Build carries neither.
  */
-function checkBuildInput({ mode, project, worktree, otherWorktrees, kick }: LaunchInput): string | undefined {
+function checkBuildInput({ mode, project, worktree, otherWorktrees, kick, scratch }: LaunchInput): string | undefined {
 	if (mode !== "build") {
-		if (worktree !== undefined || otherWorktrees !== undefined || kick !== undefined) throw new Error("worktree, otherWorktrees and kick are for Build launches only");
+		if (worktree !== undefined || otherWorktrees !== undefined || (kick !== undefined && !isPlannerKick(kick))) {
+			throw new Error("worktree, otherWorktrees and the start, resume and changes kicks are for Build launches only");
+		}
+		if (scratch !== undefined) checkScratch(scratch, project);
 		return undefined;
 	}
+	if (scratch !== undefined) throw new Error("a Build launch carries no scratch path: its worktree is the only folder it writes (invariant 3)");
 	if (!plainPath(worktree)) throw new Error("a Build launch needs its worktree: an absolute path without *, ?, [, ], { or }");
 	if (isInside(worktree, project) || isInside(project, worktree)) throw new Error("a Build's worktree must be outside the project folder");
 	if (otherWorktrees !== undefined && (!Array.isArray(otherWorktrees) || !otherWorktrees.every(plainPath))) throw new Error("otherWorktrees must be absolute paths without pattern characters");
@@ -143,6 +170,42 @@ function checkBuildInput({ mode, project, worktree, otherWorktrees, kick }: Laun
 	if (otherWorktrees?.some((other) => isInside(worktree, other) || isInside(other, worktree))) throw new Error("otherWorktrees must not overlap the Build's own worktree");
 	if (typeof kick !== "string" || !Object.hasOwn(FIRST_MESSAGES, kick)) throw new Error("a Build launch needs a kick: start, resume or changes");
 	return worktree;
+}
+
+const isPlannerKick = (kick: unknown): kick is PlannerKick => typeof kick === "string" && Object.hasOwn(PLANNER_FIRST_MESSAGES, kick);
+
+// A scratch worktree's folder name: `s-` and its thread's id, lower case as randomUUID makes it.
+const SCRATCH_NAME = /^s-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const PROJECT_KEY = /^[0-9a-f]{32}$/;
+
+/**
+ * A Discuss or Plan session's scratch path must be `<…>/.lokkit/worktrees/<project key>/s-<thread
+ * id>` exactly: never the staging folder (`…/staging/s-…`), a Build's worktree, the project, or a
+ * folder around or inside a temp folder (invariant 2, ADR-0017). Only its text is checked: the
+ * folder needn't exist when the session starts.
+ */
+function checkScratch(scratch: unknown, project: string): asserts scratch is string {
+	const shape = "a scratch path must be <home>/.lokkit/worktrees/<project key>/s-<thread id>, absolute and without *, ?, [, ], { or }";
+	if (!plainPath(scratch) || normalize(scratch) !== scratch || scratch.endsWith(sep)) throw new Error(shape);
+	const parts = scratch.split(sep);
+	if (parts.length < 5 || !SCRATCH_NAME.test(parts.at(-1)!) || !PROJECT_KEY.test(parts.at(-2)!) || parts.at(-3) !== "worktrees" || parts.at(-4) !== ".lokkit") throw new Error(shape);
+	if (isInside(scratch, project) || isInside(project, scratch)) throw new Error("a scratch path must be outside the project folder");
+	for (const temp of tempRoots()) {
+		if (isInside(scratch, temp) || isInside(temp, scratch)) throw new Error(`a scratch path must be outside the temporary folder ${temp}`);
+	}
+}
+
+/**
+ * Where a Discuss or Plan session's scratch worktree lives (ADR-0017): `path` is the folder the
+ * session can write, `staging` the one where Lokkit prepares it, which no session can write.
+ * `key` is the project's key (store.ts projectKey).
+ */
+export function scratchPaths(root: string, key: string, thread: string): { path: string; staging: string } {
+	if (typeof root !== "string" || !isAbsolute(root)) throw new Error("root must be an absolute path");
+	if (typeof key !== "string" || !PROJECT_KEY.test(key)) throw new Error("key must be a project key: 32 lower-case hex digits");
+	if (typeof thread !== "string" || !UUID.test(thread)) throw new Error("thread must be a thread id");
+	const name = `s-${thread.toLowerCase()}`;
+	return { path: join(root, key, name), staging: join(root, key, "staging", name) };
 }
 
 /** Settings files inside a Build worktree that could widen the Build's own limits (invariants 1 and 3). */
@@ -161,7 +224,7 @@ function checkMcp(mcp: McpLaunch | undefined): void {
 	}
 }
 
-function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktree, otherWorktrees, kick }: LaunchInput): string[] {
+function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktree, otherWorktrees, kick, scratch }: LaunchInput): string[] {
 	if (typeof claudeSessionId !== "string" || !UUID.test(claudeSessionId)) throw new Error("claudeSessionId must be a UUID");
 	const build = mode === "build" ? guardedBuildPaths(worktree!) : undefined;
 	// Build (M0: CB1–CB3, CBb1–CBb5): only the worktree is writable. denyWrite wins over allowWrite
@@ -169,7 +232,8 @@ function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktre
 	// files stay denied whatever a settings file adds.
 	const filesystem = build
 		? { allowWrite: [worktree!], denyWrite: [project, ...(otherWorktrees ?? []), ...build.claudeSettings, build.codexDir] }
-		: { denyWrite: [project] };
+		// Discuss and Plan: read-only, plus the session's own scratch worktree when it has one (ADR-0017).
+		: scratch === undefined ? { denyWrite: [project] } : { allowWrite: [scratch], denyWrite: [project] };
 	const settings = {
 		disableAllHooks: true,
 		enabledPlugins: Object.fromEntries(CLAUDE_TOOL_PLUGINS.map((id) => [id, false])),
@@ -206,7 +270,7 @@ function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktre
 			"--allowedTools", ...rule(`${worktree!}/**`), `mcp__${MCP_SERVER}`, "Bash",
 			...conversation,
 			// --allowedTools takes several values, so the first message follows `--`.
-			"--", FIRST_MESSAGES[kick!],
+			"--", FIRST_MESSAGES[kick as Kick],
 		];
 	}
 	return [
@@ -219,10 +283,12 @@ function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktre
 		// they change only this thread's drafts and notes (invariant 1).
 		"--allowedTools", "Bash", `mcp__${MCP_SERVER}`,
 		...conversation,
+		// A planner's first message (ADR-0018), after `--` because --allowedTools takes several values.
+		...(kick === undefined ? [] : ["--", PLANNER_FIRST_MESSAGES[kick as PlannerKick]]),
 	];
 }
 
-function codexArgs({ mode, form, project, prompt, codexServers, codexThreadId, mcp, worktree, kick }: LaunchInput): string[] {
+function codexArgs({ mode, form, project, prompt, codexServers, codexThreadId, mcp, worktree, kick, scratch }: LaunchInput): string[] {
 	if (!Array.isArray(codexServers)) throw new Error("codexServers must be the list of configured server names");
 	// Without an id, `codex resume` opens its picker, and the user could continue any thread.
 	if (form === "resume" && (typeof codexThreadId !== "string" || !UUID.test(codexThreadId))) throw new Error("codexThreadId must be a UUID to resume a Codex thread");
@@ -244,11 +310,13 @@ function codexArgs({ mode, form, project, prompt, codexServers, codexThreadId, m
 		"-c", `developer_instructions=${JSON.stringify(prompt)}`,
 		// Build (M0: XB3, XB4, XB8): workspace-write in the worktree, with no extra writable roots.
 		// Codex refuses --sandbox together with a permissions profile, so Build carries no lokkit_ro.
-		...(mode === "build" ? ["--sandbox", "workspace-write", "-C", worktree!] : [...CODEX_RO_PROFILE_ARGS, "-C", project]),
+		// Discuss and Plan: lokkit_ro, plus the session's own scratch worktree when it has one (ADR-0017).
+		...(mode === "build" ? ["--sandbox", "workspace-write", "-C", worktree!] : [...codexRoProfileArgs(scratch), "-C", project]),
 	);
 	if (form === "resume") args.push(codexThreadId!);
 	// `codex [OPTIONS] [PROMPT]` and `codex resume [OPTIONS] [SESSION_ID] [PROMPT]`.
-	if (mode === "build") args.push(FIRST_MESSAGES[kick!]);
+	if (mode === "build") args.push(FIRST_MESSAGES[kick as Kick]);
+	else if (kick !== undefined) args.push(PLANNER_FIRST_MESSAGES[kick as PlannerKick]);
 	return args;
 }
 
