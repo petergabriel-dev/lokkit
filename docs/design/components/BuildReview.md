@@ -36,3 +36,26 @@ A Build's commits, task by task, with Merge and Request changes. It replaces the
 - **Behaviour:** a per-Build "terminal or review" toggle keeps the terminal mounted, so its buffer survives. Merge sends the `head` the review showed. Merge and Request changes only send the request; the confirmation is the main process's dialog.
 - **Agent text** (invariant 10): diffs and every agent-written string render only as React text; no raw HTML.
 - **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.
+
+## A header that isn't cut off, and a rebuilt decisions index
+
+The header shows the title alone, with how the Build will merge on a line that wraps; the action area can't crowd out the commits. Frozen in the M4b plan, task 21 (2026-12-11). Settles roadmap row 51 for the review, and shows row 56's rebuild.
+
+- **File path:** `src/app/renderer/BuildReview.tsx` and `app.css`.
+- **Base component:** reuse BuildReview.
+- **Design delta:** not a redesign; words and layout only.
+- **Props/types:** the review data gains `regenerate: boolean` and `duplicateAdrs: string[]`.
+- **Variants:** as above.
+- **States:**
+  - **Default, hover, focus-visible and active:** as `.button`.
+  - **Disabled:** as above.
+  - **Loading:** as above.
+  - **Empty:** unchanged.
+  - **Error:** with `role="alert"`.
+- **Content:** the header shows the plan title only. A summary line under it, which wraps, carries "<base> ← <branch>", the commit count and how it will merge, including "Lokkit will rebuild the decisions index" and any duplicate decision numbers.
+- **Tokens:** those the component uses now.
+- **Layout per breakpoint:** the action area is at most 40% of the column's height and scrolls on its own; the Request changes field is two rows. The same at every viewport.
+- **Motion:** none.
+- **Accessibility:** buttons are native; the merge note is text, not colour; results go through the existing `aria-live` regions.
+- **Agent text** (invariant 10): titles render only as React text.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.

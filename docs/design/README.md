@@ -7,7 +7,7 @@
 ## Surface
 
 - **Kind:** Operate. Lokkit is a tool you work in, not a page you read.
-- **Primary path:** open a project → start or resume a thread → discuss → plan → save (M3) → approve → build → review → merge (M4a, 2026-12-10).
+- **Primary path:** open a project → start or resume a thread → discuss → plan → save (M3) → approve → build → (plan change) → review → merge (M4a, 2026-12-10; the plan change added in M4b, 2026-12-11).
 - **Impression:** the terminal is the product. The chrome only says which agent is running, in which mode, and with which limits, and shows the threads, plans and notes around it.
 
 ## Direction: Quiet Native
@@ -25,7 +25,7 @@
   - Lists use 28 px rows (`--size-row`).
   - The ThreadList replaced M2's top tab strip (SessionTabs), deleted in M3's cleanup task.
 - **Motion:** only the CLI-version warning fades in (`--duration-fade`, `--ease-out`), and not at all under `prefers-reduced-motion`.
-- **Verification viewports** (a desktop app): 900×600, 1280×800 and 1680×1050, in light and dark.
+- **Verification viewports** (a desktop app): 900×600, 1280×800 and 1680×1050, in light and dark. M4b's components (2026-12-11) add 1200×800, the narrowest width at which both side columns open at load.
 
 ## Token rules
 

@@ -71,3 +71,30 @@ Approve Build on a draft, and real task progress on every plan. Frozen in the M4
 - **Accessibility:** native buttons; progress as text, "2 of 7 tasks done"; done tasks marked in words for screen readers.
 - **Behaviour:** Approve only sends the request. The confirmation is the main process's dialog ([invariant 10](../../engineering/invariants.md)).
 - **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.
+
+## A Build's real state, revisions and the docs offer
+
+Status words that match the Build, a revision waiting for approval, and the offer to set up engineering docs. Frozen in the M4b plan, task 21 (2026-12-11). Settles roadmap row 54.
+
+- **File path:** `src/app/renderer/PlansPane.tsx` and `app.css`.
+- **Base component:** reuse PlansPane.
+- **Design delta:** not a redesign; words and layout only.
+- **Props/types:** adds `onApproveRevision(buildId, planId)`, `onInitDocs()`, `docsBusy` and `docsError`.
+- **Variants:**
+  - An active plan's status is one of "Building · 2/7" (session running), "Paused · 2/7", "Needs you · 2/7", "Plan change · 2/7" or "Ready to review · 3/3".
+  - A draft linked to a Build reads "Revision for a Build · waiting for your approval".
+- **States:**
+  - **Default, hover, focus-visible and active:** as `.button`.
+  - **Disabled:** while approving.
+  - **Loading:** "Approving…" and "Setting up…" with `aria-busy`.
+  - **Empty:** unchanged.
+  - **Error:** with `role="alert"`.
+- **Content:**
+  - A revision's detail shows the Build agent's reason and proposal as plain text, the existing Changes section open, and Approve revision… in place of Approve Build.
+  - While `docsMissing`, the Plans tab starts with "This project has no engineering docs." and Set up docs….
+- **Tokens:** those the component uses now.
+- **Layout per breakpoint:** unchanged.
+- **Motion:** none.
+- **Accessibility:** buttons are native; the docs offer and the revision status are text, not colour; results go through the existing `aria-live` regions.
+- **Agent text** (invariant 10): the reason, the proposal and titles render only as React text.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.

@@ -108,3 +108,28 @@ A Build session's header and actions, in `SessionPanel` and `PastThreadPanel`. F
 - **Accessibility:** status goes through the existing `aria-live="polite"` region. Lokkit still writes nothing into a running terminal.
 - **Agent text** (invariant 10): the reason and the setup text go through `plain()` and React escaping.
 - **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.
+
+## Build state that isn't cut off, and a plan change
+
+A Build's header keeps its progress and state visible at every width, and the panel shows a plan change the Build agent proposed. Frozen in the M4b plan, task 20 (2026-12-11). Settles roadmap row 51 for the header.
+
+- **File path:** `src/app/renderer/SessionPanel.tsx` (`SessionPanel` and `PastThreadPanel`), `labels.ts` and `app.css`.
+- **Base component:** reuse both.
+- **Design delta:** not a redesign; layout only.
+- **Props/types:** `build` gains `planChange?: { reason; delivered; error?; revision? }`; `SessionPanel` and `PastThreadPanel` add `onReadRevision(planId)`, `onApproveRevision(buildId, planId)`, `onDismissPlanChange(buildId)` and `onRedeliver(buildId)`; `BuildState` adds "plan change".
+- **Variants:** live Build header; paused Build panel.
+- **States:**
+  - **Default, hover, focus-visible and active:** as `.button`.
+  - **Disabled:** the buttons while a request is in flight.
+  - **Loading:** "Approving…" with `aria-busy`.
+  - **Error:** with `role="alert"`.
+  - **Empty:** none.
+  - **Plan change with the planner:** "Plan change proposed: <reason>. Waiting for the planner's revision." with Dismiss proposal.
+  - **Revision ready:** "The planner revised the plan." with Read revision, Approve revision… and Dismiss proposal.
+  - **Delivery failed:** "Lokkit couldn't open the planner: <error>" with Send to planner again and Dismiss proposal.
+- **Tokens:** those the component uses now, with `--color-warning-bg` and `--color-warning-text` for the lines.
+- **Layout per breakpoint:** in the header the CLI, mode and limits shrink with an ellipsis, and the progress and state never do. The plan-change lines sit where "Needs you" does, and wrap. The same at every viewport.
+- **Motion:** none.
+- **Accessibility:** the lines use `role="status"`; buttons are native; Lokkit still writes nothing into a running terminal.
+- **Agent text** (invariant 10): the reason and the error go through `plain()` and React escaping.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.

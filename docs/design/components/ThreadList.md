@@ -60,3 +60,25 @@ A Build thread's row: its mode, progress and state. Frozen in the M4a plan, task
 - **Motion:** none.
 - **Accessibility:** the state is words, never colour alone; the row's accessible name includes it; keyboard as today.
 - **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.
+
+## Build rows that aren't cut off, and the plan-change state
+
+A Build row keeps its progress and state visible at every width, and shows a waiting plan change. Frozen in the M4b plan, task 20 (2026-12-11). Settles roadmap row 51 for the thread list.
+
+- **File path:** `src/app/renderer/ThreadList.tsx`, `labels.ts` and `app.css`.
+- **Base component:** reuse ThreadList.
+- **Design delta:** not a redesign; layout only.
+- **Props/types:** `build` gains `planChange?: { reason; delivered; error?; revision? }`; `BuildState` adds "plan change".
+- **Variants:** Build row.
+- **States:**
+  - **Plan change:** " · plan change", while a plan change is waiting.
+  - **Hover, focus-visible and active:** as `.button`.
+  - **Disabled:** none.
+  - **Loading, empty and error:** none of their own.
+  - Every other state as in [Build rows](#build-rows).
+- **Tokens:** those the component uses now, with `--color-warning-bg` and `--color-warning-text`.
+- **Layout per breakpoint:** the title shrinks with an ellipsis, and the progress and state ("2/7 · needs you") sit in their own element that never shrinks. The same at every viewport.
+- **Motion:** none.
+- **Accessibility:** the row's accessible name is unchanged; the state stays in words.
+- **Agent text** (invariant 10): the reason goes through `plain()` and React escaping.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
