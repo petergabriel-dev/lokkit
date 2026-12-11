@@ -19,6 +19,15 @@ readWhen: launching an agent or changing its flags; changing what Discuss, Plan 
 - Anything a CLI still asks permission for is answered by the user in the terminal.
 - **CLI updates** (user, 2026-12-09): Lokkit records the last verified version of each CLI and warns when the installed version differs. The user then re-runs the model-free check and a short session checklist (`spike/m0` until the app has its own). Since M2 (2026-12-10), that's §8 of the [live-session checklist][live], and `EXPECTED_VERSIONS` in `src/app/main/policy.ts` holds the verified versions.
 
+**Amended for M4b (2026-12-11; [ADR-0017](ADR-0017-scratch-worktrees-for-discuss-and-plan.md); planned, not yet verified):**
+
+- Discuss and Plan launches carry one more writable path: the session's own scratch worktree, `~/.lokkit/worktrees/<project key>/s-<thread id>`. The main checkout stays read-only ([invariant 2](../invariants.md)).
+  - Claude Code: `sandbox.filesystem = { allowWrite: [<scratch>], denyWrite: [<project>] }`.
+  - Codex: one more `"<scratch>"="write"` entry in the `lokkit_ro` permission profile, beside the temp folders.
+- A Build launch never carries a scratch path, and no launch carries Lokkit's staging folder.
+- A Discuss or Plan launch can also carry the planner's fixed first message ([ADR-0018](ADR-0018-plan-changes-mid-build-through-a-planner-revision.md)).
+- Both are probed in the M4b plan's task 7, before any scratch code is written; the open questions are in ADR-0017's To verify.
+
 ## Verified mechanism
 
 M0 verified this on 2026-12-09 with Claude Code 2.1.340 and Codex 0.172.0, and re-checked Codex on 0.175.0. Evidence is in the [M0 checklist][m0], cited by step; the launcher is `spike/m0/launch.mjs`.

@@ -17,6 +17,12 @@ readWhen: launching an agent; touching agent auth or credentials; considering he
 - Lokkit doesn't use the Claude Agent SDK. Anthropic's approval for subscription use in a third-party app is not sought.
 - Codex runs as its own CLI in a terminal panel. There is no Codex app-server integration in v1.
 
+**Amended for M4b (user, 2026-12-11; [ADR-0018](ADR-0018-plan-changes-mid-build-through-a-planner-revision.md)):**
+
+- When a Build proposes a plan change, Lokkit starts or resumes the planner's thread with one fixed first message, without a click of the user's. The user chose this ("Fully automatic") after the assistant pointed out that it departs from this record's reading of the agents' policies, which allowed a fixed first message only after a click.
+- The session is still the same interactive terminal, the message is fixed Lokkit text, and Lokkit sends nothing after launch. The Build doesn't continue until the user approves the planner's revision.
+- This launch is added to the legal review due before Lokkit is distributed (Consequences).
+
 ## Why
 
 - Anthropic's legal and compliance page says its restriction on third-party apps "does not prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription" (`docs/research/claude-and-codex-sign-in-and-skills-for-apps.md`, Claude: sign-in and Anthropic's policy).
@@ -47,7 +53,9 @@ Code:
 - Good: Lokkit works with whatever plan each user already has.
 - Bad/risk: Lokkit can't script or automate agent turns. Every turn is typed by a person in the terminal.
   - *M4a (2026-12-10):* the one exception is a Build launch's fixed first message, which follows a click of the user's.
+  - *M4b (2026-12-11):* a second exception is the planner's fixed first message when a Build proposes a plan change, which follows no click ([ADR-0018](ADR-0018-plan-changes-mid-build-through-a-planner-revision.md)).
 - Bad/risk: the policy reading hasn't been reviewed by a lawyer. Re-check Anthropic's and OpenAI's terms, and get legal review, before distributing Lokkit to others.
+  - *M4b (2026-12-11):* the review must also cover the planner launch without a click.
 - Bad/risk: `CLAUDE_CONFIG_DIR` keys Claude's login to that directory, so a separate test setup needs its own login.
 
 ## Read when

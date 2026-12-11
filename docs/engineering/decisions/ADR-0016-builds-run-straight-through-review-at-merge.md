@@ -32,6 +32,12 @@ All points are the user's decisions of 2026-12-10 (the M4 discussion and the M4a
 - **Agent settings files are never committed** (user, 2026-12-10, after finding BF2 of the [live-session checklist](../../checklists/live-sessions.md), §10.1). Lokkit leaves `.claude/settings.json`, `.claude/settings.local.json` and `.codex` out of every Build commit. The review lists the ones that changed; they don't block a merge and go when the worktree does ([ADR-0003](ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md)).
 - **A plan that needs a change** has no in-place path yet: the agent flags it and stops. The plan-change flow is M4b.
 
+**Amended for M4b (user, 2026-12-11; [ADR-0018](ADR-0018-plan-changes-mid-build-through-a-planner-revision.md)):**
+
+- A plan that needs a change no longer means discarding the Build. The Build agent proposes the change with `propose_plan_change`, and Lokkit hands it to the planner, which saves a revision. The user approves it once, and the Build continues on the revised plan with its finished tasks and their commits kept. This replaces the point above.
+- While a plan change waits, done signals are refused and the Build isn't ready to merge.
+- A merge whose only conflict is the decisions index is resolved by rebuilding it, and duplicate ADR numbers show as a warning ([ADR-0009](ADR-0009-engineering-docs-module-and-cli.md), roadmap row 56).
+
 ## To verify
 
 Milestones are in the [roadmap](../../roadmap.md).

@@ -42,6 +42,18 @@ readWhen: changing docs init, check or update; the ADR index or pointer blocks; 
 - **Build prompt** (assistant default, 2026-12-09): the ported prompt drops the `pi-extensions` step that asks the agent to regenerate the decision index, because Lokkit rebuilds it.
 - **Later:** `lokkit doctor`, patch suggestions, design-docs tooling beyond what the v1 design rules need, and the Open Design pull. `new-adr` and `migrate` aren't in v1.
 
+**Amended for M4b (2026-12-11, in the plan that also made [ADR-0017](ADR-0017-scratch-worktrees-for-discuss-and-plan.md) and [ADR-0018](ADR-0018-plan-changes-mid-build-through-a-planner-revision.md); assistant defaults accepted with the M4b plan, after the user asked for few clicks):**
+
+- **Init from the app.**
+  - The window offers init while `docs/engineering/manifest.json` is missing: in the Plans pane, and as File → Set Up Engineering Docs….
+  - There's no separate preview dialog. The main process's native confirmation lists the files to create, the files left alone and the pointer blocks to add. Lokkit builds the init plan again after the confirmation and writes nothing if it changed.
+  - Lokkit commits only the files it created, plus pointer-block files that had no uncommitted changes. One with the user's uncommitted changes is written and left for the user to commit. A project that isn't on a branch of a git repository gets the files without a commit.
+  - This commit is [invariant 4](../invariants.md)'s second exception.
+- **Generated-file conflicts at merge** (roadmap row 56), narrower than the rule above.
+  - Lokkit resolves a merge only when the conflicted files are exactly `docs/engineering/decisions/README.md`, the one wholly generated file. It merges without committing, rebuilds the index, stages it, checks that nothing is unmerged, and commits. Any failure aborts the merge and leaves the main checkout as it was.
+  - A conflict in `AGENTS.md` or `CLAUDE.md`, or in any other file, still refuses the merge.
+  - ADR numbers that would exist twice after the merge, found on both branches, show as a warning in the merge confirmation, as decided above.
+
 ## To verify
 
 Milestones are in the [roadmap](../../roadmap.md).

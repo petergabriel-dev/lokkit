@@ -48,6 +48,14 @@ readWhen: changing plan saving or validation, task seeding, ticks, plan statuses
 - the `UserPromptSubmit` turn marker: there are no hooks ([ADR-0003](ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md));
 - the `start_mode` and `off` mode transitions: modes are set when Lokkit launches each session.
 
+**Amended for M4b (2026-12-11; [ADR-0017](ADR-0017-scratch-worktrees-for-discuss-and-plan.md), [ADR-0018](ADR-0018-plan-changes-mid-build-through-a-planner-revision.md); the user's decisions there, with assistant defaults accepted with the M4b plan):**
+
+- Two more tools, seventeen in all: `scratch` for Discuss and Plan sessions, and `propose_plan_change` for Build sessions.
+- `get_plan` with no id also returns a plan whose Build has a plan change waiting for the session's thread, with the Build's finished tasks, its current task, the reason and the proposal.
+- `save_plan` checks a revision of a Build's plan while a plan change waits: its task list must start with the Build's finished tasks, with the same ids and metadata in the same order, or the save is refused and nothing is written. A valid revision is linked to the proposal and stays a draft.
+- `task_done` and `changes_done` are refused while a plan change waits.
+- **Statuses at a switch**, which only the user makes ([invariant 1](../invariants.md)): the Build's old plan becomes cleared and replaced by the revision, and the revision becomes active. It's the one case where an active plan is replaced by a revision. Ticks carry over by task id, so finished tasks keep their commits.
+
 ## Why
 
 - The rules are carried from `pi-extensions`, where they are in use:

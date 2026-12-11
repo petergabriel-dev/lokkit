@@ -31,6 +31,12 @@ readWhen: changing Switch to Plan, session ids or resume; changing the mode prom
   - Live: [live-session checklist](../../checklists/live-sessions.md) §9.2 R2–R4.
 - Only a user action switches: the button or Session → Switch to Plan (⇧⌘P).
 
+**Amended for M4b (2026-12-11; assistant defaults accepted with the M4b plan):**
+
+- **Keys typed during a restart are held** (roadmap row 47). While a session restarts (Switch to Plan, Request changes, or a planner reopened for a plan change), the user's keys are held, up to 64 KiB, and passed to the new process after its first output. If the restart fails they're dropped, and the refusal says so. Before M4b they were lost ([traps](../traps.md)).
+- A scratch worktree survives Switch to Plan ([ADR-0017](ADR-0017-scratch-worktrees-for-discuss-and-plan.md)).
+- Lokkit also resumes a planner's thread by itself when a Build proposes a plan change ([ADR-0018](ADR-0018-plan-changes-mid-build-through-a-planner-revision.md)): Claude Code in Plan, Codex in its saved mode. That isn't a switch; only a user action switches.
+
 ## Why
 
 - On 2026-12-09 the user decided that Discuss → Plan continues the same conversation, so the plan builds on the discussion (M2 plan inputs).

@@ -44,6 +44,11 @@ readWhen: changing Build approval, worktrees, branches, merging or parallel Buil
 - Merge: a fast-forward (R3); a merge commit after the base moved (R6); a conflict refused with its file (R7); a dirty main checkout refused (R4); a worktree with uncommitted changes refused (R1). After each merge the worktree and branch were gone.
 - Not run live: a main checkout on another branch, a detached HEAD, a setup command that runs past its time limit, and the docs rebuild after a merge (the fixture has no docs manifest). Unit tests in `src/app/main/builds.test.ts` cover them.
 
+**Amended for M4b (2026-12-11; [ADR-0017](ADR-0017-scratch-worktrees-for-discuss-and-plan.md); assistant defaults accepted with the M4b plan):**
+
+- The per-project setup command also runs for the scratch worktrees of Discuss and Plan sessions. It runs in a staging folder no agent can write, before the worktree is moved to where the session can write, with the same 10-minute limit. `LOKKIT_WORKTREE` names the staging folder.
+- Scratch worktrees sit beside Build worktrees under `~/.lokkit/worktrees/<project key>/`, as `s-<thread id>`, detached and with no branch. Lokkit's cleanup of leftover scratch worktrees never removes a Build's.
+
 ## Why
 
 - The one-writer-per-project rule existed because every agent shared one checkout. Separate worktrees remove that risk. The user: "Yes, I agree with the one per worktree" (`docs/interview-own-t3-code.md`, Working decisions).
