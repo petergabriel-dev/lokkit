@@ -198,6 +198,12 @@ export class Git {
 		return commits;
 	}
 
+	/** Every worktree git knows for the project, main checkout first. */
+	async worktreePaths(project: string): Promise<string[]> {
+		const out = await this.#run(project, ["worktree", "list", "--porcelain", "-z"]);
+		return out.stdout.split("\0").filter((field) => field.startsWith("worktree ")).map((field) => field.slice("worktree ".length));
+	}
+
 	/** How `branch` would merge into `base`, without touching HEAD, the index or any file. */
 	async mergeCheck(project: string, base: string, branch: string): Promise<MergeCheck> {
 		const [into, from] = [plain(base), plain(branch)];
@@ -273,7 +279,7 @@ export class Git {
 			const next = `${record}.lokkit`;
 			await writeFile(next, `${join(to, ".git")}\n`, { mode: 0o644 });
 			await rename(next, record);
-			const listed = await this.#worktreePaths(project);
+			const listed = await this.worktreePaths(project);
 			if (!listed.includes(to) || listed.includes(from)) throw new GitError(`git: after the move, git doesn't list the worktree at ${to}`, null, "");
 		} catch (error) {
 			await this.#run(project, ["worktree", "remove", "--force", "--", to], { ok: [0, 128] });
@@ -358,12 +364,6 @@ export class Git {
 	}
 
 	// --- one way in --------------------------------------------------------------------------------
-
-	/** Every worktree git knows for the project, main checkout first. */
-	async #worktreePaths(project: string): Promise<string[]> {
-		const out = await this.#run(project, ["worktree", "list", "--porcelain", "-z"]);
-		return out.stdout.split("\0").filter((field) => field.startsWith("worktree ")).map((field) => field.slice("worktree ".length));
-	}
 
 	async #revParse(where: Where, rev: string): Promise<string | null> {
 		const out = await this.#run(where, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`], { ok: [0, 1] });
