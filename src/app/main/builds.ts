@@ -6,6 +6,10 @@
 // <worktrees root>/<project key>/<build id>, and discard removes only that recorded folder, checked
 // again, through `git worktree remove`: never by deleting files itself (invariant 3).
 //
+// Merge is the only path to the base branch (invariant 4). Only the main process calls it, after the
+// user confirms, with the head the user reviewed: a Build that changed since, isn't ready, has
+// uncommitted work, or would conflict is refused, and a refusal changes nothing.
+//
 // The done signals are what an agent's tools reach. The agent never commits (invariant 4): it says a
 // task is done, and Lokkit commits the worktree on the Build's own branch and ticks the task. One
 // signal at a time per Build, the tracker's next task only, and only while the branch is where
@@ -14,7 +18,8 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { access, mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { DocsWriteError, update as updateDocs } from "../../docs/docs.ts";
+import { check as checkDocs, DocsWriteError, update as updateDocs, type Finding } from "../../docs/docs.ts";
+import { DOCS_DIR } from "../../docs/format.ts";
 import { GitError, type BuildTree, type Git } from "./git.ts";
 import { BUILD_ID, checkWorktree, childEnv, pickBin, type Cli, type StoreResult } from "./policy.ts";
 import { MAX_SUMMARY, projectKey, type BuildRecord, type Store, type ThreadRecord, type Tracker } from "./store.ts";
@@ -34,6 +39,8 @@ export interface BuildsOptions {
 	temps?: readonly string[];
 	/** For tests only. */
 	setupTimeoutMs?: number;
+	/** For tests only: REVIEW_DIFF_CAP. */
+	reviewDiffCap?: number;
 }
 
 /** What the Approve confirmation shows. Reading it changes nothing. */
@@ -68,6 +75,51 @@ export interface TaskDone {
 	/** Agent settings files that changed in the worktree and were left out of the commit. */
 	left: string[];
 	message: string;
+}
+
+/** The most diff text one review carries, over all its commits. Past it, a commit's diff is left out and marked. */
+export const REVIEW_DIFF_CAP = 2 * 1024 * 1024;
+
+export interface ReviewCommit {
+	sha: string;
+	/** The commit's subject: the task's title, or the summary of the changes. */
+	title: string;
+	kind: "task" | "changes";
+	files: { status: string; path: string }[];
+	diff: string;
+	/** The diff was cut, or left out, at a size cap. */
+	truncated: boolean;
+}
+
+/** Whether the Build can be merged now and how, or why not. */
+export type MergeState = { kind: "ff" | "merge" } | { refused: string; files?: string[] };
+
+/** What the user reviews before merging: the Build's branch as it is now. */
+export interface BuildReview {
+	/** The branch head this review shows. A merge is of this commit or it's refused. */
+	head: string;
+	title: string;
+	baseBranch: string;
+	branch: string;
+	/** The base branch has commits the Build doesn't: Lokkit would make a merge commit. */
+	baseMoved: boolean;
+	commits: ReviewCommit[];
+	/** Changes in the worktree that aren't committed. They block the merge. */
+	uncommitted: string[];
+	/** Agent settings files changed in the worktree. Lokkit never commits them, and they don't block the merge. */
+	leftOut: string[];
+	docs: { errors: Finding[]; warnings: Finding[] };
+	setup?: SetupResult;
+	merge: MergeState;
+}
+
+/** What the Merge confirmation shows. */
+export interface MergePreflight {
+	title: string;
+	baseBranch: string;
+	commits: number;
+	kind: "ff" | "merge";
+	head: string;
 }
 
 /** What a changes_done signal gives back: the follow-up commit, or none when nothing had changed. */
@@ -107,10 +159,12 @@ export class Builds {
 		try {
 			const pre = await this.#preflight(project, planId, buildId);
 			await mkdir(join(pre.worktree, ".."), { recursive: true, mode: 0o700 });
-			// git refuses a folder or a branch that already exists, so from here on both are this call's own.
-			// The git directory is read here, once, before the setup command or any agent runs there.
-			const tree = await git.addWorktree(project, pre.worktree, `lokkit/${pre.build}`, pre.baseSha);
+			// Something already at the Build's path isn't this call's to use, or to remove afterwards.
+			if (await access(pre.worktree).then(() => true, () => false)) throw new Error(`Lokkit can't start this Build: ${pre.worktree} already exists.`);
+			// Set before git runs: a failed `worktree add` can leave part of what it was making.
 			made = { path: pre.worktree, branch: `lokkit/${pre.build}` };
+			// The git directory is read here, once, before the setup command or any agent runs there.
+			const tree = await git.addWorktree(project, made.path, made.branch, pre.baseSha);
 			const checked = checkWorktree(tree.worktree, this.#o.root, this.#o.temps);
 			if (!checked.ok) throw new Error(checked.message);
 			if (checked.path !== await this.#expected(project, pre.build)) throw new Error(`Lokkit can't use ${checked.path} as a Build worktree: it isn't where Lokkit keeps this project's.`);
@@ -121,7 +175,8 @@ export class Builds {
 			return { ok: true, ...created };
 		} catch (error) {
 			if (made) {
-				// Only what this call made, and only through git. A failed cleanup doesn't hide the first error.
+				// Only what this call made, and only through git, which removes a folder only if it's a worktree
+				// of this project. A failed cleanup doesn't hide the first error.
 				await git.removeWorktree(project, made.path).catch(() => {});
 				await git.deleteBranch(project, made.branch, true).catch(() => {});
 			}
@@ -162,6 +217,145 @@ export class Builds {
 		} catch (error) {
 			return refusal(error);
 		}
+	}
+
+	// ── Review and merge: the user's, never an agent's ──
+
+	/** The Build's branch for the user to read: its commits with their diffs, what's uncommitted, and whether it can merge. */
+	review(project: string, buildId: string): Promise<StoreResult<{ review: BuildReview }>> {
+		return this.#serial(project, buildId, async () => {
+			const { store, git } = this.#o;
+			try {
+				let tracker = store.tracker(project, buildId);
+				const { build } = tracker;
+				if (build.status !== "active") throw new Error(`Build ${build.id} is ${build.status}, so there's nothing to review.`);
+				const tree = await this.#tree(project, build);
+				// A commit Lokkit made and didn't record is recorded first; a branch moved outside Lokkit is shown as it is.
+				tracker = await this.#repair(project, tracker, tree).catch(() => tracker);
+				const head = await git.head(tree);
+				let room = this.#o.reviewDiffCap ?? REVIEW_DIFF_CAP;
+				const commits = (await git.commits(tree, build.baseSha)).map((commit): ReviewCommit => {
+					const fits = Buffer.byteLength(commit.diff) <= room;
+					if (fits) room -= Buffer.byteLength(commit.diff);
+					return {
+						sha: commit.sha, title: commit.subject, kind: commit.trailers["Lokkit-Task"] !== undefined ? "task" : "changes", files: commit.files,
+						diff: fits ? commit.diff : "", truncated: commit.truncated || !fits,
+					};
+				});
+				const status = await git.status(tree);
+				const docs = await access(join(tree.worktree, DOCS_DIR)).then(() => checkDocs(tree.worktree), () => ({ errors: [], warnings: [] }));
+				const review: BuildReview = {
+					head, title: tracker.plan.title, baseBranch: build.baseBranch, branch: build.branch,
+					baseMoved: (await git.mergeCheck(project, build.baseBranch, build.branch)).kind !== "ff", commits,
+					uncommitted: status.filter((entry) => !entry.agentSettings).map((entry) => entry.path), leftOut: status.filter((entry) => entry.agentSettings).map((entry) => entry.path),
+					docs: { errors: docs.errors, warnings: docs.warnings }, ...(build.setup ? { setup: build.setup } : {}),
+					merge: await this.#mergeState(project, tracker, tree),
+				};
+				return { ok: true, review };
+			} catch (error) {
+				return refusal(error);
+			}
+		});
+	}
+
+	/** The user asks for changes at review. The Build isn't ready again until its agent signals them done. */
+	requestChanges(project: string, buildId: string, note: string): Promise<StoreResult<{ build: BuildRecord }>> {
+		return this.#serial(project, buildId, async () => {
+			try {
+				const tracker = this.#o.store.tracker(project, buildId);
+				if (!tracker.ready) throw new Error(notReady(tracker));
+				return { ok: true, build: this.#o.store.setPendingChange(project, buildId, note) };
+			} catch (error) {
+				return refusal(error);
+			}
+		});
+	}
+
+	/** Whether the Build the user reviewed can be merged now, and what the Merge confirmation shows. Changes nothing. */
+	mergePreflight(project: string, buildId: string, reviewedHead: string): Promise<StoreResult<{ preflight: MergePreflight }> & { files?: string[] }> {
+		return this.#serial(project, buildId, async () => {
+			try {
+				const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead);
+				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}) };
+				const commits = (await this.#o.git.commits(tree, tracker.build.baseSha)).length;
+				return { ok: true, preflight: { title: tracker.plan.title, baseBranch: tracker.build.baseBranch, commits, kind: state.kind, head: reviewedHead } };
+			} catch (error) {
+				return refusal(error);
+			}
+		});
+	}
+
+	/**
+	 * Merges the Build the user reviewed into its base branch: a fast-forward when the base hasn't
+	 * moved, else a merge commit. Then the Build is recorded as merged and its plan as completed, the
+	 * generated docs are rebuilt on the main checkout (and committed alone if they changed), and the
+	 * worktree and branch are removed. `warnings` lists any of those last steps that didn't finish;
+	 * the merge stands.
+	 */
+	merge(project: string, buildId: string, reviewedHead: string): Promise<StoreResult<{ build: BuildRecord; kind: "ff" | "merge"; commit: string; warnings: string[] }> & { files?: string[] }> {
+		return this.#serial(project, buildId, async () => {
+			const { store, git } = this.#o;
+			try {
+				const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead);
+				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}) };
+				const { build, plan } = tracker;
+				const title = line(plan.title, 200) || plan.id;
+				const merged = await git.merge(project, build.baseBranch, build.branch, `Merge Build: ${title}\n\nLokkit-Build: ${build.id}\n`);
+				if (merged.kind === "conflict") return { ok: false, error: conflictText(build.baseBranch), files: merged.files };
+				// The base branch has moved, so that's recorded before anything else can fail.
+				let recorded: BuildRecord;
+				try {
+					recorded = store.finishMerge(project, build.id, merged.commit);
+				} catch (error) {
+					return refusal(new Error(`The Build was merged into ${build.baseBranch} as ${merged.commit.slice(0, 10)}, but Lokkit couldn't record that: ${error instanceof Error ? error.message : String(error)}`));
+				}
+
+				const warnings: string[] = [];
+				const attempt = async (what: string, step: () => Promise<unknown>) => {
+					try {
+						await step();
+					} catch (error) {
+						warnings.push(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+					}
+				};
+				await attempt("Lokkit couldn't update the generated docs", async () => {
+					const { written } = await updateDocs(project);
+					await git.commitPaths(project, written, `Update generated docs after merging ${title}\n\nLokkit-Build: ${build.id}\n`);
+				});
+				await attempt("Lokkit couldn't remove the Build's worktree", () => git.removeWorktree(project, tree.worktree));
+				await attempt("Lokkit couldn't delete the Build's branch", () => git.deleteBranch(project, build.branch));
+				return { ok: true, build: recorded, kind: merged.kind, commit: merged.commit, warnings };
+			} catch (error) {
+				return refusal(error);
+			}
+		});
+	}
+
+	async #mergeable(project: string, buildId: string, reviewedHead: string): Promise<{ tracker: Tracker; tree: BuildTree & { branch: string }; state: MergeState }> {
+		let tracker = this.#o.store.tracker(project, buildId);
+		if (tracker.build.status !== "active") throw new Error(`Build ${tracker.build.id} is ${tracker.build.status}, so there's nothing to merge.`);
+		if (typeof reviewedHead !== "string" || !/^[0-9a-f]{40}$/.test(reviewedHead)) throw new Error("Review the Build before merging it.");
+		const tree = await this.#tree(project, tracker.build);
+		tracker = await this.#repair(project, tracker, tree).catch(() => tracker);
+		return { tracker, tree, state: await this.#mergeState(project, tracker, tree, reviewedHead) };
+	}
+
+	/** Every reason a merge is refused, checked in one place, reading only. */
+	async #mergeState(project: string, tracker: Tracker, tree: BuildTree & { branch: string }, reviewedHead?: string): Promise<MergeState> {
+		const { git } = this.#o;
+		const { build } = tracker;
+		if (!tracker.ready) return { refused: notReady(tracker) };
+		const head = await git.head(tree);
+		if (head !== lastRecorded(build)) return { refused: `Build ${build.id}'s branch was changed outside Lokkit, so Lokkit won't merge it. You can discard the Build.` };
+		if (reviewedHead !== undefined && reviewedHead !== head) return { refused: "The Build changed after you reviewed it. Review it again, then merge." };
+		const uncommitted = (await git.status(tree)).filter((entry) => !entry.agentSettings).map((entry) => entry.path);
+		if (uncommitted.length) return { refused: "The Build's worktree has changes that aren't committed. Ask the agent to finish them (Request changes), or discard the Build.", files: uncommitted };
+		const repo = await git.repoState(project);
+		if (!repo.ok) return { refused: "The project folder is no longer a git repository's top folder." };
+		if (repo.branch !== build.baseBranch) return { refused: `The project is on ${repo.branch ?? "no branch"}, not ${build.baseBranch}. Check out ${build.baseBranch}, then merge.` };
+		if (repo.changes.length) return { refused: `The project has uncommitted changes to tracked files. Commit or stash them, then merge.`, files: repo.changes };
+		const check = await git.mergeCheck(project, build.baseBranch, build.branch);
+		return check.kind === "conflict" ? { refused: conflictText(build.baseBranch), files: check.files } : { kind: check.kind };
 	}
 
 	// ── Done signals: what a Build's own agent can ask for ──
@@ -292,7 +486,7 @@ export class Builds {
 	async #repair(project: string, tracker: Tracker, tree: BuildTree): Promise<Tracker> {
 		const { store, git } = this.#o;
 		const { build, next } = tracker;
-		const expected = build.followUps.at(-1)?.commit ?? build.ticks.at(-1)?.commit ?? build.baseSha;
+		const expected = lastRecorded(build);
 		const head = await git.head(tree);
 		if (head === expected) return tracker;
 		const moved = new Error(`Build ${build.id}'s branch was changed outside Lokkit: it's at ${head.slice(0, 10)}, and Lokkit left it at ${expected.slice(0, 10)}. Lokkit commits nothing on top of that. Tell the user; they can discard the Build in Lokkit.`);
@@ -404,6 +598,21 @@ export function runSetup(command: string, project: string, worktree: string, env
 		});
 		child.on("close", () => finish(false));
 	});
+}
+
+/** The commit Lokkit left the Build's branch at: its last follow-up, else its last task, else where it started. */
+function lastRecorded(build: BuildRecord): string {
+	return build.followUps.at(-1)?.commit ?? build.ticks.at(-1)?.commit ?? build.baseSha;
+}
+
+function notReady(tracker: Tracker): string {
+	if (tracker.build.status !== "active") return `Build ${tracker.build.id} is ${tracker.build.status}.`;
+	if (tracker.next) return `The Build isn't finished: its next task is "${tracker.next.title}".`;
+	return "The Build has a change request its agent hasn't finished.";
+}
+
+function conflictText(base: string): string {
+	return `The Build conflicts with ${base}, so Lokkit won't merge it. Nothing was changed. Resolve it outside Lokkit, or discard the Build and build the plan again from the new ${base}.`;
 }
 
 /** Text as one line of at most `max` characters, with control characters gone. */

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { applyInit, planInit } from "../../docs/docs.ts";
 import { ALL_DONE, Builds, SETUP_TAIL_BYTES } from "./builds.ts";
-import { Git } from "./git.ts";
+import { DIFF_CAP, Git } from "./git.ts";
 import { worktreesRoot } from "./policy.ts";
 import { projectKey, Store } from "./store.ts";
 
@@ -19,7 +19,7 @@ const plan = (body = "do it") => `# Plan ${body}\n\n## Section 1 — Non-Functio
 
 // A temp home, a git project with one commit on `main`, fake CLIs, a store with a Codex thread and
 // its saved plan, and Builds whose worktrees root sits in the temp home (so the temp check is off).
-async function fixture(t: TestContext, options: { init?: boolean; setupTimeoutMs?: number; docs?: boolean; firstTask?: string } = {}) {
+async function fixture(t: TestContext, options: { init?: boolean; setupTimeoutMs?: number; docs?: boolean; firstTask?: string; reviewDiffCap?: number } = {}) {
 	const base = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-builds-")));
 	t.after(() => rmSync(base, { recursive: true, force: true }));
 	const home = join(base, "home");
@@ -45,7 +45,7 @@ async function fixture(t: TestContext, options: { init?: boolean; setupTimeoutMs
 	const saved = store.savePlan(project, THREAD, plan(options.firstTask)).plan;
 	const root = worktreesRoot(home);
 	const git = new Git(env);
-	const builds = new Builds({ store, git, env, root, temps: [], ...(options.setupTimeoutMs ? { setupTimeoutMs: options.setupTimeoutMs } : {}) });
+	const builds = new Builds({ store, git, env, root, temps: [], ...(options.setupTimeoutMs ? { setupTimeoutMs: options.setupTimeoutMs } : {}), ...(options.reviewDiffCap ? { reviewDiffCap: options.reviewDiffCap } : {}) });
 	const branches = async () => (await raw(project, "branch", "--list", "lokkit/*", "--format=%(refname:short)")).split("\n").filter(Boolean);
 	/** Nothing of a Build exists: no worktree folder, no branch, no record, and the plan is still a draft. */
 	const untouched = async (planId = saved.id) => {
@@ -207,14 +207,35 @@ test("a failure before the Build is recorded removes the worktree and branch it 
 	const won = results.filter((r) => r.ok);
 	const lost = results.filter((r) => !r.ok);
 	assert.equal(won.length, 1);
-	// Both passed the checks and made a worktree; the store let one record its Build.
-	assert.match((lost[0] as { error: string }).error, /already has a Build/);
+	assert.equal(lost.length, 1, "the other is refused, by the store or by git, whichever it met first");
 	assert.ok(won[0]!.ok);
 	const { build } = won[0]!;
 	assert.deepEqual(readdirSync(join(fx.root, projectKey(project))), [build.id]);
 	assert.deepEqual(await fx.branches(), [build.branch]);
 	assert.deepEqual(store.snapshot(project).builds.map((b) => b.id), [build.id]);
 	assert.equal((await fx.raw(project, "worktree", "list", "--porcelain")).split("\n").filter((line) => line.startsWith("worktree ")).length, 2);
+
+	// The record can't be written (here the setup command locks the state folder): the worktree and branch go.
+	const failing = await fixture(t);
+	const stateDir = join(failing.base, "data", projectKey(failing.project));
+	failing.store.setSetupCommand(failing.project, `touch ran-in-worktree && chmod 500 '${stateDir}'`);
+	try {
+		await refused(failing.builds.start(failing.project, failing.saved.id), /can't save this project's state/);
+	} finally {
+		chmodSync(stateDir, 0o700);
+	}
+	await failing.untouched();
+	assert.equal((await failing.raw(failing.project, "worktree", "list", "--porcelain")).split("\n").filter((line) => line.startsWith("worktree ")).length, 1);
+
+	// A folder already at the Build's path isn't this call's, so it's refused and left alone.
+	const taken = await fixture(t);
+	const pre = await taken.builds.preflight(taken.project, taken.saved.id);
+	assert.ok(pre.ok);
+	mkdirSync(pre.preflight.worktree, { recursive: true });
+	writeFileSync(join(pre.preflight.worktree, "someone-elses.txt"), "keep\n");
+	await refused(taken.builds.start(taken.project, taken.saved.id, pre.preflight.build), /already exists/);
+	assert.equal(readFileSync(join(pre.preflight.worktree, "someone-elses.txt"), "utf8"), "keep\n");
+	assert.deepEqual(taken.store.snapshot(taken.project).builds, []);
 
 	// The worktrees folder for this project is a link to somewhere else: nothing is left there or recorded.
 	const other = await fixture(t);
@@ -366,7 +387,13 @@ test("invariant 1: builds.ts has no Electron, deletes nothing itself, and no MCP
 	assert.ok(!/execSync|execFileSync|spawnSync|shell:\s*true/.test(source));
 	assert.ok(!/\brm(Sync)?\(|\brmdir|\bunlink/.test(source), "worktrees are removed through git only");
 	for (const file of ["tools.ts", "channel.ts"]) {
-		assert.ok(!/\.(start|discard|preflight)\(|new Builds\(/.test(readFileSync(join(here, file), "utf8")), `${file} reaches a Build's start or discard`);
+		assert.ok(!/\.(start|discard|preflight|merge|mergePreflight|requestChanges|review|finishMerge|createBuild|discardBuild)\(|new Builds\(/.test(readFileSync(join(here, file), "utf8")), `${file} reaches a Build's start, merge or discard`);
+	}
+	// Invariant 4: one call merges into the base branch, and one commits on it afterwards, both inside Builds.merge.
+	assert.equal(source.match(/git\.merge\(/g)?.length, 1);
+	assert.equal(source.match(/git\.commitPaths\(/g)?.length, 1);
+	for (const file of readdirSync(here).filter((name) => /\.ts$/.test(name) && !/\.test\.ts$/.test(name) && name !== "builds.ts" && name !== "git.ts")) {
+		assert.ok(!/\.(commitPaths|commitAll|mergeCheck)\(|git\.merge\(/.test(readFileSync(join(here, file), "utf8")), `${file} commits or merges`);
 	}
 });
 
@@ -688,4 +715,312 @@ test("needs_user stores a reason of 1 to 200 characters, user_replied clears it,
 	await refused(Promise.resolve(builds.needsUser(project, build.id, "x")), /is discarded/);
 	const repeat = await builds.taskDone(project, build.id, first.id);
 	assert.ok(repeat.ok && repeat.repeated && repeat.commit === done.commit);
+});
+
+// ── Review and merge ──
+
+/** A Build with both tasks committed: ready for review. */
+async function ready(t: TestContext, options: Parameters<typeof fixture>[1] = {}) {
+	const fx = await building(t, options);
+	writeFileSync(join(fx.wt, "one.txt"), "1\n");
+	const a = await fx.builds.taskDone(fx.project, fx.build.id, fx.first.id);
+	writeFileSync(join(fx.wt, "two.txt"), "2\n");
+	const b = await fx.builds.taskDone(fx.project, fx.build.id, fx.second.id);
+	assert.ok(a.ok && b.ok);
+	/** HEAD, branch, index and files of the main checkout, and what exists of the Build. */
+	const snapshot = async () => ({
+		head: await fx.raw(fx.project, "rev-parse", "HEAD"),
+		on: await fx.raw(fx.project, "rev-parse", "--abbrev-ref", "HEAD"),
+		index: await fx.raw(fx.project, "ls-files", "--stage"),
+		status: await fx.raw(fx.project, "status", "--porcelain=v1", "--untracked-files=all"),
+		files: readdirSync(fx.project, { recursive: true }).map(String).filter((f) => f !== ".git" && !f.startsWith(".git/")).sort()
+			.map((f) => (statSync(join(fx.project, f)).isFile() ? `${f}=${readFileSync(join(fx.project, f), "utf8")}` : f)),
+		merging: existsSync(join(fx.project, ".git", "MERGE_HEAD")),
+		branches: await fx.raw(fx.project, "branch", "--format=%(refname:short) %(objectname)"),
+		build: fx.store.snapshot(fx.project).builds.find((x) => x.id === fx.build.id)!.status,
+		plan: fx.store.snapshot(fx.project).plans.find((x) => x.id === fx.saved.id)!.status,
+		worktree: existsSync(fx.wt),
+	});
+	return { ...fx, a: a.commit, b: b.commit, snapshot };
+}
+
+test("review shows the branch as it is: commits with files and diffs, what's uncommitted, docs findings, setup, and how it would merge", async (t) => {
+	const fx = await ready(t, { docs: true });
+	const { builds, project, build, wt, store } = fx;
+	store.setPendingChange(project, build.id, "Add a note.");
+	writeFileSync(join(wt, "note.txt"), "a note\n");
+	const change = await builds.changesDone(project, build.id, "Added the note");
+	assert.ok(change.ok && change.committed);
+	store.setSetup(project, build.id, { exit: 1, timedOut: false, tail: "npm ERR!" });
+
+	const result = await builds.review(project, build.id);
+	assert.ok(result.ok, JSON.stringify(result));
+	const { review } = result;
+	assert.deepEqual({ ...review, commits: [] }, {
+		head: change.commit, title: "Plan do it", baseBranch: "main", branch: build.branch, baseMoved: false, commits: [], uncommitted: [], leftOut: [],
+		docs: { errors: [], warnings: [] }, setup: { exit: 1, timedOut: false, tail: "npm ERR!" }, merge: { kind: "ff" },
+	});
+	assert.deepEqual(review.commits.map(({ sha, title, kind, files, truncated }) => ({ sha, title, kind, files, truncated })), [
+		{ sha: fx.a, title: "do it", kind: "task", files: [{ status: "A", path: "one.txt" }], truncated: false },
+		{ sha: fx.b, title: "then more", kind: "task", files: [{ status: "A", path: "two.txt" }], truncated: false },
+		{ sha: change.commit, title: "Added the note", kind: "changes", files: [{ status: "A", path: "note.txt" }], truncated: false },
+	]);
+	assert.match(review.commits[0]!.diff, /^\+1$/m);
+	assert.match(review.commits[2]!.diff, /^\+a note$/m);
+
+	// Uncommitted work, a settings file Lokkit leaves out, and a docs problem, all in the worktree.
+	writeFileSync(join(wt, "stray.txt"), "left behind\n");
+	mkdirSync(join(wt, ".claude"));
+	writeFileSync(join(wt, ".claude", "settings.local.json"), "{}\n");
+	writeFileSync(join(wt, "docs/engineering/decisions/ADR-0001-first.md"), "---\nid: ADR-0001\n---\n");
+	const second = await builds.review(project, build.id);
+	assert.ok(second.ok);
+	assert.deepEqual(second.review.uncommitted.sort(), ["docs/engineering/decisions/ADR-0001-first.md", "stray.txt"]);
+	assert.deepEqual(second.review.leftOut, [".claude/settings.local.json"]);
+	assert.ok(second.review.docs.errors.some((finding) => finding.path === "docs/engineering/decisions/README.md" && /Stale/.test(finding.message)));
+	assert.ok(second.review.docs.errors.some((finding) => finding.path.endsWith("ADR-0001-first.md")));
+	assert.deepEqual(second.review.merge, { refused: "The Build's worktree has changes that aren't committed. Ask the agent to finish them (Request changes), or discard the Build.", files: second.review.uncommitted });
+
+	// A Build still in progress can be read, and says why it can't merge yet. A project without Lokkit's docs has no docs findings.
+	const early = await building(t);
+	writeFileSync(join(early.wt, "one.txt"), "1\n");
+	await early.builds.taskDone(early.project, early.build.id, early.first.id);
+	const partial = await early.builds.review(early.project, early.build.id);
+	assert.ok(partial.ok);
+	assert.equal(partial.review.commits.length, 1);
+	assert.deepEqual(partial.review.docs, { errors: [], warnings: [] });
+	assert.deepEqual(partial.review.merge, { refused: 'The Build isn\'t finished: its next task is "then more".' });
+	await early.builds.discard(early.project, early.build.id);
+	await refused(early.builds.review(early.project, early.build.id), /is discarded, so there's nothing to review/);
+	await refused(early.builds.review(early.project, "b-999999999999"), /no Build/);
+});
+
+test("the diff cap marks truncated", async (t) => {
+	const fx = await building(t, { reviewDiffCap: 2000 });
+	const { builds, project, build, first, second, wt } = fx;
+	// One commit past git.ts's cap for a single diff, then one small commit.
+	writeFileSync(join(wt, "big.txt"), `${"0123456789abcdef".repeat(4)}\n`.repeat(Math.ceil((DIFF_CAP * 2) / 65)));
+	await builds.taskDone(project, build.id, first.id);
+	writeFileSync(join(wt, "small.txt"), "small\n");
+	await builds.taskDone(project, build.id, second.id);
+	const result = await builds.review(project, build.id);
+	assert.ok(result.ok);
+	const [big, small] = result.review.commits;
+	assert.deepEqual([big!.truncated, big!.diff, big!.files], [true, "", [{ status: "A", path: "big.txt" }]], "past the review's whole cap, the diff is left out and the files still listed");
+	assert.equal(small!.truncated, false);
+	assert.match(small!.diff, /^\+small$/m);
+	assert.deepEqual(result.review.merge, { kind: "ff" });
+
+	// With room in the review, git's own cap cuts the one diff and marks it.
+	const roomy = await building(t);
+	writeFileSync(join(roomy.wt, "big.txt"), `${"0123456789abcdef".repeat(4)}\n`.repeat(Math.ceil((DIFF_CAP * 2) / 65)));
+	await roomy.builds.taskDone(roomy.project, roomy.build.id, roomy.first.id);
+	const cut = await roomy.builds.review(roomy.project, roomy.build.id);
+	assert.ok(cut.ok);
+	assert.equal(cut.review.commits[0]!.truncated, true);
+	assert.ok(cut.review.commits[0]!.diff.length > 0 && Buffer.byteLength(cut.review.commits[0]!.diff) <= DIFF_CAP);
+});
+
+test("requestChanges needs a ready Build and a note, and holds the merge until the agent signals the changes done", async (t) => {
+	const fx = await ready(t);
+	const { builds, project, build, wt, store } = fx;
+	for (const bad of ["", "   ", "x".repeat(2001), 5]) await refused(builds.requestChanges(project, build.id, bad as string), /change request is 1 to 2000 characters/);
+	const asked = await builds.requestChanges(project, build.id, "Rename two.txt to second.txt.");
+	assert.ok(asked.ok);
+	assert.equal(asked.build.pendingChange!.note, "Rename two.txt to second.txt.");
+	await refused(builds.requestChanges(project, build.id, "And another thing."), /has a change request its agent hasn't finished/);
+	const held = await builds.review(project, build.id);
+	assert.ok(held.ok);
+	assert.deepEqual(held.review.merge, { refused: "The Build has a change request its agent hasn't finished." });
+	await refused(builds.merge(project, build.id, held.review.head), /change request its agent hasn't finished/);
+
+	writeFileSync(join(wt, "second.txt"), "2\n");
+	rmSync(join(wt, "two.txt"));
+	assert.ok((await builds.changesDone(project, build.id, "Renamed it")).ok);
+	assert.equal(store.tracker(project, build.id).ready, true);
+
+	// A Build that isn't finished takes no change request.
+	const early = await building(t);
+	await refused(early.builds.requestChanges(early.project, early.build.id, "x"), /isn't finished: its next task is "do it"/);
+	await refused(early.builds.requestChanges(early.project, "b-999999999999", "x"), /no Build/);
+});
+
+test("invariant 4: each refusal leaves the main checkout's HEAD, index and files unchanged", async (t) => {
+	const fx = await ready(t);
+	const { builds, project, build, wt, store, raw } = fx;
+	writeFileSync(join(project, "untracked.txt"), "the user's own\n");
+	const reviewed = fx.b;
+	const refusedBoth = async (pattern: RegExp, files?: string[], head = reviewed) => {
+		const before = await fx.snapshot();
+		for (const call of [builds.mergePreflight(project, build.id, head), builds.merge(project, build.id, head)]) {
+			const result = await call;
+			assert.equal(result.ok, false, "expected a refusal");
+			assert.match((result as { error: string }).error, pattern);
+			assert.deepEqual(result.files, files);
+		}
+		assert.deepEqual(await fx.snapshot(), before);
+		assert.deepEqual([before.build, before.plan, before.worktree, before.merging], ["active", "active", true, false]);
+	};
+
+	// No review, or not this Build.
+	for (const head of ["", "HEAD", "abc1234", reviewed.toUpperCase(), `${reviewed}0`]) await refusedBoth(/Review the Build before merging it/, undefined, head);
+	await refused(builds.merge(project, build.id, undefined as never), /Review the Build before merging it/);
+	await refused(builds.mergePreflight(project, build.id, null as never), /Review the Build before merging it/);
+	const before = await fx.snapshot();
+	await refused(builds.merge(project, "b-999999999999", reviewed), /no Build/);
+	assert.deepEqual(await fx.snapshot(), before);
+
+	// The worktree has uncommitted changes.
+	writeFileSync(join(wt, "stray.txt"), "not committed\n");
+	writeFileSync(join(wt, "one.txt"), "changed after the commit\n");
+	await refusedBoth(/worktree has changes that aren't committed/, ["one.txt", "stray.txt"]);
+	rmSync(join(wt, "stray.txt"));
+	await raw(wt, "checkout", "-q", "--", "one.txt");
+
+	// The main checkout has uncommitted tracked changes, or is on another branch.
+	writeFileSync(join(project, "a.txt"), "the user is mid-edit\n");
+	await refusedBoth(/project has uncommitted changes to tracked files/, ["a.txt"]);
+	await raw(project, "checkout", "-q", "--", "a.txt");
+	await raw(project, "checkout", "-q", "-b", "elsewhere");
+	await refusedBoth(/project is on elsewhere, not main\. Check out main, then merge/);
+	await raw(project, "checkout", "-q", "--detach");
+	await refusedBoth(/project is on no branch, not main/);
+	await raw(project, "checkout", "-q", "main");
+	await raw(project, "branch", "-q", "-D", "elsewhere");
+
+	// The merge would conflict: the base changed a file the Build also added.
+	writeFileSync(join(project, "one.txt"), "the base's own one.txt\n");
+	await raw(project, "add", "one.txt");
+	await raw(project, "commit", "-q", "-m", "the base adds one.txt too");
+	await refusedBoth(/conflicts with main, so Lokkit won't merge it\. Nothing was changed/, ["one.txt"]);
+	const conflicted = await builds.review(project, build.id);
+	assert.ok(conflicted.ok);
+	assert.equal(conflicted.review.baseMoved, true);
+	assert.deepEqual(conflicted.review.merge, { refused: (conflicted.review.merge as { refused: string }).refused, files: ["one.txt"] });
+	await raw(project, "reset", "-q", "--hard", "HEAD~1");
+
+	// The Build's branch was changed outside Lokkit.
+	await raw(wt, "commit", "-q", "--allow-empty", "-m", "by hand");
+	const byHand = await raw(wt, "rev-parse", "HEAD");
+	await refusedBoth(/branch was changed outside Lokkit, so Lokkit won't merge it/);
+	await refusedBoth(/branch was changed outside Lokkit/, undefined, byHand);
+	await raw(wt, "reset", "-q", "--soft", reviewed);
+
+	// A change request is open, or a task is left.
+	store.setPendingChange(project, build.id, "One more thing.");
+	await refusedBoth(/change request its agent hasn't finished/);
+	store.clearPendingChange(project, build.id);
+	const early = await building(t);
+	const main = await early.raw(early.project, "rev-parse", "main");
+	await refused(early.builds.merge(early.project, early.build.id, early.build.baseSha), /isn't finished: its next task is "do it"/);
+	assert.equal(await early.raw(early.project, "rev-parse", "main"), main);
+
+	// After all of that, the same Build still merges.
+	const merged = await builds.merge(project, build.id, reviewed);
+	assert.ok(merged.ok, JSON.stringify(merged));
+});
+
+test("invariant 4: a commit added after the review is refused", async (t) => {
+	const fx = await ready(t);
+	const { builds, project, build, wt, store } = fx;
+	const seen = await builds.review(project, build.id);
+	assert.ok(seen.ok);
+	assert.equal(seen.review.head, fx.b);
+	// After the user read it, they asked for a change and the agent made one.
+	store.setPendingChange(project, build.id, "One more thing.");
+	writeFileSync(join(wt, "late.txt"), "not reviewed\n");
+	const late = await builds.changesDone(project, build.id);
+	assert.ok(late.ok && late.committed);
+
+	const before = await fx.snapshot();
+	for (const call of [builds.mergePreflight(project, build.id, seen.review.head), builds.merge(project, build.id, seen.review.head)]) {
+		await refused(call, /The Build changed after you reviewed it\. Review it again, then merge/);
+	}
+	assert.deepEqual(await fx.snapshot(), before);
+	assert.equal(existsSync(join(project, "late.txt")), false);
+
+	// Reviewed again, it merges, with the late commit.
+	const again = await builds.review(project, build.id);
+	assert.ok(again.ok);
+	assert.equal(again.review.head, late.commit);
+	const merged = await builds.merge(project, build.id, again.review.head);
+	assert.ok(merged.ok, JSON.stringify(merged));
+	assert.equal(readFileSync(join(project, "late.txt"), "utf8"), "not reviewed\n");
+});
+
+test("invariant 4: fast-forward and merge-commit results", async (t) => {
+	// Fast-forward: the base hasn't moved.
+	const ff = await ready(t);
+	writeFileSync(join(ff.project, "untracked.txt"), "the user's own\n");
+	mkdirSync(join(ff.wt, ".claude"));
+	writeFileSync(join(ff.wt, ".claude", "settings.json"), "{}\n");
+	const pre = await ff.builds.mergePreflight(ff.project, ff.build.id, ff.b);
+	assert.deepEqual(pre, { ok: true, preflight: { title: "Plan do it", baseBranch: "main", commits: 2, kind: "ff", head: ff.b } });
+	assert.equal(await ff.raw(ff.project, "rev-parse", "main"), ff.build.baseSha, "the preflight merges nothing");
+	const merged = await ff.builds.merge(ff.project, ff.build.id, ff.b);
+	assert.ok(merged.ok, JSON.stringify(merged));
+	assert.deepEqual([merged.kind, merged.commit, merged.warnings], ["ff", ff.b, []]);
+	assert.equal(await ff.raw(ff.project, "rev-parse", "main"), ff.b);
+	assert.deepEqual([readFileSync(join(ff.project, "one.txt"), "utf8"), readFileSync(join(ff.project, "two.txt"), "utf8")], ["1\n", "2\n"]);
+	assert.equal(await ff.raw(ff.project, "status", "--porcelain"), "?? untracked.txt");
+	assert.equal(existsSync(join(ff.project, ".claude")), false, "the settings file Lokkit left out isn't in the project");
+	// The Build is merged, its plan completed, and its worktree and branch are gone.
+	assert.deepEqual([merged.build.status, merged.build.mergeCommit, merged.build.mergedAt], ["merged", ff.b, "2026-12-11T12:00:00.000Z"]);
+	assert.equal(ff.store.snapshot(ff.project).plans[0]!.status, "completed");
+	assert.equal(existsSync(ff.wt), false);
+	assert.deepEqual(await ff.branches(), []);
+	assert.equal((await ff.raw(ff.project, "worktree", "list", "--porcelain")).split("\n").filter((entry) => entry.startsWith("worktree ")).length, 1);
+	// It's done once.
+	await refused(ff.builds.merge(ff.project, ff.build.id, ff.b), /is merged, so there's nothing to merge/);
+	await refused(ff.builds.discard(ff.project, ff.build.id), /is merged, so there's nothing to discard/);
+	await refused(ff.builds.requestChanges(ff.project, ff.build.id, "x"), /is merged/);
+
+	// Merge commit: the base moved, without touching the Build's files.
+	const mc = await ready(t);
+	writeFileSync(join(mc.project, "base.txt"), "moved\n");
+	await mc.raw(mc.project, "add", "base.txt");
+	await mc.raw(mc.project, "commit", "-q", "-m", "the base moves");
+	const moved = await mc.raw(mc.project, "rev-parse", "HEAD");
+	const seen = await mc.builds.review(mc.project, mc.build.id);
+	assert.ok(seen.ok);
+	assert.deepEqual([seen.review.baseMoved, seen.review.merge], [true, { kind: "merge" }]);
+	const preMerge = await mc.builds.mergePreflight(mc.project, mc.build.id, mc.b);
+	assert.ok(preMerge.ok);
+	assert.equal(preMerge.preflight.kind, "merge");
+	const result = await mc.builds.merge(mc.project, mc.build.id, mc.b);
+	assert.ok(result.ok, JSON.stringify(result));
+	assert.deepEqual([result.kind, result.warnings], ["merge", []]);
+	assert.equal(await mc.raw(mc.project, "log", "-1", "--format=%s|%P", result.commit), `Merge Build: Plan do it|${moved} ${mc.b}`);
+	assert.equal(await mc.raw(mc.project, "rev-parse", "main"), result.commit);
+	assert.deepEqual(["one.txt", "two.txt", "base.txt"].map((file) => existsSync(join(mc.project, file))), [true, true, true]);
+	assert.equal(result.build.mergeCommit, result.commit);
+	assert.equal(existsSync(mc.wt), false);
+	assert.deepEqual(await mc.branches(), []);
+});
+
+test("the post-merge docs commit touches only generated files", async (t) => {
+	const fx = await ready(t, { docs: true });
+	const { builds, project, build, raw } = fx;
+	// Meanwhile the base gained an ADR whose index entry was never generated.
+	const adr = "docs/engineering/decisions/ADR-0001-first.md";
+	writeFileSync(join(project, adr), "---\nid: ADR-0001\ntitle: The first decision\nstatus: Active\ndate: 2026-12-11\nreadWhen: always\n---\n\n# ADR-0001\n");
+	await raw(project, "add", adr);
+	await raw(project, "commit", "-q", "-m", "an ADR, index not rebuilt");
+	writeFileSync(join(project, "untracked.txt"), "the user's own\n");
+
+	const merged = await builds.merge(project, build.id, fx.b);
+	assert.ok(merged.ok, JSON.stringify(merged));
+	assert.deepEqual([merged.kind, merged.warnings], ["merge", []]);
+	// Two commits on the base: the merge, then the docs commit, which holds the index alone.
+	assert.equal(await raw(project, "rev-parse", "HEAD~1"), merged.commit);
+	assert.equal(await raw(project, "show", "--format=%s", "--name-only", "HEAD"), "Update generated docs after merging Plan do it\n\ndocs/engineering/decisions/README.md");
+	assert.match(readFileSync(join(project, "docs/engineering/decisions/README.md"), "utf8"), /ADR-0001/);
+	assert.equal(await raw(project, "status", "--porcelain"), "?? untracked.txt");
+	assert.equal(merged.build.mergeCommit, merged.commit);
+
+	// With nothing to regenerate, the merge is the last commit.
+	const plain = await ready(t, { docs: true });
+	const done = await plain.builds.merge(plain.project, plain.build.id, plain.b);
+	assert.ok(done.ok);
+	assert.equal(await plain.raw(plain.project, "rev-parse", "HEAD"), done.commit);
 });

@@ -336,7 +336,9 @@ export class Git {
 					}
 					if (error.killed) return reject(new GitError(`${what} took longer than ${this.#timeoutMs / 1000} seconds`, null, stderr));
 					if (typeof error.code === "number" && ok.includes(error.code)) return resolve({ stdout, code: error.code, truncated: false });
-					const line = stderr.trim().split("\n").find(Boolean);
+					// git's own reason, which can follow progress lines such as "Preparing worktree".
+					const lines = stderr.trim().split("\n").filter(Boolean);
+					const line = lines.find((text) => /^(fatal|error):/.test(text)) ?? lines.at(-1);
 					reject(new GitError(typeof error.code === "number" ? `${what} failed: ${line ?? `exit ${error.code}`}` : `${what} couldn't run: ${error.message}`, typeof error.code === "number" ? error.code : null, stderr));
 				});
 			// A closed pipe is reported through the callback above.
