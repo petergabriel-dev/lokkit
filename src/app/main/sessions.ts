@@ -12,7 +12,7 @@ import { newToken } from "./channel.ts";
 import {
 	BUILD_ID, buildLaunch, canSwitchToPlan, checkEscapes, checkProject, checkWorktree, childEnv, codexHome, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, parseCodexServers,
 	parseVersion, pickBin, UUID,
-	type Cli, type Form, type Kick, type Mode, type Prompts, type SessionInfo, type SessionResult, type StartMode, type SystemPaths,
+	type Cli, type Form, type Kick, type Mode, type PlannerKick, type Prompts, type SessionInfo, type SessionResult, type StartMode, type SystemPaths,
 } from "./policy.ts";
 import { projectKey } from "./store.ts";
 
@@ -325,6 +325,89 @@ export class Sessions {
 	}
 
 	/**
+	 * Opens the planner thread a Build's plan change is for, with the fixed planChange message, which
+	 * the launch carries, so the planner starts on it with no click (ADR-0018; ADR-0002's amendment).
+	 * The proposal itself reaches the planner through get_plan. A thread open in this window ends
+	 * first, as in Switch to Plan, so two processes never share its conversation; a closed one
+	 * resumes; a thread with no conversation to continue starts a new one under the same thread id.
+	 * Claude planners open in Plan; Codex planners in their saved mode, or Plan for a new conversation.
+	 */
+	async openPlanner(owner: number, project: string, thread: ThreadInfo, cols: number, rows: number): Promise<SessionResult> {
+		const { id, cli } = thread;
+		if (typeof id !== "string" || !UUID.test(id) || (cli !== "claude" && cli !== "codex")) return { ok: false, error: "Lokkit can't open that planner." };
+		if (thread.build !== undefined || !MODES.includes(thread.mode as StartMode)) return { ok: false, error: "A Build's thread isn't a planner. Lokkit opens the thread that wrote the plan." };
+		const live = this.#sessions.get(id);
+		if (live) return this.#reopenPlanner(owner, project, live, cols, rows);
+		// Just closed: its old process exits first, and its scratch worktree is gone.
+		await this.#closing.get(id);
+		await this.#removals.get(id);
+		// No await from here until the session is held, so two opens can't both pass this check.
+		if (this.#sessions.has(id)) return { ok: false, error: "That thread is already open." };
+		const saved = cli === "claude" ? thread.claudeSessionId : thread.codexThreadId;
+		const resume = typeof saved === "string" && UUID.test(saved);
+		const mode: StartMode = cli === "codex" && resume ? thread.mode as StartMode : "plan";
+		const generation = this.#generation(owner);
+		const session: Session = {
+			id, owner, cli, mode, project, bin: "", version: null,
+			claudeSessionId: cli === "claude" ? (resume ? saved : randomUUID()) : undefined,
+			codexThreadId: cli === "codex" && resume ? saved : undefined,
+			createdAt: thread.createdAt,
+			pty: undefined,
+			exited: Promise.resolve(),
+			switching: false,
+			messaged: resume,
+			build: undefined,
+		};
+		this.#sessions.set(id, session);
+		try {
+			const { env } = this.#options;
+			session.bin = await pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined);
+			session.version = await readVersion(session.bin, env);
+			await this.#spawn(session, mode, resume ? "resume" : "start", cols, rows, generation, "planChange");
+			if (session.messaged) this.#saveThread(session);
+			return { ok: true, session: info(session) };
+		} catch (error) {
+			if (this.#sessions.get(id) === session && !session.pty) this.#sessions.delete(id);
+			return { ok: false, error: message(error) };
+		}
+	}
+
+	async #reopenPlanner(owner: number, project: string, session: Session, cols: number, rows: number): Promise<SessionResult> {
+		const refuse = (error: string): SessionResult => ({ ok: false, error, running: session.pty !== undefined });
+		if (session.build || session.project !== project) return refuse("That thread isn't a planner in this project.");
+		if (session.owner !== owner) return refuse("The planner is open in another window. Close it there first.");
+		if (session.switching) return refuse("The planner's session is already restarting.");
+		const generation = this.#generation(owner);
+		session.switching = true;
+		try {
+			try {
+				await this.#preflight(session);
+			} catch (error) {
+				return refuse(message(error));
+			}
+			await this.#terminate(session);
+			if (this.#sessions.get(session.id) !== session) return { ok: false, error: "The session was closed." };
+			const resume = session.cli === "claude" ? session.messaged : session.codexThreadId !== undefined;
+			// A conversation Claude never saved can't be continued: a new one, under the same thread.
+			if (session.cli === "claude" && !resume) session.claudeSessionId = randomUUID();
+			const mode: StartMode = session.cli === "codex" && resume ? session.mode as StartMode : "plan";
+			await this.#spawn(session, mode, resume ? "resume" : "start", cols, rows, generation, "planChange");
+			session.mode = mode;
+			if (session.messaged) this.#saveThread(session);
+			return { ok: true, session: info(session) };
+		} catch (error) {
+			// Its process ended and nothing replaced it: the thread is closed, and its scratch goes.
+			if (this.#sessions.get(session.id) === session && !session.pty) {
+				this.#sessions.delete(session.id);
+				this.#removeScratch(session);
+			}
+			return { ok: false, error: message(error) };
+		} finally {
+			session.switching = false;
+		}
+	}
+
+	/**
 	 * Ends a Build's session, in whichever window it is open, and waits for its processes to exit:
 	 * before Lokkit merges or discards the Build. `thread` is the Build's thread id.
 	 */
@@ -475,10 +558,10 @@ export class Sessions {
 	byToken(token: string): TokenSession | undefined {
 		const session = typeof token === "string" ? this.#tokens.get(token) : undefined;
 		if (!session || this.#sessions.get(session.id) !== session) return undefined;
-		// A Build's agent calls a tool only after taking the first message its launch carried, so its
-		// conversation now exists and Resume can continue it.
+		// An agent calls a tool only after taking a message: the first message a Build's or a planner's
+		// launch carried, or the user's. Its conversation now exists and Resume can continue it.
 		// ponytail: a Build whose agent never called a tool starts a new conversation on Resume.
-		if (session.build && !session.messaged) {
+		if (!session.messaged) {
 			session.messaged = true;
 			this.#saveThread(session);
 		}
@@ -517,17 +600,21 @@ export class Sessions {
 		await checkEscapes(session.cli, tree.path, env, system, "build");
 	}
 
-	async #spawn(session: Session, mode: Mode, form: Form, cols: number, rows: number, generation: number, kick?: Kick): Promise<void> {
+	async #spawn(session: Session, mode: Mode, form: Form, cols: number, rows: number, generation: number, kick?: Kick | PlannerKick): Promise<void> {
 		const { env, prompts, events, mcp } = this.#options;
 		// Build mode and a Build go together: only startBuild, resumeBuild and requestChanges make a
-		// session with a Build, each for a Build the user approved (invariant 1).
-		if ((mode === "build") !== (session.build !== undefined) || (mode === "build") !== (kick !== undefined)) throw new Error(ONLY_DISCUSS_AND_PLAN);
+		// session with a Build, each for a Build the user approved (invariant 1). A Build launch
+		// carries a Build kick; a Discuss or Plan launch carries none, or the planner's.
+		if ((mode === "build") !== (session.build !== undefined) || (mode === "build" ? !Object.hasOwn(FIRST_MESSAGES, kick ?? "") : kick !== undefined && kick !== "planChange")) {
+			throw new Error(ONLY_DISCUSS_AND_PLAN);
+		}
 		await this.#preflight(session);
 		const cwd = folder(session);
 		const codexServers = session.cli === "codex" ? await listCodexServers(session.bin, cwd, env) : undefined;
 		if (this.#quitting || this.#closedOwners.has(session.owner)) throw new Error("The window was closed.");
 		if (this.#generation(session.owner) !== generation) throw new Error("The window was reloaded.");
-		if ((form === "resume" || session.build) && this.#sessions.get(session.id) !== session) throw new Error("The session was closed.");
+		// A session held before its launch (a resume, a Build, a planner) may have been closed meanwhile.
+		if ((form === "resume" || session.build || kick !== undefined) && this.#sessions.get(session.id) !== session) throw new Error("The session was closed.");
 		// A new token for every process: Switch to Plan's relaunch gets its own, and the old one ends with its process.
 		const token = newToken();
 		const launch = buildLaunch({
@@ -540,7 +627,8 @@ export class Sessions {
 			codexThreadId: session.codexThreadId,
 			codexServers,
 			mcp: { command: mcp.command, args: mcp.args, env: relayEnv(mcp.socket, token) },
-			...(session.build ? { worktree: session.build.worktree, otherWorktrees: session.build.others, kick } : {}),
+			...(session.build ? { worktree: session.build.worktree, otherWorktrees: session.build.others } : {}),
+			...(kick !== undefined ? { kick } : {}),
 			// A Discuss or Plan session's own scratch path, writable from launch; the worktree is made there on first use.
 			...(!session.build && this.#options.scratch ? { scratch: this.#options.scratch.paths(session.project, session.id).path } : {}),
 		});

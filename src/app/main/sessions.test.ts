@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { FIRST_MESSAGES, type Cli } from "./policy.ts";
+import { FIRST_MESSAGES, PLANNER_FIRST_MESSAGES, type Cli } from "./policy.ts";
 import { findCodexThread, killGroup, Sessions, type BuildTarget, type ScratchLifetime, type ThreadInfo } from "./sessions.ts";
 import { projectKey } from "./store.ts";
 
@@ -1051,4 +1051,81 @@ test("invariant 3: a Build session carries no scratch path, and its end removes 
 	await until(() => ended.length === 1);
 	await new Promise((resolve) => setTimeout(resolve, 100));
 	assert.deepEqual(fake.removed, []);
+});
+
+// ── Opening the planner for a Build's plan change (ADR-0018) ──
+
+const PLANNER = PLANNER_FIRST_MESSAGES.planChange;
+const savedThread = (extra: Partial<ThreadInfo>): ThreadInfo =>
+	({ id: randomUUID(), cli: "claude", mode: "discuss", createdAt: "2026-12-01T10:00:00.000Z", lastActiveAt: "2026-12-01T11:00:00.000Z", ...extra });
+
+test("openPlanner: a closed thread resumes with the planChange message; Claude in Plan, Codex in its saved mode", async (t) => {
+	const { dir, sessions, waitFor, threads } = setup(t);
+	writeFileSync(join(dir, "servers.json"), "[]");
+	const claude = savedThread({ claudeSessionId: randomUUID() });
+	const opened = await sessions.openPlanner(1, PROJECT, claude, 80, 24);
+	assert.ok(opened.ok, JSON.stringify(opened));
+	assert.deepEqual([opened.session.id, opened.session.mode], [claude.id, "plan"]);
+	await waitFor(claude.id, new RegExp(`RESUME ${claude.claudeSessionId}`));
+	await waitFor(claude.id, /PROMPT PLAN-PROMPT/);
+	await waitFor(claude.id, new RegExp(`LAST ${PLANNER}`));
+	assert.deepEqual(threads.filter((e) => e.thread.id === claude.id).map((e) => [e.thread.mode, e.thread.claudeSessionId]), [["plan", claude.claudeSessionId]], "saved in Plan, with its conversation");
+
+	const codex = savedThread({ cli: "codex", codexThreadId: randomUUID() });
+	const reopened = await sessions.openPlanner(1, PROJECT, codex, 80, 24);
+	assert.ok(reopened.ok, JSON.stringify(reopened));
+	assert.equal(reopened.session.mode, "discuss");
+	await waitFor(codex.id, /FIRST resume/);
+	await waitFor(codex.id, new RegExp(`THREAD ${codex.codexThreadId}`));
+	await waitFor(codex.id, new RegExp(`LAST ${PLANNER}`));
+	assert.deepEqual(await sessions.openPlanner(2, PROJECT, codex, 80, 24), { ok: false, error: "The planner is open in another window. Close it there first.", running: true });
+});
+
+test("openPlanner: a live planner in this window ends first and starts again in the same conversation", async (t) => {
+	const { sessions, waitFor, exits, threads } = setup(t);
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	const oldPid = Number((await waitFor(id, /PID (\d+)/))[1]);
+	const conversation = (await waitFor(id, /START (\S+)/))[1]!;
+	sessions.write(1, id, "hello\r");
+	const saved = threads.at(-1)!.thread;
+
+	const opened = await sessions.openPlanner(1, PROJECT, saved, 80, 24);
+	assert.ok(opened.ok, JSON.stringify(opened));
+	assert.equal(opened.session.mode, "plan");
+	assert.throws(() => process.kill(oldPid, 0), "the old process exited first");
+	await waitFor(id, new RegExp(`RESUME ${conversation}`));
+	await waitFor(id, new RegExp(`LAST ${PLANNER}`));
+	assert.deepEqual(exits.filter((e) => e.id === id), [], "a restart isn't an exit");
+	assert.equal(threads.at(-1)!.thread.mode, "plan");
+	assert.equal(sessions.live(id), true);
+});
+
+test("openPlanner: a thread with no conversation to resume starts a new one under the same thread id, in Plan", async (t) => {
+	const { dir, sessions, waitFor } = setup(t);
+	writeFileSync(join(dir, "servers.json"), "[]");
+	const claude = savedThread({ mode: "discuss" });
+	const opened = await sessions.openPlanner(1, PROJECT, claude, 80, 24);
+	assert.ok(opened.ok, JSON.stringify(opened));
+	assert.deepEqual([opened.session.id, opened.session.mode], [claude.id, "plan"]);
+	await waitFor(claude.id, /START [0-9a-f-]{36}/);
+	await waitFor(claude.id, new RegExp(`LAST ${PLANNER}`));
+
+	const codex = savedThread({ cli: "codex", mode: "discuss" });
+	const fresh = await sessions.openPlanner(1, PROJECT, codex, 80, 24);
+	assert.ok(fresh.ok, JSON.stringify(fresh));
+	assert.equal(fresh.session.mode, "plan", "a new Codex conversation plans");
+	await waitFor(codex.id, /PROMPT "PLAN-PROMPT"/);
+	assert.doesNotMatch((await waitFor(codex.id, /FIRST (\S+)/))[1]!, /resume/);
+	await waitFor(codex.id, new RegExp(`LAST ${PLANNER}`));
+});
+
+test("openPlanner refuses a Build's thread and holds nothing", async (t) => {
+	const { sessions } = setup(t);
+	for (const bad of [savedThread({ mode: "build" as never, claudeSessionId: randomUUID() }), savedThread({ build: "b-000000000001", claudeSessionId: randomUUID() })]) {
+		assert.deepEqual(await sessions.openPlanner(1, PROJECT, bad, 80, 24), { ok: false, error: "A Build's thread isn't a planner. Lokkit opens the thread that wrote the plan." });
+	}
+	assert.deepEqual(await sessions.openPlanner(1, PROJECT, savedThread({ id: "../x" }), 80, 24), { ok: false, error: "Lokkit can't open that planner." });
+	assert.equal(sessions.size, 0);
 });
