@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { FIRST_MESSAGES, PLANNER_FIRST_MESSAGES, type Cli } from "./policy.ts";
-import { findCodexThread, killGroup, Sessions, type BuildTarget, type ScratchLifetime, type ThreadInfo } from "./sessions.ts";
+import { findCodexThread, killGroup, MAX_HELD_INPUT, Sessions, type BuildTarget, type ScratchLifetime, type ThreadInfo } from "./sessions.ts";
 import { projectKey } from "./store.ts";
 
 // Fake CLIs: print what Lokkit launched them with, then echo input until killed. `exec cat` keeps
@@ -1128,4 +1128,72 @@ test("openPlanner refuses a Build's thread and holds nothing", async (t) => {
 	}
 	assert.deepEqual(await sessions.openPlanner(1, PROJECT, savedThread({ id: "../x" }), 80, 24), { ok: false, error: "Lokkit can't open that planner." });
 	assert.equal(sessions.size, 0);
+});
+
+// ── Keys typed during a relaunch (row 47) ──
+
+const count = (text: string, part: string) => text.split(part).length - 1;
+
+test("keys typed during a relaunch reach the new process once", async (t) => {
+	const { dir, sessions, waitFor, output } = setup(t);
+	// The old process prints as it ends, as Claude Code can; the new one echoes input.
+	writeFileSync(join(dir, "slowexit"), "");
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	const oldPid = Number((await waitFor(id, /PID (\d+)/))[1]);
+	await waitFor(id, /SETTINGS/);
+	await pause(300);
+	rmSync(join(dir, "slowexit"));
+	sessions.write(1, id, "first\r");
+	await waitFor(id, /first/);
+
+	const switching = sessions.switchToPlan(1, id, 80, 24);
+	assert.equal(sessions.write(1, id, "typed-"), true, "held");
+	assert.equal(sessions.write(1, id, "while-restarting\r"), true);
+	// A second restart, refused while this one runs, leaves the held keys alone.
+	assert.equal((await sessions.switchToPlan(1, id, 80, 24)).ok, false);
+	const switched = await switching;
+	assert.ok(switched.ok, JSON.stringify(switched));
+	assert.equal(alive(oldPid), false);
+	assert.match(output.get(id)!, /BYE/, "the old process had output while it ended");
+	await waitFor(id, /RESUME [\s\S]*typed-while-restarting/);
+	sessions.write(1, id, "control-line\r");
+	await waitFor(id, /control-line[\s\S]*control-line/);
+	const text = output.get(id)!;
+	assert.equal(count(text, "typed-while-restarting"), count(text, "control-line"), "written once, as a key typed normally is");
+	// Every copy comes after the new process's first output: the old one never got them.
+	assert.ok(text.indexOf("typed-while-restarting") > text.lastIndexOf(`PID `), "only the new process got them");
+	assert.notEqual(text.lastIndexOf("PID "), text.indexOf(`PID ${oldPid}`));
+});
+
+test("keys held during a relaunch are capped at 64 KiB, and dropped with the refusal when the relaunch fails", async (t) => {
+	const { dir, sessions, waitFor, output } = setup(t);
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	await waitFor(id, /PID/);
+	sessions.write(1, id, "first\r");
+	await waitFor(id, /first/);
+	mkdirSync(join(dir, "claude-config"));
+	writeFileSync(join(dir, "claude-config", "settings.json"), JSON.stringify({ sandbox: { excludedCommands: ["git"] } }));
+
+	const switching = sessions.switchToPlan(1, id, 80, 24);
+	assert.equal(sessions.write(1, id, "x".repeat(MAX_HELD_INPUT)), true);
+	assert.equal(sessions.write(1, id, "y"), false, "past the limit");
+	sessions.write(1, id, "");
+	const refused = await switching;
+	assert.ok(!refused.ok);
+	assert.match(refused.error, /excludedCommands[\s\S]*The keys you typed while it restarted were dropped\.$/);
+	assert.equal(refused.running, true);
+	// Discuss carries on, and nothing held reaches it.
+	sessions.write(1, id, "after\r");
+	await waitFor(id, /after[\s\S]*after/);
+	assert.doesNotMatch(output.get(id)!, /xxxx/);
+
+	// A refusal with nothing typed says nothing about keys; a closed session holds nothing.
+	const again = await sessions.switchToPlan(1, id, 80, 24);
+	assert.ok(!again.ok && !again.error.includes("keys"));
+	await sessions.close(1, id);
+	assert.equal(sessions.write(1, id, "late"), false);
 });

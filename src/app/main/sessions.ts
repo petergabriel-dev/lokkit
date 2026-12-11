@@ -75,6 +75,10 @@ export interface ScratchLifetime {
 /** How long quitting waits for scratch worktrees to be removed. */
 export const QUIT_SCRATCH_WAIT_MS = 5000;
 
+/** The most input held while a session restarts (row 47): 64 KiB. Past it, keys are refused. */
+export const MAX_HELD_INPUT = 64 * 1024;
+const HELD_DROPPED = "The keys you typed while it restarted were dropped.";
+
 export interface SessionOptions {
 	/** Mode prompts, passed inline at every launch (launchPrompt picks one). */
 	prompts: Readonly<Prompts>;
@@ -120,6 +124,11 @@ interface Session {
 	pty: IPty | undefined;
 	exited: Promise<void>;
 	switching: boolean;
+	/**
+	 * Input typed while the session restarts (Switch to Plan, Request changes, a planner hand-off),
+	 * held until the new process's first output, then written to it once. Undefined when not holding.
+	 */
+	held: string[] | undefined;
 	/**
 	 * The session has a conversation to resume. Discuss and Plan: input with Enter has reached the CLI
 	 * (checklist §4.7, P5). Build: the CLI has called one of Lokkit's tools, so it took the first
@@ -168,6 +177,7 @@ export class Sessions {
 				pty: undefined,
 				exited: Promise.resolve(),
 				switching: false,
+			held: undefined,
 				messaged: false,
 				build: undefined,
 			};
@@ -207,6 +217,7 @@ export class Sessions {
 			pty: undefined,
 			exited: Promise.resolve(),
 			switching: false,
+			held: undefined,
 			// A saved thread has a conversation, so it's saved again at exit.
 			messaged: true,
 			build: undefined,
@@ -267,6 +278,7 @@ export class Sessions {
 			pty: undefined,
 			exited: Promise.resolve(),
 			switching: false,
+			held: undefined,
 			messaged: resume,
 			build: { id: buildId, worktree: build.worktree, others: [...build.otherWorktrees] },
 		};
@@ -291,6 +303,10 @@ export class Sessions {
 	async requestChanges(owner: number, project: string, build: BuildTarget, cols: number, rows: number): Promise<SessionResult> {
 		const session = typeof build.thread === "string" ? this.#sessions.get(build.thread) : undefined;
 		if (!session) return this.resumeBuild(owner, project, build, "changes", cols, rows);
+		return this.#holding(session, () => this.#restartBuild(owner, project, session, build, cols, rows));
+	}
+
+	async #restartBuild(owner: number, project: string, session: Session, build: BuildTarget, cols: number, rows: number): Promise<SessionResult> {
 		// Refused before the running process is touched, so it carries on.
 		const refuse = (error: string): SessionResult => ({ ok: false, error, running: session.pty !== undefined });
 		if (session.build?.id !== build.id || session.project !== project) return refuse("That session isn't this Build's.");
@@ -298,6 +314,7 @@ export class Sessions {
 		if (session.switching) return refuse("This Build's session is already restarting.");
 		const generation = this.#generation(owner);
 		session.switching = true;
+		session.held = [];
 		try {
 			try {
 				await this.#preflight(session);
@@ -337,7 +354,7 @@ export class Sessions {
 		if (typeof id !== "string" || !UUID.test(id) || (cli !== "claude" && cli !== "codex")) return { ok: false, error: "Lokkit can't open that planner." };
 		if (thread.build !== undefined || !MODES.includes(thread.mode as StartMode)) return { ok: false, error: "A Build's thread isn't a planner. Lokkit opens the thread that wrote the plan." };
 		const live = this.#sessions.get(id);
-		if (live) return this.#reopenPlanner(owner, project, live, cols, rows);
+		if (live) return this.#holding(live, () => this.#reopenPlanner(owner, project, live, cols, rows));
 		// Just closed: its old process exits first, and its scratch worktree is gone.
 		await this.#closing.get(id);
 		await this.#removals.get(id);
@@ -355,6 +372,7 @@ export class Sessions {
 			pty: undefined,
 			exited: Promise.resolve(),
 			switching: false,
+			held: undefined,
 			messaged: resume,
 			build: undefined,
 		};
@@ -379,6 +397,7 @@ export class Sessions {
 		if (session.switching) return refuse("The planner's session is already restarting.");
 		const generation = this.#generation(owner);
 		session.switching = true;
+		session.held = [];
 		try {
 			try {
 				await this.#preflight(session);
@@ -436,6 +455,10 @@ export class Sessions {
 	 * so two processes never share one conversation. Claude only: Codex ignores a new prompt on resume (row B).
 	 */
 	async switchToPlan(owner: number, id: string, cols: number, rows: number): Promise<SessionResult> {
+		return this.#holding(this.#own(owner, id), () => this.#switchToPlan(owner, id, cols, rows));
+	}
+
+	async #switchToPlan(owner: number, id: string, cols: number, rows: number): Promise<SessionResult> {
 		const session = this.#own(owner, id);
 		if (!session) return { ok: false, error: "That session isn't open in this window." };
 		// Refused before the Discuss process is touched, so it carries on (SessionPanel spec: refused switch).
@@ -453,6 +476,7 @@ export class Sessions {
 		}
 		const generation = this.#generation(owner);
 		session.switching = true;
+		session.held = [];
 		try {
 			try {
 				await this.#preflight(session);
@@ -472,12 +496,39 @@ export class Sessions {
 		}
 	}
 
+	/**
+	 * A restart's result. Keys typed meanwhile stay held for the new process when it started; when it
+	 * didn't, they're dropped, and the refusal says so (row 47).
+	 */
+	async #holding(session: Session | undefined, restart: () => Promise<SessionResult>): Promise<SessionResult> {
+		// A restart refused because another is under way leaves that one's held keys alone.
+		const ours = session !== undefined && session.held === undefined;
+		const result = await restart();
+		if (result.ok || !session || !ours) return result;
+		const dropped = (session.held?.length ?? 0) > 0;
+		session.held = undefined;
+		return dropped ? { ...result, error: `${result.error} ${HELD_DROPPED}` } : result;
+	}
+
 	write(owner: number, id: string, data: string): boolean {
 		const session = this.#own(owner, id);
-		const child = session?.pty;
-		if (!session || !child) return false;
+		if (!session) return false;
+		// Restarting: held, in order, for the new process. Past the limit, refused.
+		if (session.held) {
+			if (typeof data !== "string" || session.held.reduce((n, d) => n + d.length, 0) + data.length > MAX_HELD_INPUT) return false;
+			session.held.push(data);
+			return true;
+		}
+		const child = session.pty;
+		if (!child) return false;
+		this.#deliver(session, child, data);
+		return true;
+	}
+
+	/** Input reaches the process; an Enter may mark the conversation as begun, or answer a waiting Build. */
+	#deliver(session: Session, child: IPty, data: string): void {
 		child.write(data);
-		if (!data.includes("\r")) return true;
+		if (!data.includes("\r")) return;
 		if (session.build) {
 			// Enter in a Build can answer a prompt before the agent has begun (Claude Code's trust question),
 			// so it doesn't show a conversation. It may be the answer the Build was waiting for.
@@ -490,7 +541,6 @@ export class Sessions {
 			session.messaged = true;
 			this.#saveThread(session);
 		}
-		return true;
 	}
 
 	resize(owner: number, id: string, cols: number, rows: number): boolean {
@@ -643,8 +693,16 @@ export class Sessions {
 		this.#tokens.set(token, session);
 		// A closed session's last output and exit aren't forwarded: a resume may already own its id.
 		const current = () => this.#sessions.get(session.id) === session;
+		// A process started during a restart takes the keys held for it, once, after its first output.
+		// The old process, still ending, never does.
+		let takesHeld = session.held !== undefined;
 		child.onData((data) => {
 			if (current()) events.data(session.owner, session.id, data);
+			if (!takesHeld) return;
+			takesHeld = false;
+			const held = session.held;
+			session.held = undefined;
+			if (held?.length && current() && session.pty === child) this.#deliver(session, child, held.join(""));
 		});
 		child.onExit(({ exitCode, signal }) => {
 			this.#tokens.delete(token);
