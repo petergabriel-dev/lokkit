@@ -232,6 +232,8 @@ Each item is scheduled in the [roadmap](roadmap.md).
 - **Claude Code 2.1.345** is now the verified version by your decision; the Discuss and Plan limit steps haven't been re-run on it (row 55).
 - **Two Builds that each add an ADR** conflict at merge, a limit you accepted for now (row 56; design in M4b).
 
+*2026-12-11:* all four are in the M4b plan, `m4b-scratch-plan-change-docs-init`, with scratch worktrees ([ADR-0017](engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md)), plan changes mid-Build ([ADR-0018](engineering/decisions/ADR-0018-plan-changes-mid-build-through-a-planner-revision.md)), docs setup from the app and keys kept during a restart ([roadmap](roadmap.md), M4b). M4a's branch was moved into `main` on this Mac before the plan started; nothing is pushed.
+
 **Accepted with the 2026-12-08 approval:**
 
 - **Lease integrity:** *no longer applies (2026-12-09).* Builds no longer use lease files; approval is app state.

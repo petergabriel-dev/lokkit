@@ -154,15 +154,20 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 #### M4b — Scratch worktrees, plan changes and docs init
 
 - **Goal:** let Discuss and Plan run commands that write, change a plan in the middle of a Build, and set up the engineering docs from the app.
-- **In scope:**
-  - a scratch worktree for every Discuss and Plan session, created from HEAD and removed when the session ends, with nothing in it committed or merged (row 42). You approved invariant 2's new wording on 2026-12-10; it takes effect with M4b's ADR;
-  - the plan-change flow: a Build agent that needs the plan changed stops and says why; one click resumes the plan's thread in Plan; the planner sends an insert or replace edit; Lokkit saves a new revision; you approve switching the Build to it, and done tasks carry over ([invariant 9](engineering/invariants.md) stays);
-  - the docs init flow: offer, preview, confirm and commit (moved here from M1's open line on 2026-12-09);
-  - keeping the keys typed during Switch to Plan (row 47).
-- **You test it by:** running tests in a Plan session, changing a plan mid-Build, and initializing docs in a project without them.
-- **Settles:** rows 42 and 47.
-- **Invariants covered:** 2 and 9.
-- **Not planned yet:** M4b gets its own discussion and plan after M4a.
+- **Scope** (you decided on 2026-12-11 to do all nine items in one plan; the assistant had recommended three):
+  1. a scratch worktree for each Discuss and Plan session, made when the agent first asks, prepared where no agent can write, removed when the session ends, and never committed or merged (row 42; [ADR-0017][adr17]). Invariant 2's new wording, approved on 2026-12-10, took effect with that ADR;
+  2. the plan-change flow: a Build agent proposes a change with its reason; Lokkit reopens the planner by itself; the planner saves a whole revised plan whose finished tasks carry over unchanged; you approve once, and the Build continues ([ADR-0018][adr18]; [invariant 9](engineering/invariants.md) stays);
+  3. docs setup from the app: an offer and a menu item, one native confirmation that lists the files, and a commit of only those files (moved here from M1's open line on 2026-12-09; [ADR-0009][adr9]);
+  4. keeping the keys typed while a session restarts, Switch to Plan included (row 47);
+  5. re-running §8's Discuss and Plan limit steps on Claude Code 2.1.345 (row 55);
+  6. a merge whose only conflict is the decisions index, resolved by rebuilding it, with a warning for duplicate ADR numbers (row 56);
+  7. a Build's state that isn't cut off at narrow widths (row 51);
+  8. the Plans pane's real Build state in place of "Building" (row 54);
+  9. live evidence for Codex in a Build (row 52).
+- **You test it by:** two live checks from the [live-session checklist][live]: a probe of the new Discuss and Plan launches before the scratch code is built (rows 57–60), then running tests in a Plan session, changing a plan mid-Build with each CLI as Build and planner, setting up docs in a project without them, and merging two Builds that each add an ADR.
+- **Settles:** rows 42, 47, 51, 52, 54, 55, 56 and 57–60.
+- **Invariants covered:** 1, 2, 4 and 9. You approved new wording for invariants 1 and 4 on 2026-12-11.
+- **Plan:** `m4b-scratch-plan-change-docs-init`, saved 2026-12-11. Before it, `main` was moved forward to M4a on this Mac, not pushed.
 
 ### M5 — Skills and frontend design rules
 
@@ -195,7 +200,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 ## Deferred to verify
 
-Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed; nothing to decide) or Dropped (no longer needed). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day. M3 settled rows 15, 16 and 34, and added rows 40–46, on 2026-12-10; its step names point into §9 of the live-session checklist. M3's findings added row 47 the same day. M4's discussion and the M4a plan (2026-12-10) split M4 into M4a and M4b, reworded rows 17, 20, 31, 35, 39 and 42, moved row 23 to M4a, dropped row 46 and added rows 48–50. M4a settled rows 17, 23, 31, 35, 39 and 48–50 on 2026-12-11, some in part, and added rows 51–56; its step names point into §10 of the live-session checklist.
+Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed; nothing to decide) or Dropped (no longer needed). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day. M3 settled rows 15, 16 and 34, and added rows 40–46, on 2026-12-10; its step names point into §9 of the live-session checklist. M3's findings added row 47 the same day. M4's discussion and the M4a plan (2026-12-10) split M4 into M4a and M4b, reworded rows 17, 20, 31, 35, 39 and 42, moved row 23 to M4a, dropped row 46 and added rows 48–50. M4a settled rows 17, 23, 31, 35, 39 and 48–50 on 2026-12-11, some in part, and added rows 51–56; its step names point into §10 of the live-session checklist. The M4b plan (2026-12-11) added rows 57–60, the launch questions it probes before building scratch worktrees, and moved row 56 from design to M4b.
 
 | # | Item | Source | Milestone | Status |
 |---|---|---|---|---|
@@ -240,7 +245,7 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 | 39 | Build sessions: should closing one end the daemons it started (Gradle, watchman), which other tools may be using by then? | [ADR-0003][adr3]; [ADR-0016][adr16]; [traps](engineering/traps.md) | M4a | Verified for Claude Code (2026-12-11), with a known escape: a detached `node` process was ended, a detached Apple program survived (§10.2 L2, S2a; EF3, row 53). Not run for Codex (EF2, row 52). Decided (user, 2026-12-10): end them |
 | 40 | The relay reaches the app from inside each CLI's sandbox, and an agent's shell can't write Lokkit's store | [ADR-0003][adr3]; [ADR-0014][adr14] | M3 | Verified: the relay from both CLIs (M2, M5, X1); Claude's shell denied (M4, L1). Codex's sandbox denies the write (L2), but no Codex agent issued it (M7) |
 | 41 | How Lokkit learns a Codex thread's id, to resume it | [ADR-0015][adr15]; [traps](engineering/traps.md) | M3 | Verified: `_meta.threadId` in tool calls (M9, X1), else the session file (M10, R4) |
-| 42 | A scratch worktree where Discuss and Plan can run commands that write, such as tests and builds: always on, one per session. Invariant 2's wording was approved on 2026-12-10; it still needs an ADR | [ADR-0003][adr3], Consequences; the M3 plan | M4b | Open |
+| 42 | A scratch worktree where Discuss and Plan can run commands that write, such as tests and builds: always on, one per session. Invariant 2's wording was approved on 2026-12-10, and its ADR written on 2026-12-11 | [ADR-0003][adr3], Consequences; the M3 plan; [ADR-0017][adr17] | M4b | Open |
 | 43 | An opt-in allowlist of your own MCP servers for Lokkit's sessions | [ADR-0003][adr3], Consequences; the M3 plan | M5 | Open |
 | 44 | The visual redesign, run as M5's frontend Build, including the terminal's light-mode colours (F10) | live-session checklist §9.2 V1, F10 | M5 | Open |
 | 45 | Electron's RunAsNode fuse: the relay needs it. Keep it on, or give the relay its own runtime | [ADR-0014][adr14]; [traps](engineering/traps.md) | M6 | Open |
@@ -254,7 +259,11 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 | 53 | A detached Apple program a Build started survives the session's close (EF3) | live-session checklist §10.2, EF3; [traps](engineering/traps.md); row 39 | — | Recorded (2026-12-11): the limit already known for Discuss and Plan; the process keeps the Build's sandbox |
 | 54 | The Plans pane reads "Building · n/n" for a Build that is ready to review or paused (EF4) | live-session checklist §10.2, EF4 | M4b | Open |
 | 55 | Claude Code 2.1.345 is the verified version by your decision of 2026-12-11, on §10.2's Build steps. The Discuss and Plan limit steps of §8 haven't been re-run on it (EF5) | [ADR-0003][adr3]; live-session checklist §8 and §10.2, EF5 | M4b | Open |
-| 56 | Two Builds that each add an ADR both change the ADR index, so the second merge conflicts and is refused. Resolve by rebuilding the index, and warn on a duplicate ADR id | [ADR-0009][adr9]; [ADR-0016][adr16]; [traps](engineering/traps.md) | M4b (design) | Open: a known limit you accepted on 2026-12-11 |
+| 56 | Two Builds that each add an ADR both change the ADR index, so the second merge conflicts and is refused. Resolve by rebuilding the index, and warn on a duplicate ADR id | [ADR-0009][adr9]; [ADR-0016][adr16]; [traps](engineering/traps.md) | M4b | Open: a known limit you accepted on 2026-12-11. Designed in the M4b plan: only a conflict in the decisions index alone is resolved |
+| 57 | Codex's `lokkit_ro` permission profile accepts an absolute path as one more writable entry, for the scratch worktree | [ADR-0017][adr17]; [ADR-0003][adr3], M4b amendment | M4b | Open |
+| 58 | Both CLIs honour a writable path that doesn't exist yet at launch | [ADR-0017][adr17] | M4b | Open |
+| 59 | Claude Code runs `cd <scratch> && …` in Discuss and Plan without a prompt | [ADR-0017][adr17] | M4b | Open |
+| 60 | A fixed first message starts a turn on a Plan launch, on start and on resume, in both CLIs. Row 48 verified it for Build launches only | [ADR-0018][adr18]; [ADR-0002][adr2], M4b amendment | M4b | Open |
 
 ## Later (not scheduled)
 
@@ -285,5 +294,7 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 [adr14]: engineering/decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md
 [adr15]: engineering/decisions/ADR-0015-threads-notes-resume-and-relink.md
 [adr16]: engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
+[adr17]: engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
+[adr18]: engineering/decisions/ADR-0018-plan-changes-mid-build-through-a-planner-revision.md
 [live]: checklists/live-sessions.md
 [m0]: ../spike/m0/CHECKLIST.md
