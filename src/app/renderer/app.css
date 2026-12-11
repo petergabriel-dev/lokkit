@@ -361,6 +361,11 @@ body {
 	margin: 0;
 }
 
+/* Always there for announcements; takes no room while empty. */
+.pane-notice:empty {
+	display: none;
+}
+
 /* A project with no engineering docs: the offer, in words, at the top of the Plans tab. */
 .pane-offer {
 	display: flex;

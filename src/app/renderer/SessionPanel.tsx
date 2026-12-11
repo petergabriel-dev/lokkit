@@ -209,7 +209,8 @@ export function SessionPanel({ session, label: name, active, screenReader, onSwi
 		// No title handler: OSC title changes are ignored. No links addon.
 		const input = term.onData((data) => {
 			const { id, status } = live.current;
-			if (!id || status !== "running") return;
+			// While it restarts (Switch to Plan, Request changes, a planner hand-off), main holds the keys for the new process (row 47).
+			if (!id || (status !== "running" && status !== "switching")) return;
 			for (const chunk of chunks(data)) window.lokkit.write(id, chunk);
 		});
 		const keyed = term.onKey(() => setNoticeShown(false));

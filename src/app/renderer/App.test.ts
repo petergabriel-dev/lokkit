@@ -1,0 +1,30 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
+const app = read("./App.tsx");
+const panel = read("./SessionPanel.tsx");
+
+test("a waiting proposal is delivered once, with no click, and its planner's session doesn't take the selection", () => {
+	assert.ok(app.includes('if (build.status === "active" && build.planChange && !build.planChange.delivered && !build.planChange.error) void deliverPlanChange(build, false);'));
+	assert.ok(app.includes("const once = `${build.id}:${change?.at}`;"));
+	assert.ok(app.includes("if (!change || busyBuilds.current.has(build.id) || (!retry && deliveries.current.has(once))) return;"), "once per proposal, and not while a request is in flight");
+	assert.ok(app.includes("window.lokkit.deliverPlanChange(build.id, cols, rows)"), "with the terminal's size");
+	assert.ok(app.includes("else addSession(session, false);"));
+	assert.ok(app.includes("onRedeliver: () => deliverPlanChange(build, true)"), "Send to planner again is the only retry");
+});
+
+test("the plan-change buttons, Read revision and docs setup reach their actions", () => {
+	for (const call of [
+		"window.lokkit.approveRevision(build.id, planId, cols, rows)",
+		"window.lokkit.dismissPlanChange(build.id)",
+		"window.lokkit.initDocs()",
+		'case "docs-init": return void initDocs();',
+		"setShowPlan({ plan: planId, at: Date.now() });",
+	]) assert.ok(app.includes(call), call);
+});
+
+test("keys typed while a session restarts go to main, which holds them for the new process (row 47)", () => {
+	assert.ok(panel.includes('if (!id || (status !== "running" && status !== "switching")) return;'));
+});

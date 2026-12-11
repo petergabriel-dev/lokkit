@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { BuildView, Cli, MenuCommand, Mode, ProjectInfo, ProjectStateView, SessionInfo } from "../main/policy.ts";
+import type { BuildView, Cli, MenuCommand, Mode, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { acceptOutput, dropOutput, PastThreadPanel, SessionPanel, terminalSize, type SessionView } from "./SessionPanel.tsx";
 import { focusPlans, PlansPane } from "./PlansPane.tsx";
@@ -105,6 +105,10 @@ export function App() {
 	const [reviews, setReviews] = useState<Record<string, ReviewState>>({});
 	const [setup, setSetup] = useState<{ open: boolean; error?: string }>({ open: false });
 	const busyBuilds = useRef(new Set<string>());
+	// Plan changes: each proposal delivered once, by Build and time; the plan Read revision opens; docs setup.
+	const deliveries = useRef(new Set<string>());
+	const [showPlan, setShowPlan] = useState<{ plan: string; at: number }>();
+	const [docs, setDocs] = useState<{ busy: boolean; error?: string; notice?: string }>({ busy: false });
 
 	const patch = (key: string, change: Partial<SessionView>) =>
 		setSessions((list) => list.map((s) => (s.key === key ? { ...s, ...change } : s)));
@@ -317,6 +321,113 @@ export function App() {
 		}
 	}
 
+	/**
+	 * Runs a restart of a session that may be open in this window: it shows as switching meanwhile, so
+	 * its old process ending isn't its end, and keys typed then reach the new one (row 47). Returns the
+	 * new session, or the refusal or failure to show.
+	 */
+	async function restarting(thread: string, call: () => Promise<{ ok: true; session: SessionResult } | { ok: false; error: string; canceled?: boolean }>, failed: string): Promise<string | undefined> {
+		const held = current.current.sessions.find((s) => s.id === thread);
+		if (held) patch(held.key, { status: "switching", error: undefined, notice: undefined });
+		else acceptOutput(thread);
+		const result = await call();
+		const undo = (running: boolean) => {
+			if (held) patch(held.key, running ? { status: held.status } : { status: "exited", exitCode: undefined });
+			else dropOutput(thread);
+		};
+		// Refused before anything was touched.
+		if (!result.ok) {
+			undo(true);
+			return result.canceled ? undefined : result.error;
+		}
+		// The new process didn't start.
+		if (!result.session.ok) {
+			undo(result.session.running === true);
+			return `${failed} ${result.session.error}`;
+		}
+		const { session } = result.session;
+		if (held) patch(held.key, { status: "running", mode: session.mode, exitCode: undefined, error: undefined, version: session.version, expectedVersion: session.expectedVersion });
+		// Added without taking the selection: the user didn't ask for this thread.
+		else addSession(session, false);
+		return undefined;
+	}
+
+	/**
+	 * Opens the planner that wrote the Build's plan with its proposal: once per proposal, with no
+	 * click, or again on Send to planner again. Main marks it delivered first and records a failure on
+	 * the change, which its line then shows.
+	 */
+	async function deliverPlanChange(build: BuildView, retry: boolean): Promise<string | undefined> {
+		const change = build.planChange;
+		const once = `${build.id}:${change?.at}`;
+		if (!change || busyBuilds.current.has(build.id) || (!retry && deliveries.current.has(once))) return;
+		deliveries.current.add(once);
+		busyBuilds.current.add(build.id);
+		const planner = current.current.state.plans.find((p) => p.id === build.plan)?.thread;
+		const { cols, rows } = terminalSize();
+		try {
+			const call = () => window.lokkit.deliverPlanChange(build.id, cols, rows);
+			if (!planner) return (await call()).ok ? undefined : "Lokkit has no saved thread for the planner that wrote this plan.";
+			const refused = await restarting(planner, call, "Lokkit couldn't open the planner:");
+			// The automatic delivery shows nothing of its own: a failure is on the change's line.
+			return retry ? refused : undefined;
+		} finally {
+			busyBuilds.current.delete(build.id);
+		}
+	}
+
+	// Approve revision… only sends the request: the main process shows the confirmation, switches, and resumes the Build.
+	async function approveRevision(build: BuildView, planId: string): Promise<string | undefined> {
+		if (busyBuilds.current.has(build.id)) return;
+		busyBuilds.current.add(build.id);
+		setApproving(planId);
+		setApproveError(undefined);
+		const { cols, rows } = terminalSize();
+		try {
+			const refused = await restarting(build.thread, () => window.lokkit.approveRevision(build.id, planId, cols, rows),
+				"The Build switched to the revision, but its session didn't start. Select the Build's thread and choose Resume:");
+			setApproveError(refused);
+			return refused;
+		} finally {
+			busyBuilds.current.delete(build.id);
+			setApproving(undefined);
+		}
+	}
+
+	async function dismissPlanChange(build: BuildView): Promise<string | undefined> {
+		if (busyBuilds.current.has(build.id)) return;
+		busyBuilds.current.add(build.id);
+		try {
+			const result = await window.lokkit.dismissPlanChange(build.id);
+			return result.ok || result.canceled ? undefined : result.error;
+		} finally {
+			busyBuilds.current.delete(build.id);
+		}
+	}
+
+	// Read revision: the Plans pane opens on the planner's revision.
+	function readRevision(planId: string) {
+		setPlansOpen(true);
+		setShowPlan({ plan: planId, at: Date.now() });
+	}
+
+	// Set up docs… and File → Set Up Engineering Docs…: main lists the files in its confirmation.
+	async function initDocs() {
+		if (!current.current.project) return setError("Open a project first, then set up its engineering docs.");
+		if (busyBuilds.current.has("docs")) return;
+		busyBuilds.current.add("docs");
+		setPlansOpen(true);
+		setDocs({ busy: true });
+		try {
+			const result = await window.lokkit.initDocs();
+			if (!result.ok) return setDocs({ busy: false, ...(result.canceled ? {} : { error: result.error }) });
+			const left = result.left.length ? ` ${result.left.join(" and ")} ${result.left.length === 1 ? "has" : "have"} your uncommitted changes: Lokkit added the pointer block and left ${result.left.length === 1 ? "it" : "them"} for you to commit.` : "";
+			setDocs({ busy: false, notice: `${result.commit ? `Engineering docs set up in commit ${result.commit.slice(0, 7)}.` : result.message ?? "Engineering docs set up."}${left}` });
+		} finally {
+			busyBuilds.current.delete("docs");
+		}
+	}
+
 	async function saveSetupCommand(command: string) {
 		setSetup({ open: true });
 		const result = await window.lokkit.setSetupCommand(command);
@@ -401,6 +512,7 @@ export function App() {
 			case "focus-threads": return showThreads();
 			case "focus-plans": return showPlans();
 			case "setup-command": return current.current.project ? setSetup({ open: true }) : setError("Open a project first, then set its Build setup command.");
+			case "docs-init": return void initDocs();
 		}
 	}
 	const commands = useRef(onCommand);
@@ -436,6 +548,13 @@ export function App() {
 		return off;
 	}, [project]);
 
+	// A waiting proposal goes to its planner with no click, once (ADR-0018).
+	useEffect(() => {
+		for (const build of state.builds) {
+			if (build.status === "active" && build.planChange && !build.planChange.delivered && !build.planChange.error) void deliverPlanChange(build, false);
+		}
+	}, [state]);
+
 	if (!project) return <OpenProject busy={opening} error={error} onOpen={() => void openProject()} />;
 
 	const rows = threadRows(sessions, state, started.current);
@@ -448,6 +567,13 @@ export function App() {
 	const activeBuild = buildOf(activeThreadId);
 	const review = activeBuild && reviews[activeBuild.id]?.open ? reviews[activeBuild.id] : undefined;
 	const closeReview = (buildId: string) => patchReview(buildId, { open: false });
+	// A Build panel's plan-change buttons; each resolves with the refusal its line shows.
+	const planActions = (build: BuildView) => ({
+		onReadRevision: readRevision,
+		onApproveRevision: (_build: string, planId: string) => approveRevision(build, planId),
+		onDismissPlanChange: () => dismissPlanChange(build),
+		onRedeliver: () => deliverPlanChange(build, true),
+	});
 
 	return (
 		<div className="app" data-threads={threadsOpen || undefined} data-plans={plansOpen || undefined}>
@@ -468,7 +594,8 @@ export function App() {
 				{past && !review && (
 					<PastThreadPanel key={past.id} thread={past} label={threadLabel(past)} busy={resuming[past.id]?.busy ?? false}
 						error={resuming[past.id]?.error} onResume={(id) => void resumeThread(id)}
-						build={activeBuild} onReview={(id) => void loadReview(id)} onDiscard={() => activeBuild && void discardBuild(activeBuild)} />
+						build={activeBuild} onReview={(id) => void loadReview(id)} onDiscard={() => activeBuild && void discardBuild(activeBuild)}
+						{...(activeBuild ? planActions(activeBuild) : {})} />
 				)}
 				{sessions.map((session) => {
 					const row = rows.find((r) => r.id === session.key);
@@ -477,13 +604,19 @@ export function App() {
 					return (
 						<SessionPanel key={session.key} session={session} label={row ? threadLabel(row) : ""} active={session.key === activeKey && !review}
 							screenReader={screenReader} onSwitchToPlan={(key) => void switchToPlan(key)}
-							build={build} onStop={(key) => void closeSession(key)} onReview={(id) => void loadReview(id)} />
+							build={build} onStop={(key) => void closeSession(key)} onReview={(id) => void loadReview(id)}
+							{...(build ? planActions(build) : {})} />
 					);
 				})}
 			</div>
 			<SetupCommandDialog open={setup.open} value={state.setupCommand ?? ""} error={setup.error} onSave={saveSetupCommand} onClose={() => setSetup({ open: false })} />
 			{plansOpen && (
 				<PlansPane state={state} activeThreadId={activeThreadId} onApprove={(planId) => void approveBuild(planId)} busy={approving} error={approveError}
+					onApproveRevision={(buildId, planId) => {
+						const build = state.builds.find((b) => b.id === buildId);
+						if (build) void approveRevision(build, planId);
+					}}
+					onInitDocs={() => void initDocs()} docsBusy={docs.busy} docsError={docs.error} docsNotice={docs.notice} show={showPlan}
 					onClear={async (id) => {
 						const result = await window.lokkit.clearPlan(id);
 						return result.ok ? undefined : result.error;

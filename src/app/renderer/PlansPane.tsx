@@ -27,6 +27,10 @@ interface Props {
 	docsBusy?: boolean;
 	/** Why docs setup was refused, or what it couldn't do. */
 	docsError?: string;
+	/** What docs setup did: its commit, or what it left for the user. */
+	docsNotice?: string;
+	/** Opens this plan's detail when it changes: Read revision. `at` makes the same plan open again. */
+	show?: { plan: string; at: number };
 }
 
 type Tab = "plans" | "notes";
@@ -60,7 +64,7 @@ export function focusPlans(): void {
 }
 
 // Agent text (titles, plan bodies, notes) is rendered only as React text: never markup, never a link (invariant 10).
-export function PlansPane({ state, builds = state.builds, activeThreadId, onClear, onRestore, onApprove, onApproveRevision, onInitDocs, busy, error, docsBusy, docsError }: Props) {
+export function PlansPane({ state, builds = state.builds, activeThreadId, onClear, onRestore, onApprove, onApproveRevision, onInitDocs, busy, error, docsBusy, docsError, docsNotice, show }: Props) {
 	const [tab, setTab] = useState<Tab>("plans");
 	const [planId, setPlanId] = useState<string>();
 	const tabs = useRef<HTMLDivElement>(null);
@@ -90,6 +94,14 @@ export function PlansPane({ state, builds = state.builds, activeThreadId, onClea
 			: body?.querySelector<HTMLElement>(`[data-plan-id="${CSS.escape(target)}"]`) ?? body?.querySelector<HTMLElement>("button");
 		element?.focus();
 	}, [planId]);
+
+	// Read revision: the user asked for this plan, so its detail opens and takes focus.
+	useEffect(() => {
+		if (!show) return;
+		setTab("plans");
+		openPlan(show.plan);
+		// openPlan is recreated each render; only a new request opens a plan.
+	}, [show?.plan, show?.at]);
 
 	// A plan that's no longer in the state (after a re-link, say) closes its detail.
 	const plan = state.plans.find((p) => p.id === planId);
@@ -134,6 +146,7 @@ export function PlansPane({ state, builds = state.builds, activeThreadId, onClea
 								</div>
 							)}
 							{docsError && <p className="error pane-message" role="alert">{docsError}</p>}
+							<p className="muted pane-message pane-notice" aria-live="polite">{docsNotice}</p>
 							<PlanList plans={state.plans} builds={builds} threadName={threadName} onOpen={openPlan} />
 						</>
 					))}
