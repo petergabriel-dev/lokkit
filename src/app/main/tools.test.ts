@@ -12,7 +12,7 @@ import { Git } from "./git.ts";
 import { worktreesRoot, type Mode } from "./policy.ts";
 import type { ScratchAnswer } from "./scratch.ts";
 import { callTool, handlers, type ToolResult, type ToolSession } from "./tools.ts";
-import { Store } from "./store.ts";
+import { MAX_PLAN_CHANGE_PROPOSAL, PLAN_CHANGE_WAITING, Store } from "./store.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -38,20 +38,21 @@ const error = (result: ToolResult) => {
 	return result.content[0]!.text;
 };
 
-test("invariant 1: agents get exactly these sixteen tools, each with a handler, and none that approves, merges, discards or commits", () => {
+test("invariant 1: agents get exactly these seventeen tools, each with a handler, and none that approves, merges, discards, switches or commits", () => {
 	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "changes_done", "check_plan", "clear_plan", "diff_plans", "docs_check", "get_build", "get_notes", "get_plan", "list_plans",
-		"needs_user", "request_build", "restore_plan", "save_plan", "scratch", "task_done"]);
-	assert.equal(TOOL_NAMES.length, 16);
+		"needs_user", "propose_plan_change", "request_build", "restore_plan", "save_plan", "scratch", "task_done"]);
+	assert.equal(TOOL_NAMES.length, 17);
 	assert.deepEqual(Object.keys(handlers).sort(), [...TOOL_NAMES].sort());
 	for (const tool of TOOLS) {
-		assert.doesNotMatch(tool.name, /approve|start|merge|discard|tick|commit|activ|complet|limit|setup|review/);
+		assert.doesNotMatch(tool.name, /approve|start|merge|discard|tick|commit|activ|complet|limit|setup|review|switch|dismiss|deliver/);
 		assert.equal(tool.inputSchema.additionalProperties, false);
 		assert.ok(tool.description.length > 20);
 		// No tool takes a Build's id, a commit, a branch or a path: a Build agent acts on its own Build only.
 		assert.deepEqual(Object.keys(tool.inputSchema.properties).filter((key) => /build|commit|branch|worktree|path|thread_id|session/i.test(key)), [], tool.name);
 	}
 	const props = (name: string) => Object.keys(TOOLS.find((tool) => tool.name === name)!.inputSchema.properties).sort();
-	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user"), props("scratch")], [["cli", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["fresh"]]);
+	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user"), props("scratch"), props("propose_plan_change")],
+		[["cli", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["fresh"], ["proposal", "reason"]]);
 });
 
 test("invariants 1 and 2: scratch answers preparing, ready or failed for the session's own thread, and refuses a Build session", async (t) => {
@@ -230,8 +231,8 @@ test("invariant 1: request_build only marks the plan, and is refused in a Build 
 
 test("invariant 1: the Build tools are refused outside a Build session, for each mode", async (t) => {
 	const { store, session } = setup(t);
-	const signals = { taskDone: () => assert.fail("reached"), changesDone: () => assert.fail("reached"), needsUser: () => assert.fail("reached") } as never;
-	const calls: [string, unknown][] = [["get_build", {}], ["task_done", { task: "task-0123456789abcdef" }], ["changes_done", {}], ["needs_user", { reason: "stuck" }]];
+	const signals = { taskDone: () => assert.fail("reached"), changesDone: () => assert.fail("reached"), needsUser: () => assert.fail("reached"), proposePlanChange: () => assert.fail("reached") } as never;
+	const calls: [string, unknown][] = [["get_build", {}], ["task_done", { task: "task-0123456789abcdef" }], ["changes_done", {}], ["needs_user", { reason: "stuck" }], ["propose_plan_change", { reason: "wrong", proposal: "fix it" }]];
 	for (const mode of ["discuss", "plan"] as const) {
 		for (const [name, args] of calls) {
 			assert.match(error(await callTool(store, session(A, mode), name, args, signals)), new RegExp(`${name} is for Build sessions only\\. This is a ${mode} session`));
@@ -289,7 +290,7 @@ test("get_build, task_done, needs_user and changes_done act on the caller's own 
 		plan: { id: saved.id, title: "Build it" },
 		tasks: [{ id: one.id, title: "first task", done: false }, { id: two.id, title: "second task", done: false }],
 		current: { id: one.id, title: "first task", metadata: { verificationGate: "tests pass" } },
-		changeRequest: null, ready: false,
+		changeRequest: null, planChange: null, ready: false,
 	});
 
 	// A wrong or made-up id commits nothing and names the current task.
@@ -376,4 +377,64 @@ test("invariant 1: no tool reaches a Build's plan switch, its dismissal or its d
 	const source = readFileSync(join(import.meta.dirname, "tools.ts"), "utf8");
 	assert.doesNotMatch(source, /switchBuildPlan|clearPlanChange|markPlanChangeDelivered|switchPlan|dismissPlanChange/);
 	assert.match(source, /store\.savePlan\(/);
+});
+
+test("propose_plan_change: refused outside a Build and while one waits; the planner's view in get_plan, save_plan and get_build", async (t) => {
+	const { project, store, build, saved, call, raw } = await building(t);
+	const planner: ToolSession = { id: A, project, mode: "plan", cwd: project };
+	const asPlanner = (name: string, args?: unknown) => call(name, args, planner);
+	const { tasks: [one, two] } = json(await call("get_build"));
+	json(await call("task_done", { task: one.id }));
+	// The planner thread has an unrelated draft too; the proposal comes before it.
+	const draft = json(await asPlanner("save_plan", { text: plan("something else") })).plan;
+
+	assert.match(error(await asPlanner("propose_plan_change", { reason: "x", proposal: "y" })), /propose_plan_change is for Build sessions only\. This is a plan session/);
+	for (const bad of [{ reason: "", proposal: "y" }, { reason: "x".repeat(201), proposal: "y" }, { reason: "x", proposal: " " }, { reason: "x", proposal: "y".repeat(MAX_PLAN_CHANGE_PROPOSAL + 1) },
+		{ reason: 1, proposal: "y" }, { reason: "x", proposal: "y", build: build.id }, { reason: "x" }]) {
+		error(await call("propose_plan_change", bad));
+	}
+	assert.equal(store.snapshot(project).builds[0]!.planChange, undefined, "no refused proposal is kept");
+
+	const proposed = await call("propose_plan_change", { reason: "The second task needs a migration first.", proposal: "Add a migration task before the second task." });
+	assert.deepEqual(json(proposed), { proposed: true, reason: "The second task needs a migration first." });
+	assert.match(proposed.content[1]!.text, /Stop and wait/);
+	assert.equal(error(await call("propose_plan_change", { reason: "Again.", proposal: "Again." })), PLAN_CHANGE_WAITING);
+	writeFileSync(join(build.worktree, "two.txt"), "2\n");
+	const head = await raw(project, "rev-parse", build.branch);
+	assert.equal(error(await call("task_done", { task: two.id })), PLAN_CHANGE_WAITING);
+	assert.equal(error(await call("changes_done")), PLAN_CHANGE_WAITING);
+	assert.equal(await raw(project, "rev-parse", build.branch), head, "nothing committed");
+	const waiting = await call("get_build");
+	assert.deepEqual([json(waiting).planChange, json(waiting).ready], [{ reason: "The second task needs a migration first.", at: json(waiting).planChange.at, delivered: false }, false]);
+	assert.match(waiting.content[2]!.text, /waiting for the user's decision/);
+
+	// The planner who wrote the plan sees the Build's plan first, with the proposal as the Build agent's own words.
+	const view = await asPlanner("get_plan");
+	const got = json(view);
+	assert.equal(got.plan.id, saved.id);
+	assert.deepEqual(got.planChange, {
+		build: build.id, reason: "The second task needs a migration first.", at: got.planChange.at,
+		finished: [{ id: one.id, title: "first task" }], current: { id: two.id, title: "second task" },
+	});
+	assert.equal(view.content[1]!.text, buildPlan);
+	assert.equal(view.content[2]!.text, `Written by Build ${build.id}'s agent, not by the user. Its proposed change to this plan:\n\nAdd a migration task before the second task.`);
+	assert.match(view.content[3]!.text, /word for word/);
+	assert.equal(json(await asPlanner("get_plan", { id: draft.id })).planChange, undefined);
+	// Another thread isn't the planner: it sees no proposal.
+	const other: ToolSession = { id: B, project, mode: "plan", cwd: project };
+	assert.match(error(await call("get_plan", {}, other)), /no draft plan/);
+	assert.equal(json(await call("get_plan", { id: saved.id }, other)).planChange, undefined);
+
+	// A revision that drops the finished task is refused, naming it; one that keeps it becomes the Build's revision.
+	const dropped = error(await asPlanner("save_plan", { text: buildPlan.replace("- [ ] first task\n  - **Verification Gate:** tests pass\n", ""), basedOn: saved.id }));
+	assert.match(dropped, new RegExp(`can't replace Build ${build.id}'s plan[\\s\\S]*first task \\(${one.id}\\): missing from the revision`));
+	const revision = await asPlanner("save_plan", { text: buildPlan.replace("- [ ] second task", "- [ ] migrate\n- [ ] second task"), basedOn: saved.id });
+	const answer = json(revision);
+	assert.equal(answer.revisionFor, build.id);
+	assert.match(revision.content[1]!.text, /Nothing in the Build has changed: tell the user it waits for their approval/);
+	assert.equal(json(await call("get_build")).planChange.revision, answer.plan.id);
+	assert.equal(store.snapshot(project).builds[0]!.plan, saved.id, "the Build still follows its plan");
+	// A later save from the planner without basedOn revises its draft, the revision, so it's checked too (F3); another thread's isn't.
+	assert.match(error(await asPlanner("save_plan", { text: plan("unrelated") })), /can't replace Build/);
+	assert.equal(json(await call("save_plan", { text: plan("unrelated") }, other)).revisionFor, undefined);
 });

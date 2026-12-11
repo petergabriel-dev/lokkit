@@ -3,7 +3,7 @@
 // (`src/app/main/tools.ts`). Node's standard library only, and nothing from `src/app/`.
 //
 // Invariant 1: these are the only things an agent can ask of Lokkit. None approves, merges or discards
-// a Build, or changes a launch limit. An agent changes only its own thread's drafts and notes, and a
+// a Build, switches it to a revised plan, or changes a launch limit. An agent changes only its own thread's drafts and notes, and a
 // Build's agent signals only its own Build: no tool takes a Build's id, a commit or a path. Lokkit
 // does the committing (invariant 4).
 
@@ -22,13 +22,13 @@ const tool = (name: string, description: string, properties: Record<string, unkn
 
 export const TOOLS: readonly ToolDefinition[] = [
 	tool("save_plan",
-		"Save a plan in Lokkit after the user confirms it. A saved plan never changes: saving again makes a new plan, which replaces this thread's earlier draft. Text identical to a saved plan returns that plan. Refused if check_plan would report errors. Saving doesn't start a Build; only the user can, in Lokkit.",
+		"Save a plan in Lokkit after the user confirms it. A saved plan never changes: saving again makes a new plan, which replaces this thread's earlier draft. Text identical to a saved plan returns that plan. Refused if check_plan would report errors. Saving doesn't start a Build; only the user can, in Lokkit. A revision of a Build's plan while its agent's proposed change waits must start with the Build's finished tasks, word for word and in order; it then waits for the user's approval.",
 		{ text: PLAN_TEXT, basedOn: { ...PLAN_ID, description: "The id of a plan, from any thread, that this plan revises. Leave it out to revise this thread's own draft: Lokkit links that one itself." } }, ["text"]),
 	tool("check_plan",
 		"Check plan text without saving it: the errors that would refuse it, warnings, its size, and the tasks it would seed from Section 4.",
 		{ text: PLAN_TEXT }, ["text"]),
 	tool("get_plan",
-		"Read a saved plan: its status, lineage, tasks and full text, and the CLI of the thread that saved it, with that thread's current mode. Without an id, this thread's current draft.",
+		"Read a saved plan: its status, lineage, tasks and full text, and the CLI of the thread that saved it, with that thread's current mode. Without an id: a plan a Build's agent has proposed changing, when this thread wrote it, with the Build's finished tasks, its current task, the reason and the proposal; otherwise this thread's current draft.",
 		{ id: PLAN_ID }),
 	tool("list_plans",
 		"List this project's saved plans, newest first: id, title, status, thread, the CLI that saved it and that thread's current mode, date and task count. By default, every plan that isn't cleared.",
@@ -72,11 +72,17 @@ export const TOOLS: readonly ToolDefinition[] = [
 		"Build sessions only, after every task is committed. Signal that the changes the user asked for at review are made and verified. Lokkit commits them if anything changed, and clears the request.",
 		{ summary: { type: "string", maxLength: 200, description: "One line on what was changed." } }),
 	tool("needs_user",
-		"Build sessions only. Tell Lokkit you have stopped and need the user: a blocker, a question whose answer changes what gets built, a gate you can't make pass, or a plan that needs a change. Lokkit marks the Build as needing them. Then say what you need in the conversation and wait.",
+		"Build sessions only. Tell Lokkit you have stopped and need the user: a blocker, a question whose answer changes what gets built, or a gate you can't make pass. Lokkit marks the Build as needing them. Then say what you need in the conversation and wait. When the plan itself is wrong, use propose_plan_change instead.",
 		{ reason: { type: "string", minLength: 1, maxLength: 200, description: "One line on why you stopped." } }, ["reason"]),
 	tool("scratch",
 		"Discuss and Plan sessions only. Ask for this session's scratch worktree: a throwaway copy of the project at its last commit, without uncommitted changes, where your commands can write, so you can run tests or builds. The first call starts preparing it and answers preparing: call again in about 30 seconds. Ready gives its path; run commands there with `cd <path> && …`. Nothing in it is kept, committed or merged, and it is removed when this session ends. fresh: true throws the copy away and makes a new one from the current commit.",
 		{ fresh: { type: "boolean", description: "Throw the current copy away and make a new one from the project's current commit." } }),
+	tool("propose_plan_change",
+		"Build sessions only. Propose a change to this Build's plan when it is wrong: a task can't be done as written, or one is missing. Lokkit passes the reason and the proposal to the planner thread that wrote the plan; the planner writes a revision, and the user approves it or not. One proposal at a time. Until the user decides, task_done and changes_done are refused, and your finished tasks stay as they are: stop and wait.",
+		{
+			reason: { type: "string", minLength: 1, maxLength: 200, description: "One line on why the plan is wrong." },
+			proposal: { type: "string", minLength: 1, maxLength: 8000, description: "What should change in the plan, and why: the tasks to add, change or remove." },
+		}, ["reason", "proposal"]),
 ];
 
 export const TOOL_NAMES: readonly string[] = TOOLS.map((t) => t.name);

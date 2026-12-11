@@ -8,7 +8,7 @@ import type { Builds } from "./builds.ts";
 import { checkPlan, diffPlans, type PlanTask } from "./plans.ts";
 import type { Mode } from "./policy.ts";
 import type { Scratches } from "./scratch.ts";
-import { MAX_NEEDS_USER, MAX_SUMMARY, StoreError, type PlanRecord, type Store, type ThreadRecord, type Tracker } from "./store.ts";
+import { MAX_NEEDS_USER, MAX_PLAN_CHANGE_PROPOSAL, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, StoreError, type BuildRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
 export interface ToolSession {
 	/** The Lokkit session id, which is also its thread id. */
@@ -22,8 +22,8 @@ export interface ToolSession {
 	build?: string;
 }
 
-/** The done signals: all of Builds that a tool can reach (invariant 1). */
-export type BuildSignals = Pick<Builds, "taskDone" | "changesDone" | "needsUser">;
+/** The done signals and a proposal: all of Builds that a tool can reach (invariant 1). Never the switch. */
+export type BuildSignals = Pick<Builds, "taskDone" | "changesDone" | "needsUser" | "proposePlanChange">;
 
 /** All of Scratches that a tool can reach: a session's request for its own scratch worktree. */
 export type ScratchRequests = Pick<Scratches, "request">;
@@ -66,7 +66,12 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		const basedOn = args.basedOn === undefined ? undefined : planId(args.basedOn, "basedOn");
 		const { plan, saved } = store.savePlan(project, id, text, basedOn);
 		const check = checkPlan(text);
-		return ok({ saved, plan: summary(plan, id, store.snapshot(project).threads), warnings: check.warnings, tasks: briefTasks(check.tasks) });
+		const state = store.snapshot(project);
+		const answer = { saved, plan: summary(plan, id, state.threads), warnings: check.warnings, tasks: briefTasks(check.tasks) };
+		const build = state.builds.find((b) => b.status === "active" && b.planChange?.revision === plan.id);
+		if (!build) return ok(answer);
+		return ok({ ...answer, revisionFor: build.id },
+			`This plan is now the revision for Build ${build.id}'s plan change. Nothing in the Build has changed: tell the user it waits for their approval in Lokkit.`);
 	},
 
 	check_plan(_store, _session, raw) {
@@ -79,15 +84,29 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		const args = parse(raw, [], ["id"]);
 		let planIdValue: string;
 		const state = store.snapshot(project);
+		// A Build's proposed change to a plan this thread wrote comes before the thread's draft.
+		const change = addressedTo(state, id);
 		if (args.id === undefined) {
 			const draft = state.plans.find((p) => p.thread === id && p.status === "draft");
-			if (!draft) throw new ArgumentError("This thread has no draft plan. Pass an id from list_plans.");
-			planIdValue = draft.id;
+			if (!change && !draft) throw new ArgumentError("This thread has no draft plan. Pass an id from list_plans.");
+			planIdValue = change?.plan ?? draft!.id;
 		} else {
 			planIdValue = planId(args.id, "id");
 		}
 		const { plan, text, tasks, warnings } = store.getPlan(project, planIdValue);
-		return ok({ plan: summary(plan, id, state.threads), warnings, tasks }, text);
+		const answer = { plan: summary(plan, id, state.threads), warnings, tasks };
+		if (!change || change.plan !== plan.id) return ok(answer, text);
+		const tracker = store.tracker(project, change.id);
+		const { reason, at, revision } = change.planChange!;
+		return ok({
+			...answer,
+			planChange: {
+				build: change.id, reason, at, ...(revision ? { revision } : {}),
+				finished: tracker.tasks.filter((task) => task.done).map(({ id: taskId, title }) => ({ id: taskId, title })),
+				current: tracker.next ? { id: tracker.next.id, title: tracker.next.title } : null,
+			},
+		}, text, `Written by Build ${change.id}'s agent, not by the user. Its proposed change to this plan:\n\n${change.planChange!.proposal}`,
+		"To revise: keep the finished tasks first, word for word and in order, then save the whole revised plan with save_plan, basedOn this plan's id. The user approves it in Lokkit; until then nothing in the Build changes.");
 	},
 
 	list_plans(store, { id, project }, raw) {
@@ -163,8 +182,9 @@ export const handlers: Readonly<Record<string, Handler>> = {
 			tasks: tasks.map(({ id, title, done, commit }) => ({ id, title, done, ...(commit ? { commit } : {}) })),
 			current: next ? { id: next.id, title: next.title, metadata: next.metadata } : null,
 			changeRequest: build.pendingChange?.note ?? null,
+			planChange: build.planChange ? { reason: build.planChange.reason, at: build.planChange.at, delivered: build.planChange.deliveredAt !== undefined, ...(build.planChange.revision ? { revision: build.planChange.revision } : {}) } : null,
 			ready,
-		}, text);
+		}, text, ...(build.planChange ? ["Your plan change is waiting for the user's decision. Don't signal task_done or changes_done until Lokkit tells you how it went."] : []));
 	},
 
 	async task_done(store, session, raw, builds) {
@@ -186,6 +206,19 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		const { build } = ownBuild(store, session, "needs_user");
 		const result = signals(builds).needsUser(session.project, build.id, oneLine(args.reason, "reason", MAX_NEEDS_USER)!);
 		return result.ok ? ok({ waiting: true, reason: result.build.needsUser?.reason }, "Lokkit has marked the Build as needing the user. Say what you need in the conversation, then wait.") : fail(result.error);
+	},
+
+	async propose_plan_change(store, session, raw, builds) {
+		const args = parse(raw, ["reason", "proposal"]);
+		if (typeof args.reason !== "string" || !args.reason.trim()) throw new ArgumentError(`reason must be one line of 1 to ${MAX_PLAN_CHANGE_REASON} characters.`);
+		if (typeof args.proposal !== "string" || !args.proposal.trim()) throw new ArgumentError(`proposal must be text of 1 to ${MAX_PLAN_CHANGE_PROPOSAL} characters.`);
+		const reason = oneLine(args.reason, "reason", MAX_PLAN_CHANGE_REASON)!;
+		if (args.proposal.length > MAX_PLAN_CHANGE_PROPOSAL) throw new ArgumentError(`proposal must be text of 1 to ${MAX_PLAN_CHANGE_PROPOSAL} characters.`);
+		const { build } = ownBuild(store, session, "propose_plan_change");
+		const result = await signals(builds).proposePlanChange(session.project, build.id, reason, args.proposal);
+		if (!result.ok) return fail(result.error);
+		return ok({ proposed: true, reason: result.build.planChange!.reason },
+			"Lokkit passes your proposal to the planner thread that wrote this plan. The planner writes a revision and the user decides. Stop and wait: task_done and changes_done are refused until then.");
 	},
 
 	// The session's own scratch worktree: its path comes from the session Lokkit launched, never from an
@@ -211,6 +244,13 @@ function ownBuild(store: Store, session: ToolSession, tool: string): Tracker {
 	const tracker = store.tracker(session.project, session.build);
 	if (tracker.build.thread !== session.id) throw new ArgumentError("That Build belongs to another session.");
 	return tracker;
+}
+
+/** The active Build, oldest proposal first, whose waiting plan change is addressed to `thread`: the thread that saved its plan. */
+function addressedTo(state: ProjectState, thread: string): BuildRecord | undefined {
+	return state.builds
+		.filter((b) => b.status === "active" && b.planChange && state.plans.some((p) => p.id === b.plan && p.thread === thread))
+		.sort((a, b) => a.planChange!.at.localeCompare(b.planChange!.at))[0];
 }
 
 function signals(builds: BuildSignals | undefined): BuildSignals {
