@@ -29,7 +29,7 @@ function OpenProject({ busy, error, onOpen }: OpenProjectProps) {
 let nextKey = 0;
 // Below this width at window load, the plans pane starts closed (ThreadList spec).
 const WIDE = 1100;
-const EMPTY_STATE: ProjectStateView = { threads: [], plans: [], notes: [] };
+const EMPTY_STATE: ProjectStateView = { threads: [], plans: [], notes: [], builds: [] };
 
 /**
  * One row per thread: this window's sessions first, in the order they started, then the project's

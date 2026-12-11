@@ -1,25 +1,36 @@
-// The project store: saved plans, threads and notes, in the app's own data folder (M3; open decision
+// The project store: saved plans, threads, notes and Builds, in the app's own data folder (M3, M4a; open decision
 // (a)). Only the main process writes it, through this class; agents reach it only through the MCP
 // tools (invariant 1). No Electron, so tests run it under plain Node. Calls are synchronous: the main
 // process is the only writer, so one call finishes before the next starts.
 //
 // <root>/<first 32 hex of sha256(project path)>/
 //   project.json   { version, path }
-//   state.json     { version, threads, plans, notes }, replaced atomically
+//   state.json     { version, threads, plans, notes, builds, setupCommand? }, replaced atomically
 //   plans/<id>.md  each plan body, written once and never changed (invariant 9)
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { checkPlan, type PlanTask } from "./plans.ts";
+import type { BuildView } from "./policy.ts";
 
-export const STATE_VERSION = 1;
+/** state.json's version. Version 1 (M3) had no Builds; it's read as version 2 and written back as 2. */
+export const STATE_VERSION = 2;
+/** project.json's version, which hasn't changed. */
+const PROJECT_VERSION = 1;
 export const MAX_PLANS = 2000;
+export const MAX_BUILDS = 2000;
+export const MAX_SETUP_COMMAND = 2000;
+export const MAX_CHANGE_NOTE = 2000;
+export const MAX_NEEDS_USER = 200;
+export const MAX_SUMMARY = 200;
 export const MAX_NOTES = 5000;
 export const MAX_NOTES_PER_CALL = 20;
 export const MAX_NOTE_CHARS = 1000;
 export const MAX_THREAD_TITLE = 80;
 
 export type PlanStatus = "draft" | "active" | "completed" | "cleared";
+export type BuildStatus = "active" | "merged" | "discarded";
+type Cli = "claude" | "codex";
 export const NOTE_TYPES = ["requirement", "decision", "constraint", "question", "preference", "implementation", "lesson"] as const;
 export type NoteType = (typeof NOTE_TYPES)[number];
 
@@ -37,12 +48,16 @@ export interface PlanRecord {
 	basedOn?: string;
 	/** The later save from the same thread that replaced this draft. */
 	replacedBy?: string;
+	/** The planner or the user asked for this draft to be built. Nothing starts until the user approves. */
+	buildRequest?: { cli: Cli; at: string };
 }
 
 export interface ThreadRecord {
 	id: string;
-	cli: "claude" | "codex";
-	mode: "discuss" | "plan";
+	cli: Cli;
+	mode: "discuss" | "plan" | "build";
+	/** A Build thread's Build. Set with mode "build", by createBuild only. */
+	build?: string;
 	title?: string;
 	createdAt: string;
 	lastActiveAt: string;
@@ -58,11 +73,60 @@ export interface NoteRecord {
 	createdAt: string;
 }
 
+/** One approved plan being built in its own worktree, on its own branch (ADR-0004, ADR-0016). */
+export interface BuildRecord {
+	/** `b-<12 hex>`. */
+	id: string;
+	plan: string;
+	/** The Build's own thread: its one writer session (invariant 5). */
+	thread: string;
+	cli: Cli;
+	status: BuildStatus;
+	baseBranch: string;
+	/** The commit the Build's branch started from. */
+	baseSha: string;
+	/** `lokkit/<id>`. */
+	branch: string;
+	worktree: string;
+	/** The worktree's git directory, recorded before any agent ran there. */
+	gitDir: string;
+	createdAt: string;
+	/** One per task Lokkit committed, in the tracker's order. */
+	ticks: { task: string; commit: string; at: string }[];
+	/** Commits for changes the user asked for after every task was done. */
+	followUps: { commit: string; summary: string; at: string }[];
+	/** Changes the user asked for at review, until the agent signals them done. */
+	pendingChange?: { note: string; at: string };
+	/** The agent stopped and is waiting for the user. */
+	needsUser?: { reason: string; at: string };
+	/** How the project's setup command ended in this worktree. `exit` is null when it was killed. */
+	setup?: { exit: number | null; timedOut: boolean; tail: string };
+	mergedAt?: string;
+	mergeCommit?: string;
+}
+
 export interface ProjectState {
 	version: typeof STATE_VERSION;
 	threads: ThreadRecord[];
 	plans: PlanRecord[];
 	notes: NoteRecord[];
+	builds: BuildRecord[];
+	/** Run in each new Build worktree. Set by the user in Lokkit only, and kept only here. */
+	setupCommand?: string;
+}
+
+/** A plan's task with where its Build stands on it. */
+export type TrackerTask = PlanTask & { done: boolean; commit?: string };
+
+export interface Tracker {
+	build: BuildRecord;
+	plan: PlanRecord;
+	text: string;
+	tasks: TrackerTask[];
+	/** The task to do now; undefined once every task is committed. */
+	next?: TrackerTask;
+	/** Every task is committed and no change request is waiting, so the Build can be reviewed and merged. */
+	ready: boolean;
 }
 
 /** Who asks for a change: an agent, through its own thread, or the user, through the UI. */
@@ -97,11 +161,15 @@ const PLAN_ID = /^p-[0-9a-f]{12}$/;
 const NOTE_ID = /^n-[0-9a-f]{12}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256 = /^[0-9a-f]{64}$/;
+const BUILD_ID = /^b-[0-9a-f]{12}$/;
+const TASK_ID = /^task-[0-9a-f]{16}$/;
+const COMMIT = /^[0-9a-f]{40}$/;
+const BUILD_STATUSES: readonly string[] = ["active", "merged", "discarded"];
 const PLAN_STATUSES: readonly string[] = ["draft", "active", "completed", "cleared"];
 // Control characters other than tab and LF, and DEL.
 const UNSAFE = /[\u0000-\u0008\u000B-\u001F\u007F]/;
 
-const empty = (): ProjectState => ({ version: STATE_VERSION, threads: [], plans: [], notes: [] });
+const empty = (): ProjectState => ({ version: STATE_VERSION, threads: [], plans: [], notes: [], builds: [] });
 
 export function projectKey(path: string): string {
 	return createHash("sha256").update(path, "utf8").digest("hex").slice(0, 32);
@@ -147,7 +215,9 @@ export class Store {
 			taskCount: check.tasks.length, createdAt: this.#now(), ...(base !== undefined ? { basedOn: base } : {}),
 		};
 		for (const previous of state.plans) {
-			if (previous.thread === thread && previous.status === "draft") Object.assign(previous, { status: "cleared", replacedBy: id });
+			if (previous.thread !== thread || previous.status !== "draft") continue;
+			Object.assign(previous, { status: "cleared", replacedBy: id });
+			delete previous.buildRequest;
 		}
 		state.plans.push(plan);
 		this.#write(project, state);
@@ -179,6 +249,7 @@ export class Store {
 		if (plan.status === "cleared") return plan;
 		if (plan.status !== "draft") throw new StoreError(`Plan ${plan.id} is ${plan.status}; only a draft can be cleared.`);
 		plan.status = "cleared";
+		delete plan.buildRequest;
 		this.#write(project, state);
 		return plan;
 	}
@@ -191,12 +262,183 @@ export class Store {
 		if (plan.status === "draft") return plan;
 		if (plan.status !== "cleared") throw new StoreError(`Plan ${plan.id} is ${plan.status}; only a cleared plan can be restored.`);
 		for (const other of state.plans) {
-			if (other.thread === plan.thread && other.status === "draft") other.status = "cleared";
+			if (other.thread !== plan.thread || other.status !== "draft") continue;
+			other.status = "cleared";
+			delete other.buildRequest;
 		}
 		plan.status = "draft";
 		delete plan.replacedBy;
 		this.#write(project, state);
 		return plan;
+	}
+
+	// ── Builds (M4a) ──
+
+	/**
+	 * Marks a draft as asked to be built, with the agent that should build it. It starts nothing: the
+	 * user approves in Lokkit. An agent may ask only for its own thread's draft. Without `cli`, the
+	 * plan's own thread's agent builds it.
+	 */
+	requestBuild(project: string, actor: Actor, planId: string, cli?: string): PlanRecord {
+		const state = this.#read(project);
+		const plan = find(state, planId);
+		allowed(plan, actor);
+		if (plan.status !== "draft") throw new StoreError(`Plan ${plan.id} is ${plan.status}; only a draft can be built.`);
+		if (plan.taskCount < 1) throw new StoreError(`Plan ${plan.id} has no tasks, so there's nothing to build.`);
+		if (cli !== undefined && cli !== "claude" && cli !== "codex") throw new StoreError('cli must be "claude" or "codex".');
+		const chosen = cli ?? state.threads.find((t) => t.id === plan.thread)?.cli;
+		if (!chosen) throw new StoreError(`Lokkit doesn't know which agent wrote plan ${plan.id}; say which should build it, "claude" or "codex".`);
+		plan.buildRequest = { cli: chosen, at: this.#now() };
+		this.#write(project, state);
+		return plan;
+	}
+
+	/**
+	 * Records a new Build, its own thread, and its plan as active, in one write. The caller has
+	 * already made the worktree and the branch `lokkit/<id>`. A plan has one active Build at most.
+	 */
+	createBuild(project: string, input: { id: string; plan: string; cli: Cli; baseBranch: string; baseSha: string; worktree: string; gitDir: string }): { build: BuildRecord; thread: ThreadRecord } {
+		const state = this.#read(project);
+		const plan = find(state, input.plan);
+		if (state.builds.some((b) => b.plan === plan.id && b.status === "active")) throw new StoreError(`Plan ${plan.id} already has a Build.`);
+		if (plan.status !== "draft") throw new StoreError(`Plan ${plan.id} is ${plan.status}; only a draft can be built.`);
+		if (plan.taskCount < 1) throw new StoreError(`Plan ${plan.id} has no tasks, so there's nothing to build.`);
+		if (state.builds.length >= MAX_BUILDS) throw new StoreError(`This project already has ${MAX_BUILDS} Builds, Lokkit's limit.`);
+		const at = this.#now();
+		const build: BuildRecord = {
+			id: input.id, plan: plan.id, thread: randomUUID(), cli: input.cli, status: "active", baseBranch: input.baseBranch, baseSha: input.baseSha,
+			branch: `lokkit/${input.id}`, worktree: input.worktree, gitDir: input.gitDir, createdAt: at, ticks: [], followUps: [],
+		};
+		if (!isBuild(build) || state.builds.some((b) => b.id === build.id)) throw new StoreError("Lokkit can't record this Build: its details aren't in the form Lokkit expects.");
+		const title = plan.title.slice(0, MAX_THREAD_TITLE).trim();
+		const thread: ThreadRecord = { id: build.thread, cli: build.cli, mode: "build", build: build.id, ...(title ? { title } : {}), createdAt: at, lastActiveAt: at };
+		plan.status = "active";
+		delete plan.buildRequest;
+		state.builds.push(build);
+		state.threads.push(thread);
+		this.#write(project, state);
+		return { build, thread };
+	}
+
+	/** A Build with its plan's tasks, each marked done or not, and the task to do next. */
+	tracker(project: string, buildId: string): Tracker {
+		return this.#tracker(project, this.#read(project), buildId);
+	}
+
+	/**
+	 * Records the commit Lokkit made for the tracker's next task. Any other task is refused, naming
+	 * the current one. The same task with the same commit again changes nothing.
+	 */
+	tick(project: string, buildId: string, taskId: string, commit: string): BuildRecord {
+		const state = this.#read(project);
+		const { build, tasks, next } = this.#tracker(project, state, buildId);
+		const done = build.ticks.find((t) => t.task === taskId);
+		if (done && done.commit === commit) return build;
+		active(build);
+		if (!COMMIT.test(String(commit))) throw new StoreError("A tick needs the task's full commit id.");
+		if (done) throw new StoreError(`Task ${taskId} is already committed as ${done.commit}.`);
+		if (!next) throw new StoreError("Every task in this Build is already committed.");
+		if (taskId !== next.id) {
+			const known = tasks.some((t) => t.id === taskId) ? "isn't the next task" : "isn't a task in this plan";
+			throw new StoreError(`${JSON.stringify(taskId)} ${known}. The current task is ${next.id}: ${next.title}`);
+		}
+		build.ticks.push({ task: next.id, commit, at: this.#now() });
+		this.#write(project, state);
+		return build;
+	}
+
+	/** Records a commit Lokkit made for changes the user asked for. */
+	addFollowUp(project: string, buildId: string, commit: string, summary = ""): BuildRecord {
+		if (!COMMIT.test(String(commit))) throw new StoreError("A follow-up needs its full commit id.");
+		const line = summary === "" ? "" : words(summary, MAX_SUMMARY, "A summary");
+		return this.#change(project, buildId, (build) => void build.followUps.push({ commit, summary: line, at: this.#now() }));
+	}
+
+	/** The user's change request, kept until the agent signals the changes done. */
+	setPendingChange(project: string, buildId: string, note: string): BuildRecord {
+		if (typeof note !== "string" || !note.trim() || note.trim().length > MAX_CHANGE_NOTE || UNSAFE.test(note) || !note.isWellFormed()) {
+			throw new StoreError(`A change request is 1 to ${MAX_CHANGE_NOTE} characters of text.`);
+		}
+		return this.#change(project, buildId, (build) => void (build.pendingChange = { note: note.trim(), at: this.#now() }));
+	}
+
+	clearPendingChange(project: string, buildId: string): BuildRecord {
+		return this.#change(project, buildId, (build) => build.pendingChange !== undefined && delete build.pendingChange);
+	}
+
+	/** The agent stopped and waits for the user, with its one-line reason. */
+	setNeedsUser(project: string, buildId: string, reason: string): BuildRecord {
+		const line = words(reason, MAX_NEEDS_USER, "A reason");
+		return this.#change(project, buildId, (build) => void (build.needsUser = { reason: line, at: this.#now() }));
+	}
+
+	clearNeedsUser(project: string, buildId: string): BuildRecord {
+		return this.#change(project, buildId, (build) => build.needsUser !== undefined && delete build.needsUser);
+	}
+
+	/** How the setup command ended in this Build's worktree. */
+	setSetup(project: string, buildId: string, setup: NonNullable<BuildRecord["setup"]>): BuildRecord {
+		if (!isSetup(setup)) throw new StoreError("Lokkit can't record that setup result.");
+		const { exit, timedOut, tail } = setup;
+		return this.#change(project, buildId, (build) => void (build.setup = { exit, timedOut, tail }));
+	}
+
+	/** Build → merged and its plan → completed, in one write. The caller has made the merge. */
+	finishMerge(project: string, buildId: string, mergeCommit: string): BuildRecord {
+		if (!COMMIT.test(String(mergeCommit))) throw new StoreError("A merge needs its full commit id.");
+		return this.#change(project, buildId, (build, state) => {
+			Object.assign(build, { status: "merged", mergedAt: this.#now(), mergeCommit });
+			const plan = state.plans.find((p) => p.id === build.plan);
+			if (plan) plan.status = "completed";
+		});
+	}
+
+	/**
+	 * Build → discarded and its plan → draft again, in one write. The caller has removed the worktree
+	 * and the branch. If the plan's thread has saved a newer draft meanwhile, the plan is cleared
+	 * instead, so the thread keeps one draft and nothing is lost: either can be restored.
+	 */
+	discardBuild(project: string, buildId: string): BuildRecord {
+		return this.#change(project, buildId, (build, state) => {
+			build.status = "discarded";
+			delete build.needsUser;
+			delete build.pendingChange;
+			const plan = state.plans.find((p) => p.id === build.plan);
+			if (plan) plan.status = state.plans.some((p) => p.thread === plan.thread && p.status === "draft") ? "cleared" : "draft";
+		});
+	}
+
+	/** The project's setup command: one line, run in each new Build worktree. Empty removes it. */
+	setSetupCommand(project: string, command: string): string | undefined {
+		const clean = typeof command === "string" ? command.trim() : null;
+		if (clean === null || clean.length > MAX_SETUP_COMMAND || /[\u0000-\u001F\u007F]/.test(clean) || !clean.isWellFormed()) {
+			throw new StoreError(`A setup command is one line of at most ${MAX_SETUP_COMMAND} characters.`);
+		}
+		const state = this.#read(project);
+		if ((state.setupCommand ?? "") === clean) return state.setupCommand;
+		if (clean) state.setupCommand = clean;
+		else delete state.setupCommand;
+		this.#write(project, state);
+		return state.setupCommand;
+	}
+
+	// One change to an active Build. `change` returns false when there was nothing to change.
+	#change(project: string, buildId: string, change: (build: BuildRecord, state: ProjectState) => boolean | void): BuildRecord {
+		const state = this.#read(project);
+		const build = active(findBuild(state, buildId));
+		if (change(build, state) !== false) this.#write(project, state);
+		return build;
+	}
+
+	#tracker(project: string, state: ProjectState, buildId: string): Tracker {
+		const build = findBuild(state, buildId);
+		const { plan, text, tasks: planTasks } = this.getPlan(project, build.plan);
+		const tasks = planTasks.map((task) => {
+			const tick = build.ticks.find((t) => t.task === task.id);
+			return { ...task, done: tick !== undefined, ...(tick ? { commit: tick.commit } : {}) };
+		});
+		const next = tasks.find((task) => !task.done);
+		return { build, plan, text, tasks, ...(next ? { next } : {}), ready: build.status === "active" && !next && !build.pendingChange };
 	}
 
 	/** Adds notes to a thread. Each is checked; one bad note refuses the whole call. */
@@ -234,6 +476,11 @@ export class Store {
 		requireId(record.id, "thread");
 		const state = this.#read(project);
 		const index = state.threads.findIndex((t) => t.id === record.id);
+		// A Build thread is made by createBuild only, and stays its Build's.
+		const before = state.threads[index];
+		if ((before?.mode === "build" || record.mode === "build") && (before?.mode !== record.mode || (record.build ?? before.build) !== before.build)) {
+			throw new StoreError("A Build's thread is made when its Build is approved, and can't change mode or Build.");
+		}
 		const merged = index === -1 ? record : { ...state.threads[index]!, ...record };
 		if (index === -1) state.threads.push(merged);
 		else state.threads[index] = merged;
@@ -292,8 +539,8 @@ export class Store {
 			throw new StoreError(`Lokkit can't read that saved project (${code(error)}).`);
 		}
 		const state = this.#read(project);
-		if (state.plans.length + old.plans.length > MAX_PLANS || state.notes.length + old.notes.length > MAX_NOTES) {
-			throw new StoreError("Together the two projects would pass Lokkit's limits on plans or notes.");
+		if (state.plans.length + old.plans.length > MAX_PLANS || state.notes.length + old.notes.length > MAX_NOTES || state.builds.length + old.builds.length > MAX_BUILDS) {
+			throw new StoreError("Together the two projects would pass Lokkit's limits on plans, notes or Builds.");
 		}
 		const dir = this.#dir(project, true);
 		mkdirSync(join(dir, "plans"), { recursive: true, mode: 0o700 });
@@ -307,7 +554,11 @@ export class Store {
 			chmodSync(join(dir, "plans", `${plan.id}.md`), 0o600);
 		}
 		const merge = <T extends { id: string }>(a: T[], b: T[]) => [...a, ...b.filter((x) => !a.some((y) => y.id === x.id))];
-		const merged: ProjectState = { version: STATE_VERSION, threads: merge(state.threads, old.threads), plans: merge(state.plans, old.plans), notes: merge(state.notes, old.notes) };
+		const setupCommand = state.setupCommand ?? old.setupCommand;
+		const merged: ProjectState = {
+			version: STATE_VERSION, threads: merge(state.threads, old.threads), plans: merge(state.plans, old.plans), notes: merge(state.notes, old.notes),
+			builds: merge(state.builds, old.builds), ...(setupCommand !== undefined ? { setupCommand } : {}),
+		};
 		this.#write(project, merged);
 		rmSync(from, { recursive: true, force: true });
 		return merged;
@@ -324,7 +575,7 @@ export class Store {
 		mkdirSync(this.#root, { recursive: true, mode: 0o700 });
 		try {
 			mkdirSync(dir, { mode: 0o700 });
-			writeFileSync(join(dir, "project.json"), `${JSON.stringify({ version: STATE_VERSION, path: project })}\n`, { flag: "wx", mode: 0o600 });
+			writeFileSync(join(dir, "project.json"), `${JSON.stringify({ version: PROJECT_VERSION, path: project })}\n`, { flag: "wx", mode: 0o600 });
 		} catch (error) {
 			if (code(error) !== "EEXIST") throw new StoreError(`Lokkit can't create its state folder (${code(error)}).`);
 		}
@@ -366,7 +617,7 @@ export class Store {
 
 function readProjectFile(dir: string): { path: string } {
 	const data = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as { version?: unknown; path?: unknown };
-	if (data?.version !== STATE_VERSION || typeof data.path !== "string") throw new Error("unknown project.json");
+	if (data?.version !== PROJECT_VERSION || typeof data.path !== "string") throw new Error("unknown project.json");
 	return { path: data.path };
 }
 
@@ -376,12 +627,21 @@ function readProjectFile(dir: string): { path: string } {
  * Dropping a bad record instead would erase it from disk at the next write.
  */
 function parseState(text: string): ProjectState {
-	const data = JSON.parse(text) as Partial<ProjectState> | null;
-	if (data?.version !== STATE_VERSION || !Array.isArray(data.threads) || !Array.isArray(data.plans) || !Array.isArray(data.notes)) {
+	const data = JSON.parse(text) as (Omit<Partial<ProjectState>, "version"> & { version?: unknown }) | null;
+	// Version 1 (M3) had no Builds and no setup command, and carries neither.
+	const old = data?.version === 1 && data.builds === undefined && data.setupCommand === undefined;
+	if (!data || !(old || data.version === STATE_VERSION) || !Array.isArray(data.threads) || !Array.isArray(data.plans) || !Array.isArray(data.notes)) {
 		throw new Error("unknown state.json");
 	}
-	if (!data.threads.every(isThread) || !data.plans.every(isPlan) || !data.notes.every(isNote)) throw new Error("bad record in state.json");
-	return data as ProjectState;
+	const builds = old ? [] : data.builds;
+	if (!Array.isArray(builds) || !data.threads.every(isThread) || !data.plans.every(isPlan) || !data.notes.every(isNote) || !builds.every(isBuild)
+		|| !optional(data.setupCommand, isSetupCommand)) throw new Error("bad record in state.json");
+	// A Build thread names a Build that names it back, and no two Builds share an id.
+	const ids = new Set(builds.map((b) => b.id));
+	if (ids.size !== builds.length || !data.threads.every((t) => t.mode !== "build" || builds.some((b) => b.id === t.build && b.thread === t.id))) {
+		throw new Error("bad Build in state.json");
+	}
+	return { ...data, version: STATE_VERSION, builds } as ProjectState;
 }
 
 type Fields = Record<string, unknown>;
@@ -392,7 +652,8 @@ const optional = (value: unknown, check: (v: unknown) => boolean) => value === u
 const matches = (pattern: RegExp) => (value: unknown) => typeof value === "string" && pattern.test(value);
 
 function isThread(t: unknown): boolean {
-	return isObject(t) && matches(UUID)(t.id) && (t.cli === "claude" || t.cli === "codex") && (t.mode === "discuss" || t.mode === "plan")
+	return isObject(t) && matches(UUID)(t.id) && isCli(t.cli)
+		&& (t.mode === "build" ? matches(BUILD_ID)(t.build) : (t.mode === "discuss" || t.mode === "plan") && t.build === undefined)
 		&& optional(t.title, isText) && isText(t.createdAt) && isText(t.lastActiveAt)
 		&& optional(t.claudeSessionId, matches(UUID)) && optional(t.codexThreadId, matches(UUID));
 }
@@ -400,7 +661,63 @@ function isThread(t: unknown): boolean {
 function isPlan(p: unknown): boolean {
 	return isObject(p) && matches(PLAN_ID)(p.id) && isText(p.thread) && isText(p.title) && PLAN_STATUSES.includes(p.status as string)
 		&& matches(SHA256)(p.sha256) && isCount(p.bytes) && isCount(p.taskCount) && isText(p.createdAt)
-		&& optional(p.basedOn, matches(PLAN_ID)) && optional(p.replacedBy, matches(PLAN_ID));
+		&& optional(p.basedOn, matches(PLAN_ID)) && optional(p.replacedBy, matches(PLAN_ID))
+		&& optional(p.buildRequest, (r) => isObject(r) && isCli(r.cli) && isText(r.at));
+}
+
+function isBuild(b: unknown): boolean {
+	return isObject(b) && matches(BUILD_ID)(b.id) && matches(PLAN_ID)(b.plan) && matches(UUID)(b.thread) && isCli(b.cli) && BUILD_STATUSES.includes(b.status as string)
+		&& isLine(b.baseBranch, 255) && matches(COMMIT)(b.baseSha) && b.branch === `lokkit/${b.id}` && isPath(b.worktree) && isPath(b.gitDir) && isText(b.createdAt)
+		&& Array.isArray(b.ticks) && b.ticks.every((t) => isObject(t) && matches(TASK_ID)(t.task) && matches(COMMIT)(t.commit) && isText(t.at))
+		&& new Set(b.ticks.map((t: Fields) => t.task)).size === b.ticks.length
+		&& Array.isArray(b.followUps) && b.followUps.every((f) => isObject(f) && matches(COMMIT)(f.commit) && (f.summary === "" || isLine(f.summary, MAX_SUMMARY)) && isText(f.at))
+		&& optional(b.pendingChange, (c) => isObject(c) && isText(c.note) && (c.note as string).length >= 1 && (c.note as string).length <= MAX_CHANGE_NOTE && !UNSAFE.test(c.note as string) && isText(c.at))
+		&& optional(b.needsUser, (n) => isObject(n) && isLine(n.reason, MAX_NEEDS_USER) && isText(n.at))
+		&& optional(b.setup, isSetup) && optional(b.mergedAt, isText) && optional(b.mergeCommit, matches(COMMIT));
+}
+
+/** The most of a setup command's output Lokkit keeps: its last 4 KiB, with room for multi-byte text. */
+const MAX_SETUP_TAIL = 16 * 1024;
+const isCli = (value: unknown) => value === "claude" || value === "codex";
+/** One line of 1 to `max` characters with no control characters. */
+const isLine = (value: unknown, max: number) => typeof value === "string" && value.length >= 1 && value.length <= max && !/[\u0000-\u001F\u007F]/.test(value);
+const isPath = (value: unknown) => typeof value === "string" && isAbsolute(value) && value.length <= 4096 && !/[\u0000-\u001F\u007F]/.test(value);
+const isSetupCommand = (value: unknown) => isLine(value, MAX_SETUP_COMMAND);
+
+function isSetup(s: unknown): boolean {
+	return isObject(s) && (s.exit === null || Number.isSafeInteger(s.exit)) && typeof s.timedOut === "boolean" && isText(s.tail) && (s.tail as string).length <= MAX_SETUP_TAIL;
+}
+
+/** What a window sees of each Build: never its worktree path or git directory. */
+export function buildViews(state: ProjectState): BuildView[] {
+	return state.builds.map((build) => {
+		const total = state.plans.find((p) => p.id === build.plan)?.taskCount ?? 0;
+		const done = build.ticks.length;
+		return {
+			id: build.id, plan: build.plan, thread: build.thread, cli: build.cli, status: build.status, baseBranch: build.baseBranch, branch: build.branch,
+			done, total, ready: build.status === "active" && done >= total && !build.pendingChange,
+			...(build.needsUser ? { needsUser: build.needsUser } : {}), ...(build.pendingChange ? { pendingChange: build.pendingChange } : {}),
+			...(build.setup ? { setup: build.setup } : {}),
+		};
+	});
+}
+
+function findBuild(state: ProjectState, id: string): BuildRecord {
+	const build = typeof id === "string" && BUILD_ID.test(id) ? state.builds.find((b) => b.id === id) : undefined;
+	if (!build) throw new StoreError(`There's no Build ${JSON.stringify(id)} in this project.`);
+	return build;
+}
+
+function active(build: BuildRecord): BuildRecord {
+	if (build.status !== "active") throw new StoreError(`Build ${build.id} is ${build.status}, so it can't change.`);
+	return build;
+}
+
+/** One line of 1 to `max` characters, with runs of whitespace made single spaces. */
+function words(text: unknown, max: number, what: string): string {
+	const line = typeof text === "string" ? text.replace(/\s+/g, " ").trim() : "";
+	if (!isLine(line, max) || !line.isWellFormed()) throw new StoreError(`${what} is one line of 1 to ${max} characters.`);
+	return line;
 }
 
 function isNote(n: unknown): boolean {

@@ -12,14 +12,14 @@ import discussPrompt from "../prompts/discuss.md?raw";
 import planTemplate from "../prompts/plan-template.md?raw";
 import planBase from "../prompts/plan.md?raw";
 import {
-	checkProject, combinedPrompt, isAllowedNavigation, parseInput, parsePlanId, parseRename, parseResize, parseSessionId, parseStartRequest, planPrompt, windowOptions,
+	checkProject, combinedPrompt, EMPTY_PROJECT_STATE, isAllowedNavigation, parseInput, parsePlanId, parseRename, parseResize, parseSessionId, parseStartRequest, planPrompt, windowOptions,
 	type Cli, type DiffResult, type MenuCommand, type Mode, type OpenProjectResult, type PlanChangeResult, type PlanResult, type ProjectInfo, type ProjectStateView,
 	type SessionResult, type StoreResult, type ThreadResult,
 } from "./policy.ts";
 import { Channel } from "./channel.ts";
 import { diffPlans } from "./plans.ts";
 import { Sessions, type TokenSession } from "./sessions.ts";
-import { Store, StoreError, type Orphan } from "./store.ts";
+import { buildViews, Store, StoreError, type Orphan } from "./store.ts";
 import { callTool } from "./tools.ts";
 
 const PRELOAD = join(import.meta.dirname, "../preload/preload.cjs");
@@ -82,12 +82,13 @@ const store = new Store(join(USER_DATA, "projects"), {
 
 /** A project's saved state for its window, or the reason it can't be read. */
 function projectState(project: string | undefined): ProjectStateView {
-	if (project === undefined) return { threads: [], plans: [], notes: [] };
+	if (project === undefined) return EMPTY_PROJECT_STATE;
 	try {
-		const { threads, plans, notes } = store.snapshot(project);
-		return { threads, plans, notes };
+		const state = store.snapshot(project);
+		const { threads, plans, notes, setupCommand } = state;
+		return { threads, plans, notes, builds: buildViews(state), ...(setupCommand !== undefined ? { setupCommand } : {}) };
 	} catch (error) {
-		return { threads: [], plans: [], notes: [], error: errorText(error) };
+		return { ...EMPTY_PROJECT_STATE, error: errorText(error) };
 	}
 }
 
@@ -334,9 +335,9 @@ function registerIpc(): void {
 		}
 	};
 
-	ipcMain.handle("state:get", (event) => guard<ProjectStateView>((error) => ({ threads: [], plans: [], notes: [], error }), () => {
+	ipcMain.handle("state:get", (event) => guard<ProjectStateView>((error) => ({ ...EMPTY_PROJECT_STATE, error }), () => {
 		const state = senderWindow(event);
-		return state ? projectState(state.project?.path) : { threads: [], plans: [], notes: [], error: REFUSED };
+		return state ? projectState(state.project?.path) : { ...EMPTY_PROJECT_STATE, error: REFUSED };
 	}));
 
 	ipcMain.handle("plan:get", (event, payload: unknown) => {
@@ -381,7 +382,9 @@ function registerIpc(): void {
 			return { ok: false, error: errorText(error) };
 		}
 		if (!thread) return { ok: false, error: "That thread isn't saved in this project." };
-		return sessions.resume(state.id, state.project.path, thread, request.cols, request.rows);
+		// A Build's thread opens through its Build, in its worktree, never as a Discuss or Plan session.
+		if (thread.mode === "build") return { ok: false, error: "Lokkit can't open a Build's thread from here yet." };
+		return sessions.resume(state.id, state.project.path, { ...thread, mode: thread.mode }, request.cols, request.rows);
 	}));
 }
 

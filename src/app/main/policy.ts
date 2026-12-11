@@ -693,8 +693,32 @@ export interface ProjectStateView {
 	threads: ThreadRecord[];
 	plans: PlanRecord[];
 	notes: NoteRecord[];
+	builds: BuildView[];
+	/** Run in each new Build worktree, outside any sandbox. Only the user sets it, in Lokkit. */
+	setupCommand?: string;
 	error?: string;
 }
+
+/** What a window sees of a Build. Its worktree path and git directory stay in the main process. */
+export interface BuildView {
+	id: string;
+	plan: string;
+	thread: string;
+	cli: Cli;
+	status: "active" | "merged" | "discarded";
+	baseBranch: string;
+	branch: string;
+	/** Tasks committed, of `total`. */
+	done: number;
+	total: number;
+	/** Every task is committed and no change request is waiting: it can be reviewed and merged. */
+	ready: boolean;
+	needsUser?: { reason: string; at: string };
+	pendingChange?: { note: string; at: string };
+	setup?: { exit: number | null; timedOut: boolean; tail: string };
+}
+
+export const EMPTY_PROJECT_STATE: Readonly<ProjectStateView> = { threads: [], plans: [], notes: [], builds: [] };
 
 /** A store action's result: what it returns, or the message for why it was refused. */
 export type StoreResult<T> = ({ ok: true } & T) | { ok: false; error: string };

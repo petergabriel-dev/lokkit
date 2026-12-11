@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
+import { buildViews, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_SETUP_COMMAND, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -28,7 +28,7 @@ const thread = (id: string, extra: Partial<ThreadRecord> = {}): ThreadRecord =>
 
 test("a project with no saved state reads as empty and creates nothing", (t) => {
 	const { root, project, store } = setup(t);
-	assert.deepEqual(store.snapshot(project), { version: 1, threads: [], plans: [], notes: [] });
+	assert.deepEqual(store.snapshot(project), { version: 2, threads: [], plans: [], notes: [], builds: [] });
 	assert.equal(existsSync(root), false);
 });
 
@@ -128,7 +128,7 @@ test("a same-thread revision is based on the draft it replaces unless the agent 
 	assert.equal(other.basedOn, undefined);
 });
 
-test("invariant 1: an agent clears or restores only its own thread's plans; the user any; nothing reaches active or completed", (t) => {
+test("invariant 1: an agent clears or restores only its own thread's plans; the user any; no agent call reaches active or completed", (t) => {
 	const { project, store } = setup(t);
 	const a = store.savePlan(project, A, plan("a")).plan;
 	assert.throws(() => store.clearPlan(project, a.id, { thread: B }), /another thread/);
@@ -139,9 +139,13 @@ test("invariant 1: an agent clears or restores only its own thread's plans; the 
 	assert.equal(store.restorePlan(project, a.id, "user").status, "draft");
 	assert.throws(() => store.clearPlan(project, "p-123", "user"), /no plan/);
 	assert.ok(store.snapshot(project).plans.every((p) => p.status === "draft" || p.status === "cleared"));
-	// The store has no way to set active or completed.
-	const methods = Object.getOwnPropertyNames(Store.prototype).join(" ");
-	assert.doesNotMatch(methods, /activ|complet|approve|tick|commit/i);
+	// Since M4a a plan becomes active or completed through a Build. Nothing an agent can name does it:
+	// of the methods that take an actor, none changes a status past draft and cleared, a Build request included.
+	assert.equal(store.requestBuild(project, { thread: A }, a.id, "claude").status, "draft");
+	assert.deepEqual(store.snapshot(project).builds, []);
+	for (const method of ["createBuild", "finishMerge", "discardBuild", "tick"] as const) {
+		assert.doesNotMatch(String(Store.prototype[method]), /actor/, `${method} takes no actor: only the main process calls it`);
+	}
 });
 
 test("restore swaps with the thread's current draft, so a thread keeps one draft", (t) => {
@@ -207,7 +211,7 @@ test("a corrupt or unknown state.json is never overwritten", (t) => {
 	const { project, store, dir } = setup(t);
 	store.savePlan(project, A, plan());
 	const path = join(dir, "state.json");
-	for (const bad of ["{not json", JSON.stringify({ version: 2, threads: [], plans: [], notes: [] })]) {
+	for (const bad of ["{not json", JSON.stringify({ version: 3, threads: [], plans: [], notes: [], builds: [] }), JSON.stringify({ version: 2, threads: [], plans: [], notes: [] })]) {
 		writeFileSync(path, bad);
 		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/);
 		assert.throws(() => store.savePlan(project, A, plan("new")), StoreError);
@@ -292,4 +296,368 @@ test("relink refuses state whose folder still exists, and works into a project w
 	const moved = join(base, "work", "moved");
 	renameSync(project, moved);
 	assert.equal(store.relink(projectKey(project), moved).plans.length, 1);
+});
+
+// ── Store version 2: Builds (M4a) ──
+
+const sha = (digit: string) => digit.repeat(40);
+const buildInput = (planId: string, n = 1, extra: Record<string, unknown> = {}) => ({
+	id: `b-${String(n).padStart(12, "0")}`, plan: planId, cli: "codex" as const, baseBranch: "main", baseSha: sha("a"),
+	worktree: `/worktrees/key/b-${String(n).padStart(12, "0")}`, gitDir: `/work/app/.git/worktrees/b-${String(n).padStart(12, "0")}`, ...extra,
+});
+
+/** A project with thread A (Codex), its saved two-task plan, and a Build of it. */
+function built(t: TestContext) {
+	const fx = setup(t);
+	fx.store.upsertThread(fx.project, thread(A, { cli: "codex", mode: "plan" }));
+	const saved = fx.store.savePlan(fx.project, A, plan()).plan;
+	const { build, thread: buildThread } = fx.store.createBuild(fx.project, buildInput(saved.id));
+	const [first, second] = fx.store.tracker(fx.project, build.id).tasks;
+	return { ...fx, saved, build, buildThread, first: first!, second: second!, path: join(fx.dir, "state.json") };
+}
+
+test("version 1 → 2 round trip without loss", (t) => {
+	const { project, store, dir } = setup(t);
+	const saved = store.savePlan(project, A, plan()).plan;
+	store.upsertThread(project, thread(A, { title: "Socket work", claudeSessionId: B }));
+	store.addNotes(project, A, [{ type: "decision", text: "kept" }]);
+	const path = join(dir, "state.json");
+	// The file as M3 wrote it: version 1, with no Builds.
+	const { threads, plans, notes } = JSON.parse(readFileSync(path, "utf8"));
+	const v1 = `${JSON.stringify({ version: 1, threads, plans, notes })}\n`;
+	writeFileSync(path, v1);
+
+	assert.deepEqual(store.snapshot(project), { version: 2, threads, plans, notes, builds: [] });
+	assert.equal(store.getPlan(project, saved.id).text, plan());
+	assert.equal(readFileSync(path, "utf8"), v1, "reading rewrites nothing");
+
+	// The next write saves version 2, with every old record as it was.
+	store.addNotes(project, A, [{ type: "lesson", text: "added under version 2" }]);
+	const written = JSON.parse(readFileSync(path, "utf8"));
+	assert.equal(written.version, 2);
+	assert.deepEqual(written.builds, []);
+	assert.deepEqual(written.threads, threads);
+	assert.deepEqual(written.plans, plans);
+	assert.deepEqual(written.notes.slice(0, 1), notes);
+	assert.equal(written.notes.length, 2);
+	assert.deepEqual(JSON.parse(readFileSync(join(dir, "project.json"), "utf8")), { version: 1, path: project }, "project.json keeps its own version");
+
+	// A version 1 file never carried Builds; one that claims to isn't Lokkit's.
+	const odd = JSON.stringify({ version: 1, threads, plans, notes, builds: [] });
+	writeFileSync(path, odd);
+	assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/);
+	assert.equal(readFileSync(path, "utf8"), odd);
+});
+
+test("requestBuild marks an own draft with at least one task, defaults to the thread's CLI, and starts nothing", (t) => {
+	const { project, store, dir } = setup(t);
+	store.upsertThread(project, thread(A, { cli: "codex", mode: "plan" }));
+	const a = store.savePlan(project, A, plan("a")).plan;
+	assert.deepEqual(store.requestBuild(project, { thread: A }, a.id).buildRequest, { cli: "codex", at: "2026-12-10T12:00:00.000Z" });
+	assert.equal(store.requestBuild(project, { thread: A }, a.id, "claude").buildRequest!.cli, "claude");
+	assert.equal(store.requestBuild(project, "user", a.id).buildRequest!.cli, "codex");
+	const state = store.snapshot(project);
+	assert.equal(state.plans[0]!.status, "draft");
+	assert.deepEqual(state.builds, []);
+	assert.equal(state.threads.length, 1);
+
+	assert.throws(() => store.requestBuild(project, { thread: B }, a.id), /another thread/);
+	assert.throws(() => store.requestBuild(project, { thread: A }, a.id, "gemini"), /cli must be/);
+	assert.throws(() => store.requestBuild(project, { thread: A }, "p-000000000000"), /no plan/);
+	// A plan whose thread Lokkit doesn't know needs the agent named.
+	const b = store.savePlan(project, B, plan("b")).plan;
+	assert.throws(() => store.requestBuild(project, { thread: B }, b.id), /say which should build it/);
+	assert.equal(store.requestBuild(project, { thread: B }, b.id, "claude").buildRequest!.cli, "claude");
+
+	// Clearing a draft, or replacing it with a revision, drops its request; a cleared plan can't be asked for.
+	assert.equal(store.clearPlan(project, b.id, "user").buildRequest, undefined);
+	assert.throws(() => store.requestBuild(project, "user", b.id, "claude"), /is cleared; only a draft can be built/);
+	store.requestBuild(project, { thread: A }, a.id);
+	store.savePlan(project, A, plan("a, revised"));
+	assert.deepEqual(store.snapshot(project).plans.filter((p) => p.buildRequest).map((p) => p.id), []);
+
+	// No tasks, nothing to build.
+	const c = store.savePlan(project, A, plan("c")).plan;
+	const path = join(dir, "state.json");
+	const raw = JSON.parse(readFileSync(path, "utf8"));
+	raw.plans.find((p: { id: string }) => p.id === c.id).taskCount = 0;
+	writeFileSync(path, JSON.stringify(raw));
+	assert.throws(() => store.requestBuild(project, { thread: A }, c.id), /has no tasks/);
+	assert.throws(() => store.createBuild(project, buildInput(c.id)), /has no tasks/);
+});
+
+test("createBuild records the Build, its thread and the active plan in one write; one active Build per plan", (t) => {
+	const { project, store, changes } = setup(t);
+	store.upsertThread(project, thread(A, { cli: "codex", mode: "plan" }));
+	const saved = store.savePlan(project, A, plan()).plan;
+	store.requestBuild(project, { thread: A }, saved.id);
+	const before = changes.length;
+	const { build, thread: buildThread } = store.createBuild(project, buildInput(saved.id));
+	assert.equal(changes.length, before + 1, "one write");
+	assert.match(buildThread.id, /^[0-9a-f-]{36}$/);
+	assert.deepEqual(build, {
+		id: "b-000000000001", plan: saved.id, thread: buildThread.id, cli: "codex", status: "active", baseBranch: "main", baseSha: sha("a"), branch: "lokkit/b-000000000001",
+		worktree: "/worktrees/key/b-000000000001", gitDir: "/work/app/.git/worktrees/b-000000000001", createdAt: "2026-12-10T12:00:00.000Z", ticks: [], followUps: [],
+	});
+	assert.deepEqual(buildThread, { id: build.thread, cli: "codex", mode: "build", build: build.id, title: "Plan do it", createdAt: "2026-12-10T12:00:00.000Z", lastActiveAt: "2026-12-10T12:00:00.000Z" });
+	const state = store.snapshot(project);
+	assert.deepEqual(state.builds, [build]);
+	assert.deepEqual(state.threads.map((x) => x.mode), ["plan", "build"]);
+	assert.equal(state.plans[0]!.status, "active");
+	assert.equal(state.plans[0]!.buildRequest, undefined);
+
+	// One active Build per plan, and every refusal writes nothing.
+	const other = store.savePlan(project, B, plan("other")).plan;
+	const written = changes.length;
+	assert.throws(() => store.createBuild(project, buildInput(saved.id, 2)), /already has a Build/);
+	assert.throws(() => store.createBuild(project, buildInput(other.id, 1)), /aren't in the form Lokkit expects/, "a Build id is used once");
+	for (const bad of [{ id: "b-1" }, { id: "../b-000000000002" }, { baseSha: "abc123" }, { worktree: "relative/b-000000000002" }, { gitDir: "" }, { baseBranch: "" }, { baseBranch: "a\nb" }, { cli: "gemini" }]) {
+		assert.throws(() => store.createBuild(project, buildInput(other.id, 2, bad) as never), /aren't in the form Lokkit expects/, JSON.stringify(bad));
+	}
+	assert.throws(() => store.createBuild(project, buildInput("p-000000000000", 2)), /no plan/);
+	assert.equal(changes.length, written);
+	assert.equal(store.snapshot(project).builds.length, 1);
+});
+
+test("an active or completed plan can't be cleared or replaced by a revision", (t) => {
+	const { project, store, saved, build, first, second } = built(t);
+	const check = (status: string) => {
+		assert.throws(() => store.clearPlan(project, saved.id, "user"), new RegExp(`is ${status}`));
+		assert.throws(() => store.clearPlan(project, saved.id, { thread: A }), new RegExp(`is ${status}`));
+		assert.throws(() => store.restorePlan(project, saved.id, "user"), new RegExp(`is ${status}`));
+		assert.throws(() => store.requestBuild(project, "user", saved.id), new RegExp(`is ${status}`));
+		// The same text again is the same plan; new text from the same thread is a new draft beside it.
+		assert.deepEqual(store.savePlan(project, A, plan()), { plan: store.snapshot(project).plans[0], saved: false });
+		const revision = store.savePlan(project, A, plan(`revised while ${status}`)).plan;
+		const kept = store.snapshot(project).plans.find((p) => p.id === saved.id)!;
+		assert.equal(kept.status, status);
+		assert.equal(kept.replacedBy, undefined);
+		assert.equal(revision.status, "draft");
+		assert.equal(store.getPlan(project, saved.id).text, plan(), "invariant 9: the built plan's text is what was approved");
+	};
+	check("active");
+	store.tick(project, build.id, first.id, sha("1"));
+	store.tick(project, build.id, second.id, sha("2"));
+	store.finishMerge(project, build.id, sha("3"));
+	check("completed");
+});
+
+test("tick accepts only the tracker's next task and a 40-hex commit, and is a no-op for the same task and commit", (t) => {
+	const { project, store, changes, build, first, second, saved } = built(t);
+	const tracker = store.tracker(project, build.id);
+	assert.deepEqual(tracker.tasks.map(({ title, done, commit }) => ({ title, done, commit })), [{ title: "do it", done: false, commit: undefined }, { title: "then more", done: false, commit: undefined }]);
+	assert.equal(tracker.next!.id, first.id);
+	assert.equal(tracker.ready, false);
+	assert.equal(tracker.plan.id, saved.id);
+	assert.equal(tracker.text, plan());
+
+	const before = changes.length;
+	// Row 31: a task out of order, or one that isn't in the plan, is refused, naming the current one.
+	assert.throws(() => store.tick(project, build.id, second.id, sha("2")), new RegExp(`isn't the next task\\. The current task is ${first.id}: do it`));
+	assert.throws(() => store.tick(project, build.id, "task-0000000000000000", sha("2")), new RegExp(`isn't a task in this plan\\. The current task is ${first.id}: do it`));
+	for (const commit of ["abc1234", sha("A"), `${sha("1")}0`, "", "HEAD"]) assert.throws(() => store.tick(project, build.id, first.id, commit), /full commit id/);
+	assert.throws(() => store.tick(project, "b-999999999999", first.id, sha("1")), /no Build/);
+	assert.equal(changes.length, before, "a refused tick writes nothing");
+
+	assert.deepEqual(store.tick(project, build.id, first.id, sha("1")).ticks, [{ task: first.id, commit: sha("1"), at: "2026-12-10T12:00:00.000Z" }]);
+	assert.equal(changes.length, before + 1);
+	// The same signal again: the same result, and no write.
+	assert.equal(store.tick(project, build.id, first.id, sha("1")).ticks.length, 1);
+	assert.equal(changes.length, before + 1);
+	assert.throws(() => store.tick(project, build.id, first.id, sha("9")), new RegExp(`already committed as ${sha("1")}`));
+
+	const mid = store.tracker(project, build.id);
+	assert.deepEqual(mid.tasks.map((x) => [x.done, x.commit]), [[true, sha("1")], [false, undefined]]);
+	assert.equal(mid.next!.id, second.id);
+	store.tick(project, build.id, second.id, sha("2"));
+	const done = store.tracker(project, build.id);
+	assert.equal(done.next, undefined);
+	assert.equal(done.ready, true);
+	assert.throws(() => store.tick(project, build.id, "task-0000000000000000", sha("4")), /Every task in this Build is already committed/);
+	assert.deepEqual(buildViews(store.snapshot(project)).map(({ done: n, total, ready }) => ({ n, total, ready })), [{ n: 2, total: 2, ready: true }]);
+});
+
+test("change requests, needs-user, follow-ups and setup results are checked, and a window never sees a Build's paths", (t) => {
+	const { project, store, changes, build, buildThread, first, second, saved } = built(t);
+	store.tick(project, build.id, first.id, sha("1"));
+	store.tick(project, build.id, second.id, sha("2"));
+
+	// A change request: 1 to 2,000 characters, lines allowed. It makes the Build not ready until cleared.
+	for (const bad of ["", "   ", "x".repeat(MAX_CHANGE_NOTE + 1), "a\u0000b", 7]) assert.throws(() => store.setPendingChange(project, build.id, bad as string), /change request is 1 to 2000 characters/);
+	assert.deepEqual(store.setPendingChange(project, build.id, "  Rename it.\nAnd add a test.  ").pendingChange, { note: "Rename it.\nAnd add a test.", at: "2026-12-10T12:00:00.000Z" });
+	assert.equal(store.tracker(project, build.id).ready, false);
+	assert.equal(buildViews(store.snapshot(project))[0]!.ready, false);
+
+	// The agent's reason for stopping: one line of 1 to 200 characters.
+	for (const bad of ["", " \n ", "x".repeat(MAX_NEEDS_USER + 1), "a\u0007b", null]) assert.throws(() => store.setNeedsUser(project, build.id, bad as string), /A reason is one line of 1 to 200 characters/);
+	assert.equal(store.setNeedsUser(project, build.id, " Which\n database? ").needsUser!.reason, "Which database?");
+
+	// Follow-up commits, with an optional one-line summary.
+	assert.throws(() => store.addFollowUp(project, build.id, "abc", "x"), /full commit id/);
+	assert.throws(() => store.addFollowUp(project, build.id, sha("4"), "x".repeat(201)), /A summary is one line/);
+	store.addFollowUp(project, build.id, sha("4"), "Renamed\tit");
+	assert.deepEqual(store.addFollowUp(project, build.id, sha("5")).followUps.map((f) => [f.commit, f.summary]), [[sha("4"), "Renamed it"], [sha("5"), ""]]);
+
+	// The setup command's result.
+	for (const bad of [{ exit: 1.5, timedOut: false, tail: "" }, { exit: 0, timedOut: "no", tail: "" }, { exit: 0, timedOut: false }, { exit: 0, timedOut: false, tail: "x".repeat(20_000) }, null]) {
+		assert.throws(() => store.setSetup(project, build.id, bad as never), /can't record that setup result/);
+	}
+	assert.deepEqual(store.setSetup(project, build.id, { exit: null, timedOut: true, tail: "npm ci\n…", extra: 1 } as never).setup, { exit: null, timedOut: true, tail: "npm ci\n…" });
+
+	assert.deepEqual(buildViews(store.snapshot(project)), [{
+		id: build.id, plan: saved.id, thread: buildThread.id, cli: "codex", status: "active", baseBranch: "main", branch: "lokkit/b-000000000001", done: 2, total: 2, ready: false,
+		needsUser: { reason: "Which database?", at: "2026-12-10T12:00:00.000Z" }, pendingChange: { note: "Rename it.\nAnd add a test.", at: "2026-12-10T12:00:00.000Z" },
+		setup: { exit: null, timedOut: true, tail: "npm ci\n…" },
+	}]);
+	assert.doesNotMatch(JSON.stringify(buildViews(store.snapshot(project))), /worktree|gitDir|\.git/);
+
+	// Clearing: once each, and a second clear writes nothing.
+	assert.equal(store.clearNeedsUser(project, build.id).needsUser, undefined);
+	assert.equal(store.clearPendingChange(project, build.id).pendingChange, undefined);
+	const before = changes.length;
+	store.clearNeedsUser(project, build.id);
+	store.clearPendingChange(project, build.id);
+	assert.equal(changes.length, before);
+	assert.equal(store.tracker(project, build.id).ready, true);
+	assert.throws(() => store.setNeedsUser(project, "b-999999999999", "x"), /no Build/);
+});
+
+test("finishMerge completes the plan; discardBuild returns it to draft; a finished Build never changes", (t) => {
+	const { project, store, saved, build, first, second } = built(t);
+	store.tick(project, build.id, first.id, sha("1"));
+	assert.throws(() => store.finishMerge(project, build.id, "abc"), /full commit id/);
+
+	// Discard: the plan is a draft again and can be built again, as a new Build.
+	store.setNeedsUser(project, build.id, "stuck");
+	const discarded = store.discardBuild(project, build.id);
+	assert.equal(discarded.status, "discarded");
+	assert.equal(discarded.needsUser, undefined);
+	assert.equal(discarded.ticks.length, 1, "what happened stays on record");
+	assert.equal(store.snapshot(project).plans[0]!.status, "draft");
+	for (const change of [
+		() => store.tick(project, build.id, second.id, sha("2")), () => store.setPendingChange(project, build.id, "x"), () => store.setNeedsUser(project, build.id, "x"),
+		() => store.addFollowUp(project, build.id, sha("2")), () => store.finishMerge(project, build.id, sha("2")), () => store.discardBuild(project, build.id),
+		() => store.setSetup(project, build.id, { exit: 0, timedOut: false, tail: "" }),
+	]) assert.throws(change, /is discarded, so it can't change/);
+	assert.equal(store.tick(project, build.id, first.id, sha("1")).ticks.length, 1, "a repeated signal for a recorded tick still answers");
+
+	const again = store.createBuild(project, buildInput(saved.id, 2)).build;
+	assert.deepEqual(store.tracker(project, again.id).tasks.map((x) => x.done), [false, false]);
+	store.tick(project, again.id, first.id, sha("1"));
+	store.tick(project, again.id, second.id, sha("2"));
+	const merged = store.finishMerge(project, again.id, sha("3"));
+	assert.deepEqual([merged.status, merged.mergeCommit, merged.mergedAt], ["merged", sha("3"), "2026-12-10T12:00:00.000Z"]);
+	assert.equal(store.snapshot(project).plans[0]!.status, "completed");
+	assert.throws(() => store.discardBuild(project, again.id), /is merged, so it can't change/);
+	assert.throws(() => store.createBuild(project, buildInput(saved.id, 3)), /is completed; only a draft can be built/);
+	assert.deepEqual(store.snapshot(project).builds.map((b) => b.status), ["discarded", "merged"]);
+	assert.equal(store.tracker(project, again.id).ready, false, "a merged Build isn't waiting for review");
+
+	// A thread keeps one draft: if it saved a newer one during the Build, the discarded plan is cleared, and can be restored.
+	const fresh = store.savePlan(project, B, plan("b")).plan;
+	const third = store.createBuild(project, buildInput(fresh.id, 3)).build;
+	const newer = store.savePlan(project, B, plan("b, newer")).plan;
+	store.discardBuild(project, third.id);
+	const statuses = () => Object.fromEntries(store.snapshot(project).plans.map((p) => [p.id, p.status]));
+	assert.deepEqual([statuses()[fresh.id], statuses()[newer.id]], ["cleared", "draft"]);
+	store.restorePlan(project, fresh.id, "user");
+	assert.deepEqual([statuses()[fresh.id], statuses()[newer.id]], ["draft", "cleared"]);
+});
+
+test("the setup command is one line, set and removed by name, and kept in state", (t) => {
+	const { project, store, changes, dir } = setup(t);
+	assert.equal(store.setSetupCommand(project, ""), undefined);
+	assert.equal(changes.length, 0, "nothing to remove, nothing written");
+	assert.equal(store.setSetupCommand(project, "  npm ci && cp \"$LOKKIT_PROJECT/.env\" .env  "), 'npm ci && cp "$LOKKIT_PROJECT/.env" .env');
+	assert.equal(store.snapshot(project).setupCommand, 'npm ci && cp "$LOKKIT_PROJECT/.env" .env');
+	assert.equal(JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).setupCommand, 'npm ci && cp "$LOKKIT_PROJECT/.env" .env');
+	store.setSetupCommand(project, 'npm ci && cp "$LOKKIT_PROJECT/.env" .env');
+	assert.equal(changes.length, 1, "the same command again writes nothing");
+	for (const bad of ["npm ci\nrm -rf ~", "a\tb", "x".repeat(MAX_SETUP_COMMAND + 1), "a\u0000b", 5, null]) {
+		assert.throws(() => store.setSetupCommand(project, bad as string), /one line of at most 2000 characters/);
+	}
+	assert.equal(store.setSetupCommand(project, "x".repeat(MAX_SETUP_COMMAND))?.length, MAX_SETUP_COMMAND);
+	assert.equal(store.setSetupCommand(project, "   "), undefined);
+	assert.ok(!("setupCommand" in store.snapshot(project)));
+});
+
+test("a Build's thread is made by createBuild only, and keeps its mode and Build", (t) => {
+	const { project, store, build, buildThread } = built(t);
+	assert.throws(() => store.upsertThread(project, thread(B, { mode: "build", build: build.id })), /made when its Build is approved/);
+	assert.throws(() => store.upsertThread(project, thread(buildThread.id, { mode: "plan" })), /can't change mode or Build/);
+	assert.throws(() => store.upsertThread(project, thread(buildThread.id, { mode: "build", build: "b-000000000009" })), /can't change mode or Build/);
+	assert.throws(() => store.upsertThread(project, thread(A, { mode: "build" })), /can't change mode or Build/);
+	// What a session does report: activity and its conversation id.
+	const updated = store.upsertThread(project, { ...buildThread, lastActiveAt: "2026-12-10T13:00:00.000Z", codexThreadId: B });
+	assert.deepEqual(updated, { ...buildThread, lastActiveAt: "2026-12-10T13:00:00.000Z", codexThreadId: B });
+	assert.equal(store.upsertThread(project, { id: buildThread.id, cli: "codex", mode: "build", createdAt: buildThread.createdAt, lastActiveAt: "2026-12-10T14:00:00.000Z" }).build, build.id);
+	assert.equal(store.renameThread(project, buildThread.id, "Renamed").mode, "build");
+});
+
+test("a bad Build record stops writes, as other bad records do", (t) => {
+	const { project, store, build, first, path } = built(t);
+	store.tick(project, build.id, first.id, sha("1"));
+	store.setSetupCommand(project, "npm ci");
+	const good = JSON.parse(readFileSync(path, "utf8"));
+	const [b] = good.builds;
+	const withBuild = (change: Record<string, unknown>) => ({ ...good, builds: [{ ...b, ...change }] });
+	const broken = [
+		withBuild({ id: "../../escape" }),
+		withBuild({ branch: "main" }),
+		withBuild({ plan: "../x" }),
+		withBuild({ thread: "not-a-uuid" }),
+		withBuild({ cli: "gemini" }),
+		withBuild({ status: "approved" }),
+		withBuild({ baseSha: "abc" }),
+		withBuild({ baseBranch: "" }),
+		withBuild({ worktree: "relative/path" }),
+		withBuild({ worktree: "/a\u0000b" }),
+		withBuild({ gitDir: undefined }),
+		withBuild({ ticks: [{ ...b.ticks[0], commit: "abc" }] }),
+		withBuild({ ticks: [{ ...b.ticks[0], task: "1" }] }),
+		withBuild({ ticks: [b.ticks[0], b.ticks[0]] }),
+		withBuild({ ticks: "none" }),
+		withBuild({ followUps: [{ commit: sha("2"), summary: "two\nlines", at: "x" }] }),
+		withBuild({ followUps: undefined }),
+		withBuild({ pendingChange: { note: "", at: "x" } }),
+		withBuild({ needsUser: { reason: "x".repeat(201), at: "x" } }),
+		withBuild({ needsUser: "stuck" }),
+		withBuild({ setup: { exit: "0", timedOut: false, tail: "" } }),
+		withBuild({ mergeCommit: "abc" }),
+		{ ...good, builds: [b, b] },
+		{ ...good, builds: [null] },
+		{ ...good, builds: undefined },
+		{ ...good, builds: [] }, // its thread is left naming a Build that isn't there
+		{ ...good, threads: good.threads.map((x: { mode: string }) => (x.mode === "build" ? { ...x, build: "b-999999999999" } : x)) },
+		{ ...good, threads: good.threads.map((x: { mode: string }) => (x.mode === "build" ? { ...x, build: undefined } : x)) },
+		{ ...good, threads: good.threads.map((x: { mode: string }) => (x.mode === "plan" ? { ...x, build: b.id } : x)) },
+		{ ...good, plans: [{ ...good.plans[0], buildRequest: { cli: "gemini", at: "x" } }] },
+		{ ...good, plans: [{ ...good.plans[0], buildRequest: "codex" }] },
+		{ ...good, setupCommand: "npm ci\nrm -rf ~" },
+		{ ...good, setupCommand: "" },
+		{ ...good, setupCommand: 5 },
+	];
+	for (const bad of broken) {
+		const text = JSON.stringify(bad);
+		writeFileSync(path, text);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, text);
+		assert.throws(() => store.tick(project, build.id, first.id, sha("1")), StoreError);
+		assert.throws(() => store.setNeedsUser(project, build.id, "x"), StoreError);
+		assert.throws(() => store.addNotes(project, A, [{ type: "decision", text: "y" }]), StoreError);
+		assert.equal(readFileSync(path, "utf8"), text);
+	}
+	writeFileSync(path, JSON.stringify(good));
+	assert.equal(store.snapshot(project).builds.length, 1, "the untouched state still reads");
+});
+
+test("relink carries a moved project's Builds and setup command", (t) => {
+	const { base, project, store, build } = built(t);
+	store.setSetupCommand(project, "npm ci");
+	const moved = join(base, "work", "moved");
+	renameSync(project, moved);
+	const merged = store.relink(projectKey(project), moved);
+	assert.deepEqual(merged.builds.map((x) => x.id), [build.id]);
+	assert.equal(merged.setupCommand, "npm ci");
+	assert.deepEqual(merged.threads.map((x) => x.mode), ["plan", "build"]);
+	assert.deepEqual(store.snapshot(moved), merged);
 });
