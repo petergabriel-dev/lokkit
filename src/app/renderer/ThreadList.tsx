@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Cli, Mode } from "../main/policy.ts";
-import { CLI_LABELS, MODE_LABELS, threadLabel, when } from "./labels.ts";
+import { buildState, CLI_LABELS, MODE_LABELS, threadLabel, when, type BuildProgress } from "./labels.ts";
 import type { SessionStatus } from "./SessionPanel.tsx";
 
 export interface ThreadRow {
@@ -15,6 +15,8 @@ export interface ThreadRow {
 	planCount: number;
 	noteCount: number;
 	resumable: boolean;
+	/** A Build thread's progress and state. The row shows them in words. */
+	build?: BuildProgress;
 }
 
 interface Props {
@@ -31,6 +33,13 @@ interface Props {
 const SUFFIX: Record<SessionStatus, string> = { starting: "starting…", running: "", switching: "", exited: "ended", error: "failed" };
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
+/** The words after a row's label. A Build row says what it waits for; one with no running session is paused. */
+function statusOf(thread: ThreadRow): string {
+	if (!thread.build) return thread.live ? SUFFIX[thread.live] : "ended";
+	const running = thread.live === "starting" || thread.live === "running" || thread.live === "switching";
+	return buildState(thread.build, running) || (thread.live ? SUFFIX[thread.live] : "");
+}
+
 /** Focuses the list's current row, or the New thread button when there are no threads (F6). */
 export function focusThreads(): void {
 	(document.querySelector<HTMLElement>('.thread[tabindex="0"]') ?? document.querySelector<HTMLElement>(".thread-new"))?.focus();
@@ -46,7 +55,7 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 	const ids = threads.map((t) => t.id);
 	const current = [focusId, activeId].find((id) => id !== undefined && ids.includes(id)) ?? ids[0];
 
-	const labels = threads.map((t) => `${t.id}:${t.title ?? ""}:${t.live ?? ""}`).join();
+	const labels = threads.map((t) => `${t.id}:${t.title ?? ""}:${t.live ?? ""}:${statusOf(t)}`).join();
 	useEffect(() => {
 		list.current?.querySelector(`#thread-${CSS.escape(activeId ?? "")}`)?.scrollIntoView({ block: "nearest" });
 	}, [activeId, labels]);
@@ -86,7 +95,9 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 				{threads.map((thread) => {
 					const selected = thread.id === activeId;
 					const label = threadLabel(thread);
-					const suffix = thread.live ? SUFFIX[thread.live] : "ended";
+					const suffix = statusOf(thread);
+					const needsYou = thread.build?.status === "active" ? thread.build.needsUser : undefined;
+					const full = suffix ? `${label} · ${suffix}${needsYou ? `: ${needsYou.reason}` : ""}` : label;
 					const counts = [thread.planCount && count(thread.planCount, "plan"), thread.noteCount && count(thread.noteCount, "note")].filter(Boolean).join(" · ");
 					return (
 						<li key={thread.id} className="thread-item" data-mode={thread.mode} data-selected={selected || undefined} data-past={!thread.live || undefined}>
@@ -94,11 +105,12 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 								<RenameField initial={thread.title ?? ""} label={label} onDone={(title) => finishRename(thread.id, title)} />
 							) : (
 								<button type="button" id={`thread-${thread.id}`} className="thread" aria-current={selected ? "true" : undefined}
-									aria-keyshortcuts="F2" tabIndex={thread.id === current ? 0 : -1} title={suffix ? `${label} · ${suffix}` : label}
+									aria-keyshortcuts="F2" tabIndex={thread.id === current ? 0 : -1} title={full}
 									onFocus={() => setFocusId(thread.id)} onClick={() => onSelect(thread.id)}>
 									<span className="thread-label">
-										{thread.title ?? <>{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span> · {when(thread.lastActiveAt)}</>}
-										{suffix && <span className="thread-status"> · {suffix}</span>}
+										{thread.title ?? <>{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span></>}
+										{thread.build ? ` · ${thread.build.done}/${thread.build.total}` : thread.title === undefined && ` · ${when(thread.lastActiveAt)}`}
+										{suffix && <span className="thread-status"> · {needsYou ? <span className="thread-needs">{suffix}</span> : suffix}</span>}
 									</span>
 									{counts && <span className="thread-counts">{counts}</span>}
 								</button>

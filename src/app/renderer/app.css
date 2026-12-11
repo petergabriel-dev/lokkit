@@ -186,6 +186,10 @@ body {
 	--mode-color: var(--color-mode-plan);
 }
 
+.thread-item[data-mode="build"] {
+	--mode-color: var(--color-mode-build);
+}
+
 .thread-item[data-selected] {
 	background: var(--color-surface);
 	border-left-color: var(--mode-color);
@@ -222,6 +226,14 @@ body {
 .thread-status,
 .thread-counts {
 	color: var(--color-text-muted);
+}
+
+/* A Build waiting for the user: the words "needs you", in the warning colours. */
+.thread-needs {
+	padding: 0 var(--space-1);
+	color: var(--color-warning-text);
+	background: var(--color-warning-bg);
+	border-radius: var(--radius-1);
 }
 
 /* 24 px: the WCAG 2.2 minimum target size. */
