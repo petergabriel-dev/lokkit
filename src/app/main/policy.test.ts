@@ -784,6 +784,27 @@ test("the Build prompt is what a Build launch carries, and the planner knows req
 	assert.ok(!DISCUSS.includes("request_build"));
 });
 
+test("each M4b tool appears in the prompt of each mode that can call it, and in no other", () => {
+	const calls: [string, Record<"discuss" | "plan" | "combined" | "build", boolean>][] = [
+		["scratch", { discuss: true, plan: true, combined: true, build: false }],
+		["propose_plan_change", { discuss: false, plan: false, combined: false, build: true }],
+	];
+	const prompts = { discuss: DISCUSS, plan: PLAN, combined: COMBINED, build: BUILD };
+	for (const [tool, modes] of calls) {
+		for (const [mode, text] of Object.entries(prompts)) assert.equal(text.includes(`\`${tool}\``), modes[mode as keyof typeof modes], `${tool} in ${mode}`);
+	}
+	// The planner's part in a plan change: the first message it is opened with, get_plan, the finished tasks kept, basedOn, the user's approval.
+	for (const text of [PLAN, COMBINED]) {
+		for (const part of ["A Build proposes a change to your plan.", "Call `get_plan` with no id", "copied word for word", "passing the Build's plan id as `basedOn`", "waits for their approval in Lokkit"]) {
+			assert.ok(text.includes(part), part);
+		}
+	}
+	assert.ok(PLAN.includes(PLANNER_FIRST_MESSAGES.planChange.split(" Call")[0]!), "the prompt quotes the planner's first message");
+	// needs_user stays for blockers and questions; a wrong plan goes to propose_plan_change.
+	assert.ok(!/needs_user[^.]*plan that is wrong/.test(BUILD));
+	for (const text of Object.values(prompts)) assert.ok(!/[\u0000-\u0009\u000B-\u001F\u007F]/.test(text));
+});
+
 // src/app and the MCP relay in src/mcp.
 const appAndMcpFiles = (filter: RegExp) => ["../", "../../mcp/"].flatMap((dir) => {
 	const root = fileURLToPath(new URL(dir, import.meta.url));
