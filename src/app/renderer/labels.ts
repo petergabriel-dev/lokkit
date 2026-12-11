@@ -21,6 +21,13 @@ export interface BuildProgress {
 
 export type BuildState = "" | "merged" | "discarded" | "needs you" | "ready to review" | "paused";
 
+/** "Setup command failed (exit 1). See Review.", or undefined when it ran clean or there was none. */
+export function setupWarning(setup: { exit: number | null; timedOut: boolean } | undefined): string | undefined {
+	if (!setup || (setup.exit === 0 && !setup.timedOut)) return undefined;
+	if (setup.timedOut) return "Setup command ran past its time limit and was stopped. See Review.";
+	return `Setup command failed${setup.exit === null ? "" : ` (exit ${setup.exit})`}. See Review.`;
+}
+
 /**
  * The words after a Build's label: what it waits for, or how it ended. One state, the one the user
  * can act on first. "" while its session runs with nothing to report.

@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { buildState, dateFormat, MODE_LABELS, MODE_LIMITS, planThreadName, threadLabel, when, type BuildProgress } from "./labels.ts";
+import { buildState, dateFormat, MODE_LABELS, MODE_LIMITS, planThreadName, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
 
 const MORNING = "2026-12-10T09:05:00Z";
 const AFTERNOON = "2026-12-10T16:10:00Z";
@@ -54,4 +54,12 @@ test("a Build thread's label shows its progress, and its state is one phrase", (
 test("every mode has a label and says what it can change", () => {
 	assert.deepEqual(MODE_LABELS, { discuss: "Discuss", plan: "Plan", build: "Build" });
 	assert.deepEqual(MODE_LIMITS, { discuss: "read-only: can't change the project", plan: "read-only: can't change the project", build: "can change only its worktree" });
+});
+
+test("a setup command that failed or timed out gives a warning line, and a clean one none", () => {
+	assert.equal(setupWarning(undefined), undefined);
+	assert.equal(setupWarning({ exit: 0, timedOut: false }), undefined);
+	assert.equal(setupWarning({ exit: 1, timedOut: false }), "Setup command failed (exit 1). See Review.");
+	assert.equal(setupWarning({ exit: null, timedOut: false }), "Setup command failed. See Review.");
+	assert.equal(setupWarning({ exit: null, timedOut: true }), "Setup command ran past its time limit and was stopped. See Review.");
 });

@@ -1,8 +1,8 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "react";
-import type { Cli, Mode } from "../main/policy.ts";
-import { CLI_LABELS, MODE_LABELS } from "./labels.ts";
+import type { BuildView, Cli, Mode } from "../main/policy.ts";
+import { buildState, CLI_LABELS, MODE_LABELS, MODE_LIMITS, setupWarning } from "./labels.ts";
 
 export type SessionStatus = "starting" | "running" | "exited" | "switching" | "error";
 
@@ -77,6 +77,20 @@ function theme(): ITheme {
 // Lokkit's own lines in the terminal carry no control characters, whatever a message contains.
 const plain = (text: string): string => text.replace(/[\u0000-\u001F\u007F-\u009F]/g, " ");
 
+/** What a panel shows of its thread's Build. */
+export type PanelBuild = Pick<BuildView, "id" | "done" | "total" | "ready" | "needsUser" | "pendingChange" | "setup" | "status">;
+
+/** The lines under a Build panel's header: the agent's question, and a setup command that failed. Agent text is plain text (invariant 10). */
+function BuildLines({ build }: { build: PanelBuild }) {
+	const setup = setupWarning(build.setup);
+	return (
+		<>
+			{build.status === "active" && build.needsUser && <div className="panel-warning" role="status">Needs you: {plain(build.needsUser.reason)}</div>}
+			{build.status === "active" && setup && <div className="panel-warning" role="status">{setup}</div>}
+		</>
+	);
+}
+
 interface Props {
 	session: SessionView;
 	/** The thread's title or default label: the panel's accessible name. */
@@ -84,9 +98,14 @@ interface Props {
 	active: boolean;
 	screenReader: boolean;
 	onSwitchToPlan(key: string): void;
+	/** A Build session's Build. */
+	build?: PanelBuild;
+	/** Stop Build: ends the session, by its key. The Build stays, paused. */
+	onStop?(key: string): void;
+	onReview?(buildId: string): void;
 }
 
-export function SessionPanel({ session, label: name, active, screenReader, onSwitchToPlan }: Props) {
+export function SessionPanel({ session, label: name, active, screenReader, onSwitchToPlan, build, onStop, onReview }: Props) {
 	const mount = useRef<HTMLDivElement>(null);
 	const terminal = useRef<Terminal | null>(null);
 	const fit = useRef<FitAddon | null>(null);
@@ -200,16 +219,23 @@ export function SessionPanel({ session, label: name, active, screenReader, onSwi
 	const switching = session.status === "switching";
 	const status = session.status === "running" && noticeShown && session.notice
 		? session.notice
-		: { starting: "starting…", running: "", exited: "ended", switching: "switching to Plan…", error: "failed" }[session.status];
+		: build
+			// A Build restarts for a change request; one whose session ended is paused, not over.
+			? { starting: "starting…", running: build.ready ? "Ready to review" : "", exited: "paused", switching: "restarting…", error: "failed" }[session.status]
+			: { starting: "starting…", running: "", exited: "ended", switching: "switching to Plan…", error: "failed" }[session.status];
+	const starting = !session.id || session.status === "starting" || switching;
 	const warn = session.expectedVersion !== undefined && session.version !== session.expectedVersion;
 
 	return (
 		<main className="panel" data-mode={session.mode} id={`panel-${session.key}`} hidden={!active} aria-label={name}>
 			<div className="panel-header">
 				<span className="panel-title">
-					{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span> · read-only: can't change the project
+					{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span> · {MODE_LIMITS[session.mode]}
+					{build && ` · ${build.done}/${build.total}`}
 					<span className="panel-status" aria-live="polite">{status && ` · ${status}`}</span>
 				</span>
+				{build && onReview && <button type="button" className="button button-small" disabled={starting} onClick={() => onReview(build.id)}>Review</button>}
+				{build && onStop && <button type="button" className="button button-small" disabled={starting} onClick={() => onStop(session.key)}>Stop Build</button>}
 				{/* canSwitchToPlan in policy.ts: Codex ignores a new prompt on resume (row B). */}
 				{session.cli === "claude" && session.mode === "discuss" && (
 					<button type="button" className="button button-small" aria-keyshortcuts="Meta+Shift+P"
@@ -226,6 +252,7 @@ export function SessionPanel({ session, label: name, active, screenReader, onSwi
 						: `Lokkit couldn't read the ${label} version (last verified ${session.expectedVersion}). Run the live-session checklist before relying on its limits.`}
 				</div>
 			)}
+			{build && <BuildLines build={build} />}
 			{session.status === "error" && <p className="panel-error" role="alert">{session.error}</p>}
 			<div className="terminal-wrap" hidden={session.status === "error"}>
 				<div className="terminal" ref={mount} />
@@ -252,24 +279,46 @@ interface PastProps {
 	busy: boolean;
 	error?: string;
 	onResume(id: string): void;
+	/** A Build thread's Build: paused while it's active, else merged or discarded. */
+	build?: PanelBuild;
+	onReview?(buildId: string): void;
+	onDiscard?(buildId: string): void;
 }
 
-/** The centre for a selected thread that isn't running: what it was, and Resume. */
-export function PastThreadPanel({ thread, label: name, busy, error, onResume }: PastProps) {
+/** The centre for a selected thread that isn't running: what it was, and Resume. A paused Build also offers Review and Discard. */
+export function PastThreadPanel({ thread, label: name, busy, error, onResume, build, onReview, onDiscard }: PastProps) {
 	const counts = [thread.planCount && `${thread.planCount} plan${thread.planCount === 1 ? "" : "s"}`, thread.noteCount && `${thread.noteCount} note${thread.noteCount === 1 ? "" : "s"}`]
 		.filter(Boolean).join(" · ");
 	return (
 		<main className="panel" data-mode={thread.mode} aria-label={name}>
 			<div className="panel-header">
 				<span className="panel-title">
-					{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span> · read-only: can't change the project
-					<span className="panel-status"> · {busy ? "resuming…" : "ended"}</span>
+					{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span> · {MODE_LIMITS[thread.mode]}
+					{build && ` · ${build.done}/${build.total}`}
+					<span className="panel-status" aria-live="polite"> · {busy ? "resuming…" : build ? buildState(build, false) : "ended"}</span>
 				</span>
 			</div>
+			{build && <BuildLines build={build} />}
 			<div className="past">
 				<p className="past-title">{name}</p>
 				{counts && <p className="muted">{counts}</p>}
-				{thread.resumable ? (
+				{build ? (
+					build.status === "active" ? (
+						<>
+							{build.pendingChange && <p className="muted">You asked for changes. Resume the Build so its agent can make them.</p>}
+							<p className="past-actions">
+								{/* A Build resumes even with no conversation to continue: its agent reads where it stands. */}
+								<button type="button" className="button" disabled={busy} aria-busy={busy} onClick={() => onResume(thread.id)}>
+									{busy ? "Resuming…" : "Resume"}
+								</button>
+								{onReview && <button type="button" className="button" disabled={busy} onClick={() => onReview(build.id)}>Review</button>}
+								{onDiscard && <button type="button" className="button" disabled={busy} onClick={() => onDiscard(build.id)}>Discard Build</button>}
+							</p>
+						</>
+					) : (
+						<p className="muted">{build.status === "merged" ? "This Build was merged. Its plans and notes are still here." : "This Build was discarded. Its plans and notes are still here."}</p>
+					)
+				) : thread.resumable ? (
 					<p>
 						<button type="button" className="button" disabled={busy} aria-busy={busy} onClick={() => onResume(thread.id)}>
 							{busy ? "Resuming…" : "Resume"}
