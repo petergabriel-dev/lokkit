@@ -96,8 +96,12 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 					const selected = thread.id === activeId;
 					const label = threadLabel(thread);
 					const suffix = statusOf(thread);
-					const needsYou = thread.build?.status === "active" ? thread.build.needsUser : undefined;
-					const full = suffix ? `${label} · ${suffix}${needsYou ? `: ${needsYou.reason}` : ""}` : label;
+					const active = thread.build?.status === "active" ? thread.build : undefined;
+					const needsYou = active?.planChange ? undefined : active?.needsUser;
+					// The words that need the user stand out: a plan change waiting, or the agent's question.
+					const flagged = Boolean(active?.planChange || needsYou);
+					const full = suffix ? `${label} · ${suffix}${needsYou ? `: ${needsYou.reason}` : active?.planChange ? `: ${active.planChange.reason}` : ""}` : label;
+					const state = suffix && <span className="thread-status"> · {flagged ? <span className="thread-needs">{suffix}</span> : suffix}</span>;
 					const counts = [thread.planCount && count(thread.planCount, "plan"), thread.noteCount && count(thread.noteCount, "note")].filter(Boolean).join(" · ");
 					return (
 						<li key={thread.id} className="thread-item" data-mode={thread.mode} data-selected={selected || undefined} data-past={!thread.live || undefined}>
@@ -107,10 +111,14 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 								<button type="button" id={`thread-${thread.id}`} className="thread" aria-current={selected ? "true" : undefined}
 									aria-keyshortcuts="F2" tabIndex={thread.id === current ? 0 : -1} title={full}
 									onFocus={() => setFocusId(thread.id)} onClick={() => onSelect(thread.id)}>
-									<span className="thread-label">
-										{thread.title ?? <>{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span></>}
-										{thread.build ? ` · ${thread.build.done}/${thread.build.total}` : thread.title === undefined && ` · ${when(thread.lastActiveAt)}`}
-										{suffix && <span className="thread-status"> · {needsYou ? <span className="thread-needs">{suffix}</span> : suffix}</span>}
+									{/* A Build row's title shrinks; its progress and state never do (row 51). The text, and so the name, is as before. */}
+									<span className="thread-line">
+										<span className="thread-label">
+											{thread.title ?? <>{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span></>}
+											{!thread.build && thread.title === undefined && ` · ${when(thread.lastActiveAt)}`}
+											{!thread.build && state}
+										</span>
+										{thread.build && <span className="thread-progress">{` · ${thread.build.done}/${thread.build.total}`}{state}</span>}
 									</span>
 									{counts && <span className="thread-counts">{counts}</span>}
 								</button>

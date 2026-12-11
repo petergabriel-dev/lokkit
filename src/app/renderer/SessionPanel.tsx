@@ -2,7 +2,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "react";
 import type { BuildView, Cli, Mode } from "../main/policy.ts";
-import { buildState, CLI_LABELS, MODE_LABELS, MODE_LIMITS, setupWarning } from "./labels.ts";
+import { buildState, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
 
 export type SessionStatus = "starting" | "running" | "exited" | "switching" | "error";
 
@@ -74,24 +74,78 @@ function theme(): ITheme {
 	return { background, foreground, cursor: foreground, cursorAccent: background, selectionBackground: token("--color-terminal-selection") };
 }
 
-// Lokkit's own lines in the terminal carry no control characters, whatever a message contains.
-const plain = (text: string): string => text.replace(/[\u0000-\u001F\u007F-\u009F]/g, " ");
-
 /** What a panel shows of its thread's Build. */
-export type PanelBuild = Pick<BuildView, "id" | "done" | "total" | "ready" | "needsUser" | "pendingChange" | "setup" | "status">;
+export type PanelBuild = Pick<BuildView, "id" | "done" | "total" | "ready" | "needsUser" | "pendingChange" | "planChange" | "setup" | "status">;
 
-/** The lines under a Build panel's header: the agent's question, and a setup command that failed. Agent text is plain text (invariant 10). */
-function BuildLines({ build }: { build: PanelBuild }) {
+/**
+ * What a Build panel can do about a waiting plan change. Each but Read returns the refusal to show,
+ * or undefined once it's done. Lokkit writes nothing into the running terminal for any of them.
+ */
+export interface PlanChangeActions {
+	/** Opens the Plans pane on the planner's revision. */
+	onReadRevision?(planId: string): void;
+	onApproveRevision?(buildId: string, planId: string): Promise<string | undefined>;
+	onDismissPlanChange?(buildId: string): Promise<string | undefined>;
+	/** Opens the planner with the change again, after Lokkit couldn't. */
+	onRedeliver?(buildId: string): Promise<string | undefined>;
+}
+
+const BUSY = { approve: "Approving…", dismiss: "Dismissing…", redeliver: "Sending…" } as const;
+
+/** A waiting plan change's line where "Needs you" goes, and its buttons. The reason and error are plain text (invariant 10). */
+function PlanChangeLines({ build, actions }: { build: PanelBuild & { planChange: NonNullable<PanelBuild["planChange"]> }; actions: PlanChangeActions }) {
+	const [busy, setBusy] = useState<keyof typeof BUSY>();
+	const [error, setError] = useState<string>();
+	const line = planChangeLine(build.planChange);
+	const revision = build.planChange.revision;
+	const run = async (kind: keyof typeof BUSY, action: (() => Promise<string | undefined>) | undefined) => {
+		if (!action || busy) return;
+		setBusy(kind);
+		setError(undefined);
+		try {
+			setError(await action());
+		} catch (failure) {
+			setError(failure instanceof Error ? failure.message : String(failure));
+		} finally {
+			setBusy(undefined);
+		}
+	};
+	const button = (kind: keyof typeof BUSY, label: string, action: (() => Promise<string | undefined>) | undefined) => action && (
+		<button type="button" className="button button-small" disabled={busy !== undefined} aria-busy={busy === kind || undefined} onClick={() => void run(kind, action)}>
+			{busy === kind ? BUSY[kind] : label}
+		</button>
+	);
+	const { onReadRevision, onApproveRevision, onDismissPlanChange, onRedeliver } = actions;
+	return (
+		<div className="panel-warning panel-lines">
+			<span className="panel-line" role="status">{line.text}</span>
+			<span className="panel-line-actions">
+				{line.kind === "revision" && revision && onReadRevision && (
+					<button type="button" className="button button-small" disabled={busy !== undefined} onClick={() => onReadRevision(revision)}>Read revision</button>
+				)}
+				{line.kind === "revision" && revision && button("approve", "Approve revision…", onApproveRevision && (() => onApproveRevision(build.id, revision)))}
+				{line.kind === "failed" && button("redeliver", "Send to planner again", onRedeliver && (() => onRedeliver(build.id)))}
+				{button("dismiss", "Dismiss proposal", onDismissPlanChange && (() => onDismissPlanChange(build.id)))}
+			</span>
+			{error && <p className="error panel-line-error" role="alert">{plain(error)}</p>}
+		</div>
+	);
+}
+
+/** The lines under a Build panel's header: a plan change, the agent's question, and a setup command that failed. Agent text is plain text (invariant 10). */
+function BuildLines({ build, actions }: { build: PanelBuild; actions: PlanChangeActions }) {
 	const setup = setupWarning(build.setup);
+	const { planChange } = build;
 	return (
 		<>
+			{build.status === "active" && planChange && <PlanChangeLines build={{ ...build, planChange }} actions={actions} />}
 			{build.status === "active" && build.needsUser && <div className="panel-warning" role="status">Needs you: {plain(build.needsUser.reason)}</div>}
 			{build.status === "active" && setup && <div className="panel-warning" role="status">{setup}</div>}
 		</>
 	);
 }
 
-interface Props {
+interface Props extends PlanChangeActions {
 	session: SessionView;
 	/** The thread's title or default label: the panel's accessible name. */
 	label: string;
@@ -105,7 +159,7 @@ interface Props {
 	onReview?(buildId: string): void;
 }
 
-export function SessionPanel({ session, label: name, active, screenReader, onSwitchToPlan, build, onStop, onReview }: Props) {
+export function SessionPanel({ session, label: name, active, screenReader, onSwitchToPlan, build, onStop, onReview, ...planActions }: Props) {
 	const mount = useRef<HTMLDivElement>(null);
 	const terminal = useRef<Terminal | null>(null);
 	const fit = useRef<FitAddon | null>(null);
@@ -221,7 +275,7 @@ export function SessionPanel({ session, label: name, active, screenReader, onSwi
 		? session.notice
 		: build
 			// A Build restarts for a change request; one whose session ended is paused, not over.
-			? { starting: "starting…", running: build.ready ? "Ready to review" : "", exited: "paused", switching: "restarting…", error: "failed" }[session.status]
+			? { starting: "starting…", running: build.status === "active" && build.planChange ? "plan change" : build.ready ? "Ready to review" : "", exited: "paused", switching: "restarting…", error: "failed" }[session.status]
 			: { starting: "starting…", running: "", exited: "ended", switching: "switching to Plan…", error: "failed" }[session.status];
 	const starting = !session.id || session.status === "starting" || switching;
 	const warn = session.expectedVersion !== undefined && session.version !== session.expectedVersion;
@@ -229,9 +283,10 @@ export function SessionPanel({ session, label: name, active, screenReader, onSwi
 	return (
 		<main className="panel" data-mode={session.mode} id={`panel-${session.key}`} hidden={!active} aria-label={name}>
 			<div className="panel-header">
+				{/* The CLI, mode and limits shrink; the progress and state never do (row 51). */}
 				<span className="panel-title">
-					{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span> · {MODE_LIMITS[session.mode]}
-					{build && ` · ${build.done}/${build.total}`}
+					<span className="panel-what">{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span> · {MODE_LIMITS[session.mode]}</span>
+					{build && <span className="panel-progress">{` · ${build.done}/${build.total}`}</span>}
 					<span className="panel-status" aria-live="polite">{status && ` · ${status}`}</span>
 				</span>
 				{build && onReview && <button type="button" className="button button-small" disabled={starting} onClick={() => onReview(build.id)}>Review</button>}
@@ -257,7 +312,7 @@ export function SessionPanel({ session, label: name, active, screenReader, onSwi
 						: `Lokkit couldn't read the ${label} version (last verified ${session.expectedVersion}). Run the live-session checklist before relying on its limits.`}
 				</div>
 			)}
-			{build && <BuildLines build={build} />}
+			{build && <BuildLines build={build} actions={planActions} />}
 			{session.status === "error" && <p className="panel-error" role="alert">{session.error}</p>}
 			<div className="terminal-wrap" hidden={session.status === "error"}>
 				<div className="terminal" ref={mount} />
@@ -277,7 +332,7 @@ export interface PastThread {
 	noteCount: number;
 }
 
-interface PastProps {
+interface PastProps extends PlanChangeActions {
 	thread: PastThread;
 	/** The thread's title or default label. */
 	label: string;
@@ -291,19 +346,19 @@ interface PastProps {
 }
 
 /** The centre for a selected thread that isn't running: what it was, and Resume. A paused Build also offers Review and Discard. */
-export function PastThreadPanel({ thread, label: name, busy, error, onResume, build, onReview, onDiscard }: PastProps) {
+export function PastThreadPanel({ thread, label: name, busy, error, onResume, build, onReview, onDiscard, ...planActions }: PastProps) {
 	const counts = [thread.planCount && `${thread.planCount} plan${thread.planCount === 1 ? "" : "s"}`, thread.noteCount && `${thread.noteCount} note${thread.noteCount === 1 ? "" : "s"}`]
 		.filter(Boolean).join(" · ");
 	return (
 		<main className="panel" data-mode={thread.mode} aria-label={name}>
 			<div className="panel-header">
 				<span className="panel-title">
-					{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span> · {MODE_LIMITS[thread.mode]}
-					{build && ` · ${build.done}/${build.total}`}
+					<span className="panel-what">{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span> · {MODE_LIMITS[thread.mode]}</span>
+					{build && <span className="panel-progress">{` · ${build.done}/${build.total}`}</span>}
 					<span className="panel-status" aria-live="polite"> · {busy ? "resuming…" : build ? buildState(build, false) : "ended"}</span>
 				</span>
 			</div>
-			{build && <BuildLines build={build} />}
+			{build && <BuildLines build={build} actions={planActions} />}
 			<div className="past">
 				<p className="past-title">{name}</p>
 				{counts && <p className="muted">{counts}</p>}

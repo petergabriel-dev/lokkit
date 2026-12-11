@@ -16,10 +16,36 @@ export interface BuildProgress {
 	total: number;
 	ready: boolean;
 	needsUser?: { reason: string };
+	/** Its agent proposed a change to its plan (ADR-0018). */
+	planChange?: PlanChangeState;
 	status: "active" | "merged" | "discarded";
 }
 
-export type BuildState = "" | "merged" | "discarded" | "needs you" | "ready to review" | "paused";
+/** A waiting plan change, as a Build's view carries it: never the proposal itself. */
+export interface PlanChangeState {
+	reason: string;
+	/** The planner was opened with it. */
+	delivered: boolean;
+	/** Why Lokkit couldn't open the planner. */
+	error?: string;
+	/** The planner's revision, waiting for the user's approval. */
+	revision?: string;
+}
+
+export type BuildState = "" | "merged" | "discarded" | "plan change" | "needs you" | "ready to review" | "paused";
+
+/** Agent and error text as one plain line: no control characters, whatever it contains (invariant 10). */
+export const plain = (text: string): string => text.replace(/[\u0000-\u001F\u007F-\u009F]/g, " ");
+
+/**
+ * The line a waiting plan change shows, and which buttons go with it: the planner's revision is
+ * ready; opening the planner failed; or the Build waits for the planner.
+ */
+export function planChangeLine(change: PlanChangeState): { kind: "revision" | "failed" | "planner"; text: string } {
+	if (change.revision) return { kind: "revision", text: "The planner revised the plan." };
+	if (change.error) return { kind: "failed", text: `Lokkit couldn't open the planner: ${plain(change.error)}` };
+	return { kind: "planner", text: `Plan change proposed: ${plain(change.reason).trim().replace(/[.\s]+$/, "")}. Waiting for the planner's revision.` };
+}
 
 /** "Setup command failed (exit 1). See Review.", or undefined when it ran clean or there was none. */
 export function setupWarning(setup: { exit: number | null; timedOut: boolean } | undefined): string | undefined {
@@ -34,6 +60,8 @@ export function setupWarning(setup: { exit: number | null; timedOut: boolean } |
  */
 export function buildState(build: BuildProgress, running: boolean): BuildState {
 	if (build.status !== "active") return build.status;
+	// Nothing in the Build moves until the user decides on its plan change.
+	if (build.planChange) return "plan change";
 	if (build.needsUser) return "needs you";
 	if (build.ready) return "ready to review";
 	return running ? "" : "paused";

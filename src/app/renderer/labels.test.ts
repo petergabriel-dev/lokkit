@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { buildState, dateFormat, MODE_LABELS, MODE_LIMITS, planThreadName, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
+import { buildState, dateFormat, MODE_LABELS, MODE_LIMITS, planChangeLine, planThreadName, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
 
 const MORNING = "2026-12-10T09:05:00Z";
 const AFTERNOON = "2026-12-10T16:10:00Z";
@@ -62,4 +62,17 @@ test("a setup command that failed or timed out gives a warning line, and a clean
 	assert.equal(setupWarning({ exit: 1, timedOut: false }), "Setup command failed (exit 1). See Review.");
 	assert.equal(setupWarning({ exit: null, timedOut: false }), "Setup command failed. See Review.");
 	assert.equal(setupWarning({ exit: null, timedOut: true }), "Setup command ran past its time limit and was stopped. See Review.");
+});
+
+test("a waiting plan change is the Build's state, and its line says where it stands", () => {
+	const build: BuildProgress = { done: 2, total: 7, ready: false, status: "active", needsUser: { reason: "x" } };
+	const change = { reason: "Task 3 needs a new table.", delivered: false };
+	assert.equal(buildState({ ...build, planChange: change }, true), "plan change", "before needs you: nothing moves until the user decides");
+	assert.equal(buildState({ ...build, planChange: change }, false), "plan change");
+	assert.equal(buildState({ ...build, status: "merged", planChange: change }, false), "merged");
+
+	assert.deepEqual(planChangeLine(change), { kind: "planner", text: "Plan change proposed: Task 3 needs a new table. Waiting for the planner's revision." });
+	assert.deepEqual(planChangeLine({ ...change, delivered: true, reason: "Split\u001b[2Jtask 4" }), { kind: "planner", text: "Plan change proposed: Split [2Jtask 4. Waiting for the planner's revision." }, "agent text is plain");
+	assert.deepEqual(planChangeLine({ ...change, delivered: true, revision: "p-2" }), { kind: "revision", text: "The planner revised the plan." });
+	assert.deepEqual(planChangeLine({ ...change, delivered: true, error: "The planner's thread is open in another window.\n" }), { kind: "failed", text: "Lokkit couldn't open the planner: The planner's thread is open in another window. " });
 });

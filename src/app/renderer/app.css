@@ -225,8 +225,21 @@ body {
 	color: var(--color-text);
 }
 
+.thread-line {
+	display: flex;
+	max-width: 100%;
+	min-width: 0;
+}
+
+/* A Build's progress and state: never cut off, whatever the title's length. */
+.thread-progress {
+	flex: none;
+	white-space: pre;
+}
+
 .thread-label,
 .thread-counts {
+	min-width: 0;
 	max-width: 100%;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -512,11 +525,23 @@ body {
 }
 
 .panel-title {
+	display: flex;
 	flex: 1;
+	min-width: 0;
+	white-space: nowrap;
+}
+
+.panel-what {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	white-space: nowrap;
+}
+
+/* A Build's progress and state: never cut off by the CLI, mode and limits before them. */
+.panel-progress,
+.panel-status {
+	flex: none;
+	white-space: pre;
 }
 
 .mode-word {
@@ -534,6 +559,31 @@ body {
 	background: var(--color-warning-bg);
 	color: var(--color-warning-text);
 	animation: fade-in var(--duration-fade) var(--ease-out);
+}
+
+/* A plan change's line, where "Needs you" goes: its text and buttons wrap at any width. */
+.panel-lines {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.panel-line {
+	flex: 1 1 24ch;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.panel-line-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+.panel-line-error {
+	flex-basis: 100%;
+	margin: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
