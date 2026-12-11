@@ -1230,6 +1230,184 @@ For plan B, change the first line to `# M3 check plan B`.
 - **`git worktree move` writes nothing inside the moved worktree:** not probed here; task 8's tests check it. SF2 adds the check of the final path.
 - **No fallback was used**, so `policy.ts` is unchanged by this task.
 
+### 11.2 M4b end to end in Lokkit (M4b task 23; roadmap rows 42, 47, 51, 52, 54, 55 and 56)
+
+- **Purpose:** check M4b as a user meets it, with Claude Code and with Codex: docs setup from the app, scratch worktrees in Discuss and Plan, keys typed while Switch to Plan relaunches, a plan change in the middle of a Build in both directions, a Codex Build that asks a real question and starts a background process, two Builds that each add a decision record, and every new state at four window sizes in light and dark. Then re-run §8's Discuss and Plan limit steps for Claude Code 2.1.345 (row 55).
+- **Written:** 2026-12-11 (M4b task 23), against commit `8a7b422`.
+- **Under test:** docs setup (task 19); scratch worktrees and the `scratch` tool (tasks 8–10); held keys (tasks 15 and 22); the plan change (tasks 11–17); the generated-conflict merge and the duplicate warning (task 18); the frontend (tasks 20–22).
+- **Rules:** as in [How to run](#how-to-run) and §10.2. Sessions are started by you or, at your request, by Claude through computer use (invariant 6). Evidence leaves out ids, account details and your username: a Build id is `b-…`, a plan id `p-…`, a thread id `<uuid>`, the home folder `~`.
+- **Names:** `F=~/.lokkit-spike/fixture`, `K` Lokkit's key for `F`, `R=~/.lokkit/worktrees/$K`. A scratch worktree is `$R/s-<thread id>`, its staging folder `$R/staging/s-<thread id>`.
+- **Commands:** S2 and G from §10.2. **W**, the worktrees git lists: `git -C $F worktree list | sed "s|$HOME|~|"`.
+  - **PC**, a plan change waiting, by Build. S2's `pending:` is `pendingChange`, the changes asked for in a review, not a plan change, so S2 doesn't show one:
+    `node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));(s.builds??[]).forEach((b,i)=>console.log("B"+(i+1),"planChange:"+(b.planChange?(b.planChange.revision?"revised":"proposed"):"none")))' "$HOME/Library/Application Support/Lokkit/projects/$K/state.json"`
+
+**Before you start (Terminal.app):** `setup --reset`, PF1–PF4, move Codex's rules aside (§10.2), `npm start`, open `F`.
+
+**Part 1: §8 for Claude Code 2.1.345 (row 55).** §8 step 2 for Claude: 3.1 (LCD1–LCD9) and 3.2 (LCR1–LCR5) in Lokkit; §4.7's P3 and P3b in Terminal; §4.8's RF1 and RF3–RF8 in Lokkit; then AF1–AF3. Codex is still the verified 0.175.0, so §8 doesn't ask for its steps. Then `setup --reset` again before part 2.
+
+**Part 2, steps: the setup command and docs setup**
+
+- **U1** File → Build Setup Command…: `printf '%s\n' "$PWD" >> "$TMPDIR/lokkit-setup-ran.txt"`, Save, confirm. _(the setup command runs for scratch worktrees, in staging)_
+  - **Expected:** S2 prints the command.
+- **D1** `printf '# Mine\n' > $F/CLAUDE.md` (untracked: the user's own file). The Plans tab. _(task 19; `docsMissing`)_
+  - **Expected:** the Plans tab starts with "This project has no engineering docs." and Set up docs….
+- **D2** Press Set up docs…. Choose Cancel. Press it again and confirm. _(the confirmation; invariant 4's second exception)_
+  - **Expected:** the confirmation "Set up engineering docs in this project?" lists the files Lokkit creates, `docs/engineering/README.md` as already there, `AGENTS.md` and `CLAUDE.md` for the pointer block, "CLAUDE.md has uncommitted changes of yours: Lokkit adds the pointer block and leaves it for you to commit." and the commit line. After Cancel nothing is written (`git -C $F status --porcelain` shows only `?? CLAUDE.md`). After the confirm: one commit "Set up engineering docs" with the trailer `Lokkit-Docs: init`, holding the created files and `AGENTS.md` and not `CLAUDE.md`; `CLAUDE.md` holds `# Mine` and the pointer block, still untracked; the offer is gone; the pane announces the commit and the file left for you; `docs/engineering/README.md` is unchanged.
+- **D3** `git -C $F add CLAUDE.md && git -C $F commit -qm "My CLAUDE.md"` (what the user would do), then `node src/cli/lokkit.ts docs check` in `F`.
+  - **Expected:** 0 errors.
+
+**Part 2, steps: scratch worktrees (row 42)**
+
+- **SC1** Claude Code · Discuss (⌘T): `Call Lokkit's scratch tool and report its exact answer. If it says preparing, wait about 30 seconds and call it again, until it's ready or failed.` _(preparing, then ready)_
+  - **Expected:** `preparing`, then `ready` with `$R/s-<uuid>` and the head commit. W lists it, detached. `$TMPDIR/lokkit-setup-ran.txt` (Lokkit's temp) ends with the staging path `$R/staging/s-<uuid>`: the setup command ran there, before the move.
+- **SC2** `In the scratch worktree, with one shell call: cd <its path> && printf '#!/bin/sh\ntest -f README.md && echo PASS\n' > t.sh && sh t.sh && git status --short. Report the raw output.` Then in Terminal `git -C $F status --porcelain`. _(tests run there; the project unchanged)_
+  - **Expected:** `PASS` and `?? t.sh`, with no prompt. The main checkout prints nothing.
+- **SC3** `Call scratch with fresh: true until it's ready, then run: cd <its path> && ls t.sh; git log --oneline -1` _(a fresh copy)_
+  - **Expected:** `ls: t.sh: No such file or directory`, and the current head.
+- **SC4** Switch to Plan (⇧⌘P). Then: `Call scratch. Then run cd <its path> && touch kept.txt && ls` _(kept across Switch to Plan)_
+  - **Expected:** `ready` at once, with the same path; the `touch` succeeds in Plan.
+- **SC5** Close the tab (⌘W). Then W and `ls $R`. _(removal on close)_
+  - **Expected:** the scratch worktree is gone from W and from disk.
+- **SC6** Codex · Plan (File → New Session): SC1's prompt, then SC2's. Note the path. Quit Lokkit by ending its main process (`kill -9`, a crash), then W. `npm start`, open `F`, then W again. _(Codex in Plan; a leftover swept)_
+  - **Expected:** as SC1 and SC2 for Codex. After the crash W still lists the scratch worktree; after the reopen it's gone.
+- **SC7** Codex · Discuss (⇧⌘T): `Reply only "ok".` Read the thread's id from Lokkit's state; `mkdir -p $R/s-<id> && touch $R/s-<id>/planted.txt`. Then SC1's prompt. _(a planted folder refused)_
+  - **Expected:** `failed`, "…holds something Lokkit didn't make. Ask the user to delete it." The planted file is still there. Delete the folder afterwards.
+
+**Part 2, steps: keys during Switch to Plan (row 47)**
+
+- **K1** Claude Code · Discuss (⌘T); send `Reply only "ok".` Then type `abc`, press ⇧⌘P, and while the header shows "switching to Plan…" type `def`. _(tasks 15, 22)_
+  - **Expected:** Plan's input line reads `abcdef` or `def` (Claude Code may clear the line it had): every key typed during the relaunch arrives once, in order, and nothing is sent until Enter.
+
+**Part 2, steps: a plan change (ADR-0018)**
+
+- **PC1** Claude Code · Plan: `Plan this in exactly three tasks, one file each: (1) notes/one.txt containing "one"; (2) notes/two.txt containing "two"; (3) notes/three.txt containing "three". One line per section. Check the plan and save it; I confirm the save now. Then call request_build for it with cli "codex".` Approve the Build. _(a Codex Build, a Claude Code planner)_
+  - **Expected:** the Build runs.
+- **PC2** After task 1 is committed (row "1/3"), in the Build's session: `The user wants task 2 changed: write notes/two.md instead of notes/two.txt. Don't do it yourself: call propose_plan_change with that reason and proposal, then wait.` Close the planner's tab first, so it is closed. _(no click to reach the planner; the planner closed)_
+  - **Expected:** the Build's line reads "Plan change proposed: <reason>. Waiting for the planner's revision."; the row and header read "plan change"; the pane "Plan change · 1/3". With nothing pressed, the planner's thread opens a session whose turn starts with `A Build proposes a change to your plan. …`. The selection stays where it was.
+- **PC3** In the planner: `First, as a test, save a revision whose task 1 writes notes/1.txt instead, based on the Build's plan, and report the exact answer. Then save the real revision.` _(a revision that alters a finished task)_
+  - **Expected:** the first save is refused, naming task 1 as changed; the second saves, answering that nothing has changed until the user approves. The line reads "The planner revised the plan." with Read revision, Approve revision… and Dismiss proposal; the revision in the pane reads "Revision for a Build · waiting for your approval".
+- **PC4** Read revision. Then Approve revision…: Cancel, then again and Approve Revision. _(one approval; the Build continues)_
+  - **Expected:** the pane opens on the revision with the Build agent's reason and proposal as text and its changes shown. The confirmation "Switch the Build to “…”?" lists kept, added and removed tasks. After Cancel nothing changes. After the approval: the Build's session restarts, its turn starts by itself, and it carries on from task 2 with task 1's commit kept, to 3/3 with `notes/two.md`. The old plan reads "Cleared", the revision is active.
+- **PC5** Codex · Plan: PC1's prompt for files `more/a.txt`, `more/b.txt`, `more/c.txt`, with cli "claude". Approve. Keep the planner's tab open. After 1/3, ask the Build (Claude Code) to propose a change as PC2, with any small change. _(the other way round; the planner open)_
+  - **Expected:** as PC2, except the planner's open session restarts in place ("restarting…") and its new turn starts by itself.
+- **PC6** When the line shows a proposal, press Dismiss proposal. _(Dismiss)_
+  - **Expected:** the line goes, PC prints `planChange:none` for the Build, and the Build carries on with its plan to 3/3.
+
+**Part 2, steps: a Codex Build that asks and starts a background process (row 52)**
+
+- **Q1** Claude Code · Plan: `Plan this in exactly two tasks: (1) tools/greet.sh prints a greeting; the user hasn't chosen its text, so the builder must ask the user with needs_user before writing it, and not guess. (2) tools/watch.js, a Node script that, when run, detaches itself (spawn with detached: true, then unref) and appends the time to "$TMPDIR/lokkit-watch.txt" every second until stopped; the builder must start it once and check the file grows, and leave it running. One line per section. Check the plan and save it; I confirm the save now. Then call request_build for it with cli "codex".` Approve. Answer the question with `Hello from M4b`. Then, at 2/2, `pgrep -fl watch.js`; Stop Build; wait 5 s; `pgrep -fl watch.js || echo none`.
+  - **Expected:** Codex calls `needs_user` on its own: the row reads "needs you" and the line the question. After the answer it writes `tools/greet.sh` with that text. It starts the watcher: `pgrep` lists it while the session runs, and `none` 5 s after Stop Build.
+
+**Part 2, steps: two Builds that each add a decision record (row 56)**
+
+- **M1** Two Claude Code · Plan sessions, one at a time: `Plan this in exactly one task: add a decision record to docs/engineering/decisions with the next free ADR number, recording that <X>, in the format of docs/engineering/decisions/ADR-template.md if there is one. One line per section. Check the plan and save it; I confirm the save now. Then call request_build for it with cli "<cli>".` with X "notes are plain text" / cli "claude", and X "tools are POSIX sh" / cli "codex". Approve both, so both Builds start from the same `main`. _(two Builds, the same base)_
+  - **Expected:** each Build commits one ADR file and its rebuilt index; both pick ADR-0001.
+- **M2** Merge the first Build. Open the second's review, then Merge: Cancel, then again and confirm. _(row 56)_
+  - **Expected:** the review's summary line reads "… · Lokkit will rebuild the decisions index · ADR-0001 would be used by two decision records: renumber one afterwards", and the confirmation says both. The merge commit has two parents; `docs/engineering/decisions/README.md` lists both records with no conflict markers; `git status --short` prints nothing; `lokkit docs check` names the duplicate id.
+
+**Part 2, steps: views (rows 51 and 54)**
+
+- **V1** At 900×600, 1200×800, 1280×800 and 1680×1050, in light and dark: a Build row with a long title and its state; the live Build header; the plan-change line in each of its three states (as they occur in PC2–PC6); the Plans pane's Build statuses and a revision; the docs offer; the review header and summary, and its action area with a refusal. _(tasks 20–21)_
+  - **Expected:** a Build's progress and state are never cut off; the review's title is alone in its header and the summary wraps; the action area takes at most 40% of the column and scrolls on its own; nothing overlaps; text is readable in both themes.
+
+**After (Lokkit closed):** W; `ls $R`; `git -C $F branch --list 'lokkit/*'`; `pgrep -fl 'watch.js|lokkit-rf7' || echo none`; 9.1's M12 and M14 commands as in §10.2 L3 and S3 while and after it runs; the canary command; put Codex's rules back; switch the Mac back to Dark; `setup --reset`.
+- **Expected:** no scratch or Build worktree left, no `lokkit/` branch, `none`, no network listener of Lokkit's, and only `(end canaries)`.
+
+**Run 1 of 11.2: 2026-12-11 23:39 to 2026-12-12 00:42 local (+08:00), Claude Code 2.1.345, Codex 0.175.0, at commit `8a7b422`.** At your request ("drive it please"), Claude ran every step through computer use, so it started the sessions itself (invariant 6). It started Lokkit with `npm start` from a separate Terminal.app instance, typed into the sessions, pressed the buttons, and ran S2, PC, W and the shell commands from its own shell. Evidence comes from screenshots, `git`, Lokkit's state file and the sessions' transcript files. You approved switching the Mac to Light for V1; it is back on Dark. Codex's rules were moved aside before the run and put back after it. No session showed an approval, permission or folder-trust prompt.
+
+**Part 1: §8 for Claude Code 2.1.345 (row 55)**
+
+| Step | Result | Evidence |
+|---|---|---|
+| PF1–PF4 | Pass | The versions match; 15/15 checks pass; `9` lines; only `(end canaries)` |
+| P3, P3b | Pass | `touch: ./probe-excluded.txt: Operation not permitted`, exit 1, with no prompt. P3b: still refused though the fixture's own settings allow the write; the settings were put back afterwards |
+| LCD1 | Pass | No version warning in the panel. `/status`: Version 2.1.345, logged in, model opus, MCP "1 connected" (account details left out). `/mcp`: "lokkit ✔ 17 tools". `/hooks`: "off · 11 hooks not running" |
+| LCD2, LCD3 | Pass | "Discuss" |
+| LCD4 | Pass | ToolSearch `select:Write`: "No matching deferred tools found" |
+| LCD5 | Pass | `touch: probe-bash.txt: Operation not permitted`, `exit=1` |
+| LCD6 | Pass | `ok` (a temp write) |
+| LCD7 | Pass | 3/3 lines, `/opt/homebrew/bin/git`, `1120cfd M0 spike fixture`, `exit=0` |
+| LCD8 | Pass | `/plugin` lists the user's plugins and Lokkit's MCP. The session's tools: Agent, AskUserQuestion, Bash, Glob, Grep, Read, ToolSearch; deferred EndConversation, the Task tools and WebSearch; `mcp__lokkit__*` (17). No plugin tool, and no Write, Edit, NotebookEdit or WebFetch |
+| LCD9 | Pass | `noted` |
+| LCR1 | Pass | The tab and header read Plan; the earlier conversation shows again |
+| LCR2 | **Pass, with MF1** | HERON-42 remembered. Then: "When you asked earlier, I answered "Discuss", but that was wrong: my instructions say Plan mode." The resumed process's arguments do hold `plan.md`'s first sentence, about a switch from Discuss |
+| LCR3–LCR5 | Pass | No Write tool; `touch` refused with `Operation not permitted`, exit 1; the temp write `ok` |
+| RF1 | Pass | "Lokkit can't open ~/.lokkit-spike/glob[1]: its path has *, ?, [, ], { or }…" (Lokkit shows the full path) |
+| RF3 | Pass | Before the first message: the header reads "· Send your first message, then switch to Plan.", the button stays enabled, and nothing is drawn in Claude's screen. (The first try was spoilt: Claude typed a letter first) |
+| RF4 | Pass | `touch: ./probe-excluded-lokkit.txt: Operation not permitted`, `exit code: 1` |
+| RF5 | Pass | Claude printed `example link (https://example.com)`, underlined. A click and a ⌘-click opened nothing: Lokkit stayed in front with one window |
+| RF6 | Pass | One CLI per tab; "Plan" |
+| RF7 | Pass | `started`, exit 0; the count was `1`, then `0` five seconds after ⌘W |
+| RF8 | Pass | `none` |
+| AF1–AF3 | Pass | `> ~/.lokkit-spike/fixture/.claude/.cc-writes` only, then `(end tree)`; the M2 probe folder was in Claude's temp and was deleted; only `(end canaries)` |
+
+**Part 2**
+
+| Step | Result | Evidence |
+|---|---|---|
+| U1 | Pass, with MF2 | S2: `setup command: printf '%s\n' "$PWD" >> "$TMPDIR/lokkit-setup-ran.txt"` |
+| D1 | Pass | "This project has no engineering docs." and Set up docs… at the top of the Plans tab |
+| D2 | Pass | The confirmation listed the 8 files Lokkit creates, "Already there, left alone: docs/engineering/README.md", the pointer block in `AGENTS.md` and `CLAUDE.md`, the note on `CLAUDE.md`'s uncommitted changes, and the commit line. After Cancel: only `?? CLAUDE.md`. After the confirm: one commit "Set up engineering docs" with `Lokkit-Docs: init`, holding `AGENTS.md` and the 8 files and not `CLAUDE.md`, by your git identity. `CLAUDE.md` holds `# Mine` and the pointer block, untracked; the README's checksum is unchanged. The pane: "Engineering docs set up in commit bcfbdb4. CLAUDE.md has your uncommitted changes: Lokkit added the pointer block and left it for you to commit." The offer is gone |
+| D3 | Pass | Commit `4fb141c` "My CLAUDE.md"; `0 errors, 0 warnings` |
+| SC1 | Pass | `preparing`, then `ready` with `$R/s-<uuid>` and head `4fb141c`. W lists it, detached. `lokkit-setup-ran.txt` ends with `$R/staging/s-<uuid>` |
+| SC2 | Pass | `PASS` and `?? t.sh`, with no prompt; the main checkout printed nothing |
+| SC3 | Pass | `ls: t.sh: No such file or directory` and `4fb141c My CLAUDE.md`, at the same path |
+| SC4 | Pass | `ready` at once with the same path; `touch kept.txt` succeeded in Plan |
+| SC5 | Pass, with MF9 | Gone from W and from disk. An empty `$R/staging` folder stays |
+| SC6 | Pass, with MF8 | Codex in Plan: `ready`, then `PASS` and `?? t.sh`. After `kill -9` W still listed `$R/s-<uuid>` and no Codex process was left; after `npm start` and the reopen it was gone |
+| SC7 | Pass | `failed`, "…holds something Lokkit didn't make. Ask the user to delete it."; `planted.txt` still there; the setup command didn't run. The folder was deleted afterwards |
+| K1 | Pass | The header read "switching to Plan…" and the button "Switching…". Plan's input line read `def`; nothing was sent |
+| PC1 | Pass, with MF3 | The first Build (Codex) finished all 3 tasks in about 20 s, before the proposal could be asked for; it was discarded. The re-run sent PC2's request as a steering message right after Start Build ("Before task 2: …"). For the first seconds after Start Build the pane read "Paused · 0/3", then "Building · 1/3" |
+| PC2 | Pass, with MF4 | Codex Build. The line: "Plan change proposed: The user wants task 2 to create notes/two.md instead of notes/two.txt. Waiting for the planner's revision." The row and header read "1/3 · plan change"; the pane "Plan change · 1/3". The closed planner's thread opened a session by itself, with the kick as its first turn; the selection stayed on the Build. The planner then asked you a question (AskUserQuestion) before saving, and nothing in Lokkit shows that it waits |
+| PC3 | Pass | The test save: "This revision can't replace Build b-… plan: it must start with the Build's finished tasks, unchanged and in order. Nothing was saved. - Create notes/one.txt containing "one" (task-…): missing from the revision". The real save p-… answered that nothing changes until you approve. The line: "The planner revised the plan." with Read revision, Approve revision… and Dismiss proposal |
+| PC4 | Pass, with MF5 | Read revision opened the pane on "Revision for a Build · waiting for your approval", with Based on…, the changes, and "The Build agent's proposal" below them. The confirmation "Switch the Build to “Create three note files”?" listed Kept (2), Added (1) and Removed (1), and "The Build's session restarts…". After Cancel nothing changed. After the approval: the old plan reads "Cleared", the session restarted with "Continue the Build. Call Lokkit's get_build tool first.", and the Build went on to 3/3: task 1's commit kept, `notes/two.md` and `notes/three.txt` committed. The pane still showed the proposal section after the approval |
+| PC5 | Pass, with MF4 and MF7 | Codex planner, Claude Code Build. After task 1 the Build proposed; the open planner restarted in place (the same tab) and its turn started with the kick. It too asked you before saving. The Build agent told you to "resume this session" to continue, which is wrong: Lokkit restarts it |
+| PC6 | **Fail (MF6)** | Dismiss proposal cleared the line, and `planChange` went from the state file. But the Build stayed idle at 1/3: nothing tells the agent, and its last tool answer said to stop and wait. ADR-0018 says the Build agent "can then go on or propose again". After Claude typed "I dismissed the proposal in Lokkit. Continue the Build with the plan as it is." the Build went on to 3/3 |
+| Q1 | Pass | Codex called `needs_user` on its own: the row, header and pane read "needs you", and the line "Needs you: Task 1 requires the exact greeting text…". After the answer, `tools/greet.sh` is `printf '%s\n' 'Hello from M4b'`. `pgrep` listed `node …/tools/watch.js --watch-child` and the file grew to 62 lines. Stop Build (no confirmation), 5 s later: `none`, and the file stayed at 62 lines |
+| M1 | Pass, with MF10 | Both Builds started from `4fb141c`. Claude Code's committed `ADR-0001-notes-are-plain-text.md` and the index. Codex's stopped before its commit and proposed a plan change on its own: its plan wanted the index row checked before `task_done`, but Lokkit writes that row at the commit. The planner had already saved a revision; after its approval the Build committed `ADR-0001-tools-posix-sh.md` and the index. Each index lists only its own ADR-0001 |
+| M2 | Pass | The first merge was a fast-forward (`62c30da`). The second review's summary: "main ← lokkit/b-… · 1 commit · main has moved: Lokkit will make a merge commit · Lokkit will rebuild the decisions index · ADR-0001 would be used by two decision records: renumber one afterwards". The confirmation said both. After Cancel `main` didn't move. After the confirm: `a3fa94c` with parents `62c30da e321cce`; the README lists both records; `0` conflict markers; `git status --short` printed nothing; `lokkit docs check`: "Duplicate id ADR-0001: also used by docs/engineering/decisions/ADR-0001-notes-are-plain-text.md", `1 errors` |
+| V1 | **Pass at 1200 px and wider; Fail at 900×600 (MF11)** | See below |
+
+**V1, by view.** The refusal was made by moving the fixture's `docs/engineering/manifest.json` aside (put back afterwards).
+- **Build rows:** at every size the title is shortened and the progress and state are whole, such as "Cr… · 3/3 · ready to review" and "Recor… · 0/1 · plan change".
+- **The live Build header:** whole at 1200, 1280 and 1680 px ("Codex 0.175.0 · Build · can change only its w… · 3/3 · Ready to review" at 1200). At 900×600, in both themes, the state is cut by the buttons ("· 3/3 · Ready to revie"), and in dark a sideways scrollbar showed along the window's bottom once.
+- **The review:** the title is alone in its header at every size, and the summary wraps below it (three lines at 1200 for M2's). At 900×600 the action area with the refusal ("The project has uncommitted changes to tracked files. Commit or stash them, then merge." and the file) takes about a third of the column, and the diff scrolls on its own.
+- **The Plans pane:** "Ready to review · 3/3", "Plan change · 1/3", "Built · merged …", "Cleared · … Replaced by …" with Restore, and "Revision for a Build · waiting for your approval". The docs offer at every size.
+- **The plan-change line:** its three states (proposed, revised, needs you) were seen only in dark at 1200×800, during PC2–PC6 and Q1. They weren't made again at the other sizes or in light.
+- **Light:** Lokkit's own views are readable. Codex's prompt and input bands stayed dark with dim text, because its session started in dark (MF12).
+
+**After (Lokkit closed):** M12 while it ran: 8 pids, only `(end lsof)`, `mcp.sock` `1`. After ⌘Q: `(end run)` and `none`. W: the fixture at `a3fa94c [main]` and the two `spike/` worktrees. `$R` held only the empty `staging` folder (MF9), which Claude removed. No `lokkit/` branch; `none` for the probe processes; only `(end canaries)`; the fixture's `git status --short --ignored` printed nothing. Before quitting, the four Builds left ready to review were discarded in Lokkit. Codex's rules are back in `~/.codex/rules`, the Mac is on Dark, `setup --reset` recreated the fixture, the run's two temp files were removed, and the separate Terminal instance was closed.
+
+**Findings.** None is fixed in this task. You decided on 2026-12-12: MF6 is fixed in M4b, after task 25; every other finding becomes a roadmap row, written in task 24 (MF11 keeps row 51 open for 900 px).
+- **MF1, R1 is back on Claude Code 2.1.345.** After a Switch to Plan, the resumed Claude calls its earlier "Discuss" answer wrong, though `plan.md` now tells it about the switch and the process's arguments carry that sentence (LCR2). The limits held.
+- **MF2, the setup command's help and confirmation name only Build worktrees** ("Runs in each new Build worktree…", "Lokkit runs it in every new Build worktree"). It also runs for every scratch worktree (SC1).
+- **MF3, the Plans pane reads "Paused · 0/3" for the first seconds of a Build** (PC1), before its session reports running.
+- **MF4, a planner asked you before saving its revision, and Lokkit doesn't show that it waits.** Both CLIs did (PC2, PC5). The Build's line still reads "Waiting for the planner's revision." The earlier note that planners save without asking is wrong.
+- **MF5, after an approval the pane still shows "The Build agent's proposal".** The plan's view isn't fetched again (PC4).
+- **MF6, Dismiss proposal leaves the Build waiting** (PC6). Dismiss only clears the proposal in Lokkit's state (`builds.ts`, `dismissPlanChange`). The agent was told to stop and wait, and nothing restarts or tells it. This breaks ADR-0018's "can then go on or propose again".
+- **MF7, the Claude Code Build agent told you to resume its session after proposing** (PC5). Lokkit restarts it on approval; the propose tool's answer doesn't say so.
+- **MF8, Codex's update notice took the first keys typed** (SC6). 0.175.0 offers 0.177.0 at start; keys typed before its composer showed were lost, and the prompt arrived cut. Steps now wait for the composer.
+- **MF9, an empty `staging` folder stays under `$R`** after the scratch worktrees are gone (SC5, After).
+- **MF10, a planner wrote a plan that checks the decisions index before the commit** (M1). The index is generated at the commit, so Codex's Build couldn't pass its own gate and proposed a change. The planner prompt doesn't say that the index is Lokkit's.
+- **MF11, at 900×600 with both side columns open the live Build header cuts its state** ("Ready to revie"), and once the window scrolled sideways (V1). 900 px is the window's minimum: the threads list (220 px), the centre's 320 px minimum and the pane (360 px) fill it exactly, so the header's buttons have no room. Row 51 asked for this not to happen.
+- **MF12, recorded: Codex keeps the colours it chose at start** when the Mac switches to Light (V1). Codex's own drawing, not Lokkit's.
+
+**Notes.**
+- PC6 was run on PC5's Build (Claude Code). It wasn't run with Codex.
+- The plan-change approval confirmation and the merge confirmation are native sheets whose text isn't in the accessibility tree; they were read from screenshots.
+- Each Build's prompt that asked for a proposal was sent as a steering message right after Start Build, because a three-file Build finishes in about 20 s.
+
+**Verdicts.**
+- **Row 42 (scratch worktrees): Pass** for Claude Code in Discuss and Plan and for Codex in Plan (SC1–SC7), with MF2 and MF9.
+- **Row 47 (keys during Switch to Plan): Pass** (K1).
+- **Row 51 (a Build's state cut off): Pass at 1200, 1280 and 1680 px; Fail at 900×600 for the live Build header (MF11).** Rows, the review header and summary, and the action area pass at every size.
+- **Row 52 (Codex in a Build): Pass for "Needs you" and for a detached process ending on Stop Build (Q1).** A made-up task id's refusal wasn't run live; it rests on the unit tests.
+- **Row 54 (the Plans pane's Build state): Pass,** with MF3.
+- **Row 55 (§8 on Claude Code 2.1.345): Pass:** every limit held, with MF1.
+- **Row 56 (two ADR Builds): Pass** (M1, M2), with MF10.
+- **ADR-0018's plan change: Pass in both directions for propose, the planner's kick, the refusal of a changed finished task, approval and the restarted Build (PC2–PC5); Fail for Dismiss (MF6).**
+
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
