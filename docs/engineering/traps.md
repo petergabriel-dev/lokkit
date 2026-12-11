@@ -436,6 +436,12 @@
   - is one `execFile` with an argument list, with `GIT_*` removed from the environment, no terminal prompt, a 120 s limit and a 4 MiB output cap.
 - **Source:** `src/app/main/git.ts`; `src/app/main/git.test.ts`, the "invariant 3" tests.
 
+### `git worktree move` writes into the worktree it moves
+
+- **What goes wrong:** after renaming the folder, git rewrites the moved worktree's `.git` file in place, following a link. A scratch worktree is moved to a path a Discuss or Plan agent can write, so an agent that swaps `.git` for a link at that moment makes Lokkit's unsandboxed git overwrite the link's target. A test loop won 30 of 30 races on git 2.51.1.
+- **What to do:** never run `git worktree move` on a worktree whose destination an agent can write. Use `Git.moveWorktree`, which renames the folder itself and rewrites only git's record in the project's `.git`; a test in `git.test.ts` fails if `git.ts` ever runs `worktree move`.
+- **Source:** `src/app/main/git.ts` (`moveWorktree`); [ADR-0017](decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md).
+
 ### Lokkit's commits skip the project's hooks and commit signing
 
 - **What goes wrong:** a Build's commits and its merge commit are made with `--no-verify --no-gpg-sign` and with hooks off. So a project's `pre-commit` or `commit-msg` hook doesn't run on them, and they aren't signed even when `commit.gpgsign` is set. A remote that requires signed commits, or a format that a hook enforces, isn't satisfied by a Build's branch as Lokkit leaves it.

@@ -10,8 +10,8 @@
 //   no terminal prompt, a time limit and an output cap;
 // - a commit goes only to the branch the caller names, and a merge that would conflict changes nothing.
 import { execFile, type ExecFileException } from "node:child_process";
-import { access } from "node:fs/promises";
-import { isAbsolute, sep } from "node:path";
+import { access, lstat, readFile, rename, writeFile } from "node:fs/promises";
+import { isAbsolute, join, normalize, sep } from "node:path";
 
 /** A Build's worktree with the git directory Lokkit recorded when it made it, before any agent ran. */
 export interface BuildTree {
@@ -90,6 +90,9 @@ const SAFE: readonly string[] = [
 	"-c", "gc.auto=0",
 	"-c", "maintenance.auto=false",
 	"-c", "advice.addEmbeddedRepo=false",
+	// A worktree's `.git` file names its git directory by absolute path, so moving the worktree
+	// (moveWorktree) never rewrites that file, whatever the user's own config says.
+	"-c", "worktree.useRelativePaths=false",
 ];
 const NO_DRIVERS: readonly string[] = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"];
 const SHA = /^[0-9a-f]{40,64}$/;
@@ -231,6 +234,55 @@ export class Git {
 	}
 
 	/**
+	 * Makes a worktree at `path` at commit `sha`, with no branch, and returns its git directory: a
+	 * scratch worktree for Discuss and Plan (ADR-0017), where nothing is ever committed (invariant 4).
+	 */
+	async addDetached(project: string, path: string, sha: string): Promise<BuildTree> {
+		checkSha(sha);
+		if (!isAbsolute(path)) throw new GitError("git: a worktree path must be absolute", null, "");
+		await this.#run(project, ["worktree", "add", "--detach", "--", path, sha]);
+		return { worktree: path, gitDir: await this.gitDirOf(project, path) };
+	}
+
+	/**
+	 * Moves a worktree from `from`, a folder no agent can write, to `to`, which an agent may be able to
+	 * write (ADR-0017), and returns it at its new place. Nothing inside the worktree is written.
+	 *
+	 * Not `git worktree move`: after its rename, git rewrites the worktree's `.git` file in place, so an
+	 * agent that swaps that file for a link makes Lokkit's git, which runs outside every sandbox,
+	 * overwrite the link's target (M4b task 8). Instead: one rename, which never follows a link at `to`
+	 * and fails over anything but an empty folder; then git's own record of the worktree's place, in the
+	 * project's git directory, is replaced; then git must list the worktree at `to` and not at `from`.
+	 * Anything else removes the worktree and fails.
+	 */
+	async moveWorktree(project: string, from: string, to: string): Promise<BuildTree> {
+		for (const path of [from, to]) {
+			if (!isAbsolute(path) || normalize(path) !== path || path.endsWith(sep)) throw new GitError("git: a worktree path must be absolute and plain", null, "");
+		}
+		if (from === to) throw new GitError("git: a worktree can't move onto itself", null, "");
+		if (await lstat(to).then(() => true, () => false)) throw new GitError(`git: Lokkit won't move a worktree onto ${to}: something is already there`, null, "");
+		const gitDir = await this.gitDirOf(project, from);
+		// Both links absolute and matching, so the move leaves the worktree's own `.git` as it is.
+		const record = join(gitDir, "gitdir");
+		const dotGit = await readFile(join(from, ".git"), "utf8");
+		if (dotGit.trim() !== `gitdir: ${gitDir}` || (await readFile(record, "utf8")).trim() !== join(from, ".git")) {
+			throw new GitError(`git: ${from} isn't a worktree Lokkit can move`, null, "");
+		}
+		await rename(from, to);
+		try {
+			const next = `${record}.lokkit`;
+			await writeFile(next, `${join(to, ".git")}\n`, { mode: 0o644 });
+			await rename(next, record);
+			const listed = await this.#worktreePaths(project);
+			if (!listed.includes(to) || listed.includes(from)) throw new GitError(`git: after the move, git doesn't list the worktree at ${to}`, null, "");
+		} catch (error) {
+			await this.#run(project, ["worktree", "remove", "--force", "--", to], { ok: [0, 128] });
+			throw error;
+		}
+		return { worktree: to, gitDir };
+	}
+
+	/**
 	 * Commits everything in a Build's worktree, except agent settings files, on the Build's branch.
 	 * An unchanged worktree still gets a commit, so every task has one. `left` lists what was left out.
 	 */
@@ -306,6 +358,12 @@ export class Git {
 	}
 
 	// --- one way in --------------------------------------------------------------------------------
+
+	/** Every worktree git knows for the project, main checkout first. */
+	async #worktreePaths(project: string): Promise<string[]> {
+		const out = await this.#run(project, ["worktree", "list", "--porcelain", "-z"]);
+		return out.stdout.split("\0").filter((field) => field.startsWith("worktree ")).map((field) => field.slice("worktree ".length));
+	}
 
 	async #revParse(where: Where, rev: string): Promise<string | null> {
 		const out = await this.#run(where, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`], { ok: [0, 1] });

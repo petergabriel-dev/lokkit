@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -404,6 +404,98 @@ test("removeWorktree and deleteBranch discard a Build, and a merged branch goes 
 	await assert.rejects(fx.git.addWorktree(fx.project, join(fx.root, "x"), "lokkit/b-1", "main"), /expected a full commit id/);
 });
 
+/** A scratch worktree made in staging, as Lokkit makes one (ADR-0017), and the final path beside it. */
+async function staged(fx: Awaited<ReturnType<typeof ready>>, name = "s-1") {
+	const sha = await fx.raw(fx.project, "rev-parse", "HEAD");
+	mkdirSync(join(fx.root, "worktrees", "staging"), { recursive: true });
+	const from = join(fx.root, "worktrees", "staging", name);
+	const to = join(fx.root, "worktrees", name);
+	const tree = await fx.git.addDetached(fx.project, from, sha);
+	return { sha, from, to, tree };
+}
+
+/** The bytes, inode and change time of a worktree's `.git` file: equal only if nothing wrote it. */
+function dotGit(dir: string) {
+	const stat = lstatSync(join(dir, ".git"));
+	return { text: readFileSync(join(dir, ".git"), "utf8"), ino: stat.ino, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
+}
+
+test("invariant 4: addDetached makes a worktree at the commit with no branch, and the main checkout is unchanged", async (t) => {
+	const fx = await ready(t);
+	const before = await snapshot(fx, fx.project);
+	const branches = await fx.raw(fx.project, "branch", "--list");
+	const { sha, from, tree } = await staged(fx);
+	assert.equal(tree.worktree, from);
+	assert.equal(await fx.git.head(tree), sha);
+	assert.equal(await fx.git.branch(tree), null, "detached");
+	assert.equal(await fx.raw(fx.project, "branch", "--list"), branches, "no branch made");
+	assert.deepEqual(await snapshot(fx, fx.project), before);
+	assert.equal(readFileSync(join(from, "a.txt"), "utf8"), "one\n");
+	await assert.rejects(fx.git.addDetached(fx.project, "relative/path", sha), /must be absolute/);
+	await assert.rejects(fx.git.addDetached(fx.project, join(fx.root, "x"), "HEAD"), /expected a full commit id/);
+});
+
+test("invariant 2: moveWorktree moves a worktree to a free path and writes nothing inside it", async (t) => {
+	const fx = await ready(t);
+	// The user's own config asks for relative links; Lokkit's calls still make absolute ones.
+	writeFileSync(join(fx.home, ".gitconfig"), readFileSync(join(fx.home, ".gitconfig"), "utf8") + "[worktree]\n\tuseRelativePaths = true\n");
+	const { sha, from, to, tree } = await staged(fx);
+	const before = dotGit(from);
+	assert.ok(before.text.startsWith(`gitdir: ${join(fx.project, ".git", "worktrees")}`), before.text);
+
+	const moved = await fx.git.moveWorktree(fx.project, from, to);
+	assert.deepEqual(moved, { worktree: to, gitDir: tree.gitDir });
+	assert.ok(!existsSync(from));
+	assert.deepEqual(dotGit(to), before, "the .git file wasn't written: same bytes, inode and times");
+	const listed = (await fx.raw(fx.project, "worktree", "list", "--porcelain")).split("\n").filter((line) => line.startsWith("worktree "));
+	assert.deepEqual(listed, [`worktree ${fx.project}`, `worktree ${to}`]);
+	assert.equal(await fx.git.head(moved), sha);
+	assert.equal(await fx.raw(to, "status", "--porcelain"), "", "git works in the moved worktree");
+
+	await fx.git.removeWorktree(fx.project, to);
+	assert.ok(!existsSync(to));
+	assert.equal(await fx.raw(fx.project, "worktree", "list", "--porcelain"), `worktree ${fx.project}\nHEAD ${sha}\nbranch refs/heads/main`);
+});
+
+test("invariant 2: moveWorktree refuses a final path that holds a folder, a file or a link, and staging stays whole", async (t) => {
+	const fx = await ready(t);
+	const elsewhere = join(fx.root, "elsewhere");
+	mkdirSync(elsewhere);
+	const plant: Record<string, (to: string) => void> = {
+		"an empty folder": (to) => mkdirSync(to),
+		"a folder with files": (to) => { mkdirSync(to); writeFileSync(join(to, ".git"), "gitdir: /nowhere\n"); },
+		"a file": (to) => writeFileSync(to, "x"),
+		"a link to a folder": (to) => symlinkSync(elsewhere, to),
+		"a dangling link": (to) => symlinkSync(join(fx.root, "missing"), to),
+	};
+	let n = 0;
+	for (const [what, make] of Object.entries(plant)) {
+		const { from, to, tree } = await staged(fx, `s-${++n}`);
+		make(to);
+		const before = dotGit(from);
+		await assert.rejects(fx.git.moveWorktree(fx.project, from, to), /something is already there/, what);
+		assert.deepEqual(dotGit(from), before, `${what}: staging is untouched`);
+		assert.equal(await fx.git.head(tree), await fx.raw(fx.project, "rev-parse", "HEAD"), `${what}: staging still works`);
+		assert.ok((await fx.raw(fx.project, "worktree", "list", "--porcelain")).includes(`worktree ${from}\n`), `${what}: git still lists staging`);
+	}
+	assert.deepEqual(readdirSync(elsewhere), [], "nothing was written through the link");
+});
+
+test("moveWorktree refuses odd paths, and a worktree whose links aren't Lokkit's absolute ones", async (t) => {
+	const fx = await ready(t);
+	const { from, to } = await staged(fx);
+	await assert.rejects(fx.git.moveWorktree(fx.project, from, "relative/path"), /absolute and plain/);
+	await assert.rejects(fx.git.moveWorktree(fx.project, from, `${to}/`), /absolute and plain/);
+	await assert.rejects(fx.git.moveWorktree(fx.project, from, `${to}/../s-1`), /absolute and plain/);
+	await assert.rejects(fx.git.moveWorktree(fx.project, from, from), /onto itself/);
+
+	// Made by plain git with relative links: git would have to rewrite its .git file, so Lokkit won't move it.
+	const relative = join(fx.root, "worktrees", "staging", "s-rel");
+	await fx.raw(fx.project, "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", "--detach", relative);
+	await assert.rejects(fx.git.moveWorktree(fx.project, relative, join(fx.root, "worktrees", "s-rel")), /isn't a worktree Lokkit can move/);
+	assert.ok(existsSync(join(relative, ".git")) && !existsSync(join(fx.root, "worktrees", "s-rel")));
+});
+
 test("every call has a time limit and an output cap; a long diff is cut and marked", async (t) => {
 	const fx = await ready(t);
 	const tree = await fx.build();
@@ -426,7 +518,9 @@ test("git.ts is the app's only way to run git: no shell, no synchronous call, no
 	assert.ok(!/from "electron"/.test(source));
 	assert.ok(!/execSync|execFileSync|spawnSync|shell:\s*true|\bexec\(/.test(source));
 	assert.equal(source.match(/execFile\(/g)?.length, 1, "one wrapper");
-	for (const flag of ["core.hooksPath=/dev/null", "core.fsmonitor=false", "--no-ext-diff", "--no-textconv", "--no-verify", "--no-gpg-sign", "--allow-empty", "GIT_TERMINAL_PROMPT"]) assert.ok(source.includes(flag), flag);
+	// git worktree move rewrites the moved worktree's .git file, which an agent may have made a link.
+	assert.ok(!/"worktree",\s*"move"/.test(source), "no git worktree move");
+	for (const flag of ["core.hooksPath=/dev/null", "core.fsmonitor=false", "worktree.useRelativePaths=false", "--no-ext-diff", "--no-textconv", "--no-verify", "--no-gpg-sign", "--allow-empty", "GIT_TERMINAL_PROMPT"]) assert.ok(source.includes(flag), flag);
 	// Nothing else under src/app, and nothing in src/docs, starts git.
 	for (const dir of [join(here, ".."), join(here, "../../docs")]) {
 		for (const file of readdirSync(dir, { recursive: true }).map(String)) {

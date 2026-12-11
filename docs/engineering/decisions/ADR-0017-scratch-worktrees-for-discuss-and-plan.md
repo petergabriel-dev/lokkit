@@ -21,7 +21,8 @@ Points marked "user" are the user's decisions in the M4b discussion. Points mark
   - Folders are made with mode 0700. Only the final path appears in a session's launch.
 - **Prepared where no agent can write** (assistant, found while planning on 2026-12-11; accepted with the plan).
   - The final path is in the session's writable limits from launch, so the agent could change files there before or during setup. The setup command runs outside any agent sandbox, so running it there would run files the agent chose.
-  - Lokkit therefore makes the worktree in the staging folder with `git worktree add --detach` at HEAD, runs the project's setup command there ([ADR-0004](ADR-0004-builds-run-in-their-own-worktree.md); at most 10 minutes; `LOKKIT_WORKTREE` names the staging folder), and only then moves it to the final path with one `git worktree move`.
+  - Lokkit therefore makes the worktree in the staging folder with `git worktree add --detach` at HEAD, runs the project's setup command there ([ADR-0004](ADR-0004-builds-run-in-their-own-worktree.md); at most 10 minutes; `LOKKIT_WORKTREE` names the staging folder), and only then moves it to the final path.
+  - **The move is Lokkit's own, never `git worktree move`** (user, 2026-12-11, M4b task 8). After its rename, git rewrites the worktree's `.git` file in place, at the final path, where the agent can write. A link swapped in for that file made Lokkit's git, which runs outside every sandbox, overwrite the link's target in 30 of 30 tries. So Lokkit refuses a final path that holds anything, renames the staging folder onto it in one step, which never follows a link there, replaces git's record of the worktree's place in the project's `.git/worktrees/<id>/gitdir`, and checks that git lists the worktree at the final path. Every call sets `worktree.useRelativePaths=false`, so the worktree's `.git` file holds an absolute path that no move changes.
   - After the move Lokkit never writes into the scratch worktree and runs nothing from it.
 - **The tool never blocks** (assistant default). A tool call has 60 seconds (`src/mcp/server.ts`), and setup can take 10 minutes. `scratch` answers within 2 seconds with `preparing`, `ready` (with the path and the commit) or `failed` (with the reason). While it's preparing, the agent calls again.
 - **A failed or slow setup command still gives a scratch worktree** (assistant default). The answer carries the warning and the output's tail.
@@ -48,7 +49,7 @@ Milestones are in the [roadmap](../../roadmap.md). The probes run in the M4b pla
 - Both CLIs honour a writable path that doesn't exist at launch. → M4b
 - Claude Code runs `cd <scratch> && …` in Discuss and Plan without a prompt. → M4b
 - In a scratch session, writes inside the scratch folder succeed, and writes to the project, a sibling scratch folder, the staging folder and the home folder are denied, in both CLIs, on start and on a resume in Plan. → M4b
-- `git worktree move` writes nothing inside the moved worktree. → M4b, unit test
+- ~~`git worktree move` writes nothing inside the moved worktree.~~ False on git 2.51.1 (M4b task 8); replaced by Lokkit's own move, whose unit test checks the worktree's `.git` file keeps its bytes, inode and times.
 - Row 42: a planner runs the project's tests in its scratch worktree and the project stays unchanged. → M4b, live check
 
 ## Why
