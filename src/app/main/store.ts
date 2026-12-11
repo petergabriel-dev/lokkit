@@ -129,6 +129,14 @@ export interface ProjectState {
 /** A plan's task with where its Build stands on it. */
 export type TrackerTask = PlanTask & { done: boolean; commit?: string };
 
+/** A saved plan with its text, as read and checked against its hash (invariant 9). */
+export interface PlanDetail {
+	plan: PlanRecord;
+	text: string;
+	tasks: PlanTask[];
+	warnings: string[];
+}
+
 export interface Tracker {
 	build: BuildRecord;
 	plan: PlanRecord;
@@ -245,7 +253,7 @@ export class Store {
 	}
 
 	/** A plan, its text and the tasks and warnings in it. The text must still match its hash. */
-	getPlan(project: string, id: string): { plan: PlanRecord; text: string; tasks: PlanTask[]; warnings: string[] } {
+	getPlan(project: string, id: string): PlanDetail {
 		const state = this.#read(project);
 		const plan = find(state, id);
 		let text: string;
@@ -418,13 +426,7 @@ export class Store {
 	 */
 	switchBuildPlan(project: string, buildId: string, revisionId: string): BuildRecord {
 		return this.#change(project, buildId, (build, state) => {
-			const change = waitingChange(build);
-			if (change.revision === undefined || change.revision !== revisionId) throw new StoreError("That isn't the revision waiting for this Build. Look at the Build again.");
-			const revision = find(state, revisionId);
-			if (revision.status !== "draft") throw new StoreError(`Plan ${revision.id} is ${revision.status}; only a draft can replace a Build's plan.`);
-			if (revision.taskCount < 1) throw new StoreError(`Plan ${revision.id} has no tasks.`);
-			const problems = this.#carryOverProblems(project, state, build, this.getPlan(project, revision.id).tasks);
-			if (problems.length) throw new StoreError(`Plan ${revision.id} can't replace Build ${build.id}'s plan: it must start with the Build's finished tasks, unchanged and in order.`, problems);
+			const { revision } = this.#revision(project, state, build, revisionId);
 			const old = state.plans.find((p) => p.id === build.plan);
 			if (old) Object.assign(old, { status: "cleared", replacedBy: revision.id });
 			revision.status = "active";
@@ -433,6 +435,30 @@ export class Store {
 			delete build.planChange;
 			delete build.needsUser;
 		});
+	}
+
+	/**
+	 * Reads only: the Build's plan and the revision waiting to replace it, with both task lists, or the
+	 * reason the switch would be refused. The switch checks the same things again.
+	 */
+	revisionFor(project: string, buildId: string, revisionId: string): { from: PlanDetail; to: PlanDetail; tracker: Tracker } {
+		const state = this.#read(project);
+		const build = active(findBuild(state, buildId));
+		this.#revision(project, state, build, revisionId);
+		return { from: this.getPlan(project, build.plan), to: this.getPlan(project, revisionId), tracker: this.#tracker(project, state, build.id) };
+	}
+
+	/** The revision linked to the Build's waiting change, checked against the carry-over rule; throws when it can't replace the Build's plan. */
+	#revision(project: string, state: ProjectState, build: BuildRecord, revisionId: string): { revision: PlanRecord } {
+		const change = waitingChange(build);
+		if (change.revision === undefined) throw new StoreError("The planner hasn't saved a revision for this Build yet.");
+		if (change.revision !== revisionId) throw new StoreError("That isn't the revision waiting for this Build. Look at the Build again.");
+		const revision = find(state, revisionId);
+		if (revision.status !== "draft") throw new StoreError(`Plan ${revision.id} is ${revision.status}; only a draft can replace a Build's plan.`);
+		if (revision.taskCount < 1) throw new StoreError(`Plan ${revision.id} has no tasks.`);
+		const problems = this.#carryOverProblems(project, state, build, this.getPlan(project, revision.id).tasks);
+		if (problems.length) throw new StoreError(`Plan ${revision.id} can't replace Build ${build.id}'s plan: it must start with the Build's finished tasks, unchanged and in order.`, problems);
+		return { revision };
 	}
 
 	/** Each of the Build's finished tasks that `tasks` doesn't keep, as lines for the agent or the user. */

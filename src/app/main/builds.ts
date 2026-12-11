@@ -14,6 +14,10 @@
 // task is done, and Lokkit commits the worktree on the Build's own branch and ticks the task. One
 // signal at a time per Build, the tracker's next task only, and only while the branch is where
 // Lokkit left it.
+//
+// A Build's agent can propose a change to its plan (M4b; ADR-0018); while one waits, the done signals
+// are refused. A planner saves the revision. Only the main process switches the Build to it, after
+// the user confirms what the preflight shows (invariant 1).
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { access, mkdir, realpath } from "node:fs/promises";
@@ -22,7 +26,8 @@ import { check as checkDocs, DocsWriteError, update as updateDocs, type Finding 
 import { DOCS_DIR } from "../../docs/format.ts";
 import { GitError, type BuildTree, type Git } from "./git.ts";
 import { BUILD_ID, checkWorktree, childEnv, pickBin, type Cli, type StoreResult } from "./policy.ts";
-import { MAX_SUMMARY, projectKey, type BuildRecord, type Store, type ThreadRecord, type Tracker } from "./store.ts";
+import type { PlanTask } from "./plans.ts";
+import { MAX_SUMMARY, PLAN_CHANGE_WAITING, projectKey, type BuildRecord, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
 export const SETUP_TIMEOUT_MS = 10 * 60_000;
 /** How much of the setup command's output is kept: its last 4 KiB. */
@@ -123,6 +128,27 @@ export interface MergePreflight {
 }
 
 /** What a changes_done signal gives back: the follow-up commit, or none when nothing had changed. */
+/** The most task titles a revision's preflight names in each list; the counts are always whole. */
+export const MAX_PREFLIGHT_NAMES = 20;
+
+export interface TaskNames {
+	count: number;
+	/** At most MAX_PREFLIGHT_NAMES, in plan order. */
+	titles: string[];
+}
+
+/** What the user approves when a revision replaces a Build's plan: both plans, and the tasks kept, added and removed. */
+export interface RevisionPreflight {
+	buildId: string;
+	from: { id: string; title: string };
+	to: { id: string; title: string };
+	/** Finished tasks: they carry over with their commits. */
+	done: number;
+	kept: TaskNames;
+	added: TaskNames;
+	removed: TaskNames;
+}
+
 export interface ChangesDone {
 	committed: boolean;
 	commit?: string;
@@ -382,6 +408,7 @@ export class Builds {
 				if (already()) return result(already()!, true);
 				const { build } = tracker;
 				if (build.status !== "active") throw new Error(`Build ${build.id} is ${build.status}; there's nothing left to do in it.`);
+				if (build.planChange) throw new Error(PLAN_CHANGE_WAITING);
 				const tree = await this.#tree(project, build);
 				// A commit Lokkit made but didn't get to record is recorded first, so it's never made twice.
 				tracker = await this.#repair(project, tracker, tree);
@@ -414,6 +441,7 @@ export class Builds {
 				let tracker = store.tracker(project, buildId);
 				const { build } = tracker;
 				if (build.status !== "active") throw new Error(`Build ${build.id} is ${build.status}; there's nothing left to do in it.`);
+				if (build.planChange) throw new Error(PLAN_CHANGE_WAITING);
 				const tree = await this.#tree(project, build);
 				tracker = await this.#repair(project, tracker, tree);
 				if (tracker.next) throw new Error(`This Build isn't finished, so there are no review changes to signal. The current task is ${tracker.next.id}: ${tracker.next.title}. Signal it with task_done.`);
@@ -454,6 +482,85 @@ export class Builds {
 		} catch (error) {
 			return refusal(error);
 		}
+	}
+
+	// ── Plan changes: the Build's agent proposes, a planner revises, the user decides (ADR-0018) ──
+
+	/**
+	 * The Build's agent says its plan is wrong, with a reason and what should change. Taken only from
+	 * an active Build with no change waiting. In the Build's queue, so it never lands between a
+	 * commit and its tick. Nothing in the Build changes until the user approves a revision.
+	 */
+	proposePlanChange(project: string, buildId: string, reason: string, proposal: string): Promise<StoreResult<{ build: BuildRecord }>> {
+		return this.#serial(project, buildId, async () => {
+			try {
+				return { ok: true, build: this.#o.store.setPlanChange(project, buildId, reason, proposal) };
+			} catch (error) {
+				return refusal(error);
+			}
+		});
+	}
+
+	/** The planner was reopened with the proposal; `error` records why it couldn't be. */
+	planChangeDelivered(project: string, buildId: string, error?: string): StoreResult<{ build: BuildRecord }> {
+		try {
+			return { ok: true, build: this.#o.store.markPlanChangeDelivered(project, buildId, error) };
+		} catch (failure) {
+			return refusal(failure);
+		}
+	}
+
+	/** The user dismissed the proposal: the Build carries on with its plan. */
+	dismissPlanChange(project: string, buildId: string): Promise<StoreResult<{ build: BuildRecord }>> {
+		return this.#serial(project, buildId, async () => {
+			try {
+				if (!this.#o.store.snapshot(project).builds.find((b) => b.id === buildId)?.planChange) throw new Error(`Build ${buildId} has no plan change waiting.`);
+				return { ok: true, build: this.#o.store.clearPlanChange(project, buildId) };
+			} catch (error) {
+				return refusal(error);
+			}
+		});
+	}
+
+	/** What switching the Build to the revision would do, for the user's confirmation, or why it's refused. Changes nothing. */
+	revisionPreflight(project: string, buildId: string, revisionId: string): StoreResult<{ preflight: RevisionPreflight }> {
+		try {
+			const { from, to, tracker } = this.#o.store.revisionFor(project, buildId, revisionId);
+			const ids = (tasks: readonly PlanTask[]) => new Set(tasks.map((task) => task.id));
+			const before = ids(from.tasks);
+			const after = ids(to.tasks);
+			return {
+				ok: true,
+				preflight: {
+					buildId: tracker.build.id, from: { id: from.plan.id, title: from.plan.title }, to: { id: to.plan.id, title: to.plan.title },
+					done: tracker.tasks.filter((task) => task.done).length,
+					kept: names(to.tasks.filter((task) => before.has(task.id))), added: names(to.tasks.filter((task) => !before.has(task.id))),
+					removed: names(from.tasks.filter((task) => !after.has(task.id))),
+				},
+			};
+		} catch (error) {
+			return refusal(error);
+		}
+	}
+
+	/**
+	 * Switches the Build to the revision the user approved, in the Build's own queue. The preflight
+	 * runs again first: a refusal, or one that differs from `approved` (what the user saw), changes
+	 * nothing. Only the main process calls this, after the user's confirmation (invariant 1).
+	 */
+	switchPlan(project: string, buildId: string, revisionId: string, approved?: RevisionPreflight): Promise<StoreResult<{ build: BuildRecord; preflight: RevisionPreflight }>> {
+		return this.#serial(project, buildId, async () => {
+			const checked = this.revisionPreflight(project, buildId, revisionId);
+			if (!checked.ok) return checked;
+			if (approved !== undefined && JSON.stringify(approved) !== JSON.stringify(checked.preflight)) {
+				return { ok: false, error: "The revision or the Build changed after you looked at it, so nothing was switched. Look at the revision again." };
+			}
+			try {
+				return { ok: true, build: this.#o.store.switchBuildPlan(project, buildId, revisionId), preflight: checked.preflight };
+			} catch (error) {
+				return refusal(error);
+			}
+		});
 	}
 
 	/** One piece of work at a time per Build, in the order asked. */
@@ -607,8 +714,13 @@ function lastRecorded(build: BuildRecord): string {
 
 function notReady(tracker: Tracker): string {
 	if (tracker.build.status !== "active") return `Build ${tracker.build.id} is ${tracker.build.status}.`;
+	if (tracker.build.planChange) return PLAN_CHANGE_WAITING;
 	if (tracker.next) return `The Build isn't finished: its next task is "${tracker.next.title}".`;
 	return "The Build has a change request its agent hasn't finished.";
+}
+
+function names(tasks: readonly PlanTask[]): TaskNames {
+	return { count: tasks.length, titles: tasks.slice(0, MAX_PREFLIGHT_NAMES).map((task) => task.title) };
 }
 
 function conflictText(base: string): string {

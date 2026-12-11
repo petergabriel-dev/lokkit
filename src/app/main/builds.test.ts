@@ -7,10 +7,10 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { applyInit, planInit } from "../../docs/docs.ts";
-import { ALL_DONE, Builds, SETUP_TAIL_BYTES } from "./builds.ts";
+import { ALL_DONE, Builds, MAX_PREFLIGHT_NAMES, SETUP_TAIL_BYTES } from "./builds.ts";
 import { DIFF_CAP, Git } from "./git.ts";
 import { worktreesRoot } from "./policy.ts";
-import { projectKey, Store } from "./store.ts";
+import { PLAN_CHANGE_WAITING, projectKey, Store } from "./store.ts";
 
 const run = promisify(execFile);
 const THREAD = "11111111-1111-4111-8111-111111111111";
@@ -387,7 +387,7 @@ test("invariant 1: builds.ts has no Electron, deletes nothing itself, and no MCP
 	assert.ok(!/execSync|execFileSync|spawnSync|shell:\s*true/.test(source));
 	assert.ok(!/\brm(Sync)?\(|\brmdir|\bunlink/.test(source), "worktrees are removed through git only");
 	for (const file of ["tools.ts", "channel.ts"]) {
-		assert.ok(!/\.(start|discard|preflight|merge|mergePreflight|requestChanges|review|finishMerge|createBuild|discardBuild)\(|new Builds\(/.test(readFileSync(join(here, file), "utf8")), `${file} reaches a Build's start, merge or discard`);
+		assert.ok(!/\.(start|discard|preflight|merge|mergePreflight|requestChanges|review|finishMerge|createBuild|discardBuild|switchPlan|switchBuildPlan|dismissPlanChange|clearPlanChange|planChangeDelivered|markPlanChangeDelivered)\(|new Builds\(/.test(readFileSync(join(here, file), "utf8")), `${file} reaches a Build's start, merge, discard or plan switch`);
 	}
 	// Invariant 4: one call merges into the base branch, and one commits on it afterwards, both inside Builds.merge.
 	assert.equal(source.match(/git\.merge\(/g)?.length, 1);
@@ -1023,4 +1023,132 @@ test("the post-merge docs commit touches only generated files", async (t) => {
 	const done = await plain.builds.merge(plain.project, plain.build.id, plain.b);
 	assert.ok(done.ok);
 	assert.equal(await plain.raw(plain.project, "rev-parse", "HEAD"), done.commit);
+});
+
+// ── Plan changes (ADR-0018) ──
+
+const revised = (...tasks: string[]) => `# Plan revised\n\n## Section 1 — Non-Functional Requirements\nx\n## Section 2 — Success Metrics\nx\n## Section 3 — Risks and Assumptions\nx\n## Section 4 — Tasks\n${tasks.map((title) => `- [ ] ${title}`).join("\n")}\n## Section 5 — Definition of Done\nx\n`;
+
+/** A Build with its first task committed and a plan change proposed. */
+async function proposing(t: TestContext) {
+	const fx = await building(t);
+	assert.ok((await fx.builds.taskDone(fx.project, fx.build.id, fx.first.id)).ok);
+	const proposed = await fx.builds.proposePlanChange(fx.project, fx.build.id, "The second task can't be done as written.", "Split it in two.");
+	assert.ok(proposed.ok, JSON.stringify(proposed));
+	return fx;
+}
+
+test("a proposal is taken only from an active Build with none waiting, and done signals wait for the user's decision", async (t) => {
+	const fx = await proposing(t);
+	const { builds, project, build, second, wt } = fx;
+	assert.deepEqual(fx.store.snapshot(project).builds[0]!.planChange, { reason: "The second task can't be done as written.", proposal: "Split it in two.", at: "2026-12-11T12:00:00.000Z" });
+	await refused(builds.proposePlanChange(project, build.id, "Again.", "Again."), new RegExp(PLAN_CHANGE_WAITING));
+	await refused(builds.proposePlanChange(project, build.id, "", "x"), /A reason is one line/);
+
+	writeFileSync(join(wt, "more.ts"), "export {};\n");
+	const commits = (await fx.log()).length;
+	for (const signal of [builds.taskDone(project, build.id, second.id), builds.changesDone(project, build.id)]) {
+		const answer = await signal;
+		assert.deepEqual(answer, { ok: false, error: PLAN_CHANGE_WAITING });
+	}
+	assert.equal((await fx.log()).length, commits, "nothing committed");
+	assert.match(await fx.raw(wt, "status", "--porcelain"), /more\.ts/);
+	// A repeat of a task already committed still gives its commit back.
+	assert.equal((await builds.taskDone(project, build.id, fx.first.id)).ok, true);
+	await refused(builds.requestChanges(project, build.id, "x"), new RegExp(PLAN_CHANGE_WAITING));
+
+	// Delivered, or not: recorded on the change.
+	assert.equal(builds.planChangeDelivered(project, build.id, "The planner's conversation is gone.").ok, true);
+	assert.equal(fx.store.snapshot(project).builds[0]!.planChange!.error, "The planner's conversation is gone.");
+	assert.ok(builds.planChangeDelivered(project, build.id).ok);
+	assert.equal(fx.store.snapshot(project).builds[0]!.planChange!.error, undefined);
+
+	// Dismissed: the Build carries on with its plan.
+	assert.ok((await builds.dismissPlanChange(project, build.id)).ok);
+	await refused(builds.dismissPlanChange(project, build.id), /no plan change waiting/);
+	assert.equal(builds.planChangeDelivered(project, build.id).ok, false);
+	const done = await builds.taskDone(project, build.id, second.id);
+	assert.ok(done.ok && done.ready);
+
+	assert.ok((await builds.discard(project, build.id)).ok);
+	await refused(builds.proposePlanChange(project, build.id, "Late.", "Late."), /is discarded/);
+});
+
+test("the revision preflight names the tasks kept, added and removed, at most 20 each, or the refusal", async (t) => {
+	const fx = await proposing(t);
+	const { builds, project, build, saved } = fx;
+	const preflight = (id: string) => builds.revisionPreflight(project, build.id, id);
+	assert.match((preflight(saved.id) as { error: string }).error, /hasn't saved a revision/);
+	// A revision that drops the finished task is never saved, so it can't be offered.
+	assert.throws(() => fx.store.savePlan(project, THREAD, revised("then more", "another"), saved.id), /must start with the Build's finished tasks/);
+
+	const added = Array.from({ length: 25 }, (_, i) => `new task ${i + 1}`);
+	const revision = fx.store.savePlan(project, THREAD, revised("do it", ...added), saved.id).plan;
+	const answer = preflight(revision.id);
+	assert.ok(answer.ok, JSON.stringify(answer));
+	assert.deepEqual(answer.preflight, {
+		buildId: build.id, from: { id: saved.id, title: "Plan do it" }, to: { id: revision.id, title: "Plan revised" }, done: 1,
+		kept: { count: 1, titles: ["do it"] }, added: { count: 25, titles: added.slice(0, MAX_PREFLIGHT_NAMES) }, removed: { count: 1, titles: ["then more"] },
+	});
+	assert.match((preflight(saved.id) as { error: string }).error, /isn't the revision waiting/);
+	assert.match((builds.revisionPreflight(project, "b-999999999999", revision.id) as { error: string }).error, /no Build/);
+	assert.equal(fx.store.snapshot(project).builds[0]!.plan, saved.id, "a preflight changes nothing");
+});
+
+test("switchPlan runs in the Build's queue, and changes nothing when the preflight refuses or differs from what the user saw", async (t) => {
+	const fx = await proposing(t);
+	const { builds, project, build, saved, first } = fx;
+	const revision = fx.store.savePlan(project, THREAD, revised("do it", "split one", "split two"), saved.id).plan;
+	const seen = builds.revisionPreflight(project, build.id, revision.id);
+	assert.ok(seen.ok);
+	const before = JSON.stringify(fx.store.snapshot(project));
+
+	await refused(builds.switchPlan(project, build.id, saved.id), /isn't the revision waiting/);
+	await refused(builds.switchPlan(project, build.id, revision.id, { ...seen.preflight, added: { count: 1, titles: ["split one"] } }), /changed after you looked at it/);
+	assert.equal(JSON.stringify(fx.store.snapshot(project)), before, "refusals change nothing");
+
+	// Queued behind a dismissal asked first, the switch finds no change waiting.
+	const [dismissed, late] = await Promise.all([builds.dismissPlanChange(project, build.id), builds.switchPlan(project, build.id, revision.id, seen.preflight)]);
+	assert.ok(dismissed.ok);
+	assert.match((late as { error: string }).error, /no plan change waiting/);
+	assert.equal(fx.store.snapshot(project).builds[0]!.plan, saved.id);
+
+	// Proposed again, and the same revision saved again: it's linked, and the switch goes through.
+	assert.ok((await builds.proposePlanChange(project, build.id, "Still wrong.", "Split it.")).ok);
+	const again = fx.store.savePlan(project, THREAD, revised("do it", "split one", "split two"), saved.id);
+	assert.equal(again.saved, false, "the same text is the same plan");
+	const relinked = fx.store.savePlan(project, THREAD, revised("do it", "split one", "split two", "check"), saved.id).plan;
+	const ok = builds.revisionPreflight(project, build.id, relinked.id);
+	assert.ok(ok.ok);
+	const switched = await builds.switchPlan(project, build.id, relinked.id, ok.preflight);
+	assert.ok(switched.ok, JSON.stringify(switched));
+	assert.equal(switched.build.plan, relinked.id);
+	const tracker = fx.store.tracker(project, build.id);
+	assert.deepEqual(tracker.tasks.map((task) => [task.title, task.done]), [["do it", true], ["split one", false], ["split two", false], ["check", false]]);
+	assert.equal(tracker.tasks[0]!.id, first.id);
+	const next = await builds.taskDone(project, build.id, tracker.next!.id);
+	assert.ok(next.ok, JSON.stringify(next));
+	assert.equal(next.next!.title, "split two");
+	assert.equal(fx.store.snapshot(project).plans.find((p) => p.id === saved.id)!.status, "cleared");
+});
+
+test("invariant 1: builds.ts's switch is reachable only from the confirmed action", () => {
+	const here = fileURLToPath(new URL(".", import.meta.url));
+	const sources = readdirSync(here).filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"));
+	// The store's switch is reached through Builds only; Builds' switch from the confirmed action only.
+	assert.deepEqual(sources.filter((name) => /\.switchBuildPlan\(/.test(readFileSync(join(here, name), "utf8"))), ["builds.ts"]);
+	const callers = sources.filter((name) => /\.switchPlan\(/.test(readFileSync(join(here, name), "utf8")));
+	assert.ok(callers.every((name) => name === "actions.ts"), `switchPlan is called from ${callers.join(", ")}`);
+	if (callers.length) {
+		const actions = readFileSync(join(here, "actions.ts"), "utf8");
+		const call = actions.indexOf("builds.switchPlan(");
+		assert.equal(actions.split("builds.switchPlan(").length, 2, "once");
+		assert.ok(actions.lastIndexOf("if (!await confirm(", call) > 0, "after the user's confirmation");
+	}
+	// No agent's tool reaches it, nor the dismissal or delivery, anywhere in the MCP server either.
+	for (const dir of [here, join(here, "../../mcp")]) {
+		for (const name of readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && /tools|channel|server/.test(f))) {
+			assert.doesNotMatch(readFileSync(join(dir, name), "utf8"), /switchPlan|switchBuildPlan|dismissPlanChange|clearPlanChange|planChangeDelivered|revisionPreflight/, name);
+		}
+	}
 });
