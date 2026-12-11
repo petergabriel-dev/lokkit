@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { applyInit, planInit } from "../../docs/docs.ts";
+import { applyInit, check as checkDocs, planInit } from "../../docs/docs.ts";
 import { ALL_DONE, Builds, MAX_PREFLIGHT_NAMES, SETUP_TAIL_BYTES } from "./builds.ts";
 import { DIFF_CAP, Git } from "./git.ts";
 import { worktreesRoot } from "./policy.ts";
@@ -758,7 +758,7 @@ test("review shows the branch as it is: commits with files and diffs, what's unc
 	const { review } = result;
 	assert.deepEqual({ ...review, commits: [] }, {
 		head: change.commit, title: "Plan do it", baseBranch: "main", branch: build.branch, baseMoved: false, commits: [], uncommitted: [], leftOut: [],
-		docs: { errors: [], warnings: [] }, setup: { exit: 1, timedOut: false, tail: "npm ERR!" }, merge: { kind: "ff" },
+		docs: { errors: [], warnings: [] }, setup: { exit: 1, timedOut: false, tail: "npm ERR!" }, merge: { kind: "ff", regenerate: false, duplicateAdrs: [] },
 	});
 	assert.deepEqual(review.commits.map(({ sha, title, kind, files, truncated }) => ({ sha, title, kind, files, truncated })), [
 		{ sha: fx.a, title: "do it", kind: "task", files: [{ status: "A", path: "one.txt" }], truncated: false },
@@ -809,7 +809,7 @@ test("the diff cap marks truncated", async (t) => {
 	assert.deepEqual([big!.truncated, big!.diff, big!.files], [true, "", [{ status: "A", path: "big.txt" }]], "past the review's whole cap, the diff is left out and the files still listed");
 	assert.equal(small!.truncated, false);
 	assert.match(small!.diff, /^\+small$/m);
-	assert.deepEqual(result.review.merge, { kind: "ff" });
+	assert.deepEqual(result.review.merge, { kind: "ff", regenerate: false, duplicateAdrs: [] });
 
 	// With room in the review, git's own cap cuts the one diff and marks it.
 	const roomy = await building(t);
@@ -955,7 +955,7 @@ test("invariant 4: fast-forward and merge-commit results", async (t) => {
 	mkdirSync(join(ff.wt, ".claude"));
 	writeFileSync(join(ff.wt, ".claude", "settings.json"), "{}\n");
 	const pre = await ff.builds.mergePreflight(ff.project, ff.build.id, ff.b);
-	assert.deepEqual(pre, { ok: true, preflight: { title: "Plan do it", baseBranch: "main", commits: 2, kind: "ff", head: ff.b } });
+	assert.deepEqual(pre, { ok: true, preflight: { title: "Plan do it", baseBranch: "main", commits: 2, kind: "ff", head: ff.b, regenerate: false, duplicateAdrs: [] } });
 	assert.equal(await ff.raw(ff.project, "rev-parse", "main"), ff.build.baseSha, "the preflight merges nothing");
 	const merged = await ff.builds.merge(ff.project, ff.build.id, ff.b);
 	assert.ok(merged.ok, JSON.stringify(merged));
@@ -983,7 +983,7 @@ test("invariant 4: fast-forward and merge-commit results", async (t) => {
 	const moved = await mc.raw(mc.project, "rev-parse", "HEAD");
 	const seen = await mc.builds.review(mc.project, mc.build.id);
 	assert.ok(seen.ok);
-	assert.deepEqual([seen.review.baseMoved, seen.review.merge], [true, { kind: "merge" }]);
+	assert.deepEqual([seen.review.baseMoved, seen.review.merge], [true, { kind: "merge", regenerate: false, duplicateAdrs: [] }]);
 	const preMerge = await mc.builds.mergePreflight(mc.project, mc.build.id, mc.b);
 	assert.ok(preMerge.ok);
 	assert.equal(preMerge.preflight.kind, "merge");
@@ -1151,4 +1151,142 @@ test("invariant 1: builds.ts's switch is reachable only from the confirmed actio
 			assert.doesNotMatch(readFileSync(join(dir, name), "utf8"), /switchPlan|switchBuildPlan|dismissPlanChange|clearPlanChange|planChangeDelivered|revisionPreflight/, name);
 		}
 	}
+});
+
+// ── Merging two Builds that each add a decision record (row 56; ADR-0009) ──
+
+const adrText = (id: string, title: string) => `---\nid: ${id}\ntitle: ${title}\nstatus: Active\ndate: 2026-12-11\nreadWhen: testing\n---\n\n# ${id}: ${title}\n`;
+const DECISIONS_DIR = "docs/engineering/decisions";
+
+/**
+ * Two Builds of two plans from the same base, each with both tasks committed. `first` and `second`
+ * write into each Build's worktree before its first task; `later` into the second's before its last.
+ * The first is merged (a fast-forward), so the second's base has moved.
+ */
+async function twoBuilds(t: TestContext, first: (wt: string) => void, second: (wt: string) => void, later?: (wt: string) => void) {
+	const fx = await fixture(t, { docs: true });
+	fx.store.upsertThread(fx.project, { id: OTHER, cli: "codex", mode: "plan", createdAt: "2026-12-11T12:00:00.000Z", lastActiveAt: "2026-12-11T12:00:00.000Z" });
+	const other = fx.store.savePlan(fx.project, OTHER, plan("other")).plan;
+	const made = [];
+	for (const [i, planId] of [fx.saved.id, other.id].entries()) {
+		const started = await fx.builds.start(fx.project, planId);
+		assert.ok(started.ok, JSON.stringify(started));
+		const { build } = started;
+		const [one, two] = fx.store.tracker(fx.project, build.id).tasks;
+		(i === 0 ? first : second)(build.worktree);
+		assert.ok((await fx.builds.taskDone(fx.project, build.id, one!.id)).ok);
+		if (i === 1) later?.(build.worktree);
+		writeFileSync(join(build.worktree, `done-${i}.txt`), "x\n");
+		const done = await fx.builds.taskDone(fx.project, build.id, two!.id);
+		assert.ok(done.ok, JSON.stringify(done));
+		made.push({ build, head: done.commit });
+	}
+	const [a, b] = made as [(typeof made)[number], (typeof made)[number]];
+	const merged = await fx.builds.merge(fx.project, a.build.id, a.head);
+	assert.ok(merged.ok, JSON.stringify(merged));
+	/** HEAD, the index, the files git sees, a merge in progress, and the index's text. */
+	const checkout = async () => ({
+		head: await fx.raw(fx.project, "rev-parse", "HEAD"),
+		index: await fx.raw(fx.project, "ls-files", "--stage"),
+		status: await fx.raw(fx.project, "status", "--porcelain=v1", "--untracked-files=all"),
+		merging: existsSync(join(fx.project, ".git", "MERGE_HEAD")),
+		text: readFileSync(join(fx.project, DECISIONS_DIR, "README.md"), "utf8"),
+	});
+	return { ...fx, a, b, checkout };
+}
+
+test("two Builds that each add a decision record both merge", async (t) => {
+	const fx = await twoBuilds(t,
+		(wt) => writeFileSync(join(wt, DECISIONS_DIR, "ADR-0001-first.md"), adrText("ADR-0001", "First")),
+		(wt) => writeFileSync(join(wt, DECISIONS_DIR, "ADR-0002-second.md"), adrText("ADR-0002", "Second")));
+	const { builds, project, b } = fx;
+	const index = `${DECISIONS_DIR}/README.md`;
+	assert.deepEqual(await fx.git.mergeCheck(project, "main", b.build.branch), { kind: "conflict", files: [index] }, "git alone would refuse");
+
+	const review = await builds.review(project, b.build.id);
+	assert.ok(review.ok);
+	assert.deepEqual(review.review.merge, { kind: "merge", regenerate: true, duplicateAdrs: [] });
+	const pre = await builds.mergePreflight(project, b.build.id, b.head);
+	assert.ok(pre.ok);
+	assert.deepEqual([pre.preflight.kind, pre.preflight.regenerate], ["merge", true]);
+
+	// A decision file git doesn't track would be read into the rebuilt index: refused until it's gone.
+	writeFileSync(join(project, DECISIONS_DIR, "ADR-0009-draft.md"), adrText("ADR-0009", "Draft"));
+	const stray = await builds.mergePreflight(project, b.build.id, b.head);
+	assert.ok(!stray.ok);
+	assert.match(stray.error, /files git doesn't track/);
+	assert.deepEqual(stray.files, [`${DECISIONS_DIR}/ADR-0009-draft.md`]);
+	rmSync(join(project, DECISIONS_DIR, "ADR-0009-draft.md"));
+
+	const before = await fx.raw(project, "rev-parse", "HEAD");
+	const merged = await builds.merge(project, b.build.id, b.head);
+	assert.ok(merged.ok, JSON.stringify(merged));
+	assert.deepEqual([merged.kind, merged.warnings], ["merge", []]);
+	assert.equal(await fx.raw(project, "log", "-1", "--format=%P", merged.commit), `${before} ${b.head}`);
+	assert.equal(await fx.raw(project, "log", "-1", "--format=%s", merged.commit), "Merge Build: Plan other");
+	// The index lists both records, as the docs module renders it, and nothing is left over.
+	const text = readFileSync(join(project, index), "utf8");
+	assert.match(text, /\| ADR-0001 \| Active \| First \|/);
+	assert.match(text, /\| ADR-0002 \| Active \| Second \|/);
+	assert.doesNotMatch(text, /<<<<<<<|>>>>>>>/);
+	assert.equal(await fx.raw(project, "status", "--porcelain=v1", "--untracked-files=all"), "");
+	assert.deepEqual((await checkDocs(project)).errors, []);
+	assert.equal(await fx.raw(project, "show", `${merged.commit}:${index}`), text.trimEnd(), "the rebuilt index is in the merge commit");
+});
+
+test("the same decision number twice is a warning, not a refusal", async (t) => {
+	const fx = await twoBuilds(t,
+		(wt) => writeFileSync(join(wt, DECISIONS_DIR, "ADR-0001-first.md"), adrText("ADR-0001", "First")),
+		(wt) => writeFileSync(join(wt, DECISIONS_DIR, "ADR-0001-other.md"), adrText("ADR-0001", "Other")));
+	const { builds, project, b } = fx;
+	const pre = await builds.mergePreflight(project, b.build.id, b.head);
+	assert.ok(pre.ok, JSON.stringify(pre));
+	assert.deepEqual([pre.preflight.regenerate, pre.preflight.duplicateAdrs], [true, ["ADR-0001"]]);
+	const merged = await builds.merge(project, b.build.id, b.head);
+	assert.ok(merged.ok, JSON.stringify(merged));
+	assert.deepEqual(readdirSync(join(project, DECISIONS_DIR)).filter((f) => f.startsWith("ADR-0001")).sort(), ["ADR-0001-first.md", "ADR-0001-other.md"]);
+	// docs check names the duplicate for the user to fix; the merge didn't refuse over it.
+	assert.match(JSON.stringify((await checkDocs(project)).errors), /Duplicate id ADR-0001/);
+});
+
+test("a conflict in the index and another file refuses and changes nothing", async (t) => {
+	const fx = await twoBuilds(t,
+		(wt) => {
+			writeFileSync(join(wt, DECISIONS_DIR, "ADR-0001-first.md"), adrText("ADR-0001", "First"));
+			writeFileSync(join(wt, "a.txt"), "first\n");
+		},
+		(wt) => {
+			writeFileSync(join(wt, DECISIONS_DIR, "ADR-0002-second.md"), adrText("ADR-0002", "Second"));
+			writeFileSync(join(wt, "a.txt"), "second\n");
+		});
+	const { builds, project, b } = fx;
+	const before = await fx.checkout();
+	const review = await builds.review(project, b.build.id);
+	assert.ok(review.ok);
+	assert.deepEqual(review.review.merge, { refused: review.review.merge && "refused" in review.review.merge ? review.review.merge.refused : "", files: [`${DECISIONS_DIR}/README.md`, "a.txt"].sort() });
+	for (const call of [builds.mergePreflight(project, b.build.id, b.head), builds.merge(project, b.build.id, b.head)]) {
+		const answer = await call;
+		assert.ok(!answer.ok);
+		assert.match(answer.error, /conflicts with main/);
+		assert.deepEqual(answer.files?.sort(), ["a.txt", `${DECISIONS_DIR}/README.md`].sort());
+	}
+	assert.deepEqual(await fx.checkout(), before);
+	assert.equal(fx.store.snapshot(project).builds.find((x) => x.id === b.build.id)!.status, "active");
+});
+
+test("a failed rebuild aborts the merge", async (t) => {
+	// The second Build's last task breaks the docs manifest, so the rebuild in the main checkout fails mid-merge.
+	const fx = await twoBuilds(t,
+		(wt) => writeFileSync(join(wt, DECISIONS_DIR, "ADR-0001-first.md"), adrText("ADR-0001", "First")),
+		(wt) => writeFileSync(join(wt, DECISIONS_DIR, "ADR-0002-second.md"), adrText("ADR-0002", "Second")),
+		(wt) => writeFileSync(join(wt, "docs/engineering/manifest.json"), "{ not json\n"));
+	const { builds, project, b } = fx;
+	const pre = await builds.mergePreflight(project, b.build.id, b.head);
+	assert.ok(pre.ok && pre.preflight.regenerate, JSON.stringify(pre));
+	const before = await fx.checkout();
+	const merged = await builds.merge(project, b.build.id, b.head);
+	assert.ok(!merged.ok);
+	assert.match(merged.error, /couldn't rebuild the decisions index: docs\/engineering\/manifest\.json: Invalid JSON/);
+	assert.deepEqual(await fx.checkout(), before, "HEAD, index and files as they were, and no merge in progress");
+	assert.equal(fx.store.snapshot(project).builds.find((x) => x.id === b.build.id)!.status, "active", "the Build is still there to fix or discard");
 });

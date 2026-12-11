@@ -22,8 +22,8 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { access, mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { check as checkDocs, DocsWriteError, update as updateDocs, type Finding } from "../../docs/docs.ts";
-import { DOCS_DIR } from "../../docs/format.ts";
+import { check as checkDocs, DocsWriteError, rebuildIndex, update as updateDocs, type Finding } from "../../docs/docs.ts";
+import { DECISIONS_DIR, DECISIONS_INDEX, DOCS_DIR } from "../../docs/format.ts";
 import { GitError, type BuildTree, type Git } from "./git.ts";
 import { BUILD_ID, checkWorktree, childEnv, pickBin, type Cli, type StoreResult } from "./policy.ts";
 import type { PlanTask } from "./plans.ts";
@@ -97,7 +97,16 @@ export interface ReviewCommit {
 }
 
 /** Whether the Build can be merged now and how, or why not. */
-export type MergeState = { kind: "ff" | "merge" } | { refused: string; files?: string[] };
+/** The decisions folder, and its index: the one file a merge may resolve by rebuilding it (ADR-0009). */
+const DECISIONS = `${DOCS_DIR}/${DECISIONS_DIR}`;
+export const GENERATED_INDEX = `${DECISIONS}/${DECISIONS_INDEX}`;
+
+/**
+ * How a Build would merge, or why it can't. `regenerate`: it conflicts only in the decisions index,
+ * which Lokkit rebuilds. `duplicateAdrs`: decision numbers two record files would share afterwards,
+ * a warning, never a refusal.
+ */
+export type MergeState = { kind: "ff" | "merge"; regenerate: boolean; duplicateAdrs: string[] } | { refused: string; files?: string[] };
 
 /** What the user reviews before merging: the Build's branch as it is now. */
 export interface BuildReview {
@@ -125,6 +134,10 @@ export interface MergePreflight {
 	commits: number;
 	kind: "ff" | "merge";
 	head: string;
+	/** Lokkit rebuilds the decisions index, the merge's only conflict. */
+	regenerate: boolean;
+	/** Decision numbers that would exist twice after the merge. */
+	duplicateAdrs: string[];
 }
 
 /** What a changes_done signal gives back: the follow-up commit, or none when nothing had changed. */
@@ -304,7 +317,10 @@ export class Builds {
 				const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead);
 				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}) };
 				const commits = (await this.#o.git.commits(tree, tracker.build.baseSha)).length;
-				return { ok: true, preflight: { title: tracker.plan.title, baseBranch: tracker.build.baseBranch, commits, kind: state.kind, head: reviewedHead } };
+				return {
+					ok: true,
+					preflight: { title: tracker.plan.title, baseBranch: tracker.build.baseBranch, commits, kind: state.kind, head: reviewedHead, regenerate: state.regenerate, duplicateAdrs: state.duplicateAdrs },
+				};
 			} catch (error) {
 				return refusal(error);
 			}
@@ -326,7 +342,9 @@ export class Builds {
 				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}) };
 				const { build, plan } = tracker;
 				const title = line(plan.title, 200) || plan.id;
-				const merged = await git.merge(project, build.baseBranch, build.branch, `Merge Build: ${title}\n\nLokkit-Build: ${build.id}\n`);
+				// Only the decisions index is ever rebuilt; any other conflict refuses (ADR-0009).
+				const regenerate = state.regenerate ? { file: GENERATED_INDEX, rebuild: () => rebuildOnly(project) } : undefined;
+				const merged = await git.merge(project, build.baseBranch, build.branch, `Merge Build: ${title}\n\nLokkit-Build: ${build.id}\n`, regenerate);
 				if (merged.kind === "conflict") return { ok: false, error: conflictText(build.baseBranch), files: merged.files };
 				// The base branch has moved, so that's recorded before anything else can fail.
 				let recorded: BuildRecord;
@@ -381,7 +399,15 @@ export class Builds {
 		if (repo.branch !== build.baseBranch) return { refused: `The project is on ${repo.branch ?? "no branch"}, not ${build.baseBranch}. Check out ${build.baseBranch}, then merge.` };
 		if (repo.changes.length) return { refused: `The project has uncommitted changes to tracked files. Commit or stash them, then merge.`, files: repo.changes };
 		const check = await git.mergeCheck(project, build.baseBranch, build.branch);
-		return check.kind === "conflict" ? { refused: conflictText(build.baseBranch), files: check.files } : { kind: check.kind };
+		const indexOnly = check.kind === "conflict" && check.files.length === 1 && check.files[0] === GENERATED_INDEX;
+		if (check.kind === "conflict" && !indexOnly) return { refused: conflictText(build.baseBranch), files: check.files };
+		if (indexOnly) {
+			// The rebuild reads the decision files in the project's folder: only the merged, tracked ones may count.
+			const stray = await git.untracked(project, DECISIONS);
+			if (stray.length) return { refused: "Lokkit would rebuild the decisions index, but the project's decisions folder has files git doesn't track. Commit or remove them, then merge.", files: stray };
+		}
+		const duplicateAdrs = await git.duplicateDecisions(project, build.baseBranch, build.branch, DECISIONS);
+		return { kind: check.kind === "ff" ? "ff" : "merge", regenerate: indexOnly, duplicateAdrs };
 	}
 
 	// ── Done signals: what a Build's own agent can ask for ──
@@ -717,6 +743,12 @@ function notReady(tracker: Tracker): string {
 	if (tracker.build.planChange) return PLAN_CHANGE_WAITING;
 	if (tracker.next) return `The Build isn't finished: its next task is "${tracker.next.title}".`;
 	return "The Build has a change request its agent hasn't finished.";
+}
+
+/** Rebuilds the decisions index in the project's checkout, mid-merge; a refusal fails the merge, which is then aborted. */
+async function rebuildOnly(project: string): Promise<void> {
+	const { errors } = await rebuildIndex(project);
+	if (errors.length) throw new Error(`Lokkit couldn't rebuild the decisions index: ${errors.map((e) => `${e.path}: ${e.message}`).join("; ")}`);
 }
 
 function names(tasks: readonly PlanTask[]): TaskNames {

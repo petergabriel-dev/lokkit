@@ -127,15 +127,7 @@ export async function update(cwd: string): Promise<UpdateResult> {
 	if ("error" in loaded) return { errors: [loaded.error], written: [], unchanged: [] };
 
 	const result: UpdateResult = { errors: [], written: [], unchanged: [] };
-	const index = renderDecisionIndex(await readAdrs(cwd));
-	if ((await readOrNull(join(cwd, INDEX_PATH))) === index) {
-		result.unchanged.push(INDEX_PATH);
-	} else {
-		await refuseOutside(cwd, INDEX_PATH);
-		await mkdir(join(cwd, DECISIONS_PATH), { recursive: true });
-		await writeAtomic(cwd, INDEX_PATH, index);
-		result.written.push(INDEX_PATH);
-	}
+	await writeIndex(cwd, result);
 	for (const spoke of SPOKE_FILES) {
 		const problem = pointerMarkerProblem(await readOrNull(join(cwd, spoke)));
 		if (problem) result.errors.push({ path: spoke, message: `Left unchanged: ${problem}` });
@@ -143,6 +135,30 @@ export async function update(cwd: string): Promise<UpdateResult> {
 		else result.unchanged.push(spoke);
 	}
 	return result;
+}
+
+/**
+ * Rebuilds the decisions index only: the one file that is wholly generated, so a merge that conflicts
+ * in it alone can be resolved by rebuilding it (ADR-0009). Never touches AGENTS.md or CLAUDE.md.
+ */
+export async function rebuildIndex(cwd: string): Promise<UpdateResult> {
+	const loaded = await loadManifest(cwd);
+	if ("error" in loaded) return { errors: [loaded.error], written: [], unchanged: [] };
+	const result: UpdateResult = { errors: [], written: [], unchanged: [] };
+	await writeIndex(cwd, result);
+	return result;
+}
+
+async function writeIndex(cwd: string, result: UpdateResult): Promise<void> {
+	const index = renderDecisionIndex(await readAdrs(cwd));
+	if ((await readOrNull(join(cwd, INDEX_PATH))) === index) {
+		result.unchanged.push(INDEX_PATH);
+		return;
+	}
+	await refuseOutside(cwd, INDEX_PATH);
+	await mkdir(join(cwd, DECISIONS_PATH), { recursive: true });
+	await writeAtomic(cwd, INDEX_PATH, index);
+	result.written.push(INDEX_PATH);
 }
 
 // ── Check ──

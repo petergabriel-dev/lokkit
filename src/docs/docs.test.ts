@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { DocsWriteError, applyInit, check, planInit, update } from "./docs.ts";
+import { DocsWriteError, applyInit, check, planInit, rebuildIndex, update } from "./docs.ts";
 import { SPOKE_MARKER_END, SPOKE_MARKER_START, pointerBlock, renderDecisionIndex } from "./format.ts";
 
 const INDEX = "docs/engineering/decisions/README.md";
@@ -105,6 +105,22 @@ test("update rebuilds stale files, keeps hand-written text, then writes nothing"
 	const before = snapshot(root);
 	assert.deepEqual(await update(root), { errors: [], written: [], unchanged: [INDEX, "AGENTS.md", "CLAUDE.md"] });
 	assert.deepEqual(snapshot(root), before);
+});
+
+test("rebuildIndex rewrites only the decisions index, never AGENTS.md or CLAUDE.md", async (t) => {
+	const root = await initialized(t);
+	put(root, "docs/engineering/decisions/ADR-0002-second.md", adr("ADR-0002"));
+	put(root, INDEX, "<<<<<<< ours\nconflicted\n>>>>>>> theirs\n");
+	const stale = `${SPOKE_MARKER_START}\nold body\n${SPOKE_MARKER_END}\n`;
+	put(root, "CLAUDE.md", stale);
+	const spokes = () => ["AGENTS.md", "CLAUDE.md"].map((file) => snapshot(root).get(file));
+	const before = spokes();
+	assert.deepEqual(await rebuildIndex(root), { errors: [], written: [INDEX], unchanged: [] });
+	assert.match(read(root, INDEX), /\| ADR-0001 [^\n]*\n\| ADR-0002 /);
+	assert.deepEqual(spokes(), before, "the pointer files are untouched, even a stale one");
+	assert.deepEqual(await rebuildIndex(root), { errors: [], written: [], unchanged: [INDEX] });
+	put(root, MANIFEST, "{");
+	assert.match(JSON.stringify(await rebuildIndex(root)), /Invalid JSON/);
 });
 
 test("a pointer file with a stray or extra start marker is reported and never written", async (t) => {

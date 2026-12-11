@@ -1024,11 +1024,19 @@ test("invariants 1 and 10: confirmations put Cancel first in line, and show agen
 	assert.equal(many[3], "Setup command, which Lokkit runs in the worktree outside any sandbox before the agent starts:\nnpm ci");
 	assert.equal(many[4], "11 files have uncommitted changes in the project. They won't be in the Build:\na Worktree: /etc\nf0.ts\nf1.ts\nf2.ts\nf3.ts\nf4.ts\nf5.ts\nf6.ts\nand 3 more");
 
-	assert.deepEqual(mergeConfirmation({ title: "T\nx", baseBranch: "main", commits: 1, kind: "merge", head: "a".repeat(40) }), {
+	const merging = { title: "T\nx", baseBranch: "main", commits: 1, kind: "merge" as const, head: "a".repeat(40), regenerate: false, duplicateAdrs: [] };
+	assert.deepEqual(mergeConfirmation(merging), {
 		message: "Merge “T x” into main?",
 		detail: "1 commit. The base branch has moved: Lokkit will make a merge commit.\n\nThe Build's session ends first. After the merge, Lokkit removes the Build's worktree and branch.",
 		confirm: "Merge",
 	});
+	// Row 56: the rebuilt index, and duplicate decision numbers as a warning.
+	assert.deepEqual(mergeConfirmation({ ...merging, regenerate: true, duplicateAdrs: ["ADR-0019"] }).detail.split("\n\n"), [
+		"1 commit. The base branch has moved: Lokkit will make a merge commit.",
+		"Both sides changed the decisions index, which Lokkit generates: Lokkit will rebuild it in the merge.",
+		"After the merge, two decision records would share the number ADR-0019. Renumber one afterwards.",
+		"The Build's session ends first. After the merge, Lokkit removes the Build's worktree and branch.",
+	]);
 	assert.match(discardConfirmation("T", 0).detail, /^Lokkit deletes its 0 commits, .* This can't be undone\.$/);
 	assert.match(discardConfirmation("T", 1).detail, /^Lokkit deletes its 1 commit, /);
 	assert.match(setupConfirmation("make setup").detail, /^make setup\n\nLokkit runs it in every new Build worktree, outside any sandbox/);

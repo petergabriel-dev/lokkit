@@ -878,6 +878,8 @@ export function mergeConfirmation(pre: MergePreflight): Confirmation {
 		message: `Merge “${shown(pre.title)}” into ${pre.baseBranch}?`,
 		detail: [
 			`${count(pre.commits, "commit")}. ${pre.kind === "ff" ? "Fast-forward." : "The base branch has moved: Lokkit will make a merge commit."}`,
+			...(pre.regenerate ? ["Both sides changed the decisions index, which Lokkit generates: Lokkit will rebuild it in the merge."] : []),
+			...(pre.duplicateAdrs.length ? [`After the merge, two decision records would share ${pre.duplicateAdrs.length === 1 ? "the number" : "the numbers"} ${pre.duplicateAdrs.join(", ")}. Renumber one afterwards.`] : []),
 			"The Build's session ends first. After the merge, Lokkit removes the Build's worktree and branch.",
 		].join("\n\n"),
 		confirm: "Merge",

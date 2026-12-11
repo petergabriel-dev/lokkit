@@ -63,7 +63,17 @@ export type RepoState =
 	};
 
 export type MergeCheck = { kind: "ff" } | { kind: "merge" } | { kind: "conflict"; files: string[] };
-export type MergeResult = { kind: "ff" | "merge"; commit: string } | { kind: "conflict"; files: string[] };
+export type MergeResult = { kind: "ff" | "merge"; commit: string; regenerated?: true } | { kind: "conflict"; files: string[] };
+
+/**
+ * A merge's one generated file and how to rebuild it. When the merge conflicts in exactly this file,
+ * Lokkit rebuilds it and commits the merge (ADR-0009). Only the decisions index is ever passed:
+ * never AGENTS.md or CLAUDE.md, whose pointer blocks sit among the user's own text.
+ */
+export interface Regenerate {
+	file: string;
+	rebuild(): Promise<void>;
+}
 
 export class GitError extends Error {
 	readonly code: number | null;
@@ -217,6 +227,31 @@ export class Git {
 		return { kind: "conflict", files: [...new Set(end === -1 ? fields : fields.slice(0, end))] };
 	}
 
+	/** Files under `dir` in the main checkout that git doesn't track, ignored ones included. */
+	async untracked(project: string, dir: string): Promise<string[]> {
+		const entries = await this.#statusEntries(project, ["--untracked-files=all", "--ignored=matching", "--", literal(dir)]);
+		return entries.filter((entry) => entry.xy === "??" || entry.xy === "!!").map((entry) => entry.path);
+	}
+
+	/**
+	 * Decision numbers (`ADR-0001`) that two different record files in `dir` would share once `branch`
+	 * is merged into `base`: read from the merged tree, so a record renamed on one side isn't counted.
+	 */
+	async duplicateDecisions(project: string, base: string, branch: string, dir: string): Promise<string[]> {
+		const [into, from] = [plain(base), plain(branch)];
+		const ff = (await this.#run(project, ["merge-base", "--is-ancestor", into, from], { ok: [0, 1] })).code === 0;
+		const tree = ff ? from : (await this.#run(project, ["merge-tree", "--write-tree", "-z", "--no-messages", into, from], { ok: [0, 1] })).stdout.split("\0")[0]!.trim();
+		if (!SHA.test(tree) && !ff) throw new GitError("git merge-tree gave no tree", null, "");
+		// ls-tree takes plain path patterns, not pathspec magic; `dir` is Lokkit's own constant.
+		const out = await this.#run(project, ["ls-tree", "-r", "--name-only", "-z", tree, "--", dir]);
+		const byNumber = new Map<string, number>();
+		for (const path of out.stdout.split("\0").filter(Boolean)) {
+			const number = path.slice(path.lastIndexOf("/") + 1).match(/^(ADR-\d+)-.*\.md$/)?.[1];
+			if (number) byNumber.set(number, (byNumber.get(number) ?? 0) + 1);
+		}
+		return [...byNumber].filter(([, n]) => n > 1).map(([number]) => number).sort();
+	}
+
 	// --- writing ---------------------------------------------------------------------------------
 
 	/**
@@ -322,11 +357,14 @@ export class Git {
 	 * moved, else a merge commit with `message`. A merge that would conflict changes nothing. The
 	 * caller has already checked that the checkout is clean.
 	 */
-	async merge(project: string, base: string, branch: string, message: string): Promise<MergeResult> {
+	async merge(project: string, base: string, branch: string, message: string, regenerate?: Regenerate): Promise<MergeResult> {
 		const on = await this.branch(project);
 		if (on !== base) throw new GitError(`git: the project is on ${on ?? "no branch"}, not ${base}`, null, "");
 		const check = await this.mergeCheck(project, base, branch);
-		if (check.kind === "conflict") return check;
+		if (check.kind === "conflict") {
+			if (!regenerate || check.files.length !== 1 || check.files[0] !== regenerate.file) return check;
+			return this.#mergeRegenerating(project, branch, message, regenerate);
+		}
 		const how = check.kind === "ff" ? ["--ff-only"] : ["--no-ff", "--no-edit", "--no-gpg-sign", "--cleanup=whitespace", "-m", message];
 		try {
 			await this.#run(project, ["merge", "--no-verify", "--no-stat", ...how, plain(branch)]);
@@ -336,6 +374,33 @@ export class Git {
 			throw error;
 		}
 		return { kind: check.kind, commit: await this.head(project) };
+	}
+
+	/**
+	 * A merge whose only conflict is the generated file: started without committing, the conflict
+	 * checked to be exactly that file, the file rebuilt and staged, then the merge committed. Any
+	 * failure aborts the merge, leaving HEAD, the index and the files as they were: the caller has
+	 * checked that the checkout is clean, and the rebuild writes only the conflicted file.
+	 */
+	async #mergeRegenerating(project: string, branch: string, message: string, { file, rebuild }: Regenerate): Promise<MergeResult> {
+		const unmerged = async () => (await this.#run(project, ["diff", "--name-only", "--diff-filter=U", "-z", ...NO_DRIVERS])).stdout.split("\0").filter(Boolean);
+		try {
+			// Exit 1: git stopped at the conflict, as expected.
+			await this.#run(project, ["merge", "--no-verify", "--no-stat", "--no-ff", "--no-commit", plain(branch)], { ok: [0, 1] });
+			const conflicted = await unmerged();
+			if (conflicted.length !== 1 || conflicted[0] !== file) {
+				throw new GitError(`git: the merge conflicted in ${conflicted.join(", ") || "no file"}, not only ${file}`, null, "");
+			}
+			await rebuild();
+			await this.#run(project, ["add", "--", literal(file)]);
+			const left = await unmerged();
+			if (left.length) throw new GitError(`git: ${left.join(", ")} still conflicted`, null, "");
+			await this.#run(project, ["commit", "--no-verify", "--no-gpg-sign", "--cleanup=whitespace", "-F", "-"], { stdin: message });
+		} catch (error) {
+			await this.#run(project, ["merge", "--abort"], { ok: [0, 128] });
+			throw error;
+		}
+		return { kind: "merge", commit: await this.head(project), regenerated: true };
 	}
 
 	/** Removes a Build's worktree, changes and all. The caller has checked that `path` is Lokkit's own. */
