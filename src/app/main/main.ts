@@ -96,6 +96,8 @@ const sessions = new Sessions({
 		},
 		// A paused Build shows as paused in its project's window: nothing saved changed, so main pushes the state.
 		buildEnded: (_owner, project) => pushState(project),
+		// Likewise when its process starts, so it reads "Building", not "Paused", straight away (row 64).
+		buildStarted: (_owner, project) => pushState(project),
 		// The user answered a Build that was waiting for them. The store writes only if a marker was set.
 		buildInput: (_owner, project, build) => void builds.userReplied(project, build),
 		// ponytail: logged only, like a failed thread save; the next open of the project sweeps it.

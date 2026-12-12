@@ -59,6 +59,8 @@ export interface SessionEvents {
 	exit(owner: number, id: string, exitCode: number, signal: number | undefined): void;
 	/** Save this thread: at its first message, after Switch to Plan, when Codex names its thread, and at exit. */
 	thread(owner: number, project: string, thread: ThreadInfo): void;
+	/** A Build session's process started (start, resume or a restart), and live() is already true for it (row 64). */
+	buildStarted?(owner: number, project: string, build: string): void;
 	/** A Build session's process ended and isn't being relaunched, so the Build is paused. Sent for a closed session too. */
 	buildEnded?(owner: number, project: string, build: string): void;
 	/** The user sent a line to a Build session: an answer, if the Build was waiting for one. */
@@ -743,6 +745,14 @@ export class Sessions {
 		session.exited = new Promise((resolve) => (exited = resolve));
 		session.pty = child;
 		this.#tokens.set(token, session);
+		// Every Build launch comes through here, so the window learns it's running at once, not at its first save (row 64).
+		if (session.build) {
+			try {
+				events.buildStarted?.(session.owner, session.project, session.build.id);
+			} catch {
+				// Telling the windows is main's job; a failure there never ends the session.
+			}
+		}
 		// A closed session's last output and exit aren't forwarded: a resume may already own its id.
 		const current = () => this.#sessions.get(session.id) === session;
 		// A process started during a restart takes the keys held for it, once, after its first output.

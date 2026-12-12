@@ -81,6 +81,9 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	const threads: { owner: number; project: string; thread: ThreadInfo }[] = [];
 	const owners = new Map<string, number>();
 	const ended: { owner: number; project: string; build: string }[] = [];
+	// Row 64: each buildStarted, with whether its thread (if a test named it in `watch`) was live at that moment.
+	const started: { owner: number; project: string; build: string; live?: boolean }[] = [];
+	const watch = new Map<string, string>();
 	const inputs: string[] = [];
 	const scratchFailures: { project: string; thread: string; error: string }[] = [];
 	const sessions = new Sessions({
@@ -99,6 +102,10 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			exit: (owner, id, exitCode) => exits.push({ owner, id, exitCode }),
 			thread: (owner, project, thread) => threads.push({ owner, project, thread }),
 			buildEnded: (owner, project, build) => ended.push({ owner, project, build }),
+			buildStarted: (owner, project, build) => {
+				const thread = watch.get(build);
+				started.push({ owner, project, build, ...(thread ? { live: sessions.live(thread) } : {}) });
+			},
 			buildInput: (_owner, _project, build) => inputs.push(build),
 			scratchFailed: (_owner, project, thread, error) => scratchFailures.push({ project, thread, error }),
 		},
@@ -124,7 +131,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		}
 		assert.fail(`no ${pattern} in output of ${id}: ${JSON.stringify(output.get(id))}`);
 	};
-	return { dir, sessions, output, exits, owners, threads, waitFor, ended, inputs, scratchFailures };
+	return { dir, sessions, output, exits, owners, threads, waitFor, ended, started, watch, inputs, scratchFailures };
 }
 
 /** A Build of this project with an empty folder where Lokkit would have made its worktree. */
@@ -1000,6 +1007,26 @@ test("a Build session's tagged daemon ends on close, and the app hears that the 
 	for (const deadline = Date.now() + 5000; !exited().length && Date.now() < deadline;) await pause(20);
 	assert.deepEqual(exited(), [third.thread]);
 	assert.deepEqual(ended.at(-1), { owner: 1, project: PROJECT, build: third.id });
+});
+
+test("row 64: startBuild, resumeBuild and a restart each tell the app once, with the session already live", async (t) => {
+	const { dir, sessions, waitFor, started, watch } = setup(t);
+	const build = target(dir);
+	watch.set(build.id, build.thread);
+	const once = { owner: 1, project: PROJECT, build: build.id, live: true };
+	assert.ok((await sessions.startBuild(1, PROJECT, build, "start", 80, 24)).ok);
+	assert.deepEqual(started, [once], "startBuild");
+	await waitFor(build.thread, /PID/);
+	await sessions.close(1, build.thread);
+	assert.equal(started.length, 1, "closing sends none");
+	assert.ok((await sessions.resumeBuild(1, PROJECT, build, "resume", 80, 24)).ok);
+	assert.deepEqual(started, [once, once], "resumeBuild");
+	await waitFor(build.thread, /PID/);
+	assert.ok((await sessions.requestChanges(1, PROJECT, build, 80, 24)).ok);
+	assert.deepEqual(started, [once, once, once], "a Request changes restart");
+	// A Discuss session isn't a Build: nothing is sent.
+	assert.ok((await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE })).ok);
+	assert.equal(started.length, 3);
 });
 
 // Scratch worktrees (ADR-0017). The paths needn't exist: a launch carries the final path before the
