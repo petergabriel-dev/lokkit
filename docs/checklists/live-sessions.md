@@ -1547,6 +1547,30 @@ One Claude Code thread in the pinned copy, Discuss then Switch to Plan, on this 
   - **For plan B (the redesign), not defects:** neither dialog dims the window behind it, so the panes' text stays at full contrast around the dialog; at 900 wide the error text in a failed session wraps long paths mid-word.
 - **Result:** skills load for Claude Code (plugin) and Codex (prompt index), row 62 works, and both screen changes pass. Nothing blocks plan B.
 
+### 12.5 Plan B saved (2026-12-12)
+
+- **Brief**, typed into a new Claude Code · Discuss thread in the moved copy: row 44 with F10, row 64, row 66, MF11 at 900×600, plus §12.4's two notes (no dimming behind dialogs; error paths wrapping mid-word), this repository as the redesign target, the direction playbook, and "present the options and wait" for the pick, which is yours.
+- **Skills in use:** the agent called `Skill(lokkit:impeccable)` first ("Loaded skill"). Reading the skill's `references/direction.md` raised a Read prompt, answered No by the rules; the agent then read the skill's reference files with `cat` through Bash. Finding: a skill's own reference files sit outside the project, so a Read of them prompts in manual mode, as in §12.4.
+- **Questions and answers** (each the agent's recommendation, as no recorded decision covered it; all are "Defaults taken"):
+  1. Kept traits: every direction keeps the three-column layout, light and dark following the OS, one colour per mode (always also in words) and the macOS system font.
+  2. How to pick: a prototype as Build B's first task, showing the directions behind a picker in the real app with live terminals, then stopping for your pick.
+  3. MF11: the live Build header wraps to two lines when the centre column is narrow; nothing is hidden and the window never scrolls sideways.
+  4. F10: a 16-colour ANSI palette per theme in the tokens, plus xterm's `minimumContrastRatio` 4.5.
+  5. Prototype contents: all three directions, Ledger (dense, cool, 24 px rows), Studio (calm, warm, 32 px rows) and Signal (mode-led, a header band tinted in the mode colour). The agent recommends Signal; the pick is yours.
+  - The agent's own proposals, also taken: row 64 reads "Building · 0/n" while the session starts; row 66 shows the proposal only while its revision waits; dialogs dim the window; long error paths break after "/"; rows of 24–32 px meet WCAG 2.2's 24 px target, and the playbook's 44 px touch rule is recorded as not applying to a pointer-and-keyboard Mac app.
+- **Plan:** Session → Switch to Plan, then "write plan B … ask me to save" once `check_plan` is clean. The planner answered its remaining questions from the notes and docs, ran `check_plan` (clean) and asked to save after 22 minutes.
+- **Driver's change before saving:** task 1's prototype run opened this repository with live agent threads. The drive runs a Build's branch on the fixture (§12 task list), so "Change it first": the run opens `~/.lokkit-spike/fixture`, never this repository. Revised, `check_plan` clean again, then saved. The saved file matches the checked draft.
+- **Result:** "M5 plan B: Lokkit's visual redesign, with rows 64 and 66 and MF11", 12 tasks, then "Build requested · Claude Code · 0/12 tasks". Tasks, in order:
+  1. [LOAD-BEARING] the prototype and picker, then a stop for your pick (`needs_user`);
+  2. the chosen tokens, design README and a committed contrast test (`tokens.test.ts`);
+  3. the frozen component specs;
+  4. row 64 (a `buildStarted` event that pushes state);
+  5. to 10. each screen restyled (5 shell and OpenProject; 6 ThreadList; 7 [LOAD-BEARING] SessionPanel with MF11 and path breaking; 8 PlansPane with row 66; 9 BuildReview; 10 both dialogs with the scrim);
+  11. cleanup of the prototype and unused tokens;
+  12. conventions and traps.
+- **Plan prompt rules (task 7's remaining check):** every component task carries a full Frontend Component Spec (file path, base, design delta per direction, props, variants, states, tokens, layout, motion, accessibility, viewports), and the design tasks come before the components. The Plan prompt's frontend rules are in force.
+- **Prompts:** one Read prompt (No). No Bash prompt in Discuss or Plan.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
