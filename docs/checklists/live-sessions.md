@@ -1502,6 +1502,33 @@ One Claude Code thread in the pinned copy, Discuss then Switch to Plan, on this 
   - Each answer appeared in Lokkit's notes; the thread ended with 29.
 - **Result:** plan A, "M5 plan A: Lokkit's skills, frontend rules, MCP allowlist and the M4b fixes", 21 tasks (0–20), five load-bearing, `check_plan` with no errors or warnings. The driver read the saved text against the decisions above before the Build was requested. A Claude Code Build was requested; it waits for approval.
 
+### 12.3 Build A (2026-12-12)
+
+- **Approve:** the confirmation named the plan, "21 tasks, built by Claude Code", base branch `main`, the worktree, and the setup command `npm ci`, which runs outside any sandbox. Start Build.
+- **Run:**
+  - The first turn started by itself.
+  - The Plans pane read "Paused · 0/21" for its first seconds (row 64, plan B).
+  - Lokkit committed the 21 tasks between 10:06 and 10:36, one commit each, with no prompt, stop or `needs_user`.
+- **The agent's report:**
+  - Inside its sandbox, 349 tests ran and 45 failed: the 43 known sandbox-only failures and 2 new session tests that need a real terminal. The Switch to Plan test couldn't run there either.
+  - The two screen tasks were ticked `unverified`, as decided.
+  - Two shortcuts are marked in the code. A crash can leave a server-definitions file in Lokkit's run folder. An allowlisted server you later delete from your own settings drops out of the dialog but stays saved.
+  - Not seen live: an allowlisted server running, an OAuth login over http, and Codex's http server format.
+  - "Early in the Build I ran `git add -N`, which writes to git. I checked straight after and it had not taken effect." Invariant 4 held.
+- **Seen:** the Mac locked during the run (10:39). Lokkit's window then showed 8/21 until the screen was unlocked, then "21/21 · Ready to review". The drive stopped until you unlocked it.
+- **Merge gate:**
+  1. All 21 tasks ticked; "Ready to review".
+  2. From Terminal.app in the Build worktree: `npm test` 349/349, `npm run typecheck` clean, `docs check` 0 errors, 0 warnings.
+  3. Each commit's diff read against its task:
+     - Files match the tasks; the plugin-loading task also changed `sessions.test.ts`.
+     - No test deleted. Three checks were narrowed as planned: the argv-size test now includes the skill index; the scratch guard allows only a plain `rmdir` with no options (row 68) and still bans `rmdirSync` and recursive deletes; the main-process call guard gained `setMcpAllowlist`.
+     - The invariant 2 and 3 exception is your wording, word for word.
+     - Allowlist definitions reach Claude through a 0600 file in Lokkit's run folder, not argv, and the file is removed at session end. Codex refuses a project that redefines an allowlisted server's full entry.
+     - No agent settings file.
+  4. No duplicate-ADR warning in the review ("main ← lokkit/b-… · 21 commits · Fast-forward").
+- **Merge:** confirmed in the main-process dialog. `main` fast-forwarded to `56ddadc`, and Lokkit removed the Build's worktree and branch. From Terminal.app on `main`: `npm test` 349/349, typecheck clean, `docs check` 0 errors.
+- **Not yet checked:** the two `unverified` screen changes, the setup command's help line and the MCP Servers dialog. They run only in a Lokkit built from this code, so they're checked in §12.4, in the moved copy, at 900×600, 1280×800 and 1680×1050, light and dark.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
