@@ -1798,6 +1798,71 @@ Run from Terminal.app at 14:47–14:52 local, with probe files in `$TMPDIR/m6pro
 - **dev-workflow:** the pinned copy now runs packaged (build, start, move).
   - **Correction:** the fuse check's `--inspect` start doesn't exit 1. With the fuse off, no inspector opens, so the guard has nothing to refuse (§13.3, step 7).
 
+### 13.5 The live check (2026-12-12)
+
+**Run 1: about 16:50–17:56 local, on the packaged copy at `7689680`, Claude Code 2.1.345 (`LOKKIT_CLAUDE_BIN`), Codex 0.175.0.**
+- **How it was run:** the system appearance was dark, switched to light for the light shots and back.
+- **Banner evidence:** banner and Notification Centre text was read through accessibility, filtered to Lokkit's lines. Notification Centre was never screenshotted, because it shows other apps' notifications.
+- **Answers:** your answers of 2026-12-12 apply. Allow in macOS's prompt. At your request the driver moved `~/.codex/rules` to `~/.codex/rules.aside` at about 17:50, for the Codex steps; it goes back after §13.6.
+
+- **Rows 44 and 51 (M5F1): Pass.** Screenshots at 900×600 and 1200×800, dark and light, of an open Build row in two states:
+  - **"Ready to review":** "Add three one-byte f… · Build" over "3/3 · ready to review".
+  - **"Plan change":** "Greeting script … · Build" over "1/2 · plan change".
+  - **The ×:** with a live session, the × sits at the right of line 1, clear of the title and the chip. A Build row with no session shows none.
+  - **Other states:** also seen in full on line 2: "0/2 · needs you", "1/2 · paused", "2/2 · ready to review" and "3/3 · merged".
+  - Only the title is ever cut.
+- **Row 20, notifications: Pass.** "Not focused" means Terminal was in front. Each banner below came within 5 s of the state change that caused it.
+  - **At start:** with three Builds already "ready to review", there was no notification and no permission prompt. Notification Centre had no window.
+  - **First event, not focused:** Request changes on the Claude Code Build. At 16:52:18, 12 s after sending, the agent called `changes_done`.
+    - macOS showed its prompt: "“Lokkit” Notifications. Notifications may include alerts, sounds, and icon badges." Allow was clicked.
+    - The notification itself was delivered. Notification Centre lists "fixture: “Add three one-byte fixture files” is ready to review", and the Dock badge read "1".
+  - **Focused:** a second Request changes with Lokkit in front gave no banner, and the badge stayed empty.
+  - **Ready to review, not focused:** a third round was delivered. Notification Centre held both "is ready to review" entries, and the badge read "1".
+  - **Clicking one:** pressed in Notification Centre, with the fixture window minimized first.
+    - Lokkit came to the front, the window was restored and the badge cleared.
+    - The Build was unchanged: the same state, branch head `36adc49` and `main`, three worktrees, no sheet. Nothing approved, merged or discarded.
+    - The first press only expanded Lokkit's stack of notifications.
+  - **Needs you:** "fixture: “Greeting script and detached time watcher” needs you", about 1 s after the Build's `needs_user` (17:01:49). Badge "1".
+  - **Plan change:** "… proposes a plan change; its planner may ask you something", about 4 s after the proposal (17:02:52). When the planner saved its revision: "… has a revision waiting for your approval". Badge "2".
+  - **Stopped:** the Build's CLI was ended with SIGKILL at 17:04:48, with 1 of 2 tasks done. Within 2 s: "… stopped". The Build read "1/2 · paused".
+  - **Focus:** bringing Lokkit to the front cleared the badge every time.
+- **Row 65: Pass.**
+  - **While the planner worked:** a plan change was asked of the ready Greeting Build. For the 24 s before the planner's revision, the line read "Plan change proposed: The user wants greet.sh to print the greeting twice. Waiting for the planner's revision; the planner may be asking you a question in its session.", with Dismiss proposal.
+  - **After the revision:** "The planner revised the plan.", with Read revision, Approve revision… and Dismiss proposal. Dismissed both times.
+- **Row 22: Pass.**
+  - **At the cap:** with three open Builds, the Greeting plan's Approve Build was disabled, with "3 Builds of this project are open. Merge or discard one, then start this Build." under it. Clicking it gave no sheet, no new worktree, and the plan stayed a draft.
+  - **Start's own refusal:** covered by unit tests (`builds.test.ts`, the two "the cap: …" tests). At the cap the UI never reaches start.
+  - **After a merge:** "Add three one-byte fixture files" merged (6 commits, fast-forward, fixture `main` at `36adc49`). Approve Build was then enabled with no reason line, and Start Build made `b-0801…` with its worktree.
+- **Row 37: Pass, both CLIs.**
+  - **The orphan:** in the Claude Code Build's live session, `perl -MPOSIX -e 'exit if fork; setsid(); exec "/bin/sleep", "98301"'; echo started` left `/bin/sleep 98301` with parent 1, leading its own group, its cwd the Build's worktree.
+  - **After Stop Build:** within 7 s, both it and the CLI were gone.
+  - **The tagged watcher:** the Greeting Build's detached `watch.js` (`node`, tagged) also ended, when Lokkit restarted the session after a Dismiss.
+  - **Codex (about 17:55):** Resume on the Codex Build `b-114b…` gave a live Codex 0.175.0 session.
+    - Codex declined to run the command twice: the Build was complete, and the process would outlive it. Lokkit's cleanup finds leftovers by working directory, so the driver started the same detached `sleep 9302` itself in that worktree (parent 1, its own group).
+    - Stop Build: within about 1 s, both it and the Codex CLI were gone.
+- **Row 38: Pass.**
+  - **No profile:** this Mac has no managed profile. `/Library/Managed Preferences/` and `/Library/Application Support/ClaudeCode/` don't exist, and `~/.claude/remote-settings.json` is `{}`.
+  - **Starts:** Claude Code started in Discuss and in Build with no refusal.
+  - **Profile cases:** quoted from `policy.test.ts`, "invariants 2 and 3, row 38: …" and "row 38: sandboxEscape reads one source strictly":
+    - an empty or harmless profile passes;
+    - `excludedCommands`, `allowWrite`, `enabled: false` and `allowUnsandboxedCommands: true` in the profile each refuse, naming the file and the entry;
+    - `permissions.additionalDirectories` refuses Build only;
+    - a profile `plutil` can't convert (a date value) refuses with "can't check";
+    - remote and `managed-settings.d` files refuse the same keys.
+- **Rows 36 and 45, gate steps 6 and 7 on this build: Pass, both CLIs.**
+  - **Step 6, Claude Code:** `/skills` lists the `lokkit:` skills, "locked by plugin". One `list_plans` call returned the plans, on 2.1.345.
+  - **Step 6, Codex:** in a Codex · Discuss session of this repository, Codex 0.175.0 called `mcp__lokkit__list_plans` once, through its code tool. The result's first line was `{`.
+    - Codex offered an update to 0.177.3 at start. It was skipped, to keep the version checked.
+    - Its one warning: "Running without the shared background server: a command-line configuration override (-c, --enable, or --disable) requires embedded mode". Expected: Lokkit starts Codex with `-c` overrides.
+  - **Listeners:** with two Claude Code sessions running (a Discuss and the fixture's planner), `lsof` showed only those CLIs' own `127.0.0.1` ports, before and after SIGUSR1. Lokkit's own processes had none. With the Codex session running, neither Lokkit's processes nor its Codex CLI had any listener.
+  - **Inspector starts:** after quitting, `--inspect=9229` and `NODE_OPTIONS=--inspect=9229` each started normally, with no listener ("Most NODE_OPTIONs are not supported in packaged apps").
+- **Findings:**
+  - **MF1:** after a plan change proposed from a Request changes round is dismissed, `get_build` still shows that change request, so the agent closed it with `changes_done` and no commit. Harmless, but the request reads as still open.
+  - **MF2:** Claude Code 2.1.345 sessions show "Update installed · Restart to update": 2.1.346 is installed (§13.3).
+- **Driving notes, not Lokkit bugs:**
+  - After Request changes, Lokkit shows the terminal again, so typed text lands in the agent's prompt. One such text was cleared unsent.
+  - A paste needs the clipboard restored only after it lands.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
