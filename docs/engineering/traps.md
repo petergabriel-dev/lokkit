@@ -104,10 +104,18 @@
 
 - **What goes wrong:** Lokkit's `--settings` isn't the only source of sandbox settings. A `sandbox.excludedCommands` list in user or managed settings runs those commands outside the sandbox, and Discuss and Plan's `--allowedTools Bash` approves them (review F2).
 - **What to do:**
-  - Lokkit refuses Claude while user, remote or managed settings list `excludedCommands` (`checkEscapes`, `src/app/main/policy.ts:297`).
+  - Lokkit refuses Claude while any user, remote or managed source lists `excludedCommands` or a non-empty `filesystem.allowWrite`, or a remote or managed source sets `sandbox.enabled: false` or `allowUnsandboxedCommands: true` (`checkEscapes` and `sandboxEscape` in `src/app/main/policy.ts`). Since M6 the managed profile (`/Library/Managed Preferences/com.anthropic.claudecode.plist`) is converted with `/usr/bin/plutil` and checked like the others, instead of refused on presence; one plutil can't convert still refuses. The live profile is unverified: writing one needs sudo, so the tests use real `.plist` files made with `plutil` ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md), M6 amendment).
   - Project and local entries need no check: under `allowUnsandboxedCommands: false` they don't count (P3, RF4). A project's `allowWrite` loses to Lokkit's `denyWrite` (P3b).
   - Don't pass `--setting-sources user`. It doesn't drop user entries, and it drops the project's `CLAUDE.md` (P4).
 - **Source:** Claude Code 2.1.341's own explanation, quoted in `docs/checklists/live-sessions.md`, P3; P3b, P4 and RF4 (2026-12-10).
+
+### Claude Code adds folders of its own to the sandbox's write list
+
+- **What goes wrong:** Claude Code 2.1.345 adds `~/.npm/_logs`, `~/.claude/debug` and `/tmp/claude` to the sandbox's write allowlist itself; Lokkit's `--settings` names none of them. `~/.claude/debug` is also in its deny list, and `/tmp/claude` is temp. Of the three, only `~/.npm/_logs` took a write: in a Build and in Discuss, `touch` there exited 0, and an agent's `npm` commands wrote debug logs there (M6P1). That breaks [invariants 2 and 3](invariants.md).
+- **What to do:**
+  - `claudeArgs` puts `<HOME>/.npm/_logs` in `sandbox.filesystem.denyWrite` in Discuss, Plan and Build, with and without scratch (`src/app/main/policy.ts`). denyWrite wins over allowWrite (P3b). No `npm_config_*` variables: npm 11.11.1 ran normally with the folder unwritable. The live check is §13.6, both CLIs.
+  - After a Claude Code update, compare a session's quoted sandbox lists with Lokkit's `--settings` ([dev-workflow](dev-workflow.md)).
+- **Source:** `docs/checklists/live-sessions.md` §13.1 (2e) and §13.2.
 
 ### Glob characters in a project path become a sandbox pattern
 
@@ -307,13 +315,13 @@
 ### Node opens the `--inspect` port before Lokkit's code runs
 
 - **What goes wrong:** Lokkit exits with code 1 when started with `--inspect…` or `--remote-debugging-port`, but Node has already opened the inspector port by then.
-- **What to do:** turn off Electron's `EnableNodeCliInspectArguments` fuse in the packaged build (M6).
+- **What to do:** in a dev run, nothing more can be done. The packaged app has Electron's `EnableNodeCliInspectArguments` fuse off (`fuseConfig` in `scripts/package.ts`). The fuse read as Disabled on a package built in the M6 Build; that no port opens is checked at the M6 merge gate, step 7.
 - **Source:** M2 task 3 (commit 8b224b8); `src/app/main/main.ts:264-268`.
 
 ### SIGUSR1 opens Node's inspector, a network listener
 
 - **What goes wrong:** SIGUSR1 sent to Lokkit's main process opened Node's inspector on `127.0.0.1:9229`, which breaks [invariant 7](invariants.md) (review F7).
-- **What to do:** the main process listens for SIGUSR1 and does nothing (`src/app/main/main.ts:263`). With the listener installed, the signal no longer opened the port. The test "invariant 7: main takes SIGUSR1" guards it. M6's fuse turns off the inspector at build time.
+- **What to do:** the main process listens for SIGUSR1 and does nothing (`src/app/main/main.ts:263`). With the listener installed, the signal no longer opened the port. The test "invariant 7: main takes SIGUSR1" guards it. The packaged app also has the inspector arguments fuse off; whether that alone stops SIGUSR1 is checked at the M6 merge gate, step 7, and the listener stays either way.
 - **Source:** `lsof` on the built app before and after the fix, 2026-12-10 (commit 6d9afcd); [dev-workflow](dev-workflow.md), Checking SIGUSR1.
 
 ### `app.quit()` stalls after a cancelled quit
@@ -357,8 +365,11 @@
   - Check each tagged pid again on its own, comparing `ps -o command=` with `ps -E -o command=`, and accept the tag only in the environment part. A process that names the tag in its arguments, such as a `grep`, isn't the session's. And a whole-system listing is text a process can write into. macOS `ps` prints a newline as `\012`, so a fake line didn't reproduce, but the recheck doesn't rely on that.
   - The environments are matched in memory, never stored or logged.
   - Closing a session also ends daemons it started, such as watchman or a Gradle daemon (ADR-0003).
+  - Since M6 (row 37), it also ends an untagged orphan by a fenced cwd match (`cwdOrphans`, `parseCwd` and `lsofCwd` in `src/app/main/sessions.ts`): parent 1, started after the CLI, not already found, and a cwd inside this session's own Build or scratch worktree, never the project. Each of at most 64 candidates gets its own `lsof -a -d cwd -p <pid> -Fn` (5 s), parsed for that pid only, so a path with a newline can't speak for another process. A group leader's group is signalled, otherwise the process alone, SIGHUP then SIGKILL.
 - **Limits:**
-  - macOS's `ps -E` doesn't show the environment of Apple's own programs, such as `/usr/bin/perl`, `/bin/sh` and `/bin/sleep`, even for the same user (0 of 400 checks). It does show `node`'s. So an Apple program that detaches and loses its parent isn't found.
+  - macOS's `ps -E` doesn't show the environment of Apple's own programs, such as `/usr/bin/perl`, `/bin/sh` and `/bin/sleep`, even for the same user (0 of 400 checks). It does show `node`'s. So the tag can't find an Apple program that detaches and loses its parent; the cwd match above is what catches it.
+  - The cwd match misses a process that changed its cwd out of the session's folder, and one from a Discuss or Plan session that never used its scratch worktree (its cwd is the project, which is never matched).
+  - Unit-tested with fake `ps` and `lsof` output. That `lsof` reads a detached Apple program's cwd from Lokkit's unsandboxed main process is checked live at §13.5 (RF7); the Build sandbox's `ps` couldn't run the real thing.
   - A command that clears its environment escapes too.
   - Either way, the process keeps the CLI's sandbox, so it can't write the project. One that a Build started can still write that Build's worktree.
   - Seen again for a Build in M4a: a detached `/bin/sleep` outlived its closed Build session, while a detached `node` process carried the tag and was ended (§10.2 L2 and S2a, EF3).
@@ -390,11 +401,11 @@
 - **What to do:** select Lokkit's processes by executable path, as §9.1 M12's command does, not by `pgrep -f`.
 - **Source:** `docs/checklists/live-sessions.md`, §9.1 M12, §9.2 L3.
 
-### The relay needs Electron's RunAsNode fuse
+### RunAsNode stays on, so any local process can run code as Lokkit's binary
 
-- **What goes wrong:** each session's CLI starts the relay as Lokkit's own binary with `ELECTRON_RUN_AS_NODE=1`. Turning off Electron's `RunAsNode` fuse, a common hardening step for packaged apps, would stop the relay, and every Lokkit tool call would fail. Leaving it on lets any process run Lokkit's binary as plain Node.
-- **What to do:** decide in M6, with packaging: keep the fuse on, or give the relay its own runtime ([roadmap](../roadmap.md)).
-- **Source:** `src/app/main/main.ts:27-28`, `src/app/main/sessions.ts:381`; [ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md).
+- **What goes wrong:** each session's CLI starts the relay as Lokkit's own binary with `ELECTRON_RUN_AS_NODE=1`. Turning off Electron's `RunAsNode` fuse, a common hardening step for packaged apps, would stop the relay, and every Lokkit tool call would fail. With it on, any local process can run any code as the signed Lokkit binary, with `ELECTRON_RUN_AS_NODE=1`, and so with whatever macOS grants that binary.
+- **What to do:** keep the fuse on (`fuseConfig` in `scripts/package.ts`); it's an accepted risk. Grant Lokkit no extra macOS permission it doesn't need. Turning it off means giving the relay its own runtime first.
+- **Source:** `scripts/package.ts`, `src/app/main/sessions.ts` (the relay's launch); [ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md) (M6 amendment), [ADR-0020](decisions/ADR-0020-local-distribution-fuses-and-start-up-path.md).
 
 ### A Plan agent may ask to run `rm -rf` on a temp folder
 
@@ -555,8 +566,8 @@
 
 ### Lokkit's plugin folder is read from the source tree
 
-- **What goes wrong:** `PLUGIN_DIR` is `../../src/app/plugin` from `out/main/`, so the skills load only when Lokkit runs from a checkout. A packaged app would start with no plugin.
-- **What to do:** M6's packaging must ship `src/app/plugin` unpacked, outside asar, and point `PLUGIN_DIR` at it. Search for `ponytail:` comments before packaging: they mark every shortcut the Builds took on purpose, this one included.
+- **What goes wrong:** `PLUGIN_DIR` is `../../src/app/plugin` from `out/main/`, so a package that drops or archives `src/app/plugin` starts with no plugin.
+- **What to do:** `scripts/package.ts` keeps `src/app/plugin` as real files at the same relative place, with asar off (`ignorePath`, `test/package.test.ts`), so `PLUGIN_DIR` is unchanged. Moving either the plugin or `out/main` means changing both. That `/skills` lists the `lokkit:` skills in the packaged app is checked at the M6 merge gate, step 6.
 - **Source:** `src/app/main/main.ts` (`PLUGIN_DIR`).
 
 ### A layout fix can break the row beside it, and a markup test won't see it

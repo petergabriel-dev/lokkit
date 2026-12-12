@@ -81,12 +81,27 @@ From M5, Lokkit builds itself. It runs from a separate copy of this repository, 
 - **Logins:** the agents use your normal `~/.claude` and `~/.codex`.
 - **One Lokkit at a time:** the copy and any other run of Lokkit share the app data folder.
 
+### Packaging (M6)
+
+The two local artifacts, nothing published ([ADR-0020](decisions/ADR-0020-local-distribution-fuses-and-start-up-path.md)). Install and first start are in the [README](../../README.md).
+
+- **Making them:** from Terminal.app in a checkout, after `npm ci`: `npm run package` (`scripts/package.ts`). It needs Electron's cached zip in `~/Library/Caches/electron`, which `npm ci` leaves there; the zip is checked offline against `node_modules/electron/checksums.json`. `npm pack` writes npm's cache in `~/.npm`, so in a Build sandbox the CLI step fails: run it from Terminal.app.
+- **Where they land, in `dist/`** (git ignores it): `Lokkit-darwin-arm64.zip` and the unzipped `Lokkit-darwin-arm64/Lokkit.app`; `lokkit-<version>.tgz`; and `cli-stage/`, the CLI's built files. Each run replaces them.
+- **Checking the app:** `codesign -v --deep dist/Lokkit-darwin-arm64/Lokkit.app` prints nothing and exits 0. `node node_modules/@electron/fuses/dist/bin.js read --app dist/Lokkit-darwin-arm64/Lokkit.app` lists `RunAsNode is Enabled` and `EnableNodeCliInspectArguments is Disabled`, the rest at Electron's defaults. Both passed on a package built in the M6 Build.
+- **Checking the fuse (M6 merge gate, step 7):** quit every other Lokkit, then check two starts.
+  - `dist/Lokkit-darwin-arm64/Lokkit.app/Contents/MacOS/Lokkit --inspect`: Lokkit's guard exits with code 1, and with the fuse off Node shouldn't open a port before it does.
+  - A normal start, then `kill -USR1 "$(pgrep -o -f Lokkit.app/Contents/MacOS/Lokkit)"` (the oldest match is the main process).
+  - After each, the AP6 command should print only `(end lsof)`: no listener of Lokkit's. Not yet run; recorded at the gate.
+- **Starting the packaged app:** quit the pinned copy first. Both share `~/Library/Application Support/Lokkit` and the single-instance lock, so a second start only brings the first one's window forward and exits 0: a false pass. Check that the window is the packaged app's. A double-click start reads the login shell's PATH; `npm start` doesn't.
+- **Checking the CLI tarball:** `npm install -g --prefix "$TMPDIR/lokkit-cli" dist/lokkit-0.0.0.tgz`, then from this repository `"$TMPDIR/lokkit-cli/bin/lokkit" docs check` reports 0 errors. Checked in the M6 Build with a temp npm cache (`--cache "$TMPDIR/npm-cache"`).
+
 ### After a Claude Code or Codex update
 
 The session panel warns when an installed CLI's version differs from `EXPECTED_VERSIONS` in `src/app/main/policy.ts` ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md), CLI updates).
 
 1. Follow §8 of the [live-session checklist](../checklists/live-sessions.md): the fixture, the preflight, the updated CLI's steps and the After checks, recorded as a dated run.
-2. Change `EXPECTED_VERSIONS` only after every step passes.
+2. For Claude Code, ask a Lokkit Build session and a Discuss session to quote their sandbox lists verbatim (the write allowlist, `denyWithinAllow` and `allowWithinDeny`). Compare them with Lokkit's `--settings`, printed by `scripts/probe-launch.ts`. Any folder Claude Code adds by itself outside the worktree, the scratch folder and temp needs a `touch` test there; one that takes a write needs a `denyWrite` in `claudeArgs`, as `~/.npm/_logs` did (M6P1, [traps](traps.md)).
+3. Change `EXPECTED_VERSIONS` only after every step passes.
 
 - **Probing Lokkit's exact launch from Terminal:** `scripts/probe-launch.ts` prints a shell script that starts a CLI with `buildLaunch`'s arguments, swapping only the mode prompt for a neutral probe prompt. It asserts that nothing else differs. Usage is in the file's header and in §4.7 of the checklist; for a Build launch, see Builds above. You run the script, so you start the session (invariant 6). Put probe rules and settings only in the fixture, then `setup --reset`.
 - **Evidence:** quote output verbatim, and leave out:
