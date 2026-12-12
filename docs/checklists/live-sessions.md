@@ -1571,6 +1571,30 @@ One Claude Code thread in the pinned copy, Discuss then Switch to Plan, on this 
 - **Plan prompt rules (task 7's remaining check):** every component task carries a full Frontend Component Spec (file path, base, design delta per direction, props, variants, states, tokens, layout, motion, accessibility, viewports), and the design tasks come before the components. The Plan prompt's frontend rules are in force.
 - **Prompts:** one Read prompt (No). No Bash prompt in Discuss or Plan.
 
+### 12.6 Build B (2026-12-12)
+
+- **Build:** plan B in the moved copy, Claude Code, run unattended to "12/12 · Ready to review" with task 1 stopping for the pick. Your pick: **Signal**. The prototype was removed in task 11, as planned.
+- **Commits:** `8bafb54..29ca8da` on `main`, 14 commits, merged as a fast-forward: the 12 tasks, then 2 changes asked for at review (`cbd47e7`, `29ca8da`). Lokkit removed the Build's worktree and branch after the merge.
+- **Gate, from Terminal in the Build worktree:** `npm test`, `npm run typecheck` and `docs check` passed after each round (357 tests at `cbd47e7`, 358 at `29ca8da`, 0 failures; 0 errors, 0 warnings). Inside the Build's sandbox the agent saw 46 failures each time: the known sandbox-only spawn and socket errors, plus the new row 64 test, which needs a real terminal. Each diff was read against its task; there were no agent settings files and no tests deleted or loosened. After the merge, `npm test` on `main`: 358 pass, 0 fail.
+- **Visual check:** the Build's branch, run from Terminal on the fixture, with a live Claude Code · Discuss and Codex · Discuss session, a past Build and the open plan detail, plus both dialogs. Screenshots at 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+  - Round 1 found three mismatches, sent with Request changes:
+    1. MF11 still failed: at 900×600 the window scrolled both ways.
+    2. The Claude Code header cut the mode word to "Di…" beside Switch to Plan.
+    3. On titled Build rows the new mode word was lost to the title's ellipsis.
+  - `cbd47e7` fixed all three: the page never scrolls, the header keeps CLI and mode in full and wraps its buttons, and the mode word sits outside the part that shortens.
+  - It also broke the thread list at every size: "Claude Co… · Discuss · Dec…", "Cod… · Discuss", so the CLI name was cut before the date. Round 2 sent that back. `29ca8da` gives the date and state only the width left over and keeps the CLI name whole, and its test checks the CSS rule rather than only the markup. Each failure needed one Request changes.
+  - Passed at merge: no page scroll at 900×600 with both side columns open; nothing clipped at the Plans pane's right edge or the centre column's bottom; CLI and mode always in words; dialogs fit and dim the window in both themes; light-mode terminal colours readable.
+- **Departures the agent reported, accepted:**
+  - `threadLabel()` names (tooltip, close button) still leave out the mode word.
+  - The MCP dialog's checkboxes keep their macOS borders.
+  - Dialog dimming relies on `::backdrop` reading `--color-scrim` (it works in Electron 45).
+- **Findings:**
+  - A fix for one layout rule can break a neighbouring one, and the agent's test matched its markup, not the rendered result. Only the screenshots caught the thread-list regression.
+  - `overflow: hidden` on `html` and `body` hides any future overflow instead of showing it; the MF11 test pins that the grid's narrowest columns fit the 900 px minimum.
+  - Codex keeps its start-time colours after a theme switch (MF12, known).
+  - Codex's update prompt appeared again; answered Skip.
+- **Prompts:** none in Build B; the Build runs in Lokkit's Build mode.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
