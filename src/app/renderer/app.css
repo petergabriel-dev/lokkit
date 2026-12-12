@@ -24,9 +24,10 @@ body {
 	color: var(--color-text-muted);
 }
 
+/* Breaks long words, but where it can: a path wraps after a slash rather than mid-word. */
 .error {
 	color: var(--color-danger-text);
-	overflow-wrap: anywhere;
+	overflow-wrap: break-word;
 }
 
 /* Words for screen readers only, where the screen shows a mark. */
@@ -39,7 +40,7 @@ body {
 	white-space: nowrap;
 }
 
-/* --- Button (OpenProject, SessionPanel) --- */
+/* --- Button (OpenProject, SessionPanel, PlansPane, BuildReview, dialogs) --- */
 
 .button {
 	display: inline-flex;
@@ -48,18 +49,17 @@ body {
 	padding: var(--space-2) var(--space-4);
 	font: inherit;
 	color: var(--color-text);
-	background: var(--color-bg);
-	border: 1px solid var(--color-border);
+	background: var(--color-surface);
+	border: 1px solid var(--color-control-border);
 	border-radius: var(--radius-1);
 }
 
 .button:hover:not(:disabled) {
-	background: var(--color-surface);
-	border-color: var(--color-text-muted);
+	background: var(--color-bg);
 }
 
 .button:active:not(:disabled) {
-	box-shadow: inset 0 0 0 1px var(--color-border);
+	box-shadow: inset 0 0 0 1px var(--color-control-border);
 }
 
 .button:focus-visible {
@@ -71,9 +71,10 @@ body {
 	color: var(--color-text-muted);
 }
 
+/* 24 px: the WCAG 2.2 minimum target size. */
 .button-small {
 	padding: 0 var(--space-3);
-	height: calc(var(--size-header) - var(--space-2));
+	height: var(--space-6);
 }
 
 .hint {
