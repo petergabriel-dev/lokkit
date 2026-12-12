@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { windowOptions } from "../main/policy.ts";
 
 const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
 const app = read("./App.tsx");
@@ -32,9 +33,19 @@ test("keys typed while a session restarts go to main, which holds them for the n
 	assert.ok(panel.includes('if (!id || (status !== "running" && status !== "switching")) return;'));
 });
 
-test("every thread row shows its mode in words, titled rows too", () => {
+/** The body of the first app.css rule whose selector list is exactly `selector`. */
+function rule(selector: string): string {
+	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
+	const match = css.match(new RegExp(`(?:^|\\})\\s*${selector.replace(/[.*+?^${}()|[\]\\>]/g, "\\$&")}\\s*\\{([^}]*)\\}`));
+	assert.ok(match, `app.css has a rule for ${selector}`);
+	return match[1]!;
+}
+
+test("every thread row shows its mode in words, titled rows too, outside the part that shortens", () => {
 	const list = read("./ThreadList.tsx");
-	assert.ok(list.includes('{thread.title ?? CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span>'));
+	assert.ok(list.includes('<span className="thread-label">{thread.title ?? CLI_LABELS[thread.cli]}</span>'), "only the title or CLI is in the label that ends in an ellipsis");
+	assert.ok(list.includes('<span className="thread-mode"> · <span className="mode-word">{MODE_LABELS[thread.mode]}</span></span>'), "the mode word sits in its own element");
+	assert.match(rule(".thread-mode,\n.thread-progress"), /flex: none;[\s\S]*white-space: pre;/, "which never shrinks");
 });
 
 test("both panel errors break long paths after a slash, as React text, and the terminal keeps a 4.5 contrast floor", () => {
@@ -48,4 +59,28 @@ test("row 66: the Build agent's proposal shows only while its revision waits", (
 	const pane = read("./PlansPane.tsx");
 	assert.ok(pane.includes("{body?.ok && body.proposal && revisionFor && ("));
 	assert.ok(pane.includes("const revisionFor = revisionOf(builds, plan);"));
+});
+
+test("MF11: the page itself never scrolls, and the grid's narrowest columns fit the window's minimum width", () => {
+	assert.match(rule("html,\nbody"), /^\s*overflow: hidden;\s*$/, "html and body never scroll");
+	assert.match(rule(".app[data-threads][data-plans]"), /grid-template-columns: var\(--size-sidebar\) minmax\(320px, 1fr\) var\(--size-pane\);/);
+	const tokens = read("./tokens.css");
+	const px = (name: string) => Number(tokens.match(new RegExp(`${name}: (\\d+)px;`))?.[1]);
+	const narrowest = px("--size-sidebar") + 320 + px("--size-pane");
+	assert.ok(narrowest > 0 && narrowest <= windowOptions("/lokkit/preload.js").minWidth!, `${narrowest} px of columns in a ${windowOptions("/lokkit/preload.js").minWidth} px window`);
+});
+
+test("the panel header shows the CLI and mode in full: only the limits shorten, and the state wraps first", () => {
+	for (const who of [
+		'<span className="panel-who">{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span></span>',
+		'<span className="panel-who">{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span></span>',
+	]) assert.ok(panel.includes(who), who);
+	assert.equal(panel.split('<span className="panel-limits">').length - 1, 2, "both headers put the limits in their own element");
+	const what = rule(".panel-header > .panel-what");
+	assert.match(what, /min-width: auto;/, "its narrowest is its content's narrowest");
+	assert.match(what, /overflow: visible;/, "clipping would let it shrink past the mode word");
+	assert.match(rule(".panel-who"), /flex: none;/);
+	assert.match(rule(".panel-limits"), /width: 0;[\s\S]*min-width: 0;[\s\S]*text-overflow: ellipsis;/, "the limits add nothing to the narrowest width and end in an ellipsis");
+	assert.match(rule(".panel-state"), /flex: none;[\s\S]*flex-wrap: wrap;[\s\S]*max-width: 100%;/);
+	assert.match(rule(".panel-header"), /flex-wrap: wrap;/);
 });

@@ -141,7 +141,8 @@ SessionPanel and PastThreadPanel in the Signal direction, with the Build header 
 - **File path:** `src/app/renderer/SessionPanel.tsx` and its rules in `src/app/renderer/app.css`.
 - **Base component:** restyle SessionPanel and PastThreadPanel.
 - **Markup:**
-  - The header is two groups: `.panel-what` (CLI · mode · limits; `flex: 1 1 12ch`, `min-width: 12ch`, ellipsis) and `.panel-state` (progress, the `aria-live` status and the buttons; `flex: none`, `margin-left: auto`).
+  - The header is two groups: `.panel-what` and `.panel-state` (progress, the `aria-live` status and the buttons; `flex: none`, `margin-left: auto`).
+  - `.panel-what` holds `.panel-who` (CLI, version and the mode chip; never shrinks) and `.panel-limits` (" · " and the limits; width 0, grows into the space left, ellipsis). Its narrowest width is the CLI and mode in full, so the state group wraps to the second line before the mode word is cut (review fix, 2026-12-12; it replaced a 12ch minimum that cut "Discuss" at 900×600).
   - `.panel-header` wraps (`flex-wrap: wrap`), with `min-height: var(--size-header)` in place of a fixed height and `--space-1` block padding.
   - The `aria-live` status stays the same element with the same text.
   - The session error and PastThreadPanel's error render through one helper that puts a `<wbr />` after each "/", as React children (invariant 10: no raw HTML).

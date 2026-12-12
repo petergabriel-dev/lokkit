@@ -307,8 +307,11 @@ export function SessionPanel({ session, label: name, active, screenReader, onSwi
 	return (
 		<main className="panel" data-mode={session.mode} id={`panel-${session.key}`} hidden={!active} aria-label={name}>
 			<div className="panel-header">
-				{/* The CLI, mode and limits shrink; the progress, state and buttons never do, and wrap to a second line when they don't fit (row 51, MF11). */}
-				<span className="panel-what">{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span> · {MODE_LIMITS[session.mode]}</span>
+				{/* Only the limits shrink; the CLI and mode never do, and the progress, state and buttons wrap to a second line when they don't fit (row 51, MF11). */}
+				<span className="panel-what">
+					<span className="panel-who">{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span></span>
+					<span className="panel-limits">{` · ${MODE_LIMITS[session.mode]}`}</span>
+				</span>
 				<span className="panel-state">
 					{build && <span className="panel-progress">{` · ${build.done}/${build.total}`}</span>}
 					<span className="panel-status" aria-live="polite">{status && ` · ${status}`}</span>
@@ -376,7 +379,10 @@ export function PastThreadPanel({ thread, label: name, busy, error, onResume, bu
 	return (
 		<main className="panel" data-mode={thread.mode} aria-label={name}>
 			<div className="panel-header">
-				<span className="panel-what">{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span> · {MODE_LIMITS[thread.mode]}</span>
+				<span className="panel-what">
+					<span className="panel-who">{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span></span>
+					<span className="panel-limits">{` · ${MODE_LIMITS[thread.mode]}`}</span>
+				</span>
 				<span className="panel-state">
 					{build && <span className="panel-progress">{` · ${build.done}/${build.total}`}</span>}
 					<span className="panel-status" aria-live="polite"> · {busy ? "resuming…" : build ? buildState(build, false) : "ended"}</span>

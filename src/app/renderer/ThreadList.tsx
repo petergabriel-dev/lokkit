@@ -113,12 +113,15 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 									onFocus={() => setFocusId(thread.id)} onClick={() => onSelect(thread.id)}>
 									{/* A Build row's title shrinks; its progress and state never do (row 51). The text, and so the name, is as before. */}
 									<span className="thread-line">
-										<span className="thread-label">
-											{/* Every row shows its mode in words, titled rows too (plan B). */}
-											{thread.title ?? CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span>
-											{!thread.build && thread.title === undefined && ` · ${when(thread.lastActiveAt)}`}
-											{!thread.build && state}
-										</span>
+										{/* Every row shows its mode in words, titled rows too, outside the part that shortens (plan B). */}
+										<span className="thread-label">{thread.title ?? CLI_LABELS[thread.cli]}</span>
+										<span className="thread-mode"> · <span className="mode-word">{MODE_LABELS[thread.mode]}</span></span>
+										{!thread.build && (
+											<span className="thread-rest">
+												{thread.title === undefined && ` · ${when(thread.lastActiveAt)}`}
+												{state}
+											</span>
+										)}
 										{thread.build && <span className="thread-progress">{` · ${thread.build.done}/${thread.build.total}`}{state}</span>}
 									</span>
 									{counts && <span className="thread-counts">{counts}</span>}

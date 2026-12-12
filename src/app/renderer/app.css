@@ -7,6 +7,13 @@ body,
 	margin: 0;
 }
 
+/* The window is the app: each column scrolls on its own, and the page itself never does, at 900×600 with
+   both side columns open too (MF11). The grid's narrowest columns add up to the window's minimum width. */
+html,
+body {
+	overflow: hidden;
+}
+
 body {
 	background: var(--color-bg);
 	color: var(--color-text);
@@ -235,19 +242,27 @@ body {
 	min-width: 0;
 }
 
-/* A Build's progress and state: never cut off, whatever the title's length. */
+/* The mode word, and a Build's progress and state: never cut off, whatever the title's length. */
+.thread-mode,
 .thread-progress {
 	flex: none;
 	white-space: pre;
 }
 
 .thread-label,
+.thread-rest,
 .thread-counts {
 	min-width: 0;
 	max-width: 100%;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+/* A row's date and state shorten before its title or CLI does. */
+.thread-rest {
+	flex-shrink: 100;
+	white-space: pre;
 }
 
 .thread-status,
@@ -577,10 +592,28 @@ body {
 	transition: background-color var(--duration-fade) var(--ease-out);
 }
 
+/* Its narrowest is the CLI and mode in full: only the limits shorten, and the state and buttons wrap to a
+   second line before the mode word would be cut. */
 .panel-header > .panel-what {
-	flex: 1 1 12ch;
-	min-width: 12ch;
+	display: flex;
+	flex: 1 1 0;
+	min-width: auto;
+	overflow: visible;
 	white-space: nowrap;
+}
+
+.panel-who {
+	flex: none;
+}
+
+/* A width of 0 keeps the limits out of the identity's narrowest width; they grow into what's left. */
+.panel-limits {
+	flex: 1 1 0;
+	width: 0;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: pre;
 }
 
 /* Never wider than the header, so its own buttons wrap before anything scrolls sideways. */
