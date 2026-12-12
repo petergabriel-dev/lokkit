@@ -130,3 +130,28 @@ The pane in the Signal direction, and the Build agent's proposal shown only whil
 - **Motion:** none.
 - **Accessibility:** unchanged: tab roles and ←/→ between tabs (F8), focus return (F9), and agent text as text only (invariant 10).
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## M6: Approve Build at the cap of 3 open Builds
+
+Approve Build is disabled while 3 Builds of the project are open, and says why in words. Frozen in the M6 plan, task 1 (2026-12-12), for task 7. No token change.
+
+- **File path:** `src/app/renderer/PlansPane.tsx` (the state type in `src/app/main/policy.ts`, `ProjectStateView`).
+- **Base component:** reuse PlansPane's plan actions (`.plan-actions`).
+- **Design delta (before → M6):**
+  - **Approve Build:** enabled on a draft with tasks → disabled while the project's state carries `buildCap`.
+  - **Reason:** none → a new muted line directly under the actions: "3 Builds of this project are open. Merge or discard one, then start this Build." The text comes from the main process (`buildCap`); the window never counts Builds on its own.
+- **Props/types:** the pane receives `buildCap?: string` from the project state.
+- **Variants:** capped and not capped. Approve revision… is not capped (a revision switches an existing Build).
+- **States:**
+  - **Default:** as today.
+  - **Hover, focus-visible, active:** as `.button`.
+  - **Disabled:** while capped, as well as the existing busy and no-tasks cases. Native `disabled`.
+  - **Loading:** "Starting…" with `aria-busy`, unchanged.
+  - **Empty:** not applicable.
+  - **Error:** the approve error with `role="alert"`, unchanged. The cap reason is not an error and has no role.
+- **Lifting the cap:** when a Build is merged or discarded, the pushed state drops `buildCap` and the button is enabled again with no reload.
+- **Tokens:** `--color-text-muted`, `--text-sm`, `--space-1`, `--space-2`.
+- **Layout per breakpoint:** the same at every width (a fixed `--size-pane` column); the reason wraps.
+- **Motion:** none; `prefers-reduced-motion` not applicable.
+- **Accessibility:** the button has `aria-describedby` pointing at the reason's `id`, so the reason is its accessible description. The disabled state is native `disabled`. The reason is visible text, not colour and not only a tooltip.
+- **Verification viewports:** 900×600 and 1200×800, dark and light, plus the defaults 375, 768 and 1280 px wide.

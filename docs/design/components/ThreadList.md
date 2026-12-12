@@ -114,3 +114,32 @@ Rows, selection, the mode chip, Build progress and state, Close and Rename in th
 - **Motion:** none.
 - **Accessibility:** unchanged: a `nav` list of buttons with roving `tabIndex`, F2 rename, F6 focus and `aria-current`. The mode chip is text, so rows are never colour-only, and the row's accessible name now includes the mode word. The close button is at least 24×24 px.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## M6: a Build row on two lines
+
+A Build row's progress and state move to their own line, so nothing on it is cut off or covered. Frozen in the M6 plan, task 1 (2026-12-12), for task 2. Settles M5F1 (§12.7: "3/3 · ready to review" and "plan change" cut off, and the × over the text, in the 220 px column) and row 51's remainder. No token change.
+
+- **Superseded:** in [M5 redesign](#m5-redesign-signal-frozen-in-plan-b), a Build row's progress and state sitting on line 1 after the mode chip, where they never shrank and pushed the title down to nothing.
+- **File path:** `src/app/renderer/ThreadList.tsx` and its rules in `src/app/renderer/app.css`.
+- **Base component:** restyle ThreadList's Build row.
+- **Design delta (before → M6):**
+  - **Line 1:** title, mode chip, then `.thread-progress` ("· 3/3 · ready to review") → the title (`.thread-label`, shortening with an ellipsis) and the Build chip (`.thread-mode`) only.
+  - **Line 2:** the plan and note counts (`.thread-counts`) → `.thread-progress` first ("3/3 · ready to review", no leading "·"), then the counts after " · " when there are any, all at `--text-xs`.
+  - **Row height:** one line → two lines for Build rows only, from the content; the row's minimum stays `--size-row`. Discuss and Plan rows are unchanged.
+  - **Title:** `flex: 0 1 auto` as now, with a `min-width` (not 0) so the chip, which stays `flex: none`, can never squeeze it to nothing.
+  - Everything else is unchanged: Signal's chip, selection rule, "needs you" mark and close button.
+- **Props/types:** unchanged (`ThreadRow.build`).
+- **Variants:** Build row live (with the × close button) and Build row paused; non-Build rows unchanged.
+- **States:**
+  - **Default:** `--color-text-muted` label with its chip; line 2 `--color-text-muted`.
+  - **Hover:** `--color-text`.
+  - **Focus-visible:** the 2 px inset `--color-focus` outline, around both lines.
+  - **Active:** the selected row with `aria-current`, `--color-surface` and the mode rule, as now.
+  - **Disabled, loading, empty, error:** not applicable to the row (the list's own states are unchanged).
+  - **Build states on line 2:** "" (building: just "2/7"), "paused", "needs you" and "plan change" in the `.thread-needs` mark (`--color-warning-text` on `--color-warning-bg`, `--radius-2`), "ready to review", "merged" and "discarded".
+- **Only the title is ever cut.** Line 2 never shortens at `--size-sidebar`: its longest text, "3/3 · ready to review · 2 plans · 5 notes", fits; if it ever didn't, it wraps rather than cutting the state.
+- **Tokens:** `--size-row`, `--size-sidebar`, `--space-1`, `--space-6`, `--text-xs`, `--text-sm`, `--color-text`, `--color-text-muted`, `--color-warning-text`, `--color-warning-bg`, `--color-focus`, `--color-surface`, `--radius-2`, and the mode tokens already used.
+- **Layout per breakpoint:** the same at every width: a fixed `--size-sidebar` column. The × (`--space-6` square) sits beside both lines, vertically centred, and covers neither.
+- **Motion:** none; `prefers-reduced-motion` not applicable.
+- **Accessibility:** unchanged: a `nav` list of buttons with roving `tabIndex`, F2, F6 and `aria-current`. The row's accessible name and its `title` text are the same words as before (only their layout changes). The state stays words. The close button stays 24×24 px.
+- **Verification viewports:** 900×600 and 1200×800, dark and light, plus the defaults 375, 768 and 1280 px wide.
