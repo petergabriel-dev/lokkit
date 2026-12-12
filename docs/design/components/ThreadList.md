@@ -82,3 +82,35 @@ A Build row keeps its progress and state visible at every width, and shows a wai
 - **Accessibility:** the row's accessible name is unchanged; the state stays in words.
 - **Agent text** (invariant 10): the reason goes through `plain()` and React escaping.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## M5 redesign (Signal), frozen in plan B
+
+Rows, selection, the mode chip, Build progress and state, Close and Rename in the Signal direction. Frozen in M5 plan B, task 3 (2026-12-12), for task 6. See the [design README](../README.md#direction-signal).
+
+- **Superseded:** the rename field's `--color-border` → `--color-control-border` (M5).
+- **File path:** `src/app/renderer/ThreadList.tsx` and its rules in `src/app/renderer/app.css`.
+- **Base component:** restyle ThreadList.
+- **Design delta (redesign, before → Signal):**
+  - **Row height:** `--size-row`, now Signal's value.
+  - **Selection:** `--color-surface` fill and a 3 px mode rule → `--color-surface` fill and a 2 px rule in the row's mode colour.
+  - **Mode word:** mode-colour semibold text, on untitled rows only → a chip: the mode colour (`--color-mode-discuss`, `--color-mode-plan`, `--color-mode-build`) on its tint (`--color-mode-discuss-tint`, `--color-mode-plan-tint`, `--color-mode-build-tint`), `--radius-2`, padding 0 `--space-1`, `--text-xs` semibold. Every row shows it, titled rows too ("<title> · Plan").
+  - **Counts and meta:** `--text-sm` muted → `--text-xs` muted.
+  - **"Needs you" mark:** warning fill with `--radius-1` → the same with `--radius-2`.
+  - **Close button:** row height minus `--space-1` → exactly `--space-6` square (24×24 px).
+  - **Rename field:** `--color-border` → `--color-control-border`.
+- **Props/types:** unchanged.
+- **Variants:** live row, past row, Build row, selected row and renaming row.
+- **States:**
+  - **Default:** `--color-text-muted` label with its mode chip.
+  - **Hover:** the text goes to `--color-text`.
+  - **Focus-visible:** a 2 px inset `--color-focus` outline.
+  - **Active:** the selected row, as above, with `aria-current`.
+  - **Disabled:** not applicable.
+  - **Loading:** "starting…" status words.
+  - **Empty:** `.threads-empty` text.
+  - **Error:** `.threads-error` in `--color-danger-text`.
+- **Tokens:** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-mode-discuss`, `--color-mode-plan`, `--color-mode-build`, `--color-mode-discuss-tint`, `--color-mode-plan-tint`, `--color-mode-build-tint`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--size-sidebar`, `--size-row`, `--radius-1`, `--radius-2`, `--space-1` to `--space-3`, `--space-6`, `--text-xs` and `--text-sm`.
+- **Layout per breakpoint:** a fixed `--size-sidebar` column at every viewport. Labels end in an ellipsis; a Build row's progress and state never shrink (row 51).
+- **Motion:** none.
+- **Accessibility:** unchanged: a `nav` list of buttons with roving `tabIndex`, F2 rename, F6 focus and `aria-current`. The mode chip is text, so rows are never colour-only, and the row's accessible name now includes the mode word. The close button is at least 24×24 px.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.

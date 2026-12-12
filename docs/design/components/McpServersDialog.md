@@ -30,3 +30,33 @@ The project's MCP allowlist: the user-level MCP servers from Claude Code and Cod
   - The list comes from the main process: names, CLIs and commands only, never env, args or headers.
   - Save sends the ticked names only. The confirmation is the main process's dialog.
 - **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.
+
+## M5 redesign (Signal), frozen in plan B
+
+The dialog in the Signal direction, with a scrim dimming the window behind it. Frozen in M5 plan B, task 3 (2026-12-12), for task 10. See the [design README](../README.md#direction-signal).
+
+- **Superseded:** the border of the checkboxes and the list, `--color-border` → `--color-control-border` (M5).
+- **File path:** `src/app/renderer/McpServersDialog.tsx` and the `.dialog*` rules in `src/app/renderer/app.css`.
+- **Base component:** restyle McpServersDialog.
+- **Design delta (redesign, before → Signal):**
+  - **Backdrop:** Chromium's default, barely visible → `.dialog::backdrop` filled with `--color-scrim`, in both themes.
+  - **Corners:** `--radius-1`, now Signal's value.
+  - **Padding:** `--space-4` → `--space-inset`.
+  - **Title:** `--text-sm` semibold → `--text-md` semibold.
+  - **Field and checkbox borders:** `--color-border` → `--color-control-border`.
+  - **Open motion:** none.
+- **Props/types:** unchanged.
+- **Variants:** the warning band, then the server rows with checkboxes, then the actions.
+- **States:**
+  - **Default:** as above.
+  - **Hover and active:** on buttons, as Button.
+  - **Focus-visible:** the 2 px `--color-focus` ring on fields, checkboxes and buttons.
+  - **Disabled:** Save while unchanged or busy.
+  - **Loading:** busy labels.
+  - **Empty:** the MCP dialog's "no servers" text; none for the setup command.
+  - **Error:** `role="alert"` in `--color-danger-text`.
+- **Tokens:** `--color-surface`, `--color-bg`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-scrim`, `--font-ui`, `--font-mono`, `--text-sm`, `--text-md`, `--size-row`, `--space-1` to `--space-3`, `--space-6`, `--space-inset` and `--radius-1`.
+- **Layout per breakpoint:** `min(520px, 100vw − 2 × --space-6)` wide and inside the window at every viewport; past 8 rows, the MCP list scrolls.
+- **Motion:** none.
+- **Accessibility:** a native `<dialog>` opened with `showModal()` (focus trap, Esc cancels), `aria-labelledby` its title, the warning band's text unchanged. Saving still goes through the main-process confirmation.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.

@@ -98,3 +98,35 @@ Status words that match the Build, a revision waiting for approval, and the offe
 - **Accessibility:** buttons are native; the docs offer and the revision status are text, not colour; results go through the existing `aria-live` regions.
 - **Agent text** (invariant 10): the reason, the proposal and titles render only as React text.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## M5 redesign (Signal), frozen in plan B
+
+The pane in the Signal direction, and the Build agent's proposal shown only while its revision waits (row 66). Frozen in M5 plan B, task 3 (2026-12-12), for task 8. See the [design README](../README.md#direction-signal).
+
+- **Superseded:** `--size-tab` → `--size-header` (M5).
+- **File path:** `src/app/renderer/PlansPane.tsx` and its rules in `src/app/renderer/app.css`.
+- **Base component:** restyle PlansPane.
+- **Design delta (redesign, before → Signal):**
+  - **Tabs:** `--size-tab` high → `--size-header` high, with a 2 px `--color-mode-plan` underline on the active tab.
+  - **Rows:** `--size-row`, now Signal's value.
+  - **Plan title:** `--text-sm` semibold → `--text-md` semibold.
+  - **Meta and dates:** `--text-sm` muted → `--text-xs` muted.
+  - **Plan text `pre`:** `--color-surface` with `--radius-1`.
+  - **Proposal section:** "The Build agent's proposal" shows only while its revision waits for approval (`revisionFor` is defined), not after the approval (row 66).
+  - **Notes headings:** `--text-sm` semibold → `--text-xs` semibold, `--color-text-muted`.
+- **Props/types:** unchanged.
+- **Variants:** Plans list, plan detail, revision detail, Notes tab and the docs offer.
+- **States:**
+  - **Default:** as above.
+  - **Hover:** the text goes to `--color-text`.
+  - **Focus-visible:** the 2 px `--color-focus` ring.
+  - **Active:** the selected tab.
+  - **Disabled:** Clear and Approve as now.
+  - **Loading:** "Loading…" (`aria-live`).
+  - **Empty:** the "No plans" and "No notes" texts.
+  - **Error:** `role="alert"` in `--color-danger-text`.
+- **Tokens:** `--color-bg`, `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--color-mode-plan`, `--color-mode-build`, `--size-pane`, `--size-header`, `--size-row`, `--font-ui`, `--font-mono`, `--text-xs`, `--text-sm`, `--text-md`, `--space-1` to `--space-4` and `--radius-1`.
+- **Layout per breakpoint:** a fixed `--size-pane` column with its own vertical scroll at every viewport; long lines wrap.
+- **Motion:** none.
+- **Accessibility:** unchanged: tab roles and ←/→ between tabs (F8), focus return (F9), and agent text as text only (invariant 10).
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.

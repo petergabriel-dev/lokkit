@@ -59,3 +59,33 @@ The header shows the title alone, with how the Build will merge on a line that w
 - **Accessibility:** buttons are native; the merge note is text, not colour; results go through the existing `aria-live` regions.
 - **Agent text** (invariant 10): titles render only as React text.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## M5 redesign (Signal), frozen in plan B
+
+The review in the Signal direction. Frozen in M5 plan B, task 3 (2026-12-12), for task 9. See the [design README](../README.md#direction-signal).
+
+- **Superseded:** the note field's `--color-border` → `--color-control-border` (M5).
+- **File path:** `src/app/renderer/BuildReview.tsx` and its rules in `src/app/renderer/app.css`.
+- **Base component:** restyle BuildReview.
+- **Design delta (redesign, before → Signal):**
+  - **Header:** inherits the SessionPanel header ([SessionPanel](SessionPanel.md#m5-redesign-signal-frozen-in-plan-b)): the Build band in `--color-mode-build-tint`.
+  - **Commit sections:** plain stacked text → a 1 px `--color-border` box with `--radius-1` corners and `--space-inset` padding.
+  - **Commit title:** `--text-sm` semibold → `--text-md` semibold.
+  - **Short SHA and meta:** `--text-sm` muted → `--text-xs` muted, `--font-mono` for the SHA.
+  - **Diff `pre`:** unchanged colours (plain text), `--radius-1` corners, scrolling sideways on its own as now.
+  - **Action area:** the top border kept, with `--space-inset` padding.
+- **Props/types:** unchanged.
+- **Variants:** a review with commits, with no commits, with warnings (uncommitted, left out, shared ADRs, setup) and with a requested change.
+- **States:**
+  - **Default:** as above.
+  - **Hover and active:** on buttons, as Button.
+  - **Focus-visible:** the ring, and the diff `pre` with `tabIndex=0`.
+  - **Disabled:** Merge while refused.
+  - **Loading:** "Loading review…".
+  - **Empty:** "No commits yet.".
+  - **Error:** `.review-error` as `role="alert"`.
+- **Tokens:** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-mode-build`, `--color-mode-build-tint`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--font-mono`, `--text-xs`, `--text-sm`, `--text-md`, `--space-1` to `--space-3`, `--space-inset`, `--radius-1` and `--size-header`.
+- **Layout per breakpoint:** the centre column at every viewport. The action area takes at most 40% of the column and scrolls on its own (row 54); long lines wrap, and diffs scroll sideways inside themselves.
+- **Motion:** none.
+- **Accessibility:** unchanged: `main` labelled "Review: <title>", the `aria-live` notice, native buttons; agent text and diff lines stay text only (invariant 10).
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.

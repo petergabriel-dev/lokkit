@@ -133,3 +133,41 @@ A Build's header keeps its progress and state visible at every width, and the pa
 - **Accessibility:** the lines use `role="status"`; buttons are native; Lokkit still writes nothing into a running terminal.
 - **Agent text** (invariant 10): the reason and the error go through `plain()` and React escaping.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## M5 redesign (Signal), frozen in plan B
+
+SessionPanel and PastThreadPanel in the Signal direction, with the Build header wrapping at narrow widths (MF11), path-aware error wrapping and the terminal's full palette. Frozen in M5 plan B, task 3 (2026-12-12), for task 7. See the [design README](../README.md#direction-signal).
+
+- **File path:** `src/app/renderer/SessionPanel.tsx` and its rules in `src/app/renderer/app.css`.
+- **Base component:** restyle SessionPanel and PastThreadPanel.
+- **Markup:**
+  - The header is two groups: `.panel-what` (CLI · mode · limits; `flex: 1 1 12ch`, `min-width: 12ch`, ellipsis) and `.panel-state` (progress, the `aria-live` status and the buttons; `flex: none`, `margin-left: auto`).
+  - `.panel-header` wraps (`flex-wrap: wrap`), with `min-height: var(--size-header)` in place of a fixed height and `--space-1` block padding.
+  - The `aria-live` status stays the same element with the same text.
+  - The session error and PastThreadPanel's error render through one helper that puts a `<wbr />` after each "/", as React children (invariant 10: no raw HTML).
+- **Design delta (redesign, before → Signal):**
+  - **Header height:** a fixed `--size-header` → at least `--size-header`, wrapping to two lines when progress, state and buttons don't fit beside the identity.
+  - **Header fill and rule:** `--color-surface` fill, a 3 px mode rule and a bottom border → a band filled with the active mode's tint (`--color-mode-discuss-tint`, `--color-mode-plan-tint` or `--color-mode-build-tint`), no left rule, a 1 px `--color-border` bottom border.
+  - **Mode word:** mode-colour semibold → a chip (mode colour on its tint, `--radius-2`, padding 0 `--space-1`, `--text-xs` semibold).
+  - **Version warning:** fades in → no fade.
+  - **Terminal colours:** bg and fg only → `--color-terminal-bg`, `--color-terminal-fg`, `--color-terminal-selection`, `--color-terminal-cursor` and the 16 ANSI tokens `--color-terminal-black` … `--color-terminal-bright-white`, read by `theme()` from the panel's own terminal element. Inside `.panel`, `--color-terminal-cursor` takes the mode colour. xterm's `minimumContrastRatio` is 4.5. The theme is read again on a colour-scheme change and on a mode change.
+  - **Error text:** breaks anywhere → breaks after "/" (`overflow-wrap: break-word` on `.panel-error`).
+  - **PastThreadPanel title:** `--text-sm` semibold → `--text-md` semibold.
+- **Props/types:** unchanged.
+- **Variants:** Discuss, Plan and Build (live); past thread and paused Build; merged or discarded Build; plan-change lines.
+- **States:**
+  - **Default and running:** as above.
+  - **Hover and active:** on buttons, as Button ([OpenProject](OpenProject.md#m5-redesign-signal-frozen-in-plan-b)).
+  - **Focus-visible:** the button ring.
+  - **Disabled:** buttons while starting or switching.
+  - **Loading:** "starting…" and "Switching…" with `aria-busy`.
+  - **Empty:** the App's "Start a session" text.
+  - **Error:** `role="alert"` in `--color-danger-text`, with path-aware wrapping.
+- **Tokens:** `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-mode-discuss`, `--color-mode-plan`, `--color-mode-build`, `--color-mode-discuss-tint`, `--color-mode-plan-tint`, `--color-mode-build-tint`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--color-terminal-bg`, `--color-terminal-fg`, `--color-terminal-selection`, `--color-terminal-cursor`, the 16 ANSI tokens above, `--size-header`, `--radius-2`, `--font-ui`, `--font-mono`, `--text-xs`, `--text-sm`, `--text-md`, `--space-1` to `--space-3`, `--duration-fade` and `--ease-out`.
+- **Layout per breakpoint:**
+  - A 320 px centre (900×600 with both side columns open): the header wraps to two lines, never cut off, with no sideways scroll (MF11).
+  - A centre of about 480 px or more (1200 px and up): one line.
+  - The terminal refits whenever the header's height changes (the existing ResizeObserver).
+- **Motion:** only the band's background colour crossfades over `--duration-fade` with `--ease-out` on a mode change (Switch to Plan). Nothing moves under `prefers-reduced-motion`.
+- **Accessibility:** `main` named by the thread; the `aria-live="polite"` status unchanged; native buttons at least 24 px high; Switch to Plan keeps ⇧⌘P; mode and limits in words; xterm's screen reader mode unchanged; F6 and ⇧F6 leave the terminal; Lokkit writes nothing into a running CLI's terminal.
+- **Verification viewports:** 900×600 (both side columns open, a live Build ready to review), 1200×800, 1280×800 and 1680×1050, light and dark.
