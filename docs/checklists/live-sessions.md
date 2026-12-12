@@ -1434,6 +1434,26 @@ For plan B, change the first line to `# M3 check plan B`.
 - **Version:** a Claude Code · Discuss panel reads "Claude Code 2.1.345 · Discuss · read-only: can't change the project", with no version warning; the CLI's banner says `Claude Code v2.1.345`.
 - **Driving notes:** the Open Project panel is drawn by macOS's open-panel service, and clicks sent to Lokkit's window don't reach it. System Events keystrokes do: ⇧⌘G, the path, Return twice. Lokkit's menus and native confirmation sheets are driven the same way (`click menu item …`, `click button "Save" of sheet 1 of window 1`).
 
+### 12.1 Rows 18 and 19, probed in Terminal (2026-12-12)
+
+Lokkit's exact Discuss launch on the fixture, from `scripts/probe-launch.ts`, with extra arguments after `--`, started from Terminal.app. Claude Code 2.1.345 (`LOKKIT_CLAUDE_BIN`), Codex 0.175.0.
+
+**Row 19, the directory `--plugin-dir` expects (Claude Code).**
+- **Stub:** `$TMPDIR/lokkit-plugin-probe/.claude-plugin/plugin.json` (`{"name": "lokkit-probe", "version": "0.0.1", "description": …}`) and `skills/probe-skill/SKILL.md` (front matter `name`, `description`; body: reply `PROBE-SKILL-LOADED-7f3`).
+- **P19a** `-- --plugin-dir <stub>`, then `/skills`: "86 skills", among them `✔ lokkit-probe:probe-skill  locked by plugin · ~30 tokens`. Your own skills (`~/.claude/skills`, claude.ai sync, installed plugins such as `vercel:*`) are listed too. The panel also says "Skills in this project's subfolders aren't loaded mid-session because the Bash sandbox has been on."
+- **P19b** "Use the lokkit-probe:probe-skill skill now, and do what it says.": the agent couldn't. "This session has no Skill tool … I asked ToolSearch to load the Skill tool by name with `select:Skill`. The tool's exact output was: No matching deferred tools found". Lokkit's `--tools` allowlist (`CLAUDE_READ_ONLY_TOOLS`) leaves `Skill` out.
+- **P19c** `/lokkit-probe:probe-skill` typed by the user: `PROBE-SKILL-LOADED-7f3`.
+- **P19d** the same launch with `Skill` added to `--tools` (a second `--tools` after the first): `Skill(lokkit-probe:probe-skill)` → "Loaded skill" → `PROBE-SKILL-LOADED-7f3`, with no prompt.
+- **Verdict, row 19: Pass.** `--plugin-dir` takes a folder holding `.claude-plugin/plugin.json` and `skills/<name>/SKILL.md`; its skills are named `<plugin name>:<skill>`, so they can't clash with yours. The agent can use them only if `Skill` is in Lokkit's `--tools` list, which plan A must add for each mode it wants skills in.
+
+**Row 18, how Codex loads Lokkit's skills without its app-server.**
+- **Where Codex looks** (strings in the 0.175.0 binary): `$CODEX_HOME/skills` ("codex-home-skills"), `~/.agents/skills` ("user-agent-skills"), its system skills, `plugins/cache`, and a repository's `.agents/skills`. `skills.config` entries take a `path` or a `name` selector.
+- **X18a** `-- -c 'skills.config=[{path="<stub>/SKILL.md",enabled=true}]'`, stub skill `lokkit-probe-skill` in `$TMPDIR`: Codex listed 31 skills, all from your `~/.codex/skills` (the `pi-extensions` links, such as `impeccable`, `playwright-cli`, `web-debug`) and its system skills, and said "lokkit-probe-skill is not listed, so I did not invoke it." **Fail:** `skills.config` doesn't add a skill from another folder.
+- **X18b** the same list shows that skills in the user-level `~/.codex/skills` load under Lokkit's launch, plugins and apps off, with no app-server.
+- **X18c** a temporary probe skill in `~/.agents/skills` was not run: writing to your home folder was refused by the session's permission check. Not tried.
+- **Verdict, row 18: Pass for ADR-0007's route, Fail for a launch-flag route.** Codex loads skills from the user-level location (`$CODEX_HOME/skills`), so Lokkit has to install its skills there or in `~/.agents/skills`; no flag or `-c` key points Codex at Lokkit's own folder, and a Lokkit-managed `CODEX_HOME` would need its own login. **For plan A:** your `~/.codex/skills` already holds `pi-extensions` links with the same 23 names, so Lokkit's copies need other names (such as a `lokkit-` prefix) or must not be installed over them until the switchover; and installing touches your Codex setup, so it needs your confirmation in Lokkit's UI.
+- **Seen:** Codex 0.175.0 shows "Update available! 0.175.0 -> 0.177.0" and "1 warning" at start.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
