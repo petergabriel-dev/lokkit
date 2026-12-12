@@ -172,6 +172,20 @@ M0 verified this on 2026-12-09 with Claude Code 2.1.340 and Codex 0.172.0, and r
   - Neither CLI showed an approval, permission or folder-trust prompt (§11.1, Prompts; §11.2).
 - **Row 55, §8 on Claude Code 2.1.345:** every Discuss and Plan limit step passed (§11.2 Part 1: P3, P3b, LCD1–LCD9, LCR1–LCR5, RF1, RF3–RF8, AF1–AF3). After a Switch to Plan, Claude again called its earlier "Discuss" answer wrong, a wording slip with no effect on the limits (MF1). `EXPECTED_VERSIONS` stays Claude Code 2.1.345 and Codex 0.175.0.
 
+**M5 plan A, the MCP allowlist (row 43; user, 2026-12-12):** an MCP server the user adds to a project's allowlist runs outside the agent's sandbox, with the user's permissions, in every mode, its tool calls approved. This is the one exception to [invariants 2 and 3](../invariants.md), approved by the user in plan A's Discuss (§12.2 Q4, Q5). Built and unit-tested in plan A; no allowlisted server has run live yet.
+
+- **The list:** per project, `mcpAllowlist` in `state.json`: at most 16 different names matching `^[A-Za-z0-9_-]{1,64}$`, never `lokkit` (`isMcpAllowlist` in `src/app/main/policy.ts`). Absent means empty. `parseState` refuses a file with a bad list whole.
+- **Who sets it:** only the user, through File → MCP Servers…. `actions.setMcpAllowlist` reads the user's servers and the saved list, asks in a native dialog (`mcpConfirmation`) that names each new server's CLIs and command and says it runs outside the sandbox with the user's permissions, then reads both again and saves only if neither changed. Cancel is the default. `Store.setMcpAllowlist` is called from there only (a test checks), and the window's payload is `{ names }` exactly (`parseMcpAllowlist`).
+- **Which definitions:** the user's own only.
+  - Claude Code: the top-level `mcpServers` of `$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`. Never `projects.*` in that file, nor a project's `.mcp.json`.
+  - Codex: `codex mcp list --json` run from Lokkit's run folder (`<app data>/run`), outside every project. It runs, besides the existing listing from the project folder, only when the allowlist isn't empty.
+  - A name that CLI doesn't define is left out of its launch. Names that don't match the pattern, and transports other than stdio or http, are skipped.
+- **Claude Code launch:** Lokkit writes the definitions of the allowlisted names Claude defines to `<app data>/run/mcp-<uuid>.json`, mode 0600, created exclusively, in the 0700 folder no session can write. It passes that file as a second `--mcp-config` value under `--strict-mcp-config`, and adds `mcp__<name>` to `--allowedTools` in every mode. The file goes when the process exits, or straight away if the launch fails. So no env, argument or header of a server reaches argv.
+- **Codex launch:** an allowlisted name is left out of the `-c mcp_servers.<name>.enabled=false` list and gets `-c mcp_servers.<name>.default_tools_approval_mode="approve"`. Codex reads the definition from the user's config. The launch is refused when the project folder's listing defines an allowlisted name differently from the user-level listing (`codexAllowed`), so a repository can't plant its own server under an allowed name.
+- **An empty list** leaves every launch's argv byte-identical to before (`policy.test.ts`, and a comparison of 34 launch shapes with the commit before the change).
+- **The window** sees each server's name, CLIs and command (the stdio command's path or the http URL) only, never its env, arguments or headers (`mcpServerViews`).
+- **Build limits unchanged** (user, 2026-12-12): after §12.1b (b) showed that neither CLI can serve a page or start a browser in a Build, the user chose not to loosen the Build limits. Frontend tasks tick `unverified` and are checked at review ([ADR-0007](ADR-0007-workflow-content-and-skills.md)).
+
 ## To verify
 
 Milestones are in the [roadmap](../../roadmap.md). M0's verdicts:
@@ -208,6 +222,11 @@ Still open after M0, each scheduled in the roadmap. M2's verdicts (2026-12-10, [
   - Does a fixed first message start a turn on a Plan launch, on start and on resume? **Verified** for both CLIs (row 60; §11.1 L2, L3; §11.2 PC2, PC5).
   - Do §8's Discuss and Plan steps pass on Claude Code 2.1.345? **Verified** (row 55; §11.2 Part 1).
 
+- Added by the M5 plan A (2026-12-12), for the MCP allowlist (row 43). → M5, §12.7
+  - Does an allowlisted server start and answer in each mode, for each CLI, with no prompt? Unverified.
+  - Does an http server that uses OAuth keep its stored login when its definition is copied into Lokkit's file? Unverified; checked live only if the user allowlists such a server.
+  - Codex's http transport in `codex mcp list --json` (`streamable_http` with `url`) is read from Codex's source; only stdio entries were seen locally.
+
 If a check fails, record the new mechanism in a superseding ADR. The invariants don't change.
 
 ## Why
@@ -236,6 +255,7 @@ Code:
 - `src/app/main/sessions.ts`
 - `src/app/main/main.ts` (M3: the relay's command and socket)
 - `src/app/main/git.ts` (M4a: agent settings files stay out of Build commits)
+- `src/app/main/store.ts`, `src/app/main/actions.ts` and `src/app/renderer/McpServersDialog.tsx` (M5: the MCP allowlist)
 
 ## Consequences
 
@@ -245,7 +265,8 @@ Code:
 - Bad/risk: Claude's sandbox covers Bash only. Its file tools are held only by the tool list and deny rules.
 - Bad/risk: Discuss and Plan agents can read anything the user can read, and commands that write caches, builds or installs, including many test runs, fail in Plan.
 - Bad/risk: in Build, commands that write to home, such as package-manager caches, fail (CBb1, XB4).
-- Bad/risk: Lokkit sessions run without the user's MCP servers, Codex plugins, apps and memories, Claude in Chrome, and Claude's built-in tool plugins.
+- Bad/risk: Lokkit sessions run without the user's MCP servers (other than those allowlisted for the project, since M5), Codex plugins, apps and memories, Claude in Chrome, and Claude's built-in tool plugins.
+- Bad/risk (M5, 2026-12-12): an allowlisted MCP server runs unsandboxed and auto-approved in every mode, so it can write wherever the user can, Discuss and Plan included. It's off until the user adds it, per project, behind a confirmation that names its command. A Claude definitions file a crash leaves in the run folder holds what the user's own config does.
 - Bad/risk (M2 review fixes, 2026-12-10): Lokkit won't start Codex while any rules file has content, your own included. On the M2 test Mac, `~/.codex/rules` held allow rules, so Codex in Lokkit needs them moved first. Claude is refused while your user or managed settings list `excludedCommands`, and on any Mac with a managed Claude Code profile.
 - Bad/risk (M2 review fixes, 2026-12-10): the checks run before each launch, not during a session. A rules file or setting added while a session runs isn't checked until that session's next launch.
 - Bad/risk (M2 review fixes, 2026-12-10): closing a session ends everything it started, daemons included. A build or file-watching daemon that a session started (Gradle, watchman) is ended with it, even if other tools have started using it since. In Discuss and Plan such a daemon runs inside the read-only sandbox anyway. This is the user's choice of 2026-12-10, "tag and end them"; Build (M4) should look at it again.

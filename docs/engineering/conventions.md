@@ -33,16 +33,17 @@ Verified from the code on 2026-12-11: the docs module and CLI (M1), the Electron
   - `sessions.ts`: starts, switches, resumes and ends agent sessions in `node-pty`, and holds each running process's relay token. It imports no Electron, so its tests run it under plain Node.
   - `channel.ts`: the Unix-socket server the relays call (M3). It parses each request line and hands it to a handler; it knows nothing of plans.
   - `tools.ts`: the seventeen tools' handlers. Each acts for the session the token names, and checks its arguments' exact keys. The Build tools act only for the Build whose session calls them.
-  - `store.ts`: the only writer of Lokkit's state: projects, threads, plans, notes, Builds and the setup command, with every limit.
+  - `store.ts`: the only writer of Lokkit's state: projects, threads, plans, notes, Builds, the setup command and the MCP allowlist, with every limit.
   - `git.ts`: the only code that runs git (M4a).
   - `builds.ts`: a Build's life: start, the done signals and their commits, review, merge and discard (M4a).
-  - `actions.ts`: the user's Build actions, each in its order: read, confirm, read again, act (M4a); since M4b also a revision's approval, the plan change's delivery and dismissal, and docs setup.
+  - `actions.ts`: the user's Build actions, each in its order: read, confirm, read again, act (M4a); since M4b also a revision's approval, the plan change's delivery and dismissal, and docs setup; since M5 the MCP allowlist.
   - `scratch.ts`: scratch worktrees for Discuss and Plan: prepare in staging, move into place, remove, and sweep leftovers (M4b). It has no Electron import and keeps its state in memory.
   - `plans.ts`: pure functions on plan text: `checkPlan`, `planTitle`, `parsePlanTasks`, `validatePlanDocsTags` and `diffPlans`.
   - Only `main.ts` imports Electron; the other modules run under plain Node.
 - `src/mcp/`: the relay (M3). `server.ts` speaks MCP on stdio and forwards calls to the socket; `tools.ts` holds the tool definitions the relay lists. Neither imports `src/app/`.
 - `src/app/preload/preload.ts`: the typed `window.lokkit` API. It's built as CommonJS ([traps](traps.md)).
 - `src/app/renderer/`: the React UI. `tokens.css` holds every colour value.
+- `src/app/plugin/`: Lokkit's Claude Code plugin, holding the 23 skills (M5). `main.ts` passes it to Claude Code as `--plugin-dir`, and the prompts index it for Codex. It runs from source until M6, which must ship it unpacked.
 - `src/app/prompts/`: the Discuss, Plan and Build prompts. `main.ts` bundles them at build time (`?raw` imports); they're never read from disk at run time.
 - `scripts/`: dev-only scripts, run by hand. They aren't shipped and aren't type-checked.
 - Nothing in `src/docs/` starts processes, opens network connections or runs git.
@@ -51,9 +52,9 @@ Verified from the code on 2026-12-11: the docs module and CLI (M1), the Electron
 
 - **All git goes through `git.ts`.** No other file in `src/app/` starts `git`. Each call is one `execFile` with an argument list and no shell, with hooks and fsmonitor off, no external diff driver, a time limit and an output cap. A call on a Build's worktree names the git directory Lokkit recorded when it made the worktree; the worktree's own `.git` file is never read ([traps](traps.md)).
 - **`builds.ts` has no Electron import,** like every module but `main.ts`. It takes the store, the `Git` object and the environment as options, so `builds.test.ts` runs it under plain Node against real repositories in temp folders.
-- **Build actions are confirmed in `main.ts`.** Starting, merging and discarding a Build, and saving the setup command, happen only in `actions.ts`, after its `confirm` resolves true. `main.ts` answers `confirm` from a native dialog (`dialog.showMessageBox` with `confirmOptions`), where Cancel is the default and the Escape button. Tests check that `main.ts` reaches Builds only through these actions, and that nothing else calls `Builds.start`, `merge` or `discard`, or `Store.setSetupCommand` ([invariants 1 and 10](invariants.md)).
+- **Build actions are confirmed in `main.ts`.** Starting, merging and discarding a Build, saving the setup command, and since M5 saving the MCP allowlist, happen only in `actions.ts`, after its `confirm` resolves true. `main.ts` answers `confirm` from a native dialog (`dialog.showMessageBox` with `confirmOptions`), where Cancel is the default and the Escape button. Tests check that `main.ts` reaches Builds only through these actions, and that nothing else calls `Builds.start`, `merge` or `discard`, or `Store.setSetupCommand` and `Store.setMcpAllowlist` ([invariants 1 and 10](invariants.md)).
 - **Read, confirm, read again.** A confirmation shows what Lokkit read just before it. After the user confirms, the action reads the same facts again and stops if they changed: Approve compares the CLI, base branch and commit, setup command, plan title and task count, and Merge is of the commit the review showed. So a tool call or a terminal command made while the dialog is open can't change what the user agreed to.
-- **Confirmation text is built in `policy.ts`** (`approveConfirmation`, `mergeConfirmation`, `discardConfirmation`, `setupConfirmation`, and since M4b `revisionConfirmation` and `docsInitConfirmation`) from the main process's own data. Agent-written text, such as a plan title, goes on one line and is cut at 120 characters.
+- **Confirmation text is built in `policy.ts`** (`approveConfirmation`, `mergeConfirmation`, `discardConfirmation`, `setupConfirmation`, since M4b `revisionConfirmation` and `docsInitConfirmation`, and since M5 `mcpConfirmation`) from the main process's own data. Agent-written text, such as a plan title, goes on one line and is cut at 120 characters.
 - **An agent never commits, and Lokkit never commits agent settings files.** `Git.commitAll` leaves out `.claude/settings.json`, `.claude/settings.local.json` and `.codex` in any letter case (`isAgentSettings`).
 - **A Build's folder is derived, not trusted.** Before Lokkit runs git in a worktree, starts a session there or removes it, `checkWorktree` must accept the path and it must equal `<worktrees root>/<project key>/<build id>` for that Build ([invariant 3](invariants.md)).
 - **One piece of work at a time per Build:** signals, review, merge and discard for one Build queue behind each other (`#serial` in `builds.ts`). Since M4b so do a plan change's proposal, dismissal and switch.
@@ -64,6 +65,14 @@ Verified from the code on 2026-12-11: the docs module and CLI (M1), the Electron
 - **Move with `Git.moveWorktree`, never `git worktree move`,** which writes into the worktree it moves. A test in `git.test.ts` fails if `git.ts` runs `worktree move` ([traps](traps.md)).
 - **Remove only through `git worktree remove`,** and only worktrees git lists under the project's own folder with the `s-<thread id>` name. A folder git doesn't list is refused and left for the user; nothing in `scratch.ts` deletes recursively.
 - **Paths are derived:** `scratchPaths` in `policy.ts` makes both from the worktrees root, the project key and the thread id, which must be a UUID. The launch and `scratch.ts` use the same function.
+
+### Skills and MCP servers (M5)
+
+- **Lokkit's skills live in `src/app/plugin/skills/`,** copied from `pi-extensions` 5a5789d and rewritten for Lokkit. The plugin folder holds only `.claude-plugin/plugin.json` and `skills/`: no hooks, agents, commands or MCP config. No SKILL.md declares `allowed-tools`, and no Pi text is left outside `THIRD_PARTY_NOTICES.md`. `skills.test.ts` checks all of this ([ADR-0007](decisions/ADR-0007-workflow-content-and-skills.md)).
+- **A skill named in a prompt must exist** in `src/app/plugin/skills/` (a `policy.test.ts` check). Prompts name skills by their bare name.
+- **An MCP server's definition never leaves the main process.** The window gets `mcpServerViews` (name, CLIs, command) only. Claude Code gets the allowlisted definitions through a 0600 file created with `wx` in `<userData>/run` and removed when the process ends, never on argv. Codex reads them from the user's own config ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md)).
+- **Only the user's own definitions count:** Claude Code's top-level `mcpServers` in `.claude.json`, and `codex mcp list --json` run from `<userData>/run`. Never a project's `.mcp.json`, `projects.*` or a project's Codex config.
+- **An empty allowlist changes nothing:** no extra process runs, and the launch arguments are byte-identical to a launch without the feature (a `policy.test.ts` check).
 
 ### Renderer
 
@@ -88,7 +97,7 @@ Verified from the code on 2026-12-11: the docs module and CLI (M1), the Electron
 - `node:test` with `node:assert/strict`.
 - Unit tests sit next to the code as `*.test.ts`. `test/` holds the golden tests and their frozen `test/fixtures/`.
 - **App tests:**
-  - `policy.test.ts` checks the launch arguments, the parsers, the window options and the CSP.
+  - `policy.test.ts` checks the launch arguments, the parsers, the window options and the CSP. `skills.test.ts` checks the plugin folder and its skills.
   - `sessions.test.ts` runs real PTYs with fake `claude` and `codex` shell scripts, and fake Codex session files for the thread-id fallback.
   - `channel.test.ts` runs the real socket and the relay itself (`process.execPath` on `src/mcp/server.ts`), with a fake handler.
   - `store.test.ts` and `tools.test.ts` work on stores in temp folders, and `plans.test.ts` on plan text; none needs Electron.

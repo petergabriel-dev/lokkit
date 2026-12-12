@@ -515,3 +515,24 @@
 - **What goes wrong:** under automation, File → Build Setup Command… was chosen through the accessibility API while another app was in front, and nothing happened. That item, like New Session and Open Project…, sends its command to the focused window, and Lokkit has none then.
 - **What to do:** bring Lokkit to the front before choosing a menu item from a script. A person who clicks the menu has already done so.
 - **Source:** `src/app/main/main.ts` (`toFocused`); `docs/checklists/live-sessions.md`, §10.2, "What differed".
+
+### A Build can't serve a page or start a browser
+
+- **What goes wrong:** under Lokkit's Build limits, neither CLI could start a local server (bind refused, `nice(5) failed`) or open `playwright-cli` (`EPERM` on `~/Library/Caches/ms-playwright/daemon`). With the daemon folder moved into temp, Chrome still aborted, since the sandbox refused its profile and crash reporter, and WebKit printed nothing for 120 s.
+- **Why:** the Build sandbox allows no local port binding and no writes outside the worktree and temp. The user chose on 2026-12-12 not to loosen it.
+- **What to do:** a frontend task in a Build tries `playwright-cli` once, then ticks with `unverified: <reason>`; the visual check happens at the user's review ([ADR-0007](decisions/ADR-0007-workflow-content-and-skills.md)). The same blocks apply to node-pty, socket and some git tests run inside a Build or scratch sandbox: report them as sandbox failures and run `npm test` from Terminal.app.
+- **Source:** `docs/checklists/live-sessions.md`, §12.1b B1–B4; §12.2 (43 sandbox-only test failures).
+
+### Your `pi-extensions` skills have the same 23 names as Lokkit's
+
+- **What goes wrong:** `~/.claude/skills` and `~/.codex/skills` hold `pi-extensions` links named like Lokkit's skills, such as `impeccable`, `playwright-cli` and `web-debug`. An agent can pick up those copies, with their Pi-specific rules, instead of Lokkit's.
+- **Why:** Claude Code lists your own skills beside a plugin's, and Codex loads `~/.codex/skills` under Lokkit's launch. No flag or `-c` key points Codex at another skills folder.
+- **What to do:** Claude Code's copies are namespaced `lokkit:<name>` by the plugin. Codex's are told apart only by the prompt, which lists Lokkit's by absolute path and says to use them rather than same-named skills from elsewhere. Don't install Lokkit's skills into the user-level folders.
+- **Source:** `docs/checklists/live-sessions.md`, §12.1 P19a, X18a and X18b.
+
+### A skill's `allowed-tools` makes a read-only session ask before each use
+
+- **What goes wrong:** using a plugin skill that declares `allowed-tools` raised Claude Code's own prompt, "Use skill …? Claude may use instructions, code, or files from this Skill.", in Discuss. A skill without the key raised none.
+- **Why:** Claude Code asks before granting a skill's extra tools. The grant doesn't bring back tools that `--tools` and `--disallowedTools` leave out, and the sandbox still refuses project writes.
+- **What to do:** leave `allowed-tools` out of every SKILL.md in `src/app/plugin/skills/`. `skills.test.ts` fails on one that has it.
+- **Source:** `docs/checklists/live-sessions.md`, §12.1b C1–C3.

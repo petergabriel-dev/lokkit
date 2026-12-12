@@ -538,13 +538,19 @@ The CLI has no lease approval. **Decided.**
     - implements specs literally;
     - verifies each specified viewport and state with reviewed screenshots, using `playwright-cli`, which the user installs separately.
     - If verification isn't possible, Build ticks with `unverified: <reason>` and never claims a pass.
-  - **Inherited** (ADR-0049, ADR-0053).
-- **Skills. Decided:** all 23 ship.
+    - **Until the Build limits change,** neither CLI can serve a page or start a browser in a Build, so frontend tasks tick `unverified` and the visual check happens at the user's review. **Decided** by the user on 2026-12-12 ([ADR-0007](engineering/decisions/ADR-0007-workflow-content-and-skills.md)).
+  - **Inherited** (ADR-0049, ADR-0053). Ported into `plan.md` and `build.md` in M5 plan A.
+- **Skills. Decided:** all 23 ship, in `src/app/plugin/skills/`, copied from `pi-extensions` 5a5789d.
   - **Pi sections:** replace every "Pi workflow" or "Pi-native" section with the Lokkit equivalent.
-  - **`web-debug`:** map the browser steps to `playwright-cli` only.
+  - **`web-debug` and `playwright-cli`:** map the browser steps to `playwright-cli` only, never installed by the agent.
   - **`worker-orchestration`:** rewrite for harness-native subagents.
-  - **`grill-with-docs`:** remove `discussion_notes` and `capture_note`, and keep notes in chat or the plan's context section.
-  - **Notices:** keep `THIRD_PARTY_NOTICES.md`. The licences are MIT and Apache-2.0, as recorded on 2026-12-08.
+  - **`grill-with-docs`:** remove `discussion_notes` and `capture_note`. Notes go to Lokkit's `add_notes` when it's there, otherwise to the chat. Discuss and Plan propose `CONTEXT.md` or ADR changes as docs-tagged plan tasks, and Build writes them as the plan says.
+  - **No `allowed-tools`** in any skill.
+  - **Notices:** keep `THIRD_PARTY_NOTICES.md`. The licences are MIT and Apache-2.0, as recorded on 2026-12-08. Each rewritten skill is marked "Modified by Lokkit".
+- **Loading. Decided** in M5 plan A (2026-12-12); nothing is installed in the user's setup.
+  - **Claude Code:** `--plugin-dir src/app/plugin` on every launch, so the skills are `lokkit:<name>`, with `Skill` in Discuss and Plan's tools.
+  - **Codex:** each mode's prompt lists the skills with the absolute path of each SKILL.md, and the agent reads one before using it.
+  - The details are in [ADR-0007](engineering/decisions/ADR-0007-workflow-content-and-skills.md).
 
 ## 7. Security and threat model
 

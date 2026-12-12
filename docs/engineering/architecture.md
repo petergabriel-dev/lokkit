@@ -1,6 +1,6 @@
 ## Architecture
 
-> **Partly built.** Built so far: the docs module and the `lokkit docs` CLI (M1), the app window with Discuss and Plan sessions (M2), the MCP relay, the project store, saved plans, threads and notes (M3), Builds with their worktrees, commits, tracker, review and merge (M4a), and scratch worktrees for Discuss and Plan, plan changes, docs setup from the app and the merge that rebuilds the decisions index (M4b), each under its own heading below. Not built yet: notifications, the cap on parallel Builds and packaging (M6). Rewrite each part from the code as it lands.
+> **Partly built.** Built so far: the docs module and the `lokkit docs` CLI (M1), the app window with Discuss and Plan sessions (M2), the MCP relay, the project store, saved plans, threads and notes (M3), Builds with their worktrees, commits, tracker, review and merge (M4a), and scratch worktrees for Discuss and Plan, plan changes, docs setup from the app and the merge that rebuilds the decisions index (M4b), and Lokkit's skills with their prompt rules and the per-project MCP allowlist (M5 plan A), each under its own heading below. Not built yet: notifications, the cap on parallel Builds and packaging (M6). Rewrite each part from the code as it lands.
 
 ### Components
 
@@ -13,14 +13,15 @@
     - is the only writer of Lokkit's state, and serves the agents' tool calls over a Unix socket (built in M3, [ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md));
     - owns Build approval, merge and discard, each behind a native confirmation (built in M4a), and a revision's approval and docs setup, likewise (built in M4b). Notifications come in M6;
     - makes, keeps and removes each Discuss or Plan thread's scratch worktree (built in M4b; [ADR-0017](decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md)).
-  - **Renderer:** the sandboxed UI. It shows the thread list, terminal panels, and the plans and notes pane (built in M2 and M3), Build rows, Build panels, the review and the setup-command dialog (built in M4a), and the plan-change line, a revision's view and the docs offer (built in M4b). It treats everything agents write as untrusted ([invariant 10](invariants.md)).
+  - **Renderer:** the sandboxed UI. It shows the thread list, terminal panels, and the plans and notes pane (built in M2 and M3), Build rows, Build panels, the review and the setup-command dialog (built in M4a), the plan-change line, a revision's view and the docs offer (built in M4b), and the MCP Servers dialog (built in M5). It treats everything agents write as untrusted ([invariant 10](invariants.md)).
+- **Lokkit's skills** (`src/app/plugin/`, built in M5): a Claude Code plugin folder holding only `.claude-plugin/plugin.json` and the 23 skills in `skills/`, with their notices ([ADR-0007](decisions/ADR-0007-workflow-content-and-skills.md)). It runs from source until M6, which must ship it unpacked, outside the app's asar archive.
 - **Agent processes:** the unmodified `claude` and `codex` CLIs, signed in by the user ([ADR-0002](decisions/ADR-0002-users-sign-in-to-their-own-agents.md)).
 - **Lokkit MCP server** (`src/mcp/server.ts`, built in M3 as `out/main/mcp.js`): a stdio relay that each agent CLI launches on Electron's Node. It holds no state, offers the seventeen tools in `src/mcp/tools.ts` (ten in M3, five for Builds in M4a, and `scratch` and `propose_plan_change` in M4b), and forwards each call to the main process over the socket. It writes nothing anywhere ([ADR-0006](decisions/ADR-0006-plans-tracker-and-mcp-plan-tools.md), [ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md)).
 - **`lokkit docs` CLI** (`src/cli/lokkit.ts`, built in M1):
   - docs-only `init`, `check` and `update`, calling the same docs module the main process will use (`src/docs/`);
   - writes the `pi-docs`-compatible format ([ADR-0009](decisions/ADR-0009-engineering-docs-module-and-cli.md), [ADR-0010](decisions/ADR-0010-pi-docs-compatible-format.md));
   - runs from source until M6, then ships in the npm package of the approved distribution, an npm package plus an unsigned app ([Overview](../Overview.md#unchanged-from-2026-12-08)).
-- **State:** saved plans, threads and notes (built in M3), and each Build's record with its tracker, plus the project's setup command (built in M4a; [ADR-0004](decisions/ADR-0004-builds-run-in-their-own-worktree.md), [ADR-0006](decisions/ADR-0006-plans-tracker-and-mcp-plan-tools.md)). It lives in the app's data folder, one folder per project ([ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md)).
+- **State:** saved plans, threads and notes (built in M3), and each Build's record with its tracker, plus the project's setup command (built in M4a) and MCP allowlist (built in M5; [ADR-0004](decisions/ADR-0004-builds-run-in-their-own-worktree.md), [ADR-0006](decisions/ADR-0006-plans-tracker-and-mcp-plan-tools.md)). It lives in the app's data folder, one folder per project ([ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md)).
 - **Build worktrees:** `~/.lokkit/worktrees/<project key>/<build id>`, outside the project and outside Lokkit's state ([ADR-0004](decisions/ADR-0004-builds-run-in-their-own-worktree.md)).
 - **Scratch worktrees:** `~/.lokkit/worktrees/<project key>/s-<thread id>`, made in `~/.lokkit/worktrees/<project key>/staging/s-<thread id>` ([ADR-0017](decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md)).
 
@@ -155,6 +156,29 @@ Verified live on 2026-12-11 and 2026-12-12 ([live-session checklist](../checklis
 - When a merge's only conflict is `docs/engineering/decisions/README.md`, the review says "Lokkit will rebuild the decisions index". The merge then stops at the conflict, the index is rebuilt from the merged records and staged, and the merge is committed. Any failure aborts it and leaves the checkout as it was. Any other conflict is still refused, and so is the rebuild while the decisions folder holds files git doesn't track.
 - Before any merge, Lokkit reads the merged tree for ADR numbers that two record files would share, and the review says "ADR-0001 would be used by two decision records: renumber one afterwards"; the merge confirmation says it too. It doesn't block the merge; `lokkit docs check` reports the duplicate afterwards.
 
+### Skills and the MCP allowlist (built in M5 plan A)
+
+Built and unit-tested on 2026-12-12; the live check is M5's §12.4 and §12.7 ([ADR-0007](decisions/ADR-0007-workflow-content-and-skills.md), [ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md)).
+
+**Skills in every launch:**
+
+1. **At app start,** `main.ts` reads the skills' front matter once (`readSkills` in `src/app/main/policy.ts`). If that fails, every launch is refused with a message that names the file.
+2. **Claude Code** gets `--plugin-dir <src/app/plugin>` on every launch, so the skills are `lokkit:<name>`, and `Skill` is in Discuss and Plan's `--tools` list.
+3. **Each mode's prompt** ends with a "Lokkit's skills" section (`skillsSection`, appended by `launchPrompt`). For Claude Code it names the `lokkit:` skills and each SKILL.md's path as a fallback. For Codex it lists the 23 skills with their descriptions and absolute paths, and says to read a skill's SKILL.md before using it. Both say to use Lokkit's skills rather than same-named ones, and to tag plan tasks with bare names.
+4. **The prompts' rules:** Plan carries the frontend, design-direction and reference rules, and Build the verification, design-aware and reference rules. A frontend task ticks `unverified: <reason>` while the Build sandbox blocks browsers.
+
+**The MCP allowlist** (row 43): the user-level MCP servers a project's sessions may run, outside the sandbox, in every mode, auto-approved. This is the exception to [invariants 2 and 3](invariants.md).
+
+```text
+File → MCP Servers… ─▶ mcp-servers:get ─▶ Sessions.userMcpServers ─▶ mcpServerViews (name, CLIs, command)
+Save ─▶ mcp-servers:set { names } ─▶ actions.setMcpAllowlist: read, confirm (native), read again ─▶ store
+launch ─▶ #spawn: store's list ─▶ user-level definitions ─▶ Claude: 0600 file + --mcp-config; Codex: approve, not disabled
+```
+
+1. **The dialog** (`src/app/renderer/McpServersDialog.tsx`) lists the servers from the user's Claude Code and Codex settings, with ticks for the saved list. The window sees each server's name, CLIs and command only.
+2. **Saving** goes through `actions.setMcpAllowlist`, behind a native confirmation that names each new server's command. The list is stored in `state.json` as `mcpAllowlist`.
+3. **At each launch** `#spawn` reads the project's list. When it's empty, nothing more runs and the arguments are as before. Otherwise, for Claude Code it reads the top-level `mcpServers` of the user's `.claude.json`. It writes the allowlisted definitions to a 0600 file in `<userData>/run`, passes that file as a second `--mcp-config` value, and removes it when the process ends. For Codex it lists the servers again from `<userData>/run`, refuses a project that redefines an allowlisted name, and leaves the allowlisted ones on and approved.
+
 ### Flow
 
 1. **Discuss and Plan** (built in M2 and M3): the agent runs read-only in the project's main checkout ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md)), runs commands that write in its scratch worktree (built in M4b), and saves the plan through an MCP plan tool ([ADR-0006](decisions/ADR-0006-plans-tracker-and-mcp-plan-tools.md)).
@@ -173,6 +197,7 @@ Verified live on 2026-12-11 and 2026-12-12 ([live-session checklist](../checklis
 - **Build agents to the project** (built in M4a): a Build agent writes only its worktree and temp folders, and never commits; the sandbox denies it the worktree's git data ([invariants 3 and 4](invariants.md)). Its work reaches the base branch only through Lokkit's merge, after the user's review.
 - **Lokkit's git to a Build worktree** (built in M4a): Lokkit's git runs with the user's rights on files an agent wrote, so `git.ts` never reads the worktree's own `.git` file and runs no hook or diff driver.
 - **The setup command:** runs outside any sandbox with the user's rights. Only the user sets it, behind a confirmation that shows it, and the Approve confirmation shows it again. It isn't read from the project, so an agent can't change it.
+- **Allowlisted MCP servers** (built in M5): they run outside the agents' sandboxes with the user's rights, in every mode. Only the user adds one, in the MCP Servers dialog, behind a confirmation that names its command. Only the user's own definitions are used, never a project's ([invariants 2 and 3](invariants.md), [ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md)).
 - **MCP server to project files:** none; the relay writes nothing, and `docs_check` only reads ([ADR-0009](decisions/ADR-0009-engineering-docs-module-and-cli.md)).
 - **Network:** no listener; the channel is a Unix socket ([invariant 7](invariants.md), [ADR-0008](decisions/ADR-0008-no-network-listener.md)). The main process takes SIGUSR1, so the signal can't open Node's inspector port. M6 turns off the inspector at build time ([traps](traps.md)).
 
@@ -181,7 +206,7 @@ Verified live on 2026-12-11 and 2026-12-12 ([live-session checklist](../checklis
 - **(a) Where Lokkit's state lives:** *resolved in M3 (2026-12-10).* The app's own data folder, one folder per project, written only by the main process ([ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md)).
 - **(b) The channel from the MCP server to the app:** *resolved in M3 (2026-12-10).* A Unix socket in the app's data folder, with a per-spawn token ([ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md)).
 - **(c) Where notifications come from:** terminal bells and notification escape sequences, or Lokkit's own MCP calls. → M6
-- **(d) How each agent gets the MCP server at launch:** *resolved in M0 (2026-12-09).* Claude gets `--strict-mcp-config --mcp-config` with only Lokkit's server, plus `--no-chrome`. Codex gets `-c mcp_servers.lokkit.*` with `default_tools_approval_mode="approve"`; the user's other servers and the TUI's `codex_tui` server are turned off. The flags are in [ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md#verified-mechanism).
+- **(d) How each agent gets the MCP server at launch:** *resolved in M0 (2026-12-09).* Claude gets `--strict-mcp-config --mcp-config` with only Lokkit's server, plus `--no-chrome`. Codex gets `-c mcp_servers.lokkit.*` with `default_tools_approval_mode="approve"`; the user's other servers and the TUI's `codex_tui` server are turned off. Since M5, the user-level servers on the project's MCP allowlist run too (above). The flags are in [ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md#verified-mechanism).
 
 **Prototype questions** are listed in each ADR's To verify section: [ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md#to-verify) (launch limits), [ADR-0005](decisions/ADR-0005-lokkit-commits-after-per-task-review.md#to-verify) (review wait and notifications), [ADR-0007](decisions/ADR-0007-workflow-content-and-skills.md#to-verify) (skills loading), [ADR-0009](decisions/ADR-0009-engineering-docs-module-and-cli.md#to-verify) (the docs CLI inside the agents' sandboxes), and [ADR-0010](decisions/ADR-0010-pi-docs-compatible-format.md#to-verify) (golden tests). The [roadmap](../roadmap.md) schedules each item, and each open or deferred item here, in a milestone.
 
