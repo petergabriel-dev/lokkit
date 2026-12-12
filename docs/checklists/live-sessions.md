@@ -1529,6 +1529,24 @@ One Claude Code thread in the pinned copy, Discuss then Switch to Plan, on this 
 - **Merge:** confirmed in the main-process dialog. `main` fast-forwarded to `56ddadc`, and Lokkit removed the Build's worktree and branch. From Terminal.app on `main`: `npm test` 349/349, typecheck clean, `docs check` 0 errors.
 - **Not yet checked:** the two `unverified` screen changes, the setup command's help line and the MCP Servers dialog. They run only in a Lokkit built from this code, so they're checked in §12.4, in the moved copy, at 900×600, 1280×800 and 1680×1050, light and dark.
 
+### 12.4 Skills loading in the moved copy (2026-12-12)
+
+- **Moved:** quit Lokkit, then in the copy `git fetch origin main`, `git checkout --detach FETCH_HEAD` (`003a9b5`, plan A merged), `npm ci`: "found 0 vulnerabilities". Started again from Terminal.app as in §12.0; the project reopened with plan A shown as "Built · merged".
+- **Claude Code · Discuss:**
+  - `/skills` filtered to `lokkit:` lists 23 of 108 skills, all `lokkit:*`, 21 "locked by plugin" and the 2 grill skills "locked by author · user-only".
+  - Asked to use `lokkit:animation-vocabulary`, the agent called `Skill(lokkit:animation-vocabulary)`: "Loaded skill", with no prompt. It then searched the skill's own `references/guide.md` in the copy, which raised a Read prompt; answered No, as the rules say (finding: a skill's reference files sit outside the project, so each read prompts in manual mode). Its answer: "Overshoot … from the lokkit:animation-vocabulary skill."
+  - The first try typed the question into `/skills`' search box, which stayed open after the filter; Esc three times closes it. A driving note, not a Lokkit bug.
+- **Row 62, Switch to Plan:** Session → Switch to Plan. Lokkit sent "Lokkit switched this conversation from Discuss to Plan here. Your earlier turns followed Discuss's rules and were right then; Plan's rules apply from now. Say in one line that you're in Plan, then wait for the user." The agent: "I'm now in Plan mode: I can read the project but not change it, and I'll wait for your next instruction." No retraction of earlier turns. Pass.
+- **Codex · Discuss:**
+  - With `~/.codex/rules` in place, Lokkit refused to start Codex and named the rules file, as designed. The folder was moved aside for this session (the §10.1 recipe) and put back straight after the session started.
+  - Codex showed its own folder-trust prompt for this repository, a stop. You chose "Trust and continue" (2026-12-12); Codex saved a trust entry for the repository in `~/.codex/config.toml`.
+  - Asked about Lokkit's skill index: "Lokkit's skill index lists 23 skills", with the absolute path of `impeccable/SKILL.md` in the copy. `head -3` on it ran with no prompt, exit 0, and printed the skill's front matter. Pass.
+- **Visual check of the two `unverified` screen changes**, each opened from the File menu at 900×600, 1280×800 and 1680×1050, in dark and light (system appearance switched to light for the light shots, then back):
+  - **Build Setup Command…:** the help line reads "Runs in each new Build or scratch worktree, outside any sandbox. LOKKIT_PROJECT is your project's folder. Leave it empty to run no command." It fits on two lines at every size, in both themes. Pass.
+  - **MCP Servers…:** title "MCP servers for this project", the warning "Servers you tick run outside the agent's sandbox with your permissions, in Discuss, Plan and Build, and can write wherever you can." on an amber band readable in both themes, then one row per server: checkbox, name, which CLIs define it, command. Long commands end in an ellipsis and show in full as a tooltip. The dialog stays inside the window at 900×600. Pass.
+  - **For plan B (the redesign), not defects:** neither dialog dims the window behind it, so the panes' text stays at full contrast around the dialog; at 900 wide the error text in a failed session wraps long paths mid-word.
+- **Result:** skills load for Claude Code (plugin) and Codex (prompt index), row 62 works, and both screen changes pass. Nothing blocks plan B.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
