@@ -29,6 +29,7 @@ const TOKEN = "ab".repeat(32);
 const MCP = { command: "/Applications/Lokkit.app/Contents/MacOS/Lokkit", args: ["/Applications/Lokkit.app/out/main/mcp.js"], env: { ELECTRON_RUN_AS_NODE: "1", LOKKIT_SOCKET: "/Users/someone/Library/Application Support/Lokkit/run/mcp.sock", LOKKIT_TOKEN: TOKEN } };
 
 const CODEX_THREAD = "0b5c6d7e-8f90-4a1b-9c2d-3e4f5a6b7c8d";
+const PLUGIN_DIR = join(REPO, "src", "app", "plugin");
 
 function input(cli: Cli, mode: Mode, form: Form, extra: Partial<LaunchInput> = {}): LaunchInput {
 	return {
@@ -41,6 +42,7 @@ function input(cli: Cli, mode: Mode, form: Form, extra: Partial<LaunchInput> = {
 		codexThreadId: CODEX_THREAD,
 		codexServers: ["github", "my-server_2"],
 		mcp: MCP,
+		...(cli === "claude" ? { pluginDir: PLUGIN_DIR } : {}),
 		...extra,
 	};
 }
@@ -139,6 +141,43 @@ test("invariant 6: no launch runs headlessly or bypasses permissions", () => {
 			assert.ok(!arg.startsWith("--dangerously"), `${cli} ${mode} ${form}: ${arg}`);
 			assert.ok(!/bypassPermissions|acceptEdits|dontAsk/.test(arg), `${cli} ${mode} ${form}: ${arg}`);
 		}
+	}
+});
+
+// --- Lokkit's plugin (M5 plan A, ADR-0007) ---------------------------------------------------------
+
+test("ADR-0007: every Claude launch carries --plugin-dir: Discuss, Plan, a resume, the planner relaunch and Build", () => {
+	const launches = [
+		...MODES.flatMap((mode) => FORMS.map((form) => input("claude", mode, form))),
+		input("claude", "plan", "start", { kick: "planChange" }),
+		...FORMS.flatMap((form) => (["start", "resume", "changes", "dismissed"] as Kick[]).map((kick) =>
+			input("claude", "build", form, { prompt: "Build prompt.", worktree: "/Users/someone/.lokkit/worktrees/0123456789abcdef0123456789abcdef/b-0123456789ab", kick }))),
+	];
+	for (const launch of launches) {
+		const { args } = buildLaunch(launch);
+		assert.equal(after(args, "--plugin-dir"), PLUGIN_DIR, `${launch.mode} ${launch.form}`);
+		assert.equal(args.filter((a) => a === "--plugin-dir").length, 1);
+	}
+});
+
+test("invariant 2: Discuss and Plan --tools include Skill and never a write tool", () => {
+	for (const mode of MODES) for (const form of FORMS) {
+		const tools = after(buildLaunch(input("claude", mode, form)).args, "--tools").split(",");
+		assert.ok(tools.includes("Skill"));
+		for (const tool of CLAUDE_WRITE_TOOLS) assert.ok(!tools.includes(tool), tool);
+	}
+});
+
+test("ADR-0007: no Codex launch carries --plugin-dir, and a Codex input with a plugin folder is refused", () => {
+	for (const mode of MODES) for (const form of FORMS) {
+		assert.ok(!buildLaunch(input("codex", mode, form)).args.includes("--plugin-dir"));
+		assert.throws(() => buildLaunch(input("codex", mode, form, { pluginDir: PLUGIN_DIR })), /Codex launch carries no plugin folder/);
+	}
+});
+
+test("a Claude launch fails closed on a missing, relative or pattern plugin folder", () => {
+	for (const pluginDir of [undefined, "", "src/app/plugin", "/a/*/plugin", "/a/{b}", "/a/b\nc", 7 as never]) {
+		assert.throws(() => buildLaunch(input("claude", "discuss", "start", { pluginDir })), /plugin folder/, String(pluginDir));
 	}
 });
 

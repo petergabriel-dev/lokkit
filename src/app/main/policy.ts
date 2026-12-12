@@ -46,9 +46,10 @@ export const EXPECTED_VERSIONS: Readonly<Record<Cli, string>> = { claude: "2.1.3
 
 // Claude built-in tools for Discuss and Plan. An allowlist, so a write tool added by a future
 // version stays off; the write tools are also denied by name, because deny rules reach subagents.
+// Skill loads Lokkit's plugin skills (ADR-0007); none declares allowed-tools (skills.test.ts).
 export const CLAUDE_READ_ONLY_TOOLS: readonly string[] = [
 	"Read", "Glob", "Grep", "Bash", "WebFetch", "WebSearch", "Agent",
-	"TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TodoWrite", "AskUserQuestion", "ToolSearch",
+	"TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TodoWrite", "AskUserQuestion", "ToolSearch", "Skill",
 ];
 export const CLAUDE_WRITE_TOOLS: readonly string[] = ["Edit", "Write", "NotebookEdit"];
 // Built-in plugins that register tools at runtime despite --strict-mcp-config (M0 CD2, row 28).
@@ -105,6 +106,12 @@ export interface LaunchInput {
 	 * needn't exist yet.
 	 */
 	scratch?: string;
+	/**
+	 * Claude only, and required for it: Lokkit's plugin folder (`src/app/plugin`), passed as
+	 * `--plugin-dir` so every Claude session has Lokkit's skills (ADR-0007). Codex gets them through
+	 * its prompt instead, so a Codex launch must not carry it.
+	 */
+	pluginDir?: string;
 }
 
 /** How a CLI starts Lokkit's MCP relay: passed inline in the launch arguments, never as a file. */
@@ -142,6 +149,9 @@ export function buildLaunch(input: LaunchInput): Launch {
 		throw new Error("prompt must be non-empty text without control characters");
 	}
 	checkMcp(input.mcp);
+	if (cli === "claude" ? !plainPath(input.pluginDir) : input.pluginDir !== undefined) {
+		throw new Error(cli === "claude" ? "a Claude launch needs Lokkit's plugin folder: an absolute path without *, ?, [, ], { or }" : "a Codex launch carries no plugin folder");
+	}
 	const worktree = checkBuildInput(input);
 	const args = cli === "claude" ? claudeArgs(input) : codexArgs(input);
 	return { bin, args, cwd: worktree ?? project, env: childEnv(input.env) };
@@ -226,7 +236,7 @@ function checkMcp(mcp: McpLaunch | undefined): void {
 	}
 }
 
-function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktree, otherWorktrees, kick, scratch }: LaunchInput): string[] {
+function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktree, otherWorktrees, kick, scratch, pluginDir }: LaunchInput): string[] {
 	if (typeof claudeSessionId !== "string" || !UUID.test(claudeSessionId)) throw new Error("claudeSessionId must be a UUID");
 	const build = mode === "build" ? guardedBuildPaths(worktree!) : undefined;
 	// Build (M0: CB1–CB3, CBb1–CBb5): only the worktree is writable. denyWrite wins over allowWrite
@@ -252,6 +262,8 @@ function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktre
 		// Lokkit's relay only: --strict-mcp-config ignores every other MCP configuration.
 		"--strict-mcp-config", "--mcp-config", JSON.stringify({ mcpServers: { [MCP_SERVER]: { command: mcp.command, args: mcp.args, env: mcp.env } } }),
 		"--no-chrome",
+		// Lokkit's skills, as `lokkit:<name>`: the folder holds only plugin.json and skills/ (ADR-0007).
+		"--plugin-dir", pluginDir!,
 		"--append-system-prompt", prompt,
 		// The default (on) replays the first launch's prompt on every resume, so Switch to Plan
 		// would keep the Discuss prompt.

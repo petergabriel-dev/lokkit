@@ -102,6 +102,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		},
 		killGraceMs: 2000,
 		mcp: { command: process.execPath, args: ["/lokkit/out/main/mcp.js"], socket: join(dir, "run", "mcp.sock") },
+		pluginDir: join(dir, "plugin"),
 		// The fixture is in a temp folder, which a real Build worktree may not be.
 		...(worktrees ? { worktrees: { root: join(dir, "worktrees"), temps: [] } } : {}),
 		...(scratch ? { scratch } : {}),

@@ -35,6 +35,9 @@ const INDEX = join(import.meta.dirname, "../renderer/index.html");
 const INDEX_URL = pathToFileURL(INDEX).href;
 // The MCP relay each session's CLI starts, on this same binary as Node (ELECTRON_RUN_AS_NODE=1).
 const RELAY = join(import.meta.dirname, "mcp.js");
+// Lokkit's Claude plugin: its skills (ADR-0007). Run from source until M6, so from out/main/ it's
+// ../../src/app/plugin. ponytail: M6 packaging must ship it unpacked, outside asar, and repoint this.
+const PLUGIN_DIR = join(import.meta.dirname, "../../src/app/plugin");
 const USER_DATA = app.getPath("userData");
 // Lokkit's only listener: a Unix socket in a 0700 folder (invariant 7).
 const SOCKET = join(USER_DATA, "run", "mcp.sock");
@@ -90,6 +93,7 @@ const sessions = new Sessions({
 		scratchFailed: (_owner, _project, _thread, error) => console.error(`lokkit: couldn't remove a scratch worktree: ${error}`),
 	},
 	mcp: { command: process.execPath, args: [RELAY], socket: SOCKET },
+	pluginDir: PLUGIN_DIR,
 	worktrees: { root: WORKTREES },
 	scratch: scratches,
 });

@@ -91,6 +91,8 @@ export interface SessionOptions {
 	system?: SystemPaths;
 	/** Lokkit's MCP relay: the command and arguments that start it, and the app's socket. */
 	mcp: { command: string; args: readonly string[]; socket: string };
+	/** Lokkit's plugin folder, passed to every Claude launch as --plugin-dir (ADR-0007). */
+	pluginDir: string;
 	/** Where Lokkit keeps Build worktrees (worktreesRoot). Without it no Build session starts. `temps` is for tests only. */
 	worktrees?: { root: string; temps?: readonly string[] };
 	/** Scratch worktrees for Discuss and Plan. Without it their launches carry no scratch path. */
@@ -677,6 +679,7 @@ export class Sessions {
 			codexThreadId: session.codexThreadId,
 			codexServers,
 			mcp: { command: mcp.command, args: mcp.args, env: relayEnv(mcp.socket, token) },
+			...(session.cli === "claude" ? { pluginDir: this.#options.pluginDir } : {}),
 			...(session.build ? { worktree: session.build.worktree, otherWorktrees: session.build.others } : {}),
 			...(kick !== undefined ? { kick } : {}),
 			// A Discuss or Plan session's own scratch path, writable from launch; the worktree is made there on first use.
