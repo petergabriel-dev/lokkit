@@ -188,17 +188,20 @@ body {
 
 .thread-item {
 	--mode-color: var(--color-mode-discuss);
+	--mode-tint: var(--color-mode-discuss-tint);
 	display: flex;
 	align-items: center;
-	border-left: 3px solid transparent;
+	border-left: 2px solid transparent;
 }
 
 .thread-item[data-mode="plan"] {
 	--mode-color: var(--color-mode-plan);
+	--mode-tint: var(--color-mode-plan-tint);
 }
 
 .thread-item[data-mode="build"] {
 	--mode-color: var(--color-mode-build);
+	--mode-tint: var(--color-mode-build-tint);
 }
 
 .thread-item[data-selected] {
@@ -213,7 +216,7 @@ body {
 	justify-content: center;
 	min-width: 0;
 	min-height: var(--size-row);
-	padding: var(--space-1) var(--space-1) var(--space-1) calc(var(--space-3) - 3px);
+	padding: var(--space-1) var(--space-1) var(--space-1) calc(var(--space-3) - 2px);
 	font: inherit;
 	text-align: left;
 	color: var(--color-text-muted);
@@ -247,9 +250,21 @@ body {
 	white-space: nowrap;
 }
 
+/* Every row's mode, titled rows too: a chip, in words (Signal). */
+.thread .mode-word {
+	padding: 0 var(--space-1);
+	font-size: var(--text-xs);
+	background: var(--mode-tint);
+	border-radius: var(--radius-2);
+}
+
 .thread-status,
 .thread-counts {
 	color: var(--color-text-muted);
+}
+
+.thread-counts {
+	font-size: var(--text-xs);
 }
 
 /* A Build waiting for the user: the words "needs you", in the warning colours. */
@@ -257,17 +272,17 @@ body {
 	padding: 0 var(--space-1);
 	color: var(--color-warning-text);
 	background: var(--color-warning-bg);
-	border-radius: var(--radius-1);
+	border-radius: var(--radius-2);
 }
 
-/* 24 px: the WCAG 2.2 minimum target size. */
+/* Exactly 24 px: the WCAG 2.2 minimum target size. */
 .thread-close {
 	display: flex;
 	flex: none;
 	align-items: center;
 	justify-content: center;
-	width: calc(var(--size-row) - var(--space-1));
-	height: calc(var(--size-row) - var(--space-1));
+	width: var(--space-6);
+	height: var(--space-6);
 	margin-right: var(--space-1);
 	padding: 0;
 	font: inherit;
@@ -285,12 +300,12 @@ body {
 	flex: 1;
 	min-width: 0;
 	height: calc(var(--size-row) - var(--space-1));
-	margin: var(--space-1) var(--space-1) var(--space-1) calc(var(--space-2) - 3px);
+	margin: var(--space-1) var(--space-1) var(--space-1) calc(var(--space-2) - 2px);
 	padding: 0 var(--space-1);
 	font: inherit;
 	color: var(--color-text);
 	background: var(--color-surface);
-	border: 1px solid var(--color-border);
+	border: 1px solid var(--color-control-border);
 	border-radius: var(--radius-1);
 }
 

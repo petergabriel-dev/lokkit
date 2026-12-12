@@ -31,3 +31,8 @@ test("the plan-change buttons, Read revision, docs setup and MCP servers reach t
 test("keys typed while a session restarts go to main, which holds them for the new process (row 47)", () => {
 	assert.ok(panel.includes('if (!id || (status !== "running" && status !== "switching")) return;'));
 });
+
+test("every thread row shows its mode in words, titled rows too", () => {
+	const list = read("./ThreadList.tsx");
+	assert.ok(list.includes('{thread.title ?? CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span>'));
+});
