@@ -12,12 +12,12 @@ If a question can be answered by exploring the codebase, explore the codebase in
 
 ## Tool mapping
 
-- **Pi:** use `discussion_notes` when available for high-confidence session facts.
-- **Claude, Cursor, OpenCode:** use the `pi-claude-bridge` `capture_note` MCP tool when available; otherwise keep a concise notes list in chat. Chat notes are not repository documentation.
+- **Notes:** use Lokkit's `add_notes` tool when it's available for high-confidence session facts; otherwise keep a concise notes list in chat. Chat notes are not repository documentation.
+- **Writing docs:** in Discuss and Plan you can't write project files. Propose each `CONTEXT.md` or ADR change as a docs-tagged task in the plan (`[DOCS:<area>]`, and `[DOCS:decisions]` with `[ADR:new]`, `[ADR:update]` or `[ADR:supersede]` for an ADR). In Build, write them as the plan says.
 
 ## Domain awareness
 
-During codebase exploration, also look for existing documentation:
+During codebase exploration, also look for existing documentation. When the project has `docs/engineering/` (with its ADRs in `docs/engineering/decisions/`), prefer it over `CONTEXT.md` and `docs/adr/`: use its files and its ADR format, and treat the layout below as the fallback.
 
 ### File structure
 
@@ -49,13 +49,13 @@ If a `CONTEXT-MAP.md` exists at the root, the repo has multiple contexts. The ma
 │       └── docs/adr/
 ```
 
-Create files lazily — only when you have something to write. If no `CONTEXT.md` exists, create one when the first term is resolved. If no `docs/adr/` exists, create it when the first ADR is needed.
+Create files lazily — only when you have something to write, and only where the mode allows (see Tool mapping). If no `CONTEXT.md` exists, create one when the first term is resolved. If no `docs/adr/` exists, create it when the first ADR is needed.
 
 ## During the session
 
 ### Capture session memory
 
-In Pi, use `discussion_notes` when available. In Claude, Cursor, or OpenCode, use `capture_note` when paired bridge MCP is available; otherwise keep a concise notes list in chat. Capture high-confidence session facts as they emerge:
+Use Lokkit's `add_notes` when available; otherwise keep a concise notes list in chat. Capture high-confidence session facts as they emerge:
 
 - `requirement`: requirements the user confirms
 - `decision`: decisions made during the grilling session
@@ -63,9 +63,9 @@ In Pi, use `discussion_notes` when available. In Claude, Cursor, or OpenCode, us
 - `question`: unresolved questions that must be answered later
 - `implementation`: facts discovered by inspecting the codebase
 
-Do not use discussion notes for ordinary transcript summaries, speculative ideas, or content that belongs directly in `CONTEXT.md` or an ADR. Treat notes as branch/session memory; treat `CONTEXT.md` and ADRs as repository documentation.
+Do not use notes for ordinary transcript summaries, speculative ideas, or content that belongs directly in `CONTEXT.md` or an ADR. Treat notes as branch/session memory; treat `CONTEXT.md` and ADRs as repository documentation.
 
-When a resolved term or relationship is domain language, update `CONTEXT.md` inline. When a decision meets the ADR criteria below, offer an ADR. When something is useful but not yet ready for repo documentation, capture it in discussion notes.
+When a resolved term or relationship is domain language, update `CONTEXT.md` inline (in Discuss and Plan, add it to the plan's docs task instead). When a decision meets the ADR criteria below, offer an ADR. When something is useful but not yet ready for repo documentation, capture it in notes.
 
 ### Challenge against the glossary
 
@@ -85,7 +85,7 @@ When the user states how something works, check whether the code agrees. If you 
 
 ### Update CONTEXT.md inline
 
-When a term is resolved, update `CONTEXT.md` right there. Don't batch these up — capture them as they happen. Use the format in [CONTEXT-FORMAT.md](./CONTEXT-FORMAT.md).
+When a term is resolved, update `CONTEXT.md` right there in Build, or add it to the plan's docs task in Discuss and Plan. Don't batch these up — capture them as they happen. Use the format in [CONTEXT-FORMAT.md](./CONTEXT-FORMAT.md).
 
 Don't couple `CONTEXT.md` to implementation details. Only include terms that are meaningful to domain experts.
 

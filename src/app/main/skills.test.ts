@@ -54,6 +54,13 @@ test("the plugin folder holds only .claude-plugin/plugin.json and skills/, so it
 	assert.deepEqual(readdirSync(join(PLUGIN, ".claude-plugin")), ["plugin.json"]);
 });
 
+test("invariant 8: no skill names Pi, its tools or its modes (only THIRD_PARTY_NOTICES.md keeps pi-extensions' provenance)", () => {
+	const pi = /\bPi\b|pi-extensions|discussion_notes|capture_note|pi-claude-bridge|browser_|\/mode|\/browser|subagent_message|agentScope/;
+	for (const f of files(PLUGIN).filter((f) => !f.endsWith("THIRD_PARTY_NOTICES.md"))) {
+		assert.doesNotMatch(readFileSync(f, "utf8"), pi, relative(PLUGIN, f));
+	}
+});
+
 test("plugin.json parses and names the plugin lokkit", () => {
 	const manifest = JSON.parse(readFileSync(join(PLUGIN, ".claude-plugin", "plugin.json"), "utf8"));
 	assert.equal(manifest.name, "lokkit");

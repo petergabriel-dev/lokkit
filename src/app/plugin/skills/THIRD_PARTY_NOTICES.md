@@ -3,6 +3,12 @@
 Bundled skills in `agent/skills/` may contain material adapted from third-party
 projects. This file records each upstream, with one section per project.
 
+Lokkit copied these 23 skills, with this file, from pi-extensions (MIT) at commit
+`5a5789d1f34e266597ffe26276a75233934a7447`, path `agent/skills/`, into
+`src/app/plugin/skills/`. The provenance below is pi-extensions' own and is kept
+whole; each section adds a "Modified by Lokkit" line. The skills with no section
+here are listed under "Skills without a third-party upstream" at the end.
+
 ## Microsoft Playwright — playwright-cli skill
 
 - Repository URL: https://github.com/microsoft/playwright
@@ -229,6 +235,7 @@ available under the Apache 2.0 license (https://github.com/puppeteer/puppeteer/b
 ```
 
 - Modified by pi-extensions: Condensed the CLI guidance into Markdown-only instructions and trimmed references; removed automatic/local installation, code execution, and test-generation workflows; added frozen-spec, mode-aware visual QA with required viewport/state screenshots and Pi native-browser preference. The prerequisite remains manual-only.
+- Modified by Lokkit: `playwright-cli`: Pi sections rewritten for Lokkit's modes. `playwright-cli` is the only browser route, never installed automatically; a Build that Lokkit's sandbox keeps from running a browser ticks `unverified`; a wrong spec goes to `propose_plan_change`.
 
 ## Vercel Labs Web Interface Guidelines rules
 
@@ -264,6 +271,7 @@ SOFTWARE.
 
 - Upstream NOTICE text (if any): `None` (no NOTICE file at the pinned commit).
 - Modified by pi-extensions: Vendored the MIT-licensed rules from `command.md` as a local reference; omitted its slash-command wrapper/output template and did not copy the unlicensed `vercel-labs/agent-skills` skill. Added a Pi-authored, model-invoked skill with mode-aware code and screenshot review.
+- Modified by Lokkit: `web-design-guidelines`: none; copied unchanged.
 
 ## Impeccable
 
@@ -488,6 +496,7 @@ The `skill/reference/ios.md` and `skill/reference/android.md` platform reference
 ```
 
 - Modified by pi-extensions: Adapted the core skill and critique/polish/audit guidance into manual Markdown workflows; removed executable setup, detector, and persistence paths; redirected product context, tokens, and component specs to `docs/design/`. Omitted scripts, agents, and iOS/Android reference files; the latter are the only content attributed to ehmo in the upstream NOTICE. Reworded the SKILL.md authority and reuse-first lines and the `references/polish.md` identity and reuse-first lines so a confirmed redesign target wins over the incumbent system. `references/direction.md` is original pi-extensions content, not adapted from upstream.
+- Modified by Lokkit: `impeccable`: Pi sections rewritten for Lokkit's modes. "Pi-native design records" became "Design records"; design docs are writable only in Build; a missing or contradictory spec or direction goes to `propose_plan_change`; review is a read-only review in Discuss (`SKILL.md`, `references/critique.md`, `references/direction.md`). The rulebook's substance is unchanged.
 
 ## Emil Kowalski — 16 design and engineering skills
 
@@ -549,3 +558,17 @@ SOFTWARE.
 
 - Upstream NOTICE text (if any): None; no NOTICE file exists at the pinned commit.
 - Modified by pi-extensions: Replaced upstream entrypoints with concise Pi mode-aware skills and moved detailed guidance into local Markdown references. Removed install/network instructions and initial-response wrappers; aligned actions with frozen frontend specs, semantic motion tokens, and `docs/design/`; omitted repository scripts, binaries, `.pl`, and upstream README.
+- Modified by Lokkit, per skill: Pi sections rewritten for Lokkit's modes. "Ask for a Plan update" became Lokkit's `propose_plan_change`, Pi's Review mode became a read-only review in Discuss, and Discuss and Plan record `docs/design/` changes as a design-docs plan task.
+  - `animate`, `animate-expo`, `animation-performance`, `animation-vocabulary`, `remove-animations`, `apple-design`, `ask-sonner`, `break-ui`, `emil-design-eng`, `mobile-native`, `pick-ui-library`, `write-swift`: `SKILL.md`.
+  - `find-animation-opportunities`, `improve-animations`: `SKILL.md` and `references/guide.md`.
+  - `review-animations`: `SKILL.md`, `references/guide.md` and `references/standards.md`.
+  - `prototype`: `SKILL.md` and `references/guide.md`; in Build, the stop for the user's pick is Lokkit's `needs_user`.
+
+## Skills without a third-party upstream
+
+These skills have no upstream recorded in pi-extensions' notices.
+
+- Modified by Lokkit: `grill`: none; copied unchanged.
+- Modified by Lokkit: `grill-with-docs`: Pi sections rewritten for Lokkit's modes. Notes go to Lokkit's `add_notes` when present, otherwise to chat; in Discuss and Plan, `CONTEXT.md` and ADR changes are proposed as docs-tagged plan tasks, and in Build written as the plan says; the project's `docs/engineering/` is preferred when it exists.
+- Modified by Lokkit: `web-debug`: Pi's browser tools, gates and setup replaced with `playwright-cli` commands, never installed automatically; a Build that Lokkit's sandbox keeps from running a browser ticks `unverified`.
+- Modified by Lokkit: `worker-orchestration`: Pi's subagent tools and parameters replaced with each CLI's own subagent tool, or slices worked through in order inline when there is none; Lokkit's `task_done`, `needs_user` and `propose_plan_change` replace Pi's commit and tick.

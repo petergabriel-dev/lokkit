@@ -9,12 +9,9 @@ Use this skill when coordinating scoped worker agents for implementation work.
 
 ## Tool mapping
 
-- **Pi:** use `subagent`, `subagents_list`, and `subagent_message` as described below. `agentScope`, `fileOwnership`, and `concurrencyCap` are Pi-only parameters; adapt their intent to the host API instead of passing those names blindly.
-- **Other harnesses:** use the native subagent/task tool. If none is available, keep the same contract and work through slices sequentially inline. Pi-specific session, RPC, and lifecycle details below apply only in Pi.
-
-## Pi-only tool surface
-
-Parent starts work with `subagent` using `agent: "worker"`; discovery uses `agent: "explorer"`. After `subagent`, end your turn; results arrive as a new turn. Use `subagents_list` only when the user asks for status or to find a transcript or log; use `subagent_message` for live steering. Child questions go to the user automatically; do not answer them yourself unless the user asks. Nested children use `subagent` only when their agent definition allowlists the child and depth remains bounded.
+- Use the CLI's own subagent tool (in Claude Code, the Agent tool) for workers and explorers, with its own parameters; put the contract below in the task text.
+- If the CLI has no subagent tool, keep the same contract and work through slices in order, inline.
+- In a Lokkit Build, subagents share the Build's worktree and count as its session: give each one separate files inside the current task.
 
 ## Core Model
 
@@ -60,14 +57,14 @@ When uncertain, prefer sequential execution or use an explorer first.
 ## Within-task slicing (saved-plan Build)
 
 - Split only one confirmed saved-plan task. Never fan out across plan tasks.
-- Fan out only when the task has at least two substantial, disjoint slices and Pi's `concurrencyCap` is the default 3 or known to be at least 3 (or the host's equivalent capacity allows it); otherwise use one worker or work inline.
-- Use at most two slice workers. They share the global lane with nested explorers; keeping one lane free avoids blocking a worker while it waits for its explorer.
+- Fan out only when the task has at least two substantial, disjoint slices and the CLI can run subagents in parallel; otherwise use one worker or work inline.
+- Use at most two slice workers, so one lane stays free for any explorer a worker waits on.
 - Treat the task's optional `Files` hint as input, not ownership; parent chooses slices and exact disjoint ownership.
 - Before fan-out, parent writes any shared contract inline. Contract files stay out of slice ownership; embed frozen contract in each slice task. A needed contract change is a scope-change request, not a slice edit.
-- Each slice owns its colocated tests and runs only targeted checks for owned files. Parent ends its turn on early results and waits until every slice result arrives before consolidation or verification.
+- Each slice owns its colocated tests and runs only targeted checks for owned files. Parent waits until every slice result arrives before consolidation or verification.
 - After all slices succeed, parent consolidates and runs the task's Verification Gate. Fix small seams inline; if substantial seam work remains, spawn at most one fixer with union ownership after both slices settle.
-- Any slice failure, block, or scope-change blocks the task. Do not abort running siblings or repair/retry; wait for all results, then report each slice's status (`ok`, `failed`, `blocked`, `scope-change`), files touched, and open questions. No commit or tick.
-- Successful task gets one parent-owned commit and one tracker tick, regardless of slice count.
+- Any slice failure, block, or scope-change blocks the task. Do not abort running siblings or repair/retry; wait for all results, then report each slice's status (`ok`, `failed`, `blocked`, `scope-change`), files touched, and open questions. No `task_done`; in a Lokkit Build, stop with `needs_user`, or `propose_plan_change` for a scope change.
+- Successful task gets one parent `task_done` signal, regardless of slice count; Lokkit makes the one commit.
 
 ## Disjoint File Ownership
 
@@ -107,15 +104,13 @@ Explorers are leaves. Do not ask them to edit or spawn another agent. Workers ma
 3. **Inspect spawn:** ask an explorer to inspect ≤5 selected files with ≤10 `read` calls. Return findings so far plus what would be read next when the limit is reached.
 4. **Sequence narrowly:** discovery is inventory → selection → inspect. Prefer many small sequential spawns over a few broad ones; narrow reads inside owned worker scope remain allowed.
 
-These are default budgets and may be overridden per task. In Pi, `SubagentParams` carries only `task`, `agent`, `agentScope`, and `fileOwnership` (`agent/extensions/subagents/index.ts:58-68`); these are Pi-specific fields, with no tool-level budget enforcement. Other harnesses use their native schema.
-
-`subagent_message` cannot interrupt a running tool. For a live child it sends RPC `steer`, delivered at the child's next tool boundary; use abort as the hard stop. Parent cancellation sends RPC `abort`, closes child stdin, then escalates to `SIGTERM` after one second and `SIGKILL` 500ms later. Verify child-process and lifecycle-resource cleanup afterward.
+These are default budgets and may be overridden per task. The subagent tool doesn't enforce them, so state them in the task text. If you stop a running subagent, check afterwards that it left no processes running.
 
 ## Worker Spawn Checklist
 
 Before each worker spawn:
 
-- [ ] Build mode is active for coding workers.
+- [ ] For coding workers, the session is a Lokkit Build; in Discuss and Plan, workers stay read-only.
 - [ ] Contract has goal, scope, constraints, and verification.
 - [ ] File ownership is explicit and non-overlapping with running workers.
 - [ ] The task is small enough for one worker to complete and summarize.
