@@ -239,10 +239,7 @@ export function SessionPanel({ session, label: name, active, screenReader, onSwi
 			if (mount.current) term.options.theme = theme(mount.current);
 		};
 		scheme.addEventListener("change", onScheme);
-		// ponytail: the prototype picker's switch (plan B task 1); this listener is removed in task 11.
-		window.addEventListener("lokkit:tokens", onScheme);
 		return () => {
-			window.removeEventListener("lokkit:tokens", onScheme);
 			scheme.removeEventListener("change", onScheme);
 			observer.disconnect();
 			resized.dispose();

@@ -666,12 +666,6 @@ body {
 	}
 }
 
-@keyframes fade-in {
-	from {
-		opacity: 0;
-	}
-}
-
 /* A long path breaks after a "/" (PathText's <wbr />), not mid-word. */
 .panel-error {
 	margin: 0;

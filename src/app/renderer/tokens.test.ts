@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 // WCAG 2.2 AA for the base tokens, light and dark (docs/design/README.md, Contrast). Only blocks whose
-// selector is exactly `:root` count, so prototype overrides like `:root[data-direction]` are ignored.
+// selector is exactly `:root` count, so a scoped override never stands in for a base value.
 const css = readFileSync(new URL("./tokens.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
 /** Each `selector { body }` at this level, with nested blocks kept whole in the body. */
