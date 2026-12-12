@@ -848,6 +848,12 @@ test("resume and the fresh-start fallback", async (t) => {
 	assert.equal((await waitFor(codex.thread, /LAST (.+)\r/))[1], FIRST_MESSAGES.changes);
 	await sessions.close(1, codex.thread);
 	assert.equal(threads.at(-1)!.thread.codexThreadId, codexId);
+	// Dismiss proposal resumes the same conversation with its own message (MF6).
+	output.delete(codex.thread);
+	assert.ok((await sessions.resumeBuild(1, PROJECT, codex, "dismissed", 80, 24)).ok);
+	assert.equal((await waitFor(codex.thread, /THREAD (.+)\r/))[1], codexId);
+	assert.equal((await waitFor(codex.thread, /LAST (.+)\r/))[1], FIRST_MESSAGES.dismissed);
+	await sessions.close(1, codex.thread);
 
 	// Codex without one starts fresh; a Claude id on the record doesn't count for Codex.
 	const unknown = target(dir, "codex", { claudeSessionId: saved });

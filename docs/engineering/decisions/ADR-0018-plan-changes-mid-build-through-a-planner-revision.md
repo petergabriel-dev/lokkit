@@ -27,6 +27,7 @@ Points marked "user" are the user's decisions in the M4b discussion of 2026-12-1
   - On approval, Lokkit ends the Build's session, switches the Build to the revised plan, and resumes the Build with the existing "Continue the Build…" first message. The old plan becomes cleared and replaced by the revision; the revision becomes active. Finished tasks keep their commits and ticks, and the next task is the first unfinished one.
 - **Dismiss proposal** clears the proposal without a confirmation, because it changes nothing in the Build (assistant default). The Build agent can then go on or propose again.
   - *Live check (2026-12-12):* not so as built. The agent had been told to stop and wait, nothing told it of the dismissal, and the Build stayed idle (§11.2 PC6, MF6). You decided on 2026-12-12 to fix it in M4b, by restarting the Build's session on Dismiss as approval does (roadmap row 61).
+  - *Fixed (2026-12-12, after the plan's last task):* Dismiss now also ends the Build's session and resumes it with a fixed first message, "The user dismissed your plan change. The plan stays as it is. Call Lokkit's get_build tool first." The Build agent then reads `get_build` and goes on or proposes again. The message follows the user's click, so it's the kind [ADR-0002](ADR-0002-users-sign-in-to-their-own-agents.md) already allows. Unit-tested (`actions.test.ts`, `sessions.test.ts`, `policy.test.ts`); not yet checked live (PC6 again).
 - **Only the user switches a Build's plan** ([invariant 1](../invariants.md), wording approved 2026-12-11). No MCP tool, flag or renderer call can. `save_plan` only saves the revision as a draft linked to the proposal.
 - **Seventeen tools.** `propose_plan_change` and `scratch` ([ADR-0017](ADR-0017-scratch-worktrees-for-discuss-and-plan.md)) join the fifteen of M4a ([ADR-0006](ADR-0006-plans-tracker-and-mcp-plan-tools.md)).
 
@@ -35,7 +36,7 @@ Points marked "user" are the user's decisions in the M4b discussion of 2026-12-1
 Milestones are in the [roadmap](../../roadmap.md).
 
 - The fixed first message starts a turn on a Plan launch, on start and on resume, in both CLIs. M4a verified it for Build launches only (row 48). → M4b, plan task 7. **Verified** (row 60; [live-session checklist](../../checklists/live-sessions.md) §11.1 L2, L3).
-- End to end with a Codex Build and a Claude Code planner, then the other way round: no click to reach the planner, a revision that changes a finished task refused, one approval, the Build continuing with its finished tasks kept, Dismiss, and the planner both open and closed. → M4b, plan task 23. **Verified** in both directions (§11.2 PC2–PC5): the closed planner was resumed and the open one restarted in place, each with no click; a revision that dropped a finished task was refused; one approval switched the Build, which went on to 3/3 with its first commit kept. **Failed** for Dismiss (PC6, MF6; above). Both planners asked the user a question before saving, which Lokkit doesn't show (MF4, roadmap row 65).
+- End to end with a Codex Build and a Claude Code planner, then the other way round: no click to reach the planner, a revision that changes a finished task refused, one approval, the Build continuing with its finished tasks kept, Dismiss, and the planner both open and closed. → M4b, plan task 23. **Verified** in both directions (§11.2 PC2–PC5): the closed planner was resumed and the open one restarted in place, each with no click; a revision that dropped a finished task was refused; one approval switched the Build, which went on to 3/3 with its first commit kept. **Failed** for Dismiss (PC6, MF6; above); fixed afterwards in code, and PC6 is to be run again. Both planners asked the user a question before saving, which Lokkit doesn't show (MF4, roadmap row 65).
 
 ## Why
 
@@ -60,7 +61,7 @@ Code (built in M4b; tests beside each file):
 - `src/app/main/builds.ts`: propose, preflight, switch and dismiss
 - `src/app/main/tools.ts`, `src/mcp/tools.ts`: `propose_plan_change`, and the proposal in `get_plan`, `save_plan` and `get_build`
 - `src/app/main/sessions.ts`: opening the planner
-- `src/app/main/policy.ts`: the planner's first message and the confirmation text
+- `src/app/main/policy.ts`: the planner's first message, the Build's dismissed message and the confirmation text
 - `src/app/main/actions.ts`, `src/app/main/main.ts`, `src/app/preload/preload.ts`: delivery, approval and dismissal
 - `src/app/prompts/plan.md`, `src/app/prompts/build.md`
 - `src/app/renderer/SessionPanel.tsx`, `src/app/renderer/PlansPane.tsx`, `src/app/renderer/ThreadList.tsx`, `src/app/renderer/App.tsx`

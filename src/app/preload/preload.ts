@@ -73,7 +73,7 @@ const api = {
 	approveRevision: (buildId: string, planId: string, cols = 80, rows = 24): Promise<RevisionResult> =>
 		ipcRenderer.invoke("build:approve-revision", { buildId, planId, cols, rows }),
 	/** Drops the Build's proposed plan change; the Build carries on with its plan. */
-	dismissPlanChange: (buildId: string): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId }),
+	dismissPlanChange: (buildId: string, cols = 80, rows = 24): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId, cols, rows }),
 	/** Sets up the project's engineering docs, after main's native confirmation lists the files. Sends nothing: main reads the project. */
 	initDocs: (): Promise<DocsInitResult> => ipcRenderer.invoke("docs:init"),
 	/** Saves the command run in every new Build worktree, or removes it when empty, after main's native confirmation. */

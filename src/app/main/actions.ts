@@ -169,11 +169,19 @@ export class BuildActions {
 		});
 	}
 
-	/** Dismiss proposal: no confirmation, since nothing in the Build changes. */
-	dismissPlanChange(project: string, buildId: string): Promise<DismissResult> {
+	/**
+	 * Dismiss proposal: no confirmation, since nothing in the Build changes. The agent was told to
+	 * wait for the user's decision, so its session ends and resumes with the dismissed kick, as
+	 * approval resumes it (MF6, roadmap row 61).
+	 */
+	dismissPlanChange(owner: number, project: string, { buildId, cols, rows }: { buildId: string; cols: number; rows: number }): Promise<DismissResult> {
 		return answer<DismissResult>(async () => {
-			const dismissed = await this.#o.builds.dismissPlanChange(project, buildId);
-			return dismissed.ok ? { ok: true } : dismissed;
+			const { builds, sessions } = this.#o;
+			const dismissed = await builds.dismissPlanChange(project, buildId);
+			if (!dismissed.ok) return dismissed;
+			// One writer per worktree (invariant 5): the waiting agent is gone before the new one starts.
+			await sessions.endBuild(this.#build(project, buildId).thread);
+			return { ok: true, session: await sessions.resumeBuild(owner, project, this.#target(project, buildId).target, "dismissed", cols, rows) };
 		});
 	}
 

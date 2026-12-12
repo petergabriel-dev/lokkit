@@ -192,7 +192,7 @@ test("unknown values can't be launched", () => {
 
 const WORKTREE = "/Users/someone/.lokkit/worktrees/0123456789abcdef0123456789abcdef/b-0123456789ab";
 const SIBLING = "/Users/someone/.lokkit/worktrees/0123456789abcdef0123456789abcdef/b-ba9876543210";
-const KICKS: Kick[] = ["start", "resume", "changes"];
+const KICKS: Kick[] = ["start", "resume", "changes", "dismissed"];
 const buildInput = (cli: Cli, form: Form, extra: Partial<LaunchInput> = {}) =>
 	input(cli, "build", form, { prompt: "Build prompt.", worktree: WORKTREE, otherWorktrees: [SIBLING], kick: form, ...extra });
 
@@ -1057,7 +1057,7 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 		["setup-command:set", "parseSetupCommand", "actions.setSetupCommand(state.id, project, command!)"],
 		["build:deliver-plan-change", "parseBuildResume", "actions.deliverPlanChange(state.id, project, request!)"],
 		["build:approve-revision", "parseRevisionApprove", "actions.approveRevision(state.id, project, request!)"],
-		["build:dismiss-plan-change", "parseBuildId", "actions.dismissPlanChange(project, id!)"],
+		["build:dismiss-plan-change", "parseBuildResume", "actions.dismissPlanChange(state.id, project, request!)"],
 	];
 	for (const [channel, parser, call] of handlers) {
 		const at = main.indexOf(`ipcMain.handle("${channel}"`);
@@ -1110,7 +1110,7 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 		'setSetupCommand: (command: string): Promise<SetupCommandResult> => ipcRenderer.invoke("setup-command:set", { command })',
 		'deliverPlanChange: (buildId: string, cols = 80, rows = 24): Promise<DeliverResult> => ipcRenderer.invoke("build:deliver-plan-change", { buildId, cols, rows })',
 		'ipcRenderer.invoke("build:approve-revision", { buildId, planId, cols, rows })',
-		'dismissPlanChange: (buildId: string): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId })',
+		'dismissPlanChange: (buildId: string, cols = 80, rows = 24): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId, cols, rows })',
 		'initDocs: (): Promise<DocsInitResult> => ipcRenderer.invoke("docs:init")',
 	]) assert.ok(preload.includes(call), call);
 	assert.ok(main.includes('{ label: "Build Setup Command…", click: toFocused({ type: "setup-command" }) }'));

@@ -501,8 +501,8 @@ function registerIpc(): void {
 	});
 
 	ipcMain.handle("build:dismiss-plan-change", (event, payload: unknown): Promise<DismissResult> => {
-		const id = parseBuildId(payload);
-		return build(event, id !== null, (_state, project) => actions.dismissPlanChange(project, id!));
+		const request = parseBuildResume(payload);
+		return build(event, request !== null, (state, project) => actions.dismissPlanChange(state.id, project, request!));
 	});
 
 	// Docs setup: the window names nothing, not even a path; the action reads the project itself.

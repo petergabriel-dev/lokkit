@@ -18,7 +18,7 @@ export type StartMode = "discuss" | "plan";
 export type Mode = StartMode | "build";
 export type Form = "start" | "resume";
 /** Why a Build session is being launched; picks its first message. */
-export type Kick = "start" | "resume" | "changes";
+export type Kick = "start" | "resume" | "changes" | "dismissed";
 /** Why a Discuss or Plan session is being launched with a first message: a Build proposed a plan change (ADR-0018). */
 export type PlannerKick = "planChange";
 
@@ -31,6 +31,8 @@ export const FIRST_MESSAGES: Readonly<Record<Kick, string>> = {
 	start: "Start the Build. Call Lokkit's get_build tool first.",
 	resume: "Continue the Build. Call Lokkit's get_build tool first.",
 	changes: "The user asked for changes. Call Lokkit's get_build tool to read them.",
+	// Dismiss proposal (ADR-0018): the agent was told to wait for the user's decision, so this is it.
+	dismissed: "The user dismissed your plan change. The plan stays as it is. Call Lokkit's get_build tool first.",
 };
 // A planner's first message when a Build proposes a plan change (ADR-0018). Fixed text only: the
 // proposal, which the Build agent wrote, reaches the planner through get_plan.
@@ -157,7 +159,7 @@ const plainPath = (path: unknown): path is string => typeof path === "string" &&
 function checkBuildInput({ mode, project, worktree, otherWorktrees, kick, scratch }: LaunchInput): string | undefined {
 	if (mode !== "build") {
 		if (worktree !== undefined || otherWorktrees !== undefined || (kick !== undefined && !isPlannerKick(kick))) {
-			throw new Error("worktree, otherWorktrees and the start, resume and changes kicks are for Build launches only");
+			throw new Error("worktree, otherWorktrees and the Build kicks are for Build launches only");
 		}
 		if (scratch !== undefined) checkScratch(scratch, project);
 		return undefined;
@@ -168,7 +170,7 @@ function checkBuildInput({ mode, project, worktree, otherWorktrees, kick, scratc
 	if (otherWorktrees !== undefined && (!Array.isArray(otherWorktrees) || !otherWorktrees.every(plainPath))) throw new Error("otherWorktrees must be absolute paths without pattern characters");
 	// A denied folder that held this worktree would deny the Build's own writes.
 	if (otherWorktrees?.some((other) => isInside(worktree, other) || isInside(other, worktree))) throw new Error("otherWorktrees must not overlap the Build's own worktree");
-	if (typeof kick !== "string" || !Object.hasOwn(FIRST_MESSAGES, kick)) throw new Error("a Build launch needs a kick: start, resume or changes");
+	if (typeof kick !== "string" || !Object.hasOwn(FIRST_MESSAGES, kick)) throw new Error("a Build launch needs a kick: start, resume, changes or dismissed");
 	return worktree;
 }
 
@@ -829,7 +831,7 @@ export type SetupCommandResult = ActionResult<{ setupCommand?: string }>;
 export type DeliverResult = ActionResult<{ session: SessionResult }>;
 /** Approving a revision: the Build's session, resumed on its new plan. */
 export type RevisionResult = ActionResult<{ session: SessionResult }>;
-export type DismissResult = ActionResult<object>;
+export type DismissResult = ActionResult<{ session: SessionResult }>;
 /**
  * Docs setup: what was created, the pointer blocks added, and the commit, or null with `message`
  * saying why nothing was committed. `left` names pointer-block files written but left for the user.

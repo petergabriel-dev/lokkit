@@ -237,7 +237,7 @@ Each item is scheduled in the [roadmap](roadmap.md).
 
 **Added in M4b (2026-12-12):** scratch worktrees, plan changes mid-Build, docs setup from the app, keys kept during a restart, and the index-only merge are built and were checked live ([roadmap](roadmap.md), M4b Result; [live-session checklist](checklists/live-sessions.md), §11.1–§11.2). The four items above are settled, except a Build's state at the 900×600 minimum window (row 51). It is on the branch `m4b-scratch-plan-change-docs-init`, not merged or pushed. Open from that check:
 
-- **Dismiss proposal leaves the Build waiting** (row 61). You decided to fix it in M4b.
+- **Dismiss proposal leaves the Build waiting** (row 61). Fixed in code on 2026-12-12: Dismiss now restarts the Build's session with a message saying the proposal was dismissed. It still needs a live check.
 - **Eight smaller findings** became roadmap rows 62–69, not yet scheduled.
 
 **Accepted with the 2026-12-08 approval:**

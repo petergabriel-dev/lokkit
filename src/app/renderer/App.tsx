@@ -394,12 +394,14 @@ export function App() {
 		}
 	}
 
+	// Dismiss proposal: main clears the proposal and restarts the Build's session, which was waiting for this.
 	async function dismissPlanChange(build: BuildView): Promise<string | undefined> {
 		if (busyBuilds.current.has(build.id)) return;
 		busyBuilds.current.add(build.id);
+		const { cols, rows } = terminalSize();
 		try {
-			const result = await window.lokkit.dismissPlanChange(build.id);
-			return result.ok || result.canceled ? undefined : result.error;
+			return await restarting(build.thread, () => window.lokkit.dismissPlanChange(build.id, cols, rows),
+				"The proposal was dismissed, but the Build's session didn't start. Select the Build's thread and choose Resume:");
 		} finally {
 			busyBuilds.current.delete(build.id);
 		}

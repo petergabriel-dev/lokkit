@@ -491,11 +491,12 @@
 - **What to do:** look at the folder, delete it, and ask the agent to call `scratch` again.
 - **Source:** `src/app/main/scratch.ts`, `src/app/main/git.ts` (`moveWorktree`); `docs/checklists/live-sessions.md`, §11.1 SF1 and SF2, §11.2 SC7.
 
-### Dismiss proposal leaves the Build waiting
+### Dismiss proposal must restart the Build's session
 
-- **What goes wrong:** after `propose_plan_change` the Build agent is told to stop and wait. Dismiss proposal clears the change in Lokkit, and nothing tells the agent, so the Build stays idle (MF6). ADR-0018 says it should go on.
-- **What to do until it's fixed:** after Dismiss, type in the Build's session that you dismissed the proposal and it should continue with the plan as it is. You decided on 2026-12-12 that M4b fixes this.
-- **Source:** `src/app/main/builds.ts` (`dismissPlanChange`); `docs/checklists/live-sessions.md`, §11.2 PC6.
+- **What goes wrong:** after `propose_plan_change` the Build agent is told to stop and wait. In the live check, Dismiss proposal only cleared the change in Lokkit, nothing told the agent, and the Build stayed idle (MF6).
+- **What Lokkit does now (2026-12-12):** Dismiss ends the Build's session and resumes it with the `dismissed` first message, as Approve revision resumes it with `resume`. Anything typed into the Build's session but not sent is lost, as on any restart. Unit-tested; PC6 hasn't been run again live.
+- **What to do:** if a Build still sits idle after Dismiss, type in its session that you dismissed the proposal and it should continue with the plan as it is, and add the case to roadmap row 61.
+- **Source:** `src/app/main/actions.ts` (`dismissPlanChange`), `src/app/main/policy.ts` (`FIRST_MESSAGES.dismissed`); `docs/checklists/live-sessions.md`, §11.2 PC6.
 
 ### A planner may wait for your answer during a plan change
 

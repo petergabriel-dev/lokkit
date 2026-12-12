@@ -357,7 +357,7 @@ async function changing(t: TestContext) {
 }
 
 test("a plan change is delivered to the planner once, with no confirmation; a failure is recorded and can be retried", async (t) => {
-	const { project, store, actions, build, calls, log, state, change } = await changing(t);
+	const { project, store, actions, build, saved, calls, log, state, change } = await changing(t);
 	const delivered = await actions.deliverPlanChange(7, project, { buildId: build.id, cols: 90, rows: 20 });
 	assert.deepEqual(delivered, { ok: true, session: SESSION });
 	const [opened] = calls;
@@ -379,10 +379,21 @@ test("a plan change is delivered to the planner once, with no confirmation; a fa
 	assert.equal(change()!.error, undefined);
 	assert.equal(calls.filter((c) => c.name === "openPlanner").length, 3);
 
-	// Dismissed: no confirmation, and the Build carries on with its plan.
-	assert.deepEqual(await actions.dismissPlanChange(project, build.id), { ok: true });
+	// Dismissed: no confirmation, the Build keeps its plan, and its waiting session restarts with the dismissed kick (MF6).
+	log.length = 0;
+	calls.length = 0;
+	const dismiss = () => actions.dismissPlanChange(7, project, { buildId: build.id, cols: 100, rows: 30 });
+	assert.deepEqual(await dismiss(), { ok: true, session: SESSION });
 	assert.equal(change(), undefined);
-	assert.match((await actions.dismissPlanChange(project, build.id) as { error: string }).error, /no plan change waiting/);
+	assert.deepEqual(log.filter((l) => l.startsWith("sessions.")), ["sessions.endBuild", "sessions.resumeBuild"]);
+	assert.deepEqual(calls[0], { name: "endBuild", args: [build.thread] });
+	const resumed = calls.find((c) => c.name === "resumeBuild")!;
+	assert.deepEqual([resumed.args[0], resumed.args[1], (resumed.args[2] as { id: string }).id, resumed.args[3], resumed.args[4], resumed.args[5]], [7, project, build.id, "dismissed", 100, 30]);
+	assert.equal(store.snapshot(project).builds[0]!.plan, saved.id);
+	// Nothing waiting: refused, and the session is left alone.
+	calls.length = 0;
+	assert.match((await dismiss() as { error: string }).error, /no plan change waiting/);
+	assert.equal(calls.length, 0, "a refused dismissal doesn't touch the session");
 	assert.match((await actions.deliverPlanChange(7, project, { buildId: build.id, cols: 80, rows: 24 }) as { error: string }).error, /no plan change waiting/);
 	assert.ok(!log.includes("confirm"));
 });

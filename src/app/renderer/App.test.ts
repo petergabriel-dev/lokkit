@@ -18,7 +18,7 @@ test("a waiting proposal is delivered once, with no click, and its planner's ses
 test("the plan-change buttons, Read revision and docs setup reach their actions", () => {
 	for (const call of [
 		"window.lokkit.approveRevision(build.id, planId, cols, rows)",
-		"window.lokkit.dismissPlanChange(build.id)",
+		"window.lokkit.dismissPlanChange(build.id, cols, rows)",
 		"window.lokkit.initDocs()",
 		'case "docs-init": return void initDocs();',
 		"setShowPlan({ plan: planId, at: Date.now() });",
