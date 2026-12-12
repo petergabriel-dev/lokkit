@@ -209,21 +209,36 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 - **Goal:** meet the [switchover bar](Overview.md#ready-to-switch-when).
 - **In scope:**
+  - M5F1 from M5's live check: an open Build row whose state is long loses its title (rows 44 and 51);
   - the cap on parallel Builds (the setup command moved to M4a on 2026-12-10);
-  - notifications;
-  - merge conflicts in generated docs resolved by rebuilding them, and the duplicate-ADR merge warning;
+  - notifications, and row 65 with them;
+  - rows 36, 37, 38 and 45;
   - packaging: the unsigned macOS app and the npm install path;
   - the full sandbox suite plus the manual checklist;
   - a clean install from the README;
   - the idle-memory measurement.
+  - *Dropped on 2026-12-12:* "merge conflicts in generated docs resolved by rebuilding them, and the duplicate-ADR merge warning". M4b built and verified both (rows 21 and 56).
+- **Decided by you on 2026-12-12:**
+  - **One Lokkit plan**, in this order: M5F1 first; then notifications, the cap and rows 37 and 38; then the login shell's PATH, the fuses and packaging; then the README. The gate comes last.
+  - **Notifications (row 20, open decision (c)):** from Lokkit's own Build state only: needs you, ready to review, stopped on its own, plan change. A macOS notification, only while Lokkit's window isn't focused. No terminal bell or escape sequences, and no CLI flags. An idle Discuss or Plan session never notifies; you accepted that.
+  - **Row 65:** no new signal. The Build's plan-change line says the planner may be asking you a question in its session.
+  - **Fuses (rows 36 and 45):** the packaged app keeps Electron's RunAsNode fuse on, so the relay runs unchanged, recorded as an accepted risk; the Node inspector arguments fuse is off.
+  - **Rows 37 and 38 stay in M6.**
+  - **The cap (row 22):** 3 Builds per project. A Build counts while it has a worktree that isn't merged or discarded, paused and ready-to-review ones included. A fourth Start Build is refused with the reason; the plan stays saved. No queue.
+  - **Distribution:** local artifacts only, the unsigned (ad-hoc signed) app and an npm tarball of the CLI, built from a checkout. Nothing is published, pushed or released.
+  - **Idle memory (row 24):** recorded, with no threshold, on the packaged app.
+  - **Clean install:** checked in a fresh home folder on this Mac, not on a separate account or machine. The line is recorded as "passed in a fresh home folder on this Mac; not on a separate account or machine". The clean-machine test is in [Later](#later-not-scheduled).
+  - **App start:** the packaged app reads the login shell's PATH once at start, with a timeout, to find `claude` and `codex`, so a double-clicked app works.
+  - **Fixture:** the three Builds left by M5's live check stay until M6's live check ends; they serve the cap and notification checks.
+- **How it's run** (you decided on 2026-12-12): as M5's was. Claude Code discusses, plans and builds the one plan in Lokkit, from the pinned copy, and Claude drives Lokkit through computer use. It goes through the save, approval and merge on its own, against the merge gate in §13 of the [live-session checklist][live], then packages the app and runs the switchover checks. It stops for you at the Stops listed there. Nothing is pushed.
 - **You test it by:** working through the Overview's "Ready to switch when" list.
-- **Settles:** rows 20–22, 24, 36–38, 45 and 65.
+- **Settles:** rows 20, 22, 24, 36–38, 45 and 65, and rows 44 and 51's remainder (M5F1).
 - **Invariants covered:** all, through the full sandbox suite.
 - **Built in Lokkit** (see [Rules](#rules)).
 
 ## Deferred to verify
 
-Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed; nothing to decide) or Dropped (no longer needed). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day. M3 settled rows 15, 16 and 34, and added rows 40–46, on 2026-12-10; its step names point into §9 of the live-session checklist. M3's findings added row 47 the same day. M4's discussion and the M4a plan (2026-12-10) split M4 into M4a and M4b, reworded rows 17, 20, 31, 35, 39 and 42, moved row 23 to M4a, dropped row 46 and added rows 48–50. M4a settled rows 17, 23, 31, 35, 39 and 48–50 on 2026-12-11, some in part, and added rows 51–56; its step names point into §10 of the live-session checklist. The M4b plan (2026-12-11) added rows 57–60, the launch questions it probes before building scratch worktrees, and moved row 56 from design to M4b. M4b settled rows 42, 47, 52 and 54–60, and row 51 in part, on 2026-12-12, and added rows 61–69 from its live check's findings; its step names point into §11 of the live-session checklist. On 2026-12-12 you moved row 61 and row 51's remainder to M5, assigned rows 62–64 and 66–69 to M5 and row 65 to M6. M5's plan A settled rows 18 and 19 the same day, from §12.1 and §12.1b of the live-session checklist, and fixed rows 43, 62, 63 and 67–69 in code.
+Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed; nothing to decide) or Dropped (no longer needed). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day. M3 settled rows 15, 16 and 34, and added rows 40–46, on 2026-12-10; its step names point into §9 of the live-session checklist. M3's findings added row 47 the same day. M4's discussion and the M4a plan (2026-12-10) split M4 into M4a and M4b, reworded rows 17, 20, 31, 35, 39 and 42, moved row 23 to M4a, dropped row 46 and added rows 48–50. M4a settled rows 17, 23, 31, 35, 39 and 48–50 on 2026-12-11, some in part, and added rows 51–56; its step names point into §10 of the live-session checklist. The M4b plan (2026-12-11) added rows 57–60, the launch questions it probes before building scratch worktrees, and moved row 56 from design to M4b. M4b settled rows 42, 47, 52 and 54–60, and row 51 in part, on 2026-12-12, and added rows 61–69 from its live check's findings; its step names point into §11 of the live-session checklist. On 2026-12-12 you moved row 61 and row 51's remainder to M5, assigned rows 62–64 and 66–69 to M5 and row 65 to M6. M5's plan A settled rows 18 and 19 the same day, from §12.1 and §12.1b of the live-session checklist, and fixed rows 43, 62, 63 and 67–69 in code. On 2026-12-12 row 21 was closed against row 56, which M4b verified, and M6 took rows 44 and 51's remainder (M5F1); M6's step names point into §13 of the live-session checklist.
 
 | # | Item | Source | Milestone | Status |
 |---|---|---|---|---|
@@ -247,7 +262,7 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 | 18 | Codex loads Lokkit's skills without its app-server | [ADR-0007][adr7] | M5 | Verified (2026-12-12): no launch flag or `-c` key adds a skills folder (§12.1 X18a), and Codex reads a SKILL.md by absolute path in Discuss and Build (§12.1b A1, A2). Plan A indexes the skills in the prompt and installs nothing. Live in the final app: a Codex · Discuss session lists the 23 skills from that index and reads one by its path, with no separate `CODEX_HOME` (§12.4, §12.7) |
 | 19 | The directory format `--plugin-dir` expects | [ADR-0007][adr7] | M5 | Verified (2026-12-12): `.claude-plugin/plugin.json` plus `skills/<name>/SKILL.md`, named `<plugin>:<skill>`, usable with `Skill` in `--tools` (§12.1 P19a–P19d). Live in the final app: `/skills` lists the `lokkit:*` skills, and `Skill(lokkit:…)` loads one with no prompt (§12.4, §12.7) |
 | 20 | Where notifications come from, open decision (c), and how a stopped Build reaches the user outside Lokkit's window | [architecture](engineering/architecture.md); [ADR-0016][adr16] | M6 | Open |
-| 21 | Merge tests: different ADR numbers merge cleanly after the rebuild; the same number gives the check error and the merge warning | [ADR-0009][adr9] | M6 | Open |
+| 21 | Merge tests: different ADR numbers merge cleanly after the rebuild; the same number gives the check error and the merge warning | [ADR-0009][adr9] | M4b | Verified with row 56 (2026-12-12): the same number gave the warning and the check error live (§11.2 M2); `builds.test.ts` and `git.test.ts` cover different numbers merging after the rebuild. Moved from M6 on 2026-12-12 |
 | 22 | A cap of 3 parallel Builds per project | [architecture](engineering/architecture.md), Deferred | M6 | Open |
 | 23 | A per-project setup command for new Build worktrees: set in the UI, stored only in app data, run after each worktree is created | [ADR-0004][adr4], M4a amendment | M4a | Verified (2026-12-11): saved only after its confirmation (§10.2 U1, U2), ran with `LOKKIT_PROJECT` (A1), and a failing one warned without stopping the Build (Q4, R7). Stored only in app data: the fixture stayed clean (After) |
 | 24 | The app's idle memory, recorded | [Overview](Overview.md#open-questions), Open questions and Ready to switch when | M6 | Open |
@@ -304,6 +319,8 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 - What Apple signing actually costs ([Overview](Overview.md#open-questions)).
 - Evidence for public claims: the `pi-extensions` bench pilot is unrun ([Overview](Overview.md#open-questions)).
 - Post-v1 product scope: the Later list in the [Overview's v1 scope](Overview.md#v1-scope).
+- A clean install on a separate macOS account or a clean machine, with no Pi. M6 checks it in a fresh home folder on this Mac only (your decision of 2026-12-12). Run it before anyone else installs Lokkit, with publishing.
+- Publishing: the npm package and the app download. M6 builds local artifacts only.
 
 ## Related
 

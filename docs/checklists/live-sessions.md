@@ -1638,6 +1638,27 @@ The pinned copy moved to `892a83a` (`main` with plans A and B merged), started f
 
 **Left as they are, for you:** three fixture Builds, all 3/3 and Ready to review: "Add three note files" (Codex), "Add three files under more/" (Codex) and "Add three one-byte fixture files" (Claude Code). Discarding a Build with ticked work is yours to confirm; `setup --reset` follows.
 
+## 13. M6: switchover-ready, built in Lokkit
+
+- **Purpose:** M6 is planned and built in Lokkit, from the pinned app copy ([dev-workflow](../engineering/dev-workflow.md)), on this repository, as one Lokkit plan: M5F1, notifications, the cap of 3 Builds, rows 37 and 38, the login shell's PATH, the fuses, packaging and the README. Claude drives Lokkit through computer use, as in §12. Then the switchover checks run on the packaged app: M6's behaviour (§13.5), the sandbox gate (§13.6), idle memory (§13.7) and the clean install (§13.8). The decisions are in the [roadmap](../roadmap.md)'s M6 section.
+- **Written:** 2026-12-12, M6 drive task 1.
+- **Rules:** as §12, with these changes.
+  - **The driver's writes:** only `docs/roadmap.md`, this checklist, `docs/engineering/dev-workflow.md`, `docs/engineering/traps.md`, the status and To verify lines of the decision records, and `README.md`'s wording after the merge. Committed on `main` only while no Build of this repository runs. Never `src/`, a Build or scratch worktree, or Lokkit's app data. No push, no branch deletion, no force flag, and no `setup --reset` before the fixture's Builds are settled (drive task 10).
+  - **One exception:** if a Build agent can't add a dependency inside its sandbox (§13.1, 2d), the driver adds the packaging devDependencies the plan names, pinned exactly, to `package.json` and `package-lock.json` in one commit on `main`, before the Build is approved.
+  - **Prompts** and **answers in Discuss and Plan:** as §12.
+  - **Merge gate**, all of it before Merge:
+    1. every task ticked and the Build "Ready to review";
+    2. from Terminal.app in the Build worktree: `npm test` passes, `npm run typecheck` is clean, `node src/cli/lokkit.ts docs check` reports 0 errors;
+    3. each task's diff read against its plan task: nothing outside the plan, no test deleted or loosened unless the plan says so, no agent settings files, and no runtime dependency;
+    4. no duplicate-ADR warning left in the review;
+    5. the packaging script runs from Terminal.app in the worktree and produces the app and the tarball;
+    6. the packaged app starts; a Claude Code session and a Codex session each complete one Lokkit tool call; `/skills` lists the `lokkit:` skills;
+    7. started with `--inspect`, and after SIGUSR1, `lsof` shows no listener of Lokkit's;
+    8. the tarball installs into a prefix under `$TMPDIR`, and its `lokkit docs check` reports 0 errors on this repository.
+    After Merge, `npm test` on `main`.
+  - **Stops**, where Claude asks you: a login, trust or usage-limit prompt; macOS's notification permission; anything that needs `sudo` or a new macOS account; the same gate failure after two Request changes; a Lokkit bug that blocks the drive; a live-check failure that fails a line of the Overview's "Ready to switch when"; Discard Build on a Build with ticked work; any runtime dependency; an agent writing where it mustn't, or approving or merging anything.
+- **Sections, filled in as the drive goes:** 13.1 four probes in Terminal; 13.2 the plan saved; 13.3 the Build; 13.4 the packaged copy; 13.5 the live check; 13.6 the sandbox gate; 13.7 idle memory; 13.8 the clean install in a fresh home folder; 13.9 the fixture reset.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
