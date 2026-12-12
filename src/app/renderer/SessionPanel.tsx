@@ -68,10 +68,19 @@ function* chunks(data: string): Generator<string> {
 
 const token = (name: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-function theme(): ITheme {
-	const background = token("--color-terminal-bg");
-	const foreground = token("--color-terminal-fg");
-	return { background, foreground, cursor: foreground, cursorAccent: background, selectionBackground: token("--color-terminal-selection") };
+const ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"] as const;
+
+/** The terminal's colours, from the `--color-terminal-*` tokens on the panel's own element, so a panel can override them (its mode's cursor). */
+function theme(element: Element): ITheme {
+	const style = getComputedStyle(element);
+	const read = (name: string) => style.getPropertyValue(`--color-terminal-${name}`).trim();
+	const background = read("bg");
+	// The 16 ANSI keys: black … white, then brightBlack … brightWhite.
+	const palette = Object.fromEntries(ANSI.flatMap((name) => [
+		[name, read(name)],
+		[`bright${name[0]!.toUpperCase()}${name.slice(1)}`, read(`bright-${name}`)],
+	]));
+	return { ...palette, background, foreground: read("fg"), cursor: read("cursor"), cursorAccent: background, selectionBackground: read("selection") };
 }
 
 /** What a panel shows of its thread's Build. */
@@ -185,7 +194,9 @@ export function SessionPanel({ session, label: name, active, screenReader, onSwi
 			fontFamily: token("--font-mono"),
 			fontSize: 13,
 			scrollback: 10_000,
-			theme: theme(),
+			theme: theme(mount.current!),
+			// Lifts text a CLI drew too faint for WCAG AA (F10); accepted on 2026-12-12.
+			minimumContrastRatio: 4.5,
 			screenReaderMode: screenReader,
 			// OSC 8 links in output do nothing: no confirm dialog, no navigation (spec; review F12).
 			linkHandler: { activate: () => {} },
@@ -217,11 +228,15 @@ export function SessionPanel({ session, label: name, active, screenReader, onSwi
 		const observer = new ResizeObserver(refit);
 		observer.observe(mount.current!);
 		const scheme = matchMedia("(prefers-color-scheme: dark)");
+		// Setting the theme never clears the buffer.
 		const onScheme = () => {
-			term.options.theme = theme();
+			if (mount.current) term.options.theme = theme(mount.current);
 		};
 		scheme.addEventListener("change", onScheme);
+		// ponytail: the prototype picker's switch (plan B task 1); this listener is removed in task 11.
+		window.addEventListener("lokkit:tokens", onScheme);
 		return () => {
+			window.removeEventListener("lokkit:tokens", onScheme);
 			scheme.removeEventListener("change", onScheme);
 			observer.disconnect();
 			resized.dispose();
@@ -264,6 +279,11 @@ export function SessionPanel({ session, label: name, active, screenReader, onSwi
 	useEffect(() => {
 		if (terminal.current) terminal.current.options.screenReaderMode = screenReader;
 	}, [screenReader]);
+
+	// A mode change can change the panel's terminal tokens (the cursor takes the mode colour in some directions).
+	useEffect(() => {
+		if (terminal.current && mount.current) terminal.current.options.theme = theme(mount.current);
+	}, [session.mode]);
 
 	useEffect(() => {
 		if (!active) return;
