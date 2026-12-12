@@ -1,0 +1,75 @@
+---
+id: ADR-0019
+title: Notifications come from Lokkit's own Build state, never from the agents' terminals
+status: Active
+date: 2026-12-12
+readWhen: adding or changing a notification, the Dock bounce or badge, or a seam that fires a Build event
+---
+
+# ADR-0019: Notifications come from Lokkit's own Build state, never from the agents' terminals
+
+## Decision
+
+This settles open decision (c) in [architecture](../architecture.md), roadmap row 20, and row 65, with the M6 decisions of 2026-12-12 (roadmap, M6 section). Built in the M6 plan, tasks 4 and 5.
+
+- **Five events, each from Lokkit's own write or exit point** (`src/app/main/notify.ts`):
+  - *needs you:* `Builds.needsUser` stored the agent's `needs_user`;
+  - *ready to review:* `Builds.taskDone` ticked the last task, or `Builds.changesDone` left nothing open (the tracker reads `ready`);
+  - *plan change:* `Builds.proposePlanChange` stored a proposal;
+  - *revision:* `Store.savePlan` saved a revision for a waiting plan change;
+  - *stopped:* a Build session's process exited on its own while its session was still current (`Sessions` `buildStopped`), not by close, Stop, a restart, a window closing or quit, and the Build now reads "paused".
+  - Each hook runs after the store write and catches its own errors, so a notification never changes, delays or fails a Build. `main.ts` posts it on the next turn of the event loop (`setImmediate`), and only for a project open in a window.
+- **Only while no Lokkit window is focused** (`BrowserWindow.getFocusedWindow()` is null). A focused window already shows the state.
+- **Nothing replays at start.** Events come only from those seams, never from reading saved state.
+- **The text is Lokkit's own** ([invariant 10](../invariants.md)): title "Lokkit", body `<project folder name>: “<plan title>” <words>`. The plan title is cut to 80 characters, and both names go through `plain()`. The words are fixed: "needs you", "is ready to review", "stopped", "proposes a plan change; its planner may ask you something", "has a revision waiting for your approval". No agent reason text.
+- **A click only brings a window forward:** that project's window, or the first window. It approves, opens or sends nothing.
+- **Three signals:** a macOS `Notification` banner (when `Notification.isSupported()`), an informational Dock bounce, and a badge with the count of events since a Lokkit window was last focused. Focusing any Lokkit window clears the badge.
+  - The bounce needs no permission and is the signal that always works.
+  - The badge is best effort: Electron 45.6.2's docs say `app.setBadgeCount` on macOS needs notification permission. This corrects the roadmap's line "a Dock bounce and badge that need no permission".
+- **No terminal bells, notification escape sequences or CLI flags.** Agent output stays terminal data only. Discuss and Plan sessions never notify.
+- **Row 65:** the Build's plan-change line now says the planner may be asking a question: "Plan change proposed: <reason>. Waiting for the planner's revision; the planner may be asking you a question in its session." (`planChangeLine` in `src/app/renderer/labels.ts`). No new state or signal.
+
+## To verify
+
+- The banner, bounce and badge under the bundle id `dev.lokkit.app` ([ADR-0020](ADR-0020-local-distribution-fuses-and-start-up-path.md)), with the window in the background: M6 merge gate step 6 and the [live-session checklist](../../checklists/live-sessions.md) §13.5. The unbundled binary is refused (probe 2b).
+- That a closed, stopped, switched or quit Build session posts no "stopped": unit-tested in `sessions.test.ts`, which needs a run outside the Build sandbox.
+
+## Why
+
+- Lokkit already knows each of these moments: it writes them. Reading them from the agents' terminals would mean trusting agent output (bells, escape sequences) to drive the UI ([invariant 10](../invariants.md)), and would differ between Claude Code and Codex.
+- A notification while the window is in front is noise; the window already shows the state.
+- Replaying at start would announce things the user already saw.
+- Fixed words keep agent text out of the system's notification centre.
+
+## Affects
+
+Docs:
+
+- `docs/engineering/architecture.md`
+- `docs/design/components/SessionPanel.md` (row 65's text)
+- `docs/roadmap.md` (row 20, row 65, the badge line)
+- `docs/checklists/live-sessions.md` (§13.5)
+
+Code (built in M6; tests beside each file):
+
+- `src/app/main/notify.ts`: the text and the `Notifier`
+- `src/app/main/builds.ts`, `src/app/main/store.ts`, `src/app/main/sessions.ts`: the event seams
+- `src/app/main/main.ts`: the Electron calls, the click and the badge reset on focus
+- `src/app/renderer/labels.ts`: row 65's plan-change line
+
+## Consequences
+
+- Good: the user can leave a Build running and hear about it only when it needs them or is done.
+- Good: no agent text reaches the notification centre.
+- Bad/risk: the banner and the badge depend on notification permission, which macOS asks for once; if it's refused, only the bounce is left.
+- Bad/risk: an event that fires while a window is focused is never shown later, by design.
+
+## Read when
+
+- adding or changing a notification or its words
+- adding a Build state the user should hear about
+- changing what counts as a session stopping on its own
+
+## Supersedes
+
+- (none)
