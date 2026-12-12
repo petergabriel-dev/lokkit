@@ -58,7 +58,7 @@ The picker's markup, styles, keyboard wiring, and placement come from [picker.md
 
 Run the harness. Confirm every variant renders, every interaction responds, and the console is clean — flip through all of them yourself before showing the user. If browser tooling is available, screenshot each variant.
 
-Then present the set and **stop — the choice belongs to the user**:
+Then present the set and **stop — the choice belongs to the user** (in a Lokkit Build, call `needs_user` and wait):
 
 | # | Variant | Axis | When it's the right choice | Its cost |
 | --- | --- | --- | --- | --- |

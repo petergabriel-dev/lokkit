@@ -8,8 +8,8 @@ license: MIT (see ../THIRD_PARTY_NOTICES.md)
 
 Use [references/guide.md](references/guide.md) for common patterns and [references/api.md](references/api.md) for exact props, types, and defaults. Check the project's installed Sonner version and follow its existing design tokens. Never install or fetch a dependency from this skill.
 
-## Pi workflow
+## Lokkit workflow
 
-- **Discuss/Plan:** specify toast purpose, trigger, semantic motion tokens, and `prefers-reduced-motion`; record web-applicable values in `docs/design/`.
-- **Build:** implement only frozen toast behavior and styling; if Sonner is absent or scope is unclear, ask for Plan update.
-- **Review:** findings only, especially announcement semantics, dismissal, focus, and reduced motion.
+- **Discuss/Plan:** specify toast purpose, trigger, semantic motion tokens, and `prefers-reduced-motion`; plan a design-docs task that records web-applicable values in `docs/design/`.
+- **Build:** implement only frozen toast behavior and styling; if Sonner is absent or scope is unclear, stop and propose the fix with Lokkit's `propose_plan_change` tool.
+- **A read-only review in Discuss:** findings only, especially announcement semantics, dismissal, focus, and reduced motion.

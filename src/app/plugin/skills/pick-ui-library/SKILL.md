@@ -8,8 +8,8 @@ license: MIT (see ../THIRD_PARTY_NOTICES.md)
 
 Read [references/guide.md](references/guide.md). Inspect the project's declared dependencies and recommend one listed choice; do not churn an existing alternative. Treat dependency selection as a Plan decision. Never install or fetch a package from this skill.
 
-## Pi workflow
+## Lokkit workflow
 
-- **Discuss/Plan:** settle the library and any motion contract in the plan; name purpose, trigger, semantic tokens, and `prefers-reduced-motion` where applicable. Record web motion tokens in `docs/design/`.
-- **Build:** use only the selected, available dependency. If missing or not approved, stop and ask for Plan update.
-- **Review:** findings only.
+- **Discuss/Plan:** settle the library and any motion contract in the plan; name purpose, trigger, semantic tokens, and `prefers-reduced-motion` where applicable. Plan a design-docs task that records web motion tokens in `docs/design/`.
+- **Build:** use only the selected, available dependency. If missing or not approved, stop and propose the fix with Lokkit's `propose_plan_change` tool.
+- **A read-only review in Discuss:** findings only.

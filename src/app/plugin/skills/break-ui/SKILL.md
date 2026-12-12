@@ -8,8 +8,8 @@ license: MIT (see ../THIRD_PARTY_NOTICES.md)
 
 Map rendered values and their constraints, select plausible worst cases from [references/catalog.md](references/catalog.md), and exercise empty, single, and large-list states when applicable. Change fixtures at the data boundary, never markup to manufacture a failure. Report before fixing.
 
-## Pi workflow
+## Lokkit workflow
 
-- **Discuss/Plan:** capture required states, breakpoints, and any motion contract (purpose, trigger, token names, reduced-motion) in the plan; record web-applicable tokens in `docs/design/`.
+- **Discuss/Plan:** capture required states, breakpoints, and any motion contract (purpose, trigger, token names, reduced-motion) in the plan; plan a design-docs task that records web-applicable tokens in `docs/design/`.
 - **Build:** test and fix only frozen requirements; preserve user data and do not invent new designs.
-- **Review:** findings only, with `file:line` evidence.
+- **A read-only review in Discuss:** findings only, with `file:line` evidence.

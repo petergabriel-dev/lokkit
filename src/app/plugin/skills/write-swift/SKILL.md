@@ -8,8 +8,8 @@ license: MIT (see ../THIRD_PARTY_NOTICES.md)
 
 Use [references/guide.md](references/guide.md) as a detailed Swift reference. Follow the project's actual Swift toolchain and build settings; verify version-sensitive guidance before relying on it. Prefer simple value types and structured concurrency; state uncertainty where versions differ.
 
-## Pi workflow
+## Lokkit workflow
 
 - **Discuss/Plan:** record required Swift behavior and API contracts in the plan; motion details apply only when the task has UI motion.
-- **Build:** implement the frozen contract and existing project conventions; missing requirements -> ask for Plan update.
-- **Review:** findings only, cite source locations.
+- **Build:** implement the frozen contract and existing project conventions; missing requirements -> stop and propose the fix with Lokkit's `propose_plan_change` tool.
+- **A read-only review in Discuss:** findings only, cite source locations.

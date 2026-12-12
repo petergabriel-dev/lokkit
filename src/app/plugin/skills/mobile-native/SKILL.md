@@ -8,8 +8,8 @@ license: MIT (see ../THIRD_PARTY_NOTICES.md)
 
 Use the symptom table and platform fixes in [references/guide.md](references/guide.md). Prefer capability media queries and native platform behavior over device sniffing or custom JavaScript. Never disable zoom. Emulation is not real-device verification; report checks that remain.
 
-## Pi workflow
+## Lokkit workflow
 
-- **Discuss/Plan:** specify mobile interaction, trigger, semantic motion tokens, and `prefers-reduced-motion` where relevant; record web-applicable tokens in `docs/design/`.
-- **Build:** implement frozen requirements only; missing viewport or interaction contract -> ask for Plan update.
-- **Review:** findings only, include accessibility and real-device verification gaps.
+- **Discuss/Plan:** specify mobile interaction, trigger, semantic motion tokens, and `prefers-reduced-motion` where relevant; plan a design-docs task that records web-applicable tokens in `docs/design/`.
+- **Build:** implement frozen requirements only; missing viewport or interaction contract -> stop and propose the fix with Lokkit's `propose_plan_change` tool.
+- **A read-only review in Discuss:** findings only, include accessibility and real-device verification gaps.
