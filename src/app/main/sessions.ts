@@ -1,7 +1,7 @@
 // Agent sessions: one PTY per session, owned by one window. No electron here, so tests drive it with
 // fake CLIs. Every launch goes through buildLaunch (invariants 2 and 6), every child process call is
 // async (the main process never blocks), and anything Lokkit can't check fails closed.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { lstat, open, readdir, unlink } from "node:fs/promises";
@@ -12,7 +12,7 @@ import type { IPty } from "node-pty";
 import { newToken } from "./channel.ts";
 import {
 	BUILD_ID, buildLaunch, canSwitchToPlan, checkEscapes, checkProject, checkWorktree, childEnv, claudeAllowed, codexAllowed, codexHome, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, parseCodexServers,
-	isInside, parseCodexEntries, parseVersion, pickBin, readClaudeServers, UUID,
+	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, readClaudeServers, UUID,
 	type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type Mode, type PlannerKick, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type SystemPaths,
 } from "./policy.ts";
 import { projectKey } from "./store.ts";
@@ -109,6 +109,8 @@ export interface SessionOptions {
 	scratch?: ScratchLifetime;
 	/** The project's MCP allowlist (row 43), read from the store at each launch. Without it, none. */
 	mcpAllowlist?: (project: string) => readonly string[];
+	/** Why the login shell's PATH couldn't be read at start, for a CLI that isn't found (M6). */
+	pathNote?: () => string | undefined;
 }
 
 /** What the channel needs to act for a session: its thread id and its checked project. */
@@ -180,7 +182,7 @@ export class Sessions {
 			// A Build starts through startBuild only, with a worktree and the user's approval behind it (invariant 1).
 			if (!MODES.includes(mode)) throw new Error(ONLY_DISCUSS_AND_PLAN);
 			const { env } = this.#options;
-			const bin = await pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined);
+			const bin = await pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined, this.#options.pathNote?.());
 			const version = await readVersion(bin, env);
 			const session: Session = {
 				id: randomUUID(),
@@ -240,7 +242,7 @@ export class Sessions {
 		this.#sessions.set(id, session);
 		try {
 			const { env } = this.#options;
-			session.bin = await pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined);
+			session.bin = await pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined, this.#options.pathNote?.());
 			session.version = await readVersion(session.bin, env);
 			await this.#spawn(session, mode, "resume", cols, rows, generation);
 			return { ok: true, session: info(session) };
@@ -299,7 +301,7 @@ export class Sessions {
 		this.#sessions.set(id, session);
 		try {
 			const { env } = this.#options;
-			session.bin = await pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined);
+			session.bin = await pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined, this.#options.pathNote?.());
 			session.version = await readVersion(session.bin, env);
 			await this.#spawn(session, "build", resume ? "resume" : "start", cols, rows, generation, kick);
 			return { ok: true, session: info(session) };
@@ -393,7 +395,7 @@ export class Sessions {
 		this.#sessions.set(id, session);
 		try {
 			const { env } = this.#options;
-			session.bin = await pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined);
+			session.bin = await pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined, this.#options.pathNote?.());
 			session.version = await readVersion(session.bin, env);
 			await this.#spawn(session, mode, resume ? "resume" : "start", cols, rows, generation, "planChange");
 			if (session.messaged) this.#saveThread(session);
@@ -475,7 +477,7 @@ export class Sessions {
 		const claude = await readClaudeServers(env);
 		let bin: string | undefined;
 		try {
-			bin = await pickBin("codex", env.PATH ?? "", env.LOKKIT_CODEX_BIN || undefined);
+			bin = await pickBin("codex", env.PATH ?? "", env.LOKKIT_CODEX_BIN || undefined, this.#options.pathNote?.());
 		} catch {
 			// No Codex installed: none of its servers to list.
 		}
@@ -1108,6 +1110,44 @@ async function taggedGroup(pid: number, tag: string): Promise<number | undefined
  */
 export async function plutilJson(file: string): Promise<string> {
 	return (await run("/usr/bin/plutil", ["-convert", "json", "-o", "-", "--", file], { timeout: 5_000, maxBuffer: 4 << 20 })).stdout;
+}
+
+/**
+ * The packaged app's PATH, read once at start (M6): `<shell> -lic` prints a marked line with $PATH,
+ * with stdin closed and only HOME, USER and SHELL in its environment. Past `timeoutMs` its process
+ * group is ended. It never throws: a failure gives the reason, and the app keeps the PATH it has.
+ */
+export function readLoginPath(shell: string, env: Readonly<Record<string, string | undefined>>, timeoutMs = LOGIN_PATH_TIMEOUT_MS): Promise<{ path: string } | { error: string }> {
+	return new Promise((resolve) => {
+		let out = "";
+		let settled = false;
+		const done = (result: { path: string } | { error: string }) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolve(result);
+		};
+		const minimal = Object.fromEntries((["HOME", "USER", "SHELL"] as const).flatMap((name) => (env[name] === undefined ? [] : [[name, env[name]!]])));
+		let child: ReturnType<typeof spawn>;
+		try {
+			child = spawn(shell, ["-lic", LOGIN_PATH_SCRIPT], { env: minimal, stdio: ["ignore", "pipe", "ignore"], detached: true });
+		} catch (error) {
+			return resolve({ error: `couldn't start ${shell}: ${message(error)}` });
+		}
+		const timer = setTimeout(() => {
+			if (child.pid !== undefined) killGroup(child.pid, "SIGKILL");
+			done({ error: `${shell} took over ${timeoutMs / 1000} s` });
+		}, timeoutMs);
+		child.stdout!.setEncoding("utf8");
+		child.stdout!.on("data", (data: string) => {
+			if (out.length < 1 << 20) out += data;
+		});
+		child.on("error", (error) => done({ error: `couldn't start ${shell}: ${message(error)}` }));
+		child.on("close", (code) => {
+			const parsed = parseLoginPath(out);
+			done("path" in parsed || code === 0 ? parsed : { error: `${shell} exited with code ${code}` });
+		});
+	});
 }
 
 /** `ps`'s output, or "" if it fails: the group signals still apply. */

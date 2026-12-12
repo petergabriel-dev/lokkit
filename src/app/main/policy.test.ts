@@ -11,7 +11,7 @@ import {
 	PLANNER_FIRST_MESSAGES, scratchPaths, type PlannerKick,
 	buildLaunch, canSwitchToPlan, checkEscapes, checkProject, childEnv, CLAUDE_READ_ONLY_TOOLS, CLAUDE_WRITE_TOOLS, CLIS, CODEX_DISABLED_FEATURES,
 	CODEX_RO_PROFILE_ARGS, CODEX_TUI_CLAIM, combinedPrompt, CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, MODES, parseCodexServers, parseInput,
-	excludesCommands, hasContent, sandboxEscape, MAX_THREAD_TITLE, parsePlanId, parseRename, parseResize, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
+	excludesCommands, hasContent, LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, sandboxEscape, MAX_THREAD_TITLE, parsePlanId, parseRename, parseResize, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
 	tomlKey, windowOptions, type Cli, type Form, type LaunchInput, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseRevisionApprove,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
@@ -1577,4 +1577,25 @@ test("the cap: buildCap counts active Builds and starts under way, and main's pr
 	assert.equal(buildCap([active, active], 1), BUILD_CAP_REASON, "a start past its check counts");
 	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
 	assert.ok(main.includes("const cap = buildCap(state.builds);") && main.includes("...(cap ? { buildCap: cap } : {}),"), "the window never counts on its own");
+});
+
+test("M6: the login shell's PATH: the last marked line, never an empty or control-character value, and pickBin's note", async () => {
+	assert.equal(loginShell({ SHELL: "/opt/homebrew/bin/fish" }), "/opt/homebrew/bin/fish");
+	for (const SHELL of [undefined, "", "zsh", "bin/bash"]) assert.equal(loginShell({ SHELL }), "/bin/zsh", String(SHELL));
+	assert.ok(LOGIN_PATH_SCRIPT.includes(`'${LOGIN_PATH_MARKER}' "$PATH"`));
+	const noisy = `Welcome!\n${LOGIN_PATH_MARKER}/early\nmotd ${LOGIN_PATH_MARKER}/not-at-start\n${LOGIN_PATH_MARKER}/opt/homebrew/bin:/usr/bin\nbye\n`;
+	assert.deepEqual(parseLoginPath(noisy), { path: "/opt/homebrew/bin:/usr/bin" }, "the last marked line, with noise before and after");
+	assert.deepEqual(parseLoginPath("no marker here\n"), { error: "it printed no PATH" });
+	for (const bad of [`${LOGIN_PATH_MARKER}\n`, `${LOGIN_PATH_MARKER}/usr/bin\r\n`, `${LOGIN_PATH_MARKER}/usr/bin\u001b[0m\n`]) {
+		assert.deepEqual(parseLoginPath(bad), { error: "the PATH it printed was empty or held control characters" }, JSON.stringify(bad));
+	}
+	const dir = mkdtempSync(join(tmpdir(), "lokkit-pickbin-note-"));
+	try {
+		await assert.rejects(pickBin("claude", dir), (error: Error) => error.message === "No real `claude` found on PATH (cmux shims skipped). Set LOKKIT_CLAUDE_BIN.");
+		await assert.rejects(pickBin("claude", dir, undefined, "/bin/zsh took over 5 s"),
+			(error: Error) => error.message === `No real \`claude\` found on PATH (cmux shims skipped). Set LOKKIT_CLAUDE_BIN. Lokkit couldn't read your login shell's PATH (/bin/zsh took over 5 s), so it searched only ${dir}.`);
+		await assert.rejects(pickBin("claude", dir, join(dir, "nope"), "x"), (error: Error) => !error.message.includes("login shell"), "an override's message is unchanged");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

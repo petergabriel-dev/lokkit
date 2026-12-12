@@ -14,7 +14,7 @@ import discussPrompt from "../prompts/discuss.md?raw";
 import planTemplate from "../prompts/plan-template.md?raw";
 import planBase from "../prompts/plan.md?raw";
 import {
-	buildCap, checkProject, combinedPrompt, CONFIRM_BUTTON, confirmOptions, EMPTY_PROJECT_STATE, isAllowedNavigation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseRevisionApprove,
+	buildCap, checkProject, combinedPrompt, loginShell, CONFIRM_BUTTON, confirmOptions, EMPTY_PROJECT_STATE, isAllowedNavigation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseRevisionApprove,
 	parseBuildResume, parseInput, parsePlanId, parseRename, parseResize, parseSessionId, parseMcpAllowlist, parseSetupCommand, parseStartRequest, mcpServerViews, planPrompt, readSkills, windowOptions, worktreesRoot,
 	type Skills,
 	type ApproveResult, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DocsInitResult, type DiffResult, type DiscardResult, type DismissResult, type MenuCommand, type MergeResult, type OpenProjectResult,
@@ -28,7 +28,7 @@ import { Git } from "./git.ts";
 import { diffPlans } from "./plans.ts";
 import { notificationBody, Notifier, type NotifyKind } from "./notify.ts";
 import { Scratches } from "./scratch.ts";
-import { Sessions, type TokenSession } from "./sessions.ts";
+import { readLoginPath, Sessions, type TokenSession } from "./sessions.ts";
 import { buildViews, Store, StoreError, type Orphan } from "./store.ts";
 import { callTool } from "./tools.ts";
 import { buildState } from "../renderer/labels.ts";
@@ -76,6 +76,11 @@ function send(owner: number, channel: string, payload: unknown): void {
 	if (state && !state.win.isDestroyed()) state.win.webContents.send(channel, payload);
 }
 
+// Why the login shell's PATH couldn't be read at start, if it couldn't (packaged app only). Sessions
+// and Builds add it to a "not found" message, so the user knows which PATH was searched.
+let loginPathNote: string | undefined;
+const pathNote = () => loginPathNote;
+
 const PLAN_PROMPT = planPrompt(planBase, planTemplate);
 // Lokkit's only way to run git, shared by Builds and scratch worktrees.
 const git = new Git(process.env);
@@ -114,6 +119,7 @@ const sessions = new Sessions({
 	scratch: scratches,
 	// Row 43: set only through actions.setMcpAllowlist, after the user confirms.
 	mcpAllowlist: (project) => store.snapshot(project).mcpAllowlist ?? [],
+	pathNote,
 });
 
 // Saved plans, threads and notes. Only this process writes them; agents reach them only through the
@@ -128,7 +134,7 @@ function pushState(project: string): void {
 // Builds: worktrees, commits at the agents' done signals, review and merge. Agents reach only the
 // done signals, through their tools. Starting, merging and discarding go through `actions`, each
 // behind a native confirmation in this process (invariants 1 and 10).
-const builds = new Builds({ store, git, env: process.env, root: WORKTREES, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
+const builds = new Builds({ store, git, env: process.env, root: WORKTREES, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind), pathNote });
 
 // Notifications from Lokkit's own Build state (ADR-0019): a banner while no Lokkit window is focused,
 // an informational bounce, and a badge (best effort: macOS shows it only with notification permission).
@@ -633,7 +639,15 @@ function start(): void {
 
 	registerIpc();
 
+	// A packaged app started from the Dock or Finder gets launchd's short PATH, without the user's
+	// own folders, where claude and codex usually are. So it reads the login shell's PATH once, before
+	// the first window; Sessions, Builds and the setup command share process.env. `npm start` doesn't.
+	const loginPath = app.isPackaged ? readLoginPath(loginShell(process.env), process.env) : undefined;
+
 	void app.whenReady().then(async () => {
+		const read = await loginPath;
+		if (read && "path" in read) process.env.PATH = read.path;
+		else if (read) loginPathNote = read.error;
 		session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
 		session.defaultSession.setPermissionCheckHandler(() => false);
 		// Before any window: a session started without the channel would have tools that can't save.

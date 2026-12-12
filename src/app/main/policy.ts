@@ -512,7 +512,11 @@ const SHIM_MARKER = "cmux-cli-shims";
  * cmux's shim folders, resolved to its real file. cmux shims rewrite arguments and inject MCP
  * servers (traps). Throws a user-facing message when none is found.
  */
-export async function pickBin(name: Cli, pathEnv: string, override?: string): Promise<string> {
+/**
+ * `note`: why Lokkit couldn't read the login shell's PATH at start (packaged app only), added to the
+ * not-found message so the user knows which PATH was searched.
+ */
+export async function pickBin(name: Cli, pathEnv: string, override?: string, note?: string): Promise<string> {
 	const candidates = override ? [override] : pathEnv.split(delimiter).filter(Boolean).map((dir) => join(dir, name));
 	let shim = false;
 	for (const candidate of candidates) {
@@ -532,7 +536,29 @@ export async function pickBin(name: Cli, pathEnv: string, override?: string): Pr
 	if (override && shim) throw new Error(`${envName} points to ${override}, which is a cmux shim; Lokkit needs the real CLI.`);
 	throw new Error(override
 		? `${envName} points to ${override}, which isn't an executable file.`
-		: `No real \`${name}\` found on PATH (cmux shims skipped). Set ${envName}.`);
+		: `No real \`${name}\` found on PATH (cmux shims skipped). Set ${envName}.${note ? ` Lokkit couldn't read your login shell's PATH (${note}), so it searched only ${pathEnv}.` : ""}`);
+}
+
+// --- the login shell's PATH (packaged app, M6) ---------------------------------------------------
+
+/** Starts the line the login shell prints with its PATH; the last such line counts. */
+export const LOGIN_PATH_MARKER = "LOKKIT_LOGIN_PATH=";
+/** The script the login shell runs (`-lic`): one marked line holding its PATH. */
+export const LOGIN_PATH_SCRIPT = `printf '\\n%s%s\\n' '${LOGIN_PATH_MARKER}' "$PATH"`;
+export const LOGIN_PATH_TIMEOUT_MS = 5000;
+
+/** The user's login shell: SHELL when it's an absolute path, else /bin/zsh, macOS's default. */
+export function loginShell(env: Readonly<Record<string, string | undefined>>): string {
+	return env.SHELL && isAbsolute(env.SHELL) ? env.SHELL : "/bin/zsh";
+}
+
+/** The PATH from the last marked line, or why there's none: no line, or a value that's empty or holds control characters. */
+export function parseLoginPath(output: string): { path: string } | { error: string } {
+	const line = output.split("\n").filter((l) => l.startsWith(LOGIN_PATH_MARKER)).at(-1);
+	if (line === undefined) return { error: "it printed no PATH" };
+	const path = line.slice(LOGIN_PATH_MARKER.length);
+	if (path === "" || /[\u0000-\u001F\u007F]/.test(path)) return { error: "the PATH it printed was empty or held control characters" };
+	return { path };
 }
 
 // --- project guard ------------------------------------------------------------------------------

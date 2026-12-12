@@ -1,14 +1,14 @@
 import { strict as assert } from "node:assert";
 import { execFile, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { FIRST_MESSAGES, PLANNER_FIRST_MESSAGES, type Cli } from "./policy.ts";
-import { cwdOrphans, findCodexThread, killGroup, MAX_HELD_INPUT, parseCwd, parseTree, Sessions, type BuildTarget, type ScratchLifetime, type ThreadInfo, type TreeProc } from "./sessions.ts";
+import { cwdOrphans, findCodexThread, killGroup, MAX_HELD_INPUT, parseCwd, parseTree, readLoginPath, Sessions, type BuildTarget, type ScratchLifetime, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { projectKey } from "./store.ts";
 
 // Fake CLIs: print what Lokkit launched them with, then echo input until killed. `exec cat` keeps
@@ -1379,4 +1379,34 @@ test("row 37: lsof and ps output is read as exact fields and numbers only", () =
 		{ pid: 42, ppid: 1, pgid: 42, elapsed: 62 },
 		{ pid: 43, ppid: 1, pgid: 43, elapsed: 3600 },
 	]);
+});
+
+test("M6: readLoginPath runs the login shell with stdin closed and a minimal env, and ends it after the time limit", async (t) => {
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-login-")));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const shell = (name: string, body: string) => {
+		writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`);
+		chmodSync(join(dir, name), 0o755);
+		return join(dir, name);
+	};
+	// Noise before and after the marked line; the script runs with the env it got.
+	const good = shell("good", 'echo "Welcome"; PATH=/a:/b; eval "$2"; echo "bye"');
+	const env = { HOME: "/h", USER: "u", SHELL: good, PATH: "/usr/bin", SECRET: "s" };
+	assert.deepEqual(await readLoginPath(good, env), { path: "/a:/b" });
+	// -lic, stdin closed, HOME, USER and SHELL only.
+	const loud = shell("loud", 'printf "LOKKIT_LOGIN_PATH=%s\\n" "$1:${SECRET:-nosecret}:$HOME:$USER:$SHELL:$(if read x; then echo open; else echo closed; fi)"');
+	assert.deepEqual(await readLoginPath(loud, env), { path: `-lic:nosecret:/h:u:${good}:closed` });
+	assert.deepEqual(await readLoginPath(shell("silent", "exit 0"), env), { error: "it printed no PATH" });
+	assert.match(JSON.stringify(await readLoginPath(shell("fails", "exit 3"), env)), /exited with code 3/);
+	assert.match(JSON.stringify(await readLoginPath(join(dir, "missing"), env)), /couldn't start/);
+	// A shell that hangs: its group is ended at the limit, and the read gives the reason.
+	const pidFile = join(dir, "pid");
+	const slow = shell("slow", `echo $$ > '${pidFile}'; sleep 600 & sleep 600`);
+	const before = Date.now();
+	const result = await readLoginPath(slow, env, 1500);
+	assert.ok(Date.now() - before < 5000);
+	assert.deepEqual(result, { error: `${slow} took over 1.5 s` });
+	const group = Number(readFileSync(pidFile, "utf8"));
+	await pause(200);
+	assert.throws(() => process.kill(-group, 0), /ESRCH/, "nothing of the shell's group is left");
 });

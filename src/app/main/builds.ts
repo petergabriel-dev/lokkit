@@ -53,6 +53,8 @@ export interface BuildsOptions {
 	 * caught here and never reaches the Build.
 	 */
 	onBuildEvent?(project: string, build: string, kind: NotifyKind): void;
+	/** Why the login shell's PATH couldn't be read at start, for a CLI that isn't found (M6). */
+	pathNote?: () => string | undefined;
 }
 
 /** What the Approve confirmation shows. Reading it changes nothing. */
@@ -704,7 +706,7 @@ export class Builds {
 		if (repo.branch === null) throw new Error("The project isn't on a branch (detached HEAD). Check out the branch the Build should merge into.");
 		if (!repo.identity) throw new Error("git has no user.name and user.email for this project, so Lokkit can't commit. Set them with `git config`.");
 		// Throws the message that names the missing binary and how to point Lokkit at it.
-		await pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined);
+		await pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined, this.#o.pathNote?.());
 
 		let build = buildId;
 		if (build === undefined) {
