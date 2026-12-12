@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { BuildView, Cli, MenuCommand, Mode, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
+import type { BuildView, Cli, McpServerView, MenuCommand, Mode, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { acceptOutput, dropOutput, PastThreadPanel, SessionPanel, terminalSize, type SessionView } from "./SessionPanel.tsx";
 import { focusPlans, PlansPane } from "./PlansPane.tsx";
+import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList, type ThreadRow } from "./ThreadList.tsx";
@@ -104,6 +105,8 @@ export function App() {
 	const [approveError, setApproveError] = useState<string>();
 	const [reviews, setReviews] = useState<Record<string, ReviewState>>({});
 	const [setup, setSetup] = useState<{ open: boolean; error?: string }>({ open: false });
+	// The MCP Servers dialog (row 43): the list from main, undefined while it loads.
+	const [mcp, setMcp] = useState<{ open: boolean; servers?: McpServerView[]; allowed: string[]; error?: string }>({ open: false, allowed: [] });
 	const busyBuilds = useRef(new Set<string>());
 	// Plan changes: each proposal delivered once, by Build and time; the plan Read revision opens; docs setup.
 	const deliveries = useRef(new Set<string>());
@@ -437,6 +440,20 @@ export function App() {
 		setSetup(result.ok ? { open: false } : { open: true, ...(result.canceled ? {} : { error: result.error }) });
 	}
 
+	async function openMcpServers() {
+		setMcp({ open: true, allowed: [] });
+		const result = await window.lokkit.getMcpServers();
+		// Closed while loading: it stays closed.
+		setMcp((m) => (!m.open ? m : result.ok ? { open: true, servers: result.servers, allowed: result.allowed } : { open: true, servers: [], allowed: [], error: result.error }));
+	}
+
+	async function saveMcpAllowlist(names: string[]) {
+		setMcp(({ error: _, ...m }) => m);
+		const result = await window.lokkit.setMcpAllowlist(names);
+		// Cancel in the main process's confirmation leaves the dialog open, with the ticks as they were.
+		setMcp((m) => (result.ok ? { open: false, allowed: [] } : result.canceled ? m : { ...m, error: result.error }));
+	}
+
 	// A new plan from a running session shows in its header: "Plan saved: <title>".
 	function onProjectState(next: ProjectStateView) {
 		const seen = seenPlans.current;
@@ -514,6 +531,7 @@ export function App() {
 			case "focus-threads": return showThreads();
 			case "focus-plans": return showPlans();
 			case "setup-command": return current.current.project ? setSetup({ open: true }) : setError("Open a project first, then set its Build setup command.");
+			case "mcp-servers": return current.current.project ? void openMcpServers() : setError("Open a project first, then choose its MCP servers.");
 			case "docs-init": return void initDocs();
 		}
 	}
@@ -612,6 +630,7 @@ export function App() {
 				})}
 			</div>
 			<SetupCommandDialog open={setup.open} value={state.setupCommand ?? ""} error={setup.error} onSave={saveSetupCommand} onClose={() => setSetup({ open: false })} />
+			<McpServersDialog open={mcp.open} servers={mcp.servers} allowed={mcp.allowed} error={mcp.error} onSave={saveMcpAllowlist} onClose={() => setMcp({ open: false, allowed: [] })} />
 			{plansOpen && (
 				<PlansPane state={state} activeThreadId={activeThreadId} onApprove={(planId) => void approveBuild(planId)} busy={approving} error={approveError}
 					onApproveRevision={(buildId, planId) => {

@@ -15,10 +15,10 @@ import planTemplate from "../prompts/plan-template.md?raw";
 import planBase from "../prompts/plan.md?raw";
 import {
 	checkProject, combinedPrompt, CONFIRM_BUTTON, confirmOptions, EMPTY_PROJECT_STATE, isAllowedNavigation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseRevisionApprove,
-	parseBuildResume, parseInput, parsePlanId, parseRename, parseResize, parseSessionId, parseSetupCommand, parseStartRequest, planPrompt, readSkills, windowOptions, worktreesRoot,
+	parseBuildResume, parseInput, parsePlanId, parseRename, parseResize, parseSessionId, parseMcpAllowlist, parseSetupCommand, parseStartRequest, mcpServerViews, planPrompt, readSkills, windowOptions, worktreesRoot,
 	type Skills,
 	type ApproveResult, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DocsInitResult, type DiffResult, type DiscardResult, type DismissResult, type MenuCommand, type MergeResult, type OpenProjectResult,
-	type PlanChangeResult, type PlanResult, type ProjectInfo, type ProjectStateView, type ReviewResult, type RevisionResult, type SessionResult, type SetupCommandResult, type StartMode as Mode,
+	type PlanChangeResult, type PlanResult, type ProjectInfo, type ProjectStateView, type ReviewResult, type RevisionResult, type SessionResult, type SetupCommandResult, type McpAllowlistResult, type McpServersResult, type StartMode as Mode,
 	type StoreResult, type ThreadResult,
 } from "./policy.ts";
 import { BuildActions } from "./actions.ts";
@@ -242,6 +242,7 @@ function setAppMenu(): void {
 				},
 				{ type: "separator" },
 				{ label: "Build Setup Command…", click: toFocused({ type: "setup-command" }) },
+				{ label: "MCP Servers…", click: toFocused({ type: "mcp-servers" }) },
 				{ label: "Set Up Engineering Docs…", click: toFocused({ type: "docs-init" }) },
 				{ label: "Re-link Moved Project…", click: () => {
 					const win = BrowserWindow.getFocusedWindow();
@@ -532,6 +533,17 @@ function registerIpc(): void {
 	ipcMain.handle("setup-command:set", (event, payload: unknown): Promise<SetupCommandResult> => {
 		const command = parseSetupCommand(payload);
 		return build(event, command !== null, (state, project) => actions.setSetupCommand(state.id, project, command!));
+	});
+
+	// Row 43: the user's own MCP servers as names, CLIs and commands only (mcpServerViews), never env, args or headers.
+	ipcMain.handle("mcp-servers:get", (event, payload: unknown): Promise<McpServersResult> => build(event, payload === undefined, async (_state, project) => {
+		const { claude, codex } = await sessions.userMcpServers();
+		return { ok: true, servers: mcpServerViews(claude, codex), allowed: store.snapshot(project).mcpAllowlist ?? [] };
+	}));
+
+	ipcMain.handle("mcp-servers:set", (event, payload: unknown): Promise<McpAllowlistResult> => {
+		const names = parseMcpAllowlist(payload);
+		return build(event, names !== null, (state, project) => actions.setMcpAllowlist(state.id, project, names!));
 	});
 }
 

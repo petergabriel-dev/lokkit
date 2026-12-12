@@ -15,12 +15,15 @@ test("a waiting proposal is delivered once, with no click, and its planner's ses
 	assert.ok(app.includes("onRedeliver: () => deliverPlanChange(build, true)"), "Send to planner again is the only retry");
 });
 
-test("the plan-change buttons, Read revision and docs setup reach their actions", () => {
+test("the plan-change buttons, Read revision, docs setup and MCP servers reach their actions", () => {
 	for (const call of [
 		"window.lokkit.approveRevision(build.id, planId, cols, rows)",
 		"window.lokkit.dismissPlanChange(build.id, cols, rows)",
 		"window.lokkit.initDocs()",
 		'case "docs-init": return void initDocs();',
+		'case "mcp-servers": return current.current.project ? void openMcpServers() : setError("Open a project first, then choose its MCP servers.");',
+		"window.lokkit.getMcpServers()",
+		"window.lokkit.setMcpAllowlist(names)",
 		"setShowPlan({ plan: planId, at: Date.now() });",
 	]) assert.ok(app.includes(call), call);
 });

@@ -871,6 +871,7 @@ export type MenuCommand =
 	| { type: "focus-threads" }
 	| { type: "focus-plans" }
 	| { type: "setup-command" }
+	| { type: "mcp-servers" }
 	| { type: "docs-init" };
 
 /** A window's project state, sent on request and pushed after every change. `error` when it can't be read. */
@@ -1315,6 +1316,8 @@ export function parseMcpAllowlist(value: unknown): string[] | null {
 }
 
 export type McpAllowlistResult = ActionResult<{ mcpAllowlist: string[] }>;
+/** The MCP Servers dialog's list (row 43): the user's servers as McpServerView, never env, args or headers, and the project's allowlist. */
+export type McpServersResult = ActionResult<{ servers: McpServerView[]; allowed: string[] }>;
 
 /** What a server runs, on one line of a dialog, cut at 200 characters. */
 const shownCommand = (command: string) => (command.length > 200 ? `${command.slice(0, 199)}…` : command);

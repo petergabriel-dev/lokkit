@@ -1383,6 +1383,7 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 		["build:merge", "parseBuildMerge", "actions.merge(state.id, project, request!)"],
 		["build:discard", "parseBuildId", "actions.discard(state.id, project, id!)"],
 		["setup-command:set", "parseSetupCommand", "actions.setSetupCommand(state.id, project, command!)"],
+		["mcp-servers:set", "parseMcpAllowlist", "actions.setMcpAllowlist(state.id, project, names!)"],
 		["build:deliver-plan-change", "parseBuildResume", "actions.deliverPlanChange(state.id, project, request!)"],
 		["build:approve-revision", "parseRevisionApprove", "actions.approveRevision(state.id, project, request!)"],
 		["build:dismiss-plan-change", "parseBuildResume", "actions.dismissPlanChange(state.id, project, request!)"],
@@ -1440,6 +1441,13 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 		'ipcRenderer.invoke("build:approve-revision", { buildId, planId, cols, rows })',
 		'dismissPlanChange: (buildId: string, cols = 80, rows = 24): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId, cols, rows })',
 		'initDocs: (): Promise<DocsInitResult> => ipcRenderer.invoke("docs:init")',
+		'getMcpServers: (): Promise<McpServersResult> => ipcRenderer.invoke("mcp-servers:get")',
+		'setMcpAllowlist: (names: string[]): Promise<McpAllowlistResult> => ipcRenderer.invoke("mcp-servers:set", { names })',
 	]) assert.ok(preload.includes(call), call);
+	// Row 43: the window gets the user's servers as mcpServerViews only, never their env, args or headers.
+	const get = main.slice(main.indexOf('ipcMain.handle("mcp-servers:get"'), main.indexOf("\n\t}));", main.indexOf('ipcMain.handle("mcp-servers:get"')));
+	assert.ok(get.includes("build(event, payload === undefined, ") && get.includes("servers: mcpServerViews(claude, codex), allowed: store.snapshot(project).mcpAllowlist ?? []"), get);
+	assert.equal(main.split("userMcpServers(").length, 2, "main reads the definitions in that handler only");
+	assert.ok(main.includes('{ label: "MCP Servers…", click: toFocused({ type: "mcp-servers" }) }'));
 	assert.ok(main.includes('{ label: "Build Setup Command…", click: toFocused({ type: "setup-command" }) }'));
 });

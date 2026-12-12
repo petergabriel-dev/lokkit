@@ -5,7 +5,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
 	ApproveResult, ChangesResult, Cli, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, Mode, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
-	ProjectStateView, ReviewResult, RevisionResult, SessionResult, SetupCommandResult, ThreadResult,
+	McpAllowlistResult, McpServersResult, ProjectStateView, ReviewResult, RevisionResult, SessionResult, SetupCommandResult, ThreadResult,
 } from "../main/policy.ts";
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
@@ -78,6 +78,10 @@ const api = {
 	initDocs: (): Promise<DocsInitResult> => ipcRenderer.invoke("docs:init"),
 	/** Saves the command run in every new Build worktree, or removes it when empty, after main's native confirmation. */
 	setSetupCommand: (command: string): Promise<SetupCommandResult> => ipcRenderer.invoke("setup-command:set", { command }),
+	/** The user's MCP servers (names, CLIs and commands only) and this project's allowlist. Sends nothing: main reads the project. */
+	getMcpServers: (): Promise<McpServersResult> => ipcRenderer.invoke("mcp-servers:get"),
+	/** Saves the servers this project's sessions may run, after main's native confirmation. */
+	setMcpAllowlist: (names: string[]): Promise<McpAllowlistResult> => ipcRenderer.invoke("mcp-servers:set", { names }),
 	/** Calls back now with the current state, then on every change. */
 	onAccessibility: (callback: (enabled: boolean) => void): (() => void) => {
 		callback(accessibility);

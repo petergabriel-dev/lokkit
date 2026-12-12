@@ -730,6 +730,66 @@ body {
 	margin-top: var(--space-2);
 }
 
+/* --- McpServersDialog --- */
+
+.dialog-warning {
+	margin: 0;
+	padding: var(--space-2) var(--space-3);
+	font-size: var(--text-sm);
+	color: var(--color-warning-text);
+	background: var(--color-warning-bg);
+}
+
+/* One row per server; past 8 rows the list scrolls. */
+.mcp-list {
+	max-height: calc(8 * var(--size-row));
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	border: 1px solid var(--color-border);
+}
+
+.mcp-row {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-height: var(--size-row);
+	padding: 0 var(--space-2);
+	font-size: var(--text-sm);
+	white-space: nowrap;
+}
+
+.mcp-row input {
+	flex: none;
+	margin: 0;
+}
+
+.mcp-row input:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: 2px;
+}
+
+/* A long name or command is cut with an ellipsis and shown in full in its title. */
+.mcp-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.mcp-clis {
+	flex: none;
+}
+
+.mcp-command {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-family: var(--font-mono);
+}
+
 /* --- BuildReview --- */
 
 .review-body {
