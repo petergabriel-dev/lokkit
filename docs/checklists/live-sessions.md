@@ -1779,6 +1779,25 @@ Run from Terminal.app at 14:47–14:52 local, with probe files in `$TMPDIR/m6pro
   - The packaged app runs whatever `claude` the login PATH gives, now 2.1.346, while the pinned copy is held at 2.1.345. §13.5 and §13.6 run on 2.1.346 unless `LOKKIT_CLAUDE_BIN` is set.
   - Not yet checked, because they run only in a Lokkit built from this code: the `unverified` tasks (2, 5, 7, 12), the notifications and the Codex half of gate step 6.
 
+### 13.4 The packaged copy (2026-12-12)
+
+- **Moved:** quit the pinned copy (no Lokkit process left). In `~/Documents/Projects/lokkit-app`: `git fetch origin main` ("892a83a..7689680"), then `git checkout --detach FETCH_HEAD` ("HEAD is now at 7689680"), with no local changes. `7689680` is `main` with the M6 merge (`c6a51c0`) and §13.3 on top.
+- **Built,** from Terminal.app in the copy:
+  - `npm ci` exited 0, "found 0 vulnerabilities".
+  - `npm run package` produced `dist/Lokkit-darwin-arm64.zip`, `dist/Lokkit-darwin-arm64/Lokkit.app` and `dist/lokkit-0.0.0.tgz`.
+  - `codesign -v --deep` passed, and the fuses read `RunAsNode is Enabled` and `EnableNodeCliInspectArguments is Disabled`.
+- **Started:** `open --env LOKKIT_CLAUDE_BIN=$HOME/.local/share/claude/versions/2.1.345 dist/Lokkit-darwin-arm64/Lokkit.app`. The process is the copy's `Lokkit.app/Contents/MacOS/Lokkit`, with the variable in its environment.
+  - The variable is needed because Claude Code updated itself to 2.1.346 on the login PATH during the drive (§13.3). Without it the packaged app runs 2.1.346 and warns.
+- **This repository:** File → Open Project… reopened it with its threads. "M6: switchover-ready" reads "Built · merged Dec 12, 4:44 PM".
+  - A new Claude Code · Discuss panel reads "Claude Code 2.1.345 · Discuss · read-only: can't change the project", with no version warning. Pass.
+  - Seen in passing, M5F1 live: the Build row reads "M6: switchover-ready · Build" on line 1 and "17/17 · merged · 1 note" on line 2. §13.5 checks it.
+- **The fixture:** File → Open Project… on `~/.lokkit-spike/fixture` opened it in a second window.
+  - The three kept Builds read "3/3 · ready to review": "Add three one-byte fixture files", "Add three files under more/" and "Add three note files".
+  - Lokkit's state lists exactly three `active` Builds for the fixture (`b-3fce…`, `b-114b…`, `b-f909…`), each with its worktree and `lokkit/` branch. Every other fixture Build is merged or discarded. Pass.
+  - That puts the fixture at the cap of 3 open Builds, ready for §13.5.
+- **dev-workflow:** the pinned copy now runs packaged (build, start, move).
+  - **Correction:** the fuse check's `--inspect` start doesn't exit 1. With the fuse off, no inspector opens, so the guard has nothing to refuse (§13.3, step 7).
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
