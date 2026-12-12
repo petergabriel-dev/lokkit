@@ -860,6 +860,13 @@ test("ADR-0007: every skill the prompts name is one of Lokkit's, in src/app/plug
 	for (const name of names) assert.ok(existsSync(join(PLUGIN_DIR, "skills", name, "SKILL.md")), `no skill named ${name}`);
 });
 
+test("the Build prompt carries the ported frontend rules: playwright-cli only, unverified ticks, and Lokkit's tools for specs and picks", () => {
+	for (const text of ["`playwright-cli`", "`unverified: <reason>`", "`propose_plan_change`", "`needs_user`", "When `docs/design/reference/` exists", "Never claim verification without reviewed screenshots"]) {
+		assert.ok(BUILD.includes(text), `Build lacks ${text}`);
+	}
+	assert.ok(!/browser_|\/browser|auto-install|npx playwright install/.test(BUILD), "no Pi browser lines or install steps");
+});
+
 test("the Plan prompt carries the frontend, design-direction and reference rules, and Discuss critiques with impeccable", () => {
 	for (const text of ["Frontend Component Spec", "contract-only (no code skeletons)", "Direction playbook", "`references/direction.md`", "When `docs/design/reference/` exists", "`[DOCS:design]`"]) {
 		assert.ok(PLAN.includes(text), `Plan lacks ${text}`);
