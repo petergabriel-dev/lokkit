@@ -1,0 +1,77 @@
+---
+id: ADR-0020
+title: Lokkit ships locally as an ad-hoc signed app zip and a CLI tarball, with its fuses set and the login shell's PATH read at start
+status: Active
+date: 2026-12-12
+readWhen: changing packaging, the fuses, the bundle id, where the plugin ships, or how the packaged app finds the CLIs
+---
+
+# ADR-0020: Lokkit ships locally as an ad-hoc signed app zip and a CLI tarball, with its fuses set and the login shell's PATH read at start
+
+## Decision
+
+From the M6 decisions of 2026-12-12 (roadmap, M6 section) and probes 2a–2e ([live-session checklist](../../checklists/live-sessions.md) §13.1). Built in the M6 plan, tasks 10 to 12.
+
+- **Two local artifacts, nothing published** (rows 36 and 45). `npm run package` runs `scripts/package.ts` from Terminal.app and writes both to `dist/`, which git ignores. Nothing is published, pushed, notarized or signed with a certificate, and there's no dmg, icon or version bump.
+  - `Lokkit-darwin-arm64.zip`: the app for darwin/arm64, made with `@electron/packager` from the installed Electron (45.6.2) and Electron's local cache, checked offline with the installed `electron` package's `checksums.json`. Zipped with `ditto -c -k --keepParent`.
+  - `lokkit-<version>.tgz`: the CLI as built JavaScript (probe 2a). `tsc --ignoreConfig --rewriteRelativeImportExtensions` emits `src/cli/lokkit.ts` and `src/docs/*.ts` with relative imports rewritten to `.js` and the shebang kept. A generated `package.json` (name `lokkit`, `type: module`, `bin.lokkit` → `cli/lokkit.js`, `engines.node >=22.18`, no dependencies) goes beside them, then `npm pack`.
+- **`asar: false`.** The app holds only `out/`, `src/app/plugin/`, `package.json` and production `node_modules` (`ignorePath`; prune drops dev dependencies and `electron`). The plugin folder ships at the same place relative to `out/main/` as in a dev run, as real files, so `main.ts`'s `PLUGIN_DIR` is unchanged. Claude Code reads it as `--plugin-dir`, and node-pty runs its `spawn-helper`, kept executable. Neither works from inside an archive without more unpacking rules.
+- **Fuses** (`@electron/fuses`), flipped after packaging:
+  - `RunAsNode` stays on, as an accepted risk: the MCP relay runs on the app's own binary as Node (`ELECTRON_RUN_AS_NODE=1`, [ADR-0014](ADR-0014-state-in-app-data-reached-over-unix-socket.md)). Any local process can then run code as the Lokkit binary ([traps](../traps.md)).
+  - `EnableNodeCliInspectArguments` off, so `--inspect…` can't open a debugging port ([invariant 7](../invariants.md)). `main.ts`'s inspector guard and its SIGUSR1 handler stay.
+  - The others keep Electron's defaults.
+  - `resetAdHocDarwinSignature: true` signs the app again, ad hoc, after the change.
+- **Bundle id `dev.lokkit.app`**, so macOS can attribute notifications ([ADR-0019](ADR-0019-notifications-from-lokkits-own-build-state.md)); the unbundled binary is refused (probe 2b).
+- **The login shell's PATH, once at start** (packaged app only; `npm start` doesn't). After the single-instance lock and before the first window, `readLoginPath` runs `$SHELL -lic` (or `/bin/zsh` when `SHELL` isn't an absolute path), with stdin closed and only `HOME`, `USER` and `SHELL` in its environment. It prints a marked line with `$PATH`; the last such line counts, and an empty or control-character value is refused. Within 5 s that PATH replaces `process.env.PATH`, which Sessions, Builds and the setup command share. On a failure or timeout the shell's process group is ended, the PATH stays as it was, and `pickBin`'s "not found" message names the reason and the PATH it searched (`pathNote`). Probe 2c measured 1.02 s.
+- **Packaging devDependencies, pinned exactly:** `@electron/packager` 20.3.1 and `@electron/fuses` 2.1.3, both needing Node ≥ 22.12.0. They were committed by the driver on `main` before the M6 Build (the Build sandbox blocks the npm registry). No runtime dependency was added. `scripts/package.ts` imports them inside `main()`, so `test/package.test.ts` checks the option builders without packaging.
+
+## To verify
+
+- From Terminal.app: `npm run package`, then the app from a double-click finds `claude` and `codex`, and runs one Lokkit tool call in each CLI; `/skills` lists the `lokkit:` skills (M6 merge gate steps 5 and 6). Built in the Build sandbox once: the zip was made, `codesign -v --deep` passed and the fuses read as set; `npm pack` needed the user's npm cache, so the tarball was made there with a temp cache only.
+- The inspector fuse also stops SIGUSR1 from opening the inspector (gate step 7, `lsof` after `--inspect` and SIGUSR1).
+- The tarball's `lokkit docs check` reports 0 errors on this repository: checked in the Build sandbox, and again at §13.8 in a fresh home folder.
+
+## Why
+
+- Lokkit is for the user's own Mac first. A local zip and tarball are enough to switch over, with no developer certificate and no publishing.
+- Built JavaScript is what `npm install -g` can run on any Node ≥ 22.18; the `.ts` files need type stripping, which an installed package doesn't get (probe 2a).
+- With asar off, every path the app, Claude Code and node-pty read is a real file at the place the code already expects.
+- RunAsNode can't be turned off without moving the relay to a separate Node, which the user doesn't have to install; the risk is recorded instead.
+- An app opened from the Dock gets launchd's short PATH, without the folders where the CLIs usually are; reading it once from the login shell matches what Terminal sees, and the fallback keeps start-up from hanging.
+
+## Affects
+
+Docs:
+
+- `README.md`
+- `docs/engineering/architecture.md`
+- `docs/engineering/dev-workflow.md`
+- `docs/engineering/traps.md`
+- `docs/checklists/live-sessions.md` (§13)
+
+Code:
+
+- `scripts/package.ts`, `test/package.test.ts`
+- `package.json` (`package` script, devDependencies), `.gitignore`
+- `src/app/main/main.ts`: `PLUGIN_DIR`, the start-up PATH read
+- `src/app/main/sessions.ts`: `readLoginPath`
+- `src/app/main/policy.ts`: `loginShell`, `parseLoginPath`, `pickBin`'s note
+- `src/app/main/builds.ts`: `pathNote`
+
+## Consequences
+
+- Good: one command makes both files; the app starts from a double-click and finds the CLIs.
+- Good: no debugging port from the command line, even in the packaged app.
+- Bad/risk: RunAsNode lets any local process run code as the Lokkit binary.
+- Bad/risk: an ad-hoc signed app needs Control-click → Open, or Privacy & Security's Open Anyway, the first time.
+- Bad/risk: a login shell that prints a stray marked line or changes PATH oddly decides what Lokkit searches; the user can set `LOKKIT_<CLI>_BIN`.
+
+## Read when
+
+- changing `scripts/package.ts`, the fuses or the bundle id
+- moving the plugin folder or the relay
+- changing how the packaged app finds `claude` or `codex`
+
+## Supersedes
+
+- (none). It amends [ADR-0014](ADR-0014-state-in-app-data-reached-over-unix-socket.md) on RunAsNode in the packaged app.
