@@ -14,7 +14,7 @@ import discussPrompt from "../prompts/discuss.md?raw";
 import planTemplate from "../prompts/plan-template.md?raw";
 import planBase from "../prompts/plan.md?raw";
 import {
-	checkProject, combinedPrompt, CONFIRM_BUTTON, confirmOptions, EMPTY_PROJECT_STATE, isAllowedNavigation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseRevisionApprove,
+	buildCap, checkProject, combinedPrompt, CONFIRM_BUTTON, confirmOptions, EMPTY_PROJECT_STATE, isAllowedNavigation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseRevisionApprove,
 	parseBuildResume, parseInput, parsePlanId, parseRename, parseResize, parseSessionId, parseMcpAllowlist, parseSetupCommand, parseStartRequest, mcpServerViews, planPrompt, readSkills, windowOptions, worktreesRoot,
 	type Skills,
 	type ApproveResult, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DocsInitResult, type DiffResult, type DiscardResult, type DismissResult, type MenuCommand, type MergeResult, type OpenProjectResult,
@@ -198,7 +198,12 @@ function projectState(project: string | undefined): ProjectStateView {
 		const builds = buildViews(state).map((build) => ({ ...build, live: sessions.live(build.thread) }));
 		// Read each time the state is sent: docs setup, or the user, may add the manifest at any time.
 		const docsMissing = !existsSync(join(project, "docs", "engineering", "manifest.json"));
-		return { threads, plans, notes, builds, ...(setupCommand !== undefined ? { setupCommand } : {}), ...(docsMissing ? { docsMissing } : {}) };
+		// The cap (M6): counted here, so the window never counts on its own. Builds.start checks it again.
+		const cap = buildCap(state.builds);
+		return {
+			threads, plans, notes, builds, ...(setupCommand !== undefined ? { setupCommand } : {}), ...(docsMissing ? { docsMissing } : {}),
+			...(cap ? { buildCap: cap } : {}),
+		};
 	} catch (error) {
 		return { ...EMPTY_PROJECT_STATE, error: errorText(error) };
 	}

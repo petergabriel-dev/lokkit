@@ -5,7 +5,7 @@ import { isAbsolute, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-	BUILD_ID, buildEscape, checkWorktree, FIRST_MESSAGES, guardedBuildPaths, worktreesRoot, type Kick,
+	BUILD_CAP_REASON, BUILD_ID, buildCap, buildEscape, checkWorktree, FIRST_MESSAGES, MAX_OPEN_BUILDS, guardedBuildPaths, worktreesRoot, type Kick,
 	PLANNER_FIRST_MESSAGES, scratchPaths, type PlannerKick,
 	buildLaunch, canSwitchToPlan, checkEscapes, checkProject, childEnv, CLAUDE_READ_ONLY_TOOLS, CLAUDE_WRITE_TOOLS, CLIS, CODEX_DISABLED_FEATURES,
 	CODEX_RO_PROFILE_ARGS, CODEX_TUI_CLAIM, combinedPrompt, CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, MODES, parseCodexServers, parseInput,
@@ -1486,4 +1486,14 @@ test("M6P1: Codex's launch is unchanged: its args don't depend on HOME and name 
 		assert.deepEqual(buildLaunch(buildInput("codex", form, { env: { PATH: "/usr/bin", HOME: "/Users/other" } })).args, a);
 		assert.ok(!a.join("\n").includes(".npm"));
 	}
+});
+
+test("the cap: buildCap counts active Builds and starts under way, and main's projectState sends its reason", () => {
+	const active = { status: "active" }, merged = { status: "merged" }, discarded = { status: "discarded" };
+	assert.equal(MAX_OPEN_BUILDS, 3);
+	assert.equal(buildCap([active, active, merged, discarded]), undefined);
+	assert.equal(buildCap([active, active, active]), BUILD_CAP_REASON);
+	assert.equal(buildCap([active, active], 1), BUILD_CAP_REASON, "a start past its check counts");
+	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
+	assert.ok(main.includes("const cap = buildCap(state.builds);") && main.includes("...(cap ? { buildCap: cap } : {}),"), "the window never counts on its own");
 });

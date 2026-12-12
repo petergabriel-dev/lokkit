@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { applyInit, check as checkDocs, planInit } from "../../docs/docs.ts";
 import { ALL_DONE, Builds, MAX_PREFLIGHT_NAMES, SETUP_TAIL_BYTES } from "./builds.ts";
 import { DIFF_CAP, Git } from "./git.ts";
-import { worktreesRoot } from "./policy.ts";
+import { BUILD_CAP_REASON, worktreesRoot } from "./policy.ts";
 import { PLAN_CHANGE_WAITING, projectKey, Store } from "./store.ts";
 
 const run = promisify(execFile);
@@ -289,7 +289,8 @@ test("a failing and a timed-out setup command still give a Build with setup reco
 	assert.ok(Date.now() - started < 2500, "it didn't wait for the time limit");
 	assert.deepEqual(background.build.setup, { exit: 0, timedOut: false, tail: "done\n" });
 
-	// Only the last 4 KiB of output is kept.
+	// Only the last 4 KiB of output is kept. A 4th open Build would pass the cap (M6), so the first goes.
+	assert.ok((await builds.discard(project, failing.build.id)).ok);
 	store.setSetupCommand(project, "i=0; while [ $i -lt 300 ]; do echo \"line $i 0123456789abcdef0123456789abcdef\"; i=$((i+1)); done; echo END");
 	const noisyPlan = store.savePlan(project, THREAD, plan("noisy")).plan;
 	const noisy = await builds.start(project, noisyPlan.id);
@@ -1357,4 +1358,68 @@ test("notify: a throwing event hook is logged and never fails or changes the Bui
 	assert.ok(last.ok && last.ready);
 	assert.equal(fx.store.snapshot(fx.project).builds[0]!.ticks.length, 2);
 	assert.equal(errors.filter((e) => /a Build event failed: no banner/.test(e)).length, 2);
+});
+
+// ── The cap (M6): at most MAX_OPEN_BUILDS open Builds per project ──
+
+/** The fixture with `n` more drafts, each from its own Codex thread. */
+async function drafts(t: TestContext, n: number) {
+	const fx = await fixture(t);
+	const plans = [fx.saved.id];
+	for (let i = 0; i < n; i++) {
+		const thread = `33333333-3333-4333-8333-33333333333${i}`;
+		fx.store.upsertThread(fx.project, { id: thread, cli: "codex", mode: "plan", createdAt: "2026-12-11T12:00:00.000Z", lastActiveAt: "2026-12-11T12:00:00.000Z" });
+		plans.push(fx.store.savePlan(fx.project, thread, plan(`draft ${i}`)).plan.id);
+	}
+	const folders = () => readdirSync(join(fx.root, projectKey(fx.project))).filter((name) => name.startsWith("b-")).sort();
+	return { ...fx, plans, folders };
+}
+
+test("the cap: 2 open Builds start a 3rd; 3 open (one paused, one ready to review) refuse a 4th from preflight and start, making nothing", async (t) => {
+	const fx = await drafts(t, 4);
+	const { builds, project, store, plans } = fx;
+	const ids: string[] = [];
+	for (const planId of plans.slice(0, 3)) {
+		const started = await builds.start(project, planId);
+		assert.ok(started.ok, JSON.stringify(started));
+		ids.push(started.build.id);
+	}
+	// One ready to review; the others have no session, so they read paused.
+	for (const task of store.tracker(project, ids[0]!).tasks) assert.ok((await builds.taskDone(project, ids[0]!, task.id)).ok);
+	assert.equal(store.tracker(project, ids[0]!).ready, true);
+
+	const before = { folders: fx.folders(), branches: await fx.branches(), builds: store.snapshot(project).builds.length };
+	const reason = new RegExp(`^${BUILD_CAP_REASON.replace(/\./g, "\\.")}$`);
+	assert.equal(BUILD_CAP_REASON, "3 Builds of this project are open. Merge or discard one, then start this Build.");
+	await refused(builds.preflight(project, plans[3]!), reason);
+	await refused(builds.start(project, plans[3]!), reason);
+	assert.deepEqual({ folders: fx.folders(), branches: await fx.branches(), builds: store.snapshot(project).builds.length }, before, "no worktree, branch or record");
+	assert.equal(store.snapshot(project).plans.find((p) => p.id === plans[3])!.status, "draft");
+
+	// Merged and discarded Builds don't count: each lifts the cap at once.
+	assert.ok((await builds.discard(project, ids[1]!)).ok);
+	const fourth = await builds.start(project, plans[3]!);
+	assert.ok(fourth.ok, JSON.stringify(fourth));
+	await refused(builds.preflight(project, plans[4]!), reason);
+	store.finishMerge(project, ids[2]!, "a".repeat(40));
+	assert.ok((await builds.preflight(project, plans[4]!)).ok);
+});
+
+test("the cap: start checks again after the confirmation, and two concurrent starts at 2 open give exactly one success", async (t) => {
+	const fx = await drafts(t, 4);
+	const { builds, project, store, plans } = fx;
+	for (const planId of plans.slice(0, 2)) assert.ok((await builds.start(project, planId)).ok);
+	// Both confirmations were shown at 2 open.
+	assert.ok((await builds.preflight(project, plans[2]!)).ok);
+	assert.ok((await builds.preflight(project, plans[3]!)).ok);
+	const results = await Promise.all([builds.start(project, plans[2]!), builds.start(project, plans[3]!)]);
+	assert.deepEqual(results.map((r) => r.ok).sort(), [false, true]);
+	const loser = results.find((r) => !r.ok) as { ok: false; error: string };
+	assert.equal(loser.error, BUILD_CAP_REASON);
+	assert.equal(store.snapshot(project).builds.filter((b) => b.status === "active").length, 3);
+	assert.equal(fx.folders().length, 3, "the refused start made no worktree");
+	assert.equal((await fx.branches()).length, 3, "nor a branch");
+	// A refused start held no place: after a discard, one more starts.
+	assert.ok((await builds.discard(project, store.snapshot(project).builds[0]!.id)).ok);
+	assert.ok((await builds.start(project, plans[4]!)).ok);
 });

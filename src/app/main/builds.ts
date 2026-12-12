@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { check as checkDocs, DocsWriteError, rebuildIndex, update as updateDocs, type Finding } from "../../docs/docs.ts";
 import { DECISIONS_DIR, DECISIONS_INDEX, DOCS_DIR } from "../../docs/format.ts";
 import { GitError, type BuildTree, type Git } from "./git.ts";
-import { BUILD_ID, checkWorktree, childEnv, pickBin, type Cli, type StoreResult } from "./policy.ts";
+import { BUILD_ID, buildCap, checkWorktree, childEnv, pickBin, type Cli, type StoreResult } from "./policy.ts";
 import type { NotifyKind } from "./notify.ts";
 import type { PlanTask } from "./plans.ts";
 import { MAX_SUMMARY, PLAN_CHANGE_WAITING, projectKey, type BuildRecord, type Store, type ThreadRecord, type Tracker } from "./store.ts";
@@ -180,6 +180,8 @@ export class Builds {
 	readonly #o: BuildsOptions;
 	/** The last signal queued for each Build, so the next one waits for it (invariant 5). */
 	readonly #chains = new Map<string, Promise<unknown>>();
+	/** Starts past their last cap check and not yet recorded or failed, by project: they count as open. */
+	readonly #starting = new Map<string, number>();
 
 	constructor(options: BuildsOptions) {
 		this.#o = options;
@@ -202,11 +204,17 @@ export class Builds {
 	async start(project: string, planId: string, buildId?: string): Promise<StoreResult<{ build: BuildRecord; thread: ThreadRecord }>> {
 		const { store, git } = this.#o;
 		let made: { path: string; branch: string } | undefined;
+		let reserved = false;
 		try {
 			const pre = await this.#preflight(project, planId, buildId);
 			await mkdir(join(pre.worktree, ".."), { recursive: true, mode: 0o700 });
 			// Something already at the Build's path isn't this call's to use, or to remove afterwards.
 			if (await access(pre.worktree).then(() => true, () => false)) throw new Error(`Lokkit can't start this Build: ${pre.worktree} already exists.`);
+			// The cap again, since the confirmation was shown: checked and held with no await between, so
+			// two starts can't both take the last place. Held until this call records its Build or fails.
+			this.#capCheck(project);
+			this.#starting.set(project, (this.#starting.get(project) ?? 0) + 1);
+			reserved = true;
 			// Set before git runs: a failed `worktree add` can leave part of what it was making.
 			made = { path: pre.worktree, branch: `lokkit/${pre.build}` };
 			// The git directory is read here, once, before the setup command or any agent runs there.
@@ -227,7 +235,15 @@ export class Builds {
 				await git.deleteBranch(project, made.branch, true).catch(() => {});
 			}
 			return refusal(error);
+		} finally {
+			if (reserved) this.#starting.set(project, this.#starting.get(project)! - 1);
 		}
+	}
+
+	/** Refuses while MAX_OPEN_BUILDS of the project's Builds are open, counting starts under way. One pass over the store, no git. */
+	#capCheck(project: string): void {
+		const cap = buildCap(this.#o.store.snapshot(project).builds, this.#starting.get(project) ?? 0);
+		if (cap) throw new Error(cap);
 	}
 
 	/**
@@ -676,6 +692,7 @@ export class Builds {
 		if (plan.taskCount < 1) throw new Error(`Plan ${plan.id} has no tasks, so there's nothing to build.`);
 		const cli = plan.buildRequest?.cli ?? state.threads.find((t) => t.id === plan.thread)?.cli;
 		if (!cli) throw new Error(`Lokkit doesn't know which agent should build plan ${plan.id}. Ask the planner to request the Build.`);
+		this.#capCheck(project);
 
 		const repo = await git.repoState(project);
 		if (!repo.ok) {

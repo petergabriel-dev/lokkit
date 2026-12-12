@@ -888,7 +888,18 @@ export interface ProjectStateView {
 	setupCommand?: string;
 	/** The project has no `docs/engineering/manifest.json`: Lokkit offers to set up its engineering docs. */
 	docsMissing?: boolean;
+	/** Why Approve Build is off: MAX_OPEN_BUILDS of the project's Builds are open. Main counts, never the window. */
+	buildCap?: string;
 	error?: string;
+}
+
+/** At most this many open (active) Builds per project, so at most this many Build sessions. No queue (M6). */
+export const MAX_OPEN_BUILDS = 3;
+export const BUILD_CAP_REASON = `${MAX_OPEN_BUILDS} Builds of this project are open. Merge or discard one, then start this Build.`;
+
+/** Why no Build can start now, or undefined: one pass over the saved Builds, plus starts under way. No git. */
+export function buildCap(builds: readonly { status: string }[], starting = 0): string | undefined {
+	return builds.filter((b) => b.status === "active").length + starting >= MAX_OPEN_BUILDS ? BUILD_CAP_REASON : undefined;
 }
 
 /** What a window sees of a Build. Its worktree path and git directory stay in the main process. */
