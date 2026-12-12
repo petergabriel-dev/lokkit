@@ -536,3 +536,10 @@
 - **Why:** Claude Code asks before granting a skill's extra tools. The grant doesn't bring back tools that `--tools` and `--disallowedTools` leave out, and the sandbox still refuses project writes.
 - **What to do:** leave `allowed-tools` out of every SKILL.md in `src/app/plugin/skills/`. `skills.test.ts` fails on one that has it.
 - **Source:** `docs/checklists/live-sessions.md`, §12.1b C1–C3.
+
+### The terminal's 4.5 contrast floor lifts text a CLI meant to look faint
+
+- **What goes wrong:** text a CLI draws dim or greyed (hints, placeholders, finished steps) looks less faint in Lokkit than in a plain terminal, most visibly in light mode.
+- **Why:** each terminal sets xterm's `minimumContrastRatio` to 4.5 (`src/app/renderer/SessionPanel.tsx:205`). xterm then adjusts any cell's foreground until it reaches 4.5:1 against its background, whatever colour the CLI asked for. It can't help with colours a CLI picks itself at start and keeps, such as Codex's (MF12).
+- **What to do:** keep 4.5. It fixed F10's unreadable pale text in light mode, and the project owner accepted the lifted faint text on 2026-12-12. Lowering it brings back text under WCAG AA. Check both CLIs in light mode after a palette change.
+- **Source:** M5 plan B, Section 3 (Risks) and Directions (F10); roadmap row 44; `docs/checklists/live-sessions.md` §9.2 F10.

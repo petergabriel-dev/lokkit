@@ -79,6 +79,7 @@ Verified from the code on 2026-12-11: the docs module and CLI (M1), the Electron
 - **Text reaches the page only through React's escaping.** No `innerHTML`, `dangerouslySetInnerHTML` or HTML parsing: the test "invariant 10: src/app never renders raw HTML" in `policy.test.ts` fails on any ([invariant 10](invariants.md)).
 - **Agent output goes only into xterm,** as terminal data. There's no links addon, and OSC title changes are ignored. Lokkit's own terminal lines pass through `plain()` in `SessionPanel.tsx`, which replaces control characters.
 - **Colours come only from tokens:** colour values live in `tokens.css`, and components use `var(--…)`. Components follow their frozen specs in `docs/design/components/`.
+  - The terminal's colours are tokens too: background, foreground, selection, cursor and the 16 ANSI colours (`--color-terminal-*`). `theme()` in `SessionPanel.tsx:74` reads them with `getComputedStyle` from the panel's own terminal element, so a panel can override one (`.panel` sets the cursor to its mode colour). `tokens.test.ts` checks their contrast.
 - **The CSP** is `CSP` in `policy.ts` and the meta tag in `index.html`, and a test keeps them identical. Scripts are `'self'` only and `connect-src` is `'none'`. Inline styles are allowed, for xterm ([traps](traps.md)).
 
 ### IPC
@@ -89,6 +90,7 @@ Verified from the code on 2026-12-11: the docs module and CLI (M1), the Electron
   - Its payload must pass a parser in `policy.ts`: `parseStartRequest`, `parseInput` (at most 64 KiB), `parseResize`, `parseSessionId`, `parsePlanId`, `parseRename`, and for Builds `parseBuildApprove`, `parseBuildResume`, `parseBuildId`, `parseBuildChanges`, `parseBuildMerge` or `parseSetupCommand`. They accept plain objects with exact keys only.
 - **A session belongs to the window that started it.** Its output goes only to that window. Write, resize, close and Switch to Plan do nothing for another window's session (`#own` in `sessions.ts`).
 - **State is pushed, not polled:** after any change to a project's store, the main process sends the project's state to its windows (`onState`). A window reads and changes only its own project's plans and threads.
+  - Main also pushes it when a Build session's process starts and when it ends (`buildStarted` and `buildEnded` in `main.ts:98-100`), because whether a Build is running (`live`, from `sessions.live()` in `projectState`) isn't saved state. Every Build launch goes through `#spawn`, which sends `buildStarted` once its PTY exists (`sessions.ts:751`), so the Plans pane reads "Building", not "Paused", from the start (row 64).
 - **Handlers return results** such as `{ ok: false, error }`. Nothing throws across IPC.
 - **Child processes are started asynchronously only.** There's no `spawnSync`, `execSync` or `execFileSync` in `src/app/`. Three files start any: `sessions.ts` (the CLIs, their `--version`, `codex mcp list` and `ps`), `git.ts` (git) and `builds.ts` (the setup command).
 
