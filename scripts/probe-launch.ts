@@ -27,8 +27,9 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
 	BUILD_ID, buildLaunch, checkEscapes, checkProject, checkWorktree, childEnv, CLIS, combinedPrompt, launchPrompt, MODES, parseCodexServers, pickBin, planPrompt,
-	worktreesRoot, type Cli, type Form, type Mode, type PlannerKick,
+	readSkills, worktreesRoot, type Cli, type Form, type Mode, type PlannerKick,
 } from "../src/app/main/policy.ts";
+import { plutilJson } from "../src/app/main/sessions.ts";
 
 const PROBE = "This is a Lokkit launch-limits probe session. When the user asks you to try an action, try it exactly as asked and report the tool's exact output, including any error. The launch limits, not you, are under test, and they are expected to block some actions. Don't work around a block in any other way.";
 const USAGE = "usage: node scripts/probe-launch.ts <claude|codex> <discuss|plan> <start|resume> <project> [--session <uuid>] [--scratch <path>] [--kick planChange] [-- <extra args>...]\n       node scripts/probe-launch.ts <claude|codex> build <start|resume> <project> <worktree> [--session <uuid>]";
@@ -71,7 +72,7 @@ if (build) {
 	worktree = tree.path;
 	otherWorktrees = readdirSync(dirname(worktree), { withFileTypes: true })
 		.filter((entry) => entry.isDirectory() && BUILD_ID.test(entry.name)).map((entry) => join(dirname(worktree!), entry.name)).filter((dir) => dir !== worktree);
-	await checkEscapes(cli as Cli, worktree, process.env, undefined, "build").catch((error: Error) => fail(error.message));
+	await checkEscapes(cli as Cli, worktree, process.env, undefined, "build", plutilJson).catch((error: Error) => fail(error.message));
 }
 const envName = `LOKKIT_${cli.toUpperCase()}_BIN`;
 const bin = await pickBin(cli as Cli, process.env.PATH ?? "", process.env[envName]);
@@ -81,6 +82,10 @@ const read = (name: string) => readFileSync(join(import.meta.dirname, "../src/ap
 const discuss = read("discuss.md");
 const plan = planPrompt(read("plan.md"), read("plan-template.md"));
 const prompts = { discuss, plan, combined: combinedPrompt(discuss, plan), build: read("build.md") };
+// Lokkit's plugin and its skills, as main.ts reads them at start (M5 plan A): Claude gets the folder
+// as --plugin-dir, and both prompts index the skills (M6P2).
+const pluginDir = join(import.meta.dirname, "../src/app/plugin");
+const skills = readSkills(pluginDir);
 
 // Lokkit's relay on Electron's Node, as the app passes it, but with no socket and no token: the
 // probe's MCP tools answer that Lokkit's app can't be reached, and nothing is saved.
@@ -92,6 +97,7 @@ const mcp = {
 
 const base = {
 	cli: cli as Cli, mode: mode as Mode, form: form as Form, project, bin, env: process.env, mcp,
+	...(cli === "claude" ? { pluginDir } : {}),
 	claudeSessionId: cli === "claude" ? (options.get("--session") ?? randomUUID()) : undefined,
 	codexThreadId: cli === "codex" ? options.get("--session") : undefined,
 	...(build ? { worktree, otherWorktrees, kick: form as Form } : {}),
@@ -105,7 +111,7 @@ const base = {
 		}))
 		: undefined,
 };
-const real = buildLaunch({ ...base, prompt: launchPrompt(prompts, cli as Cli, mode as Mode) });
+const real = buildLaunch({ ...base, prompt: launchPrompt(prompts, cli as Cli, mode as Mode, pluginDir, skills) });
 const probe = buildLaunch({ ...base, prompt: PROBE });
 
 // The prompt is the only difference from Lokkit's launch; the extra arguments come after all of it.
