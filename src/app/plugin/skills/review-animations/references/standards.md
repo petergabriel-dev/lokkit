@@ -38,7 +38,7 @@ Built-in CSS easings are too weak. Use strong custom curves:
 --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);     /* iOS-like drawer curve (Ionic) */
 ```
 
-Use the project's approved motion-token catalog; do not invent curves during Review or Build.
+Use the project's approved motion-token catalog; do not invent curves during a review or in Build.
 
 ## Duration
 

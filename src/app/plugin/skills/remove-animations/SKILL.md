@@ -8,8 +8,8 @@ license: MIT (see ../THIRD_PARTY_NOTICES.md)
 
 Apply the decision tree and removal hazards in [references/guide.md](references/guide.md). Check hidden start states, timing callbacks, focus behavior, tests, and orphaned code before removing motion. Do not remove dependencies without explicit approval.
 
-## Pi workflow
+## Lokkit workflow
 
-- **Discuss/Plan:** recommend motion changes with purpose, trigger, semantic token names, and `prefers-reduced-motion`; record web-applicable token updates in `docs/design/`.
-- **Build:** subtract only motion explicitly targeted by the frozen spec; no unplanned retuning. Missing scope -> ask for Plan update.
-- **Review:** findings only, with `file:line` evidence.
+- **Discuss/Plan:** recommend motion changes with purpose, trigger, semantic token names, and `prefers-reduced-motion`; plan a design-docs task that records web-applicable token updates in `docs/design/`.
+- **Build:** subtract only motion explicitly targeted by the frozen spec; no unplanned retuning. Missing scope -> stop and propose the fix with Lokkit's `propose_plan_change` tool.
+- **A read-only review in Discuss:** findings only, with `file:line` evidence.

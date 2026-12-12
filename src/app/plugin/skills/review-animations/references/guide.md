@@ -4,7 +4,7 @@
 
 # Reviewing Animations
 
-A specialized skill for animation and motion quality. Review mode reports findings only. In Build, apply findings only when the frozen frontend spec authorizes those changes; do not expand scope.
+A specialized skill for animation and motion quality. A read-only review in Discuss reports findings only. In Build, apply findings only when the frozen frontend spec authorizes those changes; do not expand scope.
 
 ## Operating Posture
 
