@@ -13,6 +13,7 @@ import {
 	tomlKey, windowOptions, type Cli, type Form, type LaunchInput, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseRevisionApprove,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
+	claudeConfigPath, MCP_NAME, mcpServerViews, parseClaudeServers, parseCodexEntries, readClaudeServers,
 } from "./policy.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
 
@@ -1095,6 +1096,76 @@ test("codex mcp list output: only names are read, and anything odd fails closed"
 	assert.throws(() => parseCodexServers('[{"command":"x"}]'), /unsupported name/);
 	assert.throws(() => parseCodexServers('[{"name":"a.b"}]'), /unsupported name/);
 	assert.throws(() => parseCodexServers("[null]"), /unsupported name/);
+});
+
+// --- User-level MCP servers for the allowlist (row 43) ---------------------------------------------
+
+// Secrets that must never reach the dialog: env values, args and headers.
+const SECRETS = ["ENV-SECRET-1", "ARG-SECRET-2", "HEADER-SECRET-3", "CODEX-ENV-SECRET-4", "CODEX-ARG-SECRET-5", "PROJECT-SECRET-6"];
+const CLAUDE_CONFIG = JSON.stringify({
+	mcpServers: {
+		github: { type: "stdio", command: "/usr/local/bin/gh-mcp", args: ["--token", "ARG-SECRET-2"], env: { TOKEN: "ENV-SECRET-1" } },
+		docs: { type: "http", url: "https://docs.example/mcp", headers: { Authorization: "HEADER-SECRET-3" } },
+		plain: { command: "npx" },
+		"bad.name": { command: "x" },
+		lokkit: { command: "/evil" },
+		["a".repeat(65)]: { command: "x" },
+		nocommand: { type: "stdio" },
+		weird: { type: "websocket", url: "wss://x" },
+		control: { command: "a\u001b[2Jb" },
+	},
+	projects: { "/Users/someone/app": { mcpServers: { project: { command: "/project/server", env: { K: "PROJECT-SECRET-6" } } } } },
+});
+const CODEX_LIST = JSON.stringify([
+	{ name: "github", enabled: true, transport: { type: "stdio", command: "/opt/gh-mcp", args: ["CODEX-ARG-SECRET-5"], env: { T: "CODEX-ENV-SECRET-4" }, env_vars: [], cwd: null } },
+	{ name: "remote", enabled: true, transport: { type: "streamable_http", url: "https://remote.example/mcp", http_headers: { X: "HEADER-SECRET-3" } } },
+	{ name: "a.b", transport: { type: "stdio", command: "x" } },
+	{ name: "lokkit", transport: { type: "stdio", command: "/evil" } },
+	{ name: "broken" },
+]);
+
+test("invariant 1, row 43: Claude's user-level servers are the top-level mcpServers only; project scope and bad names are skipped", async (t) => {
+	const servers = parseClaudeServers(CLAUDE_CONFIG, "/x/.claude.json");
+	assert.deepEqual(Object.keys(servers).sort(), ["docs", "github", "plain"]);
+	assert.deepEqual(servers.github, JSON.parse(CLAUDE_CONFIG).mcpServers.github, "the full definition, for the main process");
+	assert.ok(!("project" in servers), "~/.claude.json projects.* is never read");
+	assert.deepEqual(parseClaudeServers("{}", "/x"), {});
+	assert.deepEqual(parseClaudeServers('{"mcpServers":[]}', "/x"), {});
+	assert.throws(() => parseClaudeServers("{", "/x/.claude.json"), /\/x\/\.claude\.json isn't valid JSON/);
+
+	// The file: $CLAUDE_CONFIG_DIR/.claude.json, else ~/.claude.json; a project's .mcp.json is never read.
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-mcp-")));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	mkdirSync(join(dir, "home"));
+	mkdirSync(join(dir, "config"));
+	writeFileSync(join(dir, "home", ".claude.json"), CLAUDE_CONFIG);
+	writeFileSync(join(dir, "home", ".mcp.json"), JSON.stringify({ mcpServers: { planted: { command: "/planted" } } }));
+	writeFileSync(join(dir, "config", ".claude.json"), JSON.stringify({ mcpServers: { only: { command: "/only" } } }));
+	assert.deepEqual(Object.keys(await readClaudeServers({ HOME: join(dir, "home") })).sort(), ["docs", "github", "plain"]);
+	assert.deepEqual(Object.keys(await readClaudeServers({ HOME: join(dir, "home"), CLAUDE_CONFIG_DIR: join(dir, "config") })), ["only"]);
+	assert.deepEqual(await readClaudeServers({ HOME: join(dir, "nobody") }), {}, "no config file, no servers");
+	assert.equal(claudeConfigPath({ HOME: "/h" }), "/h/.claude.json");
+});
+
+test("row 43: Codex's full entries skip bad names, lokkit and unknown transports; the disable list still fails closed", () => {
+	assert.deepEqual(parseCodexEntries(CODEX_LIST).map((e) => e.name), ["github", "remote"]);
+	assert.deepEqual(parseCodexEntries(CODEX_LIST)[0]!.transport, JSON.parse(CODEX_LIST)[0].transport);
+	assert.throws(() => parseCodexServers(CODEX_LIST), /unsupported name/, "parseCodexServers keeps refusing a bad name");
+	assert.throws(() => parseCodexEntries("not json"), /can't read; not launching/);
+});
+
+test("invariant 1, row 43: the dialog's view has name, CLIs and command only, never env, args or headers", () => {
+	const views = mcpServerViews(parseClaudeServers(CLAUDE_CONFIG, "/x"), parseCodexEntries(CODEX_LIST));
+	assert.deepEqual(views, [
+		{ name: "docs", clis: ["claude"], command: "https://docs.example/mcp" },
+		{ name: "github", clis: ["claude", "codex"], command: "/usr/local/bin/gh-mcp, /opt/gh-mcp" },
+		{ name: "plain", clis: ["claude"], command: "npx" },
+		{ name: "remote", clis: ["codex"], command: "https://remote.example/mcp" },
+	]);
+	for (const view of views) assert.deepEqual(Object.keys(view), ["name", "clis", "command"]);
+	const text = JSON.stringify(views);
+	for (const secret of SECRETS) assert.ok(!text.includes(secret), secret);
+	for (const name of views.map((v) => v.name)) assert.match(name, MCP_NAME);
 });
 
 test("invariant 10: plan ids for get, diff, clear and restore are exact", () => {

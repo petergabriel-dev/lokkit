@@ -11,8 +11,8 @@ import type { IPty } from "node-pty";
 import { newToken } from "./channel.ts";
 import {
 	BUILD_ID, buildLaunch, canSwitchToPlan, checkEscapes, checkProject, checkWorktree, childEnv, codexHome, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, parseCodexServers,
-	parseVersion, pickBin, UUID,
-	type Cli, type Form, type Kick, type Mode, type PlannerKick, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type SystemPaths,
+	parseCodexEntries, parseVersion, pickBin, readClaudeServers, UUID,
+	type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type Mode, type PlannerKick, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type SystemPaths,
 } from "./policy.ts";
 import { projectKey } from "./store.ts";
 
@@ -455,6 +455,25 @@ export class Sessions {
 	}
 
 	/**
+	 * The user-level MCP servers each CLI defines, for the per-project allowlist (row 43): Claude's
+	 * top-level mcpServers, and Codex's list run from Lokkit's run folder, outside every project. Full
+	 * definitions, for the main process only; the renderer gets mcpServerViews. No Codex on PATH means
+	 * no Codex servers.
+	 */
+	async userMcpServers(): Promise<{ claude: Record<string, ClaudeServer>; codex: CodexServer[] }> {
+		const { env, mcp } = this.#options;
+		const claude = await readClaudeServers(env);
+		let bin: string | undefined;
+		try {
+			bin = await pickBin("codex", env.PATH ?? "", env.LOKKIT_CODEX_BIN || undefined);
+		} catch {
+			// No Codex installed: none of its servers to list.
+		}
+		const codex = bin === undefined ? [] : (await listCodexServers(bin, dirname(mcp.socket), env)).entries;
+		return { claude, codex };
+	}
+
+	/**
 	 * Relaunches a Discuss session as Plan in the same conversation: the Discuss process exits first,
 	 * so two processes never share one conversation. Claude only: Codex ignores a new prompt on resume (row B).
 	 */
@@ -665,7 +684,7 @@ export class Sessions {
 		}
 		await this.#preflight(session);
 		const cwd = folder(session);
-		const codexServers = session.cli === "codex" ? await listCodexServers(session.bin, cwd, env) : undefined;
+		const codexServers = session.cli === "codex" ? (await listCodexServers(session.bin, cwd, env)).names : undefined;
 		if (this.#quitting || this.#closedOwners.has(session.owner)) throw new Error("The window was closed.");
 		if (this.#generation(session.owner) !== generation) throw new Error("The window was reloaded.");
 		// A session held before its launch (a resume, a Build, a planner) may have been closed meanwhile.
@@ -1005,14 +1024,19 @@ async function readVersion(bin: string, env: Readonly<Record<string, string | un
 }
 
 // Run from the project folder, so a project-level `.codex/config.toml` there is included.
-async function listCodexServers(bin: string, project: string, env: Readonly<Record<string, string | undefined>>): Promise<string[]> {
+/**
+ * `codex mcp list --json` run in `cwd`: every name, for the disable list (a bad one refuses the
+ * launch), and the full entries, for the allowlist (row 43). From a project folder it includes that
+ * project's Codex config; from Lokkit's run folder, only the user's own.
+ */
+async function listCodexServers(bin: string, cwd: string, env: Readonly<Record<string, string | undefined>>): Promise<{ names: string[]; entries: CodexServer[] }> {
 	let stdout: string;
 	try {
 		({ stdout } = await run(bin, ["--disable", "plugins", "--disable", "apps", "mcp", "list", "--json"], {
-			cwd: project, env: childEnv(env), timeout: 60_000, maxBuffer: 4 << 20,
+			cwd, env: childEnv(env), timeout: 60_000, maxBuffer: 4 << 20,
 		}));
 	} catch {
 		throw new Error("`codex mcp list --json` failed, so Lokkit can't turn off your Codex MCP servers. Not launching.");
 	}
-	return parseCodexServers(stdout);
+	return { names: parseCodexServers(stdout), entries: parseCodexEntries(stdout) };
 }

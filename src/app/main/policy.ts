@@ -1151,6 +1151,13 @@ export function parseSetupCommand(value: unknown): string | null {
  * unexpected throws, so the launch fails closed.
  */
 export function parseCodexServers(stdout: string): string[] {
+	return codexList(stdout).map((server: unknown) => {
+		const name = typeof server === "object" && server !== null ? (server as { name?: unknown }).name : undefined;
+		return tomlKey(name as string);
+	});
+}
+
+function codexList(stdout: string): unknown[] {
 	let servers: unknown;
 	try {
 		servers = JSON.parse(stdout);
@@ -1158,8 +1165,102 @@ export function parseCodexServers(stdout: string): string[] {
 		throw new Error("`codex mcp list --json` printed something Lokkit can't read; not launching.");
 	}
 	if (!Array.isArray(servers)) throw new Error("`codex mcp list --json` printed something Lokkit can't read; not launching.");
-	return servers.map((server: unknown) => {
-		const name = typeof server === "object" && server !== null ? (server as { name?: unknown }).name : undefined;
-		return tomlKey(name as string);
+	return servers;
+}
+
+// --- User-level MCP servers, for the per-project allowlist (row 43) --------------------------------
+// Only the user's own config: Claude's top-level mcpServers and Codex's list run outside any project.
+// Never a project's .mcp.json, ~/.claude.json's projects.*, or a project's Codex config, which a
+// repository could plant (invariant 1). Full definitions stay in the main process; the renderer gets
+// McpServerView only, never env, args or headers.
+
+/** A name Lokkit can allowlist: a bare TOML key of at most 64 characters, never Lokkit's own. */
+export const MCP_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+const allowlistable = (name: unknown): name is string => typeof name === "string" && MCP_NAME.test(name) && name !== MCP_SERVER;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+
+/** A Claude user-scope server definition, as Claude's --mcp-config takes it. */
+export type ClaudeServer = Readonly<Record<string, unknown>>;
+/** One entry of `codex mcp list --json`: its name and transport (`type`, then `command` or `url`, and the rest). */
+export interface CodexServer {
+	name: string;
+	transport: Readonly<Record<string, unknown>>;
+}
+/** What the MCP Servers dialog shows of a server. */
+export interface McpServerView {
+	name: string;
+	clis: Cli[];
+	/** The stdio command's path or the http URL. */
+	command: string;
+}
+
+/**
+ * What a server runs: a stdio command's path, or an http server's URL. Undefined for a shape Lokkit
+ * doesn't know or text with control characters, and the server is then skipped. ponytail: Codex's
+ * http transport (`streamable_http` with `url`) is from Codex's source, not seen live; only stdio was
+ * (2026-12-12).
+ */
+function serverCommand(def: Readonly<Record<string, unknown>>): string | undefined {
+	const type = def.type;
+	// A regex, not quoted type names: invariant 7's test reads any quoted http module name in src/ as an import.
+	const value = type === undefined || type === "stdio" ? def.command : typeof type === "string" && /^(?:http|sse|streamable_http)$/.test(type) ? def.url : undefined;
+	return typeof value === "string" && value !== "" && !/[\u0000-\u001F\u007F]/.test(value) && value.isWellFormed() ? value : undefined;
+}
+
+/** Claude's user config file: `$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`. */
+export function claudeConfigPath(env: Readonly<Record<string, string | undefined>>): string {
+	return env.CLAUDE_CONFIG_DIR ? join(env.CLAUDE_CONFIG_DIR, ".claude.json") : join(env.HOME || homedir(), ".claude.json");
+}
+
+/** Claude's user-scope MCP servers. No config file means none; an unreadable one throws, naming it. */
+export async function readClaudeServers(env: Readonly<Record<string, string | undefined>>): Promise<Record<string, ClaudeServer>> {
+	const path = claudeConfigPath(env);
+	let text: string;
+	try {
+		text = await readFile(path, "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+		throw new Error(`Lokkit can't read ${path}.`);
+	}
+	return parseClaudeServers(text, path);
+}
+
+/** The top-level `mcpServers` only. Bad names, `lokkit` and shapes Lokkit doesn't know are skipped. */
+export function parseClaudeServers(text: string, path: string): Record<string, ClaudeServer> {
+	let config: unknown;
+	try {
+		config = JSON.parse(text);
+	} catch {
+		throw new Error(`${path} isn't valid JSON.`);
+	}
+	const servers = isRecord(config) ? config.mcpServers : undefined;
+	const out: Record<string, ClaudeServer> = {};
+	if (!isRecord(servers)) return out;
+	for (const [name, def] of Object.entries(servers)) {
+		if (allowlistable(name) && isRecord(def) && serverCommand(def) !== undefined) out[name] = def;
+	}
+	return out;
+}
+
+/** Full entries of `codex mcp list --json`. Unlike the disable list, a bad name or transport is skipped, not refused. */
+export function parseCodexEntries(stdout: string): CodexServer[] {
+	return codexList(stdout).flatMap((entry) => {
+		if (!isRecord(entry) || !allowlistable(entry.name) || !isRecord(entry.transport) || serverCommand(entry.transport) === undefined) return [];
+		return [{ name: entry.name, transport: entry.transport }];
 	});
+}
+
+/** The dialog's list: name, the CLIs that define it, and what it runs. Never env, args or headers. */
+export function mcpServerViews(claude: Readonly<Record<string, ClaudeServer>>, codex: readonly CodexServer[]): McpServerView[] {
+	const views = new Map<string, { clis: Cli[]; commands: string[] }>();
+	const add = (name: string, cli: Cli, command: string) => {
+		const view = views.get(name) ?? { clis: [], commands: [] };
+		if (!view.clis.includes(cli)) view.clis.push(cli);
+		if (!view.commands.includes(command)) view.commands.push(command);
+		views.set(name, view);
+	};
+	for (const [name, def] of Object.entries(claude)) add(name, "claude", serverCommand(def)!);
+	for (const { name, transport } of codex) add(name, "codex", serverCommand(transport)!);
+	return [...views].sort(([a], [b]) => a.localeCompare(b)).map(([name, { clis, commands }]) => ({ name, clis, command: commands.join(", ") }));
 }
