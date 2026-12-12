@@ -135,9 +135,9 @@ Example docs tasks:
   - **Checkpoint:** Commit before next task
 
 - [ ] [DOCS:decisions][ADR:new] Record session-cookie auth decision
-  - **Given** auth model decided **When** ADR is written **Then** `docs/engineering/decisions/` has ADR file with metadata and index is regenerated
-  - **NFRs:** Concise rationale, exact docs/code refs in Affects, decision index regenerated
-  - **Verification Gate:** ADR file created; `docs/engineering/decisions/README.md` regenerated
+  - **Given** auth model decided **When** ADR is written **Then** `docs/engineering/decisions/` has ADR file with metadata
+  - **NFRs:** Concise rationale, exact docs/code refs in Affects; the decisions index is left to Lokkit's commit
+  - **Verification Gate:** ADR file created; `docs_check` reports 0 errors
   - **Checkpoint:** Commit before next task
 ```
 

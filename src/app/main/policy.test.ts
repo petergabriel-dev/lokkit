@@ -860,6 +860,12 @@ test("ADR-0007: every skill the prompts name is one of Lokkit's, in src/app/plug
 	for (const name of names) assert.ok(existsSync(join(PLUGIN_DIR, "skills", name, "SKILL.md")), `no skill named ${name}`);
 });
 
+test("row 69: the Plan prompt never asks for the decisions index to be regenerated; Lokkit rebuilds it at the commit", () => {
+	assert.ok(!/regenerat/i.test(PLAN), "the Plan prompt or template asks for a regenerated index");
+	assert.ok(PLAN.includes("Lokkit rebuilds the decisions index") && PLAN.includes("at each task's commit"));
+	assert.ok(PLAN.includes("ADR file created; `docs_check` reports 0 errors"), "the template's ADR gate uses docs_check");
+});
+
 test("the Build prompt carries the ported frontend rules: playwright-cli only, unverified ticks, and Lokkit's tools for specs and picks", () => {
 	for (const text of ["`playwright-cli`", "`unverified: <reason>`", "`propose_plan_change`", "`needs_user`", "When `docs/design/reference/` exists", "Never claim verification without reviewed screenshots"]) {
 		assert.ok(BUILD.includes(text), `Build lacks ${text}`);
