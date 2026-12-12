@@ -860,6 +860,13 @@ test("ADR-0007: every skill the prompts name is one of Lokkit's, in src/app/plug
 	for (const name of names) assert.ok(existsSync(join(PLUGIN_DIR, "skills", name, "SKILL.md")), `no skill named ${name}`);
 });
 
+test("row 67: the Build prompt says Lokkit restarts the session when the user decides, and never asks the user to resume", () => {
+	const at = BUILD.indexOf("`propose_plan_change`");
+	const paragraph = BUILD.slice(at, BUILD.indexOf("\n\n", at));
+	assert.match(paragraph, /When the user approves or dismisses it, Lokkit restarts this session itself, so never ask the user to resume it\./);
+	assert.doesNotMatch(paragraph.replace("never ask the user to resume it", ""), /resume/i);
+});
+
 test("row 69: the Plan prompt never asks for the decisions index to be regenerated; Lokkit rebuilds it at the commit", () => {
 	assert.ok(!/regenerat/i.test(PLAN), "the Plan prompt or template asks for a regenerated index");
 	assert.ok(PLAN.includes("Lokkit rebuilds the decisions index") && PLAN.includes("at each task's commit"));

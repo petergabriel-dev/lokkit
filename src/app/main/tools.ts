@@ -218,7 +218,7 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		const result = await signals(builds).proposePlanChange(session.project, build.id, reason, args.proposal);
 		if (!result.ok) return fail(result.error);
 		return ok({ proposed: true, reason: result.build.planChange!.reason },
-			"Lokkit passes your proposal to the planner thread that wrote this plan. The planner writes a revision and the user decides. Stop and wait: task_done and changes_done are refused until then.");
+			"Lokkit passes your proposal to the planner thread that wrote this plan. The planner writes a revision and the user decides. Stop and wait: task_done and changes_done are refused until then. When the user approves or dismisses it, Lokkit restarts this session itself: never ask the user to resume it.");
 	},
 
 	// The session's own scratch worktree: its path comes from the session Lokkit launched, never from an

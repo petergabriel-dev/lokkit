@@ -398,6 +398,9 @@ test("propose_plan_change: refused outside a Build and while one waits; the plan
 	const proposed = await call("propose_plan_change", { reason: "The second task needs a migration first.", proposal: "Add a migration task before the second task." });
 	assert.deepEqual(json(proposed), { proposed: true, reason: "The second task needs a migration first." });
 	assert.match(proposed.content[1]!.text, /Stop and wait/);
+	// Row 67: Lokkit restarts the Build session when the user decides; the agent never asks for a resume.
+	assert.match(proposed.content[1]!.text, /Lokkit restarts this session itself: never ask the user to resume it\./);
+	assert.doesNotMatch(proposed.content[1]!.text.replace("never ask the user to resume it", ""), /resume/i);
 	assert.equal(error(await call("propose_plan_change", { reason: "Again.", proposal: "Again." })), PLAN_CHANGE_WAITING);
 	writeFileSync(join(build.worktree, "two.txt"), "2\n");
 	const head = await raw(project, "rev-parse", build.branch);
