@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -31,6 +31,8 @@ const MCP = { command: "/Applications/Lokkit.app/Contents/MacOS/Lokkit", args: [
 
 const CODEX_THREAD = "0b5c6d7e-8f90-4a1b-9c2d-3e4f5a6b7c8d";
 const PLUGIN_DIR = join(REPO, "src", "app", "plugin");
+// M6P1: the folder Claude Code adds to its own write allowlist, under the launch env's HOME.
+const NPM_LOGS = "/Users/someone/.npm/_logs";
 
 function input(cli: Cli, mode: Mode, form: Form, extra: Partial<LaunchInput> = {}): LaunchInput {
 	return {
@@ -73,7 +75,7 @@ test("invariant 2: every Claude Discuss and Plan launch carries the read-only sa
 			failIfUnavailable: true,
 			autoAllowBashIfSandboxed: true,
 			allowUnsandboxedCommands: false,
-			filesystem: { denyWrite: [REPO] },
+			filesystem: { denyWrite: [REPO, NPM_LOGS] },
 		});
 		assert.equal(after(args, "--tools"), CLAUDE_READ_ONLY_TOOLS.join(","));
 		for (const tool of CLAUDE_WRITE_TOOLS) assert.ok(!CLAUDE_READ_ONLY_TOOLS.includes(tool));
@@ -253,7 +255,7 @@ test("invariant 3: Claude Build argv on start and resume: writes only in the wor
 				allowUnsandboxedCommands: false,
 				filesystem: {
 					allowWrite: [WORKTREE],
-					denyWrite: [REPO, SIBLING, `${WORKTREE}/.claude/settings.json`, `${WORKTREE}/.claude/settings.local.json`, `${WORKTREE}/.codex`],
+					denyWrite: [REPO, SIBLING, `${WORKTREE}/.claude/settings.json`, `${WORKTREE}/.claude/settings.local.json`, `${WORKTREE}/.codex`, NPM_LOGS],
 				},
 			},
 		});
@@ -274,7 +276,7 @@ test("invariant 3: Claude Build argv on start and resume: writes only in the wor
 	}
 	// No other worktrees: only the main checkout and the guarded files are denied.
 	const alone = JSON.parse(after(buildLaunch(buildInput("claude", "start", { otherWorktrees: undefined })).args, "--settings"));
-	assert.deepEqual(alone.sandbox.filesystem.denyWrite, [REPO, ...guardedBuildPaths(WORKTREE).claudeSettings, guardedBuildPaths(WORKTREE).codexDir]);
+	assert.deepEqual(alone.sandbox.filesystem.denyWrite, [REPO, ...guardedBuildPaths(WORKTREE).claudeSettings, guardedBuildPaths(WORKTREE).codexDir, NPM_LOGS]);
 });
 
 test("invariant 3: Codex Build argv on start and resume: workspace-write in the worktree, with no extra writable roots", () => {
@@ -359,7 +361,7 @@ test("invariant 2: a Discuss or Plan launch can write only its own scratch path"
 		assert.equal(changed.length, 1, `${cli} ${mode} ${form}: only one argument differs`);
 		if (cli === "claude") {
 			assert.equal(scratch.args[changed[0]! - 1], "--settings");
-			assert.deepEqual(claudeFilesystem(scratch.args), { allowWrite: [SCRATCH], denyWrite: [REPO] });
+			assert.deepEqual(claudeFilesystem(scratch.args), { allowWrite: [SCRATCH], denyWrite: [REPO, NPM_LOGS] });
 		} else {
 			assert.equal(scratch.args[changed[0]!], PROFILE(`, "${SCRATCH}"="write"`));
 			assert.ok(!scratch.args.includes("--sandbox") && !scratch.args.join("\n").includes("workspace-write"));
@@ -393,7 +395,7 @@ test("a launch without a scratch path is unchanged", () => {
 	for (const { cli, mode, form } of every()) {
 		const { args } = buildLaunch(input(cli, mode, form));
 		if (cli === "claude") {
-			assert.deepEqual(claudeFilesystem(args), { denyWrite: [REPO] });
+			assert.deepEqual(claudeFilesystem(args), { denyWrite: [REPO, NPM_LOGS] });
 			// No planner message: the conversation's id is still last, with no `--` after it.
 			assert.equal(args.at(-1), UUID);
 			assert.ok(!nonPromptArgs(cli, args).includes("--"));
@@ -1450,4 +1452,38 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 	assert.equal(main.split("userMcpServers(").length, 2, "main reads the definitions in that handler only");
 	assert.ok(main.includes('{ label: "MCP Servers…", click: toFocused({ type: "mcp-servers" }) }'));
 	assert.ok(main.includes('{ label: "Build Setup Command…", click: toFocused({ type: "setup-command" }) }'));
+});
+
+test("invariants 2 and 3, M6P1: every Claude launch denies writes to <HOME>/.npm/_logs, which Claude Code allows on its own", () => {
+	const env = { PATH: "/usr/bin", HOME: "/Users/other" };
+	const logs = "/Users/other/.npm/_logs";
+	for (const form of FORMS) {
+		for (const mode of ["discuss", "plan"] as const) {
+			assert.deepEqual(claudeFilesystem(buildLaunch(input("claude", mode, form, { env })).args), { denyWrite: [REPO, logs] }, `${mode} ${form}`);
+			assert.deepEqual(claudeFilesystem(buildLaunch(input("claude", mode, form, { env, scratch: SCRATCH })).args), { allowWrite: [SCRATCH], denyWrite: [REPO, logs] }, `${mode} ${form} with scratch`);
+		}
+		const build = claudeFilesystem(buildLaunch(buildInput("claude", form, { env })).args);
+		assert.deepEqual(build.allowWrite, [WORKTREE]);
+		assert.equal(build.denyWrite.at(-1), logs, `build ${form}`);
+	}
+	// No HOME in the launch env: the user's home folder from the OS.
+	assert.deepEqual(claudeFilesystem(buildLaunch(input("claude", "discuss", "start", { env: { PATH: "/usr/bin" } })).args).denyWrite, [REPO, join(homedir(), ".npm", "_logs")]);
+	// The path is a plain absolute path, or the launch is refused.
+	for (const HOME of ["/Users/a*b", "/Users/{x}", "relative"]) {
+		assert.throws(() => buildLaunch(input("claude", "plan", "start", { env: { PATH: "/usr/bin", HOME } })), /HOME must be an absolute path/, HOME);
+	}
+});
+
+test("M6P1: Codex's launch is unchanged: its args don't depend on HOME and name no npm folder", () => {
+	for (const { mode, form } of every().filter(({ cli }) => cli === "codex")) {
+		const a = buildLaunch(input("codex", mode, form)).args;
+		const b = buildLaunch(input("codex", mode, form, { env: { PATH: "/usr/bin", HOME: "/Users/other" } })).args;
+		assert.deepEqual(b, a, `${mode} ${form}`);
+		assert.ok(!a.join("\n").includes(".npm"));
+	}
+	for (const form of FORMS) {
+		const a = buildLaunch(buildInput("codex", form)).args;
+		assert.deepEqual(buildLaunch(buildInput("codex", form, { env: { PATH: "/usr/bin", HOME: "/Users/other" } })).args, a);
+		assert.ok(!a.join("\n").includes(".npm"));
+	}
 });

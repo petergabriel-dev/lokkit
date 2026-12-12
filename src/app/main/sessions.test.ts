@@ -1058,7 +1058,7 @@ test("invariant 2: a Discuss or Plan launch carries its own scratch path, and th
 	const claude = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
 	assert.ok(claude.ok);
 	const settings = JSON.parse((await waitFor(claude.session.id, /SETTINGS (\{.*\})\r?\n/))[1]!);
-	assert.deepEqual(settings.sandbox.filesystem, { allowWrite: [fake.path(claude.session.id)], denyWrite: [PROJECT] });
+	assert.deepEqual(settings.sandbox.filesystem, { allowWrite: [fake.path(claude.session.id)], denyWrite: [PROJECT, join(process.env.HOME!, ".npm", "_logs")] });
 	const codex = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", ...SIZE });
 	assert.ok(codex.ok);
 	const profile = (await waitFor(codex.session.id, /PROFILE (.*)\r?\n/))[1]!;

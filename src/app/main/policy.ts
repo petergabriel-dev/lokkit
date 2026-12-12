@@ -262,16 +262,20 @@ function checkMcp(mcp: McpLaunch | undefined): void {
 	}
 }
 
-function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktree, otherWorktrees, kick, scratch, pluginDir, allowedServers }: LaunchInput): string[] {
+function claudeArgs({ mode, form, project, prompt, env, claudeSessionId, mcp, worktree, otherWorktrees, kick, scratch, pluginDir, allowedServers }: LaunchInput): string[] {
 	if (typeof claudeSessionId !== "string" || !UUID.test(claudeSessionId)) throw new Error("claudeSessionId must be a UUID");
 	const build = mode === "build" ? guardedBuildPaths(worktree!) : undefined;
+	// M6P1: Claude Code adds ~/.npm/_logs to its own write allowlist, outside invariants 2 and 3.
+	// denyWrite wins over allowWrite (P3b), so it's denied in every mode.
+	const npmLogs = join(env.HOME || homedir(), ".npm", "_logs");
+	if (!plainPath(npmLogs)) throw new Error("HOME must be an absolute path without *, ?, [, ], { or }");
 	// Build (M0: CB1–CB3, CBb1–CBb5): only the worktree is writable. denyWrite wins over allowWrite
 	// (live check P3b), so the main checkout, the other worktrees and the worktree's own settings
 	// files stay denied whatever a settings file adds.
 	const filesystem = build
-		? { allowWrite: [worktree!], denyWrite: [project, ...(otherWorktrees ?? []), ...build.claudeSettings, build.codexDir] }
+		? { allowWrite: [worktree!], denyWrite: [project, ...(otherWorktrees ?? []), ...build.claudeSettings, build.codexDir, npmLogs] }
 		// Discuss and Plan: read-only, plus the session's own scratch worktree when it has one (ADR-0017).
-		: scratch === undefined ? { denyWrite: [project] } : { allowWrite: [scratch], denyWrite: [project] };
+		: scratch === undefined ? { denyWrite: [project, npmLogs] } : { allowWrite: [scratch], denyWrite: [project, npmLogs] };
 	const settings = {
 		disableAllHooks: true,
 		enabledPlugins: Object.fromEntries(CLAUDE_TOOL_PLUGINS.map((id) => [id, false])),
