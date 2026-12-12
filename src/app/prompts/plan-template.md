@@ -101,7 +101,7 @@ Include this contract in every frontend component task. No code skeletons.
 
 ### Skill Tags
 
-Before writing tasks, check which skills are available to you and read the relevant ones. Tag each task with the applicable skill name if one exists. Omit the tag if no relevant skill is found.
+Tag tasks with Lokkit's skills, listed under "Lokkit's skills" at the end of this prompt, by their bare name, such as `impeccable`. Before writing tasks, read the relevant ones. Tag each task with the applicable skill name if one exists. Omit the tag if no relevant skill is found.
 
 ### Docs Task Tags
 

@@ -832,9 +832,10 @@ test("excludesCommands and hasContent read settings and rules strictly", () => {
 	assert.equal(hasContent('"""\n# looks like a comment\n"""'), true);
 });
 
-test("the ported prompts carry no Pi tools, skills or paths", () => {
+test("the ported prompts carry no Pi tools or paths", () => {
+	// Lokkit's own skills (impeccable, SKILL.md files) are allowed since M5 plan A (ADR-0007).
 	const banned = ["ccc_search", "discussion_notes", "recall_memory", "spawn_explorer", "capture_note", "explorer",
-		"/mode", "workflow_plan", "impeccable", "SKILL.md", "pi-extensions", ".pi/", "IMPECCABLE"];
+		"/mode", "workflow_plan", "pi-extensions", ".pi/", "IMPECCABLE"];
 	for (const name of ["discuss.md", "plan.md", "plan-template.md", "build.md"]) {
 		const text = readPrompt(name);
 		for (const word of banned) assert.ok(!text.includes(word), `${name} mentions ${word}`);
@@ -846,6 +847,28 @@ test("the ported prompts carry no Pi tools, skills or paths", () => {
 	assert.ok(PLAN.startsWith("You are in Lokkit's Plan mode."));
 	// Live finding R1: a resumed agent sees only the Plan prompt and took its Discuss turns for mistakes.
 	assert.ok(PLAN.includes("Lokkit has switched it to Plan"), "the Plan prompt tells a resumed agent about Switch to Plan");
+});
+
+test("ADR-0007: every skill the prompts name is one of Lokkit's, in src/app/plugin/skills/", () => {
+	const names = new Set<string>();
+	for (const name of ["discuss.md", "plan.md", "plan-template.md", "build.md"]) {
+		const text = readPrompt(name);
+		// "the `x` skill", "`x` skill" and "skill …, such as `x`".
+		for (const m of text.matchAll(/`([a-z0-9-]+)` skill|skills?\b[^.`]*?such as `([a-z0-9-]+)`/g)) names.add((m[1] ?? m[2])!);
+	}
+	assert.ok(names.has("impeccable"), [...names].join(", "));
+	for (const name of names) assert.ok(existsSync(join(PLUGIN_DIR, "skills", name, "SKILL.md")), `no skill named ${name}`);
+});
+
+test("the Plan prompt carries the frontend, design-direction and reference rules, and Discuss critiques with impeccable", () => {
+	for (const text of ["Frontend Component Spec", "contract-only (no code skeletons)", "Direction playbook", "`references/direction.md`", "When `docs/design/reference/` exists", "`[DOCS:design]`"]) {
+		assert.ok(PLAN.includes(text), `Plan lacks ${text}`);
+	}
+	assert.ok(DISCUSS.includes("Critique shared designs with the `impeccable` skill."));
+	// The rule list names the template's Frontend Component Spec fields.
+	for (const field of ["file path", "base component", "design delta", "props/types", "variants", "states", "tokens by name", "layout per breakpoint", "motion", "accessibility", "verification viewports"]) {
+		assert.ok(PLAN.toLowerCase().includes(field), field);
+	}
 });
 
 test("Plan saves and records through Lokkit's tools; Discuss records notes", () => {
