@@ -3,14 +3,15 @@
 // async (the main process never blocks), and anything Lokkit can't check fails closed.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstat, open, readdir } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { lstat, open, readdir, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import pty from "node-pty";
 import type { IPty } from "node-pty";
 import { newToken } from "./channel.ts";
 import {
-	BUILD_ID, buildLaunch, canSwitchToPlan, checkEscapes, checkProject, checkWorktree, childEnv, codexHome, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, parseCodexServers,
+	BUILD_ID, buildLaunch, canSwitchToPlan, checkEscapes, checkProject, checkWorktree, childEnv, claudeAllowed, codexAllowed, codexHome, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, parseCodexServers,
 	parseCodexEntries, parseVersion, pickBin, readClaudeServers, UUID,
 	type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type Mode, type PlannerKick, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type SystemPaths,
 } from "./policy.ts";
@@ -99,6 +100,8 @@ export interface SessionOptions {
 	worktrees?: { root: string; temps?: readonly string[] };
 	/** Scratch worktrees for Discuss and Plan. Without it their launches carry no scratch path. */
 	scratch?: ScratchLifetime;
+	/** The project's MCP allowlist (row 43), read from the store at each launch. Without it, none. */
+	mcpAllowlist?: (project: string) => readonly string[];
 }
 
 /** What the channel needs to act for a session: its thread id and its checked project. */
@@ -684,33 +687,57 @@ export class Sessions {
 		}
 		await this.#preflight(session);
 		const cwd = folder(session);
-		const codexServers = session.cli === "codex" ? (await listCodexServers(session.bin, cwd, env)).names : undefined;
+		// Row 43: the allowlisted servers each CLI defines at user level. Nothing more runs while the list is empty.
+		const allowlist = this.#options.mcpAllowlist?.(session.project) ?? [];
+		let codexServers: string[] | undefined;
+		let codexNames: string[] = [];
+		if (session.cli === "codex") {
+			const listed = await listCodexServers(session.bin, cwd, env);
+			codexServers = listed.names;
+			// From Lokkit's run folder, outside every project: the user's own definitions.
+			if (allowlist.length) codexNames = codexAllowed(allowlist, listed.entries, (await listCodexServers(session.bin, dirname(mcp.socket), env)).entries);
+		}
+		const claudeServers = session.cli === "claude" && allowlist.length ? claudeAllowed(allowlist, await readClaudeServers(env)) : {};
 		if (this.#quitting || this.#closedOwners.has(session.owner)) throw new Error("The window was closed.");
 		if (this.#generation(session.owner) !== generation) throw new Error("The window was reloaded.");
 		// A session held before its launch (a resume, a Build, a planner) may have been closed meanwhile.
 		if ((form === "resume" || session.build || kick !== undefined) && this.#sessions.get(session.id) !== session) throw new Error("The session was closed.");
 		// A new token for every process: Switch to Plan's relaunch gets its own, and the old one ends with its process.
 		const token = newToken();
-		const launch = buildLaunch({
-			cli: session.cli, mode, form,
-			project: session.project,
-			bin: session.bin,
-			prompt: launchPrompt(prompts, session.cli, mode, this.#options.pluginDir, this.#options.skills),
-			env,
-			claudeSessionId: session.claudeSessionId,
-			codexThreadId: session.codexThreadId,
-			codexServers,
-			mcp: { command: mcp.command, args: mcp.args, env: relayEnv(mcp.socket, token) },
-			...(session.cli === "claude" ? { pluginDir: this.#options.pluginDir } : {}),
-			...(session.build ? { worktree: session.build.worktree, otherWorktrees: session.build.others } : {}),
-			...(kick !== undefined ? { kick } : {}),
-			// A Discuss or Plan session's own scratch path, writable from launch; the worktree is made there on first use.
-			...(!session.build && this.#options.scratch ? { scratch: this.#options.scratch.paths(session.project, session.id).path } : {}),
-		});
-		// The tag lets close find the session's processes after they lose their parent (live check RF7).
-		const tagged = { ...launch.env, [SESSION_TAG]: session.id };
+		// Claude's allowlisted definitions go in a 0600 file in Lokkit's 0700 run folder, which no
+		// session can write, so their env and headers never reach argv. It goes when the process ends.
+		// ponytail: a crash leaves the file there; it holds what the user's own config does.
+		const serversFile = Object.keys(claudeServers).length ? join(dirname(mcp.socket), `mcp-${randomUUID()}.json`) : undefined;
+		const dropServersFile = () => void (serversFile && unlink(serversFile).catch(() => {}));
+		let child: IPty;
 		const launchedAt = Date.now();
-		const child = pty.spawn(launch.bin, launch.args, { name: "xterm-256color", cols, rows, cwd: launch.cwd, env: tagged });
+		try {
+			if (serversFile) writeFileSync(serversFile, JSON.stringify({ mcpServers: claudeServers }), { mode: 0o600, flag: "wx" });
+			const launch = buildLaunch({
+				cli: session.cli, mode, form,
+				project: session.project,
+				bin: session.bin,
+				prompt: launchPrompt(prompts, session.cli, mode, this.#options.pluginDir, this.#options.skills),
+				env,
+				claudeSessionId: session.claudeSessionId,
+				codexThreadId: session.codexThreadId,
+				codexServers,
+				mcp: { command: mcp.command, args: mcp.args, env: relayEnv(mcp.socket, token) },
+				...(session.cli === "claude" ? { pluginDir: this.#options.pluginDir } : {}),
+				...(session.build ? { worktree: session.build.worktree, otherWorktrees: session.build.others } : {}),
+				...(kick !== undefined ? { kick } : {}),
+				// A Discuss or Plan session's own scratch path, writable from launch; the worktree is made there on first use.
+				...(!session.build && this.#options.scratch ? { scratch: this.#options.scratch.paths(session.project, session.id).path } : {}),
+				...(serversFile ? { allowedServers: { names: Object.keys(claudeServers), file: serversFile } } : {}),
+				...(codexNames.length ? { allowedServers: { names: codexNames } } : {}),
+			});
+			// The tag lets close find the session's processes after they lose their parent (live check RF7).
+			const tagged = { ...launch.env, [SESSION_TAG]: session.id };
+			child = pty.spawn(launch.bin, launch.args, { name: "xterm-256color", cols, rows, cwd: launch.cwd, env: tagged });
+		} catch (error) {
+			dropServersFile();
+			throw error;
+		}
 		if (session.cli === "codex") this.#codexLaunches.set(cwd, [...this.#codexLaunches.get(cwd) ?? [], launchedAt]);
 		let exited!: () => void;
 		session.exited = new Promise((resolve) => (exited = resolve));
@@ -731,6 +758,7 @@ export class Sessions {
 		});
 		child.onExit(({ exitCode, signal }) => {
 			this.#tokens.delete(token);
+			dropServersFile();
 			if (session.pty === child) session.pty = undefined;
 			// A switch ends the process on purpose; the session carries on as Plan, or as the same Build.
 			if (session.switching) return exited();

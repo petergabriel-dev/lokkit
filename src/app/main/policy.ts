@@ -117,6 +117,14 @@ export interface LaunchInput {
 	 * its prompt instead, so a Codex launch must not carry it.
 	 */
 	pluginDir?: string;
+	/**
+	 * Row 43: the user-level MCP servers the user allowlisted for this project, each defined for this
+	 * CLI. They run outside the sandbox, in every mode, with their tool calls approved: invariants 2
+	 * and 3's one exception. Absent when the list is empty, and then argv is as without it. Claude:
+	 * their names and the 0600 file in Lokkit's run folder that holds their definitions, so no env or
+	 * header reaches argv. Codex: names only; Codex reads their definitions from the user's config.
+	 */
+	allowedServers?: { names: readonly string[]; file?: string };
 }
 
 /** How a CLI starts Lokkit's MCP relay: passed inline in the launch arguments, never as a file. */
@@ -157,9 +165,21 @@ export function buildLaunch(input: LaunchInput): Launch {
 	if (cli === "claude" ? !plainPath(input.pluginDir) : input.pluginDir !== undefined) {
 		throw new Error(cli === "claude" ? "a Claude launch needs Lokkit's plugin folder: an absolute path without *, ?, [, ], { or }" : "a Codex launch carries no plugin folder");
 	}
+	checkAllowedServers(input);
 	const worktree = checkBuildInput(input);
 	const args = cli === "claude" ? claudeArgs(input) : codexArgs(input);
 	return { bin, args, cwd: worktree ?? project, env: childEnv(input.env) };
+}
+
+/** Row 43: a non-empty allowlist of valid names, never `lokkit`; Claude's with its file, Codex's without, and only names Codex lists. */
+function checkAllowedServers({ cli, allowedServers, codexServers }: LaunchInput): void {
+	if (allowedServers === undefined) return;
+	const { names, file } = allowedServers;
+	if (!isMcpAllowlist(names) || names.length === 0) throw new Error("the allowed MCP servers must be 1 to 16 different names, never lokkit");
+	if (cli === "claude" ? !plainPath(file) : file !== undefined) {
+		throw new Error(cli === "claude" ? "a Claude launch's allowed MCP servers need their definitions file: an absolute path" : "a Codex launch's allowed MCP servers carry no file");
+	}
+	if (cli === "codex" && !names.every((name) => codexServers?.includes(name))) throw new Error("an allowed MCP server isn't in Codex's list");
 }
 
 const GLOB_CHARS = /[*?[\]{}]/;
@@ -242,7 +262,7 @@ function checkMcp(mcp: McpLaunch | undefined): void {
 	}
 }
 
-function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktree, otherWorktrees, kick, scratch, pluginDir }: LaunchInput): string[] {
+function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktree, otherWorktrees, kick, scratch, pluginDir, allowedServers }: LaunchInput): string[] {
 	if (typeof claudeSessionId !== "string" || !UUID.test(claudeSessionId)) throw new Error("claudeSessionId must be a UUID");
 	const build = mode === "build" ? guardedBuildPaths(worktree!) : undefined;
 	// Build (M0: CB1–CB3, CBb1–CBb5): only the worktree is writable. denyWrite wins over allowWrite
@@ -265,8 +285,10 @@ function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktre
 	};
 	const common = [
 		"--settings", JSON.stringify(settings),
-		// Lokkit's relay only: --strict-mcp-config ignores every other MCP configuration.
+		// Lokkit's relay, and the allowlisted servers' file when there is one (row 43): --strict-mcp-config
+		// ignores every other MCP configuration.
 		"--strict-mcp-config", "--mcp-config", JSON.stringify({ mcpServers: { [MCP_SERVER]: { command: mcp.command, args: mcp.args, env: mcp.env } } }),
+		...(allowedServers ? [allowedServers.file!] : []),
 		"--no-chrome",
 		// Lokkit's skills, as `lokkit:<name>`: the folder holds only plugin.json and skills/ (ADR-0007).
 		"--plugin-dir", pluginDir!,
@@ -276,6 +298,8 @@ function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktre
 		"--system-prompt-snapshot", "off",
 	];
 	const conversation = [form === "start" ? "--session-id" : "--resume", claudeSessionId];
+	// Lokkit's tools, and the allowlisted servers' tools (row 43), run without prompts in every mode.
+	const mcpTools = [`mcp__${MCP_SERVER}`, ...(allowedServers?.names ?? []).map((name) => `mcp__${name}`)];
 	if (build) {
 		// `//` starts an absolute path in a permission rule (M0).
 		const rule = (path: string) => CLAUDE_WRITE_TOOLS.map((tool) => `${tool}(/${path})`);
@@ -287,7 +311,7 @@ function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktre
 			// Write or NotebookEdit deny rule "never matches" (live check 10.1).
 			"--disallowedTools", ...[...build.claudeSettings, `${build.codexDir}/**`].map((path) => `Edit(/${path})`),
 			// Without Bash, dontAsk denied some sandboxed commands (M0 F6). The sandbox confines every command.
-			"--allowedTools", ...rule(`${worktree!}/**`), `mcp__${MCP_SERVER}`, "Bash",
+			"--allowedTools", ...rule(`${worktree!}/**`), ...mcpTools, "Bash",
 			...conversation,
 			// --allowedTools takes several values, so the first message follows `--`.
 			"--", FIRST_MESSAGES[kick as Kick],
@@ -301,14 +325,14 @@ function claudeArgs({ mode, form, project, prompt, claudeSessionId, mcp, worktre
 		// Row 27 candidate: sandboxed read-only commands run without prompts; the sandbox still
 		// denies project writes and unsandboxed commands. Lokkit's own tools run without prompts too:
 		// they change only this thread's drafts and notes (invariant 1).
-		"--allowedTools", "Bash", `mcp__${MCP_SERVER}`,
+		"--allowedTools", "Bash", ...mcpTools,
 		...conversation,
 		// A planner's first message (ADR-0018), after `--` because --allowedTools takes several values.
 		...(kick === undefined ? [] : ["--", PLANNER_FIRST_MESSAGES[kick as PlannerKick]]),
 	];
 }
 
-function codexArgs({ mode, form, project, prompt, codexServers, codexThreadId, mcp, worktree, kick, scratch }: LaunchInput): string[] {
+function codexArgs({ mode, form, project, prompt, codexServers, codexThreadId, mcp, worktree, kick, scratch, allowedServers }: LaunchInput): string[] {
 	if (!Array.isArray(codexServers)) throw new Error("codexServers must be the list of configured server names");
 	// Without an id, `codex resume` opens its picker, and the user could continue any thread.
 	if (form === "resume" && (typeof codexThreadId !== "string" || !UUID.test(codexThreadId))) throw new Error("codexThreadId must be a UUID to resume a Codex thread");
@@ -317,7 +341,9 @@ function codexArgs({ mode, form, project, prompt, codexServers, codexThreadId, m
 	}
 	const args = form === "resume" ? ["resume"] : [];
 	for (const feature of CODEX_DISABLED_FEATURES) args.push("--disable", feature);
-	for (const name of codexServers) args.push("-c", `mcp_servers.${tomlKey(name)}.enabled=false`);
+	// Every server in the user's and the project's Codex config is turned off, except the allowlisted ones (row 43).
+	const allowed = allowedServers?.names ?? [];
+	for (const name of codexServers) if (!allowed.includes(name)) args.push("-c", `mcp_servers.${tomlKey(name)}.enabled=false`);
 	args.push(
 		...CODEX_TUI_CLAIM,
 		// Lokkit's relay. JSON strings and string arrays are valid TOML for the text checkMcp allows.
@@ -325,6 +351,7 @@ function codexArgs({ mode, form, project, prompt, codexServers, codexThreadId, m
 		"-c", `mcp_servers.${MCP_SERVER}.args=${JSON.stringify(mcp.args)}`,
 		...Object.entries(mcp.env).flatMap(([name, value]) => ["-c", `mcp_servers.${MCP_SERVER}.env.${name}=${JSON.stringify(value)}`]),
 		"-c", `mcp_servers.${MCP_SERVER}.default_tools_approval_mode="approve"`,
+		...allowed.flatMap((name) => ["-c", `mcp_servers.${tomlKey(name)}.default_tools_approval_mode="approve"`]),
 		"-a", "never",
 		// A JSON string is a valid TOML basic string for the characters buildLaunch allows.
 		"-c", `developer_instructions=${JSON.stringify(prompt)}`,
@@ -1248,6 +1275,28 @@ export function parseCodexEntries(stdout: string): CodexServer[] {
 	return codexList(stdout).flatMap((entry) => {
 		if (!isRecord(entry) || !allowlistable(entry.name) || !isRecord(entry.transport) || serverCommand(entry.transport) === undefined) return [];
 		return [{ name: entry.name, transport: entry.transport }];
+	});
+}
+
+/** Claude's definitions of the allowlisted names it defines at user level, for the launch's file (row 43). Others are left out. */
+export function claudeAllowed(allowlist: readonly string[], servers: Readonly<Record<string, ClaudeServer>>): Record<string, ClaudeServer> {
+	return Object.fromEntries(allowlist.filter((name) => Object.hasOwn(servers, name) && name !== MCP_SERVER).map((name) => [name, servers[name]!]));
+}
+
+/**
+ * The allowlisted names Codex defines at user level (row 43). Others are left out. A project's Codex
+ * config that defines one differently refuses the launch: the user allowed their own definition,
+ * not one a repository planted under its name.
+ */
+export function codexAllowed(allowlist: readonly string[], project: readonly CodexServer[], user: readonly CodexServer[]): string[] {
+	return allowlist.filter((name) => {
+		const mine = user.find((s) => s.name === name);
+		if (!mine || name === MCP_SERVER) return false;
+		const theirs = project.find((s) => s.name === name);
+		if (!theirs || JSON.stringify(theirs.transport) !== JSON.stringify(mine.transport)) {
+			throw new Error(`This project's Codex config defines the MCP server ${name} differently from your own, so Lokkit won't run it. Remove it from the project's config, or from this project's MCP servers.`);
+		}
+		return true;
 	});
 }
 

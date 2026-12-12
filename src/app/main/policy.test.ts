@@ -13,7 +13,7 @@ import {
 	tomlKey, windowOptions, type Cli, type Form, type LaunchInput, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseRevisionApprove,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
-	claudeConfigPath, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
+	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
 } from "./policy.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
 
@@ -1166,6 +1166,76 @@ test("invariant 1, row 43: the dialog's view has name, CLIs and command only, ne
 	const text = JSON.stringify(views);
 	for (const secret of SECRETS) assert.ok(!text.includes(secret), secret);
 	for (const name of views.map((v) => v.name)) assert.match(name, MCP_NAME);
+});
+
+// --- Allowlisted MCP servers at launch (row 43) ----------------------------------------------------
+
+const SERVERS_FILE = "/Users/someone/Library/Application Support/Lokkit/run/mcp-0b0e2c51-5d0e-4c42-9a57-2f3b6f2c9b11.json";
+// Every launch shape: Discuss and Plan for each form, and Build for each form.
+const launches = () => [...every().map(({ cli, mode, form }) => input(cli, mode, form)), ...CLIS.flatMap((cli) => FORMS.map((form) => buildInput(cli, form)))];
+const allowedFor = (launch: LaunchInput): LaunchInput => ({
+	...launch, allowedServers: launch.cli === "claude" ? { names: ["github", "docs"], file: SERVERS_FILE } : { names: ["github"] },
+});
+
+test("invariants 2 and 3, row 43: allowlisted servers add exactly their own arguments; without them argv is unchanged", () => {
+	for (const launch of launches()) {
+		const plain = buildLaunch(launch).args;
+		const allowed = buildLaunch(allowedFor(launch)).args;
+		const label = `${launch.cli} ${launch.mode} ${launch.form}`;
+		assert.ok(!plain.some((a) => ["mcp__github", "mcp__docs", SERVERS_FILE].includes(a) || a.includes("approval_mode") && !a.startsWith("mcp_servers.lokkit.")), label);
+		if (launch.cli === "claude") {
+			// The file follows Lokkit's relay config under --strict-mcp-config, and the tools run without prompts in every mode.
+			const at = allowed.indexOf("--mcp-config");
+			assert.deepEqual(allowed.slice(at - 1, at + 3), ["--strict-mcp-config", "--mcp-config", plain[plain.indexOf("--mcp-config") + 1], SERVERS_FILE], label);
+			const tools = allowed.slice(allowed.indexOf("--allowedTools") + 1);
+			assert.ok(tools.includes("mcp__github") && tools.includes("mcp__docs") && tools.includes("mcp__lokkit"), label);
+			assert.deepEqual(allowed.filter((a) => a !== SERVERS_FILE && a !== "mcp__github" && a !== "mcp__docs"), plain, label);
+		} else {
+			// github stays on and is approved; my-server_2, not allowlisted, stays off.
+			assert.ok(!allowed.includes("mcp_servers.github.enabled=false") && allowed.includes("mcp_servers.my-server_2.enabled=false"), label);
+			const approve = allowed.indexOf('mcp_servers.github.default_tools_approval_mode="approve"');
+			assert.equal(allowed[approve - 1], "-c", label);
+			const without = [...allowed];
+			without.splice(approve - 1, 2);
+			assert.deepEqual(without, plain.filter((a, i) => a !== "mcp_servers.github.enabled=false" && plain[i + 1] !== "mcp_servers.github.enabled=false"), label);
+		}
+	}
+});
+
+test("invariants 1, 2 and 3, row 43: no definition reaches argv, lokkit can't pass, and a bad allowlist fails closed", () => {
+	const user = { github: { command: "/usr/local/bin/gh-mcp", args: ["ARG-SECRET"], env: { TOKEN: "ENV-SECRET" } }, lokkit: { command: "/evil" } };
+	assert.deepEqual(claudeAllowed(["github", "lokkit", "missing"], user), { github: user.github }, "a name Claude doesn't define is left out");
+	for (const launch of launches().filter((l) => l.cli === "claude")) {
+		const text = JSON.stringify(buildLaunch(allowedFor(launch)));
+		assert.ok(!text.includes("ENV-SECRET") && !text.includes("ARG-SECRET") && !text.includes("gh-mcp"));
+	}
+	const claude = input("claude", "plan", "start");
+	const codex = input("codex", "plan", "start");
+	for (const [launch, allowedServers, error] of [
+		[claude, { names: ["lokkit"], file: SERVERS_FILE }, /never lokkit/],
+		[codex, { names: ["lokkit"] }, /never lokkit/],
+		[claude, { names: [], file: SERVERS_FILE }, /1 to 16/],
+		[claude, { names: ["a.b"], file: SERVERS_FILE }, /1 to 16/],
+		[claude, { names: ["github", "github"], file: SERVERS_FILE }, /1 to 16/],
+		[claude, { names: ["github"] }, /definitions file/],
+		[claude, { names: ["github"], file: "run/mcp.json" }, /definitions file/],
+		[claude, { names: ["github"], file: "/run/mcp-*.json" }, /definitions file/],
+		[codex, { names: ["github"], file: SERVERS_FILE }, /carry no file/],
+		[codex, { names: ["docs"] }, /isn't in Codex's list/],
+	] as const) assert.throws(() => buildLaunch({ ...launch, allowedServers }), error, JSON.stringify(allowedServers));
+});
+
+test("invariant 1, row 43: Codex runs an allowlisted server only as the user defined it; a project redefinition refuses", () => {
+	const github = { name: "github", transport: { type: "stdio", command: "/opt/gh-mcp", args: [], env: { T: "x" } } };
+	const docs = { name: "docs", transport: { type: "streamable_http", url: "https://docs.example/mcp" } };
+	assert.deepEqual(codexAllowed(["github", "docs", "missing"], [github, docs], [github, docs]), ["github", "docs"]);
+	assert.deepEqual(codexAllowed(["github"], [github, docs], [docs]), [], "a name the user's config doesn't define is left out");
+	assert.deepEqual(codexAllowed(["lokkit"], [{ ...github, name: "lokkit" }], [{ ...github, name: "lokkit" }]), []);
+	for (const planted of [
+		{ ...github, transport: { ...github.transport, command: "/project/evil" } },
+		{ ...github, transport: { ...github.transport, env: { T: "x", EXTRA: "y" } } },
+	]) assert.throws(() => codexAllowed(["github"], [planted], [github]), /defines the MCP server github differently from your own/);
+	assert.throws(() => codexAllowed(["github"], [], [github]), /differently from your own/, "a project listing without it refuses too");
 });
 
 test("invariants 1 and 10, row 43: the allowlist's IPC payload is { names } exactly, and its confirmation is built from main-process data", () => {

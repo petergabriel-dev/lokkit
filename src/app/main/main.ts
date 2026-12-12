@@ -106,6 +106,8 @@ const sessions = new Sessions({
 	skills: SKILLS,
 	worktrees: { root: WORKTREES },
 	scratch: scratches,
+	// Row 43: set only through actions.setMcpAllowlist, after the user confirms.
+	mcpAllowlist: (project) => store.snapshot(project).mcpAllowlist ?? [],
 });
 
 // Saved plans, threads and notes. Only this process writes them; agents reach them only through the

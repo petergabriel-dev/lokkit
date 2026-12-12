@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { execFile, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -37,6 +37,7 @@ for a in "$@"; do
     --permission-mode) echo "PERMISSION $a" ;;
     --settings) echo "SETTINGS $a" ;;
   esac
+  case "$a" in */run/mcp-*.json) echo "SERVERS $(stat -f %Lp "$a") $a $(cat "$a")" ;; mcp__*) echo "ALLOWED $a" ;; esac
   prev="$a"
 done
 # A CLI that takes a second to exit after SIGHUP, printing a last line, as Claude Code can.
@@ -60,6 +61,7 @@ for a in "$@"; do
 done
 echo "CLI-ENV-TOKEN \${LOKKIT_TOKEN:-none}"
 for a in "$@"; do case "$a" in permissions.lokkit_ro=*) echo "PROFILE \${a#*=}" ;; esac; done
+for a in "$@"; do case "$a" in *.default_tools_approval_mode=*) echo "APPROVE $a" ;; esac; done
 for a in "$@"; do case "$a" in mcp_servers.*.enabled=false) echo "OFF $a" ;; developer_instructions=*) echo "PROMPT \${a#developer_instructions=}" ;; mcp_servers.lokkit.env.LOKKIT_TOKEN=*) echo "TOKEN \${a#*=}" ;; esac; done
 exec cat
 `;
@@ -68,7 +70,7 @@ const PROJECT = realpathSync(fileURLToPath(new URL("../../..", import.meta.url))
 const PROMPTS = { discuss: "DISCUSS-PROMPT", plan: "PLAN-PROMPT", combined: "COMBINED-PROMPT", build: "BUILD-PROMPT" };
 const SIZE = { cols: 80, rows: 24 };
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, scratch }: { worktrees?: boolean; scratch?: ScratchLifetime } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, scratch, mcpAllowlist }: { worktrees?: boolean; scratch?: ScratchLifetime; mcpAllowlist?: string[] } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	for (const [name, body] of [["claude", FAKE_CLAUDE], ["codex", FAKE_CODEX]] as const) {
 		writeFileSync(join(dir, name), body);
@@ -108,6 +110,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		// The fixture is in a temp folder, which a real Build worktree may not be.
 		...(worktrees ? { worktrees: { root: join(dir, "worktrees"), temps: [] } } : {}),
 		...(scratch ? { scratch } : {}),
+		...(mcpAllowlist ? { mcpAllowlist: () => mcpAllowlist } : {}),
 	});
 	t.after(async () => {
 		await sessions.closeAll();
@@ -248,6 +251,41 @@ test("Codex turns off every listed MCP server, can't switch to Plan, and fails c
 	const plan = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", ...SIZE });
 	assert.ok(plan.ok, JSON.stringify(plan));
 	await waitFor(plan.session.id, /PROMPT "PLAN-PROMPT"/);
+});
+
+test("invariants 2 and 3, row 43: an allowlisted Claude server's definitions go in a 0600 run-folder file, removed when the process ends", async (t) => {
+	const { dir, sessions, waitFor } = setup(t, {}, { mcpAllowlist: ["github", "missing"] });
+	mkdirSync(join(dir, "run"), { mode: 0o700 });
+	mkdirSync(join(dir, "claude-config"));
+	const github = { command: "/usr/local/bin/gh-mcp", env: { TOKEN: "ENV-SECRET" } };
+	writeFileSync(join(dir, "claude-config", ".claude.json"), JSON.stringify({ mcpServers: { github, other: { command: "/x" } } }));
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(result.ok, JSON.stringify(result));
+	const { id } = result.session;
+	const [, mode, file, body] = await waitFor(id, /SERVERS (\d+) (\S+) (\{.*\})/);
+	assert.equal(mode, "600");
+	assert.equal(file!.startsWith(join(dir, "run", "mcp-")), true);
+	assert.deepEqual(JSON.parse(body!), { mcpServers: { github } }, "only the allowlisted names Claude defines");
+	await waitFor(id, /ALLOWED mcp__github/);
+	assert.doesNotMatch((await waitFor(id, /PID \d+/)).input!, /ALLOWED mcp__(?:missing|other)/);
+	assert.ok(existsSync(file!));
+	assert.equal(await sessions.close(1, id), true);
+	for (const deadline = Date.now() + 5000; existsSync(file!) && Date.now() < deadline;) await new Promise((resolve) => setTimeout(resolve, 20));
+	assert.equal(existsSync(file!), false, "removed when the process ends");
+});
+
+test("row 43: Codex keeps an allowlisted server on and approved, turns the others off, and gets no file", async (t) => {
+	const { dir, sessions, waitFor } = setup(t, {}, { mcpAllowlist: ["github"] });
+	mkdirSync(join(dir, "run"), { mode: 0o700 });
+	const servers = [{ name: "github", transport: { type: "stdio", command: "/opt/gh-mcp" } }, { name: "docs", transport: { type: "stdio", command: "/opt/docs" } }];
+	writeFileSync(join(dir, "servers.json"), JSON.stringify(servers));
+	const result = await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss", ...SIZE });
+	assert.ok(result.ok, JSON.stringify(result));
+	const { id } = result.session;
+	await waitFor(id, /APPROVE mcp_servers\.github\.default_tools_approval_mode="approve"/);
+	const out = (await waitFor(id, /OFF mcp_servers\.docs\.enabled=false/)).input!;
+	assert.doesNotMatch(out, /OFF mcp_servers\.github/);
+	assert.deepEqual(readdirSync(join(dir, "run")), [], "Codex gets no file");
 });
 
 test("a missing CLI or a temp project fails with a message and launches nothing", async (t) => {
