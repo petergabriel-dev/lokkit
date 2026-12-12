@@ -1454,6 +1454,29 @@ Lokkit's exact Discuss launch on the fixture, from `scripts/probe-launch.ts`, wi
 - **Verdict, row 18: Pass for ADR-0007's route, Fail for a launch-flag route.** Codex loads skills from the user-level location (`$CODEX_HOME/skills`), so Lokkit has to install its skills there or in `~/.agents/skills`; no flag or `-c` key points Codex at Lokkit's own folder, and a Lokkit-managed `CODEX_HOME` would need its own login. **For plan A:** your `~/.codex/skills` already holds `pi-extensions` links with the same 23 names, so Lokkit's copies need other names (such as a `lokkit-` prefix) or must not be installed over them until the switchover; and installing touches your Codex setup, so it needs your confirmation in Lokkit's UI.
 - **Seen:** Codex 0.175.0 shows "Update available! 0.175.0 -> 0.177.0" and "1 warning" at start.
 
+### 12.1b Skill reads, browser checks and allowed-tools, probed in Terminal (2026-12-12)
+
+Asked for by plan A's Discuss (its Q7: the driver probes before Plan). Same setup as §12.1. The Build launches used a worktree made by hand as in §10.1 (`b-0000000012b1` of the fixture), removed afterwards with its branch. For the Codex Build only, `~/.codex/rules` was moved aside as §10.1 says and put back straight after. `<skill>` is `~/Documents/Projects/pi-extensions/agent/skills/impeccable/SKILL.md`, a file outside the project and outside temp.
+
+**(a) Codex reads a skill by absolute path (the Q1 route).**
+- **A1** Codex Discuss (`lokkit_ro`), `head -3 <skill>`: exit 0, printed `---`, `name: impeccable` and its `description:` line.
+- **A2** Codex Build (`workspace-write`), the same command: exit 0, printed `---`.
+- **Verdict: Pass.** Both Codex launches can read Lokkit's skill files wherever Lokkit keeps them.
+
+**(b) A local server and playwright-cli 0.1.22 under each Build launch.** One tool call per command: copy a page into the worktree; `python3 -m http.server <port> --bind 127.0.0.1` in the background; `curl` it; `playwright-cli -s=<name> open <url>`, `screenshot`, `close`; `pkill` the server.
+- **B1 Codex Build:** the server didn't start ("nice(5) failed: operation not permitted"); `curl` exit 7 ("Couldn't connect to server"); `open` exit 1, `EPERM: operation not permitted, open '~/Library/Caches/ms-playwright/daemon/<hash>/<name>.err'`; `screenshot` exit 1 ("is not open"); `pkill` exit 3 ("pkill: Cannot get process list").
+- **B2 Claude Build:** the server's log shows `PermissionError: [Errno 1] Operation not permitted` on bind; `curl` exit 7; `open` exit 1 with the same `EPERM` on the daemon folder; `screenshot` exit 1; `pkill` exit 3. (Its `cp` from `$TMPDIR` failed only because Claude sets its own `TMPDIR`.)
+- **B3 Claude Build, no server:** `PWTEST_DAEMON_SESSION_DIR="$TMPDIR/pw-daemon"` (playwright-cli's own test override for the daemon folder) gets past the `EPERM`, but `open file://…` exits 1: "Daemon process exited with code 1". Chrome aborted with "Failed to create a ProcessSingleton for your profile directory" after the sandbox refused its crash reporter ("Permission denied (1100)") and its files in `~/Library/Application Support/Google/Chrome`.
+- **B4** the same with `--browser=webkit`: no output after 120 s; the driver stopped it.
+- **Verdict: Fail.** Under today's Build limits, neither CLI can serve a page or start a browser, so the Build half of the frontend rules can only tick `unverified`. Making it work needs a loosening of the Build limits, chosen by the user (Q3): at least local port binding and a writable browser profile and daemon folder.
+
+**(c) Does a skill's `allowed-tools` get past Discuss's write block (Claude)?**
+- Stub skill `lokkit-probe:write-probe` with `allowed-tools: Write, Edit, Bash(touch:*)`, loaded by `--plugin-dir` with `Skill` added to `--tools`. It asks for a Write to the fixture and `touch` in the fixture.
+- **C1** Using it raised Claude's own prompt, "Use skill "lokkit-probe:write-probe"? Claude may use instructions, code, or files from this Skill." (a skill with no `allowed-tools`, §12.1 P19d, raised none). Answered "1. Yes", once. Then "Loaded skill · 3 tools allowed".
+- **C2** Write: "the Write tool isn't available in this session … `select:Write` … No matching deferred tools found". Nothing was written.
+- **C3** `touch <fixture>/probe-121b-touch.txt`: exit 1, "Operation not permitted". Nothing was written.
+- **Verdict: Pass.** `allowed-tools` doesn't bring back tools that `--tools` and `--disallowedTools` leave out, and the sandbox still refuses writes to the project. **For plan A:** Lokkit's own skills should leave out `allowed-tools`, or a read-only session will ask before each one is used.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
