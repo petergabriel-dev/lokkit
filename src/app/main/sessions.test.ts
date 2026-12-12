@@ -81,6 +81,8 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	const threads: { owner: number; project: string; thread: ThreadInfo }[] = [];
 	const owners = new Map<string, number>();
 	const ended: { owner: number; project: string; build: string }[] = [];
+	// Notify (ADR-0019): Build sessions whose process exited on its own.
+	const stopped: { owner: number; project: string; build: string }[] = [];
 	// Row 64: each buildStarted, with whether its thread (if a test named it in `watch`) was live at that moment.
 	const started: { owner: number; project: string; build: string; live?: boolean }[] = [];
 	const watch = new Map<string, string>();
@@ -102,6 +104,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			exit: (owner, id, exitCode) => exits.push({ owner, id, exitCode }),
 			thread: (owner, project, thread) => threads.push({ owner, project, thread }),
 			buildEnded: (owner, project, build) => ended.push({ owner, project, build }),
+			buildStopped: (owner, project, build) => stopped.push({ owner, project, build }),
 			buildStarted: (owner, project, build) => {
 				const thread = watch.get(build);
 				started.push({ owner, project, build, ...(thread ? { live: sessions.live(thread) } : {}) });
@@ -131,7 +134,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		}
 		assert.fail(`no ${pattern} in output of ${id}: ${JSON.stringify(output.get(id))}`);
 	};
-	return { dir, sessions, output, exits, owners, threads, waitFor, ended, started, watch, inputs, scratchFailures };
+	return { dir, sessions, output, exits, owners, threads, waitFor, ended, stopped, started, watch, inputs, scratchFailures };
 }
 
 /** A Build of this project with an empty folder where Lokkit would have made its worktree. */
@@ -1007,6 +1010,53 @@ test("a Build session's tagged daemon ends on close, and the app hears that the 
 	for (const deadline = Date.now() + 5000; !exited().length && Date.now() < deadline;) await pause(20);
 	assert.deepEqual(exited(), [third.thread]);
 	assert.deepEqual(ended.at(-1), { owner: 1, project: PROJECT, build: third.id });
+});
+
+test("notify: only a Build session whose process exits on its own is stopped; close, Stop, a restart, a window closing and quit are not", async (t) => {
+	const { dir, sessions, waitFor, ended, stopped } = setup(t);
+	const waitEnded = async (count: number) => {
+		for (const deadline = Date.now() + 5000; ended.length < count && Date.now() < deadline;) await pause(20);
+		assert.equal(ended.length, count);
+	};
+	// Exits on its own: stopped once, after buildEnded.
+	const own = target(dir);
+	assert.ok((await sessions.startBuild(1, PROJECT, own, "start", 80, 24)).ok);
+	await waitFor(own.thread, /PID/);
+	sessions.write(1, own.thread, "\x04");
+	await waitEnded(1);
+	assert.deepEqual(stopped, [{ owner: 1, project: PROJECT, build: own.id }]);
+
+	// Close (the Stop button closes the session) and endBuild (merge, discard).
+	const closed = target(dir);
+	assert.ok((await sessions.startBuild(1, PROJECT, closed, "start", 80, 24)).ok);
+	await waitFor(closed.thread, /PID/);
+	await sessions.close(1, closed.thread);
+	const ending = target(dir);
+	assert.ok((await sessions.startBuild(1, PROJECT, ending, "start", 80, 24)).ok);
+	await waitFor(ending.thread, /PID/);
+	await sessions.endBuild(ending.thread);
+	// A restart (Request changes) ends the process on purpose.
+	const restarted = target(dir);
+	assert.ok((await sessions.startBuild(1, PROJECT, restarted, "start", 80, 24)).ok);
+	await waitFor(restarted.thread, /PID/);
+	assert.ok((await sessions.requestChanges(1, PROJECT, restarted, 80, 24)).ok);
+	// A window closing, then quit.
+	const windowed = target(dir);
+	assert.ok((await sessions.startBuild(2, PROJECT, windowed, "start", 80, 24)).ok);
+	await waitFor(windowed.thread, /PID/);
+	await sessions.closeOwner(2, { final: true });
+	await sessions.closeAll();
+	assert.equal(stopped.length, 1, "none of these is stopped");
+
+	// Discuss and Plan never notify.
+	const plain = setup(t);
+	const discuss = await plain.sessions.start(1, PROJECT, { cli: "claude", mode: "discuss", ...SIZE });
+	assert.ok(discuss.ok);
+	await plain.waitFor(discuss.session.id, /PID/);
+	plain.sessions.write(1, discuss.session.id, "\x04");
+	for (const deadline = Date.now() + 5000; !plain.exits.length && Date.now() < deadline;) await pause(20);
+	assert.equal(plain.exits.length, 1);
+	assert.deepEqual(plain.stopped, []);
 });
 
 test("row 64: startBuild, resumeBuild and a restart each tell the app once, with the session already live", async (t) => {

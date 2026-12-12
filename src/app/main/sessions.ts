@@ -63,6 +63,11 @@ export interface SessionEvents {
 	buildStarted?(owner: number, project: string, build: string): void;
 	/** A Build session's process ended and isn't being relaunched, so the Build is paused. Sent for a closed session too. */
 	buildEnded?(owner: number, project: string, build: string): void;
+	/**
+	 * A Build session's process exited on its own while its session was still current: not by close,
+	 * Stop, a switch, a window closing or quit. Sent after buildEnded; main decides whether to notify.
+	 */
+	buildStopped?(owner: number, project: string, build: string): void;
 	/** The user sent a line to a Build session: an answer, if the Build was waiting for one. */
 	buildInput?(owner: number, project: string, build: string): void;
 	/** Removing a thread's scratch worktree failed. It isn't tried again until the project is next opened. */
@@ -777,6 +782,7 @@ export class Sessions {
 				exited();
 				if (current()) events.exit(session.owner, session.id, exitCode, signal);
 				this.#buildEnded(session);
+				if (current()) this.#buildStopped(session);
 				this.#removeScratch(session);
 			});
 		});
@@ -828,6 +834,15 @@ export class Sessions {
 			if (this.#removals.get(session.id) === removal) this.#removals.delete(session.id);
 		});
 		this.#removals.set(session.id, removal);
+	}
+
+	#buildStopped(session: Session): void {
+		if (!session.build) return;
+		try {
+			this.#options.events.buildStopped?.(session.owner, session.project, session.build.id);
+		} catch {
+			// Notifying is main's job; a failure there changes nothing here.
+		}
 	}
 
 	#buildEnded(session: Session): void {

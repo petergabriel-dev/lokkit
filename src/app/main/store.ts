@@ -11,6 +11,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { carryOver, checkPlan, type PlanTask } from "./plans.ts";
+import type { NotifyKind } from "./notify.ts";
 import { isMcpAllowlist, MAX_MCP_ALLOWLIST, type BuildView } from "./policy.ts";
 
 /** state.json's version. Version 1 (M3) had no Builds; it's read as version 2 and written back as 2. */
@@ -177,6 +178,11 @@ export class StoreError extends Error {
 export interface StoreOptions {
 	/** Called after every change, with the project path. */
 	onChange?(project: string): void;
+	/**
+	 * A Build event the store sees first: a revision saved for its waiting plan change. Called after
+	 * the write; a throw is caught here and never reaches the caller (notify.ts).
+	 */
+	onBuildEvent?(project: string, build: string, kind: NotifyKind): void;
 	now?(): Date;
 }
 
@@ -254,6 +260,7 @@ export class Store {
 		state.plans.push(plan);
 		if (waiting?.planChange) waiting.planChange.revision = id;
 		this.#write(project, state);
+		if (waiting) this.#buildEvent(project, waiting.id, "revision");
 		return { plan, saved: true };
 	}
 
@@ -749,6 +756,14 @@ export class Store {
 			throw new StoreError(`Lokkit can't save this project's state (${code(error)}).`);
 		}
 		this.#options.onChange?.(project);
+	}
+
+	#buildEvent(project: string, build: string, kind: NotifyKind): void {
+		try {
+			this.#options.onBuildEvent?.(project, build, kind);
+		} catch (error) {
+			console.error(`lokkit: a Build event failed: ${error instanceof Error ? error.message : String(error)}`);
+		}
 	}
 }
 

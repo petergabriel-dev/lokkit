@@ -1298,3 +1298,63 @@ test("a failed rebuild aborts the merge", async (t) => {
 	assert.deepEqual(await fx.checkout(), before, "HEAD, index and files as they were, and no merge in progress");
 	assert.equal(fx.store.snapshot(project).builds.find((x) => x.id === b.build.id)!.status, "active", "the Build is still there to fix or discard");
 });
+
+// ── Notifications (ADR-0019): each event once, from its seam, after the write ──
+
+test("notify: needs you, ready to review and a plan change each post one event after the store write; refusals and repeats post none", async (t) => {
+	const fx = await fixture(t);
+	const events: string[] = [];
+	const builds = new Builds({ store: fx.store, git: fx.git, env: fx.env, root: fx.root, temps: [], onBuildEvent: (project, build, kind) => {
+		assert.equal(project, fx.project);
+		const record = fx.store.snapshot(project).builds.find((b) => b.id === build)!;
+		// The write came first: the event reads what it reports.
+		events.push(`${kind} ${kind === "needsUser" ? record.needsUser?.reason : kind === "planChange" ? record.planChange?.reason : fx.store.tracker(project, build).ready}`);
+	} });
+	const started = await builds.start(fx.project, fx.saved.id);
+	assert.ok(started.ok);
+	const { build } = started;
+	const [first, second] = fx.store.tracker(fx.project, build.id).tasks;
+	assert.deepEqual(events, [], "starting posts nothing");
+
+	await refused(Promise.resolve(builds.needsUser(fx.project, build.id, "")), /A reason is one line/);
+	assert.ok(builds.needsUser(fx.project, build.id, "Which socket?").ok);
+	assert.deepEqual(events, ["needsUser Which socket?"]);
+
+	assert.ok((await builds.taskDone(fx.project, build.id, first!.id)).ok);
+	const againFirst = await builds.taskDone(fx.project, build.id, first!.id);
+	assert.ok(againFirst.ok && againFirst.repeated);
+	assert.equal(events.length, 1, "a task that isn't the last posts nothing, nor does a repeat");
+	assert.ok((await builds.taskDone(fx.project, build.id, second!.id)).ok);
+	assert.deepEqual(events.slice(1), ["ready true"]);
+	const againSecond = await builds.taskDone(fx.project, build.id, second!.id);
+	assert.ok(againSecond.ok && againSecond.repeated);
+	assert.equal(events.length, 2, "a repeated last signal posts nothing");
+
+	// changes_done that leaves nothing open: ready to review again.
+	fx.store.setPendingChange(fx.project, build.id, "Rename it.");
+	assert.ok((await builds.changesDone(fx.project, build.id, "Renamed")).ok);
+	assert.deepEqual(events.slice(2), ["ready true"]);
+
+	const proposed = await builds.proposePlanChange(fx.project, build.id, "The plan is wrong.", "Fix it.");
+	assert.ok(proposed.ok);
+	await refused(builds.proposePlanChange(fx.project, build.id, "Again.", "Again."), new RegExp(PLAN_CHANGE_WAITING));
+	await refused(builds.changesDone(fx.project, build.id), new RegExp(PLAN_CHANGE_WAITING));
+	assert.deepEqual(events.slice(3), ["planChange The plan is wrong."]);
+});
+
+test("notify: a throwing event hook is logged and never fails or changes the Build", async (t) => {
+	const fx = await fixture(t);
+	const errors: string[] = [];
+	t.mock.method(console, "error", (text: string) => errors.push(text));
+	const builds = new Builds({ store: fx.store, git: fx.git, env: fx.env, root: fx.root, temps: [], onBuildEvent: () => { throw new Error("no banner"); } });
+	const started = await builds.start(fx.project, fx.saved.id);
+	assert.ok(started.ok);
+	const { build } = started;
+	const [first, second] = fx.store.tracker(fx.project, build.id).tasks;
+	assert.ok(builds.needsUser(fx.project, build.id, "Which?").ok);
+	assert.ok((await builds.taskDone(fx.project, build.id, first!.id)).ok);
+	const last = await builds.taskDone(fx.project, build.id, second!.id);
+	assert.ok(last.ok && last.ready);
+	assert.equal(fx.store.snapshot(fx.project).builds[0]!.ticks.length, 2);
+	assert.equal(errors.filter((e) => /a Build event failed: no banner/.test(e)).length, 2);
+});

@@ -3,7 +3,7 @@
 // so Lokkit opens no TCP or UDP listener (invariant 7). Every window's renderer is sandboxed, can't
 // navigate or open windows, and gets no permissions. Every IPC message is checked: it must come from
 // the app's own page, carry a valid payload, and touch only its own window's sessions (invariant 10).
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { existsSync } from "node:fs";
 import inspector from "node:inspector";
 import { homedir } from "node:os";
@@ -26,10 +26,12 @@ import { Builds } from "./builds.ts";
 import { Channel } from "./channel.ts";
 import { Git } from "./git.ts";
 import { diffPlans } from "./plans.ts";
+import { notificationBody, Notifier, type NotifyKind } from "./notify.ts";
 import { Scratches } from "./scratch.ts";
 import { Sessions, type TokenSession } from "./sessions.ts";
 import { buildViews, Store, StoreError, type Orphan } from "./store.ts";
 import { callTool } from "./tools.ts";
+import { buildState } from "../renderer/labels.ts";
 
 const PRELOAD = join(import.meta.dirname, "../preload/preload.cjs");
 const INDEX = join(import.meta.dirname, "../renderer/index.html");
@@ -98,6 +100,8 @@ const sessions = new Sessions({
 		buildEnded: (_owner, project) => pushState(project),
 		// Likewise when its process starts, so it reads "Building", not "Paused", straight away (row 64).
 		buildStarted: (_owner, project) => pushState(project),
+		// The process exited on its own, not by close, Stop, a switch or quit: "stopped", if the Build now reads paused.
+		buildStopped: (_owner, project, build) => notifyBuild(project, build, "stopped"),
 		// The user answered a Build that was waiting for them. The store writes only if a marker was set.
 		buildInput: (_owner, project, build) => void builds.userReplied(project, build),
 		// ponytail: logged only, like a failed thread save; the next open of the project sweeps it.
@@ -115,7 +119,7 @@ const sessions = new Sessions({
 // Saved plans, threads and notes. Only this process writes them; agents reach them only through the
 // MCP tools, each acting for the session its token was issued to (invariant 1). Every change is
 // pushed to the windows showing that project: one message, no polling.
-const store = new Store(join(USER_DATA, "projects"), { onChange: pushState });
+const store = new Store(join(USER_DATA, "projects"), { onChange: pushState, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
 
 function pushState(project: string): void {
 	for (const state of windows.values()) if (state.project?.path === project) send(state.id, "state:changed", projectState(project));
@@ -124,7 +128,56 @@ function pushState(project: string): void {
 // Builds: worktrees, commits at the agents' done signals, review and merge. Agents reach only the
 // done signals, through their tools. Starting, merging and discarding go through `actions`, each
 // behind a native confirmation in this process (invariants 1 and 10).
-const builds = new Builds({ store, git, env: process.env, root: WORKTREES });
+const builds = new Builds({ store, git, env: process.env, root: WORKTREES, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
+
+// Notifications from Lokkit's own Build state (ADR-0019): a banner while no Lokkit window is focused,
+// an informational bounce, and a badge (best effort: macOS shows it only with notification permission).
+// Shown notifications are held until clicked or closed, so their click handler isn't collected.
+const shown = new Set<Notification>();
+const notifier = new Notifier({
+	focused: () => BrowserWindow.getFocusedWindow() !== null,
+	show: (title, body, onClick) => {
+		if (!Notification.isSupported()) return;
+		const note = new Notification({ title, body });
+		note.on("click", () => {
+			shown.delete(note);
+			onClick();
+		});
+		note.on("close", () => shown.delete(note));
+		shown.add(note);
+		note.show();
+	},
+	bounce: () => void app.dock?.bounce("informational"),
+	badge: (count) => void app.setBadgeCount(count),
+});
+
+/**
+ * One Build event, posted after the write or exit that caused it. Only for a project open in a window,
+ * and "stopped" only when the Build now reads paused. It never throws back into its caller.
+ */
+function notifyBuild(project: string, buildId: string, kind: NotifyKind): void {
+	setImmediate(() => {
+		try {
+			if (![...windows.values()].some((w) => w.project?.path === project)) return;
+			const state = store.snapshot(project);
+			const build = buildViews(state).find((b) => b.id === buildId);
+			if (!build || (kind === "stopped" && buildState(build, false) !== "paused")) return;
+			const title = state.plans.find((p) => p.id === build.plan)?.title ?? "Untitled plan";
+			notifier.post(notificationBody(basename(project), title, kind), () => showProject(project));
+		} catch (error) {
+			console.error(`lokkit: couldn't notify: ${errorText(error)}`);
+		}
+	});
+}
+
+/** A notification's click: only shows and focuses the project's window, or the first window. */
+function showProject(project: string): void {
+	const win = [...windows.values()].find((w) => w.project?.path === project)?.win ?? BrowserWindow.getAllWindows()[0];
+	if (!win || win.isDestroyed()) return;
+	if (win.isMinimized()) win.restore();
+	win.show();
+	win.focus();
+}
 const actions = new BuildActions({ store, builds, sessions, git, confirm });
 
 /** A native dialog on the owner's window. True only when the user picks the confirm button. */
@@ -592,6 +645,9 @@ function start(): void {
 			if (BrowserWindow.getAllWindows().length === 0) createWindow();
 		});
 	});
+
+	// Focusing any Lokkit window clears the badge.
+	app.on("browser-window-focus", () => notifier.focus());
 
 	app.on("accessibility-support-changed", (_event, enabled) => {
 		for (const id of windows.keys()) send(id, "app:accessibility", enabled);

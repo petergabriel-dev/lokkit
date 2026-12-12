@@ -26,6 +26,7 @@ import { check as checkDocs, DocsWriteError, rebuildIndex, update as updateDocs,
 import { DECISIONS_DIR, DECISIONS_INDEX, DOCS_DIR } from "../../docs/format.ts";
 import { GitError, type BuildTree, type Git } from "./git.ts";
 import { BUILD_ID, checkWorktree, childEnv, pickBin, type Cli, type StoreResult } from "./policy.ts";
+import type { NotifyKind } from "./notify.ts";
 import type { PlanTask } from "./plans.ts";
 import { MAX_SUMMARY, PLAN_CHANGE_WAITING, projectKey, type BuildRecord, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
@@ -46,6 +47,12 @@ export interface BuildsOptions {
 	setupTimeoutMs?: number;
 	/** For tests only: REVIEW_DIFF_CAP. */
 	reviewDiffCap?: number;
+	/**
+	 * A Build's own state changed in a way the user may want to know about (notify.ts): it needs them,
+	 * it's ready to review, or it proposes a plan change. Called after the store write; a throw is
+	 * caught here and never reaches the Build.
+	 */
+	onBuildEvent?(project: string, build: string, kind: NotifyKind): void;
 }
 
 /** What the Approve confirmation shows. Reading it changes nothing. */
@@ -449,6 +456,7 @@ export class Builds {
 				const { commit, left } = await git.commitAll(tree, message(next.title, `Task ${next.id}`, summary, [["Lokkit-Build", build.id], ["Lokkit-Task", next.id]]));
 				store.tick(project, build.id, next.id, commit);
 				store.clearNeedsUser(project, build.id);
+				if (store.tracker(project, build.id).ready) this.#event(project, build.id, "ready");
 				return result({ commit }, false, left);
 			} catch (error) {
 				return refusal(error);
@@ -482,6 +490,7 @@ export class Builds {
 				}
 				store.clearPendingChange(project, build.id);
 				store.clearNeedsUser(project, build.id);
+				if (store.tracker(project, build.id).ready) this.#event(project, build.id, "ready");
 				return {
 					ok: true, committed: commit !== undefined, ...(commit ? { commit } : {}), left,
 					message: commit ? "Committed your changes. Tell the user the Build is ready for review in Lokkit." : "Nothing had changed, so there's no new commit. Tell the user the Build is ready for review in Lokkit.",
@@ -495,7 +504,9 @@ export class Builds {
 	/** The agent stopped and waits for the user, with its reason in one line. */
 	needsUser(project: string, buildId: string, reason: string): StoreResult<{ build: BuildRecord }> {
 		try {
-			return { ok: true, build: this.#o.store.setNeedsUser(project, buildId, reason) };
+			const build = this.#o.store.setNeedsUser(project, buildId, reason);
+			this.#event(project, build.id, "needsUser");
+			return { ok: true, build };
 		} catch (error) {
 			return refusal(error);
 		}
@@ -520,7 +531,9 @@ export class Builds {
 	proposePlanChange(project: string, buildId: string, reason: string, proposal: string): Promise<StoreResult<{ build: BuildRecord }>> {
 		return this.#serial(project, buildId, async () => {
 			try {
-				return { ok: true, build: this.#o.store.setPlanChange(project, buildId, reason, proposal) };
+				const build = this.#o.store.setPlanChange(project, buildId, reason, proposal);
+				this.#event(project, build.id, "planChange");
+				return { ok: true, build };
 			} catch (error) {
 				return refusal(error);
 			}
@@ -590,6 +603,15 @@ export class Builds {
 	}
 
 	/** One piece of work at a time per Build, in the order asked. */
+	/** After the store write, so a failure here never changes the Build. */
+	#event(project: string, build: string, kind: NotifyKind): void {
+		try {
+			this.#o.onBuildEvent?.(project, build, kind);
+		} catch (error) {
+			console.error(`lokkit: a Build event failed: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+
 	#serial<T>(project: string, buildId: string, work: () => Promise<T>): Promise<T> {
 		const key = `${project}\0${buildId}`;
 		const run = (this.#chains.get(key) ?? Promise.resolve()).then(work, work);

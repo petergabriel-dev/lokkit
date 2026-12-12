@@ -848,3 +848,35 @@ test("a done signal is refused while a plan change waits", (t) => {
 	store.discardBuild(project, build.id);
 	assert.equal(store.snapshot(project).builds[0]!.planChange, undefined, "a discarded Build keeps no waiting change");
 });
+
+test("notify: a revision saved for a waiting plan change posts one event after its write, and a failing hook doesn't fail the save", (t) => {
+	const fx = changing(t);
+	const events: string[] = [];
+	const store = new Store(fx.root, { onBuildEvent: (project, build, kind) => events.push(`${project === fx.project} ${build} ${kind}`), now: () => new Date("2026-12-10T12:00:00Z") });
+	// A plan with no change waiting for it is no Build event.
+	store.savePlan(fx.project, B, tasksPlan("Elsewhere", TWO));
+	assert.deepEqual(events, []);
+	const revision = store.savePlan(fx.project, A, tasksPlan("Plan", ONE, TWO, "- [ ] three, with the new API"), fx.saved.id);
+	assert.ok(revision.saved);
+	assert.deepEqual(events, [`true ${fx.build.id} revision`]);
+	assert.equal(store.snapshot(fx.project).builds[0]!.planChange!.revision, revision.plan.id, "written before the event");
+	// The same text again saves nothing, so no event.
+	store.savePlan(fx.project, A, tasksPlan("Plan", ONE, TWO, "- [ ] three, with the new API"), fx.saved.id);
+	assert.equal(events.length, 1);
+
+	const errors: string[] = [];
+	t.mock.method(console, "error", (text: string) => errors.push(text));
+	const throwing = new Store(fx.root, { onBuildEvent: () => { throw new Error("no banner"); } });
+	const again = throwing.savePlan(fx.project, A, tasksPlan("Plan", ONE, TWO, "- [ ] three, again"), revision.plan.id);
+	assert.ok(again.saved);
+	assert.equal(throwing.snapshot(fx.project).builds[0]!.planChange!.revision, again.plan.id);
+	assert.match(errors[0]!, /a Build event failed: no banner/);
+});
+
+test("notify: no revision event without a waiting plan change", (t) => {
+	const fx = changing(t, { propose: false });
+	const events: string[] = [];
+	const store = new Store(fx.root, { onBuildEvent: (_p, _b, kind) => events.push(kind) });
+	store.savePlan(fx.project, A, tasksPlan("Plan", ONE, TWO, "- [ ] four"), fx.saved.id);
+	assert.deepEqual(events, []);
+});
