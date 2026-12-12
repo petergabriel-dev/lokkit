@@ -1,6 +1,6 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { BuildView, Cli, Mode } from "../main/policy.ts";
 import { buildState, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
 
@@ -81,6 +81,12 @@ function theme(element: Element): ITheme {
 		[`bright${name[0]!.toUpperCase()}${name.slice(1)}`, read(`bright-${name}`)],
 	]));
 	return { ...palette, background, foreground: read("fg"), cursor: read("cursor"), cursorAccent: background, selectionBackground: read("selection") };
+}
+
+/** Error text with a break after each "/", so a long path wraps there rather than mid-word. React text only (invariant 10). */
+function PathText({ text }: { text: string }) {
+	const parts = text.split("/");
+	return <>{parts.map((part, i) => <Fragment key={i}>{part}{i < parts.length - 1 && <>/<wbr /></>}</Fragment>)}</>;
 }
 
 /** What a panel shows of its thread's Build. */
@@ -304,27 +310,27 @@ export function SessionPanel({ session, label: name, active, screenReader, onSwi
 	return (
 		<main className="panel" data-mode={session.mode} id={`panel-${session.key}`} hidden={!active} aria-label={name}>
 			<div className="panel-header">
-				{/* The CLI, mode and limits shrink; the progress and state never do (row 51). */}
-				<span className="panel-title">
-					<span className="panel-what">{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span> · {MODE_LIMITS[session.mode]}</span>
+				{/* The CLI, mode and limits shrink; the progress, state and buttons never do, and wrap to a second line when they don't fit (row 51, MF11). */}
+				<span className="panel-what">{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span> · {MODE_LIMITS[session.mode]}</span>
+				<span className="panel-state">
 					{build && <span className="panel-progress">{` · ${build.done}/${build.total}`}</span>}
 					<span className="panel-status" aria-live="polite">{status && ` · ${status}`}</span>
+					{build && onReview && <button type="button" className="button button-small" disabled={starting} onClick={() => onReview(build.id)}>Review</button>}
+					{build && onStop && (
+						// Once the session has ended, the Build is already paused: closing it shows Resume.
+						<button type="button" className="button button-small" disabled={starting} onClick={() => onStop(session.key)}>
+							{session.status === "exited" || session.status === "error" ? "Close" : "Stop Build"}
+						</button>
+					)}
+					{/* canSwitchToPlan in policy.ts: Codex ignores a new prompt on resume (row B). */}
+					{session.cli === "claude" && session.mode === "discuss" && (
+						<button type="button" className="button button-small" aria-keyshortcuts="Meta+Shift+P"
+							disabled={!session.id || session.status === "starting" || switching || session.status === "error"}
+							aria-busy={switching} onClick={() => onSwitchToPlan(session.key)}>
+							{switching ? "Switching…" : "Switch to Plan"}
+						</button>
+					)}
 				</span>
-				{build && onReview && <button type="button" className="button button-small" disabled={starting} onClick={() => onReview(build.id)}>Review</button>}
-				{build && onStop && (
-					// Once the session has ended, the Build is already paused: closing it shows Resume.
-					<button type="button" className="button button-small" disabled={starting} onClick={() => onStop(session.key)}>
-						{session.status === "exited" || session.status === "error" ? "Close" : "Stop Build"}
-					</button>
-				)}
-				{/* canSwitchToPlan in policy.ts: Codex ignores a new prompt on resume (row B). */}
-				{session.cli === "claude" && session.mode === "discuss" && (
-					<button type="button" className="button button-small" aria-keyshortcuts="Meta+Shift+P"
-						disabled={!session.id || session.status === "starting" || switching || session.status === "error"}
-						aria-busy={switching} onClick={() => onSwitchToPlan(session.key)}>
-						{switching ? "Switching…" : "Switch to Plan"}
-					</button>
-				)}
 			</div>
 			{warn && (
 				<div className="panel-warning" role="status">
@@ -334,7 +340,7 @@ export function SessionPanel({ session, label: name, active, screenReader, onSwi
 				</div>
 			)}
 			{build && <BuildLines build={build} actions={planActions} />}
-			{session.status === "error" && <p className="panel-error" role="alert">{session.error}</p>}
+			{session.status === "error" && <p className="panel-error" role="alert">{session.error && <PathText text={session.error} />}</p>}
 			<div className="terminal-wrap" hidden={session.status === "error"}>
 				<div className="terminal" ref={mount} />
 			</div>
@@ -373,8 +379,8 @@ export function PastThreadPanel({ thread, label: name, busy, error, onResume, bu
 	return (
 		<main className="panel" data-mode={thread.mode} aria-label={name}>
 			<div className="panel-header">
-				<span className="panel-title">
-					<span className="panel-what">{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span> · {MODE_LIMITS[thread.mode]}</span>
+				<span className="panel-what">{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span> · {MODE_LIMITS[thread.mode]}</span>
+				<span className="panel-state">
 					{build && <span className="panel-progress">{` · ${build.done}/${build.total}`}</span>}
 					<span className="panel-status" aria-live="polite"> · {busy ? "resuming…" : build ? buildState(build, false) : "ended"}</span>
 				</span>
@@ -412,7 +418,7 @@ export function PastThreadPanel({ thread, label: name, busy, error, onResume, bu
 							: "This thread can't be resumed. Its plans and notes are still here."}
 					</p>
 				)}
-				{error && <p className="error" role="alert">{error}</p>}
+				{error && <p className="error" role="alert"><PathText text={error} /></p>}
 			</div>
 		</main>
 	);

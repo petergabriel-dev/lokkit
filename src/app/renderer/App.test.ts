@@ -36,3 +36,10 @@ test("every thread row shows its mode in words, titled rows too", () => {
 	const list = read("./ThreadList.tsx");
 	assert.ok(list.includes('{thread.title ?? CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span>'));
 });
+
+test("both panel errors break long paths after a slash, as React text, and the terminal keeps a 4.5 contrast floor", () => {
+	assert.ok(panel.includes("{i < parts.length - 1 && <>/<wbr /></>}"), "PathText puts a <wbr /> after each slash");
+	assert.ok(panel.includes('<p className="panel-error" role="alert">{session.error && <PathText text={session.error} />}</p>'), "the session's error");
+	assert.ok(panel.includes('<p className="error" role="alert"><PathText text={error} /></p>'), "PastThreadPanel's error");
+	assert.ok(panel.includes("minimumContrastRatio: 4.5,"));
+});

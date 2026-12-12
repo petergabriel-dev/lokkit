@@ -250,14 +250,6 @@ body {
 	white-space: nowrap;
 }
 
-/* Every row's mode, titled rows too: a chip, in words (Signal). */
-.thread .mode-word {
-	padding: 0 var(--space-1);
-	font-size: var(--text-xs);
-	background: var(--mode-tint);
-	border-radius: var(--radius-2);
-}
-
 .thread-status,
 .thread-counts {
 	color: var(--color-text-muted);
@@ -534,6 +526,9 @@ body {
 
 .panel {
 	--mode-color: var(--color-mode-discuss);
+	--mode-tint: var(--color-mode-discuss-tint);
+	/* Signal: the terminal cursor takes the panel's mode colour; theme() reads it from the terminal's element. */
+	--color-terminal-cursor: var(--mode-color);
 	display: flex;
 	flex: 1;
 	flex-direction: column;
@@ -542,23 +537,45 @@ body {
 
 .panel[data-mode="plan"] {
 	--mode-color: var(--color-mode-plan);
+	--mode-tint: var(--color-mode-plan-tint);
 }
 
 .panel[data-mode="build"] {
 	--mode-color: var(--color-mode-build);
+	--mode-tint: var(--color-mode-build-tint);
 }
 
+/* A band in the mode's tint. Two groups: what runs (shrinks, with an ellipsis), then its state and buttons,
+   which never shrink and wrap to a second line when the centre is narrow (MF11). */
 .panel-header {
 	box-sizing: border-box;
 	display: flex;
 	flex: none;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: var(--space-2);
-	height: var(--size-header);
-	padding: 0 var(--space-3);
-	background: var(--color-surface);
+	gap: var(--space-1) var(--space-2);
+	min-height: var(--size-header);
+	padding: var(--space-1) var(--space-3);
+	background: var(--mode-tint);
 	border-bottom: 1px solid var(--color-border);
-	border-left: 3px solid var(--mode-color);
+	transition: background-color var(--duration-fade) var(--ease-out);
+}
+
+.panel-header > .panel-what {
+	flex: 1 1 12ch;
+	min-width: 12ch;
+	white-space: nowrap;
+}
+
+/* Never wider than the header, so its own buttons wrap before anything scrolls sideways. */
+.panel-state {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1) var(--space-2);
+	max-width: 100%;
+	margin-left: auto;
 }
 
 .panel-title {
@@ -581,9 +598,14 @@ body {
 	white-space: pre;
 }
 
+/* The mode, always in words: a chip, in rows and in the header (Signal). */
 .mode-word {
-	color: var(--mode-color);
+	padding: 0 var(--space-1);
+	font-size: var(--text-xs);
 	font-weight: 600;
+	color: var(--mode-color);
+	background: var(--mode-tint);
+	border-radius: var(--radius-2);
 }
 
 .panel-status {
@@ -595,7 +617,6 @@ body {
 	padding: var(--space-2) var(--space-3);
 	background: var(--color-warning-bg);
 	color: var(--color-warning-text);
-	animation: fade-in var(--duration-fade) var(--ease-out);
 }
 
 /* A plan change's line, where "Needs you" goes: its text and buttons wrap at any width. */
@@ -624,8 +645,8 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.panel-warning {
-		animation: none;
+	.panel-header {
+		transition: none;
 	}
 }
 
@@ -635,11 +656,12 @@ body {
 	}
 }
 
+/* A long path breaks after a "/" (PathText's <wbr />), not mid-word. */
 .panel-error {
 	margin: 0;
 	padding: var(--space-3);
 	color: var(--color-danger-text);
-	overflow-wrap: anywhere;
+	overflow-wrap: break-word;
 }
 
 /* PastThreadPanel: what the thread was, and Resume, centred below the header. */
@@ -660,6 +682,7 @@ body {
 }
 
 .past-title {
+	font-size: var(--text-md);
 	font-weight: 600;
 }
 
