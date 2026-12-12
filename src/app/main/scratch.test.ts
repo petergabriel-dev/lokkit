@@ -206,9 +206,50 @@ test("sweep never removes a Build worktree", async (t) => {
 	assert.deepEqual(await fx.worktrees(), [build]);
 });
 
+test("row 68: the empty staging folder is gone after a ready preparation and after sweep", async (t) => {
+	const fx = await fixture(t);
+	const staging = join(fx.root, fx.key, "staging");
+	assert.equal((await fx.ready()).status, "ready");
+	assert.ok(!existsSync(staging), "removed after a ready preparation");
+	assert.ok(existsSync(join(fx.root, fx.key)), "the project's folder stays");
+
+	// A staging worktree left by a crash: sweep removes it through git, then the empty folder.
+	await fx.raw(fx.project, "worktree", "add", "-q", "--detach", join(staging, `s-${OTHER}`));
+	assert.deepEqual((await fx.scratches.sweep(fx.project, [THREAD])).failed, []);
+	assert.ok(!existsSync(staging), "removed after sweep");
+	// Sweeping again, with no staging folder, is no error.
+	assert.deepEqual(await fx.scratches.sweep(fx.project, [THREAD]), { removed: [], failed: [] });
+});
+
+test("row 68: staging stays while another preparation runs, and a staging folder holding a file is kept", async (t) => {
+	// Each preparation's setup waits for its own go file.
+	const fx = await fixture(t, { setup: 'while [ ! -f "$HOME/go-$(basename "$PWD")" ]; do sleep 0.05; done' });
+	const staging = join(fx.root, fx.key, "staging");
+	assert.deepEqual(fx.scratches.request(fx.project, THREAD), { status: "preparing" });
+	assert.deepEqual(fx.scratches.request(fx.project, OTHER), { status: "preparing" });
+	writeFileSync(join(fx.home, `go-s-${THREAD}`), "");
+	await fx.scratches.settled(fx.project, THREAD);
+	assert.equal(fx.scratches.request(fx.project, THREAD).status, "ready");
+	assert.ok(existsSync(staging), "kept while the other preparation runs");
+	writeFileSync(join(fx.home, `go-s-${OTHER}`), "");
+	await fx.scratches.settled(fx.project, OTHER);
+	assert.ok(!existsSync(staging), "removed once none runs");
+
+	// Something in staging that isn't Lokkit's: the plain rmdir leaves it, with no error.
+	mkdirSync(staging);
+	writeFileSync(join(staging, "keep.txt"), "mine\n");
+	writeFileSync(join(fx.home, `go-s-${THIRD}`), "");
+	assert.equal((await fx.ready(THIRD)).status, "ready");
+	assert.equal(readFileSync(join(staging, "keep.txt"), "utf8"), "mine\n");
+});
+
 test("scratch.ts removes only through git and imports no Electron", () => {
 	const source = readFileSync(join(fileURLToPath(new URL(".", import.meta.url)), "scratch.ts"), "utf8");
 	assert.ok(!/from "electron"/.test(source));
-	assert.ok(!/\brm\(|rmSync|rmdir|unlink|recursive:\s*true\s*,\s*force/.test(source), "no deleting files directly");
+	assert.ok(!/\brm\(|rmSync|rmdirSync|unlink|recursive:\s*true\s*,\s*force/.test(source), "no deleting files directly");
+	// Row 68: only a plain rmdir of an empty folder, with no options object.
+	const calls = source.split("\n").filter((line) => /\brmdir\(/.test(line));
+	assert.equal(calls.length, 1, calls.join("\n"));
+	for (const line of calls) assert.doesNotMatch(line.split(".catch(")[0]!, /\{|recursive/, line);
 	assert.ok(!/child_process/.test(source), "git and the setup command run elsewhere");
 });

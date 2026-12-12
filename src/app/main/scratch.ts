@@ -10,7 +10,7 @@
 // - removal goes only through `git worktree remove`, never a recursive delete, and never touches a
 //   Build's worktree.
 // State is per thread and lives only in this process's memory; leftovers are found from git's list.
-import { lstat, mkdir } from "node:fs/promises";
+import { lstat, mkdir, rmdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { runSetup, SETUP_TIMEOUT_MS, type SetupResult } from "./builds.ts";
 import type { Git } from "./git.ts";
@@ -75,7 +75,7 @@ export class Scratches {
 		preparing.job = this.#prepare(project, thread, preparing, old).then(
 			(ready) => void (preparing.removed ? this.#entries.delete(id) : this.#entries.set(id, ready)),
 			(error: unknown) => void (preparing.removed ? this.#entries.delete(id) : this.#entries.set(id, { state: "failed", error: message(error) })),
-		);
+		).then(() => this.#tidyStaging(project));
 		this.#entries.set(id, preparing);
 		return { status: "preparing" };
 	}
@@ -129,7 +129,18 @@ export class Scratches {
 				failed.push({ path, error: message(error) });
 			}
 		}
+		await this.#tidyStaging(project);
 		return { removed, failed };
+	}
+
+	/**
+	 * Removes the project's staging folder once no preparation for the project runs (row 68). A plain
+	 * rmdir, never a recursive delete: a folder that holds anything, or is gone, is left as it is. Its
+	 * errors are dropped, since a leftover empty folder harms nothing and must not fail a preparation.
+	 */
+	async #tidyStaging(project: string): Promise<void> {
+		for (const [id, entry] of this.#entries) if (id.startsWith(`${project}\0`) && entry.state === "preparing") return;
+		await rmdir(join(this.#o.root, projectKey(project), "staging")).catch(() => {});
 	}
 
 	async #prepare(project: string, thread: string, me: { removed: boolean }, old: string | undefined): Promise<Entry> {
