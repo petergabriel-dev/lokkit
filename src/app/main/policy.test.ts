@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -12,7 +12,7 @@ import {
 	excludesCommands, hasContent, MAX_THREAD_TITLE, parsePlanId, parseRename, parseResize, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
 	tomlKey, windowOptions, type Cli, type Form, type LaunchInput, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseRevisionApprove,
-	parseSetupCommand, setupConfirmation,
+	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 } from "./policy.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
 
@@ -334,8 +334,8 @@ test("invariant 3: a Build launch needs its worktree and kick, and Discuss and P
 		}
 	}
 	const prompts = { discuss: "d", plan: "p", combined: "c", build: "b" };
-	for (const cli of CLIS) assert.equal(launchPrompt(prompts, cli, "build"), "b");
-	assert.throws(() => launchPrompt({ discuss: "d", plan: "p", combined: "c" }, "claude", "build"), /no build prompt/);
+	for (const cli of CLIS) assert.equal(launchPrompt(prompts, cli, "build", PLUGIN_DIR, []), "b");
+	assert.throws(() => launchPrompt({ discuss: "d", plan: "p", combined: "c" }, "claude", "build", PLUGIN_DIR, []), /no build prompt/);
 });
 
 // --- Scratch worktrees and the planner's first message (M4b) ----------------------------------------
@@ -565,20 +565,82 @@ test("Codex server names that aren't bare TOML keys fail closed", () => {
 	}
 });
 
-test("argv stays well under the OS limit with the full Plan and combined prompts", () => {
-	for (const extra of [{}, { prompt: COMBINED }]) for (const cli of CLIS) {
-		const { args } = buildLaunch(input(cli, "plan", "resume", extra));
+test("argv stays well under the OS limit with the full Plan and combined prompts and the skill index", () => {
+	const skills = readSkills(PLUGIN_DIR);
+	for (const base of [PLAN, COMBINED]) for (const cli of CLIS) {
+		const prompt = `${base.trimEnd()}\n\n${skillsSection(cli, PLUGIN_DIR, skills)}`;
+		const { args } = buildLaunch(input(cli, "plan", "resume", { prompt }));
 		const bytes = args.reduce((n, a) => n + Buffer.byteLength(a) + 1, 0);
 		assert.ok(bytes < 256 * 1024, `${cli}: ${bytes} bytes`);
 	}
 });
 
+// --- Lokkit's skill index (M5 plan A, ADR-0007) ----------------------------------------------------
+
+test("ADR-0007: Claude and Codex prompts carry their skill section in every mode", () => {
+	const skills = readSkills(PLUGIN_DIR);
+	const prompts = { discuss: DISCUSS, plan: PLAN, combined: COMBINED, build: BUILD };
+	for (const cli of CLIS) for (const mode of [...MODES, "build"] as Mode[]) {
+		const prompt = launchPrompt(prompts, cli, mode, PLUGIN_DIR, skills);
+		assert.ok(prompt.endsWith(skillsSection(cli, PLUGIN_DIR, skills)), `${cli} ${mode}`);
+		assert.ok(prompt.includes("## Lokkit's skills") && prompt.includes("not same-named skills from elsewhere"), `${cli} ${mode}`);
+		assert.ok(prompt.includes("bare name"), `${cli} ${mode}: plan tags use bare names`);
+	}
+	const claude = launchPrompt(prompts, "claude", "discuss", PLUGIN_DIR, skills);
+	assert.ok(claude.includes("`lokkit:<name>`") && claude.includes(join(PLUGIN_DIR, "skills", "<name>", "SKILL.md")));
+});
+
+test("ADR-0007: the Codex index lists all 23 skills by absolute path, and each path exists", () => {
+	const skills = readSkills(PLUGIN_DIR);
+	assert.equal(skills.length, 23);
+	const section = skillsSection("codex", PLUGIN_DIR, skills);
+	const paths = [...section.matchAll(/Path: `([^`]+)`/g)].map((m) => m[1]!);
+	assert.equal(paths.length, 23);
+	for (const [i, path] of paths.entries()) {
+		assert.equal(path, join(PLUGIN_DIR, "skills", skills[i]!.name, "SKILL.md"));
+		assert.ok(isAbsolute(path) && existsSync(path), path);
+		assert.ok(section.includes(`- \`${skills[i]!.name}\`: ${skills[i]!.description}`));
+	}
+});
+
+test("ADR-0007: a bad SKILL.md throws with its path, and a read failure refuses every launch", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "lokkit-skills-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const write = (front: string) => {
+		rmSync(join(dir, "skills"), { recursive: true, force: true });
+		mkdirSync(join(dir, "skills", "good"), { recursive: true });
+		writeFileSync(join(dir, "skills", "good", "SKILL.md"), `---\n${front}\n---\n\nBody.\n`);
+	};
+	write("name: good\ndescription: One line.");
+	assert.deepEqual(readSkills(dir), [{ name: "good", description: "One line." }]);
+	const file = join(dir, "skills", "good", "SKILL.md");
+	for (const front of [
+		"name: other\ndescription: One line.",
+		"description: One line.",
+		"name: good",
+		"name: good\ndescription: |\n  Two\n  lines.",
+		"name: good\ndescription: A \u0007 bell.",
+		"name: good\ndescription: One line.\nallowed-tools: Bash",
+	]) {
+		write(front);
+		assert.throws(() => readSkills(dir), (e: Error) => e.message.startsWith(`${file}: `), front);
+	}
+	rmSync(join(dir, "skills"), { recursive: true, force: true });
+	mkdirSync(join(dir, "skills"));
+	assert.throws(() => readSkills(dir), /no skills/);
+	assert.throws(() => readSkills(join(dir, "missing")), /missing/);
+	const prompts = { discuss: "d", plan: "p", combined: "c", build: "b" };
+	for (const cli of CLIS) for (const mode of [...MODES, "build"] as Mode[]) {
+		assert.throws(() => launchPrompt(prompts, cli, mode, dir, new Error(`${file}: bad`)), (e: Error) => e.message.includes(file), `${cli} ${mode}`);
+	}
+});
+
 test("row B fallback: Codex Discuss carries Discuss then Plan, and only Claude can switch to Plan", () => {
 	const prompts = { discuss: DISCUSS, plan: PLAN, combined: COMBINED };
-	assert.equal(launchPrompt(prompts, "codex", "discuss"), COMBINED);
-	assert.equal(launchPrompt(prompts, "codex", "plan"), PLAN);
-	assert.equal(launchPrompt(prompts, "claude", "discuss"), DISCUSS);
-	assert.equal(launchPrompt(prompts, "claude", "plan"), PLAN);
+	assert.equal(launchPrompt(prompts, "codex", "discuss", PLUGIN_DIR, []), COMBINED);
+	assert.equal(launchPrompt(prompts, "codex", "plan", PLUGIN_DIR, []), PLAN);
+	assert.equal(launchPrompt(prompts, "claude", "discuss", PLUGIN_DIR, []), DISCUSS);
+	assert.equal(launchPrompt(prompts, "claude", "plan", PLUGIN_DIR, []), PLAN);
 	assert.ok(COMBINED.startsWith(DISCUSS.trimEnd()), "Discuss comes first");
 	assert.ok(COMBINED.trimEnd().endsWith(PLAN.trimEnd()), "the whole Plan prompt follows");
 	assert.ok(COMBINED.indexOf("asks you to move to Plan") < COMBINED.indexOf("You are in Lokkit's Plan mode."), "Plan applies only on request");
@@ -797,7 +859,7 @@ test("Plan saves and records through Lokkit's tools; Discuss records notes", () 
 test("the Build prompt is what a Build launch carries, and the planner knows request_build", () => {
 	const prompts = { discuss: DISCUSS, plan: PLAN, combined: COMBINED, build: BUILD };
 	for (const cli of CLIS) {
-		assert.equal(launchPrompt(prompts, cli, "build"), BUILD);
+		assert.equal(launchPrompt(prompts, cli, "build", PLUGIN_DIR, []), BUILD);
 		// The real text passes buildLaunch's prompt checks and stays far under the argv limit.
 		const { args } = buildLaunch(buildInput(cli, "resume", { prompt: BUILD }));
 		assert.ok(args.some((a) => a.includes("You are in Lokkit's Build mode.")));

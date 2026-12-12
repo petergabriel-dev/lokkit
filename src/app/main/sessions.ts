@@ -12,7 +12,7 @@ import { newToken } from "./channel.ts";
 import {
 	BUILD_ID, buildLaunch, canSwitchToPlan, checkEscapes, checkProject, checkWorktree, childEnv, codexHome, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, parseCodexServers,
 	parseVersion, pickBin, UUID,
-	type Cli, type Form, type Kick, type Mode, type PlannerKick, type Prompts, type SessionInfo, type SessionResult, type StartMode, type SystemPaths,
+	type Cli, type Form, type Kick, type Mode, type PlannerKick, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type SystemPaths,
 } from "./policy.ts";
 import { projectKey } from "./store.ts";
 
@@ -93,6 +93,8 @@ export interface SessionOptions {
 	mcp: { command: string; args: readonly string[]; socket: string };
 	/** Lokkit's plugin folder, passed to every Claude launch as --plugin-dir (ADR-0007). */
 	pluginDir: string;
+	/** Lokkit's skills, read once at app start (readSkills), or its error, which refuses every launch. */
+	skills: Skills;
 	/** Where Lokkit keeps Build worktrees (worktreesRoot). Without it no Build session starts. `temps` is for tests only. */
 	worktrees?: { root: string; temps?: readonly string[] };
 	/** Scratch worktrees for Discuss and Plan. Without it their launches carry no scratch path. */
@@ -673,7 +675,7 @@ export class Sessions {
 			cli: session.cli, mode, form,
 			project: session.project,
 			bin: session.bin,
-			prompt: launchPrompt(prompts, session.cli, mode),
+			prompt: launchPrompt(prompts, session.cli, mode, this.#options.pluginDir, this.#options.skills),
 			env,
 			claudeSessionId: session.claudeSessionId,
 			codexThreadId: session.codexThreadId,

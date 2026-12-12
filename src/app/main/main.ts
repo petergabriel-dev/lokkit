@@ -15,7 +15,8 @@ import planTemplate from "../prompts/plan-template.md?raw";
 import planBase from "../prompts/plan.md?raw";
 import {
 	checkProject, combinedPrompt, CONFIRM_BUTTON, confirmOptions, EMPTY_PROJECT_STATE, isAllowedNavigation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseRevisionApprove,
-	parseBuildResume, parseInput, parsePlanId, parseRename, parseResize, parseSessionId, parseSetupCommand, parseStartRequest, planPrompt, windowOptions, worktreesRoot,
+	parseBuildResume, parseInput, parsePlanId, parseRename, parseResize, parseSessionId, parseSetupCommand, parseStartRequest, planPrompt, readSkills, windowOptions, worktreesRoot,
+	type Skills,
 	type ApproveResult, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DocsInitResult, type DiffResult, type DiscardResult, type DismissResult, type MenuCommand, type MergeResult, type OpenProjectResult,
 	type PlanChangeResult, type PlanResult, type ProjectInfo, type ProjectStateView, type ReviewResult, type RevisionResult, type SessionResult, type SetupCommandResult, type StartMode as Mode,
 	type StoreResult, type ThreadResult,
@@ -38,6 +39,14 @@ const RELAY = join(import.meta.dirname, "mcp.js");
 // Lokkit's Claude plugin: its skills (ADR-0007). Run from source until M6, so from out/main/ it's
 // ../../src/app/plugin. ponytail: M6 packaging must ship it unpacked, outside asar, and repoint this.
 const PLUGIN_DIR = join(import.meta.dirname, "../../src/app/plugin");
+// Read once at start. A failure is kept, and refuses every launch with a message naming the file.
+const SKILLS: Skills = (() => {
+	try {
+		return readSkills(PLUGIN_DIR);
+	} catch (error) {
+		return error instanceof Error ? error : new Error(String(error));
+	}
+})();
 const USER_DATA = app.getPath("userData");
 // Lokkit's only listener: a Unix socket in a 0700 folder (invariant 7).
 const SOCKET = join(USER_DATA, "run", "mcp.sock");
@@ -94,6 +103,7 @@ const sessions = new Sessions({
 	},
 	mcp: { command: process.execPath, args: [RELAY], socket: SOCKET },
 	pluginDir: PLUGIN_DIR,
+	skills: SKILLS,
 	worktrees: { root: WORKTREES },
 	scratch: scratches,
 });

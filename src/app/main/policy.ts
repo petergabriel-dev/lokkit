@@ -4,7 +4,7 @@
 //
 // Discuss and Plan since M2; Build since M4a. A Build launch needs a worktree and a first message,
 // and the renderer can't ask for one: parseStartRequest accepts MODES only (invariant 1).
-import { realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, normalize, sep } from "node:path";
@@ -372,11 +372,78 @@ export interface Prompts {
 	build?: string;
 }
 
-/** The prompt a launch carries. Discuss and Plan differ only in this text: both are equally read-only. */
-export function launchPrompt(prompts: Readonly<Prompts>, cli: Cli, mode: Mode): string {
+/**
+ * The prompt a launch carries, with Lokkit's skill index appended (ADR-0007). Discuss and Plan
+ * differ only in this text: both are equally read-only. `skills` is what readSkills returned at app
+ * start, or its error, which refuses every launch.
+ */
+export function launchPrompt(prompts: Readonly<Prompts>, cli: Cli, mode: Mode, pluginDir: string, skills: Skills): string {
 	const prompt = cli === "codex" && mode === "discuss" ? prompts.combined : prompts[mode];
 	if (prompt === undefined) throw new Error(`Lokkit has no ${mode} prompt`);
-	return prompt;
+	if (skills instanceof Error) throw new Error(`Lokkit couldn't read its skills, so it won't start a session: ${skills.message}`);
+	// No skills, no section: readSkills never returns an empty list, so only tests pass one.
+	return skills.length === 0 ? prompt : `${prompt.trimEnd()}\n\n${skillsSection(cli, pluginDir, skills)}`;
+}
+
+export interface Skill {
+	name: string;
+	description: string;
+}
+/** Lokkit's skills as read once at app start, or why they couldn't be read. */
+export type Skills = readonly Skill[] | Error;
+
+const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/**
+ * Lokkit's skills from `<pluginDir>/skills/<name>/SKILL.md` front matter: name and one-line
+ * description. Throws, naming the file, on a name that isn't its folder's, a missing field, a
+ * control character, or `allowed-tools`, which would widen an agent's tools (ADR-0007).
+ */
+export function readSkills(pluginDir: string): Skill[] {
+	const root = join(pluginDir, "skills");
+	const skills = readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort().map((folder) => {
+		const path = join(root, folder, "SKILL.md");
+		const fail = (problem: string) => new Error(`${path}: ${problem}`);
+		const front = /^---\n([\s\S]*?)\n---\n/.exec(readFileSync(path, "utf8"));
+		if (!front) throw fail("no front matter");
+		const fields = new Map<string, string>();
+		for (const line of front[1].split("\n")) {
+			const m = /^([A-Za-z-]+):(.*)$/.exec(line);
+			if (!m) throw fail(`front matter line ${JSON.stringify(line)} isn't one key: value`);
+			fields.set(m[1], m[2].trim());
+		}
+		if (fields.has("allowed-tools")) throw fail("allowed-tools isn't allowed in Lokkit's skills");
+		const name = fields.get("name");
+		const description = fields.get("description");
+		if (!name || !description || description === "|" || description === ">") throw fail("name and a one-line description are required");
+		if (name !== folder || !SKILL_NAME.test(name)) throw fail(`name ${JSON.stringify(name)} must be its folder's name`);
+		if (/[\u0000-\u001F\u007F]/.test(description) || !description.isWellFormed()) throw fail("the description has a control character");
+		return { name, description };
+	});
+	if (skills.length === 0) throw new Error(`${root}: no skills`);
+	return skills;
+}
+
+/** The prompt section that tells each CLI where Lokkit's skills are (ADR-0007). */
+export function skillsSection(cli: Cli, pluginDir: string, skills: readonly Skill[]): string {
+	const path = (name: string) => join(pluginDir, "skills", name, "SKILL.md");
+	const tags = "When a plan tags a task with a skill, it uses the bare name, such as `impeccable`.";
+	if (cli === "claude") {
+		return [
+			"## Lokkit's skills",
+			"",
+			`Lokkit's skills are the \`lokkit:<name>\` skills in your Skill tool. Use them, not same-named skills from elsewhere, such as your own \`~/.claude/skills\`. Without the Skill tool, read the skill's file instead: \`${path("<name>")}\`. ${tags}`,
+			"",
+		].join("\n");
+	}
+	return [
+		"## Lokkit's skills",
+		"",
+		`Lokkit gives you these skills. Before you use one, read its SKILL.md at the path given and follow it. Use these, not same-named skills from elsewhere, such as your own \`~/.codex/skills\`. ${tags}`,
+		"",
+		...skills.map((s) => `- \`${s.name}\`: ${s.description} Path: \`${path(s.name)}\``),
+		"",
+	].join("\n");
 }
 
 /** Switch to Plan relaunches with a new prompt, which only Claude applies on resume (rows A and B). */
