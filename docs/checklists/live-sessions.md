@@ -1693,6 +1693,47 @@ Run from Terminal.app at 14:47–14:52 local, with probe files in `$TMPDIR/m6pro
 - **2b re-run** (after your decision to allow it): the same `UNErrorDomain error 1` for `com.github.Electron`.
 - **After:** both probe worktrees and their branches removed; the fixture lists only its three kept Builds and the two `spike/` worktrees; `git status --short --ignored` printed nothing; `$TMPDIR/m6probe` gone; no probe process. The three npm logs and the two 2e files were deleted from `~/.npm/_logs/` (your decision); no other probe file exists. `~/.codex/rules` is where it was.
 
+### 13.2 The plan saved (2026-12-12)
+
+- **Started** from Terminal.app in the pinned copy (`892a83a`), as in §12.0; File → Open Project… on this repository (System Events keystrokes in the open panel, as §12.0's driving notes say). It opened with M5's threads and plans.
+- **Brief**, pasted into a new Claude Code · Discuss thread (Claude Code 2.1.345, read-only): the M6 scope in eleven items, in the roadmap's order, with the sources to read, §13.1's probe results and findings, and what's out of scope.
+- **Questions and answers** (each the agent's recommendation, taken where no recorded decision covered it; all are "Defaults taken" except where a decision is named):
+  1. **Dock badge:** Electron 45.6.2's own API docs (`electron.d.ts`, `app.setBadgeCount` and `dock.setBadge`) say the badge works only when the app may show notifications; only the bounce needs no permission. The driver read both notes. So the roadmap's "a Dock bounce and badge that need no permission" is wrong for the badge, and it came from the driver's own framing of your decision. Answer: keep the badge as best effort, rely on the informational bounce, and correct the roadmap line (yours to confirm, below).
+  2. **Badge count:** the number of notify events since a Lokkit window last had focus; it clears when any Lokkit window gets focus, and nothing replays at start (your "never replayed at app start").
+  3. **File layout:** no asar archive; only the two decided fuses change.
+  4. **Bundle id:** `dev.lokkit.app` (the other option named a personal account), to revisit with publishing.
+  5. **When the login shell's PATH can't be read:** the existing "No real `claude` found on PATH" message gains one sentence with the reason and the PATH searched; no dialog.
+  6. **Row 37:** a fenced cwd match: on close, also end a process whose parent is launchd, whose cwd is inside the session's own Build or scratch worktree (never the project), and that started after the session's CLI. Traps records what still escapes.
+  7. **Row 38:** one wider check over every user, remote and managed source, the profile read with `plutil`; it also refuses a managed `sandbox.enabled: false` or `allowUnsandboxedCommands: true`, and a merged `allowWrite`, in every mode. The agent found no sandbox keys or managed files on this Mac.
+  8. **Plan change:** notifies twice, when the Build proposes and when the planner's revision waits for approval.
+  9. **Notification text:** project folder, plan title (cut to 80 characters) and fixed state words; never the agent's reason.
+  10. **M5F1:** a Build row's progress and state move to its second line; only the title is ever cut.
+  - Settled by the agent from evidence, not asked: M6P1 closed by a `denyWrite` of `~/.npm/_logs` in every Claude mode with no npm variables (npm 11.11.1 ran normally with the folder unwritable); the cap checked again just before the worktree; arm64 only, Electron from the cached zip, artifacts in `dist/`; the CLI built with the TypeScript already installed.
+- **Prompts:** two network prompts for `registry.npmjs.org` in Discuss (the agent's `npm view` lookups), each answered No. No Bash or Read prompt.
+- **Finding, M6P1 again:** the Discuss agent's three npm commands (`npm config get prefix` with the project as cwd, and two `npm view` calls from `/private/tmp/claude-501`) wrote three debug logs to `~/.npm/_logs` (07:26:45, 07:28:50 and 07:31:06 UTC). The agent reported two. This is M6P1's known gap, already planned; the driver deleted the three logs after recording them.
+- **Driver's facts, given before Plan:** `npm view` from Terminal.app: `@electron/packager` 20.3.1 and `@electron/fuses` 2.1.3, both `node >= 22.12.0` (this Mac: 25.8.2); `~/Library/Caches/electron` holds `electron-v45.6.2-darwin-arm64.zip`.
+- **Plan:** Session → Switch to Plan, then "write the M6 plan … run `check_plan` until it's clean, then ask me to save". The planner checked it twice (the first check read the template's tag wording in Section 5 as tags) and asked to save after about 9 minutes.
+- **Driver's review before saving:** every brief item is a task, in order, with the answers above; ADR-0019 and ADR-0020 are free numbers; the three ADRs it amends exist; `npm test` already runs `test/**/*.test.ts`. One inaccuracy, left in: an assumption says task 12's test "imports both" packaging libraries, but task 12 loads them only inside `main()`, so a missing one shows at gate step 5, not in `npm test`. Saved with "Save it"; the saved file matches the checked text.
+- **Result:** "M6: switchover-ready", 17 tasks, `p-dc0578c02d89`, then "Build requested · Claude Code · 0/17 tasks". Tasks, in order:
+  1. [DOCS:design] the ThreadList and PlansPane specs (two-line Build row, capped Approve Build);
+  2. M5F1, `unverified:`;
+  3. [LOAD-BEARING] M6P1: `denyWrite` `~/.npm/_logs` in every Claude mode;
+  4. notifications (`notify.ts`): banner, informational bounce and badge;
+  5. row 65's plan-change wording, `unverified:`;
+  6. the cap (`MAX_OPEN_BUILDS = 3`) in `#preflight` and again in `start`;
+  7. the cap in the Plans pane, `unverified:`;
+  8. [LOAD-BEARING] row 37's fenced cwd match;
+  9. [LOAD-BEARING] row 38's wider check with `plutil`;
+  10. the login shell's PATH;
+  11. M6P2, `scripts/probe-launch.ts`;
+  12. packaging (`scripts/package.ts`, `npm run package`), `unverified:`;
+  13. the README;
+  14. ADR-0019 (notifications);
+  15. ADR-0020 (distribution, fuses, start-up PATH);
+  16. amendments to ADR-0003, ADR-0004 and ADR-0014;
+  17. architecture, traps and dev-workflow.
+- **Yours to review:** the badge correction (1), and the defaults taken (2–10).
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
