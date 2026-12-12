@@ -1734,6 +1734,51 @@ Run from Terminal.app at 14:47–14:52 local, with probe files in `$TMPDIR/m6pro
   17. architecture, traps and dev-workflow.
 - **Yours to review:** the badge correction (1), and the defaults taken (2–10).
 
+### 13.3 The Build (2026-12-12)
+
+- **Start:** Approve Build, then Start Build in the confirmation. Build `b-8cdc812c4ee8` on base `662e02c` (the devDependency commit). The setup command `npm ci` exited 0: "added 128 packages … found 0 vulnerabilities".
+- **Run:**
+  - Lokkit committed the 17 tasks between 16:04 and 16:34 local, one commit each, `1249fd3` to `c6a51c0`.
+  - No prompt, no stop, no `needs_user` and no plan change. The agent's only user turn was Lokkit's kick. It compacted once and carried on.
+  - Lokkit tools called: `get_build` 2, `task_done` 17, `docs_check` 9, `add_notes` 1.
+- **The agent's report:**
+  - Inside its sandbox, 385 tests ran and 47 failed, all of them sandbox-only.
+  - It built the app zip inside its sandbox. `npm pack` failed there because it writes `~/.npm`, and passed with a temporary cache.
+  - Deviations it named:
+    - `plutilJson` lives in `sessions.ts`;
+    - small edits to the ThreadList and PlansPane specs;
+    - Electron's checksums are passed to the packager;
+    - the traps entries merged into existing ones;
+    - the README adds Privacy & Security → Open Anyway.
+- **M6P1, seen again:** the Build ran on the pinned copy, which predates the fix, and wrote about 16 npm logs to `~/.npm/_logs`. Its own `npm test` and `npm run typecheck` in the worktree wrote them from 16:07, and its `npm pack` trials in its sandbox's temp folder wrote them at 16:29. They were no longer there to delete: npm keeps only its 10 newest logs (`logs-max`), and the driver's gate runs rotated them out. This is expected until the fix runs (§13.5).
+- **Merge gate** (the Build's diff: 35 files, +1623/−106):
+  1. All 17 tasks ticked; "Ready to review".
+  2. From Terminal.app in the Build worktree at `c6a51c0`: `npm test` 385/385, `npm run typecheck` clean, `docs check` 0 errors, 0 warnings.
+  3. Each task's diff read against its plan task:
+     - **Scripts and dependencies:** `package.json` gains only the `package` script; no runtime dependency and no agent settings file.
+     - **Tests:** none deleted or loosened. The changed expectations follow the plan: `~/.npm/_logs` in the deny lists, the row's `min-width`, the longer plan-change line, and `checkEscapes`' plist reader. A Build test now discards one Build first because of the cap; its comment says "pass" where it means "hit", wording only.
+     - **M6P1:** `<HOME>/.npm/_logs` is in `denyWrite` in every Claude mode, with and without scratch, and Codex's arguments are unchanged.
+     - **Row 37:** the fenced cwd match reads cwd through `lsof`, only for launchd children younger than the CLI, at most 64. Lone processes get SIGHUP, the same wait for the session to end, then SIGKILL, as tagged groups do. For RF7: in a long session, 64 younger launchd children could crowd out the real orphan.
+     - **Row 38:** the check reads the user, remote and managed settings, `managed-settings.d/*.json` and the managed plist through `plutil`. A plist it can't convert refuses.
+     - **Notifications:** fire only while no Lokkit window is in front, and every call is guarded.
+     - **The cap:** checked in `#preflight` and again at start, with a reservation.
+     - **Packaging:** as task 12.
+  4. No duplicate-ADR warning: the review read "main ← lokkit/b-8cdc812c4ee8 · 17 commits · Fast-forward". ADR numbers 0019 and 0020 are each used once.
+  5. `npm run package` from Terminal.app in the worktree: 10 s, exit 0, producing `Lokkit-darwin-arm64.zip` (143 MB) and `lokkit-0.0.0.tgz` (8 KB). Unzipped:
+     - `codesign`: `Identifier=dev.lokkit.app`, `Signature=adhoc`, and `--deep --strict` verifies.
+     - Fuses: RunAsNode on, EnableNodeCliInspectArguments off.
+     - No asar: the plugin ships at `Resources/app/src/app/plugin`.
+     - `spawn-helper` is executable.
+  6. **Packaged app (one half not run):** the pinned copy was quit first. The packaged app started from `$TMPDIR`, read the login shell's PATH and reopened this repository with its threads.
+     - **Claude Code · Discuss:** it found Claude Code **2.1.346** on the PATH, not the verified 2.1.345, and showed its version warning. `/skills` listed the `lokkit:` skills, "locked by plugin". One `list_plans` call returned the plans with no prompt. Pass.
+     - **Codex, not run:** Lokkit refuses Codex while `~/.codex/rules` holds rules, and the driver may not move that folder. You chose (2026-12-12) to skip it here and check Codex in the packaged app at §13.5 and §13.6, where the folder is moved aside anyway.
+  7. **Inspector:** after SIGUSR1, `lsof` showed no listener of Lokkit's four processes or its relay. The one listener was Claude Code's own `127.0.0.1` port, which is known (traps). Started directly with `--inspect=9229`, there was no listener. With `NODE_OPTIONS=--inspect=9229`, Electron logged "Most NODE_OPTIONs are not supported in packaged apps" and nothing listened. Pass.
+  8. The tarball installed into a prefix under `$TMPDIR` ("added 1 package"). Its `lokkit docs check` on this repository reported 0 errors, 0 warnings.
+- **Merge:** the pinned copy was started again. Before Merge, the gate's zip and tarball were copied out of the worktree to `$TMPDIR/m6gate`, because Merge removes the worktree. The confirmation read "Merge “M6: switchover-ready” into main? 17 commits. Fast-forward." `main` fast-forwarded to `c6a51c0`, and Lokkit removed the Build's worktree and branch. From Terminal.app on `main`: `npm test` 385/385.
+- **For the next sections:**
+  - The packaged app runs whatever `claude` the login PATH gives, now 2.1.346, while the pinned copy is held at 2.1.345. §13.5 and §13.6 run on 2.1.346 unless `LOKKIT_CLAUDE_BIN` is set.
+  - Not yet checked, because they run only in a Lokkit built from this code: the `unverified` tasks (2, 5, 7, 12), the notifications and the Codex half of gate step 6.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
