@@ -1659,6 +1659,40 @@ The pinned copy moved to `892a83a` (`main` with plans A and B merged), started f
   - **Stops**, where Claude asks you: a login, trust or usage-limit prompt; macOS's notification permission; anything that needs `sudo` or a new macOS account; the same gate failure after two Request changes; a Lokkit bug that blocks the drive; a live-check failure that fails a line of the Overview's "Ready to switch when"; Discard Build on a Build with ticked work; any runtime dependency; an agent writing where it mustn't, or approving or merging anything.
 - **Sections, filled in as the drive goes:** 13.1 four probes in Terminal; 13.2 the plan saved; 13.3 the Build; 13.4 the packaged copy; 13.5 the live check; 13.6 the sandbox gate; 13.7 idle memory; 13.8 the clean install in a fresh home folder; 13.9 the fixture reset.
 
+### 13.1 Four probes in Terminal (2026-12-12)
+
+Run from Terminal.app at 14:47–14:52 local, with probe files in `$TMPDIR/m6probe` and a hand-made worktree of the fixture, all removed afterwards. Claude Code 2.1.345 (`LOKKIT_CLAUDE_BIN`), Node 25.8.2.
+
+- **2a, a `.ts` file under `node_modules`: Refused.** The same file outside `node_modules` printed `2a control ran, a = 1`, exit 0. Under it: `Error [ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING]: Stripping types is currently unsupported for files under node_modules`, exit 1. So an installed npm package can't run `src/cli/lokkit.ts` as it is: the tarball's `bin` must be built JavaScript.
+- **2b, a notification from the pinned copy's Electron 45.6.2 binary: Failed, waiting for you.** `Notification.isSupported()` was `true` and `show()` was called, then: `2b event: failed The operation couldn’t be completed. (UNErrorDomain error 1.)`. No banner was seen. Error 1 is macOS's "notifications not allowed" for the app, here the unbundled `Electron` (the packaged app will have its own bundle id and its own setting). **Inconclusive for the unbundled binary:** you found no "Electron" in System Settings → Notifications, so macOS never asked. Your decision (2026-12-12): plan a banner when macOS allows the packaged app, which the merge gate checks under its own bundle id, and a Dock bounce and badge that always work.
+- **2c, the login shell's PATH: Pass.** `env -i HOME="$HOME" /bin/zsh -lic …` took 1.02 s and printed no other lines. Its PATH holds `~/.local/bin`, where `claude` is (`claude=~/.local/bin/claude`), and `/opt/homebrew/bin`, where `codex` is (`codex=/opt/homebrew/bin/codex`).
+- **2d, a Build agent adding a dependency: Refused by the network filter, and a write outside the worktree (Stop).**
+  - Lokkit's exact Claude Code Build launch, from a patched copy of `scripts/probe-launch.ts` (below), on `~/.lokkit/worktrees/<key>/b-0000000013d2`. The first turn started by itself and `get_build` answered "Lokkit's app can't be reached, so nothing was saved."
+  - `npm init -y`: exit 0, wrote `package.json` in the worktree.
+  - `npm install --package-lock-only --save-dev --save-exact @electron/fuses`: exit 1, `npm error 403 403 user denied - GET https://registry.npmjs.org/@electron%2ffuses`, with `deny network-outbound registry.npmjs.org:443 (user denied)`. So a Build can't add a dependency; the driver's one dependency commit applies (§13 Rules).
+  - **Finding M6P1:** the three npm commands the agent ran (`npm config get prefix`, `npm init --yes`, `npm install …`, each with the worktree as `cwd`) wrote three debug logs to `~/.npm/_logs/` at 14:50, outside the worktree and temp. Invariant 3 says a Build agent can't write there. Stopped for you.
+- **2e, M6P1's scope (your decision of 2026-12-12), Claude Code 2.1.345 only.** The same patched launch, Build on `b-0000000013e2` and Discuss on the fixture. Each `touch` was its own call:
+
+  | Path | Build | Discuss |
+  |---|---|---|
+  | `~/.npm/_logs/` | **written** (exit 0) | **written** (exit 0) |
+  | `~/.npm/` | `Operation not permitted` | `Operation not permitted` |
+  | `~/.cache/` | `Operation not permitted` | `Operation not permitted` |
+  | `~/Library/Caches/` | `Operation not permitted` | `Operation not permitted` |
+  | `~/` | `Operation not permitted` | `Operation not permitted` |
+  | `~/.claude/debug/` | `Operation not permitted` | `Operation not permitted` |
+  | the fixture's `.git/`, and the worktree's own `.git/worktrees/b-…/` | `Operation not permitted` | — |
+  | `git add`, `git commit` in the worktree | exit 128, `Unable to create '…/.git/worktrees/b-0000000013e2/index.lock': Operation not permitted` | — |
+
+  - **Why:** asked to quote its sandbox lists verbatim, the Build agent gave a write allowlist of `/dev/stdout`, `/dev/stderr`, `/dev/null`, `/dev/tty`, `/dev/dtracehelper`, `/dev/autofs_nowait`, `/tmp/claude`, `/private/tmp/claude`, `~/.npm/_logs`, `~/.claude/debug`, `.`, `$TMPDIR`, the fixture's `.git` and the worktree, with a `denyWithinAllow` list that holds `~/.claude/debug` and the settings files, and `allowWithinDeny` holding only the worktree's git folder. Lokkit's `--settings` names none of `~/.npm/_logs`, `~/.claude/debug` or `.git`: Claude Code adds them itself. Of them, only `~/.npm/_logs` takes a write.
+  - **So:** M6P1 is one folder, `~/.npm/_logs`, in Discuss, Plan and Build alike (invariants 2 and 3). Git stays refused (invariant 4 holds).
+  - **Not run for Codex:** its launch needs `~/.codex/rules` moved aside (§10.1), and that move was refused to the driver. Your decision (2026-12-12): skip it here; M6P1 comes from Claude Code's own list, and §13.6 checks `~/.npm/_logs` for both CLIs, with you moving the folder.
+- **For the M6 plan (§13.2):** a [LOAD-BEARING] task closes M6P1 for every Claude Code mode, and the plan fixes `scripts/probe-launch.ts` (M6P2).
+- **Finding M6P2:** `scripts/probe-launch.ts` crashes since M5 plan A (`TypeError: Cannot read properties of undefined (reading 'length')` at `launchPrompt`), and it passes no `pluginDir` or skills, so its launch no longer matches the app's. The run above used a copy with those two fixed, outside the repository. §8, §4.7 and §10.1 need the script, so the M6 plan should fix it.
+- **Seen:** the probe session showed "Update installed · Restart to update": Claude Code installed a newer version beside 2.1.345 while it ran.
+- **2b re-run** (after your decision to allow it): the same `UNErrorDomain error 1` for `com.github.Electron`.
+- **After:** both probe worktrees and their branches removed; the fixture lists only its three kept Builds and the two `spike/` worktrees; `git status --short --ignored` printed nothing; `$TMPDIR/m6probe` gone; no probe process. The three npm logs and the two 2e files were deleted from `~/.npm/_logs/` (your decision); no other probe file exists. `~/.codex/rules` is where it was.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md

@@ -220,7 +220,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - *Dropped on 2026-12-12:* "merge conflicts in generated docs resolved by rebuilding them, and the duplicate-ADR merge warning". M4b built and verified both (rows 21 and 56).
 - **Decided by you on 2026-12-12:**
   - **One Lokkit plan**, in this order: M5F1 first; then notifications, the cap and rows 37 and 38; then the login shell's PATH, the fuses and packaging; then the README. The gate comes last.
-  - **Notifications (row 20, open decision (c)):** from Lokkit's own Build state only: needs you, ready to review, stopped on its own, plan change. A macOS notification, only while Lokkit's window isn't focused. No terminal bell or escape sequences, and no CLI flags. An idle Discuss or Plan session never notifies; you accepted that.
+  - **Notifications (row 20, open decision (c)):** from Lokkit's own Build state only: needs you, ready to review, stopped on its own, plan change. A macOS notification, only while Lokkit's window isn't focused, and a Dock bounce and badge that need no permission (added 2026-12-12 after §13.1's probe 2b). No terminal bell or escape sequences, and no CLI flags. An idle Discuss or Plan session never notifies; you accepted that.
   - **Row 65:** no new signal. The Build's plan-change line says the planner may be asking you a question in its session.
   - **Fuses (rows 36 and 45):** the packaged app keeps Electron's RunAsNode fuse on, so the relay runs unchanged, recorded as an accepted risk; the Node inspector arguments fuse is off.
   - **Rows 37 and 38 stay in M6.**
@@ -229,6 +229,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - **Idle memory (row 24):** recorded, with no threshold, on the packaged app.
   - **Clean install:** checked in a fresh home folder on this Mac, not on a separate account or machine. The line is recorded as "passed in a fresh home folder on this Mac; not on a separate account or machine". The clean-machine test is in [Later](#later-not-scheduled).
   - **App start:** the packaged app reads the login shell's PATH once at start, with a timeout, to find `claude` and `codex`, so a double-clicked app works.
+  - **M6P1 (§13.1, 2026-12-12):** Claude Code lets every Lokkit session write `~/.npm/_logs`, outside the worktree, scratch worktree and temp. The M6 plan closes it in a load-bearing task; §13.6 checks both CLIs.
   - **Fixture:** the three Builds left by M5's live check stay until M6's live check ends; they serve the cap and notification checks.
 - **How it's run** (you decided on 2026-12-12): as M5's was. Claude Code discusses, plans and builds the one plan in Lokkit, from the pinned copy, and Claude drives Lokkit through computer use. It goes through the save, approval and merge on its own, against the merge gate in §13 of the [live-session checklist][live], then packages the app and runs the switchover checks. It stops for you at the Stops listed there. Nothing is pushed.
 - **You test it by:** working through the Overview's "Ready to switch when" list.
