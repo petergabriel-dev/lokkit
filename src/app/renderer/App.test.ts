@@ -45,13 +45,28 @@ test("every thread row shows its mode in words, titled rows too, outside the par
 	const list = read("./ThreadList.tsx");
 	assert.ok(list.includes('<span className={thread.title === undefined ? "thread-label thread-cli" : "thread-label"}>{thread.title ?? CLI_LABELS[thread.cli]}</span>'), "the title or CLI name is the label; an untitled row's is marked as the CLI");
 	assert.ok(list.includes('<span className="thread-mode"> · <span className="mode-word">{MODE_LABELS[thread.mode]}</span></span>'), "the mode word sits in its own element");
-	assert.match(rule(".thread-mode,\n.thread-progress"), /flex: none;[\s\S]*white-space: pre;/, "which never shrinks, nor does a Build's progress and state");
+	assert.match(rule(".thread-mode,\n.thread-progress"), /flex: none;[\s\S]*white-space: pre;/, "which never shrinks, nor does a Build's progress and state on line 2");
+});
+
+test("M5F1: a Build row's progress and state sit on line 2, before the counts, and only the title is cut", () => {
+	const list = read("./ThreadList.tsx");
+	const line = list.slice(list.indexOf('<span className="thread-line">'), list.indexOf("</span>\n\t\t\t\t\t\t\t\t\t{thread.build ? ("));
+	assert.ok(line.length > 0 && !line.includes("thread-progress"), "line 1 holds no progress");
+	const sub = list.slice(list.indexOf('<span className="thread-sub">'));
+	assert.ok(sub.indexOf('className="thread-progress"') < sub.indexOf('className="thread-counts"'), "line 2: progress, then the counts");
+	assert.ok(sub.includes('<span className="visually-hidden"> · </span>{`${thread.build.done}/${thread.build.total}`}{state}'), "the name's words are as before");
+	assert.ok(sub.includes('<span aria-hidden="true">· </span>{counts}'), "the separator before the counts isn't in the name");
+	assert.match(rule(".thread-sub"), /flex-wrap: wrap;/, "line 2 wraps rather than cutting the state");
+	const label = rule(".thread-label");
+	assert.match(label, /flex: 0 1 auto;/);
+	const min = label.match(/min-width: ([^;]+);/)?.[1];
+	assert.ok(min && min !== "0", "the title keeps a minimum width beside the chip");
 });
 
 test("a thread row gives up width in order: date and state first, then a title, never the CLI name or the mode", () => {
 	// Flex shares a shortfall between shrinkable items by base size, so the order rests on these, not on weights.
 	assert.match(rule(".thread-rest"), /flex: 1 1 0;[\s\S]*width: 0;/, "the date and state count for nothing and take only the width left over");
-	assert.match(rule(".thread-label"), /^\s*flex: 0 1 auto;\s*$/, "a title never grows, and shortens only by what the row lacks once the date and state are gone");
+	assert.match(rule(".thread-label"), /^\s*flex: 0 1 auto;\s*min-width: 4em;\s*$/, "a title never grows, and shortens only by what the row lacks once the date and state are gone");
 	assert.match(rule(".thread-cli"), /^\s*flex: none;\s*$/, "an untitled row's CLI name never shortens");
 	assert.doesNotMatch(read("./app.css"), /flex-shrink/, "no shrink weights decide the order");
 });

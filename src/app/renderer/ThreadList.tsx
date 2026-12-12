@@ -111,7 +111,8 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 								<button type="button" id={`thread-${thread.id}`} className="thread" aria-current={selected ? "true" : undefined}
 									aria-keyshortcuts="F2" tabIndex={thread.id === current ? 0 : -1} title={full}
 									onFocus={() => setFocusId(thread.id)} onClick={() => onSelect(thread.id)}>
-									{/* A Build row's title shrinks; its progress and state never do (row 51). The text, and so the name, is as before. */}
+									{/* Line 1 is the title and the chip; a Build's progress and state get line 2, so only the title is ever cut (M5F1).
+									    The text is in the same order as before, so the name is too: the " · " before the progress is for screen readers only. */}
 									<span className="thread-line">
 										{/* Every row shows its mode in words, titled rows too, outside the part that shortens (plan B). */}
 										<span className={thread.title === undefined ? "thread-label thread-cli" : "thread-label"}>{thread.title ?? CLI_LABELS[thread.cli]}</span>
@@ -122,9 +123,13 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 												{state}
 											</span>
 										)}
-										{thread.build && <span className="thread-progress">{` · ${thread.build.done}/${thread.build.total}`}{state}</span>}
 									</span>
-									{counts && <span className="thread-counts">{counts}</span>}
+									{thread.build ? (
+										<span className="thread-sub">
+											<span className="thread-progress"><span className="visually-hidden"> · </span>{`${thread.build.done}/${thread.build.total}`}{state}</span>
+											{counts && <span className="thread-counts"><span aria-hidden="true">· </span>{counts}</span>}
+										</span>
+									) : counts && <span className="thread-counts">{counts}</span>}
 								</button>
 							)}
 							{thread.live && (

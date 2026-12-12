@@ -242,11 +242,20 @@ body {
 	min-width: 0;
 }
 
-/* The mode word, and a Build's progress and state: never cut off, whatever the title's length. */
+/* The mode word on line 1, and a Build's progress and state on line 2: never cut off, whatever the title's length (M5F1). */
 .thread-mode,
 .thread-progress {
 	flex: none;
 	white-space: pre;
+}
+
+/* A Build row's line 2: its progress and state, then the counts, which wrap to a line of their own rather than cut the state. */
+.thread-sub {
+	display: flex;
+	flex-wrap: wrap;
+	column-gap: var(--space-1);
+	font-size: var(--text-xs);
+	color: var(--color-text-muted);
 }
 
 .thread-label,
@@ -260,11 +269,12 @@ body {
 }
 
 /* The order a row gives up width in doesn't rest on shrink weights, which share a cut by base size:
-   - a title keeps its full width and shortens only by what the row lacks;
+   - a title keeps its full width and shortens only by what the row lacks, never below 4em beside the chip;
    - an untitled row's CLI name never shortens;
    - the date and state take only the width left over (basis 0), so they're gone before a title gives any. */
 .thread-label {
 	flex: 0 1 auto;
+	min-width: 4em;
 }
 
 /* Safe beside a Build's progress, which never shrinks either: a Build's thread always takes its plan's title (store.ts createBuild). */

@@ -137,7 +137,7 @@ A Build row's progress and state move to their own line, so nothing on it is cut
   - **Active:** the selected row with `aria-current`, `--color-surface` and the mode rule, as now.
   - **Disabled, loading, empty, error:** not applicable to the row (the list's own states are unchanged).
   - **Build states on line 2:** "" (building: just "2/7"), "paused", "needs you" and "plan change" in the `.thread-needs` mark (`--color-warning-text` on `--color-warning-bg`, `--radius-2`), "ready to review", "merged" and "discarded".
-- **Only the title is ever cut.** Line 2 never shortens at `--size-sidebar`: its longest text, "3/3 · ready to review · 2 plans · 5 notes", fits; if it ever didn't, it wraps rather than cutting the state.
+- **Only the title is ever cut.** Line 2 never shortens: the progress and state ("12/12 · ready to review") fit the column, and when the counts don't fit beside them they wrap to a line of their own rather than cut the state.
 - **Tokens:** `--size-row`, `--size-sidebar`, `--space-1`, `--space-6`, `--text-xs`, `--text-sm`, `--color-text`, `--color-text-muted`, `--color-warning-text`, `--color-warning-bg`, `--color-focus`, `--color-surface`, `--radius-2`, and the mode tokens already used.
 - **Layout per breakpoint:** the same at every width: a fixed `--size-sidebar` column. The × (`--space-6` square) sits beside both lines, vertically centred, and covers neither.
 - **Motion:** none; `prefers-reduced-motion` not applicable.
