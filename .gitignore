@@ -2,6 +2,8 @@
 node_modules/
 # electron-vite build output (npm start).
 out/
+# npm run package: the app zip and the CLI tarball (ADR-0020).
+dist/
 
 # Personal Claude Code settings; never commit.
 .claude/settings.local.json

@@ -1,0 +1,49 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { APP_ZIP, BUNDLE_ID, cliPackageJson, fuseConfig, ignorePath, packagerOptions, SPAWN_HELPER } from "../scripts/package.ts";
+
+test("packaging: asar off, the bundle id, darwin/arm64, the installed Electron, pruned, and node-pty's helper kept executable", () => {
+	const options = packagerOptions("/repo", "45.6.2", { "electron-v45.6.2-darwin-arm64.zip": "abc" });
+	assert.equal(options.asar, false);
+	assert.equal(options.appBundleId, "dev.lokkit.app");
+	assert.equal(BUNDLE_ID, "dev.lokkit.app");
+	assert.deepEqual([options.platform, options.arch, options.electronVersion, options.prune, options.out], ["darwin", "arm64", "45.6.2", true, "/repo/dist"]);
+	assert.equal(options.osxSign, undefined, "no certificate");
+	assert.deepEqual(options.download, { checksums: { "electron-v45.6.2-darwin-arm64.zip": "abc" } }, "the cached zip, checked offline");
+	assert.equal(options.afterPrune?.length, 1);
+	assert.equal(SPAWN_HELPER, "node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper");
+	assert.equal(APP_ZIP, "Lokkit-darwin-arm64.zip");
+});
+
+test("packaging: the ignore keeps out/, the plugin, package.json and node_modules, and drops the rest", () => {
+	for (const kept of ["", "/out", "/out/main/main.js", "/out/main/mcp.js", "/src", "/src/app", "/src/app/plugin", "/src/app/plugin/skills/impeccable/SKILL.md",
+		"/package.json", "/node_modules", "/node_modules/node-pty/package.json", `/${SPAWN_HELPER}`]) {
+		assert.equal(ignorePath(kept), false, kept);
+	}
+	for (const dropped of ["/src/app/main/main.ts", "/src/app/renderer/App.tsx", "/src/docs/docs.ts", "/src/cli/lokkit.ts", "/src/app/plugins", "/docs", "/docs/engineering/invariants.md",
+		"/spike/m0/x.mjs", "/test/golden.test.ts", "/scripts/package.ts", "/dist", "/package-lock.json", "/.git", "/node_modules/.bin/tsc", "/node_modules/electron/index.js", "/outer"]) {
+		assert.equal(ignorePath(dropped), true, dropped);
+	}
+});
+
+test("packaging: only RunAsNode (on) and the inspector arguments fuse (off) are set, and the ad-hoc signature is redone", async () => {
+	const { FuseV1Options, FuseVersion } = await import("@electron/fuses");
+	const config = fuseConfig(FuseVersion, FuseV1Options);
+	assert.deepEqual(config, { version: FuseVersion.V1, resetAdHocDarwinSignature: true, [FuseV1Options.RunAsNode]: true, [FuseV1Options.EnableNodeCliInspectArguments]: false });
+	assert.deepEqual(Object.keys(config).filter((key) => /^\d+$/.test(key)).sort(), [String(FuseV1Options.RunAsNode), String(FuseV1Options.EnableNodeCliInspectArguments)].sort());
+	// The packager the script imports is installed (the driver's devDependency commit).
+	assert.equal(typeof (await import("@electron/packager")).packager, "function");
+});
+
+test("packaging: the CLI's package.json has no dependencies, is a module, and its bin is built JavaScript", () => {
+	const json = cliPackageJson("0.0.0");
+	assert.equal(json.name, "lokkit");
+	assert.equal(json.type, "module");
+	assert.deepEqual(json.engines, { node: ">=22.18" });
+	assert.match((json.bin as { lokkit: string }).lokkit, /^cli\/lokkit\.js$/);
+	for (const key of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) assert.equal(json[key], undefined, key);
+	const root = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+	assert.equal(root.scripts.package, "node scripts/package.ts");
+	assert.ok(readFileSync(new URL("../.gitignore", import.meta.url), "utf8").split("\n").includes("dist/"));
+});

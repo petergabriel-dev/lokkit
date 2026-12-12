@@ -38,8 +38,9 @@ const INDEX = join(import.meta.dirname, "../renderer/index.html");
 const INDEX_URL = pathToFileURL(INDEX).href;
 // The MCP relay each session's CLI starts, on this same binary as Node (ELECTRON_RUN_AS_NODE=1).
 const RELAY = join(import.meta.dirname, "mcp.js");
-// Lokkit's Claude plugin: its skills (ADR-0007). Run from source until M6, so from out/main/ it's
-// ../../src/app/plugin. ponytail: M6 packaging must ship it unpacked, outside asar, and repoint this.
+// Lokkit's Claude plugin: its skills (ADR-0007). From out/main/ it's ../../src/app/plugin, in a dev
+// run and in the packaged app alike: scripts/package.ts ships it at the same relative place, as real
+// files (asar is off, ADR-0020), so the path is unchanged.
 const PLUGIN_DIR = join(import.meta.dirname, "../../src/app/plugin");
 // Read once at start. A failure is kept, and refuses every launch with a message naming the file.
 const SKILLS: Skills = (() => {
