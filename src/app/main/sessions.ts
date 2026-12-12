@@ -672,7 +672,7 @@ export class Sessions {
 		if (!checked.ok) throw new Error(checked.message);
 		if (checked.path !== session.project) throw new Error("The project folder moved or changed since it was opened. Open it again.");
 		const { env, system, worktrees } = this.#options;
-		if (!session.build) return checkEscapes(session.cli, session.project, env, system);
+		if (!session.build) return checkEscapes(session.cli, session.project, env, system, "discuss", plutilJson);
 		// A Build runs where its agent can write, so its folder and the settings in it are checked again
 		// before every launch: either may have changed since the last one (invariants 2 and 3).
 		if (!worktrees) throw new Error("Lokkit has no worktrees folder to check a Build against, so it won't start one.");
@@ -681,7 +681,7 @@ export class Sessions {
 		if (tree.path !== session.build.worktree || basename(tree.path) !== session.build.id || basename(dirname(tree.path)) !== projectKey(session.project)) {
 			throw new Error(`Lokkit can't run this Build in ${session.build.worktree}: that isn't the worktree Lokkit made for it.`);
 		}
-		await checkEscapes(session.cli, tree.path, env, system, "build");
+		await checkEscapes(session.cli, tree.path, env, system, "build", plutilJson);
 	}
 
 	async #spawn(session: Session, mode: Mode, form: Form, cols: number, rows: number, generation: number, kick?: Kick | PlannerKick): Promise<void> {
@@ -1099,6 +1099,15 @@ async function taggedGroup(pid: number, tag: string): Promise<number | undefined
 	const group = /^\s*(\d+)\s/.exec(withEnv);
 	if (!plain || !group || !withEnv.startsWith(plain)) return undefined;
 	return ` ${withEnv.slice(plain.length)} `.includes(` ${tag} `) ? Number(group[1]) : undefined;
+}
+
+/**
+ * Row 38: a property list as JSON text, through `/usr/bin/plutil`, with a 5 s limit. The file is
+ * only read: never executed or written. It throws when plutil can't convert it (data or date
+ * values, a damaged file), and checkEscapes then refuses the launch.
+ */
+export async function plutilJson(file: string): Promise<string> {
+	return (await run("/usr/bin/plutil", ["-convert", "json", "-o", "-", "--", file], { timeout: 5_000, maxBuffer: 4 << 20 })).stdout;
 }
 
 /** `ps`'s output, or "" if it fails: the group signals still apply. */

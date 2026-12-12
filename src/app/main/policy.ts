@@ -645,11 +645,22 @@ export const SYSTEM_PATHS: Readonly<SystemPaths> = {
 };
 
 /**
+ * Converts a property list to JSON text; it throws when it can't. sessions.ts passes `plutilJson`,
+ * which runs `/usr/bin/plutil` (policy.ts starts no processes). Without one, a profile refuses.
+ */
+export type PlistReader = (file: string) => Promise<string>;
+
+/**
  * Throws a user-facing message when the user's or the system's own configuration would let a
  * Discuss or Plan command run outside the sandbox (live-session checklist §4.7). A file that exists
  * but can't be read or parsed refuses too.
  * - Claude runs `sandbox.excludedCommands` from user and managed settings unsandboxed, and
  *   --allowedTools Bash approves them. Project and local entries don't count under Lokkit's strict sandbox.
+ * - Row 38 (M6): one check covers every user, remote and managed source, the managed profile
+ *   included, read as JSON through `readPlist`, never executed. Any source refuses for
+ *   `sandbox.excludedCommands` or a non-empty `sandbox.filesystem.allowWrite`, in every mode; a
+ *   remote or managed one also for `sandbox.enabled: false` or `sandbox.allowUnsandboxedCommands: true`
+ *   (sandboxEscape). A profile that can't be converted refuses.
  * - Codex runs a command that an allow rule matches outside lokkit_ro. A rule's decision defaults to
  *   allow and can be computed, so any .rules file with content refuses.
  *
@@ -658,30 +669,46 @@ export const SYSTEM_PATHS: Readonly<SystemPaths> = {
  * Claude settings and refuses every entry that could let a write land outside the worktree
  * (invariants 1 and 3; ADR-0003, M4a). Codex's rules search already starts at `folder`.
  */
-export async function checkEscapes(cli: Cli, folder: string, env: Readonly<Record<string, string | undefined>>, system: Readonly<SystemPaths> = SYSTEM_PATHS, mode: Mode = "discuss"): Promise<void> {
+export async function checkEscapes(cli: Cli, folder: string, env: Readonly<Record<string, string | undefined>>, system: Readonly<SystemPaths> = SYSTEM_PATHS, mode: Mode = "discuss", readPlist?: PlistReader): Promise<void> {
 	const home = env.HOME || homedir();
 	const build = mode === "build";
 	const risk = build ? "a Build could write outside its worktree" : "Discuss and Plan could change your project";
 	if (cli === "claude") {
-		// ponytail: the MDM profile is a property list, so its presence alone refuses. Upgrade: read it with plutil.
-		if (await exists(system.claudeMdm)) {
-			throw new Error(`Lokkit can't check the Claude Code settings your organization manages in ${system.claudeMdm}, so it won't start Claude Code.`);
-		}
 		const config = env.CLAUDE_CONFIG_DIR || join(home, ".claude");
-		const files = [
-			join(config, "settings.json"), join(config, "remote-settings.json"), join(system.claudeManaged, "managed-settings.json"),
+		const managed = [
+			join(config, "remote-settings.json"), join(system.claudeManaged, "managed-settings.json"),
 			...await listFiles(join(system.claudeManaged, "managed-settings.d"), ".json"),
 		];
-		for (const file of files) {
+		const sources: { file: string; text: string; managed: boolean }[] = [];
+		for (const file of [join(config, "settings.json"), ...managed]) {
 			const text = await readIfPresent(file);
-			if (text !== undefined && excludesCommands(file, text)) {
+			if (text !== undefined) sources.push({ file, text, managed: file !== join(config, "settings.json") });
+		}
+		if (await exists(system.claudeMdm)) {
+			let text: string;
+			try {
+				if (!readPlist) throw new Error("no reader");
+				text = await readPlist(system.claudeMdm);
+			} catch {
+				throw new Error(`Lokkit can't check the Claude Code settings your organization manages in ${system.claudeMdm}, so it won't start Claude Code.`);
+			}
+			sources.push({ file: system.claudeMdm, text, managed: true });
+		}
+		for (const { file, text, managed: isManaged } of sources) {
+			const entry = sandboxEscape(file, text, isManaged);
+			if (entry === "sandbox.excludedCommands") {
 				throw new Error(`Lokkit won't start Claude Code while ${file} lists sandbox.excludedCommands: Claude Code runs those commands outside its sandbox, so ${risk}. Remove the list to use Claude Code in Lokkit.`);
 			}
+			if (entry) throw new Error(`Lokkit won't start Claude Code while ${file} sets ${entry}: with it, ${risk}. Remove the entry to use Claude Code in Lokkit.`);
 		}
 		if (!build) return;
-		for (const file of [...files, ...guardedBuildPaths(folder).claudeSettings]) {
+		const worktree: { file: string; text: string }[] = [];
+		for (const file of guardedBuildPaths(folder).claudeSettings) {
 			const text = await readIfPresent(file);
-			const entry = text === undefined ? null : buildEscape(file, text);
+			if (text !== undefined) worktree.push({ file, text });
+		}
+		for (const { file, text } of [...sources, ...worktree]) {
+			const entry = buildEscape(file, text);
 			if (entry) {
 				throw new Error(`Lokkit won't start a Claude Code Build while ${file} sets ${entry}: with it, a Build could write outside its worktree. Remove the entry to build with Claude Code in Lokkit.`);
 			}
@@ -713,6 +740,20 @@ export function excludesCommands(file: string, text: string): boolean {
 }
 
 const filled = (value: unknown) => value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0);
+
+/**
+ * Row 38: the first entry in Claude settings text that would let a command run, or a write land,
+ * outside Lokkit's sandbox, or null. Invalid JSON throws. `managed`: a remote or managed source,
+ * which Claude Code puts above Lokkit's own --settings, so it can turn the sandbox off.
+ */
+export function sandboxEscape(file: string, text: string, managed: boolean): string | null {
+	if (excludesCommands(file, text)) return "sandbox.excludedCommands";
+	const sandbox = (JSON.parse(text) as { sandbox?: { enabled?: unknown; allowUnsandboxedCommands?: unknown; filesystem?: { allowWrite?: unknown } } } | null)?.sandbox;
+	if (filled(sandbox?.filesystem?.allowWrite)) return "sandbox.filesystem.allowWrite";
+	if (managed && sandbox?.enabled === false) return "sandbox.enabled: false";
+	if (managed && sandbox?.allowUnsandboxedCommands === true) return "sandbox.allowUnsandboxedCommands: true";
+	return null;
+}
 
 /**
  * The first entry in Claude settings text that would let a Build write outside its worktree, or

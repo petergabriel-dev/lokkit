@@ -1,4 +1,6 @@
 import { strict as assert } from "node:assert";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -9,13 +11,14 @@ import {
 	PLANNER_FIRST_MESSAGES, scratchPaths, type PlannerKick,
 	buildLaunch, canSwitchToPlan, checkEscapes, checkProject, childEnv, CLAUDE_READ_ONLY_TOOLS, CLAUDE_WRITE_TOOLS, CLIS, CODEX_DISABLED_FEATURES,
 	CODEX_RO_PROFILE_ARGS, CODEX_TUI_CLAIM, combinedPrompt, CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, MODES, parseCodexServers, parseInput,
-	excludesCommands, hasContent, MAX_THREAD_TITLE, parsePlanId, parseRename, parseResize, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
+	excludesCommands, hasContent, sandboxEscape, MAX_THREAD_TITLE, parsePlanId, parseRename, parseResize, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
 	tomlKey, windowOptions, type Cli, type Form, type LaunchInput, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseRevisionApprove,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
 } from "./policy.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
+import { plutilJson } from "./sessions.ts";
 
 const REPO = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)));
 const PROMPTS = fileURLToPath(new URL("../prompts/", import.meta.url));
@@ -762,7 +765,7 @@ function escapeLayout(t: { after(fn: () => unknown): void }) {
 	mkdirSync(project, { recursive: true });
 	const check = async (cli: Cli, where = project, extraEnv: Record<string, string> = {}, mode?: Mode) => {
 		try {
-			await checkEscapes(cli, where, { ...env, ...extraEnv }, system, mode);
+			await checkEscapes(cli, where, { ...env, ...extraEnv }, system, mode, plutilJson);
 			return "ok";
 		} catch (error) {
 			return (error as Error).message;
@@ -793,8 +796,86 @@ test("invariant 2: Claude refuses while user or managed settings list sandbox.ex
 	put(join(root, "home", ".claude", "settings.json"), "{ // comments aren't JSON");
 	assert.match(await check("claude"), /isn't valid JSON/);
 	put(join(root, "home", ".claude", "settings.json"), "{}");
+	// An empty file isn't a property list plutil can convert: Lokkit can't check it, so it refuses (row 38).
 	put(join(root, "mdm.plist"), "");
 	assert.match(await check("claude"), /manages in .*mdm\.plist/);
+});
+
+/** A real property list made by plutil from `value`, at `path` (row 38). */
+async function plist(path: string, value: unknown): Promise<void> {
+	mkdirSync(join(path, ".."), { recursive: true });
+	writeFileSync(`${path}.json`, JSON.stringify(value));
+	await promisify(execFile)("/usr/bin/plutil", ["-convert", "xml1", "-o", path, `${path}.json`]);
+	rmSync(`${path}.json`);
+}
+
+test("invariants 2 and 3, row 38: the managed profile is read with plutil, and every source is checked for sandbox escapes", async (t) => {
+	const { root, put, project, check } = escapeLayout(t);
+	const mdm = join(root, "mdm.plist");
+	const modes: Mode[] = ["discuss", "plan", "build"];
+	const each = async (expected: RegExp | "ok") => {
+		for (const mode of modes) {
+			const result = await check("claude", project, {}, mode);
+			if (expected === "ok") assert.equal(result, "ok", mode);
+			else assert.match(result, expected, mode);
+		}
+	};
+	// An empty profile, and one with harmless keys, pass in every mode.
+	await plist(mdm, {});
+	await each("ok");
+	await plist(mdm, { sandbox: { enabled: true, excludedCommands: [], filesystem: { allowWrite: [] } }, model: "x" });
+	await each("ok");
+	// Risky keys in the profile refuse, naming the file and the entry.
+	await plist(mdm, { sandbox: { excludedCommands: ["docker"] } });
+	await each(/mdm\.plist lists sandbox\.excludedCommands/);
+	for (const [sandbox, entry] of [
+		[{ filesystem: { allowWrite: ["/"] } }, "sandbox.filesystem.allowWrite"],
+		[{ enabled: false }, "sandbox.enabled: false"],
+		[{ allowUnsandboxedCommands: true }, "sandbox.allowUnsandboxedCommands: true"],
+	] as const) {
+		await plist(mdm, { sandbox });
+		await each(new RegExp(`mdm\\.plist sets ${entry.replace(/\./g, "\\.")}:`));
+	}
+	// A Build's own entries in the profile refuse Build only.
+	await plist(mdm, { permissions: { additionalDirectories: ["/elsewhere"] } });
+	assert.equal(await check("claude", project, {}, "discuss"), "ok");
+	assert.match(await check("claude", project, {}, "build"), /mdm\.plist sets permissions\.additionalDirectories/);
+	// A profile plutil can't convert to JSON (a date value) refuses with the "can't check" message.
+	writeFileSync(mdm, '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>d</key><date>2026-12-12T00:00:00Z</date></dict></plist>\n');
+	await each(/can't check the Claude Code settings your organization manages in .*mdm\.plist/);
+	// Without a reader, a profile is never trusted.
+	await plist(mdm, {});
+	await assert.rejects(checkEscapes("claude", project, { HOME: join(root, "home") }, { claudeManaged: join(root, "managed"), claudeMdm: mdm, codexSystem: join(root, "etc-codex") }), /can't check the Claude Code settings/);
+	rmSync(mdm);
+
+	// allowWrite in user settings now refuses Discuss too; the managed-only keys don't count there.
+	const user = join(root, "home", ".claude", "settings.json");
+	put(user, JSON.stringify({ sandbox: { filesystem: { allowWrite: ["/tmp/x"] } } }));
+	await each(/settings\.json sets sandbox\.filesystem\.allowWrite/);
+	put(user, JSON.stringify({ sandbox: { enabled: false, allowUnsandboxedCommands: true } }));
+	await each("ok");
+	// In remote and managed sources they do.
+	put(user, "{}");
+	for (const file of [join(root, "home", ".claude", "remote-settings.json"), join(root, "managed", "managed-settings.json"), join(root, "managed", "managed-settings.d", "20.json")]) {
+		put(file, JSON.stringify({ sandbox: { enabled: false } }));
+		await each(/sets sandbox\.enabled: false/);
+		put(file, JSON.stringify({ sandbox: { allowUnsandboxedCommands: true } }));
+		await each(/sets sandbox\.allowUnsandboxedCommands: true/);
+		put(file, "{}");
+	}
+	await each("ok");
+	// Codex is unaffected by Claude's files.
+	put(user, JSON.stringify({ sandbox: { filesystem: { allowWrite: ["/"] } } }));
+	assert.equal(await check("codex"), "ok");
+});
+
+test("row 38: sandboxEscape reads one source strictly", () => {
+	assert.equal(sandboxEscape("f", "{}", true), null);
+	assert.equal(sandboxEscape("f", "null", true), null);
+	assert.equal(sandboxEscape("f", '{"sandbox":{"filesystem":{"allowWrite":"/"}}}', false), "sandbox.filesystem.allowWrite", "any other value counts");
+	assert.equal(sandboxEscape("f", '{"sandbox":{"enabled":false}}', false), null, "a user's own sandbox.enabled is below Lokkit's --settings");
+	assert.equal(sandboxEscape("f", '{"sandbox":{"enabled":true,"allowUnsandboxedCommands":false}}', true), null);
+	assert.throws(() => sandboxEscape("f", "{", true), /isn't valid JSON/);
 });
 
 test("invariant 2: Codex refuses while any rules file it would load has content", async (t) => {
