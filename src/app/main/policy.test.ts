@@ -13,7 +13,7 @@ import {
 	tomlKey, windowOptions, type Cli, type Form, type LaunchInput, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseRevisionApprove,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
-	claudeConfigPath, MCP_NAME, mcpServerViews, parseClaudeServers, parseCodexEntries, readClaudeServers,
+	claudeConfigPath, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
 } from "./policy.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
 
@@ -1168,6 +1168,30 @@ test("invariant 1, row 43: the dialog's view has name, CLIs and command only, ne
 	for (const name of views.map((v) => v.name)) assert.match(name, MCP_NAME);
 });
 
+test("invariants 1 and 10, row 43: the allowlist's IPC payload is { names } exactly, and its confirmation is built from main-process data", () => {
+	assert.deepEqual(parseMcpAllowlist({ names: ["github", "my_server-2"] }), ["github", "my_server-2"]);
+	assert.deepEqual(parseMcpAllowlist({ names: [] }), []);
+	const tooMany = Array.from({ length: 17 }, (_, i) => `s${i}`);
+	for (const bad of [
+		{ names: ["lokkit"] }, { names: ["a.b"] }, { names: ["a", "a"] }, { names: tooMany }, { names: ["x".repeat(65)] }, { names: [""] },
+		{ names: [1] }, { names: "github" }, { names: ["github"], more: 1 }, {}, null, ["github"], Object.create({ names: [] }),
+	]) assert.equal(parseMcpAllowlist(bad), null, JSON.stringify(bad));
+	assert.equal(parseMcpAllowlist({ names: Array.from({ length: 16 }, (_, i) => `s${i}`) })?.length, 16);
+
+	const allow = mcpConfirmation([{ name: "github", clis: ["claude", "codex"], command: "/usr/local/bin/gh-mcp" }, { name: "docs", clis: ["codex"], command: "u".repeat(300) }], ["old"]);
+	assert.equal(allow.message, "Let these MCP servers run in this project's sessions?");
+	assert.equal(allow.confirm, "Allow");
+	assert.deepEqual(allow.detail.split("\n\n"), [
+		`github (Claude Code, Codex): /usr/local/bin/gh-mcp\ndocs (Codex): ${"u".repeat(199)}…`,
+		"They run outside the agent's sandbox with your permissions, in Discuss, Plan and Build, can write wherever you can, and Lokkit approves their tool calls without asking.",
+		"Stopped: old.",
+	]);
+	assert.deepEqual(mcpConfirmation([], ["a", "b"]), { message: "Stop these MCP servers in this project's sessions?", detail: "a\nb\n\nNew sessions of this project start without them.", confirm: "Stop" });
+	// Cancel is the default button, as for every confirmation.
+	assert.deepEqual(confirmOptions(allow).buttons, ["Allow", "Cancel"]);
+	assert.equal(confirmOptions(allow).defaultId, 1);
+});
+
 test("invariant 10: plan ids for get, diff, clear and restore are exact", () => {
 	assert.equal(parsePlanId({ id: "p-0123456789ab" }), "p-0123456789ab");
 	const bad: unknown[] = [
@@ -1314,7 +1338,7 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 	assert.ok(main.includes("text: change.proposal"));
 	assert.doesNotMatch(main, /\b(?:applyInit|planInit|commitPaths)\(/, "main.ts sets up docs only through the action");
 	// main.ts itself never reaches what the actions guard, and gives agents' tools only the done signals.
-	assert.doesNotMatch(main, /\b(?:builds|store)\.(?:start|merge|mergePreflight|discard|preflight|requestChanges|setSetupCommand|finishMerge|createBuild|discardBuild|switchPlan|switchBuildPlan|revisionPreflight|dismissPlanChange|clearPlanChange|planChangeDelivered|markPlanChangeDelivered)\(/);
+	assert.doesNotMatch(main, /\b(?:builds|store)\.(?:start|merge|mergePreflight|discard|preflight|requestChanges|setSetupCommand|setMcpAllowlist|finishMerge|createBuild|discardBuild|switchPlan|switchBuildPlan|revisionPreflight|dismissPlanChange|clearPlanChange|planChangeDelivered|markPlanChangeDelivered)\(/);
 	assert.doesNotMatch(main, /\.(?:startBuild|resumeBuild|endBuild)\(|sessions\.requestChanges\(/);
 	assert.deepEqual(main.match(/\bbuilds\.\w+\(/g), ["builds.userReplied("], "the only Builds method main.ts calls itself");
 	assert.ok(main.includes("callTool(store, session, tool, args, builds, scratches)"));
@@ -1323,7 +1347,7 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 	const sources = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
 	const actions = read("main/actions.ts");
 	for (const [call, confirmation] of [["builds.start(", "approveConfirmation"], ["builds.merge(", "mergeConfirmation"], ["builds.discard(", "discardConfirmation"], ["store.setSetupCommand(", "setupConfirmation"],
-		["builds.switchPlan(", "revisionConfirmation"]] as const) {
+		["builds.switchPlan(", "revisionConfirmation"], ["store.setMcpAllowlist(", "mcpConfirmation"]] as const) {
 		const users = sources.filter((f) => readFileSync(join(dir, f), "utf8").includes(call));
 		assert.deepEqual(users, ["actions.ts"], call);
 		assert.equal(actions.split(call).length, 2, `${call} once`);

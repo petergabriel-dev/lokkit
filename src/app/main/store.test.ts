@@ -581,6 +581,24 @@ test("the setup command is one line, set and removed by name, and kept in state"
 	assert.ok(!("setupCommand" in store.snapshot(project)));
 });
 
+test("invariant 1, row 43: the MCP allowlist is checked, sorted, removed when empty, and kept in state", (t) => {
+	const { project, store, changes, dir } = setup(t);
+	assert.deepEqual(store.setMcpAllowlist(project, []), []);
+	assert.equal(changes.length, 0, "nothing to remove, nothing written");
+	assert.deepEqual(store.setMcpAllowlist(project, ["github", "docs"]), ["docs", "github"]);
+	assert.deepEqual(store.snapshot(project).mcpAllowlist, ["docs", "github"]);
+	assert.deepEqual(JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).mcpAllowlist, ["docs", "github"]);
+	store.setMcpAllowlist(project, ["docs", "github"]);
+	assert.equal(changes.length, 1, "the same list again writes nothing");
+	const tooMany = Array.from({ length: 17 }, (_, i) => `s${i}`);
+	for (const bad of [["lokkit"], ["a.b"], ["a", "a"], tooMany, ["x".repeat(65)], [""], [5], "github", null]) {
+		assert.throws(() => store.setMcpAllowlist(project, bad as string[]), /at most 16 different server names/, JSON.stringify(bad));
+	}
+	assert.deepEqual(store.snapshot(project).mcpAllowlist, ["docs", "github"], "a refused list changes nothing");
+	assert.deepEqual(store.setMcpAllowlist(project, []), []);
+	assert.ok(!("mcpAllowlist" in store.snapshot(project)));
+});
+
 test("a Build's thread is made by createBuild only, and keeps its mode and Build", (t) => {
 	const { project, store, build, buildThread } = built(t);
 	assert.throws(() => store.upsertThread(project, thread(B, { mode: "build", build: build.id })), /made when its Build is approved/);
@@ -636,6 +654,11 @@ test("a bad Build record stops writes, as other bad records do", (t) => {
 		{ ...good, setupCommand: "npm ci\nrm -rf ~" },
 		{ ...good, setupCommand: "" },
 		{ ...good, setupCommand: 5 },
+		{ ...good, mcpAllowlist: ["lokkit"] },
+		{ ...good, mcpAllowlist: ["a.b"] },
+		{ ...good, mcpAllowlist: ["a", "a"] },
+		{ ...good, mcpAllowlist: Array.from({ length: 17 }, (_, i) => `s${i}`) },
+		{ ...good, mcpAllowlist: "github" },
 	];
 	for (const bad of broken) {
 		const text = JSON.stringify(bad);
@@ -650,14 +673,16 @@ test("a bad Build record stops writes, as other bad records do", (t) => {
 	assert.equal(store.snapshot(project).builds.length, 1, "the untouched state still reads");
 });
 
-test("relink carries a moved project's Builds and setup command", (t) => {
+test("relink carries a moved project's Builds, setup command and MCP allowlist", (t) => {
 	const { base, project, store, build } = built(t);
 	store.setSetupCommand(project, "npm ci");
+	store.setMcpAllowlist(project, ["github"]);
 	const moved = join(base, "work", "moved");
 	renameSync(project, moved);
 	const merged = store.relink(projectKey(project), moved);
 	assert.deepEqual(merged.builds.map((x) => x.id), [build.id]);
 	assert.equal(merged.setupCommand, "npm ci");
+	assert.deepEqual(merged.mcpAllowlist, ["github"]);
 	assert.deepEqual(merged.threads.map((x) => x.mode), ["plan", "build"]);
 	assert.deepEqual(store.snapshot(moved), merged);
 });

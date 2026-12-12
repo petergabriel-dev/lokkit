@@ -5,13 +5,13 @@
 //
 // <root>/<first 32 hex of sha256(project path)>/
 //   project.json   { version, path }
-//   state.json     { version, threads, plans, notes, builds, setupCommand? }, replaced atomically
+//   state.json     { version, threads, plans, notes, builds, setupCommand?, mcpAllowlist? }, replaced atomically
 //   plans/<id>.md  each plan body, written once and never changed (invariant 9)
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { carryOver, checkPlan, type PlanTask } from "./plans.ts";
-import type { BuildView } from "./policy.ts";
+import { isMcpAllowlist, MAX_MCP_ALLOWLIST, type BuildView } from "./policy.ts";
 
 /** state.json's version. Version 1 (M3) had no Builds; it's read as version 2 and written back as 2. */
 export const STATE_VERSION = 2;
@@ -124,6 +124,11 @@ export interface ProjectState {
 	builds: BuildRecord[];
 	/** Run in each new Build worktree. Set by the user in Lokkit only, and kept only here. */
 	setupCommand?: string;
+	/**
+	 * The user-level MCP servers this project's sessions may run, outside the sandbox, in every mode
+	 * (row 43). Set by the user in Lokkit only, through actions.ts after a confirmation; sorted.
+	 */
+	mcpAllowlist?: string[];
 }
 
 /** A plan's task with where its Build stands on it. */
@@ -536,6 +541,23 @@ export class Store {
 		return state.setupCommand;
 	}
 
+	/**
+	 * The project's MCP allowlist (row 43). Only actions.setMcpAllowlist calls this, after the user
+	 * confirms (a test checks). An empty list removes it.
+	 */
+	setMcpAllowlist(project: string, names: readonly string[]): string[] {
+		if (!isMcpAllowlist(names)) {
+			throw new StoreError(`An MCP allowlist is at most ${MAX_MCP_ALLOWLIST} different server names of letters, digits, - and _, never "lokkit".`);
+		}
+		const state = this.#read(project);
+		const sorted = [...names].sort();
+		if (JSON.stringify(state.mcpAllowlist ?? []) === JSON.stringify(sorted)) return state.mcpAllowlist ?? [];
+		if (sorted.length) state.mcpAllowlist = sorted;
+		else delete state.mcpAllowlist;
+		this.#write(project, state);
+		return state.mcpAllowlist ?? [];
+	}
+
 	// One change to an active Build. `change` returns false when there was nothing to change.
 	#change(project: string, buildId: string, change: (build: BuildRecord, state: ProjectState) => boolean | void): BuildRecord {
 		const state = this.#read(project);
@@ -669,9 +691,10 @@ export class Store {
 		}
 		const merge = <T extends { id: string }>(a: T[], b: T[]) => [...a, ...b.filter((x) => !a.some((y) => y.id === x.id))];
 		const setupCommand = state.setupCommand ?? old.setupCommand;
+		const mcpAllowlist = state.mcpAllowlist ?? old.mcpAllowlist;
 		const merged: ProjectState = {
 			version: STATE_VERSION, threads: merge(state.threads, old.threads), plans: merge(state.plans, old.plans), notes: merge(state.notes, old.notes),
-			builds: merge(state.builds, old.builds), ...(setupCommand !== undefined ? { setupCommand } : {}),
+			builds: merge(state.builds, old.builds), ...(setupCommand !== undefined ? { setupCommand } : {}), ...(mcpAllowlist !== undefined ? { mcpAllowlist } : {}),
 		};
 		this.#write(project, merged);
 		rmSync(from, { recursive: true, force: true });
@@ -743,13 +766,13 @@ function readProjectFile(dir: string): { path: string } {
 function parseState(text: string): ProjectState {
 	const data = JSON.parse(text) as (Omit<Partial<ProjectState>, "version"> & { version?: unknown }) | null;
 	// Version 1 (M3) had no Builds and no setup command, and carries neither.
-	const old = data?.version === 1 && data.builds === undefined && data.setupCommand === undefined;
+	const old = data?.version === 1 && data.builds === undefined && data.setupCommand === undefined && data.mcpAllowlist === undefined;
 	if (!data || !(old || data.version === STATE_VERSION) || !Array.isArray(data.threads) || !Array.isArray(data.plans) || !Array.isArray(data.notes)) {
 		throw new Error("unknown state.json");
 	}
 	const builds = old ? [] : data.builds;
 	if (!Array.isArray(builds) || !data.threads.every(isThread) || !data.plans.every(isPlan) || !data.notes.every(isNote) || !builds.every(isBuild)
-		|| !optional(data.setupCommand, isSetupCommand)) throw new Error("bad record in state.json");
+		|| !optional(data.setupCommand, isSetupCommand) || !optional(data.mcpAllowlist, isMcpAllowlist)) throw new Error("bad record in state.json");
 	// A Build thread names a Build that names it back, and no two Builds share an id.
 	const ids = new Set(builds.map((b) => b.id));
 	if (ids.size !== builds.length || !data.threads.every((t) => t.mode !== "build" || builds.some((b) => b.id === t.build && b.thread === t.id))) {

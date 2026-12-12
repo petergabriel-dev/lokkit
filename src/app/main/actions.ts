@@ -1,19 +1,20 @@
 // The user's Build actions: approve, resume, review, request changes, merge, discard, a plan change's
-// delivery, approval and dismissal, saving the setup command, and setting up the engineering docs. `main.ts` calls them from its IPC handlers, always for the sender window's own
+// delivery, approval and dismissal, saving the setup command and the MCP allowlist, and setting up the engineering docs. `main.ts` calls them from its IPC handlers, always for the sender window's own
 // project. No Electron here, so tests drive every path with a fake confirmation.
 //
 // Invariants 1 and 10: starting, merging and discarding a Build, switching it to a revised plan, and
-// saving the setup command each happen only after `confirm` resolves true, and so does docs setup,
+// saving the setup command or the MCP allowlist each happen only after `confirm` resolves true, and so does docs setup,
 // which is invariant 4's second exception: the one commit Lokkit makes on the user's branch outside a merge. `main.ts` answers it from a
 // native dialog whose text is built in policy.ts from this process's own data. Nothing else in the app
-// calls Builds.start, merge, discard or switchPlan, or Store.setSetupCommand (a test checks). Every
+// calls Builds.start, merge, discard or switchPlan, or Store.setSetupCommand or setMcpAllowlist (a test checks). Every
 // answer is a result: nothing throws.
 import { applyInit, planInit, type InitPlan } from "../../docs/docs.ts";
 import { SPOKE_FILES } from "../../docs/format.ts";
 import type { Builds } from "./builds.ts";
 import type { Git } from "./git.ts";
 import {
-	approveConfirmation, discardConfirmation, docsInitConfirmation, mergeConfirmation, revisionConfirmation, setupConfirmation,
+	approveConfirmation, discardConfirmation, docsInitConfirmation, isMcpAllowlist, MAX_MCP_ALLOWLIST, mcpConfirmation, mcpServerViews, mergeConfirmation, revisionConfirmation, setupConfirmation,
+	type McpAllowlistResult, type McpServerView,
 	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DocsInitResult, type DiscardResult, type DismissResult, type MergeResult, type ReviewResult,
 	type RevisionResult, type SessionResult, type SetupCommandResult,
 } from "./policy.ts";
@@ -24,7 +25,7 @@ export interface ActionsOptions {
 	store: Store;
 	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "merge" | "discard"
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
-	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers">;
 	/** Docs setup's reads, and its one commit. */
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
@@ -35,6 +36,7 @@ const CANCELED = { ok: false, error: "Canceled.", canceled: true } as const;
 const CHANGED = "The project changed while the confirmation was open, so nothing was started. Approve the plan again.";
 const DOCS_CHANGED = "The project's files changed while the confirmation was open, so Lokkit wrote nothing. Set up the docs again.";
 const REVISION_CHANGED = "The revision or the Build changed while the confirmation was open, so nothing was switched. Read the revision again.";
+const MCP_CHANGED = "Your MCP servers or this project's list changed while the confirmation was open, so nothing was saved. Open MCP Servers again.";
 
 export class BuildActions {
 	readonly #o: ActionsOptions;
@@ -232,6 +234,39 @@ export class BuildActions {
 			if (!await confirm(owner, setupConfirmation(clean))) return CANCELED;
 			const saved = store.setSetupCommand(project, clean);
 			return { ok: true, ...(saved !== undefined ? { setupCommand: saved } : {}) };
+		});
+	}
+
+	/**
+	 * Saves the project's MCP allowlist (row 43): the user-level servers its sessions may run outside
+	 * the sandbox, in every mode. Read, confirm, read again: the user's servers and the project's list
+	 * are read before the dialog and again after it, and nothing is saved if either changed.
+	 */
+	setMcpAllowlist(owner: number, project: string, names: readonly string[]): Promise<McpAllowlistResult> {
+		return answer<McpAllowlistResult>(async () => {
+			const { store, sessions, confirm } = this.#o;
+			if (!isMcpAllowlist(names)) return { ok: false, error: `Pick at most ${MAX_MCP_ALLOWLIST} different MCP servers by name.` };
+			const wanted = [...names].sort();
+			const read = async () => {
+				const { claude, codex } = await sessions.userMcpServers();
+				return { views: mcpServerViews(claude, codex), current: store.snapshot(project).mcpAllowlist ?? [] };
+			};
+			const before = await read();
+			const added = wanted.filter((name) => !before.current.includes(name));
+			const removed = before.current.filter((name) => !wanted.includes(name));
+			if (added.length === 0 && removed.length === 0) return { ok: true, mcpAllowlist: before.current };
+			const shown: McpServerView[] = [];
+			for (const name of added) {
+				const view = before.views.find((v) => v.name === name);
+				if (!view) return { ok: false, error: `There's no MCP server named ${name} in your Claude Code or Codex user settings.` };
+				shown.push(view);
+			}
+			if (!await confirm(owner, mcpConfirmation(shown, removed))) return CANCELED;
+			const after = await read();
+			const same = JSON.stringify(after.current) === JSON.stringify(before.current)
+				&& JSON.stringify(added.map((name) => after.views.find((v) => v.name === name))) === JSON.stringify(shown);
+			if (!same) return { ok: false, error: MCP_CHANGED };
+			return { ok: true, mcpAllowlist: store.setMcpAllowlist(project, wanted) };
 		});
 	}
 

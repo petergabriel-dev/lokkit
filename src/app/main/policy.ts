@@ -1251,6 +1251,50 @@ export function parseCodexEntries(stdout: string): CodexServer[] {
 	});
 }
 
+/** At most this many allowlisted servers per project (row 43). */
+export const MAX_MCP_ALLOWLIST = 16;
+
+/** A project's MCP allowlist: at most 16 unique names, each allowlistable, never `lokkit`. */
+export function isMcpAllowlist(value: unknown): value is string[] {
+	return Array.isArray(value) && value.length <= MAX_MCP_ALLOWLIST && value.every(allowlistable) && new Set(value).size === value.length;
+}
+
+/** The MCP Servers dialog's Save: `{ names }` exactly, a valid allowlist. */
+export function parseMcpAllowlist(value: unknown): string[] | null {
+	const r = record(value, ["names"]);
+	return r && isMcpAllowlist(r.names) ? [...r.names] : null;
+}
+
+export type McpAllowlistResult = ActionResult<{ mcpAllowlist: string[] }>;
+
+/** What a server runs, on one line of a dialog, cut at 200 characters. */
+const shownCommand = (command: string) => (command.length > 200 ? `${command.slice(0, 199)}…` : command);
+
+/**
+ * The allowlist's confirmation (row 43), from the main process's own reading of the user's config:
+ * each new server's name, CLIs and command, and what letting it run means. Removal-only changes ask
+ * to stop the removed ones.
+ */
+export function mcpConfirmation(added: readonly McpServerView[], removed: readonly string[]): Confirmation {
+	if (added.length === 0) {
+		return {
+			message: `Stop these MCP servers in this project's sessions?`,
+			detail: `${removed.join("\n")}\n\nNew sessions of this project start without them.`,
+			confirm: "Stop",
+		};
+	}
+	const lines = added.map((s) => `${s.name} (${s.clis.map((cli) => CLI_NAMES[cli]).join(", ")}): ${shownCommand(s.command)}`);
+	return {
+		message: "Let these MCP servers run in this project's sessions?",
+		detail: [
+			lines.join("\n"),
+			"They run outside the agent's sandbox with your permissions, in Discuss, Plan and Build, can write wherever you can, and Lokkit approves their tool calls without asking.",
+			...(removed.length ? [`Stopped: ${removed.join(", ")}.`] : []),
+		].join("\n\n"),
+		confirm: "Allow",
+	};
+}
+
 /** The dialog's list: name, the CLIs that define it, and what it runs. Never env, args or headers. */
 export function mcpServerViews(claude: Readonly<Record<string, ClaudeServer>>, codex: readonly CodexServer[]): McpServerView[] {
 	const views = new Map<string, { clis: Cli[]; commands: string[] }>();

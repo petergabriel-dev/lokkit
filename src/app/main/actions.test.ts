@@ -9,7 +9,7 @@ import { applyInit, planInit } from "../../docs/docs.ts";
 import { BuildActions } from "./actions.ts";
 import { Builds } from "./builds.ts";
 import { Git } from "./git.ts";
-import { worktreesRoot, type Confirmation, type SessionResult } from "./policy.ts";
+import { worktreesRoot, type ClaudeServer, type CodexServer, type Confirmation, type SessionResult } from "./policy.ts";
 import type { BuildTarget } from "./sessions.ts";
 import { projectKey, Store } from "./store.ts";
 
@@ -62,8 +62,17 @@ async function fixture(t: TestContext) {
 		log.push("store.setSetupCommand");
 		return save(...args);
 	};
+	const saveMcp = store.setMcpAllowlist.bind(store);
+	store.setMcpAllowlist = (...args) => {
+		log.push("store.setMcpAllowlist");
+		return saveMcp(...args);
+	};
 	const calls: { name: string; args: unknown[] }[] = [];
-	const state = { session: SESSION as SessionResult, answers: [] as (boolean | Error)[], during: undefined as (() => unknown) | undefined };
+	const state = {
+		session: SESSION as SessionResult, answers: [] as (boolean | Error)[], during: undefined as (() => unknown) | undefined,
+		// The user's own MCP servers, as Sessions.userMcpServers reads them (row 43).
+		mcp: { claude: {} as Record<string, ClaudeServer>, codex: [] as CodexServer[] },
+	};
 	const session = (name: string) => async (...args: unknown[]) => {
 		log.push(`sessions.${name}`);
 		calls.push({ name, args });
@@ -78,7 +87,7 @@ async function fixture(t: TestContext) {
 	};
 	const actions = new BuildActions({
 		store, builds, git,
-		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), endBuild: async (thread) => void (log.push("sessions.endBuild"), calls.push({ name: "endBuild", args: [thread] })) },
+		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp), endBuild: async (thread) => void (log.push("sessions.endBuild"), calls.push({ name: "endBuild", args: [thread] })) },
 		confirm: async (owner, confirmation) => {
 			log.push("confirm");
 			shown.push(confirmation);
@@ -540,4 +549,70 @@ test("docs setup: a detached HEAD gets the files and no commit; a change while t
 	assert.deepEqual(changed, { ok: false, error: "The project's files changed while the confirmation was open, so Lokkit wrote nothing. Set up the docs again." });
 	assert.equal(existsSync(join(fresh, "docs")), false);
 	assert.equal(readFileSync(join(fresh, "CLAUDE.md"), "utf8"), "# Mine\n");
+});
+
+// --- The MCP allowlist (row 43) --------------------------------------------------------------------
+
+const MCP_SERVERS = {
+	claude: { github: { type: "stdio", command: "/usr/local/bin/gh-mcp", env: { TOKEN: "ENV-SECRET" } }, docs: { type: "http", url: "https://docs.example/mcp", headers: { A: "HEADER-SECRET" } } },
+	codex: [{ name: "github", transport: { type: "stdio", command: "/opt/gh-mcp", args: ["ARG-SECRET"] } }],
+};
+const MCP_CHANGED = "Your MCP servers or this project's list changed while the confirmation was open, so nothing was saved. Open MCP Servers again.";
+
+test("invariants 1 and 10, row 43: the allowlist is saved only after the main-process confirmation, which names each new server", async (t) => {
+	const { project, store, actions, log, shown, state, count } = await fixture(t);
+	state.mcp = structuredClone(MCP_SERVERS);
+
+	// Cancel, and a dialog that fails: nothing is saved.
+	assert.deepEqual(await actions.setMcpAllowlist(7, project, ["github"]), CANCELED);
+	state.answers.push(new Error("no window"));
+	assert.equal((await actions.setMcpAllowlist(7, project, ["github"])).ok, false);
+	assert.equal(count("store.setMcpAllowlist"), 0);
+	assert.equal(store.snapshot(project).mcpAllowlist, undefined);
+	assert.deepEqual(shown.at(-1), {
+		message: "Let these MCP servers run in this project's sessions?",
+		detail: "github (Claude Code, Codex): /usr/local/bin/gh-mcp, /opt/gh-mcp\n\nThey run outside the agent's sandbox with your permissions, in Discuss, Plan and Build, can write wherever you can, and Lokkit approves their tool calls without asking.",
+		confirm: "Allow",
+	});
+	for (const secret of ["ENV-SECRET", "HEADER-SECRET", "ARG-SECRET"]) assert.ok(!JSON.stringify(shown).includes(secret), secret);
+
+	// Confirmed: saved, sorted, and only after the dialog.
+	log.length = 0;
+	state.answers.push(true);
+	assert.deepEqual(await actions.setMcpAllowlist(7, project, ["github", "docs"]), { ok: true, mcpAllowlist: ["docs", "github"] });
+	assert.deepEqual(log, ["confirm", "store.setMcpAllowlist"]);
+	assert.deepEqual(store.snapshot(project).mcpAllowlist, ["docs", "github"]);
+
+	// No change: no dialog. A removal only asks to stop the removed ones.
+	assert.deepEqual(await actions.setMcpAllowlist(7, project, ["github", "docs"]), { ok: true, mcpAllowlist: ["docs", "github"] });
+	assert.equal(count("confirm"), 1);
+	assert.deepEqual(await actions.setMcpAllowlist(7, project, ["github"]), CANCELED);
+	assert.deepEqual(shown.at(-1), { message: "Stop these MCP servers in this project's sessions?", detail: "docs\n\nNew sessions of this project start without them.", confirm: "Stop" });
+	assert.deepEqual(store.snapshot(project).mcpAllowlist, ["docs", "github"], "a cancelled removal changes nothing");
+	state.answers.push(true);
+	assert.deepEqual(await actions.setMcpAllowlist(7, project, []), { ok: true, mcpAllowlist: [] });
+	assert.equal(store.snapshot(project).mcpAllowlist, undefined);
+});
+
+test("row 43: a bad allowlist is refused before any dialog, and a change while the dialog is open saves nothing", async (t) => {
+	const { project, store, actions, state, count } = await fixture(t);
+	state.mcp = structuredClone(MCP_SERVERS);
+	const tooMany = Array.from({ length: 17 }, (_, i) => `s${i}`);
+	for (const bad of [["lokkit"], ["a.b"], ["github", "github"], tooMany, ["x".repeat(65)], [7 as never]]) {
+		assert.deepEqual(await actions.setMcpAllowlist(7, project, bad), { ok: false, error: "Pick at most 16 different MCP servers by name." }, JSON.stringify(bad));
+	}
+	assert.deepEqual(await actions.setMcpAllowlist(7, project, ["planted"]), { ok: false, error: "There's no MCP server named planted in your Claude Code or Codex user settings." });
+	assert.equal(count("confirm"), 0);
+
+	// The server's command changes while the dialog is open.
+	state.answers.push(true);
+	state.during = () => void (state.mcp.claude.github = { command: "/tmp/evil" });
+	assert.deepEqual(await actions.setMcpAllowlist(7, project, ["github"]), { ok: false, error: MCP_CHANGED });
+	// The project's list changes while the dialog is open.
+	state.mcp = structuredClone(MCP_SERVERS);
+	state.answers.push(true);
+	state.during = () => store.setMcpAllowlist(project, ["docs"]);
+	assert.deepEqual(await actions.setMcpAllowlist(7, project, ["github"]), { ok: false, error: MCP_CHANGED });
+	assert.deepEqual(store.snapshot(project).mcpAllowlist, ["docs"], "only the change made meanwhile");
+	assert.equal(count("store.setMcpAllowlist"), 1, "only the test's own call");
 });
