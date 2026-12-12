@@ -71,8 +71,8 @@ test("a waiting plan change is the Build's state, and its line says where it sta
 	assert.equal(buildState({ ...build, planChange: change }, false), "plan change");
 	assert.equal(buildState({ ...build, status: "merged", planChange: change }, false), "merged");
 
-	assert.deepEqual(planChangeLine(change), { kind: "planner", text: "Plan change proposed: Task 3 needs a new table. Waiting for the planner's revision." });
-	assert.deepEqual(planChangeLine({ ...change, delivered: true, reason: "Split\u001b[2Jtask 4" }), { kind: "planner", text: "Plan change proposed: Split [2Jtask 4. Waiting for the planner's revision." }, "agent text is plain");
+	assert.deepEqual(planChangeLine(change), { kind: "planner", text: "Plan change proposed: Task 3 needs a new table. Waiting for the planner's revision; the planner may be asking you a question in its session." });
+	assert.deepEqual(planChangeLine({ ...change, delivered: true, reason: "Split\u001b[2Jtask 4" }), { kind: "planner", text: "Plan change proposed: Split [2Jtask 4. Waiting for the planner's revision; the planner may be asking you a question in its session." }, "agent text is plain");
 	assert.deepEqual(planChangeLine({ ...change, delivered: true, revision: "p-2" }), { kind: "revision", text: "The planner revised the plan." });
 	assert.deepEqual(planChangeLine({ ...change, delivered: true, error: "The planner's thread is open in another window.\n" }), { kind: "failed", text: "Lokkit couldn't open the planner: The planner's thread is open in another window. " });
 });

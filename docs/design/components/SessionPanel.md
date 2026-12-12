@@ -124,7 +124,7 @@ A Build's header keeps its progress and state visible at every width, and the pa
   - **Loading:** "Approving…" with `aria-busy`.
   - **Error:** with `role="alert"`.
   - **Empty:** none.
-  - **Plan change with the planner:** "Plan change proposed: <reason>. Waiting for the planner's revision." with Dismiss proposal.
+  - **Plan change with the planner:** "Plan change proposed: <reason>. Waiting for the planner's revision; the planner may be asking you a question in its session." with Dismiss proposal (row 65, M6).
   - **Revision ready:** "The planner revised the plan." with Read revision, Approve revision… and Dismiss proposal.
   - **Delivery failed:** "Lokkit couldn't open the planner: <error>" with Send to planner again and Dismiss proposal.
 - **Tokens:** those the component uses now, with `--color-warning-bg` and `--color-warning-text` for the lines.

@@ -44,7 +44,7 @@ export const plain = (text: string): string => text.replace(/[\u0000-\u001F\u007
 export function planChangeLine(change: PlanChangeState): { kind: "revision" | "failed" | "planner"; text: string } {
 	if (change.revision) return { kind: "revision", text: "The planner revised the plan." };
 	if (change.error) return { kind: "failed", text: `Lokkit couldn't open the planner: ${plain(change.error)}` };
-	return { kind: "planner", text: `Plan change proposed: ${plain(change.reason).trim().replace(/[.\s]+$/, "")}. Waiting for the planner's revision.` };
+	return { kind: "planner", text: `Plan change proposed: ${plain(change.reason).trim().replace(/[.\s]+$/, "")}. Waiting for the planner's revision; the planner may be asking you a question in its session.` };
 }
 
 /** "Setup command failed (exit 1). See Review.", or undefined when it ran clean or there was none. */
