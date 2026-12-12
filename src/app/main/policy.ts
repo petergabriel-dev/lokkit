@@ -852,7 +852,7 @@ export interface ProjectStateView {
 	plans: PlanRecord[];
 	notes: NoteRecord[];
 	builds: BuildView[];
-	/** Run in each new Build worktree, outside any sandbox. Only the user sets it, in Lokkit. */
+	/** Run in each new Build or scratch worktree, outside any sandbox. Only the user sets it, in Lokkit. */
 	setupCommand?: string;
 	/** The project has no `docs/engineering/manifest.json`: Lokkit offers to set up its engineering docs. */
 	docsMissing?: boolean;
@@ -1032,10 +1032,10 @@ export function docsInitConfirmation(plan: { create: readonly { path: string }[]
 
 /** `command` as the store will save it: trimmed, and empty to remove the saved one. */
 export function setupConfirmation(command: string): Confirmation {
-	if (!command) return { message: "Remove the setup command?", detail: "New Builds will start without one.", confirm: "Remove" };
+	if (!command) return { message: "Remove the setup command?", detail: "New Build and scratch worktrees will start without one.", confirm: "Remove" };
 	return {
 		message: "Save this setup command?",
-		detail: `${command}\n\nLokkit runs it in every new Build worktree, outside any sandbox, before the agent starts.`,
+		detail: `${command}\n\nLokkit runs it in every new Build or scratch worktree, outside any sandbox, before the agent works there.`,
 		confirm: "Save",
 	};
 }

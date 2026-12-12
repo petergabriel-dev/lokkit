@@ -1200,8 +1200,10 @@ test("invariants 1 and 10: confirmations put Cancel first in line, and show agen
 	]);
 	assert.match(discardConfirmation("T", 0).detail, /^Lokkit deletes its 0 commits, .* This can't be undone\.$/);
 	assert.match(discardConfirmation("T", 1).detail, /^Lokkit deletes its 1 commit, /);
-	assert.match(setupConfirmation("make setup").detail, /^make setup\n\nLokkit runs it in every new Build worktree, outside any sandbox/);
+	assert.match(setupConfirmation("make setup").detail, /^make setup\n\nLokkit runs it in every new Build or scratch worktree, outside any sandbox/);
 	assert.equal(setupConfirmation("").confirm, "Remove");
+	// Row 63: the command also runs in scratch worktrees (M4b).
+	assert.equal(setupConfirmation("").detail, "New Build and scratch worktrees will start without one.");
 });
 
 test("invariants 1 and 10: main.ts starts, merges and discards Builds only through the confirmed actions", () => {

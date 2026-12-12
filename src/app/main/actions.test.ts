@@ -325,13 +325,13 @@ test("merge, discard and setup-command confirmations say what will happen, and a
 	assert.deepEqual(await actions.setSetupCommand(7, project, " npm ci && npm run build "), { ok: true, setupCommand: "npm ci && npm run build" });
 	assert.deepEqual(shown.at(-1), {
 		message: "Save this setup command?",
-		detail: "npm ci && npm run build\n\nLokkit runs it in every new Build worktree, outside any sandbox, before the agent starts.",
+		detail: "npm ci && npm run build\n\nLokkit runs it in every new Build or scratch worktree, outside any sandbox, before the agent works there.",
 		confirm: "Save",
 	});
 	assert.deepEqual(await actions.setSetupCommand(7, project, "npm ci && npm run build"), { ok: true, setupCommand: "npm ci && npm run build" });
 	assert.equal(shown.length, 1);
 	assert.deepEqual(await actions.setSetupCommand(7, project, ""), CANCELED);
-	assert.deepEqual(shown.at(-1), { message: "Remove the setup command?", detail: "New Builds will start without one.", confirm: "Remove" });
+	assert.deepEqual(shown.at(-1), { message: "Remove the setup command?", detail: "New Build and scratch worktrees will start without one.", confirm: "Remove" });
 	assert.equal(store.snapshot(project).setupCommand, "npm ci && npm run build");
 	state.answers.push(true);
 	assert.deepEqual(await actions.setSetupCommand(7, project, ""), { ok: true });
