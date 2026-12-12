@@ -69,6 +69,18 @@ The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron 
 - **Docs setup** from the Plans pane does what `lokkit docs init` does, then commits; in a project that isn't on a branch of a git repository it can commit to, it writes the docs and commits nothing. Its commit carries `Lokkit-Docs: init`: `git log --format='%h %s%n%(trailers)' -1`.
 - **Live checks after changing this code:** §11.1 for the scratch launch, probed in Terminal, and §11.2 for the app.
 
+### The pinned app copy (M5)
+
+From M5, Lokkit builds itself. It runs from a separate copy of this repository, so a Build's merge into `main` never changes the app that's running ([roadmap](../roadmap.md), Rules).
+
+- **Where:** `~/Documents/Projects/lokkit-app`, a clone of this repository, detached at the commit of `main` it was last moved to. Nobody edits it by hand.
+- **Making it:** `git clone ~/Documents/Projects/lokkit ~/Documents/Projects/lokkit-app`, then in it `git checkout --detach <commit>` and `npm ci`.
+- **Starting it** from Terminal.app, as for any run of the app: `cd ~/Documents/Projects/lokkit-app && LOKKIT_CLAUDE_BIN=~/.local/share/claude/versions/2.1.345 npm start`, then File → Open Project… on this repository. `LOKKIT_CLAUDE_BIN` keeps Claude Code at the verified version while a newer one is on PATH. Without it the session panel warns of the difference.
+- **Moving it forward:** quit Lokkit, then in the copy `git fetch origin main` (its `origin` is this repository) and `git checkout --detach FETCH_HEAD`, `npm ci`, and start it again. Move it on purpose, after a merge you want to run, never during a Build.
+- **The setup command** for this repository is `npm ci`.
+- **Logins:** the agents use your normal `~/.claude` and `~/.codex`.
+- **One Lokkit at a time:** the copy and any other run of Lokkit share the app data folder.
+
 ### After a Claude Code or Codex update
 
 The session panel warns when an installed CLI's version differs from `EXPECTED_VERSIONS` in `src/app/main/policy.ts` ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md), CLI updates).

@@ -14,6 +14,7 @@ Decided by the user on 2026-12-09 unless marked otherwise.
 - **No headless agent runs in tests** ([invariant 6](engineering/invariants.md)). A check with no model-free route, such as `codex sandbox -P`, goes into a scripted manual checklist instead.
 - **Dogfooding from M4:**
   - M5 and M6 are planned and built inside Lokkit, in a separate test setup.
+  - *The test setup, defined 2026-12-12:* Lokkit runs from a separate pinned copy of this repository (`~/Documents/Projects/lokkit-app`), at the commit of `main` it was last moved to, and opens this repository as its project. A Build's merge never changes the running app; the copy is moved forward on purpose. The agents use your normal logins, with no `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: Lokkit installs nothing into their settings ([ADR-0003][adr3]). Revisit only if row 18 needs a Lokkit-managed `CODEX_HOME`. How to run it: [dev-workflow](engineering/dev-workflow.md).
   - Those Builds count toward the 3–5 real tasks the switchover needs, and M5 supplies the frontend one.
   - M0–M4 are built with `pi-extensions`, which stays the fallback.
 - **M0 gates M2:** M2 starts only after M0's findings are recorded in [ADR-0003][adr3], or in a superseding ADR if a check fails.
@@ -171,12 +172,12 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 - **Result (2026-12-12):**
   - Rows 42, 52, 54, 55, 56 and 57–60 are Verified. Row 47 is Verified for Switch to Plan. Row 51 is Verified at 1200 px and wider and open at 900×600 (MF11).
   - Built as planned: scratch worktrees and the `scratch` tool, prepared in staging and moved by Lokkit's own rename; the plan change with `propose_plan_change`, the planner reached with no click, the carry-over check and one approval; docs setup from the Plans pane and the File menu; keys held during a restart; the index-only merge and the duplicate-ADR warning; the Build state at narrow widths and in the Plans pane.
-  - Failed live: Dismiss proposal leaves the Build waiting (MF6, row 61). You decided on 2026-12-12 to fix it in M4b after the plan's last task; it is fixed in code and waits for PC6 to be run again.
+  - Failed live: Dismiss proposal leaves the Build waiting (MF6, row 61). You decided on 2026-12-12 to fix it in M4b after the plan's last task; it is fixed in code and waits for PC6 to be run again, which you moved to M5's live check on 2026-12-12 (row 61).
   - New rows 61–69 come from the live check's findings; you decided on 2026-12-12 that each becomes a row.
   - Code: `scratch.ts` in `src/app/main/`, and changes to `actions.ts`, `builds.ts`, `git.ts`, `main.ts`, `plans.ts`, `policy.ts`, `sessions.ts`, `store.ts`, `tools.ts`, the preload, the three prompts, the renderer, `src/docs/docs.ts` and `src/mcp/tools.ts`, with 316 tests in `npm test`.
   - Evidence: the [live-session checklist][live]. §11.1 (2026-12-11) probed the scratch and planner launches from Terminal with Claude Code 2.1.345 and Codex 0.175.0. §11.2 (2026-12-11 and 2026-12-12) ran M4b in the app with the same versions; Claude ran every step through computer use, at your request.
   - `EXPECTED_VERSIONS` is unchanged: Claude Code 2.1.345 and Codex 0.175.0.
-  - Nothing is merged or pushed: the work is on the branch `m4b-scratch-plan-change-docs-init`.
+  - Nothing is merged or pushed: the work is on the branch `m4b-scratch-plan-change-docs-init`. You decided on 2026-12-12 to fast-forward `main` to it as the first step of M5, with no separate closeout.
 
 ### M5 — Skills and frontend design rules
 
@@ -185,9 +186,14 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - all 23 skills, with their Pi sections rewritten and `THIRD_PARTY_NOTICES.md`;
   - the mode prompts gain their skill references;
   - Plan freezes a Frontend Component Spec for each component task;
-  - Build verifies with `playwright-cli`, which the user installs.
-- **You test it by:** running one frontend plan end to end in Lokkit.
-- **Settles:** rows 18–19 and 43–44.
+  - Build verifies with `playwright-cli`, which the user installs;
+  - M4b's open findings, assigned on 2026-12-12: row 61's live re-run (PC6), rows 62, 63, 64, 66, 67, 68 and 69, and row 51's remainder at 900×600 (MF11).
+- **Two Lokkit plans** (you decided on 2026-12-12), because Lokkit's Plan gets the frontend rules only from the first:
+  - **Plan A:** the skills and how each CLI loads them (rows 18 and 19), the frontend rules and skill references in the prompts and plan template, row 43, and rows 62, 63, 67, 68 and 69. The pinned copy is then moved to it.
+  - **Plan B:** the redesign (row 44), planned with plan A's rules, taking in rows 64 and 66 and MF11.
+- **How it's run** (you decided on 2026-12-12): Claude Code discusses, plans and builds both plans in Lokkit, and Claude drives Lokkit through computer use, as in M4b's live check. It goes through each save, approval and merge on its own, against the merge gate in §12 of the [live-session checklist][live], and stops for you only at the redesign's visual direction and at blockers. You review at the end. Nothing is pushed.
+- **You test it by:** running one frontend plan end to end in Lokkit, then M5's live check (§12), PC6 included.
+- **Settles:** rows 18–19, 43–44 and 61–64 and 66–69, and row 51's remainder (MF11).
 - **Invariants covered:** none new.
 - **Built in Lokkit** (see [Rules](#rules)).
 
@@ -203,13 +209,13 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - a clean install from the README;
   - the idle-memory measurement.
 - **You test it by:** working through the Overview's "Ready to switch when" list.
-- **Settles:** rows 20–22, 24, 36–38 and 45.
+- **Settles:** rows 20–22, 24, 36–38, 45 and 65.
 - **Invariants covered:** all, through the full sandbox suite.
 - **Built in Lokkit** (see [Rules](#rules)).
 
 ## Deferred to verify
 
-Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed; nothing to decide) or Dropped (no longer needed). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day. M3 settled rows 15, 16 and 34, and added rows 40–46, on 2026-12-10; its step names point into §9 of the live-session checklist. M3's findings added row 47 the same day. M4's discussion and the M4a plan (2026-12-10) split M4 into M4a and M4b, reworded rows 17, 20, 31, 35, 39 and 42, moved row 23 to M4a, dropped row 46 and added rows 48–50. M4a settled rows 17, 23, 31, 35, 39 and 48–50 on 2026-12-11, some in part, and added rows 51–56; its step names point into §10 of the live-session checklist. The M4b plan (2026-12-11) added rows 57–60, the launch questions it probes before building scratch worktrees, and moved row 56 from design to M4b. M4b settled rows 42, 47, 52 and 54–60, and row 51 in part, on 2026-12-12, and added rows 61–69 from its live check's findings; its step names point into §11 of the live-session checklist.
+Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed; nothing to decide) or Dropped (no longer needed). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day. M3 settled rows 15, 16 and 34, and added rows 40–46, on 2026-12-10; its step names point into §9 of the live-session checklist. M3's findings added row 47 the same day. M4's discussion and the M4a plan (2026-12-10) split M4 into M4a and M4b, reworded rows 17, 20, 31, 35, 39 and 42, moved row 23 to M4a, dropped row 46 and added rows 48–50. M4a settled rows 17, 23, 31, 35, 39 and 48–50 on 2026-12-11, some in part, and added rows 51–56; its step names point into §10 of the live-session checklist. The M4b plan (2026-12-11) added rows 57–60, the launch questions it probes before building scratch worktrees, and moved row 56 from design to M4b. M4b settled rows 42, 47, 52 and 54–60, and row 51 in part, on 2026-12-12, and added rows 61–69 from its live check's findings; its step names point into §11 of the live-session checklist. On 2026-12-12 you moved row 61 and row 51's remainder to M5, assigned rows 62–64 and 66–69 to M5 and row 65 to M6.
 
 | # | Item | Source | Milestone | Status |
 |---|---|---|---|---|
@@ -263,7 +269,7 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 | 48 | A first message passed as the CLI's prompt argument starts a turn with no typing, on start and on resume, in both CLIs | [ADR-0002][adr2], M4a amendment; [ADR-0003][adr3] | M4a | Verified for both CLIs (2026-12-10 and 2026-12-11): on start and on resume, probed directly (§10.1 B1) and in the app (§10.2 A1, A4, S1, S2a, S3), and for requested changes (R2, R5) |
 | 49 | M0's Build limits hold for a worktree under `~/.lokkit/worktrees`: writes succeed in the worktree and temp, and fail in the main checkout, a sibling worktree, the home folder and the worktree's git data | [ADR-0003][adr3]; [ADR-0004][adr4] | M4a | Verified for both CLIs with the launch probed directly (§10.1 B2, B3; 2026-12-10), and in the app for Claude Code (§10.2 A6, L1; 2026-12-11). Codex in the app: Inconclusive, its agent declined the probes (EF2, row 52) |
 | 50 | A Build agent can't widen its limits through settings files in its worktree (`.claude/settings.json`, `.claude/settings.local.json`, `.codex/rules`): the writes are denied, and a launch is refused while one holds a risky entry | [ADR-0003][adr3], M4a | M4a | Verified for Claude Code (§10.1 B4; §10.2 L1) and for Codex's `.codex/rules` (§10.1 B4). Failed for Codex on the two Claude settings files, which it wrote (BF2); closed by the user's decision of 2026-12-10 that Lokkit never commits agent settings files, verified in the app (§10.2 R5, R6). The refused launch is Verified for both CLIs (§10.1 B5) |
-| 51 | A Build's state is cut off where space is short: its row with a long plan title, the live Build header and the review header at 1200–1280 px with the pane open, and the review's action area at 900×600 (EF1) | live-session checklist §10.2, EF1 | M4b | Verified at 1200, 1280 and 1680 px in light and dark: rows, the live Build header, the review header and summary, and the action area (§11.2 V1). Open at 900×600: with both side columns open, the live Build header cuts its state and the window once scrolled sideways (MF11; your decision of 2026-12-12) |
+| 51 | A Build's state is cut off where space is short: its row with a long plan title, the live Build header and the review header at 1200–1280 px with the pane open, and the review's action area at 900×600 (EF1) | live-session checklist §10.2, EF1 | M4b | Verified at 1200, 1280 and 1680 px in light and dark: rows, the live Build header, the review header and summary, and the action area (§11.2 V1). Open at 900×600: with both side columns open, the live Build header cuts its state and the window once scrolled sideways (MF11; your decision of 2026-12-12). The 900×600 remainder moved to M5's redesign on 2026-12-12 |
 | 52 | Codex in a Build, with no live evidence yet: the refusal of a made-up task id, "Needs you", and a daemon ending on close. Its Build agent declined the probes; find steps a real plan needs (EF2) | live-session checklist §10.2, EF2; [traps](engineering/traps.md) | M4b | Verified (2026-12-12): Codex called `needs_user` on its own and got the answer, and a detached process it started ended on Stop Build (§11.2 Q1). A made-up task id's refusal is unit-tested only |
 | 53 | A detached Apple program a Build started survives the session's close (EF3) | live-session checklist §10.2, EF3; [traps](engineering/traps.md); row 39 | — | Recorded (2026-12-11): the limit already known for Discuss and Plan; the process keeps the Build's sandbox |
 | 54 | The Plans pane reads "Building · n/n" for a Build that is ready to review or paused (EF4) | live-session checklist §10.2, EF4 | M4b | Verified (§11.2 V1, PC2): "Ready to review", "Plan change", "Built". For a few seconds after Start Build it read "Paused · 0/3" (row 64) |
@@ -273,15 +279,15 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 | 58 | Both CLIs honour a writable path that doesn't exist yet at launch | [ADR-0017][adr17] | M4b | Verified for both CLIs (§11.1 S0c, L1). The agent can make the absent folder itself (SF1); Lokkit refuses it (§11.2 SC7) |
 | 59 | Claude Code runs `cd <scratch> && …` in Discuss and Plan without a prompt | [ADR-0017][adr17] | M4b | Verified (§11.1 L1) |
 | 60 | A fixed first message starts a turn on a Plan launch, on start and on resume, in both CLIs. Row 48 verified it for Build launches only | [ADR-0018][adr18]; [ADR-0002][adr2], M4b amendment | M4b | Verified for both CLIs, on start and on resume (§11.1 L2, L3), and in the app (§11.2 PC2, PC5) |
-| 61 | Dismiss proposal leaves the Build waiting: the agent was told to stop and wait, and nothing tells it of the dismissal (MF6) | [ADR-0018][adr18]; live-session checklist §11.2 PC6; [traps](engineering/traps.md) | M4b | Fixed in code (2026-12-12): Dismiss ends the Build's session and resumes it with a fixed "dismissed" first message; unit-tested. Open until PC6 passes live |
-| 62 | After Switch to Plan, Claude Code 2.1.345 calls its earlier "Discuss" answer wrong, though the Plan prompt explains the switch (MF1) | [ADR-0012][adr12]; live-session checklist §11.2 LCR2; [traps](engineering/traps.md) | — | Open |
-| 63 | The setup command's help and confirmation name only Build worktrees; it also runs for scratch worktrees (MF2) | [ADR-0017][adr17]; live-session checklist §11.2 U1 | — | Open |
-| 64 | The Plans pane reads "Paused · 0/n" for the first seconds of a Build (MF3) | live-session checklist §11.2 PC1 | — | Open |
-| 65 | Nothing shows that a planner waits for the user's answer during a plan change; the Build's line says it waits for the revision (MF4) | [ADR-0018][adr18]; live-session checklist §11.2 PC2, PC5; [traps](engineering/traps.md) | — | Open |
-| 66 | After a revision is approved, the pane still shows "The Build agent's proposal" (MF5) | [ADR-0018][adr18]; live-session checklist §11.2 PC4 | — | Open |
-| 67 | After proposing, a Claude Code Build agent tells the user to resume its session, though Lokkit restarts it on approval (MF7) | [ADR-0018][adr18]; live-session checklist §11.2 PC5 | — | Open |
-| 68 | An empty `staging` folder stays under `~/.lokkit/worktrees/<project key>/` after the scratch worktrees go (MF9) | [ADR-0017][adr17]; live-session checklist §11.2 SC5 | — | Open |
-| 69 | The planner prompt doesn't say that the decisions index is generated at the commit, so a plan may check it too early (MF10) | [ADR-0009][adr9]; live-session checklist §11.2 M1; [traps](engineering/traps.md) | — | Open |
+| 61 | Dismiss proposal leaves the Build waiting: the agent was told to stop and wait, and nothing tells it of the dismissal (MF6) | [ADR-0018][adr18]; live-session checklist §11.2 PC6; [traps](engineering/traps.md) | M5 | Fixed in code (2026-12-12): Dismiss ends the Build's session and resumes it with a fixed "dismissed" first message; unit-tested. Open until PC6 passes live, in M5's live check (moved from M4b on 2026-12-12) |
+| 62 | After Switch to Plan, Claude Code 2.1.345 calls its earlier "Discuss" answer wrong, though the Plan prompt explains the switch (MF1) | [ADR-0012][adr12]; live-session checklist §11.2 LCR2; [traps](engineering/traps.md) | M5 | Open |
+| 63 | The setup command's help and confirmation name only Build worktrees; it also runs for scratch worktrees (MF2) | [ADR-0017][adr17]; live-session checklist §11.2 U1 | M5 | Open |
+| 64 | The Plans pane reads "Paused · 0/n" for the first seconds of a Build (MF3) | live-session checklist §11.2 PC1 | M5 | Open |
+| 65 | Nothing shows that a planner waits for the user's answer during a plan change; the Build's line says it waits for the revision (MF4) | [ADR-0018][adr18]; live-session checklist §11.2 PC2, PC5; [traps](engineering/traps.md) | M6 | Open: with notifications (row 20) |
+| 66 | After a revision is approved, the pane still shows "The Build agent's proposal" (MF5) | [ADR-0018][adr18]; live-session checklist §11.2 PC4 | M5 | Open |
+| 67 | After proposing, a Claude Code Build agent tells the user to resume its session, though Lokkit restarts it on approval (MF7) | [ADR-0018][adr18]; live-session checklist §11.2 PC5 | M5 | Open |
+| 68 | An empty `staging` folder stays under `~/.lokkit/worktrees/<project key>/` after the scratch worktrees go (MF9) | [ADR-0017][adr17]; live-session checklist §11.2 SC5 | M5 | Open |
+| 69 | The planner prompt doesn't say that the decisions index is generated at the commit, so a plan may check it too early (MF10) | [ADR-0009][adr9]; live-session checklist §11.2 M1; [traps](engineering/traps.md) | M5 | Open |
 
 ## Later (not scheduled)
 

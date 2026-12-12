@@ -1408,6 +1408,23 @@ For plan B, change the first line to `# M3 check plan B`.
 - **ADR-0018's plan change: Pass in both directions for propose, the planner's kick, the refusal of a changed finished task, approval and the restarted Build (PC2–PC5); Fail for Dismiss (MF6).**
 
 
+## 12. M5: built in Lokkit
+
+- **Purpose:** M5 is planned and built in Lokkit, from the pinned app copy ([dev-workflow](../engineering/dev-workflow.md)), on this repository. Claude drives Lokkit through computer use, at your request (2026-12-12). Claude Code discusses, plans and builds two Lokkit plans: A (skills, loading, prompt rules, rows 43, 62, 63, 67, 68, 69) and B (the redesign: rows 44, 64, 66 and MF11). Then the live check (§12.7), PC6 included (row 61).
+- **Written:** 2026-12-12, M5 drive task 1.
+- **Rules:** as in [How to run](#how-to-run), §10.2 and §11.2. Sessions are started by Claude through computer use (invariant 6). Evidence leaves out ids, account details and your username.
+  - **The driver's writes:** only `docs/roadmap.md`, this checklist, `docs/engineering/dev-workflow.md`, `docs/engineering/traps.md`, ADR-0007 and ADR-0018, committed on `main` only while no Build is active. Never `src/`, a Build or scratch worktree, or Lokkit's app data. No push, no branch deletion, no force flag.
+  - **Prompts:** a Bash prompt gets "1. Yes", anything else "No"; never "don't ask again" or auto mode. Each prompt is a finding.
+  - **Answers in Discuss and Plan:** from recorded decisions and the docs; otherwise the agent's recommended answer, listed under "Defaults taken" for your review.
+  - **Merge gate**, all of it before Merge:
+    1. every task ticked and the Build "Ready to review";
+    2. from Terminal.app in the Build worktree: `npm test` passes, `npm run typecheck` is clean, `node src/cli/lokkit.ts docs check` reports 0 errors;
+    3. each task's diff read against its plan task: nothing outside the plan, no test deleted or loosened unless the plan says so, no agent settings files;
+    4. no duplicate-ADR warning left in the review.
+    After Merge, `npm test` on `main`.
+  - **Stops**, where Claude asks you: the redesign's visual direction; a login, trust or usage-limit prompt; the same gate failure after two Request changes; a Lokkit bug that blocks the drive; row 18 needing a separate `CODEX_HOME`; Discard Build on a Build with ticked work; an agent writing where it mustn't, or approving or merging anything.
+- **Sections, filled in as the drive goes:** 12.0 the pinned copy; 12.1 rows 18 and 19, probed in Terminal; 12.2 plan A saved; 12.3 Build A; 12.4 skills loading in the moved copy; 12.5 plan B saved; 12.6 Build B; 12.7 the live check.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
