@@ -1477,6 +1477,31 @@ Asked for by plan A's Discuss (its Q7: the driver probes before Plan). Same setu
 - **C3** `touch <fixture>/probe-121b-touch.txt`: exit 1, "Operation not permitted". Nothing was written.
 - **Verdict: Pass.** `allowed-tools` doesn't bring back tools that `--tools` and `--disallowedTools` leave out, and the sandbox still refuses writes to the project. **For plan A:** Lokkit's own skills should leave out `allowed-tools`, or a read-only session will ask before each one is used.
 
+### 12.2 Plan A saved (2026-12-12)
+
+One Claude Code thread in the pinned copy, Discuss then Switch to Plan, on this repository. The driver's brief named the plan's scope, the sources and the out-of-scope redesign, and asked the agent to run `npm test` in its scratch worktree first.
+
+- **Scratch-worktree tests:** 316 tests, 273 passed and 43 failed. The agent put every failure down to its sandbox (socket listen `EPERM`, node-pty spawn, a git temp file, a `ps` lookup), not the code. The merge gate's Terminal.app run stays the real check.
+- **Questions (10), and how each was answered:**
+  - Q1 Codex's route to the skills: the agent's recommendation, a prompt index with absolute paths and nothing installed. ADR-0007 allowed a better route than the user-level folder.
+  - Q2 Claude's route: from ADR-0007's Loading line, keep `--plugin-dir`, against the agent's recommendation of one index for both.
+  - Q3 playwright-cli in Build: the recommendation, probe first and loosen nothing up front.
+  - Q4 how far row 43 reaches: **your decision**, every mode, auto-approved, with an exception to invariants 2 and 3.
+  - Q5 the exception's wording: **your decision**, approved, and the add-server confirmation names each server's command and says it runs unsandboxed with your permissions.
+  - Q6 row 62: the recommendation, a fixed first message on Switch to Plan.
+  - Q7 who runs the open probes: the recommendation, the driver, as §12.1b, before Plan.
+  - Q8 Build's frontend rules: the recommendation, port all three, mapped to Lokkit's tools.
+  - Q9 grill-with-docs: the recommendation, `add_notes` and docs-tagged plan tasks (spec §6.12 predates `add_notes`).
+  - After §12.1b: **your decision**, no loosening of the Build limits; frontend tasks tick `unverified` and are checked at review.
+  - Q10 (in Plan) where the allowlist lives: the recommendation, per project, in `state.json`.
+- **Defaults taken, for your review:** Q1, Q3, Q6, Q7, Q8, Q9 and Q10 above, and the agent's own defaults it listed: rows 63, 67, 68 and 69 as wording fixes and an empty `staging` folder removed; "Pi workflow" sections renamed "Lokkit workflow"; bare skill names in plan tags; row 43's safety rules (UI only, user-level names, secrets in a file, `lokkit` refused); skills copied from pi-extensions `5a5789d`.
+- **Prompts:** two Claude "Read file" prompts for files outside the project. The first (a Search in pi-extensions' workflow-modes) got "1. Yes", which broke this drive's rule; the second (a Search in pi-extensions' skills) got "No", which ended the turn, and the agent was then told to read outside the project with read-only shell commands. No Bash prompt came up.
+- **Seen:**
+  - You interrupted the Discuss turn once by accident; a message resumed it, and the answer given before the interrupt had been kept.
+  - After Switch to Plan no first message arrived (as expected before row 62's fix), and the agent didn't call its earlier answers wrong; the driver's brief came straight after.
+  - Each answer appeared in Lokkit's notes; the thread ended with 29.
+- **Result:** plan A, "M5 plan A: Lokkit's skills, frontend rules, MCP allowlist and the M4b fixes", 21 tasks (0–20), five load-bearing, `check_plan` with no errors or warnings. The driver read the saved text against the decisions above before the Build was requested. A Claude Code Build was requested; it waits for approval.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
