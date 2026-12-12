@@ -259,9 +259,22 @@ body {
 	white-space: nowrap;
 }
 
-/* A row's date and state shorten before its title or CLI does. */
+/* The order a row gives up width in doesn't rest on shrink weights, which share a cut by base size:
+   - a title keeps its full width and shortens only by what the row lacks;
+   - an untitled row's CLI name never shortens;
+   - the date and state take only the width left over (basis 0), so they're gone before a title gives any. */
+.thread-label {
+	flex: 0 1 auto;
+}
+
+/* Safe beside a Build's progress, which never shrinks either: a Build's thread always takes its plan's title (store.ts createBuild). */
+.thread-cli {
+	flex: none;
+}
+
 .thread-rest {
-	flex-shrink: 100;
+	flex: 1 1 0;
+	width: 0;
 	white-space: pre;
 }
 

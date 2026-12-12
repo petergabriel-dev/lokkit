@@ -114,7 +114,7 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 									{/* A Build row's title shrinks; its progress and state never do (row 51). The text, and so the name, is as before. */}
 									<span className="thread-line">
 										{/* Every row shows its mode in words, titled rows too, outside the part that shortens (plan B). */}
-										<span className="thread-label">{thread.title ?? CLI_LABELS[thread.cli]}</span>
+										<span className={thread.title === undefined ? "thread-label thread-cli" : "thread-label"}>{thread.title ?? CLI_LABELS[thread.cli]}</span>
 										<span className="thread-mode"> · <span className="mode-word">{MODE_LABELS[thread.mode]}</span></span>
 										{!thread.build && (
 											<span className="thread-rest">
