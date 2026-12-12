@@ -729,12 +729,17 @@ body {
 .dialog {
 	box-sizing: border-box;
 	width: min(520px, calc(100vw - 2 * var(--space-6)));
-	padding: var(--space-4);
+	padding: var(--space-inset);
 	font: inherit;
 	color: var(--color-text);
 	background: var(--color-surface);
 	border: 1px solid var(--color-border);
 	border-radius: var(--radius-1);
+}
+
+/* Dims the window behind a modal dialog, in both themes. ::backdrop inherits custom properties from its <dialog>. */
+.dialog::backdrop {
+	background: var(--color-scrim);
 }
 
 .dialog-form {
@@ -745,7 +750,7 @@ body {
 
 .dialog-title {
 	margin: 0;
-	font-size: inherit;
+	font-size: var(--text-md);
 	font-weight: 600;
 }
 
@@ -764,7 +769,7 @@ body {
 	font-size: var(--text-sm);
 	color: var(--color-text);
 	background: var(--color-bg);
-	border: 1px solid var(--color-border);
+	border: 1px solid var(--color-control-border);
 	border-radius: var(--radius-1);
 }
 
@@ -803,7 +808,7 @@ body {
 	padding: 0;
 	overflow-y: auto;
 	overscroll-behavior: contain;
-	border: 1px solid var(--color-border);
+	border: 1px solid var(--color-control-border);
 }
 
 .mcp-row {
