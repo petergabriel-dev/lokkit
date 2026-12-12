@@ -1425,6 +1425,15 @@ For plan B, change the first line to `# M3 check plan B`.
   - **Stops**, where Claude asks you: the redesign's visual direction; a login, trust or usage-limit prompt; the same gate failure after two Request changes; a Lokkit bug that blocks the drive; row 18 needing a separate `CODEX_HOME`; Discard Build on a Build with ticked work; an agent writing where it mustn't, or approving or merging anything.
 - **Sections, filled in as the drive goes:** 12.0 the pinned copy; 12.1 rows 18 and 19, probed in Terminal; 12.2 plan A saved; 12.3 Build A; 12.4 skills loading in the moved copy; 12.5 plan B saved; 12.6 Build B; 12.7 the live check.
 
+### 12.0 The pinned copy (2026-12-12)
+
+- **Made:** `git clone` of this repository to `~/Documents/Projects/lokkit-app`, detached at `5620282` (`main` after the M4b fast-forward), `npm ci`: exit 0, "found 0 vulnerabilities".
+- **Started** from Terminal.app: `LOKKIT_CLAUDE_BIN=$HOME/.local/share/claude/versions/2.1.345 npm start`. The `claude` on PATH is 2.1.346.
+- **Project:** File → Open Project… on `~/Documents/Projects/lokkit`. It opened with no docs offer (its engineering docs exist), no threads and no plans.
+- **Setup command:** File → Build Setup Command… `npm ci`, Save, then the confirmation "Save this setup command? npm ci. Lokkit runs it in every new Build worktree, outside any sandbox, before the agent starts." → Save. S2: `setup command: npm ci`.
+- **Version:** a Claude Code · Discuss panel reads "Claude Code 2.1.345 · Discuss · read-only: can't change the project", with no version warning; the CLI's banner says `Claude Code v2.1.345`.
+- **Driving notes:** the Open Project panel is drawn by macOS's open-panel service, and clicks sent to Lokkit's window don't reach it. System Events keystrokes do: ⇧⌘G, the path, Return twice. Lokkit's menus and native confirmation sheets are driven the same way (`click menu item …`, `click button "Save" of sheet 1 of window 1`).
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
