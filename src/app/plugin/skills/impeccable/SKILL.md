@@ -12,11 +12,11 @@ Use these Markdown playbooks as design guidance; no executable integration or ex
 
 - The user's brief and saved frontend spec are authoritative. Without a confirmed redesign, refinement preserves incumbent identity and behavior, and the existing product system leads. A confirmed redesign target wins over the incumbent system: match what it specifies and be creative only in what it leaves open. Redesign requires an explicit Plan decision. Do not redirect a clear brief toward personal taste.
 - **Discuss / Plan:** critique options and decide taste once. Put decisions into the plan's Frontend Component Spec; do not write project files or drive a browser.
-- **Build:** implement the frozen spec literally. Stop and ask if the spec is missing or contradictory; do not invent a design direction. Write design docs/tokens before component code. UI code changes only in Build; design docs and declared token files are writable only in Build/Off.
-- **Review:** report findings only; no edits.
+- **Build:** implement the frozen spec literally. If the spec is missing or contradictory, stop and propose the fix with Lokkit's `propose_plan_change` tool; do not invent a design direction. Write design docs/tokens before component code. UI code changes only in Build; design docs and declared token files are writable only in Build.
+- **A read-only review in Discuss:** report findings only; no edits.
 - Do not use hate, supremacist, or militarist symbols as decoration; retain them only in factual or documentary context.
 
-## Pi-native design records
+## Design records
 
 - Keep durable product and design context in `docs/design/README.md`.
 - Put reusable tokens in files declared by `docs/design/manifest.json` `tokenFiles`. Reuse an existing system or base library first, except where a confirmed redesign restyles or replaces it. If adding CSS tokens, separate `/* @primitive */` and `/* @semantic */` layers, define semantic light and dark values, and use token names instead of hard-coded values.
