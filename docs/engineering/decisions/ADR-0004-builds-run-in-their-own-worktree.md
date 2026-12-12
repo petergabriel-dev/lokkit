@@ -49,6 +49,13 @@ readWhen: changing Build approval, worktrees, branches, merging or parallel Buil
 - The per-project setup command also runs for the scratch worktrees of Discuss and Plan sessions. It runs in a staging folder no agent can write, before the worktree is moved to where the session can write, with the same 10-minute limit. `LOKKIT_WORKTREE` names the staging folder.
 - Scratch worktrees sit beside Build worktrees under `~/.lokkit/worktrees/<project key>/`, as `s-<thread id>`, detached and with no branch. Lokkit's cleanup of leftover scratch worktrees never removes a Build's.
 
+**Amended for M6 (2026-12-12; the cap decision in the roadmap's M6 section; M6 plan, tasks 6 and 7):**
+
+- **At most 3 open Builds per project** (`MAX_OPEN_BUILDS` in `policy.ts`), so at most 3 Build sessions per project. An open Build is one whose status is "active": building, paused, needs you, plan change or ready to review. One whose folder was deleted by hand counts until it's discarded. Merged and discarded Builds don't count, so merging or discarding one lifts the cap at once. There's no queue.
+- **Checked twice:** `#preflight` refuses a 4th with "3 Builds of this project are open. Merge or discard one, then start this Build.", and `start` checks again right before `git worktree add`, counting starts already past that check, with no wait between the check and the count. So two Approve Builds at 2 open give one Build. A refused start leaves the plan a draft and makes no worktree, branch or record. The count is one pass over the saved Builds, with no git call (`buildCap`).
+- **The window doesn't count:** `projectState` in `main.ts` sends `buildCap` with the reason, and the Plans pane disables Approve Build and shows the reason as text under the actions.
+- An agent's `request_build` isn't capped; it only asks.
+
 ## Why
 
 - The one-writer-per-project rule existed because every agent shared one checkout. Separate worktrees remove that risk. The user: "Yes, I agree with the one per worktree" (`docs/interview-own-t3-code.md`, Working decisions).
@@ -87,7 +94,7 @@ Code:
 - Bad/risk: the Build session gets the saved plan, not the planning conversation.
 - Bad/risk: parallel Builds can conflict at merge.
 
-**Deferred** (provisional, no ADR yet): a cap of 3 parallel Builds per project. *M4a (2026-12-10):* the per-project setup command is no longer deferred; see the amendment above.
+**Deferred** (provisional, no ADR yet): a cap of 3 parallel Builds per project. *M4a (2026-12-10):* the per-project setup command is no longer deferred; see the amendment above. *M6 (2026-12-12):* the cap is no longer deferred either; see the M6 amendment.
 
 ## Read when
 
