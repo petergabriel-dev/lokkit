@@ -1,89 +1,170 @@
-/* Lokkit design tokens: Quiet Native, minimal (M2; M3 adds layout sizes only; M4a adds the Build mode colour). See docs/design/README.md.
+/* Lokkit design tokens: Signal, the M5 redesign (plan B, picked 2026-12-12). See docs/design/README.md.
    Dark values follow the OS through prefers-color-scheme. Never use a colour outside this file. */
 
 /* @primitive */
 :root {
-	--gray-0: #FFFFFF;
-	--gray-50: #F5F5F7;
-	--gray-200: #D2D2D7;
-	--gray-400: #A1A1A6;
-	--gray-500: #6E6E73;
-	--gray-700: #3A3A3C;
-	--gray-800: #2C2C2E;
-	--gray-900: #1D1D1F;
-	--blue-300: #4DA3FF;
-	--blue-600: #0066CC;
-	--violet-300: #B98CFF;
-	--violet-600: #7A3EC8;
-	--green-300: #57C785;
-	--green-600: #17753A;
-	--amber-50: #FFF4D6;
-	--amber-200: #FFD666;
-	--amber-800: #7A4B00;
-	--amber-950: #3D2E00;
-	--red-300: #FF6B6B;
-	--red-600: #C4171D;
-	--sel-light: #B3D7FF;
-	--sel-dark: #3A5A86;
+	--slate-0: #FFFFFF;
+	--slate-50: #F3F5F8;
+	--slate-100: #EEF2F7;
+	--slate-200: #D5DBE3;
+	--slate-250: #C3CCD8;
+	--slate-400: #9AA7B8;
+	--slate-450: #8794A6;
+	--slate-500: #7A8699;
+	--slate-550: #66748A;
+	--slate-600: #556274;
+	--slate-800: #2A3442;
+	--slate-850: #161D27;
+	--slate-900: #101828;
+	--slate-950: #0F141B;
+	--slate-900-a36: rgb(16 24 40 / 0.36);
+	--black-a55: rgb(0 0 0 / 0.55);
+	--blue-50: #E6EEFC;
+	--blue-100: #C7DAF9;
+	--blue-200: #9BC1FF;
+	--blue-300: #6FA6FF;
+	--blue-600: #1D5FD1;
+	--blue-700: #174DAA;
+	--blue-800: #26406A;
+	--blue-900: #16263F;
+	--violet-50: #F0E9FC;
+	--violet-300: #B794FF;
+	--violet-600: #7638D4;
+	--violet-900: #2A1E42;
+	--green-50: #E3F4EA;
+	--green-200: #86DEAB;
+	--green-300: #5BD08F;
+	--green-700: #12703D;
+	--green-800: #0D5C32;
+	--green-900: #143023;
+	--amber-50: #FFF3D1;
+	--amber-200: #F7D57E;
+	--amber-250: #F6CF6A;
+	--amber-300: #F0C04F;
+	--amber-700: #8A5A00;
+	--amber-800: #714A00;
+	--amber-850: #704900;
+	--amber-950: #352905;
+	--red-200: #FF928A;
+	--red-300: #FF7A70;
+	--red-350: #FF6B61;
+	--red-600: #C4231C;
+	--red-700: #A11B15;
+	--magenta-200: #E6AEF6;
+	--magenta-300: #D98BF0;
+	--magenta-600: #9A2FB0;
+	--magenta-700: #7E2690;
+	--cyan-200: #82DCE5;
+	--cyan-300: #4CC9D6;
+	--cyan-700: #0B6E7A;
+	--cyan-800: #085A64;
 
 	--space-1: 4px;
 	--space-2: 8px;
 	--space-3: 12px;
 	--space-4: 16px;
 	--space-6: 24px;
+	--space-inset: 12px;
 	--radius-1: 6px;
+	--radius-2: 4px;
 	--size-tab: 32px;
-	--size-header: 28px;
+	--size-header: 32px;
 	--size-sidebar: 220px;
 	--size-pane: 360px;
 	--size-row: 28px;
 
 	--font-ui: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
 	--font-mono: "SF Mono", ui-monospace, Menlo, monospace;
+	--text-xs: 12px;
 	--text-sm: 13px;
+	--text-md: 15px;
 	--text-lg: 20px;
 
-	--duration-fade: 120ms;
+	--duration-fade: 150ms;
 	--ease-out: cubic-bezier(0.2, 0, 0, 1);
 }
 
 /* @semantic */
 :root {
 	color-scheme: light dark;
-	--color-bg: var(--gray-50);
-	--color-surface: var(--gray-0);
-	--color-border: var(--gray-200);
-	--color-text: var(--gray-900);
-	--color-text-muted: var(--gray-500);
+	--color-bg: var(--slate-50);
+	--color-surface: var(--slate-0);
+	--color-border: var(--slate-200);
+	--color-control-border: var(--slate-500);
+	--color-text: var(--slate-900);
+	--color-text-muted: var(--slate-600);
 	--color-focus: var(--blue-600);
 	--color-mode-discuss: var(--blue-600);
 	--color-mode-plan: var(--violet-600);
-	--color-mode-build: var(--green-600);
+	--color-mode-build: var(--green-700);
+	--color-mode-discuss-tint: var(--blue-50);
+	--color-mode-plan-tint: var(--violet-50);
+	--color-mode-build-tint: var(--green-50);
 	--color-warning-bg: var(--amber-50);
 	--color-warning-text: var(--amber-800);
 	--color-danger-text: var(--red-600);
-	--color-terminal-bg: var(--gray-0);
-	--color-terminal-fg: var(--gray-900);
-	--color-terminal-selection: var(--sel-light);
+	--color-scrim: var(--slate-900-a36);
+	--color-terminal-bg: var(--slate-0);
+	--color-terminal-fg: var(--slate-900);
+	--color-terminal-selection: var(--blue-100);
+	--color-terminal-cursor: var(--slate-900);
+	--color-terminal-black: var(--slate-900);
+	--color-terminal-red: var(--red-600);
+	--color-terminal-green: var(--green-700);
+	--color-terminal-yellow: var(--amber-700);
+	--color-terminal-blue: var(--blue-600);
+	--color-terminal-magenta: var(--magenta-600);
+	--color-terminal-cyan: var(--cyan-700);
+	--color-terminal-white: var(--slate-200);
+	--color-terminal-bright-black: var(--slate-600);
+	--color-terminal-bright-red: var(--red-700);
+	--color-terminal-bright-green: var(--green-800);
+	--color-terminal-bright-yellow: var(--amber-850);
+	--color-terminal-bright-blue: var(--blue-700);
+	--color-terminal-bright-magenta: var(--magenta-700);
+	--color-terminal-bright-cyan: var(--cyan-800);
+	--color-terminal-bright-white: var(--slate-50);
 }
 
 @media (prefers-color-scheme: dark) {
 	:root {
-		--color-bg: var(--gray-900);
-		--color-surface: var(--gray-800);
-		--color-border: var(--gray-700);
-		--color-text: var(--gray-50);
-		--color-text-muted: var(--gray-400);
+		--color-bg: var(--slate-950);
+		--color-surface: var(--slate-850);
+		--color-border: var(--slate-800);
+		--color-control-border: var(--slate-550);
+		--color-text: var(--slate-100);
+		--color-text-muted: var(--slate-400);
 		--color-focus: var(--blue-300);
 		--color-mode-discuss: var(--blue-300);
 		--color-mode-plan: var(--violet-300);
 		--color-mode-build: var(--green-300);
+		--color-mode-discuss-tint: var(--blue-900);
+		--color-mode-plan-tint: var(--violet-900);
+		--color-mode-build-tint: var(--green-900);
 		--color-warning-bg: var(--amber-950);
-		--color-warning-text: var(--amber-200);
+		--color-warning-text: var(--amber-250);
 		--color-danger-text: var(--red-300);
-		--color-terminal-bg: var(--gray-900);
-		--color-terminal-fg: var(--gray-50);
-		--color-terminal-selection: var(--sel-dark);
+		--color-scrim: var(--black-a55);
+		--color-terminal-bg: var(--slate-950);
+		--color-terminal-fg: var(--slate-100);
+		--color-terminal-selection: var(--blue-800);
+		--color-terminal-cursor: var(--slate-100);
+		--color-terminal-black: var(--slate-850);
+		--color-terminal-red: var(--red-350);
+		--color-terminal-green: var(--green-300);
+		--color-terminal-yellow: var(--amber-300);
+		--color-terminal-blue: var(--blue-300);
+		--color-terminal-magenta: var(--magenta-300);
+		--color-terminal-cyan: var(--cyan-300);
+		--color-terminal-white: var(--slate-250);
+		--color-terminal-bright-black: var(--slate-450);
+		--color-terminal-bright-red: var(--red-200);
+		--color-terminal-bright-green: var(--green-200);
+		--color-terminal-bright-yellow: var(--amber-200);
+		--color-terminal-bright-blue: var(--blue-200);
+		--color-terminal-bright-magenta: var(--magenta-200);
+		--color-terminal-bright-cyan: var(--cyan-200);
+		--color-terminal-bright-white: var(--slate-100);
 	}
 }
 
