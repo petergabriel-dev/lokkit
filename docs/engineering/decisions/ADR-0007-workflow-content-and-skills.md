@@ -53,9 +53,9 @@ readWhen: changing a mode prompt, the plan template, docs-tag or frontend design
 
 Milestones are in the [roadmap](../../roadmap.md).
 
-- How Codex can load Lokkit's skills without its app-server. → M5, row 18. **Settled:** no launch-flag route exists (§12.1 X18a), and Codex reads a SKILL.md by absolute path in Discuss and Build (§12.1b A1, A2), so Lokkit indexes its skills in the prompt and installs nothing.
-- The directory format `--plugin-dir` expects. → M5, row 19. **Verified:** a folder holding `.claude-plugin/plugin.json` and `skills/<name>/SKILL.md`, its skills named `<plugin>:<skill>`, usable only with `Skill` in `--tools` (§12.1 P19a–P19d).
-- Whether Claude's `Skill` tool is usable in a Build under `dontAsk`. Unprobed; the Build prompt gives each SKILL.md's path as a fallback. → M5, §12.4
+- How Codex can load Lokkit's skills without its app-server. → M5, row 18. **Settled:** no launch-flag route exists (§12.1 X18a), and Codex reads a SKILL.md by absolute path in Discuss and Build (§12.1b A1, A2), so Lokkit indexes its skills in the prompt and installs nothing. **Verified live** in the final app: a Codex · Discuss session lists the 23 skills from the index and reads one by its path (§12.4, §12.7).
+- The directory format `--plugin-dir` expects. → M5, row 19. **Verified:** a folder holding `.claude-plugin/plugin.json` and `skills/<name>/SKILL.md`, its skills named `<plugin>:<skill>`, usable only with `Skill` in `--tools` (§12.1 P19a–P19d). **Verified live** in the final app: `/skills` lists the `lokkit:*` skills and `Skill(lokkit:…)` loads one with no prompt in Discuss (§12.4, §12.7).
+- Whether Claude's `Skill` tool is usable in a Build under `dontAsk`. Still unprobed after M5: the drive checked `Skill` in Discuss only (§12.4). The Build prompt gives each SKILL.md's path as a fallback.
 
 ## Why
 

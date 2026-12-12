@@ -494,7 +494,7 @@
 ### Dismiss proposal must restart the Build's session
 
 - **What goes wrong:** after `propose_plan_change` the Build agent is told to stop and wait. In the live check, Dismiss proposal only cleared the change in Lokkit, nothing told the agent, and the Build stayed idle (MF6).
-- **What Lokkit does now (2026-12-12):** Dismiss ends the Build's session and resumes it with the `dismissed` first message, as Approve revision resumes it with `resume`. Anything typed into the Build's session but not sent is lost, as on any restart. Unit-tested; PC6 hasn't been run again live.
+- **What Lokkit does now (2026-12-12):** Dismiss ends the Build's session and resumes it with the `dismissed` first message, as Approve revision resumes it with `resume`. Anything typed into the Build's session but not sent is lost, as on any restart. Unit-tested, and verified live in M5's check (§12.7 PC6): the Build answered "The change was dismissed, so task 2 stays as written" and finished. Dismiss has no confirmation sheet.
 - **What to do:** if a Build still sits idle after Dismiss, type in its session that you dismissed the proposal and it should continue with the plan as it is, and add the case to roadmap row 61.
 - **Source:** `src/app/main/actions.ts` (`dismissPlanChange`), `src/app/main/policy.ts` (`FIRST_MESSAGES.dismissed`); `docs/checklists/live-sessions.md`, §11.2 PC6.
 
@@ -508,7 +508,9 @@
 
 - **What goes wrong:** Codex 0.175.0 shows "Update available" at start. Keys typed before its composer appears were lost, and a prompt arrived cut (MF8).
 - **What to do:** wait for Codex's input line before typing, and when driving it by automation, wait for it too.
-- **Source:** `docs/checklists/live-sessions.md`, §11.2 SC6.
+  - Since 0.177.3 came out, 0.175.0 shows the notice as a menu with **1. Update now** highlighted, and Return on it runs `npm install -g @openai/codex`, which changes the Codex every project uses. Choose 2. Skip, and check the highlight before pressing Return. The menu takes keys only once the terminal has focus: click into it first.
+  - Codex also asks once whether to trust a new project folder; your answer goes into `~/.codex/config.toml`. It's Codex's prompt, not one of Lokkit's limits.
+- **Source:** `docs/checklists/live-sessions.md`, §11.2 SC6; §12.4 (the trust prompt); §12.7 (four update menus, each Skip).
 
 ### File-menu items do nothing while Lokkit isn't the active app
 
@@ -543,3 +545,29 @@
 - **Why:** each terminal sets xterm's `minimumContrastRatio` to 4.5 (`src/app/renderer/SessionPanel.tsx:205`). xterm then adjusts any cell's foreground until it reaches 4.5:1 against its background, whatever colour the CLI asked for. It can't help with colours a CLI picks itself at start and keeps, such as Codex's (MF12).
 - **What to do:** keep 4.5. It fixed F10's unreadable pale text in light mode, and the project owner accepted the lifted faint text on 2026-12-12. Lowering it brings back text under WCAG AA. Check both CLIs in light mode after a palette change.
 - **Source:** M5 plan B, Section 3 (Risks) and Directions (F10); roadmap row 44; `docs/checklists/live-sessions.md` §9.2 F10.
+
+### Reading a skill's reference files asks first in Discuss and Plan
+
+- **What goes wrong:** a Claude Code session that loads a `lokkit:` skill and then reads one of its `references/` files raises a Read prompt in manual mode. The skill files sit in Lokkit's plugin folder, outside the project.
+- **Why:** Claude Code asks before reading outside the working folder. `Skill(…)` itself loads with no prompt.
+- **What to do:** answer the prompt, or have the agent read the file with a read-only shell command (`cat`, `sed -n`), which the sandbox allows. Codex reads them by path with no prompt.
+- **Source:** `docs/checklists/live-sessions.md`, §12.4 and §12.5.
+
+### Lokkit's plugin folder is read from the source tree
+
+- **What goes wrong:** `PLUGIN_DIR` is `../../src/app/plugin` from `out/main/`, so the skills load only when Lokkit runs from a checkout. A packaged app would start with no plugin.
+- **What to do:** M6's packaging must ship `src/app/plugin` unpacked, outside asar, and point `PLUGIN_DIR` at it. Search for `ponytail:` comments before packaging: they mark every shortcut the Builds took on purpose, this one included.
+- **Source:** `src/app/main/main.ts` (`PLUGIN_DIR`).
+
+### A layout fix can break the row beside it, and a markup test won't see it
+
+- **What goes wrong:** in Build B a fix for the session header and the page scroll broke the thread list ("Claude Co… · Discuss · Dec…"); its test checked the markup and passed. In the final app an open Build row whose state is long ("ready to review", "plan change") shows no title at all and runs on under its ×, at 900 and 1200 px (M5F1): its mode word and progress never shrink, so the title gives all the width.
+- **Why:** flex rules decide what shrinks only once the text is rendered at a real width. `html, body { overflow: hidden }` (Build B, MF11) also hides any overflow instead of letting it show as a scroll bar.
+- **What to do:** after any change to a row or header, screenshot the thread list, the live Build header and the review at 900×600 and 1200×800 with long titles and every Build state, open and past. A test should assert the CSS rule that decides who shrinks, as `App.test.ts` does for `.thread-rest`.
+- **Source:** `src/app/renderer/ThreadList.tsx`, `src/app/renderer/app.css` (`.thread-label`, `.thread-mode`, `.thread-progress`); `docs/checklists/live-sessions.md`, §12.6 and §12.7 (M5F1).
+
+### A pending Pi Build lease looks like a sandbox failure
+
+- **What goes wrong:** when a Claude Code session driving Lokkit lost its Pi Build lease (it went back to pending), its writes failed with `EPERM`, its edits were blocked by a hook, and AppleScript said "Application isn't running". None of it was Lokkit's fault.
+- **What to do:** when those three show up together, check the lease with the bridge's `recall_memory` in build mode before debugging Lokkit, and have it approved again in Pi with `/build-lease approve`.
+- **Source:** the M5 drive (2026-12-12), during Build B.
