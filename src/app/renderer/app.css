@@ -518,6 +518,12 @@ body {
 	gap: var(--space-2);
 }
 
+/* Why Approve Build is off (M6): muted words under the actions; they wrap. */
+.plan-cap {
+	margin: var(--space-1) 0 var(--space-2);
+	font-size: var(--text-sm);
+}
+
 /* Build progress, and a done task's mark: words and a commit, in the Build colour. */
 .plan-progress,
 .plan-task-done {

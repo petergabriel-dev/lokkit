@@ -132,7 +132,7 @@ export function PlansPane({ state, builds = state.builds, activeThreadId, onClea
 				{state.error && <p className="error pane-message" role="alert">{state.error}</p>}
 				{tab === "plans" && (plan
 					? <PlanDetail key={plan.id} plan={plan} plans={state.plans} builds={builds} threadName={threadName} onOpen={openPlan} onClear={onClear} onRestore={onRestore}
-						onApprove={onApprove} onApproveRevision={onApproveRevision} approving={busy} approveError={error} />
+						onApprove={onApprove} onApproveRevision={onApproveRevision} approving={busy} approveError={error} buildCap={state.buildCap} />
 					: (
 						<>
 							{state.docsMissing && (
@@ -207,12 +207,16 @@ interface DetailProps {
 	/** The plan whose Build is starting, or the revision being approved, if any. */
 	approving?: string;
 	approveError?: string;
+	/** Why no Build can start: the project's open Builds are at the cap. Main counts them (M6). */
+	buildCap?: string;
 }
 
-function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, onRestore, onApprove, onApproveRevision, approving, approveError }: DetailProps) {
+function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, onRestore, onApprove, onApproveRevision, approving, approveError, buildCap }: DetailProps) {
 	const build = buildOf(builds, plan);
 	// A draft the planner saved as a Build's revision: approving it switches that Build, not starts one.
 	const revisionFor = revisionOf(builds, plan);
+	// The cap's reason shows only where Approve Build does: on a draft that isn't a revision.
+	const capped = buildCap !== undefined && plan.status === "draft" && !revisionFor && onApprove !== undefined;
 	const [body, setBody] = useState<PlanResult>();
 	const [diff, setDiff] = useState<DiffResult>();
 	// A revision opens with its changes shown: they are what the user approves.
@@ -270,7 +274,9 @@ function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, onRestor
 				)}
 				{plan.status === "draft" && !revisionFor && onApprove && (
 					// Starting covers the setup command too, which can take minutes.
-					<button type="button" className="button button-small" disabled={approving !== undefined || plan.taskCount === 0} aria-busy={approving === plan.id}
+					// At the cap, the reason is visible text under the actions and the button's description, not a tooltip.
+					<button type="button" className="button button-small" disabled={approving !== undefined || plan.taskCount === 0 || buildCap !== undefined} aria-busy={approving === plan.id}
+						aria-describedby={capped ? "plan-cap-reason" : undefined}
 						title={plan.taskCount === 0 ? "This plan has no tasks to build." : undefined} onClick={() => onApprove(plan.id)}>
 						{approving === plan.id ? "Starting…" : "Approve Build"}
 					</button>
@@ -285,6 +291,7 @@ function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, onRestor
 					</button>
 				)}
 			</p>
+			{capped && <p id="plan-cap-reason" className="muted plan-cap">{buildCap}</p>}
 			{error && <p className="error" role="alert">{error}</p>}
 			{approveError && plan.status === "draft" && <p className="error" role="alert">{approveError}</p>}
 			{plan.basedOn && (

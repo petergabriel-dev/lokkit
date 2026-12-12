@@ -107,3 +107,13 @@ test("the panel header shows the CLI and mode in full: only the limits shorten, 
 	assert.match(rule(".panel-state"), /flex: none;[\s\S]*flex-wrap: wrap;[\s\S]*max-width: 100%;/);
 	assert.match(rule(".panel-header"), /flex-wrap: wrap;/);
 });
+
+test("the cap: Approve Build is disabled while capped, described by the reason, which shows only when capped", () => {
+	const pane = read("./PlansPane.tsx");
+	assert.ok(pane.includes("approveError={error} buildCap={state.buildCap} />"), "the reason comes from main's state; the window never counts");
+	assert.ok(pane.includes("disabled={approving !== undefined || plan.taskCount === 0 || buildCap !== undefined}"), "disabled while capped, natively");
+	assert.ok(pane.includes('aria-describedby={capped ? "plan-cap-reason" : undefined}'), "the reason is the button's description");
+	assert.ok(pane.includes('{capped && <p id="plan-cap-reason" className="muted plan-cap">{buildCap}</p>}'), "visible text, rendered only when capped");
+	assert.ok(pane.includes('const capped = buildCap !== undefined && plan.status === "draft" && !revisionFor && onApprove !== undefined;'), "only where Approve Build shows");
+	assert.match(rule(".plan-cap"), /font-size: var\(--text-sm\);/);
+});
