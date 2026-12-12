@@ -67,7 +67,8 @@ Every pair passes. The terminal's own ANSI colours come from the agent CLIs and 
 - [SessionPanel](components/SessionPanel.md): one session's header, version warning and terminal, and PastThreadPanel for a thread that isn't running (M3).
 - [PlansPane](components/PlansPane.md): saved plans, their tasks and lineage, and discussion notes, in the right column (M3).
 - [BuildReview](components/BuildReview.md): a Build's commits, task by task, with Merge and Request changes, in the centre column (M4a).
-- [SetupCommandDialog](components/SetupCommandDialog.md): the project's Build setup command (M4a).
+- [SetupCommandDialog](components/SetupCommandDialog.md): the project's setup command, run in each new Build or scratch worktree (M4a; scratch named in M5).
+- [McpServersDialog](components/McpServersDialog.md): the project's MCP server allowlist (M5).
 
 ## Accessibility (non-negotiable)
 
