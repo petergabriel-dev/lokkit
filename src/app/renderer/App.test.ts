@@ -43,3 +43,9 @@ test("both panel errors break long paths after a slash, as React text, and the t
 	assert.ok(panel.includes('<p className="error" role="alert"><PathText text={error} /></p>'), "PastThreadPanel's error");
 	assert.ok(panel.includes("minimumContrastRatio: 4.5,"));
 });
+
+test("row 66: the Build agent's proposal shows only while its revision waits", () => {
+	const pane = read("./PlansPane.tsx");
+	assert.ok(pane.includes("{body?.ok && body.proposal && revisionFor && ("));
+	assert.ok(pane.includes("const revisionFor = revisionOf(builds, plan);"));
+});

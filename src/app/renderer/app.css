@@ -323,7 +323,7 @@ body {
 	box-sizing: border-box;
 	display: flex;
 	flex: none;
-	height: var(--size-tab);
+	height: var(--size-header);
 	border-bottom: 1px solid var(--color-border);
 }
 
@@ -367,6 +367,13 @@ body {
 
 .pane-message {
 	margin: 0;
+}
+
+/* Meta and dates: smaller than the text they describe. */
+.plan-meta,
+.pane-row-meta,
+.note-time {
+	font-size: var(--text-xs);
 }
 
 /* Always there for announcements; takes no room while empty. */
@@ -452,6 +459,10 @@ body {
 	margin-top: var(--space-1);
 }
 
+.pane-body .plan-title {
+	font-size: var(--text-md);
+}
+
 .plan-lineage {
 	display: flex;
 	flex-wrap: wrap;
@@ -509,6 +520,11 @@ body {
 
 .pane-scope select {
 	font: inherit;
+}
+
+.notes h2 {
+	font-size: var(--text-xs);
+	color: var(--color-text-muted);
 }
 
 .notes li {

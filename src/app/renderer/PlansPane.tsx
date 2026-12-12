@@ -295,7 +295,8 @@ function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, onRestor
 					{showChanges && <Changes diff={diff} />}
 				</>
 			)}
-			{body?.ok && body.proposal && (
+			{/* Only while its revision waits for approval: the body read before the approval still carries it (row 66). */}
+			{body?.ok && body.proposal && revisionFor && (
 				// Written by the Build's agent, not the user: shown only as text (invariant 10).
 				<section className="plan-proposal" aria-label="The Build agent's proposal">
 					<h3>The Build agent's proposal</h3>
