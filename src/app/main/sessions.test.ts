@@ -205,6 +205,9 @@ test("Switch to Plan ends Discuss first, then resumes the same Claude conversati
 	assert.equal(alive(discussPid), false, "the Discuss process is gone before Plan starts");
 	assert.equal((await waitFor(id, /RESUME ([0-9a-f-]{36})/))[1], conversation);
 	await waitFor(id, /PROMPT PLAN-PROMPT/);
+	// Row 62: the Plan process's argv ends with the fixed Switch to Plan message; Discuss's never carried it.
+	assert.equal((await waitFor(id, /LAST (Lokkit switched[^\r]*)\r/))[1], PLANNER_FIRST_MESSAGES.switched);
+	assert.equal((output.get(id) ?? "").split("Lokkit switched").length, 2, "only the Plan launch carries the message");
 	assert.deepEqual(exits, [], "the switch doesn't report the session as ended");
 	const planPid = Number([...(output.get(id) ?? "").matchAll(/PID (\d+)/g)].at(-1)![1]);
 	assert.notEqual(planPid, discussPid);

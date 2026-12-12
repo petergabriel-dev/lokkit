@@ -19,8 +19,11 @@ export type Mode = StartMode | "build";
 export type Form = "start" | "resume";
 /** Why a Build session is being launched; picks its first message. */
 export type Kick = "start" | "resume" | "changes" | "dismissed";
-/** Why a Discuss or Plan session is being launched with a first message: a Build proposed a plan change (ADR-0018). */
-export type PlannerKick = "planChange";
+/**
+ * Why a Discuss or Plan session is being launched with a first message: a Build proposed a plan
+ * change (ADR-0018), or the user switched a Claude Discuss session to Plan (row 62; Claude Plan only).
+ */
+export type PlannerKick = "planChange" | "switched";
 
 export const CLIS: readonly Cli[] = ["claude", "codex"];
 export const MODES: readonly StartMode[] = ["discuss", "plan"];
@@ -38,6 +41,8 @@ export const FIRST_MESSAGES: Readonly<Record<Kick, string>> = {
 // proposal, which the Build agent wrote, reaches the planner through get_plan.
 export const PLANNER_FIRST_MESSAGES: Readonly<Record<PlannerKick, string>> = {
 	planChange: "A Build proposes a change to your plan. Call Lokkit's get_plan tool to read it.",
+	// Row 62 (live finding R1): a resumed agent took its Discuss turns for mistakes.
+	switched: "Lokkit switched this conversation from Discuss to Plan here. Your earlier turns followed Discuss's rules and were right then; Plan's rules apply from now. Say in one line that you're in Plan, then wait for the user.",
 };
 const FORMS: readonly Form[] = ["start", "resume"];
 
@@ -166,7 +171,8 @@ const plainPath = (path: unknown): path is string => typeof path === "string" &&
  * Build launch can produce Build flags (invariants 2 and 3). Discuss and Plan may carry a scratch
  * path and a planner kick; a Build carries neither.
  */
-function checkBuildInput({ mode, project, worktree, otherWorktrees, kick, scratch }: LaunchInput): string | undefined {
+function checkBuildInput({ cli, mode, project, worktree, otherWorktrees, kick, scratch }: LaunchInput): string | undefined {
+	if (kick === "switched" && (cli !== "claude" || mode !== "plan")) throw new Error("only a Claude Plan launch carries the Switch to Plan message");
 	if (mode !== "build") {
 		if (worktree !== undefined || otherWorktrees !== undefined || (kick !== undefined && !isPlannerKick(kick))) {
 			throw new Error("worktree, otherWorktrees and the Build kicks are for Build launches only");

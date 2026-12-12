@@ -489,7 +489,8 @@ export class Sessions {
 			}
 			await this.#terminate(session);
 			if (this.#sessions.get(id) !== session) return { ok: false, error: "The session was closed." };
-			await this.#spawn(session, "plan", "resume", cols, rows, generation);
+			// The fixed Switch to Plan message (row 62), so the resumed agent knows its Discuss turns were right then.
+			await this.#spawn(session, "plan", "resume", cols, rows, generation, "switched");
 			session.mode = "plan";
 			this.#saveThread(session);
 			return { ok: true, session: info(session) };
@@ -659,7 +660,7 @@ export class Sessions {
 		// Build mode and a Build go together: only startBuild, resumeBuild and requestChanges make a
 		// session with a Build, each for a Build the user approved (invariant 1). A Build launch
 		// carries a Build kick; a Discuss or Plan launch carries none, or the planner's.
-		if ((mode === "build") !== (session.build !== undefined) || (mode === "build" ? !Object.hasOwn(FIRST_MESSAGES, kick ?? "") : kick !== undefined && kick !== "planChange")) {
+		if ((mode === "build") !== (session.build !== undefined) || (mode === "build" ? !Object.hasOwn(FIRST_MESSAGES, kick ?? "") : !plannerKickAllowed(session.cli, mode, kick))) {
 			throw new Error(ONLY_DISCUSS_AND_PLAN);
 		}
 		await this.#preflight(session);
@@ -801,6 +802,11 @@ export class Sessions {
 		clearTimeout(timer);
 		for (const group of [pid, ...groups]) killGroup(group, "SIGKILL");
 	}
+}
+
+/** A Discuss or Plan launch carries no kick, the planner's, or, for Claude Plan only, Switch to Plan's (row 62). */
+function plannerKickAllowed(cli: Cli, mode: Mode, kick: Kick | PlannerKick | undefined): boolean {
+	return kick === undefined || kick === "planChange" || (kick === "switched" && cli === "claude" && mode === "plan");
 }
 
 /**

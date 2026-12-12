@@ -418,8 +418,25 @@ test("a planner's first message: Discuss and Plan only, fixed text, the last arg
 	for (const cli of CLIS) for (const mode of MODES) for (const kick of ["start", "resume", "changes", "planchange", "toString", "__proto__", ""]) {
 		assert.throws(() => buildLaunch(input(cli, mode, "start", { kick: kick as PlannerKick })), /Build launches only/, `${cli} ${mode} ${kick}`);
 	}
-	assert.deepEqual(Object.keys(PLANNER_FIRST_MESSAGES), ["planChange"]);
-	for (const message of Object.values(PLANNER_FIRST_MESSAGES)) assert.match(message, /^[A-Za-z' ._]+get_plan[A-Za-z' ._]+$/, "plain text that can't be read as a flag");
+	assert.deepEqual(Object.keys(PLANNER_FIRST_MESSAGES), ["planChange", "switched"]);
+	assert.match(PLANNER_FIRST_MESSAGES.planChange, /^[A-Za-z' ._]+get_plan[A-Za-z' ._]+$/, "plain text that can't be read as a flag");
+	assert.match(PLANNER_FIRST_MESSAGES.switched, /^[A-Z][A-Za-z' ._;,]+$/, "plain text that can't be read as a flag");
+});
+
+test("row 62, invariants 1 and 2: Switch to Plan's fixed message rides only on a Claude Plan launch, after --, with nothing else changed", () => {
+	assert.equal(PLANNER_FIRST_MESSAGES.switched,
+		"Lokkit switched this conversation from Discuss to Plan here. Your earlier turns followed Discuss's rules and were right then; Plan's rules apply from now. Say in one line that you're in Plan, then wait for the user.");
+	for (const form of FORMS) for (const scratch of [undefined, SCRATCH]) {
+		const plain = buildLaunch(input("claude", "plan", form, { scratch })).args;
+		const { args } = buildLaunch(input("claude", "plan", form, { scratch, kick: "switched" }));
+		assert.deepEqual(args.slice(0, plain.length), plain, "the Plan limits are unchanged");
+		assert.deepEqual(args.slice(plain.length), ["--", PLANNER_FIRST_MESSAGES.switched]);
+	}
+	for (const form of FORMS) {
+		assert.throws(() => buildLaunch(input("claude", "discuss", form, { kick: "switched" })), /only a Claude Plan launch/);
+		for (const mode of MODES) assert.throws(() => buildLaunch(input("codex", mode, form, { kick: "switched" })), /only a Claude Plan launch/);
+		for (const cli of CLIS) assert.throws(() => buildLaunch(buildInput(cli, form, { kick: "switched" as Kick })), /only a Claude Plan launch/);
+	}
 });
 
 test("scratchPaths: the session's folder and Lokkit's staging folder, apart", () => {
