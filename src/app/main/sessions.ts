@@ -12,7 +12,7 @@ import type { IPty } from "node-pty";
 import { newToken } from "./channel.ts";
 import {
 	BUILD_ID, buildLaunch, canSwitchToPlan, checkEscapes, checkProject, checkWorktree, childEnv, claudeAllowed, codexAllowed, codexHome, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, parseCodexServers,
-	parseCodexEntries, parseVersion, pickBin, readClaudeServers, UUID,
+	isInside, parseCodexEntries, parseVersion, pickBin, readClaudeServers, UUID,
 	type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type Mode, type PlannerKick, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type SystemPaths,
 } from "./policy.ts";
 import { projectKey } from "./store.ts";
@@ -858,21 +858,29 @@ export class Sessions {
 	// is still running after the grace period. The session's other processes, found by descent or by
 	// their tag, get the same signals, and SIGKILL once the CLI has exited (review F5, live check RF7).
 	// That includes daemons the session started, such as a build or file-watching daemon (ADR-0003).
-	// ponytail: macOS hides the environment of Apple's own programs (/usr/bin/perl, /bin/sh), so one
-	// that both detached and lost its parent escapes, still inside the CLI's sandbox (traps). The
-	// groups are recorded before SIGHUP, so a group number reused within the grace period would get
-	// the SIGKILL: improbable, since pids would have to wrap around first.
+	// macOS hides the environment of Apple's own programs (/usr/bin/perl, /bin/sh), so one that both
+	// detached and lost its parent carries no tag Lokkit can read. Row 37: such a process is still
+	// ended when its cwd is inside the session's own Build or scratch worktree (cwdOrphans).
+	// ponytail: one that changed its cwd out of that folder, or a Discuss or Plan session's that never
+	// used its scratch worktree, still escapes, inside the CLI's sandbox (traps). The groups and pids
+	// are recorded before SIGHUP, so one reused within the grace period would get the SIGKILL:
+	// improbable, since pids would have to wrap around first.
 	async #terminate(session: Session): Promise<void> {
 		const child = session.pty;
 		if (!child) return;
 		const pid = child.pid;
-		const groups = new Set((await sessionProcesses(pid, `${SESSION_TAG}=${session.id}`)).map((p) => p.pgid).filter((g) => g !== pid));
+		const own = session.build?.worktree ?? this.#options.scratch?.paths(session.project, session.id).path;
+		const procs = await sessionProcesses(pid, `${SESSION_TAG}=${session.id}`, own === undefined ? undefined : { folder: own, project: session.project });
+		const groups = new Set(procs.filter((p) => !p.alone).map((p) => p.pgid).filter((g) => g !== pid));
+		const lone = procs.filter((p) => p.alone).map((p) => p.pid);
 		signalGroup(pid, "SIGHUP");
 		for (const group of groups) killGroup(group, "SIGHUP");
+		for (const one of lone) killPid(one, "SIGHUP");
 		const timer = setTimeout(() => signalGroup(pid, "SIGKILL"), this.#options.killGraceMs ?? 3000);
 		await session.exited;
 		clearTimeout(timer);
 		for (const group of [pid, ...groups]) killGroup(group, "SIGKILL");
+		for (const one of lone) killPid(one, "SIGKILL");
 	}
 }
 
@@ -983,15 +991,19 @@ const SESSION_TAG = "LOKKIT_SESSION";
 /** The most tagged processes outside the CLI's tree that close checks, two `ps` runs each. */
 const MAX_TAGGED = 64;
 
-type Proc = { pid: number; pgid: number };
+/** `alone`: signal this process only, not its group, which it doesn't lead (row 37). */
+type Proc = { pid: number; pgid: number; alone?: boolean };
+/** One `ps` line: numbers only. `elapsed` is seconds since the process started. */
+export type TreeProc = { pid: number; ppid: number; pgid: number; elapsed: number };
 
 /**
- * A session's processes: every process below `pid`, and up to MAX_TAGGED others whose environment
- * carries `tag`, orphans included. The tree and the tag scan fail independently, so one failing
- * still leaves the other. Environments are matched in memory, never stored or logged.
+ * A session's processes: every process below `pid`, up to MAX_TAGGED others whose environment
+ * carries `tag`, orphans included, and, with `own`, up to MAX_TAGGED orphans whose cwd is in the
+ * session's own folder (cwdOrphans). The tree and the tag scan fail independently, so one failing
+ * still leaves the other. Environments and cwds are matched in memory, never stored or logged.
  * ponytail: past MAX_TAGGED, tagged orphans escape, still inside the CLI's sandbox.
  */
-async function sessionProcesses(pid: number, tag: string): Promise<Proc[]> {
+async function sessionProcesses(pid: number, tag: string, own?: { folder: string; project: string }): Promise<Proc[]> {
 	const [tree, candidates] = await Promise.all([processTree(), tagCandidates(tag)]);
 	const children = new Map<number, Proc[]>();
 	for (const p of tree) children.set(p.ppid, [...(children.get(p.ppid) ?? []), { pid: p.pid, pgid: p.pgid }]);
@@ -1006,14 +1018,63 @@ async function sessionProcesses(pid: number, tag: string): Promise<Proc[]> {
 		const pgid = await taggedGroup(candidate, tag);
 		if (pgid !== undefined) found.set(candidate, { pid: candidate, pgid });
 	}
+	if (own) for (const orphan of await cwdOrphans(tree, pid, new Set(found.keys()), own.folder, own.project, lsofCwd)) found.set(orphan.pid, orphan);
 	return [...found.values()];
 }
 
-/** Every process's pid, parent and group: numbers only, so no process's own text can fake a line. */
-async function processTree(): Promise<{ pid: number; ppid: number; pgid: number }[]> {
-	return (await ps(["-A", "-o", "pid=,ppid=,pgid="], 8 << 20)).split("\n").flatMap((line) => {
-		const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
-		return match ? [{ pid: Number(match[1]), ppid: Number(match[2]), pgid: Number(match[3]) }] : [];
+/**
+ * Row 37: the detached orphans of the session whose CLI is `cli`, found by their cwd. A process is
+ * one only if all of these hold (ADR-0003, ADR-0016: Lokkit ends only its own sessions' processes):
+ * its parent is launchd (pid 1); it started no earlier than the CLI (to the second); its cwd is
+ * `folder`, the session's own Build or scratch worktree, or inside it, and never in `project`; and
+ * it isn't in `known`, the tree and the tag. At most MAX_TAGGED candidates, one `cwdOf` each. Its
+ * group is signalled only when it leads it; else it alone is.
+ */
+export async function cwdOrphans(tree: readonly TreeProc[], cli: number, known: ReadonlySet<number>, folder: string, project: string, cwdOf: (pid: number) => Promise<string>): Promise<Proc[]> {
+	if (isInside(folder, project) || isInside(project, folder)) return [];
+	const started = tree.find((p) => p.pid === cli)?.elapsed;
+	if (started === undefined) return [];
+	const candidates = tree.filter((p) => p.ppid === 1 && p.pid !== cli && !known.has(p.pid) && p.elapsed <= started).slice(0, MAX_TAGGED);
+	const found: Proc[] = [];
+	for (const p of candidates) {
+		const cwd = parseCwd(await cwdOf(p.pid).catch(() => ""), p.pid);
+		if (cwd !== undefined && isInside(cwd, folder) && !isInside(cwd, project)) found.push({ pid: p.pid, pgid: p.pgid, ...(p.pgid === p.pid ? {} : { alone: true }) });
+	}
+	return found;
+}
+
+/**
+ * The cwd in `lsof -a -d cwd -p <pid> -Fn` output, only when it's exactly that pid's three lines:
+ * `p<pid>`, `fcwd`, `n<path>`. A path holding a newline gives more lines, so it can't fake another
+ * process's; such output is skipped.
+ */
+export function parseCwd(output: string, pid: number): string | undefined {
+	const lines = output.replace(/\n$/, "").split("\n");
+	if (lines.length !== 3 || lines[0] !== `p${pid}` || lines[1] !== "fcwd" || !lines[2]!.startsWith("n/")) return undefined;
+	return lines[2]!.slice(1);
+}
+
+/** A process's cwd as lsof reports it, or "" if lsof fails or takes over 5 s: the candidate is skipped. */
+async function lsofCwd(pid: number): Promise<string> {
+	try {
+		return (await run("/usr/sbin/lsof", ["-a", "-d", "cwd", "-p", String(pid), "-Fn"], { timeout: 5_000, maxBuffer: 1 << 20 })).stdout;
+	} catch {
+		return "";
+	}
+}
+
+/** Every process's pid, parent, group and elapsed time: numbers only, so no process's own text can fake a line. */
+async function processTree(): Promise<TreeProc[]> {
+	return parseTree(await ps(["-A", "-o", "pid=,ppid=,pgid=,etime="], 8 << 20));
+}
+
+/** `ps -o pid=,ppid=,pgid=,etime=` lines; `etime` is `[[dd-]hh:]mm:ss`. Any other line is dropped. */
+export function parseTree(output: string): TreeProc[] {
+	return output.split("\n").flatMap((line) => {
+		const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)\s*$/.exec(line);
+		if (!match) return [];
+		const [days, hours, minutes, seconds] = [match[4], match[5], match[6], match[7]].map((n) => Number(n ?? 0));
+		return [{ pid: Number(match[1]), ppid: Number(match[2]), pgid: Number(match[3]), elapsed: ((days! * 24 + hours!) * 60 + minutes!) * 60 + seconds! }];
 	});
 }
 
@@ -1046,6 +1107,16 @@ async function ps(args: string[], maxBuffer: number): Promise<string> {
 		return (await run("/bin/ps", args, { timeout: 5_000, maxBuffer })).stdout;
 	} catch {
 		return "";
+	}
+}
+
+/** Row 37: one process that doesn't lead its group. Never pid 0 or 1. */
+function killPid(pid: number, signal: NodeJS.Signals): void {
+	if (!Number.isInteger(pid) || pid <= 1) return;
+	try {
+		process.kill(pid, signal);
+	} catch {
+		// it's gone
 	}
 }
 

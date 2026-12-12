@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { FIRST_MESSAGES, PLANNER_FIRST_MESSAGES, type Cli } from "./policy.ts";
-import { findCodexThread, killGroup, MAX_HELD_INPUT, Sessions, type BuildTarget, type ScratchLifetime, type ThreadInfo } from "./sessions.ts";
+import { cwdOrphans, findCodexThread, killGroup, MAX_HELD_INPUT, parseCwd, parseTree, Sessions, type BuildTarget, type ScratchLifetime, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { projectKey } from "./store.ts";
 
 // Fake CLIs: print what Lokkit launched them with, then echo input until killed. `exec cat` keeps
@@ -1323,4 +1323,60 @@ test("keys held during a relaunch are capped at 64 KiB, and dropped with the ref
 	assert.ok(!again.ok && !again.error.includes("keys"));
 	await sessions.close(1, id);
 	assert.equal(sessions.write(1, id, "late"), false);
+});
+
+// ── Row 37: detached orphans found by their cwd (ADR-0003, ADR-0016: Lokkit ends only its own sessions' processes) ──
+
+test("row 37: an orphan is ended only if its parent is launchd, it started after the CLI, and its cwd is in the session's own folder", async () => {
+	const WT = "/Users/x/.lokkit/worktrees/0123/b-1";
+	const APP = "/Users/x/app";
+	const tree: TreeProc[] = [
+		{ pid: 100, ppid: 50, pgid: 100, elapsed: 60 }, // the CLI
+		{ pid: 201, ppid: 1, pgid: 201, elapsed: 10 }, // leads its group, cwd below the worktree: ended with its group
+		{ pid: 202, ppid: 1, pgid: 150, elapsed: 60 }, // doesn't lead its group, same second as the CLI: ended alone
+		{ pid: 203, ppid: 1, pgid: 203, elapsed: 10 }, // cwd under the project
+		{ pid: 204, ppid: 55, pgid: 204, elapsed: 10 }, // another parent
+		{ pid: 205, ppid: 1, pgid: 205, elapsed: 61 }, // started before the CLI
+		{ pid: 206, ppid: 1, pgid: 206, elapsed: 10 }, // a sibling worktree whose name starts with this one's
+		{ pid: 207, ppid: 1, pgid: 207, elapsed: 10 }, // already found by the tag
+		{ pid: 208, ppid: 1, pgid: 208, elapsed: 10 }, // a cwd with a newline that fakes another process's lines
+		{ pid: 209, ppid: 1, pgid: 209, elapsed: 10 }, // lsof fails
+		{ pid: 210, ppid: 1, pgid: 210, elapsed: 10 }, // lsof answers for another pid
+	];
+	const cwds: Record<number, string> = {
+		201: `p201\nfcwd\nn${WT}/sub\n`, 202: `p202\nfcwd\nn${WT}\n`, 203: `p203\nfcwd\nn${APP}/src\n`, 204: `p204\nfcwd\nn${WT}\n`,
+		205: `p205\nfcwd\nn${WT}\n`, 206: `p206\nfcwd\nn${WT}0\n`, 207: `p207\nfcwd\nn${WT}\n`, 208: `p208\nfcwd\nn/tmp/x\np299\nfcwd\nn${WT}\n`,
+		210: `p999\nfcwd\nn${WT}\n`,
+	};
+	const asked: number[] = [];
+	const cwdOf = async (pid: number) => {
+		asked.push(pid);
+		if (pid === 209) throw new Error("lsof failed");
+		return cwds[pid] ?? "";
+	};
+	const found = await cwdOrphans(tree, 100, new Set([207]), WT, APP, cwdOf);
+	assert.deepEqual(found, [{ pid: 201, pgid: 201 }, { pid: 202, pgid: 150, alone: true }]);
+	assert.deepEqual(asked, [201, 202, 203, 206, 208, 209, 210], "lsof runs only for the fenced candidates: not for another parent, an earlier start or a known pid");
+
+	// A folder that is, holds or sits in the project matches nothing; nor does a CLI missing from the tree.
+	for (const folder of [APP, `${APP}/sub`, "/Users/x"]) assert.deepEqual(await cwdOrphans(tree, 100, new Set(), folder, APP, cwdOf), [], folder);
+	assert.deepEqual(await cwdOrphans(tree, 4242, new Set(), WT, APP, cwdOf), []);
+
+	// At most 64 candidates, one lsof each.
+	const many: TreeProc[] = [{ pid: 100, ppid: 50, pgid: 100, elapsed: 60 }, ...Array.from({ length: 70 }, (_, i) => ({ pid: 300 + i, ppid: 1, pgid: 300 + i, elapsed: 1 }))];
+	let calls = 0;
+	await cwdOrphans(many, 100, new Set(), WT, APP, async () => (calls++, ""));
+	assert.equal(calls, 64);
+});
+
+test("row 37: lsof and ps output is read as exact fields and numbers only", () => {
+	assert.equal(parseCwd("p7\nfcwd\nn/a b/c\n", 7), "/a b/c");
+	for (const bad of ["", "p7\nfcwd\n", "p8\nfcwd\nn/a\n", "p7\nfcwd\nnrelative\n", "p7\nftxt\nn/a\n", "p7\nfcwd\nn/a\nb\n", "p7\nfcwd\nn/a\np8\nfcwd\nn/b\n"]) {
+		assert.equal(parseCwd(bad, 7), undefined, JSON.stringify(bad));
+	}
+	assert.deepEqual(parseTree("  1     0     1 3-04:05:06\n 42     1    42    01:02\n 43 1 43 1:00:00\nnoise\n 44 1 44 x:00\n"), [
+		{ pid: 1, ppid: 0, pgid: 1, elapsed: ((3 * 24 + 4) * 60 + 5) * 60 + 6 },
+		{ pid: 42, ppid: 1, pgid: 42, elapsed: 62 },
+		{ pid: 43, ppid: 1, pgid: 43, elapsed: 3600 },
+	]);
 });

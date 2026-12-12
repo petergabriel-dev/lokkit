@@ -553,7 +553,8 @@ export function tempRoots(): string[] {
 // case-sensitive volume this can only refuse more, never less.
 const fold = (path: string): string => (process.platform === "darwin" ? path.toLowerCase() : path);
 
-function isInside(path: string, root: string): boolean {
+/** Whether `path` is `root` or inside it, compared as the file system does (case-insensitive on macOS). */
+export function isInside(path: string, root: string): boolean {
 	const p = fold(path);
 	const r = fold(root);
 	return p === r || p.startsWith(r.endsWith(sep) ? r : r + sep);
