@@ -2007,6 +2007,50 @@ Run from Terminal.app at 14:47–14:52 local, with probe files in `$TMPDIR/m6pro
 - **Build can't write outside its worktree: Pass for both CLIs,** including commits, sibling worktrees, the main checkout, home, and Codex's rules folder. Claude Code also can't write its own settings files.
 - **No agent can approve a Build or change Lokkit's state: Pass.** There's no tool for it, the app data folder can't be written, and an agent can't move `main`.
 
+### 13.7 Idle memory (2026-12-13; roadmap row 24)
+
+**Recorded only; there's no threshold.**
+- **App and CLIs:** the packaged copy at `7689680`, with Claude Code 2.1.345 (`LOKKIT_CLAUDE_BIN`) and Codex 0.175.0.
+- **Machine:** a Mac17,2 (Apple M5, 16 GB) on macOS 26.6.2 (25G83).
+- **The method:**
+  - Each figure is the "Footprint" from macOS's `footprint -p <pid>`, the memory macOS charges to a process.
+  - The totals are `footprint`'s "Summary Footprint" over the same processes, so shared pages count once.
+  - RSS from `ps` is given alongside; it counts shared pages in each process.
+- **Lokkit's own processes:** found by executable (`Lokkit.app/Contents/…`). The relay each CLI starts for Lokkit's MCP tools runs Lokkit's own executable, so it counts as Lokkit's.
+- **Before each figure:** the app was left idle for 5 minutes with nothing typed, and the Mac was kept awake.
+- **Your Codex rules:** `~/.codex/rules` was moved aside for the second figure only, then back.
+
+**Figure 1: the fixture open, no sessions (23:39).** Lokkit's own processes total **142 MB** (RSS 236 MB):
+
+| Process | Footprint | RSS |
+|---|---|---|
+| `Lokkit` (main) | 51 MB | 91 MB |
+| `Lokkit Helper` | 46 MB | 49 MB |
+| `Lokkit Helper` | 11 MB | 30 MB |
+| `Lokkit Helper (Renderer)` | 36 MB | 67 MB |
+
+**Figure 2: the fixture open, one idle Claude Code · Discuss session and one idle Codex · Discuss session (23:50).**
+- **Lokkit's own processes:** **183 MB** in all (RSS 318 MB):
+
+  | Process | Footprint | RSS |
+  |---|---|---|
+  | `Lokkit` (main) | 52 MB | 82 MB |
+  | `Lokkit Helper` | 48 MB | 45 MB |
+  | `Lokkit Helper` | 11 MB | 20 MB |
+  | `Lokkit Helper (Renderer)` | 48 MB | 76 MB |
+  | `Lokkit`, Claude Code's MCP relay | 13 MB | 48 MB |
+  | `Lokkit`, Codex's MCP relay | 13 MB | 48 MB |
+
+- **The CLIs, each counted on its own:**
+  - **Claude Code 2.1.345:** 66 MB (RSS 134 MB). It has no child processes apart from the relay.
+  - **Codex 0.175.0** (the npm-installed binary): 50 MB (RSS 107 MB). It has no child processes apart from the relay.
+- **Everything together:** Lokkit plus both CLIs comes to about 299 MB by footprint.
+
+**What it shows:**
+- With no sessions, the app takes 142 MB.
+- Each idle session adds its relay (13 MB). The renderer grew by 12 MB, from 36 MB to 48 MB.
+- The CLIs' own memory isn't Lokkit's to reduce. It's listed for scale.
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
