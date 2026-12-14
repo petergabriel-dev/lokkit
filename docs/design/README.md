@@ -1,14 +1,14 @@
 # Lokkit design
 
-- **Status:** the M5 redesign: Signal, picked by the project owner on 2026-12-12 from plan B's prototype. It replaces Quiet Native, the M2 placeholder (2026-12-09).
-- **Source:** M5 plan B (`p-3a25b7cb78de`), Section 4, Redesign target and Directions (Signal).
+- **Status:** the M5 redesign: Signal, picked by the project owner on 2026-12-12 from plan B's prototype. It replaces Quiet Native, the M2 placeholder (2026-12-09). M7 adds the chat style Worklog inside Signal, picked by the project owner on 2026-12-14; it replaces the terminal in the centre column.
+- **Source:** M5 plan B (`p-3a25b7cb78de`), Section 4, Redesign target and Directions (Signal); the M7 plan (`m7-chat-view`), Redesign target and Frontend Component Specs (Worklog).
 - **Tokens:** [`src/app/renderer/tokens.css`](../../src/app/renderer/tokens.css), declared in [`manifest.json`](manifest.json). Contrast is checked by [`tokens.test.ts`](../../src/app/renderer/tokens.test.ts).
 
 ## Surface
 
 - **Kind:** Operate. Lokkit is a tool you work in, not a page you read.
 - **Primary path:** open a project → start or resume a thread → discuss → plan → save (M3) → approve → build → (plan change) → review → merge (M4a, 2026-12-10; the plan change added in M4b, 2026-12-11).
-- **Impression:** the terminal is the product. The chrome only says which agent is running, in which mode, and with which limits, and shows the threads, plans and notes around it.
+- **Impression:** the conversation is the product. The chrome only says which agent is running, in which mode, and with which limits, and shows the threads, plans and notes around it (M7, 2026-12-14; until M7 it read "the terminal is the product").
 
 ## Direction: Signal
 
@@ -33,6 +33,21 @@
 - **Motion:** only the header band's background crossfades on a mode change (Switch to Plan), over `--duration-fade` with `--ease-out`. The version warning doesn't fade. Nothing moves under `prefers-reduced-motion`.
 - **Verification viewports** (a desktop app): 900×600, 1200×800, 1280×800 and 1680×1050, in light and dark.
 
+## Chat: Worklog
+
+The centre column's chat view, from M7 (2026-12-14). It replaces the terminal and sits inside Signal: the mode colours and tints, chips, `--font-ui` and `--font-mono`, the three columns and the header band are pinned by Signal and don't vary.
+
+- **Concept:** a log of work, not a messenger. Dense, flat, full-width rows separated by hairlines, read top to bottom like a worklog; no bubbles, no avatars, no alignment by speaker.
+- **Speakers:**
+  - The user's messages carry a 2 px left rule in the active mode's colour, plain text with its line breaks kept.
+  - The agent's text is Markdown rendered as React elements in `--font-ui` `--text-sm`, prose capped at 88ch and left-aligned. Links and images show as plain text.
+  - Lokkit's own notices are muted lines; an error notice is `--color-danger-text` with `role="alert"`.
+- **Tool calls:** one compact `--size-row` line each, in `--font-mono`: the tool's name, a one-line summary that ends in an ellipsis, then its state in words ("running", "ok" or "failed"). The line is a button that expands to the output or diff, shown as a `pre` on `--color-code-bg` that scrolls sideways.
+- **Questions:** an agent's question is a card row in the transcript ([Chat](components/Chat.md#questioncard)), with native radios or checkboxes.
+- **Composer:** docked at the bottom of the centre column above a hairline; the field grows to `--size-composer-max`, then scrolls. Enter sends; Shift+Enter adds a line.
+- **Motion:** none. The transcript follows new rows only while it's already at the bottom.
+- **Components:** [Chat](components/Chat.md) (Transcript, Composer, QuestionCard), mounted in [SessionPanel](components/SessionPanel.md#m7-chat-view).
+
 ## Token rules
 
 - Two layers: `/* @primitive */` holds raw values, named by hue and step (`--slate-600`, `--blue-300`); `/* @semantic */` maps them to roles. Components use semantic tokens, plus the spacing, size, type and motion primitives.
@@ -41,12 +56,14 @@
 - `--color-control-border` is for input, checkbox and button borders; `--color-border` is for hairlines between areas.
 - `--color-mode-<mode>-tint` is the background for that mode's chip and header band.
 - `--color-scrim` dims the window behind a modal dialog (`.dialog::backdrop`).
+- `--color-code-bg` is the background of code blocks and expanded tool output in the chat view (M7).
+- `--size-composer-max` is the tallest the Composer's field grows before it scrolls (M7).
 - The terminal's colours are `--color-terminal-bg`, `-fg`, `-selection`, `-cursor` and the 16 ANSI colours `--color-terminal-<name>` (black, red, green, yellow, blue, magenta, cyan, white, and each with `bright-`). `theme()` in `SessionPanel.tsx` reads them with `getComputedStyle` from the panel's own terminal element, so a panel can override one (its mode's cursor). They stay plain `var()` references, never `light-dark()`: a custom property holding `light-dark()` isn't resolved by `getComputedStyle`.
 - The terminal sets xterm's `minimumContrastRatio` to 4.5, so text a CLI draws too faint is lifted to AA.
 
 ## Contrast
 
-WCAG 2.2 AA: 4.5:1 for text, the mode colours and the 12 chromatic ANSI colours plus bright-black; 3:1 for the focus ring, control borders and the terminal cursor. `tokens.test.ts` computes every pair below from the base tokens with the WCAG relative-luminance formula and fails if one drops under its minimum; this table is copied from its output (2026-12-12).
+WCAG 2.2 AA: 4.5:1 for text, the mode colours and the 12 chromatic ANSI colours plus bright-black; 3:1 for the focus ring, control borders and the terminal cursor. `tokens.test.ts` computes every pair below from the base tokens with the WCAG relative-luminance formula and fails if one drops under its minimum; this table is copied from its output (2026-12-12; the `--color-code-bg` rows 2026-12-14).
 
 | Pair | Light | Dark |
 |---|---|---|
@@ -72,6 +89,9 @@ WCAG 2.2 AA: 4.5:1 for text, the mode colours and the 12 chromatic ANSI colours 
 | `--color-danger-text` on `--color-bg` | 5.33 | 7.28 |
 | `--color-danger-text` on `--color-surface` | 5.83 | 6.67 |
 | `--color-warning-text` on `--color-warning-bg` | 7.08 | 9.55 |
+| `--color-text` on `--color-code-bg` | 15.79 | 15.07 |
+| `--color-text-muted` on `--color-code-bg` | 5.52 | 6.94 |
+| `--color-danger-text` on `--color-code-bg` | 5.18 | 6.67 |
 | `--color-terminal-fg` on `--color-terminal-bg` | 17.75 | 16.44 |
 | `--color-terminal-fg` on `--color-terminal-selection` | 12.53 | 9.23 |
 | `--color-terminal-red` on `--color-terminal-bg` | 5.83 | 6.63 |
@@ -102,7 +122,8 @@ Every pair passes. ANSI black and white aren't held to 4.5:1, because each sits 
 
 - [OpenProject](components/OpenProject.md): the empty window, before a project is open.
 - [ThreadList](components/ThreadList.md): the project's threads, live and past, in the left column (M3).
-- [SessionPanel](components/SessionPanel.md): one session's header, version warning and terminal, and PastThreadPanel for a thread that isn't running (M3).
+- [SessionPanel](components/SessionPanel.md): one session's header, version warning and terminal, and PastThreadPanel for a thread that isn't running (M3). From M7 its body is the chat view.
+- [Chat](components/Chat.md): the chat view's Transcript, Composer and QuestionCard (M7).
 - [PlansPane](components/PlansPane.md): saved plans, their tasks and lineage, and discussion notes, in the right column (M3).
 - [BuildReview](components/BuildReview.md): a Build's commits, task by task, with Merge and Request changes, in the centre column (M4a).
 - [SetupCommandDialog](components/SetupCommandDialog.md): the project's setup command, run in each new Build or scratch worktree (M4a; scratch named in M5).
@@ -113,7 +134,7 @@ Every pair passes. ANSI black and white aren't held to 4.5:1, because each sits 
 - AA contrast in both themes (table above, enforced by `tokens.test.ts`) and a visible 2 px `:focus-visible` ring in `--color-focus` with a 2 px offset.
 - Every pointer target is at least 24×24 px (WCAG 2.2 SC 2.5.8). The impeccable playbook's 44 px touch-target gate doesn't apply: Lokkit is a pointer-and-keyboard macOS app with a 900×600 minimum window (constraint recorded 2026-12-12).
 - Every action is reachable from the macOS menu with accelerators, including leaving a focused terminal: F6 focuses the threads list and ⇧F6 the plans pane (M3).
-- Agent-written text (plan bodies, titles, notes, diff lines, errors) is shown only as text: no raw HTML and no links ([invariant 10](../engineering/invariants.md)).
+- Agent-written text (plan bodies, titles, notes, diff lines, errors, and from M7 chat messages, tool output and questions) is shown only as text: no raw HTML and no links ([invariant 10](../engineering/invariants.md)). Chat Markdown becomes React elements, with links and images as plain text.
 - Mode, limits and Build state are shown in words, never by colour alone. Every thread row shows its mode word, titled rows included (M5).
 - xterm.js screen reader mode follows macOS accessibility.
 - Motion respects `prefers-reduced-motion`.

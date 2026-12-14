@@ -172,3 +172,63 @@ SessionPanel and PastThreadPanel in the Signal direction, with the Build header 
 - **Motion:** only the band's background colour crossfades over `--duration-fade` with `--ease-out` on a mode change (Switch to Plan). Nothing moves under `prefers-reduced-motion`.
 - **Accessibility:** `main` named by the thread; the `aria-live="polite"` status unchanged; native buttons at least 24 px high; Switch to Plan keeps ⇧⌘P; mode and limits in words; xterm's screen reader mode unchanged; F6 and ⇧F6 leave the terminal; Lokkit writes nothing into a running CLI's terminal.
 - **Verification viewports:** 900×600 (both side columns open, a live Build ready to review), 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## M7 chat view
+
+SessionPanel's body moves from the terminal to the chat view, in the Worklog style inside Signal. Frozen in the M7 plan (`m7-chat-view`), task 1 (2026-12-14), for task 11; the sign-in state for task 12 and Switch to Plan for task 13. See the [design README](../README.md#chat-worklog) and [Chat](Chat.md). The sections above stay as history; where they disagree, this one wins.
+
+- **File path:** `src/app/renderer/SessionPanel.tsx`, rules in `app.css`.
+- **Base component:** restyle SessionPanel; reuse PastThreadPanel.
+- **Design delta (redesign):**
+  - **Body:** an xterm terminal on `--color-terminal-bg`, mono 13 px, mode-colour cursor → [Transcript](Chat.md#transcript) over [Composer](Chat.md#composer) on `--color-bg`.
+  - **Header status words:** "starting…", "ended", "switching to Plan…" → those plus "working…" and "waiting for you".
+  - **Limits text:** "read-only: can't change the project" and "can change only its worktree" → "full access: told not to change the project" for Discuss and Plan, and "full access: told to stay in its worktree" for Build.
+  - **Exited line:** written into the terminal → a notice row "Session ended (exit N)".
+  - **Unchanged (Signal):** the header band, mode chip, Build lines, plan-change lines and the version warning.
+- **Props/types:** removes `screenReader`; adds `rows: ChatRow[]`, `onSend(id, text)`, `onStop(id)` and `onAnswer(id, questionId, answers)`. `session.status` adds `"idle" | "working" | "waiting"` in place of `"running"`.
+- **Variants:**
+  - Discuss, Plan and Build, live; unchanged otherwise.
+  - Switch to Plan: the button and ⇧⌘P show in Discuss for both agents, Claude Code and Codex. The switch sends a fixed Lokkit message into the running session, with no restart; it's refused before the first message and while a switch is under way, as before.
+- **States:**
+  - **Default:** idle.
+  - **Hover, active and focus-visible:** buttons, as before.
+  - **Disabled:** buttons while starting or switching.
+  - **Loading:** "starting…", "working…".
+  - **Empty:** the Transcript's empty line.
+  - **Error:** `role="alert"` with path-aware wrapping, as before.
+- **Tokens:** those of the Signal section above without the `--color-terminal-*` tokens, plus `--color-bg` and `--color-code-bg`.
+- **Layout per breakpoint:**
+  - A column of header, optional warning lines, the Transcript taking the rest, then the Composer.
+  - At a 320 px centre the header still wraps to two lines (MF11).
+  - Inactive panels stay mounted and keep their rows.
+- **Motion:** only the header band's existing crossfade on a mode change, `--duration-fade` with `--ease-out`; none under `prefers-reduced-motion`.
+- **Accessibility:**
+  - `main` named by the thread.
+  - The existing `aria-live="polite"` status carries the state words.
+  - Activating a panel focuses the Composer; F6 and ⇧F6 leave it.
+- **Verification viewports:** 900×600 (both side columns open, a live Build), 1200×800, 1280×800 and 1680×1050, light and dark.
+
+### Signed out
+
+The panel's error state when the agent's CLI reports it isn't signed in. Frozen for M7 task 12.
+
+- **File path:** `src/app/renderer/SessionPanel.tsx` (the error state).
+- **Base component:** reuse SessionPanel's error state and `.button`.
+- **Design delta (redesign):** unchanged; an existing state gains one button and one line of text.
+- **Props/types:** `session.signedOut?: boolean`; `onSignIn(cli)`; `onCheckSignIn(cli)`.
+- **Text:** "Not signed in to <agent>." with a "Sign in…" button. The login's output lines show as notice rows, plain text with URLs not clickable.
+- **Variants:**
+  - Can start the login: "Sign in…" starts the CLI's own login command.
+  - Must use Terminal: the command to run in Terminal, and a "Check again" button.
+- **States:**
+  - **Default.**
+  - **Hover, active and focus-visible:** as `.button`.
+  - **Disabled:** while the login runs.
+  - **Loading:** "Waiting for sign-in…" with `aria-busy`.
+  - **Empty:** none.
+  - **Error:** the CLI's failure text with `role="alert"`.
+- **Tokens:** those of SessionPanel's error state.
+- **Layout per breakpoint:** as the error state, at every viewport.
+- **Motion:** none.
+- **Accessibility:** native buttons; the result is announced through the existing status.
+- **Verification viewports:** 900×600 and 1280×800, light and dark.

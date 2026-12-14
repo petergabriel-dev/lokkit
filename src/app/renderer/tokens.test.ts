@@ -62,6 +62,8 @@ const PAIRS: [string, string, number][] = [
 	["--color-danger-text", "--color-bg", 4.5],
 	["--color-danger-text", "--color-surface", 4.5],
 	["--color-warning-text", "--color-warning-bg", 4.5],
+	// Code blocks and tool output in the chat view (Worklog, M7).
+	...["--color-text", "--color-text-muted", "--color-danger-text"].map((fg): [string, string, number] => [fg, "--color-code-bg", 4.5]),
 	["--color-terminal-fg", "--color-terminal-bg", 4.5],
 	["--color-terminal-fg", "--color-terminal-selection", 4.5],
 	...[...CHROMATIC, "bright-black"].map((name): [string, string, number] => [`--color-terminal-${name}`, "--color-terminal-bg", 4.5]),

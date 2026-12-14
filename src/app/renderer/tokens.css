@@ -1,4 +1,5 @@
-/* Lokkit design tokens: Signal, the M5 redesign (plan B, picked 2026-12-12). See docs/design/README.md.
+/* Lokkit design tokens: Signal, the M5 redesign (plan B, picked 2026-12-12), with the M7 chat style Worklog
+   (2026-12-14). See docs/design/README.md.
    Dark values follow the OS through prefers-color-scheme. Never use a colour outside this file. */
 
 /* @primitive */
@@ -71,6 +72,7 @@
 	--size-sidebar: 220px;
 	--size-pane: 360px;
 	--size-row: 28px;
+	--size-composer-max: 200px;
 
 	--font-ui: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
 	--font-mono: "SF Mono", ui-monospace, Menlo, monospace;
@@ -103,6 +105,7 @@
 	--color-warning-text: var(--amber-800);
 	--color-danger-text: var(--red-600);
 	--color-scrim: var(--slate-900-a36);
+	--color-code-bg: var(--slate-100);
 	--color-terminal-bg: var(--slate-0);
 	--color-terminal-fg: var(--slate-900);
 	--color-terminal-selection: var(--blue-100);
@@ -144,6 +147,7 @@
 		--color-warning-text: var(--amber-250);
 		--color-danger-text: var(--red-300);
 		--color-scrim: var(--black-a55);
+		--color-code-bg: var(--slate-850);
 		--color-terminal-bg: var(--slate-950);
 		--color-terminal-fg: var(--slate-100);
 		--color-terminal-selection: var(--blue-800);
