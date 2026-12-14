@@ -587,8 +587,6 @@ body {
 .panel {
 	--mode-color: var(--color-mode-discuss);
 	--mode-tint: var(--color-mode-discuss-tint);
-	/* Signal: the terminal cursor takes the panel's mode colour; theme() reads it from the terminal's element. */
-	--color-terminal-cursor: var(--mode-color);
 	display: flex;
 	flex: 1;
 	flex-direction: column;
@@ -782,21 +780,6 @@ body {
 	flex-wrap: wrap;
 	justify-content: center;
 	gap: var(--space-2);
-}
-
-.terminal-wrap {
-	box-sizing: border-box;
-	display: flex;
-	flex: 1;
-	min-height: 0;
-	padding: var(--space-2) var(--space-3);
-	background: var(--color-terminal-bg);
-}
-
-.terminal {
-	flex: 1;
-	min-width: 0;
-	min-height: 0;
 }
 
 /* --- SetupCommandDialog --- */

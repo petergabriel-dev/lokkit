@@ -53,7 +53,6 @@ function ratio(tokens: Record<string, string>, fg: string, bg: string): number {
 
 const MODES = ["discuss", "plan", "build"] as const;
 const TINTS = MODES.map((mode) => `--color-mode-${mode}-tint`);
-const CHROMATIC = ["red", "green", "yellow", "blue", "magenta", "cyan"].flatMap((hue) => [hue, `bright-${hue}`]);
 
 /** Every pair the README's contrast table lists: [foreground, background, minimum]. */
 const PAIRS: [string, string, number][] = [
@@ -64,16 +63,10 @@ const PAIRS: [string, string, number][] = [
 	["--color-warning-text", "--color-warning-bg", 4.5],
 	// Code blocks and tool output in the chat view (Worklog, M7).
 	...["--color-text", "--color-text-muted", "--color-danger-text"].map((fg): [string, string, number] => [fg, "--color-code-bg", 4.5]),
-	["--color-terminal-fg", "--color-terminal-bg", 4.5],
-	["--color-terminal-fg", "--color-terminal-selection", 4.5],
-	...[...CHROMATIC, "bright-black"].map((name): [string, string, number] => [`--color-terminal-${name}`, "--color-terminal-bg", 4.5]),
 	["--color-focus", "--color-bg", 3],
 	["--color-focus", "--color-surface", 3],
 	["--color-control-border", "--color-bg", 3],
 	["--color-control-border", "--color-surface", 3],
-	["--color-terminal-cursor", "--color-terminal-bg", 3],
-	// Inside a panel the cursor takes its mode's colour (Signal).
-	...MODES.map((mode): [string, string, number] => [`--color-mode-${mode}`, "--color-terminal-bg", 3]),
 ];
 
 test("every token pair in the design README meets WCAG 2.2 AA, light and dark", (t) => {

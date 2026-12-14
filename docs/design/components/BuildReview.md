@@ -89,3 +89,10 @@ The review in the Signal direction. Frozen in M5 plan B, task 3 (2026-12-12), fo
 - **Motion:** none.
 - **Accessibility:** unchanged: `main` labelled "Review: <title>", the `aria-live` notice, native buttons; agent text and diff lines stay text only (invariant 10).
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## M7: back to the conversation
+
+The review now replaces a chat view, not a terminal (M7 plan `m7-chat-view`, task 15, 2026-12-14). The sections above stay as history; where they disagree, this one wins.
+
+- **Design delta:** the "Back to terminal" button → "Back to conversation". Nothing else changes.
+- **Behaviour:** the session panel stays mounted under an open review, so its conversation and the Composer's draft survive the toggle.

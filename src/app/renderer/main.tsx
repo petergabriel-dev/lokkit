@@ -1,6 +1,5 @@
 /// <reference types="vite/client" />
 import "./tokens.css";
-import "@xterm/xterm/css/xterm.css";
 import "./app.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";

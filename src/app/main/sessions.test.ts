@@ -989,9 +989,9 @@ test("Sign in: a login that can't start here gives the command to run in Termina
 	assert.deepEqual(second, [], "the second request joins the first login");
 });
 
-test("sessions.ts imports no Electron and no terminal library", () => {
+test("sessions.ts imports no Electron", () => {
 	const source = readFileSync(fileURLToPath(new URL("./sessions.ts", import.meta.url)), "utf8");
-	assert.doesNotMatch(source, /from "electron"|node-pty|@xterm/);
+	assert.doesNotMatch(source, /from "electron"/);
 });
 
 // ── Process helpers ──

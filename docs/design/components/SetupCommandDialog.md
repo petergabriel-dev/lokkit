@@ -1,6 +1,6 @@
 # SetupCommandDialog
 
-The project's setup command: one command Lokkit runs in each new Build or scratch worktree. Opened from File → Build Setup Command…. Frozen in the M4a plan, task 19 (2026-12-10); the help line changed in the M5 plan A, task 0 (2026-12-12, roadmap row 63), because the command also runs in scratch worktrees since M4b.
+The project's setup command: one command Lokkit runs in each new Build worktree. Opened from File → Build Setup Command…. Frozen in the M4a plan, task 19 (2026-12-10); the help line changed in the M5 plan A, task 0 (2026-12-12, roadmap row 63), because the command also ran in scratch worktrees from M4b; M7 removed them, and the help line names Build worktrees only.
 
 - **File path:** `src/app/renderer/SetupCommandDialog.tsx`.
 - **Base component:** new, on the native `<dialog>` element.
@@ -18,7 +18,7 @@ The project's setup command: one command Lokkit runs in each new Build or scratc
 - **Layout per breakpoint:** centred, at most 520 px wide:
   - a label;
   - one single-line monospace field, at most 2,000 characters;
-  - a help line: "Runs in each new Build or scratch worktree, outside any sandbox. LOKKIT_PROJECT is your project's folder.";
+  - a help line: "Runs in each new Build worktree, outside any sandbox. LOKKIT_PROJECT is your project's folder.";
   - Cancel and Save.
 - **Motion:** none.
 - **Accessibility:** `showModal()`, labelled by its heading; Esc cancels; focus returns to where it was.

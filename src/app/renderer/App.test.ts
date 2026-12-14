@@ -30,7 +30,7 @@ test("the plan-change buttons, Read revision, docs setup and MCP servers reach t
 });
 
 test("M7: each panel is a Transcript over a Composer, fed by its session's own events, and keeps them while hidden", () => {
-	assert.ok(!/xterm|terminalSize|onData|screenReader/.test(panel + app), "no terminal left in the panel or the app");
+	assert.ok(!/terminalSize|onData|screenReader|fitAddon/.test(panel + app), "no terminal left in the panel or the app");
 	assert.ok(panel.includes("<Transcript rows={rows}") && panel.includes("<Composer agent={label}"));
 	// Activating a panel focuses its Composer; inactive panels are hidden, not unmounted.
 	assert.ok(panel.includes("if (active) composer.current?.focus();"));

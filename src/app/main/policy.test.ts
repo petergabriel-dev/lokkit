@@ -202,9 +202,9 @@ test("M7: every Discuss session carries Discuss then Plan, and both agents can s
 	assert.equal(codexLaunch(codexAgent("discuss", "start", { prompt: COMBINED })).params.developerInstructions, COMBINED);
 });
 
-test("childEnv drops Electron's variables and NODE_OPTIONS and sets the terminal type", () => {
-	const env = childEnv({ PATH: "/usr/bin", HOME: "/h", NODE_OPTIONS: "--inspect", ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ATTACH_CONSOLE: "1", GONE: undefined });
-	assert.deepEqual(env, { PATH: "/usr/bin", HOME: "/h", TERM: "xterm-256color", COLORTERM: "truecolor" });
+test("childEnv drops Electron's variables and NODE_OPTIONS, and says there's no terminal", () => {
+	const env = childEnv({ PATH: "/usr/bin", HOME: "/h", NODE_OPTIONS: "--inspect", ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ATTACH_CONSOLE: "1", GONE: undefined, TERM: "screen", COLORTERM: "truecolor" });
+	assert.deepEqual(env, { PATH: "/usr/bin", HOME: "/h", TERM: "dumb" });
 });
 
 test("parseVersion reads the first x.y.z", () => {
@@ -433,13 +433,13 @@ test("invariant 10: the renderer may navigate only to its own index.html", () =>
 	assert.equal(isAllowedNavigation(index, "https://example.com/index.html"), false);
 });
 
-test("invariant 10: the CSP allows only bundled scripts, inline styles and no network, and index.html carries it", () => {
+test("invariant 10: the CSP allows only bundled scripts and styles and no network, and index.html carries it", () => {
 	const directives = new Map(CSP.split(";").map((d) => d.trim().split(/\s+/)).map(([name, ...values]) => [name!, values]));
 	assert.deepEqual(directives.get("default-src"), ["'none'"]);
 	assert.deepEqual(directives.get("script-src"), ["'self'"]);
 	assert.deepEqual(directives.get("connect-src"), ["'none'"]);
-	// Inline styles only, for xterm.js (approved 2026-12-09); scripts never inline.
-	assert.deepEqual(directives.get("style-src"), ["'self'", "'unsafe-inline'"]);
+	// No inline styles or scripts: the inline-style allowance went with the terminal (M7).
+	assert.deepEqual(directives.get("style-src"), ["'self'"]);
 	assert.ok(!/unsafe-eval|wasm-unsafe-eval|https?:|ws:|\*/.test(CSP), CSP);
 	const html = readFileSync(join(REPO, "src/app/renderer/index.html"), "utf8");
 	const meta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html);

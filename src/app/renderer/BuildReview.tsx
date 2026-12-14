@@ -123,7 +123,7 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 							<button type="button" className="button button-small" disabled={loading || busy !== undefined} onClick={onRefresh}>Refresh</button>
 						</>
 					)}
-					<button type="button" className="button button-small" onClick={onBack}>Back to terminal</button>
+					<button type="button" className="button button-small" onClick={onBack}>Back to conversation</button>
 				</div>
 			</div>
 		</main>

@@ -203,15 +203,19 @@ export function canSwitchToPlan(_cli: Cli, mode: Mode): boolean {
 	return mode === "discuss";
 }
 
-/** The child's environment: Electron's own variables and NODE_OPTIONS removed, terminal type set. */
+/**
+ * The child's environment: Electron's own variables and NODE_OPTIONS removed. The agent's output
+ * goes to the chat view through pipes, not a terminal (M7), so TERM is "dumb" and COLORTERM goes:
+ * the commands it runs draw no colour or cursor codes into tool output.
+ */
 export function childEnv(parent: Readonly<Record<string, string | undefined>>): Record<string, string> {
 	const env: Record<string, string> = {};
 	for (const [key, value] of Object.entries(parent)) {
 		if (value === undefined || key.startsWith("ELECTRON_") || key === "NODE_OPTIONS") continue;
 		env[key] = value;
 	}
-	env.TERM = "xterm-256color";
-	env.COLORTERM = "truecolor";
+	delete env.COLORTERM;
+	env.TERM = "dumb";
 	return env;
 }
 
@@ -371,10 +375,9 @@ export function checkWorktree(path: string, root: string, temps: readonly string
 // --- window and renderer limits (invariants 7 and 10) ---------------------------------------------
 
 // Agent output reaches the renderer, so the renderer runs scripts from the built bundle only and
-// can't fetch, frame or connect anywhere. Inline styles are allowed because xterm.js writes its
-// font, cell size and colours into <style> elements at run time; without them the terminal renders
-// unstyled. Approved by the user on 2026-12-09. No agent text is ever rendered as HTML.
-export const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'";
+// can't fetch, frame or connect anywhere. Styles come from the bundle only: the inline-style allowance
+// went with the terminal in M7, and no component sets a style attribute. No agent text is ever rendered as HTML.
+export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'";
 
 export interface WindowOptions {
 	width: number;

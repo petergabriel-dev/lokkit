@@ -1,6 +1,6 @@
 # SessionPanel
 
-One agent session: its limits header, the CLI-version warning and the terminal. Frozen in the M2 plan, task 5. Refused switches and inert links added in the M2 review fixes, task 1 (2026-12-10). The plan-saved notice and PastThreadPanel added in the M3 plan, task 11 (2026-12-10).
+One agent session: its limits header, the CLI-version warning and, from M7, the chat view ([M7 chat view](#m7-chat-view)); until M7 it held a terminal, and the sections before that one describe it as history. Frozen in the M2 plan, task 5. Refused switches and inert links added in the M2 review fixes, task 1 (2026-12-10). The plan-saved notice and PastThreadPanel added in the M3 plan, task 11 (2026-12-10).
 
 - **File path:** `src/app/renderer/SessionPanel.tsx`.
 - **Base component:** new.
