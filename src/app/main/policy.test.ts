@@ -16,6 +16,7 @@ import {
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseRevisionApprove,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
+	CHAT_LIMITS, chatEvent, claudeOptions, codexLaunch, parseAnswer, parseAuthLogin, parseSend, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 } from "./policy.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
 import { plutilJson } from "./sessions.ts";
@@ -1598,4 +1599,179 @@ test("M6: the login shell's PATH: the last marked line, never an empty or contro
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+// --- M7: the data-folder rule, the agents' options and chat events (ADR-0021, ADR-0022) ---
+
+const DATA = "/Users/someone/Library/Application Support/Lokkit";
+const SESSION = "6f1e2d3c-4b5a-4968-8776-655443322110";
+const LAUNCH_MODES: Mode[] = ["discuss", "plan", "build"];
+
+function agent(mode: Mode, form: Form, extra: Partial<AgentInput> = {}): AgentInput {
+	return {
+		mode, form, cwd: REPO, bin: "/usr/local/bin/agent", prompt: mode === "build" ? BUILD : DISCUSS,
+		env: { PATH: "/usr/bin", HOME: "/Users/someone", ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "--inspect", ANTHROPIC_API_KEY: "sk-user-own" },
+		session: SESSION, mcp: MCP, dataDir: DATA,
+		...extra,
+	};
+}
+const claudeAgent = (mode: Mode, form: Form, extra: Partial<AgentInput> = {}) => agent(mode, form, { conversation: UUID, pluginDir: PLUGIN_DIR, ...extra });
+const codexAgent = (mode: Mode, form: Form, extra: Partial<AgentInput> = {}) =>
+	agent(mode, form, { codexServers: ["github", "my-server_2"], ...(form === "resume" ? { conversation: CODEX_THREAD } : {}), ...extra });
+const DENY_DATA = `(deny file-write* (subpath "${DATA}"))`;
+
+test("invariant 2: the sandbox rule allows everything except writes under each protected folder", () => {
+	assert.equal(sandboxProfile([DATA]), `(version 1)(allow default)${DENY_DATA}`);
+	assert.equal(sandboxProfile(["/a", "/b c"]), '(version 1)(allow default)(deny file-write* (subpath "/a"))(deny file-write* (subpath "/b c"))');
+	assert.deepEqual(wrapCommand(sandboxProfile([DATA]), "/usr/local/bin/agent", ["app-server"]), { command: SANDBOX_EXEC, args: ["-p", sandboxProfile([DATA]), "/usr/local/bin/agent", "app-server"] });
+});
+
+test("invariant 2: the sandbox rule refuses a folder it can't state exactly, and an empty list", () => {
+	for (const bad of ["relative/dir", "/a/../b", "/a/./b", '/a"b', "/a\\b", "/a\nb", "/a\u0000b", "/a\u007Fb"]) {
+		assert.throws(() => sandboxProfile([bad]), /can't protect/, bad);
+	}
+	assert.throws(() => sandboxProfile([]), /at least one folder/);
+	assert.throws(() => wrapCommand("(allow default)", "/bin/agent", []), /sandbox rule/);
+	assert.throws(() => wrapCommand(sandboxProfile([DATA]), "agent", []), /absolute/);
+});
+
+test("invariant 2: every Claude session, in every mode and form, runs under the rule and its file tools are denied the data folder", () => {
+	for (const mode of LAUNCH_MODES) {
+		for (const form of FORMS) {
+			const { options, profile } = claudeOptions(claudeAgent(mode, form));
+			assert.equal(profile, sandboxProfile([DATA]));
+			assert.deepEqual(options.disallowedTools, [`Edit(/${DATA}/**)`]);
+			assert.equal(options.permissionMode, "bypassPermissions");
+			assert.equal(options.allowDangerouslySkipPermissions, true);
+			assert.deepEqual(options.settings, { disableAllHooks: true, enabledPlugins: { "cc-plugin-easel@builtin": false }, sandbox: { enabled: false } });
+			assert.equal(options.strictMcpConfig, true);
+			assert.deepEqual(Object.keys(options.mcpServers as object), ["lokkit"]);
+			assert.deepEqual(options.plugins, [{ type: "local", path: PLUGIN_DIR }]);
+			assert.equal(options.pathToClaudeCodeExecutable, "/usr/local/bin/agent");
+			assert.equal(options.cwd, REPO);
+			assert.deepEqual(options.systemPrompt, { type: "preset", preset: "claude_code", append: mode === "build" ? BUILD : DISCUSS });
+			assert.equal(form === "start" ? options.sessionId : options.resume, UUID);
+			assert.equal(form === "start" ? options.resume : options.sessionId, undefined);
+		}
+	}
+});
+
+test("invariant 6: an agent's environment is the user's, passed through with the session tag; Lokkit adds and reads no credential", () => {
+	const parent = agent("discuss", "start").env;
+	const claude = claudeOptions(claudeAgent("discuss", "start")).options;
+	const codex = codexLaunch(codexAgent("discuss", "start"));
+	for (const env of [claude.env, codex.env]) assert.deepEqual(env, { ...childEnv(parent), LOKKIT_SESSION: SESSION });
+	// The user's own variables pass through untouched, as in today's terminal sessions; nothing sign-in shaped is added.
+	const keys = [...Object.keys(claude), ...Object.keys(codex.params)].join(" ");
+	assert.doesNotMatch(keys, /key|token|auth|credential|login/i);
+});
+
+test("invariant 2: a Claude session refuses a data folder it can't protect, and running inside it", () => {
+	for (const dataDir of ["data", "/a/*", "/a/{b}", '/a"b']) assert.throws(() => claudeOptions(claudeAgent("build", "start", { dataDir })), Error, dataDir);
+	assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { cwd: `${DATA}/projects` })), /app data folder/);
+	assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { cwd: DATA })), /app data folder/);
+	assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { pluginDir: undefined })), /plugin folder/);
+	assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { conversation: "not-a-uuid" })), /UUID/);
+	assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { session: "x" })), /session/);
+	assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { prompt: "bad\u0007" })), /prompt/);
+	assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { codexServers: [] })), /Codex/);
+});
+
+test("invariant 2, row 43: Claude's allowlisted servers ride beside the relay, never as lokkit", () => {
+	const github = { type: "stdio", command: "/usr/local/bin/gh-mcp", env: { TOKEN: "user-secret" } };
+	const { options } = claudeOptions(claudeAgent("plan", "start", { claudeServers: { github } }));
+	assert.deepEqual(Object.keys(options.mcpServers as object).sort(), ["github", "lokkit"]);
+	assert.deepEqual((options.mcpServers as Record<string, unknown>).lokkit, { type: "stdio", command: MCP.command, args: MCP.args, env: MCP.env });
+	assert.throws(() => claudeOptions(claudeAgent("plan", "start", { claudeServers: { lokkit: github } })), /never lokkit/);
+});
+
+test("invariant 2: every Codex app-server starts under the rule, with full access, approval never and only the relay's MCP servers on", () => {
+	for (const mode of LAUNCH_MODES) {
+		for (const form of FORMS) {
+			const launch = codexLaunch(codexAgent(mode, form));
+			assert.equal(launch.command, SANDBOX_EXEC);
+			assert.deepEqual(launch.args, ["-p", sandboxProfile([DATA]), "/usr/local/bin/agent", "app-server", ...CODEX_DISABLED_FEATURES.flatMap((f) => ["--disable", f])]);
+			assert.equal(launch.cwd, REPO);
+			assert.equal(launch.params.approvalPolicy, "never");
+			assert.equal(launch.params.sandbox, "danger-full-access");
+			assert.equal(launch.params.cwd, REPO);
+			// One table: a second nested mcp_servers table would replace the first (task 3, P8).
+			assert.deepEqual(launch.params.config, { mcp_servers: {
+				github: { enabled: false }, "my-server_2": { enabled: false },
+				lokkit: { command: MCP.command, args: MCP.args, env: MCP.env, default_tools_approval_mode: "approve" },
+			} });
+			if (form === "start") {
+				assert.equal(launch.method, "thread/start");
+				assert.equal(launch.params.developerInstructions, mode === "build" ? BUILD : DISCUSS);
+				assert.equal(launch.params.threadId, undefined);
+			} else {
+				assert.equal(launch.method, "thread/resume");
+				assert.equal(launch.params.threadId, CODEX_THREAD);
+				assert.equal(launch.params.developerInstructions, undefined);
+			}
+		}
+	}
+});
+
+test("invariant 2, row 43: Codex's allowlisted servers stay on with their calls approved; everything else is refused", () => {
+	const launch = codexLaunch(codexAgent("build", "start", { codexAllowed: ["github"] }));
+	assert.deepEqual((launch.params.config as { mcp_servers: object }).mcp_servers, {
+		github: { default_tools_approval_mode: "approve" }, "my-server_2": { enabled: false },
+		lokkit: { command: MCP.command, args: MCP.args, env: MCP.env, default_tools_approval_mode: "approve" },
+	});
+	assert.throws(() => codexLaunch(codexAgent("build", "start", { codexAllowed: ["absent"] })), /isn't in Codex's list/);
+	assert.throws(() => codexLaunch(codexAgent("build", "start", { codexServers: ["lokkit"] })), /already has an MCP server named "lokkit"/);
+	assert.throws(() => codexLaunch(codexAgent("build", "start", { codexServers: ["bad name"] })), /unsupported name/);
+	assert.throws(() => codexLaunch(codexAgent("build", "start", { codexServers: undefined })), /codexServers/);
+	assert.throws(() => codexLaunch(codexAgent("discuss", "start", { conversation: CODEX_THREAD })), /gets its id from Codex/);
+	assert.throws(() => codexLaunch(codexAgent("discuss", "resume", { conversation: undefined })), /thread's id/);
+	assert.throws(() => codexLaunch(codexAgent("discuss", "start", { pluginDir: PLUGIN_DIR })), /plugin folder/);
+	assert.throws(() => codexLaunch(codexAgent("discuss", "start", { dataDir: "/a/../b" })), /can't protect/);
+});
+
+test("invariant 10: chat events are capped and cleaned before IPC, and anything malformed is dropped", () => {
+	assert.deepEqual(chatEvent({ type: "delta", id: "msg_1", text: "a\u0007b\r\nc\td\u009B" }), { type: "delta", id: "msg_1", text: "ab\nc\td" });
+	const long = chatEvent({ type: "text", id: "m", text: "é".repeat(CHAT_LIMITS.text) });
+	assert.ok(long?.type === "text" && Buffer.byteLength(long.text, "utf8") <= CHAT_LIMITS.text && long.text.endsWith("… truncated") && !long.text.includes("�"));
+	const tool = chatEvent({ type: "tool", id: "toolu_1", name: "Bash", summary: `ls\n${"x".repeat(300)}`, state: "ok", detail: "y".repeat(CHAT_LIMITS.detail + 10), diff: "+a" });
+	assert.ok(tool?.type === "tool");
+	assert.equal(tool.summary.length, CHAT_LIMITS.summary);
+	assert.ok(tool.summary.startsWith("ls x") && tool.summary.endsWith("…") && !tool.summary.includes("\n"));
+	assert.ok(Buffer.byteLength(tool.detail!, "utf8") <= CHAT_LIMITS.detail && tool.detail!.endsWith("… truncated"));
+	assert.equal(tool.diff, "+a");
+	assert.deepEqual(chatEvent({ type: "status", status: "working" }), { type: "status", status: "working" });
+	assert.deepEqual(chatEvent({ type: "conversation", id: CODEX_THREAD }), { type: "conversation", id: CODEX_THREAD });
+	assert.deepEqual(chatEvent({ type: "notice", id: "n1", level: "error", text: "boom" }), { type: "notice", id: "n1", level: "error", text: "boom" });
+	for (const bad of [
+		null, [], "text", { type: "nope" }, { type: "delta", id: "has space", text: "x" }, { type: "delta", id: "x".repeat(129), text: "x" }, { type: "delta", id: "m" },
+		{ type: "tool", id: "t", name: "Bash", summary: "s", state: "done" }, { type: "tool", id: "t", name: "Bash", summary: "s", state: "ok", detail: 5 },
+		{ type: "status", status: "running" }, { type: "conversation", id: "not-a-uuid" }, { type: "notice", id: "n", level: "warn", text: "x" },
+		{ type: "question", id: "q", questions: [] }, { type: "question", id: "q", questions: [{ question: "Q?", options: [] }] },
+	]) assert.equal(chatEvent(bad), null, JSON.stringify(bad));
+});
+
+test("invariant 10: at most 4 questions of 4 options reach the page, as plain text", () => {
+	const option = (n: number) => ({ label: `<b>${n}</b>`, description: `d${n}` });
+	const question = (n: number) => ({ question: `Q${n}?`, header: `H${n}`, multiSelect: n === 1, options: [1, 2, 3, 4, 5].map(option) });
+	const event = chatEvent({ type: "question", id: "toolu_q", questions: [1, 2, 3, 4, 5].map(question) });
+	assert.ok(event?.type === "question");
+	assert.equal(event.questions.length, CHAT_LIMITS.questions);
+	assert.ok(event.questions.every((q) => q.options.length === CHAT_LIMITS.options));
+	assert.deepEqual(event.questions[0], { question: "Q1?", header: "H1", multiSelect: true, options: [1, 2, 3, 4].map(option) });
+});
+
+test("invariant 6 and the IPC rules: session:send, session:answer and auth:login take exact keys only, so no flag reaches a login", () => {
+	assert.deepEqual(parseSend({ id: UUID, text: "hi\nthere\t!" }), { id: UUID, text: "hi\nthere\t!" });
+	for (const bad of [{ id: UUID }, { id: UUID, text: "  \n " }, { id: UUID, text: "a\u0007" }, { id: "x", text: "hi" }, { id: UUID, text: "x".repeat(MAX_INPUT_BYTES + 1) }, { id: UUID, text: "hi", cols: 80 }]) {
+		assert.equal(parseSend(bad), null, JSON.stringify(bad).slice(0, 60));
+	}
+	assert.deepEqual(parseAnswer({ id: UUID, questionId: "toolu_1", answers: { "Which colour?": "Blue" } }), { id: UUID, questionId: "toolu_1", answers: { "Which colour?": "Blue" } });
+	for (const bad of [
+		{ id: UUID, questionId: "toolu_1", answers: {} }, { id: UUID, questionId: "bad id", answers: { q: "a" } }, { id: UUID, questionId: "t", answers: { q: 1 } },
+		{ id: UUID, questionId: "t", answers: { q: " " } }, { id: UUID, questionId: "t", answers: [] }, { id: UUID, questionId: "t", answers: { a: "1", b: "2", c: "3", d: "4", e: "5" } },
+		{ id: UUID, questionId: "t", answers: { q: "a" }, extra: 1 },
+	]) assert.equal(parseAnswer(bad), null, JSON.stringify(bad));
+	assert.equal(parseAuthLogin({ cli: "claude" }), "claude");
+	assert.equal(parseAuthLogin({ cli: "codex" }), "codex");
+	for (const bad of [{ cli: "pi" }, { cli: "claude", flags: "--x" }, {}, null]) assert.equal(parseAuthLogin(bad), null);
 });

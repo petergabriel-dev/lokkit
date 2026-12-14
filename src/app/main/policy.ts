@@ -1443,3 +1443,294 @@ export function mcpServerViews(claude: Readonly<Record<string, ClaudeServer>>, c
 	for (const { name, transport } of codex) add(name, "codex", serverCommand(transport)!);
 	return [...views].sort(([a], [b]) => a.localeCompare(b)).map(([name, { clis, commands }]) => ({ name, clis, command: commands.join(", ") }));
 }
+
+// --- M7: the data-folder sandbox rule, the agents' options and chat events (ADR-0021, ADR-0022) ---
+
+/** macOS's Seatbelt launcher. Apple marks it deprecated; sandbox.test.ts and the live checklist catch a change. */
+export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
+
+/**
+ * The Seatbelt rule Lokkit wraps around every agent process (invariant 2): everything is allowed
+ * except writes under each path. Paths must be real (resolved) paths, since Seatbelt matches those.
+ * A path that isn't absolute, or holds `"`, `\` or a control character, is refused rather than
+ * escaped, and so is an empty list, which would protect nothing.
+ */
+export function sandboxProfile(paths: readonly string[]): string {
+	if (!Array.isArray(paths) || paths.length === 0) throw new Error("the sandbox rule needs at least one folder to protect");
+	for (const path of paths) {
+		if (typeof path !== "string" || !isAbsolute(path) || normalize(path) !== path || /["\\\u0000-\u001F\u007F]/.test(path)) {
+			throw new Error(`can't protect ${JSON.stringify(path)}: it must be an absolute, normalized path without ", \\ or control characters`);
+		}
+	}
+	return `(version 1)(allow default)${paths.map((path) => `(deny file-write* (subpath "${path}"))`).join("")}`;
+}
+
+/** `bin args…` started under the rule. */
+export function wrapCommand(profile: string, bin: string, args: readonly string[]): { command: string; args: string[] } {
+	if (typeof profile !== "string" || !profile.startsWith("(version 1)")) throw new Error("profile must be a sandbox rule from sandboxProfile");
+	if (typeof bin !== "string" || !isAbsolute(bin)) throw new Error("bin must be an absolute path");
+	return { command: SANDBOX_EXEC, args: ["-p", profile, bin, ...args] };
+}
+
+/** What either agent's options are built from. */
+export interface AgentInput {
+	mode: Mode;
+	form: Form;
+	/** The folder the session runs in: the project's realpath, or a Build's worktree. */
+	cwd: string;
+	/** Absolute path of the user's own CLI binary (pickBin). */
+	bin: string;
+	/** Mode prompt text, from launchPrompt. */
+	prompt: string;
+	/** The parent process environment; the agent gets childEnv(env) and the session tag. */
+	env: Readonly<Record<string, string | undefined>>;
+	/** Lokkit's session id, put in the agent's environment as LOKKIT_SESSION so close can find its processes. */
+	session: string;
+	/** Lokkit's MCP relay, the only MCP server besides allowlisted ones. Its env carries the session's token. */
+	mcp: McpLaunch;
+	/** Lokkit's app data folder, resolved: the one folder no agent can write (invariant 2). */
+	dataDir: string;
+	/** Claude: the conversation's UUID, Lokkit's choice (start) or the saved one (resume). Codex: the thread id, resume only. */
+	conversation?: string;
+	/** Claude only, and required for it: Lokkit's plugin folder (ADR-0007). */
+	pluginDir?: string;
+	/** Claude: the allowlisted servers' definitions, sent over stdin, never argv (row 43). */
+	claudeServers?: Readonly<Record<string, ClaudeServer>>;
+	/** Codex: every server name in the user's config; each is turned off unless allowlisted. */
+	codexServers?: readonly string[];
+	/** Codex: the allowlisted names, left on with their tool calls approved (row 43). */
+	codexAllowed?: readonly string[];
+}
+
+/** Built-in Claude plugins that register tools at runtime despite strictMcpConfig (M0 CD2, row 28). */
+const CLAUDE_SETTINGS = { disableAllHooks: true, enabledPlugins: Object.fromEntries(CLAUDE_TOOL_PLUGINS.map((id) => [id, false])), sandbox: { enabled: false } };
+
+/** The checks both agents' options share; returns the session's environment. */
+function checkAgentInput(input: AgentInput): Record<string, string> {
+	const { mode, form, cwd, bin, prompt, session, dataDir } = input;
+	if (!LAUNCH_MODES.includes(mode)) throw new Error(`unknown mode ${JSON.stringify(mode)}`);
+	if (!FORMS.includes(form)) throw new Error(`unknown form ${JSON.stringify(form)}`);
+	if (!plainPath(cwd)) throw new Error("cwd must be an absolute path without *, ?, [, ], { or }");
+	if (typeof bin !== "string" || !isAbsolute(bin)) throw new Error("bin must be an absolute path");
+	if (typeof prompt !== "string" || !prompt.trim() || UNSAFE_PROMPT_CHARS.test(prompt) || !prompt.isWellFormed()) throw new Error("prompt must be non-empty text without control characters");
+	if (!isSessionId(session)) throw new Error("session must be Lokkit's session id");
+	// The rule refuses a bad path; a glob character would also break Claude's deny rule.
+	sandboxProfile([dataDir]);
+	if (!plainPath(dataDir)) throw new Error("dataDir must be an absolute path without *, ?, [, ], { or }");
+	if (isInside(cwd, dataDir)) throw new Error("a session can't run inside Lokkit's app data folder");
+	checkMcp(input.mcp);
+	return { ...childEnv(input.env), LOKKIT_SESSION: session };
+}
+
+/**
+ * Claude Code's Agent SDK options, as plain data (claude.ts passes them to `query`): the user's own
+ * `claude`, started under the sandbox rule by claude.ts through spawnClaudeCodeProcess; Claude's own
+ * sandbox off; no permission prompts; Lokkit's relay as the only MCP server besides allowlisted ones;
+ * hooks off; Lokkit's skills from its plugin folder. Its file tools are also denied the data folder by
+ * rule, a second layer that holds in bypassPermissions (ADR-0022).
+ */
+export function claudeOptions(input: AgentInput): { options: Record<string, unknown>; profile: string } {
+	const env = checkAgentInput(input);
+	const { form, cwd, bin, prompt, mcp, dataDir, conversation, pluginDir, claudeServers = {} } = input;
+	if (typeof conversation !== "string" || !UUID.test(conversation)) throw new Error("a Claude session needs its conversation's UUID");
+	if (!plainPath(pluginDir)) throw new Error("a Claude session needs Lokkit's plugin folder: an absolute path without *, ?, [, ], { or }");
+	if (Object.hasOwn(claudeServers, MCP_SERVER) || !isMcpAllowlist(Object.keys(claudeServers))) throw new Error("the allowed MCP servers must be at most 16 different names, never lokkit");
+	if (input.codexServers !== undefined || input.codexAllowed !== undefined) throw new Error("a Claude session carries no Codex servers");
+	return {
+		profile: sandboxProfile([dataDir]),
+		options: {
+			pathToClaudeCodeExecutable: bin,
+			cwd,
+			env,
+			permissionMode: "bypassPermissions",
+			allowDangerouslySkipPermissions: true,
+			// `//` starts an absolute path in a permission rule; an Edit rule covers every file-editing tool (live check 10.1).
+			disallowedTools: [`Edit(/${dataDir}/**)`],
+			settings: CLAUDE_SETTINGS,
+			settingsDelivery: "initialize",
+			strictMcpConfig: true,
+			mcpServers: { ...claudeServers, [MCP_SERVER]: { type: "stdio", command: mcp.command, args: [...mcp.args], env: { ...mcp.env } } },
+			mcpServersDelivery: "initialize",
+			plugins: [{ type: "local", path: pluginDir }],
+			systemPrompt: { type: "preset", preset: "claude_code", append: prompt },
+			includePartialMessages: true,
+			...(form === "start" ? { sessionId: conversation } : { resume: conversation }),
+		},
+	};
+}
+
+/**
+ * How Lokkit starts `codex app-server` under the sandbox rule, and the thread request that opens the
+ * session: `thread/start` with danger-full-access, approval never and the mode prompt, or
+ * `thread/resume` of the saved thread. One `config.mcp_servers` table holds the relay and every
+ * server from the user's config turned off, except allowlisted ones: a second nested table would
+ * replace the first (M7 task 3, P8).
+ */
+export function codexLaunch(input: AgentInput): { command: string; args: string[]; cwd: string; env: Record<string, string>; method: "thread/start" | "thread/resume"; params: Record<string, unknown> } {
+	const env = checkAgentInput(input);
+	const { form, cwd, bin, prompt, mcp, dataDir, conversation, codexServers, codexAllowed = [] } = input;
+	if (input.pluginDir !== undefined || input.claudeServers !== undefined) throw new Error("a Codex session carries no plugin folder or Claude servers");
+	if (!Array.isArray(codexServers)) throw new Error("codexServers must be the list of configured server names");
+	if (codexServers.includes(MCP_SERVER)) {
+		throw new Error(`Your Codex configuration already has an MCP server named "${MCP_SERVER}", which Lokkit needs for its own. Rename or remove it to use Codex in Lokkit.`);
+	}
+	if (codexAllowed.length > 0 && (!isMcpAllowlist(codexAllowed) || !codexAllowed.every((name) => codexServers.includes(name)))) throw new Error("an allowed MCP server isn't in Codex's list");
+	if (form === "resume" ? typeof conversation !== "string" || !UUID.test(conversation) : conversation !== undefined) {
+		throw new Error(form === "resume" ? "a Codex resume needs the thread's id" : "a new Codex thread gets its id from Codex");
+	}
+	const servers: Record<string, unknown> = {};
+	for (const name of codexServers) servers[tomlKey(name)] = codexAllowed.includes(name) ? { default_tools_approval_mode: "approve" } : { enabled: false };
+	servers[MCP_SERVER] = { command: mcp.command, args: [...mcp.args], env: { ...mcp.env }, default_tools_approval_mode: "approve" };
+	const common = { cwd, approvalPolicy: "never", sandbox: "danger-full-access", config: { mcp_servers: servers } };
+	const flags = CODEX_DISABLED_FEATURES.flatMap((feature) => ["--disable", feature]);
+	return {
+		...wrapCommand(sandboxProfile([dataDir]), bin, ["app-server", ...flags]),
+		cwd,
+		env,
+		// A resumed thread keeps its first developer instructions (P10b), so only a new one carries the prompt.
+		...(form === "start" ? { method: "thread/start" as const, params: { ...common, developerInstructions: prompt } } : { method: "thread/resume" as const, params: { ...common, threadId: conversation } }),
+	};
+}
+
+// Chat events: what a driver reports, capped and cleaned here before anything crosses IPC (invariant 10).
+
+export type AgentStatus = "starting" | "idle" | "working" | "waiting" | "ended" | "error";
+export const AGENT_STATUSES: readonly AgentStatus[] = ["starting", "idle", "working", "waiting", "ended", "error"];
+export type ToolState = "running" | "ok" | "failed";
+export interface ChatOption {
+	label: string;
+	description: string;
+}
+export interface ChatQuestion {
+	question: string;
+	header: string;
+	multiSelect: boolean;
+	options: ChatOption[];
+}
+
+export type ChatEvent =
+	/** The user's message, as sent. */
+	| { type: "user"; id: string; text: string }
+	/** Agent text appended to the agent row `id`, which it opens if new. */
+	| { type: "delta"; id: string; text: string }
+	/** The whole text of the agent row `id`, replacing what the deltas built. */
+	| { type: "text"; id: string; text: string }
+	/** A tool call, opened or updated by id. */
+	| { type: "tool"; id: string; name: string; summary: string; state: ToolState; detail?: string; diff?: string }
+	| { type: "question"; id: string; questions: ChatQuestion[] }
+	| { type: "notice"; id: string; level: "info" | "error"; text: string }
+	| { type: "status"; status: AgentStatus; error?: string }
+	/** The agent's own id for this conversation: Claude's session id or Codex's thread id. */
+	| { type: "conversation"; id: string };
+
+export type ChatRow =
+	| { kind: "user"; id: string; text: string }
+	| { kind: "agent"; id: string; text: string }
+	| { kind: "tool"; id: string; name: string; summary: string; state: ToolState; detail?: string; diff?: string }
+	| { kind: "question"; id: string; questions: ChatQuestion[]; answers?: Record<string, string> }
+	| { kind: "notice"; id: string; level: "info" | "error"; text: string };
+
+/** Section 1's caps, in UTF-8 bytes except the summary, which is characters. */
+export const CHAT_LIMITS = { text: 64 * 1024, detail: 16 * 1024, summary: 200, field: 2 * 1024, questions: 4, options: 4 } as const;
+const TRUNCATED = "\n… truncated";
+const CHAT_ID = /^[\w.:-]{1,128}$/;
+
+/** Text with control characters other than tab and newline removed, cut to `max` UTF-8 bytes. */
+export function chatText(value: string, max: number, mark = ""): string {
+	const clean = value.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g, "").toWellFormed();
+	if (Buffer.byteLength(clean, "utf8") <= max) return clean;
+	const room = max - Buffer.byteLength(mark, "utf8");
+	return Buffer.from(clean, "utf8").subarray(0, room).toString("utf8").replace(/�+$/, "") + mark;
+}
+
+/** One line of at most 200 characters, ending in an ellipsis when cut. */
+function summaryLine(value: string): string {
+	const line = chatText(value, CHAT_LIMITS.field).replace(/\s+/g, " ").trim();
+	return line.length <= CHAT_LIMITS.summary ? line : `${line.slice(0, CHAT_LIMITS.summary - 1)}…`;
+}
+
+const str = (value: unknown): value is string => typeof value === "string";
+
+function chatQuestions(value: unknown): ChatQuestion[] | null {
+	if (!Array.isArray(value) || value.length === 0) return null;
+	const questions: ChatQuestion[] = [];
+	for (const item of value.slice(0, CHAT_LIMITS.questions)) {
+		const q = item as Record<string, unknown> | null;
+		if (typeof q !== "object" || q === null || !str(q.question) || !Array.isArray(q.options) || q.options.length === 0) return null;
+		const options: ChatOption[] = [];
+		for (const option of q.options.slice(0, CHAT_LIMITS.options)) {
+			const o = option as Record<string, unknown> | null;
+			if (typeof o !== "object" || o === null || !str(o.label)) return null;
+			options.push({ label: summaryLine(o.label), description: chatText(str(o.description) ? o.description : "", CHAT_LIMITS.field) });
+		}
+		questions.push({ question: chatText(q.question, CHAT_LIMITS.field), header: summaryLine(str(q.header) ? q.header : ""), multiSelect: q.multiSelect === true, options });
+	}
+	return questions;
+}
+
+/**
+ * A driver's event, checked, capped and cleaned, or null for anything malformed (Section 1 of the M7
+ * plan). Agent text stays text: the renderer shows it only through React's escaping (invariant 10).
+ */
+export function chatEvent(value: unknown): ChatEvent | null {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+	const e = value as Record<string, unknown>;
+	const id = str(e.id) && CHAT_ID.test(e.id) ? e.id : undefined;
+	switch (e.type) {
+		case "user":
+		case "delta":
+		case "text":
+			return id && str(e.text) ? { type: e.type, id, text: chatText(e.text, CHAT_LIMITS.text, TRUNCATED) } : null;
+		case "tool": {
+			if (!id || !str(e.name) || !str(e.summary) || !["running", "ok", "failed"].includes(e.state as string)) return null;
+			if ((e.detail !== undefined && !str(e.detail)) || (e.diff !== undefined && !str(e.diff))) return null;
+			return {
+				type: "tool", id, name: summaryLine(e.name), summary: summaryLine(e.summary), state: e.state as ToolState,
+				...(str(e.detail) ? { detail: chatText(e.detail, CHAT_LIMITS.detail, TRUNCATED) } : {}),
+				...(str(e.diff) ? { diff: chatText(e.diff, CHAT_LIMITS.detail, TRUNCATED) } : {}),
+			};
+		}
+		case "question": {
+			const questions = chatQuestions(e.questions);
+			return id && questions ? { type: "question", id, questions } : null;
+		}
+		case "notice":
+			return id && (e.level === "info" || e.level === "error") && str(e.text) ? { type: "notice", id, level: e.level, text: chatText(e.text, CHAT_LIMITS.field, "…") } : null;
+		case "status":
+			if (!AGENT_STATUSES.includes(e.status as AgentStatus) || (e.error !== undefined && !str(e.error))) return null;
+			return { type: "status", status: e.status as AgentStatus, ...(str(e.error) ? { error: chatText(e.error, CHAT_LIMITS.field, "…") } : {}) };
+		case "conversation":
+			return str(e.id) && UUID.test(e.id) ? { type: "conversation", id: e.id } : null;
+		default:
+			return null;
+	}
+}
+
+// User text: line breaks and tabs allowed, other control characters refused.
+const USER_TEXT = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+
+/** `session:send`: `{ id, text }`, 1 byte to 64 KiB of text that isn't only white space. */
+export function parseSend(value: unknown): { id: string; text: string } | null {
+	const r = record(value, ["id", "text"]);
+	if (!r || !isSessionId(r.id) || !isText(r.text) || !r.text.trim() || USER_TEXT.test(r.text) || !r.text.isWellFormed()) return null;
+	return { id: r.id, text: r.text };
+}
+
+/** `session:answer`: `{ id, questionId, answers }`, at most 4 answers keyed by question text. */
+export function parseAnswer(value: unknown): { id: string; questionId: string; answers: Record<string, string> } | null {
+	const r = record(value, ["id", "questionId", "answers"]);
+	if (!r || !isSessionId(r.id) || !str(r.questionId) || !CHAT_ID.test(r.questionId)) return null;
+	const answers = r.answers;
+	if (typeof answers !== "object" || answers === null || Array.isArray(answers) || Object.getPrototypeOf(answers) !== Object.prototype) return null;
+	const entries = Object.entries(answers);
+	if (entries.length === 0 || entries.length > CHAT_LIMITS.questions) return null;
+	const ok = (text: unknown) => str(text) && text.trim() !== "" && Buffer.byteLength(text, "utf8") <= CHAT_LIMITS.field && !USER_TEXT.test(text) && text.isWellFormed();
+	if (!entries.every(([key, answer]) => ok(key) && ok(answer))) return null;
+	return { id: r.id, questionId: r.questionId, answers: Object.fromEntries(entries) as Record<string, string> };
+}
+
+/** `auth:login`: `{ cli }`. */
+export function parseAuthLogin(value: unknown): Cli | null {
+	const r = record(value, ["cli"]);
+	return r && CLIS.includes(r.cli as Cli) ? (r.cli as Cli) : null;
+}

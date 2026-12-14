@@ -1,0 +1,63 @@
+import { strict as assert } from "node:assert";
+import { execFile, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { after, test } from "node:test";
+import { SANDBOX_EXEC, sandboxProfile, wrapCommand } from "./policy.ts";
+
+// The data-folder rule, run for real with /usr/bin/sandbox-exec on temp folders (invariant 2, ADR-0022).
+// A sandbox can't start inside another one, so each test skips, saying why, under cmux, Claude Code or
+// Pi; run `npm test` from Terminal.app to exercise them.
+const root = realpathSync(mkdtempSync(join(tmpdir(), "lk-sb-")));
+const data = join(root, "d");
+const work = join(root, "w");
+mkdirSync(join(data, "run"), { recursive: true });
+mkdirSync(work);
+after(() => rmSync(root, { recursive: true, force: true }));
+
+const profile = sandboxProfile([data]);
+const probe = process.platform === "darwin" ? spawnSync(SANDBOX_EXEC, ["-p", profile, "/usr/bin/true"], { encoding: "utf8" }) : undefined;
+const skip = !probe ? "sandbox-exec is macOS only" : probe.status !== 0 ? `sandbox-exec can't start here, likely inside another sandbox: ${probe.stderr.trim()}` : false;
+
+function sandboxed(bin: string, args: string[]) {
+	const { command, args: full } = wrapCommand(profile, bin, args);
+	return spawnSync(command, full, { encoding: "utf8", timeout: 20_000 });
+}
+
+test("invariant 2: a process under the rule can't write inside the protected folder", { skip }, () => {
+	const target = join(data, "state.json");
+	const r = sandboxed("/usr/bin/touch", [target]);
+	assert.notEqual(r.status, 0);
+	assert.match(r.stderr, /Operation not permitted/);
+	assert.equal(existsSync(target), false);
+	const nested = sandboxed("/bin/sh", ["-c", `mkdir -p "${data}/plans" && echo x > "${data}/plans/p.md"`]);
+	assert.notEqual(nested.status, 0);
+	assert.equal(existsSync(join(data, "plans")), false);
+});
+
+test("invariant 2: a process under the rule can write outside the protected folder", { skip }, () => {
+	const target = join(work, "ok.txt");
+	const r = sandboxed("/bin/sh", ["-c", `echo ok > "${target}"`]);
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(existsSync(target), true);
+});
+
+test("invariant 2: a process under the rule can still connect to the relay's socket inside the protected folder", { skip }, async () => {
+	const sock = join(data, "run", "s.sock");
+	const lines: string[] = [];
+	const server = createServer((socket) => socket.on("data", (chunk) => lines.push(chunk.toString("utf8").trim())));
+	await new Promise<void>((resolve) => server.listen(sock, resolve));
+	try {
+		const script = `require("node:net").connect(${JSON.stringify(sock)}, function () { this.end("hello\\n"); }).on("error", (e) => { console.error(e.code); process.exit(1); })`;
+		// Async: spawnSync would block this process's event loop, and with it the server the child talks to.
+		const { command, args } = wrapCommand(profile, process.execPath, ["-e", script]);
+		await promisify(execFile)(command, args, { timeout: 20_000 });
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		assert.deepEqual(lines, ["hello"]);
+	} finally {
+		server.close();
+	}
+});
