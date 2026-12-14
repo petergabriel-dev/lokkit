@@ -1,0 +1,302 @@
+// Claude Code through the Agent SDK, on the user's own `claude` (ADR-0021). The only file that
+// imports the SDK. One streaming session per conversation: Lokkit starts the process itself through
+// spawnClaudeCodeProcess, under the data-folder rule (invariant 2, ADR-0022), and maps the SDK's
+// messages to chat events through policy.ts's chatEvent, which caps and cleans them (invariant 10).
+// Nothing from the init message (account, organisation, API key source) leaves this file (invariant 6).
+import { getSessionMessages, query, type Options, type PermissionResult, type SDKMessage, type SDKUserMessage, type SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
+import { spawn, type ChildProcess } from "node:child_process";
+import { chatEvent, claudeOptions, wrapCommand, type AgentInput, type ChatEvent } from "./policy.ts";
+
+/** What Lokkit holds of a running agent, Claude's or Codex's. */
+export interface DriverSession {
+	/** The agent process's pid, once started. */
+	readonly pid: number | undefined;
+	/** Sends a message now, or after the current turn ends. */
+	send(text: string): void;
+	/** Interrupts the current turn; messages sent meanwhile still go after it. */
+	stop(): Promise<void>;
+	/** Answers the pending question `id`; false if no such question is pending. */
+	answer(id: string, answers: Record<string, string>): boolean;
+	/** The conversation's earlier messages, as chat events. */
+	history(): Promise<ChatEvent[]>;
+	/** Ends the session and its process. */
+	close(): Promise<void>;
+	/** Settles when the session has ended, for whatever reason. */
+	readonly exited: Promise<void>;
+}
+
+export interface ClaudeDeps {
+	/** Every event, already checked by chatEvent. */
+	onEvent(event: ChatEvent): void;
+	/** Tests inject fakes; Lokkit uses the SDK's. */
+	query?: typeof query;
+	getSessionMessages?: typeof getSessionMessages;
+	spawn?: typeof spawn;
+}
+
+const STOPPED_TEXT = "Stopped.";
+const DENIED = "Lokkit doesn't ask the user to approve tools. Continue without this one.";
+
+export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession {
+	const { options, profile } = claudeOptions(input);
+	const conversation = input.conversation!;
+	const emit = (value: unknown) => {
+		const event = chatEvent(value);
+		if (event) deps.onEvent(event);
+	};
+	let child: ChildProcess | undefined;
+	let childExit: Promise<void> = Promise.resolve();
+	const spawnChild = deps.spawn ?? spawn;
+	const spawnClaudeCodeProcess = (opts: SpawnOptions) => {
+		const wrapped = wrapCommand(profile, opts.command, opts.args);
+		child = spawnChild(wrapped.command, wrapped.args, { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"], signal: opts.signal });
+		const started = child;
+		childExit = new Promise((resolve) => {
+			started.once("exit", () => resolve());
+			started.once("error", () => resolve());
+		});
+		// stderr can carry account details; it's drained, never read.
+		child.stderr?.resume();
+		return child as ChildProcess & { stdin: NonNullable<ChildProcess["stdin"]>; stdout: NonNullable<ChildProcess["stdout"]> };
+	};
+
+	const prompt = new Prompt();
+	const held: string[] = [];
+	let working = false;
+	let stopping = false;
+	let ended = false;
+	let asked = 0;
+	const pending = new Map<string, { input: Record<string, unknown>; resolve: (result: PermissionResult) => void }>();
+	const status = (value: "idle" | "working" | "waiting") => !ended && emit({ type: "status", status: value });
+
+	const canUseTool = async (toolName: string, toolInput: Record<string, unknown>, { signal }: { signal: AbortSignal }): Promise<PermissionResult> => {
+		if (toolName !== "AskUserQuestion") {
+			emit({ type: "notice", id: `denied-${++asked}`, level: "info", text: `Claude asked to use ${toolName}; Lokkit doesn't approve tools one by one, so it was declined.` });
+			return { behavior: "deny", message: DENIED };
+		}
+		const id = `ask-${++asked}`;
+		const before = pending.size;
+		emit({ type: "question", id, questions: toolInput.questions });
+		return new Promise<PermissionResult>((resolve) => {
+			const settle = (result: PermissionResult) => {
+				pending.delete(id);
+				signal.removeEventListener("abort", onAbort);
+				resolve(result);
+			};
+			const onAbort = () => settle({ behavior: "deny", message: "The user stopped the turn." });
+			signal.addEventListener("abort", onAbort, { once: true });
+			pending.set(id, { input: toolInput, resolve: settle });
+			if (before === 0) status("waiting");
+		});
+	};
+
+	const sdkOptions = { ...options, spawnClaudeCodeProcess, canUseTool, stderr: () => {} } as Options;
+	const q = (deps.query ?? query)({ prompt, options: sdkOptions });
+	const mapper = new Mapper(emit);
+
+	const push = (text: string) => {
+		working = true;
+		prompt.push(text);
+		status("working");
+	};
+	const endTurn = () => {
+		working = false;
+		stopping = false;
+		const next = held.shift();
+		if (next !== undefined) push(next);
+		else status("idle");
+	};
+
+	const exited = (async () => {
+		emit({ type: "conversation", id: conversation });
+		status("idle");
+		let failure: string | undefined;
+		try {
+			for await (const message of q) {
+				if (message.type === "system" && message.subtype === "init") {
+					if (message.session_id !== conversation) emit({ type: "conversation", id: message.session_id });
+					continue;
+				}
+				if (message.type === "result") {
+					if (message.subtype !== "success") {
+						// An interrupted turn ends error_during_execution with is_error (probe P4): stopped, not failed.
+						if (stopping && message.subtype === "error_during_execution") emit({ type: "notice", id: `result-${message.uuid}`, level: "info", text: STOPPED_TEXT });
+						else emit({ type: "notice", id: `result-${message.uuid}`, level: "error", text: (Array.isArray(message.errors) ? message.errors.join("\n") : "") || `Claude's turn ended with ${message.subtype}.` });
+					} else if (message.is_error) {
+						emit({ type: "notice", id: `result-${message.uuid}`, level: "error", text: message.result || "Claude's turn ended with an error." });
+					}
+					endTurn();
+					continue;
+				}
+				try {
+					mapper.message(message);
+				} catch {
+					// A malformed message is dropped, never allowed to end the session (invariant 10).
+				}
+			}
+		} catch (error) {
+			failure = error instanceof Error ? error.message : String(error);
+		} finally {
+			for (const { resolve } of pending.values()) resolve({ behavior: "deny", message: "The session ended." });
+			prompt.end();
+			if (!ended) emit(failure === undefined ? { type: "status", status: "ended" } : { type: "status", status: "error", error: failure });
+			ended = true;
+		}
+		await childExit;
+	})();
+
+	return {
+		get pid() {
+			return child?.pid;
+		},
+		send(text) {
+			if (ended) return;
+			emit({ type: "user", id: `user-${++asked}`, text });
+			if (working) held.push(text);
+			else push(text);
+		},
+		async stop() {
+			if (!working || ended) return;
+			stopping = true;
+			for (const { resolve } of pending.values()) resolve({ behavior: "deny", message: "The user stopped the turn." });
+			await q.interrupt().catch(() => {});
+		},
+		answer(id, answers) {
+			const question = pending.get(id);
+			if (!question) return false;
+			question.resolve({ behavior: "allow", updatedInput: { ...question.input, answers } });
+			if (pending.size === 0) status("working");
+			return true;
+		},
+		async history() {
+			const messages = await (deps.getSessionMessages ?? getSessionMessages)(conversation, { dir: input.cwd });
+			const events: ChatEvent[] = [];
+			const replay = new Mapper((value) => {
+				const event = chatEvent(value);
+				if (event) events.push(event);
+			});
+			for (const m of messages) {
+				if (m.parent_tool_use_id !== null) continue;
+				try {
+					replay.message({ type: m.type, message: m.message, parent_tool_use_id: null, uuid: m.uuid } as SDKMessage, true);
+				} catch {
+					// Dropped, as in a live session.
+				}
+			}
+			return events;
+		},
+		async close() {
+			prompt.end();
+			q.close();
+			await exited;
+		},
+		exited,
+	};
+}
+
+/** The user's messages, as the SDK's streaming input. */
+class Prompt implements AsyncIterable<SDKUserMessage> {
+	#queue: SDKUserMessage[] = [];
+	#wake: (() => void) | undefined;
+	#done = false;
+	push(text: string): void {
+		this.#queue.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null });
+		this.#wake?.();
+	}
+	end(): void {
+		this.#done = true;
+		this.#wake?.();
+	}
+	async *[Symbol.asyncIterator](): AsyncIterator<SDKUserMessage> {
+		for (;;) {
+			const next = this.#queue.shift();
+			if (next) yield next;
+			else if (this.#done) return;
+			else await new Promise<void>((resolve) => (this.#wake = resolve));
+		}
+	}
+}
+
+type Block = Record<string, unknown>;
+const blocks = (message: unknown): Block[] => {
+	const content = (message as { content?: unknown } | null)?.content;
+	return Array.isArray(content) ? (content as Block[]).filter((b) => typeof b === "object" && b !== null) : [];
+};
+const str = (value: unknown) => (typeof value === "string" ? value : "");
+
+/** SDK messages to raw chat events, for chatEvent to check. Sub-agents' own messages are skipped. */
+class Mapper {
+	#emit: (value: unknown) => void;
+	/** The streaming message's id, from its message_start. */
+	#streaming: string | undefined;
+	/** Each agent row's text so far, joined from its text blocks. */
+	#texts = new Map<string, string[]>();
+	#tools = new Map<string, { name: string; summary: string; diff?: string }>();
+	constructor(emit: (value: unknown) => void) {
+		this.#emit = emit;
+	}
+
+	message(m: SDKMessage, replay = false): void {
+		if ("parent_tool_use_id" in m && m.parent_tool_use_id !== null) return;
+		if (m.type === "stream_event") {
+			const e = (m.event ?? {}) as unknown as Block;
+			if (e.type === "message_start") this.#streaming = str((e.message as Block | undefined)?.id) || undefined;
+			const delta = e.delta as Block | undefined;
+			if (e.type === "content_block_delta" && delta?.type === "text_delta" && this.#streaming) this.#emit({ type: "delta", id: this.#streaming, text: str(delta.text) });
+			return;
+		}
+		if (m.type === "assistant") {
+			const id = str((m.message as unknown as Block | null)?.id) || m.uuid;
+			for (const b of blocks(m.message)) {
+				if (b.type === "text") {
+					const texts = this.#texts.get(id) ?? [];
+					texts.push(str(b.text));
+					this.#texts.set(id, texts);
+					this.#emit({ type: "text", id, text: texts.join("\n\n") });
+				} else if (b.type === "tool_use") {
+					const name = str(b.name);
+					const toolInput = (b.input ?? {}) as Block;
+					const tool = { name, summary: summarize(name, toolInput), ...diffOf(name, toolInput) };
+					this.#tools.set(str(b.id), tool);
+					// AskUserQuestion shows as its question card, not as a tool row.
+					if (name !== "AskUserQuestion") this.#emit({ type: "tool", id: str(b.id), ...tool, state: "running" });
+				}
+			}
+			return;
+		}
+		if (m.type === "user") {
+			const content = (m.message as { content?: unknown } | null)?.content;
+			if (replay && typeof content === "string") this.#emit({ type: "user", id: m.uuid, text: content });
+			for (const [i, b] of blocks(m.message).entries()) {
+				if (b.type === "text" && replay) this.#emit({ type: "user", id: `${m.uuid}.${i}`, text: str(b.text) });
+				if (b.type !== "tool_result") continue;
+				const tool = this.#tools.get(str(b.tool_use_id));
+				if (!tool || tool.name === "AskUserQuestion") continue;
+				this.#emit({ type: "tool", id: str(b.tool_use_id), ...tool, state: b.is_error === true ? "failed" : "ok", detail: resultText(b.content) });
+			}
+		}
+	}
+}
+
+function resultText(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return content.map((part) => (part && typeof part === "object" && (part as Block).type === "text" ? str((part as Block).text) : "")).filter(Boolean).join("\n");
+}
+
+/** A tool call's one-line summary: its command, path, pattern or URL, else its first text field. */
+export function summarize(name: string, input: Record<string, unknown>): string {
+	for (const key of ["command", "file_path", "notebook_path", "pattern", "url", "query", "description", "prompt"]) {
+		if (typeof input[key] === "string" && input[key]) return input[key] as string;
+	}
+	const first = Object.values(input).find((v) => typeof v === "string" && v);
+	return typeof first === "string" ? first : name;
+}
+
+/** Edit and Write calls as lines removed and added; nothing for other tools. */
+function diffOf(name: string, input: Record<string, unknown>): { diff?: string } {
+	const lines = (text: unknown, mark: string) => str(text).split("\n").map((line) => `${mark}${line}`);
+	if (name === "Edit" && typeof input.old_string === "string") return { diff: [...lines(input.old_string, "-"), ...lines(input.new_string, "+")].join("\n") };
+	if (name === "Write" && typeof input.content === "string") return { diff: lines(input.content, "+").join("\n") };
+	return {};
+}

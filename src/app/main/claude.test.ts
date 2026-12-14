@@ -1,0 +1,254 @@
+import { strict as assert } from "node:assert";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { test } from "node:test";
+import type { getSessionMessages, query } from "@anthropic-ai/claude-agent-sdk";
+import { startClaude, summarize } from "./claude.ts";
+import { SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from "./policy.ts";
+
+// The Claude driver against a fake `query`: no test starts `claude`.
+const CONVERSATION = "123e4567-e89b-42d3-a456-426614174000";
+const DATA = "/Users/someone/Library/Application Support/Lokkit";
+const INPUT: AgentInput = {
+	mode: "discuss", form: "start", cwd: "/Users/someone/project", bin: "/usr/local/bin/claude", prompt: "Discuss.",
+	env: { PATH: "/usr/bin", HOME: "/Users/someone" }, session: "6f1e2d3c-4b5a-4968-8776-655443322110",
+	mcp: { command: "/Applications/Lokkit.app/Contents/MacOS/Lokkit", args: ["/x/mcp.js"], env: { LOKKIT_TOKEN: "t" } },
+	dataDir: DATA, conversation: CONVERSATION, pluginDir: "/Applications/Lokkit.app/plugin",
+};
+
+type Out = Record<string, unknown> | Error | null;
+type Options = Record<string, any>;
+
+function fakeSdk() {
+	const fake = {
+		prompts: [] as string[],
+		options: undefined as unknown as Options,
+		interrupts: 0,
+		closed: false,
+		queue: [] as Out[],
+		wake: undefined as (() => void) | undefined,
+		push(...messages: Out[]) {
+			this.queue.push(...messages);
+			this.wake?.();
+		},
+	};
+	const fakeQuery = ({ prompt, options }: { prompt: AsyncIterable<{ message: { content: string } }>; options: Options }) => {
+		fake.options = options;
+		void (async () => {
+			for await (const m of prompt) fake.prompts.push(m.message.content);
+		})();
+		async function* out() {
+			for (;;) {
+				if (fake.queue.length === 0) {
+					await new Promise<void>((resolve) => (fake.wake = resolve));
+					continue;
+				}
+				const next = fake.queue.shift()!;
+				if (next === null) return;
+				if (next instanceof Error) throw next;
+				yield next;
+			}
+		}
+		return Object.assign(out(), {
+			interrupt: async () => void fake.interrupts++,
+			close: () => {
+				fake.closed = true;
+				fake.push(null);
+			},
+		});
+	};
+	return { fake, query: fakeQuery as unknown as typeof query };
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+let n = 0;
+const uuid = () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`;
+const start = (id: string) => ({ type: "stream_event", event: { type: "message_start", message: { id } }, parent_tool_use_id: null, uuid: uuid() });
+const delta = (text: string) => ({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }, parent_tool_use_id: null, uuid: uuid() });
+const assistant = (id: string, ...content: unknown[]) => ({ type: "assistant", message: { id, content }, parent_tool_use_id: null, uuid: uuid() });
+const toolResult = (id: string, content: unknown, isError = false) => ({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, is_error: isError }] }, parent_tool_use_id: null, uuid: uuid() });
+const result = (extra: Record<string, unknown> = {}) => ({ type: "result", subtype: "success", is_error: false, result: "", errors: [], uuid: uuid(), ...extra });
+const statuses = (events: ChatEvent[]) => events.filter((e) => e.type === "status").map((e) => (e as { status: string }).status);
+
+function run(extra: Partial<Parameters<typeof startClaude>[1]> = {}) {
+	const { fake, query } = fakeSdk();
+	const events: ChatEvent[] = [];
+	const session = startClaude(INPUT, { onEvent: (e) => events.push(e), query, ...extra });
+	return { fake, events, session };
+}
+
+test("invariant 2: the driver starts the user's claude itself, under the data-folder rule", async () => {
+	const spawned: { command: string; args: string[]; options: Record<string, unknown> }[] = [];
+	const child = Object.assign(new EventEmitter(), { pid: 4242, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, signalCode: null });
+	const spawn = ((command: string, args: string[], options: Record<string, unknown>) => {
+		spawned.push({ command, args, options });
+		return child;
+	}) as never;
+	const { fake, session } = run({ spawn });
+	assert.equal(session.pid, undefined);
+	const env = { PATH: "/usr/bin", LOKKIT_SESSION: INPUT.session };
+	fake.options.spawnClaudeCodeProcess({ command: "/usr/local/bin/claude", args: ["--output-format", "stream-json"], cwd: INPUT.cwd, env });
+	assert.deepEqual(spawned, [{ command: SANDBOX_EXEC, args: ["-p", sandboxProfile([DATA]), "/usr/local/bin/claude", "--output-format", "stream-json"], options: { cwd: INPUT.cwd, env, stdio: ["pipe", "pipe", "pipe"], signal: undefined } }]);
+	assert.equal(session.pid, 4242);
+	assert.deepEqual(fake.options.disallowedTools, [`Edit(/${DATA}/**)`]);
+	assert.equal(fake.options.includePartialMessages, true);
+	assert.equal(fake.options.sessionId, CONVERSATION);
+	fake.push(null);
+	child.emit("exit", 0, null);
+	await session.exited;
+});
+
+test("two turns: deltas, then the whole text; a message sent mid-turn waits for the turn to end", async () => {
+	const { fake, events, session } = run();
+	fake.push({ type: "system", subtype: "init", session_id: CONVERSATION, apiKeySource: "none", uuid: uuid() });
+	session.send("Hello?");
+	await tick();
+	assert.deepEqual(fake.prompts, ["Hello?"]);
+	fake.push(start("msg_1"), delta("Hi"), delta(" there"), assistant("msg_1", { type: "text", text: "Hi there." }));
+	await tick();
+	session.send("And again?");
+	await tick();
+	assert.deepEqual(fake.prompts, ["Hello?"], "held until the turn's result");
+	fake.push(result());
+	await tick();
+	assert.deepEqual(fake.prompts, ["Hello?", "And again?"]);
+	fake.push(assistant("msg_2", { type: "text", text: "Again." }), result());
+	await tick();
+	assert.deepEqual(events.filter((e) => e.type !== "status"), [
+		{ type: "conversation", id: CONVERSATION },
+		{ type: "user", id: "user-1", text: "Hello?" },
+		{ type: "delta", id: "msg_1", text: "Hi" },
+		{ type: "delta", id: "msg_1", text: " there" },
+		{ type: "text", id: "msg_1", text: "Hi there." },
+		{ type: "user", id: "user-2", text: "And again?" },
+		{ type: "text", id: "msg_2", text: "Again." },
+	]);
+	assert.deepEqual(statuses(events), ["idle", "working", "working", "idle"]);
+	// Invariant 6: nothing from init (sign-in method, account) becomes an event.
+	assert.doesNotMatch(JSON.stringify(events), /apiKeySource|none/);
+	await session.close();
+});
+
+test("a tool call opens running and closes ok or failed, with its output and, for Edit, a diff", async () => {
+	const { fake, events, session } = run();
+	session.send("Go.");
+	fake.push(
+		assistant("msg_1", { type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "ls -la", description: "List" } }),
+		toolResult("toolu_1", [{ type: "text", text: "a\nb" }]),
+		assistant("msg_2", { type: "tool_use", id: "toolu_2", name: "Edit", input: { file_path: "/p/a.ts", old_string: "x", new_string: "y\nz" } }),
+		toolResult("toolu_2", "no such file", true),
+		result(),
+	);
+	await tick();
+	assert.deepEqual(events.filter((e) => e.type === "tool"), [
+		{ type: "tool", id: "toolu_1", name: "Bash", summary: "ls -la", state: "running" },
+		{ type: "tool", id: "toolu_1", name: "Bash", summary: "ls -la", state: "ok", detail: "a\nb" },
+		{ type: "tool", id: "toolu_2", name: "Edit", summary: "/p/a.ts", state: "running", diff: "-x\n+y\n+z" },
+		{ type: "tool", id: "toolu_2", name: "Edit", summary: "/p/a.ts", state: "failed", detail: "no such file", diff: "-x\n+y\n+z" },
+	]);
+	assert.equal(summarize("Mystery", { n: 1, label: "thing" }), "thing");
+	assert.equal(summarize("Mystery", {}), "Mystery");
+	await session.close();
+});
+
+test("a question: AskUserQuestion becomes a question card, the answer goes back, other permission requests are declined", async () => {
+	const { fake, events, session } = run();
+	session.send("Ask me.");
+	await tick();
+	const questions = [{ question: "Which colour?", header: "Colour", multiSelect: false, options: [{ label: "Red", description: "" }, { label: "Blue", description: "" }] }];
+	const signal = new AbortController().signal;
+	const decided = fake.options.canUseTool("AskUserQuestion", { questions }, { signal });
+	await tick();
+	const card = events.find((e) => e.type === "question");
+	assert.deepEqual(card, { type: "question", id: "ask-2", questions });
+	assert.equal(statuses(events).at(-1), "waiting");
+	assert.equal(session.answer("ask-99", { "Which colour?": "Blue" }), false);
+	assert.equal(session.answer("ask-2", { "Which colour?": "Blue" }), true);
+	assert.deepEqual(await decided, { behavior: "allow", updatedInput: { questions, answers: { "Which colour?": "Blue" } } });
+	assert.equal(statuses(events).at(-1), "working");
+	assert.equal(session.answer("ask-2", { "Which colour?": "Red" }), false, "answered once");
+	const denied = await fake.options.canUseTool("Bash", { command: "rm -rf /" }, { signal });
+	assert.equal(denied.behavior, "deny");
+	assert.ok(events.some((e) => e.type === "notice" && e.text.includes("Bash")));
+	await session.close();
+});
+
+test("stop interrupts the turn; the interrupted result reads as stopped, and an unrequested one as an error", async () => {
+	const { fake, events, session } = run();
+	session.send("Long job.");
+	await tick();
+	const signal = new AbortController().signal;
+	const pending = fake.options.canUseTool("AskUserQuestion", { questions: [{ question: "Q?", header: "", options: [{ label: "A", description: "" }] }] }, { signal });
+	await session.stop();
+	assert.equal(fake.interrupts, 1);
+	assert.equal((await pending).behavior, "deny", "a pending question is withdrawn");
+	fake.push(result({ subtype: "error_during_execution", is_error: true, errors: [] }));
+	await tick();
+	assert.deepEqual(events.filter((e) => e.type === "notice").at(-1), { type: "notice", id: events.filter((e) => e.type === "notice").at(-1)!.id, level: "info", text: "Stopped." });
+	assert.equal(statuses(events).at(-1), "idle");
+	await session.stop();
+	assert.equal(fake.interrupts, 1, "nothing to stop when idle");
+	session.send("Again.");
+	fake.push(result({ subtype: "error_during_execution", is_error: true, errors: ["API overloaded"] }));
+	await tick();
+	const last = events.filter((e) => e.type === "notice").at(-1);
+	assert.ok(last?.type === "notice" && last.level === "error" && last.text === "API overloaded");
+	await session.close();
+});
+
+test("an SDK error ends the session with an error status", async () => {
+	const { fake, events, session } = run();
+	session.send("Hi.");
+	fake.push(new Error("Claude Code process exited with code 1"));
+	await session.exited;
+	assert.deepEqual(events.at(-1), { type: "status", status: "error", error: "Claude Code process exited with code 1" });
+	session.send("Ignored.");
+	assert.deepEqual(fake.prompts, ["Hi."]);
+});
+
+test("close ends the query and the session", async () => {
+	const { fake, events, session } = run();
+	await session.close();
+	assert.equal(fake.closed, true);
+	assert.deepEqual(events.at(-1), { type: "status", status: "ended" });
+});
+
+test("invariant 10: malformed SDK messages are dropped, never thrown", async () => {
+	const { fake, events, session } = run();
+	session.send("Hi.");
+	fake.push(
+		{ type: "assistant", message: null, parent_tool_use_id: null, uuid: uuid() },
+		{ type: "assistant", message: { id: "msg_x", content: "not an array" }, parent_tool_use_id: null, uuid: uuid() },
+		assistant("msg_y", null, 5, { type: "tool_use", id: 7, name: "Bash", input: {} }, { type: "text", text: 3 }),
+		{ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "orphan" } }, parent_tool_use_id: null, uuid: uuid() },
+		toolResult("toolu_unknown", "x"),
+		assistant("msg_sub", { type: "text", text: "from a sub-agent" }),
+		{ type: "something_new", uuid: uuid() },
+		result(),
+	);
+	(fake.queue.at(-3) as Record<string, unknown>).parent_tool_use_id = "toolu_task";
+	await tick();
+	assert.deepEqual(events.filter((e) => e.type !== "status" && e.type !== "conversation" && e.type !== "user"), [{ type: "text", id: "msg_y", text: "" }]);
+	assert.equal(statuses(events).at(-1), "idle");
+	await session.close();
+});
+
+test("history reads the conversation's earlier messages as chat events", async () => {
+	const calls: unknown[] = [];
+	const read = (async (id: string, options: unknown) => {
+		calls.push([id, options]);
+		return [
+			{ type: "user", uuid: uuid(), session_id: id, message: { role: "user", content: "First question" }, parent_tool_use_id: null, parent_agent_id: null },
+			{ type: "assistant", uuid: uuid(), session_id: id, message: { id: "msg_h1", content: [{ type: "text", text: "Answer." }, { type: "tool_use", id: "toolu_h", name: "Read", input: { file_path: "/p/a.md" } }] }, parent_tool_use_id: null, parent_agent_id: null },
+			{ type: "user", uuid: uuid(), session_id: id, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_h", content: "text" }] }, parent_tool_use_id: null, parent_agent_id: null },
+			{ type: "assistant", uuid: uuid(), session_id: id, message: { id: "msg_sub", content: [{ type: "text", text: "sub" }] }, parent_tool_use_id: "toolu_t", parent_agent_id: null },
+		];
+	}) as unknown as typeof getSessionMessages;
+	const { session } = run({ getSessionMessages: read });
+	const history = await session.history();
+	assert.deepEqual(calls, [[CONVERSATION, { dir: INPUT.cwd }]]);
+	assert.deepEqual(history.map((e) => e.type), ["user", "text", "tool", "tool"]);
+	assert.deepEqual(history[0], { type: "user", id: history[0]!.type === "user" ? history[0]!.id : "", text: "First question" });
+	assert.deepEqual(history.at(-1), { type: "tool", id: "toolu_h", name: "Read", summary: "/p/a.md", state: "ok", detail: "text" });
+	await session.close();
+});
