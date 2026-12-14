@@ -4,7 +4,7 @@ import { render } from "./render.ts";
 import type { ChatEvent } from "../main/policy.ts";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, MAX_ROWS } from "./chat.ts";
 
-const { AgentText, Composer, composerKey, composerState, MAX_MESSAGE_BYTES, Transcript } = await import("./Chat.tsx");
+const { AgentText, Composer, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, questionAnswers, Transcript } = await import("./Chat.tsx");
 const noop = () => {};
 
 test("the reducer appends deltas to their agent row, replaces it with the whole text, and updates tools by id", () => {
@@ -130,4 +130,49 @@ test("the Composer's states render: default, working with Stop, closed, ended an
 	assert.match(failed, /<p id="([^"]+)" class="chat-composer-line error" role="alert">Lokkit couldn&#x27;t send it\.<\/p>/);
 	const id = /<p id="([^"]+)"/.exec(failed)![1];
 	assert.match(failed, new RegExp(`aria-invalid="true" aria-describedby="${id}"`));
+});
+
+const COLOUR = { question: "Which colour?", header: "Colour", multiSelect: false, options: [{ label: "Red", description: "Warm" }, { label: "Blue", description: "" }] };
+const SIZES = { question: "Which sizes?", header: "", multiSelect: true, options: [{ label: "S", description: "" }, { label: "M", description: "" }, { label: "L", description: "" }] };
+
+test("a question's answers: one label, labels joined for multiple choice, Other's text, and nothing until each is answered", () => {
+	assert.deepEqual(questionAnswers([COLOUR], [{ chosen: ["Blue"], other: null }]), { "Which colour?": "Blue" });
+	assert.deepEqual(questionAnswers([COLOUR], [{ chosen: [], other: "  Green " }]), { "Which colour?": "Green" });
+	assert.deepEqual(questionAnswers([SIZES], [{ chosen: ["S", "L"], other: "XL" }]), { "Which sizes?": "S, L, XL" });
+	assert.deepEqual(questionAnswers([COLOUR, SIZES], [{ chosen: ["Red"], other: null }, { chosen: ["M"], other: null }]), { "Which colour?": "Red", "Which sizes?": "M" });
+	assert.equal(questionAnswers([COLOUR, SIZES], [{ chosen: ["Red"], other: null }, { chosen: [], other: null }]), null, "every question needs an answer");
+	assert.equal(questionAnswers([COLOUR], [{ chosen: [], other: " " }]), null, "Other chosen needs its text");
+	assert.equal(questionAnswers([SIZES], [{ chosen: ["S"], other: "" }]), null);
+	assert.equal(questionAnswers([COLOUR], [{ chosen: ["Purple"], other: null }]), null, "only the question's own labels");
+});
+
+test("the QuestionCard renders single and multiple choice, each with Other, as plain text in a fieldset per question", () => {
+	const base = { id: "ask-1", onAnswer: noop };
+	const single = render(QuestionCard, { ...base, questions: [COLOUR] });
+	assert.match(single, /<fieldset class="chat-question-set"><legend class="chat-question-legend"><span class="chat-question-header">Colour<\/span><span class="chat-question-text">Which colour\?<\/span><\/legend>/);
+	const radios = [...single.matchAll(/<input type="radio" name="([^"]+)"/g)].map((m) => m[1]);
+	assert.equal(radios.length, 3, "Red, Blue and Other");
+	assert.equal(new Set(radios).size, 1, "one group, so arrow keys move within it");
+	assert.match(single, /<span class="chat-question-label">Red<\/span><span class="chat-question-description">Warm<\/span>/);
+	assert.match(single, /<span class="chat-question-label">Other<\/span><input type="text" class="chat-question-other" aria-label="Other answer to: Which colour\?" value=""\/>/);
+	assert.match(single, /<button type="button" class="button button-small" disabled="">Submit<\/button>/, "Submit waits for an answer");
+	assert.doesNotMatch(single, /role="alert"|aria-busy/);
+	const multiple = render(QuestionCard, { ...base, questions: [SIZES, COLOUR] });
+	assert.equal(multiple.match(/<input type="checkbox"/g)?.length, 4, "S, M, L and Other");
+	assert.equal(multiple.match(/<fieldset/g)?.length, 2);
+	assert.doesNotMatch(multiple, /chat-question-header"><\/span>/, "no empty header chip");
+	const hostile = render(QuestionCard, { ...base, questions: [{ ...COLOUR, header: "<b>H</b>", question: "<script>x</script>", options: [{ label: "<img src=x>", description: "<a href=y>d</a>" }] }] });
+	assert.doesNotMatch(hostile, /<(b|script|img|a)\b/);
+});
+
+test("the QuestionCard answered shows the answers with its inputs disabled; a refusal shows under it", () => {
+	const answered = render(QuestionCard, { id: "ask-1", questions: [COLOUR], answers: { "Which colour?": "Blue" }, onAnswer: noop });
+	assert.match(answered, /<fieldset class="chat-question-set" disabled="">/);
+	assert.match(answered, /<p class="chat-question-answer">Answered: Blue<\/p>/);
+	assert.doesNotMatch(answered, />Submit</);
+	const refused = render(QuestionCard, { id: "ask-1", questions: [COLOUR], onAnswer: noop, error: "The question was already answered." });
+	assert.match(refused, /<p class="chat-question-error error" role="alert">The question was already answered\.<\/p>/);
+	const transcript = render(Transcript, { rows: [{ kind: "question", id: "ask-1", questions: [COLOUR] }], mode: "plan", status: "waiting", onAnswer: noop, questionErrors: { "ask-1": "Refused." } });
+	assert.match(transcript, /<div class="chat-row"><div class="chat-question">/, "the Transcript renders the card");
+	assert.match(transcript, /role="alert">Refused\.</);
 });

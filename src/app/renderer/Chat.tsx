@@ -4,7 +4,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { AgentStatus, ChatRow, Mode } from "../main/policy.ts";
+import type { AgentStatus, ChatQuestion, ChatRow, Mode } from "../main/policy.ts";
 
 // Links show their text and images their alt text: nothing in agent text can navigate or load.
 const MARKDOWN: Components = {
@@ -33,9 +33,11 @@ export interface TranscriptProps {
 	mode: Mode;
 	status: AgentStatus;
 	onAnswer(id: string, answers: Record<string, string>): void;
+	/** Why an answer was refused, by question id. */
+	questionErrors?: Readonly<Record<string, string>>;
 }
 
-export function Transcript({ rows, hidden = 0, mode, status, onAnswer }: TranscriptProps) {
+export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionErrors = {} }: TranscriptProps) {
 	const scroller = useRef<HTMLDivElement>(null);
 	const atBottom = useRef(true);
 	const [announcement, setAnnouncement] = useState("");
@@ -72,7 +74,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer }: Transcr
 					<p className="chat-row chat-muted">Send a message to start.</p>
 				) : null}
 				{rows.map((row) => (
-					<Row key={`${row.kind}:${row.id}`} row={row} onAnswer={onAnswer} />
+					<Row key={`${row.kind}:${row.id}`} row={row} onAnswer={onAnswer} error={row.kind === "question" ? questionErrors[row.id] : undefined} />
 				))}
 				{status === "working" && <p className="chat-row chat-muted">working…</p>}
 			</div>
@@ -83,7 +85,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer }: Transcr
 	);
 }
 
-function Row({ row }: { row: ChatRow; onAnswer: TranscriptProps["onAnswer"] }) {
+function Row({ row, onAnswer, error }: { row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; error?: string }) {
 	switch (row.kind) {
 		case "user":
 			return <div className="chat-row chat-user">{row.text}</div>;
@@ -97,12 +99,8 @@ function Row({ row }: { row: ChatRow; onAnswer: TranscriptProps["onAnswer"] }) {
 			return <ToolRow row={row} />;
 		case "question":
 			return (
-				<div className="chat-row chat-question">
-					{row.questions.map((q) => (
-						<p key={q.question} className="chat-prose">
-							{q.question}
-						</p>
-					))}
+				<div className="chat-row">
+					<QuestionCard id={row.id} questions={row.questions} answers={row.answers} onAnswer={onAnswer} error={error} />
 				</div>
 			);
 		case "notice":
@@ -211,6 +209,104 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef }: 
 			{problem && (
 				<p id={errorId} className="chat-composer-line error" role="alert">
 					{problem}
+				</p>
+			)}
+		</div>
+	);
+}
+
+/** One question's picks: the options chosen, and the Other text when Other is chosen. */
+export interface Pick {
+	chosen: readonly string[];
+	other: string | null;
+}
+
+/**
+ * The answers to send, keyed by question text, or null until every question has one. A multiple
+ * choice joins its labels with ", ", as Claude's AskUserQuestion reads them.
+ */
+export function questionAnswers(questions: readonly ChatQuestion[], picks: readonly Pick[]): Record<string, string> | null {
+	const answers: Record<string, string> = {};
+	for (const [i, q] of questions.entries()) {
+		const pick = picks[i] ?? { chosen: [], other: null };
+		const other = pick.other?.trim();
+		const labels = [...pick.chosen.filter((label) => q.options.some((o) => o.label === label)), ...(other ? [other] : [])];
+		if (labels.length === 0 || (pick.other !== null && !other)) return null;
+		answers[q.question] = q.multiSelect ? labels.join(", ") : labels[0]!;
+	}
+	return answers;
+}
+
+export interface QuestionCardProps {
+	id: string;
+	questions: readonly ChatQuestion[];
+	answers?: Readonly<Record<string, string>>;
+	onAnswer(id: string, answers: Record<string, string>): void;
+	/** Why the answer was refused; shown under the card. */
+	error?: string;
+}
+
+export function QuestionCard({ id, questions, answers, onAnswer, error }: QuestionCardProps) {
+	const name = useId();
+	const [picks, setPicks] = useState<Pick[]>(() => questions.map(() => ({ chosen: [], other: null })));
+	const [sending, setSending] = useState(false);
+	useEffect(() => setSending(false), [error]);
+	const answered = answers !== undefined;
+	const ready = questionAnswers(questions, picks);
+	const update = (i: number, next: (pick: Pick, multi: boolean) => Pick) => setPicks((all) => all.map((pick, j) => (j === i ? next(pick, questions[i]!.multiSelect) : pick)));
+	const choose = (i: number, label: string, on: boolean) =>
+		update(i, (pick, multi) => (multi ? { ...pick, chosen: on ? [...pick.chosen, label] : pick.chosen.filter((l) => l !== label) } : { chosen: [label], other: null }));
+	const chooseOther = (i: number, on: boolean) => update(i, (pick, multi) => (multi ? { ...pick, other: on ? (pick.other ?? "") : null } : { chosen: [], other: on ? (pick.other ?? "") : null }));
+	const typeOther = (i: number, text: string) => update(i, (pick, multi) => (multi ? { ...pick, other: text } : { chosen: [], other: text }));
+	const submit = () => {
+		if (!ready || answered || sending) return;
+		setSending(true);
+		onAnswer(id, ready);
+	};
+	return (
+		<div className="chat-question" aria-busy={sending && !answered ? true : undefined}>
+			{questions.map((q, i) => {
+				const group = `${name}-${i}`;
+				const pick = picks[i]!;
+				const type = q.multiSelect ? "checkbox" : "radio";
+				return (
+					<fieldset key={i} className="chat-question-set" disabled={answered || sending}>
+						<legend className="chat-question-legend">
+							{q.header && <span className="chat-question-header">{q.header}</span>}
+							<span className="chat-question-text">{q.question}</span>
+						</legend>
+						{q.options.map((option) => (
+							<label key={option.label} className="chat-question-option">
+								<input type={type} name={group} checked={pick.chosen.includes(option.label)} onChange={(event) => choose(i, option.label, event.target.checked)} />
+								<span>
+									<span className="chat-question-label">{option.label}</span>
+									{option.description && <span className="chat-question-description">{option.description}</span>}
+								</span>
+							</label>
+						))}
+						<label className="chat-question-option">
+							<input type={type} name={group} checked={pick.other !== null} onChange={(event) => chooseOther(i, event.target.checked)} />
+							<span className="chat-question-label">Other</span>
+							<input
+								type="text"
+								className="chat-question-other"
+								aria-label={`Other answer to: ${q.question}`}
+								value={pick.other ?? ""}
+								onChange={(event) => typeOther(i, event.target.value)}
+							/>
+						</label>
+						{answered && <p className="chat-question-answer">Answered: {answers[q.question] ?? "no answer"}</p>}
+					</fieldset>
+				);
+			})}
+			{!answered && (
+				<button type="button" className="button button-small" disabled={!ready || sending} onClick={submit}>
+					{sending ? "Sending…" : "Submit"}
+				</button>
+			)}
+			{error && (
+				<p className="chat-question-error error" role="alert">
+					{error}
 				</p>
 			)}
 		</div>

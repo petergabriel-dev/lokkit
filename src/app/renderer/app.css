@@ -1254,3 +1254,99 @@ body {
 .chat-composer-line {
 	margin: var(--space-2) 0 0;
 }
+
+/* --- Chat: QuestionCard (Worklog, M7) --- */
+
+.chat-question {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--space-3);
+	max-width: 88ch;
+}
+
+.chat-question-set {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+	align-self: stretch;
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.chat-question-legend {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--space-1);
+	padding: 0 0 var(--space-1);
+	overflow-wrap: break-word;
+}
+
+/* The header as a chip-sized label. */
+.chat-question-header {
+	padding: 0 var(--space-2);
+	font-size: var(--text-xs);
+	color: var(--color-text-muted);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-2);
+}
+
+.chat-question-text {
+	font-weight: 600;
+}
+
+.chat-question-option {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-2);
+	padding: var(--space-1) var(--space-2);
+	border-radius: var(--radius-2);
+	overflow-wrap: break-word;
+	cursor: pointer;
+}
+
+.chat-question-option:hover {
+	background: var(--color-surface);
+}
+
+.chat-question-set:disabled .chat-question-option {
+	cursor: default;
+}
+
+.chat-question-set:disabled .chat-question-option:hover {
+	background: none;
+}
+
+.chat-question-option input:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: 2px;
+}
+
+.chat-question-label {
+	display: block;
+}
+
+.chat-question-description {
+	display: block;
+	font-size: var(--text-xs);
+	color: var(--color-text-muted);
+}
+
+.chat-question-other {
+	flex: 1;
+	min-width: 0;
+	padding: 0 var(--space-2);
+	font: inherit;
+	color: var(--color-text);
+	background: var(--color-surface);
+	border: 1px solid var(--color-control-border);
+	border-radius: var(--radius-2);
+}
+
+.chat-question-answer,
+.chat-question-error {
+	margin: 0;
+}
