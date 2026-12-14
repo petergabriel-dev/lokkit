@@ -129,3 +129,37 @@ test("the cap: Approve Build is disabled while capped, described by the reason, 
 	assert.ok(pane.includes('const capped = buildCap !== undefined && plan.status === "draft" && !revisionFor && onApprove !== undefined;'), "only where Approve Build shows");
 	assert.match(rule(".plan-cap"), /font-size: var\(--text-sm\);/);
 });
+
+test("M7 task 12: the signed-out panel offers Sign in…, shows the login's lines as text, and falls back to Terminal and Check again", async () => {
+	const { render } = await import("./render.ts");
+	const { SessionPanel } = await import("./SessionPanel.tsx");
+	const noop = () => {};
+	const session = { key: "s1", id: null, cli: "claude" as const, mode: "discuss" as const, status: "error" as const, error: "Not signed in to Claude Code.", signedOut: true };
+	const props = { session, label: "Claude Code · Discuss", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSwitchToPlan: noop, onSignIn: noop, onCheckSignIn: noop };
+
+	const fresh = render(SessionPanel, props);
+	assert.match(fresh, /<p class="panel-error" role="alert">Not signed in to Claude Code\.<\/p>/);
+	assert.match(fresh, /<button type="button" class="button" aria-busy="false">Sign in…<\/button>/);
+	assert.match(fresh, /· not signed in/);
+	assert.doesNotMatch(fresh, /chat-composer/, "no Composer while nothing runs");
+
+	const waiting = render(SessionPanel, { ...props, login: { busy: true, lines: ["Visit https://auth.example/x <b>now</b>"] } });
+	assert.match(waiting, /<button type="button" class="button" disabled="" aria-busy="true">Waiting for sign-in…<\/button>/);
+	assert.match(waiting, /· waiting for sign-in…/);
+	assert.match(waiting, /<p class="chat-row chat-notice">Visit https:\/\/auth\.example\/x &lt;b&gt;now&lt;\/b&gt;<\/p>/, "plain text, the URL not a link");
+	assert.doesNotMatch(waiting, /<a\s/);
+
+	const failed = render(SessionPanel, { ...props, login: { busy: false, lines: [], error: "Still not signed in to Claude Code." } });
+	assert.match(failed, /<p class="error" role="alert">Still not signed in to Claude Code\.<\/p>/);
+
+	const terminal = render(SessionPanel, { ...props, login: { busy: false, lines: [], terminal: "claude auth login" } });
+	assert.match(terminal, /Run this in Terminal, then check again: <code>claude auth login<\/code>/);
+	assert.match(terminal, />Check again<\/button>/);
+	assert.doesNotMatch(terminal, /Sign in…/);
+
+	// A failure that isn't about sign-in offers neither.
+	assert.doesNotMatch(render(SessionPanel, { ...props, session: { ...session, signedOut: undefined, error: "x" } }), /Sign in…|Check again/);
+	// App: a signed-in CLI's waiting tabs start again in place, and the login's lines reach only a login under way.
+	assert.ok(app.includes("void launchInto(tab.key, cli, tab.mode);"));
+	assert.ok(app.includes("return login?.busy ? { ...all, [cli]: { ...login, lines: [...login.lines, text] } } : all;"));
+});

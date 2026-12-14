@@ -15,11 +15,11 @@ import planTemplate from "../prompts/plan-template.md?raw";
 import planBase from "../prompts/plan.md?raw";
 import {
 	buildCap, checkProject, combinedPrompt, loginShell, CONFIRM_BUTTON, confirmOptions, EMPTY_PROJECT_STATE, isAllowedNavigation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseRevisionApprove,
-	parseAnswer, parseBuildResume, parsePlanId, parseRename, parseSend, parseSessionId, parseMcpAllowlist, parseSetupCommand, parseStartRequest, mcpServerViews, planPrompt, readSkills, windowOptions, worktreesRoot,
+	parseAnswer, parseAuthLogin, parseBuildResume, parsePlanId, parseRename, parseSend, parseSessionId, parseMcpAllowlist, parseSetupCommand, parseStartRequest, mcpServerViews, planPrompt, readSkills, windowOptions, worktreesRoot,
 	type Skills,
 	type ApproveResult, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DocsInitResult, type DiffResult, type DiscardResult, type DismissResult, type MenuCommand, type MergeResult, type OpenProjectResult,
 	type PlanChangeResult, type PlanResult, type ProjectInfo, type ProjectStateView, type ReviewResult, type RevisionResult, type SessionResult, type SetupCommandResult, type McpAllowlistResult, type McpServersResult, type StartMode as Mode,
-	type ChatEvent, type StoreResult, type ThreadResult,
+	type AuthStatus, type ChatEvent, type LoginResult, type StoreResult, type ThreadResult,
 } from "./policy.ts";
 import { BuildActions } from "./actions.ts";
 import { Builds } from "./builds.ts";
@@ -455,6 +455,21 @@ function registerIpc(): void {
 		const state = senderWindow(event);
 		const request = parseAnswer(payload);
 		return state && request ? sessions.answer(state.id, request.id, request.questionId, request.answers) : false;
+	}));
+
+	// Sign-in (ADR-0021): the CLI's own status and login. A window gets only yes or no and cleaned
+	// text lines, never a token, an email or an organisation (invariant 6).
+	ipcMain.handle("auth:status", (event, payload: unknown) => guard<AuthStatus>(() => ({ signedIn: false }), () => {
+		const state = senderWindow(event);
+		const cli = parseAuthLogin(payload);
+		return state && cli ? sessions.authStatus(cli) : { signedIn: false };
+	}));
+
+	ipcMain.handle("auth:login", (event, payload: unknown) => guard<LoginResult>((error) => ({ signedIn: false, error }), () => {
+		const state = senderWindow(event);
+		const cli = parseAuthLogin(payload);
+		if (!state || !cli) return { signedIn: false, error: REFUSED };
+		return sessions.login(cli, (text) => send(state.id, "auth:line", { cli, text }));
 	}));
 
 	ipcMain.handle("session:history", (event, payload: unknown) => guard<ChatEvent[] | null>(() => null, () => {

@@ -19,6 +19,21 @@ import { projectKey } from "./store.ts";
 const FAKE_AGENT = (version: string) => `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "${version}"; exit 0; fi
 case "$*" in *"mcp list --json"*) [ -f "$(dirname "$0")/slow" ] && sleep 1; exec cat "$(dirname "$0")/servers.json" ;; esac
+# Sign-in (M7 task 12): signed in unless a "signedout" file is there; the login prints what real
+# logins can, then signs in only if a "loginok" file is there.
+case "$*" in
+  "auth status"|"login status") [ -f "$(dirname "$0")/signedout" ] && exit 1; exit 0 ;;
+  "auth login"|"login")
+    echo "Opening your browser: https://auth.example/authorize?scope=id_token+organizations"
+    echo "Logged in as someone@example.com"
+    echo "Organization: Example Org"
+    if read x; then echo "stdin had input"; else echo "stdin was empty"; fi
+    printf '\\033[32mDone\\033[0m\\n'
+    echo "ARGS $#" >&2
+    [ -f "$(dirname "$0")/loginok" ] && rm -f "$(dirname "$0")/signedout"
+    [ -f "$(dirname "$0")/loginfail" ] && exit 2
+    exit 0 ;;
+esac
 echo "PID $$"
 echo "CWD $(pwd)"
 echo "TAG \${LOKKIT_SESSION:-none} CLI-ENV-TOKEN \${LOKKIT_TOKEN:-none}"
@@ -981,6 +996,65 @@ test("openPlanner refuses a Build's thread and holds nothing", async (t) => {
 	}
 	assert.deepEqual(await sessions.openPlanner(1, PROJECT, savedThread({ id: "../x" })), { ok: false, error: "Lokkit can't open that planner." });
 	assert.equal(sessions.size, 0);
+});
+
+// ── Sign-in (M7 task 12) ──
+
+test("a signed-out CLI starts nothing, and the result says so; a signed-in one starts", async (t) => {
+	const { dir, sessions, launches } = setup(t);
+	writeFileSync(join(dir, "signedout"), "");
+	for (const cli of ["claude", "codex"] as const) {
+		assert.deepEqual(await sessions.start(1, PROJECT, { cli, mode: "discuss" }), { ok: false, error: `Not signed in to ${cli === "claude" ? "Claude Code" : "Codex"}.`, signedOut: true });
+		assert.deepEqual(await sessions.authStatus(cli), { signedIn: false });
+	}
+	const build = await sessions.startBuild(1, PROJECT, target(dir), "start");
+	assert.ok(!build.ok && build.signedOut === true, JSON.stringify(build));
+	assert.deepEqual([sessions.size, launches.length], [0, 0], "nothing started");
+	rmSync(join(dir, "signedout"));
+	assert.deepEqual(await sessions.authStatus("claude"), { signedIn: true });
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	assert.ok(started.ok, JSON.stringify(started));
+});
+
+test("invariant 6: Sign in runs the CLI's own login with no flags and nothing on stdin, and a window sees only cleaned lines and a yes or no", async (t) => {
+	const { dir, sessions } = setup(t);
+	writeFileSync(join(dir, "signedout"), "");
+	writeFileSync(join(dir, "loginok"), "");
+	const lines: string[] = [];
+	const result = await sessions.login("codex", (text) => lines.push(text));
+	assert.deepEqual(result, { signedIn: true });
+	assert.deepEqual(lines, [
+		"Opening your browser: https://auth.example/authorize?scope=id_token+organizations",
+		"Logged in as [email hidden]",
+		"stdin was empty",
+		"Done",
+		"ARGS 1",
+	]);
+	const payloads = JSON.stringify([result, ...lines.map((text) => ({ cli: "codex", text }))]);
+	assert.doesNotMatch(payloads, /someone@example\.com|Example Org/);
+
+	// The login exits but the CLI still isn't signed in: the reason, as text.
+	rmSync(join(dir, "loginok"));
+	writeFileSync(join(dir, "signedout"), "");
+	writeFileSync(join(dir, "loginfail"), "");
+	assert.deepEqual(await sessions.login("claude", () => {}), { signedIn: false, error: "Still not signed in to Claude Code (the login exited with code 2)." });
+	rmSync(join(dir, "loginfail"));
+	assert.deepEqual(await sessions.login("claude", () => {}), { signedIn: false, error: "Still not signed in to Claude Code." });
+});
+
+test("Sign in: a login that can't start here gives the command to run in Terminal; one login per CLI at a time", async (t) => {
+	const { dir, sessions } = setup(t);
+	// An executable whose interpreter is missing: found, but it can't be started.
+	writeFileSync(join(dir, "claude"), "#!/no/such/interpreter\n");
+	assert.deepEqual(await sessions.login("claude", () => {}), { terminal: "claude auth login" });
+
+	writeFileSync(join(dir, "loginok"), "");
+	const first: string[] = [];
+	const second: string[] = [];
+	const [a, b] = await Promise.all([sessions.login("codex", (text) => first.push(text)), sessions.login("codex", (text) => second.push(text))]);
+	assert.deepEqual([a, b], [{ signedIn: true }, { signedIn: true }]);
+	assert.ok(first.length > 0);
+	assert.deepEqual(second, [], "the second request joins the first login");
 });
 
 test("sessions.ts imports no Electron and no terminal library", () => {

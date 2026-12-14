@@ -24,6 +24,45 @@ export interface SessionView {
 	noticeAt?: number;
 	version?: string | null;
 	expectedVersion?: string;
+	/** The CLI reported it isn't signed in, so nothing started: the error state offers its login. */
+	signedOut?: boolean;
+}
+
+/** A CLI's login in this window: its lines, and how it ended. */
+export interface LoginView {
+	busy: boolean;
+	/** The login's output, cleaned in main: plain text, URLs not links. */
+	lines: string[];
+	error?: string;
+	/** The login couldn't start here: the command to run in Terminal. */
+	terminal?: string;
+}
+
+/** The signed-out error state's one line and button: Sign in…, or the Terminal command and Check again. Text only (invariant 10). */
+function SignIn({ cli, login, onSignIn, onCheckSignIn }: { cli: Cli; login?: LoginView; onSignIn(cli: Cli): void; onCheckSignIn(cli: Cli): void }) {
+	const busy = login?.busy ?? false;
+	return (
+		<div className="panel-signin">
+			{login?.terminal ? (
+				<>
+					<p>Run this in Terminal, then check again: <code>{login.terminal}</code></p>
+					<p>
+						<button type="button" className="button" disabled={busy} aria-busy={busy} onClick={() => onCheckSignIn(cli)}>{busy ? "Checking…" : "Check again"}</button>
+					</p>
+				</>
+			) : (
+				<p>
+					<button type="button" className="button" disabled={busy} aria-busy={busy} onClick={() => onSignIn(cli)}>{busy ? "Waiting for sign-in…" : "Sign in…"}</button>
+				</p>
+			)}
+			{login && login.lines.length > 0 && (
+				<div className="panel-signin-lines">
+					{login.lines.map((line, i) => <p key={i} className="chat-row chat-notice">{line}</p>)}
+				</div>
+			)}
+			{login?.error && <p className="error" role="alert">{login.error}</p>}
+		</div>
+	);
 }
 
 /** What the Transcript and Composer show for a tab's state. */
@@ -136,10 +175,15 @@ interface Props extends PlanChangeActions {
 	/** Stop Build: ends the session, by its key. The Build stays, paused. */
 	onStopBuild?(key: string): void;
 	onReview?(buildId: string): void;
+	/** This CLI's login in this window, if one ran. */
+	login?: LoginView;
+	onSignIn(cli: Cli): void;
+	onCheckSignIn(cli: Cli): void;
 }
 
 export function SessionPanel({
-	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchToPlan, build, onStopBuild, onReview, ...planActions
+	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchToPlan, build, onStopBuild, onReview,
+	login, onSignIn, onCheckSignIn, ...planActions
 }: Props) {
 	const composer = useRef<HTMLTextAreaElement>(null);
 	const label = CLI_LABELS[session.cli];
@@ -156,6 +200,8 @@ export function SessionPanel({
 	const switching = session.status === "switching";
 	const status = running && noticeShown && session.notice
 		? session.notice
+		: session.signedOut && session.status === "error"
+			? (login?.busy ? "waiting for sign-in…" : "not signed in")
 		: build
 			// A Build restarts for a plan change; one whose session ended is paused, not over.
 			? {
@@ -204,6 +250,7 @@ export function SessionPanel({
 			)}
 			{build && <BuildLines build={build} actions={planActions} />}
 			{session.status === "error" && <p className="panel-error" role="alert">{session.error && <PathText text={session.error} />}</p>}
+			{session.status === "error" && session.signedOut && <SignIn cli={session.cli} login={login} onSignIn={onSignIn} onCheckSignIn={onCheckSignIn} />}
 			{session.status !== "error" && (
 				<>
 					<Transcript rows={rows} hidden={hidden} mode={session.mode} status={chatStatus} questionErrors={questionErrors}

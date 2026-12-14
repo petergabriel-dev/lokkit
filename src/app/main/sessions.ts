@@ -6,13 +6,14 @@ import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { basename, dirname } from "node:path";
 import { promisify } from "node:util";
+import { authStatus, loginCommand, runLogin } from "./auth.ts";
 import { newToken } from "./channel.ts";
 import { startClaude, type DriverSession } from "./claude.ts";
 import { startCodex } from "./codex.ts";
 import {
 	BUILD_ID, canSwitchToPlan, checkEscapes, checkProject, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID,
-	type AgentInput, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type Mode, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type SystemPaths,
+	type AgentInput, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoginResult, type Mode, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type SystemPaths,
 } from "./policy.ts";
 import { projectKey } from "./store.ts";
 
@@ -167,6 +168,8 @@ export class Sessions {
 	readonly #generations = new Map<number, number>();
 	// Scratch removals under way, by thread: a resume of the thread waits for its old scratch to go.
 	readonly #removals = new Map<string, Promise<void>>();
+	// Logins under way, by CLI.
+	readonly #logins = new Map<Cli, Promise<LoginResult>>();
 	#quitting = false;
 
 	constructor(options: SessionOptions) {
@@ -188,7 +191,7 @@ export class Sessions {
 			return { ok: true, session: info(session) };
 		} catch (error) {
 			if (this.#sessions.get(session.id) === session && !session.driver) this.#sessions.delete(session.id);
-			return { ok: false, error: message(error) };
+			return failure(error);
 		}
 	}
 
@@ -224,7 +227,7 @@ export class Sessions {
 			return { ok: true, session: info(session) };
 		} catch (error) {
 			if (this.#sessions.get(id) === session && !session.driver) this.#sessions.delete(id);
-			return { ok: false, error: message(error) };
+			return failure(error);
 		}
 	}
 
@@ -274,7 +277,7 @@ export class Sessions {
 			return { ok: true, session: info(session) };
 		} catch (error) {
 			if (this.#sessions.get(id) === session && !session.driver) this.#sessions.delete(id);
-			return { ok: false, error: message(error) };
+			return failure(error);
 		}
 	}
 
@@ -336,7 +339,7 @@ export class Sessions {
 			return { ok: true, session: info(session) };
 		} catch (error) {
 			if (this.#sessions.get(id) === session && !session.driver) this.#sessions.delete(id);
-			return { ok: false, error: message(error) };
+			return failure(error);
 		}
 	}
 
@@ -495,11 +498,54 @@ export class Sessions {
 		return session && session.owner === owner ? session : undefined;
 	}
 
-	/** The CLI binary and its version, found again at every launch. */
+	/**
+	 * The CLI binary and its version, found again at every launch, and its sign-in: a CLI that reports
+	 * it isn't signed in starts nothing (M7 task 12). One whose status can't be read starts, and says
+	 * so itself.
+	 */
 	async #prepare(session: Session): Promise<void> {
 		const { env } = this.#options;
-		session.bin = await pickBin(session.cli, env.PATH ?? "", env[`LOKKIT_${session.cli.toUpperCase()}_BIN`] || undefined, this.#options.pathNote?.());
-		session.version = await readVersion(session.bin, env);
+		session.bin = await this.#bin(session.cli);
+		const [version, signedIn] = await Promise.all([readVersion(session.bin, env), authStatus(session.bin, session.cli, env)]);
+		session.version = version;
+		if (signedIn === false) throw new SignedOut(session.cli);
+	}
+
+	#bin(cli: Cli): Promise<string> {
+		const { env } = this.#options;
+		return pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined, this.#options.pathNote?.());
+	}
+
+	/** Whether the CLI is signed in, for Check again. Unknown reads as not signed in. */
+	async authStatus(cli: Cli): Promise<AuthStatus> {
+		try {
+			return { signedIn: await authStatus(await this.#bin(cli), cli, this.#options.env) === true };
+		} catch {
+			return { signedIn: false };
+		}
+	}
+
+	/**
+	 * Runs the CLI's own login, sending its cleaned lines to `onLine`, then reads the status again. One
+	 * login per CLI at a time: a second request waits for the first, and its window gets no lines.
+	 */
+	login(cli: Cli, onLine: (text: string) => void): Promise<LoginResult> {
+		const running = this.#logins.get(cli);
+		if (running) return running;
+		const login = (async (): Promise<LoginResult> => {
+			let bin: string;
+			try {
+				bin = await this.#bin(cli);
+			} catch (error) {
+				return { signedIn: false, error: message(error) };
+			}
+			const ran = await runLogin(bin, cli, this.#options.env, onLine);
+			if (!ran.started) return { terminal: loginCommand(cli) };
+			if (await authStatus(bin, cli, this.#options.env) === true) return { signedIn: true };
+			return { signedIn: false, error: `Still not signed in to ${CLI_NAMES[cli]}${ran.exitCode ? ` (the login exited with code ${ran.exitCode})` : ""}.` };
+		})().finally(() => this.#logins.delete(cli));
+		this.#logins.set(cli, login);
+		return login;
 	}
 
 	/** A message into the running session: the conversation now exists, so the thread is saved. */
@@ -917,6 +963,20 @@ export function killGroup(group: number, signal: NodeJS.Signals): void {
 	} catch {
 		// the group is gone
 	}
+}
+
+const CLI_NAMES: Readonly<Record<Cli, string>> = { claude: "Claude Code", codex: "Codex" };
+
+/** The CLI reported it isn't signed in: nothing was started. */
+class SignedOut extends Error {
+	constructor(cli: Cli) {
+		super(`Not signed in to ${CLI_NAMES[cli]}.`);
+	}
+}
+
+/** A launch that failed, as a result: a signed-out CLI says so, so the window can offer its login. */
+function failure(error: unknown): SessionResult {
+	return { ok: false, error: message(error), ...(error instanceof SignedOut ? { signedOut: true } : {}) };
 }
 
 function message(error: unknown): string {

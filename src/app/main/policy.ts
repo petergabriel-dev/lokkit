@@ -663,7 +663,54 @@ export interface SessionInfo {
 }
 
 /** `running`: a refused action left the session's agent running, as it was. */
-export type SessionResult = { ok: true; session: SessionInfo } | { ok: false; error: string; running?: boolean };
+/** `signedOut`: the CLI reported it isn't signed in, so nothing started; the panel offers its login (M7 task 12). */
+export type SessionResult = { ok: true; session: SessionInfo } | { ok: false; error: string; running?: boolean; signedOut?: boolean };
+
+/**
+ * Each CLI's own sign-in commands (ADR-0021): the status is read from the exit code only, and the
+ * login runs with no flags and nothing written to its stdin (invariant 6).
+ */
+export const AUTH_COMMANDS: Readonly<Record<Cli, { status: readonly string[]; login: readonly string[] }>> = {
+	claude: { status: ["auth", "status"], login: ["auth", "login"] },
+	codex: { status: ["login", "status"], login: ["login"] },
+};
+
+/** What `auth:status` answers: nothing but whether the CLI is signed in (invariant 6). */
+export interface AuthStatus {
+	signedIn: boolean;
+}
+
+/**
+ * What `auth:login` answers once the login exits: whether the CLI is now signed in, and why not as
+ * plain text; or, when the login couldn't start without a terminal, the command to run in Terminal.
+ */
+export type LoginResult = { signedIn: boolean; error?: string } | { terminal: string };
+
+/** The most login lines a window gets, and the longest. */
+export const LOGIN_LIMITS = { lines: 200, line: 500 } as const;
+
+// A line that could carry an account detail never leaves the main process (invariant 6). Sign-in
+// URLs and progress text pass; an email in an allowed line is replaced. ponytail: an organisation
+// name printed on a line with none of these words would pass; neither CLI printed one in P11.
+const PRIVATE_LINE = /organi[sz]ation|\borg\b|token|api[ _-]?key|secret|password|credential|email|account/i;
+const EMAIL = /[^\s@<>()"']+@[^\s@<>()"']+\.[^\s@<>()"']+/g;
+
+/**
+ * One line of a login's output, as a window may see it: no terminal escapes or control characters,
+ * at most LOGIN_LIMITS.line characters, emails replaced, and null for an empty line or one that
+ * names an account, organisation or credential.
+ */
+export function loginLine(raw: string): string | null {
+	const text = raw
+		.replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")
+		.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
+		.replace(/[\u0000-\u001f\u007f-\u009f]/g, "")
+		.trim();
+	// Tested outside URLs: a sign-in URL's query names scopes such as id_token and organizations.
+	if (!text || PRIVATE_LINE.test(text.replace(/https?:\/\/\S+/g, " "))) return null;
+	const clean = text.replace(EMAIL, "[email hidden]");
+	return clean.length > LOGIN_LIMITS.line ? `${clean.slice(0, LOGIN_LIMITS.line - 1)}…` : clean;
+}
 
 export type MenuCommand =
 	| { type: "open-project" }

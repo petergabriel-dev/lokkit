@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, Mode, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, withHistory, type ChatState } from "./chat.ts";
-import { isRunning, PastThreadPanel, SessionPanel, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
+import { isRunning, PastThreadPanel, SessionPanel, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
 import { focusPlans, PlansPane } from "./PlansPane.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
-import { threadLabel } from "./labels.ts";
+import { CLI_LABELS, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList, type ThreadRow } from "./ThreadList.tsx";
 
 /** A Build's review in this window: open in place of its chat, with what was last loaded. */
@@ -98,6 +98,9 @@ export function App() {
 	// Why an answer or a message was refused: by session id, then question id.
 	const [questionErrors, setQuestionErrors] = useState<Record<string, Record<string, string>>>({});
 	const [sendErrors, setSendErrors] = useState<Record<string, string>>({});
+	// Each CLI's login in this window (M7 task 12).
+	const [logins, setLogins] = useState<Partial<Record<Cli, LoginView>>>({});
+	const loggingIn = useRef(new Set<Cli>());
 	const [state, setState] = useState<ProjectStateView>(EMPTY_STATE);
 	const [threadsOpen, setThreadsOpen] = useState(true);
 	const [plansOpen, setPlansOpen] = useState(() => window.innerWidth >= WIDE);
@@ -209,6 +212,11 @@ export function App() {
 		started.current.set(key, new Date().toISOString());
 		setSessions((list) => [...list, { key, id: null, cli, mode, status: "starting" }]);
 		setActiveKey(key);
+		await launchInto(key, cli, mode);
+	}
+
+	/** Starts a Discuss or Plan session in the tab `key`: a new tab, or one whose CLI wasn't signed in. */
+	async function launchInto(key: string, cli: Cli, mode: Mode) {
 		const result = await window.lokkit.startSession(cli, mode);
 		if (closed.current.has(key)) {
 			closed.current.delete(key);
@@ -220,7 +228,47 @@ export function App() {
 		}
 		patch(key, result.ok
 			? { id: result.session.id, status: runningStatus(result.session.id), version: result.session.version, expectedVersion: result.session.expectedVersion }
-			: { status: "error", error: result.error });
+			: { status: "error", error: result.error, signedOut: result.signedOut });
+	}
+
+	const patchLogin = (cli: Cli, change: Partial<LoginView>) =>
+		setLogins((all) => ({ ...all, [cli]: { busy: false, lines: [], ...all[cli], ...change } }));
+
+	/** Signed in: the tabs that couldn't start for it start again, in place. */
+	function signedIn(cli: Cli) {
+		setLogins(({ [cli]: _done, ...rest }) => rest);
+		for (const tab of current.current.sessions.filter((s) => s.cli === cli && s.signedOut && s.id === null && s.mode !== "build")) {
+			patch(tab.key, { status: "starting", error: undefined, signedOut: undefined });
+			void launchInto(tab.key, cli, tab.mode);
+		}
+	}
+
+	// Sign in…: main starts the CLI's own login; its lines arrive meanwhile, and the status is read again when it exits.
+	async function signIn(cli: Cli) {
+		if (loggingIn.current.has(cli)) return;
+		loggingIn.current.add(cli);
+		patchLogin(cli, { busy: true, lines: [], error: undefined });
+		try {
+			const result = await window.lokkit.signIn(cli);
+			if ("terminal" in result) patchLogin(cli, { busy: false, terminal: result.terminal });
+			else if (result.signedIn) signedIn(cli);
+			else patchLogin(cli, { busy: false, error: result.error ?? `Still not signed in to ${CLI_LABELS[cli]}.` });
+		} finally {
+			loggingIn.current.delete(cli);
+		}
+	}
+
+	// Check again, after signing in from Terminal.
+	async function checkSignIn(cli: Cli) {
+		if (loggingIn.current.has(cli)) return;
+		loggingIn.current.add(cli);
+		patchLogin(cli, { busy: true, error: undefined });
+		try {
+			if ((await window.lokkit.authStatus(cli)).signedIn) signedIn(cli);
+			else patchLogin(cli, { busy: false, error: `Still not signed in to ${CLI_LABELS[cli]}.` });
+		} finally {
+			loggingIn.current.delete(cli);
+		}
 	}
 
 	async function switchToPlan(key: string) {
@@ -612,6 +660,10 @@ export function App() {
 		const unsubscribe = [
 			window.lokkit.onMenuCommand((command) => commands.current(command)),
 			window.lokkit.onEvent((id, event) => events.current(id, event)),
+			window.lokkit.onAuthLine((cli, text) => setLogins((all) => {
+				const login = all[cli];
+				return login?.busy ? { ...all, [cli]: { ...login, lines: [...login.lines, text] } } : all;
+			})),
 			window.lokkit.onExit((id, exitCode) => {
 				const tab = current.current.sessions.find((s) => s.id === id);
 				// No tab shows it, so nothing will read its rows.
@@ -704,6 +756,7 @@ export function App() {
 							onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
 							onSwitchToPlan={(key) => void switchToPlan(key)}
 							build={build} onStopBuild={(key) => void closeSession(key)} onReview={(id) => void loadReview(id)}
+							login={logins[session.cli]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
 							{...(build ? planActions(build) : {})} />
 					);
 				})}

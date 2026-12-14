@@ -736,6 +736,25 @@ body {
 	overflow-wrap: break-word;
 }
 
+/* The signed-out error state (M7 task 12): Sign in…, or the Terminal command and Check again, then the login's lines. */
+.panel-signin {
+	padding: 0 var(--space-3) var(--space-3);
+	overflow-y: auto;
+}
+
+.panel-signin > p {
+	margin: 0 0 var(--space-2);
+}
+
+.panel-signin-lines {
+	overflow-wrap: anywhere;
+}
+
+.panel-signin-lines .chat-row {
+	padding-left: 0;
+	padding-right: 0;
+}
+
 /* PastThreadPanel: what the thread was, and Resume, centred below the header. */
 .past {
 	display: flex;

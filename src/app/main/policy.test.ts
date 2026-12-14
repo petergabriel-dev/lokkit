@@ -16,7 +16,7 @@ import {
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseRevisionApprove,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
-	CHAT_LIMITS, chatEvent, claudeOptions, codexLaunch, parseAnswer, parseAuthLogin, parseSend, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
+	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, claudeOptions, codexLaunch, parseAnswer, parseAuthLogin, parseSend, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 } from "./policy.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
 import { plutilJson } from "./sessions.ts";
@@ -1255,6 +1255,18 @@ test("invariant 10: at most 4 questions of 4 options reach the page, as plain te
 	assert.deepEqual(event.questions[0], { question: "Q1?", header: "H1", multiSelect: true, options: [1, 2, 3, 4].map(option) });
 });
 
+test("invariant 6: a login line reaches a window as plain text, without an account detail", () => {
+	assert.equal(loginLine("  \u001b[1mOpening browser\u001b[0m\r"), "Opening browser");
+	assert.equal(loginLine("\u001b]8;;https://evil\u0007click\u001b]8;;\u0007 here"), "click here", "no OSC 8 link");
+	assert.equal(loginLine("Visit https://auth.openai.com/oauth/authorize?scope=openid+id_token&id_token_add_organizations=true"),
+		"Visit https://auth.openai.com/oauth/authorize?scope=openid+id_token&id_token_add_organizations=true", "a sign-in URL passes");
+	assert.equal(loginLine("Signed in as a.b+c@mail.example.com"), "Signed in as [email hidden]");
+	for (const dropped of ["", "   ", "Organization: Acme", "org: acme", "Your API key: sk-x", "access token saved", "Account: Pro", "Email: x"]) {
+		assert.equal(loginLine(dropped), null, dropped);
+	}
+	assert.equal(loginLine("x".repeat(LOGIN_LIMITS.line + 50))!.length, LOGIN_LIMITS.line);
+});
+
 test("invariant 6 and the IPC rules: session:send, session:answer and auth:login take exact keys only, so no flag reaches a login", () => {
 	assert.deepEqual(parseSend({ id: UUID, text: "hi\nthere\t!" }), { id: UUID, text: "hi\nthere\t!" });
 	for (const bad of [{ id: UUID }, { id: UUID, text: "  \n " }, { id: UUID, text: "a\u0007" }, { id: "x", text: "hi" }, { id: UUID, text: "x".repeat(MAX_INPUT_BYTES + 1) }, { id: UUID, text: "hi", cols: 80 }]) {
@@ -1266,6 +1278,7 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 		{ id: UUID, questionId: "t", answers: { q: " " } }, { id: UUID, questionId: "t", answers: [] }, { id: UUID, questionId: "t", answers: { a: "1", b: "2", c: "3", d: "4", e: "5" } },
 		{ id: UUID, questionId: "t", answers: { q: "a" }, extra: 1 },
 	]) assert.equal(parseAnswer(bad), null, JSON.stringify(bad));
+	assert.deepEqual(AUTH_COMMANDS, { claude: { status: ["auth", "status"], login: ["auth", "login"] }, codex: { status: ["login", "status"], login: ["login"] } }, "no flags");
 	assert.equal(parseAuthLogin({ cli: "claude" }), "claude");
 	assert.equal(parseAuthLogin({ cli: "codex" }), "codex");
 	for (const bad of [{ cli: "pi" }, { cli: "claude", flags: "--x" }, {}, null]) assert.equal(parseAuthLogin(bad), null);

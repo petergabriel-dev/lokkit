@@ -4,7 +4,7 @@
 // available here).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
-	ApproveResult, ChangesResult, ChatEvent, Cli, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, Mode, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
+	ApproveResult, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, Mode, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	McpAllowlistResult, McpServersResult, ProjectStateView, ReviewResult, RevisionResult, SessionResult, SetupCommandResult, ThreadResult,
 } from "../main/policy.ts";
 
@@ -33,6 +33,12 @@ const api = {
 	/** A running session's earlier messages, as chat events; null when it isn't running here. */
 	history: (id: string): Promise<ChatEvent[] | null> => ipcRenderer.invoke("session:history", { id }),
 	close: (id: string): Promise<boolean> => ipcRenderer.invoke("session:close", { id }),
+	/** Whether the CLI is signed in, as its own status command says. */
+	authStatus: (cli: Cli): Promise<AuthStatus> => ipcRenderer.invoke("auth:status", { cli }),
+	/** Starts the CLI's own login; resolves when it exits. Its lines arrive through onAuthLine. */
+	signIn: (cli: Cli): Promise<LoginResult> => ipcRenderer.invoke("auth:login", { cli }),
+	onAuthLine: (callback: (cli: Cli, text: string) => void): (() => void) =>
+		subscribe<{ cli: Cli; text: string }>("auth:line", ({ cli, text }) => callback(cli, text)),
 	/** Opens the native menu of the four session types; the choice arrives through onMenuCommand. */
 	showNewSessionMenu: (): void => ipcRenderer.send("menu:new-session"),
 	/** Each chat event of this window's sessions, checked and capped in main (invariant 10). */
