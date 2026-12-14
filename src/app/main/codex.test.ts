@@ -1,0 +1,234 @@
+import { strict as assert } from "node:assert";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { itemEvents, startCodex } from "./codex.ts";
+import { CODEX_DISABLED_FEATURES, SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from "./policy.ts";
+
+// The Codex driver against a fake app-server script in a temp folder: no test starts `codex`.
+const THREAD = "0b5c6d7e-8f90-4a1b-9c2d-3e4f5a6b7c8d";
+const DATA = "/Users/someone/Library/Application Support/Lokkit";
+const dir = mkdtempSync(join(tmpdir(), "lk-codex-"));
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+// Speaks the app-server's JSON-RPC; what each turn does depends on its text.
+const SERVER = String.raw`
+const THREAD = ${JSON.stringify(THREAD)};
+const out = (m) => process.stdout.write(JSON.stringify(m) + "\n");
+const note = (method, params) => out({ method, params: { threadId: THREAD, ...params } });
+const waiting = new Map();
+let turns = 0, interrupt;
+const item = (turnId, it) => { note("item/started", { turnId, item: { ...it, status: "inProgress" } }); note("item/completed", { turnId, item: it, completedAtMs: 1 }); };
+const say = (turnId, text) => item(turnId, { type: "agentMessage", id: "msg-" + turnId, text });
+const ask = (method, params) => new Promise((resolve) => { const id = "srv-" + Math.random(); waiting.set(id, resolve); out({ id, method, params }); });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function turn(id, text) {
+	note("turn/started", { turn: { id, status: "inProgress", items: [] } });
+	let status = "completed";
+	if (text === "hello") {
+		await sleep(80);
+		note("item/agentMessage/delta", { turnId: id, itemId: "msg-" + id, delta: "Hel" });
+		note("item/agentMessage/delta", { turnId: id, itemId: "msg-" + id, delta: "lo" });
+		say(id, "Hello.");
+	} else if (text === "tool") {
+		item(id, { type: "commandExecution", id: "cmd-1", command: "ls -la", cwd: "/p", commandActions: [], status: "completed", exitCode: 0, aggregatedOutput: "a\nb" });
+		item(id, { type: "commandExecution", id: "cmd-2", command: "false", cwd: "/p", commandActions: [], status: "completed", exitCode: 1, aggregatedOutput: "" });
+		item(id, { type: "fileChange", id: "fc-1", status: "completed", changes: [{ path: "/p/a.ts", kind: { type: "update" }, diff: "-x\n+y" }] });
+	} else if (text === "approve") {
+		const a = await ask("item/commandExecution/requestApproval", { threadId: THREAD, turnId: id, itemId: "cmd-3" });
+		const b = await ask("account/chatgptAuthTokens/refresh", { reason: "unauthorized" });
+		say(id, "approval=" + JSON.stringify(a) + " refresh=" + JSON.stringify(b));
+	} else if (text === "ask") {
+		const a = await ask("item/tool/requestUserInput", { threadId: THREAD, turnId: id, itemId: "q-1", isBlocking: true, questions: [{ id: "colour", header: "Colour", question: "Which colour?", options: [{ label: "Red", description: "" }, { label: "Blue", description: "" }] }] });
+		say(id, "answer=" + JSON.stringify(a));
+	} else if (text === "long") {
+		await new Promise((r) => (interrupt = r));
+		status = "interrupted";
+	} else if (text === "garbage") {
+		process.stdout.write("not json\n");
+		process.stdout.write("{".repeat(1024 * 1024 + 10) + "\n");
+		out({ method: "item/completed", params: { threadId: "someone-else", item: { type: "agentMessage", id: "x", text: "other thread" } } });
+		out({ method: "item/completed", params: { threadId: THREAD, item: null } });
+		out({ jsonrpc: "2.0" });
+		say(id, "after garbage");
+	} else if (text === "die") {
+		process.exit(3);
+	}
+	note("turn/completed", { turn: { id, status, items: [] } });
+}
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+	const m = JSON.parse(line);
+	if (m.id !== undefined && m.method === undefined) return waiting.get(m.id)?.(m.result ?? { error: m.error });
+	if (m.method === "initialize") return out({ id: m.id, result: { userAgent: "fake" } });
+	if (m.method === "initialized") return;
+	if (m.method === "thread/start") return out({ id: m.id, result: { thread: { id: THREAD, turns: [] } } });
+	if (m.method === "thread/resume") return out({ id: m.id, result: { thread: { id: m.params.threadId, turns: [{ id: "t0", status: "completed", items: [
+		{ type: "userMessage", id: "u0", content: [{ type: "text", text: "Earlier question" }] },
+		{ type: "agentMessage", id: "m0", text: "Earlier answer" },
+		{ type: "reasoning", id: "r0" },
+		{ type: "commandExecution", id: "c0", command: "pwd", cwd: "/p", commandActions: [], status: "completed", exitCode: 0, aggregatedOutput: "/p" },
+	] }] } } });
+	if (m.method === "turn/start") { const id = "turn-" + ++turns; out({ id: m.id, result: { turn: { id, status: "inProgress", items: [] } } }); return void turn(id, m.params.input[0].text); }
+	if (m.method === "turn/interrupt") { out({ id: m.id, result: {} }); return interrupt?.(); }
+	out({ id: m.id, error: { code: -32601, message: "unknown" } });
+});
+`;
+const script = join(dir, "app-server.cjs");
+writeFileSync(script, SERVER);
+
+function input(extra: Partial<AgentInput> = {}): AgentInput {
+	return {
+		mode: "discuss", form: "start", cwd: dir, bin: "/usr/local/bin/codex", prompt: "Discuss.",
+		env: { PATH: "/usr/bin", HOME: "/Users/someone" }, session: "6f1e2d3c-4b5a-4968-8776-655443322110",
+		mcp: { command: "/Applications/Lokkit.app/Contents/MacOS/Lokkit", args: ["/x/mcp.js"], env: { LOKKIT_TOKEN: "t" } },
+		dataDir: DATA, codexServers: [], ...extra,
+	};
+}
+
+function run(extra: Partial<AgentInput> = {}) {
+	const events: ChatEvent[] = [];
+	const spawned: { command: string; args: string[] }[] = [];
+	const session = startCodex(input(extra), {
+		onEvent: (e) => events.push(e),
+		// The sandbox rule is left out here: it can't nest under some test runners, and sandbox.test.ts runs it.
+		spawn: (command, args, options) => {
+			spawned.push({ command, args });
+			return spawn(process.execPath, [script], options);
+		},
+	});
+	const until = async (check: () => boolean, what: string) => {
+		for (let i = 0; i < 300 && !check(); i++) await new Promise((r) => setTimeout(r, 10));
+		assert.ok(check(), `timed out waiting for ${what}: ${JSON.stringify(events.slice(-5))}`);
+	};
+	const idle = (n: number) => until(() => events.filter((e) => e.type === "status" && e.status === "idle").length >= n, `idle #${n}`);
+	return { events, spawned, session, until, idle };
+}
+const without = (events: ChatEvent[], ...types: string[]) => events.filter((e) => !types.includes(e.type));
+const statuses = (events: ChatEvent[]) => events.filter((e) => e.type === "status").map((e) => (e as { status: string }).status);
+
+test("invariant 2: start runs codex app-server under the data-folder rule and reports the thread at once", async () => {
+	const { events, spawned, session, idle } = run();
+	await idle(1);
+	assert.deepEqual(spawned, [{ command: SANDBOX_EXEC, args: ["-p", sandboxProfile([DATA]), "/usr/local/bin/codex", "app-server", ...CODEX_DISABLED_FEATURES.flatMap((f) => ["--disable", f])] }]);
+	assert.deepEqual(events, [{ type: "status", status: "starting" }, { type: "conversation", id: THREAD }, { type: "status", status: "idle" }]);
+	assert.ok(session.pid);
+	assert.deepEqual(await session.history(), []);
+	await session.close();
+	assert.deepEqual(events.at(-1), { type: "status", status: "ended" });
+});
+
+test("two turns: deltas then the whole text; a message sent mid-turn is held until the turn completes", async () => {
+	const { events, session, until } = run();
+	// Both are sent before the thread is open: the first waits for it, the second for the first turn.
+	session.send("hello");
+	session.send("hello");
+	await until(() => events.some((e) => e.type === "text" && e.id === "msg-turn-2") && statuses(events).at(-1) === "idle", "the second turn");
+	assert.deepEqual(without(events, "status"), [
+		{ type: "user", id: "user-1", text: "hello" },
+		{ type: "user", id: "user-2", text: "hello" },
+		{ type: "conversation", id: THREAD },
+		{ type: "delta", id: "msg-turn-1", text: "Hel" },
+		{ type: "delta", id: "msg-turn-1", text: "lo" },
+		{ type: "text", id: "msg-turn-1", text: "Hello." },
+		{ type: "delta", id: "msg-turn-2", text: "Hel" },
+		{ type: "delta", id: "msg-turn-2", text: "lo" },
+		{ type: "text", id: "msg-turn-2", text: "Hello." },
+	]);
+	assert.deepEqual(statuses(events), ["starting", "working", "working", "idle"]);
+	await session.close();
+});
+
+test("tool items open running and close ok or failed, with output or a diff", async () => {
+	const { events, session, idle } = run();
+	await idle(1);
+	session.send("tool");
+	await idle(2);
+	assert.deepEqual(events.filter((e) => e.type === "tool"), [
+		{ type: "tool", id: "cmd-1", name: "Shell", summary: "ls -la", state: "running", detail: "a\nb" },
+		{ type: "tool", id: "cmd-1", name: "Shell", summary: "ls -la", state: "ok", detail: "a\nb" },
+		{ type: "tool", id: "cmd-2", name: "Shell", summary: "false", state: "running" },
+		{ type: "tool", id: "cmd-2", name: "Shell", summary: "false", state: "failed" },
+		{ type: "tool", id: "fc-1", name: "Edit", summary: "/p/a.ts", state: "running", diff: "--- /p/a.ts\n-x\n+y" },
+		{ type: "tool", id: "fc-1", name: "Edit", summary: "/p/a.ts", state: "ok", diff: "--- /p/a.ts\n-x\n+y" },
+	]);
+	await session.close();
+});
+
+test("invariant 6: an approval request is declined with a notice, and a credentials request gets an error", async () => {
+	const { events, session, idle } = run();
+	await idle(1);
+	session.send("approve");
+	await idle(2);
+	const reply = events.find((e) => e.type === "text");
+	assert.deepEqual(reply, { type: "text", id: "msg-turn-1", text: 'approval={"decision":"decline"} refresh={"error":{"code":-32601,"message":"Lokkit doesn\'t handle account/chatgptAuthTokens/refresh"}}' });
+	assert.ok(events.some((e) => e.type === "notice" && e.text.includes("declined")));
+	await session.close();
+});
+
+test("a requestUserInput question becomes a card and the answer goes back by question id", async () => {
+	const { events, session, idle, until } = run();
+	await idle(1);
+	session.send("ask");
+	await until(() => events.some((e) => e.type === "question"), "the question");
+	const card = events.find((e) => e.type === "question")!;
+	assert.deepEqual(card, { type: "question", id: "ask-2", questions: [{ question: "Which colour?", header: "Colour", multiSelect: false, options: [{ label: "Red", description: "" }, { label: "Blue", description: "" }] }] });
+	assert.equal(statuses(events).at(-1), "waiting");
+	assert.equal(session.answer("ask-9", { "Which colour?": "Blue" }), false);
+	assert.equal(session.answer("ask-2", { "Which colour?": "Blue" }), true);
+	await idle(2);
+	assert.deepEqual(events.find((e) => e.type === "text"), { type: "text", id: "msg-turn-1", text: 'answer={"answers":{"colour":{"answers":["Blue"]}}}' });
+	await session.close();
+});
+
+test("stop interrupts the turn, which reads as stopped", async () => {
+	const { events, session, idle, until } = run();
+	await idle(1);
+	session.send("long");
+	await until(() => statuses(events).at(-1) === "working", "working");
+	await new Promise((r) => setTimeout(r, 50));
+	await session.stop();
+	await idle(2);
+	assert.deepEqual(events.filter((e) => e.type === "notice").map((e) => (e as { text: string }).text), ["Stopped."]);
+	await session.close();
+});
+
+test("invariant 10: a line that isn't JSON, a line over 1 MiB, another thread's item and malformed messages are dropped", async () => {
+	const { events, session, idle } = run();
+	await idle(1);
+	session.send("garbage");
+	await idle(2);
+	assert.deepEqual(without(events, "status", "user", "conversation"), [{ type: "text", id: "msg-turn-1", text: "after garbage" }]);
+	await session.close();
+});
+
+test("resume reopens the thread and history returns its earlier turns", async () => {
+	const { events, session, idle } = run({ form: "resume", conversation: THREAD });
+	await idle(1);
+	assert.deepEqual(events.find((e) => e.type === "conversation"), { type: "conversation", id: THREAD });
+	assert.deepEqual(await session.history(), [
+		{ type: "user", id: "u0", text: "Earlier question" },
+		{ type: "text", id: "m0", text: "Earlier answer" },
+		{ type: "tool", id: "c0", name: "Shell", summary: "pwd", state: "ok", detail: "/p" },
+	]);
+	await session.close();
+});
+
+test("the process exiting mid-turn ends the session with an error", async () => {
+	const { events, session, idle } = run();
+	await idle(1);
+	session.send("die");
+	await session.exited;
+	assert.deepEqual(events.at(-1), { type: "status", status: "error", error: "Codex stopped (exit code 3)." });
+	session.send("ignored");
+	assert.equal(events.filter((e) => e.type === "user").length, 1);
+});
+
+test("Codex's asynchronous questions show as text", () => {
+	assert.deepEqual(itemEvents({ type: "agentMessage", id: "m", text: "Before I start:", questions: [{ title: "Which file?", options: ["a.ts", "b.ts"] }, { title: "Why?" }] }, true), [
+		{ type: "text", id: "m", text: "Before I start:\n\n- Which file? (a.ts, b.ts)\n- Why?" },
+	]);
+	assert.deepEqual(itemEvents({ type: "reasoning", id: "r" }, true), []);
+	assert.deepEqual(itemEvents({ type: "userMessage", id: "u", content: [] }, true), []);
+});

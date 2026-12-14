@@ -1,0 +1,349 @@
+// Codex through `codex app-server` (ADR-0021): newline-delimited JSON-RPC over stdio, started under
+// the data-folder rule (invariant 2, ADR-0022) with full access and approval never. Items become
+// chat events through policy.ts's chatEvent (invariant 10). Lokkit answers no request for
+// credentials: an auth-token refresh, like any request it doesn't know, gets an error (invariant 6).
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { DriverSession } from "./claude.ts";
+import { chatEvent, codexLaunch, type AgentInput, type ChatEvent } from "./policy.ts";
+
+export interface CodexDeps {
+	/** Every event, already checked by chatEvent. */
+	onEvent(event: ChatEvent): void;
+	/** Tests start a fake app-server; Lokkit uses node's spawn. */
+	spawn?: (command: string, args: string[], options: { cwd: string; env: Record<string, string>; stdio: ["pipe", "pipe", "pipe"] }) => ChildProcessWithoutNullStreams;
+	/** Lokkit's version, sent as clientInfo. */
+	version?: string;
+}
+
+type Json = Record<string, unknown>;
+/** A line over this is dropped, never parsed (Section 1). */
+export const MAX_LINE_BYTES = 1024 * 1024;
+const CLOSE_GRACE_MS = 3000;
+const STOPPED_TEXT = "Stopped.";
+
+const obj = (value: unknown): Json => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {});
+const str = (value: unknown) => (typeof value === "string" ? value : "");
+
+export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
+	const launch = codexLaunch(input);
+	const emit = (value: unknown) => {
+		const event = chatEvent(value);
+		if (event) deps.onEvent(event);
+	};
+	const child = (deps.spawn ?? spawn)(launch.command, launch.args, { cwd: launch.cwd, env: launch.env, stdio: ["pipe", "pipe", "pipe"] }) as ChildProcessWithoutNullStreams;
+	// stderr can carry account details; it's drained, never read.
+	child.stderr.resume();
+
+	let nextId = 1;
+	const calls = new Map<number, { resolve(value: Json): void; reject(error: Error): void }>();
+	const questions = new Map<string, { rpc: unknown; items: { id: string; question: string }[] }>();
+	const held: string[] = [];
+	let threadId: string | undefined;
+	let turns: unknown[] = [];
+	let ready = false;
+	let turnActive = false;
+	let turnId: string | undefined;
+	let stopping = false;
+	let closing = false;
+	let ended = false;
+	let counter = 0;
+
+	const status = (value: "starting" | "idle" | "working" | "waiting") => !ended && emit({ type: "status", status: value });
+	const write = (message: Json) => {
+		if (!ended && child.stdin.writable) child.stdin.write(`${JSON.stringify(message)}\n`);
+	};
+	const request = (method: string, params: Json) =>
+		new Promise<Json>((resolve, reject) => {
+			const id = nextId++;
+			calls.set(id, { resolve, reject });
+			write({ id, method, params });
+		});
+	const notice = (level: "info" | "error", text: string) => emit({ type: "notice", id: `notice-${++counter}`, level, text });
+
+	const startTurn = (text: string) => {
+		turnActive = true;
+		turnId = undefined;
+		status("working");
+		request("turn/start", { threadId, input: [{ type: "text", text }] }).then(
+			(result) => (turnId ??= str(obj(result.turn).id) || undefined),
+			(error: Error) => {
+				notice("error", `Codex didn't start the turn: ${error.message}`);
+				endTurn();
+			},
+		);
+	};
+	const endTurn = () => {
+		turnActive = false;
+		turnId = undefined;
+		stopping = false;
+		const next = held.shift();
+		if (next !== undefined) startTurn(next);
+		else status("idle");
+	};
+
+	const onNotification = (method: string, params: Json) => {
+		if (params.threadId !== undefined && params.threadId !== threadId) return;
+		switch (method) {
+			case "turn/started":
+				turnId = str(obj(params.turn).id) || turnId;
+				return;
+			case "item/agentMessage/delta":
+				emit({ type: "delta", id: str(params.itemId), text: str(params.delta) });
+				return;
+			case "item/started":
+			case "item/completed":
+				for (const event of itemEvents(obj(params.item), method === "item/completed")) emit(event);
+				return;
+			case "error":
+				if (params.willRetry !== true) notice("error", str(obj(params.error).message) || "Codex reported an error.");
+				return;
+			case "turn/completed": {
+				const turn = obj(params.turn);
+				if (turn.status === "interrupted") notice("info", STOPPED_TEXT);
+				else if (turn.status === "failed") notice("error", str(obj(turn.error).message) || "Codex's turn failed.");
+				// A question left unanswered when the turn ends is withdrawn.
+				for (const [id, q] of questions) {
+					write({ id: q.rpc, result: { answers: {} } });
+					questions.delete(id);
+				}
+				endTurn();
+				return;
+			}
+		}
+	};
+
+	const onRequest = (rpc: unknown, method: string, params: Json) => {
+		switch (method) {
+			case "item/commandExecution/requestApproval":
+			case "item/fileChange/requestApproval":
+				notice("info", "Codex asked for approval; Lokkit doesn't approve actions one by one, so it was declined.");
+				return write({ id: rpc, result: { decision: "decline" } });
+			case "execCommandApproval":
+			case "applyPatchApproval":
+				notice("info", "Codex asked for approval; Lokkit doesn't approve actions one by one, so it was declined.");
+				return write({ id: rpc, result: { decision: "denied" } });
+			case "mcpServer/elicitation/request":
+				notice("info", "An MCP server asked for input; Lokkit declined it.");
+				return write({ id: rpc, result: { action: "decline" } });
+			case "item/tool/requestUserInput": {
+				const asked = Array.isArray(params.questions) ? params.questions.map(obj) : [];
+				// A secret answer would be a credential passing through Lokkit (invariant 6).
+				if (asked.length === 0 || asked.some((q) => q.isSecret === true)) {
+					notice("info", "Codex asked for input Lokkit can't relay, so it was declined.");
+					return write({ id: rpc, result: { answers: {} } });
+				}
+				const id = `ask-${++counter}`;
+				const items = asked.map((q) => ({ id: str(q.id), question: str(q.question) }));
+				questions.set(id, { rpc, items });
+				const card = asked.map((q) => ({ question: str(q.question), header: str(q.header), multiSelect: false, options: Array.isArray(q.options) ? q.options : [] }));
+				const event = chatEvent({ type: "question", id, questions: card });
+				if (!event) {
+					questions.delete(id);
+					notice("info", "Codex asked a question Lokkit can't show, so it was declined.");
+					return write({ id: rpc, result: { answers: {} } });
+				}
+				deps.onEvent(event);
+				return status("waiting");
+			}
+			default:
+				return write({ id: rpc, error: { code: -32601, message: `Lokkit doesn't handle ${method}` } });
+		}
+	};
+
+	// stdout: one JSON message per line; a line that isn't JSON or is over MAX_LINE_BYTES is dropped.
+	let buffer: Buffer[] = [];
+	let size = 0;
+	let dropping = false;
+	const onLine = (line: string) => {
+		let message: Json;
+		try {
+			message = obj(JSON.parse(line));
+		} catch {
+			return;
+		}
+		try {
+			const method = message.method;
+			if (typeof method === "string" && message.id !== undefined) onRequest(message.id, method, obj(message.params));
+			else if (typeof method === "string") onNotification(method, obj(message.params));
+			else if (typeof message.id === "number") {
+				const call = calls.get(message.id);
+				calls.delete(message.id);
+				if (message.error !== undefined) call?.reject(new Error(str(obj(message.error).message) || "error"));
+				else call?.resolve(obj(message.result));
+			}
+		} catch {
+			// A malformed message is dropped, never allowed to end the session (invariant 10).
+		}
+	};
+	child.stdout.on("data", (chunk: Buffer) => {
+		let start = 0;
+		for (let i = chunk.indexOf(10); i !== -1; i = chunk.indexOf(10, start)) {
+			const part = chunk.subarray(start, i);
+			if (!dropping && size + part.length <= MAX_LINE_BYTES) onLine(Buffer.concat([...buffer, part]).toString("utf8"));
+			buffer = [];
+			size = 0;
+			dropping = false;
+			start = i + 1;
+		}
+		const rest = chunk.subarray(start);
+		if (dropping || size + rest.length > MAX_LINE_BYTES) {
+			dropping = true;
+			buffer = [];
+			size = 0;
+		} else if (rest.length) {
+			buffer.push(rest);
+			size += rest.length;
+		}
+	});
+
+	let finish!: () => void;
+	const exited = new Promise<void>((resolve) => (finish = resolve));
+	const end = (error?: string) => {
+		if (ended) return;
+		for (const call of calls.values()) call.reject(new Error("Codex stopped"));
+		calls.clear();
+		emit(error === undefined ? { type: "status", status: "ended" } : { type: "status", status: "error", error });
+		ended = true;
+	};
+	child.on("error", (error) => {
+		end(`Lokkit couldn't start Codex: ${error.message}`);
+		finish();
+	});
+	child.on("exit", (code, signal) => {
+		end(closing || code === 0 ? undefined : `Codex stopped (${signal ?? `exit code ${code}`}).`);
+		finish();
+	});
+
+	status("starting");
+	void (async () => {
+		try {
+			await request("initialize", { clientInfo: { name: "lokkit", version: deps.version ?? "0.0.0" }, capabilities: { experimentalApi: true } });
+			write({ method: "initialized" });
+			const result = await request(launch.method, launch.params);
+			const thread = obj(result.thread);
+			threadId = str(thread.id);
+			turns = Array.isArray(thread.turns) ? thread.turns : [];
+			emit({ type: "conversation", id: threadId });
+			ready = true;
+			const next = held.shift();
+			if (next !== undefined) startTurn(next);
+			else status("idle");
+		} catch (error) {
+			if (ended) return;
+			end(`Codex didn't open the thread: ${error instanceof Error ? error.message : String(error)}`);
+			child.kill("SIGTERM");
+		}
+	})();
+
+	return {
+		get pid() {
+			return child.pid;
+		},
+		send(text) {
+			if (ended) return;
+			emit({ type: "user", id: `user-${++counter}`, text });
+			if (!ready || turnActive) held.push(text);
+			else startTurn(text);
+		},
+		async stop() {
+			if (!turnActive || stopping || ended) return;
+			stopping = true;
+			for (const [id, q] of questions) {
+				write({ id: q.rpc, result: { answers: {} } });
+				questions.delete(id);
+			}
+			if (turnId) await request("turn/interrupt", { threadId, turnId }).catch(() => {});
+		},
+		answer(id, answers) {
+			const q = questions.get(id);
+			if (!q) return false;
+			questions.delete(id);
+			const result = Object.fromEntries(q.items.filter((item) => answers[item.question] !== undefined).map((item) => [item.id, { answers: [answers[item.question]] }]));
+			write({ id: q.rpc, result: { answers: result } });
+			if (questions.size === 0) status("working");
+			return true;
+		},
+		async history() {
+			const events: ChatEvent[] = [];
+			for (const turn of turns) {
+				const items = obj(turn).items;
+				for (const item of Array.isArray(items) ? items.map(obj) : []) {
+					try {
+						for (const value of itemEvents(item, true, true)) {
+							const event = chatEvent(value);
+							if (event) events.push(event);
+						}
+					} catch {
+						// Dropped, as in a live session.
+					}
+				}
+			}
+			return events;
+		},
+		async close() {
+			if (!ended) {
+				closing = true;
+				child.stdin.end();
+				const timer = setTimeout(() => child.kill("SIGKILL"), CLOSE_GRACE_MS);
+				await exited;
+				clearTimeout(timer);
+			}
+			await exited;
+		},
+		exited,
+	};
+}
+
+/** One thread item as raw chat events: agent text, a tool row, or, when replaying, the user's message. */
+export function itemEvents(item: Json, completed: boolean, replay = false): unknown[] {
+	const id = str(item.id);
+	const state = !completed || item.status === "inProgress" ? "running" : item.status === "failed" || item.status === "declined" ? "failed" : "ok";
+	const tool = (name: string, summary: string, extra: Json = {}) => [{ type: "tool", id, name, summary: summary || name, state, ...extra }];
+	switch (item.type) {
+		case "userMessage": {
+			if (!replay) return [];
+			const content = Array.isArray(item.content) ? item.content.map(obj) : [];
+			return [{ type: "user", id, text: content.filter((c) => c.type === "text").map((c) => str(c.text)).join("\n") }];
+		}
+		case "agentMessage": {
+			if (!completed) return [];
+			// Codex can ask asynchronously, then wait (task 3, P7): its questions show as text.
+			const asked = Array.isArray(item.questions) ? item.questions.map(obj) : [];
+			const lines = asked.map((q) => `- ${str(q.title)}${Array.isArray(q.options) && q.options.length ? ` (${q.options.map(str).join(", ")})` : ""}`);
+			return [{ type: "text", id, text: [str(item.text), ...(lines.length ? [lines.join("\n")] : [])].filter(Boolean).join("\n\n") }];
+		}
+		case "commandExecution": {
+			const exit = item.exitCode;
+			const failed = completed && typeof exit === "number" && exit !== 0;
+			return [{ ...tool("Shell", str(item.command), str(item.aggregatedOutput) ? { detail: str(item.aggregatedOutput) } : {})[0] as Json, ...(failed ? { state: "failed" } : {}) }];
+		}
+		case "fileChange": {
+			const changes = Array.isArray(item.changes) ? item.changes.map(obj) : [];
+			const diff = changes.map((c) => `--- ${str(c.path)}\n${str(c.diff)}`).join("\n");
+			return tool("Edit", changes.map((c) => str(c.path)).join(", "), diff ? { diff } : {});
+		}
+		case "mcpToolCall": {
+			const error = str(obj(item.error).message);
+			const content = obj(item.result).content;
+			const output = Array.isArray(content) ? content.map(obj).map((c) => str(c.text)).filter(Boolean).join("\n") : "";
+			return tool(`${str(item.server)}.${str(item.tool)}`, summaryOf(item.arguments), error || output ? { detail: error || output } : {});
+		}
+		case "dynamicToolCall":
+			return tool(str(item.tool), summaryOf(item.arguments));
+		case "webSearch":
+			return tool("Web search", str(item.query));
+		case "imageView":
+			return tool("View image", str(item.path));
+		case "collabAgentToolCall":
+			return tool("Agent", str(item.tool));
+		default:
+			return [];
+	}
+}
+
+/** A tool's arguments as one short line. */
+function summaryOf(args: unknown): string {
+	if (typeof args === "string") return args;
+	const first = Object.values(obj(args)).find((v) => typeof v === "string" && v);
+	return typeof first === "string" ? first : args === undefined ? "" : JSON.stringify(args) ?? "";
+}
