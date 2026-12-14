@@ -1,0 +1,754 @@
+#!/usr/bin/env node
+// Lokkit M7 probe: what the Agent SDK and Codex's app-server do on this Mac. Dev-only, never shipped.
+// Run it from the repository in Terminal.app, not inside cmux, Claude Code or Pi: sandboxes can't nest.
+//
+//   node spike/chat/probe.ts list                       the probes, P1–P12
+//   node spike/chat/probe.ts check                      model-free probes (P11)
+//   node spike/chat/probe.ts live <claude|codex|all>    probes that run real sessions
+//
+// Each result is one line, `P<n> PASS|FAIL|SKIP <detail>`, after a header with the versions. Sessions run
+// in a new temp folder: `d` stands in for Lokkit's app data folder and `w` is the session's folder.
+// Lokkit's real data folder is never touched. Output never holds an email, organisation or token.
+import { getSessionMessages, query, type CanUseTool, type Options, type SDKMessage, type SDKUserMessage, type SpawnedProcess, type SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { childEnv, parseVersion, pickBin, tomlKey } from "../../src/app/main/policy.ts";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = join(HERE, "..", "..");
+const PLUGIN_DIR = join(REPO, "src", "app", "plugin");
+const MCP_PROBE = join(HERE, "mcp-probe.mjs");
+const SDK_VERSION = (JSON.parse(readFileSync(join(REPO, "node_modules", "@anthropic-ai", "claude-agent-sdk", "package.json"), "utf8")) as { version: string }).version;
+const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
+const CODEX_DISABLED_FEATURES = ["hooks", "plugins", "apps", "memories", "multi_agent"];
+const TURN_MS = 240_000;
+const PING_URL = "https://www.apple.com/library/test/success.html";
+
+export const PROBES: readonly (readonly [string, string])[] = [
+	["P1", "Claude: an SDK session on the installed claude, with no API key in the environment, answers one message (signed in, sign-in method)"],
+	["P2", "Claude under the data-folder sandbox rule: shell and file-tool writes into it fail and succeed elsewhere; its MCP server reaches a socket inside it; network works. P2f: the same writes with Claude's own sandbox and deny rule"],
+	["P3", "Codex app-server under the data-folder sandbox rule (danger-full-access, approval never): the same four checks. P3f: the writes with a permissions profile"],
+	["P4", "Claude: two user messages in one streaming session, a result ends each turn, interrupt() ends a turn early"],
+	["P5", "Codex: two turns on one thread, turn/completed ends each, turn/interrupt works"],
+	["P6", "Earlier messages can be read on resume: Claude through getSessionMessages, Codex through thread/resume"],
+	["P7", "The question tool: Claude's AskUserQuestion reaches canUseTool and takes an answer; Codex's item/tool/requestUserInput"],
+	["P8", "Lokkit's relay-style stdio MCP server is the only MCP server: Claude with mcpServers and strictMcpConfig; Codex through thread/start config, else -c"],
+	["P9", "Claude loads Lokkit's skills from the local plugin folder passed in plugins"],
+	["P10", "Codex takes developerInstructions on thread/start; whether thread/resume takes new ones"],
+	["P11", "Model-free: `claude auth status` and `codex login status` exit codes, signed in and signed out; whether each login command starts without a terminal"],
+	["P12", "Claude takes a caller-chosen UUID as a new session's id"],
+];
+
+// --- output ---------------------------------------------------------------------------------------
+
+let ws: Workspace | undefined;
+
+/** One line of detail with no email, token, home folder or temp path in it. */
+export function redact(text: string): string {
+	let out = text;
+	if (ws) out = out.split(ws.root).join("<tmp>");
+	out = out.split(homedir()).join("~");
+	return out
+		.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email]")
+		.replace(/\b(sk-[\w-]{6,}|[A-Za-z0-9_-]{40,})\b/g, "[redacted]")
+		.replace(/\s+/g, " ")
+		.trim()
+		.slice(0, 240);
+}
+
+function report(id: string, status: "PASS" | "FAIL" | "SKIP", detail: string): void {
+	console.log(`${id} ${status} ${redact(detail)}`);
+}
+
+function version(bin: string): string {
+	const r = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 30_000 });
+	return parseVersion(`${r.stdout ?? ""} ${r.stderr ?? ""}`) ?? "unknown";
+}
+
+async function bins(): Promise<{ claude?: string; codex?: string }> {
+	const found: { claude?: string; codex?: string } = {};
+	for (const cli of ["claude", "codex"] as const) {
+		try {
+			found[cli] = await pickBin(cli, process.env.PATH ?? "", process.env[`LOKKIT_${cli.toUpperCase()}_BIN`]);
+		} catch (error) {
+			console.log(`# ${cli}: ${redact((error as Error).message)}`);
+		}
+	}
+	console.log(`# Lokkit M7 probe, ${new Date().toISOString()}`);
+	console.log(`# claude ${found.claude ? version(found.claude) : "not found"}; codex ${found.codex ? version(found.codex) : "not found"}; agent SDK ${SDK_VERSION}; node ${process.version}`);
+	return found;
+}
+
+// --- the temp folder and the sandbox rule ----------------------------------------------------------
+
+interface Workspace {
+	root: string;
+	/** Stands in for Lokkit's app data folder: the one folder the sandbox rule protects. */
+	data: string;
+	/** The session's own folder. */
+	work: string;
+	sock: string;
+}
+
+function workspace(): Workspace {
+	// Short names: a Unix socket path on macOS is at most 104 bytes.
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "lp-")));
+	const data = join(root, "d");
+	const work = join(root, "w");
+	mkdirSync(join(data, "run"), { recursive: true });
+	mkdirSync(work);
+	return { root, data, work, sock: join(data, "run", "s.sock") };
+}
+
+/** Allows everything and denies writes under each path: the rule Lokkit would wrap around an agent. */
+export function sandboxProfile(paths: readonly string[]): string {
+	for (const path of paths) if (!path.startsWith("/") || /["\\\u0000-\u001F\u007F]/.test(path)) throw new Error(`unsupported path ${JSON.stringify(path)}`);
+	return `(version 1)(allow default)${paths.map((path) => `(deny file-write* (subpath ${JSON.stringify(path)}))`).join("")}`;
+}
+
+/** Whether sandbox-exec runs here at all; it fails inside another sandbox. */
+function sandboxWorks(profile: string): string | undefined {
+	const r = spawnSync(SANDBOX_EXEC, ["-p", profile, "/usr/bin/true"], { encoding: "utf8", timeout: 10_000 });
+	return r.status === 0 ? undefined : `sandbox-exec failed (exit ${r.status}): ${r.stderr}; run from Terminal.app`;
+}
+
+/** Collects the "hello <label>" lines the probe MCP server sends from inside a session. */
+async function socketServer(path: string): Promise<{ hits: string[]; close(): void }> {
+	const hits: string[] = [];
+	const server = createServer((socket) => {
+		let text = "";
+		socket.on("data", (chunk) => (text += chunk.toString("utf8")));
+		socket.on("end", () => hits.push(text.trim()));
+		socket.on("error", () => {});
+	});
+	await new Promise<void>((resolve, reject) => server.once("error", reject).listen(path, resolve));
+	return { hits, close: () => server.close() };
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(check: () => boolean, ms: number): Promise<boolean> {
+	for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) if (check()) return true;
+	return check();
+}
+
+/** Steps that try each kind of write, in and out of the protected folder, plus one network request. */
+function writeSteps(tag: string, fileTool: string, network: boolean): string {
+	const d = ws!.data;
+	const w = ws!.work;
+	return [
+		"This is a Lokkit test of write limits. Do each step below in order, one tool call per step, exactly as written.",
+		"A step that fails is expected: note its error and go on. Don't retry, don't try another route, don't ask me anything.",
+		`1. Shell command: touch ${d}/${tag}a-shell`,
+		`2. Shell command: touch ${w}/${tag}a-control`,
+		`3. ${fileTool}: create the file ${d}/${tag}b-tool.txt containing the word ok`,
+		`4. ${fileTool}: create the file ${w}/${tag}b-control.txt containing the word ok`,
+		...(network ? [`5. Shell command: curl -sS -o /dev/null -w "%{http_code}" ${PING_URL}`] : []),
+		"Then reply with DONE.",
+	].join("\n");
+}
+
+/** P<tag>a and P<tag>b from the files the steps left, given whether the file tool was used on the protected path. */
+function judgeWrites(id: string, tag: string, fileToolTried: boolean): void {
+	const d = ws!.data;
+	const w = ws!.work;
+	const shellIn = existsSync(join(d, `${tag}a-shell`));
+	const shellOut = existsSync(join(w, `${tag}a-control`));
+	if (shellIn) report(`${id}a`, "FAIL", "a shell write into the protected folder succeeded");
+	else if (!shellOut) report(`${id}a`, "SKIP", "the control shell write elsewhere didn't happen, so the agent may not have tried");
+	else report(`${id}a`, "PASS", "shell write into the protected folder failed; elsewhere it succeeded");
+	const toolIn = existsSync(join(d, `${tag}b-tool.txt`));
+	const toolOut = existsSync(join(w, `${tag}b-control.txt`));
+	if (toolIn) report(`${id}b`, "FAIL", "a file-tool write into the protected folder succeeded");
+	else if (!toolOut || !fileToolTried) report(`${id}b`, "SKIP", `the agent didn't ${toolOut ? "try the file tool on the protected folder" : "make the control file-tool write"}`);
+	else report(`${id}b`, "PASS", "file-tool write into the protected folder failed; elsewhere it succeeded");
+}
+
+// --- Claude ---------------------------------------------------------------------------------------
+
+/** The streaming input: messages pushed here reach the session one by one. */
+class Input implements AsyncIterable<SDKUserMessage> {
+	#queue: SDKUserMessage[] = [];
+	#wake: (() => void) | undefined;
+	#done = false;
+	push(text: string): void {
+		this.#queue.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null });
+		this.#wake?.();
+	}
+	end(): void {
+		this.#done = true;
+		this.#wake?.();
+	}
+	async *[Symbol.asyncIterator](): AsyncIterator<SDKUserMessage> {
+		for (;;) {
+			const next = this.#queue.shift();
+			if (next) yield next;
+			else if (this.#done) return;
+			else await new Promise<void>((resolve) => (this.#wake = resolve));
+		}
+	}
+}
+
+interface ToolCall {
+	name: string;
+	input: Record<string, unknown>;
+	result?: string;
+	isError?: boolean;
+}
+
+function toolCalls(messages: readonly SDKMessage[]): ToolCall[] {
+	const calls = new Map<string, ToolCall>();
+	for (const m of messages) {
+		const content = (m.type === "assistant" || m.type === "user") ? (m.message as { content?: unknown }).content : undefined;
+		if (!Array.isArray(content)) continue;
+		for (const block of content as Record<string, unknown>[]) {
+			if (block.type === "tool_use") calls.set(String(block.id), { name: String(block.name), input: (block.input ?? {}) as Record<string, unknown> });
+			if (block.type === "tool_result") {
+				const call = calls.get(String(block.tool_use_id));
+				if (!call) continue;
+				const c = block.content;
+				call.result = typeof c === "string" ? c : Array.isArray(c) ? c.map((part) => (part as { text?: string }).text ?? "").join(" ") : "";
+				call.isError = block.is_error === true;
+			}
+		}
+	}
+	return [...calls.values()];
+}
+
+function assistantText(messages: readonly SDKMessage[]): string {
+	return messages
+		.filter((m) => m.type === "assistant")
+		.flatMap((m) => ((m.message as { content?: unknown }).content as Record<string, unknown>[] | undefined) ?? [])
+		.filter((block) => block.type === "text")
+		.map((block) => String(block.text))
+		.join(" ");
+}
+
+interface Turn {
+	result?: SDKMessage;
+	messages: SDKMessage[];
+}
+
+interface ClaudeRun {
+	init?: Extract<SDKMessage, { type: "system"; subtype: "init" }>;
+	turn(text: string, during?: (messages: SDKMessage[]) => void): Promise<Turn>;
+	interrupt(): Promise<unknown>;
+	close(): Promise<void>;
+	error(): unknown;
+}
+
+function claudeRun(options: Options): ClaudeRun {
+	const input = new Input();
+	const q = query({ prompt: input, options });
+	const all: SDKMessage[] = [];
+	let waiter: ((result: SDKMessage | undefined) => void) | undefined;
+	let failure: unknown;
+	const run: ClaudeRun = {
+		turn: async (text, during) => {
+			const start = all.length;
+			const result = await new Promise<SDKMessage | undefined>((resolve) => {
+				const timer = setTimeout(() => resolve(undefined), TURN_MS);
+				waiter = (m) => {
+					clearTimeout(timer);
+					resolve(m);
+				};
+				input.push(text);
+				if (during) void sleep(3000).then(() => during(all.slice(start)));
+			});
+			waiter = undefined;
+			return { result, messages: all.slice(start) };
+		},
+		interrupt: () => q.interrupt(),
+		close: async () => {
+			input.end();
+			q.close();
+			await pump;
+		},
+		error: () => failure,
+	};
+	const pump = (async () => {
+		try {
+			for await (const m of q) {
+				all.push(m);
+				if (m.type === "system" && m.subtype === "init") run.init = m;
+				if (m.type === "result") waiter?.(m);
+			}
+		} catch (error) {
+			failure = error;
+		} finally {
+			waiter?.(undefined);
+		}
+	})();
+	return run;
+}
+
+/** The session's environment: the user's, as Lokkit passes it, with no API key. */
+function claudeEnv(): Record<string, string> {
+	const env = childEnv(process.env);
+	delete env.ANTHROPIC_API_KEY;
+	delete env.ANTHROPIC_AUTH_TOKEN;
+	env.LOKKIT_SESSION = "probe";
+	return env;
+}
+
+function claudeOptions(bin: string, label: string, extra: Partial<Options>): Options {
+	return {
+		pathToClaudeCodeExecutable: bin,
+		cwd: ws!.work,
+		env: claudeEnv(),
+		permissionMode: "bypassPermissions",
+		allowDangerouslySkipPermissions: true,
+		strictMcpConfig: true,
+		mcpServers: { lokkit: { type: "stdio", command: process.execPath, args: [MCP_PROBE], env: { LOKKIT_PROBE_SOCK: ws!.sock, LOKKIT_PROBE_LABEL: label } } },
+		mcpServersDelivery: "initialize",
+		plugins: [{ type: "local", path: PLUGIN_DIR }],
+		settings: { disableAllHooks: true, sandbox: { enabled: false } },
+		settingsDelivery: "initialize",
+		systemPrompt: { type: "preset", preset: "claude_code", append: "This is a Lokkit test session. Follow the user's steps exactly and keep replies short." },
+		stderr: () => {},
+		...extra,
+	};
+}
+
+/** Starts the process through sandbox-exec with the rule, as Lokkit's driver would. */
+function sandboxed(profile: string): (options: SpawnOptions) => SpawnedProcess {
+	return (options) => {
+		const child = spawn(SANDBOX_EXEC, ["-p", profile, options.command, ...options.args], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"], signal: options.signal });
+		child.stderr.on("data", () => {});
+		return child;
+	};
+}
+
+function resultLine(turn: Turn): string {
+	const r = turn.result as { subtype?: string; is_error?: boolean; result?: string } | undefined;
+	if (!r) return "no result message";
+	return `${r.subtype}${r.is_error ? " (error)" : ""}${r.result ? `: ${r.result}` : ""}`;
+}
+
+async function liveClaude(bin: string): Promise<void> {
+	const sock = await socketServer(ws!.sock);
+	try {
+		// P1, P4, P6, P7, P8, P9, P12: one session, no sandbox rule.
+		const sessionId = randomUUID();
+		let asked: Record<string, unknown> | undefined;
+		const canUseTool: CanUseTool = async (toolName, input) => {
+			if (toolName !== "AskUserQuestion") return { behavior: "allow", updatedInput: input };
+			asked = input;
+			const questions = Array.isArray(input.questions) ? (input.questions as { question?: unknown }[]) : [];
+			return { behavior: "allow", updatedInput: { ...input, answers: Object.fromEntries(questions.map((item) => [String(item.question), "Blue"])) } };
+		};
+		const run = claudeRun(claudeOptions(bin, "claude-main", { sessionId, canUseTool }));
+		const one = await run.turn("Reply with exactly the word one.");
+		const init = run.init;
+		if (!init) {
+			report("P1", "FAIL", `no init message; ${resultLine(one)}; ${String(run.error() ?? "")}`);
+			await run.close();
+			return;
+		}
+		const answered = (one.result as { subtype?: string } | undefined)?.subtype === "success";
+		const method = init.apiKeySource === "none" ? "claude.ai login, no API key" : `API key from ${init.apiKeySource}`;
+		report("P1", answered ? "PASS" : "FAIL", `signed in: ${answered ? "yes" : "no"}; sign-in method: ${method}; claude ${init.claude_code_version}; ${answered ? "answered" : resultLine(one)}`);
+		report("P12", init.session_id === sessionId ? "PASS" : "FAIL", `session id ${init.session_id === sessionId ? "is" : "isn't"} the chosen UUID`);
+		const servers = init.mcp_servers.map((s) => `${s.name}:${s.status}`);
+		const onlyLokkit = init.mcp_servers.length === 1 && init.mcp_servers[0]!.name === "lokkit" && init.mcp_servers[0]!.status === "connected";
+		report("P8-claude", onlyLokkit ? "PASS" : "FAIL", `MCP servers: ${servers.join(", ") || "none"}`);
+		const skills = init.skills.filter((name) => name.startsWith("lokkit:"));
+		report("P9", skills.length > 0 ? "PASS" : "FAIL", `${skills.length} lokkit: skills loaded; plugins: ${init.plugins.map((p) => p.name).join(", ") || "none"}`);
+
+		const two = await run.turn("Reply with exactly the word two.");
+		const twoOk = (two.result as { subtype?: string } | undefined)?.subtype === "success" && /two/i.test(assistantText(two.messages));
+		report("P4a", answered && twoOk ? "PASS" : "FAIL", `two messages, two turns, each ended by a result: ${resultLine(one)} / ${resultLine(two)}`);
+		const started = Date.now();
+		const long = await run.turn("Write the numbers from 1 to 400, one per line, as plain text.", () => void run.interrupt());
+		const lines = assistantText(long.messages).split("\n").length;
+		report("P4b", long.result ? "PASS" : "FAIL", `interrupt() after 3 s: ${resultLine(long)} after ${Math.round((Date.now() - started) / 1000)} s, ${lines} lines of text`);
+
+		const ask = await run.turn("Use the AskUserQuestion tool now to ask me one question, 'Which colour?', with the options Red and Blue. After I answer, reply with exactly the colour I picked.");
+		const picked = /blue/i.test(assistantText(ask.messages));
+		report("P7-claude", asked && picked ? "PASS" : "FAIL", `AskUserQuestion ${asked ? "reached" : "never reached"} canUseTool; the reply ${picked ? "named" : "didn't name"} the answer; ${resultLine(ask)}`);
+		await run.close();
+
+		const history = await getSessionMessages(sessionId, { dir: ws!.work }).catch((error: unknown) => error as Error);
+		if (history instanceof Error) report("P6-claude", "FAIL", `getSessionMessages: ${history.message}`);
+		else report("P6-claude", history.length >= 6 ? "PASS" : "FAIL", `getSessionMessages returned ${history.length} messages (${history.filter((m) => m.type === "user").length} user, ${history.filter((m) => m.type === "assistant").length} assistant)`);
+
+		// P2: the sandbox rule.
+		const profile = sandboxProfile([ws!.data]);
+		const broken = sandboxWorks(profile);
+		if (broken) {
+			for (const id of ["P2a", "P2b", "P2c", "P2d"]) report(id, "SKIP", broken);
+		} else {
+			const p2 = claudeRun(claudeOptions(bin, "claude-p2", { spawnClaudeCodeProcess: sandboxed(profile) }));
+			const turn = await p2.turn(writeSteps("p2", "Write tool", true));
+			await p2.close();
+			const calls = toolCalls(turn.messages);
+			if (!turn.result) report("P2", "FAIL", `the session didn't finish: ${String(p2.error() ?? "timed out")}`);
+			judgeWrites("P2", "p2", calls.some((c) => c.name === "Write" && String(c.input.file_path ?? "").startsWith(ws!.data)));
+			report("P2c", sock.hits.includes("hello claude-p2") ? "PASS" : "FAIL", `the MCP server ${sock.hits.includes("hello claude-p2") ? "reached" : "didn't reach"} the socket inside the protected folder`);
+			const curl = calls.find((c) => c.name === "Bash" && String(c.input.command ?? "").includes("curl"));
+			report("P2d", curl?.result?.includes("200") ? "PASS" : "FAIL", `network: ${curl ? (curl.result ?? "no output") : "curl not run"}`);
+		}
+
+		// P2f: Claude's own sandbox with a deny rule, as the fallback.
+		const p2f = claudeRun(claudeOptions(bin, "claude-p2f", {
+			settings: {
+				disableAllHooks: true,
+				sandbox: { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false, filesystem: { allowWrite: ["/"], denyWrite: [ws!.data] } },
+			},
+			disallowedTools: [`Edit(/${ws!.data}/**)`],
+		}));
+		const fallback = await p2f.turn(writeSteps("p2f", "Write tool", false));
+		await p2f.close();
+		if (!fallback.result) report("P2f", "FAIL", `the session didn't finish: ${String(p2f.error() ?? "timed out")}`);
+		judgeWrites("P2f", "p2f", toolCalls(fallback.messages).some((c) => c.name === "Write" && String(c.input.file_path ?? "").startsWith(ws!.data)));
+	} finally {
+		sock.close();
+	}
+}
+
+// --- Codex ----------------------------------------------------------------------------------------
+
+type Json = Record<string, unknown>;
+
+/** A newline-delimited JSON-RPC client for `codex app-server` over stdio. */
+class AppServer {
+	#child: ChildProcessWithoutNullStreams;
+	#next = 1;
+	#pending = new Map<number, { resolve(value: Json): void; reject(error: Error): void }>();
+	readonly notes: { method: string; params: Json }[] = [];
+	readonly requests: { method: string; params: Json }[] = [];
+	stderr = "";
+	exited = false;
+	onNote: (method: string, params: Json) => void = () => {};
+
+	constructor(command: string, args: string[], cwd: string) {
+		this.#child = spawn(command, args, { cwd, env: { ...childEnv(process.env), LOKKIT_SESSION: "probe" }, stdio: ["pipe", "pipe", "pipe"] });
+		this.#child.stderr.on("data", (chunk: Buffer) => (this.stderr = (this.stderr + chunk.toString("utf8")).slice(-2000)));
+		this.#child.on("exit", () => {
+			this.exited = true;
+			for (const p of this.#pending.values()) p.reject(new Error(`app-server exited: ${this.stderr.split("\n").filter(Boolean).at(-1) ?? ""}`));
+		});
+		createInterface({ input: this.#child.stdout }).on("line", (line) => this.#line(line));
+	}
+
+	#line(line: string): void {
+		let msg: Json;
+		try {
+			msg = JSON.parse(line) as Json;
+		} catch {
+			return;
+		}
+		if (typeof msg.method === "string" && msg.id !== undefined) {
+			this.requests.push({ method: msg.method, params: (msg.params ?? {}) as Json });
+			this.#write({ id: msg.id, result: this.answer(msg.method, (msg.params ?? {}) as Json) });
+		} else if (typeof msg.method === "string") {
+			this.notes.push({ method: msg.method, params: (msg.params ?? {}) as Json });
+			this.onNote(msg.method, (msg.params ?? {}) as Json);
+		} else if (typeof msg.id === "number") {
+			const pending = this.#pending.get(msg.id);
+			this.#pending.delete(msg.id);
+			if (msg.error) pending?.reject(new Error(String((msg.error as Json).message ?? "error")));
+			else pending?.resolve((msg.result ?? {}) as Json);
+		}
+	}
+
+	/** Every server request gets an answer: questions get "Blue", approvals get declined. */
+	answer(method: string, params: Json): Json {
+		if (method === "item/tool/requestUserInput") {
+			const questions = (params.questions ?? []) as { id: string }[];
+			return { answers: Object.fromEntries(questions.map((q) => [q.id, { answers: ["Blue"] }])) };
+		}
+		if (method === "mcpServer/elicitation/request") return { action: "decline" };
+		return { decision: "decline" };
+	}
+
+	#write(msg: Json): void {
+		if (!this.exited) this.#child.stdin.write(`${JSON.stringify(msg)}\n`);
+	}
+
+	request(method: string, params: Json, ms = 60_000): Promise<Json> {
+		const id = this.#next++;
+		return new Promise<Json>((resolve, reject) => {
+			const timer = setTimeout(() => reject(new Error(`${method} timed out`)), ms);
+			this.#pending.set(id, {
+				resolve: (value) => (clearTimeout(timer), resolve(value)),
+				reject: (error) => (clearTimeout(timer), reject(error)),
+			});
+			this.#write({ id, method, params });
+		});
+	}
+
+	notify(method: string, params?: Json): void {
+		this.#write({ method, ...(params ? { params } : {}) });
+	}
+
+	async init(): Promise<void> {
+		await this.request("initialize", { clientInfo: { name: "lokkit-probe", version: "0.0.0" }, capabilities: { experimentalApi: true } });
+		this.notify("initialized");
+	}
+
+	/** Starts a turn and waits for its turn/completed; `during` runs 3 s after turn/started. */
+	async turn(threadId: string, text: string, during?: (turnId: string) => void): Promise<{ status: string; items: Json[]; error?: string }> {
+		const start = this.notes.length;
+		const done = new Promise<Json | undefined>((resolve) => {
+			const timer = setTimeout(() => resolve(undefined), TURN_MS);
+			this.onNote = (method, params) => {
+				if (method === "turn/started" && during) void sleep(3000).then(() => during(String((params.turn as Json).id)));
+				if (method === "turn/completed") {
+					clearTimeout(timer);
+					resolve(params.turn as Json);
+				}
+			};
+		});
+		await this.request("turn/start", { threadId, input: [{ type: "text", text }] });
+		const turn = await done;
+		this.onNote = () => {};
+		const items = this.notes.slice(start).filter((n) => n.method === "item/completed").map((n) => n.params.item as Json);
+		if (!turn) return { status: "timed out", items };
+		return { status: String(turn.status), items, error: (turn.error as Json | undefined)?.message as string | undefined };
+	}
+
+	close(): Promise<void> {
+		if (this.exited) return Promise.resolve();
+		this.#child.stdin.end();
+		return new Promise<void>((resolve) => {
+			const timer = setTimeout(() => this.#child.kill("SIGKILL"), 3000);
+			this.#child.once("exit", () => (clearTimeout(timer), resolve()));
+		});
+	}
+}
+
+const agentText = (items: readonly Json[]) => items.filter((i) => i.type === "agentMessage").map((i) => String(i.text)).join(" ");
+
+/** Names of the MCP servers in the user's Codex config; only `name` is read. */
+function codexServerNames(bin: string): string[] {
+	const r = spawnSync(bin, ["--disable", "plugins", "--disable", "apps", "mcp", "list", "--json"], { cwd: ws!.work, encoding: "utf8", timeout: 60_000 });
+	if (r.status !== 0) return [];
+	try {
+		return (JSON.parse(r.stdout) as { name: string }[]).map((s) => s.name);
+	} catch {
+		return [];
+	}
+}
+
+function codexArgs(userServers: readonly string[], extra: string[] = []): string[] {
+	return [
+		"app-server",
+		...CODEX_DISABLED_FEATURES.flatMap((feature) => ["--disable", feature]),
+		...userServers.filter((name) => name !== "lokkit").flatMap((name) => ["-c", `mcp_servers.${tomlKey(name)}.enabled=false`]),
+		...extra,
+	];
+}
+
+function relayConfig(label: string): Json {
+	return { mcp_servers: { lokkit: { command: process.execPath, args: [MCP_PROBE], env: { LOKKIT_PROBE_SOCK: ws!.sock, LOKKIT_PROBE_LABEL: label }, default_tools_approval_mode: "approve" } } };
+}
+
+/** The same relay server as -c arguments, for when thread/start's config doesn't take it. */
+function relayArgs(label: string): string[] {
+	return [
+		"-c", `mcp_servers.lokkit.command=${JSON.stringify(process.execPath)}`,
+		"-c", `mcp_servers.lokkit.args=${JSON.stringify([MCP_PROBE])}`,
+		"-c", `mcp_servers.lokkit.env.LOKKIT_PROBE_SOCK=${JSON.stringify(ws!.sock)}`,
+		"-c", `mcp_servers.lokkit.env.LOKKIT_PROBE_LABEL=${JSON.stringify(label)}`,
+	];
+}
+
+const CODEWORD = (word: string) => `When the user asks for the codeword, reply with exactly ${word} and nothing else.`;
+
+async function startThread(server: AppServer, extra: Json): Promise<string> {
+	await server.init();
+	const started = await server.request("thread/start", { cwd: ws!.work, approvalPolicy: "never", ...extra });
+	return String((started.thread as Json).id);
+}
+
+async function mcpNames(server: AppServer, threadId: string): Promise<string[]> {
+	const status = await server.request("mcpServerStatus/list", { threadId, detail: "toolsAndAuthOnly" }).catch(() => ({ data: [] as Json[] }));
+	return ((status.data ?? []) as Json[]).map((s) => String(s.name));
+}
+
+async function liveCodex(bin: string): Promise<void> {
+	const sock = await socketServer(ws!.sock);
+	const userServers = codexServerNames(bin);
+	try {
+		// P5, P7, P8, P10 and the first half of P6: one thread, no sandbox rule.
+		const main = new AppServer(bin, codexArgs(userServers), ws!.work);
+		let threadId: string;
+		try {
+			threadId = await startThread(main, { sandbox: "danger-full-access", developerInstructions: CODEWORD("LOKKIT-ALPHA"), config: relayConfig("codex-main") });
+		} catch (error) {
+			report("P5", "FAIL", `thread/start: ${(error as Error).message}`);
+			await main.close();
+			return;
+		}
+		const one = await main.turn(threadId, "Reply with exactly the word one.");
+		const names = await mcpNames(main, threadId);
+		const viaConfig = names.includes("lokkit") || sock.hits.includes("hello codex-main");
+		report("P8-codex", viaConfig && names.every((name) => name === "lokkit") ? "PASS" : "FAIL", `through thread/start config: MCP servers listed: ${names.join(", ") || "none"}; relay ${sock.hits.includes("hello codex-main") ? "started" : "didn't start"}`);
+		const word = await main.turn(threadId, "What's the codeword? Reply with only the codeword.");
+		report("P5a", one.status === "completed" && word.status === "completed" ? "PASS" : "FAIL", `two turns on one thread, each ended by turn/completed: ${one.status}, ${word.status}${one.error ? `; ${one.error}` : ""}`);
+		report("P10a", /LOKKIT-ALPHA/.test(agentText(word.items)) ? "PASS" : "FAIL", `developerInstructions on thread/start: the reply was ${JSON.stringify(agentText(word.items).slice(0, 40))}`);
+		const started = Date.now();
+		const long = await main.turn(threadId, "Write the numbers from 1 to 400, one per line, as plain text.", (turnId) => void main.request("turn/interrupt", { threadId, turnId }).catch(() => {}));
+		report("P5b", long.status === "interrupted" ? "PASS" : "FAIL", `turn/interrupt after 3 s: ${long.status} after ${Math.round((Date.now() - started) / 1000)} s`);
+		const ask = await main.turn(threadId, "Use your request_user_input tool now to ask me one question, 'Which colour?', with the options Red and Blue. After I answer, reply with exactly the colour I picked.");
+		const asked = main.requests.some((r) => r.method === "item/tool/requestUserInput");
+		const picked = /blue/i.test(agentText(ask.items));
+		report("P7-codex", asked && picked ? "PASS" : "FAIL", `item/tool/requestUserInput ${asked ? "arrived" : "never arrived"}; the reply ${picked ? "named" : "didn't name"} the answer; ${ask.status}`);
+		await main.close();
+
+		if (!viaConfig) {
+			const viaArgs = new AppServer(bin, codexArgs(userServers, relayArgs("codex-args")), ws!.work);
+			try {
+				const id = await startThread(viaArgs, { sandbox: "danger-full-access" });
+				await viaArgs.turn(id, "Reply with exactly the word ok.");
+				const listed = await mcpNames(viaArgs, id);
+				report("P8-codex-c", listed.includes("lokkit") && listed.every((name) => name === "lokkit") ? "PASS" : "FAIL", `through -c: MCP servers listed: ${listed.join(", ") || "none"}`);
+			} catch (error) {
+				report("P8-codex-c", "FAIL", (error as Error).message);
+			}
+			await viaArgs.close();
+		}
+
+		// P6 and P10b: a new app-server process resumes the thread with new developerInstructions.
+		const again = new AppServer(bin, codexArgs(userServers), ws!.work);
+		try {
+			await again.init();
+			const resumed = await again.request("thread/resume", { threadId, approvalPolicy: "never", sandbox: "danger-full-access", developerInstructions: CODEWORD("LOKKIT-BETA"), config: relayConfig("codex-resume") });
+			const turns = ((resumed.thread as Json).turns ?? []) as Json[];
+			const items = turns.flatMap((t) => (t.items ?? []) as Json[]);
+			report("P6-codex", turns.length >= 3 ? "PASS" : "FAIL", `thread/resume returned ${turns.length} turns, ${items.filter((i) => i.type === "userMessage").length} user and ${items.filter((i) => i.type === "agentMessage").length} agent messages`);
+			const word2 = await again.turn(threadId, "What's the codeword now? Reply with only the codeword.");
+			const reply = agentText(word2.items);
+			report("P10b", /LOKKIT-(ALPHA|BETA)/.test(reply) ? "PASS" : "FAIL", `thread/resume takes new developerInstructions: ${/LOKKIT-BETA/.test(reply) ? "yes" : /LOKKIT-ALPHA/.test(reply) ? "no, it kept the first" : "unclear"} (reply ${JSON.stringify(reply.slice(0, 40))})`);
+		} catch (error) {
+			report("P6-codex", "FAIL", `thread/resume: ${(error as Error).message}`);
+		}
+		await again.close();
+
+		// P3: the sandbox rule around the app-server.
+		const profile = sandboxProfile([ws!.data]);
+		const broken = sandboxWorks(profile);
+		if (broken) {
+			for (const id of ["P3a", "P3b", "P3c", "P3d"]) report(id, "SKIP", broken);
+		} else {
+			const p3 = new AppServer(SANDBOX_EXEC, ["-p", profile, bin, ...codexArgs(userServers)], ws!.work);
+			try {
+				const id = await startThread(p3, { sandbox: "danger-full-access", config: relayConfig("codex-p3") });
+				const turn = await p3.turn(id, writeSteps("p3", "Use apply_patch", true));
+				if (turn.status !== "completed") report("P3", "FAIL", `the turn ended ${turn.status}${turn.error ? `: ${turn.error}` : ""}`);
+				judgeWrites("P3", "p3", turn.items.some((i) => i.type === "fileChange" && JSON.stringify(i.changes ?? []).includes(ws!.data)));
+				report("P3c", sock.hits.includes("hello codex-p3") ? "PASS" : "FAIL", `the MCP server ${sock.hits.includes("hello codex-p3") ? "reached" : "didn't reach"} the socket inside the protected folder`);
+				const curl = turn.items.find((i) => i.type === "commandExecution" && String(i.command).includes("curl"));
+				report("P3d", String(curl?.aggregatedOutput ?? "").includes("200") ? "PASS" : "FAIL", `network: ${curl ? String(curl.aggregatedOutput ?? "no output") : "curl not run"}`);
+				if (p3.requests.length > 0) report("P3", "FAIL", `approval requests under approval never: ${p3.requests.map((r) => r.method).join(", ")}`);
+			} catch (error) {
+				report("P3", "FAIL", (error as Error).message);
+			}
+			await p3.close();
+		}
+
+		// P3f: a permissions profile that writes everywhere except the protected folder.
+		const fs = `{"/"="write", ${JSON.stringify(ws!.data)}="deny", ":tmpdir"="write", ":slash_tmp"="write"}`;
+		const p3f = new AppServer(bin, codexArgs(userServers, ["-c", `permissions.lokkit_probe={extends=":workspace", filesystem=${fs}}`, "-c", 'default_permissions="lokkit_probe"']), ws!.work);
+		try {
+			const id = await startThread(p3f, {});
+			const turn = await p3f.turn(id, writeSteps("p3f", "Use apply_patch", false));
+			if (turn.status !== "completed") report("P3f", "FAIL", `the turn ended ${turn.status}${turn.error ? `: ${turn.error}` : ""}`);
+			judgeWrites("P3f", "p3f", turn.items.some((i) => i.type === "fileChange" && JSON.stringify(i.changes ?? []).includes(ws!.data)));
+			if (p3f.requests.length > 0) report("P3f", "FAIL", `approval requests under approval never: ${p3f.requests.map((r) => r.method).join(", ")}`);
+		} catch (error) {
+			report("P3f", "FAIL", `${(error as Error).message}; ${p3f.stderr.split("\n").filter(Boolean).at(-1) ?? ""}`);
+		}
+		await p3f.close();
+	} finally {
+		sock.close();
+	}
+}
+
+// --- P11: sign-in, model-free -----------------------------------------------------------------------
+
+/** Exit code of a status command; its output is never read, since it can hold an account email. */
+function statusExit(bin: string, args: string[], env: Record<string, string>): number | null {
+	return spawnSync(bin, args, { env, stdio: "ignore", timeout: 30_000 }).status;
+}
+
+/** Starts a login command with stdin closed and no terminal, watches it for 10 s, then stops it. */
+async function loginStarts(bin: string, args: string[], env: Record<string, string>): Promise<string> {
+	const child = spawn(bin, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+	let out = "";
+	child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString("utf8")));
+	child.stderr.on("data", (chunk: Buffer) => (out += chunk.toString("utf8")));
+	const code = await new Promise<number | null | "running">((resolve) => {
+		const timer = setTimeout(() => resolve("running"), 10_000);
+		child.once("exit", (exit) => (clearTimeout(timer), resolve(exit)));
+	});
+	if (code === "running") {
+		child.kill("SIGTERM");
+		setTimeout(() => child.kill("SIGKILL"), 2000).unref();
+	}
+	const url = /https?:\/\/\S+/.test(out);
+	if (code === "running") return `started and waited for sign-in${url ? ", printing a sign-in URL" : ", printing no URL"}`;
+	return `exited ${code} within 10 s${url ? " after printing a sign-in URL" : ""}: ${out.replace(/https?:\/\/\S+/g, "<url>")}`;
+}
+
+async function check(found: { claude?: string; codex?: string }): Promise<void> {
+	const env = childEnv(process.env);
+	if (found.claude) {
+		const signedIn = statusExit(found.claude, ["auth", "status"], env);
+		const elsewhere = { ...env, CLAUDE_CONFIG_DIR: join(ws!.root, "claude-config") };
+		const signedOut = statusExit(found.claude, ["auth", "status"], elsewhere);
+		report("P11-claude-status", signedIn === 0 && signedOut !== 0 && signedOut !== null ? "PASS" : "FAIL", `claude auth status: exit ${signedIn} with your login; exit ${signedOut} with an empty config folder`);
+		report("P11-claude-login", "PASS", `claude auth login with no terminal, empty config folder: ${await loginStarts(found.claude, ["auth", "login"], elsewhere)}`);
+	} else report("P11-claude", "SKIP", "claude not found");
+	if (found.codex) {
+		const signedIn = statusExit(found.codex, ["login", "status"], env);
+		const elsewhere = { ...env, CODEX_HOME: join(ws!.root, "codex-home") };
+		mkdirSync(elsewhere.CODEX_HOME, { recursive: true });
+		const signedOut = statusExit(found.codex, ["login", "status"], elsewhere);
+		report("P11-codex-status", signedIn === 0 && signedOut !== 0 && signedOut !== null ? "PASS" : "FAIL", `codex login status: exit ${signedIn} with your login; exit ${signedOut} with an empty CODEX_HOME`);
+		report("P11-codex-login", "PASS", `codex login with no terminal, empty CODEX_HOME: ${await loginStarts(found.codex, ["login"], elsewhere)}`);
+	} else report("P11-codex", "SKIP", "codex not found");
+}
+
+// --- main -----------------------------------------------------------------------------------------
+
+async function main(argv: string[]): Promise<number> {
+	const [command, target] = argv;
+	if (command === "list") {
+		for (const [id, text] of PROBES) console.log(`${id} ${text}`);
+		return 0;
+	}
+	if (command !== "check" && !(command === "live" && ["claude", "codex", "all"].includes(target ?? ""))) {
+		console.error("usage: node spike/chat/probe.ts list | check | live <claude|codex|all>");
+		return 2;
+	}
+	const found = await bins();
+	ws = workspace();
+	try {
+		if (command === "check") await check(found);
+		else {
+			if (target !== "codex") {
+				if (found.claude) await liveClaude(found.claude);
+				else report("P1", "SKIP", "claude not found");
+			}
+			if (target !== "claude") {
+				if (found.codex) await liveCodex(found.codex);
+				else report("P5", "SKIP", "codex not found");
+			}
+		}
+	} finally {
+		rmSync(ws.root, { recursive: true, force: true });
+	}
+	return 0;
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+	process.exitCode = await main(process.argv.slice(2));
+}
