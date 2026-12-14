@@ -4,7 +4,7 @@
 // available here).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
-	ApproveResult, ChangesResult, Cli, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, Mode, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
+	ApproveResult, ChangesResult, ChatEvent, Cli, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, Mode, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	McpAllowlistResult, McpServersResult, ProjectStateView, ReviewResult, RevisionResult, SessionResult, SetupCommandResult, ThreadResult,
 } from "../main/policy.ts";
 
@@ -16,31 +16,30 @@ function subscribe<T>(channel: string, callback: (payload: T) => void): () => vo
 	};
 }
 
-// Main sends the macOS accessibility state when the page loads; keep it for late subscribers.
-let accessibility = false;
-ipcRenderer.on("app:accessibility", (_event, enabled: unknown) => {
-	accessibility = enabled === true;
-});
-
 const api = {
 	/** Shows the folder dialog in main. Resolves "elsewhere" when the project opened in another window. */
 	openProject: (): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open"),
 	/** This window's project, or null. */
 	getProject: (): Promise<ProjectInfo | null> => ipcRenderer.invoke("project:get"),
-	startSession: (cli: Cli, mode: Mode, cols = 80, rows = 24): Promise<SessionResult> =>
-		ipcRenderer.invoke("session:start", { cli, mode, cols, rows }),
-	switchToPlan: (id: string, cols = 80, rows = 24): Promise<SessionResult> =>
-		ipcRenderer.invoke("session:switch-to-plan", { id, cols, rows }),
-	/** At most 64 KiB per call; main drops anything larger. */
-	write: (id: string, data: string): void => ipcRenderer.send("session:write", { id, data }),
-	resize: (id: string, cols: number, rows: number): void => ipcRenderer.send("session:resize", { id, cols, rows }),
+	startSession: (cli: Cli, mode: Mode): Promise<SessionResult> => ipcRenderer.invoke("session:start", { cli, mode }),
+	/** Sends the fixed Switch to Plan message into the running Discuss session. */
+	switchToPlan: (id: string): Promise<SessionResult> => ipcRenderer.invoke("session:switch-to-plan", { id }),
+	/** The user's message: at most 64 KiB, not only white space. False when main refused it or the session isn't running. */
+	send: (id: string, text: string): Promise<boolean> => ipcRenderer.invoke("session:send", { id, text }),
+	/** Stops the agent's current turn. */
+	stop: (id: string): void => ipcRenderer.send("session:stop", { id }),
+	/** Answers the agent's question `questionId`, keyed by question text. False when it was refused. */
+	answer: (id: string, questionId: string, answers: Record<string, string>): Promise<boolean> => ipcRenderer.invoke("session:answer", { id, questionId, answers }),
+	/** A running session's earlier messages, as chat events; null when it isn't running here. */
+	history: (id: string): Promise<ChatEvent[] | null> => ipcRenderer.invoke("session:history", { id }),
 	close: (id: string): Promise<boolean> => ipcRenderer.invoke("session:close", { id }),
 	/** Opens the native menu of the four session types; the choice arrives through onMenuCommand. */
 	showNewSessionMenu: (): void => ipcRenderer.send("menu:new-session"),
-	onData: (callback: (id: string, data: string) => void): (() => void) =>
-		subscribe<{ id: string; data: string }>("session:data", ({ id, data }) => callback(id, data)),
-	onExit: (callback: (id: string, exitCode: number, signal?: number) => void): (() => void) =>
-		subscribe<{ id: string; exitCode: number; signal?: number }>("session:exit", ({ id, exitCode, signal }) => callback(id, exitCode, signal)),
+	/** Each chat event of this window's sessions, checked and capped in main (invariant 10). */
+	onEvent: (callback: (id: string, event: ChatEvent) => void): (() => void) =>
+		subscribe<{ id: string; event: ChatEvent }>("session:event", ({ id, event }) => callback(id, event)),
+	onExit: (callback: (id: string, exitCode: number | null) => void): (() => void) =>
+		subscribe<{ id: string; exitCode: number | null }>("session:exit", ({ id, exitCode }) => callback(id, exitCode)),
 	onMenuCommand: (callback: (command: MenuCommand) => void): (() => void) => subscribe("menu:command", callback),
 	/** This window's project state: saved threads, plans and notes, or why they can't be read. */
 	getState: (): Promise<ProjectStateView> => ipcRenderer.invoke("state:get"),
@@ -52,28 +51,26 @@ const api = {
 	clearPlan: (id: string): Promise<PlanChangeResult> => ipcRenderer.invoke("plan:clear", { id }),
 	restorePlan: (id: string): Promise<PlanChangeResult> => ipcRenderer.invoke("plan:restore", { id }),
 	renameThread: (id: string, title: string): Promise<ThreadResult> => ipcRenderer.invoke("thread:rename", { id, title }),
-	/** Resumes a saved thread of this project in a new terminal. A Build's thread resumes its Build. */
-	resumeThread: (id: string, cols = 80, rows = 24): Promise<SessionResult> => ipcRenderer.invoke("thread:resume", { id, cols, rows }),
+	/** Resumes a saved thread of this project. A Build's thread resumes its Build. */
+	resumeThread: (id: string): Promise<SessionResult> => ipcRenderer.invoke("thread:resume", { id }),
 	/** Asks to build a saved plan. Main shows what will start in a native dialog; nothing starts unless the user confirms there. */
-	approveBuild: (planId: string, cols = 80, rows = 24): Promise<ApproveResult> => ipcRenderer.invoke("build:approve", { planId, cols, rows }),
+	approveBuild: (planId: string): Promise<ApproveResult> => ipcRenderer.invoke("build:approve", { planId }),
 	/** Opens a paused Build's session again, in its worktree. */
-	resumeBuild: (buildId: string, cols = 80, rows = 24): Promise<SessionResult> => ipcRenderer.invoke("build:resume", { buildId, cols, rows }),
+	resumeBuild: (buildId: string): Promise<SessionResult> => ipcRenderer.invoke("build:resume", { buildId }),
 	/** The Build's branch as it is now: commits, diffs, warnings, and whether it can merge. */
 	reviewBuild: (buildId: string): Promise<ReviewResult> => ipcRenderer.invoke("build:review", { buildId }),
-	/** Sends the Build back to its agent with a note. A running session of the Build ends and starts again. */
-	requestBuildChanges: (buildId: string, note: string, cols = 80, rows = 24): Promise<ChangesResult> =>
-		ipcRenderer.invoke("build:request-changes", { buildId, note, cols, rows }),
+	/** Sends the Build back to its agent with a note: a running session gets the fixed changes message, a closed one opens with it. */
+	requestBuildChanges: (buildId: string, note: string): Promise<ChangesResult> => ipcRenderer.invoke("build:request-changes", { buildId, note }),
 	/** Merges the commit the review showed (`head`), after main's native confirmation. */
 	mergeBuild: (buildId: string, head: string): Promise<MergeResult> => ipcRenderer.invoke("build:merge", { buildId, head }),
 	/** Deletes the Build's worktree and branch, after main's native confirmation. */
 	discardBuild: (buildId: string): Promise<DiscardResult> => ipcRenderer.invoke("build:discard", { buildId }),
 	/** Opens the planner with the Build's proposed plan change: once, or again after a failed delivery. No confirmation; nothing in the Build changes. */
-	deliverPlanChange: (buildId: string, cols = 80, rows = 24): Promise<DeliverResult> => ipcRenderer.invoke("build:deliver-plan-change", { buildId, cols, rows }),
+	deliverPlanChange: (buildId: string): Promise<DeliverResult> => ipcRenderer.invoke("build:deliver-plan-change", { buildId }),
 	/** Switches the Build to the planner's revision `planId`, after main's native confirmation, and resumes its session. */
-	approveRevision: (buildId: string, planId: string, cols = 80, rows = 24): Promise<RevisionResult> =>
-		ipcRenderer.invoke("build:approve-revision", { buildId, planId, cols, rows }),
+	approveRevision: (buildId: string, planId: string): Promise<RevisionResult> => ipcRenderer.invoke("build:approve-revision", { buildId, planId }),
 	/** Drops the Build's proposed plan change; the Build carries on with its plan. */
-	dismissPlanChange: (buildId: string, cols = 80, rows = 24): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId, cols, rows }),
+	dismissPlanChange: (buildId: string): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId }),
 	/** Sets up the project's engineering docs, after main's native confirmation lists the files. Sends nothing: main reads the project. */
 	initDocs: (): Promise<DocsInitResult> => ipcRenderer.invoke("docs:init"),
 	/** Saves the command run in every new Build worktree, or removes it when empty, after main's native confirmation. */
@@ -82,11 +79,6 @@ const api = {
 	getMcpServers: (): Promise<McpServersResult> => ipcRenderer.invoke("mcp-servers:get"),
 	/** Saves the servers this project's sessions may run, after main's native confirmation. */
 	setMcpAllowlist: (names: string[]): Promise<McpAllowlistResult> => ipcRenderer.invoke("mcp-servers:set", { names }),
-	/** Calls back now with the current state, then on every change. */
-	onAccessibility: (callback: (enabled: boolean) => void): (() => void) => {
-		callback(accessibility);
-		return subscribe<unknown>("app:accessibility", (enabled) => callback(enabled === true));
-	},
 };
 
 export type LokkitApi = typeof api;

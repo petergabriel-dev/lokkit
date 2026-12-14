@@ -10,7 +10,7 @@ export interface CodexDeps {
 	/** Every event, already checked by chatEvent. */
 	onEvent(event: ChatEvent): void;
 	/** Tests start a fake app-server; Lokkit uses node's spawn. */
-	spawn?: (command: string, args: string[], options: { cwd: string; env: Record<string, string>; stdio: ["pipe", "pipe", "pipe"] }) => ChildProcessWithoutNullStreams;
+	spawn?: (command: string, args: string[], options: { cwd: string; env: Record<string, string>; stdio: ["pipe", "pipe", "pipe"]; detached: true }) => ChildProcessWithoutNullStreams;
 	/** Lokkit's version, sent as clientInfo. */
 	version?: string;
 }
@@ -30,7 +30,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		const event = chatEvent(value);
 		if (event) deps.onEvent(event);
 	};
-	const child = (deps.spawn ?? spawn)(launch.command, launch.args, { cwd: launch.cwd, env: launch.env, stdio: ["pipe", "pipe", "pipe"] }) as ChildProcessWithoutNullStreams;
+	const child = (deps.spawn ?? spawn)(launch.command, launch.args, { cwd: launch.cwd, env: launch.env, stdio: ["pipe", "pipe", "pipe"], detached: true }) as ChildProcessWithoutNullStreams;
 	// stderr can carry account details; it's drained, never read.
 	child.stderr.resume();
 
@@ -215,7 +215,8 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	});
 
 	status("starting");
-	void (async () => {
+	// Settles once the thread is open, or failed to open: history() waits for it.
+	const opened = (async () => {
 		try {
 			await request("initialize", { clientInfo: { name: "lokkit", version: deps.version ?? "0.0.0" }, capabilities: { experimentalApi: true } });
 			write({ method: "initialized" });
@@ -238,6 +239,9 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	return {
 		get pid() {
 			return child.pid;
+		},
+		get exitCode() {
+			return child.exitCode;
 		},
 		send(text) {
 			if (ended) return;
@@ -264,6 +268,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 			return true;
 		},
 		async history() {
+			await opened;
 			const events: ChatEvent[] = [];
 			for (const turn of turns) {
 				const items = obj(turn).items;

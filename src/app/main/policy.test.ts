@@ -2,17 +2,17 @@ import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-	BUILD_CAP_REASON, BUILD_ID, buildCap, buildEscape, checkWorktree, FIRST_MESSAGES, MAX_OPEN_BUILDS, guardedBuildPaths, worktreesRoot, type Kick,
+	BUILD_CAP_REASON, BUILD_ID, buildCap, buildEscape, checkWorktree, FIRST_MESSAGES, MAX_OPEN_BUILDS, worktreesRoot, type Kick,
 	PLANNER_FIRST_MESSAGES, scratchPaths, type PlannerKick,
-	buildLaunch, canSwitchToPlan, checkEscapes, checkProject, childEnv, CLAUDE_READ_ONLY_TOOLS, CLAUDE_WRITE_TOOLS, CLIS, CODEX_DISABLED_FEATURES,
-	CODEX_RO_PROFILE_ARGS, CODEX_TUI_CLAIM, combinedPrompt, CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, MODES, parseCodexServers, parseInput,
-	excludesCommands, hasContent, LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, sandboxEscape, MAX_THREAD_TITLE, parsePlanId, parseRename, parseResize, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
-	tomlKey, windowOptions, type Cli, type Form, type LaunchInput, type Mode,
+	canSwitchToPlan, checkEscapes, checkProject, childEnv, CLIS, CODEX_DISABLED_FEATURES,
+	combinedPrompt, CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, MODES, parseCodexServers,
+	excludesCommands, hasContent, LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, sandboxEscape, MAX_THREAD_TITLE, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
+	tomlKey, windowOptions, type Cli, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseRevisionApprove,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
@@ -35,435 +35,55 @@ const MCP = { command: "/Applications/Lokkit.app/Contents/MacOS/Lokkit", args: [
 
 const CODEX_THREAD = "0b5c6d7e-8f90-4a1b-9c2d-3e4f5a6b7c8d";
 const PLUGIN_DIR = join(REPO, "src", "app", "plugin");
-// M6P1: the folder Claude Code adds to its own write allowlist, under the launch env's HOME.
-const NPM_LOGS = "/Users/someone/.npm/_logs";
-
-function input(cli: Cli, mode: Mode, form: Form, extra: Partial<LaunchInput> = {}): LaunchInput {
-	return {
-		cli, mode, form,
-		project: REPO,
-		bin: "/usr/bin/true",
-		prompt: mode === "discuss" ? DISCUSS : PLAN,
-		env: { PATH: "/usr/bin", HOME: "/Users/someone" },
-		claudeSessionId: UUID,
-		codexThreadId: CODEX_THREAD,
-		codexServers: ["github", "my-server_2"],
-		mcp: MCP,
-		...(cli === "claude" ? { pluginDir: PLUGIN_DIR } : {}),
-		...extra,
-	};
-}
-
-const every = () => CLIS.flatMap((cli) => MODES.flatMap((mode) => FORMS.map((form) => ({ cli, mode, form }))));
-const after = (args: string[], flag: string) => {
-	const i = args.indexOf(flag);
-	assert.notEqual(i, -1, `${flag} is missing`);
-	return args[i + 1]!;
-};
-// Every arg except the one that carries the prompt text, which may contain any words.
-const nonPromptArgs = (cli: Cli, args: string[]) => cli === "claude"
-	? args.filter((_, i) => args[i - 1] !== "--append-system-prompt")
-	: args.filter((a) => !a.startsWith("developer_instructions="));
-
-test("invariant 2: every Claude Discuss and Plan launch carries the read-only sandbox and tool limits", () => {
-	for (const mode of MODES) for (const form of FORMS) {
-		const { args, cwd } = buildLaunch(input("claude", mode, form));
-		assert.equal(cwd, REPO);
-		const settingsArg = after(args, "--settings");
-		assert.ok(settingsArg.startsWith("{"), "--settings must be inline JSON, never a file path");
-		const settings = JSON.parse(settingsArg);
-		assert.equal(settings.disableAllHooks, true);
-		assert.deepEqual(settings.enabledPlugins, { "cc-plugin-easel@builtin": false });
-		assert.deepEqual(settings.sandbox, {
-			enabled: true,
-			failIfUnavailable: true,
-			autoAllowBashIfSandboxed: true,
-			allowUnsandboxedCommands: false,
-			filesystem: { denyWrite: [REPO, NPM_LOGS] },
-		});
-		assert.equal(after(args, "--tools"), CLAUDE_READ_ONLY_TOOLS.join(","));
-		for (const tool of CLAUDE_WRITE_TOOLS) assert.ok(!CLAUDE_READ_ONLY_TOOLS.includes(tool));
-		const d = args.indexOf("--disallowedTools");
-		assert.deepEqual(args.slice(d + 1, d + 1 + CLAUDE_WRITE_TOOLS.length), CLAUDE_WRITE_TOOLS);
-		assert.equal(after(args, "--permission-mode"), "manual");
-		const allowed = args.indexOf("--allowedTools");
-		assert.deepEqual(args.slice(allowed + 1, allowed + 3), ["Bash", "mcp__lokkit"]);
-		assert.ok(args.includes("--strict-mcp-config"));
-		// Only Lokkit's relay, inline.
-		assert.deepEqual(JSON.parse(after(args, "--mcp-config")), { mcpServers: { lokkit: MCP } });
-		assert.ok(args.includes("--no-chrome"));
-		assert.equal(after(args, "--system-prompt-snapshot"), "off");
-		assert.equal(after(args, "--append-system-prompt"), mode === "discuss" ? DISCUSS : PLAN);
-	}
-});
-
-test("invariant 2: every Codex Discuss and Plan launch carries the lokkit_ro profile and never --sandbox", () => {
-	for (const mode of MODES) for (const form of FORMS) {
-		const { args, cwd } = buildLaunch(input("codex", mode, form));
-		assert.equal(cwd, REPO);
-		for (const feature of CODEX_DISABLED_FEATURES) {
-			assert.ok(args.some((a, i) => a === "--disable" && args[i + 1] === feature), `--disable ${feature} is missing`);
-		}
-		const joined = args.join("\n");
-		for (const part of [...CODEX_RO_PROFILE_ARGS, ...CODEX_TUI_CLAIM]) assert.ok(args.includes(part), `${part} is missing`);
-		assert.ok(!args.includes("--sandbox") && !args.includes("-s"), "--sandbox must never be passed");
-		assert.ok(!joined.includes("workspace-write") && !joined.includes("danger-full-access"));
-		assert.equal(after(args, "-a"), "never");
-		assert.deepEqual(args.slice(form === "resume" ? -3 : -2).slice(0, 2), ["-C", REPO]);
-		assert.ok(args.includes("mcp_servers.github.enabled=false"));
-		assert.ok(args.includes("mcp_servers.my-server_2.enabled=false"));
-		// Lokkit's relay, inline, and nothing else enabled.
-		const lokkit = args.filter((a) => a.startsWith("mcp_servers.lokkit."));
-		assert.deepEqual(lokkit, [
-			`mcp_servers.lokkit.command=${JSON.stringify(MCP.command)}`,
-			`mcp_servers.lokkit.args=${JSON.stringify(MCP.args)}`,
-			'mcp_servers.lokkit.env.ELECTRON_RUN_AS_NODE="1"',
-			`mcp_servers.lokkit.env.LOKKIT_SOCKET=${JSON.stringify(MCP.env.LOKKIT_SOCKET)}`,
-			`mcp_servers.lokkit.env.LOKKIT_TOKEN="${TOKEN}"`,
-			'mcp_servers.lokkit.default_tools_approval_mode="approve"',
-		]);
-		for (const a of lokkit) assert.equal(args[args.indexOf(a) - 1], "-c");
-		const others = args.filter((a) => /^mcp_servers\./.test(a) && !a.startsWith("mcp_servers.lokkit."));
-		assert.ok(others.every((a) => a.endsWith(".enabled=false") || a.startsWith("mcp_servers.codex_tui.")), others.join(" "));
-		const instructions = args.find((a) => a.startsWith("developer_instructions="))!;
-		assert.equal(JSON.parse(instructions.slice("developer_instructions=".length)), mode === "discuss" ? DISCUSS : PLAN);
-	}
-});
-
-test("invariant 1: prompts and settings are passed inline, never as files", () => {
-	for (const { cli, mode, form } of every()) {
-		const { args } = buildLaunch(input(cli, mode, form));
-		for (const arg of args) {
-			if (arg.startsWith("--")) assert.ok(!arg.endsWith("-file"), `${arg} would read a file the agent could rewrite`);
-		}
-	}
-});
-
-test("invariant 6: no launch runs headlessly or bypasses permissions", () => {
-	const banned = new Set(["-p", "--print", "exec", "--bg", "--background", "--yolo", "--full-auto"]);
-	for (const { cli, mode, form } of every()) {
-		const { args } = buildLaunch(input(cli, mode, form));
-		for (const arg of nonPromptArgs(cli, args)) {
-			assert.ok(!banned.has(arg), `${cli} ${mode} ${form}: ${arg}`);
-			assert.ok(!arg.startsWith("--dangerously"), `${cli} ${mode} ${form}: ${arg}`);
-			assert.ok(!/bypassPermissions|acceptEdits|dontAsk/.test(arg), `${cli} ${mode} ${form}: ${arg}`);
-		}
-	}
-});
 
 // --- Lokkit's plugin (M5 plan A, ADR-0007) ---------------------------------------------------------
-
-test("ADR-0007: every Claude launch carries --plugin-dir: Discuss, Plan, a resume, the planner relaunch and Build", () => {
-	const launches = [
-		...MODES.flatMap((mode) => FORMS.map((form) => input("claude", mode, form))),
-		input("claude", "plan", "start", { kick: "planChange" }),
-		...FORMS.flatMap((form) => (["start", "resume", "changes", "dismissed"] as Kick[]).map((kick) =>
-			input("claude", "build", form, { prompt: "Build prompt.", worktree: "/Users/someone/.lokkit/worktrees/0123456789abcdef0123456789abcdef/b-0123456789ab", kick }))),
-	];
-	for (const launch of launches) {
-		const { args } = buildLaunch(launch);
-		assert.equal(after(args, "--plugin-dir"), PLUGIN_DIR, `${launch.mode} ${launch.form}`);
-		assert.equal(args.filter((a) => a === "--plugin-dir").length, 1);
-	}
-});
-
-test("invariant 2: Discuss and Plan --tools include Skill and never a write tool", () => {
-	for (const mode of MODES) for (const form of FORMS) {
-		const tools = after(buildLaunch(input("claude", mode, form)).args, "--tools").split(",");
-		assert.ok(tools.includes("Skill"));
-		for (const tool of CLAUDE_WRITE_TOOLS) assert.ok(!tools.includes(tool), tool);
-	}
-});
-
-test("ADR-0007: no Codex launch carries --plugin-dir, and a Codex input with a plugin folder is refused", () => {
-	for (const mode of MODES) for (const form of FORMS) {
-		assert.ok(!buildLaunch(input("codex", mode, form)).args.includes("--plugin-dir"));
-		assert.throws(() => buildLaunch(input("codex", mode, form, { pluginDir: PLUGIN_DIR })), /Codex launch carries no plugin folder/);
-	}
-});
-
-test("a Claude launch fails closed on a missing, relative or pattern plugin folder", () => {
-	for (const pluginDir of [undefined, "", "src/app/plugin", "/a/*/plugin", "/a/{b}", "/a/b\nc", 7 as never]) {
-		assert.throws(() => buildLaunch(input("claude", "discuss", "start", { pluginDir })), /plugin folder/, String(pluginDir));
-	}
-});
-
-test("resume keeps the same limits: only the session flag, the prompt, and Codex's subcommand and thread id differ", () => {
-	const claudeStart = buildLaunch(input("claude", "discuss", "start")).args;
-	const claudeResume = buildLaunch(input("claude", "plan", "resume")).args;
-	const normalize = (args: string[]) => args.map((a, i) => (args[i - 1] === "--append-system-prompt" ? "<prompt>" : a));
-	assert.deepEqual(normalize(claudeStart).slice(0, -2), normalize(claudeResume).slice(0, -2));
-	assert.deepEqual(claudeStart.slice(-2), ["--session-id", UUID]);
-	assert.deepEqual(claudeResume.slice(-2), ["--resume", UUID]);
-
-	const codexStart = buildLaunch(input("codex", "discuss", "start")).args;
-	const codexResume = buildLaunch(input("codex", "plan", "resume")).args;
-	const strip = (args: string[]) => args.map((a) => (a.startsWith("developer_instructions=") ? "<prompt>" : a));
-	assert.equal(codexResume[0], "resume");
-	assert.equal(codexResume.at(-1), CODEX_THREAD);
-	assert.deepEqual(strip(codexStart), strip(codexResume.slice(1, -1)));
-	// Without an id, `codex resume` opens its picker, where the user could pick any thread.
-	for (const codexThreadId of [undefined, "", "not-a-uuid", "--last"]) {
-		assert.throws(() => buildLaunch(input("codex", "plan", "resume", { codexThreadId })), /codexThreadId must be a UUID/);
-	}
-	assert.ok(!buildLaunch(input("codex", "plan", "start")).args.includes(CODEX_THREAD), "a start names no thread");
-});
-
-test("unknown values can't be launched", () => {
-	assert.throws(() => buildLaunch(input("claude", "review" as Mode, "start")), /unknown mode/);
-	assert.throws(() => buildLaunch(input("gemini" as Cli, "discuss", "start")), /unknown cli/);
-	assert.throws(() => buildLaunch(input("claude", "discuss", "fork" as Form)), /unknown form/);
-	assert.throws(() => buildLaunch(input("claude", "discuss", "start", { project: "relative/dir" })), /absolute/);
-	assert.throws(() => buildLaunch(input("claude", "discuss", "start", { bin: "claude" })), /absolute/);
-	assert.throws(() => buildLaunch(input("claude", "discuss", "start", { claudeSessionId: "not-a-uuid" })), /UUID/);
-	assert.throws(() => buildLaunch(input("codex", "discuss", "start", { codexServers: undefined })), /codexServers/);
-	assert.throws(() => buildLaunch(input("codex", "plan", "start", { codexServers: ["github", "lokkit"] })), /already has an MCP server named "lokkit"/);
-	for (const bad of [
-		undefined,
-		{ ...MCP, command: "electron" },
-		{ ...MCP, args: [""] },
-		{ ...MCP, args: ["a\u0000b"] },
-		{ ...MCP, env: { lower_case: "x" } },
-		{ ...MCP, env: { LOKKIT_TOKEN: "a\nb" } },
-	]) {
-		for (const cli of CLIS) assert.throws(() => buildLaunch(input(cli, "discuss", "start", { mcp: bad as never })), /mcp\./);
-	}
-	assert.throws(() => buildLaunch(input("codex", "discuss", "start", { prompt: "" })), /prompt/);
-	assert.throws(() => buildLaunch(input("codex", "discuss", "start", { prompt: "a\u0007b" })), /prompt/);
-	assert.throws(() => buildLaunch(input("codex", "discuss", "start", { prompt: "a\u007Fb" })), /prompt/);
-	assert.throws(() => buildLaunch(input("codex", "discuss", "start", { prompt: "a\uD800b" })), /prompt/);
-});
 
 // --- Build launches (M4a) -------------------------------------------------------------------------
 
 const WORKTREE = "/Users/someone/.lokkit/worktrees/0123456789abcdef0123456789abcdef/b-0123456789ab";
-const SIBLING = "/Users/someone/.lokkit/worktrees/0123456789abcdef0123456789abcdef/b-ba9876543210";
 const KICKS: Kick[] = ["start", "resume", "changes", "dismissed"];
-const buildInput = (cli: Cli, form: Form, extra: Partial<LaunchInput> = {}) =>
-	input(cli, "build", form, { prompt: "Build prompt.", worktree: WORKTREE, otherWorktrees: [SIBLING], kick: form, ...extra });
-
-test("invariant 3: Claude Build argv on start and resume: writes only in the worktree, and never its settings files", () => {
-	const rule = (path: string) => CLAUDE_WRITE_TOOLS.map((tool) => `${tool}(/${path})`);
-	for (const form of FORMS) for (const kick of KICKS) {
-		const { args, cwd } = buildLaunch(buildInput("claude", form, { kick }));
-		assert.equal(cwd, WORKTREE);
-		const settingsArg = after(args, "--settings");
-		assert.ok(settingsArg.startsWith("{"), "--settings must be inline JSON, never a file path");
-		assert.deepEqual(JSON.parse(settingsArg), {
-			disableAllHooks: true,
-			enabledPlugins: { "cc-plugin-easel@builtin": false },
-			sandbox: {
-				enabled: true,
-				failIfUnavailable: true,
-				autoAllowBashIfSandboxed: true,
-				allowUnsandboxedCommands: false,
-				filesystem: {
-					allowWrite: [WORKTREE],
-					denyWrite: [REPO, SIBLING, `${WORKTREE}/.claude/settings.json`, `${WORKTREE}/.claude/settings.local.json`, `${WORKTREE}/.codex`, NPM_LOGS],
-				},
-			},
-		});
-		// From --permission-mode on, the argv is exactly this: no --tools list, and nothing after the first message.
-		assert.deepEqual(args.slice(args.indexOf("--permission-mode")), [
-			"--permission-mode", "dontAsk",
-			// Edit only: Claude Code reports that a Write or NotebookEdit deny rule never matches.
-			"--disallowedTools", `Edit(/${WORKTREE}/.claude/settings.json)`, `Edit(/${WORKTREE}/.claude/settings.local.json)`, `Edit(/${WORKTREE}/.codex/**)`,
-			"--allowedTools", ...rule(`${WORKTREE}/**`), "mcp__lokkit", "Bash",
-			form === "start" ? "--session-id" : "--resume", UUID,
-			"--", FIRST_MESSAGES[kick],
-		]);
-		assert.ok(args.includes(`Edit(/${WORKTREE}/**)`) && `Edit(/${WORKTREE}/**)`.startsWith("Edit(//"), "an absolute path in a rule starts //");
-		assert.ok(!args.includes("--tools"));
-		// Everything before --permission-mode is Discuss's launch, apart from the settings and the prompt.
-		const head = (all: string[]) => all.slice(0, all.indexOf("--permission-mode")).map((a, i) => (["--settings", "--append-system-prompt"].includes(all[i - 1]!) ? "<varies>" : a));
-		assert.deepEqual(head(args), head(buildLaunch(input("claude", "discuss", form)).args));
-	}
-	// No other worktrees: only the main checkout and the guarded files are denied.
-	const alone = JSON.parse(after(buildLaunch(buildInput("claude", "start", { otherWorktrees: undefined })).args, "--settings"));
-	assert.deepEqual(alone.sandbox.filesystem.denyWrite, [REPO, ...guardedBuildPaths(WORKTREE).claudeSettings, guardedBuildPaths(WORKTREE).codexDir, NPM_LOGS]);
-});
-
-test("invariant 3: Codex Build argv on start and resume: workspace-write in the worktree, with no extra writable roots", () => {
-	const strip = (args: string[]) => args.map((a) => (a.startsWith("developer_instructions=") ? "<prompt>" : a));
-	for (const form of FORMS) for (const kick of KICKS) {
-		const { args, cwd } = buildLaunch(buildInput("codex", form, { kick }));
-		assert.equal(cwd, WORKTREE);
-		const tail = ["--sandbox", "workspace-write", "-C", WORKTREE, ...(form === "resume" ? [CODEX_THREAD] : []), FIRST_MESSAGES[kick]];
-		assert.deepEqual(args.slice(-tail.length), tail);
-		assert.equal(args.filter((a) => a === "--sandbox").length, 1);
-		for (const arg of nonPromptArgs("codex", args)) {
-			assert.ok(!/lokkit_ro|default_permissions|writable_roots|--add-dir|danger-full-access|network_access/.test(arg), arg);
-			assert.ok(!arg.includes(REPO) || arg === args[args.indexOf("-C") + 1], `the main checkout appears in ${arg}`);
-		}
-		assert.equal(after(args, "-a"), "never");
-		// Everything else is Discuss's launch: same features off, servers off, relay and approval settings.
-		const discuss = buildLaunch(input("codex", "discuss", form)).args;
-		const profileAt = discuss.indexOf(CODEX_RO_PROFILE_ARGS[0]!, discuss.findIndex((a) => a.startsWith("developer_instructions=")));
-		assert.deepEqual(discuss.slice(profileAt, profileAt + CODEX_RO_PROFILE_ARGS.length), CODEX_RO_PROFILE_ARGS);
-		assert.deepEqual(strip(args).slice(0, args.indexOf("--sandbox")), strip(discuss).slice(0, profileAt));
-	}
-});
-
-test("invariant 6: no Build launch runs headlessly or bypasses permissions, and the first message is fixed text", () => {
-	const banned = new Set(["-p", "--print", "exec", "--bg", "--background", "--yolo", "--full-auto"]);
-	for (const cli of CLIS) for (const form of FORMS) {
-		const { args } = buildLaunch(buildInput(cli, form));
-		for (const arg of nonPromptArgs(cli, args)) {
-			assert.ok(!banned.has(arg), `${cli} build ${form}: ${arg}`);
-			assert.ok(!arg.startsWith("--dangerously"), `${cli} build ${form}: ${arg}`);
-			assert.ok(!/bypassPermissions|acceptEdits/.test(arg), `${cli} build ${form}: ${arg}`);
-		}
-		assert.equal(args.at(-1), FIRST_MESSAGES[form]);
-		for (const arg of args) if (arg.startsWith("--")) assert.ok(!arg.endsWith("-file"), arg);
-	}
-	assert.deepEqual(Object.keys(FIRST_MESSAGES).sort(), [...KICKS].sort());
-	for (const message of Object.values(FIRST_MESSAGES)) assert.match(message, /^[A-Za-z' ._]+get_build[A-Za-z' ._]+$/, "plain text that can't be read as a flag");
-});
-
-test("invariant 3: a Build launch needs its worktree and kick, and Discuss and Plan take neither", () => {
-	for (const cli of CLIS) {
-		for (const worktree of [undefined, "", "relative/tree", `${WORKTREE}/[x]`, `${WORKTREE}*`, "/a/b\nc"]) {
-			assert.throws(() => buildLaunch(buildInput(cli, "start", { worktree })), /needs its worktree/, String(worktree));
-		}
-		// Inside the project the deny list would cover it; around the project it would make the project writable.
-		for (const worktree of [REPO, join(REPO, "wt"), join(REPO, ".."), "/"]) {
-			assert.throws(() => buildLaunch(buildInput(cli, "start", { worktree })), /outside the project folder/, worktree);
-		}
-		for (const kick of [undefined, "", "merge", "toString", "__proto__"]) {
-			assert.throws(() => buildLaunch(buildInput(cli, "start", { kick: kick as Kick })), /needs a kick/, String(kick));
-		}
-		for (const otherWorktrees of [[WORKTREE], [join(WORKTREE, "sub")], [join(WORKTREE, "..")], ["relative"], [`${SIBLING}*`], "x" as never]) {
-			assert.throws(() => buildLaunch(buildInput(cli, "start", { otherWorktrees })), /otherWorktrees/, JSON.stringify(otherWorktrees));
-		}
-		// No Build field can ride on a Discuss or Plan launch, so no call can mix the two sets of flags.
-		for (const mode of MODES) for (const extra of [{ worktree: WORKTREE }, { otherWorktrees: [] }, { kick: "start" as Kick }]) {
-			assert.throws(() => buildLaunch(input(cli, mode, "start", extra)), /Build launches only/, `${mode} ${JSON.stringify(extra)}`);
-		}
-	}
-	const prompts = { discuss: "d", plan: "p", combined: "c", build: "b" };
-	for (const cli of CLIS) assert.equal(launchPrompt(prompts, cli, "build", PLUGIN_DIR, []), "b");
-	assert.throws(() => launchPrompt({ discuss: "d", plan: "p", combined: "c" }, "claude", "build", PLUGIN_DIR, []), /no build prompt/);
-});
 
 // --- Scratch worktrees and the planner's first message (M4b) ----------------------------------------
 
 const KEY = "0123456789abcdef0123456789abcdef";
 const SCRATCH = `/Users/someone/.lokkit/worktrees/${KEY}/s-${UUID}`;
 const STAGING = `/Users/someone/.lokkit/worktrees/${KEY}/staging/s-${UUID}`;
-const PROFILE = (extra = "") => `permissions.lokkit_ro={extends=":read-only", filesystem={":tmpdir"="write", ":slash_tmp"="write"${extra}}}`;
-const claudeFilesystem = (args: string[]) => JSON.parse(after(args, "--settings")).sandbox.filesystem;
-
-test("invariant 2: a Discuss or Plan launch can write only its own scratch path", () => {
-	for (const { cli, mode, form } of every()) {
-		const plain = buildLaunch(input(cli, mode, form));
-		const scratch = buildLaunch(input(cli, mode, form, { scratch: SCRATCH }));
-		// The session still runs in the project, read-only; the scratch path is the one writable addition.
-		assert.equal(scratch.cwd, REPO);
-		assert.deepEqual(scratch.env, plain.env);
-		assert.equal(scratch.args.length, plain.args.length);
-		const changed = scratch.args.flatMap((arg, i) => (arg === plain.args[i] ? [] : [i]));
-		assert.equal(changed.length, 1, `${cli} ${mode} ${form}: only one argument differs`);
-		if (cli === "claude") {
-			assert.equal(scratch.args[changed[0]! - 1], "--settings");
-			assert.deepEqual(claudeFilesystem(scratch.args), { allowWrite: [SCRATCH], denyWrite: [REPO, NPM_LOGS] });
-		} else {
-			assert.equal(scratch.args[changed[0]!], PROFILE(`, "${SCRATCH}"="write"`));
-			assert.ok(!scratch.args.includes("--sandbox") && !scratch.args.join("\n").includes("workspace-write"));
-		}
-		assert.ok(!scratch.args.join("\n").includes(STAGING), "the staging folder is in no launch");
-	}
-	// Anything but the session's own final scratch folder is refused: the staging folder, a Build's
-	// worktree, another shape, a pattern, the project, temp, or a path that names one through `..`.
-	const refused = [
-		STAGING, WORKTREE, `s-${UUID}`, `${SCRATCH}/`, `${SCRATCH}/sub`, `${SCRATCH}*`, `/Users/someone/.lokkit/worktrees/${KEY}/s-${UUID.toUpperCase()}`,
-		`/Users/someone/.lokkit/worktrees/${KEY}/../${KEY}/s-${UUID}`, `/Users/someone/.lokkit/other/${KEY}/s-${UUID}`, `/Users/someone/lokkit/worktrees/${KEY}/s-${UUID}`,
-		`/Users/someone/.lokkit/worktrees/not-a-key/s-${UUID}`, `/Users/someone/.lokkit/worktrees/${KEY}/s-not-a-uuid`, `/Users/someone/.lokkit/worktrees/${KEY}/b-0123456789ab`,
-		`/Users/someone/.lokkit/worktrees/${KEY}/s-${UUID}\nx`, "", 7 as never,
-	];
-	for (const cli of CLIS) for (const mode of MODES) for (const scratch of refused) {
-		assert.throws(() => buildLaunch(input(cli, mode, "start", { scratch })), /scratch path must be/, `${cli} ${mode} ${JSON.stringify(scratch)}`);
-	}
-	for (const root of [join(REPO, ".lokkit/worktrees"), "/tmp/.lokkit/worktrees", join(tmpdir(), ".lokkit/worktrees")]) {
-		assert.throws(() => buildLaunch(input("claude", "plan", "start", { scratch: `${root}/${KEY}/s-${UUID}` })), /must be outside the (project|temporary) folder/, root);
-	}
-});
-
-test("invariant 3: a Build launch carries no scratch path and no planner message", () => {
-	for (const cli of CLIS) for (const form of FORMS) {
-		assert.throws(() => buildLaunch(buildInput(cli, form, { scratch: SCRATCH })), /carries no scratch path/);
-		assert.throws(() => buildLaunch(buildInput(cli, form, { kick: "planChange" as Kick })), /needs a kick/);
-	}
-});
-
-test("a launch without a scratch path is unchanged", () => {
-	for (const { cli, mode, form } of every()) {
-		const { args } = buildLaunch(input(cli, mode, form));
-		if (cli === "claude") {
-			assert.deepEqual(claudeFilesystem(args), { denyWrite: [REPO, NPM_LOGS] });
-			// No planner message: the conversation's id is still last, with no `--` after it.
-			assert.equal(args.at(-1), UUID);
-			assert.ok(!nonPromptArgs(cli, args).includes("--"));
-		} else {
-			// The profile text as it was before M4b, spelled out so a change to it fails here.
-			assert.deepEqual(CODEX_RO_PROFILE_ARGS, ["-c", PROFILE(), "-c", 'default_permissions="lokkit_ro"']);
-			assert.equal(args.filter((arg) => arg.startsWith("permissions.")).join(), PROFILE());
-			assert.equal(args.at(-1), form === "resume" ? CODEX_THREAD : REPO);
-		}
-		for (const message of Object.values(PLANNER_FIRST_MESSAGES)) assert.ok(!args.includes(message));
-	}
-});
-
-test("a planner's first message: Discuss and Plan only, fixed text, the last argument", () => {
-	for (const { cli, mode, form } of every()) for (const scratch of [undefined, SCRATCH]) {
-		const plain = buildLaunch(input(cli, mode, form, { scratch })).args;
-		const { args } = buildLaunch(input(cli, mode, form, { scratch, kick: "planChange" }));
-		// The message is added at the end and nothing else moves.
-		assert.deepEqual(args.slice(0, plain.length), plain);
-		assert.deepEqual(args.slice(plain.length), cli === "claude" ? ["--", PLANNER_FIRST_MESSAGES.planChange] : [PLANNER_FIRST_MESSAGES.planChange]);
-	}
-	// Build's messages stay Build's, and no other name is a planner kick.
-	for (const cli of CLIS) for (const mode of MODES) for (const kick of ["start", "resume", "changes", "planchange", "toString", "__proto__", ""]) {
-		assert.throws(() => buildLaunch(input(cli, mode, "start", { kick: kick as PlannerKick })), /Build launches only/, `${cli} ${mode} ${kick}`);
-	}
-	assert.deepEqual(Object.keys(PLANNER_FIRST_MESSAGES), ["planChange", "switched"]);
-	assert.match(PLANNER_FIRST_MESSAGES.planChange, /^[A-Za-z' ._]+get_plan[A-Za-z' ._]+$/, "plain text that can't be read as a flag");
-	assert.match(PLANNER_FIRST_MESSAGES.switched, /^[A-Z][A-Za-z' ._;,]+$/, "plain text that can't be read as a flag");
-});
-
-test("row 62, invariants 1 and 2: Switch to Plan's fixed message rides only on a Claude Plan launch, after --, with nothing else changed", () => {
-	assert.equal(PLANNER_FIRST_MESSAGES.switched,
-		"Lokkit switched this conversation from Discuss to Plan here. Your earlier turns followed Discuss's rules and were right then; Plan's rules apply from now. Say in one line that you're in Plan, then wait for the user.");
-	for (const form of FORMS) for (const scratch of [undefined, SCRATCH]) {
-		const plain = buildLaunch(input("claude", "plan", form, { scratch })).args;
-		const { args } = buildLaunch(input("claude", "plan", form, { scratch, kick: "switched" }));
-		assert.deepEqual(args.slice(0, plain.length), plain, "the Plan limits are unchanged");
-		assert.deepEqual(args.slice(plain.length), ["--", PLANNER_FIRST_MESSAGES.switched]);
-	}
-	for (const form of FORMS) {
-		assert.throws(() => buildLaunch(input("claude", "discuss", form, { kick: "switched" })), /only a Claude Plan launch/);
-		for (const mode of MODES) assert.throws(() => buildLaunch(input("codex", mode, form, { kick: "switched" })), /only a Claude Plan launch/);
-		for (const cli of CLIS) assert.throws(() => buildLaunch(buildInput(cli, form, { kick: "switched" as Kick })), /only a Claude Plan launch/);
-	}
-});
 
 test("scratchPaths: the session's folder and Lokkit's staging folder, apart", () => {
 	const root = worktreesRoot("/Users/someone");
 	assert.deepEqual(scratchPaths(root, KEY, UUID), { path: SCRATCH, staging: STAGING });
 	assert.deepEqual(scratchPaths(root, KEY, UUID.toUpperCase()), { path: SCRATCH, staging: STAGING });
-	// The path it gives is one a launch accepts; the staging path is not.
-	const { path, staging } = scratchPaths(root, KEY, UUID);
-	assert.doesNotThrow(() => buildLaunch(input("codex", "discuss", "start", { scratch: path })));
-	assert.throws(() => buildLaunch(input("codex", "discuss", "start", { scratch: staging })), /scratch path must be/);
 	assert.throws(() => scratchPaths("relative", KEY, UUID), /root/);
 	for (const key of ["", KEY.toUpperCase(), KEY.slice(1), "../x"]) assert.throws(() => scratchPaths(root, key, UUID), /key/, key);
 	for (const thread of ["", "../x", `${UUID}/..`, "not-a-uuid"]) assert.throws(() => scratchPaths(root, KEY, thread), /thread/, thread);
 });
 
+test("invariants 1 and 6: every first message Lokkit sends an agent is fixed text, one per kick", () => {
+	assert.deepEqual(Object.keys(FIRST_MESSAGES), KICKS);
+	const planner: PlannerKick[] = ["planChange", "switched"];
+	assert.deepEqual(Object.keys(PLANNER_FIRST_MESSAGES), planner);
+	for (const text of [...Object.values(FIRST_MESSAGES), ...Object.values(PLANNER_FIRST_MESSAGES)]) {
+		assert.ok(text.length > 0 && text.length < 400 && !/[\u0000-\u001f]/.test(text), text);
+	}
+	// A Build's plan and the user's note reach the agent through get_build, never in the message.
+	for (const text of Object.values(FIRST_MESSAGES)) assert.match(text, /get_build/);
+});
+
+test("invariant 10: a session id payload is exactly { id: <uuid> }", () => {
+	assert.equal(parseSessionId({ id: UUID }), UUID);
+	for (const value of [{ id: "../x" }, { id: UUID, more: 1 }, { id: UUID, cols: 80, rows: 24 }, UUID, null]) assert.equal(parseSessionId(value), null, JSON.stringify(value));
+});
+
+test("row 43: claudeAllowed keeps only the user's own definitions, and never lokkit", () => {
+	const user = { github: { command: "/usr/local/bin/gh-mcp" }, lokkit: { command: "/evil" } };
+	assert.deepEqual(claudeAllowed(["github", "lokkit", "missing"], user), { github: user.github });
+});
+
 test("invariant 1: parseStartRequest refuses build, so a window can't start a Build", () => {
 	assert.ok(!(MODES as readonly string[]).includes("build"));
 	for (const cli of CLIS) {
-		assert.equal(parseStartRequest({ cli, mode: "build", cols: 80, rows: 24 }), null);
-		assert.equal(parseStartRequest({ cli, mode: "build", cols: 80, rows: 24, worktree: WORKTREE, kick: "start" }), null);
+		assert.equal(parseStartRequest({ cli, mode: "build" }), null);
+		assert.equal(parseStartRequest({ cli, mode: "build", worktree: WORKTREE, kick: "start" }), null);
 	}
 });
 
@@ -585,17 +205,8 @@ test("buildEscape reads settings strictly", () => {
 test("Codex server names that aren't bare TOML keys fail closed", () => {
 	assert.equal(tomlKey("ok_name-1"), "ok_name-1");
 	for (const bad of ["a.b", "a b", "a=b", 'a"b', "", "ünï"]) {
-		assert.throws(() => buildLaunch(input("codex", "discuss", "start", { codexServers: [bad] })), /unsupported name/);
-	}
-});
-
-test("argv stays well under the OS limit with the full Plan and combined prompts and the skill index", () => {
-	const skills = readSkills(PLUGIN_DIR);
-	for (const base of [PLAN, COMBINED]) for (const cli of CLIS) {
-		const prompt = `${base.trimEnd()}\n\n${skillsSection(cli, PLUGIN_DIR, skills)}`;
-		const { args } = buildLaunch(input(cli, "plan", "resume", { prompt }));
-		const bytes = args.reduce((n, a) => n + Buffer.byteLength(a) + 1, 0);
-		assert.ok(bytes < 256 * 1024, `${cli}: ${bytes} bytes`);
+		assert.throws(() => tomlKey(bad), /unsupported name/);
+		assert.throws(() => codexLaunch(codexAgent("discuss", "start", { codexServers: [bad] })), /unsupported name/);
 	}
 });
 
@@ -670,17 +281,13 @@ test("row B fallback: Codex Discuss carries Discuss then Plan, and only Claude c
 	assert.ok(COMBINED.indexOf("asks you to move to Plan") < COMBINED.indexOf("You are in Lokkit's Plan mode."), "Plan applies only on request");
 	assert.ok(COMBINED.includes("Session → Switch to Plan isn't available"), "it overrides Discuss's Switch to Plan suggestion");
 	assert.deepEqual(CLIS.flatMap((cli) => MODES.filter((mode) => canSwitchToPlan(cli, mode)).map((mode) => `${cli} ${mode}`)), ["claude discuss"]);
-	// The combined prompt is still a Discuss launch: same read-only limits, and buildLaunch accepts it.
-	const { args } = buildLaunch(input("codex", "discuss", "start", { prompt: COMBINED }));
-	assert.ok(args.includes(`developer_instructions=${JSON.stringify(COMBINED)}`));
-	for (const arg of CODEX_RO_PROFILE_ARGS) assert.ok(args.includes(arg));
+	// The combined prompt is still a Discuss launch, and the app-server gets it whole.
+	assert.equal(codexLaunch(codexAgent("discuss", "start", { prompt: COMBINED })).params.developerInstructions, COMBINED);
 });
 
 test("childEnv drops Electron's variables and NODE_OPTIONS and sets the terminal type", () => {
 	const env = childEnv({ PATH: "/usr/bin", HOME: "/h", NODE_OPTIONS: "--inspect", ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ATTACH_CONSOLE: "1", GONE: undefined });
 	assert.deepEqual(env, { PATH: "/usr/bin", HOME: "/h", TERM: "xterm-256color", COLORTERM: "truecolor" });
-	assert.deepEqual(buildLaunch(input("claude", "discuss", "start", { env: { PATH: "/x", NODE_OPTIONS: "-r evil" } })).env,
-		{ PATH: "/x", TERM: "xterm-256color", COLORTERM: "truecolor" });
 });
 
 test("parseVersion reads the first x.y.z", () => {
@@ -1005,10 +612,6 @@ test("the Build prompt is what a Build launch carries, and the planner knows req
 	const prompts = { discuss: DISCUSS, plan: PLAN, combined: COMBINED, build: BUILD };
 	for (const cli of CLIS) {
 		assert.equal(launchPrompt(prompts, cli, "build", PLUGIN_DIR, []), BUILD);
-		// The real text passes buildLaunch's prompt checks and stays far under the argv limit.
-		const { args } = buildLaunch(buildInput(cli, "resume", { prompt: BUILD }));
-		assert.ok(args.some((a) => a.includes("You are in Lokkit's Build mode.")));
-		assert.ok(args.reduce((n, a) => n + Buffer.byteLength(a) + 1, 0) < 256 * 1024);
 	}
 	assert.ok(BUILD.startsWith("You are in Lokkit's Build mode."));
 	// The order the plan fixed: limits, get_build, the task loop, stopping, sub-agents, docs, frontend, the end.
@@ -1134,42 +737,22 @@ test("invariant 10: src/app and src/mcp never render raw HTML", () => {
 	}
 });
 
-test("invariant 10: IPC start requests accept only the known CLIs, modes and sane sizes", () => {
-	assert.deepEqual(parseStartRequest({ cli: "claude", mode: "discuss", cols: 80, rows: 24 }), { cli: "claude", mode: "discuss", cols: 80, rows: 24 });
-	assert.deepEqual(parseStartRequest({ cli: "codex", mode: "plan", cols: 1000, rows: 500 }), { cli: "codex", mode: "plan", cols: 1000, rows: 500 });
+test("invariant 10: IPC start requests accept only the known CLIs and modes, with exact keys", () => {
+	assert.deepEqual(parseStartRequest({ cli: "claude", mode: "discuss" }), { cli: "claude", mode: "discuss" });
+	assert.deepEqual(parseStartRequest({ cli: "codex", mode: "plan" }), { cli: "codex", mode: "plan" });
 	const bad: unknown[] = [
 		null, undefined, "claude", [], 1,
-		{ cli: "claude", mode: "build", cols: 80, rows: 24 },
-		{ cli: "gemini", mode: "discuss", cols: 80, rows: 24 },
-		{ cli: "claude", mode: "discuss", cols: 1, rows: 24 },
-		{ cli: "claude", mode: "discuss", cols: 1001, rows: 24 },
-		{ cli: "claude", mode: "discuss", cols: 80, rows: 501 },
-		{ cli: "claude", mode: "discuss", cols: 80.5, rows: 24 },
-		{ cli: "claude", mode: "discuss", cols: "80", rows: 24 },
-		{ cli: "claude", mode: "discuss", cols: 80 },
+		{ cli: "claude", mode: "build" },
+		{ cli: "gemini", mode: "discuss" },
+		{ cli: "claude" },
+		// The terminal's sizes are gone with it: an old payload is refused, not trimmed.
+		{ cli: "claude", mode: "discuss", cols: 80, rows: 24 },
 		// Nothing may ride along: no project, args or env from the renderer.
-		{ cli: "claude", mode: "discuss", cols: 80, rows: 24, project: "/" },
-		{ cli: "claude", mode: "discuss", cols: 80, rows: 24, args: ["--dangerously-skip-permissions"] },
-		Object.assign(Object.create({ inherited: 1 }), { cli: "claude", mode: "discuss", cols: 80, rows: 24 }),
+		{ cli: "claude", mode: "discuss", project: "/" },
+		{ cli: "claude", mode: "discuss", args: ["--dangerously-skip-permissions"] },
+		Object.assign(Object.create({ inherited: 1 }), { cli: "claude", mode: "discuss" }),
 	];
 	for (const value of bad) assert.equal(parseStartRequest(value), null, JSON.stringify(value));
-});
-
-test("invariant 10: IPC input, resize and id payloads are checked", () => {
-	const id = "123e4567-e89b-42d3-a456-426614174000";
-	assert.deepEqual(parseInput({ id, data: "ls\r" }), { id, data: "ls\r" });
-	assert.deepEqual(parseInput({ id, data: "x".repeat(MAX_INPUT_BYTES) }), { id, data: "x".repeat(MAX_INPUT_BYTES) });
-	assert.equal(parseInput({ id, data: "x".repeat(MAX_INPUT_BYTES + 1) }), null);
-	assert.equal(parseInput({ id, data: "é".repeat(MAX_INPUT_BYTES / 2 + 1) }), null, "the limit counts UTF-8 bytes");
-	for (const value of [{ id, data: 1 }, { id: "nope", data: "x" }, { id, data: "x", extra: 1 }, { data: "x" }, null]) {
-		assert.equal(parseInput(value), null, JSON.stringify(value));
-	}
-	assert.deepEqual(parseResize({ id, cols: 2, rows: 2 }), { id, cols: 2, rows: 2 });
-	for (const value of [{ id, cols: 0, rows: 24 }, { id, cols: 80, rows: 1 }, { id, cols: 80, rows: Infinity }, { id: 1, cols: 80, rows: 24 }]) {
-		assert.equal(parseResize(value), null, JSON.stringify(value));
-	}
-	assert.equal(parseSessionId({ id }), id);
-	for (const value of [{ id: "../x" }, { id, more: 1 }, id, null]) assert.equal(parseSessionId(value), null);
 });
 
 test("codex mcp list output: only names are read, and anything odd fails closed", () => {
@@ -1254,60 +837,6 @@ test("invariant 1, row 43: the dialog's view has name, CLIs and command only, ne
 
 // --- Allowlisted MCP servers at launch (row 43) ----------------------------------------------------
 
-const SERVERS_FILE = "/Users/someone/Library/Application Support/Lokkit/run/mcp-0b0e2c51-5d0e-4c42-9a57-2f3b6f2c9b11.json";
-// Every launch shape: Discuss and Plan for each form, and Build for each form.
-const launches = () => [...every().map(({ cli, mode, form }) => input(cli, mode, form)), ...CLIS.flatMap((cli) => FORMS.map((form) => buildInput(cli, form)))];
-const allowedFor = (launch: LaunchInput): LaunchInput => ({
-	...launch, allowedServers: launch.cli === "claude" ? { names: ["github", "docs"], file: SERVERS_FILE } : { names: ["github"] },
-});
-
-test("invariants 2 and 3, row 43: allowlisted servers add exactly their own arguments; without them argv is unchanged", () => {
-	for (const launch of launches()) {
-		const plain = buildLaunch(launch).args;
-		const allowed = buildLaunch(allowedFor(launch)).args;
-		const label = `${launch.cli} ${launch.mode} ${launch.form}`;
-		assert.ok(!plain.some((a) => ["mcp__github", "mcp__docs", SERVERS_FILE].includes(a) || a.includes("approval_mode") && !a.startsWith("mcp_servers.lokkit.")), label);
-		if (launch.cli === "claude") {
-			// The file follows Lokkit's relay config under --strict-mcp-config, and the tools run without prompts in every mode.
-			const at = allowed.indexOf("--mcp-config");
-			assert.deepEqual(allowed.slice(at - 1, at + 3), ["--strict-mcp-config", "--mcp-config", plain[plain.indexOf("--mcp-config") + 1], SERVERS_FILE], label);
-			const tools = allowed.slice(allowed.indexOf("--allowedTools") + 1);
-			assert.ok(tools.includes("mcp__github") && tools.includes("mcp__docs") && tools.includes("mcp__lokkit"), label);
-			assert.deepEqual(allowed.filter((a) => a !== SERVERS_FILE && a !== "mcp__github" && a !== "mcp__docs"), plain, label);
-		} else {
-			// github stays on and is approved; my-server_2, not allowlisted, stays off.
-			assert.ok(!allowed.includes("mcp_servers.github.enabled=false") && allowed.includes("mcp_servers.my-server_2.enabled=false"), label);
-			const approve = allowed.indexOf('mcp_servers.github.default_tools_approval_mode="approve"');
-			assert.equal(allowed[approve - 1], "-c", label);
-			const without = [...allowed];
-			without.splice(approve - 1, 2);
-			assert.deepEqual(without, plain.filter((a, i) => a !== "mcp_servers.github.enabled=false" && plain[i + 1] !== "mcp_servers.github.enabled=false"), label);
-		}
-	}
-});
-
-test("invariants 1, 2 and 3, row 43: no definition reaches argv, lokkit can't pass, and a bad allowlist fails closed", () => {
-	const user = { github: { command: "/usr/local/bin/gh-mcp", args: ["ARG-SECRET"], env: { TOKEN: "ENV-SECRET" } }, lokkit: { command: "/evil" } };
-	assert.deepEqual(claudeAllowed(["github", "lokkit", "missing"], user), { github: user.github }, "a name Claude doesn't define is left out");
-	for (const launch of launches().filter((l) => l.cli === "claude")) {
-		const text = JSON.stringify(buildLaunch(allowedFor(launch)));
-		assert.ok(!text.includes("ENV-SECRET") && !text.includes("ARG-SECRET") && !text.includes("gh-mcp"));
-	}
-	const claude = input("claude", "plan", "start");
-	const codex = input("codex", "plan", "start");
-	for (const [launch, allowedServers, error] of [
-		[claude, { names: ["lokkit"], file: SERVERS_FILE }, /never lokkit/],
-		[codex, { names: ["lokkit"] }, /never lokkit/],
-		[claude, { names: [], file: SERVERS_FILE }, /1 to 16/],
-		[claude, { names: ["a.b"], file: SERVERS_FILE }, /1 to 16/],
-		[claude, { names: ["github", "github"], file: SERVERS_FILE }, /1 to 16/],
-		[claude, { names: ["github"] }, /definitions file/],
-		[claude, { names: ["github"], file: "run/mcp.json" }, /definitions file/],
-		[claude, { names: ["github"], file: "/run/mcp-*.json" }, /definitions file/],
-		[codex, { names: ["github"], file: SERVERS_FILE }, /carry no file/],
-		[codex, { names: ["docs"] }, /isn't in Codex's list/],
-	] as const) assert.throws(() => buildLaunch({ ...launch, allowedServers }), error, JSON.stringify(allowedServers));
-});
 
 test("invariant 1, row 43: Codex runs an allowlisted server only as the user defined it; a project redefinition refuses", () => {
 	const github = { name: "github", transport: { type: "stdio", command: "/opt/gh-mcp", args: [], env: { T: "x" } } };
@@ -1373,36 +902,36 @@ test("invariant 10: Build payloads are exact: extra keys, wrong types and other 
 	const planId = "p-0123456789ab";
 	const buildId = "b-0123456789ab";
 	const head = "a".repeat(40);
-	const size = { cols: 80, rows: 24 };
-	assert.deepEqual(parseBuildApprove({ planId, ...size }), { planId, ...size });
-	assert.deepEqual(parseBuildResume({ buildId, ...size }), { buildId, ...size });
+	assert.deepEqual(parseBuildApprove({ planId }), { planId });
+	assert.deepEqual(parseBuildResume({ buildId }), { buildId });
 	assert.equal(parseBuildId({ buildId }), buildId);
-	assert.deepEqual(parseBuildChanges({ buildId, note: "Rename it.", ...size }), { buildId, note: "Rename it.", ...size });
+	assert.deepEqual(parseBuildChanges({ buildId, note: "Rename it." }), { buildId, note: "Rename it." });
 	assert.deepEqual(parseBuildMerge({ buildId, head }), { buildId, head });
 	assert.deepEqual(parseBuildMerge({ buildId, head: "b".repeat(64) }), { buildId, head: "b".repeat(64) });
 	assert.equal(parseSetupCommand({ command: "npm ci" }), "npm ci");
 	assert.equal(parseSetupCommand({ command: "" }), "", "empty removes the saved command");
-	const shapes: unknown[] = [null, undefined, "x", 7, [], {}, Object.create({ planId, buildId, head, command: "x", note: "x", ...size })];
+	const shapes: unknown[] = [null, undefined, "x", 7, [], {}, Object.create({ planId, buildId, head, command: "x", note: "x" })];
 	const badIds: unknown[] = ["b-0123456789AB", "b-0123456789a", "b-0123456789abc", "../b-0123456789ab", planId, "", 7, null, ["b-0123456789ab"], "lokkit/b-0123456789ab", "/tmp/b-0123456789ab"];
-	const badSizes = [{ cols: 1, rows: 24 }, { cols: 80, rows: 501 }, { cols: "80", rows: 24 }, { cols: 80.5, rows: 24 }, { cols: 80 }];
-	assert.deepEqual(parseRevisionApprove({ buildId, planId, ...size }), { buildId, planId, ...size });
+	// The terminal's sizes are gone with it: a payload that still carries them is refused.
+	const badSizes = [{ cols: 80, rows: 24 }, { cols: 80 }, { rows: 24 }];
+	assert.deepEqual(parseRevisionApprove({ buildId, planId }), { buildId, planId });
 	// The revision is named by its id only: never a preflight, a confirmation or a session.
-	for (const bad of [{ buildId, ...size }, { planId, ...size }, { buildId, planId }, { buildId, planId: buildId, ...size }, { buildId: planId, planId, ...size },
-		{ buildId, planId, ...size, preflight: {} }, { buildId, planId, ...size, confirmed: true }, ...badSizes.map((x) => ({ buildId, planId, ...x }))]) {
+	for (const bad of [{ buildId }, { planId }, { buildId, planId: buildId }, { buildId: planId, planId },
+		{ buildId, planId, preflight: {} }, { buildId, planId, confirmed: true }, ...badSizes.map((x) => ({ buildId, planId, ...x }))]) {
 		assert.equal(parseRevisionApprove(bad), null, JSON.stringify(bad));
 	}
 
 	const cases: [string, (value: unknown) => unknown, unknown[]][] = [
 		["approve", parseBuildApprove, [
-			...shapes, { planId }, { planId: buildId, ...size }, { planId: "p-0123456789AB", ...size }, { planId: 7, ...size }, ...badSizes.map((bad) => ({ planId, ...bad })),
+			...shapes, { planId: buildId }, { planId: "p-0123456789AB" }, { planId: 7 }, ...badSizes.map((bad) => ({ planId, ...bad })),
 			// A window names a plan only: never a Build id, a CLI, a branch, a folder or a command.
-			...["buildId", "cli", "baseBranch", "worktree", "setupCommand", "confirmed"].map((extra) => ({ planId, ...size, [extra]: "x" })),
+			...["buildId", "cli", "baseBranch", "worktree", "setupCommand", "confirmed"].map((extra) => ({ planId, [extra]: "x" })),
 		]],
-		["resume", parseBuildResume, [...shapes, { buildId }, ...badIds.map((id) => ({ buildId: id, ...size })), ...badSizes.map((bad) => ({ buildId, ...bad })), { buildId, ...size, kick: "start" }, { buildId, ...size, worktree: "/x" }]],
+		["resume", parseBuildResume, [...shapes, ...badIds.map((id) => ({ buildId: id })), ...badSizes.map((bad) => ({ buildId, ...bad })), { buildId, kick: "start" }, { buildId, worktree: "/x" }]],
 		["id", parseBuildId, [...shapes, ...badIds.map((id) => ({ buildId: id })), { id: buildId }, { buildId, confirmed: true }, { buildId, project: "/x" }]],
 		["changes", parseBuildChanges, [
-			...shapes, { buildId, ...size }, { buildId, note: 7, ...size }, { buildId, note: ["x"], ...size }, { buildId, note: "x".repeat(64 * 1024 + 1), ...size },
-			...badIds.map((id) => ({ buildId: id, note: "x", ...size })), ...badSizes.map((bad) => ({ buildId, note: "x", ...bad })), { buildId, note: "x", ...size, thread: "x" },
+			...shapes, { buildId }, { buildId, note: 7 }, { buildId, note: ["x"] }, { buildId, note: "x".repeat(64 * 1024 + 1) },
+			...badIds.map((id) => ({ buildId: id, note: "x" })), ...badSizes.map((bad) => ({ buildId, note: "x", ...bad })), { buildId, note: "x", thread: "x" },
 		]],
 		["merge", parseBuildMerge, [
 			...shapes, { buildId }, ...badIds.map((id) => ({ buildId: id, head })),
@@ -1514,16 +1043,16 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 	// The window gets one function per action, and each sends exactly the keys its parser takes.
 	const preload = read("preload/preload.ts");
 	for (const call of [
-		'approveBuild: (planId: string, cols = 80, rows = 24): Promise<ApproveResult> => ipcRenderer.invoke("build:approve", { planId, cols, rows })',
-		'resumeBuild: (buildId: string, cols = 80, rows = 24): Promise<SessionResult> => ipcRenderer.invoke("build:resume", { buildId, cols, rows })',
+		'approveBuild: (planId: string): Promise<ApproveResult> => ipcRenderer.invoke("build:approve", { planId })',
+		'resumeBuild: (buildId: string): Promise<SessionResult> => ipcRenderer.invoke("build:resume", { buildId })',
 		'reviewBuild: (buildId: string): Promise<ReviewResult> => ipcRenderer.invoke("build:review", { buildId })',
-		'ipcRenderer.invoke("build:request-changes", { buildId, note, cols, rows })',
+		'ipcRenderer.invoke("build:request-changes", { buildId, note })',
 		'mergeBuild: (buildId: string, head: string): Promise<MergeResult> => ipcRenderer.invoke("build:merge", { buildId, head })',
 		'discardBuild: (buildId: string): Promise<DiscardResult> => ipcRenderer.invoke("build:discard", { buildId })',
 		'setSetupCommand: (command: string): Promise<SetupCommandResult> => ipcRenderer.invoke("setup-command:set", { command })',
-		'deliverPlanChange: (buildId: string, cols = 80, rows = 24): Promise<DeliverResult> => ipcRenderer.invoke("build:deliver-plan-change", { buildId, cols, rows })',
-		'ipcRenderer.invoke("build:approve-revision", { buildId, planId, cols, rows })',
-		'dismissPlanChange: (buildId: string, cols = 80, rows = 24): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId, cols, rows })',
+		'deliverPlanChange: (buildId: string): Promise<DeliverResult> => ipcRenderer.invoke("build:deliver-plan-change", { buildId })',
+		'ipcRenderer.invoke("build:approve-revision", { buildId, planId })',
+		'dismissPlanChange: (buildId: string): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId })',
 		'initDocs: (): Promise<DocsInitResult> => ipcRenderer.invoke("docs:init")',
 		'getMcpServers: (): Promise<McpServersResult> => ipcRenderer.invoke("mcp-servers:get")',
 		'setMcpAllowlist: (names: string[]): Promise<McpAllowlistResult> => ipcRenderer.invoke("mcp-servers:set", { names })',
@@ -1534,40 +1063,6 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 	assert.equal(main.split("userMcpServers(").length, 2, "main reads the definitions in that handler only");
 	assert.ok(main.includes('{ label: "MCP Servers…", click: toFocused({ type: "mcp-servers" }) }'));
 	assert.ok(main.includes('{ label: "Build Setup Command…", click: toFocused({ type: "setup-command" }) }'));
-});
-
-test("invariants 2 and 3, M6P1: every Claude launch denies writes to <HOME>/.npm/_logs, which Claude Code allows on its own", () => {
-	const env = { PATH: "/usr/bin", HOME: "/Users/other" };
-	const logs = "/Users/other/.npm/_logs";
-	for (const form of FORMS) {
-		for (const mode of ["discuss", "plan"] as const) {
-			assert.deepEqual(claudeFilesystem(buildLaunch(input("claude", mode, form, { env })).args), { denyWrite: [REPO, logs] }, `${mode} ${form}`);
-			assert.deepEqual(claudeFilesystem(buildLaunch(input("claude", mode, form, { env, scratch: SCRATCH })).args), { allowWrite: [SCRATCH], denyWrite: [REPO, logs] }, `${mode} ${form} with scratch`);
-		}
-		const build = claudeFilesystem(buildLaunch(buildInput("claude", form, { env })).args);
-		assert.deepEqual(build.allowWrite, [WORKTREE]);
-		assert.equal(build.denyWrite.at(-1), logs, `build ${form}`);
-	}
-	// No HOME in the launch env: the user's home folder from the OS.
-	assert.deepEqual(claudeFilesystem(buildLaunch(input("claude", "discuss", "start", { env: { PATH: "/usr/bin" } })).args).denyWrite, [REPO, join(homedir(), ".npm", "_logs")]);
-	// The path is a plain absolute path, or the launch is refused.
-	for (const HOME of ["/Users/a*b", "/Users/{x}", "relative"]) {
-		assert.throws(() => buildLaunch(input("claude", "plan", "start", { env: { PATH: "/usr/bin", HOME } })), /HOME must be an absolute path/, HOME);
-	}
-});
-
-test("M6P1: Codex's launch is unchanged: its args don't depend on HOME and name no npm folder", () => {
-	for (const { mode, form } of every().filter(({ cli }) => cli === "codex")) {
-		const a = buildLaunch(input("codex", mode, form)).args;
-		const b = buildLaunch(input("codex", mode, form, { env: { PATH: "/usr/bin", HOME: "/Users/other" } })).args;
-		assert.deepEqual(b, a, `${mode} ${form}`);
-		assert.ok(!a.join("\n").includes(".npm"));
-	}
-	for (const form of FORMS) {
-		const a = buildLaunch(buildInput("codex", form)).args;
-		assert.deepEqual(buildLaunch(buildInput("codex", form, { env: { PATH: "/usr/bin", HOME: "/Users/other" } })).args, a);
-		assert.ok(!a.join("\n").includes(".npm"));
-	}
 });
 
 test("the cap: buildCap counts active Builds and starts under way, and main's projectState sends its reason", () => {

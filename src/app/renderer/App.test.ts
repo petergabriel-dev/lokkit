@@ -11,15 +11,15 @@ test("a waiting proposal is delivered once, with no click, and its planner's ses
 	assert.ok(app.includes('if (build.status === "active" && build.planChange && !build.planChange.delivered && !build.planChange.error) void deliverPlanChange(build, false);'));
 	assert.ok(app.includes("const once = `${build.id}:${change?.at}`;"));
 	assert.ok(app.includes("if (!change || busyBuilds.current.has(build.id) || (!retry && deliveries.current.has(once))) return;"), "once per proposal, and not while a request is in flight");
-	assert.ok(app.includes("window.lokkit.deliverPlanChange(build.id, cols, rows)"), "with the terminal's size");
-	assert.ok(app.includes("else addSession(session, false);"));
+	assert.ok(app.includes("window.lokkit.deliverPlanChange(build.id)"));
+	assert.ok(app.includes("else addSession(session, false, true);"), "a planner opened elsewhere shows its earlier messages");
 	assert.ok(app.includes("onRedeliver: () => deliverPlanChange(build, true)"), "Send to planner again is the only retry");
 });
 
 test("the plan-change buttons, Read revision, docs setup and MCP servers reach their actions", () => {
 	for (const call of [
-		"window.lokkit.approveRevision(build.id, planId, cols, rows)",
-		"window.lokkit.dismissPlanChange(build.id, cols, rows)",
+		"window.lokkit.approveRevision(build.id, planId)",
+		"window.lokkit.dismissPlanChange(build.id)",
 		"window.lokkit.initDocs()",
 		'case "docs-init": return void initDocs();',
 		'case "mcp-servers": return current.current.project ? void openMcpServers() : setError("Open a project first, then choose its MCP servers.");',
@@ -29,8 +29,21 @@ test("the plan-change buttons, Read revision, docs setup and MCP servers reach t
 	]) assert.ok(app.includes(call), call);
 });
 
-test("keys typed while a session restarts go to main, which holds them for the new process (row 47)", () => {
-	assert.ok(panel.includes('if (!id || (status !== "running" && status !== "switching")) return;'));
+test("M7: each panel is a Transcript over a Composer, fed by its session's own events, and keeps them while hidden", () => {
+	assert.ok(!/xterm|terminalSize|onData|screenReader/.test(panel + app), "no terminal left in the panel or the app");
+	assert.ok(panel.includes("<Transcript rows={rows}") && panel.includes("<Composer agent={label}"));
+	// Activating a panel focuses its Composer; inactive panels are hidden, not unmounted.
+	assert.ok(panel.includes("if (active) composer.current?.focus();"));
+	assert.ok(panel.includes("hidden={!active}"));
+	// One subscription for the page; events for a dropped session are discarded, the rest kept by id.
+	assert.ok(app.includes("window.lokkit.onEvent((id, event) => events.current(id, event))"));
+	assert.ok(app.includes("if (dropped.current.has(id)) return;"));
+	assert.ok(app.includes("applyChatEvent(all[id] ?? EMPTY_CHAT, event)"));
+	// The exit line is a notice row; Session → Stop stops only a running session's turn.
+	assert.ok(app.includes('`Session ended (exit ${exitCode})`'));
+	assert.ok(app.includes('case "stop": {'));
+	const main = read("../main/main.ts");
+	assert.ok(main.includes('{ label: "Stop", accelerator: "CmdOrCtrl+.", click: toFocused({ type: "stop" }) }'));
 });
 
 /** The body of the first app.css rule whose selector list is exactly `selector`. */
@@ -71,11 +84,10 @@ test("a thread row gives up width in order: date and state first, then a title, 
 	assert.doesNotMatch(read("./app.css"), /flex-shrink/, "no shrink weights decide the order");
 });
 
-test("both panel errors break long paths after a slash, as React text, and the terminal keeps a 4.5 contrast floor", () => {
+test("both panel errors break long paths after a slash, as React text", () => {
 	assert.ok(panel.includes("{i < parts.length - 1 && <>/<wbr /></>}"), "PathText puts a <wbr /> after each slash");
 	assert.ok(panel.includes('<p className="panel-error" role="alert">{session.error && <PathText text={session.error} />}</p>'), "the session's error");
 	assert.ok(panel.includes('<p className="error" role="alert"><PathText text={error} /></p>'), "PastThreadPanel's error");
-	assert.ok(panel.includes("minimumContrastRatio: 4.5,"));
 });
 
 test("row 66: the Build agent's proposal shows only while its revision waits", () => {

@@ -50,7 +50,7 @@ export class BuildActions {
 	 * that still holds afterwards. An agent's request_build, or a branch switch in a terminal, while
 	 * the dialog is open can't change what the user agreed to.
 	 */
-	approve(owner: number, project: string, { planId, cols, rows }: { planId: string; cols: number; rows: number }): Promise<ApproveResult> {
+	approve(owner: number, project: string, { planId }: { planId: string }): Promise<ApproveResult> {
 		return answer<ApproveResult>(async () => {
 			const { builds, sessions, confirm } = this.#o;
 			const shown = await builds.preflight(project, planId);
@@ -65,16 +65,16 @@ export class BuildActions {
 			// The id the confirmation's worktree path was made from.
 			const started = await builds.start(project, planId, a.build);
 			if (!started.ok) return started;
-			const session = await sessions.startBuild(owner, project, this.#target(project, started.build.id).target, "start", cols, rows);
+			const session = await sessions.startBuild(owner, project, this.#target(project, started.build.id).target, "start");
 			return { ok: true, build: started.build.id, session };
 		});
 	}
 
 	/** Opens a paused Build's session again. No confirmation: the user approved this Build, and it gets nothing more. */
-	resume(owner: number, project: string, { buildId, cols, rows }: { buildId: string; cols: number; rows: number }): Promise<SessionResult> {
+	resume(owner: number, project: string, { buildId }: { buildId: string }): Promise<SessionResult> {
 		return answer<SessionResult>(() => {
 			const { build, target } = this.#target(project, buildId);
-			return this.#o.sessions.resumeBuild(owner, project, target, build.pendingChange ? "changes" : "resume", cols, rows);
+			return this.#o.sessions.resumeBuild(owner, project, target, build.pendingChange ? "changes" : "resume");
 		});
 	}
 
@@ -83,11 +83,11 @@ export class BuildActions {
 	}
 
 	/** Stores the user's note, then ends the Build's running session and relaunches it to make the changes. */
-	requestChanges(owner: number, project: string, { buildId, note, cols, rows }: { buildId: string; note: string; cols: number; rows: number }): Promise<ChangesResult> {
+	requestChanges(owner: number, project: string, { buildId, note }: { buildId: string; note: string }): Promise<ChangesResult> {
 		return answer<ChangesResult>(async () => {
 			const marked = await this.#o.builds.requestChanges(project, buildId, note);
 			if (!marked.ok) return marked;
-			return { ok: true, session: await this.#o.sessions.requestChanges(owner, project, this.#target(project, buildId).target, cols, rows) };
+			return { ok: true, session: await this.#o.sessions.requestChanges(owner, project, this.#target(project, buildId).target) };
 		});
 	}
 
@@ -128,7 +128,7 @@ export class BuildActions {
 	 * changes (ADR-0002's amendment). Once per proposal; again only after a failed delivery, on the
 	 * user's retry. A failure is recorded on the change.
 	 */
-	deliverPlanChange(owner: number, project: string, { buildId, cols, rows }: { buildId: string; cols: number; rows: number }): Promise<DeliverResult> {
+	deliverPlanChange(owner: number, project: string, { buildId }: { buildId: string }): Promise<DeliverResult> {
 		return answer<DeliverResult>(async () => {
 			const { store, builds, sessions } = this.#o;
 			const build = this.#build(project, buildId);
@@ -141,7 +141,7 @@ export class BuildActions {
 			const marked = builds.planChangeDelivered(project, build.id);
 			if (!marked.ok) return marked;
 			const session = thread
-				? await sessions.openPlanner(owner, project, thread, cols, rows)
+				? await sessions.openPlanner(owner, project, thread)
 				: { ok: false as const, error: "Lokkit has no saved thread for the planner that wrote this plan." };
 			if (!session.ok) builds.planChangeDelivered(project, build.id, oneLine(session.error));
 			return { ok: true, session };
@@ -153,7 +153,7 @@ export class BuildActions {
 	 * happens only if the preflight reads the same afterwards. The Build's session ends, the Build
 	 * switches to the revision, and its session resumes on it.
 	 */
-	approveRevision(owner: number, project: string, { buildId, planId, cols, rows }: { buildId: string; planId: string; cols: number; rows: number }): Promise<RevisionResult> {
+	approveRevision(owner: number, project: string, { buildId, planId }: { buildId: string; planId: string }): Promise<RevisionResult> {
 		return answer<RevisionResult>(async () => {
 			const { builds, sessions, confirm } = this.#o;
 			const shown = builds.revisionPreflight(project, buildId, planId);
@@ -167,7 +167,7 @@ export class BuildActions {
 			// Checked again inside, in the Build's queue, against what the user saw.
 			const switched = await builds.switchPlan(project, buildId, planId, shown.preflight);
 			if (!switched.ok) return switched;
-			return { ok: true, session: await sessions.resumeBuild(owner, project, this.#target(project, buildId).target, "resume", cols, rows) };
+			return { ok: true, session: await sessions.resumeBuild(owner, project, this.#target(project, buildId).target, "resume") };
 		});
 	}
 
@@ -176,14 +176,14 @@ export class BuildActions {
 	 * wait for the user's decision, so its session ends and resumes with the dismissed kick, as
 	 * approval resumes it (MF6, roadmap row 61).
 	 */
-	dismissPlanChange(owner: number, project: string, { buildId, cols, rows }: { buildId: string; cols: number; rows: number }): Promise<DismissResult> {
+	dismissPlanChange(owner: number, project: string, { buildId }: { buildId: string }): Promise<DismissResult> {
 		return answer<DismissResult>(async () => {
 			const { builds, sessions } = this.#o;
 			const dismissed = await builds.dismissPlanChange(project, buildId);
 			if (!dismissed.ok) return dismissed;
 			// One writer per worktree (invariant 5): the waiting agent is gone before the new one starts.
 			await sessions.endBuild(this.#build(project, buildId).thread);
-			return { ok: true, session: await sessions.resumeBuild(owner, project, this.#target(project, buildId).target, "dismissed", cols, rows) };
+			return { ok: true, session: await sessions.resumeBuild(owner, project, this.#target(project, buildId).target, "dismissed") };
 		});
 	}
 

@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { render } from "./render.ts";
 import type { ChatEvent } from "../main/policy.ts";
-import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, MAX_ROWS } from "./chat.ts";
+import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, MAX_ROWS, withHistory } from "./chat.ts";
 
 const { AgentText, Composer, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, questionAnswers, Transcript } = await import("./Chat.tsx");
 const noop = () => {};
@@ -36,6 +36,25 @@ test("the reducer keeps at most 2,000 rows and counts the hidden ones", () => {
 	assert.equal(chat.rows.length, MAX_ROWS);
 	assert.equal(chat.hidden, 5);
 	assert.equal(chat.rows[0]!.id, "u5");
+});
+
+test("a resumed thread's history goes above its live rows, each row once, within the row limit", () => {
+	const past = chatFrom([
+		{ type: "user", id: "h1", text: "Earlier question" },
+		{ type: "text", id: "a1", text: "Earlier answer" },
+		{ type: "user", id: "h2", text: "Continue the Build. Call Lokkit's get_build tool first." },
+	]);
+	// Lokkit's first message arrived live under another id, and so did the agent's reply a1.
+	const now = chatFrom([
+		{ type: "user", id: "user-1", text: "Continue the Build. Call Lokkit's get_build tool first." },
+		{ type: "text", id: "a1", text: "Earlier answer" },
+	]);
+	const merged = withHistory(past, now);
+	assert.deepEqual(merged.rows.map((r) => `${r.kind}:${r.id}`), ["user:h1", "user:user-1", "agent:a1"]);
+	assert.equal(merged.hidden, 0);
+	const many = chatFrom(Array.from({ length: MAX_ROWS }, (_, i): ChatEvent => ({ type: "notice", id: `n${i}`, level: "info", text: String(i) })));
+	const capped = withHistory(many, now);
+	assert.deepEqual([capped.rows.length, capped.hidden, capped.rows.at(-1)!.id], [MAX_ROWS, 2, "a1"]);
 });
 
 test("a question row is updated by id and marked answered", () => {

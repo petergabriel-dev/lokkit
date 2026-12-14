@@ -88,7 +88,7 @@ test("invariant 2: the driver starts the user's claude itself, under the data-fo
 	assert.equal(session.pid, undefined);
 	const env = { PATH: "/usr/bin", LOKKIT_SESSION: INPUT.session };
 	fake.options.spawnClaudeCodeProcess({ command: "/usr/local/bin/claude", args: ["--output-format", "stream-json"], cwd: INPUT.cwd, env });
-	assert.deepEqual(spawned, [{ command: SANDBOX_EXEC, args: ["-p", sandboxProfile([DATA]), "/usr/local/bin/claude", "--output-format", "stream-json"], options: { cwd: INPUT.cwd, env, stdio: ["pipe", "pipe", "pipe"], signal: undefined } }]);
+	assert.deepEqual(spawned, [{ command: SANDBOX_EXEC, args: ["-p", sandboxProfile([DATA]), "/usr/local/bin/claude", "--output-format", "stream-json"], options: { cwd: INPUT.cwd, env, stdio: ["pipe", "pipe", "pipe"], signal: undefined, detached: true } }]);
 	assert.equal(session.pid, 4242);
 	assert.deepEqual(fake.options.disallowedTools, [`Edit(/${DATA}/**)`]);
 	assert.equal(fake.options.includePartialMessages, true);

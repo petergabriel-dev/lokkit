@@ -30,13 +30,13 @@ interface Props {
 	onNew(): void;
 }
 
-const SUFFIX: Record<SessionStatus, string> = { starting: "starting…", running: "", switching: "", exited: "ended", error: "failed" };
+const SUFFIX: Record<SessionStatus, string> = { starting: "starting…", idle: "", working: "", waiting: "", switching: "", exited: "ended", error: "failed" };
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** The words after a row's label. A Build row says what it waits for; one with no running session is paused. */
 function statusOf(thread: ThreadRow): string {
 	if (!thread.build) return thread.live ? SUFFIX[thread.live] : "ended";
-	const running = thread.live === "starting" || thread.live === "running" || thread.live === "switching";
+	const running = thread.live !== undefined && thread.live !== "exited" && thread.live !== "error";
 	return buildState(thread.build, running) || (thread.live ? SUFFIX[thread.live] : "");
 }
 

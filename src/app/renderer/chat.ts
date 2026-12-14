@@ -52,6 +52,20 @@ export function chatFrom(events: readonly ChatEvent[], start: ChatState = EMPTY_
 	return events.reduce(applyChatEvent, start);
 }
 
+/**
+ * A resumed thread's earlier rows, from the main process's history, before the rows that arrived
+ * live while it was read. A row in both shows once: the same kind and id, or a user message with the
+ * same text (Lokkit's first message to a resumed session can be in both, under different ids).
+ */
+export function withHistory(past: ChatState, now: ChatState): ChatState {
+	const ids = new Set(now.rows.map((r) => `${r.kind}:${r.id}`));
+	const said = new Set(now.rows.flatMap((r) => (r.kind === "user" ? [r.text] : [])));
+	const earlier = past.rows.filter((r) => !ids.has(`${r.kind}:${r.id}`) && !(r.kind === "user" && said.has(r.text)));
+	const rows = [...earlier, ...now.rows];
+	const over = Math.max(0, rows.length - MAX_ROWS);
+	return { rows: rows.slice(over), hidden: past.hidden + now.hidden + over };
+}
+
 /** Marks a question row answered, so its card shows the answers and takes no more. */
 export function answerQuestion(state: ChatState, id: string, answers: Record<string, string>): ChatState {
 	const at = find(state.rows, "question", id);

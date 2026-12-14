@@ -4,7 +4,7 @@
 // navigate or open windows, and gets no permissions. Every IPC message is checked: it must come from
 // the app's own page, carry a valid payload, and touch only its own window's sessions (invariant 10).
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import inspector from "node:inspector";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -15,11 +15,11 @@ import planTemplate from "../prompts/plan-template.md?raw";
 import planBase from "../prompts/plan.md?raw";
 import {
 	buildCap, checkProject, combinedPrompt, loginShell, CONFIRM_BUTTON, confirmOptions, EMPTY_PROJECT_STATE, isAllowedNavigation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseRevisionApprove,
-	parseBuildResume, parseInput, parsePlanId, parseRename, parseResize, parseSessionId, parseMcpAllowlist, parseSetupCommand, parseStartRequest, mcpServerViews, planPrompt, readSkills, windowOptions, worktreesRoot,
+	parseAnswer, parseBuildResume, parsePlanId, parseRename, parseSend, parseSessionId, parseMcpAllowlist, parseSetupCommand, parseStartRequest, mcpServerViews, planPrompt, readSkills, windowOptions, worktreesRoot,
 	type Skills,
 	type ApproveResult, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DocsInitResult, type DiffResult, type DiscardResult, type DismissResult, type MenuCommand, type MergeResult, type OpenProjectResult,
 	type PlanChangeResult, type PlanResult, type ProjectInfo, type ProjectStateView, type ReviewResult, type RevisionResult, type SessionResult, type SetupCommandResult, type McpAllowlistResult, type McpServersResult, type StartMode as Mode,
-	type StoreResult, type ThreadResult,
+	type ChatEvent, type StoreResult, type ThreadResult,
 } from "./policy.ts";
 import { BuildActions } from "./actions.ts";
 import { Builds } from "./builds.ts";
@@ -51,6 +51,9 @@ const SKILLS: Skills = (() => {
 	}
 })();
 const USER_DATA = app.getPath("userData");
+// The one folder no agent can write (invariant 2, ADR-0022). Seatbelt matches real paths, so it's resolved.
+mkdirSync(USER_DATA, { recursive: true, mode: 0o700 });
+const DATA_DIR = realpathSync(USER_DATA);
 // Lokkit's only listener: a Unix socket in a 0700 folder (invariant 7).
 const SOCKET = join(USER_DATA, "run", "mcp.sock");
 // Build worktrees live outside app data and outside every project (ADR-0004).
@@ -92,8 +95,8 @@ const sessions = new Sessions({
 	prompts: { discuss: discussPrompt, plan: PLAN_PROMPT, combined: combinedPrompt(discussPrompt, PLAN_PROMPT), build: buildPrompt },
 	env: process.env,
 	events: {
-		data: (owner, id, data) => send(owner, "session:data", { id, data }),
-		exit: (owner, id, exitCode, signal) => send(owner, "session:exit", { id, exitCode, signal }),
+		event: (owner, id, event) => send(owner, "session:event", { id, event }),
+		exit: (owner, id, exitCode) => send(owner, "session:exit", { id, exitCode }),
 		thread: (_owner, project, thread) => {
 			try {
 				store.upsertThread(project, thread);
@@ -106,7 +109,7 @@ const sessions = new Sessions({
 		buildEnded: (_owner, project) => pushState(project),
 		// Likewise when its process starts, so it reads "Building", not "Paused", straight away (row 64).
 		buildStarted: (_owner, project) => pushState(project),
-		// The process exited on its own, not by close, Stop, a switch or quit: "stopped", if the Build now reads paused.
+		// The process exited on its own, not by close or quit: "stopped", if the Build now reads paused.
 		buildStopped: (_owner, project, build) => notifyBuild(project, build, "stopped"),
 		// The user answered a Build that was waiting for them. The store writes only if a marker was set.
 		buildInput: (_owner, project, build) => void builds.userReplied(project, build),
@@ -114,6 +117,7 @@ const sessions = new Sessions({
 		scratchFailed: (_owner, _project, _thread, error) => console.error(`lokkit: couldn't remove a scratch worktree: ${error}`),
 	},
 	mcp: { command: process.execPath, args: [RELAY], socket: SOCKET },
+	dataDir: DATA_DIR,
 	pluginDir: PLUGIN_DIR,
 	skills: SKILLS,
 	worktrees: { root: WORKTREES },
@@ -222,7 +226,6 @@ function errorText(error: unknown): string {
 const channel = new Channel<TokenSession>({
 	session: (token) => sessions.byToken(token),
 	call: (session, tool, args) => callTool(store, session, tool, args, builds, scratches),
-	thread: (session, id) => sessions.codexThread(session.id, id),
 });
 
 function bindProject(state: WindowState, project: ProjectInfo): void {
@@ -243,12 +246,11 @@ function createWindow(project: ProjectInfo | null = null): void {
 	// Keep the title main sets, not the page's <title>.
 	win.on("page-title-updated", (event) => event.preventDefault());
 	win.once("ready-to-show", () => win.show());
-	// A reload or a crashed renderer loses its terminals, so their sessions end. The project stays.
+	// A reload or a crashed renderer loses its chats, so their sessions end. The project stays.
 	win.webContents.on("did-start-navigation", (event) => {
 		if (event.isMainFrame && !event.isSameDocument) void sessions.closeOwner(state.id, { final: false });
 	});
 	win.webContents.on("render-process-gone", () => void sessions.closeOwner(state.id, { final: false }));
-	win.webContents.on("did-finish-load", () => send(state.id, "app:accessibility", app.accessibilitySupportEnabled));
 	win.on("closed", () => {
 		windows.delete(state.id);
 		void sessions.closeOwner(state.id, { final: true });
@@ -288,7 +290,7 @@ async function openProject(state: WindowState): Promise<OpenProjectResult> {
 }
 
 // Every action has a menu path with an accelerator, so the keyboard can always leave a focused
-// terminal. Commands go to the focused window, whose renderer acts on its own sessions.
+// field. Commands go to the focused window, whose renderer acts on its own sessions.
 function setAppMenu(): void {
 	const toFocused = (command: MenuCommand) => () => {
 		const win = BrowserWindow.getFocusedWindow();
@@ -325,6 +327,8 @@ function setAppMenu(): void {
 			label: "Session",
 			submenu: [
 				{ label: "Switch to Plan", accelerator: "Shift+CmdOrCtrl+P", click: toFocused({ type: "switch-to-plan" }) },
+				// Stops the agent's current turn; the session carries on (Composer spec).
+				{ label: "Stop", accelerator: "CmdOrCtrl+.", click: toFocused({ type: "stop" }) },
 				// ⌘W closes the active session, as tabs do in Terminal; Ctrl-F2 doesn't reach the menu bar in Lokkit (live check AP7).
 				{ label: "Close Session", accelerator: "CmdOrCtrl+W", click: toFocused({ type: "close-session" }) },
 				{ type: "separator" },
@@ -423,9 +427,9 @@ function registerIpc(): void {
 
 	ipcMain.handle("session:switch-to-plan", (event, payload: unknown) => guard<SessionResult>((error) => ({ ok: false, error }), () => {
 		const state = senderWindow(event);
-		const request = parseResize(payload);
-		if (!state || !request) return { ok: false, error: REFUSED };
-		return sessions.switchToPlan(state.id, request.id, request.cols, request.rows);
+		const id = parseSessionId(payload);
+		if (!state || !id) return { ok: false, error: REFUSED };
+		return sessions.switchToPlan(state.id, id);
 	}));
 
 	ipcMain.handle("session:close", (event, payload: unknown) => guard<boolean>(() => false, () => {
@@ -434,17 +438,30 @@ function registerIpc(): void {
 		return state && id ? sessions.close(state.id, id) : false;
 	}));
 
-	ipcMain.on("session:write", (event, payload: unknown) => {
+	// The chat view (ADR-0021): a session belongs to its window, and every payload has exact keys.
+	ipcMain.handle("session:send", (event, payload: unknown) => guard<boolean>(() => false, () => {
 		const state = senderWindow(event);
-		const input = parseInput(payload);
-		if (state && input) sessions.write(state.id, input.id, input.data);
+		const request = parseSend(payload);
+		return state && request ? sessions.send(state.id, request.id, request.text) : false;
+	}));
+
+	ipcMain.on("session:stop", (event, payload: unknown) => {
+		const state = senderWindow(event);
+		const id = parseSessionId(payload);
+		if (state && id) sessions.stop(state.id, id);
 	});
 
-	ipcMain.on("session:resize", (event, payload: unknown) => {
+	ipcMain.handle("session:answer", (event, payload: unknown) => guard<boolean>(() => false, () => {
 		const state = senderWindow(event);
-		const size = parseResize(payload);
-		if (state && size) sessions.resize(state.id, size.id, size.cols, size.rows);
-	});
+		const request = parseAnswer(payload);
+		return state && request ? sessions.answer(state.id, request.id, request.questionId, request.answers) : false;
+	}));
+
+	ipcMain.handle("session:history", (event, payload: unknown) => guard<ChatEvent[] | null>(() => null, () => {
+		const state = senderWindow(event);
+		const id = parseSessionId(payload);
+		return state && id ? sessions.history(state.id, id) : null;
+	}));
 
 	ipcMain.on("menu:new-session", (event) => {
 		const state = senderWindow(event);
@@ -511,7 +528,8 @@ function registerIpc(): void {
 
 	ipcMain.handle("thread:resume", (event, payload: unknown) => guard<SessionResult>((error) => ({ ok: false, error }), () => {
 		const state = senderWindow(event);
-		const request = parseResize(payload);
+		const id = parseSessionId(payload);
+		const request = id === null ? null : { id };
 		if (!state || !request) return { ok: false, error: REFUSED };
 		if (!state.project) return { ok: false, error: "Open a project first." };
 		let thread;
@@ -524,9 +542,9 @@ function registerIpc(): void {
 		// A Build's thread opens through its Build, in its worktree, never as a Discuss or Plan session.
 		if (thread.mode === "build") {
 			if (thread.build === undefined) return { ok: false, error: "That thread has no Build." };
-			return actions.resume(state.id, state.project.path, { buildId: thread.build, cols: request.cols, rows: request.rows });
+			return actions.resume(state.id, state.project.path, { buildId: thread.build });
 		}
-		return sessions.resume(state.id, state.project.path, thread, request.cols, request.rows);
+		return sessions.resume(state.id, state.project.path, thread);
 	}));
 
 	// Builds: always the sender window's own project, and only its Builds. `actions` asks the user in
@@ -668,10 +686,6 @@ function start(): void {
 
 	// Focusing any Lokkit window clears the badge.
 	app.on("browser-window-focus", () => notifier.focus());
-
-	app.on("accessibility-support-changed", (_event, enabled) => {
-		for (const id of windows.keys()) send(id, "app:accessibility", enabled);
-	});
 
 	app.on("window-all-closed", () => {
 		if (process.platform !== "darwin") app.quit();

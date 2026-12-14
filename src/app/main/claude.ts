@@ -9,8 +9,10 @@ import { chatEvent, claudeOptions, wrapCommand, type AgentInput, type ChatEvent 
 
 /** What Lokkit holds of a running agent, Claude's or Codex's. */
 export interface DriverSession {
-	/** The agent process's pid, once started. */
+	/** The agent process's pid, once started. It leads its own process group, so close can end what it started. */
 	readonly pid: number | undefined;
+	/** The process's exit code once it has exited, or null (killed by a signal, or still running). */
+	readonly exitCode: number | null;
 	/** Sends a message now, or after the current turn ends. */
 	send(text: string): void;
 	/** Interrupts the current turn; messages sent meanwhile still go after it. */
@@ -49,7 +51,7 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 	const spawnChild = deps.spawn ?? spawn;
 	const spawnClaudeCodeProcess = (opts: SpawnOptions) => {
 		const wrapped = wrapCommand(profile, opts.command, opts.args);
-		child = spawnChild(wrapped.command, wrapped.args, { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"], signal: opts.signal });
+		child = spawnChild(wrapped.command, wrapped.args, { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"], signal: opts.signal, detached: true });
 		const started = child;
 		childExit = new Promise((resolve) => {
 			started.once("exit", () => resolve());
@@ -148,6 +150,9 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 	return {
 		get pid() {
 			return child?.pid;
+		},
+		get exitCode() {
+			return child?.exitCode ?? null;
 		},
 		send(text) {
 			if (ended) return;
