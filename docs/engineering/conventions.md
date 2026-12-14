@@ -1,6 +1,6 @@
 ## Conventions
 
-Verified from the code on 2026-12-11: the docs module and CLI (M1), the Electron app (M2), the MCP relay, store and tools (M3), and Builds (M4a). The M0 spike (`spike/m0/`) came first: it's plain `.mjs` with two-space indents and isn't held to this page.
+Verified from the code on 2026-12-11: the docs module and CLI (M1), the Electron app (M2), the MCP relay, store and tools (M3), and Builds (M4a). The chat view, drivers and sign-in parts verified on 2026-12-14 (M7). The M0 spike (`spike/m0/`) came first: it's plain `.mjs` with two-space indents and isn't held to this page.
 
 ### Language and runtime
 
@@ -19,7 +19,7 @@ Verified from the code on 2026-12-11: the docs module and CLI (M1), the Electron
   - They never import code from `src/app/`. `src/app/` may import them: the main process uses `src/docs/docs.ts` and `src/mcp/tools.ts`.
 - **`src/app/`, the Electron app:**
   - electron-vite builds it: `npm start` bundles the main process, preload and renderer into `out/`, then starts Electron ([dev-workflow](dev-workflow.md)).
-  - Its dependencies are pinned to exact versions in `package.json`: `electron` 45.6.2, `react` and `react-dom` 19.3.1, `@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0 and `node-pty` 1.1.0. The build-only ones are too: `electron-vite` 6.0.0, `vite` 8.4.2, `@types/react` 19.3.3 and `@types/react-dom` 19.3.0.
+  - Its dependencies are pinned to exact versions in `package.json`: `electron` 45.6.2, `react` and `react-dom` 19.3.1, and since M7 `@anthropic-ai/claude-agent-sdk` 0.3.346, `react-markdown` 10.1.0 and `remark-gfm` 4.0.1. xterm.js and `node-pty` went in M7. The build-only ones are too: `electron-vite` 6.0.0, `vite` 8.4.2, `@types/react` 19.3.3 and `@types/react-dom` 19.3.0.
 - `typescript` and `@types/node` serve both, for `npm run typecheck`.
 
 ### Layout
@@ -29,21 +29,23 @@ Verified from the code on 2026-12-11: the docs module and CLI (M1), the Electron
 - `src/cli/lokkit.ts`: the CLI, a thin layer over `docs.ts`.
 - `src/app/main/`:
   - `main.ts`: the Electron wiring: windows, the application menu, IPC handlers, native dialogs, opening projects and quitting.
-  - `policy.ts`: every launch flag, prompt choice, IPC payload parser, confirmation text, window setting and the CSP. It imports only `node:fs`, `node:os` and `node:path`: no Electron and no child processes. `policy.test.ts` tests it, and names the invariant each test guards.
-  - `sessions.ts`: starts, switches, resumes and ends agent sessions in `node-pty`, and holds each running process's relay token. It imports no Electron, so its tests run it under plain Node.
+  - `policy.ts`: every launch option (`claudeOptions`, `codexLaunch`, the sandbox rule), prompt choice, IPC payload parser, chat-event cap (`chatEvent`), confirmation text, window setting and the CSP. It imports only `node:fs`, `node:os` and `node:path`: no Electron, no SDK and no child processes. `policy.test.ts` tests it, and names the invariant each test guards.
+  - `sessions.ts`: starts, switches, resumes and ends agent sessions through the drivers, and holds each running process's relay token. It imports no Electron, so its tests run it under plain Node with fake drivers.
+  - `claude.ts`: the Claude Code driver, the only file that imports `@anthropic-ai/claude-agent-sdk` (M7).
+  - `codex.ts`: the Codex driver, the only `codex app-server` client: newline-delimited JSON-RPC over stdio (M7).
+  - `auth.ts`: each CLI's sign-in status and login command (M7).
   - `channel.ts`: the Unix-socket server the relays call (M3). It parses each request line and hands it to a handler; it knows nothing of plans.
-  - `tools.ts`: the seventeen tools' handlers. Each acts for the session the token names, and checks its arguments' exact keys. The Build tools act only for the Build whose session calls them.
+  - `tools.ts`: the sixteen tools' handlers. Each acts for the session the token names, and checks its arguments' exact keys. The Build tools act only for the Build whose session calls them.
   - `store.ts`: the only writer of Lokkit's state: projects, threads, plans, notes, Builds, the setup command and the MCP allowlist, with every limit.
   - `git.ts`: the only code that runs git (M4a).
   - `builds.ts`: a Build's life: start, the done signals and their commits, review, merge and discard (M4a).
   - `actions.ts`: the user's Build actions, each in its order: read, confirm, read again, act (M4a); since M4b also a revision's approval, the plan change's delivery and dismissal, and docs setup; since M5 the MCP allowlist.
-  - `scratch.ts`: scratch worktrees for Discuss and Plan: prepare in staging, move into place, remove, and sweep leftovers (M4b). It has no Electron import and keeps its state in memory.
   - `plans.ts`: pure functions on plan text: `checkPlan`, `planTitle`, `parsePlanTasks`, `validatePlanDocsTags` and `diffPlans`.
   - Only `main.ts` imports Electron; the other modules run under plain Node.
 - `src/mcp/`: the relay (M3). `server.ts` speaks MCP on stdio and forwards calls to the socket; `tools.ts` holds the tool definitions the relay lists. Neither imports `src/app/`.
 - `src/app/preload/preload.ts`: the typed `window.lokkit` API. It's built as CommonJS ([traps](traps.md)).
-- `src/app/renderer/`: the React UI. `tokens.css` holds every colour value.
-- `src/app/plugin/`: Lokkit's Claude Code plugin, holding the 23 skills (M5). `main.ts` passes it to Claude Code as `--plugin-dir`, and the prompts index it for Codex. It runs from source until M6, which must ship it unpacked.
+- `src/app/renderer/`: the React UI. `tokens.css` holds every colour value. `chat.ts` reduces chat events into rows, and `Chat.tsx` holds the Transcript, Composer and QuestionCard (M7).
+- `src/app/plugin/`: Lokkit's Claude Code plugin, holding the 23 skills (M5). `claudeOptions` passes it to Claude Code in the SDK's `plugins` option, and the prompts index it for Codex. The packaged app ships it unpacked (M6).
 - `src/app/prompts/`: the Discuss, Plan and Build prompts. `main.ts` bundles them at build time (`?raw` imports); they're never read from disk at run time.
 - `scripts/`: dev-only scripts, run by hand. They aren't shipped and aren't type-checked.
 - Nothing in `src/docs/` starts processes, opens network connections or runs git.
@@ -59,48 +61,51 @@ Verified from the code on 2026-12-11: the docs module and CLI (M1), the Electron
 - **A Build's folder is derived, not trusted.** Before Lokkit runs git in a worktree, starts a session there or removes it, `checkWorktree` must accept the path and it must equal `<worktrees root>/<project key>/<build id>` for that Build ([invariant 3](invariants.md)).
 - **One piece of work at a time per Build:** signals, review, merge and discard for one Build queue behind each other (`#serial` in `builds.ts`). Since M4b so do a plan change's proposal, dismissal and switch.
 
-### Scratch worktrees (M4b)
+### Scratch worktrees (M4b, removed in M7)
 
-- **Never act in a folder an agent can write.** A scratch worktree is made in the staging folder, the setup command runs there, and only then is it moved to the scratch path, which the session can write from launch. After that Lokkit runs nothing there and writes nothing into it ([invariant 2](invariants.md), [ADR-0017](decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md)).
-- **Move with `Git.moveWorktree`, never `git worktree move`,** which writes into the worktree it moves. A test in `git.test.ts` fails if `git.ts` runs `worktree move` ([traps](traps.md)).
-- **Remove only through `git worktree remove`,** and only worktrees git lists under the project's own folder with the `s-<thread id>` name. A folder git doesn't list is refused and left for the user; nothing in `scratch.ts` deletes recursively.
-- **Paths are derived:** `scratchPaths` in `policy.ts` makes both from the worktrees root, the project key and the thread id, which must be a UUID. The launch and `scratch.ts` use the same function.
+Scratch worktrees and their rules went in M7, when agents got full access ([ADR-0022](decisions/ADR-0022-full-access-except-lokkits-app-data-folder.md)). `Git.addDetached` and `Git.moveWorktree` went with them.
 
 ### Skills and MCP servers (M5)
 
 - **Lokkit's skills live in `src/app/plugin/skills/`,** copied from `pi-extensions` 5a5789d and rewritten for Lokkit. The plugin folder holds only `.claude-plugin/plugin.json` and `skills/`: no hooks, agents, commands or MCP config. No SKILL.md declares `allowed-tools`, and no Pi text is left outside `THIRD_PARTY_NOTICES.md`. `skills.test.ts` checks all of this ([ADR-0007](decisions/ADR-0007-workflow-content-and-skills.md)).
 - **A skill named in a prompt must exist** in `src/app/plugin/skills/` (a `policy.test.ts` check). Prompts name skills by their bare name.
-- **An MCP server's definition never leaves the main process.** The window gets `mcpServerViews` (name, CLIs, command) only. Claude Code gets the allowlisted definitions through a 0600 file created with `wx` in `<userData>/run` and removed when the process ends, never on argv. Codex reads them from the user's own config ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md)).
+- **An MCP server's definition never leaves the main process.** The window gets `mcpServerViews` (name, CLIs, command) only. Claude Code gets the allowlisted definitions in the SDK's `mcpServers` option, sent at initialize, never on argv or in a file (M7). Codex reads them from the user's own config, and Lokkit only leaves them on ([ADR-0021](decisions/ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md)).
 - **Only the user's own definitions count:** Claude Code's top-level `mcpServers` in `.claude.json`, and `codex mcp list --json` run from `<userData>/run`. Never a project's `.mcp.json`, `projects.*` or a project's Codex config.
-- **An empty allowlist changes nothing:** no extra process runs, and the launch arguments are byte-identical to a launch without the feature (a `policy.test.ts` check).
+- **An empty allowlist changes nothing:** no extra process runs, and the launch options are identical to a launch without the feature (a `policy.test.ts` check).
 
 ### Renderer
 
 - **Text reaches the page only through React's escaping.** No `innerHTML`, `dangerouslySetInnerHTML` or HTML parsing: the test "invariant 10: src/app never renders raw HTML" in `policy.test.ts` fails on any ([invariant 10](invariants.md)).
-- **Agent output goes only into xterm,** as terminal data. There's no links addon, and OSC title changes are ignored. Lokkit's own terminal lines pass through `plain()` in `SessionPanel.tsx`, which replaces control characters.
+- **Agent output reaches the page only as chat events** (M7). The main process caps and cleans each one with `chatEvent` in `policy.ts` before IPC, and the page renders them as React text:
+  - agent text is Markdown through `react-markdown` with `remark-gfm`, with links and images rendered as their plain text and no raw HTML;
+  - the user's own text, tool summaries and output, notices and questions are plain text; tool output and diffs go in a `pre`;
+  - agent-written lines in the panel (a Build's reason, an error) pass through `plain()` in `SessionPanel.tsx`, which replaces control characters.
+- **The transcript keeps at most 2000 rows** (`applyChatEvent` in `chat.ts`) and says how many are hidden.
 - **Colours come only from tokens:** colour values live in `tokens.css`, and components use `var(--…)`. Components follow their frozen specs in `docs/design/components/`.
-  - The terminal's colours are tokens too: background, foreground, selection, cursor and the 16 ANSI colours (`--color-terminal-*`). `theme()` in `SessionPanel.tsx:74` reads them with `getComputedStyle` from the panel's own terminal element, so a panel can override one (`.panel` sets the cursor to its mode colour). `tokens.test.ts` checks their contrast.
-- **The CSP** is `CSP` in `policy.ts` and the meta tag in `index.html`, and a test keeps them identical. Scripts are `'self'` only and `connect-src` is `'none'`. Inline styles are allowed, for xterm ([traps](traps.md)).
+- **The CSP** is `CSP` in `policy.ts` and the meta tag in `index.html`, and a test keeps them identical. Scripts and styles are `'self'` only and `connect-src` is `'none'`. No component sets a `style` attribute: the inline-style allowance went with xterm in M7.
 
 ### IPC
 
 - **The renderer gets only `window.lokkit`** from `preload.ts`: one typed function per action, and `on…` subscriptions that return an unsubscribe function. Never the raw `ipcRenderer`.
 - **The main process checks every message:**
   - Its sender must be the main frame of a Lokkit window showing the app's own `index.html` (`senderWindow` in `main.ts`).
-  - Its payload must pass a parser in `policy.ts`: `parseStartRequest`, `parseInput` (at most 64 KiB), `parseResize`, `parseSessionId`, `parsePlanId`, `parseRename`, and for Builds `parseBuildApprove`, `parseBuildResume`, `parseBuildId`, `parseBuildChanges`, `parseBuildMerge` or `parseSetupCommand`. They accept plain objects with exact keys only.
-- **A session belongs to the window that started it.** Its output goes only to that window. Write, resize, close and Switch to Plan do nothing for another window's session (`#own` in `sessions.ts`).
+  - Its payload must pass a parser in `policy.ts`: `parseStartRequest`, `parseSessionId`, `parseSend` (at most 64 KiB), `parseAnswer`, `parseAuthLogin`, `parsePlanId`, `parseRename`, `parseMcpAllowlist`, and for Builds `parseBuildApprove`, `parseBuildResume`, `parseBuildId`, `parseBuildChanges`, `parseBuildMerge`, `parseRevisionApprove` or `parseSetupCommand`. They accept plain objects with exact keys only.
+- **A session belongs to the window that started it.** Its events go only to that window. Send, Stop, answer, history, close and Switch to Plan do nothing for another window's session (`#own` in `sessions.ts`).
 - **State is pushed, not polled:** after any change to a project's store, the main process sends the project's state to its windows (`onState`). A window reads and changes only its own project's plans and threads.
-  - Main also pushes it when a Build session's process starts and when it ends (`buildStarted` and `buildEnded` in `main.ts:98-100`), because whether a Build is running (`live`, from `sessions.live()` in `projectState`) isn't saved state. Every Build launch goes through `#spawn`, which sends `buildStarted` once its PTY exists (`sessions.ts:751`), so the Plans pane reads "Building", not "Paused", from the start (row 64).
+  - Main also pushes it when a Build session's process starts and when it ends (`buildStarted` and `buildEnded` in `main.ts:98-100`), because whether a Build is running (`live`, from `sessions.live()` in `projectState`) isn't saved state. Every Build launch goes through `#launch`, which sends `buildStarted` once its driver exists, so the Plans pane reads "Building", not "Paused", from the start (row 64).
 - **Handlers return results** such as `{ ok: false, error }`. Nothing throws across IPC.
-- **Child processes are started asynchronously only.** There's no `spawnSync`, `execSync` or `execFileSync` in `src/app/`. Three files start any: `sessions.ts` (the CLIs, their `--version`, `codex mcp list` and `ps`), `git.ts` (git) and `builds.ts` (the setup command).
+- **Child processes are started asynchronously only.** There's no `spawnSync`, `execSync` or `execFileSync` in `src/app/`. Six files start any: `claude.ts` and `codex.ts` (the agents, under the sandbox rule), `auth.ts` (sign-in status and login), `sessions.ts` (`--version`, `codex mcp list` and `ps`), `git.ts` (git) and `builds.ts` (the setup command).
 
 ### Tests
 
 - `node:test` with `node:assert/strict`.
 - Unit tests sit next to the code as `*.test.ts`. `test/` holds the golden tests and their frozen `test/fixtures/`.
 - **App tests:**
-  - `policy.test.ts` checks the launch arguments, the parsers, the window options and the CSP. `skills.test.ts` checks the plugin folder and its skills.
-  - `sessions.test.ts` runs real PTYs with fake `claude` and `codex` shell scripts, and fake Codex session files for the thread-id fallback.
+  - `policy.test.ts` checks the launch options, the parsers, the chat-event caps, the window options and the CSP. `skills.test.ts` checks the plugin folder and its skills.
+  - `sessions.test.ts` runs `Sessions` with fake drivers: each builds the real `claudeOptions` or `codexLaunch` and starts a detached fake-agent shell script, so process ending, tokens and events are real. The fake `claude` and `codex` also answer `--version`, the sign-in status and the login.
+  - `claude.test.ts` and `codex.test.ts` drive each driver against a fake SDK `query` or a fake app-server on pipes; no test starts the real SDK or a real agent.
+  - `sandbox.test.ts` runs the data-folder rule for real with `/usr/bin/sandbox-exec` on temp folders. Sandboxes can't nest, so it skips, saying why, when `npm test` runs inside another sandbox ([traps](traps.md)).
+  - `chat.test.ts` and `App.test.ts` render the chat components to static HTML (`render.ts`) and check them as text.
   - `channel.test.ts` runs the real socket and the relay itself (`process.execPath` on `src/mcp/server.ts`), with a fake handler.
   - `store.test.ts` and `tools.test.ts` work on stores in temp folders, and `plans.test.ts` on plan text; none needs Electron.
   - `git.test.ts` and `builds.test.ts` run the real `git` on repositories in temp folders, including hostile ones: a hook, a rewritten `.git` file, an external diff driver. `actions.test.ts` drives every action with a fake confirmation.

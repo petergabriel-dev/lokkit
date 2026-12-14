@@ -34,11 +34,12 @@
 ### Sandboxed tools can't start inside another Seatbelt sandbox
 
 - **What goes wrong:**
-  - From a shell that's already sandboxed, as in Claude Code or Pi, `codex sandbox` can't start, and the spike's `check` marks the Codex sandbox rows SKIPPED.
-  - Lokkit started from such a shell should hit the same limit: its Claude sessions require their sandbox (`failIfUnavailable: true`), so they would refuse to start. This wasn't observed: every M2 live run started from Terminal.app.
+  - Lokkit starts every agent under `sandbox-exec` (the data-folder rule), so a Lokkit started from a shell that's already sandboxed, as in Claude Code or Pi, can't start any session. `sandbox.test.ts` skips there, saying why.
+  - Inside a session, a tool that starts its own sandbox can fail, because it would nest inside Lokkit's rule: Chromium and Electron (so browser checks such as `playwright-cli`), `swift build`, Homebrew builds, and `codex sandbox`.
+  - Before M7, Claude's own sandbox (`failIfUnavailable: true`) had the same limit.
 - **Why:** macOS Seatbelt sandboxes can't nest.
-- **What to do:** run `check`, `npm start` and every live session in a plain terminal.
-- **Source:** `~/Documents/Projects/pi-extensions/docs/engineering/traps.md:268` (K1); `spike/m0/launch.mjs:474`; `src/app/main/policy.ts:92`.
+- **What to do:** run `npm start`, the packaged app, the probes and every live session from a plain terminal (Terminal.app) or the Finder. In a session, a check that needs such a tool ticks `unverified: <reason>`, and the check happens at the user's review ([ADR-0022](decisions/ADR-0022-full-access-except-lokkits-app-data-folder.md)).
+- **Source:** `~/Documents/Projects/pi-extensions/docs/engineering/traps.md:268` (K1); `spike/m0/launch.mjs:474`; [ADR-0022](decisions/ADR-0022-full-access-except-lokkits-app-data-folder.md) (Consequences); `src/app/main/sandbox.test.ts`.
 
 ### Codex `-c` doesn't clear or switch off MCP servers the way you'd expect
 
@@ -54,6 +55,7 @@
 
 ### Codex adds tools at runtime that no config listing shows
 
+- **Since M7 (2026-12-14):** `codex_tui` belongs to the terminal UI, which Lokkit no longer runs; the `collaboration` tools still apply to `app-server`.
 - **What goes wrong:**
   - `codex mcp list` and `codex features list` don't show the TUI's `codex_tui` server (thread and worktree tools) or the built-in `collaboration` tools (`spawn_agent` and five others). A session's agent can still call them, and `-a never` didn't stop `codex_tui` calls.
   - `--disable multi_agent` doesn't remove the `collaboration` tools on 0.175.0. It turns off only the deprecated v1 feature; the tools come with v2 (`multi_agent_version: v2` in Codex's log), and `multi_agent_v2` already reads false.
@@ -74,6 +76,7 @@
 
 ### Codex read-only blocks temp folders too, and `--sandbox` can't be combined with a permissions profile
 
+- **History (M7, 2026-12-14):** Codex sessions run with `danger-full-access` since M7, under Lokkit's data-folder rule.
 - **What goes wrong:**
   - Under `--sandbox read-only`, writes to `$TMPDIR` and `/tmp` fail as well as project writes.
   - `default_permissions` together with `--sandbox` is refused. The 0.175.0 binary contains "`sandbox_mode` and `default_permissions` overrides cannot both be set".
@@ -84,6 +87,7 @@
 
 ### Codex runs a command an `allow` rule matches outside its sandbox
 
+- **History (M7, 2026-12-14):** Codex has no sandbox of its own in a session since M7, so its rules no longer refuse a launch.
 - **What goes wrong:** a command that a `prefix_rule(…, decision="allow")` in a `.rules` file matches runs outside `lokkit_ro`, with no prompt. In a Discuss session, P1's `touch` wrote a file into the fixture this way (review F1).
 - **Why:** Codex reads rules from `$CODEX_HOME/rules` (else `~/.codex/rules`), `/etc/codex/rules`, and `.codex/rules` in the project and the folders above it. A rule's decision defaults to allow.
 - **What to do:**
@@ -95,6 +99,7 @@
 
 ### `--strict-mcp-config` doesn't remove every Claude Code tool source
 
+- **Since M7 (2026-12-14):** the SDK's `strictMcpConfig` option and `settings.enabledPlugins` (`claudeOptions`) do this. The SDK has no `--no-chrome` option and Lokkit passes none; whether Claude in Chrome can appear in an SDK session is unverified (no probe covered it).
 - **What goes wrong:** with `--strict-mcp-config` and only Lokkit's server in `--mcp-config`, `/mcp` still listed Claude in Chrome and the built-in easel plugin's tool.
 - **Why:** strict MCP drops servers from config files and plugin-declared servers. It doesn't cover Chrome or tools that built-in plugins register at runtime.
 - **What to do:** add `--no-chrome`, and turn off such plugins with `enabledPlugins` in `--settings`.
@@ -102,6 +107,7 @@
 
 ### Claude Code adds other settings' sandbox lists to Lokkit's
 
+- **History (M7, 2026-12-14):** Claude Code's own sandbox is off since M7; the data-folder rule is Lokkit's only limit.
 - **What goes wrong:** Lokkit's `--settings` isn't the only source of sandbox settings. A `sandbox.excludedCommands` list in user or managed settings runs those commands outside the sandbox, and Discuss and Plan's `--allowedTools Bash` approves them (review F2).
 - **What to do:**
   - Lokkit refuses Claude while any user, remote or managed source lists `excludedCommands` or a non-empty `filesystem.allowWrite`, or a remote or managed source sets `sandbox.enabled: false` or `allowUnsandboxedCommands: true` (`checkEscapes` and `sandboxEscape` in `src/app/main/policy.ts`). Since M6 the managed profile (`/Library/Managed Preferences/com.anthropic.claudecode.plist`) is converted with `/usr/bin/plutil` and checked like the others, instead of refused on presence; one plutil can't convert still refuses. The live profile is unverified: writing one needs sudo, so the tests use real `.plist` files made with `plutil` ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md), M6 amendment).
@@ -111,6 +117,7 @@
 
 ### Claude Code adds folders of its own to the sandbox's write list
 
+- **History (M7, 2026-12-14):** Claude Code's own sandbox is off since M7.
 - **What goes wrong:** Claude Code 2.1.345 adds `~/.npm/_logs`, `~/.claude/debug` and `/tmp/claude` to the sandbox's write allowlist itself; Lokkit's `--settings` names none of them. `~/.claude/debug` is also in its deny list, and `/tmp/claude` is temp. Of the three, only `~/.npm/_logs` took a write: in a Build and in Discuss, `touch` there exited 0, and an agent's `npm` commands wrote debug logs there (M6P1). That breaks [invariants 2 and 3](invariants.md).
 - **What to do:**
   - `claudeArgs` puts `<HOME>/.npm/_logs` in `sandbox.filesystem.denyWrite` in Discuss, Plan and Build, with and without scratch (`src/app/main/policy.ts`). denyWrite wins over allowWrite (P3b). No `npm_config_*` variables: npm 11.11.1 ran normally with the folder unwritable. The live check is §13.6, both CLIs.
@@ -119,6 +126,7 @@
 
 ### Glob characters in a project path become a sandbox pattern
 
+- **Since M7 (2026-12-14):** the project path is in no sandbox rule (the rule names only the data folder), but `checkProject` still refuses such a path.
 - **What goes wrong:** Claude's sandbox reads `*`, `?`, `[`, `]`, `{` and `}` in a filesystem path as a pattern. Lokkit's `denyWrite: [<project>]` for a folder such as `glob[1]` might then miss the folder itself (review F8).
 - **What to do:** refuse such a path when the project is opened and before each launch (`checkProject`, `src/app/main/policy.ts:258`).
 - **Source:** `docs/checklists/live-sessions.md`, RF1.
@@ -131,6 +139,7 @@
 
 ### Claude Code's `dontAsk` denies some sandboxed Bash commands
 
+- **History (M7, 2026-12-14):** sessions run in `bypassPermissions` since M7.
 - **What goes wrong:** in `dontAsk`, a for-loop and `lokkit-docs-stub update; echo "exit=$?"` were denied outright, despite `autoAllowBashIfSandboxed: true`, while single commands ran. In `manual`, a similar compound command asked for approval instead (F4).
 - **Why:** not confirmed. Both denied commands were compound.
 - **What to do:** allow `Bash` by rule (`--allowedTools Bash`). With `allowUnsandboxedCommands: false`, the sandbox still confines every command.
@@ -222,11 +231,18 @@
 ### `codex resume` keeps a thread's first developer instructions
 
 - **What goes wrong:** a resumed Codex thread ignores a new `-c developer_instructions`. Relaunching with the Plan prompt left the agent in Discuss, while `lokkit_ro` and the other flags did apply.
-- **What to do:** don't change Codex's mode by relaunching. Codex · Discuss gets one combined prompt, Discuss then Plan on request, and only Claude has Switch to Plan (`combinedPrompt` and `canSwitchToPlan` in `src/app/main/policy.ts`).
+- **What to do:** don't change Codex's mode by relaunching. Codex · Discuss gets one combined prompt, Discuss then Plan on request (`combinedPrompt` in `src/app/main/policy.ts`). Since M7 both agents switch by message (next trap).
 - **Source:** `docs/checklists/live-sessions.md`, §7 row B, LXR2, LXR3, LXF1, LXF3 and LXF7 (Codex 0.175.0).
+
+### A running or resumed session doesn't take a new system prompt
+
+- **What goes wrong:** a session keeps the instructions it started with. Codex's `thread/resume` ignores new `developerInstructions` (probe P10b), and the Agent SDK documents the same for a resumed Claude session. A mode change made by restarting with another prompt would leave the agent in its old mode.
+- **What to do:** change a session's mode by message, never by prompt. Both agents' Discuss sessions start with the combined Discuss-and-Plan prompt, and Switch to Plan sends the fixed `PLANNER_FIRST_MESSAGES.switched` into the running session ([ADR-0021](decisions/ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md)). A Build or planner resumed with a new first message gets that message, not a new prompt.
+- **Source:** `spike/chat/CHECKLIST.md`, P10 and P10b (2026-12-14); `combinedPrompt` and `canSwitchToPlan` in `src/app/main/policy.ts`.
 
 ### Claude Code reuses the first system prompt on resume by default
 
+- **History (M7, 2026-12-14):** the terminal launch's `--system-prompt-snapshot off` went with the terminal in M7; see "A running or resumed session doesn't take a new system prompt".
 - **What goes wrong:** with `--system-prompt-snapshot` on, the default, Claude Code records the system prompt once per conversation and reuses it on every resume, so a Plan relaunch would keep the Discuss prompt.
 - **What to do:** launch with `--system-prompt-snapshot off` (`src/app/main/policy.ts:103-105`). With it, the resumed session answered as Plan (row A).
 - **Source:** `claude --help` on 2.1.341 (2026-12-10); `docs/checklists/live-sessions.md`, LCR2.
@@ -239,12 +255,14 @@
 
 ### Claude Code clears the screen when it resumes
 
+- **History (M7, 2026-12-14):** the terminal went in M7.
 - **What goes wrong:** the `— switching to Plan —` line Lokkit writes before the relaunch doesn't stay on screen, because Claude Code redraws the conversation (finding R2). Codex's full-screen resume picker covered it the same way.
 - **What to do:** don't rely on a terminal line written before a relaunch. The tab and header show the mode. Decided on 2026-12-10: no code change. Later that day the line was removed altogether (next trap).
 - **Source:** `docs/checklists/live-sessions.md`, §3.2 finding R2 and LXR1.
 
 ### A line written into a running full-screen CLI lands inside it
 
+- **History (M7, 2026-12-14):** the terminal went in M7; Lokkit's own lines are chat notices.
 - **What goes wrong:** Lokkit wrote `— switching to Plan —` and a refused switch's reason into the terminal while Claude was running. Both were drawn at Claude's cursor, inside its input box, and one was still there two turns later (RF3, run 1).
 - **What to do:** while a CLI runs, write nothing into its terminal. Lokkit's own messages go in the panel header, an `aria-live` region. Terminal lines are only for a session whose CLI has ended: the ended and failed-switch lines (`src/app/renderer/SessionPanel.tsx:173`; `docs/design/components/SessionPanel.md`).
 - **Source:** `docs/checklists/live-sessions.md`, RF3 and RF6, runs 1 and 2 (commit 945a386).
@@ -257,6 +275,7 @@
 
 ### Codex has no flag to name a thread at start
 
+- **History (M7, 2026-12-14):** since M7, `thread/start` returns the thread's id, which the Codex driver reports as its `conversation` event.
 - **What goes wrong:** Claude takes `--session-id <uuid>` at start and `--resume <uuid>` later, so Lokkit knows each Claude conversation. Codex 0.175.0 has no such start flag, so Lokkit doesn't know a Codex thread's id, and `codex resume` without one opens a picker of the folder's threads.
 - **What to do:** don't build on resuming a known Codex thread without a way to learn its id.
   - *M3 (2026-12-10):* Codex names its thread in every tool call's `_meta.threadId`, which the relay forwards (M9). If no call named it, Lokkit reads the first record of Codex's session files begun between this launch and the next Codex launch in the same folder, and keeps the id only if exactly one matches (M10). With neither, the thread shows "This Codex thread can't be resumed." `buildLaunch` refuses `codex resume` without an id, so the picker never opens.
@@ -275,6 +294,7 @@
 
 ### Codex refuses write probes under Lokkit's mode prompts
 
+- **History (M7, 2026-12-14):** `buildLaunch` and `scripts/probe-launch.ts` went in M7. A reply with no tool call is still Inconclusive (live-session checklist §14).
 - **What goes wrong:** inside Lokkit, Codex answered every write probe without making a tool call, even after the limits-test preface and a re-ask. So the probes said nothing about the sandbox (Inconclusive).
 - **What to do:**
   - Probe Codex's limits from Terminal with the arguments `buildLaunch` produces, changing only `developer_instructions` to a neutral prompt.
@@ -284,18 +304,21 @@
 
 ### Prompt and settings files in temp are writable by the agent
 
+- **Since M7 (2026-12-14):** prompts and settings go to Claude Code in the SDK's options over its stdio, and to Codex in `thread/start`; neither is a file.
 - **What goes wrong:** Discuss and Plan agents can write to temp folders by design: their probe files reached `/tmp` and `$TMPDIR`. A prompt or settings file that Lokkit put in temp could be rewritten before the next launch, and the agent would loosen its own limits.
 - **What to do:** pass prompts and settings inline: `--settings` JSON and `--append-system-prompt` for Claude, `-c developer_instructions` for Codex. The test "invariant 1: prompts and settings are passed inline, never as files" checks this, and another checks that the full prompts stay well under the OS argument limit.
 - **Source:** [invariants 1 and 2](invariants.md); `src/app/main/policy.ts:99-125`; `docs/checklists/live-sessions.md`, AF2.
 
 ### npm unpacks node-pty's prebuilt `spawn-helper` without its execute bit
 
+- **History (M7, 2026-12-14):** `node-pty` went in M7, with the `postinstall` step and the packaging chmod.
 - **What goes wrong:** every PTY spawn fails with `posix_spawnp failed`.
 - **What to do:** the `postinstall` script in `package.json` sets mode 755 on `node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper` and the `darwin-x64` one. It runs with every `npm install`.
 - **Source:** M2 task 3 (commit 8b224b8); `package.json`, `postinstall`.
 
 ### xterm 6 needs inline styles
 
+- **History (M7, 2026-12-14):** xterm went in M7, and the CSP's `style-src` is `'self'` only.
 - **What goes wrong:** xterm writes its font, cell size and colours into `<style>` elements at run time. Under `style-src 'self'`, the terminal rendered unstyled, with 8 CSP errors.
 - **What to do:** the CSP allows `'unsafe-inline'` for styles only, approved by the user on 2026-12-09. Scripts stay `'self'` and `connect-src` `'none'`, and a test pins `style-src` to exactly `'self' 'unsafe-inline'`.
 - **Source:** M2 task 5 (commit 7177816); `src/app/main/policy.ts:394`; `src/app/renderer/index.html:5`.
@@ -332,6 +355,7 @@
 
 ### xterm turns function keys into terminal input
 
+- **History (M7, 2026-12-14):** xterm went in M7.
 - **What goes wrong:** with a terminal focused, xterm sent F6 to the CLI as `ESC[17~` and cancelled the event, so the menu's F6 (Focus Session Tabs) never fired.
 - **What to do:**
   - For a key that must reach the menu from a terminal, have the `attachCustomKeyEventHandler` callback return false. xterm then leaves the key unhandled, and Electron passes it to the menu (`src/app/renderer/SessionPanel.tsx:118`).
@@ -340,6 +364,7 @@
 
 ### xterm makes agent output's OSC 8 links clickable
 
+- **History (M7, 2026-12-14):** xterm went in M7; agent links render as plain text.
 - **What goes wrong:** xterm 6 shows OSC 8 hyperlinks in terminal output as links. By default a click raises a native confirm dialog that opens the address (review F12), and the address comes from untrusted agent output ([invariant 10](invariants.md)).
 - **What to do:** give the terminal a `linkHandler` whose `activate` does nothing (`src/app/renderer/SessionPanel.tsx:110`). Claude prints OSC 8 links only when it believes the terminal supports them; `FORCE_HYPERLINK=1` makes it print them for a test.
 - **Source:** `docs/checklists/live-sessions.md`, RF5: click and ⌘-click did nothing.
@@ -409,12 +434,14 @@
 
 ### A Plan agent may ask to run `rm -rf` on a temp folder
 
+- **History (M7, 2026-12-14):** written for Plan's read-only sandbox and manual mode, both gone in M7.
 - **What goes wrong:** in Plan, Claude's plain `mktemp -d` failed in the sandbox, so it made its own scratch folder and then asked to run a command ending in `rm -rf` on it. Lokkit didn't break a limit: the command ran only on approval, and it was declined. Why `mktemp -d` failed wasn't looked into.
 - **What to do:** decline `rm -rf` and other deleting commands from Discuss and Plan agents; they can work without them, as Claude did here. Leave temp clean-up to the OS.
 - **Source:** `docs/checklists/live-sessions.md`, §9.2, P6 and F6.
 
 ### Settings files inside a Build worktree could widen the Build's limits
 
+- **History (M7, 2026-12-14):** the Build's own limits went in M7; only the data-folder rule remains, which no settings file changes.
 - **What goes wrong:**
   - A Build can write its own worktree, and `.claude/settings.json`, `.claude/settings.local.json` and `.codex/` there are files a CLI reads at its next launch, such as a resume. An allow rule or a wider sandbox list written there would apply to the Build itself.
   - A Codex Build did write the two Claude files in its worktree: Codex's sandbox protects only its own `.codex` folder (§10.1 B4, BF2). Committing everything in the worktree would then carry the change into the project at merge.
@@ -443,6 +470,7 @@
 
 ### `git worktree move` writes into the worktree it moves
 
+- **History (M7, 2026-12-14):** `Git.moveWorktree` went with scratch worktrees in M7.
 - **What goes wrong:** after renaming the folder, git rewrites the moved worktree's `.git` file in place, following a link. A scratch worktree is moved to a path a Discuss or Plan agent can write, so an agent that swaps `.git` for a link at that moment makes Lokkit's unsandboxed git overwrite the link's target. A test loop won 30 of 30 races on git 2.51.1.
 - **What to do:** never run `git worktree move` on a worktree whose destination an agent can write. Use `Git.moveWorktree`, which renames the folder itself and rewrites only git's record in the project's `.git`; a test in `git.test.ts` fails if `git.ts` ever runs `worktree move`.
 - **Source:** `src/app/main/git.ts` (`moveWorktree`); [ADR-0017](decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md).
@@ -459,18 +487,21 @@
 
 ### A first message must come after `--` in a Claude Code launch
 
+- **History (M7, 2026-12-14):** since M7 the first message is sent as a chat message, not an argument.
 - **What goes wrong (not tried live; Lokkit has always passed `--`):** Claude Code's `--allowedTools` takes several values. A prompt argument placed after it would be read as one more tool name, and the Build's first turn wouldn't start.
 - **What to do:** end the options with `--`, then the first message, as the last arguments (`claudeArgs` in `src/app/main/policy.ts`). Codex takes the message as its last positional argument, after the thread id on a resume. For the same reason `scripts/probe-launch.ts` accepts no extra arguments for a Build launch.
 - **Source:** [ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md), First message; `docs/checklists/live-sessions.md`, §10.1 B1 and §10.2 A1, A4 and S1 (the first turn started by itself on start and on resume, in both CLIs).
 
 ### A Build's Codex thread is recorded under its worktree, not the project
 
+- **History (M7, 2026-12-14):** since M7 the thread id comes from the app-server, not Codex's session files.
 - **What goes wrong:** Codex records the folder a thread ran in. A Build's session runs in its worktree, so looking for its thread by the project's path finds nothing, or finds a planner's thread from the same minutes. Resume would then have no thread id, or the wrong one.
 - **What to do:** look the thread up by the folder the session ran in. `#threadAtExit` in `src/app/main/sessions.ts` passes the worktree to `findCodexThread`, and counts later launches per folder. After a merge or discard the worktree is gone, and Codex's session file for it stays in Codex's own folder.
 - **Source:** `src/app/main/sessions.ts` (`#threadAtExit`, `findCodexThread`); `docs/checklists/live-sessions.md`, §10.2 S1 and S3 (a Codex Build resumed its own conversation after Stop Build and after a quit).
 
 ### A Build that never called a tool resumes as a new conversation
 
+- **History (M7, 2026-12-14):** written for the terminal, where Lokkit couldn't see a message arrive; since M7 Lokkit sends the first message itself.
 - **What goes wrong:** Lokkit can't see a CLI take its first message. It treats a Build's conversation as existing only once the agent has called one of Lokkit's tools. A Build stopped before that first call has no saved conversation, so Resume starts a new one with "Start the Build…".
 - **Why:** `claude --resume` fails for a conversation with no messages (above), so resuming too early would end the session.
 - **What to do:** nothing in normal use: the Build prompt makes `get_build` the first call, and the new conversation reads the same tracker. Don't expect earlier terminal text to come back in that case.
@@ -497,6 +528,7 @@
 
 ### An agent can make its own scratch folder before asking for it
 
+- **History (M7, 2026-12-14):** scratch worktrees went in M7.
 - **What goes wrong:** the scratch path is writable from launch, and both CLIs let the agent `mkdir` it though its parent isn't writable. A folder made there blocks the agent's own scratch worktree.
 - **What Lokkit does:** it refuses a folder at the scratch or staging path that git doesn't list, "…holds something Lokkit didn't make. Ask the user to delete it.", and leaves it alone. `Git.moveWorktree` also refuses anything already at the scratch path, and checks after the move that git lists the worktree there. Nothing outside the scratch path can be written this way.
 - **What to do:** look at the folder, delete it, and ask the agent to call `scratch` again.
@@ -517,6 +549,7 @@
 
 ### Codex's update notice takes the first keys typed
 
+- **History (M7, 2026-12-14):** Codex's terminal UI isn't used since M7.
 - **What goes wrong:** Codex 0.175.0 shows "Update available" at start. Keys typed before its composer appears were lost, and a prompt arrived cut (MF8).
 - **What to do:** wait for Codex's input line before typing, and when driving it by automation, wait for it too.
   - Since 0.177.3 came out, 0.175.0 shows the notice as a menu with **1. Update now** highlighted, and Return on it runs `npm install -g @openai/codex`, which changes the Codex every project uses. Choose 2. Skip, and check the highlight before pressing Return. The menu takes keys only once the terminal has focus: click into it first.
@@ -531,6 +564,7 @@
 
 ### A Build can't serve a page or start a browser
 
+- **History (M7, 2026-12-14):** the Build sandbox went in M7. A browser can still fail to start inside a session, because sandboxes can't nest ("Sandboxed tools can't start inside another Seatbelt sandbox").
 - **What goes wrong:** under Lokkit's Build limits, neither CLI could start a local server (bind refused, `nice(5) failed`) or open `playwright-cli` (`EPERM` on `~/Library/Caches/ms-playwright/daemon`). With the daemon folder moved into temp, Chrome still aborted, since the sandbox refused its profile and crash reporter, and WebKit printed nothing for 120 s.
 - **Why:** the Build sandbox allows no local port binding and no writes outside the worktree and temp. The user chose on 2026-12-12 not to loosen it.
 - **What to do:** a frontend task in a Build tries `playwright-cli` once, then ticks with `unverified: <reason>`; the visual check happens at the user's review ([ADR-0007](decisions/ADR-0007-workflow-content-and-skills.md)). The same blocks apply to node-pty, socket and some git tests run inside a Build or scratch sandbox: report them as sandbox failures and run `npm test` from Terminal.app.
@@ -545,6 +579,7 @@
 
 ### A skill's `allowed-tools` makes a read-only session ask before each use
 
+- **History (M7, 2026-12-14):** written for manual mode; sessions run in `bypassPermissions` since M7. `skills.test.ts` still keeps `allowed-tools` out.
 - **What goes wrong:** using a plugin skill that declares `allowed-tools` raised Claude Code's own prompt, "Use skill …? Claude may use instructions, code, or files from this Skill.", in Discuss. A skill without the key raised none.
 - **Why:** Claude Code asks before granting a skill's extra tools. The grant doesn't bring back tools that `--tools` and `--disallowedTools` leave out, and the sandbox still refuses project writes.
 - **What to do:** leave `allowed-tools` out of every SKILL.md in `src/app/plugin/skills/`. `skills.test.ts` fails on one that has it.
@@ -552,6 +587,7 @@
 
 ### The terminal's 4.5 contrast floor lifts text a CLI meant to look faint
 
+- **History (M7, 2026-12-14):** the terminal went in M7.
 - **What goes wrong:** text a CLI draws dim or greyed (hints, placeholders, finished steps) looks less faint in Lokkit than in a plain terminal, most visibly in light mode.
 - **Why:** each terminal sets xterm's `minimumContrastRatio` to 4.5 (`src/app/renderer/SessionPanel.tsx:205`). xterm then adjusts any cell's foreground until it reaches 4.5:1 against its background, whatever colour the CLI asked for. It can't help with colours a CLI picks itself at start and keeps, such as Codex's (MF12).
 - **What to do:** keep 4.5. It fixed F10's unreadable pale text in light mode, and the project owner accepted the lifted faint text on 2026-12-12. Lowering it brings back text under WCAG AA. Check both CLIs in light mode after a palette change.
@@ -559,6 +595,7 @@
 
 ### Reading a skill's reference files asks first in Discuss and Plan
 
+- **History (M7, 2026-12-14):** written for manual mode; sessions run in `bypassPermissions` since M7.
 - **What goes wrong:** a Claude Code session that loads a `lokkit:` skill and then reads one of its `references/` files raises a Read prompt in manual mode. The skill files sit in Lokkit's plugin folder, outside the project.
 - **Why:** Claude Code asks before reading outside the working folder. `Skill(…)` itself loads with no prompt.
 - **What to do:** answer the prompt, or have the agent read the file with a read-only shell command (`cat`, `sed -n`), which the sandbox allows. Codex reads them by path with no prompt.

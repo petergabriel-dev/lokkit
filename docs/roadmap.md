@@ -207,6 +207,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 ### M6 — Switchover-ready
 
+- **Stopped at `25e261f` (user, 2026-12-14),** for M7. M6 finished: M5F1; notifications and row 65; the cap of 3 Builds; rows 37 and 38; the login shell's PATH, the fuses and packaging; the README; the M6 Build and its merge (§13.3); the pinned copy running packaged (§13.4); the live check (§13.5); the sandbox gate, all three lines passing (§13.6); and idle memory (§13.7). Not run: §13.8, the clean install in a fresh home folder, and §13.9, the fixture reset. The clean install moves to M7 (§14.10), and the sandbox lines were replaced on 2026-12-14 ([Overview](Overview.md#ready-to-switch-when)).
 - **Goal:** meet the [switchover bar](Overview.md#ready-to-switch-when).
 - **In scope:**
   - M5F1 from M5's live check: an open Build row whose state is long loses its title (rows 44 and 51);
@@ -236,6 +237,20 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 - **Settles:** rows 20, 22, 24, 36–38, 45 and 65, and rows 44 and 51's remainder (M5F1).
 - **Invariants covered:** all, through the full sandbox suite.
 - **Built in Lokkit** (see [Rules](#rules)).
+
+### M7 — Chat view on the Agent SDK and Codex app-server
+
+- **Goal:** replace the terminal panels with Lokkit's own chat view: Claude Code through the Agent SDK on the user's own unmodified `claude`, and Codex through `codex app-server` ([ADR-0021][adr21]).
+- **Decided by you on 2026-12-14:** stop M6 at `25e261f`; T3 Code's sign-in position (each CLI's own login, started from Lokkit's Sign in…, and no credential handling); full access for agents in every mode, without prompts, except Lokkit's app data folder ([ADR-0022][adr22]); everything in one plan, with one early stop for live probes.
+- **Built** on branch `m7-chat-view`, from Claude Code with Pi's Build lease, not in Lokkit (the pinned copy's terminal sessions couldn't host this change):
+  - the probes (`spike/chat/`, results in its `CHECKLIST.md`): P1, P2, P3, P4, P5, P6, P8, P9, P10, P11 and P12 verified; P7 verified for Claude and failed for Codex (row 71);
+  - the drivers (`claude.ts`, `codex.ts`), the data-folder rule (`sandbox-exec`), sign-in (`auth.ts`) and the chat view (`chat.ts`, `Chat.tsx`, Worklog style);
+  - Switch to Plan for both agents, by message; history from the agents on resume;
+  - scratch worktrees, the launch-escape checks, xterm, `node-pty` and the PTY helper removed; the CSP's `style-src` is `'self'` only;
+  - the package without the SDK's per-platform binaries;
+  - the sandbox suite (`sandbox.test.ts`) and §14 of the [live-session checklist][live].
+- **You test it by:** §14 of the live-session checklist on the packaged app (M7 task 19), including one session per agent and the clean install from the README (§14.10).
+- **Settles:** the switchover bar's sandbox lines as rewritten on 2026-12-14, once §14 passes.
 
 ## Deferred to verify
 
@@ -312,6 +327,10 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 | 67 | After proposing, a Claude Code Build agent tells the user to resume its session, though Lokkit restarts it on approval (MF7) | [ADR-0018][adr18]; live-session checklist §11.2 PC5 | M5 | Verified (2026-12-12, §12.7 PC5): a Claude Code Build agent says "Once you decide, Lokkit restarts this session and I'll carry on" |
 | 68 | An empty `staging` folder stays under `~/.lokkit/worktrees/<project key>/` after the scratch worktrees go (MF9) | [ADR-0017][adr17]; live-session checklist §11.2 SC5 | M5 | Verified (2026-12-12, §12.7 SC1): no `staging` folder is left after a preparation or after the scratch worktree goes |
 | 69 | The planner prompt doesn't say that the decisions index is generated at the commit, so a plan may check it too early (MF10) | [ADR-0009][adr9]; live-session checklist §11.2 M1; [traps](engineering/traps.md) | M5 | Verified (2026-12-12, §12.7): the Plan prompt and template say Lokkit rebuilds the index at each commit and that gates use `docs_check` |
+| 70 | OpenAI's terms for an app driving Codex through `app-server` with a ChatGPT login | [ADR-0021][adr21]; M7 plan, risk R5 | before anyone else uses Lokkit | Open |
+| 71 | Codex doesn't ask through `item/tool/requestUserInput`: it asks in an agent message, then waits until the turn times out (P7-codex) | [ADR-0021][adr21]; `spike/chat/CHECKLIST.md`, P7 | M7 task 19 (§14.4) | Open |
+| 72 | Whether Claude in Chrome can appear in an SDK session: the SDK has no `--no-chrome`, and no probe covered it | [ADR-0021][adr21]; [traps](engineering/traps.md) | M7 task 19 | Open |
+| 73 | One session per agent in the packaged app, and the rest of §14 | [ADR-0020][adr20]; live-session checklist §14 | M7 task 19 | Open |
 
 ## Later (not scheduled)
 
@@ -322,6 +341,8 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 - Post-v1 product scope: the Later list in the [Overview's v1 scope](Overview.md#v1-scope).
 - A clean install on a separate macOS account or a clean machine, with no Pi. M6 checks it in a fresh home folder on this Mac only (your decision of 2026-12-12). Run it before anyone else installs Lokkit, with publishing.
 - Publishing: the npm package and the app download. M6 builds local artifacts only.
+- Out of M7's scope (2026-12-14): turn-end notifications for Discuss and Plan, attachments and images, a model picker, slash commands. Linux and Windows are above.
+- A legal review of the Agent SDK and app-server routes before wider distribution ([ADR-0021][adr21]).
 
 ## Related
 
@@ -346,5 +367,8 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 [adr16]: engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
 [adr18]: engineering/decisions/ADR-0018-plan-changes-mid-build-through-a-planner-revision.md
+[adr20]: engineering/decisions/ADR-0020-local-distribution-fuses-and-start-up-path.md
+[adr21]: engineering/decisions/ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md
+[adr22]: engineering/decisions/ADR-0022-full-access-except-lokkits-app-data-folder.md
 [live]: checklists/live-sessions.md
 [m0]: ../spike/m0/CHECKLIST.md

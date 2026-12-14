@@ -1,12 +1,12 @@
 ---
 id: ADR-0011
-title: The app is React and xterm.js in a sandboxed renderer, built by electron-vite with no dev server, one window per project
+title: The app is React in a sandboxed renderer (with xterm.js until M7), built by electron-vite with no dev server, one window per project
 status: Active
 date: 2026-12-10
 readWhen: changing the app's dependencies, build or windows; touching the renderer, preload or IPC; considering T3 Code reuse
 ---
 
-# ADR-0011: The app is React and xterm.js in a sandboxed renderer, built by electron-vite with no dev server, one window per project
+# ADR-0011: The app is React in a sandboxed renderer (with xterm.js until M7), built by electron-vite with no dev server, one window per project
 
 ## Decision
 
@@ -21,6 +21,15 @@ readWhen: changing the app's dependencies, build or windows; touching the render
   - agent output only as xterm terminal data, never as HTML.
 - **Dependency rule:** no runtime dependencies and no build step still apply to `src/docs/` and `src/cli/`, which never import app code. `src/app/` has its own pinned dependencies.
 - **T3 Code:** nothing borrowed in M2. Reuse is decided per feature later, with the MIT licence notice ([ADR-0001](ADR-0001-electron-app-running-unmodified-agent-clis.md)).
+
+
+**Amended for M7 (2026-12-14; [ADR-0021](ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md)):**
+
+- **xterm.js, its fit addon and `node-pty` are out,** with the `postinstall` step and the terminal colour tokens. The centre column is the chat view: `chat.ts` reduces the drivers' chat events into rows, and `Chat.tsx` renders the Transcript, Composer and QuestionCard (`docs/design/components/Chat.md`).
+- **The chat renderer:** agent text is Markdown through `react-markdown` 10.1.0 with `remark-gfm` 4.0.1, both pinned, with raw HTML off and links and images shown as plain text. Everything else (the user's text, tool summaries and output, notices, questions) is plain React text. The main process caps and cleans each event (`chatEvent` in `policy.ts`) before IPC.
+- **The tighter CSP:** `style-src 'self'`, with no inline styles, since xterm was the only reason to allow them. Scripts stay `'self'` and `connect-src 'none'`.
+- **Renderer baseline, agent output:** chat events rendered as React text, never as HTML, replace "agent output only as xterm terminal data".
+- **New pinned runtime dependency:** `@anthropic-ai/claude-agent-sdk` 0.3.346, in the main process only (`claude.ts`). Its per-platform Claude Code binaries are left out of the package ([ADR-0020](ADR-0020-local-distribution-fuses-and-start-up-path.md)).
 
 ## Why
 
@@ -54,6 +63,8 @@ Code:
 - `src/app/renderer/App.tsx`
 - `src/app/renderer/SessionPanel.tsx`
 - `src/app/renderer/SessionTabs.tsx` (removed in M3; `ThreadList.tsx` replaces it)
+- `src/app/main/claude.ts`, `src/app/main/codex.ts` (M7)
+- `src/app/renderer/chat.ts`, `src/app/renderer/Chat.tsx` (M7)
 
 ## Consequences
 

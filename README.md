@@ -11,8 +11,8 @@ This build is local only: nothing is published to an app store or to npm. You ge
 
 - A Mac with Apple silicon.
 - Node 22.18 or newer, for the CLI.
-- Claude Code and Codex, installed and each signed in with your own account. Lokkit never handles your logins: run `claude` and `codex` once in Terminal and sign in there.
-- Lokkit is checked with Claude Code 2.1.345 and Codex 0.175.0. With other versions it still runs, and the session panel warns of the difference.
+- Claude Code and Codex, installed. Each uses your own account, and Lokkit never sees your password or token (see Sign in, below).
+- Lokkit is checked with Claude Code 2.1.346 and Codex 0.175.0. With other versions it still runs, and the session panel warns of the difference.
 
 ## Install the app
 
@@ -31,12 +31,16 @@ lokkit docs check
 
 - **Open a project:** File → Open Project…, then choose a git repository's top folder.
 - **Your PATH:** an app opened from the Dock or Finder doesn't get your shell's PATH. So at start Lokkit asks your login shell for it once, with a 5-second limit. If that fails, Lokkit keeps the PATH it was given. If it then can't find `claude` or `codex`, the error says so and names the PATH it searched. Set `LOKKIT_CLAUDE_BIN` or `LOKKIT_CODEX_BIN` to the CLI's full path to choose one yourself.
+- **Sign in:** if Claude Code or Codex isn't signed in, its session panel says so and shows Sign in…. That runs the CLI's own login command, which normally sends you to your browser; once you finish signing in there, the session starts. If the login can't start from Lokkit, the panel shows the command to run in Terminal and Check again.
+- **Sessions:** each session is a chat. You type in the composer at the bottom, and the agent's replies, tool calls and questions appear above it. Stop ends the current turn.
+- **What agents can change:** in every mode an agent has full access to your Mac as your user, without asking, except Lokkit's own data folder (below). Discuss and Plan agents are told not to change the project, but nothing enforces it. Start Lokkit from the Dock, the Finder or Terminal.app, not from inside another sandboxed tool, or sessions won't start.
 - **Notifications:** while no Lokkit window is in front, a Build that needs you, is ready to review, stops, or waits on a plan change shows a notification and bounces the Dock icon. macOS may ask whether Lokkit can send notifications. The Dock badge shows only if you allow them.
 
 ## Where Lokkit keeps things
 
-- `~/Library/Application Support/Lokkit/`: your projects' threads, plans, notes and Builds.
-- `~/.lokkit/worktrees/`: each Build's git worktree, and the scratch worktrees of Discuss and Plan sessions.
+- `~/Library/Application Support/Lokkit/`: your projects' threads, plans, notes and Builds. No agent can write here.
+- `~/.lokkit/worktrees/`: each Build's git worktree. Older versions also kept Discuss and Plan scratch worktrees here; see [docs/engineering/dev-workflow.md](docs/engineering/dev-workflow.md) to remove any that are left.
+- Conversations stay in Claude Code's and Codex's own history; Lokkit reads them back when you resume.
 
 ## Build the two files yourself
 

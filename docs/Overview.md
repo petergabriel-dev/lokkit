@@ -40,22 +40,23 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
 
 ### What it is
 
-- **Lokkit** is the user's own T3 Code-style desktop app, built with Electron. It opens projects and runs the real, unmodified Claude Code and Codex in terminal panels, with discuss → plan → build built around them.
+- **Lokkit** is the user's own T3 Code-style desktop app, built with Electron. It opens projects and runs the real, unmodified Claude Code and Codex in terminal panels, with discuss → plan → build built around them. *M7 (user, 2026-12-14):* in Lokkit's own chat view instead, Claude Code through the Agent SDK and Codex through its app-server ([ADR-0021](engineering/decisions/ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md)).
 - It is not an agent harness and doesn't modify the agents. It has no dependency on Pi.
 - It is built as a new codebase. It may borrow T3 Code's MIT-licensed code with credit, but not T3 Code's name or marks. It doesn't compete with or replace T3 Code.
 
 ### How agents run
 
 - **Sign-in:** each user signs in to their own Claude Code and Codex.
-  - Lokkit never handles a login and never drives an agent headlessly, for example with `claude -p`.
+  - Lokkit never handles a login and never drives an agent headlessly, for example with `claude -p`. *M7 (user, 2026-12-14):* "never drives an agent headlessly" is dropped. Lokkit drives the user's own unmodified `claude` through the Agent SDK and Codex through its app-server, and still never handles a login or a credential: Sign in… runs each CLI's own login command ([ADR-0021](engineering/decisions/ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md)).
   - Anthropic's approval for subscription use in a third-party app is not sought; the user declined that route.
   - Anthropic's policy permits an end user signing in to the unmodified Claude Code binary. Evidence: [sign-in and skills](research/claude-and-codex-sign-in-and-skills-for-apps.md).
-- **No hooks.** Lokkit sets each agent's limits at launch through the CLI's own flags and sandbox ([sandboxing without hooks](research/agent-sandboxing-without-hooks.md)).
+- **No hooks.** Lokkit sets each agent's limits at launch through the CLI's own flags and sandbox ([sandboxing without hooks](research/agent-sandboxing-without-hooks.md)). *M7 (user, 2026-12-14):* still no hooks, but the only limit now is Lokkit's data-folder rule: agents have full access, without prompts, except Lokkit's app data folder ([ADR-0022](engineering/decisions/ADR-0022-full-access-except-lokkits-app-data-folder.md)).
   - Nothing runs per tool call.
   - The user found that hooks "slow down and limit discussing and planning".
 - **Plan tools:** Lokkit's MCP server gives agents the plan tools: save and read a plan, tick a task, request a Build.
   - *M3 (2026-12-10):* ten tools: check, save, list, read, clear and restore plans, compare two plans, run the docs check, and add and read notes ([ADR-0006](engineering/decisions/ADR-0006-plans-tracker-and-mcp-plan-tools.md)). An agent can't tick a task: it signals the task done, and Lokkit ticks after your review ([invariant 1](engineering/invariants.md)). That signal and requesting a Build come with M4.
   - *M4a (built and checked live, 2026-12-11):* five more tools: request a Build, read the Build's plan and tracker, signal a task done, signal follow-up changes done, and flag that the agent needs you. A done signal makes Lokkit commit and tick the task on the Build branch, with no wait for a review ([ADR-0016](engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md)).
+  - *M7 (2026-12-14):* `scratch` is removed, sixteen in all.
   - *M4b (built and checked live, 2026-12-12):* two more, seventeen in all: `scratch`, which gives a Discuss or Plan session a scratch worktree to run commands that write in ([ADR-0017](engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md)), and `propose_plan_change`, with which a Build asks its planner for a revised plan that you approve ([ADR-0018](engineering/decisions/ADR-0018-plan-changes-mid-build-through-a-planner-revision.md)).
 - **Skills:**
   - Claude loads them through `--plugin-dir`.
@@ -63,7 +64,7 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
 
 ### Workflow and enforcement
 
-- **Discuss and Plan:** read-only in the main checkout, with temp folders writable.
+- **Discuss and Plan:** read-only in the main checkout, with temp folders writable. *M7 (user, 2026-12-14):* no longer; every mode has full access except Lokkit's app data folder, and the prompts own the rules of each mode ([ADR-0022](engineering/decisions/ADR-0022-full-access-except-lokkits-app-data-folder.md)).
   - Read-only commands run without allow-lists or prompts.
   - Commands that write into the project fail.
 - **Discuss → Plan** (2026-12-10): the "mode switching inside threads" in the [interview](interview-own-t3-code.md)'s v1 list is delivered as Switch to Plan, a resume relaunch ([ADR-0012](engineering/decisions/ADR-0012-discuss-to-plan-by-resume-relaunch.md)).
@@ -83,7 +84,7 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
 
 - **In:**
   - projects;
-  - terminal panels for both agents;
+  - terminal panels for both agents; *M7 (2026-12-14):* a chat view for both agents instead;
   - the prompts, plan template, saved plans and task tracker;
   - Build approval and worktrees;
   - a commit and tick per task, and a review of the Build branch at merge (changed on 2026-12-10 from a per-task diff review);
@@ -97,12 +98,12 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
     - Lokkit provides init, check, the ADR index, and the `AGENTS.md` and `CLAUDE.md` pointer blocks.
     - **Design (user-approved 2026-12-09):** this is delivered through the app and a docs-only `lokkit docs` CLI, in the same on-disk format as `pi-docs`. Details are in [ADR-0009](engineering/decisions/ADR-0009-engineering-docs-module-and-cli.md) and [ADR-0010](engineering/decisions/ADR-0010-pi-docs-compatible-format.md), from [Interview — Lokkit engineering docs](interview-engineering-docs.md).
 - **Later:**
-  - chat views, for example Codex through its app-server;
+  - chat views, for example Codex through its app-server; *brought into v1 as M7 (user, 2026-12-14), for both agents*;
   - checkpoints;
   - push and PRs, and git-host and issue-tracker integrations;
   - remote and mobile access;
   - other agents;
-  - scratch worktrees for planning (*2026-12-10: brought into v1 as M4b, [roadmap](roadmap.md) row 42*);
+  - scratch worktrees for planning (*2026-12-10: brought into v1 as M4b, [roadmap](roadmap.md) row 42; removed in M7, 2026-12-14, when agents got full access*);
   - Review mode;
   - the rest of the engineering-docs extension: patch suggestions, design-docs tooling beyond what the v1 design rules need, and the Open Design pull.
 - **Removed from the 2026-12-08 v1:**
@@ -126,10 +127,10 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
 
 ### Ready to switch when
 
-- **The sandbox test suite passes:**
-  - Discuss and Plan agents can't write to the project.
-  - Build agents can't write outside their worktree.
+- **The sandbox test suite passes** (changed by the user on 2026-12-14 with [ADR-0022](engineering/decisions/ADR-0022-full-access-except-lokkits-app-data-folder.md)):
+  - No agent can write Lokkit's data folder.
   - No agent can approve a Build or change Lokkit's state.
+  - *Until 2026-12-14 the first line read:* "Discuss and Plan agents can't write to the project" and "Build agents can't write outside their worktree".
 - Three to five real tasks have run end to end, at least one of them frontend.
 - A clean install with no Pi works from the README alone.
 - The app's idle memory has been recorded.
@@ -213,7 +214,7 @@ Each item is scheduled in the [roadmap](roadmap.md).
   - Does `allowUnsandboxedCommands: false` hold?
 - **Codex writes:** does worktree-only writing also stop Codex's patch tool? *Yes (M0, row 4).*
 - **Codex skills:** how can Codex load Lokkit's skills without its app-server?
-- **Notifications:** can Lokkit pick them up from the terminals?
+- **Notifications:** can Lokkit pick them up from the terminals? *Answered in M6 (2026-12-12): no; they come from Lokkit's own Build state ([ADR-0019](engineering/decisions/ADR-0019-notifications-from-lokkits-own-build-state.md)).*
 - **Per-task review:** can an agent wait on a Lokkit tool while the user reviews, given MCP timeouts? *Yes (M0, row 8).* Claude needs an extra setting, and a waiting agent still acts on new messages ([ADR-0005](engineering/decisions/ADR-0005-lokkit-commits-after-per-task-review.md#to-verify)). *No longer needed (2026-12-10):* the per-task review was replaced by a review at merge, so no call waits on you ([ADR-0016](engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md)).
 - **`pi-extensions`' hooks:** can they be kept out of Lokkit's sessions while `pi-extensions` stays installed? *Yes (M0, row 5),* by turning hooks off at launch (`disableAllHooks`, `--disable hooks`). Neither route below was needed.
   - Claude: skip user settings.

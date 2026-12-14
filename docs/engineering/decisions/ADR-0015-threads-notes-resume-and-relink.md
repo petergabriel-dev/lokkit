@@ -40,6 +40,17 @@ readWhen: changing what a thread saves or when; changing resume for Claude Code 
   Lokkit refuses if the old folder still exists, or if the merge would pass the plan or note limits.
 - **[ADR-0002](ADR-0002-users-sign-in-to-their-own-agents.md) still holds.** The conversation stays in the CLI's own terminal. Lokkit saves ids, titles and times, never the conversation's text, and resumes by relaunching the CLI with its own resume flag.
 
+
+**Amended for M7 (2026-12-14; [ADR-0021](ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md)):**
+
+- **The centre column** shows the selected thread's chat, live or past, in place of its terminal. A past thread shows its history and Resume.
+- **History comes from the agents,** not from Lokkit: on resume, or on opening a past thread, Lokkit reads the conversation through the agent's own route (the SDK's `getSessionMessages` for Claude Code, the turns `thread/resume` returns for Codex) and shows it in the chat view. Lokkit still saves no conversation text in `state.json`; it saves ids, titles and times as before.
+- **Resume, Claude Code:** the SDK's `sessionId` at start and `resume` later replace `--session-id` and `--resume`.
+- **Resume, Codex:** `thread/start` returns the thread's id, which the driver reports as a `conversation` event and Lokkit saves, and `thread/resume` reopens it. The session-file fallback is gone; a thread saved before M7 keeps its saved id.
+- **When it's saved:** when the first message is sent, after Switch to Plan, when the agent names its conversation, and when the session ends.
+- **Every resume is a new start** through the drivers (`claudeOptions`, `codexLaunch`), with the thread's saved mode and the data-folder rule ([ADR-0022](ADR-0022-full-access-except-lokkits-app-data-folder.md)), not `buildLaunch`.
+- The last bullet's "the conversation stays in the CLI's own terminal" now reads: the conversation stays in the agent's own session store.
+
 ## Why
 
 - **Plans need their discussion.** A plan made in one thread is revised in another, so the decisions behind it must outlive the session. Notes are the agent-written, typed record that any thread of the project can read. The full transcript stays the CLI's.
@@ -83,6 +94,8 @@ Code:
 - `src/app/renderer/SessionPanel.tsx`
 - `src/app/prompts/discuss.md`
 - `src/app/prompts/plan.md`
+- `src/app/main/claude.ts`, `src/app/main/codex.ts` (M7: resume and history)
+- `src/app/renderer/Chat.tsx` (M7)
 
 ## Consequences
 

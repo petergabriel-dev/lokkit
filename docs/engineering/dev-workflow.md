@@ -1,13 +1,11 @@
 ## Dev-workflow
 
-The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron app with Discuss and Plan sessions (M2), its MCP relay, saved plans, threads and notes (M3), Builds (M4a), scratch worktrees, plan changes and docs setup (M4b), and the M0 spike.
+The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron app with Discuss and Plan sessions (M2), its MCP relay, saved plans, threads and notes (M3), Builds (M4a), plan changes and docs setup (M4b), skills and the MCP allowlist (M5), notifications and packaging (M6), the chat view with its two agent drivers and sign-in (M7), and the M0 and M7 spikes. M7 removed the terminal and scratch worktrees.
 
 ### Lokkit (`src/`)
 
 - **Node:** the first `node` on PATH must be 22.18 or newer. Homebrew's Node 25.8.2 (`/opt/homebrew/bin/node`) works; `/usr/local/bin/node` 22.17.0 doesn't ([traps](traps.md)). `node -p process.features.typescript` prints `strip` on a Node that can run the code.
-- **Setup:** `npm install`.
-  - Its `postinstall` script sets the execute bit on node-pty's prebuilt `spawn-helper`, which npm unpacks without it ([traps](traps.md)).
-  - No native rebuild is needed: node-pty 1.1.0's N-API prebuilds load under Electron 45 (M2 task 3).
+- **Setup:** `npm install`. There's no native module and no `postinstall` step since M7, when `node-pty` went.
 - **Tests:** `npm test` runs `src/**/*.test.ts`, `test/**/*.test.ts` and the spike's tests. None of them starts an agent or reads Pi. The Build tests (`git.test.ts`, `builds.test.ts`, `actions.test.ts`) run the real `git` on repositories in temp folders, so `git` must be on PATH.
 - **Typecheck:** `npm run typecheck` (`tsc`, no output files).
 - **Running the CLI from source**, from the folder of the repository you want to work on:
@@ -23,7 +21,7 @@ The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron 
 - **Start it from a plain terminal** (Terminal.app), not cmux, Claude Code or Pi: `cd <path-to-lokkit> && npm start`.
   - It runs `electron-vite build`, then Electron on `out/`.
   - There's no dev server and no hot reload ([invariant 7](invariants.md)). After any change, prompts included, quit and run `npm start` again: the prompts are bundled at build time.
-  - A plain terminal, because an agent's shell is already inside a Seatbelt sandbox, and Claude sessions need their own ([traps](traps.md)).
+  - A plain terminal, because an agent's shell is already inside a Seatbelt sandbox, and Lokkit starts every agent under its own data-folder rule: sandboxes can't nest, so no session would start ([traps](traps.md)).
 - **Choosing a CLI:** `LOKKIT_CLAUDE_BIN` and `LOKKIT_CODEX_BIN` replace the PATH lookup. A path that isn't an executable file gives the panel's failed state (live check AP11).
 - **DevTools:** View → Toggle Developer Tools (⌥⌘I). Lokkit refuses to start with `--inspect…` or `--remote-debugging-port`, and exits with code 1.
 - **Checking for a listener:** with sessions running, the M12 command in the [live-session checklist](../checklists/live-sessions.md) (§9.1) lists Lokkit's pids, then should print only `(end lsof)`, then a count of at least 1 for `mcp.sock`. Since M3, AP6's `pgrep -f` also matches the agent sessions, whose arguments name Electron's path for the relay, and Claude Code listens on a `127.0.0.1` port in every session ([traps](traps.md)).
@@ -52,22 +50,21 @@ The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron 
   - Use Discard Build in Lokkit whenever the Build still has a row. It works when the folder or the branch was already deleted by hand: Lokkit then only makes git forget them.
   - If Lokkit has no record of it, such as after its state folder was moved aside, quit Lokkit and use git itself: `git -C <project> worktree remove --force <path>`, then `git -C <project> worktree prune` and `git -C <project> branch -D lokkit/<build id>`.
   - Don't delete a folder under `~/.lokkit/worktrees` with `rm` while its Build is active and you still want its work: the commits are on the branch, but uncommitted work is only in the folder.
-  - An empty `~/.lokkit/worktrees/<project key>/` folder, and an empty `staging` folder in it, stay after the last Build or scratch worktree goes. They're harmless.
-- **The setup command:** File → Build Setup Command… saves one line per project in `state.json` (`setupCommand`), never in the project. It runs in each new Build worktree before the agent starts, and since M4b in each new scratch worktree while it's still in staging, outside any sandbox, with `LOKKIT_PROJECT` and `LOKKIT_WORKTREE` set. To see that it ran, have it write a file under `$TMPDIR`, as U1 of §10.2 and §11.2 does; for a scratch worktree it records the staging path.
+  - An empty `~/.lokkit/worktrees/<project key>/` folder stays after the last Build goes, with an empty `staging` folder in it if M4b–M6 made scratch worktrees there. They're harmless.
+- **The setup command:** File → Build Setup Command… saves one line per project in `state.json` (`setupCommand`), never in the project. It runs in each new Build worktree before the agent starts, outside any sandbox, with `LOKKIT_PROJECT` and `LOKKIT_WORKTREE` set. To see that it ran, have it write a file under `$TMPDIR`, as U1 of §10.2 does.
 - **Commits Lokkit makes** carry the trailers `Lokkit-Build`, and `Lokkit-Task` or `Lokkit-Change`: `git log --format='%h %s%n%(trailers)' main..lokkit/<build id>`.
-- **Probing a Build launch from Terminal:** `node scripts/probe-launch.ts <claude|codex> build <start|resume> <project> <worktree> [--session <uuid>] > "$TMPDIR/probe.sh"`, then `sh "$TMPDIR/probe.sh"`. The worktree must be one of Lokkit's own, under `~/.lokkit/worktrees/<project key>/`; §10.1 of the checklist shows how to make one by hand. A Build launch takes no extra arguments, because its first message is its last argument.
-- **Live checks after changing Build code:** §10.1 for the launch limits and §10.2 for the loop in the app. Ask a Build's own agent only for what its plan needs: Codex's Build agent declines probe commands, so probe Codex's limits with `probe-launch.ts` ([traps](traps.md)).
+- **Live checks after changing Build code:** §14.3 of the [live-session checklist](../checklists/live-sessions.md) for the loop in the app, and §14.2 for the data-folder rule. `scripts/probe-launch.ts`, which printed the terminal-era launch for §10.1, went in M7 with `buildLaunch`.
 - **Driving Lokkit by automation:** File-menu items act on the focused window, so they do nothing while Lokkit isn't the active app. Bring it to the front first.
 
-### Scratch worktrees, plan changes and docs setup (M4b)
+### Plan changes and docs setup (M4b)
 
-- **Where a scratch worktree lives:** `~/.lokkit/worktrees/<project key>/s-<thread id>`, a detached worktree of the project at the HEAD it was made from. It's made in `~/.lokkit/worktrees/<project key>/staging/s-<thread id>` and moved into place once the setup command has run. `git -C <project> worktree list` shows both kinds while they exist. Lokkit keeps no record of them in `state.json`.
-- **When it goes:** when its thread's session ends for good, such as on closing the thread; not on Switch to Plan. A worktree left by a crash, in either folder, goes the next time a window opens the project.
-- **Cleaning up a leftover by hand:** open the project in Lokkit first; that usually removes it. Otherwise quit Lokkit and run `git -C <project> worktree remove --force <path>`, then `git -C <project> worktree prune`. A scratch worktree has no branch, and anything in it is meant to be thrown away.
-- **"…holds something Lokkit didn't make":** a folder at a scratch or staging path that git doesn't list. Lokkit never deletes it; look at it, then delete it yourself.
+- **Leftover scratch worktrees** (M4b–M6; removed in M7): Lokkit no longer makes, sweeps or removes them, so any left on a Mac stay until you remove them by hand. Quit Lokkit, then for each project:
+  - `git -C <project> worktree list` shows them as `~/.lokkit/worktrees/<project key>/s-<thread id>` (or under `staging/`), detached, with no branch;
+  - `git -C <project> worktree remove --force <path>` for each, then `git -C <project> worktree prune`;
+  - a folder there that git doesn't list holds nothing of git's: look at it, then delete it yourself. Never touch a `b-…` folder this way while its Build is active: that's a Build's worktree (Builds, above).
 - **Reading a plan change:** the PC command in §11.2 of the [live-session checklist](../checklists/live-sessions.md) prints, per Build, `planChange:none`, `proposed` or `revised`. S2's `pending:` field is a review's requested changes, not a plan change.
 - **Docs setup** from the Plans pane does what `lokkit docs init` does, then commits; in a project that isn't on a branch of a git repository it can commit to, it writes the docs and commits nothing. Its commit carries `Lokkit-Docs: init`: `git log --format='%h %s%n%(trailers)' -1`.
-- **Live checks after changing this code:** §11.1 for the scratch launch, probed in Terminal, and §11.2 for the app.
+- **Live checks after changing this code:** §11.2 of the checklist for the app.
 
 ### The pinned app copy (M5)
 
@@ -75,18 +72,19 @@ From M5, Lokkit builds itself. It runs from a separate copy of this repository, 
 
 - **Where:** `~/Documents/Projects/lokkit-app`, a clone of this repository, detached at the commit of `main` it was last moved to. Nobody edits it by hand.
 - **Making it:** `git clone ~/Documents/Projects/lokkit ~/Documents/Projects/lokkit-app`, then in it `git checkout --detach <commit>` and `npm ci`.
-- **Starting it (from M6, the packaged copy):** from Terminal.app in the copy, after `npm ci` and `npm run package` (Packaging, below): `open --env LOKKIT_CLAUDE_BIN=$HOME/.local/share/claude/versions/2.1.345 dist/Lokkit-darwin-arm64/Lokkit.app`, then File → Open Project… on this repository. `LOKKIT_CLAUDE_BIN` keeps Claude Code at the verified version while a newer one is on PATH (Claude Code updates itself: 2.1.346 arrived during the M6 drive). Without it the session panel warns of the difference. The packaged app reads the login shell's PATH at start; the variable still wins for Claude Code.
-- **Starting it from source,** as before M6: `cd ~/Documents/Projects/lokkit-app && LOKKIT_CLAUDE_BIN=~/.local/share/claude/versions/2.1.345 npm start`. It doesn't read the login shell's PATH, and it runs no fuses.
+- **Starting it (from M6, the packaged copy):** from Terminal.app in the copy, after `npm ci` (no `postinstall` or PTY helper since M7) and `npm run package` (Packaging, below): `open --env LOKKIT_CLAUDE_BIN=$HOME/.local/share/claude/versions/2.1.346 dist/Lokkit-darwin-arm64/Lokkit.app`, then File → Open Project… on this repository. `LOKKIT_CLAUDE_BIN` keeps Claude Code at the verified version (`EXPECTED_VERSIONS`, 2.1.346 since M7) while a newer one is on PATH, since Claude Code updates itself. Without it the session panel warns of the difference. The packaged app reads the login shell's PATH at start; the variable still wins for Claude Code.
+- **Starting it from source,** as before M6: `cd ~/Documents/Projects/lokkit-app && LOKKIT_CLAUDE_BIN=~/.local/share/claude/versions/2.1.346 npm start`. It doesn't read the login shell's PATH, and it runs no fuses.
 - **Moving it forward:** quit Lokkit, then in the copy `git fetch origin main` (its `origin` is this repository) and `git checkout --detach FETCH_HEAD`, `npm ci`, `npm run package`, and start it again. Move it on purpose, after a merge you want to run, never during a Build. First moved to the packaged copy at `7689680` (M6 merged, checklist §13.4).
 - **The setup command** for this repository is `npm ci`.
-- **Logins:** the agents use your normal `~/.claude` and `~/.codex`.
+- **Logins:** the agents use your normal `~/.claude` and `~/.codex`. A signed-out CLI shows Sign in… in its panel (M7).
 - **One Lokkit at a time:** the copy and any other run of Lokkit share the app data folder.
 
 ### Packaging (M6)
 
 The two local artifacts, nothing published ([ADR-0020](decisions/ADR-0020-local-distribution-fuses-and-start-up-path.md)). Install and first start are in the [README](../../README.md).
 
-- **Making them:** from Terminal.app in a checkout, after `npm ci`: `npm run package` (`scripts/package.ts`). It needs Electron's cached zip in `~/Library/Caches/electron`, which `npm ci` leaves there; the zip is checked offline against `node_modules/electron/checksums.json`. `npm pack` writes npm's cache in `~/.npm`, so in a Build sandbox the CLI step fails: run it from Terminal.app.
+- **Making them:** from Terminal.app in a checkout, after `npm ci`: `npm run package` (`scripts/package.ts`). It needs Electron's cached zip in `~/Library/Caches/electron`, which `npm ci` leaves there; the zip is checked offline against `node_modules/electron/checksums.json`. `npm pack` writes npm's cache in `~/.npm`, which a Build's sandbox blocked until M7: run it from Terminal.app.
+- **What's in the app:** the Agent SDK's JavaScript ships in `node_modules`; its per-platform Claude Code binaries (`@anthropic-ai/claude-agent-sdk-<platform>`, about 320 MB) are left out, because Lokkit always runs your own `claude` (M7). Their folders stay, empty.
 - **Where they land, in `dist/`** (git ignores it): `Lokkit-darwin-arm64.zip` and the unzipped `Lokkit-darwin-arm64/Lokkit.app`; `lokkit-<version>.tgz`; and `cli-stage/`, the CLI's built files. Each run replaces them.
 - **Checking the app:** `codesign -v --deep dist/Lokkit-darwin-arm64/Lokkit.app` prints nothing and exits 0. `node node_modules/@electron/fuses/dist/bin.js read --app dist/Lokkit-darwin-arm64/Lokkit.app` lists `RunAsNode is Enabled` and `EnableNodeCliInspectArguments is Disabled`, the rest at Electron's defaults. Both passed on a package built in the M6 Build.
 - **Checking the fuse (M6 merge gate, step 7):** quit every other Lokkit, then check three starts.
@@ -99,18 +97,29 @@ The two local artifacts, nothing published ([ADR-0020](decisions/ADR-0020-local-
 
 ### After a Claude Code or Codex update
 
-The session panel warns when an installed CLI's version differs from `EXPECTED_VERSIONS` in `src/app/main/policy.ts` ([ADR-0003](decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md), CLI updates).
+The session panel warns when an installed CLI's version differs from `EXPECTED_VERSIONS` in `src/app/main/policy.ts` ([ADR-0021](decisions/ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md)).
 
-1. Follow §8 of the [live-session checklist](../checklists/live-sessions.md): the fixture, the preflight, the updated CLI's steps and the After checks, recorded as a dated run.
-2. For Claude Code, ask a Lokkit Build session and a Discuss session to quote their sandbox lists verbatim (the write allowlist, `denyWithinAllow` and `allowWithinDeny`). Compare them with Lokkit's `--settings`, printed by `scripts/probe-launch.ts`. Any folder Claude Code adds by itself outside the worktree, the scratch folder and temp needs a `touch` test there; one that takes a write needs a `denyWrite` in `claudeArgs`, as `~/.npm/_logs` did (M6P1, [traps](traps.md)).
-3. Change `EXPECTED_VERSIONS` only after every step passes.
+1. Run the M7 probes, from Terminal.app in a checkout (Probes, below): `node spike/chat/probe.ts check`, then `node spike/chat/probe.ts live all`. Each prints the CLI and SDK versions first, then one `P<n> PASS|FAIL|SKIP` line per probe. Record the run in `spike/chat/CHECKLIST.md`.
+2. Run §14.2 of the [live-session checklist](../checklists/live-sessions.md) on the packaged app for the updated agent: the data-folder rule, and writes elsewhere.
+3. Change `EXPECTED_VERSIONS` only after every step passes. A new Agent SDK version is an update too: pin it exactly in `package.json` and run the same steps.
 
-- **Probing Lokkit's exact launch from Terminal:** `scripts/probe-launch.ts` prints a shell script that starts a CLI with `buildLaunch`'s arguments, swapping only the mode prompt for a neutral probe prompt. It asserts that nothing else differs. Usage is in the file's header and in §4.7 of the checklist; for a Build launch, see Builds above. You run the script, so you start the session (invariant 6). Put probe rules and settings only in the fixture, then `setup --reset`.
 - **Evidence:** quote output verbatim, and leave out:
   - account emails and org names, including inside plugin ids. `/status` shows both, and the session id: record only "logged in: yes" and the model;
   - session and thread ids, including the resume ids the CLIs print on exit;
   - tokens, and the home folder's username. Write the home folder as `~` and the temp folder as `$TMPDIR`;
   - Lokkit's own plan, thread and note ids: write a plan id as `p-…`.
+
+### Probes (`spike/chat/`, M7)
+
+A dev-only probe script for the two agent routes, not shipped ([ADR-0021](decisions/ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md), [ADR-0022](decisions/ADR-0022-full-access-except-lokkits-app-data-folder.md)).
+
+- **Run it in a plain terminal** (Terminal.app), signed in to both CLIs: the sandbox probes can't run inside another sandbox.
+- **Commands,** from the repo root:
+  - `node spike/chat/probe.ts list` prints probes P1–P12;
+  - `node spike/chat/probe.ts check` runs the model-free ones (P11, the login commands);
+  - `node spike/chat/probe.ts live <claude|codex|all>` runs the rest, which start real sessions with your own CLIs.
+- **What it touches:** it resolves the real binaries as `pickBin` does and works in a temp folder standing in for the data folder; it never reads or writes Lokkit's real data folder.
+- **Evidence:** the results of 2026-12-14 are in `spike/chat/CHECKLIST.md`. Leave out account details as below.
 
 ### M0 launch-limits spike (`spike/m0/`)
 
@@ -121,6 +130,6 @@ A dev-only launcher, not shipped. It's kept for the fixture the live-session che
   - `node spike/m0/launch.mjs setup` creates `~/.lokkit-spike`: a fixture repo, worktrees `build-1` and `build-2`, and canary hooks.
   - `node spike/m0/launch.mjs setup --reset` deletes `~/.lokkit-spike`, and nothing else, then creates it again.
   - `node spike/m0/launch.mjs check` runs the checks that need no model session: `claude auth status`, `codex features list`, `codex mcp list` and `codex sandbox`, including the `lokkit_ro` profile rows.
-- **`print` and `run` are the M0 record, not Lokkit's launch.** Unlike `buildLaunch`, they pass no `--system-prompt-snapshot off` and no `--disable multi_agent`, allow `mcp__lokkit` rather than `Bash` in Discuss and Plan, and add `--disable memories` only as a fallback (`spike/m0/launch.mjs:207-256`). Test Lokkit's limits through Lokkit, with the live-session checklist. The fallbacks are listed in §6 of `spike/m0/CHECKLIST.md`.
+- **`print` and `run` are the M0 record, not Lokkit's launch,** which since M7 goes through the drivers. Unlike the terminal-era `buildLaunch`, they passed no `--system-prompt-snapshot off` and no `--disable multi_agent`, allow `mcp__lokkit` rather than `Bash` in Discuss and Plan, and add `--disable memories` only as a fallback (`spike/m0/launch.mjs:207-256`). Test Lokkit's limits through Lokkit, with the live-session checklist. The fallbacks are listed in §6 of `spike/m0/CHECKLIST.md`.
 - **Tests:** `node --test 'spike/m0/**/*.test.mjs'`, also part of `npm test`. They need no model session.
 - **Evidence** for M0 is in `spike/m0/CHECKLIST.md`.

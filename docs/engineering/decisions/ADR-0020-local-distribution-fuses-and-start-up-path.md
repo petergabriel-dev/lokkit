@@ -25,6 +25,13 @@ From the M6 decisions of 2026-12-12 (roadmap, M6 section) and probes 2a–2e ([l
 - **The login shell's PATH, once at start** (packaged app only; `npm start` doesn't). After the single-instance lock and before the first window, `readLoginPath` runs `$SHELL -lic` (or `/bin/zsh` when `SHELL` isn't an absolute path), with stdin closed and only `HOME`, `USER` and `SHELL` in its environment. It prints a marked line with `$PATH`; the last such line counts, and an empty or control-character value is refused. Within 5 s that PATH replaces `process.env.PATH`, which Sessions, Builds and the setup command share. On a failure or timeout the shell's process group is ended, the PATH stays as it was, and `pickBin`'s "not found" message names the reason and the PATH it searched (`pathNote`). Probe 2c measured 1.02 s.
 - **Packaging devDependencies, pinned exactly:** `@electron/packager` 20.3.1 and `@electron/fuses` 2.1.3, both needing Node ≥ 22.12.0. They were committed by the driver on `main` before the M6 Build (the Build sandbox blocks the npm registry). No runtime dependency was added. `scripts/package.ts` imports them inside `main()`, so `test/package.test.ts` checks the option builders without packaging.
 
+
+**Amended for M7 (2026-12-14; [ADR-0021](ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md)):**
+
+- **No PTY helper:** `node-pty` is gone, so packaging no longer sets the execute bit on `spawn-helper`, and the app has no native module.
+- **The Agent SDK ships, its binaries don't:** `@anthropic-ai/claude-agent-sdk`'s JavaScript is in the app's `node_modules`. Its per-platform optional packages (`@anthropic-ai/claude-agent-sdk-<platform>`, each holding a Claude Code binary of about 320 MB) are left out by `scripts/package.ts`'s ignore, because Lokkit always passes the user's own `claude` as `pathToClaudeCodeExecutable`. Empty folders for them stay. The zip was 128 MB on 2026-12-14.
+- **To verify, added:** one session per agent in the packaged app (M7 task 19, the [live-session checklist](../../checklists/live-sessions.md) §14).
+
 ## To verify
 
 - From Terminal.app: `npm run package`, then the app from a double-click finds `claude` and `codex`, and runs one Lokkit tool call in each CLI; `/skills` lists the `lokkit:` skills (M6 merge gate steps 5 and 6). Built in the Build sandbox once: the zip was made, `codesign -v --deep` passed and the fuses read as set; `npm pack` needed the user's npm cache, so the tarball was made there with a temp cache only.
@@ -57,6 +64,7 @@ Code:
 - `src/app/main/sessions.ts`: `readLoginPath`
 - `src/app/main/policy.ts`: `loginShell`, `parseLoginPath`, `pickBin`'s note
 - `src/app/main/builds.ts`: `pathNote`
+- `scripts/package.ts`: `SDK_BINARIES` (M7)
 
 ## Consequences
 

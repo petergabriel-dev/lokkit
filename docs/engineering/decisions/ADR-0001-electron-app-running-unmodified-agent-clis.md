@@ -16,6 +16,13 @@ readWhen: choosing app structure, dependencies or borrowed code; adding support 
 - Lokkit is a new codebase. It may reuse T3 Code's MIT-licensed code with attribution and its licence notice, but never T3 Code's name or marks (T3 Code's `TRADEMARK.md`).
 - v1 supports Claude Code and Codex. Other agents come later.
 
+
+**Amended for M7 (2026-12-14; [ADR-0021](ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md), [ADR-0022](ADR-0022-full-access-except-lokkits-app-data-folder.md)):**
+
+- Lokkit still runs the real, unmodified Claude Code and Codex, the user's own installs, but drives them as programs, not terminals: Claude Code through the Agent SDK (`pathToClaudeCodeExecutable` names the user's `claude`) and Codex through `codex app-server`. Each session shows in Lokkit's own chat view; there are no terminal panels.
+- "Not in the tool-call path" still holds for limits: Lokkit approves nothing per call. Claude Code runs in `bypassPermissions` and Codex with approval `never`; Lokkit sees each tool call only as a chat event to show, and answers the agents' questions only with the user's own words.
+- The one limit is Lokkit's data-folder rule, a Seatbelt profile wrapped round each agent process at start ([ADR-0022](ADR-0022-full-access-except-lokkits-app-data-folder.md)).
+
 ## Why
 
 - The user wants their own T3 Code-style app, separate from Pi, that keeps the discuss → plan → build workflow (`docs/Overview.md`, Purpose).
@@ -34,14 +41,14 @@ Docs:
 - `docs/Overview.md`
 
 Code:
-
-- None yet.
+- `src/app/main/claude.ts`, `src/app/main/codex.ts`, `src/app/main/auth.ts` (M7)
+- `src/app/renderer/chat.ts`, `src/app/renderer/Chat.tsx` (M7)
 
 ## Consequences
 
 - Good: Lokkit inherits each CLI's own features, updates and sign-in instead of reimplementing them.
 - Good: people without Pi can use it.
-- Bad/risk: v1 has no Lokkit chat view. Users work in each CLI's own terminal interface.
+- Bad/risk: v1 has no Lokkit chat view. Users work in each CLI's own terminal interface. *M7 (2026-12-14):* no longer true; Lokkit has its own chat view, and each CLI's terminal interface isn't used.
 - Bad/risk: Electron's idle memory hasn't been measured. Recording it is part of the switchover bar.
 - Bad/risk: reaching T3 Code-level polish takes longer than forking would.
 

@@ -1,12 +1,12 @@
 ---
 id: ADR-0019
-title: Notifications come from Lokkit's own Build state, never from the agents' terminals
+title: Notifications come from Lokkit's own Build state, never from the agents' output
 status: Active
 date: 2026-12-12
 readWhen: adding or changing a notification, the Dock bounce or badge, or a seam that fires a Build event
 ---
 
-# ADR-0019: Notifications come from Lokkit's own Build state, never from the agents' terminals
+# ADR-0019: Notifications come from Lokkit's own Build state, never from the agents' output
 
 ## Decision
 
@@ -28,6 +28,9 @@ This settles open decision (c) in [architecture](../architecture.md), roadmap ro
   - The badge is best effort: Electron 45.6.2's docs say `app.setBadgeCount` on macOS needs notification permission. This corrects the roadmap's line "a Dock bounce and badge that need no permission".
 - **No terminal bells, notification escape sequences or CLI flags.** Agent output stays terminal data only. Discuss and Plan sessions never notify.
 - **Row 65:** the Build's plan-change line now says the planner may be asking a question: "Plan change proposed: <reason>. Waiting for the planner's revision; the planner may be asking you a question in its session." (`planChangeLine` in `src/app/renderer/labels.ts`). No new state or signal.
+
+
+**Amended for M7 (2026-12-14; [ADR-0021](ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md)):** "Agent output stays terminal data only" now reads: agent output stays chat events, rendered as text. There are still no bells, escape sequences or flags for notifications. A Build session that ends on its own is still the *stopped* event; under the drivers that's the agent's process or its app-server ending.
 
 ## To verify
 
