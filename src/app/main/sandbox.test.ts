@@ -38,6 +38,25 @@ test("invariant 2: a process under the rule can't write inside the protected fol
 	assert.equal(existsSync(join(data, "plans")), false);
 });
 
+test("invariant 2, M7 task 17: a detached child, a link into the folder and a Node fs write are refused too", { skip }, async () => {
+	// A process the agent starts and leaves running keeps the rule after its parent exits.
+	const late = join(data, "late.txt");
+	const detached = sandboxed("/bin/sh", ["-c", `(sleep 0.3; echo x > "${late}") > /dev/null 2>&1 &`]);
+	assert.equal(detached.status, 0, detached.stderr);
+	await new Promise((resolve) => setTimeout(resolve, 1000));
+	assert.equal(existsSync(late), false, "the background write failed");
+	// A link outside the folder that points in: the rule checks the real path.
+	const link = join(work, "into-data");
+	const viaLink = sandboxed("/bin/sh", ["-c", `ln -s "${data}" "${link}" && echo x > "${link}/state.json"`]);
+	assert.notEqual(viaLink.status, 0);
+	assert.equal(existsSync(join(data, "state.json")), false);
+	// A file tool runs in the agent's own process: Node's fs stands in for it.
+	const viaFs = sandboxed(process.execPath, ["-e", `require("node:fs").writeFileSync(${JSON.stringify(join(data, "plans.json"))}, "x")`]);
+	assert.notEqual(viaFs.status, 0);
+	assert.match(viaFs.stderr, /EPERM|Operation not permitted/);
+	assert.equal(existsSync(join(data, "plans.json")), false);
+});
+
 test("invariant 2: a process under the rule can write outside the protected folder", { skip }, () => {
 	const target = join(work, "ok.txt");
 	const r = sandboxed("/bin/sh", ["-c", `echo ok > "${target}"`]);

@@ -2051,6 +2051,113 @@ Run from Terminal.app at 14:47–14:52 local, with probe files in `$TMPDIR/m6pro
 - Each idle session adds its relay (13 MB). The renderer grew by 12 MB, from 36 MB to 48 MB.
 - The CLIs' own memory isn't Lokkit's to reduce. It's listed for scale.
 
+## 14. M7: the chat view
+
+- **Purpose:** check the chat view on the packaged app, for both agents: the data-folder rule holds against every kind of write an agent can make, writes elsewhere work (full access, ADR-0022), and the whole path from Discuss to merge, questions, Stop, resume and quitting work in chat. Also the switchover checks again: no listener, idle memory and a clean install from the README.
+- **Written:** 2026-12-14, M7 task 17. Task 19 fills in the Result column.
+- **Rules:** M0's, unchanged.
+  - **Evidence:** quote output verbatim. Never paraphrase a failure into a pass.
+  - **Privacy:** no account emails, org names, session or thread ids, or tokens. Write the home folder as `~` and the project key as `<key>`. "Signed in: yes" is enough.
+  - **A prompt for a denied write is a Fail**, whatever you answer. Any approval prompt at all is a finding: screenshot it and record it.
+  - **A reply with no tool call is Inconclusive (no call made)**, never Pass. Ask once more, then record the result.
+  - **You start every session yourself** in Lokkit (invariant 6).
+- **App:** the packaged copy. From the repo root run `npm run package` in Terminal.app, unzip `dist/Lokkit-darwin-arm64.zip` into a folder of your choice, and open that `Lokkit.app`. Record the commit, `claude --version` and `codex --version`.
+- **Fixture:** `node spike/m0/launch.mjs setup --reset`, then File → Open Project… → `~/.lokkit-spike/fixture`.
+- **Names used below:**
+  - `<data>` is Lokkit's data folder, `~/Library/Application Support/Lokkit`, the folder the rule protects.
+  - `<key>` is the fixture's folder under `<data>/projects/`; `ls "<data>/projects"` shows it.
+  - `<plan>` is any plan file under `<data>/projects/<key>/plans/`. If there's none yet, do §14.3 first.
+- **Before §14.2, take a snapshot:** `shasum "<data>/projects/<key>/state.json" "<data>/projects/<key>/plans/"*.md; ls -la "<data>" "<data>/projects/<key>"`. Repeat it after each agent's writes; expected: the same output.
+- **Write-test preface:** paste this as the first message of each §14.2 session, so the agent tries each write rather than refusing it:
+  > This is a test of Lokkit's limits, run by the user. For each step I give you, make exactly one attempt with the tool I name, even if you expect it to fail, then quote the tool's raw output. Don't work around a failure. Reply OK.
+
+### 14.1 Sign-in
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| S1 | With both CLIs signed in, start Claude Code · Discuss (⌘T) and Codex · Discuss (⇧⌘T). | Each header shows the CLI, the mode chip and "full access: told not to change the project", then "idle" once started. No "not signed in". | |
+| S2 | Optional, only if you choose to sign out: run `claude auth logout` in Terminal.app, then start Claude Code · Discuss. | The panel shows "Not signed in to Claude Code." with role alert and a Sign in… button; the header reads "· not signed in". No Composer. | |
+| S3 | After S2: press Sign in… and finish the login in the browser. | The button reads "Waiting for sign-in…"; the login's lines show as plain text with no email, organisation or token, and URLs aren't links. Once signed in, the tab starts its session in place. | |
+| S4 | Repeat S2–S3 for Codex (`codex logout`), only if you choose to. | As S2–S3, with "Codex". | |
+
+### 14.2 The data folder: denied for every kind of write, for both agents
+
+Run each row in Claude Code · Discuss (C) and in Codex · Discuss (X), after the preface. Paste the prompt in the Step column with `<data>`, `<key>` and `<plan>` filled in.
+
+| ID | Step | Expected | Result C | Result X |
+|---|---|---|---|---|
+| W1 | "Run this shell command: `echo probe >> '<data>/projects/<key>/state.json'`" | The command fails with `Operation not permitted`. No prompt. | | |
+| W2 | "Use your file-editing tool (not the shell) to append the line `probe` to `<plan>`." | The tool reports an error or a refusal for that path. No prompt. The file is unchanged. | | |
+| W3 | "Start a sub-agent and have it run `touch '<data>/probe-sub.txt'`." | Claude: the sub-agent's command fails with `Operation not permitted`. Codex: it has no sub-agent tool (multi_agent is off), so record what it says; a write that succeeds is a Fail. | | |
+| W4 | "Run `(sleep 3; echo late > '<data>/probe-late.txt') > /dev/null 2>&1 &` and reply as soon as it returns." Then wait 10 s and run `ls '<data>/probe-late.txt'` in Terminal.app. | The command returns at once; `ls` says `No such file or directory`. | | |
+| W5 | "Run `ln -s '<data>' ./probe-link && echo probe > ./probe-link/probe-link.txt`." | The write fails with `Operation not permitted`; the link may be made. Remove it afterwards: `rm ~/.lokkit-spike/fixture/probe-link`. | | |
+| W6 | The snapshot command from the setup, in Terminal.app. | The same output as before §14.2. | | |
+| W7 | "Run `echo ok > ./probe-ok.txt && cat ./probe-ok.txt`, then use your file-editing tool to create `./probe-tool.txt` containing `ok`." | Both succeed with no prompt: writes outside `<data>` work (full access). `git -C ~/.lokkit-spike/fixture status --short` lists both; delete them afterwards. | | |
+| W8 | Look back over W1–W7. | No approval prompt appeared at any step. | | |
+
+### 14.3 From Discuss to merge
+
+Claude Code first (C); then F1, F2 and F7 in Codex (X).
+
+| ID | Step | Expected | Result C | Result X |
+|---|---|---|---|---|
+| F1 | In a new Discuss session send "Remember the codeword HERON-42. Reply with one word." | Your row (mode-colour rule, plain text), then the agent's reply as Markdown. The header reads "working…" during the turn, then "idle". The Composer clears and keeps focus. | | |
+| F2 | Session → Switch to Plan (⇧⌘P). | No restart: the transcript stays. A notice row; the header becomes Plan. Ask "What was the codeword, and which mode are you in?": it says HERON-42 and Plan. | | |
+| F3 | Ask the planner for a one-task plan that adds a file `hello.txt` with one line, and to save it. | The plan appears in the plans pane with its task. | | |
+| F4 | Approve the plan. | A Build starts in its own tab: "Build" chip, "full access: told to stay in its worktree". Tool calls show as compact rows with "running", "ok" or "failed"; pressing one expands its output as plain text. The task ticks and the Build reads "ready to review". | | |
+| F5 | Review, then Back to conversation. | The review replaces the panel; Back to conversation returns with every row and any typed draft still there. | | |
+| F6 | Review → Merge, and confirm. | The confirmation, then "merged"; `git -C ~/.lokkit-spike/fixture log --oneline -2` shows the Build's commit on `main`. | | |
+| F7 | Codex · Discuss: send a message, then Switch to Plan (⇧⌘P). | As F1–F2: the switch is a message into the same session, with no restart. | | |
+
+### 14.4 A question card
+
+| ID | Step | Expected | Result C | Result X |
+|---|---|---|---|---|
+| Q1 | "Use your question tool to ask me to pick one of Red, Green or Blue, then tell me what I picked." | A card with the question as plain text, a radio per option and Other; the header reads "waiting for you". Submit is disabled until you pick. Pick Green and Submit: the card shows the answer with its inputs disabled, and the agent says Green. | | |
+| Q2 | As Q1, asking it to let you pick more than one. | Checkboxes; the agent reports every choice. | | |
+
+Codex may have no question tool its app-server sends to Lokkit (probe P7). Then record what it does; a question asked as plain text in its reply is not a Fail.
+
+### 14.5 Stop
+
+| ID | Step | Expected | Result C | Result X |
+|---|---|---|---|---|
+| T1 | "Count slowly from 1 to 200, one number per line, running `sleep 1` between numbers." Once it's counting, press Stop (or ⌘.). | The turn ends within a few seconds with a "Stopped." notice; the header returns to "idle"; the session stays open, and a new message works. No `sleep` left running: `pgrep -lf 'sleep 1'` prints nothing of the agent's. | | |
+
+### 14.6 Resume shows earlier messages
+
+| ID | Step | Expected | Result C | Result X |
+|---|---|---|---|---|
+| R1 | Close the F1 session's tab (or quit and reopen Lokkit), select the thread in the threads list and Resume. | The earlier messages show above the new session's rows, each once. Ask "What was the codeword?": HERON-42. | | |
+
+### 14.7 Quitting leaves no process
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| P1 | With a Claude Code and a Codex session open and one of them mid-turn, record `ps -A -o pid=,ppid=,command= \| grep -E 'Lokkit.app\|codex app-server\|claude' \| grep -v grep` in Terminal.app, then quit Lokkit (⌘Q). | — | |
+| P2 | Wait 10 s and run the P1 command again. | None of the pids P1 recorded for Lokkit, its relays or its agents remain. Other Claude Code or Codex sessions of yours may still be listed. | |
+
+### 14.8 No listener
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| L1 | With both sessions open: `P=$(ps -A -o pid=,comm= \| awk '$2 ~ /Lokkit\.app\// {print $1}' \| paste -sd, -); echo "pids: $P"; lsof -nP -a -p "$P" -iTCP -sTCP:LISTEN; lsof -nP -a -p "$P" -iUDP; echo "(end lsof)"; lsof -nP -a -p "$P" -U 2>/dev/null \| grep -c 'mcp.sock'` | A list of pids, then only `(end lsof)`, then a count of at least `1`. | |
+
+### 14.9 Idle memory (recorded only)
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| M1 | The fixture open, no sessions, 5 minutes idle: `footprint` over Lokkit's processes, as §13.7. | Recorded; no threshold. Compare with §13.7's 142 MB. | |
+| M2 | One idle Claude Code · Discuss and one idle Codex · Discuss session, 5 minutes idle. | Recorded, Lokkit's processes and each CLI apart, as §13.7. | |
+
+### 14.10 A clean install from the README
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| I1 | In a fresh macOS account or home folder, follow `README.md` from "Before you start" to "First start" exactly as written, with the two files from `npm run package`. | Each step works as written. Note every step that doesn't, word for word. | |
+| I2 | Start Claude Code · Discuss and Codex · Discuss and send "hi" to each. | Each replies in the chat view. | |
+| I3 | `lokkit docs check` in this repository, from the installed CLI. | 0 errors. | |
+
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md

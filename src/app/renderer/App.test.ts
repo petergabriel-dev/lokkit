@@ -170,3 +170,33 @@ test("M7 task 12: the signed-out panel offers Sign in…, shows the login's line
 	assert.ok(app.includes("void launchInto(tab.key, cli, tab.mode);"));
 	assert.ok(app.includes("return login?.busy ? { ...all, [cli]: { ...login, lines: [...login.lines, text] } } : all;"));
 });
+
+test("invariant 10, M7 task 17: hostile agent text stays text in every chat component of a live panel", async () => {
+	const { render } = await import("./render.ts");
+	const { SessionPanel } = await import("./SessionPanel.tsx");
+	const { answerQuestion, chatFrom } = await import("./chat.ts");
+	const noop = () => {};
+	const bad = '<a href="https://example.com/x">l</a> <img src="x" onerror="alert(1)"> <script>alert(1)</script> [md](https://example.com/y) ![i](https://example.com/i.png)';
+	const question = { question: bad, header: "<b>H</b>", multiSelect: false, options: [{ label: bad, description: bad }, { label: "B", description: "" }] };
+	const live = chatFrom([
+		{ type: "user", id: "u1", text: bad },
+		{ type: "text", id: "a1", text: bad },
+		{ type: "tool", id: "t1", name: "<b>Bash</b>", summary: bad, state: "ok", detail: bad, diff: bad },
+		{ type: "notice", id: "n1", level: "info", text: bad },
+		{ type: "notice", id: "n2", level: "error", text: bad },
+		{ type: "question", id: "q1", questions: [question] },
+		{ type: "question", id: "q2", questions: [question] },
+	]);
+	const rows = answerQuestion(live, "q2", { [bad]: bad }).rows;
+	const session = { key: "s1", id: "123e4567-e89b-42d3-a456-426614174000", cli: "claude" as const, mode: "build" as const, status: "waiting" as const, error: bad };
+	const html = [
+		render(SessionPanel, { session, label: bad, active: true, rows, hidden: 2, sendError: bad, questionErrors: { q1: bad }, onSend: noop, onStop: noop, onAnswer: noop, onSwitchToPlan: noop, onSignIn: noop, onCheckSignIn: noop }),
+		render(SessionPanel, { session: { ...session, id: null, status: "error" as const, signedOut: true }, label: bad, active: true, rows: [], login: { busy: true, lines: [bad] },
+			onSend: noop, onStop: noop, onAnswer: noop, onSwitchToPlan: noop, onSignIn: noop, onCheckSignIn: noop }),
+	].join("\n");
+	assert.doesNotMatch(html, /<(a|img|script|iframe|b)\b/i, "no element from agent text");
+	assert.doesNotMatch(html, /\s(href|src|onerror)="/, "no link, image or handler attribute");
+	assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/, "the markup shows as text");
+	// The tool's output only renders once expanded; it is a pre's text child, never markup.
+	assert.ok(read("./Chat.tsx").includes('{open && <pre className="chat-code">{output || "No output."}</pre>}'));
+});
