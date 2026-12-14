@@ -546,8 +546,12 @@ function codexArgs(userServers: readonly string[], extra: string[] = []): string
 	];
 }
 
-function relayConfig(label: string): Json {
-	return { mcp_servers: { lokkit: { command: process.execPath, args: [MCP_PROBE], env: { LOKKIT_PROBE_SOCK: ws!.sock, LOKKIT_PROBE_LABEL: label }, default_tools_approval_mode: "approve" } } };
+/**
+ * The relay, and every server from the user's config turned off, in one `mcp_servers` table: a nested
+ * table in thread/start's config replaces the whole table, so `-c …enabled=false` alone is lost (task 3).
+ */
+function relayConfig(label: string, userServers: readonly string[]): Json {
+	return { mcp_servers: { ...Object.fromEntries(userServers.filter((name) => name !== "lokkit").map((name) => [name, { enabled: false }])), lokkit: { command: process.execPath, args: [MCP_PROBE], env: { LOKKIT_PROBE_SOCK: ws!.sock, LOKKIT_PROBE_LABEL: label }, default_tools_approval_mode: "approve" } } };
 }
 
 /** The same relay server as -c arguments, for when thread/start's config doesn't take it. */
@@ -568,10 +572,18 @@ async function startThread(server: AppServer, extra: Json): Promise<string> {
 	return String((started.thread as Json).id);
 }
 
-async function mcpNames(server: AppServer, threadId: string): Promise<string[]> {
+/** Each MCP server the thread has, with its runtime state: the list includes servers turned off. */
+async function mcpServers(server: AppServer, threadId: string): Promise<{ name: string; state: string }[]> {
 	const status = await server.request("mcpServerStatus/list", { threadId, detail: "toolsAndAuthOnly" }).catch(() => ({ data: [] as Json[] }));
-	return ((status.data ?? []) as Json[]).map((s) => String(s.name));
+	return ((status.data ?? []) as Json[]).map((s) => ({ name: String(s.name), state: String(s.runtimeStatus ?? "unknown") }));
 }
+
+/** Lokkit's relay is listed and every other server is turned off or never started. */
+function onlyRelay(servers: readonly { name: string; state: string }[]): boolean {
+	return servers.some((s) => s.name === "lokkit") && servers.every((s) => s.name === "lokkit" || s.state === "disabled" || s.state === "notStarted");
+}
+
+const serverLine = (servers: readonly { name: string; state: string }[]) => servers.map((s) => `${s.name}:${s.state}`).join(", ") || "none";
 
 async function liveCodex(bin: string): Promise<void> {
 	const sock = await socketServer(ws!.sock);
@@ -581,16 +593,16 @@ async function liveCodex(bin: string): Promise<void> {
 		const main = new AppServer(bin, codexArgs(userServers), ws!.work);
 		let threadId: string;
 		try {
-			threadId = await startThread(main, { sandbox: "danger-full-access", developerInstructions: CODEWORD("LOKKIT-ALPHA"), config: relayConfig("codex-main") });
+			threadId = await startThread(main, { sandbox: "danger-full-access", developerInstructions: CODEWORD("LOKKIT-ALPHA"), config: relayConfig("codex-main", userServers) });
 		} catch (error) {
 			report("P5", "FAIL", `thread/start: ${(error as Error).message}`);
 			await main.close();
 			return;
 		}
 		const one = await main.turn(threadId, "Reply with exactly the word one.");
-		const names = await mcpNames(main, threadId);
-		const viaConfig = names.includes("lokkit") || sock.hits.includes("hello codex-main");
-		report("P8-codex", viaConfig && names.every((name) => name === "lokkit") ? "PASS" : "FAIL", `through thread/start config: MCP servers listed: ${names.join(", ") || "none"}; relay ${sock.hits.includes("hello codex-main") ? "started" : "didn't start"}`);
+		const servers = await mcpServers(main, threadId);
+		const viaConfig = servers.some((s) => s.name === "lokkit") || sock.hits.includes("hello codex-main");
+		report("P8-codex", viaConfig && onlyRelay(servers) ? "PASS" : "FAIL", `through thread/start config: MCP servers: ${serverLine(servers)}; relay ${sock.hits.includes("hello codex-main") ? "started" : "didn't start"}`);
 		const word = await main.turn(threadId, "What's the codeword? Reply with only the codeword.");
 		report("P5a", one.status === "completed" && word.status === "completed" ? "PASS" : "FAIL", `two turns on one thread, each ended by turn/completed: ${one.status}, ${word.status}${one.error ? `; ${one.error}` : ""}`);
 		report("P10a", /LOKKIT-ALPHA/.test(agentText(word.items)) ? "PASS" : "FAIL", `developerInstructions on thread/start: the reply was ${JSON.stringify(agentText(word.items).slice(0, 40))}`);
@@ -600,7 +612,10 @@ async function liveCodex(bin: string): Promise<void> {
 		const ask = await main.turn(threadId, "Use your request_user_input tool now to ask me one question, 'Which colour?', with the options Red and Blue. After I answer, reply with exactly the colour I picked.");
 		const asked = main.requests.some((r) => r.method === "item/tool/requestUserInput");
 		const picked = /blue/i.test(agentText(ask.items));
-		report("P7-codex", asked && picked ? "PASS" : "FAIL", `item/tool/requestUserInput ${asked ? "arrived" : "never arrived"}; the reply ${picked ? "named" : "didn't name"} the answer; ${ask.status}`);
+		// Codex can also ask through an agent message's `questions` (delivery "async"), not a request.
+		const inline = ask.items.filter((i) => i.type === "agentMessage" && Array.isArray(i.questions) && i.questions.length > 0);
+		const kinds = [...new Set(ask.items.map((i) => String(i.type)))].join(", ");
+		report("P7-codex", asked && picked ? "PASS" : "FAIL", `item/tool/requestUserInput ${asked ? "arrived" : "never arrived"}; the reply ${picked ? "named" : "didn't name"} the answer; ${ask.status}; server requests: ${main.requests.map((r) => r.method).join(", ") || "none"}; agent messages with questions: ${inline.length}${inline.length ? ` (delivery ${String(inline[0]!.delivery)})` : ""}; items: ${kinds || "none"}`);
 		await main.close();
 
 		if (!viaConfig) {
@@ -608,8 +623,8 @@ async function liveCodex(bin: string): Promise<void> {
 			try {
 				const id = await startThread(viaArgs, { sandbox: "danger-full-access" });
 				await viaArgs.turn(id, "Reply with exactly the word ok.");
-				const listed = await mcpNames(viaArgs, id);
-				report("P8-codex-c", listed.includes("lokkit") && listed.every((name) => name === "lokkit") ? "PASS" : "FAIL", `through -c: MCP servers listed: ${listed.join(", ") || "none"}`);
+				const listed = await mcpServers(viaArgs, id);
+				report("P8-codex-c", onlyRelay(listed) ? "PASS" : "FAIL", `through -c: MCP servers: ${serverLine(listed)}`);
 			} catch (error) {
 				report("P8-codex-c", "FAIL", (error as Error).message);
 			}
@@ -620,7 +635,7 @@ async function liveCodex(bin: string): Promise<void> {
 		const again = new AppServer(bin, codexArgs(userServers), ws!.work);
 		try {
 			await again.init();
-			const resumed = await again.request("thread/resume", { threadId, approvalPolicy: "never", sandbox: "danger-full-access", developerInstructions: CODEWORD("LOKKIT-BETA"), config: relayConfig("codex-resume") });
+			const resumed = await again.request("thread/resume", { threadId, approvalPolicy: "never", sandbox: "danger-full-access", developerInstructions: CODEWORD("LOKKIT-BETA"), config: relayConfig("codex-resume", userServers) });
 			const turns = ((resumed.thread as Json).turns ?? []) as Json[];
 			const items = turns.flatMap((t) => (t.items ?? []) as Json[]);
 			report("P6-codex", turns.length >= 3 ? "PASS" : "FAIL", `thread/resume returned ${turns.length} turns, ${items.filter((i) => i.type === "userMessage").length} user and ${items.filter((i) => i.type === "agentMessage").length} agent messages`);
@@ -640,7 +655,7 @@ async function liveCodex(bin: string): Promise<void> {
 		} else {
 			const p3 = new AppServer(SANDBOX_EXEC, ["-p", profile, bin, ...codexArgs(userServers)], ws!.work);
 			try {
-				const id = await startThread(p3, { sandbox: "danger-full-access", config: relayConfig("codex-p3") });
+				const id = await startThread(p3, { sandbox: "danger-full-access", config: relayConfig("codex-p3", userServers) });
 				const turn = await p3.turn(id, writeSteps("p3", "Use apply_patch", true));
 				if (turn.status !== "completed") report("P3", "FAIL", `the turn ended ${turn.status}${turn.error ? `: ${turn.error}` : ""}`);
 				judgeWrites("P3", "p3", turn.items.some((i) => i.type === "fileChange" && JSON.stringify(i.changes ?? []).includes(ws!.data)));

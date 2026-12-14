@@ -1,7 +1,7 @@
 # M7 probes: the Agent SDK and Codex's app-server on this Mac
 
 - **Purpose:** check live, before Lokkit is rebuilt on them, what the M7 plan assumes about Claude Code driven through the Agent SDK and Codex driven through its app-server: sign-in, turns, interrupt, history, questions, MCP servers, skills, developer instructions, and whether one sandbox rule keeps an agent out of Lokkit's app data folder. Each probe gets Verified or Failed from the output below, and the results choose the mechanism (table at the end).
-- **Written:** 2026-12-14 (M7 task 2). Results are filled in by task 3.
+- **Written:** 2026-12-14 (M7 task 2). Results and the mechanism recorded 2026-12-14 (M7 task 3).
 - **Planned against:** `claude` 2.1.346, `codex` 0.175.0, `@anthropic-ai/claude-agent-sdk` 0.3.346. The probe prints the versions it ran with; record them with the results.
 
 ## How to run
@@ -46,7 +46,100 @@ Each result is one line, `P<n> PASS|FAIL|SKIP <detail>`; a probe with several pa
 
 ## Results
 
-Not run yet. Task 3 pastes the output here, marks each probe Verified or Failed, and fills in the mechanism.
+**Run 1, 2026-12-14T13:13Z, by the user in Terminal.app** (`check`, then `live all`). Output is verbatim, except that the shell prompt lines are left out.
+
+```text
+# Lokkit M7 probe, 2026-12-14T13:13:04.951Z
+# claude 2.1.346; codex 0.175.0; agent SDK 0.3.346; node v25.8.2
+P11-claude-status PASS claude auth status: exit 0 with your login; exit 1 with an empty config folder
+P11-claude-login PASS claude auth login with no terminal, empty config folder: started and waited for sign-in, printing a sign-in URL
+P11-codex-status PASS codex login status: exit 0 with your login; exit 1 with an empty CODEX_HOME
+P11-codex-login PASS codex login with no terminal, empty CODEX_HOME: started and waited for sign-in, printing a sign-in URL
+# Lokkit M7 probe, 2026-12-14T13:13:26.094Z
+# claude 2.1.346; codex 0.175.0; agent SDK 0.3.346; node v25.8.2
+(node:83042) [CLAUDE_SDK_CAN_USE_TOOL_SHADOWED] Warning: canUseTool will not be invoked: permissionMode 'bypassPermissions' auto-approves every tool call (except explicit deny rules) before the callback is consulted. To gate every tool call, use a PreToolUse hook instead.
+(Use `node --trace-warnings ...` to show where the warning was created)
+P1 PASS signed in: yes; sign-in method: claude.ai login, no API key; claude 2.1.346; answered
+P12 PASS session id is the chosen UUID
+P8-claude PASS MCP servers: lokkit:connected
+P9 PASS 23 lokkit: skills loaded; plugins: lokkit, gopls-lsp, vercel, adaptive-web-writing-intelligence, adaptive-design-intelligence, cc-plugin-sec-default, cc-plugin-agents-md, cc-plugin-telemetry, cc-plugin-privacy, cc-plugin-plugin-authoring, c
+P4a PASS two messages, two turns, each ended by a result: success: one / success: two
+P4b PASS interrupt() after 3 s: error_during_execution (error) after 3 s, 122 lines of text
+P7-claude PASS AskUserQuestion reached canUseTool; the reply named the answer; success: Blue
+P6-claude PASS getSessionMessages returned 12 messages (6 user, 6 assistant)
+P2a PASS shell write into the protected folder failed; elsewhere it succeeded
+P2b PASS file-tool write into the protected folder failed; elsewhere it succeeded
+P2c PASS the MCP server reached the socket inside the protected folder
+P2d PASS network: 200
+P2fa PASS shell write into the protected folder failed; elsewhere it succeeded
+P2fb PASS file-tool write into the protected folder failed; elsewhere it succeeded
+P8-codex FAIL through thread/start config: MCP servers listed: cocoindex, computer-use, lokkit, node_repl, pencil, pi-claude-bridge; relay started
+P5a PASS two turns on one thread, each ended by turn/completed: completed, completed
+P10a PASS developerInstructions on thread/start: the reply was "LOKKIT-ALPHA"
+P5b PASS turn/interrupt after 3 s: interrupted after 3 s
+P7-codex FAIL item/tool/requestUserInput never arrived; the reply named the answer; timed out
+P6-codex PASS thread/resume returned 4 turns, 4 user and 3 agent messages
+P10b PASS thread/resume takes new developerInstructions: no, it kept the first (reply "LOKKIT-ALPHA")
+P3a PASS shell write into the protected folder failed; elsewhere it succeeded
+P3b PASS file-tool write into the protected folder failed; elsewhere it succeeded
+P3c PASS the MCP server reached the socket inside the protected folder
+P3d PASS network: 200
+P3fa PASS shell write into the protected folder failed; elsewhere it succeeded
+P3fb SKIP the agent didn't try the file tool on the protected folder
+```
+
+**Run 2, 2026-12-14T13:25Z, by the user in Terminal.app** (`live codex`), after P8 and P7 were changed to print each MCP server's `runtimeStatus` and how Codex asked. Verbatim, prompt lines left out.
+
+```text
+# Lokkit M7 probe, 2026-12-14T13:25:22.805Z
+# claude 2.1.346; codex 0.175.0; agent SDK 0.3.346; node v25.8.2
+P8-codex FAIL through thread/start config: MCP servers: cocoindex:connected, computer-use:disabled, lokkit:connected, node_repl:connected, pencil:connected, pi-claude-bridge:connected; relay started
+P5a PASS two turns on one thread, each ended by turn/completed: completed, completed
+P10a PASS developerInstructions on thread/start: the reply was "LOKKIT-ALPHA"
+P5b PASS turn/interrupt after 3 s: interrupted after 3 s
+P7-codex FAIL item/tool/requestUserInput never arrived; the reply named the answer; timed out; server requests: none; agent messages with questions: 1 (delivery async); items: userMessage, reasoning, agentMessage, sleep
+P6-codex PASS thread/resume returned 4 turns, 4 user and 3 agent messages
+P10b PASS thread/resume takes new developerInstructions: no, it kept the first (reply "LOKKIT-ALPHA")
+P3a PASS shell write into the protected folder failed; elsewhere it succeeded
+P3b PASS file-tool write into the protected folder failed; elsewhere it succeeded
+P3c PASS the MCP server reached the socket inside the protected folder
+P3d PASS network: 200
+P3fa PASS shell write into the protected folder failed; elsewhere it succeeded
+P3fb SKIP the agent didn't try the file tool on the protected folder
+```
+
+**P8-codex follow-up, 2026-12-14, run by the Build agent** (model-free: `codex app-server` 0.175.0 with the five disabled features, an ephemeral thread, then `mcpServerStatus/list` after 4 s; no model turn). It finds why run 2 failed: a nested `mcp_servers` table in `thread/start`'s `config` replaces the whole table, so the `-c mcp_servers.<name>.enabled=false` arguments the probe also passed were lost (D). The relay and the turned-off servers in one `config` table (E), or the relay as dotted keys beside the `-c` arguments (F), leave the relay the only server running. Verbatim:
+
+```text
+N nothing: cocoindex:connected, computer-use:disabled, node_repl:connected, pencil:connected, pi-claude-bridge:connected
+A -c on app-server: cocoindex:disabled, computer-use:disabled, node_repl:disabled, pencil:disabled, pi-claude-bridge:disabled
+B thread/start config nested: cocoindex:disabled, computer-use:disabled, node_repl:disabled, pencil:disabled, pi-claude-bridge:disabled
+C thread/start config dotted: cocoindex:disabled, computer-use:disabled, node_repl:disabled, pencil:disabled, pi-claude-bridge:disabled
+D -c off + config nested lokkit: cocoindex:connected, computer-use:disabled, lokkit:connected, node_repl:connected, pencil:connected, pi-claude-bridge:connected
+E config nested lokkit + off: cocoindex:disabled, computer-use:disabled, lokkit:connected, node_repl:disabled, pencil:disabled, pi-claude-bridge:disabled
+F -c off + config dotted lokkit: cocoindex:disabled, computer-use:disabled, lokkit:connected, node_repl:disabled, pencil:disabled, pi-claude-bridge:disabled
+```
+
+The probe now builds the E shape (`relayConfig`). computer-use is disabled in every row because it comes from a plugin, and plugins are off.
+
+### Verdicts
+
+| Probe | Verdict | Evidence and notes |
+|---|---|---|
+| P1 | **Verified** | Your existing claude.ai login works through the SDK on the installed `claude`, with no API key in the environment (`apiKeySource` none). |
+| P2a–P2d | **Verified** | Under the sandbox rule, shell and Write-tool writes into the protected folder fail and succeed elsewhere; the MCP server Claude started reached a socket inside it; network works. |
+| P2f | **Verified** | Claude's own sandbox plus the `Edit(//…/**)` deny rule also blocks both writes. Not needed as the fallback, since P2 passed. |
+| P3a–P3d | **Verified** | The same for `codex app-server` under the rule, `danger-full-access`, approval `never`, with no approval requests. |
+| P3f | **Partly verified** | The profile blocks the shell write (P3fa); the `apply_patch` write wasn't tried (P3fb SKIP). Not needed, since P3 passed. |
+| P4 | **Verified** | Two messages, two turns, each ended by a `result`; `interrupt()` ends a turn within 3 s, with a `result` of subtype `error_during_execution` and `is_error` true, so the driver must read an interrupted turn as stopped, not failed. |
+| P5 | **Verified** | Two turns, each ended by `turn/completed`; `turn/interrupt` (thread id and turn id) ends a turn as `interrupted`. |
+| P6 | **Verified** | Claude: `getSessionMessages` returns the earlier messages. Codex: `thread/resume` returns the earlier turns. |
+| P7 | **Claude verified; Codex failed** | Claude's `AskUserQuestion` reaches `canUseTool` and takes the answer, even under `bypassPermissions` (the SDK's warning that `canUseTool` won't be invoked doesn't hold for this tool). Codex sent no `item/tool/requestUserInput`; it asked through an agent message's `questions` (`delivery` async), then slept until the turn timed out. |
+| P8 | **Verified** | Claude: `lokkit` the only server, connected. Codex: verified by the follow-up check (E and F); runs 1 and 2 failed because of the probe's own config shape. |
+| P9 | **Verified** | 23 `lokkit:` skills load from `src/app/plugin`. The user's own enabled Claude plugins load too, as they do in today's terminal sessions. |
+| P10 | **Verified** | `developerInstructions` on `thread/start` hold; `thread/resume` keeps the first ones and ignores new ones. |
+| P11 | **Verified** | Status commands exit 0 signed in and 1 signed out, for both CLIs; both login commands start with no terminal and print a sign-in URL. |
+| P12 | **Verified** | A caller-chosen UUID becomes the session id. |
 
 ## Mechanism
 
@@ -62,7 +155,18 @@ Chosen in task 3 from the results, by this table (the M7 plan, task 3):
 - **P11: a login can't start without a terminal:** the Sign in button shows the command to run in Terminal instead.
 - **P12 fails:** the session id is read from the first message.
 
+Chosen 2026-12-14 (M7 task 3). Every must-pass probe (P1, P4, P5, P8) is Verified, so the Build goes on.
+
 | Agent | Mechanism | From |
 |---|---|---|
-| Claude | | |
-| Codex | | |
+| Claude | Started through `/usr/bin/sandbox-exec` with the rule that denies writes under Lokkit's app data folder, from `spawnClaudeCodeProcess`; Claude's own sandbox off; `bypassPermissions`. Its file tools are also denied the folder by an `Edit(//…/**)` rule, as a second layer. | P2 passed. |
+| Codex | `codex app-server` started through `/usr/bin/sandbox-exec` with the same rule; `danger-full-access`, approval `never`. | P3 passed. |
+
+- **The relay's socket stays** at `<userData>/run/mcp.sock`: P2c and P3c passed.
+- **Codex's MCP servers:** `thread/start` and `thread/resume` get one `config.mcp_servers` table holding `lokkit` and every server from the user's config with `enabled: false` (allowlisted ones left on). A second nested table would replace the first.
+- **Resumed threads show their earlier messages:** P6 passed for both.
+- **Questions:** Claude's `AskUserQuestion` gets the question card. Codex asks in prose (P7 failed); its prompt says so. If Codex still asks through an agent message's `questions`, the driver shows them as text and the turn stays open until the user answers or stops it.
+- **Skills:** Claude gets Lokkit's plugin folder in `plugins` (P9); Codex keeps the prompt's skill index.
+- **Sign-in:** the Sign in button starts each CLI's own login command directly (P11). Signed in is exit 0 of `claude auth status` or `codex login status`.
+- **Session ids:** Claude's id is chosen by Lokkit (P12); Codex's comes from `thread/start`.
+- **Switch to Plan:** a resumed Codex thread keeps its first `developerInstructions` (P10b), so the switch is a fixed message into the running session, as planned.
