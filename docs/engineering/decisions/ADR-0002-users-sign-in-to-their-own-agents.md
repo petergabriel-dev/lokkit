@@ -1,12 +1,14 @@
 ---
 id: ADR-0002
 title: Users sign in to their own agents; Lokkit never handles logins or drives agents headlessly
-status: Active
+status: Superseded
 date: 2026-12-09
 readWhen: launching an agent; touching agent auth or credentials; considering headless runs, the Agent SDK or the Codex app-server
 ---
 
 # ADR-0002: Users sign in to their own agents; Lokkit never handles logins or drives agents headlessly
+
+> **Superseded on 2026-12-14 by [ADR-0021](ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md).** Lokkit now drives Claude Code through the Agent SDK and Codex through its app-server, and shows them in its own chat view, taking T3 Code's position on sign-in. Users still sign in to their own agents through each CLI's own login, and Lokkit still never handles credentials. The text below is kept as the record of the earlier design.
 
 ## Decision
 

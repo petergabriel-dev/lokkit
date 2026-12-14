@@ -1,12 +1,14 @@
 ---
 id: ADR-0003
 title: Agent limits are set at launch by each CLI's own flags and sandbox, with no hooks
-status: Active
+status: Superseded
 date: 2026-12-09
 readWhen: launching an agent or changing its flags; changing what Discuss, Plan or Build may write; upgrading Claude Code or Codex
 ---
 
 # ADR-0003: Agent limits are set at launch by each CLI's own flags and sandbox, with no hooks
+
+> **Superseded on 2026-12-14 by [ADR-0022](ADR-0022-full-access-except-lokkits-app-data-folder.md).** Agents now have full access, without prompts, in every mode, except Lokkit's app data folder, which one sandbox rule around each agent process protects. Hooks stay off and the user's MCP servers stay off unless allowlisted. The text below is kept as the record of the earlier design.
 
 ## Decision
 

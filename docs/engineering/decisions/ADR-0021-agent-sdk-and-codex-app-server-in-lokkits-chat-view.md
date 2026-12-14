@@ -1,0 +1,87 @@
+---
+id: ADR-0021
+title: Lokkit drives Claude Code through the Agent SDK and Codex through its app-server, and shows them in its own chat view
+status: Active
+date: 2026-12-14
+readWhen: starting, resuming or ending an agent session; touching sign-in, credentials or the Agent SDK; changing the Codex app-server client; changing Switch to Plan; upgrading Claude Code, Codex or the SDK; distributing Lokkit
+---
+
+# ADR-0021: Lokkit drives Claude Code through the Agent SDK and Codex through its app-server, and shows them in its own chat view
+
+## Decision
+
+- **A chat view replaces the terminal.** Each session's centre column is Lokkit's own chat view (Worklog, `docs/design/components/Chat.md`): the user types into Lokkit, and Lokkit sends the message to the agent. xterm.js and node-pty go.
+- **Claude Code runs through the Agent SDK** (`@anthropic-ai/claude-agent-sdk`, pinned exactly), always on the user's own installed `claude`, never the SDK's bundled copy: `pathToClaudeCodeExecutable` names the real binary, and Lokkit starts the process itself through `spawnClaudeCodeProcess`. One streaming session per conversation; Lokkit chooses the session id.
+- **Codex runs through its app-server** (`codex app-server`, newline-delimited JSON-RPC over stdio), on the user's own installed `codex`.
+- **Sign-in is each CLI's own.** Every user signs in with their own subscription or account through the CLI's own login. Lokkit checks `claude auth status` or `codex login status` (exit code only), and its Sign in button starts `claude auth login` or `codex login` with no flags and nothing written to its stdin. Lokkit takes T3 Code's position on Anthropic's policy (Why).
+- **What Lokkit still never does:** see, store or relay an agent's credentials, token, account email or organisation; modify an agent binary; remove a sign-in method; or put Anthropic's or Claude Code's name or logo in its own name ([invariant 6](../invariants.md)).
+- **Lokkit sends messages.** A Build's or planner's fixed first message is sent as the session's first chat message, and later messages are typed in the Composer. Every message Lokkit sends by itself is fixed Lokkit text, never agent-written.
+- **Switch to Plan is a message.** It sends the fixed message `PLANNER_FIRST_MESSAGES.switched` into the running session and saves the thread's mode as Plan, with no restart, for both agents. Both agents' Discuss sessions carry the combined Discuss-and-Plan prompt, because a resumed session doesn't take a new system prompt (Claude: the SDK docs; Codex: probe P10b).
+- **Mechanisms chosen from the probes** (`spike/chat/CHECKLIST.md`, run by the user on 2026-12-14 with claude 2.1.346, codex 0.175.0 and SDK 0.3.346):
+  - P1: the SDK session works on the installed `claude` with the user's claude.ai login and no API key.
+  - P4 and P5: a `result` (Claude) or `turn/completed` (Codex) ends each turn; `interrupt()` and `turn/interrupt` stop one. Claude reports an interrupted turn as a `result` with `is_error`, which Lokkit reads as stopped.
+  - P6: a resumed thread shows its earlier messages, read from the agent's own history (`getSessionMessages`, `thread/resume`). Lokkit still saves no conversation text.
+  - P7: Claude's `AskUserQuestion` reaches `canUseTool` and gets a question card. Codex sent no user-input request, so it asks in prose.
+  - P8: Lokkit's relay is the only MCP server: Claude through `mcpServers` with `strictMcpConfig`; Codex through one `config.mcp_servers` table on `thread/start` holding the relay and every server from the user's config turned off.
+  - P9: Claude gets Lokkit's skills from its plugin folder through `plugins`.
+  - P11: both login commands start with no terminal.
+  - P12: Claude takes the session id Lokkit chooses.
+
+## Why
+
+- **The user's needs** (2026-12-14): a chat view instead of the terminal, reliable agent state, Lokkit able to send later messages, and nothing more limited than T3 Code. A terminal gives Lokkit none of the agent's state and no way to send a message once the session runs.
+- **The user's decision** (2026-12-14): take T3 Code's position for every user, superseding ADR-0002's "personal use, gate distribution" reading. T3 Code (`pingdotgg/t3code`) runs the Agent SDK on the user's own `claude` through `pathToClaudeCodeExecutable` and signs in with `claude auth login`. Its statement that this stays within the terms is the project's own claim; no Anthropic approval for it was found.
+- **Anthropic's policy, re-read on 2026-12-14** (`code.claude.com/docs/en/legal-and-compliance` and `/agent-sdk/overview`):
+  - It still says the restriction "does not prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription".
+  - The Agent SDK page says products built on it "should use API key authentication", and that third parties may not offer Claude.ai login or route requests through a user's plan credentials "unless previously approved".
+  - A new section, "Can customers offer Claude Code in their products?", allows the unmodified binary with each user authenticating themselves, under the Commercial Terms, with no Claude Code or Anthropic name or logo in the product's name.
+  - Enforcement can come "without prior notice".
+  - Lokkit's route (unmodified binary, the CLI's own sign-in, no credential handling) is the closest fit to those words, but it's an SDK product on a subscription login without prior approval. The user accepted that risk (Consequences).
+- **Both agents now** (user, 2026-12-14), not Claude first: one interaction style for both, so the chat view never falls back to a terminal.
+- This is the assistant's reading of the policy, not legal advice.
+
+## Affects
+
+Docs:
+
+- `docs/engineering/invariants.md` (rules 6 and 10)
+- `docs/engineering/architecture.md`
+- `docs/Overview.md`
+- `docs/roadmap.md`
+- `docs/design/components/Chat.md`
+- `docs/design/components/SessionPanel.md`
+- `spike/chat/CHECKLIST.md`
+
+Code:
+
+- `src/app/main/policy.ts`
+- `src/app/main/sessions.ts`
+- `src/app/main/main.ts`
+- `src/app/preload/preload.ts`
+- `src/app/renderer/SessionPanel.tsx`
+- `src/app/prompts/discuss.md`
+- `package.json`
+
+## Consequences
+
+- Good: Lokkit knows each agent's state (working, waiting for an answer, idle) and can send messages, so a Build or planner starts and continues without typing into a terminal.
+- Good: questions, tool calls and replies are Lokkit's own UI, accessible and in the design system.
+- Good: no native PTY module, which simplifies packaging (ADR-0020).
+- Bad/risk: Anthropic can end this use without notice. The legal review due before Lokkit is distributed now covers the SDK route on a subscription login; until then this is a risk the user carries.
+- Bad/risk: OpenAI's terms for apps driving Codex on a ChatGPT login aren't checked (roadmap, Deferred to verify).
+- Bad/risk: Codex's app-server is marked experimental and can change between versions. `EXPECTED_VERSIONS` warns on a new version, and the driver ignores messages it doesn't know.
+- Bad/risk: the SDK and the CLI version separately, with no compatibility table. Both versions are recorded with each probe run.
+- Bad/risk: every user loses the CLIs' own terminal features (slash commands, their own question screens); Lokkit's chat view has to grow what's missed.
+
+## Read when
+
+- starting, resuming or ending an agent session
+- touching sign-in, credentials, the Agent SDK or the Codex app-server client
+- changing Switch to Plan or the first messages Lokkit sends
+- upgrading Claude Code, Codex or the SDK
+- distributing Lokkit to anyone
+
+## Supersedes
+
+- [ADR-0002](ADR-0002-users-sign-in-to-their-own-agents.md): the terminal-only, never-headless reading of the policy; users still sign in to their own agents, through the CLI's own login.
+- [ADR-0012](ADR-0012-discuss-to-plan-by-resume-relaunch.md): Switch to Plan by relaunching Claude Code; it's now a message into the running session, for both agents.

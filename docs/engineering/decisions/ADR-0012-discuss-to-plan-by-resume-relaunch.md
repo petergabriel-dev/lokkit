@@ -1,12 +1,14 @@
 ---
 id: ADR-0012
 title: Switch to Plan relaunches Claude Code in the same conversation; Codex gets Discuss and Plan in one prompt
-status: Active
+status: Superseded
 date: 2026-12-10
 readWhen: changing Switch to Plan, session ids or resume; changing the mode prompts; upgrading Claude Code or Codex
 ---
 
 # ADR-0012: Switch to Plan relaunches Claude Code in the same conversation; Codex gets Discuss and Plan in one prompt
+
+> **Superseded on 2026-12-14 by [ADR-0021](ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md).** Switch to Plan is now a fixed message sent into the running session, for both agents, with no relaunch. The text below is kept as the record of the earlier design.
 
 ## Decision
 

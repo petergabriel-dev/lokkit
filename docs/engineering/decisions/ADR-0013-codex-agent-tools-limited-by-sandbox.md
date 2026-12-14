@@ -1,12 +1,14 @@
 ---
 id: ADR-0013
 title: Codex's agent-spawning tools stay on in Discuss and Plan, and its sandbox limits the agents they start
-status: Active
+status: Superseded
 date: 2026-12-10
 readWhen: changing Codex's launch flags or permissions profile; designing Build for Codex or anything about sub-agents; upgrading Codex
 ---
 
 # ADR-0013: Codex's agent-spawning tools stay on in Discuss and Plan, and its sandbox limits the agents they start
+
+> **Superseded on 2026-12-14 by [ADR-0022](ADR-0022-full-access-except-lokkits-app-data-folder.md).** With full access there is no `lokkit_ro` profile; a spawned agent runs under the same data-folder rule as its parent. The text below is kept as the record of the earlier design.
 
 ## Decision
 

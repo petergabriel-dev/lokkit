@@ -1,12 +1,14 @@
 ---
 id: ADR-0017
 title: Discuss and Plan sessions get a throwaway scratch worktree, made on first use and prepared where no agent can write
-status: Active
+status: Superseded
 date: 2026-12-11
 readWhen: changing what Discuss or Plan agents can write, scratch worktrees, the setup command, or how Lokkit cleans up worktrees
 ---
 
 # ADR-0017: Discuss and Plan sessions get a throwaway scratch worktree, made on first use and prepared where no agent can write
+
+> **Superseded on 2026-12-14 by [ADR-0022](ADR-0022-full-access-except-lokkits-app-data-folder.md).** With full access, Discuss and Plan need no scratch worktree, and the `scratch` tool is removed. The text below is kept as the record of the earlier design.
 
 ## Decision
 
