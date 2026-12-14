@@ -9,7 +9,7 @@
 // builders below without running anything.
 
 import { execFile } from "node:child_process";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -21,8 +21,6 @@ const ROOT = join(import.meta.dirname, "..");
 export const DIST = "dist";
 export const BUNDLE_ID = "dev.lokkit.app";
 export const APP_ZIP = "Lokkit-darwin-arm64.zip";
-/** node-pty starts each PTY through this helper, which must stay executable. */
-export const SPAWN_HELPER = join("node_modules", "node-pty", "prebuilds", "darwin-arm64", "spawn-helper");
 
 // What the app needs at run time, relative to the repository: the built code, the plugin, which
 // main.ts reads from ../../src/app/plugin, package.json, and production node_modules (prune drops
@@ -31,12 +29,15 @@ const KEEP = ["/out", "/src/app/plugin", "/node_modules", "/package.json"];
 const PARENTS = ["", "/src", "/src/app"];
 // An ignore function replaces packager's default ignores, so these are listed here.
 const DROP = ["/node_modules/.bin", "/node_modules/electron"];
+// The Agent SDK's bundled Claude Code binaries, one package per platform (about 320 MB): Lokkit always
+// runs the user's own `claude` (pathToClaudeCodeExecutable), so the SDK never needs them (M7).
+const SDK_BINARIES = /^\/node_modules\/@anthropic-ai\/claude-agent-sdk-[^/]+(\/|$)/;
 
 const under = (path: string, root: string) => path === root || path.startsWith(`${root}/`);
 
 /** packager's ignore: true for every path the app doesn't need. Paths start with `/` at the repository. */
 export function ignorePath(path: string): boolean {
-	if (DROP.some((root) => under(path, root))) return true;
+	if (DROP.some((root) => under(path, root)) || SDK_BINARIES.test(path)) return true;
 	return !(PARENTS.includes(path) || KEEP.some((root) => under(path, root)));
 }
 
@@ -51,7 +52,7 @@ export function packagerOptions(root: string, electronVersion: string, checksums
 		out: join(root, DIST),
 		platform: "darwin",
 		arch: "arm64",
-		// Off: the plugin folder, the relay and node-pty's helper are run or read as real files (ADR-0020).
+		// Off: the plugin folder and the relay are run or read as real files (ADR-0020).
 		asar: false,
 		appBundleId: BUNDLE_ID,
 		electronVersion,
@@ -60,7 +61,6 @@ export function packagerOptions(root: string, electronVersion: string, checksums
 		overwrite: true,
 		quiet: true,
 		ignore: ignorePath,
-		afterPrune: [async ({ buildPath }) => chmod(join(buildPath, SPAWN_HELPER), 0o755)],
 	};
 }
 

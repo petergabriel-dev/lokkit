@@ -1,9 +1,9 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { APP_ZIP, BUNDLE_ID, cliPackageJson, fuseConfig, ignorePath, packagerOptions, SPAWN_HELPER } from "../scripts/package.ts";
+import { APP_ZIP, BUNDLE_ID, cliPackageJson, fuseConfig, ignorePath, packagerOptions } from "../scripts/package.ts";
 
-test("packaging: asar off, the bundle id, darwin/arm64, the installed Electron, pruned, and node-pty's helper kept executable", () => {
+test("packaging: asar off, the bundle id, darwin/arm64, the installed Electron, pruned, and no PTY helper step", () => {
 	const options = packagerOptions("/repo", "45.6.2", { "electron-v45.6.2-darwin-arm64.zip": "abc" });
 	assert.equal(options.asar, false);
 	assert.equal(options.appBundleId, "dev.lokkit.app");
@@ -11,18 +11,19 @@ test("packaging: asar off, the bundle id, darwin/arm64, the installed Electron, 
 	assert.deepEqual([options.platform, options.arch, options.electronVersion, options.prune, options.out], ["darwin", "arm64", "45.6.2", true, "/repo/dist"]);
 	assert.equal(options.osxSign, undefined, "no certificate");
 	assert.deepEqual(options.download, { checksums: { "electron-v45.6.2-darwin-arm64.zip": "abc" } }, "the cached zip, checked offline");
-	assert.equal(options.afterPrune?.length, 1);
-	assert.equal(SPAWN_HELPER, "node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper");
+	assert.equal(options.afterPrune, undefined, "nothing to make executable since the terminal went (M7)");
 	assert.equal(APP_ZIP, "Lokkit-darwin-arm64.zip");
 });
 
-test("packaging: the ignore keeps out/, the plugin, package.json and node_modules, and drops the rest", () => {
+test("packaging: the ignore keeps out/, the plugin, package.json and node_modules with the SDK's JavaScript, and drops the rest and the SDK's binaries", () => {
 	for (const kept of ["", "/out", "/out/main/main.js", "/out/main/mcp.js", "/src", "/src/app", "/src/app/plugin", "/src/app/plugin/skills/impeccable/SKILL.md",
-		"/package.json", "/node_modules", "/node_modules/node-pty/package.json", `/${SPAWN_HELPER}`]) {
+		"/package.json", "/node_modules", "/node_modules/react/package.json", "/node_modules/@anthropic-ai", "/node_modules/@anthropic-ai/claude-agent-sdk",
+		"/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs", "/node_modules/@anthropic-ai/claude-agent-sdk/package.json"]) {
 		assert.equal(ignorePath(kept), false, kept);
 	}
 	for (const dropped of ["/src/app/main/main.ts", "/src/app/renderer/App.tsx", "/src/docs/docs.ts", "/src/cli/lokkit.ts", "/src/app/plugins", "/docs", "/docs/engineering/invariants.md",
-		"/spike/m0/x.mjs", "/test/golden.test.ts", "/scripts/package.ts", "/dist", "/package-lock.json", "/.git", "/node_modules/.bin/tsc", "/node_modules/electron/index.js", "/outer"]) {
+		"/spike/m0/x.mjs", "/test/golden.test.ts", "/scripts/package.ts", "/dist", "/package-lock.json", "/.git", "/node_modules/.bin/tsc", "/node_modules/electron/index.js", "/outer",
+		"/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64", "/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude", "/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/package.json"]) {
 		assert.equal(ignorePath(dropped), true, dropped);
 	}
 });
