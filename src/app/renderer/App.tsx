@@ -273,8 +273,8 @@ export function App() {
 
 	async function switchToPlan(key: string) {
 		const session = current.current.sessions.find((s) => s.key === key);
-		// canSwitchToPlan in policy.ts: Claude Discuss only. Main refuses the rest too.
-		if (!session?.id || session.cli !== "claude" || session.mode !== "discuss" || !isRunning(session.status)) return;
+		// canSwitchToPlan in policy.ts: Discuss, either agent. Main refuses the rest too.
+		if (!session?.id || session.mode !== "discuss" || !isRunning(session.status)) return;
 		if (switching.current.has(key)) return;
 		switching.current.add(key);
 		patch(key, { status: "switching", error: undefined, notice: undefined });

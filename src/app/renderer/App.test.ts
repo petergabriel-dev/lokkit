@@ -46,6 +46,13 @@ test("M7: each panel is a Transcript over a Composer, fed by its session's own e
 	assert.ok(main.includes('{ label: "Stop", accelerator: "CmdOrCtrl+.", click: toFocused({ type: "stop" }) }'));
 });
 
+test("M7 task 13: Switch to Plan shows in Discuss for both agents, and the page asks only for a running Discuss session", () => {
+	assert.ok(panel.includes('{session.mode === "discuss" && ('));
+	assert.ok(!/session\.cli === "claude"/.test(panel + app), "no agent is singled out");
+	assert.ok(app.includes('if (!session?.id || session.mode !== "discuss" || !isRunning(session.status)) return;'));
+	assert.ok(app.includes("if (switching.current.has(key)) return;"), "refused while a switch is under way");
+});
+
 /** The body of the first app.css rule whose selector list is exactly `selector`. */
 function rule(selector: string): string {
 	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");

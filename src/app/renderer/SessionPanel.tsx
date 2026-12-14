@@ -233,7 +233,7 @@ export function SessionPanel({
 							{session.status === "exited" || session.status === "error" ? "Close" : "Stop Build"}
 						</button>
 					)}
-					{session.cli === "claude" && session.mode === "discuss" && (
+					{session.mode === "discuss" && (
 						<button type="button" className="button button-small" aria-keyshortcuts="Meta+Shift+P"
 							disabled={!running} aria-busy={switching} onClick={() => onSwitchToPlan(session.key)}>
 							{switching ? "Switching…" : "Switch to Plan"}

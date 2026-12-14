@@ -380,8 +380,7 @@ export class Sessions {
 		const session = this.#own(owner, id);
 		if (!session) return { ok: false, error: "That session isn't open in this window." };
 		const refuse = (error: string): SessionResult => ({ ok: false, error, running: session.driver !== undefined });
-		if (session.mode !== "discuss") return refuse("Only a Discuss session can switch to Plan.");
-		if (!canSwitchToPlan(session.cli, session.mode)) return refuse("Codex can't switch to Plan. Ask the agent to plan, or start a Codex · Plan session.");
+		if (!canSwitchToPlan(session.cli, session.mode)) return refuse("Only a Discuss session can switch to Plan.");
 		if (!session.driver) return refuse("This session isn't running.");
 		if (!session.messaged) return refuse("Send your first message, then switch to Plan.");
 		session.mode = "plan";

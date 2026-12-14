@@ -270,17 +270,27 @@ test("ADR-0007: a bad SKILL.md throws with its path, and a read failure refuses 
 	}
 });
 
-test("row B fallback: Codex Discuss carries Discuss then Plan, and only Claude can switch to Plan", () => {
+test("M7: every Discuss session carries Discuss then Plan, and both agents can switch to Plan by Lokkit's message", () => {
 	const prompts = { discuss: DISCUSS, plan: PLAN, combined: COMBINED };
-	assert.equal(launchPrompt(prompts, "codex", "discuss", PLUGIN_DIR, []), COMBINED);
-	assert.equal(launchPrompt(prompts, "codex", "plan", PLUGIN_DIR, []), PLAN);
-	assert.equal(launchPrompt(prompts, "claude", "discuss", PLUGIN_DIR, []), DISCUSS);
-	assert.equal(launchPrompt(prompts, "claude", "plan", PLUGIN_DIR, []), PLAN);
+	for (const cli of CLIS) {
+		assert.equal(launchPrompt(prompts, cli, "discuss", PLUGIN_DIR, []), COMBINED, cli);
+		assert.equal(launchPrompt(prompts, cli, "plan", PLUGIN_DIR, []), PLAN, cli);
+	}
 	assert.ok(COMBINED.startsWith(DISCUSS.trimEnd()), "Discuss comes first");
 	assert.ok(COMBINED.trimEnd().endsWith(PLAN.trimEnd()), "the whole Plan prompt follows");
 	assert.ok(COMBINED.indexOf("asks you to move to Plan") < COMBINED.indexOf("You are in Lokkit's Plan mode."), "Plan applies only on request");
-	assert.ok(COMBINED.includes("Session → Switch to Plan isn't available"), "it overrides Discuss's Switch to Plan suggestion");
-	assert.deepEqual(CLIS.flatMap((cli) => MODES.filter((mode) => canSwitchToPlan(cli, mode)).map((mode) => `${cli} ${mode}`)), ["claude discuss"]);
+	assert.ok(COMBINED.includes("You move to Plan only when a message from Lokkit says this conversation has switched to Plan, or the user asks you to plan or to move to Plan."));
+	assert.ok(COMBINED.includes("Neither mode changes the project.") && !COMBINED.includes("isn't available") && !COMBINED.includes("equally read-only"));
+	// The switch message says what the combined prompt waits for.
+	assert.match(PLANNER_FIRST_MESSAGES.switched, /switched this conversation from Discuss to Plan/);
+	assert.deepEqual(CLIS.flatMap((cli) => MODES.filter((mode) => canSwitchToPlan(cli, mode)).map((mode) => `${cli} ${mode}`)), ["claude discuss", "codex discuss"]);
+	// M7 task 13: each prompt states its rule as the agent's to keep, since nothing enforces it (ADR-0022).
+	assert.ok(DISCUSS.includes("Discuss is for thinking before anything changes. Nothing stops a write here, so the rule is yours to keep: don't change the project's files and don't commit."));
+	assert.ok(PLAN.includes("Plan is for planning before anything changes. Nothing stops a write here, so the rule is yours to keep: don't change the project's files and don't commit."));
+	assert.ok(PLAN.includes("a command that only writes caches or build output may run in the project."));
+	assert.ok(BUILD.includes("Work only in this worktree and temp folders. Nothing stops a write elsewhere, so the rule is yours to keep:"));
+	assert.ok(BUILD.includes("A browser may not start inside Lokkit's sandbox. When the check can't run here, call"));
+	for (const text of [DISCUSS, PLAN, BUILD]) assert.ok(!/scratch|fail by design|can't change it/.test(text));
 	// The combined prompt is still a Discuss launch, and the app-server gets it whole.
 	assert.equal(codexLaunch(codexAgent("discuss", "start", { prompt: COMBINED })).params.developerInstructions, COMBINED);
 });
@@ -635,7 +645,8 @@ test("the Build prompt is what a Build launch carries, and the planner knows req
 
 test("each M4b tool appears in the prompt of each mode that can call it, and in no other", () => {
 	const calls: [string, Record<"discuss" | "plan" | "combined" | "build", boolean>][] = [
-		["scratch", { discuss: true, plan: true, combined: true, build: false }],
+		// M7: no prompt offers a scratch worktree; the tool goes in task 14.
+		["scratch", { discuss: false, plan: false, combined: false, build: false }],
 		["propose_plan_change", { discuss: false, plan: false, combined: false, build: true }],
 	];
 	const prompts = { discuss: DISCUSS, plan: PLAN, combined: COMBINED, build: BUILD };

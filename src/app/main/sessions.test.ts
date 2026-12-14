@@ -250,7 +250,7 @@ test("a Claude Discuss session: its driver gets the checked input, its events re
 	assert.equal(result.session.version, "9.9.9");
 	const launch = last(id);
 	const { input } = launch;
-	assert.deepEqual([input.mode, input.form, input.cwd, input.prompt, input.session, input.dataDir, input.pluginDir], ["discuss", "start", PROJECT, "DISCUSS-PROMPT", id, data, join(dir, "plugin")]);
+	assert.deepEqual([input.mode, input.form, input.cwd, input.prompt, input.session, input.dataDir, input.pluginDir], ["discuss", "start", PROJECT, "COMBINED-PROMPT", id, data, join(dir, "plugin")]);
 	assert.match(input.conversation!, UUID_RE);
 	// The driver's first events, sent while start was still running, reached the window.
 	assert.deepEqual(events.get(id), [{ type: "conversation", id: input.conversation }, { type: "status", status: "idle" }]);
@@ -322,11 +322,12 @@ test("a session that ends on its own is sent once, with its exit code, and saved
 	assert.equal(threads[1]!.thread.claudeSessionId, saved.claudeSessionId);
 });
 
-test("Switch to Plan: a fixed message into the running Claude session, no restart; refused before the first message and for Codex", async (t) => {
+test("Switch to Plan, for both agents: a fixed message into the running session, no restart; refused before the first message and after the switch", async (t) => {
 	const { sessions, launches, last, threads } = setup(t);
 	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
 	assert.ok(result.ok);
 	const { id } = result.session;
+	assert.equal(last(id).input.prompt, "COMBINED-PROMPT", "Plan's rules are there from the start");
 	assert.deepEqual(await sessions.switchToPlan(1, id), { ok: false, error: "Send your first message, then switch to Plan.", running: true });
 	assert.deepEqual(await sessions.switchToPlan(2, id), { ok: false, error: "That session isn't open in this window." });
 	sessions.send(1, id, "hello");
@@ -342,9 +343,23 @@ test("Switch to Plan: a fixed message into the running Claude session, no restar
 
 	const codex = await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss" });
 	assert.ok(codex.ok);
-	assert.equal(last(codex.session.id).input.prompt, "COMBINED-PROMPT");
-	sessions.send(1, codex.session.id, "hello");
-	assert.deepEqual(await sessions.switchToPlan(1, codex.session.id), { ok: false, error: "Codex can't switch to Plan. Ask the agent to plan, or start a Codex · Plan session.", running: true });
+	const other = codex.session.id;
+	assert.equal(last(other).input.prompt, "COMBINED-PROMPT");
+	assert.deepEqual(await sessions.switchToPlan(1, other), { ok: false, error: "Send your first message, then switch to Plan.", running: true });
+	sessions.send(1, other, "hello");
+	const codexSwitched = await sessions.switchToPlan(1, other);
+	assert.ok(codexSwitched.ok && codexSwitched.session.mode === "plan", JSON.stringify(codexSwitched));
+	assert.equal(launches.length, 2, "no restart");
+	assert.deepEqual(last(other).sent, ["hello", PLANNER_FIRST_MESSAGES.switched]);
+	const saved = threads.at(-1)!.thread;
+	assert.deepEqual([saved.id, saved.mode, saved.codexThreadId], [other, "plan", saved.codexThreadId]);
+	assert.match(saved.codexThreadId!, UUID_RE);
+	assert.deepEqual(await sessions.switchToPlan(1, other), { ok: false, error: "Only a Discuss session can switch to Plan.", running: true });
+	// A Plan session can't switch.
+	const plan = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan" });
+	assert.ok(plan.ok);
+	sessions.send(1, plan.session.id, "hello");
+	assert.deepEqual(await sessions.switchToPlan(1, plan.session.id), { ok: false, error: "Only a Discuss session can switch to Plan.", running: true });
 });
 
 test("Codex: listed MCP servers are passed to its driver, its thread id is saved, and Resume continues that thread", async (t) => {

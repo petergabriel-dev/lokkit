@@ -126,12 +126,12 @@ export function planPrompt(plan: string, template: string): string {
 	return `${plan.trimEnd()}\n\n${template.trimEnd()}\n`;
 }
 
-const PLAN_ON_REQUEST = "The rest of this prompt is Lokkit's Plan mode. In this session Session → Switch to Plan isn't available, so where the Discuss instructions above suggest it, suggest instead that the user asks you to move to Plan. You move to Plan only when the user asks you to plan or to move to Plan. From then on, for the rest of this conversation, the Plan instructions below replace the Discuss instructions above, and their opening paragraph describes that moment. Until then you're in Discuss mode, and the Plan instructions don't apply. Both modes are equally read-only.";
+const PLAN_ON_REQUEST = "The rest of this prompt is Lokkit's Plan mode. You move to Plan only when a message from Lokkit says this conversation has switched to Plan, or the user asks you to plan or to move to Plan. From then on, for the rest of this conversation, the Plan instructions below replace the Discuss instructions above, and their opening paragraph describes that moment. Until then you're in Discuss mode, and the Plan instructions don't apply. Neither mode changes the project.";
 
 /**
- * Codex's Discuss prompt: Discuss, then Plan for when the user asks. `codex resume` keeps the
- * thread's first developer instructions and ignores a new -c developer_instructions (live check,
- * row B), so Codex can't switch to Plan by relaunching.
+ * Every Discuss prompt: Discuss, then Plan for when Lokkit's Switch to Plan message arrives or the
+ * user asks. A new system prompt on resume isn't seen on the next turn (live check, row B), so the
+ * switch is a fixed message into the running session and Plan's rules are there from the start.
  */
 export function combinedPrompt(discuss: string, plan: string): string {
 	return `${discuss.trimEnd()}\n\n${PLAN_ON_REQUEST}\n\n${plan.trimEnd()}\n`;
@@ -140,7 +140,7 @@ export function combinedPrompt(discuss: string, plan: string): string {
 export interface Prompts {
 	discuss: string;
 	plan: string;
-	/** combinedPrompt(discuss, plan), for Codex Discuss. */
+	/** combinedPrompt(discuss, plan), for Discuss with either agent. */
 	combined: string;
 	/** The Build prompt. */
 	build?: string;
@@ -148,11 +148,11 @@ export interface Prompts {
 
 /**
  * The prompt a launch carries, with Lokkit's skill index appended (ADR-0007). Discuss and Plan
- * differ only in this text: both are equally read-only. `skills` is what readSkills returned at app
+ * differ only in this text, and neither changes the project. `skills` is what readSkills returned at app
  * start, or its error, which refuses every launch.
  */
 export function launchPrompt(prompts: Readonly<Prompts>, cli: Cli, mode: Mode, pluginDir: string, skills: Skills): string {
-	const prompt = cli === "codex" && mode === "discuss" ? prompts.combined : prompts[mode];
+	const prompt = mode === "discuss" ? prompts.combined : prompts[mode];
 	if (prompt === undefined) throw new Error(`Lokkit has no ${mode} prompt`);
 	if (skills instanceof Error) throw new Error(`Lokkit couldn't read its skills, so it won't start a session: ${skills.message}`);
 	// No skills, no section: readSkills never returns an empty list, so only tests pass one.
@@ -220,9 +220,9 @@ export function skillsSection(cli: Cli, pluginDir: string, skills: readonly Skil
 	].join("\n");
 }
 
-/** Switch to Plan relaunches with a new prompt, which only Claude applies on resume (rows A and B). */
-export function canSwitchToPlan(cli: Cli, mode: Mode): boolean {
-	return cli === "claude" && mode === "discuss";
+/** Switch to Plan is a fixed message into a running Discuss session, for either agent: its combined prompt already holds Plan's rules. */
+export function canSwitchToPlan(_cli: Cli, mode: Mode): boolean {
+	return mode === "discuss";
 }
 
 /** The child's environment: Electron's own variables and NODE_OPTIONS removed, terminal type set. */
