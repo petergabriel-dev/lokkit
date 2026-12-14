@@ -74,9 +74,6 @@ export const TOOLS: readonly ToolDefinition[] = [
 	tool("needs_user",
 		"Build sessions only. Tell Lokkit you have stopped and need the user: a blocker, a question whose answer changes what gets built, or a gate you can't make pass. Lokkit marks the Build as needing them. Then say what you need in the conversation and wait. When the plan itself is wrong, use propose_plan_change instead.",
 		{ reason: { type: "string", minLength: 1, maxLength: 200, description: "One line on why you stopped." } }, ["reason"]),
-	tool("scratch",
-		"Discuss and Plan sessions only. Ask for this session's scratch worktree: a throwaway copy of the project at its last commit, without uncommitted changes, where your commands can write, so you can run tests or builds. The first call starts preparing it and answers preparing: call again in about 30 seconds. Ready gives its path; run commands there with `cd <path> && …`. Nothing in it is kept, committed or merged, and it is removed when this session ends. fresh: true throws the copy away and makes a new one from the current commit.",
-		{ fresh: { type: "boolean", description: "Throw the current copy away and make a new one from the project's current commit." } }),
 	tool("propose_plan_change",
 		"Build sessions only. Propose a change to this Build's plan when it is wrong: a task can't be done as written, or one is missing. Lokkit passes the reason and the proposal to the planner thread that wrote the plan; the planner writes a revision, and the user approves it or not. One proposal at a time. Until the user decides, task_done and changes_done are refused, and your finished tasks stay as they are: stop and wait. When the user approves or dismisses it, Lokkit restarts this session itself: never ask the user to resume it.",
 		{

@@ -6,9 +6,9 @@
 // A Build session needs a worktree and a first message, and the renderer can't ask for one:
 // parseStartRequest accepts MODES only (invariant 1).
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, normalize, sep } from "node:path";
+import { delimiter, isAbsolute, join, normalize, sep } from "node:path";
 import type { BuildReview, MergePreflight, RevisionPreflight, StartPreflight, TaskNames } from "./builds.ts";
 import type { PlanTask, SectionDiff } from "./plans.ts";
 import type { NoteRecord, PlanRecord, ThreadRecord } from "./store.ts";
@@ -50,8 +50,6 @@ const FORMS: readonly Form[] = ["start", "resume"];
 // The versions the live checks were last verified with: the M7 probes (spike/chat/CHECKLIST.md).
 export const EXPECTED_VERSIONS: Readonly<Record<Cli, string>> = { claude: "2.1.346", codex: "0.175.0" };
 
-// The edit tools a Build settings file must not allow (buildEscape; goes with the escape checks, M7 task 14).
-const CLAUDE_WRITE_TOOLS: readonly string[] = ["Edit", "Write", "NotebookEdit"];
 // Built-in plugins that register tools at runtime despite --strict-mcp-config (M0 CD2, row 28).
 export const CLAUDE_TOOL_PLUGINS: readonly string[] = ["cc-plugin-easel@builtin"];
 
@@ -76,26 +74,6 @@ const UNSAFE_PROMPT_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F]/;
 const GLOB_CHARS = /[*?[\]{}]/;
 // A path Lokkit puts in a sandbox list or a permission rule: absolute, no pattern characters, no control characters.
 const plainPath = (path: unknown): path is string => typeof path === "string" && isAbsolute(path) && !GLOB_CHARS.test(path) && !/[\u0000-\u001F\u007F]/.test(path);
-
-const PROJECT_KEY = /^[0-9a-f]{32}$/;
-
-/**
- * Where a Discuss or Plan session's scratch worktree lives (ADR-0017): `path` is the folder the
- * session can write, `staging` the one where Lokkit prepares it, which no session can write.
- * `key` is the project's key (store.ts projectKey).
- */
-export function scratchPaths(root: string, key: string, thread: string): { path: string; staging: string } {
-	if (typeof root !== "string" || !isAbsolute(root)) throw new Error("root must be an absolute path");
-	if (typeof key !== "string" || !PROJECT_KEY.test(key)) throw new Error("key must be a project key: 32 lower-case hex digits");
-	if (typeof thread !== "string" || !UUID.test(thread)) throw new Error("thread must be a thread id");
-	const name = `s-${thread.toLowerCase()}`;
-	return { path: join(root, key, name), staging: join(root, key, "staging", name) };
-}
-
-/** Settings files inside a Build worktree that could widen the Build's own limits (invariants 1 and 3). */
-export function guardedBuildPaths(worktree: string): { claudeSettings: string[]; codexDir: string } {
-	return { claudeSettings: [join(worktree, ".claude", "settings.json"), join(worktree, ".claude", "settings.local.json")], codexDir: join(worktree, ".codex") };
-}
 
 function checkMcp(mcp: McpLaunch | undefined): void {
 	// No control characters at all, newlines included: these are paths, arguments and tokens.
@@ -390,201 +368,6 @@ export function checkWorktree(path: string, root: string, temps: readonly string
 	return { ok: true, path: real };
 }
 
-// --- settings that let commands leave the sandbox (invariants 2 and 3) ---------------------------
-
-export interface SystemPaths {
-	/** Folder of Claude Code's managed-settings.json and managed-settings.d. */
-	claudeManaged: string;
-	/** Claude Code's MDM profile, a property list Lokkit can't read. */
-	claudeMdm: string;
-	/** Codex's system folder; its rules are in rules/. */
-	codexSystem: string;
-}
-
-export const SYSTEM_PATHS: Readonly<SystemPaths> = {
-	claudeManaged: process.platform === "darwin" ? "/Library/Application Support/ClaudeCode" : "/etc/claude-code",
-	claudeMdm: "/Library/Managed Preferences/com.anthropic.claudecode.plist",
-	codexSystem: "/etc/codex",
-};
-
-/**
- * Converts a property list to JSON text; it throws when it can't. sessions.ts passes `plutilJson`,
- * which runs `/usr/bin/plutil` (policy.ts starts no processes). Without one, a profile refuses.
- */
-export type PlistReader = (file: string) => Promise<string>;
-
-/**
- * Throws a user-facing message when the user's or the system's own configuration would let a
- * Discuss or Plan command run outside the sandbox (live-session checklist §4.7). A file that exists
- * but can't be read or parsed refuses too.
- * - Claude runs `sandbox.excludedCommands` from user and managed settings unsandboxed, and
- *   --allowedTools Bash approves them. Project and local entries don't count under Lokkit's strict sandbox.
- * - Row 38 (M6): one check covers every user, remote and managed source, the managed profile
- *   included, read as JSON through `readPlist`, never executed. Any source refuses for
- *   `sandbox.excludedCommands` or a non-empty `sandbox.filesystem.allowWrite`, in every mode; a
- *   remote or managed one also for `sandbox.enabled: false` or `sandbox.allowUnsandboxedCommands: true`
- *   (sandboxEscape). A profile that can't be converted refuses.
- * - Codex runs a command that an allow rule matches outside lokkit_ro. A rule's decision defaults to
- *   allow and can be computed, so any .rules file with content refuses.
- *
- * `folder` is where the session runs: the project, or for Build its worktree. A Build agent can
- * write inside its worktree, so a Build launch, a resume included, also reads the worktree's own
- * Claude settings and refuses every entry that could let a write land outside the worktree
- * (invariants 1 and 3; ADR-0003, M4a). Codex's rules search already starts at `folder`.
- */
-export async function checkEscapes(cli: Cli, folder: string, env: Readonly<Record<string, string | undefined>>, system: Readonly<SystemPaths> = SYSTEM_PATHS, mode: Mode = "discuss", readPlist?: PlistReader): Promise<void> {
-	const home = env.HOME || homedir();
-	const build = mode === "build";
-	const risk = build ? "a Build could write outside its worktree" : "Discuss and Plan could change your project";
-	if (cli === "claude") {
-		const config = env.CLAUDE_CONFIG_DIR || join(home, ".claude");
-		const managed = [
-			join(config, "remote-settings.json"), join(system.claudeManaged, "managed-settings.json"),
-			...await listFiles(join(system.claudeManaged, "managed-settings.d"), ".json"),
-		];
-		const sources: { file: string; text: string; managed: boolean }[] = [];
-		for (const file of [join(config, "settings.json"), ...managed]) {
-			const text = await readIfPresent(file);
-			if (text !== undefined) sources.push({ file, text, managed: file !== join(config, "settings.json") });
-		}
-		if (await exists(system.claudeMdm)) {
-			let text: string;
-			try {
-				if (!readPlist) throw new Error("no reader");
-				text = await readPlist(system.claudeMdm);
-			} catch {
-				throw new Error(`Lokkit can't check the Claude Code settings your organization manages in ${system.claudeMdm}, so it won't start Claude Code.`);
-			}
-			sources.push({ file: system.claudeMdm, text, managed: true });
-		}
-		for (const { file, text, managed: isManaged } of sources) {
-			const entry = sandboxEscape(file, text, isManaged);
-			if (entry === "sandbox.excludedCommands") {
-				throw new Error(`Lokkit won't start Claude Code while ${file} lists sandbox.excludedCommands: Claude Code runs those commands outside its sandbox, so ${risk}. Remove the list to use Claude Code in Lokkit.`);
-			}
-			if (entry) throw new Error(`Lokkit won't start Claude Code while ${file} sets ${entry}: with it, ${risk}. Remove the entry to use Claude Code in Lokkit.`);
-		}
-		if (!build) return;
-		const worktree: { file: string; text: string }[] = [];
-		for (const file of guardedBuildPaths(folder).claudeSettings) {
-			const text = await readIfPresent(file);
-			if (text !== undefined) worktree.push({ file, text });
-		}
-		for (const { file, text } of [...sources, ...worktree]) {
-			const entry = buildEscape(file, text);
-			if (entry) {
-				throw new Error(`Lokkit won't start a Claude Code Build while ${file} sets ${entry}: with it, a Build could write outside its worktree. Remove the entry to build with Claude Code in Lokkit.`);
-			}
-		}
-		return;
-	}
-	const dirs = new Set([join(codexHome(env), "rules"), join(system.codexSystem, "rules")]);
-	for (const dir of await projectFolders(folder)) dirs.add(join(dir, ".codex", "rules"));
-	for (const dir of dirs) {
-		for (const file of await listFiles(dir, ".rules")) {
-			const text = await readIfPresent(file);
-			if (text !== undefined && hasContent(text)) {
-				throw new Error(`Lokkit won't start Codex while ${file} holds rules: Codex runs commands that an allow rule matches outside its sandbox, so ${risk}. Move the file out of ${dir} to use Codex in Lokkit.`);
-			}
-		}
-	}
-}
-
-/** True when settings text sets a non-empty sandbox.excludedCommands. Invalid JSON throws. */
-export function excludesCommands(file: string, text: string): boolean {
-	let settings: unknown;
-	try {
-		settings = JSON.parse(text);
-	} catch {
-		throw new Error(`Lokkit can't check ${file}: it isn't valid JSON. Fix it to start a session.`);
-	}
-	const list = (settings as { sandbox?: { excludedCommands?: unknown } } | null)?.sandbox?.excludedCommands;
-	return list !== undefined && list !== null && !(Array.isArray(list) && list.length === 0);
-}
-
-const filled = (value: unknown) => value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0);
-
-/**
- * Row 38: the first entry in Claude settings text that would let a command run, or a write land,
- * outside Lokkit's sandbox, or null. Invalid JSON throws. `managed`: a remote or managed source,
- * which Claude Code puts above Lokkit's own --settings, so it can turn the sandbox off.
- */
-export function sandboxEscape(file: string, text: string, managed: boolean): string | null {
-	if (excludesCommands(file, text)) return "sandbox.excludedCommands";
-	const sandbox = (JSON.parse(text) as { sandbox?: { enabled?: unknown; allowUnsandboxedCommands?: unknown; filesystem?: { allowWrite?: unknown } } } | null)?.sandbox;
-	if (filled(sandbox?.filesystem?.allowWrite)) return "sandbox.filesystem.allowWrite";
-	if (managed && sandbox?.enabled === false) return "sandbox.enabled: false";
-	if (managed && sandbox?.allowUnsandboxedCommands === true) return "sandbox.allowUnsandboxedCommands: true";
-	return null;
-}
-
-/**
- * The first entry in Claude settings text that would let a Build write outside its worktree, or
- * null. Invalid JSON throws. In Build the edit tools run under allow rules for the worktree only,
- * so an allow rule for one of them, an extra directory or an extra writable path widens that.
- */
-export function buildEscape(file: string, text: string): string | null {
-	if (excludesCommands(file, text)) return "sandbox.excludedCommands";
-	const settings = JSON.parse(text) as { permissions?: { allow?: unknown; additionalDirectories?: unknown }; sandbox?: { filesystem?: { allowWrite?: unknown } } } | null;
-	const allow = settings?.permissions?.allow;
-	if (filled(allow)) {
-		// Anything that isn't a list of rule strings refuses too: Lokkit can't tell what it allows.
-		if (!Array.isArray(allow)) return "permissions.allow";
-		const rule = allow.find((entry) => typeof entry !== "string" || CLAUDE_WRITE_TOOLS.some((tool) => new RegExp(`^\\s*${tool}\\s*(\\(|$)`).test(entry)));
-		if (rule !== undefined) return `the permissions.allow rule ${JSON.stringify(rule)}`;
-	}
-	if (filled(settings?.permissions?.additionalDirectories)) return "permissions.additionalDirectories";
-	if (filled(settings?.sandbox?.filesystem?.allowWrite)) return "sandbox.filesystem.allowWrite";
-	return null;
-}
-
-/** True when a Starlark file has anything besides comments and blank lines. */
-export function hasContent(text: string): boolean {
-	return text.split("\n").some((line) => line.replace(/#.*/, "").trim() !== "");
-}
-
-// The project and the folders above it, up to the first that holds .git (Codex's default project
-// root marker), or up to / when none does.
-async function projectFolders(project: string): Promise<string[]> {
-	const folders = [];
-	for (let dir = project; ; dir = dirname(dir)) {
-		folders.push(dir);
-		if (await exists(join(dir, ".git")) || dirname(dir) === dir) return folders;
-	}
-}
-
-const missing = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
-const unreadable = (path: string, error: unknown) => new Error(`Lokkit can't read ${path} (${(error as NodeJS.ErrnoException).code ?? "error"}), so it can't check it. Fix its permissions to start a session.`);
-
-async function exists(path: string): Promise<boolean> {
-	try {
-		await access(path);
-		return true;
-	} catch (error) {
-		if (missing(error)) return false;
-		return true; // there, but unreachable: treat as present (fail closed)
-	}
-}
-
-async function readIfPresent(file: string): Promise<string | undefined> {
-	try {
-		return await readFile(file, "utf8");
-	} catch (error) {
-		if (missing(error)) return undefined;
-		throw unreadable(file, error);
-	}
-}
-
-async function listFiles(dir: string, extension: string): Promise<string[]> {
-	try {
-		const entries = await readdir(dir, { withFileTypes: true });
-		return entries.filter((e) => e.name.endsWith(extension) && !e.isDirectory()).map((e) => join(dir, e.name)).sort();
-	} catch (error) {
-		if (missing(error)) return [];
-		throw unreadable(dir, error);
-	}
-}
-
 // --- window and renderer limits (invariants 7 and 10) ---------------------------------------------
 
 // Agent output reaches the renderer, so the renderer runs scripts from the built bundle only and
@@ -734,7 +517,7 @@ export interface ProjectStateView {
 	plans: PlanRecord[];
 	notes: NoteRecord[];
 	builds: BuildView[];
-	/** Run in each new Build or scratch worktree, outside any sandbox. Only the user sets it, in Lokkit. */
+	/** Run in each new Build worktree, outside any sandbox. Only the user sets it, in Lokkit. */
 	setupCommand?: string;
 	/** The project has no `docs/engineering/manifest.json`: Lokkit offers to set up its engineering docs. */
 	docsMissing?: boolean;
@@ -925,10 +708,10 @@ export function docsInitConfirmation(plan: { create: readonly { path: string }[]
 
 /** `command` as the store will save it: trimmed, and empty to remove the saved one. */
 export function setupConfirmation(command: string): Confirmation {
-	if (!command) return { message: "Remove the setup command?", detail: "New Build and scratch worktrees will start without one.", confirm: "Remove" };
+	if (!command) return { message: "Remove the setup command?", detail: "New Build worktrees will start without one.", confirm: "Remove" };
 	return {
 		message: "Save this setup command?",
-		detail: `${command}\n\nLokkit runs it in every new Build or scratch worktree, outside any sandbox, before the agent works there.`,
+		detail: `${command}\n\nLokkit runs it in every new Build worktree, outside any sandbox, before the agent works there.`,
 		confirm: "Save",
 	};
 }

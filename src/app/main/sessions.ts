@@ -11,9 +11,9 @@ import { newToken } from "./channel.ts";
 import { startClaude, type DriverSession } from "./claude.ts";
 import { startCodex } from "./codex.ts";
 import {
-	BUILD_ID, canSwitchToPlan, checkEscapes, checkProject, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, parseCodexServers,
+	BUILD_ID, canSwitchToPlan, checkProject, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID,
-	type AgentInput, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoginResult, type Mode, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type SystemPaths,
+	type AgentInput, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoginResult, type Mode, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode,
 } from "./policy.ts";
 import { projectKey } from "./store.ts";
 
@@ -72,18 +72,7 @@ export interface SessionEvents {
 	buildStopped?(owner: number, project: string, build: string): void;
 	/** The user sent a message to a Build session: an answer, if the Build was waiting for one. */
 	buildInput?(owner: number, project: string, build: string): void;
-	/** Removing a thread's scratch worktree failed. It isn't tried again until the project is next opened. */
-	scratchFailed?(owner: number, project: string, thread: string, error: string): void;
 }
-
-/** Scratch worktrees (ADR-0017): the final path a Discuss or Plan session's process may have used, and removal when its session ends. */
-export interface ScratchLifetime {
-	paths(project: string, thread: string): { path: string };
-	remove(project: string, thread: string): Promise<void>;
-}
-
-/** How long quitting waits for scratch worktrees to be removed. */
-export const QUIT_SCRATCH_WAIT_MS = 5000;
 
 /** Starts an agent: claude.ts's startClaude or codex.ts's startCodex, or a test's fake. */
 export type StartDriver = (input: AgentInput, onEvent: (event: ChatEvent) => void) => DriverSession;
@@ -96,8 +85,6 @@ export interface SessionOptions {
 	events: SessionEvents;
 	/** How long a session gets to exit after SIGHUP before SIGKILL. */
 	killGraceMs?: number;
-	/** Claude's managed settings and Codex's system folder; tests replace them. */
-	system?: SystemPaths;
 	/** Lokkit's MCP relay: the command and arguments that start it, and the app's socket. */
 	mcp: { command: string; args: readonly string[]; socket: string };
 	/** Lokkit's app data folder, resolved: no agent can write it (invariant 2, ADR-0022). */
@@ -108,8 +95,6 @@ export interface SessionOptions {
 	skills: Skills;
 	/** Where Lokkit keeps Build worktrees (worktreesRoot). Without it no Build session starts. `temps` is for tests only. */
 	worktrees?: { root: string; temps?: readonly string[] };
-	/** Scratch worktrees for Discuss and Plan, removed when their session ends. */
-	scratch?: ScratchLifetime;
 	/** The project's MCP allowlist (row 43), read from the store at each launch. Without it, none. */
 	mcpAllowlist?: (project: string) => readonly string[];
 	/** Why the login shell's PATH couldn't be read at start, for a CLI that isn't found (M6). */
@@ -166,8 +151,6 @@ export class Sessions {
 	readonly #closedOwners = new Set<number>();
 	// Bumped when a window closes or reloads, so a start begun before that never launches (review F4).
 	readonly #generations = new Map<number, number>();
-	// Scratch removals under way, by thread: a resume of the thread waits for its old scratch to go.
-	readonly #removals = new Map<string, Promise<void>>();
 	// Logins under way, by CLI.
 	readonly #logins = new Map<Cli, Promise<LoginResult>>();
 	#quitting = false;
@@ -206,7 +189,6 @@ export class Sessions {
 		if (!MODES.includes(mode as StartMode)) return { ok: false, error: ONLY_DISCUSS_AND_PLAN };
 		// Just closed: two processes never share a conversation, so its old process exits first.
 		await this.#closing.get(id);
-		await this.#removals.get(id);
 		// No await from here until the session is held, so two resumes can't both pass this check.
 		if (this.#sessions.has(id)) return { ok: false, error: "That thread is already open." };
 		const saved = cli === "claude" ? thread.claudeSessionId : thread.codexThreadId;
@@ -316,9 +298,8 @@ export class Sessions {
 			this.#message(live, PLANNER_FIRST_MESSAGES.planChange);
 			return { ok: true, session: info(live) };
 		}
-		// Just closed: its old process exits first, and its scratch worktree is gone.
+		// Just closed: its old process exits first.
 		await this.#closing.get(id);
-		await this.#removals.get(id);
 		// No await from here until the session is held, so two opens can't both pass this check.
 		if (this.#sessions.has(id)) return { ok: false, error: "That thread is already open." };
 		const saved = cli === "claude" ? thread.claudeSessionId : thread.codexThreadId;
@@ -449,21 +430,10 @@ export class Sessions {
 		await Promise.all([...this.#sessions.values()].filter((s) => s.owner === owner).map((s) => this.close(owner, s.id)));
 	}
 
-	/** Quit: end every session and refuse new ones, then wait at most 5 s for scratch worktrees to go. */
+	/** Quit: end every session and refuse new ones. */
 	async closeAll(): Promise<void> {
 		this.#quitting = true;
 		await Promise.all([...this.#sessions.values()].map((s) => this.close(s.owner, s.id)));
-		let timer: NodeJS.Timeout | undefined;
-		await Promise.race([
-			Promise.all(this.#removals.values()),
-			new Promise<void>((resolve) => (timer = setTimeout(resolve, QUIT_SCRATCH_WAIT_MS))),
-		]);
-		clearTimeout(timer);
-	}
-
-	/** The threads of this project's open sessions: the scratch worktrees a sweep keeps. */
-	threads(project: string): string[] {
-		return [...this.#sessions.values()].filter((s) => s.project === project && !s.build).map((s) => s.id);
 	}
 
 	get size(): number {
@@ -556,23 +526,22 @@ export class Sessions {
 		}
 	}
 
-	// Checks that can refuse a launch. Every launch runs them, a resume included: the folder or the
-	// user's settings may have changed since the last one.
-	async #preflight(session: Session): Promise<void> {
+	// The folder checks, run before every launch, a resume included: the folder may have moved since
+	// the last one. Nothing else refuses a launch: the agent has full access (ADR-0022).
+	#preflight(session: Session): void {
 		// The folder may have moved or become a link since it was opened.
 		const checked = checkProject(session.project);
 		if (!checked.ok) throw new Error(checked.message);
 		if (checked.path !== session.project) throw new Error("The project folder moved or changed since it was opened. Open it again.");
-		const { env, system, worktrees } = this.#options;
-		if (!session.build) return checkEscapes(session.cli, session.project, env, system, "discuss", plutilJson);
-		// A Build runs in its worktree, so its folder and the settings in it are checked again before every launch.
+		const { worktrees } = this.#options;
+		if (!session.build) return;
+		// A Build runs in its worktree, so its folder is checked again before every launch.
 		if (!worktrees) throw new Error("Lokkit has no worktrees folder to check a Build against, so it won't start one.");
 		const tree = checkWorktree(session.build.worktree, worktrees.root, worktrees.temps);
 		if (!tree.ok) throw new Error(tree.message);
 		if (tree.path !== session.build.worktree || basename(tree.path) !== session.build.id || basename(dirname(tree.path)) !== projectKey(session.project)) {
 			throw new Error(`Lokkit can't run this Build in ${session.build.worktree}: that isn't the worktree Lokkit made for it.`);
 		}
-		await checkEscapes(session.cli, tree.path, env, system, "build", plutilJson);
 	}
 
 	async #launch(session: Session, mode: Mode, form: Form, generation: number): Promise<void> {
@@ -580,7 +549,7 @@ export class Sessions {
 		// Build mode and a Build go together: only startBuild, resumeBuild and requestChanges make a
 		// session with a Build, each for a Build the user approved (invariant 1).
 		if ((mode === "build") !== (session.build !== undefined)) throw new Error(ONLY_DISCUSS_AND_PLAN);
-		await this.#preflight(session);
+		this.#preflight(session);
 		const cwd = folder(session);
 		// Row 43: the allowlisted servers each CLI defines at user level. Nothing more runs while the list is empty.
 		const allowlist = this.#options.mcpAllowlist?.(session.project) ?? [];
@@ -648,7 +617,6 @@ export class Sessions {
 			}
 			this.#buildEnded(session);
 			if (current()) this.#buildStopped(session);
-			this.#removeScratch(session);
 		});
 	}
 
@@ -664,23 +632,6 @@ export class Sessions {
 		} catch {
 			// Saving is main's job; a failure there never ends the session.
 		}
-	}
-
-	/** A Discuss or Plan session's process ended for good: its scratch worktree goes. A failure is reported once. */
-	#removeScratch(session: Session): void {
-		const { scratch, events } = this.#options;
-		if (session.build || !scratch) return;
-		const previous = this.#removals.get(session.id) ?? Promise.resolve();
-		const removal: Promise<void> = previous.then(() => scratch.remove(session.project, session.id)).catch((error: unknown) => {
-			try {
-				events.scratchFailed?.(session.owner, session.project, session.id, message(error));
-			} catch {
-				// Reporting is main's job.
-			}
-		}).finally(() => {
-			if (this.#removals.get(session.id) === removal) this.#removals.delete(session.id);
-		});
-		this.#removals.set(session.id, removal);
 	}
 
 	#buildStopped(session: Session): void {
@@ -707,7 +658,7 @@ export class Sessions {
 	// agent has exited (review F5, live check RF7). macOS hides the environment of Apple's own
 	// programs (/usr/bin/perl, /bin/sh), so one that both detached and lost its parent carries no tag
 	// Lokkit can read. Row 37: such a process is still ended when its cwd is inside the session's own
-	// Build or scratch worktree (cwdOrphans). ponytail: one that changed its cwd out of that folder
+	// Build worktree (cwdOrphans). ponytail: one that changed its cwd out of that folder
 	// still escapes (traps). The groups and pids are recorded before SIGHUP, so one reused within the
 	// grace period would get the SIGKILL: improbable, since pids would have to wrap around first.
 	async #terminate(session: Session): Promise<void> {
@@ -719,7 +670,7 @@ export class Sessions {
 			await session.exited;
 			return;
 		}
-		const own = session.build?.worktree ?? this.#options.scratch?.paths(session.project, session.id).path;
+		const own = session.build?.worktree;
 		const procs = await sessionProcesses(pid, `${SESSION_TAG}=${session.id}`, own === undefined ? undefined : { folder: own, project: session.project });
 		const groups = new Set(procs.filter((p) => !p.alone).map((p) => p.pgid).filter((g) => g !== pid));
 		const lone = procs.filter((p) => p.alone).map((p) => p.pid);
@@ -810,7 +761,7 @@ async function sessionProcesses(pid: number, tag: string, own?: { folder: string
  * Row 37: the detached orphans of the session whose CLI is `cli`, found by their cwd. A process is
  * one only if all of these hold (ADR-0003, ADR-0016: Lokkit ends only its own sessions' processes):
  * its parent is launchd (pid 1); it started no earlier than the CLI (to the second); its cwd is
- * `folder`, the session's own Build or scratch worktree, or inside it, and never in `project`; and
+ * `folder`, the session's own Build worktree, or inside it, and never in `project`; and
  * it isn't in `known`, the tree and the tag. At most MAX_TAGGED candidates, one `cwdOf` each. Its
  * group is signalled only when it leads it; else it alone is.
  */
@@ -883,15 +834,6 @@ async function taggedGroup(pid: number, tag: string): Promise<number | undefined
 	const group = /^\s*(\d+)\s/.exec(withEnv);
 	if (!plain || !group || !withEnv.startsWith(plain)) return undefined;
 	return ` ${withEnv.slice(plain.length)} `.includes(` ${tag} `) ? Number(group[1]) : undefined;
-}
-
-/**
- * Row 38: a property list as JSON text, through `/usr/bin/plutil`, with a 5 s limit. The file is
- * only read: never executed or written. It throws when plutil can't convert it (data or date
- * values, a damaged file), and checkEscapes then refuses the launch.
- */
-export async function plutilJson(file: string): Promise<string> {
-	return (await run("/usr/bin/plutil", ["-convert", "json", "-o", "-", "--", file], { timeout: 5_000, maxBuffer: 4 << 20 })).stdout;
 }
 
 /**

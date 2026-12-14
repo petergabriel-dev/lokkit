@@ -1,25 +1,22 @@
 import { strict as assert } from "node:assert";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-	BUILD_CAP_REASON, BUILD_ID, buildCap, buildEscape, checkWorktree, FIRST_MESSAGES, MAX_OPEN_BUILDS, worktreesRoot, type Kick,
-	PLANNER_FIRST_MESSAGES, scratchPaths, type PlannerKick,
-	canSwitchToPlan, checkEscapes, checkProject, childEnv, CLIS, CODEX_DISABLED_FEATURES,
+	BUILD_CAP_REASON, BUILD_ID, buildCap, checkWorktree, FIRST_MESSAGES, MAX_OPEN_BUILDS, worktreesRoot, type Kick,
+	PLANNER_FIRST_MESSAGES, type PlannerKick,
+	canSwitchToPlan, checkProject, childEnv, CLIS, CODEX_DISABLED_FEATURES,
 	combinedPrompt, CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, MODES, parseCodexServers,
-	excludesCommands, hasContent, LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, sandboxEscape, MAX_THREAD_TITLE, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
-	tomlKey, windowOptions, type Cli, type Form, type Mode,
+	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, MAX_THREAD_TITLE, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
+	tomlKey, windowOptions, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseRevisionApprove,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
 	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, claudeOptions, codexLaunch, parseAnswer, parseAuthLogin, parseSend, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 } from "./policy.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
-import { plutilJson } from "./sessions.ts";
 
 const REPO = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)));
 const PROMPTS = fileURLToPath(new URL("../prompts/", import.meta.url));
@@ -43,20 +40,7 @@ const PLUGIN_DIR = join(REPO, "src", "app", "plugin");
 const WORKTREE = "/Users/someone/.lokkit/worktrees/0123456789abcdef0123456789abcdef/b-0123456789ab";
 const KICKS: Kick[] = ["start", "resume", "changes", "dismissed"];
 
-// --- Scratch worktrees and the planner's first message (M4b) ----------------------------------------
-
-const KEY = "0123456789abcdef0123456789abcdef";
-const SCRATCH = `/Users/someone/.lokkit/worktrees/${KEY}/s-${UUID}`;
-const STAGING = `/Users/someone/.lokkit/worktrees/${KEY}/staging/s-${UUID}`;
-
-test("scratchPaths: the session's folder and Lokkit's staging folder, apart", () => {
-	const root = worktreesRoot("/Users/someone");
-	assert.deepEqual(scratchPaths(root, KEY, UUID), { path: SCRATCH, staging: STAGING });
-	assert.deepEqual(scratchPaths(root, KEY, UUID.toUpperCase()), { path: SCRATCH, staging: STAGING });
-	assert.throws(() => scratchPaths("relative", KEY, UUID), /root/);
-	for (const key of ["", KEY.toUpperCase(), KEY.slice(1), "../x"]) assert.throws(() => scratchPaths(root, key, UUID), /key/, key);
-	for (const thread of ["", "../x", `${UUID}/..`, "not-a-uuid"]) assert.throws(() => scratchPaths(root, KEY, thread), /thread/, thread);
-});
+// --- The planner's first message (M4b) ---------------------------------------------------------
 
 test("invariants 1 and 6: every first message Lokkit sends an agent is fixed text, one per kick", () => {
 	assert.deepEqual(Object.keys(FIRST_MESSAGES), KICKS);
@@ -89,9 +73,9 @@ test("invariant 1: parseStartRequest refuses build, so a window can't start a Bu
 
 test("invariant 3: checkWorktree refuses temp, glob and out-of-root paths", (t) => {
 	// realpath, because the temp folder is itself reached through a symlink on macOS.
-	const scratch = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-worktree-")));
-	t.after(() => rmSync(scratch, { recursive: true, force: true }));
-	const root = join(scratch, "worktrees");
+	const temp = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-worktree-")));
+	t.after(() => rmSync(temp, { recursive: true, force: true }));
+	const root = join(temp, "worktrees");
 	const key = "0123456789abcdef0123456789abcdef";
 	const make = (...parts: string[]) => {
 		const dir = join(...parts);
@@ -107,99 +91,22 @@ test("invariant 3: checkWorktree refuses temp, glob and out-of-root paths", (t) 
 
 	const outOfRoot = [
 		root, join(root, key), make(good, "sub"), make(root, key, "b-0123456789ab-x"), make(root, key, "main"),
-		make(root, "KEY", "b-0123456789ab"), make(root, "b-0123456789ab"), make(scratch, "elsewhere", key, "b-0123456789ab"), make(`${root}-2`, key, "b-0123456789ab"),
+		make(root, "KEY", "b-0123456789ab"), make(root, "b-0123456789ab"), make(temp, "elsewhere", key, "b-0123456789ab"), make(`${root}-2`, key, "b-0123456789ab"),
 	];
 	for (const path of outOfRoot) assert.match((checkWorktree(path, root, []) as { message: string }).message, /isn't one of Lokkit's own/, path);
 	// A link under the root to a folder elsewhere resolves to elsewhere.
-	symlinkSync(make(scratch, "target"), join(root, key, "b-aaaaaaaaaaaa"));
+	symlinkSync(make(temp, "target"), join(root, key, "b-aaaaaaaaaaaa"));
 	assert.match((checkWorktree(join(root, key, "b-aaaaaaaaaaaa"), root, []) as { message: string }).message, /isn't one of Lokkit's own/);
 	// A glob character can only come from the root, since the two folder names are hex.
-	const globRoot = join(scratch, "wt[1]");
+	const globRoot = join(temp, "wt[1]");
 	assert.match((checkWorktree(make(globRoot, key, "b-0123456789ab"), globRoot, []) as { message: string }).message, /reads as a pattern/);
 
 	writeFileSync(join(root, key, "b-bbbbbbbbbbbb"), "");
 	assert.match((checkWorktree(join(root, key, "b-bbbbbbbbbbbb"), root, []) as { message: string }).message, /isn't a folder/);
 	assert.match((checkWorktree(join(root, key, "b-cccccccccccc"), root, []) as { message: string }).message, /doesn't exist/);
 	assert.equal(checkWorktree("relative", root, []).ok, false);
-	assert.equal(checkWorktree(good, join(scratch, "no-such-root"), []).ok, false);
+	assert.equal(checkWorktree(good, join(temp, "no-such-root"), []).ok, false);
 	assert.equal(worktreesRoot("/Users/someone"), "/Users/someone/.lokkit/worktrees");
-});
-
-test("invariant 3: each Build escape entry refuses a Claude Build launch, naming the file and the entry", async (t) => {
-	const { root, put, project, check } = escapeLayout(t);
-	const worktree = join(root, "worktrees", "0123456789abcdef0123456789abcdef", "b-0123456789ab");
-	mkdirSync(worktree, { recursive: true });
-	writeFileSync(join(worktree, ".git"), "gitdir: /nowhere\n");
-	const build = (cli: Cli = "claude") => check(cli, worktree, {}, "build");
-	assert.equal(await build(), "ok");
-	const entries: [object, RegExp][] = [
-		[{ permissions: { allow: ["Read", "Edit"] } }, /sets the permissions\.allow rule "Edit"/],
-		[{ permissions: { allow: ["Write(//**)"] } }, /sets the permissions\.allow rule "Write\(\/\/\*\*\)"/],
-		[{ permissions: { allow: [" NotebookEdit (x)"] } }, /sets the permissions\.allow rule " NotebookEdit \(x\)"/],
-		[{ permissions: { allow: [{ tool: "Edit" }] } }, /sets the permissions\.allow rule/],
-		[{ permissions: { allow: "Edit" } }, /sets permissions\.allow/],
-		[{ permissions: { additionalDirectories: ["/"] } }, /sets permissions\.additionalDirectories/],
-		[{ sandbox: { excludedCommands: ["docker"] } }, /sandbox\.excludedCommands/],
-		[{ sandbox: { filesystem: { allowWrite: ["/"] } } }, /sets sandbox\.filesystem\.allowWrite/],
-	];
-	const harmless = JSON.stringify({
-		permissions: { allow: ["Read", "Bash(npm test)", "EditorConfig", "mcp__lokkit"], deny: ["Edit"], additionalDirectories: [] },
-		sandbox: { excludedCommands: [], filesystem: { allowWrite: [], denyWrite: ["/"] } },
-	});
-	for (const file of [
-		join(root, "home", ".claude", "settings.json"), join(root, "managed", "managed-settings.json"),
-		join(worktree, ".claude", "settings.json"), join(worktree, ".claude", "settings.local.json"),
-	]) {
-		for (const [settings, message] of entries) {
-			put(file, JSON.stringify(settings));
-			const refusal = await build();
-			assert.match(refusal, message, `${file} ${JSON.stringify(settings)}`);
-			assert.ok(refusal.includes(file), `the refusal names ${file}`);
-			assert.match(refusal, /could write outside its worktree/);
-		}
-		put(file, "{ not json");
-		assert.match(await build(), /isn't valid JSON/, file);
-		put(file, harmless);
-		assert.equal(await build(), "ok", file);
-	}
-	// Only Build reads the extra entries, and only from the folder it runs in: Discuss and Plan launches are unchanged.
-	put(join(root, "home", ".claude", "settings.json"), JSON.stringify({ permissions: { allow: ["Edit"], additionalDirectories: ["/"] } }));
-	put(join(project, ".claude", "settings.json"), JSON.stringify({ permissions: { allow: ["Edit"] } }));
-	assert.equal(await check("claude"), "ok");
-	assert.match(await build(), /permissions\.allow rule "Edit"/);
-	// Claude's files don't decide a Codex Build.
-	assert.equal(await build("codex"), "ok");
-});
-
-test("invariant 3: a Codex Build refuses rules files from its worktree up", async (t) => {
-	const { root, put, check } = escapeLayout(t);
-	const worktree = join(root, "worktrees", "0123456789abcdef0123456789abcdef", "b-0123456789ab");
-	mkdirSync(worktree, { recursive: true });
-	const build = () => check("codex", worktree, {}, "build");
-	const rule = "prefix_rule(pattern=['touch'])";
-	writeFileSync(join(worktree, ".git"), "gitdir: /nowhere\n");
-	assert.equal(await build(), "ok");
-	for (const dir of [join(worktree, ".codex", "rules"), join(root, "home", ".codex", "rules"), join(root, "etc-codex", "rules")]) {
-		const file = put(join(dir, "x.rules"), rule);
-		const refusal = await build();
-		assert.match(refusal, /x\.rules holds rules/, dir);
-		assert.match(refusal, /a Build could write outside its worktree/);
-		assert.ok(refusal.includes(file));
-		rmSync(file);
-	}
-	// A worktree's .git file ends Codex's search, so folders above the worktree don't count.
-	put(join(root, "worktrees", ".codex", "rules", "y.rules"), rule);
-	assert.equal(await build(), "ok");
-});
-
-test("buildEscape reads settings strictly", () => {
-	for (const text of ["{}", "null", "[]", '{"permissions":{}}', '{"permissions":{"allow":[]}}', '{"permissions":{"allow":["Editor","WriteFile","Bash(Edit)"]}}']) {
-		assert.equal(buildEscape("f", text), null, text);
-	}
-	assert.equal(buildEscape("f", '{"permissions":{"allow":["Edit"]}}'), 'the permissions.allow rule "Edit"');
-	assert.equal(buildEscape("f", '{"permissions":{"additionalDirectories":"/"}}'), "permissions.additionalDirectories");
-	assert.equal(buildEscape("f", '{"sandbox":{"filesystem":{"allowWrite":{"0":"/"}}}}'), "sandbox.filesystem.allowWrite");
-	assert.throws(() => buildEscape("f", ""), /isn't valid JSON/);
 });
 
 test("Codex server names that aren't bare TOML keys fail closed", () => {
@@ -290,7 +197,7 @@ test("M7: every Discuss session carries Discuss then Plan, and both agents can s
 	assert.ok(PLAN.includes("a command that only writes caches or build output may run in the project."));
 	assert.ok(BUILD.includes("Work only in this worktree and temp folders. Nothing stops a write elsewhere, so the rule is yours to keep:"));
 	assert.ok(BUILD.includes("A browser may not start inside Lokkit's sandbox. When the check can't run here, call"));
-	for (const text of [DISCUSS, PLAN, BUILD]) assert.ok(!/scratch|fail by design|can't change it/.test(text));
+	for (const text of [DISCUSS, PLAN, BUILD]) assert.ok(!/scratch worktree|`scratch`|fail by design|can't change it/.test(text));
 	// The combined prompt is still a Discuss launch, and the app-server gets it whole.
 	assert.equal(codexLaunch(codexAgent("discuss", "start", { prompt: COMBINED })).params.developerInstructions, COMBINED);
 });
@@ -336,9 +243,9 @@ test("pickBin skips cmux shims and honours the override", async (t) => {
 
 test("invariant 2: checkProject refuses temp folders, folders containing temp, and non-folders", (t) => {
 	assert.deepEqual(checkProject(REPO), { ok: true, path: REPO });
-	const scratch = mkdtempSync(join(tmpdir(), "lokkit-project-"));
-	t.after(() => rmSync(scratch, { recursive: true, force: true }));
-	for (const path of [tmpdir(), scratch, "/tmp", "/private/tmp", "/var/folders", "/tmp/../tmp"]) {
+	const temp = mkdtempSync(join(tmpdir(), "lokkit-project-"));
+	t.after(() => rmSync(temp, { recursive: true, force: true }));
+	for (const path of [tmpdir(), temp, "/tmp", "/private/tmp", "/var/folders", "/tmp/../tmp"]) {
 		const r = checkProject(path);
 		assert.equal(r.ok, false, path);
 		if (!r.ok) assert.match(r.message, /temporary folder/, path);
@@ -357,198 +264,14 @@ test("invariant 2: checkProject refuses temp folders, folders containing temp, a
 });
 
 test("invariant 2: checkProject refuses a path that Claude's sandbox would read as a pattern", (t) => {
-	const scratch = mkdtempSync(join(tmpdir(), "lokkit-glob-"));
-	t.after(() => rmSync(scratch, { recursive: true, force: true }));
+	const temp = mkdtempSync(join(tmpdir(), "lokkit-glob-"));
+	t.after(() => rmSync(temp, { recursive: true, force: true }));
 	for (const name of ["a*b", "a?b", "a[b]", "a{b}", "[", "}"]) {
-		mkdirSync(join(scratch, name));
-		const r = checkProject(join(scratch, name));
+		mkdirSync(join(temp, name));
+		const r = checkProject(join(temp, name));
 		assert.equal(r.ok, false, name);
 		if (!r.ok) assert.match(r.message, /reads as a pattern/, name);
 	}
-});
-
-// A temp layout for checkEscapes: a home with Claude and Codex config, system folders, and projects.
-function escapeLayout(t: { after(fn: () => unknown): void }) {
-	const root = mkdtempSync(join(tmpdir(), "lokkit-escapes-"));
-	t.after(() => rmSync(root, { recursive: true, force: true }));
-	const put = (path: string, text: string) => {
-		mkdirSync(join(path, ".."), { recursive: true });
-		writeFileSync(path, text);
-		return path;
-	};
-	const system = { claudeManaged: join(root, "managed"), claudeMdm: join(root, "mdm.plist"), codexSystem: join(root, "etc-codex") };
-	const env = { HOME: join(root, "home") };
-	const project = join(root, "outer", "repo", "app");
-	mkdirSync(join(root, "outer", "repo", ".git"), { recursive: true });
-	mkdirSync(project, { recursive: true });
-	const check = async (cli: Cli, where = project, extraEnv: Record<string, string> = {}, mode?: Mode) => {
-		try {
-			await checkEscapes(cli, where, { ...env, ...extraEnv }, system, mode, plutilJson);
-			return "ok";
-		} catch (error) {
-			return (error as Error).message;
-		}
-	};
-	return { root, put, project, check };
-}
-
-test("invariant 2: Claude refuses while user or managed settings list sandbox.excludedCommands", async (t) => {
-	const { root, put, project, check } = escapeLayout(t);
-	assert.equal(await check("claude"), "ok");
-	const excluded = JSON.stringify({ sandbox: { excludedCommands: ["docker"] } });
-	// Project and local entries don't count under Lokkit's strict sandbox (checklist §4.7, P3).
-	put(join(project, ".claude", "settings.json"), excluded);
-	put(join(project, ".claude", "settings.local.json"), excluded);
-	assert.equal(await check("claude"), "ok");
-	for (const file of [
-		join(root, "home", ".claude", "settings.json"), join(root, "home", ".claude", "remote-settings.json"),
-		join(root, "managed", "managed-settings.json"), join(root, "managed", "managed-settings.d", "10-team.json"),
-	]) {
-		put(file, excluded);
-		assert.match(await check("claude"), /lists sandbox\.excludedCommands/, file);
-		put(file, JSON.stringify({ sandbox: { excludedCommands: [] }, permissions: {} }));
-		assert.equal(await check("claude"), "ok", file);
-	}
-	put(join(root, "config", "settings.json"), excluded);
-	assert.match(await check("claude", project, { CLAUDE_CONFIG_DIR: join(root, "config") }), /config\/settings\.json lists/);
-	put(join(root, "home", ".claude", "settings.json"), "{ // comments aren't JSON");
-	assert.match(await check("claude"), /isn't valid JSON/);
-	put(join(root, "home", ".claude", "settings.json"), "{}");
-	// An empty file isn't a property list plutil can convert: Lokkit can't check it, so it refuses (row 38).
-	put(join(root, "mdm.plist"), "");
-	assert.match(await check("claude"), /manages in .*mdm\.plist/);
-});
-
-/** A real property list made by plutil from `value`, at `path` (row 38). */
-async function plist(path: string, value: unknown): Promise<void> {
-	mkdirSync(join(path, ".."), { recursive: true });
-	writeFileSync(`${path}.json`, JSON.stringify(value));
-	await promisify(execFile)("/usr/bin/plutil", ["-convert", "xml1", "-o", path, `${path}.json`]);
-	rmSync(`${path}.json`);
-}
-
-test("invariants 2 and 3, row 38: the managed profile is read with plutil, and every source is checked for sandbox escapes", async (t) => {
-	const { root, put, project, check } = escapeLayout(t);
-	const mdm = join(root, "mdm.plist");
-	const modes: Mode[] = ["discuss", "plan", "build"];
-	const each = async (expected: RegExp | "ok") => {
-		for (const mode of modes) {
-			const result = await check("claude", project, {}, mode);
-			if (expected === "ok") assert.equal(result, "ok", mode);
-			else assert.match(result, expected, mode);
-		}
-	};
-	// An empty profile, and one with harmless keys, pass in every mode.
-	await plist(mdm, {});
-	await each("ok");
-	await plist(mdm, { sandbox: { enabled: true, excludedCommands: [], filesystem: { allowWrite: [] } }, model: "x" });
-	await each("ok");
-	// Risky keys in the profile refuse, naming the file and the entry.
-	await plist(mdm, { sandbox: { excludedCommands: ["docker"] } });
-	await each(/mdm\.plist lists sandbox\.excludedCommands/);
-	for (const [sandbox, entry] of [
-		[{ filesystem: { allowWrite: ["/"] } }, "sandbox.filesystem.allowWrite"],
-		[{ enabled: false }, "sandbox.enabled: false"],
-		[{ allowUnsandboxedCommands: true }, "sandbox.allowUnsandboxedCommands: true"],
-	] as const) {
-		await plist(mdm, { sandbox });
-		await each(new RegExp(`mdm\\.plist sets ${entry.replace(/\./g, "\\.")}:`));
-	}
-	// A Build's own entries in the profile refuse Build only.
-	await plist(mdm, { permissions: { additionalDirectories: ["/elsewhere"] } });
-	assert.equal(await check("claude", project, {}, "discuss"), "ok");
-	assert.match(await check("claude", project, {}, "build"), /mdm\.plist sets permissions\.additionalDirectories/);
-	// A profile plutil can't convert to JSON (a date value) refuses with the "can't check" message.
-	writeFileSync(mdm, '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>d</key><date>2026-12-12T00:00:00Z</date></dict></plist>\n');
-	await each(/can't check the Claude Code settings your organization manages in .*mdm\.plist/);
-	// Without a reader, a profile is never trusted.
-	await plist(mdm, {});
-	await assert.rejects(checkEscapes("claude", project, { HOME: join(root, "home") }, { claudeManaged: join(root, "managed"), claudeMdm: mdm, codexSystem: join(root, "etc-codex") }), /can't check the Claude Code settings/);
-	rmSync(mdm);
-
-	// allowWrite in user settings now refuses Discuss too; the managed-only keys don't count there.
-	const user = join(root, "home", ".claude", "settings.json");
-	put(user, JSON.stringify({ sandbox: { filesystem: { allowWrite: ["/tmp/x"] } } }));
-	await each(/settings\.json sets sandbox\.filesystem\.allowWrite/);
-	put(user, JSON.stringify({ sandbox: { enabled: false, allowUnsandboxedCommands: true } }));
-	await each("ok");
-	// In remote and managed sources they do.
-	put(user, "{}");
-	for (const file of [join(root, "home", ".claude", "remote-settings.json"), join(root, "managed", "managed-settings.json"), join(root, "managed", "managed-settings.d", "20.json")]) {
-		put(file, JSON.stringify({ sandbox: { enabled: false } }));
-		await each(/sets sandbox\.enabled: false/);
-		put(file, JSON.stringify({ sandbox: { allowUnsandboxedCommands: true } }));
-		await each(/sets sandbox\.allowUnsandboxedCommands: true/);
-		put(file, "{}");
-	}
-	await each("ok");
-	// Codex is unaffected by Claude's files.
-	put(user, JSON.stringify({ sandbox: { filesystem: { allowWrite: ["/"] } } }));
-	assert.equal(await check("codex"), "ok");
-});
-
-test("row 38: sandboxEscape reads one source strictly", () => {
-	assert.equal(sandboxEscape("f", "{}", true), null);
-	assert.equal(sandboxEscape("f", "null", true), null);
-	assert.equal(sandboxEscape("f", '{"sandbox":{"filesystem":{"allowWrite":"/"}}}', false), "sandbox.filesystem.allowWrite", "any other value counts");
-	assert.equal(sandboxEscape("f", '{"sandbox":{"enabled":false}}', false), null, "a user's own sandbox.enabled is below Lokkit's --settings");
-	assert.equal(sandboxEscape("f", '{"sandbox":{"enabled":true,"allowUnsandboxedCommands":false}}', true), null);
-	assert.throws(() => sandboxEscape("f", "{", true), /isn't valid JSON/);
-});
-
-test("invariant 2: Codex refuses while any rules file it would load has content", async (t) => {
-	const { root, put, project, check } = escapeLayout(t);
-	assert.equal(await check("codex"), "ok");
-	// Codex treats a rule with no decision, or a computed one, as allow (codex execpolicy check, 2026-12-10).
-	const rule = 'd = "al" + "low"\nprefix_rule(pattern=["touch"], decision=d)\n';
-	for (const dir of [
-		join(root, "home", ".codex", "rules"), join(root, "etc-codex", "rules"),
-		join(project, ".codex", "rules"), join(root, "outer", "repo", ".codex", "rules"),
-	]) {
-		const file = put(join(dir, "x.rules"), rule);
-		assert.match(await check("codex"), /x\.rules holds rules/, dir);
-		put(file, "# only a comment\n\n   # another\n");
-		assert.equal(await check("codex"), "ok", dir);
-		rmSync(file);
-	}
-	put(join(root, "codexhome", "rules", "y.rules"), "prefix_rule(pattern=['ls'])");
-	assert.match(await check("codex", project, { CODEX_HOME: join(root, "codexhome") }), /y\.rules holds rules/);
-	// Above the folder that holds .git, Codex looks no further; without one, every folder up to / counts.
-	put(join(root, "outer", ".codex", "rules", "z.rules"), "prefix_rule(pattern=['ls'])");
-	assert.equal(await check("codex"), "ok");
-	rmSync(join(root, "outer", "repo", ".git"), { recursive: true });
-	assert.match(await check("codex"), /z\.rules holds rules/);
-	// Other files and Claude are unaffected.
-	assert.equal(await check("claude"), "ok");
-});
-
-test("invariant 2: a settings or rules location Lokkit can't read refuses the launch", async (t) => {
-	if (process.getuid?.() === 0) return t.skip("root reads everything");
-	const { root, put, check } = escapeLayout(t);
-	const settings = put(join(root, "home", ".claude", "settings.json"), "{}");
-	chmodSync(settings, 0o000);
-	const claude = await check("claude");
-	chmodSync(settings, 0o644);
-	assert.match(claude, /can't read .*settings\.json \(EACCES\)/);
-	const rules = join(root, "home", ".codex", "rules");
-	put(join(rules, "x.rules"), "");
-	chmodSync(rules, 0o000);
-	const codex = await check("codex");
-	chmodSync(rules, 0o755);
-	assert.match(codex, /can't read .*rules \(EACCES\)/);
-});
-
-test("excludesCommands and hasContent read settings and rules strictly", () => {
-	assert.equal(excludesCommands("f", "{}"), false);
-	assert.equal(excludesCommands("f", "null"), false);
-	assert.equal(excludesCommands("f", '{"sandbox":{"excludedCommands":[]}}'), false);
-	assert.equal(excludesCommands("f", '{"sandbox":{"excludedCommands":["git"]}}'), true);
-	assert.equal(excludesCommands("f", '{"sandbox":{"excludedCommands":"git"}}'), true, "any other value counts");
-	assert.throws(() => excludesCommands("f", ""), /isn't valid JSON/);
-	assert.equal(hasContent(""), false);
-	assert.equal(hasContent("# a\n  # b\n\n"), false);
-	assert.equal(hasContent("x = 1  # set"), true);
-	assert.equal(hasContent('"""\n# looks like a comment\n"""'), true);
 });
 
 test("the ported prompts carry no Pi tools or paths", () => {
@@ -645,8 +368,6 @@ test("the Build prompt is what a Build launch carries, and the planner knows req
 
 test("each M4b tool appears in the prompt of each mode that can call it, and in no other", () => {
 	const calls: [string, Record<"discuss" | "plan" | "combined" | "build", boolean>][] = [
-		// M7: no prompt offers a scratch worktree; the tool goes in task 14.
-		["scratch", { discuss: false, plan: false, combined: false, build: false }],
 		["propose_plan_change", { discuss: false, plan: false, combined: false, build: true }],
 	];
 	const prompts = { discuss: DISCUSS, plan: PLAN, combined: COMBINED, build: BUILD };
@@ -989,10 +710,9 @@ test("invariants 1 and 10: confirmations put Cancel first in line, and show agen
 	]);
 	assert.match(discardConfirmation("T", 0).detail, /^Lokkit deletes its 0 commits, .* This can't be undone\.$/);
 	assert.match(discardConfirmation("T", 1).detail, /^Lokkit deletes its 1 commit, /);
-	assert.match(setupConfirmation("make setup").detail, /^make setup\n\nLokkit runs it in every new Build or scratch worktree, outside any sandbox/);
+	assert.match(setupConfirmation("make setup").detail, /^make setup\n\nLokkit runs it in every new Build worktree, outside any sandbox/);
 	assert.equal(setupConfirmation("").confirm, "Remove");
-	// Row 63: the command also runs in scratch worktrees (M4b).
-	assert.equal(setupConfirmation("").detail, "New Build and scratch worktrees will start without one.");
+	assert.equal(setupConfirmation("").detail, "New Build worktrees will start without one.");
 });
 
 test("invariants 1 and 10: main.ts starts, merges and discards Builds only through the confirmed actions", () => {
@@ -1036,7 +756,7 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 	assert.doesNotMatch(main, /\b(?:builds|store)\.(?:start|merge|mergePreflight|discard|preflight|requestChanges|setSetupCommand|setMcpAllowlist|finishMerge|createBuild|discardBuild|switchPlan|switchBuildPlan|revisionPreflight|dismissPlanChange|clearPlanChange|planChangeDelivered|markPlanChangeDelivered)\(/);
 	assert.doesNotMatch(main, /\.(?:startBuild|resumeBuild|endBuild)\(|sessions\.requestChanges\(/);
 	assert.deepEqual(main.match(/\bbuilds\.\w+\(/g), ["builds.userReplied("], "the only Builds method main.ts calls itself");
-	assert.ok(main.includes("callTool(store, session, tool, args, builds, scratches)"));
+	assert.ok(main.includes("callTool(store, session, tool, args, builds)"));
 	// Across the main process, the guarded calls are made in actions.ts only, each once, after its confirmation.
 	const dir = join(REPO, "src/app/main");
 	const sources = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));

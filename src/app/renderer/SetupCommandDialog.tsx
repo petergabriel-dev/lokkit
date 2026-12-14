@@ -60,7 +60,7 @@ export function SetupCommandDialog({ open, value, error, onSave, onClose }: Prop
 						aria-describedby={help} onChange={(event) => setCommand(event.target.value)} />
 				</label>
 				<p id={help} className="muted dialog-help">
-					Runs in each new Build or scratch worktree, outside any sandbox. LOKKIT_PROJECT is your project's folder. Leave it empty to run no command.
+					Runs in each new Build worktree, outside any sandbox. LOKKIT_PROJECT is your project's folder. Leave it empty to run no command.
 				</p>
 				{error && <p className="error" role="alert">{error}</p>}
 				<div className="dialog-actions">

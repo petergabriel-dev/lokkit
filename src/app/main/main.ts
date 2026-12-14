@@ -27,7 +27,6 @@ import { Channel } from "./channel.ts";
 import { Git } from "./git.ts";
 import { diffPlans } from "./plans.ts";
 import { notificationBody, Notifier, type NotifyKind } from "./notify.ts";
-import { Scratches } from "./scratch.ts";
 import { readLoginPath, Sessions, type TokenSession } from "./sessions.ts";
 import { buildViews, Store, StoreError, type Orphan } from "./store.ts";
 import { callTool } from "./tools.ts";
@@ -86,11 +85,8 @@ let loginPathNote: string | undefined;
 const pathNote = () => loginPathNote;
 
 const PLAN_PROMPT = planPrompt(planBase, planTemplate);
-// Lokkit's only way to run git, shared by Builds and scratch worktrees.
+// Lokkit's only way to run git.
 const git = new Git(process.env);
-// Scratch worktrees for Discuss and Plan sessions (ADR-0017): made when an agent first asks, through
-// its `scratch` tool, and removed when its session ends. State lives only in this process.
-const scratches = new Scratches({ git, env: process.env, root: WORKTREES, setupCommand: (project) => store.snapshot(project).setupCommand });
 const sessions = new Sessions({
 	prompts: { discuss: discussPrompt, plan: PLAN_PROMPT, combined: combinedPrompt(discussPrompt, PLAN_PROMPT), build: buildPrompt },
 	env: process.env,
@@ -113,15 +109,12 @@ const sessions = new Sessions({
 		buildStopped: (_owner, project, build) => notifyBuild(project, build, "stopped"),
 		// The user answered a Build that was waiting for them. The store writes only if a marker was set.
 		buildInput: (_owner, project, build) => void builds.userReplied(project, build),
-		// ponytail: logged only, like a failed thread save; the next open of the project sweeps it.
-		scratchFailed: (_owner, _project, _thread, error) => console.error(`lokkit: couldn't remove a scratch worktree: ${error}`),
 	},
 	mcp: { command: process.execPath, args: [RELAY], socket: SOCKET },
 	dataDir: DATA_DIR,
 	pluginDir: PLUGIN_DIR,
 	skills: SKILLS,
 	worktrees: { root: WORKTREES },
-	scratch: scratches,
 	// Row 43: set only through actions.setMcpAllowlist, after the user confirms.
 	mcpAllowlist: (project) => store.snapshot(project).mcpAllowlist ?? [],
 	pathNote,
@@ -225,16 +218,11 @@ function errorText(error: unknown): string {
 }
 const channel = new Channel<TokenSession>({
 	session: (token) => sessions.byToken(token),
-	call: (session, tool, args) => callTool(store, session, tool, args, builds, scratches),
+	call: (session, tool, args) => callTool(store, session, tool, args, builds),
 });
 
 function bindProject(state: WindowState, project: ProjectInfo): void {
 	state.project = project;
-	// Scratch worktrees a crash left behind, except those of this project's open sessions. Never a Build's.
-	void scratches.sweep(project.path, sessions.threads(project.path)).then(
-		({ failed }) => failed.forEach(({ path, error }) => console.error(`lokkit: couldn't remove the scratch worktree ${path}: ${error}`)),
-		(error: unknown) => console.error(`lokkit: couldn't look for leftover scratch worktrees: ${errorText(error)}`),
-	);
 	state.win.setTitle(`${project.name} — Lokkit`);
 }
 

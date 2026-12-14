@@ -7,7 +7,6 @@ import { TOOL_NAMES } from "../../mcp/tools.ts";
 import type { Builds } from "./builds.ts";
 import { checkPlan, diffPlans, type PlanTask } from "./plans.ts";
 import type { Mode } from "./policy.ts";
-import type { Scratches } from "./scratch.ts";
 import { MAX_NEEDS_USER, MAX_PLAN_CHANGE_PROPOSAL, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, StoreError, type BuildRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
 export interface ToolSession {
@@ -25,8 +24,6 @@ export interface ToolSession {
 /** The done signals and a proposal: all of Builds that a tool can reach (invariant 1). Never the switch. */
 export type BuildSignals = Pick<Builds, "taskDone" | "changesDone" | "needsUser" | "proposePlanChange">;
 
-/** All of Scratches that a tool can reach: a session's request for its own scratch worktree. */
-export type ScratchRequests = Pick<Scratches, "request">;
 
 export interface ToolResult {
 	content: { type: "text"; text: string }[];
@@ -43,20 +40,19 @@ const ok = (value: unknown, ...more: string[]): ToolResult => ({ content: [{ typ
 const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }], isError: true });
 
 /**
- * Runs one tool for one session. Never throws. `builds` carries the done signals for Build sessions,
- * and `scratches` the scratch worktrees of Discuss and Plan sessions.
+ * Runs one tool for one session. Never throws. `builds` carries the done signals for Build sessions.
  */
-export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals, scratches?: ScratchRequests): Promise<ToolResult> {
+export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals): Promise<ToolResult> {
 	try {
 		if (typeof name !== "string" || !TOOL_NAMES.includes(name)) return fail(`Lokkit has no tool named ${JSON.stringify(name)}.`);
-		return await handlers[name]!(store, session, args ?? {}, builds, scratches);
+		return await handlers[name]!(store, session, args ?? {}, builds);
 	} catch (error) {
 		if (error instanceof ArgumentError || error instanceof StoreError) return fail(error.message);
 		return fail(`Lokkit couldn't do that: ${error instanceof Error ? error.message : String(error)}`);
 	}
 }
 
-type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals, scratches?: ScratchRequests) => Promise<ToolResult> | ToolResult;
+type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals) => Promise<ToolResult> | ToolResult;
 
 // One handler per tool in src/mcp/tools.ts; a test checks the two lists match.
 export const handlers: Readonly<Record<string, Handler>> = {
@@ -221,18 +217,6 @@ export const handlers: Readonly<Record<string, Handler>> = {
 			"Lokkit passes your proposal to the planner thread that wrote this plan. The planner writes a revision and the user decides. Stop and wait: task_done and changes_done are refused until then. When the user approves or dismisses it, Lokkit restarts this session itself: never ask the user to resume it.");
 	},
 
-	// The session's own scratch worktree: its path comes from the session Lokkit launched, never from an
-	// argument, so an agent can ask only for its own (invariants 1 and 2).
-	scratch(_store, session, raw, _builds, scratches) {
-		const { fresh } = parse(raw, [], ["fresh"]);
-		if (fresh !== undefined && typeof fresh !== "boolean") throw new ArgumentError("fresh must be true or false.");
-		if (session.mode === "build") throw new ArgumentError("scratch is for Discuss and Plan sessions only. A Build session writes in its own worktree.");
-		if (!scratches) throw new ArgumentError("Lokkit can't make scratch worktrees right now.");
-		const answer = scratches.request(session.project, session.id, fresh === true);
-		if (answer.status === "preparing") return ok(answer, "Call scratch again in about 30 seconds.");
-		if (answer.status === "failed") return { ...ok(answer), isError: true };
-		return ok(answer, `Run commands there with \`cd ${answer.path} && …\`. It is the project's last commit, without uncommitted changes. Nothing in it is kept.`);
-	},
 };
 
 /**

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { DriverSession } from "./claude.ts";
 import { claudeOptions, codexLaunch, FIRST_MESSAGES, PLANNER_FIRST_MESSAGES, type AgentInput, type ChatEvent, type Cli } from "./policy.ts";
-import { cwdOrphans, killGroup, parseCwd, parseTree, readLoginPath, Sessions, type BuildTarget, type ScratchLifetime, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
+import { cwdOrphans, killGroup, parseCwd, parseTree, readLoginPath, Sessions, type BuildTarget, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { projectKey } from "./store.ts";
 
 // The agent processes are fake: a shell script that prints what it was started with and where, then
@@ -74,7 +74,7 @@ interface Launch {
 	end(): void;
 }
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, scratch, mcpAllowlist, failStart }: { worktrees?: boolean; scratch?: ScratchLifetime; mcpAllowlist?: string[]; failStart?: boolean } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, failStart }: { worktrees?: boolean; mcpAllowlist?: string[]; failStart?: boolean } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	writeFileSync(join(dir, "claude"), FAKE_AGENT("9.9.9 (Claude Code)"));
 	writeFileSync(join(dir, "codex"), FAKE_AGENT("codex-cli 0.175.0"));
@@ -94,7 +94,6 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	const started: { owner: number; project: string; build: string; live?: boolean }[] = [];
 	const watch = new Map<string, string>();
 	const inputs: string[] = [];
-	const scratchFailures: { project: string; thread: string; error: string }[] = [];
 
 	const fake = (cli: Cli): StartDriver => (input, onEvent) => {
 		if (failStart) throw new Error("the agent didn't start");
@@ -158,7 +157,6 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			PATH: "/usr/bin:/bin", HOME: process.env.HOME, CLAUDE_CONFIG_DIR: join(dir, "claude-config"), CODEX_HOME: join(dir, "codex-home"),
 			LOKKIT_CLAUDE_BIN: join(dir, "claude"), LOKKIT_CODEX_BIN: join(dir, "codex"), NODE_BIN: process.execPath, ...envExtra,
 		},
-		system: { claudeManaged: join(dir, "managed"), claudeMdm: join(dir, "mdm.plist"), codexSystem: join(dir, "etc-codex") },
 		events: {
 			event: (_owner, id, event) => events.set(id, [...(events.get(id) ?? []), event]),
 			exit: (owner, id, exitCode) => exits.push({ owner, id, exitCode }),
@@ -170,7 +168,6 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 				started.push({ owner, project, build, ...(thread ? { live: sessions.live(thread) } : {}) });
 			},
 			buildInput: (_owner, _project, build) => inputs.push(build),
-			scratchFailed: (_owner, project, thread, error) => scratchFailures.push({ project, thread, error }),
 		},
 		killGraceMs: 2000,
 		mcp: { command: process.execPath, args: ["/lokkit/out/main/mcp.js"], socket: join(dir, "run", "mcp.sock") },
@@ -180,7 +177,6 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		skills: [],
 		// The fixture is in a temp folder, which a real Build worktree may not be.
 		...(worktrees ? { worktrees: { root: join(dir, "worktrees"), temps: [] } } : {}),
-		...(scratch ? { scratch } : {}),
 		...(mcpAllowlist ? { mcpAllowlist: () => mcpAllowlist } : {}),
 		drivers: { claude: fake("claude"), codex: fake("codex") },
 	});
@@ -202,7 +198,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		assert.ok(found, `no launch of ${id}`);
 		return found;
 	};
-	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, scratchFailures };
+	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs };
 }
 
 /** A Build of this project with an empty folder where Lokkit would have made its worktree. */
@@ -467,29 +463,16 @@ test("a missing CLI, a temp project or a driver that fails to start fails with a
 	assert.ok(!viaResume.ok && /Discuss and Plan only/.test(viaResume.error), JSON.stringify(viaResume));
 });
 
-test("invariant 2: user excludedCommands or a Codex rules file refuses the launch, and nothing starts", async (t) => {
+test("M7 task 14: the user's sandbox settings and Codex rules no longer refuse a launch (full access, ADR-0022)", async (t) => {
 	const { dir, sessions, launches } = setup(t);
-	const settings = join(dir, "claude-config", "settings.json");
 	mkdirSync(join(dir, "claude-config"));
-	writeFileSync(settings, JSON.stringify({ sandbox: { excludedCommands: ["touch"] } }));
-	const claude = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
-	assert.ok(!claude.ok && /settings\.json lists sandbox\.excludedCommands/.test(claude.error), JSON.stringify(claude));
-	writeFileSync(settings, "{ not json");
-	const invalid = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
-	assert.ok(!invalid.ok && /isn't valid JSON/.test(invalid.error), JSON.stringify(invalid));
-
+	writeFileSync(join(dir, "claude-config", "settings.json"), JSON.stringify({ sandbox: { excludedCommands: ["touch"] } }));
 	const rules = join(dir, "codex-home", "rules");
 	mkdirSync(rules, { recursive: true });
 	writeFileSync(join(rules, "default.rules"), 'prefix_rule(pattern=["touch"])\n');
-	const codex = await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss" });
-	assert.ok(!codex.ok && /default\.rules holds rules/.test(codex.error), JSON.stringify(codex));
-	assert.deepEqual([sessions.size, launches.length], [0, 0], "no agent was started");
-
-	// The same launches start once the settings and rules are gone or empty.
-	writeFileSync(settings, JSON.stringify({ sandbox: { excludedCommands: [] } }));
-	writeFileSync(join(rules, "default.rules"), "# no rules\n\n");
 	assert.equal((await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" })).ok, true);
 	assert.equal((await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss" })).ok, true);
+	assert.equal(launches.length, 2);
 });
 
 test("a start in flight when its window reloads is refused and launches nothing", async (t) => {
@@ -699,23 +682,6 @@ test("a refused preflight launches nothing", async (t) => {
 	// The project folder itself can't be a Build's worktree.
 	await refused({ ...target(dir), worktree: PROJECT }, /isn't one of Lokkit's own/);
 
-	// Settings the agent could have written in its worktree, checked before every launch.
-	for (const [cli, file, content, error] of [
-		["claude", ".claude/settings.json", JSON.stringify({ permissions: { allow: ["Edit(//etc/**)"] } }), /settings\.json sets the permissions\.allow rule "Edit\(\/\/etc\/\*\*\)"/],
-		["claude", ".claude/settings.local.json", JSON.stringify({ sandbox: { filesystem: { allowWrite: ["/"] } } }), /settings\.local\.json sets sandbox\.filesystem\.allowWrite/],
-		["claude", ".claude/settings.json", "{ not json", /isn't valid JSON/],
-		["codex", ".codex/rules/x.rules", "prefix_rule(pattern=[\"touch\"])\n", /x\.rules holds rules/],
-	] as const) {
-		const build = target(dir, cli);
-		mkdirSync(join(build.worktree, file, ".."), { recursive: true });
-		writeFileSync(join(build.worktree, file), content);
-		await refused(build, error);
-	}
-	// The user's own settings refuse a Build as they do Discuss and Plan.
-	mkdirSync(join(dir, "claude-config"));
-	writeFileSync(join(dir, "claude-config", "settings.json"), JSON.stringify({ permissions: { additionalDirectories: ["/tmp"] } }));
-	await refused(target(dir), /sets permissions\.additionalDirectories/);
-	rmSync(join(dir, "claude-config"), { recursive: true });
 	// A Codex whose servers can't be listed.
 	rmSync(join(dir, "servers.json"));
 	await refused(target(dir, "codex"), /codex mcp list --json` failed/);
@@ -725,6 +691,18 @@ test("a refused preflight launches nothing", async (t) => {
 	const none = await bare.sessions.startBuild(1, PROJECT, target(bare.dir), "start");
 	assert.ok(!none.ok && /no worktrees folder/.test(none.error), JSON.stringify(none));
 	assert.deepEqual([bare.sessions.size, bare.launches.length], [0, 0]);
+});
+
+test("M7 task 14: settings in a Build's worktree no longer refuse it; only its folder is checked", async (t) => {
+	const { dir, sessions, launches } = setup(t);
+	const build = target(dir);
+	mkdirSync(join(build.worktree, ".claude"), { recursive: true });
+	writeFileSync(join(build.worktree, ".claude", "settings.json"), "{ not json");
+	mkdirSync(join(build.worktree, ".codex", "rules"), { recursive: true });
+	writeFileSync(join(build.worktree, ".codex", "rules", "x.rules"), 'prefix_rule(pattern=["touch"])\n');
+	const started = await sessions.startBuild(1, PROJECT, build, "start");
+	assert.ok(started.ok, JSON.stringify(started));
+	assert.equal(launches.length, 1);
 });
 
 test("request changes: a running Build gets the fixed message with no restart; a paused one opens with it", async (t) => {
@@ -886,67 +864,6 @@ test("row 64: startBuild and resumeBuild each tell the app once, with the sessio
 	// A Discuss session isn't a Build: nothing is sent.
 	assert.ok((await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" })).ok);
 	assert.equal(started.length, 2);
-});
-
-// ── Scratch worktrees (ADR-0017), until M7 task 14 removes them ──
-
-const SCRATCH_ROOT = "/lokkit-test-home/.lokkit/worktrees";
-function fakeScratch(remove: (project: string, thread: string) => Promise<void> = async () => {}) {
-	const removed: [string, string][] = [];
-	const scratch: ScratchLifetime = {
-		paths: (project, thread) => ({ path: join(SCRATCH_ROOT, projectKey(project), `s-${thread}`) }),
-		remove: async (project, thread) => {
-			removed.push([project, thread]);
-			await remove(project, thread);
-		},
-	};
-	return { scratch, removed };
-}
-
-test("a Discuss or Plan session's end removes its scratch worktree once; Switch to Plan keeps it; a Build's end removes none", async (t) => {
-	const fake = fakeScratch();
-	const { dir, sessions, ended } = setup(t, {}, { scratch: fake.scratch });
-	const claude = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
-	assert.ok(claude.ok);
-	const codex = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan" });
-	assert.ok(codex.ok);
-	assert.deepEqual(sessions.threads(PROJECT).sort(), [claude.session.id, codex.session.id].sort());
-	sessions.send(1, claude.session.id, "hello");
-	assert.ok((await sessions.switchToPlan(1, claude.session.id)).ok);
-	await pause(100);
-	assert.deepEqual(fake.removed, [], "nothing is removed while the sessions run");
-	await sessions.close(1, claude.session.id);
-	await until(() => fake.removed.length === 1);
-	assert.deepEqual(fake.removed, [[PROJECT, claude.session.id]]);
-	await sessions.closeOwner(1, { final: false });
-	await until(() => fake.removed.length === 2);
-	assert.deepEqual(fake.removed[1], [PROJECT, codex.session.id], "a window closing removes its sessions' scratch worktrees");
-
-	const build = target(dir);
-	assert.ok((await sessions.startBuild(1, PROJECT, build, "start")).ok);
-	assert.deepEqual(sessions.threads(PROJECT), [], "a sweep doesn't keep a Build's thread: it never touches a Build's worktree");
-	await sessions.close(1, build.thread);
-	await until(() => ended.length === 1);
-	await pause(100);
-	assert.equal(fake.removed.length, 2);
-});
-
-test("a failed scratch removal is reported once, and quitting waits for removals", async (t) => {
-	const failing = fakeScratch(async () => { throw new Error("git worktree remove failed: busy"); });
-	const one = setup(t, {}, { scratch: failing.scratch });
-	const started = await one.sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
-	assert.ok(started.ok);
-	await one.sessions.close(1, started.session.id);
-	await until(() => one.scratchFailures.length === 1);
-	assert.deepEqual(one.scratchFailures, [{ project: PROJECT, thread: started.session.id, error: "git worktree remove failed: busy" }]);
-	assert.equal(failing.removed.length, 1, "not tried again");
-
-	let done = false;
-	const slow = fakeScratch(async () => { await pause(300); done = true; });
-	const two = setup(t, {}, { scratch: slow.scratch });
-	assert.ok((await two.sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" })).ok);
-	await two.sessions.closeAll();
-	assert.equal(done, true, "closeAll returned after the removal ended");
 });
 
 // ── Opening the planner for a Build's plan change (ADR-0018) ──
