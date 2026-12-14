@@ -1,7 +1,7 @@
 // The chat view in the Worklog style (docs/design/components/Chat.md): the Transcript of a live
 // session. Agent text is Markdown rendered to React elements with links and images as plain text and
 // no raw HTML (invariant 10); the user's text is plain.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AgentStatus, ChatRow, Mode } from "../main/policy.ts";
@@ -127,6 +127,92 @@ function ToolRow({ row }: { row: Extract<ChatRow, { kind: "tool" }> }) {
 				<span className="chat-tool-state">{row.state}</span>
 			</button>
 			{open && <pre className="chat-code">{output || "No output."}</pre>}
+		</div>
+	);
+}
+
+/** Section 1's cap on a user message, in UTF-8 bytes; the main process checks it again. */
+export const MAX_MESSAGE_BYTES = 64 * 1024;
+const encoder = new TextEncoder();
+
+/** What a key in the Composer does: Enter sends, Shift+Enter adds a line, Escape stops a turn; never during IME composition. */
+export function composerKey(key: { key: string; shiftKey: boolean; isComposing: boolean; keyCode?: number }, working: boolean): "send" | "stop" | null {
+	// keyCode 229: the key that ends a composition, which some IMEs report with isComposing false.
+	if (key.isComposing || key.keyCode === 229) return null;
+	if (key.key === "Enter" && !key.shiftKey) return "send";
+	if (key.key === "Escape" && working) return "stop";
+	return null;
+}
+
+/** The Composer's state for a status and the text typed so far. */
+export function composerState(status: AgentStatus, text: string, error?: string): { closed: boolean; working: boolean; canSend: boolean; problem?: string } {
+	const closed = status === "starting" || status === "ended" || status === "error";
+	const working = status === "working" || status === "waiting";
+	const tooLong = encoder.encode(text).length > MAX_MESSAGE_BYTES;
+	const problem = tooLong ? "This message is too long." : error;
+	return { closed, working, canSend: !closed && text.trim() !== "" && !tooLong, ...(problem ? { problem } : {}) };
+}
+
+export interface ComposerProps {
+	/** The agent's name, as in "Message Claude Code…". */
+	agent: string;
+	status: AgentStatus;
+	error?: string;
+	onSend(text: string): void;
+	onStop(): void;
+	/** The panel focuses the field when it's activated (task 11). */
+	textareaRef?: Ref<HTMLTextAreaElement>;
+}
+
+export function Composer({ agent, status, error, onSend, onStop, textareaRef }: ComposerProps) {
+	const [text, setText] = useState("");
+	const errorId = useId();
+	const { closed, working, canSend, problem } = composerState(status, text, error);
+	const send = () => {
+		if (!canSend) return;
+		onSend(text);
+		setText("");
+	};
+	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+		const action = composerKey({ key: event.key, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, working);
+		if (action === null) return;
+		event.preventDefault();
+		if (action === "send") send();
+		else onStop();
+	};
+	return (
+		<div className="chat-composer">
+			<div className="chat-composer-row">
+				<textarea
+					ref={textareaRef}
+					className="chat-composer-input"
+					aria-label={`Message to ${agent}`}
+					placeholder={`Message ${agent}…`}
+					rows={1}
+					value={text}
+					disabled={closed}
+					aria-invalid={problem ? true : undefined}
+					aria-describedby={problem ? errorId : undefined}
+					onChange={(event) => setText(event.target.value)}
+					onKeyDown={onKeyDown}
+				/>
+				<div className="chat-composer-buttons">
+					{working && (
+						<button type="button" className="button button-small" onClick={onStop}>
+							Stop
+						</button>
+					)}
+					<button type="button" className="button button-small" disabled={!canSend} onClick={send}>
+						Send
+					</button>
+				</div>
+			</div>
+			{status === "ended" && <p className="chat-composer-line chat-muted">This thread has ended. Resume it to continue.</p>}
+			{problem && (
+				<p id={errorId} className="chat-composer-line error" role="alert">
+					{problem}
+				</p>
+			)}
 		</div>
 	);
 }

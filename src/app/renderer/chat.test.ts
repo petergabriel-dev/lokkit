@@ -4,7 +4,7 @@ import { render } from "./render.ts";
 import type { ChatEvent } from "../main/policy.ts";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, MAX_ROWS } from "./chat.ts";
 
-const { AgentText, Transcript } = await import("./Chat.tsx");
+const { AgentText, Composer, composerKey, composerState, MAX_MESSAGE_BYTES, Transcript } = await import("./Chat.tsx");
 const noop = () => {};
 
 test("the reducer appends deltas to their agent row, replaces it with the whole text, and updates tools by id", () => {
@@ -87,4 +87,47 @@ test("the Transcript's states: empty, starting, working, hidden rows, tool rows,
 	assert.match(html, /<p class="chat-row chat-notice chat-muted">Stopped\.<\/p>/);
 	assert.match(html, /working…<\/p><\/div>/, "working… is the last line");
 	assert.doesNotMatch(html, /Send a message/);
+});
+
+test("the Composer's keys: Enter sends, Shift+Enter adds a line, Escape stops a turn, nothing during IME composition", () => {
+	const key = (k: string, extra: Partial<{ shiftKey: boolean; isComposing: boolean; keyCode: number }> = {}) => ({ key: k, shiftKey: false, isComposing: false, ...extra });
+	assert.equal(composerKey(key("Enter"), false), "send");
+	assert.equal(composerKey(key("Enter"), true), "send", "a message sent mid-turn waits in the driver");
+	assert.equal(composerKey(key("Enter", { shiftKey: true }), false), null);
+	assert.equal(composerKey(key("Enter", { isComposing: true }), false), null);
+	assert.equal(composerKey(key("Enter", { keyCode: 229 }), false), null);
+	assert.equal(composerKey(key("Escape"), true), "stop");
+	assert.equal(composerKey(key("Escape"), false), null);
+	assert.equal(composerKey(key("Escape", { isComposing: true }), true), null);
+	assert.equal(composerKey(key("a"), false), null);
+});
+
+test("the Composer's rules: blank and over 64 KiB can't be sent; starting, ended and error close it", () => {
+	assert.deepEqual(composerState("idle", "hi"), { closed: false, working: false, canSend: true });
+	assert.equal(composerState("idle", "  \n ").canSend, false);
+	assert.deepEqual(composerState("idle", "é".repeat(MAX_MESSAGE_BYTES / 2 + 1)), { closed: false, working: false, canSend: false, problem: "This message is too long." });
+	assert.equal(composerState("idle", "x".repeat(MAX_MESSAGE_BYTES)).canSend, true);
+	assert.deepEqual(composerState("working", "more"), { closed: false, working: true, canSend: true });
+	assert.equal(composerState("waiting", "").working, true);
+	for (const status of ["starting", "ended", "error"] as const) assert.deepEqual(composerState(status, "hi"), { closed: true, working: false, canSend: false });
+	assert.equal(composerState("idle", "", "Lokkit couldn't send it.").problem, "Lokkit couldn't send it.");
+});
+
+test("the Composer's states render: default, working with Stop, closed, ended and error", () => {
+	const base = { agent: "Claude Code", status: "idle" as const, onSend: noop, onStop: noop };
+	const idle = render(Composer, base);
+	assert.match(idle, /<textarea class="chat-composer-input" aria-label="Message to Claude Code" placeholder="Message Claude Code…" rows="1"><\/textarea>/);
+	assert.match(idle, /<button type="button" class="button button-small" disabled="">Send<\/button>/, "Send is disabled while blank");
+	assert.doesNotMatch(idle, />Stop</);
+	assert.doesNotMatch(idle, /role="alert"/);
+	const working = render(Composer, { ...base, status: "working" });
+	assert.match(working, />Stop<\/button><button[^>]*>Send</, "Stop, then Send");
+	assert.doesNotMatch(working, /<textarea[^>]*disabled/, "the field stays usable while the agent works");
+	for (const status of ["starting", "ended", "error"] as const) assert.match(render(Composer, { ...base, status }), /<textarea[^>]*disabled=""/, status);
+	assert.match(render(Composer, { ...base, status: "ended" }), /This thread has ended\. Resume it to continue\./);
+	assert.doesNotMatch(render(Composer, { ...base, status: "error" }), /This thread has ended/);
+	const failed = render(Composer, { ...base, error: "Lokkit couldn't send it." });
+	assert.match(failed, /<p id="([^"]+)" class="chat-composer-line error" role="alert">Lokkit couldn&#x27;t send it\.<\/p>/);
+	const id = /<p id="([^"]+)"/.exec(failed)![1];
+	assert.match(failed, new RegExp(`aria-invalid="true" aria-describedby="${id}"`));
 });

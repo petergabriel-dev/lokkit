@@ -1199,3 +1199,58 @@ body {
 .chat-tool-failed .chat-tool-state {
 	color: var(--color-danger-text);
 }
+
+/* --- Chat: Composer (Worklog, M7) --- */
+
+.chat-composer {
+	flex: none;
+	padding: var(--space-2) var(--space-3);
+	background: var(--color-bg);
+	border-top: 1px solid var(--color-border);
+}
+
+.chat-composer-row {
+	display: flex;
+	align-items: flex-end;
+	gap: var(--space-2);
+}
+
+/* Grows from one line to --size-composer-max, then scrolls. */
+.chat-composer-input {
+	flex: 1;
+	min-width: 0;
+	max-height: var(--size-composer-max);
+	field-sizing: content;
+	resize: none;
+	padding: var(--space-2) var(--space-3);
+	font: inherit;
+	font-family: var(--font-ui);
+	font-size: var(--text-sm);
+	color: var(--color-text);
+	background: var(--color-surface);
+	border: 1px solid var(--color-control-border);
+	border-radius: var(--radius-2);
+}
+
+.chat-composer-input::placeholder {
+	color: var(--color-text-muted);
+}
+
+.chat-composer-input:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: -2px;
+}
+
+.chat-composer-input:disabled {
+	color: var(--color-text-muted);
+}
+
+.chat-composer-buttons {
+	display: flex;
+	flex: none;
+	gap: var(--space-2);
+}
+
+.chat-composer-line {
+	margin: var(--space-2) 0 0;
+}
