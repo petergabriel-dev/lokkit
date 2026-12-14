@@ -1,0 +1,78 @@
+// The chat view's state: rows built from the main process's chat events, which policy.ts's
+// chatEvent has already capped and cleaned (invariant 10). Pure, so `npm test` covers it.
+import type { ChatEvent, ChatRow } from "../main/policy.ts";
+
+/** At most this many rows stay in the page; older ones go behind one "Earlier rows hidden" line. */
+export const MAX_ROWS = 2000;
+
+export interface ChatState {
+	rows: ChatRow[];
+	/** How many older rows were dropped. */
+	hidden: number;
+}
+
+export const EMPTY_CHAT: ChatState = { rows: [], hidden: 0 };
+
+/**
+ * One event applied: a delta appends to its agent row, or opens it; `text` replaces that row's
+ * text; a tool or question row is updated by id, or appended. Status and conversation events don't
+ * make rows: the panel reads them.
+ */
+export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
+	switch (event.type) {
+		case "user":
+			return append(state, { kind: "user", id: event.id, text: event.text });
+		case "delta":
+		case "text": {
+			const at = find(state.rows, "agent", event.id);
+			if (at === -1) return append(state, { kind: "agent", id: event.id, text: event.text });
+			const row = state.rows[at] as Extract<ChatRow, { kind: "agent" }>;
+			return replace(state, at, { ...row, text: event.type === "delta" ? row.text + event.text : event.text });
+		}
+		case "tool": {
+			const { type: _, ...tool } = event;
+			const next: ChatRow = { kind: "tool", ...tool };
+			const at = find(state.rows, "tool", event.id);
+			return at === -1 ? append(state, next) : replace(state, at, next);
+		}
+		case "question": {
+			const at = find(state.rows, "question", event.id);
+			const next: ChatRow = { kind: "question", id: event.id, questions: event.questions };
+			return at === -1 ? append(state, next) : replace(state, at, next);
+		}
+		case "notice":
+			return append(state, { kind: "notice", id: event.id, level: event.level, text: event.text });
+		default:
+			return state;
+	}
+}
+
+/** Events replayed in order, as a resumed thread's history. */
+export function chatFrom(events: readonly ChatEvent[], start: ChatState = EMPTY_CHAT): ChatState {
+	return events.reduce(applyChatEvent, start);
+}
+
+/** Marks a question row answered, so its card shows the answers and takes no more. */
+export function answerQuestion(state: ChatState, id: string, answers: Record<string, string>): ChatState {
+	const at = find(state.rows, "question", id);
+	if (at === -1) return state;
+	return replace(state, at, { ...(state.rows[at] as Extract<ChatRow, { kind: "question" }>), answers });
+}
+
+// From the end: the row an event updates is nearly always one of the last.
+function find(rows: readonly ChatRow[], kind: ChatRow["kind"], id: string): number {
+	for (let i = rows.length - 1; i >= 0; i--) if (rows[i]!.kind === kind && rows[i]!.id === id) return i;
+	return -1;
+}
+
+function append(state: ChatState, row: ChatRow): ChatState {
+	const rows = [...state.rows, row];
+	const over = rows.length - MAX_ROWS;
+	return over > 0 ? { rows: rows.slice(over), hidden: state.hidden + over } : { rows, hidden: state.hidden };
+}
+
+function replace(state: ChatState, at: number, row: ChatRow): ChatState {
+	const rows = state.rows.slice();
+	rows[at] = row;
+	return { rows, hidden: state.hidden };
+}

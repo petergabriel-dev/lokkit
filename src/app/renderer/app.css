@@ -1045,3 +1045,157 @@ body {
 	flex-wrap: wrap;
 	gap: var(--space-2);
 }
+
+/* --- Chat: Transcript (Worklog, M7; docs/design/components/Chat.md) --- */
+
+.chat-transcript {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	background: var(--color-bg);
+}
+
+.chat-transcript:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: -2px;
+}
+
+.chat-row {
+	margin: 0;
+	padding: var(--space-2) var(--space-3);
+}
+
+.chat-muted {
+	color: var(--color-text-muted);
+}
+
+/* Each turn starts at the user's message: a line above it, and the mode's rule beside it. */
+.chat-user {
+	white-space: pre-wrap;
+	overflow-wrap: break-word;
+	max-width: 88ch;
+	border-left: 2px solid var(--color-mode-discuss);
+}
+
+.chat-row ~ .chat-user {
+	box-shadow: 0 -1px 0 var(--color-border);
+}
+
+.chat-mode-plan .chat-user {
+	border-left-color: var(--color-mode-plan);
+}
+
+.chat-mode-build .chat-user {
+	border-left-color: var(--color-mode-build);
+}
+
+.chat-prose {
+	max-width: 88ch;
+	overflow-wrap: break-word;
+}
+
+.chat-prose > :first-child {
+	margin-top: 0;
+}
+
+.chat-prose > :last-child {
+	margin-bottom: 0;
+}
+
+.chat-prose code {
+	font-family: var(--font-mono);
+	font-size: var(--text-xs);
+	background: var(--color-code-bg);
+	border-radius: var(--radius-2);
+	padding: 0 var(--space-1);
+}
+
+.chat-prose pre,
+.chat-code {
+	margin: 0;
+	padding: var(--space-2) var(--space-3);
+	overflow-x: auto;
+	font-family: var(--font-mono);
+	font-size: var(--text-xs);
+	background: var(--color-code-bg);
+	border-radius: var(--radius-2);
+}
+
+.chat-prose pre code {
+	padding: 0;
+	background: none;
+}
+
+.chat-prose table {
+	border-collapse: collapse;
+}
+
+.chat-prose th,
+.chat-prose td {
+	border: 1px solid var(--color-border);
+	padding: var(--space-1) var(--space-2);
+	text-align: left;
+}
+
+.chat-notice.error {
+	color: var(--color-danger-text);
+}
+
+.chat-tool {
+	padding: 0 var(--space-3);
+}
+
+.chat-tool .chat-code {
+	margin: 0 0 var(--space-2);
+}
+
+/* One line: the name, the summary cut with an ellipsis, then the state in words. */
+.chat-tool-line {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	width: 100%;
+	min-height: var(--size-row);
+	padding: 0 var(--space-2);
+	font-family: var(--font-mono);
+	font-size: var(--text-xs);
+	color: var(--color-text);
+	text-align: left;
+	background: none;
+	border: 0;
+	border-radius: var(--radius-2);
+	cursor: pointer;
+}
+
+.chat-tool-line:hover,
+.chat-tool-line:active {
+	background: var(--color-surface);
+}
+
+.chat-tool-line:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: -2px;
+}
+
+.chat-tool-name {
+	flex: none;
+	font-weight: 600;
+}
+
+.chat-tool-summary {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--color-text-muted);
+}
+
+.chat-tool-state {
+	flex: none;
+	color: var(--color-text-muted);
+}
+
+.chat-tool-failed .chat-tool-state {
+	color: var(--color-danger-text);
+}
