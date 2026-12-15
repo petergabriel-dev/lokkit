@@ -1,16 +1,19 @@
 import { strict as assert } from "node:assert";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { serve } from "./api.ts";
+import { promisify } from "node:util";
+import { applyInit, planInit } from "../../docs/docs.ts";
+import { confirmOver, serve } from "./api.ts";
 import type { DriverSession } from "./claude.ts";
-import { EMPTY_PROJECT_STATE, refused, type AgentInput, type Cli, type WindowMethod } from "./policy.ts";
+import { EMPTY_PROJECT_STATE, REFUSED, refused, type AgentInput, type Cli, type WindowMethod } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
+import { Store } from "./store.ts";
 
 // The server's side of the protocol, driven as the Electron process drives it, over ports joined in
 // memory. The agents are fake: a script that answers --version and the sign-in status, then waits on
@@ -59,6 +62,10 @@ interface Launch {
 
 function setup(t: TestContext) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lk-api-")));
+	// A home of its own, with a git identity for Builds.
+	const home = join(dir, "home");
+	mkdirSync(home);
+	writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Test User\n\temail = test@example.invalid\n[init]\n\tdefaultBranch = main\n");
 	for (const name of ["claude", "codex"]) {
 		writeFileSync(join(dir, name), FAKE_AGENT);
 		chmodSync(join(dir, name), 0o755);
@@ -102,7 +109,7 @@ function setup(t: TestContext) {
 		port: serverSide,
 		prompts: PROMPTS,
 		env: {
-			PATH: "/usr/bin:/bin", HOME: process.env.HOME, CLAUDE_CONFIG_DIR: join(dir, "claude-config"), CODEX_HOME: join(dir, "codex-home"),
+			PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1", CLAUDE_CONFIG_DIR: join(dir, "claude-config"), CODEX_HOME: join(dir, "codex-home"),
 			LOKKIT_CLAUDE_BIN: join(dir, "claude"), LOKKIT_CODEX_BIN: join(dir, "codex"),
 		},
 		execPath: process.execPath,
@@ -132,7 +139,7 @@ function setup(t: TestContext) {
 		}
 		assert.fail(`timed out waiting for ${what}`);
 	};
-	return { dir, userData, electron, server, close, launches, events, call, until };
+	return { dir, home, userData, electron, server, close, launches, events, call, until };
 }
 
 const alive = (pid: number) => {
@@ -261,4 +268,153 @@ test("api: a shutdown request ends sessions and refuses window methods after it"
 	assert.equal(alive(launches[0]!.pid), false);
 	assert.deepEqual(await call("session:start", 1, { cli: "claude", mode: "discuss" }), refused("session:start"));
 	assert.equal(launches.length, 1);
+});
+
+const run = promisify(execFile);
+const THREAD = "11111111-1111-4111-8111-111111111111";
+const PLAN_TEXT = "# Build it\n\n## Section 1 — NFRs\nx\n## Section 2 — Metrics\nx\n## Section 3 — Risks\nx\n## Section 4 — Tasks\n- [ ] first task\n## Section 5 — Done\nx\n";
+
+/** A git project in the test's folder, with a plan saved by a Plan thread in the server's store. */
+async function project(dir: string, home: string, userData: string, name = "app") {
+	const path = join(dir, name);
+	mkdirSync(path);
+	const git = (...args: string[]) => run("git", args, { cwd: path, env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1" } });
+	await git("init", "-q");
+	await applyInit(path, await planInit(path));
+	writeFileSync(join(path, "tracked.txt"), "1\n");
+	await git("add", "-A");
+	await git("commit", "-q", "-m", "base");
+	// The store reads its files on every call, so a second Store on the same folder seeds it.
+	const store = new Store(join(userData, "projects"));
+	store.upsertThread(path, { id: THREAD, cli: "codex", mode: "plan", createdAt: "2026-12-15T00:00:00.000Z", lastActiveAt: "x" });
+	const plan = store.savePlan(path, THREAD, PLAN_TEXT).plan;
+	return { path, store, plan };
+}
+
+const P = "p-0123456789ab", B = "b-0123456789ab", HEAD = "0".repeat(40);
+/** Each method of task 3 with a payload its parser takes, and whether it refuses a missing project as the store does. */
+const METHODS: [WindowMethod, unknown, "stored" | "build"][] = [
+	["plan:get", { id: P }, "stored"], ["plan:diff", { id: P }, "stored"], ["plan:clear", { id: P }, "stored"], ["plan:restore", { id: P }, "stored"],
+	["thread:rename", { id: THREAD, title: "x" }, "stored"], ["thread:resume", { id: THREAD }, "build"],
+	["build:approve", { planId: P }, "build"], ["build:resume", { buildId: B }, "build"], ["build:review", { buildId: B }, "build"],
+	["build:request-changes", { buildId: B, note: "n" }, "build"], ["build:merge", { buildId: B, head: HEAD }, "build"], ["build:discard", { buildId: B }, "build"],
+	["build:deliver-plan-change", { buildId: B }, "build"], ["build:approve-revision", { buildId: B, planId: P }, "build"], ["build:dismiss-plan-change", { buildId: B }, "build"],
+	["docs:init", undefined, "build"], ["setup-command:set", { command: "npm ci" }, "build"], ["mcp-servers:get", undefined, "build"], ["mcp-servers:set", { names: [] }, "build"],
+];
+
+test("api: the plan, thread, Build, docs, setup-command and MCP methods refuse a bad payload and a missing project", async (t) => {
+	const { userData, electron, call } = setup(t);
+	await electron.request("init", { userData });
+	assert.equal(METHODS.length, 19);
+	for (const [method, valid, kind] of METHODS) {
+		assert.deepEqual(await call(method, 1, { bogus: 1 }), { ok: false, error: REFUSED }, `${method}: a bad payload`);
+		const missing = kind === "stored" ? REFUSED : "Open a project first.";
+		assert.deepEqual(await call(method, 1, valid, null), { ok: false, error: missing }, `${method}: no project`);
+	}
+});
+
+test("api: confirmOver counts only a true answer; false, other values, a failure and a closed channel are no", async () => {
+	const [a, b, close] = pair();
+	const electron = new Peer(a);
+	const ask = confirmOver(new Peer(b));
+	const seen: unknown[] = [];
+	const answers: (() => unknown)[] = [() => false, () => "yes", () => 1, () => ({ ok: true }), () => true, () => {
+		throw new Error("dialog failed");
+	}];
+	electron.handle("confirm", (params) => {
+		seen.push(params);
+		return answers.shift()!();
+	});
+	const results = [];
+	for (let i = 0; i < 6; i++) results.push(await ask(4, { title: "t", message: "m", detail: "d", confirm: "Do it" } as never));
+	assert.deepEqual(results, [false, false, false, false, true, false]);
+	assert.deepEqual((seen[0] as { owner: number }).owner, 4);
+	// The channel closes while the question is open.
+	electron.handle("confirm", () => new Promise(() => {}));
+	const open = ask(4, {} as never);
+	await new Promise((r) => setTimeout(r, 5));
+	close();
+	assert.equal(await open, false);
+});
+
+test("api: approve and discard act only on a true confirmation, asked of the owner's window", async (t) => {
+	const { dir, home, userData, electron, call, close, until } = setup(t);
+	await electron.request("init", { userData });
+	const { path, store, plan } = await project(dir, home, userData);
+	const worktrees = join(dir, "worktrees");
+	const asked: unknown[] = [];
+	let answer: unknown = false;
+	electron.handle("confirm", (params) => {
+		asked.push((params as { owner: number }).owner);
+		return answer;
+	});
+	const builds = () => store.snapshot(path).builds;
+
+	for (const no of [false, "yes", 1, null]) {
+		answer = no;
+		const result = await call("build:approve", 5, { planId: plan.id }, path) as { ok: boolean; canceled?: boolean };
+		assert.deepEqual(result, { ok: false, error: "Canceled.", canceled: true }, JSON.stringify(no));
+	}
+	assert.deepEqual(asked, [5, 5, 5, 5]);
+	assert.equal(builds().length, 0);
+	assert.ok(!existsSync(worktrees) || readdirSync(worktrees).length === 0);
+
+	answer = true;
+	const approved = await call("build:approve", 5, { planId: plan.id }, path) as { ok: boolean; build?: string };
+	assert.equal(approved.ok, true, JSON.stringify(approved));
+	const buildId = approved.build!;
+	assert.equal(builds()[0]!.status, "active");
+
+	for (const no of [false, "yes"]) {
+		answer = no;
+		assert.deepEqual(await call("build:discard", 5, { buildId }, path), { ok: false, error: "Canceled.", canceled: true });
+	}
+	assert.equal(builds()[0]!.status, "active");
+	answer = true;
+	assert.deepEqual(await call("build:discard", 5, { buildId }, path), { ok: true });
+	assert.equal(builds()[0]!.status, "discarded");
+
+	// The channel closes while an approval's question is open: nothing starts.
+	electron.handle("confirm", () => {
+		asked.push(-1);
+		return new Promise(() => {});
+	});
+	const pending = call("build:approve", 5, { planId: plan.id }, path);
+	await until(() => asked.length === 9, "the question");
+	close();
+	await assert.rejects(pending);
+	await new Promise((r) => setTimeout(r, 50));
+	assert.equal(builds().filter((b) => b.status === "active").length, 0);
+});
+
+test("api: a method acts only on the project its params name", async (t) => {
+	const { dir, home, userData, electron, call } = setup(t);
+	await electron.request("init", { userData });
+	const a = await project(dir, home, userData, "a");
+	const b = join(dir, "b");
+	mkdirSync(b);
+	// A's thread, renamed through B's window, isn't found; through A's, it is.
+	const other = await call("thread:rename", 1, { id: THREAD, title: "Renamed" }, b) as { ok: boolean; error?: string };
+	assert.equal(other.ok, false);
+	assert.equal(a.store.snapshot(a.path).threads[0]!.title, undefined);
+	assert.deepEqual((await call("thread:rename", 1, { id: THREAD, title: "Renamed" }, a.path) as { ok: boolean }).ok, true);
+	assert.equal(a.store.snapshot(a.path).threads[0]!.title, "Renamed");
+	// A's plan read through B: not found there.
+	assert.equal((await call("plan:get", 1, { id: a.plan.id }, b) as { ok: boolean }).ok, false);
+	assert.equal((await call("plan:get", 1, { id: a.plan.id }, a.path) as { ok: boolean }).ok, true);
+});
+
+test("api: re-link lists saved state whose folder is gone and moves it into a project", async (t) => {
+	const { dir, home, userData, electron } = setup(t);
+	await electron.request("init", { userData });
+	const gone = await project(dir, home, userData, "old");
+	rmSync(gone.path, { recursive: true, force: true });
+	const here = join(dir, "new");
+	mkdirSync(here);
+	const listed = await electron.request("relink:list") as { ok: true; orphans: { key: string; path: string }[] };
+	assert.equal(listed.ok, true);
+	assert.deepEqual(listed.orphans.map((o) => o.path), [gone.path]);
+	assert.deepEqual(await electron.request("relink:apply", { key: 3 }), { ok: false, error: REFUSED });
+	assert.deepEqual(await electron.request("relink:apply", { key: listed.orphans[0]!.key, project: here }), { ok: true });
+	assert.equal(gone.store.snapshot(here).plans.length, 1);
 });

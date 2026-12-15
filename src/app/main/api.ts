@@ -5,17 +5,24 @@
 // the same value (refused). No Electron import: this runs under plain Node, as do its tests.
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { buildState } from "../renderer/labels.ts";
+import { BuildActions } from "./actions.ts";
 import { Builds } from "./builds.ts";
 import { Channel } from "./channel.ts";
 import { Git } from "./git.ts";
+import { notificationBody, type NotifyKind } from "./notify.ts";
+import { diffPlans } from "./plans.ts";
 import {
-	buildCap, EMPTY_PROJECT_STATE, parseAnswer, parseAuthLogin, parseSend, parseSessionId, parseStartRequest, refused, worktreesRoot,
-	type Prompts, type ProjectStateView, type Skills, type WindowMethod,
+	buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume,
+	parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parseSetupCommand, parseStartRequest, refused, REFUSED, worktreesRoot,
+	type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
+	type McpAllowlistResult, type McpServersResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
+	type RevisionResult, type SessionResult, type SetupCommandResult, type Skills, type StoreResult, type ThreadResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import { Sessions, type StartDriver, type TokenSession } from "./sessions.ts";
-import { buildViews, Store } from "./store.ts";
+import { buildViews, Store, StoreError } from "./store.ts";
 import { callTool } from "./tools.ts";
 
 export interface ServeOptions {
@@ -56,12 +63,27 @@ interface Ready {
 	store: Store;
 	sessions: Sessions;
 	builds: Builds;
+	actions: BuildActions;
 	channel: Channel<TokenSession>;
 }
 
 export type InitResult = { ok: true } | { ok: false; error: string };
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * The user's answer to a confirmation, asked in a native dialog by the Electron process. Only `true`
+ * counts as yes: any other answer, a failed request or a closed channel is no (invariants 1 and 10).
+ */
+export function confirmOver(peer: Peer): (owner: number, confirmation: Confirmation) => Promise<boolean> {
+	return async (owner, confirmation) => {
+		try {
+			return await peer.request("confirm", { owner, confirmation }) === true;
+		} catch {
+			return false;
+		}
+	};
+}
 
 /** Serves the protocol on `port`. `shutdown` ends every session and closes the socket, once. */
 export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<void> } {
@@ -71,6 +93,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	let starting = false;
 	let pathNote: string | undefined;
 	let stopping: Promise<void> | undefined;
+	const confirm = confirmOver(peer);
 
 	/** A project's saved state for its windows, or the reason it can't be read. */
 	function projectState(project: string | undefined): ProjectStateView {
@@ -91,6 +114,26 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		} catch (error) {
 			return { ...EMPTY_PROJECT_STATE, error: errorText(error) };
 		}
+	}
+
+	/**
+	 * One Build event, posted after the write or exit that caused it, as Lokkit's own text (ADR-0019). The
+	 * Electron process shows it only for a project open in a window. "stopped" only when the Build now
+	 * reads paused. It never throws back into its caller.
+	 */
+	function notifyBuild(project: string, buildId: string, kind: NotifyKind): void {
+		setImmediate(() => {
+			try {
+				if (!ready) return;
+				const state = ready.store.snapshot(project);
+				const build = buildViews(state).find((b) => b.id === buildId);
+				if (!build || (kind === "stopped" && buildState(build, false) !== "paused")) return;
+				const title = state.plans.find((p) => p.id === build.plan)?.title ?? "Untitled plan";
+				peer.emit("notify", { project, body: notificationBody(basename(project), title, kind) });
+			} catch (error) {
+				console.error(`lokkit: couldn't notify: ${errorText(error)}`);
+			}
+		});
 	}
 
 	/** Every change is sent to the Electron process, which passes it to the windows showing that project. */
@@ -117,10 +160,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const worktrees = options.worktrees ?? { root: worktreesRoot(homedir()) };
 			// Saved plans, threads and notes. Only this process writes them; agents reach them only through the
 			// MCP tools, each acting for the session its token was issued to (invariant 1).
-			const store = new Store(join(userData, "projects"), { onChange: pushState });
+			const store = new Store(join(userData, "projects"), { onChange: pushState, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
 			// Lokkit's only way to run git.
 			const git = new Git(env);
-			const builds = new Builds({ store, git, env, root: worktrees.root, ...(worktrees.temps ? { temps: worktrees.temps } : {}), pathNote: note });
+			const builds = new Builds({ store, git, env, root: worktrees.root, ...(worktrees.temps ? { temps: worktrees.temps } : {}), pathNote: note, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
 			const sessions = new Sessions({
 				prompts: options.prompts,
 				env,
@@ -138,6 +181,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					buildEnded: (_owner, project) => pushState(project),
 					// Likewise when its process starts, so it reads "Building", not "Paused", straight away (row 64).
 					buildStarted: (_owner, project) => pushState(project),
+					// The process exited on its own, not by close or quit: "stopped", if the Build now reads paused.
+					buildStopped: (_owner, project, build) => notifyBuild(project, build, "stopped"),
 					// The user answered a Build that was waiting for them. The store writes only if a marker was set.
 					buildInput: (_owner, project, build) => void builds.userReplied(project, build),
 				},
@@ -151,13 +196,16 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				pathNote: note,
 				...(options.drivers ? { drivers: options.drivers } : {}),
 			});
+			// Builds: starting, merging and discarding go through `actions`, each behind the user's
+			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
+			const actions = new BuildActions({ store, builds, sessions, git, confirm });
 			const channel = new Channel<TokenSession>({
 				session: (token) => sessions.byToken(token),
 				call: (session, tool, args) => callTool(store, session, tool, args, builds),
 			});
 			// Before any window: a session started without the channel would have tools that can't save.
 			await channel.listen(SOCKET);
-			ready = { store, sessions, builds, channel };
+			ready = { store, sessions, builds, actions, channel };
 			return { ok: true };
 		} catch (error) {
 			starting = false;
@@ -255,6 +303,178 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	}));
 
 	window("state:get", (_ready, { project }) => guard((error) => ({ ...EMPTY_PROJECT_STATE, error }), () => projectState(project)));
+
+	// Saved state: always the window's own project. A refusal from the store is its message.
+	const stored = async <T extends object>(project: string | undefined, valid: boolean, work: (project: string) => StoreResult<T> | Promise<StoreResult<T>>): Promise<StoreResult<T>> => {
+		if (!valid || project === undefined) return { ok: false, error: REFUSED };
+		try {
+			return await work(project);
+		} catch (error) {
+			if (!(error instanceof StoreError)) console.error(error);
+			return { ok: false, error: error instanceof StoreError ? error.message : `Something went wrong: ${errorText(error)}` };
+		}
+	};
+
+	window("plan:get", ({ store }, { project, payload }) => {
+		const id = parsePlanId(payload);
+		return stored(project, id !== null, (project): PlanResult => {
+			const read = store.getPlan(project, id!);
+			// The one place the proposal leaves the server for a window: the revision it led to, read by the user.
+			const { builds: all } = store.snapshot(project);
+			const build = all.find((b) => b.status === "active" && b.planChange?.revision === id);
+			const change = build?.planChange;
+			return { ok: true, ...read, ...(build && change ? { proposal: { build: build.id, reason: change.reason, text: change.proposal } } : {}) };
+		});
+	});
+
+	window("plan:diff", ({ store }, { project, payload }) => {
+		const id = parsePlanId(payload);
+		return stored(project, id !== null, (project): DiffResult => {
+			const plan = store.getPlan(project, id!);
+			if (plan.plan.basedOn === undefined) return { ok: false, error: "This plan doesn't revise another plan." };
+			const base = store.getPlan(project, plan.plan.basedOn);
+			return { ok: true, base: base.plan, plan: plan.plan, sections: diffPlans(base.text, plan.text) };
+		});
+	});
+
+	window("plan:clear", ({ store }, { project, payload }) => {
+		const id = parsePlanId(payload);
+		return stored(project, id !== null, (project): PlanChangeResult => ({ ok: true, plan: store.clearPlan(project, id!, "user") }));
+	});
+
+	window("plan:restore", ({ store }, { project, payload }) => {
+		const id = parsePlanId(payload);
+		return stored(project, id !== null, (project): PlanChangeResult => ({ ok: true, plan: store.restorePlan(project, id!, "user") }));
+	});
+
+	window("thread:rename", ({ store }, { project, payload }) => {
+		const request = parseRename(payload);
+		return stored(project, request !== null, (project): ThreadResult => ({ ok: true, thread: store.renameThread(project, request!.id, request!.title) }));
+	});
+
+	window("thread:resume", ({ store, sessions, actions }, { owner, project, payload }) => guard<SessionResult>((error) => ({ ok: false, error }), () => {
+		const id = parseSessionId(payload);
+		const request = id === null ? null : { id };
+		if (!request) return { ok: false, error: REFUSED };
+		if (project === undefined) return { ok: false, error: "Open a project first." };
+		let thread;
+		try {
+			thread = store.snapshot(project).threads.find((t) => t.id === request.id);
+		} catch (error) {
+			return { ok: false, error: errorText(error) };
+		}
+		if (!thread) return { ok: false, error: "That thread isn't saved in this project." };
+		// A Build's thread opens through its Build, in its worktree, never as a Discuss or Plan session.
+		if (thread.mode === "build") {
+			if (thread.build === undefined) return { ok: false, error: "That thread has no Build." };
+			return actions.resume(owner, project, { buildId: thread.build });
+		}
+		return sessions.resume(owner, project, thread);
+	}));
+
+	// Builds: always the window's own project, and only its Builds. `actions` asks the user in a native
+	// dialog, through the Electron process, before it starts, merges or discards one, or saves the setup command.
+	const build = async <R extends { ok: boolean }>(owner: number, project: string | undefined, valid: boolean, work: (owner: number, project: string) => Promise<R>): Promise<R | { ok: false; error: string }> => {
+		if (!valid) return { ok: false, error: REFUSED };
+		if (project === undefined) return { ok: false, error: "Open a project first." };
+		try {
+			return await work(owner, project);
+		} catch (error) {
+			console.error(error);
+			return { ok: false, error: `Something went wrong: ${errorText(error)}` };
+		}
+	};
+
+	window("build:approve", ({ actions }, { owner, project, payload }): Promise<ApproveResult> => {
+		const request = parseBuildApprove(payload);
+		return build(owner, project, request !== null, (owner, project) => actions.approve(owner, project, request!));
+	});
+
+	window("build:resume", ({ actions }, { owner, project, payload }): Promise<SessionResult> => {
+		const request = parseBuildResume(payload);
+		return build(owner, project, request !== null, (owner, project) => actions.resume(owner, project, request!));
+	});
+
+	window("build:review", ({ actions }, { owner, project, payload }): Promise<ReviewResult> => {
+		const id = parseBuildId(payload);
+		return build(owner, project, id !== null, (_owner, project) => actions.review(project, id!));
+	});
+
+	window("build:request-changes", ({ actions }, { owner, project, payload }): Promise<ChangesResult> => {
+		const request = parseBuildChanges(payload);
+		return build(owner, project, request !== null, (owner, project) => actions.requestChanges(owner, project, request!));
+	});
+
+	window("build:merge", ({ actions }, { owner, project, payload }): Promise<MergeResult> => {
+		const request = parseBuildMerge(payload);
+		return build(owner, project, request !== null, (owner, project) => actions.merge(owner, project, request!));
+	});
+
+	window("build:discard", ({ actions }, { owner, project, payload }): Promise<DiscardResult> => {
+		const id = parseBuildId(payload);
+		return build(owner, project, id !== null, (owner, project) => actions.discard(owner, project, id!));
+	});
+
+	// A plan change (ADR-0018). Delivery and dismissal need no confirmation; the switch takes it in actions.ts.
+	window("build:deliver-plan-change", ({ actions }, { owner, project, payload }): Promise<DeliverResult> => {
+		const request = parseBuildResume(payload);
+		return build(owner, project, request !== null, (owner, project) => actions.deliverPlanChange(owner, project, request!));
+	});
+
+	window("build:approve-revision", ({ actions }, { owner, project, payload }): Promise<RevisionResult> => {
+		const request = parseRevisionApprove(payload);
+		return build(owner, project, request !== null, (owner, project) => actions.approveRevision(owner, project, request!));
+	});
+
+	window("build:dismiss-plan-change", ({ actions }, { owner, project, payload }): Promise<DismissResult> => {
+		const request = parseBuildResume(payload);
+		return build(owner, project, request !== null, (owner, project) => actions.dismissPlanChange(owner, project, request!));
+	});
+
+	// Docs setup: the window names nothing, not even a path; the action reads the project itself.
+	window("docs:init", async ({ actions }, { owner, project, payload }): Promise<DocsInitResult> => {
+		const result = await build(owner, project, payload === undefined, (owner, project) => actions.initDocs(owner, project));
+		if (project !== undefined) pushState(project);
+		return result;
+	});
+
+	window("setup-command:set", ({ actions }, { owner, project, payload }): Promise<SetupCommandResult> => {
+		const command = parseSetupCommand(payload);
+		return build(owner, project, command !== null, (owner, project) => actions.setSetupCommand(owner, project, command!));
+	});
+
+	// Row 43: the user's own MCP servers as names, CLIs and commands only (mcpServerViews), never env, args or headers.
+	window("mcp-servers:get", ({ store, sessions }, { owner, project, payload }): Promise<McpServersResult> => build(owner, project, payload === undefined, async (_owner, project) => {
+		const { claude, codex } = await sessions.userMcpServers();
+		return { ok: true, servers: mcpServerViews(claude, codex), allowed: store.snapshot(project).mcpAllowlist ?? [] };
+	}));
+
+	window("mcp-servers:set", ({ actions }, { owner, project, payload }): Promise<McpAllowlistResult> => {
+		const names = parseMcpAllowlist(payload);
+		return build(owner, project, names !== null, (owner, project) => actions.setMcpAllowlist(owner, project, names!));
+	});
+
+	// File → Re-link Moved Project…: the Electron process shows the list and the confirmation, then names
+	// the saved state to move into its window's project.
+	peer.handle("relink:list", () => {
+		if (!ready) return { ok: false, error: REFUSED };
+		try {
+			return { ok: true, orphans: ready.store.orphans() };
+		} catch (error) {
+			return { ok: false, error: errorText(error) };
+		}
+	});
+
+	peer.handle("relink:apply", (value) => {
+		const { key, project } = (value ?? {}) as { key?: unknown; project?: unknown };
+		if (!ready || typeof key !== "string" || typeof project !== "string") return { ok: false, error: REFUSED };
+		try {
+			ready.store.relink(key, project);
+			return { ok: true };
+		} catch (error) {
+			return { ok: false, error: errorText(error) };
+		}
+	});
 
 	peer.onClose(() => void shutdown());
 	return { peer, shutdown };
