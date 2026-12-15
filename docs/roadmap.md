@@ -278,7 +278,19 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M8b — Conversations
 
-- **Scope (not planned yet):** conversations, history that Lokkit owns, an agent and model picker, and direct edits.
+- **State: built and live-checked on 2026-12-16; not merged.** Branch `m8b-conversations`, built from Claude Code with Pi's Build lease, plan `m8b-conversations` (18 tasks). Waiting for your review before any merge. Not pushed.
+- **Built:**
+  - Lokkit keeps each conversation's own log, and resume reads it. A thread saved before M8b imports its earlier messages once ([ADR-0024][adr24]).
+  - A model and effort picker for each session, and a model and effort for each Build beside Approve Build.
+  - Switch… moves a conversation to the other agent, or into Code mode, as a fresh session started from a record of the conversation. The agent can read the record in full with `read_conversation`.
+  - Code mode edits your checkout with no Build, and you commit. There is one per checkout, and a merge waits while it runs or while tracked files have uncommitted changes ([ADR-0025][adr25]).
+  - State version 3.
+- **Live check:** §16 of the [live-session checklist][live], 2026-12-16, on the dev build and the packaged copy. Every row passed.
+  - The run found that the review pane hid every merge refusal (F1). That predates M8b (`3b22997`). It was fixed in `89b602f` at your request, then rechecked live.
+- **Before you run it day to day:** M8b writes `state.json` as version 3, which the pinned packaged copy can't read, and the dev build shares its data folder. Move the pinned copy forward after the merge (dev-workflow, "Moving it forward"). The pre-M8b data is backed up in `Lokkit-before-m8b`.
+- **Still open:**
+  - `check_plan` refuses the plan template's own literal `[DOCS:*]`/`[ADR:*]` line (§16.0). This predates M8b.
+  - What M8a left.
 
 #### M8c — Coordinator
 
@@ -403,5 +415,7 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 [adr21]: engineering/decisions/ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md
 [adr22]: engineering/decisions/ADR-0022-full-access-except-lokkits-app-data-folder.md
 [adr23]: engineering/decisions/ADR-0023-a-server-process-owns-lokkits-state-and-agents.md
+[adr24]: engineering/decisions/ADR-0024-lokkit-owns-each-conversations-log-and-an-agent-change-is-a-fresh-session.md
+[adr25]: engineering/decisions/ADR-0025-code-mode-edits-the-users-checkout-without-a-build.md
 [live]: checklists/live-sessions.md
 [m0]: ../spike/m0/CHECKLIST.md

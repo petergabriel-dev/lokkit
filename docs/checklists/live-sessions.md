@@ -2338,3 +2338,85 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 | M1 | The packaged copy, the fixture open, no sessions, 5 minutes idle: `footprint` over Lokkit's processes, as §13.7. | Recorded; compare with §13.7's 142 MB. | **197 MB** over Lokkit's own processes, against §13.7's 142 MB (+55 MB): the app 58 MB, its helpers 47 MB, 11 MB and 53 MB, the server 30 MB. The server is new in M8a. §13.7 was measured before M7's chat view, so not all of the rest is M8a's. |
 | M2 | As M1 with one idle session per CLI. | Recorded, as §13.7. | **209 MB** over Lokkit's own processes, against §13.7's 183 MB (+26 MB, about the server's 27 MB): the app 58 MB, its helpers 42 MB, 11 MB and 48 MB, the server 27 MB, each relay 13 MB. Claude Code 2.1.346 is 59 MB and Codex 0.175.0 33 MB, each counted on its own. |
 | T1 | The server's `init` times from M8a task 4. | Recorded. | 268, 76, 73, 74 and 74 ms (median 74), Electron 45.6.2 as Node, a temp data folder. |
+
+## 16. M8b: conversations, the model picker, the switch and Code mode
+
+- **Purpose:** check live what M8b's tests check with fake agents: Lokkit's own conversation log and resume, the model and effort picker, the switch between agents with its handoff and `read_conversation`, a Build on a chosen model, and Code mode with its one-per-checkout rule and merge guard ([ADR-0024](../engineering/decisions/ADR-0024-lokkit-owns-each-conversations-log-and-an-agent-change-is-a-fresh-session.md), [ADR-0025](../engineering/decisions/ADR-0025-code-mode-edits-the-users-checkout-without-a-build.md)). Also that the rules hold: no listener (invariant 7), no agent left after Quit, and no Lokkit commit of a Code session's edits (invariant 4).
+- **Written:** 2026-12-16, M8b task T18. Run the same day (16.0).
+- **Rules:** §14's, unchanged. Record no account, organisation, token or key in a Result.
+- **Apps:** the dev build (`npm start` on `m8b-conversations`) for every row but K; the packaged copy (`npm run package`, unzipped) for K1–K2.
+- **Before you start (once):**
+  1. **Back up the data folder.** M8b's first save writes `state.json` as version 3, which the pinned older Lokkit can't read, and the dev build shares `<data>` with it ([traps](../engineering/traps.md)). Quit Lokkit, then `cp -Rp ~/Library/Application\ Support/Lokkit ~/Library/Application\ Support/Lokkit-before-m8b`.
+  2. Have at least one Claude Code thread and one Codex thread in the fixture that were saved before M8b (from §15), for I1.
+- **Fixture:** `~/.lokkit-spike/fixture`, as §15.
+- **Names used below:** `<app>`, `<server>` and `<data>` as in §15. `<log>` is `<data>/projects/<key>/conversations/<thread>.jsonl`, and the reader is dev-workflow's log command ([dev-workflow](../engineering/dev-workflow.md), Lokkit's state).
+
+### 16.0 The run (2026-12-16)
+
+- **Build:** `m8b-conversations` at `9aa4400` with this section's draft; Claude Code 2.1.346, Codex 0.175.0, Electron 45.6.2. The packaged copy for K was built from the same tree.
+- **Who ran it:** Claude Code drove the app at your request, as in §15: clicks by window position, typing into Lokkit's own process, menus and dialog sheets through System Events, and every keystroke not aimed at Lokkit's process only after a check that Lokkit was frontmost. Merge results for CD3–CD4 were also read by calling the window's `lokkit.mergeBuild` from DevTools.
+- **Before you start:** done. The data folder was backed up to `Lokkit-before-m8b` before the first M8b run; the fixture's state then was version 2.
+- **The dev build's environment:** `env -i` with `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH` (without the terminal's wrapper folders) and the locale. Without `USER`, Claude Code reported it wasn't signed in (it finds its saved sign-in through `USER`), and so did `claude` run by hand under `env -i`. A launch from the Dock or Finder sets `USER`; this only matters for a hand-built clean environment.
+- **Result:** every row passed. CD3 first failed on display only (F1); it passed after the fix, rechecked live. Lokkit's guards refused as written throughout.
+- **F1, the review pane hid merge refusals (predates M8b); fixed.** On a refused merge, `mergeBuild` in `App.tsx` set the error, then called `loadReview`, whose first step cleared it. The refusal never showed, so Merge seemed to do nothing; M8b's two new refusals inherited this, as did the older ones. From `3b22997` (2026-12-11). Fixed in `89b602f`: the reload keeps a refused merge's message. Rechecked on the dev build at `89b602f` with a new one-task Build (`notes/f1.txt`, left ready to review): CD3's and CD4's refusals now show in the review pane, CD4's with `notes/m8a.txt` under it and the header "Can't merge yet".
+- **Seen on the way:**
+  - Switch… once showed no menu after clicks the driver sent in the background; not reproduced in six later opens, including a resumed, unused Claude Code session. Taken as the driver's.
+  - A background close click from the driver closed the other open tab; real clicks were used after.
+  - `check_plan` refuses the plan template's own literal `[DOCS:*]`/`[ADR:*]` line in the Definition of Done (BM1); predates M8b.
+- **Left behind:** in the fixture, `notes/m8b.txt` (untracked, from CD1), `main` at `ed03779` (BM1's merge), and the recheck's Build `notes/f1.txt`, ready to review (merge or discard it). In `<data>`, the threads and logs above, at state version 3.
+
+### 16.1 Logs and resume (C, X)
+
+| ID | Step | Expected | Result C | Result X |
+|---|---|---|---|---|
+| R1 | Start Discuss. Send "The codeword is heron. Say ok." then "Count from 1 to 5, one per line." | Both replies show. `<log>` exists, mode 0600, and the reader lists your two messages and both replies. | **Pass.** Thread `c8aea3a6…`: both replies showed; `<log>` mode 0600; the reader listed 4 rows (2 user, 2 text) matching the screen. | **Pass.** Thread `98c3f2c1…`: both replies showed; `<log>` mode 0600; 4 rows matching the screen. |
+| R2 | Close the tab, select the thread, Resume. | The earlier rows show once each, in the order they showed live, with the same text. | **Pass.** The same 4 rows, once each, in order. | **Pass.** With M3: the same 6 rows (R1's 4 and M2's 2), once each, in order. |
+| I1 | Resume a thread saved before M8b (Before you start, step 2). Then close it and Resume again. | First Resume: its earlier messages show, and a `<log>` appears for it. Second Resume: the same rows, once each; the reader shows no repeated rows. | **Pass.** Thread `f508fc47…` (Discuss, saved before M8b): the first Resume showed its 2 earlier rows and wrote a `<log>` (0600). Close and Resume: the same 2 rows; the reader shows no repeats. Before Resume, a pre-M8b thread shows only its title and Resume, as before M8b. | **Pass.** Thread `9c477e81…` (Discuss, saved before M8b): the first Resume showed its 2 earlier rows and wrote a `<log>`. Close and Resume: the same 2 rows, no repeats. |
+
+### 16.2 Model and effort (C, X)
+
+| ID | Step | Expected | Result C | Result X |
+|---|---|---|---|---|
+| M1 | In a running session, open the header's Model select. | The agent's own models, its current one chosen. A model with no effort levels shows no Effort select. | **Pass.** 14 models with "Agent default" checked (no saved choice). Claude Haiku 4.5 (`claude-haiku-4-5-20251001`) lists no efforts, so it shows no Effort select. | **Pass.** 9 models with "Agent default" checked. Every one lists efforts, so the no-Effort case doesn't arise for Codex. |
+| M2 | Choose another model and another effort, then send: Claude: "Run `echo effort=$CLAUDE_EFFORT` and tell me the output." Codex: "Which model are you?" | The selects keep the choice, with no restart. Claude: the new effort level. Codex: record its answer (an agent's self-report, not proof). | **Pass.** Opus 5.5 with effort low, then Sonnet 5.5: the header showed "Model: …" and "Effort: low", and the agent process stayed the same (no restart). The reply: `effort=low`. Claude Code's own session file records the turns before the change on `claude-opus-5-5` and the turn after it on `claude-sonnet-5-5`. | **Pass.** GPT-6-Luna with effort low; the `codex` process stayed the same (no restart). Its answer: "I'm GPT-6 Luna." Codex's own session file records the earlier turns as `gpt-6.3-astra`/`xhigh` and this one as `gpt-6-luna`/`low`. |
+| M3 | Close the tab and Resume. | The selects show M2's model and effort. | **Pass.** The selects showed Sonnet 5.5 and low. | **Pass.** The selects showed GPT-6-Luna and low. |
+
+### 16.3 The switch, Claude Code → Codex → Claude Code
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| W1 | Continue R1's Claude Code thread (idle). Switch… → Codex. | While it runs, the button reads "Switching…". Then the notice "Switched to Codex. It starts from a record of this conversation.", and the header shows Codex. One agent process for the thread: the `claude` process is gone, and a `codex app-server` is the server's child. | **Pass.** The notice and the header (Codex 0.175.0) as expected. The server's only agent child for the thread was then `codex app-server`; the `claude` process was gone. Codex took over 12 s to start. "Switching…" was seen on W4's switch, with the status "switching to Claude Code…" and the Model select reading "Models…" until the new agent reported. |
+| W2 | Send "What was the codeword in my first message?" | "heron". Your row shows only your text, not the record. | **Pass.** "heron". Your row shows only your question. |
+| W3 | Send "Use Lokkit's read_conversation tool to read row 1 in full and quote it." | One `read_conversation` tool row, then the quote of your first message. | **Pass.** One `lokkit.read_conversation {"row":1}` row (`ok`), then "“The codeword is heron. Say ok.”". In `<log>` the tool row is two lines, start and end, as documented. |
+| W4 | Switch… → Claude Code, then ask "What did the other agent quote for me?" | "Switched to Claude Code. …"; it answers from W3. The reader shows one notice per switch. | **Pass.** "Switched to Claude Code. It starts from a record of this conversation." It answered: "Codex quoted row 1, your first message: \"The codeword is heron. Say ok.\"" One notice per switch, on screen and in the reader. |
+| W5 | Close the thread before sending anything after a switch, then Resume. | It resumes with the agent it was switched to, from the log. | **Pass.** Switched to Codex, closed with nothing sent, Resume: Codex 0.175.0, with the whole log including the new notice. The thread was saved with Codex. |
+
+### 16.4 A Build on a chosen model (C)
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| BM1 | Save a one-task plan, have the planner call `request_build`, choose a Build model and effort beside Approve Build, then Approve Build. | The confirmation has "Model: <label>, effort <level>." After Start Build, the Build's header shows that model and effort, and its task commits. | **Pass.** A Claude Code planner saved a one-task plan and called `request_build`. Build model Sonnet 5.5, effort low. The confirmation: "Model: Sonnet 5.5, effort low." The Build's header: "Sonnet 5.5 · low · 1/1 · Ready to review"; its agent ran with `--model=sonnet --effort=low`; the task committed `ed03779`. (The planner first hit `check_plan` refusing the plan template's literal `[DOCS:*]`/`[ADR:*]` line and reworded it; that predates M8b.) |
+
+### 16.5 Code mode
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CD1 | File → New Session → Claude Code · Code. Ask "Add a line `code ok` to `notes/m8b.txt`." | The header shows Code and "full access: changes your checkout; you commit". The file changes in the fixture. `git -C ~/.lokkit-spike/fixture status --short` shows it, and `git log -1` is unchanged: no commit by Lokkit or the agent. | **Pass.** The header shows Code, and the label "full access: changes your checkout; you commit" (cut off at this window width; shown in full on CD2's tab). `notes/m8b.txt` was created with `code ok`; `status --short` shows `?? notes/m8b.txt`; `git log -1` unchanged (`aa79a84`). |
+| CD2 | With CD1 still open, File → New Session → Codex · Code. | Refused: "A Code conversation is already running in this project. Close it first." CD1 runs on. | **Pass.** The new tab reads "A Code conversation is already running in this project. Close it first." and failed; no new agent process; CD1 ran on. |
+| CD3 | With CD1 still open, Review → Merge on a Build that is ready (BM1's). | Refused before any dialog: "A Code conversation is running in this project and may be changing its files. Close it, then merge." | **Pass after F1's fix.** First run: refused before any dialog (no sheet, `main` unchanged), but the pane showed nothing (F1); `window.lokkit.mergeBuild` from DevTools returned the expected text exactly. Rechecked at `89b602f`: the pane shows "A Code conversation is running in this project and may be changing its files. Close it, then merge." |
+| CD4 | Close CD1, then Merge again. | Refused: "The project has uncommitted changes to tracked files, which a Code conversation may have made. Review them, commit or stash them, then merge." (A new, untracked file doesn't count; if so, record that.) Commit or stash, then Merge: it merges. | **Pass.** After closing CD1, with a tracked file changed (`notes/m8a.txt`, changed for this check and restored after): `mergeBuild` returned the expected text exactly, with `files: ["notes/m8a.txt"]`; at `89b602f` the pane shows it, with the file under it (F1). The untracked `notes/m8b.txt` alone doesn't count: Merge showed the dialog ("Merge … into main? 1 commit. Fast-forward.") and merged: "Merged as ed03779 (fast-forward)." |
+| CD5 | In a Plan thread (idle, with Codex), Switch… → Code. | "Switched to Code. The agent starts again from a record of this conversation, and now changes the project's files." The header shows Codex · Code. | **Pass.** A Codex Plan thread after one turn: Switch… listed Code and Claude Code. Code: the notice exactly as expected, and the header "Codex 0.175.0 · Code · full access: changes your ch…". |
+
+### 16.6 Processes and quitting
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| P1 | With one session per agent open, run §15's P2 listener check over every Lokkit process, before and after `kill -USR1` of the app and the server. | Nothing printed. | **Pass.** 14 Lokkit pids: the app, 2 helpers, the renderer, the server, two Codex agents and a Claude Code agent with their relays, and Claude Code's own git helper under its agent. No TCP or UDP listener, before and after `kill -USR1` of the app and the server; both stayed up. |
+| Q1 | Quit Lokkit, then `ps -A -o pid=,ppid=,command=` for `server.js`, `mcp.js`, and `claude` or `codex app-server` processes started by Lokkit. | None left. `run/mcp.sock` is gone. | **Pass.** ⌘Q with no prompt. None of the 14 pids left; no `server.js`, `mcp.js` or Electron.app process; `run/` empty. |
+
+### 16.7 The packaged copy
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| K1 | `npm run package` on this branch, unzip, open it in place of the pinned copy, and open the fixture. | It opens the version 3 state the dev build wrote; R1's thread resumes from its log, as R2. | **Pass.** `npm run package` exited 0; unzipped into a scratch folder and run from there, leaving the pinned copy in place; `codesign -v --deep` clean. It opened the fixture's version 3 state. R1's thread resumed from its log: all 16 rows, the four switch notices included, with Claude Code, its last agent. |
+| K2 | P1 and Q1 with the packaged copy. | As P1 and Q1. | **Pass.** 9 pids: the server is `Lokkit …/server.js`, the app's child; a Claude Code and a Codex agent with their relays. No listener before or after `kill -USR1`. After ⌘Q none left, and `run/` empty. |
