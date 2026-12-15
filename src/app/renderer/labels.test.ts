@@ -52,8 +52,11 @@ test("a Build thread's label shows its progress, and its state is one phrase", (
 });
 
 test("every mode has a label and says what it can change", () => {
-	assert.deepEqual(MODE_LABELS, { discuss: "Discuss", plan: "Plan", build: "Build" });
-	assert.deepEqual(MODE_LIMITS, { discuss: "full access: told not to change the project", plan: "full access: told not to change the project", build: "full access: told to stay in its worktree" });
+	assert.deepEqual(MODE_LABELS, { discuss: "Discuss", plan: "Plan", build: "Build", code: "Code" });
+	assert.deepEqual(MODE_LIMITS, {
+		discuss: "full access: told not to change the project", plan: "full access: told not to change the project", build: "full access: told to stay in its worktree",
+		code: "full access: changes your checkout; you commit",
+	});
 });
 
 test("a setup command that failed or timed out gives a warning line, and a clean one none", () => {

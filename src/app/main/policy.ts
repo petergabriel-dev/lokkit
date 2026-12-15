@@ -16,7 +16,7 @@ import type { NoteRecord, PlanRecord, ThreadRecord } from "./store.ts";
 export type Cli = "claude" | "codex";
 /** The modes a window may start itself. Build starts only from the main process, after the user's approval. */
 export type StartMode = "discuss" | "plan";
-export type Mode = StartMode | "build";
+export type Mode = StartMode | "build" | "code";
 export type Form = "start" | "resume";
 /** Why a Build session is being launched; picks its first message. */
 export type Kick = "start" | "resume" | "changes" | "dismissed";
@@ -122,6 +122,8 @@ export interface Prompts {
 	combined: string;
 	/** The Build prompt. */
 	build?: string;
+	/** The Code prompt (M8b). */
+	code?: string;
 }
 
 /**
@@ -1307,6 +1309,32 @@ export function chatEvent(value: unknown): ChatEvent | null {
 		default:
 			return null;
 	}
+}
+
+/** The kinds of chat event a conversation's log keeps: deltas, status and conversation ids are never logged. */
+export const LOGGED_EVENTS = ["user", "text", "tool", "question", "notice"] as const satisfies readonly ChatEvent["type"][];
+/** An event a conversation's log keeps. */
+export type LoggedEvent = Extract<ChatEvent, { type: (typeof LOGGED_EVENTS)[number] }>;
+export const isLogged = (event: ChatEvent): event is LoggedEvent => (LOGGED_EVENTS as readonly string[]).includes(event.type);
+
+/** One model an agent reported: the id Lokkit saves and sends, its label, and its effort levels (none when it has no effort setting). */
+export interface ModelOption { id: string; label: string; efforts: string[] }
+export const MAX_MODELS = 64;
+export const MAX_MODEL_LABEL = 80;
+export const MAX_EFFORTS = 8;
+export const MODEL_ID = /^[\w.:-]{1,128}$/;
+export const EFFORT = /^[\w-]{1,32}$/;
+
+/** A model list as Lokkit keeps it: at most 64 models with distinct ids, plain one-line labels, and at most 8 distinct effort levels each. */
+export function isModelList(value: unknown): value is ModelOption[] {
+	if (!Array.isArray(value) || value.length > MAX_MODELS) return false;
+	const ok = value.every((m) => {
+		const r = record(m, ["id", "label", "efforts"]);
+		return !!r && str(r.id) && MODEL_ID.test(r.id) && str(r.label) && r.label.length >= 1 && r.label.length <= MAX_MODEL_LABEL
+			&& !/[\u0000-\u001F\u007F-\u009F]/.test(r.label) && r.label.isWellFormed()
+			&& Array.isArray(r.efforts) && r.efforts.length <= MAX_EFFORTS && r.efforts.every((e) => str(e) && EFFORT.test(e)) && new Set(r.efforts).size === r.efforts.length;
+	});
+	return ok && new Set(value.map((m: ModelOption) => m.id)).size === value.length;
 }
 
 // User text: line breaks and tabs allowed, other control characters refused.

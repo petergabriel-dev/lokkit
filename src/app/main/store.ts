@@ -7,15 +7,24 @@
 //   project.json   { version, path }
 //   state.json     { version, threads, plans, notes, builds, setupCommand?, mcpAllowlist? }, replaced atomically
 //   plans/<id>.md  each plan body, written once and never changed (invariant 9)
+//   conversations/<thread>.jsonl   each conversation's log, one chat event per line, appended (M8b)
+// <root>/models.json   { version, claude?, codex? }: each agent's last reported model list (M8b)
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { carryOver, checkPlan, type PlanTask } from "./plans.ts";
 import type { NotifyKind } from "./notify.ts";
-import { isMcpAllowlist, MAX_MCP_ALLOWLIST, type BuildView } from "./policy.ts";
+import { chatEvent, EFFORT, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOWLIST, MODEL_ID, type BuildView, type ChatEvent, type LoggedEvent, type ModelOption } from "./policy.ts";
 
-/** state.json's version. Version 1 (M3) had no Builds; it's read as version 2 and written back as 2. */
-export const STATE_VERSION = 2;
+/**
+ * state.json's version. Version 1 (M3) had no Builds; version 2 had no Code threads and no
+ * model choices. Both are read as version 3 and written back as 3.
+ */
+export const STATE_VERSION = 3;
+/** models.json's version. */
+const MODELS_VERSION = 1;
+/** A conversation's log stops growing here (Section 1 of the M8b plan). */
+export const MAX_CONVERSATION_BYTES = 64 * 1024 * 1024;
 /** project.json's version, which hasn't changed. */
 const PROJECT_VERSION = 1;
 export const MAX_PLANS = 2000;
@@ -61,7 +70,7 @@ export interface PlanRecord {
 export interface ThreadRecord {
 	id: string;
 	cli: Cli;
-	mode: "discuss" | "plan" | "build";
+	mode: "discuss" | "plan" | "build" | "code";
 	/** A Build thread's Build. Set with mode "build", by createBuild only. */
 	build?: string;
 	title?: string;
@@ -69,6 +78,9 @@ export interface ThreadRecord {
 	lastActiveAt: string;
 	claudeSessionId?: string;
 	codexThreadId?: string;
+	/** The model and effort the user chose for this conversation, from its agent's reported list (M8b). */
+	model?: string;
+	effort?: string;
 }
 
 export interface NoteRecord {
@@ -115,6 +127,9 @@ export interface BuildRecord {
 	setup?: { exit: number | null; timedOut: boolean; tail: string };
 	mergedAt?: string;
 	mergeCommit?: string;
+	/** The model and effort chosen at approval, from the agent's saved list (M8b). None means the agent's default. */
+	model?: string;
+	effort?: string;
 }
 
 export interface ProjectState {
@@ -156,6 +171,9 @@ export interface Tracker {
 
 /** Who asks for a change: an agent, through its own thread, or the user, through the UI. */
 export type Actor = { thread: string } | "user";
+
+/** Each agent's last reported model list, kept in models.json. */
+export type SavedModels = { [K in Cli]?: { list: ModelOption[]; at: string } };
 
 export interface Orphan {
 	key: string;
@@ -644,6 +662,118 @@ export class Store {
 		return thread;
 	}
 
+	/**
+	 * Appends one event to the conversation's log. Only the kinds in LOGGED_EVENTS are kept, each
+	 * cleaned by chatEvent. A log that would pass MAX_CONVERSATION_BYTES isn't written to.
+	 */
+	appendConversation(project: string, thread: string, event: ChatEvent): void {
+		const line = logLine(event);
+		if (line === null) throw new StoreError("That event isn't one a conversation's log keeps.");
+		const path = this.#conversation(project, thread, true);
+		let size = 0;
+		try {
+			size = statSync(path).size;
+		} catch (error) {
+			if (code(error) !== "ENOENT") throw new StoreError(`Lokkit can't read this conversation's log (${code(error)}).`);
+		}
+		// A torn last line (a crash mid-append) gets its own line ended first, so this event isn't joined to it.
+		const text = size > 0 && !endsWithNewline(path, size) ? `\n${line}` : line;
+		if (size + Buffer.byteLength(text, "utf8") > MAX_CONVERSATION_BYTES) throw new StoreError("This conversation's log is full, so Lokkit no longer saves it.");
+		try {
+			appendFileSync(path, text, { mode: 0o600 });
+		} catch (error) {
+			throw new StoreError(`Lokkit can't save this conversation's log (${code(error)}).`);
+		}
+	}
+
+	/**
+	 * Writes a whole log for a conversation that has none, as when an older thread's history is
+	 * imported. Returns false, writing nothing, when a log exists. When the events pass the cap, the
+	 * oldest are left out.
+	 */
+	importConversation(project: string, thread: string, events: readonly ChatEvent[]): boolean {
+		const path = this.#conversation(project, thread, true);
+		if (existsSync(path)) return false;
+		const lines = events.map(logLine).filter((line) => line !== null);
+		let bytes = 0;
+		let first = lines.length;
+		while (first > 0 && bytes + Buffer.byteLength(lines[first - 1]!, "utf8") <= MAX_CONVERSATION_BYTES) bytes += Buffer.byteLength(lines[--first]!, "utf8");
+		const temp = `${path}.${randomBytes(4).toString("hex")}.tmp`;
+		try {
+			writeFileSync(temp, lines.slice(first).join(""), { flag: "wx", mode: 0o600 });
+			linkSync(temp, path); // fails if a log appeared meanwhile: an import never overwrites
+			return true;
+		} catch (error) {
+			if (code(error) === "EEXIST") return false;
+			throw new StoreError(`Lokkit can't save this conversation's earlier messages (${code(error)}).`);
+		} finally {
+			rmSync(temp, { force: true });
+		}
+	}
+
+	/** The conversation's logged events, oldest first; a line that doesn't parse or check out is skipped. */
+	readConversation(project: string, thread: string): LoggedEvent[] {
+		const path = this.#conversation(project, thread, false);
+		let text: string;
+		try {
+			text = readFileSync(path, "utf8");
+		} catch (error) {
+			if (code(error) === "ENOENT") return [];
+			throw new StoreError(`Lokkit can't read this conversation's log (${code(error)}).`);
+		}
+		const events: LoggedEvent[] = [];
+		for (const line of text.split("\n")) {
+			if (!line) continue;
+			let event: ChatEvent | null;
+			try {
+				event = chatEvent(JSON.parse(line));
+			} catch {
+				continue;
+			}
+			if (event && isLogged(event)) events.push(event);
+		}
+		return events;
+	}
+
+	hasConversation(project: string, thread: string): boolean {
+		return existsSync(this.#conversation(project, thread, false));
+	}
+
+	/** Saves an agent's reported model list in models.json, for Build approval and the window. */
+	setModels(cli: Cli, list: ModelOption[]): void {
+		if (!isCli(cli) || !isModelList(list)) throw new StoreError("That model list isn't one Lokkit keeps.");
+		const saved = this.models();
+		saved[cli] = { list: list.map(({ id, label, efforts }) => ({ id, label, efforts: [...efforts] })), at: this.#now() };
+		mkdirSync(this.#root, { recursive: true, mode: 0o700 });
+		const target = join(this.#root, "models.json");
+		const temp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
+		try {
+			writeFileSync(temp, `${JSON.stringify({ version: MODELS_VERSION, ...saved })}\n`, { flag: "wx", mode: 0o600 });
+			renameSync(temp, target);
+		} catch (error) {
+			rmSync(temp, { force: true });
+			throw new StoreError(`Lokkit can't save the model list (${code(error)}).`);
+		}
+	}
+
+	/** Each agent's last reported model list. A missing or unreadable models.json gives none: the lists are reported again. */
+	models(): SavedModels {
+		let data: Fields;
+		try {
+			const parsed: unknown = JSON.parse(readFileSync(join(this.#root, "models.json"), "utf8"));
+			if (!isObject(parsed) || parsed.version !== MODELS_VERSION) return {};
+			data = parsed;
+		} catch {
+			return {};
+		}
+		const saved: SavedModels = {};
+		for (const cli of ["claude", "codex"] as const) {
+			const entry = data[cli];
+			if (isObject(entry) && isModelList(entry.list) && isText(entry.at)) saved[cli] = { list: entry.list, at: entry.at as string };
+		}
+		return saved;
+	}
+
 	/** Saved state whose project folder no longer exists, as after a move or rename. */
 	orphans(): Orphan[] {
 		let entries: string[];
@@ -696,6 +826,22 @@ export class Store {
 			}
 			chmodSync(join(dir, "plans", `${plan.id}.md`), 0o600);
 		}
+		let logs: string[] = [];
+		try {
+			logs = readdirSync(join(from, "conversations")).filter((name) => LOG_FILE.test(name));
+		} catch (error) {
+			if (code(error) !== "ENOENT") throw new StoreError(`Lokkit can't read that project's conversations (${code(error)}).`);
+		}
+		if (logs.length) mkdirSync(join(dir, "conversations"), { recursive: true, mode: 0o700 });
+		for (const name of logs) {
+			try {
+				copyFileSync(join(from, "conversations", name), join(dir, "conversations", name), constants.COPYFILE_EXCL);
+			} catch (error) {
+				if (code(error) !== "EEXIST") throw new StoreError(`Lokkit can't copy conversation ${name} (${code(error)}).`);
+				continue; // this project's own log for the thread stays
+			}
+			chmodSync(join(dir, "conversations", name), 0o600);
+		}
 		const merge = <T extends { id: string }>(a: T[], b: T[]) => [...a, ...b.filter((x) => !a.some((y) => y.id === x.id))];
 		const setupCommand = state.setupCommand ?? old.setupCommand;
 		const mcpAllowlist = state.mcpAllowlist ?? old.mcpAllowlist;
@@ -724,6 +870,14 @@ export class Store {
 			if (code(error) !== "EEXIST") throw new StoreError(`Lokkit can't create its state folder (${code(error)}).`);
 		}
 		return dir;
+	}
+
+	// A conversation's log file. The thread id is checked before it names a file.
+	#conversation(project: string, thread: string, create: boolean): string {
+		if (typeof thread !== "string" || !UUID.test(thread)) throw new StoreError("That isn't a conversation Lokkit knows.");
+		const dir = join(this.#dir(project, create), "conversations");
+		if (create) mkdirSync(dir, { recursive: true, mode: 0o700 });
+		return join(dir, `${thread.toLowerCase()}.jsonl`);
 	}
 
 	#read(project: string): ProjectState {
@@ -782,7 +936,7 @@ function parseState(text: string): ProjectState {
 	const data = JSON.parse(text) as (Omit<Partial<ProjectState>, "version"> & { version?: unknown }) | null;
 	// Version 1 (M3) had no Builds and no setup command, and carries neither.
 	const old = data?.version === 1 && data.builds === undefined && data.setupCommand === undefined && data.mcpAllowlist === undefined;
-	if (!data || !(old || data.version === STATE_VERSION) || !Array.isArray(data.threads) || !Array.isArray(data.plans) || !Array.isArray(data.notes)) {
+	if (!data || !(old || data.version === 2 || data.version === STATE_VERSION) || !Array.isArray(data.threads) || !Array.isArray(data.plans) || !Array.isArray(data.notes)) {
 		throw new Error("unknown state.json");
 	}
 	const builds = old ? [] : data.builds;
@@ -805,9 +959,9 @@ const matches = (pattern: RegExp) => (value: unknown) => typeof value === "strin
 
 function isThread(t: unknown): boolean {
 	return isObject(t) && matches(UUID)(t.id) && isCli(t.cli)
-		&& (t.mode === "build" ? matches(BUILD_ID)(t.build) : (t.mode === "discuss" || t.mode === "plan") && t.build === undefined)
+		&& (t.mode === "build" ? matches(BUILD_ID)(t.build) : (t.mode === "discuss" || t.mode === "plan" || t.mode === "code") && t.build === undefined)
 		&& optional(t.title, isText) && isText(t.createdAt) && isText(t.lastActiveAt)
-		&& optional(t.claudeSessionId, matches(UUID)) && optional(t.codexThreadId, matches(UUID));
+		&& optional(t.claudeSessionId, matches(UUID)) && optional(t.codexThreadId, matches(UUID)) && isChoice(t);
 }
 
 function isPlan(p: unknown): boolean {
@@ -826,7 +980,31 @@ function isBuild(b: unknown): boolean {
 		&& optional(b.pendingChange, (c) => isObject(c) && isText(c.note) && (c.note as string).length >= 1 && (c.note as string).length <= MAX_CHANGE_NOTE && !UNSAFE.test(c.note as string) && isText(c.at))
 		&& optional(b.needsUser, (n) => isObject(n) && isLine(n.reason, MAX_NEEDS_USER) && isText(n.at))
 		&& optional(b.planChange, isPlanChange)
-		&& optional(b.setup, isSetup) && optional(b.mergedAt, isText) && optional(b.mergeCommit, matches(COMMIT));
+		&& optional(b.setup, isSetup) && optional(b.mergedAt, isText) && optional(b.mergeCommit, matches(COMMIT)) && isChoice(b);
+}
+
+/** A model and effort as saved: an effort only with a model. */
+const isChoice = (r: Fields) => optional(r.model, matches(MODEL_ID)) && optional(r.effort, matches(EFFORT)) && (r.effort === undefined || r.model !== undefined);
+
+/** A log's file name: a thread id. */
+const LOG_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$/;
+
+/** The event as one log line, or null for an event a log doesn't keep. */
+function logLine(event: unknown): string | null {
+	const clean = chatEvent(event);
+	return clean && isLogged(clean) ? `${JSON.stringify(clean)}\n` : null;
+}
+
+// Whether the file's last byte is a newline. Reads one byte.
+function endsWithNewline(path: string, size: number): boolean {
+	const fd = openSync(path, "r");
+	try {
+		const byte = Buffer.alloc(1);
+		readSync(fd, byte, 0, 1, size - 1);
+		return byte[0] === 0x0a;
+	} finally {
+		closeSync(fd);
+	}
 }
 
 /** The most of a setup command's output Lokkit keeps: its last 4 KiB, with room for multi-byte text. */

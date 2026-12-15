@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { buildViews, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_PLAN_CHANGE_PROPOSAL, MAX_SETUP_COMMAND, PLAN_CHANGE_WAITING, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
+import { buildViews, MAX_CONVERSATION_BYTES, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_PLAN_CHANGE_PROPOSAL, MAX_SETUP_COMMAND, PLAN_CHANGE_WAITING, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -28,7 +28,7 @@ const thread = (id: string, extra: Partial<ThreadRecord> = {}): ThreadRecord =>
 
 test("a project with no saved state reads as empty and creates nothing", (t) => {
 	const { root, project, store } = setup(t);
-	assert.deepEqual(store.snapshot(project), { version: 2, threads: [], plans: [], notes: [], builds: [] });
+	assert.deepEqual(store.snapshot(project), { version: 3, threads: [], plans: [], notes: [], builds: [] });
 	assert.equal(existsSync(root), false);
 });
 
@@ -211,7 +211,7 @@ test("a corrupt or unknown state.json is never overwritten", (t) => {
 	const { project, store, dir } = setup(t);
 	store.savePlan(project, A, plan());
 	const path = join(dir, "state.json");
-	for (const bad of ["{not json", JSON.stringify({ version: 3, threads: [], plans: [], notes: [], builds: [] }), JSON.stringify({ version: 2, threads: [], plans: [], notes: [] })]) {
+	for (const bad of ["{not json", JSON.stringify({ version: 4, threads: [], plans: [], notes: [], builds: [] }), JSON.stringify({ version: 2, threads: [], plans: [], notes: [] })]) {
 		writeFileSync(path, bad);
 		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/);
 		assert.throws(() => store.savePlan(project, A, plan("new")), StoreError);
@@ -316,7 +316,7 @@ function built(t: TestContext) {
 	return { ...fx, saved, build, buildThread, first: first!, second: second!, path: join(fx.dir, "state.json") };
 }
 
-test("version 1 → 2 round trip without loss", (t) => {
+test("version 1 → 3 round trip without loss", (t) => {
 	const { project, store, dir } = setup(t);
 	const saved = store.savePlan(project, A, plan()).plan;
 	store.upsertThread(project, thread(A, { title: "Socket work", claudeSessionId: B }));
@@ -327,14 +327,14 @@ test("version 1 → 2 round trip without loss", (t) => {
 	const v1 = `${JSON.stringify({ version: 1, threads, plans, notes })}\n`;
 	writeFileSync(path, v1);
 
-	assert.deepEqual(store.snapshot(project), { version: 2, threads, plans, notes, builds: [] });
+	assert.deepEqual(store.snapshot(project), { version: 3, threads, plans, notes, builds: [] });
 	assert.equal(store.getPlan(project, saved.id).text, plan());
 	assert.equal(readFileSync(path, "utf8"), v1, "reading rewrites nothing");
 
-	// The next write saves version 2, with every old record as it was.
-	store.addNotes(project, A, [{ type: "lesson", text: "added under version 2" }]);
+	// The next write saves version 3, with every old record as it was.
+	store.addNotes(project, A, [{ type: "lesson", text: "added under version 3" }]);
 	const written = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(written.version, 2);
+	assert.equal(written.version, 3);
 	assert.deepEqual(written.builds, []);
 	assert.deepEqual(written.threads, threads);
 	assert.deepEqual(written.plans, plans);
@@ -738,7 +738,7 @@ test("a plan change is set once on an active Build, delivered, and cleared; it's
 	assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/);
 });
 
-test("a version 2 file without plan changes reads unchanged", (t) => {
+test("a version 3 file without plan changes reads unchanged", (t) => {
 	const { project, store, path } = changing(t, { propose: false });
 	const text = readFileSync(path, "utf8");
 	assert.ok(!text.includes("planChange"));
@@ -879,4 +879,184 @@ test("notify: no revision event without a waiting plan change", (t) => {
 	const store = new Store(fx.root, { onBuildEvent: (_p, _b, kind) => events.push(kind) });
 	store.savePlan(fx.project, A, tasksPlan("Plan", ONE, TWO, "- [ ] four"), fx.saved.id);
 	assert.deepEqual(events, []);
+});
+
+// --- M8b: state version 3, conversation logs and model lists ------------------------------------------
+
+const C = "33333333-3333-4333-8333-333333333333";
+const textOf = (event: object) => (event as { text?: string }).text;
+
+test("version 2 → 3: a version 2 file reads as 3, keeps every record, and the next write saves 3; Code threads and model choices are checked", (t) => {
+	const { project, store, dir } = setup(t);
+	store.upsertThread(project, thread(A, { claudeSessionId: B }));
+	store.addNotes(project, A, [{ type: "decision", text: "kept" }]);
+	const path = join(dir, "state.json");
+	const now = JSON.parse(readFileSync(path, "utf8"));
+	const v2 = `${JSON.stringify({ ...now, version: 2 })}\n`;
+	writeFileSync(path, v2);
+
+	assert.deepEqual(store.snapshot(project), { ...now, version: 3 });
+	assert.equal(readFileSync(path, "utf8"), v2, "reading rewrites nothing");
+	store.upsertThread(project, thread(B, { mode: "code", cli: "codex", model: "gpt-6.2-sol", effort: "medium" }));
+	const written = JSON.parse(readFileSync(path, "utf8"));
+	assert.equal(written.version, 3);
+	assert.deepEqual(written.threads[0], now.threads[0]);
+	assert.deepEqual(written.threads[1], thread(B, { mode: "code", cli: "codex", model: "gpt-6.2-sol", effort: "medium" }));
+
+	// A bad model or effort, an effort with no model, or a Code thread naming a Build refuses the whole file.
+	const good = readFileSync(path, "utf8");
+	for (const extra of [{ model: "has space" }, { model: "x".repeat(129) }, { model: "ok", effort: "a/b" }, { model: undefined, effort: "low" }, { mode: "code", build: "b-000000000000" }, { mode: "write" }]) {
+		const bad = JSON.stringify({ ...written, threads: [{ ...written.threads[1], ...extra }] });
+		writeFileSync(path, bad);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, JSON.stringify(extra));
+	}
+	writeFileSync(path, good);
+	assert.equal(store.snapshot(project).threads.length, 2);
+});
+
+test("a conversation's log: appended as one line per kept event, cleaned, owner-only, and read back in order", (t) => {
+	const { project, store, dir } = setup(t);
+	assert.equal(store.hasConversation(project, A), false);
+	assert.deepEqual(store.readConversation(project, A), []);
+	const events = [
+		{ type: "user", id: "u-1", text: "hello" },
+		{ type: "text", id: "a-1", text: "hi\u0007 there" },
+		{ type: "tool", id: "t-1", name: "Bash", summary: "ls", state: "ok", detail: "a\nb" },
+		{ type: "question", id: "q-1", questions: [{ question: "Colour?", header: "Colour", options: [{ label: "Blue" }], multiSelect: false }] },
+		{ type: "notice", id: "n-1", level: "info", text: "Switched." },
+	] as const;
+	for (const event of events) store.appendConversation(project, A, event as never);
+	assert.equal(store.hasConversation(project, A), true);
+	const path = join(dir, "conversations", `${A}.jsonl`);
+	assert.equal(mode(path), 0o600);
+	assert.equal(mode(join(dir, "conversations")), 0o700);
+	assert.equal(readFileSync(path, "utf8").split("\n").length, events.length + 1);
+	const read = store.readConversation(project, A);
+	assert.deepEqual(read.map((e) => e.type), ["user", "text", "tool", "question", "notice"]);
+	assert.deepEqual(read[1], { type: "text", id: "a-1", text: "hi there" }, "control characters are cleaned before the write");
+
+	// Deltas, status and conversation ids are never logged, nor anything chatEvent refuses.
+	for (const event of [{ type: "delta", id: "a-2", text: "x" }, { type: "status", status: "idle" }, { type: "conversation", id: B }, { type: "text", id: "bad id", text: "x" }]) {
+		assert.throws(() => store.appendConversation(project, A, event as never), StoreError);
+	}
+	assert.equal(store.readConversation(project, A).length, events.length);
+	// The thread id is checked before it names a file.
+	for (const bad of ["../x", "", "not-a-uuid", `${A}/../../${B}`]) {
+		assert.throws(() => store.appendConversation(project, bad, events[0] as never), /isn't a conversation/);
+		assert.throws(() => store.readConversation(project, bad), /isn't a conversation/);
+	}
+	assert.deepEqual(readdirSync(join(dir, "conversations")), [`${A}.jsonl`]);
+	assert.equal(existsSync(join(dir, "state.json")), false, "a log never touches state.json");
+});
+
+test("a torn last line is skipped on read, and the next append starts its own line", (t) => {
+	const { project, store, dir } = setup(t);
+	store.appendConversation(project, A, { type: "user", id: "u-1", text: "one" });
+	const path = join(dir, "conversations", `${A}.jsonl`);
+	writeFileSync(path, `${readFileSync(path, "utf8")}{"type":"user","id":"u-2","te`);
+	assert.deepEqual(store.readConversation(project, A).map((e) => e.id), ["u-1"]);
+	store.appendConversation(project, A, { type: "user", id: "u-3", text: "three" });
+	assert.deepEqual(store.readConversation(project, A).map((e) => e.id), ["u-1", "u-3"]);
+	// A line that parses but isn't a chat event is skipped too.
+	writeFileSync(path, `${readFileSync(path, "utf8")}[1,2]\n{"type":"delta","id":"a","text":"x"}\nnull\n`);
+	assert.deepEqual(store.readConversation(project, A).map((e) => e.id), ["u-1", "u-3"]);
+});
+
+test("a log stops at MAX_CONVERSATION_BYTES with a StoreError, and nothing is written", (t) => {
+	const { project, store, dir } = setup(t);
+	store.appendConversation(project, A, { type: "user", id: "u-1", text: "one" });
+	const path = join(dir, "conversations", `${A}.jsonl`);
+	const before = readFileSync(path, "utf8");
+	// Grow the file to just under the cap without writing 64 MiB of real events.
+	writeFileSync(path, `${before}${"x".repeat(MAX_CONVERSATION_BYTES - Buffer.byteLength(before) - 10)}\n`);
+	const size = statSync(path).size;
+	assert.throws(() => store.appendConversation(project, A, { type: "user", id: "u-2", text: "this line doesn't fit" }), /log is full/);
+	assert.equal(statSync(path).size, size);
+});
+
+test("importConversation writes a whole log only when none exists, keeps the newest events under the cap, and never overwrites", (t) => {
+	const { project, store, dir } = setup(t);
+	const history = [{ type: "user", id: "u-1", text: "old question" }, { type: "delta", id: "a-1", text: "dropped" }, { type: "text", id: "a-1", text: "old answer" }] as never[];
+	assert.equal(store.importConversation(project, A, history), true);
+	assert.deepEqual(store.readConversation(project, A).map((e) => e.id), ["u-1", "a-1"]);
+	assert.equal(mode(join(dir, "conversations", `${A}.jsonl`)), 0o600);
+	// Once a log exists, an import changes nothing.
+	assert.equal(store.importConversation(project, A, [{ type: "user", id: "u-9", text: "again" }] as never[]), false);
+	store.appendConversation(project, B, { type: "user", id: "u-1", text: "live" });
+	assert.equal(store.importConversation(project, B, history), false);
+	assert.deepEqual(store.readConversation(project, B).map(textOf), ["live"]);
+	// An empty history still writes an empty log, so it isn't imported again.
+	assert.equal(store.importConversation(project, C, []), true);
+	assert.equal(store.hasConversation(project, C), true);
+	assert.deepEqual(readdirSync(join(dir, "conversations")).filter((f) => f.endsWith(".tmp")), []);
+});
+
+test("relink carries a moved project's conversation logs, and keeps this project's own log for a shared thread", (t) => {
+	const { base, root, store } = setup(t);
+	const old = join(base, "work", "old");
+	const fresh = join(base, "work", "new");
+	mkdirSync(old, { recursive: true });
+	mkdirSync(fresh, { recursive: true });
+	store.upsertThread(old, thread(A));
+	store.appendConversation(old, A, { type: "user", id: "u-1", text: "from the old folder" });
+	store.appendConversation(old, B, { type: "user", id: "u-1", text: "old B" });
+	store.appendConversation(fresh, B, { type: "user", id: "u-1", text: "new B" });
+	writeFileSync(join(root, projectKey(old), "conversations", "stray.txt"), "not a log");
+	rmSync(old, { recursive: true });
+	store.relink(projectKey(old), fresh);
+	assert.deepEqual(store.readConversation(fresh, A).map(textOf), ["from the old folder"]);
+	assert.deepEqual(store.readConversation(fresh, B).map(textOf), ["new B"]);
+	assert.equal(mode(join(root, projectKey(fresh), "conversations", `${A}.jsonl`)), 0o600);
+	assert.equal(existsSync(join(root, projectKey(fresh), "conversations", "stray.txt")), false);
+	assert.equal(existsSync(join(root, projectKey(old))), false);
+});
+
+test("model lists: setModels keeps each agent's last list in models.json; a bad list is refused and nothing changes", (t) => {
+	const { root, store } = setup(t);
+	assert.deepEqual(store.models(), {});
+	const claude = [{ id: "opus", label: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] }, { id: "claude-haiku-4-5-20251001", label: "Haiku 4.5", efforts: [] }];
+	store.setModels("claude", claude);
+	store.setModels("codex", [{ id: "gpt-6.2-sol", label: "GPT-6.2-Sol", efforts: ["low", "ultra"] }]);
+	assert.deepEqual(store.models(), { claude: { list: claude, at: "2026-12-10T12:00:00.000Z" }, codex: { list: [{ id: "gpt-6.2-sol", label: "GPT-6.2-Sol", efforts: ["low", "ultra"] }], at: "2026-12-10T12:00:00.000Z" } });
+	const path = join(root, "models.json");
+	assert.equal(mode(path), 0o600);
+	const saved = readFileSync(path, "utf8");
+	const model = (extra: object) => [{ id: "m", label: "M", efforts: [], ...extra }];
+	const bad: unknown[] = [
+		"opus", null, Array.from({ length: 65 }, (_, i) => ({ id: `m${i}`, label: "M", efforts: [] })),
+		model({ id: "a b" }), model({ id: "x".repeat(129) }), model({ label: "" }), model({ label: "x".repeat(81) }), model({ label: "a\nb" }),
+		model({ efforts: ["low", "low"] }), model({ efforts: ["a/b"] }), model({ efforts: Array.from({ length: 9 }, (_, i) => `e${i}`) }),
+		model({ extra: 1 }), [...model({}), ...model({})],
+	];
+	for (const list of bad) assert.throws(() => store.setModels("claude", list as never), /model list isn't one Lokkit keeps/, JSON.stringify(list)?.slice(0, 80));
+	assert.throws(() => store.setModels("gemini" as never, claude), StoreError);
+	assert.equal(readFileSync(path, "utf8"), saved);
+	// A damaged file reads as no lists; the next report replaces it.
+	writeFileSync(path, "{broken");
+	assert.deepEqual(store.models(), {});
+	writeFileSync(path, JSON.stringify({ version: 1, claude: { list: model({ id: "a b" }), at: "x" }, codex: { list: claude, at: "y" } }));
+	assert.deepEqual(store.models(), { codex: { list: claude, at: "y" } });
+});
+
+test("timed: appending one event to a 10 MiB log takes under 5 ms; reading a 5 MiB log under 500 ms", (t) => {
+	const { project, store, dir } = setup(t);
+	store.appendConversation(project, A, { type: "user", id: "u-0", text: "start" });
+	const path = join(dir, "conversations", `${A}.jsonl`);
+	const line = `${JSON.stringify({ type: "text", id: "a-1", text: "x".repeat(900) })}\n`;
+	writeFileSync(path, line.repeat(Math.ceil((5 * 1024 * 1024) / line.length)));
+	let started = performance.now();
+	const events = store.readConversation(project, A);
+	const read = performance.now() - started;
+	assert.ok(events.length > 5000);
+	assert.ok(read < 500, `reading took ${read.toFixed(1)} ms`);
+
+	writeFileSync(path, line.repeat(Math.ceil((10 * 1024 * 1024) / line.length)));
+	const times: number[] = [];
+	for (let i = 0; i < 20; i++) {
+		started = performance.now();
+		store.appendConversation(project, A, { type: "text", id: `a-${i}`, text: "a reply of ordinary length" });
+		times.push(performance.now() - started);
+	}
+	times.sort((a, b) => a - b);
+	assert.ok(times[10]! < 5, `the median append took ${times[10]!.toFixed(2)} ms`);
 });

@@ -1,12 +1,13 @@
 import type { Cli, Mode } from "../main/policy.ts";
 
 export const CLI_LABELS: Record<Cli, string> = { claude: "Claude Code", codex: "Codex" };
-export const MODE_LABELS: Record<Mode, string> = { discuss: "Discuss", plan: "Plan", build: "Build" };
+export const MODE_LABELS: Record<Mode, string> = { discuss: "Discuss", plan: "Plan", build: "Build", code: "Code" };
 /** What a session in each mode may change, as its panel header says it: Lokkit tells it, the sandbox doesn't enforce it (ADR-0022). */
 export const MODE_LIMITS: Record<Mode, string> = {
 	discuss: "full access: told not to change the project",
 	plan: "full access: told not to change the project",
 	build: "full access: told to stay in its worktree",
+	code: "full access: changes your checkout; you commit",
 };
 
 /** A Build thread's progress and state, from the project's state. */
