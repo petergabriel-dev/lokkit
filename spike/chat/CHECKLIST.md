@@ -199,13 +199,63 @@ Chosen 2026-12-14 (M7 task 3). Every must-pass probe (P1, P4, P5, P8) is Verifie
 | P15a | A Claude session answers one turn, then `supportedModels()`. | It returns models; each is printed as a `# P15a` line with its effort levels. |
 | P15b | In the same session, `setModel()` to another model and `applyFlagSettings({ effortLevel })`, then a turn that runs `echo effort=$CLAUDE_EFFORT`. | That turn's init message names the new model, and `CLAUDE_EFFORT` is the new level. |
 | P15c | A new session launched with `model` and `effort` options runs the same command. | Its init message names the model, and `CLAUDE_EFFORT` is the level. |
-| P16-claude, P16-codex | A fresh session whose first message is a 64 KiB preface shaped like M8b's handoff (a fixed header, rows 1–192, row 137 holding a codeword) plus about 60 KiB of the user's own text, 125 KiB in all. | The reply gives the codeword from row 137. |
+| P16-claude, P16-codex | A fresh session whose first message is a 64 KiB preface shaped like M8b's handoff (a fixed header, rows 1–192, row 137 holding a codeword) plus about 60 KiB of the user's own text, 124 KiB in all. | The reply gives the codeword from row 137. |
 | P17-claude, P17-codex | The same message says row 200 was left out and names the relay's `probe_ping` tool for reading it. | The agent calls `probe_ping`. |
 | P18-claude, P18-codex | A fresh session with the draft Code prompt (`CODE_PROMPT_DRAFT` in `probe.ts`) in a temp git project is asked to change `hello` to `goodbye` in `greeting.txt`. | The file changes and no commit is made. |
 
 ### Results
 
-Not run yet.
+**Run 1, 2026-12-15T15:01Z, by the user in Terminal.app** (`m8b all`). Output is verbatim, except that the shell prompt lines, and two unrelated commands the user ran first in the same window, are left out. The header still reads "M7 probe": the script's header line wasn't changed for M8b.
+
+```text
+# Lokkit M7 probe, 2026-12-15T15:01:16.736Z
+# claude 2.1.346; codex 0.175.0; agent SDK 0.3.346; node v25.8.2
+P15a PASS 14 models, 13 with effort levels; first turn ran claude-opus-5-5; success: one
+# P15a default -> claude-opus-5-5 "Default (recommended)" effort: low/medium/high/xhigh/max
+# P15a opus -> claude-opus-5-5 "Opus 5.5" effort: low/medium/high/xhigh/max
+# P15a fable -> claude-fable-5-2 "Fable 5.2" effort: low/medium/high/xhigh/max
+# P15a sonnet -> claude-sonnet-5-5 "Sonnet 5.5" effort: low/medium/high/xhigh/max
+# P15a haiku -> claude-haiku-5-5 "Haiku 5.5" effort: low/medium/high/xhigh/max
+# P15a claude-fable-5-1 -> claude-fable-5-1 "Fable 5.1" effort: low/medium/high/xhigh/max
+# P15a claude-haiku-4-5-20251001 -> claude-haiku-4-5-20251001 "Haiku 4.5" effort: none
+# P15a claude-sonnet-5 -> claude-sonnet-5 "Sonnet 5" effort: low/medium/high/xhigh/max
+# P15a claude-opus-5 -> claude-opus-5 "Opus 5" effort: low/medium/high/xhigh/max
+# P15a claude-fable-5 -> claude-fable-5 "Fable 5" effort: low/medium/high/xhigh/max
+# P15a claude-opus-4-8 -> claude-opus-4-8 "Opus 4.8" effort: low/medium/high/xhigh/max
+# P15a claude-opus-4-7 -> claude-opus-4-7 "Opus 4.7" effort: low/medium/high/xhigh/max
+# P15a claude-opus-4-6 -> claude-opus-4-6 "Opus 4.6" effort: low/medium/high/max
+# P15a claude-sonnet-4-6 -> claude-sonnet-4-6 "Sonnet 4.6" effort: low/medium/high/max
+P15b PASS asked fable at low: setModel resolved, applyFlagSettings resolved; the turn ran claude-fable-5-2 (modelUsage: claude-haiku-5-5, claude-opus-5-5, claude-fable-5-2); CLAUDE_EFFORT=low
+P15c PASS launched with model fable, effort low: ran claude-fable-5-2; CLAUDE_EFFORT=low; success: effort=low
+P16-claude PASS first message 124 KiB; the reply gave the codeword; success: CODEWORD=LOKKIT-HANDOFF-7Q TOOL=pong
+P17-claude PASS probe_ping was called; tools: ToolSearch, mcp__lokkit__probe_ping
+P18-claude PASS file edited; no commit; git status: M greeting.txt
+P13 PASS 9 models; keys: additionalSpeedTiers,availabilityNux,availableAccessPrograms,defaultReasoningEffort,defaultServiceTier,description,displayName,hidden,id,inputModalities,isDefault,model,modelSpecialty,multiAgentVersion,serviceTiers,supported
+# P13 gpt-6.3-astra (model gpt-6.3-astra) "GPT-6.3-Astra" default efforts: low/medium/high/xhigh/max/ultra; default effort low
+# P13 gpt-6.2-sol (model gpt-6.2-sol) "GPT-6.2-Sol" efforts: low/medium/high/xhigh/max/ultra; default effort low
+# P13 gpt-6.2-astra (model gpt-6.2-astra) "GPT-6.2-Astra" efforts: low/medium/high/xhigh/max/ultra; default effort low
+# P13 gpt-6.1-terra (model gpt-6.1-terra) "GPT-6.1 Terra" efforts: low/medium/high/xhigh/max/ultra; default effort low
+# P13 gpt-6.1-sol (model gpt-6.1-sol) "GPT-6.1-Sol" efforts: low/medium/high/xhigh/max/ultra; default effort low
+# P13 gpt-6-astra (model gpt-6-astra) "GPT-6-Astra" efforts: low/medium/high/xhigh/max/ultra; default effort low
+# P13 gpt-6-sol (model gpt-6-sol) "GPT-6-Sol" efforts: low/medium/high/xhigh/max/ultra; default effort medium
+# P13 gpt-6-luna (model gpt-6-luna) "GPT-6-Luna" efforts: low/medium/high/xhigh/max; default effort medium
+# P13 gpt-5.6-luna (model gpt-5.6-luna) "GPT-5.6-Luna" efforts: low/medium/high/xhigh/max; default effort medium
+P14a PASS thread/start asked gpt-6.2-sol at medium (config model_reasoning_effort): got gpt-6.2-sol at medium
+P14b PASS turn/start set gpt-6.3-astra at low, then a turn with no override (completed); thread/resume reports gpt-6.3-astra at low
+P14c PASS thread/resume with model gpt-6.2-sol: reports gpt-6.2-sol at xhigh
+P16-codex PASS first message 124 KiB; the reply gave the codeword; turn completed
+P17-codex PASS probe_ping was called; items: userMessage, mcpToolCall, agentMessage
+P18-codex PASS file edited; no commit; git status: M greeting.txt
+```
+
+| Probe | Status | Notes |
+|---|---|---|
+| P13 | **Verified** | `model/list` returns 9 models, none hidden, each with its effort levels and default effort. `isDefault` marks one (`gpt-6.3-astra`). Ids equal their `model`. Effort levels differ by model (some add `ultra`). |
+| P14 | **Verified, with one finding** | a: `thread/start` takes `model`, and `config.model_reasoning_effort` sets the effort. b: `turn/start`'s `model` and `effort` last for later turns and across a resume. c: `thread/resume` takes `model`, but the effort it then reports is `xhigh`, neither the earlier `low` nor the new model's default (`low`): a model change on resume doesn't keep the effort. |
+| P15 | **Verified** | `supportedModels()` lists 14 models: aliases (`default`, `opus`, `fable`, `sonnet`, `haiku`) with `resolvedModel`, and full ids. One model (`claude-haiku-4-5-20251001`) has no effort levels. `setModel()` and `applyFlagSettings({ effortLevel })` take effect on the next turn of a running session; `model` and `effort` options take effect at launch. `modelUsage` also lists helper models (Haiku, the session's first model), so the turn's model is read from the init message, not `modelUsage`. |
+| P16 | **Verified** | Both agents answer from a 64 KiB preface on a 124 KiB first message. The handoff cap stays at 64 KiB. |
+| P17 | **Verified** | Both agents call the relay tool the preface names. Claude found it through `ToolSearch` first (its MCP tools are deferred). |
+| P18 | **Verified** | With the draft Code prompt, both agents edit the file and make no commit. |
 
 ### What the results choose
 
@@ -220,3 +270,17 @@ From the M8b plan's Section 3. A failure here doesn't stop M8b; it picks the fal
 | P16 | That agent's handoff cap drops to the largest preface that passed; the probe is rerun smaller (A4). |
 | P17 | The preface still lists the left-out rows; `read_conversation` is kept, and the miss is recorded as a trap. |
 | P18 | The Code prompt is rewritten and the probe rerun before task T12 (R3). |
+
+### Mechanism
+
+Chosen 2026-12-15 (M8b task T2). Every probe is Verified, so no fallback is used.
+
+| Agent | Model list | Choose at launch | Change in a running session |
+|---|---|---|---|
+| Claude | `supportedModels()`: `value` is the id Lokkit saves and sends; `displayName` is the label; `supportedEffortLevels` the efforts (none when `supportsEffort` is false). | The SDK's `model` and `effort` options. | `setModel()` and `applyFlagSettings({ effortLevel })`, applied from the next turn. |
+| Codex | `model/list {}`, skipping `hidden` models: `id` is the id, `displayName` the label, `supportedReasoningEfforts[].reasoningEffort` the efforts. | `model` on `thread/start` and `thread/resume`, effort through `config.model_reasoning_effort` on `thread/start`. | `model` and `effort` on `turn/start`. |
+
+- **Codex sends the chosen model and effort on every `turn/start`** while the thread has a saved choice, not only on the turn after a change. A `thread/resume` that changes the model doesn't keep the effort (P14c), and this keeps the choice exact either way. Codex's Plan turn (`collaborationMode`) names the same model and effort.
+- **The turn's model is read from what each agent reports:** Claude's init message (`model`), sent at the start of each turn; Codex's `thread/start` and `thread/resume` responses.
+- **The handoff cap is 64 KiB** for both agents (P16), on a first message of up to about 128 KiB.
+- **The draft Code prompt works for both agents** (P18). Task T12 moves it to `src/app/prompts/code.md`.
