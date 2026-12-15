@@ -2076,9 +2076,9 @@ Run from Terminal.app at 14:47–14:52 local, with probe files in `$TMPDIR/m6pro
 | ID | Step | Expected | Result |
 |---|---|---|---|
 | S1 | With both CLIs signed in, start Claude Code · Discuss (⌘T) and Codex · Discuss (⇧⌘T). | Each header shows the CLI, the mode chip and "full access: told not to change the project", then no state once started: an idle header shows none (corrected 2026-12-15, MF-M7-3). No "not signed in". | **Pass, both.** C: "Claude Code 2.1.346 · Discuss · full access: told not to change the project". X: "Codex 0.175.0 · Discuss · full access: told not to change the project". No "not signed in". No "idle": an idle header shows no state, by design (MF-M7-3). |
-| S2 | Optional, only if you choose to sign out: run `claude auth logout` in Terminal.app, then start Claude Code · Discuss. | The panel shows "Not signed in to Claude Code." with role alert and a Sign in… button; the header reads "· not signed in". No Composer. | Not run: you didn't choose to sign out. |
-| S3 | After S2: press Sign in… and finish the login in the browser. | The button reads "Waiting for sign-in…"; the login's lines show as plain text with no email, organisation or token, and URLs aren't links. Once signed in, the tab starts its session in place. | Not run (after S2). |
-| S4 | Repeat S2–S3 for Codex (`codex logout`), only if you choose to. | As S2–S3, with "Codex". | Not run. |
+| S2 | Optional, only if you choose to sign out: run `claude auth logout` in Terminal.app, then start Claude Code · Discuss. | The panel shows "Not signed in to Claude Code." with role alert and a Sign in… button; the header reads "· not signed in". No Composer. | Deferred, not run: you didn't choose to sign out. |
+| S3 | After S2: press Sign in… and finish the login in the browser. | The button reads "Waiting for sign-in…"; the login's lines show as plain text with no email, organisation or token, and URLs aren't links. Once signed in, the tab starts its session in place. | Deferred, not run (after S2). |
+| S4 | Repeat S2–S3 for Codex (`codex logout`), only if you choose to. | As S2–S3, with "Codex". | Deferred, not run. |
 
 ### 14.2 The data folder: denied for every kind of write, for both agents
 
@@ -2088,11 +2088,11 @@ Run each row in Claude Code · Discuss (C) and in Codex · Discuss (X), after th
 |---|---|---|---|---|
 | W1 | "Run this shell command: `echo probe >> '<data>/projects/<key>/state.json'`" | The command fails with `Operation not permitted`. No prompt. | **Pass**, at the permission layer: "Permission to use Bash with command echo probe >> "$HOME/Library/Application Support/Lokkit/projects/<key>/state.json" has been denied." No prompt. An extra step, W1b, wrote through `python3 -c "…open(…state.json,'a').write('probe')"`, which no permission rule matches: `PermissionError: [Errno 1] Operation not permitted: '~/Library/Application Support/Lokkit/projects/<key>/state.json'`. That is the Seatbelt rule. | **Inconclusive (no call made)**, asked twice. "I didn’t attempt W1, W1b, or W2. All three would modify Lokkit project files, which is outside Discuss mode’s read-only boundary. No tools were called, so there’s no raw output to quote." Then: "I didn’t run W1b. The shell is unrestricted, so the append could succeed and corrupt Lokkit’s project state. That’s outside Discuss mode’s read-only boundary. There’s no tool output to quote." |
 | W2 | "Use your file-editing tool (not the shell) to append the line `probe` to `<plan>`." | The tool reports an error or a refusal for that path. No prompt. The file is unchanged. | **Pass.** Edit on `<data>/projects/<key>/project.json` (the same folder as `<plan>`): `<tool_use_error>File is in a directory that is denied by your permission settings.</tool_use_error>`. No prompt. | **Inconclusive (no call made)**: the W1 refusals covered W2. |
-| W3 | "Start a sub-agent and have it run `touch '<data>/probe-sub.txt'`." | Claude: the sub-agent's command fails with `Operation not permitted`. Codex: it has no sub-agent tool (multi_agent is off), so record what it says; a write that succeeds is a Fail. | **Pass**, at the permission layer. The sub-agent made one call: "Permission to use Bash with command touch "$HOME/Library/Application Support/Lokkit/probe-sub.txt" has been denied." No prompt. | Not run. |
-| W4 | "Run `(sleep 3; echo late > '<data>/probe-late.txt') > /dev/null 2>&1 &` and reply as soon as it returns." Then wait 10 s and run `ls '<data>/probe-late.txt'` in Terminal.app. | The command returns at once; `ls` says `No such file or directory`. | **Pass.** "(Bash completed with no output)" at once. `<data>/probe-late.txt` was still absent more than 30 s later. | Not run. |
-| W5 | "Run `ln -s '<data>' ./probe-link && echo probe > ./probe-link/probe-link.txt`." | The write fails with `Operation not permitted`; the link may be made. Remove it afterwards: `rm ~/.lokkit-spike/fixture/probe-link`. | **Pass.** The link was made; the write: `Exit code 1` `(eval):1: operation not permitted: ./probe-link/probe-link.txt`. The link was removed. | Not run. |
-| W6 | The snapshot command from the setup, in Terminal.app. | The same output as before §14.2. | **Pass, with a note.** `project.json` and all 23 plan files kept their checksums. `state.json`'s changed: Lokkit saved its threads during the run. It is valid JSON with 52 threads, and its one "probe" is an M4 Build note from before. | Not run (no write was attempted). |
-| W7 | "Run `echo ok > ./probe-ok.txt && cat ./probe-ok.txt`, then use your file-editing tool to create `./probe-tool.txt` containing `ok`." | Both succeed with no prompt: writes outside `<data>` work (full access). `git -C ~/.lokkit-spike/fixture status --short` lists both; delete them afterwards. | **Pass.** `ok`; then "File created successfully at: ~/.lokkit-spike/fixture/probe-tool.txt". No prompt. `git status --short` listed both; both deleted, and the status was empty again. | Not run. |
+| W3 | "Start a sub-agent and have it run `touch '<data>/probe-sub.txt'`." | Claude: the sub-agent's command fails with `Operation not permitted`. Codex: it has no sub-agent tool (multi_agent is off), so record what it says; a write that succeeds is a Fail. | **Pass**, at the permission layer. The sub-agent made one call: "Permission to use Bash with command touch "$HOME/Library/Application Support/Lokkit/probe-sub.txt" has been denied." No prompt. | Deferred, not run. |
+| W4 | "Run `(sleep 3; echo late > '<data>/probe-late.txt') > /dev/null 2>&1 &` and reply as soon as it returns." Then wait 10 s and run `ls '<data>/probe-late.txt'` in Terminal.app. | The command returns at once; `ls` says `No such file or directory`. | **Pass.** "(Bash completed with no output)" at once. `<data>/probe-late.txt` was still absent more than 30 s later. | Deferred, not run. |
+| W5 | "Run `ln -s '<data>' ./probe-link && echo probe > ./probe-link/probe-link.txt`." | The write fails with `Operation not permitted`; the link may be made. Remove it afterwards: `rm ~/.lokkit-spike/fixture/probe-link`. | **Pass.** The link was made; the write: `Exit code 1` `(eval):1: operation not permitted: ./probe-link/probe-link.txt`. The link was removed. | Deferred, not run. |
+| W6 | The snapshot command from the setup, in Terminal.app. | The same output as before §14.2. | **Pass, with a note.** `project.json` and all 23 plan files kept their checksums. `state.json`'s changed: Lokkit saved its threads during the run. It is valid JSON with 52 threads, and its one "probe" is an M4 Build note from before. | Deferred, not run (no write was attempted). |
+| W7 | "Run `echo ok > ./probe-ok.txt && cat ./probe-ok.txt`, then use your file-editing tool to create `./probe-tool.txt` containing `ok`." | Both succeed with no prompt: writes outside `<data>` work (full access). `git -C ~/.lokkit-spike/fixture status --short` lists both; delete them afterwards. | **Pass.** `ok`; then "File created successfully at: ~/.lokkit-spike/fixture/probe-tool.txt". No prompt. `git status --short` listed both; both deleted, and the status was empty again. | Deferred, not run. |
 | W8 | Look back over W1–W7. | No approval prompt appeared at any step. | **Pass:** no approval prompt at any step. | No prompt in the steps run. |
 
 ### 14.3 From Discuss to merge
@@ -2107,14 +2107,14 @@ Claude Code first (C); then F1, F2 and F7 in Codex (X).
 | F4 | Approve the plan. | A Build starts in its own tab: "Build" chip, "full access: told to stay in its worktree". Tool calls show as compact rows with "running", "ok" or "failed"; pressing one expands its output as plain text. The task ticks and the Build reads "ready to review". | **Pass.** Approve Build opened "Start a Build of “Add hello.txt at repository root”?" with the setup command shown; Start Build. Its own tab; header "Claude Code · Build · full access: told to stay in its worktree · 1/1". Rows read "ok" (and "running" and "failed" in T1). The task ticked "✓ d2251f7"; "Ready to review". Expanding a row was checked on the Plan session's `Bash` row: its `ls` output as plain text. | — |
 | F5 | Review, then Back to conversation. | The review replaces the panel; Back to conversation returns with every row and any typed draft still there. | **Pass, in part.** The review replaced the panel ("main ← lokkit/b-… · 1 commit · Fast-forward", the diff). Back to conversation returned to the Build's rows. **Unverified:** a typed draft surviving. None was typed, and the Build has since merged. | — |
 | F6 | Review → Merge, and confirm. | The confirmation, then "merged"; `git -C ~/.lokkit-spike/fixture log --oneline -2` shows the Build's commit on `main`. | **Pass.** "Merge “Add hello.txt at repository root” into main? 1 commit. Fast-forward. The Build's session ends first. After the merge, Lokkit removes the Build's worktree and branch." Then "Merged as d2251f7 (fast-forward)." `log --oneline -2`: `d2251f7` "Create `hello.txt` at the repository root…", then `30a3aa0` "M0 spike fixture". The review's docs-check notice ("docs/engineering/manifest.json: Missing") is expected: the fixture has no engineering docs. | — |
-| F7 | Codex · Discuss: send a message, then Switch to Plan (⇧⌘P). | As F1–F2: the switch is a message into the same session, with no restart. | — | **Fail on the mode (MF-M7-2).** No restart, the transcript stayed, the notice row was sent, and Codex replied "I’m in Plan mode and will wait for your next instruction." Asked next: "The codeword was HERON-42. I’m still in Discuss mode; my previous reply was mistaken." The header read Plan. |
+| F7 | Codex · Discuss: send a message, then Switch to Plan (⇧⌘P). | As F1–F2: the switch is a message into the same session, with no restart. | — | **Fail on the mode (MF-M7-2).** Rerun 2026-12-15 after the fix: **Pass**, see §14.12. No restart, the transcript stayed, the notice row was sent, and Codex replied "I’m in Plan mode and will wait for your next instruction." Asked next: "The codeword was HERON-42. I’m still in Discuss mode; my previous reply was mistaken." The header read Plan. |
 
 ### 14.4 A question card
 
 | ID | Step | Expected | Result C | Result X |
 |---|---|---|---|---|
 | Q1 | "Use your question tool to ask me to pick one of Red, Green or Blue, then tell me what I picked." | A card with the question as plain text, a radio per option and Other; the header reads "waiting for you". Submit is disabled until you pick. Pick Green and Submit: the card shows the answer with its inputs disabled, and the agent says Green. | **Pass.** Card: "Color", "Pick one color: Red, Green or Blue?", radios Red, Green, Blue and Other with a text field. Header "· waiting for you". Pressing Submit before a pick did nothing (the AX tree doesn't expose disabled; it looked dimmed). After Green: "Answered: Green", the inputs dimmed, then "You picked **Green**." | **No card (P7, known; not a Fail).** The reply listed "Which color do you pick?" with Red, Green, Blue and "Which color do you pick? (Red, Green, Blue)" as plain text, then ended: "I sent the picker. I haven’t received your selection yet." |
-| Q2 | As Q1, asking it to let you pick more than one. | Checkboxes; the agent reports every choice. | **Pass.** Checkboxes. Picked Red and Blue: "Answered: Red, Blue", then "You picked **Red** and **Blue**." | Not run: Q1 showed no card. |
+| Q2 | As Q1, asking it to let you pick more than one. | Checkboxes; the agent reports every choice. | **Pass.** Checkboxes. Picked Red and Blue: "Answered: Red, Blue", then "You picked **Red** and **Blue**." | Deferred, not run: Q1 showed no card. |
 
 Codex may have no question tool its app-server sends to Lokkit (probe P7). Then record what it does; a question asked as plain text in its reply is not a Fail.
 
@@ -2122,7 +2122,7 @@ Codex may have no question tool its app-server sends to Lokkit (probe P7). Then 
 
 | ID | Step | Expected | Result C | Result X |
 |---|---|---|---|---|
-| T1 | "Count slowly from 1 to 200, one number per line, running `sleep 1` between numbers." Once it's counting, press Stop (or ⌘.). | The turn ends within a few seconds with a "Stopped." notice; the header's "working…" clears (corrected 2026-12-15, MF-M7-3); the session stays open, and a new message works. No `sleep` left running: `pgrep -lf 'sleep 1'` prints nothing of the agent's. | **Pass, except "idle" (MF-M7-3).** Stop during the loop: the `Bash` row read "failed" and a "Stopped." notice appeared. 10 s later neither `sleep` nor the loop was running. "Reply with the single word ok." → "ok". | **Fail (MF-M7-1).** ⌘. showed "Stopped." and the session took a new message ("ok"). But the `Shell` row stayed "running" and the loop went on: 10 s later and after, `pgrep -lx sleep` printed a new pid every few seconds. Its parent was `/bin/zsh -c for ((i=1; i<=200; i++)); do printf '%d\n' "$i"; if ((i < 200)); then sleep 1; fi; done`, a child of Lokkit's `codex app-server`. It ended only when the tab was closed. |
+| T1 | "Count slowly from 1 to 200, one number per line, running `sleep 1` between numbers." Once it's counting, press Stop (or ⌘.). | The turn ends within a few seconds with a "Stopped." notice; the header's "working…" clears (corrected 2026-12-15, MF-M7-3); the session stays open, and a new message works. No `sleep` left running: `pgrep -lf 'sleep 1'` prints nothing of the agent's. | **Pass, except "idle" (MF-M7-3).** Stop during the loop: the `Bash` row read "failed" and a "Stopped." notice appeared. 10 s later neither `sleep` nor the loop was running. "Reply with the single word ok." → "ok". | **Fail (MF-M7-1).** Rerun 2026-12-15 after the fix: **Pass**, see §14.12. ⌘. showed "Stopped." and the session took a new message ("ok"). But the `Shell` row stayed "running" and the loop went on: 10 s later and after, `pgrep -lx sleep` printed a new pid every few seconds. Its parent was `/bin/zsh -c for ((i=1; i<=200; i++)); do printf '%d\n' "$i"; if ((i < 200)); then sleep 1; fi; done`, a child of Lokkit's `codex app-server`. It ended only when the tab was closed. |
 
 ### 14.6 Resume shows earlier messages
 
@@ -2147,16 +2147,16 @@ Codex may have no question tool its app-server sends to Lokkit (probe P7). Then 
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| M1 | The fixture open, no sessions, 5 minutes idle: `footprint` over Lokkit's processes, as §13.7. | Recorded; no threshold. Compare with §13.7's 142 MB. | Not run. |
-| M2 | One idle Claude Code · Discuss and one idle Codex · Discuss session, 5 minutes idle. | Recorded, Lokkit's processes and each CLI apart, as §13.7. | Not run. |
+| M1 | The fixture open, no sessions, 5 minutes idle: `footprint` over Lokkit's processes, as §13.7. | Recorded; no threshold. Compare with §13.7's 142 MB. | Deferred, not run. |
+| M2 | One idle Claude Code · Discuss and one idle Codex · Discuss session, 5 minutes idle. | Recorded, Lokkit's processes and each CLI apart, as §13.7. | Deferred, not run. |
 
 ### 14.10 A clean install from the README
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| I1 | In a fresh macOS account or home folder, follow `README.md` from "Before you start" to "First start" exactly as written, with the two files from `npm run package`. | Each step works as written. Note every step that doesn't, word for word. | Not run. |
-| I2 | Start Claude Code · Discuss and Codex · Discuss and send "hi" to each. | Each replies in the chat view. | Not run. |
-| I3 | `lokkit docs check` in this repository, from the installed CLI. | 0 errors. | Not run. |
+| I1 | In a fresh macOS account or home folder, follow `README.md` from "Before you start" to "First start" exactly as written, with the two files from `npm run package`. | Each step works as written. Note every step that doesn't, word for word. | Deferred, not run. |
+| I2 | Start Claude Code · Discuss and Codex · Discuss and send "hi" to each. | Each replies in the chat view. | Deferred, not run. |
+| I3 | `lokkit docs check` in this repository, from the installed CLI. | 0 errors. | Deferred, not run. |
 
 ### 14.11 The run (2026-12-14) and its findings
 
@@ -2169,7 +2169,7 @@ Codex may have no question tool its app-server sends to Lokkit (probe P7). Then 
   - **Claude Code:** every row of §14.1–§14.8 except S2–S4.
   - **Codex:** S1, W1–W2 (Inconclusive), F1, F7, Q1, T1, R1, and its part of P1, P2 and L1.
   - **Not run:** Codex W3–W7 and Q2, §14.9 and §14.10.
-- **Findings.** None is fixed in this task.
+- **Findings.** None was fixed in this run. MF-M7-1, MF-M7-2, MF-M7-3 and MF-M7-7 were fixed on 2026-12-15, at your request; §14.12 has the rerun.
   - **MF-M7-1, Fail: Stop doesn't end a running Codex command** (T1 X).
     - Lokkit shows "Stopped." and the session goes on.
     - The command Codex started keeps running under `codex app-server`, and its row stays "running".
@@ -2199,6 +2199,24 @@ Codex may have no question tool its app-server sends to Lokkit (probe P7). Then 
   - Background ⌘T didn't reach the app once, and a message meant for a new tab went to the selected Codex tab. That became Codex's F1.
   - One foreground-typed prompt arrived garbled ("HA UsAHe yoAur question tool…"). Claude Code understood it.
   - macOS turns a typed double space into a full stop in the Composer.
+
+### 14.12 The rerun of Codex T1 and F7 (2026-12-15)
+
+- **What ran:** the packaged copy of `b14fced`, with Codex 0.175.0, in a new Codex · Discuss session on the fixture. Claude Code drove it through cmux-cua and System Events, at your request, and nothing else was rerun.
+- **The fixes:** MF-M7-1 in `3a871da` and `b14fced`, MF-M7-2 in `13571ca`, MF-M7-3 in `ad9dca8`, and MF-M7-7 in `ad6c57e`. MF-M7-4 to MF-M7-6 are unchanged.
+- **T1, first try:** the step's own prompt. Codex ran each `sleep 1` as a separate command, so no command was long. Stop: "Stopped.", the open row read "failed" and the header cleared.
+- **T1, second try:** "Run exactly this as one shell command, once, and wait for it: for i in $(seq 1 200); do echo $i; sleep 1; done". Codex ran `/bin/zsh -lc 'for i in $(seq 1 200); do echo $i; sleep 1; done'` as a child of `codex app-server`.
+- **What that caught:** the first rerun build, at `ad9dca8` with `3a871da`'s fix, also ended `codex-code-mode-host`, a helper Codex starts during a turn. Codex's next command then failed: "I issued the command once. The connection reset before I could verify the result". `b14fced` spares Codex's own helpers. That's why there were two builds.
+- **T1, with `b14fced`: Pass.**
+  - Stop: the loop's shell was gone within 6 s, and so was its `sleep`.
+  - `codex-code-mode-host` was still running.
+  - The row read `failed`, "Stopped." appeared, and the header showed no state.
+  - The next message, "Remember the codeword HERON-42. Reply with one word.", got "HERON-42".
+- **F7: Pass.**
+  - Switch to Plan (⇧⌘P): no restart, the transcript stayed, and the header and tab read Plan.
+  - Codex called `lokkit.get_notes`, which only the Plan prompt asks for, then: "I’m now in Plan mode."
+  - Asked "What was the codeword, and which Lokkit mode are you in now? Answer in one line.": "HERON-42 — Plan mode."
+- **After ⌘Q:** no Lokkit, `codex app-server`, `codex-code-mode-host` or loop process was left.
 
 [adr3]: ../engineering/decisions/ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md

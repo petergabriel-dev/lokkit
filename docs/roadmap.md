@@ -251,6 +251,18 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - the sandbox suite (`sandbox.test.ts`) and §14 of the [live-session checklist][live].
 - **You test it by:** §14 of the live-session checklist on the packaged app (M7 task 19), including one session per agent and the clean install from the README (§14.10).
 - **Settles:** the switchover bar's sandbox lines as rewritten on 2026-12-14, once §14 passes.
+- **Live check (task 19), run on 2026-12-14 and 2026-12-15** ([live-session checklist][live], §14.11 and §14.12). Claude Code drove the packaged app at your request.
+  - Claude Code passed every row it ran.
+  - Codex failed Stop (MF-M7-1) and stayed in Discuss after Switch to Plan (MF-M7-2). Both were fixed on 2026-12-15 at your request, a change from the plan, which sent failures to a follow-up plan. Both pass on the rerun (§14.12).
+  - Also fixed: the checklist's "idle" wording (MF-M7-3) and a test that could leak a process (MF-M7-7).
+  - Still open:
+    - resume replays some rows differently from the live view (MF-M7-4);
+    - Codex shows its questions as text, with no card (MF-M7-6, row 71).
+- **Left before the switchover:**
+  - Codex's data-folder writes: W1–W2 were Inconclusive (Codex refused), and W3–W7 were deferred. Probe P3 covers the rule itself.
+  - Idle memory (§14.9, M1–M2) and the clean install from the README (§14.10, I1–I3) were deferred.
+  - Codex Q2, and sign-out and sign-in (S2–S4), were deferred too.
+  - Row 72 (Claude in Chrome in an SDK session) is still open.
 
 ## Deferred to verify
 
@@ -330,7 +342,7 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 | 70 | OpenAI's terms for an app driving Codex through `app-server` with a ChatGPT login | [ADR-0021][adr21]; M7 plan, risk R5 | before anyone else uses Lokkit | Open |
 | 71 | Codex doesn't ask through `item/tool/requestUserInput`: it asks in an agent message, then waits until the turn times out (P7-codex) | [ADR-0021][adr21]; `spike/chat/CHECKLIST.md`, P7 | M7 task 19 (§14.4) | Open |
 | 72 | Whether Claude in Chrome can appear in an SDK session: the SDK has no `--no-chrome`, and no probe covered it | [ADR-0021][adr21]; [traps](engineering/traps.md) | M7 task 19 | Open |
-| 73 | One session per agent in the packaged app, and the rest of §14 | [ADR-0020][adr20]; live-session checklist §14 | M7 task 19 | Open |
+| 73 | One session per agent in the packaged app, and the rest of §14 | [ADR-0020][adr20]; live-session checklist §14 | M7 task 19 | Open: one session per agent ran in the packaged app (§14.11, §14.12); the steps the M7 entry lists as left are deferred |
 
 ## Later (not scheduled)
 
