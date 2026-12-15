@@ -546,6 +546,8 @@ test("closing a session also ends a descendant that left its process group", asy
 	const { id } = result.session;
 	const pid = Number((await waitFor(id, /PID (\d+)/))[1]);
 	const detached = Number((await waitFor(id, /DETACHED (\d+)/))[1]);
+	// A failed assertion below must not leave it running (MF-M7-7: one ran from 2026-12-10 to 12-14).
+	t.after(() => { if (alive(detached)) process.kill(detached, "SIGKILL"); });
 	assert.equal(alive(detached), true);
 	await sessions.close(1, id);
 	assert.equal(alive(pid), false);
