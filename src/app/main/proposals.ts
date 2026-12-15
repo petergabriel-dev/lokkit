@@ -129,6 +129,16 @@ export function proposalOptions(ctx: ProposalContext): string {
 
 // ── Checking a card ──
 
+/**
+ * Whether a card the server already checked still parses into one ProposalCard with no errors: the
+ * renderer's test before it draws one, so a card that can't be drawn shows its summary instead.
+ */
+export function proposalParses(ui: string): boolean {
+	if (typeof ui !== "string" || new TextEncoder().encode(ui).length > PROPOSAL_LIMITS.ui) return false;
+	const { root, meta } = serverLibrary().parser.parse(ui);
+	return root?.typeName === ROOT && !meta.incomplete && meta.unresolved.length === 0 && meta.errors.every((e) => e.severity === "warning");
+}
+
 export type ParsedProposal = { ok: true; reason: string; actions: ProposalAction[]; summary: string } | { ok: false; error: string };
 
 const fail = (error: string): ParsedProposal => ({ ok: false, error });

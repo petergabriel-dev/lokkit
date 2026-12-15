@@ -4,7 +4,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { AgentStatus, ChatQuestion, ChatRow, Mode } from "../main/policy.ts";
+import type { AgentStatus, ChatQuestion, ChatRow, Cli, Mode } from "../main/policy.ts";
+import type { ModelLists, ProposalAction } from "../main/proposals.ts";
+import { ProposalCard } from "./Proposal.tsx";
 
 // Links show their text and images their alt text: nothing in agent text can navigate or load.
 const MARKDOWN: Components = {
@@ -35,9 +37,21 @@ export interface TranscriptProps {
 	onAnswer(id: string, answers: Record<string, string>): void;
 	/** Why an answer was refused, by question id. */
 	questionErrors?: Readonly<Record<string, string>>;
+	/** M8c: proposal cards. Without onProposal, cards are records. */
+	cards?: ProposalProps;
 }
 
-export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionErrors = {} }: TranscriptProps) {
+/** What the Transcript needs to draw clickable proposal cards (M8c). */
+export interface ProposalProps {
+	cli: Cli;
+	lists: ModelLists;
+	/** The server's refusal of a card's last click, by card id. */
+	errors?: Readonly<Record<string, string>>;
+	onAction(cardId: string, action: ProposalAction): Promise<void> | void;
+	onDismiss(cardId: string): void;
+}
+
+export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionErrors = {}, cards }: TranscriptProps) {
 	const scroller = useRef<HTMLDivElement>(null);
 	const atBottom = useRef(true);
 	const [announcement, setAnnouncement] = useState("");
@@ -52,6 +66,15 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 		const text = ANNOUNCE[status];
 		if (text) setAnnouncement(text);
 	}, [status]);
+
+	// A new live card's summary is announced once (M8c); a settled one or one from history isn't.
+	const announcedCard = useRef<string | undefined>(undefined);
+	const lastCard = rows.findLast((r) => r.kind === "proposal");
+	useEffect(() => {
+		if (!lastCard || lastCard.kind !== "proposal" || lastCard.settled || announcedCard.current === lastCard.id) return;
+		announcedCard.current = lastCard.id;
+		setAnnouncement(lastCard.summary);
+	}, [lastCard]);
 
 	// Follow new rows only while the view is already at the bottom.
 	useLayoutEffect(() => {
@@ -74,7 +97,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 					<p className="chat-row chat-muted">Send a message to start.</p>
 				) : null}
 				{rows.map((row) => (
-					<Row key={`${row.kind}:${row.id}`} row={row} onAnswer={onAnswer} error={row.kind === "question" ? questionErrors[row.id] : undefined} />
+					<Row key={`${row.kind}:${row.id}`} row={row} onAnswer={onAnswer} error={row.kind === "question" ? questionErrors[row.id] : undefined} status={status} cards={cards} />
 				))}
 				{status === "working" && <p className="chat-row chat-muted">working…</p>}
 			</div>
@@ -85,7 +108,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 	);
 }
 
-function Row({ row, onAnswer, error }: { row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; error?: string }) {
+function Row({ row, onAnswer, error, status, cards }: { row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; error?: string; status: AgentStatus; cards?: ProposalProps }) {
 	switch (row.kind) {
 		case "user":
 			return <div className="chat-row chat-user">{row.text}</div>;
@@ -101,6 +124,14 @@ function Row({ row, onAnswer, error }: { row: ChatRow; onAnswer: TranscriptProps
 			return (
 				<div className="chat-row">
 					<QuestionCard id={row.id} questions={row.questions} answers={row.answers} onAnswer={onAnswer} error={error} />
+				</div>
+			);
+		case "proposal":
+			return (
+				<div className="chat-row">
+					<ProposalCard id={row.id} ui={row.ui} summary={row.summary} live={!row.settled && cards !== undefined && status !== "ended" && status !== "error"}
+						enabled={status === "idle"} cli={cards?.cli ?? "claude"} lists={cards?.lists ?? {}} {...(cards?.errors?.[row.id] ? { error: cards.errors[row.id] } : {})}
+						onAction={(id, action) => cards?.onAction(id, action)} onDismiss={(id) => cards?.onDismiss(id)} />
 				</div>
 			);
 		case "notice":

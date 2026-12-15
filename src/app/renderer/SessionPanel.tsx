@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import type { AgentStatus, BuildView, ChatRow, Cli, Mode, ModelOption } from "../main/policy.ts";
+import type { AgentStatus, BuildView, ChatRow, Cli, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
+import type { ProposalAction } from "../main/proposals.ts";
 import { Composer, Transcript } from "./Chat.tsx";
 import { buildState, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
 
@@ -235,6 +236,13 @@ interface Props extends PlanChangeActions {
 	onSwitchMenu?(key: string): void;
 	/** Changes the session's model and effort from its next turn (M8b). */
 	onSetModel?(key: string, model: string, effort: string | undefined): void;
+	/** M8c: both agents' saved model lists, for proposal cards' labels. */
+	savedModels?: ProjectStateView["models"];
+	/** The server's refusal of a card's last click, by card id. */
+	proposalErrors?: Readonly<Record<string, string>>;
+	/** A click on a proposal card's action, already checked by proposalAction. Without it, cards are records. */
+	onProposal?(key: string, cardId: string, action: ProposalAction): Promise<void>;
+	onDismissProposal?(key: string, cardId: string): void;
 	/** A Build session's Build. */
 	build?: PanelBuild;
 	/** Stop Build: ends the session, by its key. The Build stays, paused. */
@@ -248,6 +256,7 @@ interface Props extends PlanChangeActions {
 
 export function SessionPanel({
 	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchToPlan, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
+	savedModels, proposalErrors, onProposal, onDismissProposal,
 	login, onSignIn, onCheckSignIn, ...planActions
 }: Props) {
 	const composer = useRef<HTMLTextAreaElement>(null);
@@ -336,7 +345,12 @@ export function SessionPanel({
 			{session.status !== "error" && (
 				<>
 					<Transcript rows={rows} hidden={hidden} mode={session.mode} status={chatStatus} questionErrors={questionErrors}
-						onAnswer={(questionId, answers) => id && onAnswer(id, questionId, answers)} />
+						onAnswer={(questionId, answers) => id && onAnswer(id, questionId, answers)}
+						cards={!build && onProposal && onDismissProposal ? {
+							cli: session.cli, lists: { ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) },
+							...(proposalErrors ? { errors: proposalErrors } : {}),
+							onAction: (cardId, action) => onProposal(session.key, cardId, action), onDismiss: (cardId) => onDismissProposal(session.key, cardId),
+						} : undefined} />
 					<Composer agent={label} status={chatStatus} error={sendError} textareaRef={composer}
 						onSend={(text) => {
 							setNoticeShown(false);

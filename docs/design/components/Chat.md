@@ -109,7 +109,7 @@ An agent's suggestion for the next step (an agent, model or mode), acted on only
 - **File path:** `src/app/renderer/Proposal.tsx` (`ProposalCard`, the library's React components and the `<Renderer>` call), rows in `chat.ts`, `Row` in `Chat.tsx`, rules in `app.css`.
 - **Base component:** new; reuses `.button.button-small` and the layout of `.chat-question`. OpenUI's `<Renderer>` (`@openuidev/react-lang`) draws the card from the agent's OpenUI Lang, using only Lokkit's own components.
 - **Design delta (redesign):** not a redesign; a new row kind in the existing transcript.
-- **Props/types:** `{ id: string; ui: string; summary: string; live: boolean; enabled: boolean; lists: ProjectStateView["models"]; error?: string; onAction(id: string, action: ProposalAction): void; onDismiss(id: string): void }`. `live` is false for a settled or history row; `enabled` is true only while the session is idle.
+- **Props/types:** `{ id: string; ui: string; summary: string; live: boolean; enabled: boolean; cli: Cli; lists: ModelLists; error?: string; onAction(id: string, action: ProposalAction): Promise<void> | void; onDismiss(id: string): void }`. `live` is false for a settled or history row; `enabled` is true only while the session is idle; `cli` is the session's agent, for a SetModel button's label (added in task 8).
 - **Variants:**
   - **Clickable (live):** a small "Suggestion" label, the reason, then one button per action and Dismiss last.
   - **Record (not live):** the label, the reason, and each action's label as plain text; no buttons.
@@ -122,7 +122,7 @@ An agent's suggestion for the next step (an agent, model or mode), acted on only
   - **Empty:** a card that fails to render shows its `summary` as plain text.
   - **Error:** the server's refusal under the card with `role="alert"`.
 - **Tokens:** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--text-xs`, `--text-sm`, `--space-1`, `--space-2`, `--space-3` and `--radius-2`.
-- **Layout per breakpoint:** a full-width transcript row, at most 88ch, bordered like a QuestionCard: the "Suggestion" label (chip-sized, as a question's header), the reason, then the buttons in one row that wraps, with Dismiss last. The same at every viewport.
+- **Layout per breakpoint:** a full-width transcript row, at most 88ch, with a 1 px `--color-border` border, `--radius-2` corners and `--space-3` padding: the "Suggestion" label (chip-sized, as a question's header), the reason, then the buttons in one row that wraps, with Dismiss last. The same at every viewport.
 - **Motion:** none; no token. OpenUI's wrapper `div` declares an opacity transition that runs only while a `Query()` loads, and Lokkit's library has no queries, so nothing moves and there's nothing to reduce.
 - **Accessibility:** `role="group"` labelled by the "Suggestion" label; native `button` elements; Tab order follows the reading order; the disabled line is tied to the buttons with `aria-describedby`; the transcript's status region announces the card's summary once.
 - **Agent text** (invariant 10): only the reason is the agent's, shown as plain text. Every button label is Lokkit's (`actionLabel`), with a model's label from Lokkit's own list, never from the card.

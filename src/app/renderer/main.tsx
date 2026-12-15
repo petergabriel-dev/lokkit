@@ -1,4 +1,6 @@
 /// <reference types="vite/client" />
+// First: zod's eval test must be off before any module builds a schema (CSP, probe O3).
+import "./jitless.ts";
 import "./tokens.css";
 import "./app.css";
 import { StrictMode } from "react";

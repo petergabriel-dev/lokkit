@@ -49,8 +49,8 @@ test("M7: each panel is a Transcript over a Composer, fed by its session's own e
 test("M7 task 13: Switch to Plan shows in Discuss for both agents, and the page asks only for a running Discuss session", () => {
 	assert.ok(panel.includes('{session.mode === "discuss" && ('));
 	assert.ok(!/session\.cli === "claude"/.test(panel + app), "no agent is singled out");
-	assert.ok(app.includes('if (!session?.id || session.mode !== "discuss" || !isRunning(session.status)) return;'));
-	assert.ok(app.includes("if (switching.current.has(key)) return;"), "refused while a switch is under way");
+	assert.ok(app.includes('if (!session?.id || session.mode !== "discuss" || !isRunning(session.status)) return undefined;'));
+	assert.ok(app.includes("if (switching.current.has(key)) return undefined;"), "refused while a switch is under way");
 });
 
 /** The body of the first app.css rule whose selector list is exactly `selector`. */
@@ -370,7 +370,7 @@ test("M8b T13: Switch… is last in the header: with Switch to Plan in Discuss, 
 	assert.ok(app.includes("window.lokkit.showSwitchMenu(session.cli, session.mode);"));
 	assert.ok(app.includes('case "switch": return void (active && switchSession(active, command.cli ? { cli: command.cli } : { mode: "code" }));'));
 	assert.ok(app.includes("const result = await window.lokkit.switchSession(id, target);"));
-	assert.ok(app.includes('if ("cli" in target ? target.cli === session.cli : session.mode === "code") return;'), "does nothing where it doesn't apply");
+	assert.ok(app.includes('if ("cli" in target ? target.cli === session.cli : session.mode === "code") return undefined;'), "does nothing where it doesn't apply");
 	assert.ok(app.includes("|| t.logged === true;"), "a thread with a log and no session id is resumable");
 	for (const selector of ['.panel[data-mode="code"]', '.thread-item[data-mode="code"]']) {
 		assert.match(rule(selector), /--mode-color: var\(--color-mode-code\);\s*--mode-tint: var\(--color-mode-code-tint\);/, selector);
@@ -404,4 +404,31 @@ test("a refused merge stays shown: the review reloads with the refusal, not over
 	assert.ok(app.includes("patchReview(buildId, result.ok ? { loading: false, review: result.review, error: refused } : { loading: false, error: result.error });"));
 	assert.ok(app.includes('void loadReview(buildId, [result.error, ...(result.files ?? [])].join("\\n"));'));
 	assert.ok(!app.includes("void loadReview(buildId);"), "no reload that clears a refusal");
+});
+
+test("M8c T8: a card's click is checked, then goes to the window's own handlers; success settles the cards; NewThread starts from this session", () => {
+	const proposal = read("./Proposal.tsx");
+	// The page checks every action twice before anything is sent: in the card, and in App.
+	assert.ok(proposal.includes("const checked = proposalAction(event.params);\n\t\tif (!checked) return;"));
+	assert.ok(app.includes("const action = proposalAction(raw);"));
+	assert.ok(app.includes('if (!action || !session?.id || session.mode === "build") return;'));
+	for (const call of [
+		"result = await switchSession(key, { cli: action.cli,", "result = await switchToPlan(key);", 'result = await switchSession(key, { mode: "code" });',
+		"result = await setModel(key, action.model, action.effort);", "result = await startSession(action.cli, action.mode, { from: id,",
+	]) assert.ok(app.includes(call), call);
+	// Each handler settles the session's cards only once the server said yes; Dismiss settles them locally, unlogged.
+	assert.equal(app.match(/if \(result\.ok\) settleCards\(id\);/g)?.length, 2, "switchToPlan and switchSession");
+	assert.ok(app.includes("if (result?.ok) settleCards(id);"), "a card-started thread");
+	assert.ok(app.includes("patch(key, { model: result.session.model, effort: result.session.effort, notice: said, noticeAt: Date.now() });\n\t\t\tsettleCards(id);"));
+	assert.ok(app.includes("onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}"));
+	assert.doesNotMatch(proposal, /window\.lokkit/, "the card sends nothing itself");
+	// No style attribute, no raw HTML, no colour outside tokens.css; zod's eval test is off before anything loads.
+	assert.doesNotMatch(proposal, /style=|style:/);
+	const css = [".chat-proposal", ".chat-proposal-label", ".chat-proposal-reason", ".chat-proposal-actions", ".chat-proposal-note", ".chat-proposal-error"].map(rule).join("\n");
+	assert.doesNotMatch(css, /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i);
+	assert.match(rule(".chat-proposal"), /max-width: 88ch;/);
+	assert.match(rule(".chat-proposal-actions"), /flex-wrap: wrap;/);
+	const entry = read("./main.tsx");
+	assert.ok(entry.indexOf('import "./jitless.ts";') > 0 && entry.indexOf('import "./jitless.ts";') < entry.indexOf("import ", entry.indexOf('import "./jitless.ts";') + 1));
+	assert.match(read("./jitless.ts"), /z\.config\(\{ jitless: true \}\);/);
 });

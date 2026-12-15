@@ -1310,7 +1310,8 @@ export type ChatRow =
 	| { kind: "tool"; id: string; name: string; summary: string; state: ToolState; detail?: string; diff?: string }
 	| { kind: "question"; id: string; questions: ChatQuestion[]; answers?: Record<string, string> }
 	| { kind: "notice"; id: string; level: "info" | "error"; text: string }
-	| { kind: "proposal"; id: string; ui: string; summary: string };
+	/** `settled`: a record, no buttons (M8c): a later card, a switch, a model change, a card-started thread, Dismiss, or history. */
+	| { kind: "proposal"; id: string; ui: string; summary: string; settled?: true };
 
 /** Section 1's caps, in UTF-8 bytes except the summary, which is characters. */
 export const CHAT_LIMITS = { text: 64 * 1024, detail: 16 * 1024, summary: 200, field: 2 * 1024, questions: 4, options: 4 } as const;

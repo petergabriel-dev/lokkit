@@ -150,3 +150,31 @@ O8-codex PASS 3/3 valid cards
 | O6 static render | renders; FAIL on the wrapper `style` attributes, accepted by the user |
 | O7 actions | PASS |
 | O8 agents | PASS, 3/3 each |
+
+## M8c task 8: the card in Lokkit's renderer
+
+`spike/openui/card/` draws Lokkit's real `Transcript` and `ProposalCard`, with `tokens.css`, `app.css` and `jitless.ts`, under Lokkit's CSP, from fake chat events: a live card, a disabled one, a refused click, a record and one that can't be drawn. Built with Vite in production mode and captured in a hidden sandboxed window, light and dark, at 900×600, 1200×800, 1280×800 and 1680×1050 (2026-12-16):
+
+```text
+node spike/openui/card/build.ts && CARD_OUT=<folder> node_modules/.bin/electron spike/openui/card/main.cjs
+```
+
+Every one of the eight runs, verbatim from the summary of its report:
+
+```text
+light 900x600 violations [] errors [] actions 1 cards 5 overflowX False styles ['position: relative;', 'opacity: 1; transition: opacity 0.2s;']
+light 1200x800 violations [] errors [] actions 1 cards 5 overflowX False styles ['position: relative;', 'opacity: 1; transition: opacity 0.2s;']
+light 1280x800 violations [] errors [] actions 1 cards 5 overflowX False styles ['position: relative;', 'opacity: 1; transition: opacity 0.2s;']
+light 1680x1050 violations [] errors [] actions 1 cards 5 overflowX False styles ['position: relative;', 'opacity: 1; transition: opacity 0.2s;']
+dark 900x600 violations [] errors [] actions 1 cards 5 overflowX False styles ['position: relative;', 'opacity: 1; transition: opacity 0.2s;']
+dark 1200x800 violations [] errors [] actions 1 cards 5 overflowX False styles ['position: relative;', 'opacity: 1; transition: opacity 0.2s;']
+dark 1280x800 violations [] errors [] actions 1 cards 5 overflowX False styles ['position: relative;', 'opacity: 1; transition: opacity 0.2s;']
+dark 1680x1050 violations [] errors [] actions 1 cards 5 overflowX False styles ['position: relative;', 'opacity: 1; transition: opacity 0.2s;']
+requests ['file:dist/index.html', 'file:dist/assets/index-6xP3GbBX.css', 'file:dist/assets/index-CIPMpJBr.js']
+```
+
+- No CSP violation, no error, no request but the page's own three files, no sideways scroll. The only inline styles are OpenUI's two wrapper styles, accepted by the user.
+- The click on the first button reached `onAction` as a checked action: `{ kind: "new-thread", cli: "codex", mode: "plan", model: "gpt-6-codex", effort: "high" }`.
+- Looked at in the screenshots: labels, reason, buttons, the disabled line and the refusal read in both themes; the record and the summary-only card are below the fold there and are checked as static HTML in `chat.test.ts`.
+- Not checked here: a card from a real agent through the relay, and a click through the server (live check §17).
+- The app's renderer bundle (`electron-vite build`) holds `@openuidev/observability`'s runtime telemetry code, with its PostHog host (`https://dgoeivjus9jfp.cloudfront.net`). It sends only when `isRuntimeTelemetryEnabled(env)`: `OPENUI_RUNTIME_TELEMETRY_ENABLED` set and neither disable flag. It never sends from Lokkit: the sandboxed renderer has no `process.env`; the server process runs under `withoutTelemetry`, which removes that variable and sets both flags; and the CSP's `connect-src 'none'` blocks a request from the page. The capture above saw no request but the page's files. No devtools CDN host (`unpkg`, `jsdelivr`, `esm.sh`) is in the bundle.

@@ -1,0 +1,4 @@
+/* Layout for the visual check only: sections stacked, each a short transcript. */
+.spike { display: flex; flex-direction: column; gap: 16px; padding: 16px; background: var(--color-bg); color: var(--color-text); font-family: var(--font-ui); min-height: 100vh; box-sizing: border-box; }
+.spike-section h2 { margin: 0 0 4px; font-size: 12px; color: var(--color-text-muted); }
+.spike .chat-transcript { max-height: none; overflow: visible; }

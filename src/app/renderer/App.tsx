@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, Mode, ModelOption, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
-import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, withHistory, type ChatState } from "./chat.ts";
+import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, settleProposals, withHistory, type ChatState } from "./chat.ts";
+import { proposalAction, type ProposalAction } from "../main/proposals.ts";
 import { isRunning, PastThreadPanel, SessionPanel, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
 import { focusPlans, PlansPane } from "./PlansPane.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
@@ -98,6 +99,8 @@ export function App() {
 	const [chats, setChats] = useState<Record<string, ChatState>>({});
 	// Why an answer or a message was refused: by session id, then question id.
 	const [questionErrors, setQuestionErrors] = useState<Record<string, Record<string, string>>>({});
+	// M8c: the server's refusal of a proposal card's last click, by session id, then card id.
+	const [proposalErrors, setProposalErrors] = useState<Record<string, Record<string, string>>>({});
 	const [sendErrors, setSendErrors] = useState<Record<string, string>>({});
 	// Each CLI's login in this window (M7 task 12).
 	const [logins, setLogins] = useState<Partial<Record<Cli, LoginView>>>({});
@@ -152,6 +155,7 @@ export function App() {
 		reported.current.delete(id);
 		setChats(({ [id]: _gone, ...rest }) => rest);
 		setQuestionErrors(({ [id]: _gone, ...rest }) => rest);
+		setProposalErrors(({ [id]: _gone, ...rest }) => rest);
 		setSendErrors(({ [id]: _gone, ...rest }) => rest);
 	}
 
@@ -212,29 +216,30 @@ export function App() {
 		}
 	}
 
-	async function startSession(cli: Cli, mode: Mode) {
+	/** A new tab; with `from` (M8c), a conversation that starts from a record of that one. Returns what main answered. */
+	async function startSession(cli: Cli, mode: Mode, from?: { from: string; model?: string; effort?: string }): Promise<SessionResult | undefined> {
 		if (!current.current.project) {
 			setError("Open a project first, then start a session.");
-			return;
+			return undefined;
 		}
 		setError(undefined);
 		const key = `session-${++nextKey}`;
 		started.current.set(key, new Date().toISOString());
 		setSessions((list) => [...list, { key, id: null, cli, mode, status: "starting" }]);
 		setActiveKey(key);
-		await launchInto(key, cli, mode);
+		return launchInto(key, cli, mode, from);
 	}
 
 	/** Starts a Discuss or Plan session in the tab `key`: a new tab, or one whose CLI wasn't signed in. */
-	async function launchInto(key: string, cli: Cli, mode: Mode) {
-		const result = await window.lokkit.startSession(cli, mode);
+	async function launchInto(key: string, cli: Cli, mode: Mode, from?: { from: string; model?: string; effort?: string }): Promise<SessionResult> {
+		const result = await window.lokkit.startSession(cli, mode, from);
 		if (closed.current.has(key)) {
 			closed.current.delete(key);
 			if (result.ok) {
 				dropChat(result.session.id);
 				void window.lokkit.close(result.session.id);
 			}
-			return;
+			return result;
 		}
 		patch(key, result.ok
 			? {
@@ -242,24 +247,64 @@ export function App() {
 				models: reported.current.get(result.session.id), model: result.session.model, effort: result.session.effort,
 			}
 			: { status: "error", error: result.error, signedOut: result.signedOut });
+		return result;
 	}
 
 	/**
 	 * The model and effort from the session's next turn (M8b). The header shows what the server
 	 * answered: a refusal leaves the selects on the saved choice, and its reason shows in the status.
 	 */
-	async function setModel(key: string, model: string, effort: string | undefined) {
+	async function setModel(key: string, model: string, effort: string | undefined): Promise<SessionResult | undefined> {
 		const session = current.current.sessions.find((s) => s.key === key);
-		if (!session?.id || session.status !== "idle") return;
+		if (!session?.id || session.status !== "idle") return undefined;
 		const id = session.id;
 		const result = await window.lokkit.setModel(id, model, effort);
 		if (result.ok) {
 			const label = session.models?.find((m) => m.id === result.session.model)?.label ?? result.session.model ?? model;
 			const said = result.session.model !== session.model ? `Model: ${label}` : `Effort: ${result.session.effort ?? "model default"}`;
 			patch(key, { model: result.session.model, effort: result.session.effort, notice: said, noticeAt: Date.now() });
+			settleCards(id);
 		} else {
 			patch(key, { notice: result.error, noticeAt: Date.now() });
 		}
+		return result;
+	}
+
+	/** Every proposal card of this session becomes a record (M8c). */
+	const settleCards = (id: string) => setChats((all) => (all[id] ? { ...all, [id]: settleProposals(all[id]) } : all));
+
+	/**
+	 * A click on a proposal card (M8c): checked again by proposalAction, then the same handler as the
+	 * header's menus, which the server checks in full. A refusal shows under the card; success settles it.
+	 */
+	async function onProposal(key: string, cardId: string, raw: ProposalAction): Promise<void> {
+		const action = proposalAction(raw);
+		const session = current.current.sessions.find((s) => s.key === key);
+		if (!action || !session?.id || session.mode === "build") return;
+		const id = session.id;
+		let result: SessionResult | undefined;
+		switch (action.kind) {
+			case "switch-agent":
+				result = await switchSession(key, { cli: action.cli, ...(action.model !== undefined ? { model: action.model } : {}), ...(action.effort !== undefined ? { effort: action.effort } : {}) });
+				break;
+			case "switch-to-plan":
+				result = await switchToPlan(key);
+				break;
+			case "switch-to-code":
+				result = await switchSession(key, { mode: "code" });
+				break;
+			case "set-model":
+				result = await setModel(key, action.model, action.effort);
+				break;
+			case "new-thread":
+				result = await startSession(action.cli, action.mode, { from: id, ...(action.model !== undefined ? { model: action.model } : {}), ...(action.effort !== undefined ? { effort: action.effort } : {}) });
+				if (result?.ok) settleCards(id);
+				break;
+		}
+		setProposalErrors((all) => {
+			const { [cardId]: _old, ...rest } = all[id] ?? {};
+			return { ...all, [id]: result && !result.ok ? { ...rest, [cardId]: result.error } : rest };
+		});
 	}
 
 	const patchLogin = (cli: Cli, change: Partial<LoginView>) =>
@@ -302,11 +347,11 @@ export function App() {
 		}
 	}
 
-	async function switchToPlan(key: string) {
+	async function switchToPlan(key: string): Promise<SessionResult | undefined> {
 		const session = current.current.sessions.find((s) => s.key === key);
 		// canSwitchToPlan in policy.ts: Discuss, either agent. Main refuses the rest too.
-		if (!session?.id || session.mode !== "discuss" || !isRunning(session.status)) return;
-		if (switching.current.has(key)) return;
+		if (!session?.id || session.mode !== "discuss" || !isRunning(session.status)) return undefined;
+		if (switching.current.has(key)) return undefined;
 		switching.current.add(key);
 		patch(key, { status: "switching", error: undefined, notice: undefined });
 		const id = session.id;
@@ -318,6 +363,8 @@ export function App() {
 				// Refused: Discuss carries on (SessionPanel spec: refused switch).
 				: result.running ? { status: runningStatus(id), notice: result.error, noticeAt: Date.now() }
 				: { status: "exited", exitCode: undefined, error: result.error });
+			if (result.ok) settleCards(id);
+			return result;
 		} finally {
 			switching.current.delete(key);
 		}
@@ -327,12 +374,12 @@ export function App() {
 	 * Continues the session's conversation with the other agent, or in Code (M8b): a fresh session in
 	 * the same tab and thread. The server checks it again; a refusal shows in the header and the session carries on.
 	 */
-	async function switchSession(key: string, target: { cli: Cli } | { mode: "code" }) {
+	async function switchSession(key: string, target: { cli: Cli; model?: string; effort?: string } | { mode: "code" }): Promise<SessionResult | undefined> {
 		const session = current.current.sessions.find((s) => s.key === key);
-		if (!session?.id || session.mode === "build" || session.status !== "idle") return;
+		if (!session?.id || session.mode === "build" || session.status !== "idle") return undefined;
 		// Where it doesn't apply, the Session menu's item does nothing.
-		if ("cli" in target ? target.cli === session.cli : session.mode === "code") return;
-		if (switching.current.has(key)) return;
+		if ("cli" in target ? target.cli === session.cli : session.mode === "code") return undefined;
+		if (switching.current.has(key)) return undefined;
 		switching.current.add(key);
 		const id = session.id;
 		const to = "cli" in target ? CLI_LABELS[target.cli] : "Code";
@@ -348,6 +395,8 @@ export function App() {
 				}
 				: result.running ? { status: runningStatus(id), switchingTo: undefined, notice: result.error, noticeAt: Date.now() }
 				: { status: "exited", switchingTo: undefined, exitCode: undefined, error: result.error });
+			if (result.ok) settleCards(id);
+			return result;
 		} finally {
 			switching.current.delete(key);
 		}
@@ -827,6 +876,8 @@ export function App() {
 							onSend={(id, text) => void sendMessage(id, text)} onStop={(id) => window.lokkit.stop(id)}
 							onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
 							onSwitchToPlan={(key) => void switchToPlan(key)} onSwitchMenu={showSwitchMenu} onSetModel={(key, model, effort) => void setModel(key, model, effort)}
+							savedModels={state.models} proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal}
+							onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}
 							build={build} onStopBuild={(key) => void closeSession(key)} onReview={(id) => void loadReview(id)}
 							login={logins[session.cli]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
 							{...(build ? planActions(build) : {})} />

@@ -1411,6 +1411,61 @@ body {
 	display: block;
 }
 
+/* M8c: a proposal card (docs/design/components/Chat.md#proposalcard-m8c). OpenUI's two wrapper divs
+   set their own inline position and opacity (accepted 2026-12-16); nothing here relies on them. */
+.chat-proposal {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--space-2);
+	max-width: 88ch;
+	padding: var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-2);
+	overflow-wrap: break-word;
+}
+
+.chat-proposal-label {
+	padding: 0 var(--space-2);
+	font-size: var(--text-xs);
+	color: var(--color-text-muted);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-2);
+}
+
+.chat-proposal-reason {
+	margin: var(--space-2) 0;
+	color: var(--color-text);
+}
+
+.chat-proposal-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.chat-proposal-action {
+	font-size: var(--text-sm);
+	color: var(--color-text-muted);
+}
+
+.chat-proposal-action + .chat-proposal-action::before {
+	content: "· ";
+}
+
+.chat-proposal-note {
+	margin: 0;
+	font-size: var(--text-xs);
+	color: var(--color-text-muted);
+}
+
+.chat-proposal-error {
+	margin: 0;
+	font-size: var(--text-sm);
+	color: var(--color-danger-text);
+}
+
 .chat-question-description {
 	display: block;
 	font-size: var(--text-xs);

@@ -42,6 +42,9 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 		}
 		case "notice":
 			return append(state, { kind: "notice", id: event.id, level: event.level, text: event.text });
+		case "proposal":
+			// One clickable card at a time (M8c): a new one makes every earlier one a record.
+			return append(settleProposals(state), { kind: "proposal", id: event.id, ui: event.ui, summary: event.summary });
 		default:
 			return state;
 	}
@@ -59,10 +62,20 @@ export function chatFrom(events: readonly ChatEvent[], start: ChatState = EMPTY_
  */
 export function withHistory(past: ChatState, now: ChatState): ChatState {
 	const ids = new Set(now.rows.map((r) => `${r.kind}:${r.id}`));
-	const earlier = past.rows.filter((r) => !ids.has(`${r.kind}:${r.id}`));
+	// Cards from history are records (M8c): what they proposed was for a session that has ended.
+	const earlier = settleProposals(past).rows.filter((r) => !ids.has(`${r.kind}:${r.id}`));
 	const rows = [...earlier, ...now.rows];
 	const over = Math.max(0, rows.length - MAX_ROWS);
 	return { rows: rows.slice(over), hidden: past.hidden + now.hidden + over };
+}
+
+/**
+ * Every proposal card becomes a record (M8c): after a switch, Switch to Plan, a model or effort
+ * change, a card-started thread, or Dismiss. The same state when there's nothing to settle.
+ */
+export function settleProposals(state: ChatState): ChatState {
+	if (!state.rows.some((r) => r.kind === "proposal" && !r.settled)) return state;
+	return { rows: state.rows.map((r) => (r.kind === "proposal" && !r.settled ? { ...r, settled: true } : r)), hidden: state.hidden };
 }
 
 /** Marks a question row answered, so its card shows the answers and takes no more. */

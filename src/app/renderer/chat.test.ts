@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { render } from "./render.ts";
 import type { ChatEvent } from "../main/policy.ts";
-import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, MAX_ROWS, withHistory } from "./chat.ts";
+import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, MAX_ROWS, settleProposals, withHistory } from "./chat.ts";
 
 const { AgentText, Composer, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, questionAnswers, Transcript } = await import("./Chat.tsx");
 const noop = () => {};
@@ -196,4 +196,77 @@ test("the QuestionCard answered shows the answers with its inputs disabled; a re
 	const transcript = render(Transcript, { rows: [{ kind: "question", id: "ask-1", questions: [COLOUR] }], mode: "plan", status: "waiting", onAnswer: noop, questionErrors: { "ask-1": "Refused." } });
 	assert.match(transcript, /<div class="chat-row"><div class="chat-question">/, "the Transcript renders the card");
 	assert.match(transcript, /role="alert">Refused\.</);
+});
+
+// ── M8c: proposal cards ──
+
+const CARD = 'root = ProposalCard("Codex fits this <b>refactor</b>", [a, b])\na = SwitchAgent("codex", "gpt-b", "high")\nb = SwitchToPlan()';
+const card = (id: string, ui = CARD): ChatEvent => ({ type: "proposal", id, ui, summary: `Suggestion ${id}` });
+
+test("M8c: a proposal appends a row and settles every earlier one; settleProposals settles all; history is settled; the cap is unchanged", () => {
+	const one = chatFrom([card("p1")]);
+	assert.deepEqual(one.rows, [{ kind: "proposal", id: "p1", ui: CARD, summary: "Suggestion p1" }]);
+	const two = applyChatEvent(one, card("p2"));
+	assert.deepEqual(two.rows.map((r) => [r.id, r.kind === "proposal" && r.settled === true]), [["p1", true], ["p2", false]]);
+	assert.equal(one.rows[0]!.kind === "proposal" && one.rows[0]!.settled, undefined, "the state isn't mutated");
+	const settled = settleProposals(two);
+	assert.ok(settled.rows.every((r) => r.kind === "proposal" && r.settled));
+	assert.equal(settleProposals(settled), settled, "nothing to settle: the same state");
+	assert.equal(settleProposals(EMPTY_CHAT), EMPTY_CHAT);
+	// History's cards are records; a live card that also arrived now stays live.
+	const merged = withHistory(chatFrom([card("old")]), chatFrom([card("now")]));
+	assert.deepEqual(merged.rows.map((r) => [r.id, r.kind === "proposal" && r.settled === true]), [["old", true], ["now", false]]);
+	// The 2,000-row cap counts cards like any row.
+	const many = chatFrom(Array.from({ length: MAX_ROWS + 3 }, (_, i) => card(`c${i}`)));
+	assert.deepEqual([many.rows.length, many.hidden], [MAX_ROWS, 3]);
+	assert.equal(many.rows.filter((r) => r.kind === "proposal" && !r.settled).length, 1, "one clickable card at a time");
+});
+
+test("M8c: a proposal card renders live, disabled, as a record, with an error, and as its summary when it can't be drawn; Lokkit's labels, plain text, no raw HTML", async () => {
+	const { ProposalCard } = await import("./Proposal.tsx");
+	const lists = { codex: [{ id: "gpt-b", label: "GPT B", efforts: ["high"] }] };
+	const base = { id: "p1", ui: CARD, summary: "Suggestion: Switch to Codex on GPT B · high · Switch to Plan. Codex fits", cli: "claude" as const, lists, onAction: noop, onDismiss: noop };
+
+	const live = render(ProposalCard, { ...base, live: true, enabled: true });
+	assert.match(live, /^<div class="chat-proposal" role="group" aria-labelledby="([^"]+)">.*<span class="chat-proposal-label" id="\1">Suggestion<\/span>/);
+	assert.match(live, /<p class="chat-proposal-reason">Codex fits this &lt;b&gt;refactor&lt;\/b&gt;<\/p>/, "the reason is plain text");
+	assert.match(live, /<div class="chat-proposal-actions"><button type="button" class="button button-small">Switch to Codex on GPT B · high<\/button><button type="button" class="button button-small">Switch to Plan<\/button><button type="button" class="button button-small">Dismiss<\/button><\/div>/);
+	assert.doesNotMatch(live, /<b>|<script|<a |<img/);
+
+	// Working or waiting: disabled, with the line the buttons point to.
+	const disabled = render(ProposalCard, { ...base, live: true, enabled: false });
+	const line = /<p class="chat-proposal-note" id="([^"]+)">Available when the agent finishes its turn\.<\/p>/.exec(disabled);
+	assert.ok(line, disabled);
+	assert.equal([...disabled.matchAll(new RegExp(`<button type="button" class="button button-small" disabled="" aria-describedby="${line[1]}">`, "g"))].length, 3);
+
+	// A record: the labels as text, no buttons, no line.
+	const record = render(ProposalCard, { ...base, live: false, enabled: true });
+	assert.doesNotMatch(record, /<button|Available when/);
+	assert.match(record, /<span class="chat-proposal-action">Switch to Codex on GPT B · high<\/span><span class="chat-proposal-action">Switch to Plan<\/span>/);
+
+	// The server's refusal shows under the card.
+	assert.match(render(ProposalCard, { ...base, live: true, enabled: true, error: "That model isn't in Codex's list." }), /<p class="chat-proposal-error" role="alert">That model isn&#x27;t in Codex&#x27;s list\.<\/p><\/div>$/);
+
+	// A card that can't be drawn: its summary, as plain text, and nothing to click.
+	for (const ui of ["root = SwitchAgent(\"codex\")", "not a card((", "root = ProposalCard(\"r\", [x])"]) {
+		const fallback = render(ProposalCard, { ...base, ui, live: true, enabled: true });
+		assert.match(fallback, /<p class="chat-proposal-reason">Suggestion: Switch to Codex on GPT B · high · Switch to Plan\. Codex fits<\/p>/, ui);
+		assert.doesNotMatch(fallback, /<button/, ui);
+	}
+	// An action whose values aren't Lokkit's draws nothing: a model id with a space can't reach a label.
+	assert.doesNotMatch(render(ProposalCard, { ...base, ui: 'root = ProposalCard("r", [SetModel("a b")])', live: true, enabled: true }), /Use a b/);
+});
+
+test("M8c: the Transcript draws a proposal row as a card, clickable only with handlers, live and idle; a settled one is a record", () => {
+	const lists = { codex: [{ id: "gpt-b", label: "GPT B", efforts: ["high"] }] };
+	const cards = { cli: "claude" as const, lists, onAction: noop, onDismiss: noop };
+	const rows = chatFrom([card("p1")]).rows;
+	const live = render(Transcript, { rows, mode: "discuss", status: "idle", onAnswer: noop, cards });
+	assert.match(live, /<div class="chat-row"><div class="chat-proposal" role="group"/);
+	assert.match(live, />Dismiss<\/button>/);
+	assert.match(render(Transcript, { rows, mode: "discuss", status: "working", onAnswer: noop, cards }), /Available when the agent finishes its turn\./);
+	assert.doesNotMatch(render(Transcript, { rows, mode: "discuss", status: "ended", onAnswer: noop, cards }), /<button/);
+	assert.doesNotMatch(render(Transcript, { rows, mode: "discuss", status: "idle", onAnswer: noop }), /<button/, "no handlers: a record");
+	assert.doesNotMatch(render(Transcript, { rows: settleProposals({ rows, hidden: 0 }).rows, mode: "discuss", status: "idle", onAnswer: noop, cards }), /<button/);
+	assert.match(render(Transcript, { rows, mode: "discuss", status: "idle", onAnswer: noop, cards: { ...cards, errors: { p1: "Refused." } } }), /role="alert">Refused\.<\/p>/);
 });
