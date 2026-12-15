@@ -685,8 +685,8 @@
 
 ### A failed import isn't tried again once the user talks
 
-- **What goes wrong:** a thread from before M8b gets its agent's history imported only while it has no log. If the import fails, Lokkit shows one notice and goes on; the notice and the next message are logged, so the log now exists and the import is never tried again. The earlier turns then show only in the agent's own history.
-- **What to do:** if the notice appears, close the thread before sending anything and resume it again to retry. Read from the code; not checked live.
+- **What goes wrong:** a thread from before M8b gets its agent's history imported only while it has no log. If the import fails, Lokkit shows one notice, which isn't logged, and goes on. The first logged event after that, usually the user's next message, creates the log, and the import is never tried again. The earlier turns then show only in the agent's own history.
+- **What to do:** if the notice appears, close the thread before sending anything and resume it again to retry, as the notice says. Read from the code; not checked live.
 - **Source:** `Sessions.#importHistory` in `src/app/main/sessions.ts`; [ADR-0024](decisions/ADR-0024-lokkit-owns-each-conversations-log-and-an-agent-change-is-a-fresh-session.md).
 
 ### A model change on Codex's `thread/resume` doesn't keep the effort
