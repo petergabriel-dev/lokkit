@@ -357,9 +357,10 @@ test("the Build prompt is what a Build launch carries, and the planner knows req
 	for (const gone of ["Ready to start", "ask whether to proceed", "commit hash", "workflow_plan_tick", "worker-orchestration", "browser_"]) assert.ok(!BUILD.includes(gone), gone);
 	// User decision of 2026-12-10 (checklist 10.1, BF2): agent settings files stay out of a Build.
 	assert.ok(BUILD.includes("`.claude/settings.json`") && BUILD.includes("`.codex`"));
-	const main = readFileSync(fileURLToPath(new URL("./main.ts", import.meta.url)), "utf8");
-	assert.match(main, /import buildPrompt from "\.\.\/prompts\/build\.md\?raw";/);
-	assert.match(main, /prompts: \{[^}]*build: buildPrompt[^}]*\}/);
+	// Since M8a the server process bundles the prompts and starts every session.
+	const server = readFileSync(fileURLToPath(new URL("./server.ts", import.meta.url)), "utf8");
+	assert.match(server, /import buildPrompt from "\.\.\/prompts\/build\.md\?raw";/);
+	assert.match(server, /prompts: \{[^}]*build: buildPrompt[^}]*\}/);
 	for (const text of [PLAN, COMBINED]) {
 		assert.ok(text.includes("call Lokkit's `request_build` tool with the plan's id"));
 		assert.ok(text.includes("The tool starts nothing: the user approves the Build in Lokkit's Plans pane. Never say a Build has started."));
@@ -455,10 +456,18 @@ test("invariant 7: no npm script starts a dev server or a debugging port", () =>
 	assert.match(scripts.start ?? "", /^electron-vite build && electron \.$/);
 });
 
-test("invariant 7: main takes SIGUSR1, so the signal can't open Node's inspector", () => {
-	// A structural guard; the behaviour was checked with the built app (review F7, 2026-12-10).
+test("invariant 7: main and the server process take SIGUSR1, so the signal can't open Node's inspector", () => {
+	// A structural guard; the behaviour was checked with the built app (review F7, 2026-12-10), and
+	// the server's with Electron's binary as Node (M8a task 4, 2026-12-15).
+	for (const file of ["main.ts", "server.ts"]) {
+		const source = readFileSync(join(REPO, "src/app/main", file), "utf8");
+		assert.match(source, /^process\.on\("SIGUSR1", \(\) => \{\}\);$/m, file);
+		assert.match(source, /if \(inspector\.url\(\) !== undefined/, file);
+	}
+	// The server is started with no execArgv and without NODE_OPTIONS, so nothing opens an inspector there.
 	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
-	assert.match(main, /^process\.on\("SIGUSR1", \(\) => \{\}\);$/m);
+	assert.ok(main.includes('spawn(process.execPath, [SERVER], { env, stdio: ["ignore", "inherit", "inherit", "ipc"], serialization: "advanced" })'));
+	assert.ok(main.includes("delete env.NODE_OPTIONS;"));
 });
 
 test("invariant 10: src/app and src/mcp never render raw HTML", () => {
@@ -716,48 +725,70 @@ test("invariants 1 and 10: confirmations put Cancel first in line, and show agen
 	assert.equal(setupConfirmation("").detail, "New Build worktrees will start without one.");
 });
 
-test("invariants 1 and 10: main.ts starts, merges and discards Builds only through the confirmed actions", () => {
+test("invariants 1 and 10: main.ts checks each sender, and the server starts, merges and discards Builds only through the confirmed actions", () => {
 	const read = (file: string) => readFileSync(join(REPO, "src/app", file), "utf8");
 	const main = read("main/main.ts");
-	// Every Build handler checks the sender and its payload, and only calls an action for the sender's own project.
+	// Since M8a the handlers run in the server process (api.ts), for the owner and project main names.
+	const api = read("main/api.ts");
+	// Every Build handler checks its payload, and only calls an action for the window's own project.
 	const handlers: [string, string, string][] = [
-		["build:approve", "parseBuildApprove", "actions.approve(state.id, project, request!)"],
-		["build:resume", "parseBuildResume", "actions.resume(state.id, project, request!)"],
+		["build:approve", "parseBuildApprove", "actions.approve(owner, project, request!)"],
+		["build:resume", "parseBuildResume", "actions.resume(owner, project, request!)"],
 		["build:review", "parseBuildId", "actions.review(project, id!)"],
-		["build:request-changes", "parseBuildChanges", "actions.requestChanges(state.id, project, request!)"],
-		["build:merge", "parseBuildMerge", "actions.merge(state.id, project, request!)"],
-		["build:discard", "parseBuildId", "actions.discard(state.id, project, id!)"],
-		["setup-command:set", "parseSetupCommand", "actions.setSetupCommand(state.id, project, command!)"],
-		["mcp-servers:set", "parseMcpAllowlist", "actions.setMcpAllowlist(state.id, project, names!)"],
-		["build:deliver-plan-change", "parseBuildResume", "actions.deliverPlanChange(state.id, project, request!)"],
-		["build:approve-revision", "parseRevisionApprove", "actions.approveRevision(state.id, project, request!)"],
-		["build:dismiss-plan-change", "parseBuildResume", "actions.dismissPlanChange(state.id, project, request!)"],
+		["build:request-changes", "parseBuildChanges", "actions.requestChanges(owner, project, request!)"],
+		["build:merge", "parseBuildMerge", "actions.merge(owner, project, request!)"],
+		["build:discard", "parseBuildId", "actions.discard(owner, project, id!)"],
+		["setup-command:set", "parseSetupCommand", "actions.setSetupCommand(owner, project, command!)"],
+		["mcp-servers:set", "parseMcpAllowlist", "actions.setMcpAllowlist(owner, project, names!)"],
+		["build:deliver-plan-change", "parseBuildResume", "actions.deliverPlanChange(owner, project, request!)"],
+		["build:approve-revision", "parseRevisionApprove", "actions.approveRevision(owner, project, request!)"],
+		["build:dismiss-plan-change", "parseBuildResume", "actions.dismissPlanChange(owner, project, request!)"],
 	];
 	for (const [channel, parser, call] of handlers) {
-		const at = main.indexOf(`ipcMain.handle("${channel}"`);
-		assert.ok(at > 0 && main.indexOf(`ipcMain.handle("${channel}"`, at + 1) === -1, `${channel} is handled once`);
-		const body = main.slice(at, main.indexOf("\n\t});", at));
-		assert.ok(body.includes(`${parser}(payload)`) && body.includes("return build(event, ") && body.includes(call), `${channel}: ${body}`);
+		const at = api.indexOf(`window("${channel}"`);
+		assert.ok(at > 0 && api.indexOf(`window("${channel}"`, at + 1) === -1, `${channel} is handled once`);
+		const body = api.slice(at, api.indexOf("\n\t});", at));
+		assert.ok(body.includes(`${parser}(payload)`) && body.includes("return build(owner, project, ") && body.includes(call), `${channel}: ${body}`);
+		assert.ok(!main.includes(`"${channel}"`), `${channel} is named in main.ts only through WINDOW_METHODS`);
 	}
-	assert.match(main, /const build = async [^\n]*\n\t\tconst state = senderWindow\(event\);\n\t\tif \(!state \|\| !valid\) return \{ ok: false, error: REFUSED \};/);
-	// The confirmation is a native dialog here, and only its confirm button counts.
+	assert.match(api, /const build = async [^\n]*\n\t\tif \(!valid\) return \{ ok: false, error: REFUSED \};\n\t\tif \(project === undefined\) return \{ ok: false, error: "Open a project first\." \};/);
+	// A window method is refused until init, for params main didn't shape, and after shutdown.
+	assert.ok(api.includes("if (!ready || !params || stopping) return refused(method);"));
+	// main passes a window's request only after checking its sender, with the owner and project from its own window state.
+	assert.ok(main.includes([
+		"\tconst state = senderWindow(event);",
+		"\tif (!state || !server || server.closed) return Promise.resolve(refused(method));",
+		"\treturn server.request(method, { owner: state.id, project: state.project?.path, payload })",
+	].join("\n")));
+	assert.ok(main.includes("for (const method of WINDOW_METHODS) {"));
+	// The confirmation is a native dialog in main, and only its confirm button counts.
 	assert.match(main, /const \{ response \} = await dialog\.showMessageBox\(state\.win, confirmOptions\(confirmation\)\);\n\treturn response === CONFIRM_BUTTON && !state\.win\.isDestroyed\(\);/);
-	assert.ok(main.includes("new BuildActions({ store, builds, sessions, git, confirm })"));
-	// Docs setup: the window sends nothing, and main reads its project; the state is sent again after.
-	const docs = main.slice(main.indexOf('ipcMain.handle("docs:init"'), main.indexOf("\n\t});", main.indexOf('ipcMain.handle("docs:init"')));
-	assert.ok(docs.includes("build(event, payload === undefined, (state, project) => actions.initDocs(state.id, project))") && docs.includes("pushState(project)"), docs);
+	assert.ok(main.includes('peer.handle("confirm", (params) => {') && main.includes("return confirm(owner, confirmation);"));
+	// The server asks through confirmOver, where only a true answer is yes.
+	assert.ok(api.includes('return await peer.request("confirm", { owner, confirmation }) === true;'));
+	assert.ok(api.includes("new BuildActions({ store, builds, sessions, git, confirm })") && api.includes("const confirm = confirmOver(peer);"));
+	// Docs setup: the window sends nothing, and the server reads its project; the state is sent again after.
+	const docs = api.slice(api.indexOf('window("docs:init"'), api.indexOf("\n\t});", api.indexOf('window("docs:init"')));
+	assert.ok(docs.includes("build(owner, project, payload === undefined, (owner, project) => actions.initDocs(owner, project))") && docs.includes("pushState(project)"), docs);
 	assert.ok(main.includes('{ label: "Set Up Engineering Docs…", click: toFocused({ type: "docs-init" }) }'));
-	assert.ok(main.includes('const docsMissing = !existsSync(join(project, "docs", "engineering", "manifest.json"));'), "docsMissing is read from the manifest's path");
-	// The Build agent's proposal reaches the window only with the revision it led to, and nowhere else.
-	assert.equal(main.match(/\.proposal\b/g)?.length, 1, "one read of the proposal in main.ts");
-	assert.ok(main.includes('const build = all.find((b) => b.status === "active" && b.planChange?.revision === id);'));
-	assert.ok(main.includes("text: change.proposal"));
-	assert.doesNotMatch(main, /\b(?:applyInit|planInit|commitPaths)\(/, "main.ts sets up docs only through the action");
-	// main.ts itself never reaches what the actions guard, and gives agents' tools only the done signals.
-	assert.doesNotMatch(main, /\b(?:builds|store)\.(?:start|merge|mergePreflight|discard|preflight|requestChanges|setSetupCommand|setMcpAllowlist|finishMerge|createBuild|discardBuild|switchPlan|switchBuildPlan|revisionPreflight|dismissPlanChange|clearPlanChange|planChangeDelivered|markPlanChangeDelivered)\(/);
-	assert.doesNotMatch(main, /\.(?:startBuild|resumeBuild|endBuild)\(|sessions\.requestChanges\(/);
-	assert.deepEqual(main.match(/\bbuilds\.\w+\(/g), ["builds.userReplied("], "the only Builds method main.ts calls itself");
-	assert.ok(main.includes("callTool(store, session, tool, args, builds)"));
+	assert.ok(api.includes('const docsMissing = !existsSync(join(project, "docs", "engineering", "manifest.json"));'), "docsMissing is read from the manifest's path");
+	// The Build agent's proposal reaches a window only with the revision it led to, and nowhere else.
+	assert.equal(api.match(/\.proposal\b/g)?.length, 1, "one read of the proposal in api.ts");
+	assert.equal(main.match(/\.proposal\b/g), null, "none in main.ts");
+	assert.ok(api.includes('const build = all.find((b) => b.status === "active" && b.planChange?.revision === id);'));
+	assert.ok(api.includes("text: change.proposal"));
+	for (const [file, source] of [["main.ts", main], ["api.ts", api]] as const) {
+		assert.doesNotMatch(source, /\b(?:applyInit|planInit|commitPaths)\(/, `${file} sets up docs only through the action`);
+		// Neither reaches what the actions guard.
+		assert.doesNotMatch(source, /\b(?:builds|store)\.(?:start|merge|mergePreflight|discard|preflight|requestChanges|setSetupCommand|setMcpAllowlist|finishMerge|createBuild|discardBuild|switchPlan|switchBuildPlan|revisionPreflight|dismissPlanChange|clearPlanChange|planChangeDelivered)\(/, file);
+		assert.doesNotMatch(source, /\.(?:startBuild|resumeBuild|endBuild)\(|sessions\.requestChanges\(/, file);
+	}
+	// The server gives agents' tools only the done signals.
+	assert.deepEqual(api.match(/\bbuilds\.\w+\(/g), ["builds.userReplied("], "the only Builds method api.ts calls itself");
+	assert.ok(api.includes("callTool(store, session, tool, args, builds)"));
+	// main constructs none of the server's parts (M8a).
+	assert.doesNotMatch(main, /\bnew (?:Sessions|Store|Builds|Git|Channel|BuildActions)\(|callTool\(/);
+	assert.doesNotMatch(main, /import \{[^}]*\b(?:Sessions|Store|Builds|Git|Channel|BuildActions|callTool)\b[^}]*\} from/);
 	// Across the main process, the guarded calls are made in actions.ts only, each once, after its confirmation.
 	const dir = join(REPO, "src/app/main");
 	const sources = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
@@ -770,8 +801,13 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 		const asked = actions.indexOf(`if (!await confirm(owner, ${confirmation}(`);
 		assert.ok(asked > 0 && asked < actions.indexOf(call) && actions.slice(asked, actions.indexOf(call)).includes("return CANCELED;"), call);
 	}
-	// Only main.ts imports Electron in the main process; the actions run under plain Node.
+	// Only main.ts imports Electron in the main process; the server and the actions run under plain Node.
 	assert.deepEqual(sources.filter((f) => /from "electron"/.test(readFileSync(join(dir, f), "utf8"))), ["main.ts"]);
+	// One writer of the store: only api.ts makes a Store, and main starts the server only after the single-instance lock.
+	assert.deepEqual(sources.filter((f) => readFileSync(join(dir, f), "utf8").includes("new Store(")), ["api.ts"]);
+	const lock = main.indexOf("app.requestSingleInstanceLock()");
+	assert.ok(lock > 0 && lock < main.indexOf("await startServer()"), "the lock comes before the server starts");
+	assert.equal(main.split("await startServer()").length, 2, "one start");
 	// The window gets one function per action, and each sends exactly the keys its parser takes.
 	const preload = read("preload/preload.ts");
 	for (const call of [
@@ -790,9 +826,10 @@ test("invariants 1 and 10: main.ts starts, merges and discards Builds only throu
 		'setMcpAllowlist: (names: string[]): Promise<McpAllowlistResult> => ipcRenderer.invoke("mcp-servers:set", { names })',
 	]) assert.ok(preload.includes(call), call);
 	// Row 43: the window gets the user's servers as mcpServerViews only, never their env, args or headers.
-	const get = main.slice(main.indexOf('ipcMain.handle("mcp-servers:get"'), main.indexOf("\n\t}));", main.indexOf('ipcMain.handle("mcp-servers:get"')));
-	assert.ok(get.includes("build(event, payload === undefined, ") && get.includes("servers: mcpServerViews(claude, codex), allowed: store.snapshot(project).mcpAllowlist ?? []"), get);
-	assert.equal(main.split("userMcpServers(").length, 2, "main reads the definitions in that handler only");
+	const get = api.slice(api.indexOf('window("mcp-servers:get"'), api.indexOf("\n\t}));", api.indexOf('window("mcp-servers:get"')));
+	assert.ok(get.includes("build(owner, project, payload === undefined, ") && get.includes("servers: mcpServerViews(claude, codex), allowed: store.snapshot(project).mcpAllowlist ?? []"), get);
+	assert.equal(api.split("userMcpServers(").length, 2, "the server reads the definitions in that handler only");
+	assert.equal(main.split("userMcpServers(").length, 1, "main never reads them");
 	assert.ok(main.includes('{ label: "MCP Servers…", click: toFocused({ type: "mcp-servers" }) }'));
 	assert.ok(main.includes('{ label: "Build Setup Command…", click: toFocused({ type: "setup-command" }) }'));
 });
@@ -803,8 +840,9 @@ test("the cap: buildCap counts active Builds and starts under way, and main's pr
 	assert.equal(buildCap([active, active, merged, discarded]), undefined);
 	assert.equal(buildCap([active, active, active]), BUILD_CAP_REASON);
 	assert.equal(buildCap([active, active], 1), BUILD_CAP_REASON, "a start past its check counts");
-	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
-	assert.ok(main.includes("const cap = buildCap(state.builds);") && main.includes("...(cap ? { buildCap: cap } : {}),"), "the window never counts on its own");
+	// Since M8a the server process makes the window's state.
+	const api = readFileSync(join(REPO, "src/app/main/api.ts"), "utf8");
+	assert.ok(api.includes("const cap = buildCap(state.builds);") && api.includes("...(cap ? { buildCap: cap } : {}),"), "the window never counts on its own");
 });
 
 test("M6: the login shell's PATH: the last marked line, never an empty or control-character value, and pickBin's note", async () => {

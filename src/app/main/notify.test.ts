@@ -79,10 +79,16 @@ test("a throwing call is logged and changes nothing else; the next post still wo
 
 test("notify.ts imports no Electron, and main posts no notification at start", () => {
 	assert.ok(!/from "electron"/.test(readFileSync(new URL("./notify.ts", import.meta.url), "utf8")));
+	// Since M8a the server process sees the Build events and sends Lokkit's own text; main shows it.
+	const api = readFileSync(new URL("./api.ts", import.meta.url), "utf8");
 	const main = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
 	// Events come only from the seams, never from reading saved state at start.
-	assert.equal(main.match(/notifyBuild\(/g)?.length, 4, "the function, and its calls from Builds, the store and the sessions' stopped event");
-	assert.ok(main.includes('buildStopped: (_owner, project, build) => notifyBuild(project, build, "stopped"),'));
+	assert.equal(api.match(/notifyBuild\(/g)?.length, 4, "the function, and its calls from Builds, the store and the sessions' stopped event");
+	assert.ok(api.includes('buildStopped: (_owner, project, build) => notifyBuild(project, build, "stopped"),'));
+	assert.ok(api.includes('peer.emit("notify", { project, body: notificationBody(basename(project), title, kind) });'));
+	// main posts only on the server's notify event, and only for a project open in a window.
+	assert.equal(main.match(/notifier\.post\(/g)?.length, 1);
+	assert.ok(main.includes('peer.on("notify", (payload) => {') && main.includes("if (![...windows.values()].some((w) => w.project?.path === project)) return;"));
 	assert.ok(main.includes('app.on("browser-window-focus", () => notifier.focus());'));
 	assert.ok(main.includes("if (!Notification.isSupported()) return;"));
 	assert.ok(main.includes('app.dock?.bounce("informational")'));

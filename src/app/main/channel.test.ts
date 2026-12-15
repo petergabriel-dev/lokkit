@@ -258,5 +258,7 @@ test("invariant 7: only channel.ts creates a server, it listens on a path, and n
 	}
 	assert.deepEqual(servers, [join("app", "main", "channel.ts")]);
 	assert.deepEqual(readFileSync(join(SRC, "app", "main", "channel.ts"), "utf8").match(/\.listen\s*\([^,)]*/g), [".listen(path"]);
-	assert.match(readFileSync(join(SRC, "app", "main", "main.ts"), "utf8"), /const SOCKET = join\(USER_DATA, "run", "mcp\.sock"\);/);
+	// Since M8a the server process opens the socket (api.ts); the Electron process listens on nothing.
+	assert.match(readFileSync(join(SRC, "app", "main", "api.ts"), "utf8"), /const SOCKET = join\(userData, "run", "mcp\.sock"\);/);
+	assert.doesNotMatch(readFileSync(join(SRC, "app", "main", "main.ts"), "utf8"), /\.listen\s*\(/);
 });

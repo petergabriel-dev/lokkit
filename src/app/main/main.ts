@@ -4,59 +4,28 @@
 // navigate or open windows, and gets no permissions. Every IPC message is checked: it must come from
 // the app's own page, carry a valid payload, and touch only its own window's sessions (invariant 10).
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { spawn } from "node:child_process";
 import inspector from "node:inspector";
-import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import buildPrompt from "../prompts/build.md?raw";
-import discussPrompt from "../prompts/discuss.md?raw";
-import planTemplate from "../prompts/plan-template.md?raw";
-import planBase from "../prompts/plan.md?raw";
 import {
-	buildCap, checkProject, combinedPrompt, loginShell, CONFIRM_BUTTON, confirmOptions, EMPTY_PROJECT_STATE, isAllowedNavigation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseRevisionApprove,
-	parseAnswer, parseAuthLogin, parseBuildResume, parsePlanId, parseRename, parseSend, parseSessionId, parseMcpAllowlist, parseSetupCommand, parseStartRequest, mcpServerViews, planPrompt, readSkills, windowOptions, worktreesRoot,
-	type Skills,
-	type ApproveResult, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DocsInitResult, type DiffResult, type DiscardResult, type DismissResult, type MenuCommand, type MergeResult, type OpenProjectResult,
-	type PlanChangeResult, type PlanResult, type ProjectInfo, type ProjectStateView, type ReviewResult, type RevisionResult, type SessionResult, type SetupCommandResult, type McpAllowlistResult, type McpServersResult, type StartMode as Mode,
-	type AuthStatus, type ChatEvent, type LoginResult, type StoreResult, type ThreadResult,
+	checkProject, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, refused, REFUSED, WINDOW_METHODS, windowOptions,
+	type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type StartMode as Mode, type WindowMethod,
 } from "./policy.ts";
-import { BuildActions } from "./actions.ts";
-import { Builds } from "./builds.ts";
-import { Channel } from "./channel.ts";
-import { Git } from "./git.ts";
-import { diffPlans } from "./plans.ts";
-import { notificationBody, Notifier, type NotifyKind } from "./notify.ts";
-import { readLoginPath, Sessions, type TokenSession } from "./sessions.ts";
-import { buildViews, Store, StoreError, type Orphan } from "./store.ts";
-import { callTool } from "./tools.ts";
-import { buildState } from "../renderer/labels.ts";
+import { Notifier } from "./notify.ts";
+import { Peer, processPort } from "./rpc.ts";
+import type { Orphan } from "./store.ts";
+// ponytail: readLoginPath lives in sessions.ts, so its chunk (and the Agent SDK it imports) still loads
+// in this process, as before M8a. Moving readLoginPath out of sessions.ts would drop it.
+import { readLoginPath } from "./sessions.ts";
 
 const PRELOAD = join(import.meta.dirname, "../preload/preload.cjs");
 const INDEX = join(import.meta.dirname, "../renderer/index.html");
 const INDEX_URL = pathToFileURL(INDEX).href;
-// The MCP relay each session's CLI starts, on this same binary as Node (ELECTRON_RUN_AS_NODE=1).
-const RELAY = join(import.meta.dirname, "mcp.js");
-// Lokkit's Claude plugin: its skills (ADR-0007). From out/main/ it's ../../src/app/plugin, in a dev
-// run and in the packaged app alike: scripts/package.ts ships it at the same relative place, as real
-// files (asar is off, ADR-0020), so the path is unchanged.
-const PLUGIN_DIR = join(import.meta.dirname, "../../src/app/plugin");
-// Read once at start. A failure is kept, and refuses every launch with a message naming the file.
-const SKILLS: Skills = (() => {
-	try {
-		return readSkills(PLUGIN_DIR);
-	} catch (error) {
-		return error instanceof Error ? error : new Error(String(error));
-	}
-})();
+// The server process (M8a): the store, sessions, Builds, git and the relays' socket. Started on this
+// same binary as Node, with a private IPC channel and no listener (invariant 7).
+const SERVER = join(import.meta.dirname, "server.js");
 const USER_DATA = app.getPath("userData");
-// The one folder no agent can write (invariant 2, ADR-0022). Seatbelt matches real paths, so it's resolved.
-mkdirSync(USER_DATA, { recursive: true, mode: 0o700 });
-const DATA_DIR = realpathSync(USER_DATA);
-// Lokkit's only listener: a Unix socket in a 0700 folder (invariant 7).
-const SOCKET = join(USER_DATA, "run", "mcp.sock");
-// Build worktrees live outside app data and outside every project (ADR-0004).
-const WORKTREES = worktreesRoot(homedir());
 
 const NEW_SESSION_ITEMS: readonly { label: string; cli: Cli; mode: Mode; accelerator?: string }[] = [
 	{ label: "Claude Code · Discuss", cli: "claude", mode: "discuss", accelerator: "CmdOrCtrl+T" },
@@ -79,60 +48,14 @@ function send(owner: number, channel: string, payload: unknown): void {
 	if (state && !state.win.isDestroyed()) state.win.webContents.send(channel, payload);
 }
 
-// Why the login shell's PATH couldn't be read at start, if it couldn't (packaged app only). Sessions
-// and Builds add it to a "not found" message, so the user knows which PATH was searched.
+// Why the login shell's PATH couldn't be read at start, if it couldn't (packaged app only). The server
+// adds it to a "not found" message, so the user knows which PATH was searched.
 let loginPathNote: string | undefined;
-const pathNote = () => loginPathNote;
 
-const PLAN_PROMPT = planPrompt(planBase, planTemplate);
-// Lokkit's only way to run git.
-const git = new Git(process.env);
-const sessions = new Sessions({
-	prompts: { discuss: discussPrompt, plan: PLAN_PROMPT, combined: combinedPrompt(discussPrompt, PLAN_PROMPT), build: buildPrompt },
-	env: process.env,
-	events: {
-		event: (owner, id, event) => send(owner, "session:event", { id, event }),
-		exit: (owner, id, exitCode) => send(owner, "session:exit", { id, exitCode }),
-		thread: (_owner, project, thread) => {
-			try {
-				store.upsertThread(project, thread);
-			} catch (error) {
-				// ponytail: logged only; the threads list (task 10) will show state errors.
-				console.error(`lokkit: couldn't save a thread: ${error instanceof Error ? error.message : String(error)}`);
-			}
-		},
-		// A paused Build shows as paused in its project's window: nothing saved changed, so main pushes the state.
-		buildEnded: (_owner, project) => pushState(project),
-		// Likewise when its process starts, so it reads "Building", not "Paused", straight away (row 64).
-		buildStarted: (_owner, project) => pushState(project),
-		// The process exited on its own, not by close or quit: "stopped", if the Build now reads paused.
-		buildStopped: (_owner, project, build) => notifyBuild(project, build, "stopped"),
-		// The user answered a Build that was waiting for them. The store writes only if a marker was set.
-		buildInput: (_owner, project, build) => void builds.userReplied(project, build),
-	},
-	mcp: { command: process.execPath, args: [RELAY], socket: SOCKET },
-	dataDir: DATA_DIR,
-	pluginDir: PLUGIN_DIR,
-	skills: SKILLS,
-	worktrees: { root: WORKTREES },
-	// Row 43: set only through actions.setMcpAllowlist, after the user confirms.
-	mcpAllowlist: (project) => store.snapshot(project).mcpAllowlist ?? [],
-	pathNote,
-});
-
-// Saved plans, threads and notes. Only this process writes them; agents reach them only through the
-// MCP tools, each acting for the session its token was issued to (invariant 1). Every change is
-// pushed to the windows showing that project: one message, no polling.
-const store = new Store(join(USER_DATA, "projects"), { onChange: pushState, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
-
-function pushState(project: string): void {
-	for (const state of windows.values()) if (state.project?.path === project) send(state.id, "state:changed", projectState(project));
-}
-
-// Builds: worktrees, commits at the agents' done signals, review and merge. Agents reach only the
-// done signals, through their tools. Starting, merging and discarding go through `actions`, each
-// behind a native confirmation in this process (invariants 1 and 10).
-const builds = new Builds({ store, git, env: process.env, root: WORKTREES, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind), pathNote });
+// The server process and its end of the channel, once started. Every window request goes through it.
+let server: Peer | undefined;
+// Set when the app quits, so the server's exit then is expected.
+let quitting = false;
 
 // Notifications from Lokkit's own Build state (ADR-0019): a banner while no Lokkit window is focused,
 // an informational bounce, and a badge (best effort: macOS shows it only with notification permission).
@@ -155,25 +78,6 @@ const notifier = new Notifier({
 	badge: (count) => void app.setBadgeCount(count),
 });
 
-/**
- * One Build event, posted after the write or exit that caused it. Only for a project open in a window,
- * and "stopped" only when the Build now reads paused. It never throws back into its caller.
- */
-function notifyBuild(project: string, buildId: string, kind: NotifyKind): void {
-	setImmediate(() => {
-		try {
-			if (![...windows.values()].some((w) => w.project?.path === project)) return;
-			const state = store.snapshot(project);
-			const build = buildViews(state).find((b) => b.id === buildId);
-			if (!build || (kind === "stopped" && buildState(build, false) !== "paused")) return;
-			const title = state.plans.find((p) => p.id === build.plan)?.title ?? "Untitled plan";
-			notifier.post(notificationBody(basename(project), title, kind), () => showProject(project));
-		} catch (error) {
-			console.error(`lokkit: couldn't notify: ${errorText(error)}`);
-		}
-	});
-}
-
 /** A notification's click: only shows and focuses the project's window, or the first window. */
 function showProject(project: string): void {
 	const win = [...windows.values()].find((w) => w.project?.path === project)?.win ?? BrowserWindow.getAllWindows()[0];
@@ -182,7 +86,6 @@ function showProject(project: string): void {
 	win.show();
 	win.focus();
 }
-const actions = new BuildActions({ store, builds, sessions, git, confirm });
 
 /** A native dialog on the owner's window. True only when the user picks the confirm button. */
 async function confirm(owner: number, confirmation: Confirmation): Promise<boolean> {
@@ -192,34 +95,81 @@ async function confirm(owner: number, confirmation: Confirmation): Promise<boole
 	return response === CONFIRM_BUTTON && !state.win.isDestroyed();
 }
 
-/** A project's saved state for its window, or the reason it can't be read. */
-function projectState(project: string | undefined): ProjectStateView {
-	if (project === undefined) return EMPTY_PROJECT_STATE;
-	try {
-		const state = store.snapshot(project);
-		const { threads, plans, notes, setupCommand } = state;
-		// Whether a Build's session is running is the one thing here that isn't saved state.
-		const builds = buildViews(state).map((build) => ({ ...build, live: sessions.live(build.thread) }));
-		// Read each time the state is sent: docs setup, or the user, may add the manifest at any time.
-		const docsMissing = !existsSync(join(project, "docs", "engineering", "manifest.json"));
-		// The cap (M6): counted here, so the window never counts on its own. Builds.start checks it again.
-		const cap = buildCap(state.builds);
-		return {
-			threads, plans, notes, builds, ...(setupCommand !== undefined ? { setupCommand } : {}), ...(docsMissing ? { docsMissing } : {}),
-			...(cap ? { buildCap: cap } : {}),
-		};
-	} catch (error) {
-		return { ...EMPTY_PROJECT_STATE, error: errorText(error) };
-	}
-}
-
 function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
-const channel = new Channel<TokenSession>({
-	session: (token) => sessions.byToken(token),
-	call: (session, tool, args) => callTool(store, session, tool, args, builds),
-});
+
+/**
+ * Starts the server and opens Lokkit's state there. Resolves with the reason it couldn't, or undefined.
+ * Called after the single-instance lock, so one app instance has one server: the store's one writer.
+ */
+async function startServer(): Promise<string | undefined> {
+	// Its environment is this process's, PATH included, without NODE_OPTIONS, which could open an inspector.
+	const env: Record<string, string | undefined> = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
+	delete env.NODE_OPTIONS;
+	// No execArgv: nothing like --inspect reaches it. Messages go over the IPC channel (fd 3), never stdout.
+	const child = spawn(process.execPath, [SERVER], { env, stdio: ["ignore", "inherit", "inherit", "ipc"], serialization: "advanced" });
+	const peer = new Peer(processPort(child));
+	server = peer;
+	// Events for a window: only the window that owns the session, or that shows the project.
+	peer.on("session:event", (payload) => {
+		const { owner, id, event } = payload as { owner: number; id: string; event: unknown };
+		send(owner, "session:event", { id, event });
+	});
+	peer.on("session:exit", (payload) => {
+		const { owner, id, exitCode } = payload as { owner: number; id: string; exitCode: number | null };
+		send(owner, "session:exit", { id, exitCode });
+	});
+	peer.on("auth:line", (payload) => {
+		const { owner, cli, text } = payload as { owner: number; cli: Cli; text: string };
+		send(owner, "auth:line", { cli, text });
+	});
+	peer.on("state:changed", (payload) => {
+		const { project, state } = payload as { project: string; state: unknown };
+		for (const w of windows.values()) if (w.project?.path === project) send(w.id, "state:changed", state);
+	});
+	// A Build event, as Lokkit's own text: only for a project open in a window.
+	peer.on("notify", (payload) => {
+		const { project, body } = payload as { project: string; body: string };
+		if (![...windows.values()].some((w) => w.project?.path === project)) return;
+		notifier.post(body, () => showProject(project));
+	});
+	// The server asks; the user answers here, in a native dialog (invariants 1 and 10).
+	peer.handle("confirm", (params) => {
+		const { owner, confirmation } = params as { owner: number; confirmation: Confirmation };
+		return confirm(owner, confirmation);
+	});
+	// The server gone, or never started: the app can't work without it.
+	const lost = (why: string) => {
+		if (quitting) return;
+		quitting = true;
+		dialog.showErrorBox("Lokkit has to quit", `Lokkit's server process ${why}. Your saved plans, threads and Builds are kept.`);
+		app.exit(1);
+	};
+	child.on("error", (error) => lost(`couldn't run: ${errorText(error)}`));
+	child.on("exit", (code, signal) => lost(`ended unexpectedly (${signal ?? `exit code ${code}`})`));
+	try {
+		const result = await peer.request("init", { userData: USER_DATA, ...(loginPathNote !== undefined ? { pathNote: loginPathNote } : {}) }) as { ok: boolean; error?: string };
+		return result.ok ? undefined : result.error ?? "the server refused to start";
+	} catch (error) {
+		return errorText(error);
+	}
+}
+
+/** Passes a window's request to the server, with the owner and project from this window's state, never from the payload. */
+function forward(method: WindowMethod, event: IpcMainEvent | IpcMainInvokeEvent, payload: unknown): Promise<unknown> {
+	const state = senderWindow(event);
+	if (!state || !server || server.closed) return Promise.resolve(refused(method));
+	return server.request(method, { owner: state.id, project: state.project?.path, payload }).catch((error) => {
+		console.error(error);
+		return refused(method);
+	});
+}
+
+/** A window closed or reloaded: the server ends its sessions. */
+function ownerClosed(owner: number, final: boolean): void {
+	void server?.request("owner:closed", { owner, final }).catch(() => {});
+}
 
 function bindProject(state: WindowState, project: ProjectInfo): void {
 	state.project = project;
@@ -236,12 +186,12 @@ function createWindow(project: ProjectInfo | null = null): void {
 	win.once("ready-to-show", () => win.show());
 	// A reload or a crashed renderer loses its chats, so their sessions end. The project stays.
 	win.webContents.on("did-start-navigation", (event) => {
-		if (event.isMainFrame && !event.isSameDocument) void sessions.closeOwner(state.id, { final: false });
+		if (event.isMainFrame && !event.isSameDocument) ownerClosed(state.id, false);
 	});
-	win.webContents.on("render-process-gone", () => void sessions.closeOwner(state.id, { final: false }));
+	win.webContents.on("render-process-gone", () => ownerClosed(state.id, false));
 	win.on("closed", () => {
 		windows.delete(state.id);
-		void sessions.closeOwner(state.id, { final: true });
+		ownerClosed(state.id, true);
 	});
 	void win.loadFile(INDEX);
 }
@@ -253,8 +203,6 @@ function senderWindow(event: IpcMainEvent | IpcMainInvokeEvent): WindowState | u
 	const win = BrowserWindow.fromWebContents(event.sender);
 	return win ? windows.get(win.id) : undefined;
 }
-
-const REFUSED = "Lokkit refused that request.";
 
 async function openProject(state: WindowState): Promise<OpenProjectResult> {
 	const choice = await dialog.showOpenDialog(state.win, { title: "Open Project", properties: ["openDirectory"] });
@@ -352,7 +300,9 @@ async function relinkProject(state: WindowState): Promise<void> {
 	}
 	let orphans: Orphan[];
 	try {
-		orphans = store.orphans();
+		const listed = await server!.request("relink:list") as { ok: true; orphans: Orphan[] } | { ok: false; error: string };
+		if (!listed.ok) throw new Error(listed.error);
+		orphans = listed.orphans;
 	} catch (error) {
 		await dialog.showMessageBox(win, { type: "error", message: "Lokkit can't list moved projects.", detail: errorText(error) });
 		return;
@@ -381,7 +331,8 @@ async function confirmRelink(state: WindowState, orphan: Orphan): Promise<void> 
 	});
 	if (response !== 0 || state.win.isDestroyed() || state.project?.path !== project.path) return;
 	try {
-		store.relink(orphan.key, project.path);
+		const moved = await server!.request("relink:apply", { key: orphan.key, project: project.path }) as { ok: true } | { ok: false; error: string };
+		if (!moved.ok) throw new Error(moved.error);
 	} catch (error) {
 		await dialog.showMessageBox(state.win, { type: "error", message: "Lokkit couldn't re-link that project.", detail: errorText(error) });
 	}
@@ -405,66 +356,13 @@ function registerIpc(): void {
 
 	ipcMain.handle("project:get", (event) => guard<ProjectInfo | null>(() => null, () => senderWindow(event)?.project ?? null));
 
-	ipcMain.handle("session:start", (event, payload: unknown) => guard<SessionResult>((error) => ({ ok: false, error }), () => {
-		const state = senderWindow(event);
-		const request = parseStartRequest(payload);
-		if (!state || !request) return { ok: false, error: REFUSED };
-		if (!state.project) return { ok: false, error: "Open a project first." };
-		return sessions.start(state.id, state.project.path, request);
-	}));
-
-	ipcMain.handle("session:switch-to-plan", (event, payload: unknown) => guard<SessionResult>((error) => ({ ok: false, error }), () => {
-		const state = senderWindow(event);
-		const id = parseSessionId(payload);
-		if (!state || !id) return { ok: false, error: REFUSED };
-		return sessions.switchToPlan(state.id, id);
-	}));
-
-	ipcMain.handle("session:close", (event, payload: unknown) => guard<boolean>(() => false, () => {
-		const state = senderWindow(event);
-		const id = parseSessionId(payload);
-		return state && id ? sessions.close(state.id, id) : false;
-	}));
-
-	// The chat view (ADR-0021): a session belongs to its window, and every payload has exact keys.
-	ipcMain.handle("session:send", (event, payload: unknown) => guard<boolean>(() => false, () => {
-		const state = senderWindow(event);
-		const request = parseSend(payload);
-		return state && request ? sessions.send(state.id, request.id, request.text) : false;
-	}));
-
-	ipcMain.on("session:stop", (event, payload: unknown) => {
-		const state = senderWindow(event);
-		const id = parseSessionId(payload);
-		if (state && id) sessions.stop(state.id, id);
-	});
-
-	ipcMain.handle("session:answer", (event, payload: unknown) => guard<boolean>(() => false, () => {
-		const state = senderWindow(event);
-		const request = parseAnswer(payload);
-		return state && request ? sessions.answer(state.id, request.id, request.questionId, request.answers) : false;
-	}));
-
-	// Sign-in (ADR-0021): the CLI's own status and login. A window gets only yes or no and cleaned
-	// text lines, never a token, an email or an organisation (invariant 6).
-	ipcMain.handle("auth:status", (event, payload: unknown) => guard<AuthStatus>(() => ({ signedIn: false }), () => {
-		const state = senderWindow(event);
-		const cli = parseAuthLogin(payload);
-		return state && cli ? sessions.authStatus(cli) : { signedIn: false };
-	}));
-
-	ipcMain.handle("auth:login", (event, payload: unknown) => guard<LoginResult>((error) => ({ signedIn: false, error }), () => {
-		const state = senderWindow(event);
-		const cli = parseAuthLogin(payload);
-		if (!state || !cli) return { signedIn: false, error: REFUSED };
-		return sessions.login(cli, (text) => send(state.id, "auth:line", { cli, text }));
-	}));
-
-	ipcMain.handle("session:history", (event, payload: unknown) => guard<ChatEvent[] | null>(() => null, () => {
-		const state = senderWindow(event);
-		const id = parseSessionId(payload);
-		return state && id ? sessions.history(state.id, id) : null;
-	}));
+	// Every other window request goes to the server, which checks its payload with policy.ts's parser
+	// and acts for this window's id and project only. The sender is checked here first (invariant 10).
+	for (const method of WINDOW_METHODS) {
+		// Stop has no answer.
+		if (method === "session:stop") ipcMain.on(method, (event, payload: unknown) => void forward(method, event, payload));
+		else ipcMain.handle(method, (event, payload: unknown) => forward(method, event, payload));
+	}
 
 	ipcMain.on("menu:new-session", (event) => {
 		const state = senderWindow(event);
@@ -473,165 +371,6 @@ function registerIpc(): void {
 			label,
 			click: () => send(state.id, "menu:command", { type: "new-session", cli, mode } satisfies MenuCommand),
 		}))).popup({ window: state.win });
-	});
-
-	// Saved state: always the sender window's own project. A refusal from the store is its message.
-	const stored = async <T extends object>(event: IpcMainInvokeEvent, valid: boolean, work: (project: string) => StoreResult<T> | Promise<StoreResult<T>>): Promise<StoreResult<T>> => {
-		const project = senderWindow(event)?.project?.path;
-		if (!valid || project === undefined) return { ok: false, error: REFUSED };
-		try {
-			return await work(project);
-		} catch (error) {
-			if (!(error instanceof StoreError)) console.error(error);
-			return { ok: false, error: error instanceof StoreError ? error.message : `Something went wrong: ${errorText(error)}` };
-		}
-	};
-
-	ipcMain.handle("state:get", (event) => guard<ProjectStateView>((error) => ({ ...EMPTY_PROJECT_STATE, error }), () => {
-		const state = senderWindow(event);
-		return state ? projectState(state.project?.path) : { ...EMPTY_PROJECT_STATE, error: REFUSED };
-	}));
-
-	ipcMain.handle("plan:get", (event, payload: unknown) => {
-		const id = parsePlanId(payload);
-		return stored(event, id !== null, (project): PlanResult => {
-			const read = store.getPlan(project, id!);
-			// The one place the proposal leaves the main process for the window: the revision it led to, read by the user.
-			const { builds: all } = store.snapshot(project);
-			const build = all.find((b) => b.status === "active" && b.planChange?.revision === id);
-			const change = build?.planChange;
-			return { ok: true, ...read, ...(build && change ? { proposal: { build: build.id, reason: change.reason, text: change.proposal } } : {}) };
-		});
-	});
-
-	ipcMain.handle("plan:diff", (event, payload: unknown) => {
-		const id = parsePlanId(payload);
-		return stored(event, id !== null, (project): DiffResult => {
-			const plan = store.getPlan(project, id!);
-			if (plan.plan.basedOn === undefined) return { ok: false, error: "This plan doesn't revise another plan." };
-			const base = store.getPlan(project, plan.plan.basedOn);
-			return { ok: true, base: base.plan, plan: plan.plan, sections: diffPlans(base.text, plan.text) };
-		});
-	});
-
-	ipcMain.handle("plan:clear", (event, payload: unknown) => {
-		const id = parsePlanId(payload);
-		return stored(event, id !== null, (project): PlanChangeResult => ({ ok: true, plan: store.clearPlan(project, id!, "user") }));
-	});
-
-	ipcMain.handle("plan:restore", (event, payload: unknown) => {
-		const id = parsePlanId(payload);
-		return stored(event, id !== null, (project): PlanChangeResult => ({ ok: true, plan: store.restorePlan(project, id!, "user") }));
-	});
-
-	ipcMain.handle("thread:rename", (event, payload: unknown) => {
-		const request = parseRename(payload);
-		return stored(event, request !== null, (project): ThreadResult => ({ ok: true, thread: store.renameThread(project, request!.id, request!.title) }));
-	});
-
-	ipcMain.handle("thread:resume", (event, payload: unknown) => guard<SessionResult>((error) => ({ ok: false, error }), () => {
-		const state = senderWindow(event);
-		const id = parseSessionId(payload);
-		const request = id === null ? null : { id };
-		if (!state || !request) return { ok: false, error: REFUSED };
-		if (!state.project) return { ok: false, error: "Open a project first." };
-		let thread;
-		try {
-			thread = store.snapshot(state.project.path).threads.find((t) => t.id === request.id);
-		} catch (error) {
-			return { ok: false, error: errorText(error) };
-		}
-		if (!thread) return { ok: false, error: "That thread isn't saved in this project." };
-		// A Build's thread opens through its Build, in its worktree, never as a Discuss or Plan session.
-		if (thread.mode === "build") {
-			if (thread.build === undefined) return { ok: false, error: "That thread has no Build." };
-			return actions.resume(state.id, state.project.path, { buildId: thread.build });
-		}
-		return sessions.resume(state.id, state.project.path, thread);
-	}));
-
-	// Builds: always the sender window's own project, and only its Builds. `actions` asks the user in
-	// a native dialog before it starts, merges or discards one, or saves the setup command.
-	const build = async <R extends { ok: boolean }>(event: IpcMainInvokeEvent, valid: boolean, work: (state: WindowState, project: string) => Promise<R>): Promise<R | { ok: false; error: string }> => {
-		const state = senderWindow(event);
-		if (!state || !valid) return { ok: false, error: REFUSED };
-		if (!state.project) return { ok: false, error: "Open a project first." };
-		try {
-			return await work(state, state.project.path);
-		} catch (error) {
-			console.error(error);
-			return { ok: false, error: `Something went wrong: ${errorText(error)}` };
-		}
-	};
-
-	ipcMain.handle("build:approve", (event, payload: unknown): Promise<ApproveResult> => {
-		const request = parseBuildApprove(payload);
-		return build(event, request !== null, (state, project) => actions.approve(state.id, project, request!));
-	});
-
-	ipcMain.handle("build:resume", (event, payload: unknown): Promise<SessionResult> => {
-		const request = parseBuildResume(payload);
-		return build(event, request !== null, (state, project) => actions.resume(state.id, project, request!));
-	});
-
-	ipcMain.handle("build:review", (event, payload: unknown): Promise<ReviewResult> => {
-		const id = parseBuildId(payload);
-		return build(event, id !== null, (_state, project) => actions.review(project, id!));
-	});
-
-	ipcMain.handle("build:request-changes", (event, payload: unknown): Promise<ChangesResult> => {
-		const request = parseBuildChanges(payload);
-		return build(event, request !== null, (state, project) => actions.requestChanges(state.id, project, request!));
-	});
-
-	ipcMain.handle("build:merge", (event, payload: unknown): Promise<MergeResult> => {
-		const request = parseBuildMerge(payload);
-		return build(event, request !== null, (state, project) => actions.merge(state.id, project, request!));
-	});
-
-	ipcMain.handle("build:discard", (event, payload: unknown): Promise<DiscardResult> => {
-		const id = parseBuildId(payload);
-		return build(event, id !== null, (state, project) => actions.discard(state.id, project, id!));
-	});
-
-	// A plan change (ADR-0018). Delivery and dismissal need no confirmation; the switch takes the native one in actions.ts.
-	ipcMain.handle("build:deliver-plan-change", (event, payload: unknown): Promise<DeliverResult> => {
-		const request = parseBuildResume(payload);
-		return build(event, request !== null, (state, project) => actions.deliverPlanChange(state.id, project, request!));
-	});
-
-	ipcMain.handle("build:approve-revision", (event, payload: unknown): Promise<RevisionResult> => {
-		const request = parseRevisionApprove(payload);
-		return build(event, request !== null, (state, project) => actions.approveRevision(state.id, project, request!));
-	});
-
-	ipcMain.handle("build:dismiss-plan-change", (event, payload: unknown): Promise<DismissResult> => {
-		const request = parseBuildResume(payload);
-		return build(event, request !== null, (state, project) => actions.dismissPlanChange(state.id, project, request!));
-	});
-
-	// Docs setup: the window names nothing, not even a path; the action reads the project itself.
-	ipcMain.handle("docs:init", async (event, payload: unknown): Promise<DocsInitResult> => {
-		const result = await build(event, payload === undefined, (state, project) => actions.initDocs(state.id, project));
-		const project = senderWindow(event)?.project?.path;
-		if (project !== undefined) pushState(project);
-		return result;
-	});
-
-	ipcMain.handle("setup-command:set", (event, payload: unknown): Promise<SetupCommandResult> => {
-		const command = parseSetupCommand(payload);
-		return build(event, command !== null, (state, project) => actions.setSetupCommand(state.id, project, command!));
-	});
-
-	// Row 43: the user's own MCP servers as names, CLIs and commands only (mcpServerViews), never env, args or headers.
-	ipcMain.handle("mcp-servers:get", (event, payload: unknown): Promise<McpServersResult> => build(event, payload === undefined, async (_state, project) => {
-		const { claude, codex } = await sessions.userMcpServers();
-		return { ok: true, servers: mcpServerViews(claude, codex), allowed: store.snapshot(project).mcpAllowlist ?? [] };
-	}));
-
-	ipcMain.handle("mcp-servers:set", (event, payload: unknown): Promise<McpAllowlistResult> => {
-		const names = parseMcpAllowlist(payload);
-		return build(event, names !== null, (state, project) => actions.setMcpAllowlist(state.id, project, names!));
 	});
 }
 
@@ -663,7 +402,7 @@ function start(): void {
 
 	// A packaged app started from the Dock or Finder gets launchd's short PATH, without the user's
 	// own folders, where claude and codex usually are. So it reads the login shell's PATH once, before
-	// the first window; Sessions, Builds and the setup command share process.env. `npm start` doesn't.
+	// the first window; the server inherits it, for Sessions, Builds and the setup command. `npm start` doesn't.
 	const loginPath = app.isPackaged ? readLoginPath(loginShell(process.env), process.env) : undefined;
 
 	void app.whenReady().then(async () => {
@@ -672,11 +411,14 @@ function start(): void {
 		else if (read) loginPathNote = read.error;
 		session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
 		session.defaultSession.setPermissionCheckHandler(() => false);
-		// Before any window: a session started without the channel would have tools that can't save.
-		try {
-			await channel.listen(SOCKET);
-		} catch (error) {
-			dialog.showErrorBox("Lokkit can't start", `Lokkit couldn't open its local channel for agents' tools: ${error instanceof Error ? error.message : String(error)}`);
+		// Before any window: the server opens the store and the channel for agents' tools. Only after the
+		// single-instance lock above, so the store has one writer.
+		const failed = await startServer();
+		if (failed !== undefined) {
+			// Already told, if the server ended.
+			if (quitting) return;
+			quitting = true;
+			dialog.showErrorBox("Lokkit can't start", `Lokkit couldn't open its local channel for agents' tools: ${failed}`);
 			app.exit(1);
 			return;
 		}
@@ -694,14 +436,14 @@ function start(): void {
 		if (process.platform !== "darwin") app.quit();
 	});
 
-	// No orphan agents: end every session, then exit. Electron turns SIGINT and SIGTERM into a quit
-	// too. app.exit, not a second app.quit: after a cancelled signal quit, app.quit stalls.
-	let quitting = false;
+	// No orphan agents: the server ends every session and closes its socket, then the app exits.
+	// Electron turns SIGINT and SIGTERM into a quit too. app.exit, not a second app.quit: after a
+	// cancelled signal quit, app.quit stalls.
 	app.on("before-quit", (event) => {
 		event.preventDefault();
 		if (quitting) return;
 		quitting = true;
-		void sessions.closeAll().finally(() => channel.close()).finally(() => app.exit(0));
+		void (server && !server.closed ? server.request("shutdown") : Promise.resolve()).catch(() => {}).finally(() => app.exit(0));
 	});
 }
 
