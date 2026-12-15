@@ -570,6 +570,42 @@ export interface BuildView {
 
 export const EMPTY_PROJECT_STATE: Readonly<ProjectStateView> = { threads: [], plans: [], notes: [], builds: [] };
 
+export const REFUSED = "Lokkit refused that request.";
+
+/**
+ * A window's requests that the Electron process passes to the server process (M8a), named as their IPC
+ * channels. The Electron process checks the sender; the server checks the payload (`api.ts`).
+ */
+export const WINDOW_METHODS = [
+	"session:start", "session:switch-to-plan", "session:close", "session:send", "session:stop", "session:answer", "session:history",
+	"auth:status", "auth:login", "state:get",
+	"plan:get", "plan:diff", "plan:clear", "plan:restore", "thread:rename", "thread:resume",
+	"build:approve", "build:resume", "build:review", "build:request-changes", "build:merge", "build:discard",
+	"build:deliver-plan-change", "build:approve-revision", "build:dismiss-plan-change",
+	"docs:init", "setup-command:set", "mcp-servers:get", "mcp-servers:set",
+] as const;
+export type WindowMethod = (typeof WINDOW_METHODS)[number];
+
+/** What a refused window request returns: the same value each handler returned for a refusal before M8a. */
+export function refused(method: WindowMethod): unknown {
+	switch (method) {
+		case "session:close":
+		case "session:send":
+		case "session:answer":
+			return false;
+		case "session:history":
+			return null;
+		case "auth:status":
+			return { signedIn: false };
+		case "auth:login":
+			return { signedIn: false, error: REFUSED };
+		case "state:get":
+			return { ...EMPTY_PROJECT_STATE, error: REFUSED };
+		default:
+			return { ok: false, error: REFUSED };
+	}
+}
+
 /** A store action's result: what it returns, or the message for why it was refused. */
 export type StoreResult<T> = ({ ok: true } & T) | { ok: false; error: string };
 /**

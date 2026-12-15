@@ -14,6 +14,7 @@ import {
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseRevisionApprove,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
+	EMPTY_PROJECT_STATE, REFUSED, refused, WINDOW_METHODS,
 	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, claudeOptions, codexLaunch, parseAnswer, parseAuthLogin, parseSend, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 } from "./policy.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
@@ -1017,4 +1018,18 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 	assert.equal(parseAuthLogin({ cli: "claude" }), "claude");
 	assert.equal(parseAuthLogin({ cli: "codex" }), "codex");
 	for (const bad of [{ cli: "pi" }, { cli: "claude", flags: "--x" }, {}, null]) assert.equal(parseAuthLogin(bad), null);
+});
+
+test("M8a: refused(method) is each window request's refusal from before the server process, for every method main forwards", () => {
+	assert.equal(WINDOW_METHODS.length, 29);
+	assert.equal(new Set(WINDOW_METHODS).size, 29);
+	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
+	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
+	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
+	const special: Record<string, unknown> = {
+		"session:close": false, "session:send": false, "session:answer": false, "session:history": null,
+		"auth:status": { signedIn: false }, "auth:login": { signedIn: false, error: REFUSED }, "state:get": { ...EMPTY_PROJECT_STATE, error: REFUSED },
+	};
+	for (const method of WINDOW_METHODS) assert.deepEqual(refused(method), method in special ? special[method] : { ok: false, error: REFUSED }, method);
+	assert.equal(REFUSED, "Lokkit refused that request.");
 });
