@@ -232,13 +232,18 @@ export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, o
 	const [showChanges, setShowChanges] = useState(revisionFor !== undefined);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string>();
-	// The Build's model and effort (M8b): the agent's default until the user picks one from its saved list.
-	const [choice, setChoice] = useState<{ model?: string; effort?: string }>({});
 	const list: ModelOption[] | undefined = agent ? models?.[agent] : undefined;
-	const picked = list?.find((m) => m.id === choice.model);
+	// M8c: the planner's suggestion, only while its model is still in the list; the label is Lokkit's, from the list.
+	const request = plan.buildRequest;
+	const suggested = request?.model !== undefined ? list?.find((m) => m.id === request.model) : undefined;
+	const suggestedEffort = suggested && request?.effort !== undefined && suggested.efforts.includes(request.effort) ? request.effort : undefined;
+	// The Build's model and effort (M8b): the suggestion, else the agent's default, until the user picks one from its saved list.
+	const [choice, setChoice] = useState<{ model?: string; effort?: string }>();
+	const current = choice ?? (suggested ? { model: suggested.id, ...(suggestedEffort !== undefined ? { effort: suggestedEffort } : {}) } : {});
+	const picked = list?.find((m) => m.id === current.model);
 	// A list that changed since the pick drops a model it no longer has, and an effort that model doesn't offer.
 	const model = picked?.id;
-	const effort = picked && choice.effort !== undefined && picked.efforts.includes(choice.effort) ? choice.effort : undefined;
+	const effort = picked && current.effort !== undefined && picked.efforts.includes(current.effort) ? current.effort : undefined;
 
 	// A plan's text never changes after it's saved, so it's read once per plan.
 	useEffect(() => {
@@ -287,6 +292,7 @@ export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, o
 					<SessionPicker models={list ?? []} model={model} effort={effort} labels={["Build model", "Build effort"]} defaults
 						disabled={approving !== undefined || buildCap !== undefined} onChange={(next, level) => setChoice({ ...(next !== undefined ? { model: next } : {}), ...(level !== undefined ? { effort: level } : {}) })} />
 					{!list && agent && <p className="muted plan-choice-note">Start a {CLI_LABELS[agent]} session once to list its models.</p>}
+					{suggested && <p className="muted plan-choice-note">Suggested by the planner: {suggested.label}{suggestedEffort !== undefined ? ` · ${suggestedEffort}` : ""}</p>}
 				</div>
 			)}
 			<p className="plan-actions">

@@ -264,6 +264,37 @@ test("M8b T6: SessionPicker's selects are the small controls' size, at most 16ch
 	assert.ok(!panel.includes("style="), "no style attribute");
 });
 
+test("M8c T7: the planner's suggestion prefills the Build selects and shows one line with Lokkit's label; a stale one prefills nothing", async () => {
+	const { render: draw } = await import("./render.ts");
+	const { PlanDetail } = await import("./PlansPane.tsx");
+	const noop = () => {};
+	const render = (props: object) => draw(PlanDetail, props as never);
+	const plan = { id: "p-0123456789ab", thread: "t1", title: "Plan", status: "draft" as const, sha256: "a".repeat(64), bytes: 10, taskCount: 1, createdAt: "2026-12-16T00:00:00.000Z" };
+	const models = { codex: [{ id: "gpt-a", label: "GPT A", efforts: [] }, { id: "gpt-b", label: "GPT B", efforts: ["medium", "high"] }] };
+	const props = { plans: [plan], builds: [], threadName: () => "Codex · Plan", onOpen: noop, onClear: async () => undefined, onRestore: async () => undefined, onApprove: noop, agent: "codex" as const, models };
+	const asked = (extra: object) => ({ ...props, plan: { ...plan, buildRequest: { cli: "codex", at: "x", ...extra } } });
+
+	const shown = render(asked({ model: "gpt-b", effort: "high" }));
+	assert.match(shown, /<option value="gpt-b" selected="">GPT B<\/option>/);
+	assert.match(shown, /<option value="high" selected="">high<\/option>/);
+	assert.match(shown, /<p class="muted plan-choice-note">Suggested by the planner: GPT B · high<\/p>/);
+	// A model without an effort, and an effort the model no longer offers: the model only.
+	assert.match(render(asked({ model: "gpt-b" })), /Suggested by the planner: GPT B<\/p>/);
+	assert.match(render(asked({ model: "gpt-b", effort: "xhigh" })), /Suggested by the planner: GPT B<\/p>/);
+	// No longer in the list, or no list: nothing prefilled, no line.
+	for (const stale of [render(asked({ model: "gpt-z", effort: "high" })), render({ ...asked({ model: "gpt-b" }), models: {} })]) {
+		assert.doesNotMatch(stale, /Suggested by the planner/);
+		assert.doesNotMatch(stale, /selected="">GPT/);
+	}
+	// No suggestion: as M8b.
+	assert.doesNotMatch(render(asked({})), /Suggested by the planner/);
+	assert.match(render(asked({})), /<option value="" selected="">Agent default<\/option>/);
+	// The user's own pick replaces the prefill and the line stays: the choice is held apart from the suggestion.
+	const pane = read("./PlansPane.tsx");
+	assert.ok(pane.includes("const current = choice ?? (suggested ?"));
+	assert.ok(pane.includes("{suggested && <p className=\"muted plan-choice-note\">Suggested by the planner: {suggested.label}"));
+});
+
 test("M8b T8: beside Approve Build, Build model and Build effort selects from the plan's agent's saved list, Agent default first", async () => {
 	const { render } = await import("./render.ts");
 	const { PlanDetail } = await import("./PlansPane.tsx");

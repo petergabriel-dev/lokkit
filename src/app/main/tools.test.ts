@@ -53,7 +53,7 @@ test("invariant 1: agents get exactly these eighteen tools, each with a handler,
 	}
 	const props = (name: string) => Object.keys(TOOLS.find((tool) => tool.name === name)!.inputSchema.properties).sort();
 	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user"), props("propose_plan_change"), props("propose")],
-		[["cli", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["proposal", "reason"], ["ui"]]);
+		[["cli", "effort", "model", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["proposal", "reason"], ["ui"]]);
 });
 
 test("invariant 1: no tool call can make a plan active or completed, or change another thread's plan", async (t) => {
@@ -201,6 +201,33 @@ test("invariant 1: request_build only marks the plan, and is refused in a Build 
 	}
 	assert.match(error(await callTool(store, { ...session(A, "build"), build: "b-000000000001" }, "request_build", { plan: mine.id })), /isn't available in a Build session/);
 	assert.equal(store.snapshot(project).plans[0]!.status, "draft");
+});
+
+test("M8c: request_build may suggest a model and effort from the building agent's saved list; it still only marks the plan", async (t) => {
+	const { call, store, project } = setup(t);
+	store.upsertThread(project, { id: A, cli: "codex", mode: "plan", createdAt: "x", lastActiveAt: "x" });
+	const mine = json(await call(A, "save_plan", { text: plan("mine") })).plan;
+	// No saved list yet: refused, and nothing marked.
+	assert.match(error(await call(A, "request_build", { plan: mine.id, model: "gpt-6" })), /no model list for Codex yet/);
+	assert.equal(store.snapshot(project).plans[0]!.buildRequest, undefined);
+	store.setModels("codex", [{ id: "gpt-6", label: "GPT-6", efforts: ["medium", "high"] }]);
+	store.setModels("claude", [{ id: "opus", label: "Opus", efforts: [] }]);
+	for (const [args, message] of [
+		[{ effort: "high" }, /effort needs a model/],
+		[{ model: "gpt-5" }, /"gpt-5" isn't in Codex's model list/],
+		[{ model: "gpt-6", effort: "low" }, /GPT-6 doesn't offer effort "low"/],
+		[{ model: "opus" }, /"opus" isn't in Codex's model list/],
+		[{ cli: "claude", model: "gpt-6" }, /"gpt-6" isn't in Claude Code's model list/],
+		[{ model: 5 }, /must be strings/],
+	] as const) assert.match(error(await call(A, "request_build", { plan: mine.id, ...args })), message, JSON.stringify(args));
+	assert.equal(store.snapshot(project).plans[0]!.buildRequest, undefined, "a refusal marks nothing");
+
+	const asked = json(await call(A, "request_build", { plan: mine.id, model: "gpt-6", effort: "high" }));
+	assert.deepEqual([asked.plan.buildRequest.cli, asked.plan.buildRequest.model, asked.plan.buildRequest.effort], ["codex", "gpt-6", "high"]);
+	assert.deepEqual(json(await call(A, "request_build", { plan: mine.id, cli: "claude", model: "opus" })).plan.buildRequest.model, "opus", "the cli argument's list");
+	// Still only the mark: no Build, no thread, no status change.
+	const state = store.snapshot(project);
+	assert.deepEqual([state.builds, state.threads.length, state.plans.map((p) => p.status)], [[], 1, ["draft"]]);
 });
 
 test("invariant 1: the Build tools are refused outside a Build session, for each mode", async (t) => {

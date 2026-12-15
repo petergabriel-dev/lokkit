@@ -649,6 +649,18 @@ test("M8b: Approve with a model and effort from the agent's saved list names the
 	assert.deepEqual([resumed.model, resumed.effort], ["gpt-b", "high"]);
 });
 
+test("M8c: approving with no model in the payload starts the Build on the agent's default, even with the planner's suggestion saved", async (t) => {
+	const { project, store, actions, saved, shown, state } = await fixture(t);
+	store.setModels("codex", [{ id: "gpt-b", label: "GPT B", efforts: ["high"] }]);
+	store.requestBuild(project, "user", saved.id, "codex", { model: "gpt-b", effort: "high" });
+	state.answers.push(true);
+	const plain = await actions.approve(7, project, { planId: saved.id });
+	assert.ok(plain.ok, JSON.stringify(plain));
+	assert.equal(shown.at(-1)!.detail.split("\n\n")[1], "Model: Agent default.");
+	const build = store.snapshot(project).builds.find((b) => b.id === plain.build)!;
+	assert.ok(!("model" in build) && !("effort" in build), "the suggestion never reaches the Build on its own");
+});
+
 test("M8b: the second read stops when the saved list changed while the dialog was open; no model is the agent's default, as before", async (t) => {
 	const { project, store, actions, saved, shown, state, count } = await fixture(t);
 	store.setModels("codex", [{ id: "gpt-b", label: "GPT B", efforts: ["high"] }]);

@@ -7,7 +7,7 @@ import { TOOL_NAMES } from "../../mcp/tools.ts";
 import type { Builds } from "./builds.ts";
 import { conversationRows, type ConversationRow } from "./handoff.ts";
 import { checkPlan, diffPlans, type PlanTask } from "./plans.ts";
-import type { Mode } from "./policy.ts";
+import type { Cli, Mode } from "./policy.ts";
 import { parseProposal, proposalOptions, type ProposalContext } from "./proposals.ts";
 import { MAX_NEEDS_USER, MAX_PLAN_CHANGE_PROPOSAL, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, StoreError, type BuildRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
@@ -178,10 +178,13 @@ export const handlers: Readonly<Record<string, Handler>> = {
 
 	// Marks the plan as asked for, and nothing more: only the user, in Lokkit, starts a Build.
 	request_build(store, session, raw) {
-		const args = parse(raw, ["plan"], ["cli"]);
+		const args = parse(raw, ["plan"], ["cli", "model", "effort"]);
 		if (session.mode === "build") throw new ArgumentError("request_build isn't available in a Build session. This session builds one approved plan.");
 		if (args.cli !== undefined && args.cli !== "claude" && args.cli !== "codex") throw new ArgumentError('cli must be "claude" or "codex".');
-		const plan = store.requestBuild(session.project, { thread: session.id }, planId(args.plan, "plan"), args.cli);
+		const id = planId(args.plan, "plan");
+		// M8c: a suggested model and effort, from the saved list of the agent that will build. They only prefill the Plans pane.
+		const suggestion = buildSuggestion(store, session, id, args.cli as Cli | undefined, args.model, args.effort);
+		const plan = store.requestBuild(session.project, { thread: session.id }, id, args.cli, suggestion);
 		return ok({ requested: true, plan: summary(plan, session.id, store.snapshot(session.project).threads) },
 			"Nothing has started. Tell the user the plan is waiting for their approval in Lokkit's Plans pane.");
 	},
@@ -329,6 +332,24 @@ function parse(value: unknown, required: readonly string[], optional: readonly s
 	const missing = required.filter((k) => !Object.hasOwn(value, k));
 	if (missing.length) throw new ArgumentError(`Missing argument${missing.length > 1 ? "s" : ""}: ${missing.join(", ")}.`);
 	return value as Record<string, unknown>;
+}
+
+/** A suggested model and effort, checked against the building agent's saved list, or none. */
+function buildSuggestion(store: Store, session: ToolSession, id: string, cli: Cli | undefined, model: unknown, effort: unknown): { model?: string; effort?: string } {
+	if (model === undefined && effort === undefined) return {};
+	if (model === undefined) throw new ArgumentError("effort needs a model.");
+	if (typeof model !== "string" || (effort !== undefined && typeof effort !== "string")) throw new ArgumentError("model and effort must be strings from the agent's list.");
+	const state = store.snapshot(session.project);
+	const plan = state.plans.find((p) => p.id === id);
+	const agent = cli ?? state.threads.find((t) => t.id === plan?.thread)?.cli;
+	if (!agent) throw new ArgumentError("Lokkit doesn't know which agent will build this plan; pass cli to suggest a model.");
+	const name = agent === "claude" ? "Claude Code" : "Codex";
+	const list = store.models()[agent]?.list;
+	if (!list) throw new ArgumentError(`Lokkit has no model list for ${name} yet, so it can't take a suggestion. Leave model out.`);
+	const found = list.find((m) => m.id === model);
+	if (!found) throw new ArgumentError(`"${model}" isn't in ${name}'s model list.`);
+	if (effort !== undefined && !found.efforts.includes(effort as string)) throw new ArgumentError(`${found.label} doesn't offer effort "${effort as string}".`);
+	return { model, ...(effort !== undefined ? { effort: effort as string } : {}) };
 }
 
 function planText(value: unknown): string {

@@ -65,8 +65,12 @@ export interface PlanRecord {
 	basedOn?: string;
 	/** The later save from the same thread that replaced this draft. */
 	replacedBy?: string;
-	/** The planner or the user asked for this draft to be built. Nothing starts until the user approves. */
-	buildRequest?: { cli: Cli; at: string };
+	/**
+	 * The planner or the user asked for this draft to be built. Nothing starts until the user approves.
+	 * M8c: the planner may suggest a model and effort, checked against the agent's saved list; they
+	 * only prefill the selects beside Approve Build.
+	 */
+	buildRequest?: { cli: Cli; at: string; model?: string; effort?: string };
 }
 
 export interface ThreadRecord {
@@ -339,7 +343,7 @@ export class Store {
 	 * user approves in Lokkit. An agent may ask only for its own thread's draft. Without `cli`, the
 	 * plan's own thread's agent builds it.
 	 */
-	requestBuild(project: string, actor: Actor, planId: string, cli?: string): PlanRecord {
+	requestBuild(project: string, actor: Actor, planId: string, cli?: string, suggestion: { model?: string; effort?: string } = {}): PlanRecord {
 		const state = this.#read(project);
 		const plan = find(state, planId);
 		allowed(plan, actor);
@@ -348,7 +352,10 @@ export class Store {
 		if (cli !== undefined && cli !== "claude" && cli !== "codex") throw new StoreError('cli must be "claude" or "codex".');
 		const chosen = cli ?? state.threads.find((t) => t.id === plan.thread)?.cli;
 		if (!chosen) throw new StoreError(`Lokkit doesn't know which agent wrote plan ${plan.id}; say which should build it, "claude" or "codex".`);
-		plan.buildRequest = { cli: chosen, at: this.#now() };
+		const { model, effort } = suggestion;
+		if (model !== undefined && !MODEL_ID.test(model)) throw new StoreError("model must be a model id.");
+		if (effort !== undefined && (model === undefined || !EFFORT.test(effort))) throw new StoreError("effort must be an effort level, given with a model.");
+		plan.buildRequest = { cli: chosen, at: this.#now(), ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) };
 		this.#write(project, state);
 		return plan;
 	}
@@ -973,7 +980,7 @@ function isPlan(p: unknown): boolean {
 	return isObject(p) && matches(PLAN_ID)(p.id) && isText(p.thread) && isText(p.title) && PLAN_STATUSES.includes(p.status as string)
 		&& matches(SHA256)(p.sha256) && isCount(p.bytes) && isCount(p.taskCount) && isText(p.createdAt)
 		&& optional(p.basedOn, matches(PLAN_ID)) && optional(p.replacedBy, matches(PLAN_ID))
-		&& optional(p.buildRequest, (r) => isObject(r) && isCli(r.cli) && isText(r.at));
+		&& optional(p.buildRequest, (r) => isObject(r) && isCli(r.cli) && isText(r.at) && optional(r.model, matches(MODEL_ID)) && optional(r.effort, matches(EFFORT)) && (r.effort === undefined || r.model !== undefined));
 }
 
 function isBuild(b: unknown): boolean {

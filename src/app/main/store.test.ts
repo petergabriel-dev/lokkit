@@ -356,6 +356,12 @@ test("requestBuild marks an own draft with at least one task, defaults to the th
 	assert.deepEqual(store.requestBuild(project, { thread: A }, a.id).buildRequest, { cli: "codex", at: "2026-12-10T12:00:00.000Z" });
 	assert.equal(store.requestBuild(project, { thread: A }, a.id, "claude").buildRequest!.cli, "claude");
 	assert.equal(store.requestBuild(project, "user", a.id).buildRequest!.cli, "codex");
+	// M8c: a suggested model and effort round-trip, and a request without them carries none.
+	assert.deepEqual(store.requestBuild(project, { thread: A }, a.id, undefined, { model: "gpt-6", effort: "high" }).buildRequest, { cli: "codex", at: "2026-12-10T12:00:00.000Z", model: "gpt-6", effort: "high" });
+	assert.deepEqual(new Store(join(dir, "..")).snapshot(project).plans[0]!.buildRequest, { cli: "codex", at: "2026-12-10T12:00:00.000Z", model: "gpt-6", effort: "high" });
+	assert.throws(() => store.requestBuild(project, { thread: A }, a.id, undefined, { effort: "high" }), /given with a model/);
+	assert.throws(() => store.requestBuild(project, { thread: A }, a.id, undefined, { model: "a b" }), /model id/);
+	assert.deepEqual(store.requestBuild(project, "user", a.id).buildRequest, { cli: "codex", at: "2026-12-10T12:00:00.000Z" });
 	const state = store.snapshot(project);
 	assert.equal(state.plans[0]!.status, "draft");
 	assert.deepEqual(state.builds, []);
@@ -651,6 +657,8 @@ test("a bad Build record stops writes, as other bad records do", (t) => {
 		{ ...good, threads: good.threads.map((x: { mode: string }) => (x.mode === "plan" ? { ...x, build: b.id } : x)) },
 		{ ...good, plans: [{ ...good.plans[0], buildRequest: { cli: "gemini", at: "x" } }] },
 		{ ...good, plans: [{ ...good.plans[0], buildRequest: "codex" }] },
+		{ ...good, plans: [{ ...good.plans[0], buildRequest: { cli: "codex", at: "x", effort: "high" } }] },
+		{ ...good, plans: [{ ...good.plans[0], buildRequest: { cli: "codex", at: "x", model: "a b" } }] },
 		{ ...good, setupCommand: "npm ci\nrm -rf ~" },
 		{ ...good, setupCommand: "" },
 		{ ...good, setupCommand: 5 },
