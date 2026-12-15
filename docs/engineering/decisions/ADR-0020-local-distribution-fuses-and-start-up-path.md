@@ -32,6 +32,13 @@ From the M6 decisions of 2026-12-12 (roadmap, M6 section) and probes 2a–2e ([l
 - **The Agent SDK ships, its binaries don't:** `@anthropic-ai/claude-agent-sdk`'s JavaScript is in the app's `node_modules`. Its per-platform optional packages (`@anthropic-ai/claude-agent-sdk-<platform>`, each holding a Claude Code binary of about 320 MB) are left out by `scripts/package.ts`'s ignore, because Lokkit always passes the user's own `claude` as `pathToClaudeCodeExecutable`. Empty folders for them stay. The zip was 128 MB on 2026-12-14.
 - **To verify, added:** one session per agent in the packaged app (M7 task 19, the [live-session checklist](../../checklists/live-sessions.md) §14).
 
+**Amended for M8a (2026-12-15; [ADR-0023](ADR-0023-a-server-process-owns-lokkits-state-and-agents.md)):**
+
+- **`RunAsNode` now also runs Lokkit's server process:** the Electron process starts `out/main/server.js` on the app's own binary with `ELECTRON_RUN_AS_NODE=1`, and the relay runs as before. The accepted risk is unchanged.
+- **The server has its own inspector guard and SIGUSR1 handler**, as `main.ts` does. It is started without `NODE_OPTIONS` and with no inspector arguments.
+- **`PLUGIN_DIR` moved to `server.ts`.** It sits in `out/main/` too, so the path is unchanged. The login-PATH read stays in the Electron process and goes to the server in `init`, with `pathNote`.
+- **To verify, added:** the packaged app's server process, in the [live-session checklist](../../checklists/live-sessions.md) §15.
+
 ## To verify
 
 - From Terminal.app: `npm run package`, then the app from a double-click finds `claude` and `codex`, and runs one Lokkit tool call in each CLI; `/skills` lists the `lokkit:` skills (M6 merge gate steps 5 and 6). Built in the Build sandbox once: the zip was made, `codesign -v --deep` passed and the fuses read as set; `npm pack` needed the user's npm cache, so the tarball was made there with a temp cache only.
@@ -65,6 +72,8 @@ Code:
 - `src/app/main/policy.ts`: `loginShell`, `parseLoginPath`, `pickBin`'s note
 - `src/app/main/builds.ts`: `pathNote`
 - `scripts/package.ts`: `SDK_BINARIES` (M7)
+- `src/app/main/server.ts`: `PLUGIN_DIR`, the inspector guard (M8a)
+- `electron.vite.config.ts`: the `server` entry (M8a)
 
 ## Consequences
 

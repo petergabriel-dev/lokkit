@@ -14,6 +14,7 @@ readWhen: adding IPC, servers or sockets; considering remote or mobile access
 - A local channel that only the user's own account can reach, such as a Unix socket or watched files, is allowed between Lokkit's MCP server and the app. Which one is still an open decision in [architecture](../architecture.md). *Settled in M3 (2026-12-10):* a Unix socket at `<userData>/run/mcp.sock`, in a 0700 folder, mode 0600, listened on only in `src/app/main/channel.ts` ([ADR-0014](ADR-0014-state-in-app-data-reached-over-unix-socket.md)). Live: no TCP or UDP listener, and the socket is removed on quit ([live-session checklist](../../checklists/live-sessions.md) §9.1 M12 and M14, §9.2 L3–L4).
 - That channel never carries Build approval. Approval comes only from a user action in Lokkit's UI.
 - Adding any network listener, including for remote access, needs a superseding ADR.
+- **Amended for M8a (2026-12-15; [ADR-0023](ADR-0023-a-server-process-owns-lokkits-state-and-agents.md)):** the approval rule now covers every channel another process can open, not only same-user ones ([invariant 7](../invariants.md), reworded with the user's approval). The socket is such a channel and carries no approval. Lokkit's server process asks for confirmation over its private parent-to-child channel with the Electron process, which no other process can open, and the user still answers in a native dialog. The socket now listens in the server process.
 
 ## Why
 
@@ -34,6 +35,7 @@ Code:
 - `src/app/main/channel.ts` (M3)
 - `src/app/main/main.ts` (M3)
 - `src/mcp/server.ts` (M3)
+- `src/app/main/api.ts`, `src/app/main/rpc.ts`, `src/app/main/server.ts` (M8a)
 
 ## Consequences
 

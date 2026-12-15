@@ -26,6 +26,7 @@ readWhen: starting, resuming or ending an agent session; touching sign-in, crede
   - P9: Claude gets Lokkit's skills from its plugin folder through `plugins`.
   - P11: both login commands start with no terminal.
   - P12: Claude takes the session id Lokkit chooses.
+- **Amended for M8a (2026-12-15; [ADR-0023](ADR-0023-a-server-process-owns-lokkits-state-and-agents.md)):** both drivers (`claude.ts` and `codex.ts`, through `Sessions`) and the sign-in commands (`auth.ts`) now run in Lokkit's server process, not the Electron main process. Each agent is a child of the server. The chat events reach the window as `session:event` events through the Electron process, unchanged. Live on 2026-12-15: one Claude Code turn and one Codex turn completed with the dev build. The Agent SDK still loads in the Electron process too, for the login-PATH read.
 
 ## Why
 
@@ -57,6 +58,8 @@ Code:
 - `src/app/main/policy.ts`
 - `src/app/main/sessions.ts`
 - `src/app/main/main.ts`
+- `src/app/main/api.ts` (M8a)
+- `src/app/main/server.ts` (M8a)
 - `src/app/preload/preload.ts`
 - `src/app/renderer/SessionPanel.tsx`
 - `src/app/prompts/discuss.md`
