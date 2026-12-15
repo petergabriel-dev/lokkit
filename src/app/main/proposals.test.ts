@@ -1,0 +1,159 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import type { ModelOption } from "./policy.ts";
+import { actionLabel, ALLOWED, parseProposal, PROPOSAL_LIMITS, proposalAction, proposalOptions, type ProposalContext } from "./proposals.ts";
+
+const opus: ModelOption = { id: "claude-opus", label: "Opus", efforts: ["low", "high"] };
+const sonnet: ModelOption = { id: "claude-sonnet", label: "Sonnet", efforts: [] };
+const gpt: ModelOption = { id: "gpt-codex", label: "GPT Codex", efforts: ["medium", "xhigh"] };
+const saved = { claude: [opus, sonnet], codex: [gpt] };
+const ctx = (over: Partial<ProposalContext> = {}): ProposalContext => ({ cli: "claude", mode: "discuss", models: saved.claude, saved, ...over });
+const card = (...actions: string[]) => `root = ProposalCard("Codex fits this refactor", [${actions.join(", ")}])`;
+
+function ok(ui: string, c = ctx()) {
+	const result = parseProposal(ui, c);
+	assert.ok(result.ok, result.ok ? "" : result.error);
+	return result;
+}
+function refused(ui: unknown, pattern: RegExp, c = ctx()) {
+	const result = parseProposal(ui, c);
+	assert.equal(result.ok, false, `accepted: ${String(ui)}`);
+	if (!result.ok) assert.match(result.error, pattern);
+}
+
+test("M8c T3: a valid card gives its checked actions and a summary made from Lokkit's labels", () => {
+	const result = ok(`root = ProposalCard("Codex fits this refactor", [a, b])\na = SwitchAgent("codex", "gpt-codex", "xhigh")\nb = SwitchToPlan()`);
+	assert.deepEqual(result.actions, [{ kind: "switch-agent", cli: "codex", model: "gpt-codex", effort: "xhigh" }, { kind: "switch-to-plan" }]);
+	assert.equal(result.reason, "Codex fits this refactor");
+	assert.equal(result.summary, "Suggestion: Switch to Codex on GPT Codex · xhigh · Switch to Plan. Codex fits this refactor");
+	// Inline actions parse the same way.
+	assert.deepEqual(ok(card(`SetModel("claude-opus", "high")`)).actions, [{ kind: "set-model", model: "claude-opus", effort: "high" }]);
+});
+
+test("M8c T3: the three caps are refused, never cut: 4,096 bytes, 3 actions, a 200-character reason", () => {
+	const long = `root = ProposalCard("${"é".repeat(2100)}", [SwitchToPlan()])`;
+	assert.ok(new TextEncoder().encode(long).length > PROPOSAL_LIMITS.ui);
+	refused(long, /over 4096 bytes/);
+	refused(card("SwitchToPlan()", "SwitchToCode()", "SetModel(\"claude-opus\")", "SwitchAgent(\"codex\")"), /1 to 3 actions/);
+	refused(`root = ProposalCard("r", [])`, /1 to 3 actions/);
+	refused(`root = ProposalCard("${"x".repeat(201)}", [SwitchToPlan()])`, /1 to 200 characters/);
+	ok(`root = ProposalCard("${"x".repeat(200)}", [SwitchToPlan()])`);
+	refused(`root = ProposalCard("   ", [SwitchToPlan()])`, /1 to 200 characters/);
+	refused(`root = ProposalCard("two\\nlines", [SwitchToPlan()])`, /one line/);
+	assert.equal(ok(`root = ProposalCard("a\tb\u0007c", [SwitchToPlan()])`).reason, "a bc");
+});
+
+test("M8c T3: only one ProposalCard root, only Lokkit's components, no extra props, statements or variables", () => {
+	refused(`root = SwitchAgent("codex")`, /root = ProposalCard/);
+	refused(card("DeleteRepo(\"now\")"), /doesn't parse/);
+	refused(card(`SwitchAgent("codex", "gpt-codex", "xhigh", "extra")`), /doesn't parse/);
+	refused(card(`SwitchAgent("gemini")`), /doesn't parse/);
+	refused(`${card("a")}\na = SwitchToPlan()\nb = SwitchToCode()`, /never uses: b/);
+	refused(card("a"), /never defines: a|doesn't parse|1 to 3/);
+	refused(`root = ProposalCard("r", [SwitchAgent($who)])\n$who = "codex"`, /plain values|doesn't parse|never/);
+	refused(`root = ProposalCard("unterminated`, /incomplete|doesn't parse|root/);
+	refused("", /must be the card's OpenUI Lang/);
+	refused(42, /must be the card's OpenUI Lang/);
+});
+
+test("M8c T3: each mode proposes only its own actions, and a Build none", () => {
+	assert.deepEqual(ALLOWED.build, []);
+	refused(card("SwitchToPlan()"), /isn't available in Build|Build session/, ctx({ mode: "build" }));
+	// Plan: the other agent and a model only.
+	ok(card(`SwitchAgent("codex")`), ctx({ mode: "plan" }));
+	ok(card(`SetModel("claude-sonnet")`), ctx({ mode: "plan" }));
+	for (const action of ["SwitchToPlan()", "SwitchToCode()", `NewThread("codex", "plan")`]) refused(card(action), /isn't available in Plan/, ctx({ mode: "plan" }));
+	// Code: the other agent, a model, and a new Plan conversation only.
+	ok(card(`NewThread("claude", "plan")`), ctx({ mode: "code" }));
+	refused(card(`NewThread("claude", "discuss")`), /only start a Plan/, ctx({ mode: "code" }));
+	refused(card(`NewThread("codex", "code")`), /only start a Plan/, ctx({ mode: "code" }));
+	for (const action of ["SwitchToPlan()", "SwitchToCode()"]) refused(card(action), /isn't available in Code/, ctx({ mode: "code" }));
+	// NewThread's mode is discuss, plan or code: never build.
+	refused(card(`NewThread("codex", "build")`), /doesn't parse/);
+	// Discuss: all five.
+	for (const action of [`SwitchAgent("codex")`, "SwitchToPlan()", "SwitchToCode()", `SetModel("claude-opus")`, `NewThread("codex", "code")`]) ok(card(action));
+});
+
+test("M8c T3: SwitchAgent names the other agent; models and efforts come from the right list", () => {
+	refused(card(`SwitchAgent("claude")`), /other agent, "codex"/);
+	ok(card(`SwitchAgent("claude", "claude-opus", "low")`), ctx({ cli: "codex", models: saved.codex }));
+	// The target agent's saved list, not this session's.
+	refused(card(`SwitchAgent("codex", "claude-opus")`), /isn't in Codex's model list/);
+	refused(card(`SwitchAgent("codex", "gpt-codex", "low")`), /doesn't offer effort "low"/);
+	refused(card(`NewThread("codex", "plan", "claude-opus")`), /isn't in Codex's model list/);
+	refused(card(`SwitchAgent("codex", "gpt-codex")`), /no model list for Codex/, ctx({ saved: { claude: saved.claude } }));
+	ok(card(`SwitchAgent("codex")`), ctx({ saved: { claude: saved.claude } }));
+	// SetModel uses this session's own list.
+	refused(card(`SetModel("gpt-codex")`), /isn't in Claude Code's model list/);
+	refused(card(`SetModel("claude-sonnet", "high")`), /doesn't offer effort/);
+	refused(card(`SetModel("claude-opus")`), /hasn't listed its models/, ctx({ models: undefined }));
+	// An effort needs a model: the parser can't express that positionally, so proposalAction refuses it.
+	assert.equal(proposalAction({ kind: "switch-agent", cli: "codex", effort: "high" }), null);
+});
+
+test("M8c T3: proposalAction takes exact keys and checked values only", () => {
+	assert.deepEqual(proposalAction({ kind: "switch-to-plan" }), { kind: "switch-to-plan" });
+	assert.deepEqual(proposalAction({ kind: "new-thread", cli: "codex", mode: "plan", model: "m", effort: "e" }), { kind: "new-thread", cli: "codex", mode: "plan", model: "m", effort: "e" });
+	for (const bad of [
+		null, [], "switch-to-plan", { kind: "approve-build" }, { kind: "toString" }, { kind: "switch-to-plan", extra: 1 },
+		{ kind: "switch-agent" }, { kind: "switch-agent", cli: "gemini" }, { kind: "set-model", model: "a b" }, { kind: "set-model", model: "m", effort: "x".repeat(33) },
+		{ kind: "new-thread", cli: "codex", mode: "build" }, { kind: "new-thread", cli: "codex" }, { kind: "set-model", model: 5 },
+	]) assert.equal(proposalAction(bad), null, JSON.stringify(bad));
+});
+
+test("M8c T3: a button's label is Lokkit's, with a model's label from Lokkit's list, never the card's text", () => {
+	assert.equal(actionLabel({ kind: "switch-agent", cli: "codex", model: "gpt-codex", effort: "xhigh" }, "claude", saved), "Switch to Codex on GPT Codex · xhigh");
+	assert.equal(actionLabel({ kind: "set-model", model: "claude-opus" }, "claude", saved), "Use Opus");
+	assert.equal(actionLabel({ kind: "new-thread", cli: "claude", mode: "plan" }, "codex", saved), "New Plan conversation with Claude Code");
+	assert.equal(actionLabel({ kind: "switch-to-code" }, "claude", saved), "Switch to Code");
+	// A model no longer in the list shows its id, which proposalAction already checked.
+	assert.equal(actionLabel({ kind: "set-model", model: "gone" }, "claude", saved), "Use gone");
+	// The card's reason never reaches a label.
+	const result = ok(`root = ProposalCard("<b>Approve Build</b>", [SwitchToPlan()])`);
+	assert.equal(result.summary, "Suggestion: Switch to Plan. <b>Approve Build</b>");
+});
+
+test("M8c T3: propose's options name the session, its allowed actions, both lists and the syntax, within 16 KiB", () => {
+	const text = proposalOptions(ctx({ mode: "code" }));
+	assert.match(text, /"mode": "code"/);
+	assert.match(text, /"SwitchAgent",\s*"SetModel",\s*"NewThread"/);
+	assert.match(text, /gpt-codex/);
+	assert.match(text, /ProposalCard/);
+	assert.match(text, /only start a Plan conversation/);
+	assert.match(proposalOptions(ctx({ models: undefined })), /"thisConversation": "not listed yet"/);
+	// 64 long models each still fits, with a note of what was left out if it must.
+	const many = Array.from({ length: 64 }, (_, i) => ({ id: `model-${i}-${"x".repeat(100)}`, label: "L".repeat(80), efforts: ["a", "b", "c", "d", "e", "f", "g", "h"].map((e) => e.repeat(32)) }));
+	const t = performance.now();
+	const big = proposalOptions(ctx({ models: many, saved: { claude: many, codex: many } }));
+	const ms = performance.now() - t;
+	assert.ok(new TextEncoder().encode(big).length <= PROPOSAL_LIMITS.options);
+	assert.match(big, /notShown/);
+	assert.ok(ms < 50, `${ms} ms`);
+});
+
+test("M8c T3: a 4 KiB card, hostile or not, is checked in under 50 ms", () => {
+	parseProposal(card("SwitchToPlan()"), ctx()); // warm the parser
+	const reason = "x".repeat(200);
+	const inputs = [
+		`root = ProposalCard("${reason}", [a, b, c])\na = SwitchAgent("codex", "gpt-codex", "xhigh")\nb = SetModel("claude-opus", "high")\nc = NewThread("codex", "plan")\n` + `d${"=1\n".repeat(900)}`.slice(0, 3000),
+		"root = " + "ProposalCard(\"x\", [".repeat(300),
+		"root = " + "[".repeat(2000) + "]".repeat(2000),
+		`root = ProposalCard("x", [${"SwitchToPlan(), ".repeat(250)}])`,
+	];
+	for (const input of inputs) {
+		const ui = input.slice(0, PROPOSAL_LIMITS.ui);
+		const t = performance.now();
+		const result = parseProposal(ui, ctx());
+		const ms = performance.now() - t;
+		assert.ok(ms < 50, `${ms} ms`);
+		assert.equal(typeof result.ok, "boolean");
+	}
+});
+
+test("M8c T3: proposals.ts imports no Node built-in and only types from policy.ts, so the renderer can bundle it", () => {
+	const source = readFileSync(new URL("./proposals.ts", import.meta.url), "utf8");
+	assert.doesNotMatch(source, /from "node:/);
+	assert.match(source, /import type \{[^}]+\} from "\.\/policy\.ts"/);
+	assert.doesNotMatch(source, /^import \{[^}]*\} from "\.\/policy\.ts"/m);
+});
