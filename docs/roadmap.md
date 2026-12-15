@@ -278,7 +278,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M8b — Conversations
 
-- **State: built and live-checked on 2026-12-16; not merged.** Branch `m8b-conversations`, built from Claude Code with Pi's Build lease, plan `m8b-conversations` (18 tasks). Waiting for your review before any merge. Not pushed.
+- **State: built, live-checked and merged into `main` on 2026-12-16, after your review,** as a fast-forward `3f166a3..219d299` (21 commits). Not pushed. Branch `m8b-conversations`, built from Claude Code with Pi's Build lease, plan `m8b-conversations` (18 tasks).
 - **Built:**
   - Lokkit keeps each conversation's own log, and resume reads it. A thread saved before M8b imports its earlier messages once ([ADR-0024][adr24]).
   - A model and effort picker for each session, and a model and effort for each Build beside Approve Build.
