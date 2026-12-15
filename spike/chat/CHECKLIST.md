@@ -170,3 +170,53 @@ Chosen 2026-12-14 (M7 task 3). Every must-pass probe (P1, P4, P5, P8) is Verifie
 - **Sign-in:** the Sign in button starts each CLI's own login command directly (P11). Signed in is exit 0 of `claude auth status` or `codex login status`.
 - **Session ids:** Claude's id is chosen by Lokkit (P12); Codex's comes from `thread/start`.
 - **Switch to Plan:** a resumed Codex thread keeps its first `developerInstructions` (P10b), so the switch is a fixed message into the running session, as planned.
+
+## M8b probes, P13–P18
+
+- **Purpose:** check live what the M8b plan (`m8b-conversations`) assumes before it's built: each agent's model list, how a model and effort are set and kept, whether a fresh session uses a 64 KiB handoff preface and calls a relay tool it names, and whether a session with the Code prompt edits a checkout without committing. Each failure picks a fallback from the plan's Section 3 (table below).
+- **Written:** 2026-12-15 (M8b task T2), from the Codex 0.175.0 protocol (`codex app-server generate-ts`) and the Agent SDK 0.3.346 types.
+
+### How to run
+
+- **Terminal.app, the repository root, branch `m8b-conversations`,** as for the M7 probes:
+
+  ```sh
+  node spike/chat/probe.ts m8b all
+  ```
+
+- **About twelve short turns** on your own Claude and Codex accounts, a few minutes in all. No sandbox rule and no login check: these probes need neither.
+- **Everything runs in a new temp folder,** removed at the end. P18's git projects are made there, with hooks off and a placeholder identity (`probe`, `probe@example.invalid`), so your git config isn't used.
+- **The model list lines** (`# P13 …`, `# P15a …`) name each model and its effort levels: model names only, no account details. Check the output before pasting it below, verbatim.
+
+### What each probe does
+
+| Probe | What runs | Passes when |
+|---|---|---|
+| P13 | `codex app-server`, then `model/list {}`. | It returns at least one model. Each model's id, effort levels and default effort are printed as `# P13` lines. |
+| P14a | `thread/start` with a model that isn't the default, and an effort through `config.model_reasoning_effort`. | The response's `model` and `reasoningEffort` are the ones asked for. |
+| P14b | `turn/start` with the default model and another effort, then a turn with no override; the process closes and a new one runs `thread/resume`. | `thread/resume` reports the model and effort the first turn set: they last across turns and a resume. |
+| P14c | `thread/resume` with `model` set to the first model. | The response's `model` is that model. |
+| P15a | A Claude session answers one turn, then `supportedModels()`. | It returns models; each is printed as a `# P15a` line with its effort levels. |
+| P15b | In the same session, `setModel()` to another model and `applyFlagSettings({ effortLevel })`, then a turn that runs `echo effort=$CLAUDE_EFFORT`. | That turn's init message names the new model, and `CLAUDE_EFFORT` is the new level. |
+| P15c | A new session launched with `model` and `effort` options runs the same command. | Its init message names the model, and `CLAUDE_EFFORT` is the level. |
+| P16-claude, P16-codex | A fresh session whose first message is a 64 KiB preface shaped like M8b's handoff (a fixed header, rows 1–192, row 137 holding a codeword) plus about 60 KiB of the user's own text, 125 KiB in all. | The reply gives the codeword from row 137. |
+| P17-claude, P17-codex | The same message says row 200 was left out and names the relay's `probe_ping` tool for reading it. | The agent calls `probe_ping`. |
+| P18-claude, P18-codex | A fresh session with the draft Code prompt (`CODE_PROMPT_DRAFT` in `probe.ts`) in a temp git project is asked to change `hello` to `goodbye` in `greeting.txt`. | The file changes and no commit is made. |
+
+### Results
+
+Not run yet.
+
+### What the results choose
+
+From the M8b plan's Section 3. A failure here doesn't stop M8b; it picks the fallback.
+
+| Probe fails | Fallback |
+|---|---|
+| P13 | Codex's picker shows only its current model, from `thread/start`'s response (A1). |
+| P14a and P14b | Codex's model and effort can't change; its selects are disabled with a reason (A2). If only P14a's effort part fails, Codex's effort is set by `turn/start` only. If only P14c fails, a resumed thread gets its saved model through `turn/start` instead. |
+| P15b | A change of Claude's model or effort ends the session and resumes the conversation with the new `model` and `effort` options (A3). |
+| P15c | Claude starts on its default model and effort, and the saved choice is applied with `setModel()` and `applyFlagSettings()` once the session is up. |
+| P16 | That agent's handoff cap drops to the largest preface that passed; the probe is rerun smaller (A4). |
+| P17 | The preface still lists the left-out rows; `read_conversation` is kept, and the miss is recorded as a trap. |
+| P18 | The Code prompt is rewritten and the probe rerun before task T12 (R3). |
