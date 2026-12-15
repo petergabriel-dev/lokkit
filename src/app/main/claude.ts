@@ -79,6 +79,8 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 	let stopping = false;
 	let ended = false;
 	let asked = 0;
+	// The handoff (M8b): sent once, before the first message.
+	let handoff = input.handoff;
 	const launch = deps.launch ?? randomBytes(4).toString("hex");
 	const pending = new Map<string, { input: Record<string, unknown>; resolve: (result: PermissionResult) => void }>();
 	const status = (value: "idle" | "working" | "waiting") => !ended && emit({ type: "status", status: value });
@@ -183,8 +185,11 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 		send(text) {
 			if (ended) return;
 			emit({ type: "user", id: `${launch}-user-${++asked}`, text });
-			if (working) held.push(text);
-			else push(text);
+			// A fresh session's first message carries the record of the conversation so far (M8b); the row shows the user's text only.
+			const sent = handoff === undefined ? text : `${handoff}\n\n${text}`;
+			handoff = undefined;
+			if (working) held.push(sent);
+			else push(sent);
 		},
 		async stop() {
 			if (!working || ended) return;

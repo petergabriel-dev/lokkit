@@ -597,7 +597,7 @@ export const REFUSED = "Lokkit refused that request.";
  * channels. The Electron process checks the sender; the server checks the payload (`api.ts`).
  */
 export const WINDOW_METHODS = [
-	"session:start", "session:switch-to-plan", "session:close", "session:send", "session:stop", "session:answer", "session:history", "session:set-model",
+	"session:start", "session:switch-to-plan", "session:close", "session:send", "session:stop", "session:answer", "session:history", "session:set-model", "session:switch",
 	"auth:status", "auth:login", "state:get",
 	"plan:get", "plan:diff", "plan:clear", "plan:restore", "thread:rename", "thread:resume",
 	"build:approve", "build:resume", "build:review", "build:request-changes", "build:merge", "build:discard",
@@ -678,7 +678,7 @@ export function confirmOptions({ message, detail, confirm }: Confirmation): { ty
 	return { type: "question", buttons: [confirm, "Cancel"], defaultId: 1, cancelId: 1, message, detail };
 }
 
-const CLI_NAMES: Readonly<Record<Cli, string>> = { claude: "Claude Code", codex: "Codex" };
+export const CLI_NAMES: Readonly<Record<Cli, string>> = { claude: "Claude Code", codex: "Codex" };
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** Agent-written text on one line of a dialog, so it can't pass for a line of Lokkit's own. */
 const shown = (text: string, max = 120) => {
@@ -1122,7 +1122,15 @@ export interface AgentInput {
 	/** The conversation's chosen model and effort, from the agent's own list (M8b). None: the agent's default. */
 	model?: string;
 	effort?: string;
+	/**
+	 * A fresh session's record of the conversation so far (handoff.ts, ADR-0024): the driver puts it
+	 * before the first message it sends the agent; the transcript shows only the user's text.
+	 */
+	handoff?: string;
 }
+
+/** The handoff's cap, in UTF-8 bytes (probe P16): both agents answered from a 64 KiB preface. */
+export const MAX_HANDOFF_BYTES = 64 * 1024;
 
 /** Built-in Claude plugins that register tools at runtime despite strictMcpConfig (M0 CD2, row 28). */
 const CLAUDE_SETTINGS = { disableAllHooks: true, enabledPlugins: Object.fromEntries(CLAUDE_TOOL_PLUGINS.map((id) => [id, false])), sandbox: { enabled: false } };
@@ -1138,6 +1146,7 @@ function checkAgentInput(input: AgentInput): Record<string, string> {
 	if (!isSessionId(session)) throw new Error("session must be Lokkit's session id");
 	if (input.model !== undefined && (typeof input.model !== "string" || !MODEL_ID.test(input.model))) throw new Error("model must be a model id from the agent's list");
 	if (input.effort !== undefined && (typeof input.effort !== "string" || !EFFORT.test(input.effort))) throw new Error("effort must be an effort level from the agent's list");
+	if (input.handoff !== undefined && (typeof input.handoff !== "string" || !input.handoff || Buffer.byteLength(input.handoff, "utf8") > MAX_HANDOFF_BYTES)) throw new Error("handoff must be at most 64 KiB of text");
 	// The rule refuses a bad path; a glob character would also break Claude's deny rule.
 	sandboxProfile([dataDir]);
 	if (!plainPath(dataDir)) throw new Error("dataDir must be an absolute path without *, ?, [, ], { or }");
@@ -1399,6 +1408,13 @@ export function parseSetModel(value: unknown): { id: string; model: string; effo
 	if (!r || !isSessionId(r.id) || !str(r.model) || !MODEL_ID.test(r.model)) return null;
 	if (r.effort !== undefined && !(str(r.effort) && EFFORT.test(r.effort))) return null;
 	return { id: r.id, model: r.model, ...(r.effort !== undefined ? { effort: r.effort as string } : {}) };
+}
+
+/** `session:switch`: `{ id, cli }`, to continue the conversation with the other agent in a fresh session (M8b). */
+export function parseSwitch(value: unknown): { id: string; cli: Cli } | null {
+	const r = record(value, ["id", "cli"]);
+	if (!r || !isSessionId(r.id) || (r.cli !== "claude" && r.cli !== "codex")) return null;
+	return { id: r.id, cli: r.cli };
 }
 
 // User text: line breaks and tabs allowed, other control characters refused.

@@ -129,13 +129,16 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		// As the real drivers do: the conversation's id, then idle. A new Codex thread gets its id here.
 		onEvent({ type: "conversation", id: input.conversation ?? randomUUID() });
 		onEvent({ type: "status", status: "idle" });
+		let handoff = input.handoff;
 		const driver: DriverSession = {
 			pid: child.pid,
 			get exitCode() {
 				return exitCode;
 			},
 			send(text, instructions) {
-				launch.sent.push(text);
+				// As the real drivers do: the handoff goes before the first message only (M8b).
+				launch.sent.push(handoff === undefined ? text : `${handoff}\n\n${text}`);
+				handoff = undefined;
 				if (instructions !== undefined) launch.instructed.push(instructions);
 				// As the real drivers do: a per-launch prefix on the ids it numbers itself.
 				onEvent({ type: "user", id: `L${launches.indexOf(launch)}-user-${launch.sent.length}`, text });
@@ -1285,4 +1288,116 @@ test("set-model is refused for a Build session; a Build launches with its approv
 	assert.deepEqual(await sessions.setModel(1, build.thread, "gpt-b", "medium"), { ok: false, error: "A Build's model and effort are chosen when it's approved.", running: true });
 	assert.deepEqual([last(build.thread).input.model, last(build.thread).input.effort], ["gpt-b", "medium"]);
 	assert.deepEqual(last(build.thread).models, []);
+});
+
+// ── M8b: the agent switch ──
+
+test("M8b: a switch and a switch back: each a fresh session in the same thread, the old agent gone first, the first message carrying the record", async (t) => {
+	const { sessions, last, threads, events, store } = setup(t);
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	sessions.send(1, id, "first ask");
+	const first = last(id);
+	first.emit({ type: "text", id: "a1", text: "An answer" });
+	first.emit({ type: "models", models: [{ id: "m1", label: "M1", efforts: [] }] });
+	assert.ok((await sessions.setModel(1, id, "m1", undefined)).ok);
+
+	const switched = await sessions.switchAgent(1, id, "codex");
+	assert.ok(switched.ok, JSON.stringify(switched));
+	assert.deepEqual([switched.session.id, switched.session.cli, switched.session.mode, switched.session.model], [id, "codex", "plan", undefined]);
+	assert.equal(alive(first.pid), false, "the old agent has exited");
+	const codex = last(id);
+	assert.deepEqual([codex.cli, codex.input.form, codex.input.conversation, codex.input.model, codex.overlapped], ["codex", "start", undefined, undefined, false]);
+	assert.match(codex.input.handoff!, /^Lokkit: this conversation was with Claude Code until now\./);
+	assert.match(codex.input.handoff!, /^\[1\] user: first ask$/m);
+	assert.match(codex.input.handoff!, /^\[2\] agent: An answer$/m);
+	// Saved with the new agent, without the old one's session id, model or effort.
+	const saved = threads.at(-1)!.thread;
+	assert.deepEqual([saved.cli, saved.claudeSessionId, saved.codexThreadId, saved.model], ["codex", undefined, undefined, undefined]);
+	const notice = "Switched to Codex. It starts from a record of this conversation.";
+	assert.ok(events.get(id)!.some((e) => e.type === "notice" && e.text === notice));
+	// The old agent's late events reach neither the window nor the log.
+	const count = events.get(id)!.length;
+	first.emit({ type: "text", id: "late", text: "late" });
+	assert.equal(events.get(id)!.length, count);
+
+	sessions.send(1, id, "second ask");
+	assert.deepEqual(codex.sent, [`${codex.input.handoff}\n\nsecond ask`]);
+	const log = store.readConversation(PROJECT, id);
+	assert.deepEqual(log.filter((e) => e.type === "user").map((e) => (e as { text: string }).text), ["first ask", "second ask"], "the logged rows are the user's text only");
+	assert.ok(log.some((e) => e.type === "notice" && e.text === notice));
+	assert.ok(threads.at(-1)!.thread.codexThreadId, "after the first message, the agent's own id is saved");
+	sessions.send(1, id, "third ask");
+	assert.equal(codex.sent[1], "third ask", "the record goes with the first message only");
+
+	const back = await sessions.switchAgent(1, id, "claude");
+	assert.ok(back.ok, JSON.stringify(back));
+	const claude = last(id);
+	assert.equal(alive(codex.pid), false);
+	assert.deepEqual([claude.cli, claude.input.form], ["claude", "start"]);
+	assert.notEqual(claude.input.conversation, first.input.conversation, "a new Claude conversation");
+	assert.match(claude.input.handoff!, /^Lokkit: this conversation was with Codex until now\./);
+	assert.match(claude.input.handoff!, /second ask/);
+	assert.match(claude.input.handoff!, /notice: Switched to Codex\./);
+	assert.ok(events.get(id)!.some((e) => e.type === "notice" && e.text === "Switched to Claude Code. It starts from a record of this conversation."));
+});
+
+test("M8b: each refused switch leaves the session and its agent as they were", async (t) => {
+	const { dir, sessions, last, launches } = setup(t);
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	sessions.send(1, id, "hello");
+	const agent = last(id);
+	const count = launches.length;
+	const refused = async (cli: Cli, error: string | RegExp, owner = 1) => {
+		const result = await sessions.switchAgent(owner, id, cli);
+		assert.ok(!result.ok, JSON.stringify(result));
+		if (typeof error === "string") assert.equal(result.error, error);
+		else assert.match(result.error, error);
+		assert.ok(alive(agent.pid) && sessions.live(id) && launches.length === count, "untouched");
+		return result;
+	};
+	await refused("claude", "This conversation is already with Claude Code.");
+	await refused("codex", "That session isn't open in this window.", 2);
+	agent.emit({ type: "status", status: "working" });
+	await refused("codex", "Wait for the agent to finish its turn, or stop it, then switch.");
+	agent.emit({ type: "status", status: "waiting" });
+	await refused("codex", "Answer the agent's question first, then switch.");
+	agent.emit({ type: "status", status: "idle" });
+	writeFileSync(join(dir, "signedout"), "");
+	assert.deepEqual(await refused("codex", "Not signed in to Codex."), { ok: false, error: "Not signed in to Codex.", signedOut: true, running: true });
+	rmSync(join(dir, "signedout"));
+	const bin = readFileSync(join(dir, "codex"));
+	rmSync(join(dir, "codex"));
+	await refused("codex", /codex/i);
+	writeFileSync(join(dir, "codex"), bin, { mode: 0o755 });
+	// A Build keeps the agent it was approved with.
+	const build = await sessions.startBuild(1, PROJECT, target(dir), "start");
+	assert.ok(build.ok, JSON.stringify(build));
+	assert.deepEqual(await sessions.switchAgent(1, build.session.id, "codex"), { ok: false, error: "A Build keeps the agent it was approved with.", running: true });
+	// And after all that, the switch still works.
+	assert.ok((await sessions.switchAgent(1, id, "codex")).ok);
+});
+
+test("M8b: a thread with a log and no agent session id resumes as a fresh session from its log", async (t) => {
+	const { sessions, last, threads } = setup(t);
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	sessions.send(1, id, "hi there");
+	assert.ok((await sessions.switchAgent(1, id, "codex")).ok);
+	// Closed before its first message: the thread has the new agent and no session id.
+	await sessions.close(1, id);
+	const saved = threads.at(-1)!.thread;
+	assert.deepEqual([saved.cli, saved.codexThreadId, saved.claudeSessionId], ["codex", undefined, undefined]);
+	const resumed = await sessions.resume(1, PROJECT, saved);
+	assert.ok(resumed.ok, JSON.stringify(resumed));
+	const launch = last(id);
+	assert.deepEqual([launch.cli, launch.input.form, launch.input.conversation], ["codex", "start", undefined]);
+	assert.match(launch.input.handoff!, /^Lokkit: this conversation was with another session until now\./);
+	assert.match(launch.input.handoff!, /^\[1\] user: hi there$/m);
+	sessions.send(1, id, "next");
+	assert.equal(launch.sent[0], `${launch.input.handoff}\n\nnext`);
 });

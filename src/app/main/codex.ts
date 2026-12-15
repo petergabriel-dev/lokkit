@@ -68,6 +68,8 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	let closing = false;
 	let ended = false;
 	let counter = 0;
+	// The handoff (M8b): sent once, before the first message.
+	let handoff = input.handoff;
 	const prefix = deps.launch ?? randomBytes(4).toString("hex");
 
 	const status = (value: "starting" | "idle" | "working" | "waiting") => !ended && emit({ type: "status", status: value });
@@ -306,8 +308,11 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		send(text, instructions) {
 			if (ended) return;
 			emit({ type: "user", id: `${prefix}-user-${++counter}`, text });
-			if (!ready || turnActive) held.push({ text, instructions });
-			else startTurn(text, instructions);
+			// A fresh session's first message carries the record of the conversation so far (M8b); the row shows the user's text only.
+			const sent = handoff === undefined ? text : `${handoff}\n\n${text}`;
+			handoff = undefined;
+			if (!ready || turnActive) held.push({ text: sent, instructions });
+			else startTurn(sent, instructions);
 		},
 		async stop() {
 			if (!turnActive || stopping || ended) return;

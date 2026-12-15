@@ -645,7 +645,9 @@ export class Store {
 		if ((before?.mode === "build" || record.mode === "build") && (before?.mode !== record.mode || (record.build ?? before.build) !== before.build)) {
 			throw new StoreError("A Build's thread is made when its Build is approved, and can't change mode or Build.");
 		}
-		const merged = index === -1 ? record : { ...state.threads[index]!, ...record };
+		// The agent's own fields come whole from the record, which Sessions always sends complete: a switch
+		// to the other agent (M8b) leaves none of the old agent's session id, model or effort behind.
+		const merged = index === -1 ? record : { ...withoutAgentFields(state.threads[index]!), ...record };
 		if (index === -1) state.threads.push(merged);
 		else state.threads[index] = merged;
 		this.#write(project, state);
@@ -1094,3 +1096,9 @@ function code(error: unknown): string {
 	return typeof value === "string" ? value : "error";
 }
 
+
+/** A thread without the fields its agent session owns: the agent's ids, model and effort. */
+function withoutAgentFields(thread: ThreadRecord): ThreadRecord {
+	const { claudeSessionId: _claude, codexThreadId: _codex, model: _model, effort: _effort, ...rest } = thread;
+	return rest;
+}

@@ -458,3 +458,21 @@ test("M8b: a session's reported model list is saved once and reaches its project
 	assert.equal(pushes(), after);
 	assert.equal(await call("session:close", 7, { id: started.session.id }), true);
 });
+
+test("M8b: session:switch continues the conversation with the other agent; a bad payload is refused before Sessions", async (t) => {
+	const { userData, electron, call, launches, until } = setup(t);
+	await electron.request("init", { userData });
+	const started = await call("session:start", 7, { cli: "codex", mode: "discuss" }) as { ok: true; session: { id: string } };
+	assert.equal(started.ok, true, JSON.stringify(started));
+	const { id } = started.session;
+	for (const bad of [{ id }, { id, cli: "gemini" }, { id, cli: "claude", mode: "code" }]) {
+		assert.deepEqual(await call("session:switch", 7, bad), { ok: false, error: "Lokkit refused that request." }, JSON.stringify(bad));
+	}
+	assert.deepEqual(await call("session:switch", 7, { id, cli: "codex" }), { ok: false, error: "This conversation is already with Codex.", running: true });
+	const switched = await call("session:switch", 7, { id, cli: "claude" }) as { ok: boolean; session?: { id: string; cli: string } };
+	assert.ok(switched.ok, JSON.stringify(switched));
+	assert.deepEqual([switched.session!.id, switched.session!.cli], [id, "claude"]);
+	await until(() => launches.length === 2, "the new launch");
+	assert.deepEqual([launches[1]!.cli, launches[1]!.input.session, launches[1]!.input.form], ["claude", id, "start"]);
+	assert.equal(await call("session:close", 7, { id }), true);
+});

@@ -15,7 +15,7 @@ import {
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
 	EMPTY_PROJECT_STATE, REFUSED, refused, WINDOW_METHODS,
-	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parseSetModel, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
+	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 } from "./policy.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
 
@@ -1073,8 +1073,8 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 });
 
 test("M8a: refused(method) is each window request's refusal from before the server process, for every method main forwards", () => {
-	assert.equal(WINDOW_METHODS.length, 30);
-	assert.equal(new Set(WINDOW_METHODS).size, 30);
+	assert.equal(WINDOW_METHODS.length, 31);
+	assert.equal(new Set(WINDOW_METHODS).size, 31);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1152,5 +1152,17 @@ test("M8b: parseBuildApprove takes a plan id, and a model and effort in their ch
 	assert.deepEqual(parseBuildApprove({ planId, model: "fable", effort: "low" }), { planId, model: "fable", effort: "low" });
 	for (const bad of [{ planId, effort: "low" }, { planId, model: "a b" }, { planId, model: "m", effort: "x/y" }, { planId, model: "m", effort: "low", extra: 1 }, { planId: "p-1", model: "m" }, { planId, model: 3 }]) {
 		assert.equal(parseBuildApprove(bad), null, JSON.stringify(bad));
+	}
+});
+
+test("M8b: parseSwitch has exact keys, a session id and an agent; an agent's handoff is at most 64 KiB of text", () => {
+	const UUID = "123e4567-e89b-42d3-a456-426614174000";
+	assert.deepEqual(parseSwitch({ id: UUID, cli: "codex" }), { id: UUID, cli: "codex" });
+	for (const bad of [null, { id: UUID }, { id: UUID, cli: "gemini" }, { id: "x", cli: "claude" }, { id: UUID, cli: "claude", extra: 1 }]) assert.equal(parseSwitch(bad), null, JSON.stringify(bad));
+	assert.ok(claudeOptions(claudeAgent("discuss", "start", { handoff: "x".repeat(MAX_HANDOFF_BYTES) })));
+	assert.ok(codexLaunch(codexAgent("discuss", "start", { handoff: "é".repeat(MAX_HANDOFF_BYTES / 2) })));
+	for (const handoff of ["", "x".repeat(MAX_HANDOFF_BYTES + 1), "é".repeat(MAX_HANDOFF_BYTES / 2 + 1), 3]) {
+		assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { handoff } as Partial<AgentInput>)), /handoff must be at most 64 KiB/);
+		assert.throws(() => codexLaunch(codexAgent("discuss", "start", { handoff } as Partial<AgentInput>)), /handoff must be at most 64 KiB/);
 	}
 });

@@ -15,7 +15,7 @@ import { notificationBody, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
 	buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume,
-	parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parseSetModel, parseSetupCommand, parseStartRequest, refused, REFUSED, worktreesRoot,
+	parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type McpAllowlistResult, type McpServersResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type RevisionResult, type SessionResult, type SetupCommandResult, type Skills, type StoreResult, type ThreadResult, type WindowMethod,
@@ -278,6 +278,12 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	window("session:set-model", ({ sessions }, { owner, payload }) => guard((error) => ({ ok: false, error }), () => {
 		const request = parseSetModel(payload);
 		return request ? sessions.setModel(owner, request.id, request.model, request.effort) : refused("session:set-model");
+	}));
+
+	// M8b: the other agent continues the conversation in a fresh session; Sessions decides whether it may.
+	window("session:switch", ({ sessions }, { owner, payload }) => guard((error) => ({ ok: false, error }), () => {
+		const request = parseSwitch(payload);
+		return request ? sessions.switchAgent(owner, request.id, request.cli) : refused("session:switch");
 	}));
 
 	window("session:close", ({ sessions }, { owner, payload }) => guard(() => false, () => {

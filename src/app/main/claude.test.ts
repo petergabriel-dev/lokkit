@@ -295,3 +295,18 @@ test("M8b: Claude reports supportedModels() as its list with the conversation's 
 	assert.ok(!plain.events.some((e) => e.type === "models"));
 	assert.ok(!("model" in plain.fake.options) && !("effort" in plain.fake.options));
 });
+
+test("M8b: a handoff goes before the first message the agent gets, once, even when held; the user row shows the user's text", async () => {
+	const { fake, events, session } = run({}, undefined, { ...INPUT, handoff: "RECORD" });
+	fake.push({ type: "system", subtype: "init", session_id: CONVERSATION, apiKeySource: "none", uuid: uuid() });
+	session.send("Hello?");
+	session.send("Again?");
+	await tick();
+	assert.deepEqual(fake.prompts, ["RECORD\n\nHello?"]);
+	fake.push(assistant("msg_1", { type: "text", text: "Hi." }), result());
+	await tick();
+	assert.deepEqual(fake.prompts, ["RECORD\n\nHello?", "Again?"]);
+	assert.deepEqual(events.filter((e) => e.type === "user").map((e) => (e as { text: string }).text), ["Hello?", "Again?"]);
+	fake.push(null);
+	await session.exited;
+});

@@ -1060,3 +1060,14 @@ test("timed: appending one event to a 10 MiB log takes under 5 ms; reading a 5 M
 	times.sort((a, b) => a - b);
 	assert.ok(times[10]! < 5, `the median append took ${times[10]!.toFixed(2)} ms`);
 });
+
+test("M8b: saving a thread replaces its agent's ids, model and effort whole, and keeps its title", (t) => {
+	const { store, project } = setup(t);
+	const id = "33333333-3333-4333-8333-333333333333";
+	store.upsertThread(project, { id, cli: "claude", mode: "plan", createdAt: "2026-12-15T00:00:00.000Z", lastActiveAt: "x", claudeSessionId: "44444444-4444-4444-8444-444444444444", model: "m1", effort: "low" });
+	store.renameThread(project, id, "My thread");
+	// Switched to Codex: no session id yet, and no model.
+	const saved = store.upsertThread(project, { id, cli: "codex", mode: "plan", createdAt: "2026-12-15T00:00:00.000Z", lastActiveAt: "y" });
+	assert.deepEqual(saved, { id, cli: "codex", mode: "plan", createdAt: "2026-12-15T00:00:00.000Z", lastActiveAt: "y", title: "My thread" });
+	assert.deepEqual(store.snapshot(project).threads.find((t) => t.id === id), saved);
+});

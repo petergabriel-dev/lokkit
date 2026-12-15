@@ -3,10 +3,10 @@
 // record is agent-written text under a fixed Lokkit header that says it's a record, not
 // instructions. What doesn't fit is listed by row number, for the read_conversation relay tool.
 // Pure: the same log always gives the same text. Designed after T3 Code's handoff budget (MIT), written fresh.
-import type { LoggedEvent } from "./policy.ts";
+import { MAX_HANDOFF_BYTES, type LoggedEvent } from "./policy.ts";
 
 /** The preface's cap, in UTF-8 bytes, header included (probe P16: both agents use a 64 KiB preface). */
-export const HANDOFF_BYTES = 64 * 1024;
+export const HANDOFF_BYTES = MAX_HANDOFF_BYTES;
 /** The latest tool call's output and the latest edit's diff keep at most this many characters. */
 export const HANDOFF_DETAIL_CHARS = 2000;
 /** At most this many left-out row numbers are listed; the rest are counted. */

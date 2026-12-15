@@ -67,6 +67,8 @@ async function turn(id, text, params) {
 		say(id, "after garbage");
 	} else if (text === "die") {
 		process.exit(3);
+	} else if (text.startsWith("echo:") || text.includes("\n\necho:")) {
+		say(id, "got=" + JSON.stringify(text));
 	}
 	note("turn/completed", { turn: { id, status, items: [] } });
 }
@@ -339,5 +341,20 @@ test("M8b: with no choice, Codex's turns carry no model or effort, and an app-se
 	session.send("turnparams");
 	await until(() => events.some((e) => e.type === "text"), "the turn");
 	assert.deepEqual(JSON.parse((events.find((e) => e.type === "text") as { text: string }).text.slice(5)), { model: null, effort: null, plan: null });
+	await session.close();
+});
+
+test("M8b: a handoff goes before the first message the agent gets, once; the user row shows the user's text", async () => {
+	const { events, session, until, idle } = run({ handoff: "RECORD" });
+	await idle(1);
+	const got = async (n: number, text: string) => {
+		session.send(text);
+		await until(() => events.some((e) => e.type === "text" && e.id === `msg-turn-${n}`), `turn ${n}`);
+		return JSON.parse((events.find((e) => e.type === "text" && e.id === `msg-turn-${n}`) as { text: string }).text.slice(4));
+	};
+	assert.equal(await got(1, "echo:one"), "RECORD\n\necho:one");
+	await idle(2);
+	assert.equal(await got(2, "echo:two"), "echo:two");
+	assert.deepEqual(events.filter((e) => e.type === "user").map((e) => (e as { text: string }).text), ["echo:one", "echo:two"]);
 	await session.close();
 });
