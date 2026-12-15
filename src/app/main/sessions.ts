@@ -12,9 +12,9 @@ import { startClaude, type DriverSession } from "./claude.ts";
 import { startCodex } from "./codex.ts";
 import { buildHandoff } from "./handoff.ts";
 import {
-	BUILD_ID, canSwitchToPlan, CLI_NAMES, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, parseCodexServers,
+	BUILD_ID, canSwitchToPlan, CLI_NAMES, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID,
-	type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode,
+	type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type SwitchTarget,
 } from "./policy.ts";
 import { LOG_FULL, projectKey, type Store } from "./store.ts";
 
@@ -24,6 +24,9 @@ export type ConversationLog = Pick<Store, "appendConversation" | "hasConversatio
 const LOG_FULL_NOTICE = "This conversation's log is full, so Lokkit no longer saves it. The session carries on.";
 const IMPORT_FAILED = "Lokkit couldn't load this conversation's earlier messages. It tries again the next time you open the thread, if nothing new was said.";
 const switched = (cli: Cli) => `Switched to ${CLI_NAMES[cli]}. It starts from a record of this conversation.`;
+const SWITCHED_TO_CODE = "Switched to Code. The agent starts again from a record of this conversation, and now changes the project's files.";
+const CODE_RUNNING = "A Code conversation is already running in this project. Close it first.";
+const MODE_NAMES: Readonly<Record<Mode, string>> = { discuss: "Discuss", plan: "Plan", code: "Code", build: "Build" };
 
 const run = promisify(execFile);
 
@@ -173,6 +176,8 @@ interface Session {
 	 * then the thread is saved without an agent session id, so it resumes from its log the same way.
 	 */
 	handoff: string | undefined;
+	/** Its agent process has exited: an open tab that no longer changes anything. */
+	ended: boolean;
 }
 
 export class Sessions {
@@ -197,7 +202,9 @@ export class Sessions {
 	async start(owner: number, project: string, { cli, mode }: { cli: Cli; mode: StartMode }): Promise<SessionResult> {
 		const generation = this.#generation(owner);
 		// A Build starts through startBuild only, with a worktree and the user's approval behind it (invariant 1).
-		if (!MODES.includes(mode)) return { ok: false, error: ONLY_DISCUSS_AND_PLAN };
+		if (!START_MODES.includes(mode)) return { ok: false, error: ONLY_DISCUSS_AND_PLAN };
+		// One Code session per checkout (invariant 5). No await before the session is held, so two starts can't both pass.
+		if (mode === "code" && this.codeLive(project)) return { ok: false, error: CODE_RUNNING };
 		const session = newSession({ id: randomUUID(), owner, cli, mode, project, createdAt: new Date().toISOString() });
 		session.claudeSessionId = cli === "claude" ? randomUUID() : undefined;
 		// Held from now on, so the agent's first events reach the window.
@@ -220,7 +227,7 @@ export class Sessions {
 		const { id, cli, mode } = thread;
 		if (typeof id !== "string" || !UUID.test(id) || (cli !== "claude" && cli !== "codex")) return { ok: false, error: "Lokkit can't resume that thread." };
 		// A Build's thread opens through resumeBuild only, in its worktree.
-		if (!MODES.includes(mode as StartMode)) return { ok: false, error: ONLY_DISCUSS_AND_PLAN };
+		if (!START_MODES.includes(mode as StartMode)) return { ok: false, error: ONLY_DISCUSS_AND_PLAN };
 		// Just closed: two processes never share a conversation, so its old process exits first.
 		await this.#closing.get(id);
 		// No await from here until the session is held, so two resumes can't both pass this check.
@@ -249,6 +256,8 @@ export class Sessions {
 		session.handoff = handoff;
 		// A saved thread has a conversation, so it's saved again at exit.
 		session.messaged = true;
+		// One Code session per checkout: still no await since the check above.
+		if (mode === "code" && this.codeLive(project)) return { ok: false, error: CODE_RUNNING };
 		if (known) this.#holdForImport(session);
 		// Held from now on, so a second resume of this thread is refused while this one starts.
 		this.#sessions.set(id, session);
@@ -433,18 +442,22 @@ export class Sessions {
 	}
 
 	/**
-	 * Continues an idle Discuss, Plan or Code conversation with the other agent (M8b, ADR-0024): the
-	 * new agent's sign-in is checked first; then the old agent ends, and Lokkit waits for it, so two
-	 * processes never share the conversation; then the new one starts fresh in the same thread, mode
-	 * and window, its first message carrying the record from buildHandoff. The thread is saved with the
-	 * new agent and without the old one's session id, model or effort. A refusal leaves the session as it was.
+	 * Continues an idle conversation in a fresh session (M8b, ADR-0024 and ADR-0025): with the other
+	 * agent (Discuss, Plan or Code), or in Code mode with the same agent (from Discuss or Plan). The new
+	 * agent's sign-in is checked first; then the old agent ends, and Lokkit waits for it, so two
+	 * processes never share the conversation; then the new one starts in the same thread and window, its
+	 * first message carrying the record from buildHandoff. The thread is saved with the new agent and
+	 * mode, and without the old session's id; a new agent drops the model and effort. A refusal leaves
+	 * the session as it was. Only a window request comes here: no tool or agent message can (invariant 1).
 	 */
-	async switchAgent(owner: number, id: string, cli: Cli): Promise<SessionResult> {
+	async switchSession(owner: number, id: string, target: SwitchTarget): Promise<SessionResult> {
 		const session = this.#own(owner, id);
 		if (!session) return { ok: false, error: "That session isn't open in this window." };
 		const refuse = (error: string): SessionResult => ({ ok: false, error, running: session.driver !== undefined });
+		const cli = "cli" in target ? target.cli : session.cli;
+		const mode: Mode = "mode" in target ? target.mode : session.mode;
 		const idle = (): string | undefined => {
-			if (session.build) return "A Build keeps the agent it was approved with.";
+			if (session.build) return "A Build keeps the agent and mode it was approved with.";
 			if (!session.driver) return "This session isn't running.";
 			if (session.status === "working") return "Wait for the agent to finish its turn, or stop it, then switch.";
 			if (session.status === "waiting") return "Answer the agent's question first, then switch.";
@@ -452,15 +465,21 @@ export class Sessions {
 		};
 		const busy = idle();
 		if (busy) return refuse(busy);
-		if (session.cli === cli) return refuse(`This conversation is already with ${CLI_NAMES[cli]}.`);
+		if ("cli" in target && session.cli === cli) return refuse(`This conversation is already with ${CLI_NAMES[cli]}.`);
+		if ("mode" in target && session.mode === "code") return refuse("This conversation is already in Code.");
 		const generation = this.#generation(owner);
-		const next = newSession({ id, owner, cli, mode: session.mode, project: session.project, createdAt: session.createdAt });
+		const next = newSession({ id, owner, cli, mode, project: session.project, createdAt: session.createdAt });
 		next.claudeSessionId = cli === "claude" ? randomUUID() : undefined;
 		next.messaged = session.messaged;
+		// The same agent keeps its model and effort; another agent's list is its own.
+		if (cli === session.cli) {
+			next.model = session.model;
+			next.effort = session.effort;
+		}
 		try {
 			// The new agent is found and signed in, and its prompt reads, before the old one ends.
 			await this.#prepare(next);
-			launchPrompt(this.#options.prompts, cli, next.mode, this.#options.pluginDir, this.#options.skills);
+			launchPrompt(this.#options.prompts, cli, mode, this.#options.pluginDir, this.#options.skills);
 		} catch (error) {
 			const failed = failure(error);
 			return failed.ok ? failed : { ...failed, running: session.driver !== undefined };
@@ -469,19 +488,32 @@ export class Sessions {
 		if (this.#sessions.get(id) !== session) return { ok: false, error: "That session closed." };
 		const changed = idle();
 		if (changed) return refuse(changed);
+		// One Code session per checkout (invariant 5); this conversation's own old session doesn't count.
+		if (mode === "code" && this.codeLive(session.project, session)) return refuse(CODE_RUNNING);
 		this.#sessions.set(id, next);
 		// Not current any more, so its last events and its exit are neither sent nor logged.
 		await this.#terminate(session);
+		const from = cli === session.cli ? `${CLI_NAMES[session.cli]} in ${MODE_NAMES[session.mode]}` : CLI_NAMES[session.cli];
 		try {
-			if (session.messaged) next.handoff = this.#handoff(session.project, id, CLI_NAMES[session.cli]);
-			await this.#launch(next, next.mode, "start", generation);
+			if (session.messaged) next.handoff = this.#handoff(session.project, id, from);
+			await this.#launch(next, mode, "start", generation);
 		} catch (error) {
 			if (this.#sessions.get(id) === next && !next.driver) this.#sessions.delete(id);
-			return { ok: false, error: `${CLI_NAMES[session.cli]} has ended, but ${CLI_NAMES[cli]} didn't start: ${message(error)} Resume the thread to continue with ${CLI_NAMES[session.cli]}.`, running: false };
+			const was = `${CLI_NAMES[session.cli]} in ${MODE_NAMES[session.mode]}`;
+			return { ok: false, error: `The ${was} session has ended, but the new one didn't start: ${message(error)} Resume the thread to continue as before.`, running: false };
 		}
 		if (next.messaged) this.#saveThread(next);
-		this.#deliver(next, { type: "notice", id: `switch-${randomUUID()}`, level: "info", text: switched(cli) });
+		this.#deliver(next, { type: "notice", id: `switch-${randomUUID()}`, level: "info", text: "cli" in target ? switched(cli) : SWITCHED_TO_CODE });
 		return { ok: true, session: info(next) };
+	}
+
+	/**
+	 * Whether a Code session is live in this project: held, and its agent hasn't exited. Merge and docs
+	 * setup are refused meanwhile (ADR-0025). `except` is a session being replaced by a switch.
+	 */
+	codeLive(project: string, except?: Session): boolean {
+		for (const s of this.#sessions.values()) if (s !== except && s.mode === "code" && s.project === project && !s.ended) return true;
+		return false;
 	}
 
 	/** The record a fresh session of this conversation starts from, or undefined when its log has no rows. */
@@ -821,9 +853,13 @@ export class Sessions {
 				// Telling the windows is main's job; a failure there never ends the session.
 			}
 		}
+		session.ended = false;
 		session.exited = driver.exited.then(() => {
 			this.#tokens.delete(token);
-			if (session.driver === driver) session.driver = undefined;
+			if (session.driver === driver) {
+				session.driver = undefined;
+				session.ended = true;
+			}
 			// The thread is saved before `exited` resolves, so quitting waits for it.
 			if (session.messaged) this.#saveThread(session);
 			if (current()) {
@@ -908,7 +944,7 @@ export class Sessions {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined };
+	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined, ended: false };
 }
 
 /**
@@ -919,7 +955,7 @@ function relayEnv(socket: string, token: string): Record<string, string> {
 	return { ELECTRON_RUN_AS_NODE: "1", LOKKIT_SOCKET: socket, LOKKIT_TOKEN: token };
 }
 
-const ONLY_DISCUSS_AND_PLAN = "Lokkit starts sessions in Discuss and Plan only. A Build starts when you approve its plan.";
+const ONLY_DISCUSS_AND_PLAN = "Lokkit starts sessions in Discuss, Plan and Code only. A Build starts when you approve its plan.";
 
 /** Where a session runs: its project, or its Build's worktree. */
 function folder(session: Session): string {

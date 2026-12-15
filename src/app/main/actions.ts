@@ -25,7 +25,7 @@ export interface ActionsOptions {
 	store: Store;
 	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "merge" | "discard"
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
-	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "codeLive">;
 	/** Docs setup's reads, and its one commit. */
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
@@ -33,6 +33,9 @@ export interface ActionsOptions {
 }
 
 const CANCELED = { ok: false, error: "Canceled.", canceled: true } as const;
+// M8b: a live Code session may be changing the checkout, so nothing else writes it meanwhile (ADR-0025).
+const CODE_LIVE_MERGE = "A Code conversation is running in this project and may be changing its files. Close it, then merge.";
+const CODE_LIVE_DOCS = "A Code conversation is running in this project and may be changing its files. Close it, then set up the docs.";
 const CHANGED = "The project changed while the confirmation was open, so nothing was started. Approve the plan again.";
 const DOCS_CHANGED = "The project's files changed while the confirmation was open, so Lokkit wrote nothing. Set up the docs again.";
 const REVISION_CHANGED = "The revision or the Build changed while the confirmation was open, so nothing was switched. Read the revision again.";
@@ -98,9 +101,12 @@ export class BuildActions {
 	merge(owner: number, project: string, { buildId, head }: { buildId: string; head: string }): Promise<MergeResult> {
 		return answer<MergeResult>(async () => {
 			const { builds, sessions, confirm } = this.#o;
+			if (sessions.codeLive(project)) return { ok: false, error: CODE_LIVE_MERGE };
 			const shown = await builds.mergePreflight(project, buildId, head);
 			if (!shown.ok) return shown;
 			if (!await confirm(owner, mergeConfirmation(shown.preflight))) return CANCELED;
+			// Checked again: a Code session may have started while the dialog was open.
+			if (sessions.codeLive(project)) return { ok: false, error: CODE_LIVE_MERGE };
 			// One writer per worktree (invariant 5): the agent is gone before Lokkit merges and removes it.
 			await sessions.endBuild(this.#build(project, buildId).thread);
 			// Checked again inside: the Build must still be the one reviewed, and still mergeable.
@@ -198,7 +204,8 @@ export class BuildActions {
 	 */
 	initDocs(owner: number, project: string): Promise<DocsInitResult> {
 		return answer<DocsInitResult>(async () => {
-			const { git, confirm } = this.#o;
+			const { git, sessions, confirm } = this.#o;
+			if (sessions.codeLive(project)) return { ok: false, error: CODE_LIVE_DOCS };
 			const shown = await planInit(project);
 			if (!shown.create.length && !shown.pointerBlocks.length) return { ok: false, error: "This project's engineering docs are already set up." };
 			// Whether Lokkit can commit, and the pointer-block files with the user's own uncommitted changes, which stay theirs to commit.
@@ -209,6 +216,7 @@ export class BuildActions {
 			};
 			const { commits, left } = await read(shown);
 			if (!await confirm(owner, docsInitConfirmation(shown, left, commits))) return CANCELED;
+			if (sessions.codeLive(project)) return { ok: false, error: CODE_LIVE_DOCS };
 			const now = await planInit(project);
 			const again = await read(now);
 			if (!samePlan(shown, now) || again.commits !== commits || JSON.stringify(again.left) !== JSON.stringify(left)) return { ok: false, error: DOCS_CHANGED };

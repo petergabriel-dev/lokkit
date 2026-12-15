@@ -24,8 +24,9 @@ const api = {
 	startSession: (cli: Cli, mode: Mode): Promise<SessionResult> => ipcRenderer.invoke("session:start", { cli, mode }),
 	/** Sends the fixed Switch to Plan message into the running Discuss session. */
 	switchToPlan: (id: string): Promise<SessionResult> => ipcRenderer.invoke("session:switch-to-plan", { id }),
-	/** Continues the conversation with the other agent, in a fresh session that starts from a record of it (M8b). */
-	switchSession: (id: string, cli: "claude" | "codex"): Promise<SessionResult> => ipcRenderer.invoke("session:switch", { id, cli }),
+	/** Continues the conversation with the other agent, or in Code mode, in a fresh session that starts from a record of it (M8b). */
+	switchSession: (id: string, target: { cli: "claude" | "codex" } | { mode: "code" }): Promise<SessionResult> =>
+		ipcRenderer.invoke("session:switch", "cli" in target ? { id, cli: target.cli } : { id, mode: "code" }),
 	/** Changes the session's model and effort from its next turn, to ones in the list its agent reported (M8b). */
 	setModel: (id: string, model: string, effort?: string): Promise<SessionResult> =>
 		ipcRenderer.invoke("session:set-model", effort === undefined ? { id, model } : { id, model, effort }),

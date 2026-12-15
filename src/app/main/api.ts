@@ -280,10 +280,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return request ? sessions.setModel(owner, request.id, request.model, request.effort) : refused("session:set-model");
 	}));
 
-	// M8b: the other agent continues the conversation in a fresh session; Sessions decides whether it may.
+	// M8b: the other agent, or Code mode, continues the conversation in a fresh session; Sessions decides whether it may.
 	window("session:switch", ({ sessions }, { owner, payload }) => guard((error) => ({ ok: false, error }), () => {
 		const request = parseSwitch(payload);
-		return request ? sessions.switchAgent(owner, request.id, request.cli) : refused("session:switch");
+		return request ? sessions.switchSession(owner, request.id, request.target) : refused("session:switch");
 	}));
 
 	window("session:close", ({ sessions }, { owner, payload }) => guard(() => false, () => {

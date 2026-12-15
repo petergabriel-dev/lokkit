@@ -6,6 +6,7 @@
 import inspector from "node:inspector";
 import { join } from "node:path";
 import buildPrompt from "../prompts/build.md?raw";
+import codePrompt from "../prompts/code.md?raw";
 import discussPrompt from "../prompts/discuss.md?raw";
 import planTemplate from "../prompts/plan-template.md?raw";
 import planBase from "../prompts/plan.md?raw";
@@ -30,7 +31,7 @@ function start(): void {
 	const PLAN_PROMPT = planPrompt(planBase, planTemplate);
 	const { shutdown } = serve({
 		port: processPort(process),
-		prompts: { discuss: discussPrompt, plan: PLAN_PROMPT, combined: combinedPrompt(discussPrompt, PLAN_PROMPT), build: buildPrompt },
+		prompts: { discuss: discussPrompt, plan: PLAN_PROMPT, combined: combinedPrompt(discussPrompt, PLAN_PROMPT), build: buildPrompt, code: codePrompt },
 		env: process.env,
 		execPath: process.execPath,
 		relay: RELAY,

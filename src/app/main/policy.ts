@@ -4,7 +4,7 @@
 // (invariants 2, 6 and 8).
 //
 // A Build session needs a worktree and a first message, and the renderer can't ask for one:
-// parseStartRequest accepts MODES only (invariant 1).
+// parseStartRequest accepts START_MODES only (invariant 1).
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -15,8 +15,8 @@ import type { NoteRecord, PlanRecord, ThreadRecord } from "./store.ts";
 
 export type Cli = "claude" | "codex";
 /** The modes a window may start itself. Build starts only from the main process, after the user's approval. */
-export type StartMode = "discuss" | "plan";
-export type Mode = StartMode | "build" | "code";
+export type StartMode = "discuss" | "plan" | "code";
+export type Mode = StartMode | "build";
 export type Form = "start" | "resume";
 /** Why a Build session is being launched; picks its first message. */
 export type Kick = "start" | "resume" | "changes" | "dismissed";
@@ -27,8 +27,11 @@ export type Kick = "start" | "resume" | "changes" | "dismissed";
 export type PlannerKick = "planChange" | "switched";
 
 export const CLIS: readonly Cli[] = ["claude", "codex"];
+/** The planner modes: Discuss and Plan. A Build's plan change goes back to a thread in one of them. */
 export const MODES: readonly StartMode[] = ["discuss", "plan"];
-const LAUNCH_MODES: readonly Mode[] = [...MODES, "build"];
+/** What a window may start or resume (M8b adds Code). Never Build (invariant 1). */
+export const START_MODES: readonly StartMode[] = [...MODES, "code"];
+const LAUNCH_MODES: readonly Mode[] = [...START_MODES, "build"];
 // A Build's first message, passed as the CLI's prompt argument so the Build starts without typing
 // (ADR-0002, ADR-0016). Fixed text only: the plan and any change note reach the agent through get_build.
 export const FIRST_MESSAGES: Readonly<Record<Kick, string>> = {
@@ -793,10 +796,10 @@ function record(value: unknown, keys: readonly string[]): Record<string, unknown
 	return value as Record<string, unknown>;
 }
 
-// MODES only: a window can't start a Build. That takes the main process's approve handler (invariant 1).
+// START_MODES only: a window can't start a Build. That takes the main process's approve handler (invariant 1).
 export function parseStartRequest(value: unknown): { cli: Cli; mode: StartMode } | null {
 	const r = record(value, ["cli", "mode"]);
-	if (!r || !CLIS.includes(r.cli as Cli) || !MODES.includes(r.mode as StartMode)) return null;
+	if (!r || !CLIS.includes(r.cli as Cli) || !START_MODES.includes(r.mode as StartMode)) return null;
 	return { cli: r.cli as Cli, mode: r.mode as StartMode };
 }
 
@@ -1410,11 +1413,16 @@ export function parseSetModel(value: unknown): { id: string; model: string; effo
 	return { id: r.id, model: r.model, ...(r.effort !== undefined ? { effort: r.effort as string } : {}) };
 }
 
-/** `session:switch`: `{ id, cli }`, to continue the conversation with the other agent in a fresh session (M8b). */
-export function parseSwitch(value: unknown): { id: string; cli: Cli } | null {
-	const r = record(value, ["id", "cli"]);
-	if (!r || !isSessionId(r.id) || (r.cli !== "claude" && r.cli !== "codex")) return null;
-	return { id: r.id, cli: r.cli };
+/** Where a switch goes (M8b): the other agent, or Code mode with the same agent. */
+export type SwitchTarget = { cli: Cli } | { mode: "code" };
+
+/** `session:switch`: `{ id, cli }` or `{ id, mode: "code" }`, a fresh session of the conversation (M8b). */
+export function parseSwitch(value: unknown): { id: string; target: SwitchTarget } | null {
+	const agent = record(value, ["id", "cli"]);
+	if (agent && isSessionId(agent.id) && (agent.cli === "claude" || agent.cli === "codex")) return { id: agent.id, target: { cli: agent.cli } };
+	const mode = record(value, ["id", "mode"]);
+	if (mode && isSessionId(mode.id) && mode.mode === "code") return { id: mode.id, target: { mode: "code" } };
+	return null;
 }
 
 // User text: line breaks and tabs allowed, other control characters refused.

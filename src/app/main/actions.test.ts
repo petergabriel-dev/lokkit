@@ -72,6 +72,8 @@ async function fixture(t: TestContext) {
 		session: SESSION as SessionResult, answers: [] as (boolean | Error)[], during: undefined as (() => unknown) | undefined,
 		// The user's own MCP servers, as Sessions.userMcpServers reads them (row 43).
 		mcp: { claude: {} as Record<string, ClaudeServer>, codex: [] as CodexServer[] },
+		// M8b: whether a Code session is live in the project, as Sessions.codeLive answers.
+		codeLive: false,
 	};
 	const session = (name: string) => async (...args: unknown[]) => {
 		log.push(`sessions.${name}`);
@@ -87,7 +89,7 @@ async function fixture(t: TestContext) {
 	};
 	const actions = new BuildActions({
 		store, builds, git,
-		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp), endBuild: async (thread) => void (log.push("sessions.endBuild"), calls.push({ name: "endBuild", args: [thread] })) },
+		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp), codeLive: () => state.codeLive, endBuild: async (thread) => void (log.push("sessions.endBuild"), calls.push({ name: "endBuild", args: [thread] })) },
 		confirm: async (owner, confirmation) => {
 			log.push("confirm");
 			shown.push(confirmation);
@@ -666,4 +668,42 @@ test("M8b: the second read stops when the saved list changed while the dialog wa
 	assert.equal(shown.at(-1)!.detail.split("\n\n")[1], "Model: Agent default.");
 	const build = store.snapshot(project).builds.find((b) => b.id === plain.build)!;
 	assert.ok(!("model" in build) && !("effort" in build));
+});
+
+// ── M8b T12: Code mode ──
+
+test("M8b: merge and docs setup are refused while a Code session is live in the project, before and after the dialog, and allowed once it closes", async (t) => {
+	const fx = await fixture(t);
+	const { project, actions, state, start, finish, raw, log } = fx;
+	const build = await start();
+	const head = await finish(build.id);
+	const MERGE = "A Code conversation is running in this project and may be changing its files. Close it, then merge.";
+	state.codeLive = true;
+	log.length = 0;
+	assert.deepEqual(await actions.merge(7, project, { buildId: build.id, head }), { ok: false, error: MERGE });
+	assert.deepEqual(log, [], "no preflight, no dialog");
+	// A Code session that starts while the dialog is open stops the merge too.
+	state.codeLive = false;
+	state.answers.push(true);
+	state.during = () => void (state.codeLive = true);
+	assert.deepEqual(await actions.merge(7, project, { buildId: build.id, head }), { ok: false, error: MERGE });
+	assert.equal(fx.count("builds.merge") + fx.count("sessions.endBuild"), 0);
+	assert.notEqual(await raw(project, "rev-parse", "main"), head);
+	state.codeLive = false;
+	state.answers.push(true);
+	assert.deepEqual(await actions.merge(7, project, { buildId: build.id, head }), { ok: true, kind: "ff", commit: head, warnings: [] });
+
+	const { dir } = await plainProject(fx, {});
+	const DOCS = "A Code conversation is running in this project and may be changing its files. Close it, then set up the docs.";
+	state.codeLive = true;
+	assert.deepEqual(await actions.initDocs(7, dir), { ok: false, error: DOCS });
+	state.codeLive = false;
+	state.answers.push(true);
+	state.during = () => void (state.codeLive = true);
+	assert.deepEqual(await actions.initDocs(7, dir), { ok: false, error: DOCS });
+	assert.equal(fx.count("git.commitPaths"), 0);
+	state.codeLive = false;
+	state.answers.push(true);
+	const done = await actions.initDocs(7, dir);
+	assert.ok(done.ok, JSON.stringify(done));
 });

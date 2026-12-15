@@ -1157,12 +1157,31 @@ test("M8b: parseBuildApprove takes a plan id, and a model and effort in their ch
 
 test("M8b: parseSwitch has exact keys, a session id and an agent; an agent's handoff is at most 64 KiB of text", () => {
 	const UUID = "123e4567-e89b-42d3-a456-426614174000";
-	assert.deepEqual(parseSwitch({ id: UUID, cli: "codex" }), { id: UUID, cli: "codex" });
-	for (const bad of [null, { id: UUID }, { id: UUID, cli: "gemini" }, { id: "x", cli: "claude" }, { id: UUID, cli: "claude", extra: 1 }]) assert.equal(parseSwitch(bad), null, JSON.stringify(bad));
+	assert.deepEqual(parseSwitch({ id: UUID, cli: "codex" }), { id: UUID, target: { cli: "codex" } });
+	// M8b T12: Switch to Code, the one mode a switch can name. Never Discuss, Plan or Build.
+	assert.deepEqual(parseSwitch({ id: UUID, mode: "code" }), { id: UUID, target: { mode: "code" } });
+	for (const bad of [null, { id: UUID }, { id: UUID, cli: "gemini" }, { id: "x", cli: "claude" }, { id: UUID, cli: "claude", extra: 1 },
+		{ id: UUID, mode: "plan" }, { id: UUID, mode: "discuss" }, { id: UUID, mode: "build" }, { id: UUID, cli: "claude", mode: "code" }]) assert.equal(parseSwitch(bad), null, JSON.stringify(bad));
 	assert.ok(claudeOptions(claudeAgent("discuss", "start", { handoff: "x".repeat(MAX_HANDOFF_BYTES) })));
 	assert.ok(codexLaunch(codexAgent("discuss", "start", { handoff: "é".repeat(MAX_HANDOFF_BYTES / 2) })));
 	for (const handoff of ["", "x".repeat(MAX_HANDOFF_BYTES + 1), "é".repeat(MAX_HANDOFF_BYTES / 2 + 1), 3]) {
 		assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { handoff } as Partial<AgentInput>)), /handoff must be at most 64 KiB/);
 		assert.throws(() => codexLaunch(codexAgent("discuss", "start", { handoff } as Partial<AgentInput>)), /handoff must be at most 64 KiB/);
 	}
+});
+
+test("M8b T12: a window may start Code, never Build; Code launches with its own prompt; Code isn't a planner mode", () => {
+	for (const cli of CLIS) assert.deepEqual(parseStartRequest({ cli, mode: "code" }), { cli, mode: "code" });
+	assert.ok(!(MODES as readonly string[]).includes("code"), "a Build's plan change never goes to a Code thread");
+	const prompts = { discuss: "D", plan: "P", combined: "C", build: "B", code: "CODE" };
+	for (const cli of CLIS) assert.equal(launchPrompt(prompts, cli, "code", PLUGIN_DIR, []), "CODE");
+	assert.throws(() => launchPrompt({ ...prompts, code: undefined }, "claude", "code", PLUGIN_DIR, []), /no code prompt/);
+	assert.equal(claudeOptions(claudeAgent("code", "start")).options.systemPrompt !== undefined, true);
+	assert.ok(codexLaunch(codexAgent("code", "start")));
+	// The shipped prompt: changes the checkout, never commits, and sends large work to Plan.
+	const code = readFileSync(fileURLToPath(new URL("../prompts/code.md", import.meta.url)), "utf8");
+	assert.match(code, /Lokkit's Code mode/);
+	assert.match(code, /Don't commit, push, switch branches/);
+	assert.match(code, /Lokkit never commits them either/);
+	assert.match(code, /suggest planning it in Lokkit's Plan mode/);
 });

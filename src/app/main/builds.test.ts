@@ -888,7 +888,7 @@ test("invariant 4: each refusal leaves the main checkout's HEAD, index and files
 
 	// The main checkout has uncommitted tracked changes, or is on another branch.
 	writeFileSync(join(project, "a.txt"), "the user is mid-edit\n");
-	await refusedBoth(/project has uncommitted changes to tracked files/, ["a.txt"]);
+	await refusedBoth(/project has uncommitted changes to tracked files, which a Code conversation may have made\. Review them, commit or stash them, then merge\./, ["a.txt"]);
 	await raw(project, "checkout", "-q", "--", "a.txt");
 	await raw(project, "checkout", "-q", "-b", "elsewhere");
 	await refusedBoth(/project is on elsewhere, not main\. Check out main, then merge/);

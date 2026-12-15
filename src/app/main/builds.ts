@@ -432,7 +432,8 @@ export class Builds {
 		const repo = await git.repoState(project);
 		if (!repo.ok) return { refused: "The project folder is no longer a git repository's top folder." };
 		if (repo.branch !== build.baseBranch) return { refused: `The project is on ${repo.branch ?? "no branch"}, not ${build.baseBranch}. Check out ${build.baseBranch}, then merge.` };
-		if (repo.changes.length) return { refused: `The project has uncommitted changes to tracked files. Commit or stash them, then merge.`, files: repo.changes };
+		// M8b: a Code conversation edits the checkout and never commits, so its changes stop a merge here.
+		if (repo.changes.length) return { refused: `The project has uncommitted changes to tracked files, which a Code conversation may have made. Review them, commit or stash them, then merge.`, files: repo.changes };
 		const check = await git.mergeCheck(project, build.baseBranch, build.branch);
 		const indexOnly = check.kind === "conflict" && check.files.length === 1 && check.files[0] === GENERATED_INDEX;
 		if (check.kind === "conflict" && !indexOnly) return { refused: conflictText(build.baseBranch), files: check.files };

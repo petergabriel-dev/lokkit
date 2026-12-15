@@ -51,7 +51,7 @@ exec cat
 `;
 
 const PROJECT = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)));
-const PROMPTS = { discuss: "DISCUSS-PROMPT", plan: "PLAN-PROMPT", combined: "COMBINED-PROMPT", build: "BUILD-PROMPT" };
+const PROMPTS = { discuss: "DISCUSS-PROMPT", plan: "PLAN-PROMPT", combined: "COMBINED-PROMPT", build: "BUILD-PROMPT", code: "CODE-PROMPT" };
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** One agent process a fake driver started: what Sessions gave it, and what it was told since. */
@@ -485,9 +485,9 @@ test("a missing CLI, a temp project or a driver that fails to start fails with a
 	assert.equal(failing.sessions.size, 0);
 	// A window can't start a Build through start, nor resume one through resume (invariant 1).
 	const viaStart = await failing.sessions.start(1, PROJECT, { cli: "claude", mode: "build" as never });
-	assert.ok(!viaStart.ok && /Discuss and Plan only/.test(viaStart.error), JSON.stringify(viaStart));
+	assert.ok(!viaStart.ok && /Discuss, Plan and Code only/.test(viaStart.error), JSON.stringify(viaStart));
 	const viaResume = await failing.sessions.resume(1, PROJECT, { id: randomUUID(), cli: "claude", mode: "build", createdAt: "", lastActiveAt: "", claudeSessionId: randomUUID() });
-	assert.ok(!viaResume.ok && /Discuss and Plan only/.test(viaResume.error), JSON.stringify(viaResume));
+	assert.ok(!viaResume.ok && /Discuss, Plan and Code only/.test(viaResume.error), JSON.stringify(viaResume));
 });
 
 test("M7 task 14: the user's sandbox settings and Codex rules no longer refuse a launch (full access, ADR-0022)", async (t) => {
@@ -1303,7 +1303,7 @@ test("M8b: a switch and a switch back: each a fresh session in the same thread, 
 	first.emit({ type: "models", models: [{ id: "m1", label: "M1", efforts: [] }] });
 	assert.ok((await sessions.setModel(1, id, "m1", undefined)).ok);
 
-	const switched = await sessions.switchAgent(1, id, "codex");
+	const switched = await sessions.switchSession(1, id, { cli: "codex" });
 	assert.ok(switched.ok, JSON.stringify(switched));
 	assert.deepEqual([switched.session.id, switched.session.cli, switched.session.mode, switched.session.model], [id, "codex", "plan", undefined]);
 	assert.equal(alive(first.pid), false, "the old agent has exited");
@@ -1331,7 +1331,7 @@ test("M8b: a switch and a switch back: each a fresh session in the same thread, 
 	sessions.send(1, id, "third ask");
 	assert.equal(codex.sent[1], "third ask", "the record goes with the first message only");
 
-	const back = await sessions.switchAgent(1, id, "claude");
+	const back = await sessions.switchSession(1, id, { cli: "claude" });
 	assert.ok(back.ok, JSON.stringify(back));
 	const claude = last(id);
 	assert.equal(alive(codex.pid), false);
@@ -1352,7 +1352,7 @@ test("M8b: each refused switch leaves the session and its agent as they were", a
 	const agent = last(id);
 	const count = launches.length;
 	const refused = async (cli: Cli, error: string | RegExp, owner = 1) => {
-		const result = await sessions.switchAgent(owner, id, cli);
+		const result = await sessions.switchSession(owner, id, { cli });
 		assert.ok(!result.ok, JSON.stringify(result));
 		if (typeof error === "string") assert.equal(result.error, error);
 		else assert.match(result.error, error);
@@ -1376,9 +1376,9 @@ test("M8b: each refused switch leaves the session and its agent as they were", a
 	// A Build keeps the agent it was approved with.
 	const build = await sessions.startBuild(1, PROJECT, target(dir), "start");
 	assert.ok(build.ok, JSON.stringify(build));
-	assert.deepEqual(await sessions.switchAgent(1, build.session.id, "codex"), { ok: false, error: "A Build keeps the agent it was approved with.", running: true });
+	assert.deepEqual(await sessions.switchSession(1, build.session.id, { cli: "codex" }), { ok: false, error: "A Build keeps the agent and mode it was approved with.", running: true });
 	// And after all that, the switch still works.
-	assert.ok((await sessions.switchAgent(1, id, "codex")).ok);
+	assert.ok((await sessions.switchSession(1, id, { cli: "codex" })).ok);
 });
 
 test("M8b: a thread with a log and no agent session id resumes as a fresh session from its log", async (t) => {
@@ -1387,7 +1387,7 @@ test("M8b: a thread with a log and no agent session id resumes as a fresh sessio
 	assert.ok(started.ok);
 	const { id } = started.session;
 	sessions.send(1, id, "hi there");
-	assert.ok((await sessions.switchAgent(1, id, "codex")).ok);
+	assert.ok((await sessions.switchSession(1, id, { cli: "codex" })).ok);
 	// Closed before its first message: the thread has the new agent and no session id.
 	await sessions.close(1, id);
 	const saved = threads.at(-1)!.thread;
@@ -1400,4 +1400,89 @@ test("M8b: a thread with a log and no agent session id resumes as a fresh sessio
 	assert.match(launch.input.handoff!, /^\[1\] user: hi there$/m);
 	sessions.send(1, id, "next");
 	assert.equal(launch.sent[0], `${launch.input.handoff}\n\nnext`);
+});
+
+// ── M8b T12: Code mode ──
+
+const CODE_RUNNING = "A Code conversation is already running in this project. Close it first.";
+
+test("M8b: a Code session runs in the project's checkout with the Code prompt; one per checkout, even when two start at once", async (t) => {
+	const { sessions, last, launches } = setup(t);
+	const [a, b] = await Promise.all([sessions.start(1, PROJECT, { cli: "claude", mode: "code" }), sessions.start(1, PROJECT, { cli: "codex", mode: "code" })]);
+	const results = [a, b];
+	assert.equal(results.filter((r) => r.ok).length, 1, JSON.stringify(results));
+	assert.deepEqual(results.find((r) => !r.ok), { ok: false, error: CODE_RUNNING });
+	const started = results.find((r) => r.ok)!;
+	assert.ok(started.ok);
+	const launch = last(started.session.id);
+	assert.deepEqual([launch.input.mode, launch.input.prompt, launch.input.cwd, launches.length], ["code", "CODE-PROMPT", PROJECT, 1]);
+	assert.equal(sessions.codeLive(PROJECT), true);
+	// Discuss and Plan aren't limited; a Code session elsewhere isn't this one.
+	assert.ok((await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" })).ok);
+	// A Code session whose agent exited changes nothing, so it no longer counts.
+	launch.end();
+	await until(() => !sessions.codeLive(PROJECT), "the exit");
+	const second = await sessions.start(1, PROJECT, { cli: "codex", mode: "code" });
+	assert.ok(second.ok, JSON.stringify(second));
+	await sessions.close(1, second.ok ? second.session.id : "");
+	assert.equal(sessions.codeLive(PROJECT), false);
+});
+
+test("M8b: a Code resume is refused while another Code session is live, and allowed after it closes; Code never switches to Plan", async (t) => {
+	const { sessions, threads } = setup(t);
+	const first = await sessions.start(1, PROJECT, { cli: "claude", mode: "code" });
+	assert.ok(first.ok);
+	sessions.send(1, first.session.id, "rename the helper");
+	assert.deepEqual(await sessions.switchToPlan(1, first.session.id), { ok: false, error: "Only a Discuss session can switch to Plan.", running: true });
+	await sessions.close(1, first.session.id);
+	const saved = threads.at(-1)!.thread;
+	assert.equal(saved.mode, "code");
+	const other = await sessions.start(1, PROJECT, { cli: "codex", mode: "code" });
+	assert.ok(other.ok);
+	assert.deepEqual(await sessions.resume(1, PROJECT, saved), { ok: false, error: CODE_RUNNING });
+	await sessions.close(1, other.session.id);
+	const resumed = await sessions.resume(1, PROJECT, saved);
+	assert.ok(resumed.ok, JSON.stringify(resumed));
+	assert.equal(resumed.session.mode, "code");
+});
+
+test("M8b: Switch to Code is a fresh session with the handoff, with the same agent and model; refused from Code, from a Build, and while another Code session is live", async (t) => {
+	const { dir, sessions, last, threads, events } = setup(t);
+	const plan = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	assert.ok(plan.ok);
+	const { id } = plan.session;
+	sessions.send(1, id, "make the button blue");
+	const old = last(id);
+	old.emit({ type: "models", models: [{ id: "m1", label: "M1", efforts: ["low"] }] });
+	assert.ok((await sessions.setModel(1, id, "m1", "low")).ok);
+
+	// Another Code session in the project: refused, and the Plan session is untouched.
+	const blocker = await sessions.start(1, PROJECT, { cli: "codex", mode: "code" });
+	assert.ok(blocker.ok);
+	assert.deepEqual(await sessions.switchSession(1, id, { mode: "code" }), { ok: false, error: CODE_RUNNING, running: true });
+	assert.ok(alive(old.pid));
+	await sessions.close(1, blocker.session.id);
+
+	const switched = await sessions.switchSession(1, id, { mode: "code" });
+	assert.ok(switched.ok, JSON.stringify(switched));
+	assert.deepEqual([switched.session.id, switched.session.cli, switched.session.mode, switched.session.model, switched.session.effort], [id, "claude", "code", "m1", "low"]);
+	assert.equal(alive(old.pid), false);
+	const code = last(id);
+	assert.deepEqual([code.input.mode, code.input.prompt, code.input.form, code.input.model], ["code", "CODE-PROMPT", "start", "m1"]);
+	assert.notEqual(code.input.conversation, old.input.conversation);
+	assert.match(code.input.handoff!, /^Lokkit: this conversation was with Claude Code in Plan until now\./);
+	assert.match(code.input.handoff!, /make the button blue/);
+	assert.deepEqual([threads.at(-1)!.thread.mode, threads.at(-1)!.thread.claudeSessionId], ["code", undefined]);
+	assert.ok(events.get(id)!.some((e) => e.type === "notice" && /^Switched to Code\./.test(e.text)));
+	assert.equal(sessions.codeLive(PROJECT), true);
+
+	assert.deepEqual(await sessions.switchSession(1, id, { mode: "code" }), { ok: false, error: "This conversation is already in Code.", running: true });
+	// A Code session may change agent, and stays Code.
+	const agent = await sessions.switchSession(1, id, { cli: "codex" });
+	assert.ok(agent.ok, JSON.stringify(agent));
+	assert.deepEqual([agent.session.mode, agent.session.cli, sessions.codeLive(PROJECT)], ["code", "codex", true]);
+
+	const build = await sessions.startBuild(1, PROJECT, target(dir), "start");
+	assert.ok(build.ok, JSON.stringify(build));
+	assert.deepEqual(await sessions.switchSession(1, build.session.id, { mode: "code" }), { ok: false, error: "A Build keeps the agent and mode it was approved with.", running: true });
 });

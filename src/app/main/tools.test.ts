@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { applyInit, planInit } from "../../docs/docs.ts";
 import { TOOL_NAMES, TOOLS } from "../../mcp/tools.ts";
@@ -472,4 +473,20 @@ test("M8b: read_conversation's index stops at 32 KiB, and says how many older ro
 	assert.ok(Buffer.byteLength(result.content[0]!.text, "utf8") <= 32 * 1024);
 	assert.ok(index.index.length < 600 && index.index[0].n === 600);
 	assert.equal(index.more, `The ${600 - index.index.length} oldest rows aren't listed; read any of them by number.`);
+});
+
+test("invariant 1 (M8b): no tool handler changes a session's mode, agent or Build; only a window request starts Code or switches", async (t) => {
+	const { store, project } = setup(t);
+	const source = readFileSync(fileURLToPath(new URL("./tools.ts", import.meta.url)), "utf8");
+	assert.doesNotMatch(source, /sessions\.ts|switchSession|switchToPlan|\.mode\s*=[^=]|\.cli\s*=[^=]|\.build\s*=[^=]/);
+	// Every tool, called with a frozen session: none tries to change it.
+	for (const mode of ["discuss", "plan", "code", "build"] as const) {
+		const session = Object.freeze({ id: A, project, mode, cwd: project });
+		for (const name of TOOL_NAMES) {
+			const result = await callTool(store, session, name, {});
+			assert.doesNotMatch(result.content[0]!.text, /read[- ]only property|Cannot assign/, `${name} in ${mode}`);
+		}
+		assert.equal(session.mode, mode);
+	}
+	assert.doesNotMatch(TOOLS.map((tool) => tool.name).join(" "), /code|mode|agent/);
 });

@@ -465,7 +465,7 @@ test("M8b: session:switch continues the conversation with the other agent; a bad
 	const started = await call("session:start", 7, { cli: "codex", mode: "discuss" }) as { ok: true; session: { id: string } };
 	assert.equal(started.ok, true, JSON.stringify(started));
 	const { id } = started.session;
-	for (const bad of [{ id }, { id, cli: "gemini" }, { id, cli: "claude", mode: "code" }]) {
+	for (const bad of [{ id }, { id, cli: "gemini" }, { id, cli: "claude", mode: "code" }, { id, mode: "plan" }]) {
 		assert.deepEqual(await call("session:switch", 7, bad), { ok: false, error: "Lokkit refused that request." }, JSON.stringify(bad));
 	}
 	assert.deepEqual(await call("session:switch", 7, { id, cli: "codex" }), { ok: false, error: "This conversation is already with Codex.", running: true });
