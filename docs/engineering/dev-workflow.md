@@ -42,12 +42,21 @@ The Electron process starts the server, `out/main/server.js`, on its own binary 
 ### Lokkit's state (M3)
 
 - **Where:** `~/Library/Application Support/Lokkit/` (Electron's `userData`). `npm start` names it `lokkit`; on a case-insensitive disk, as on this Mac, that's the same folder, so a dev run and the packaged app share state.
-  - `projects/<key>/`: one folder per project, `<key>` being the first 32 hex characters of the SHA-256 of its real path. It holds `project.json` (the path), `state.json` (threads, plans and notes) and `plans/<id>.md`.
+  - `projects/<key>/`: one folder per project, `<key>` being the first 32 hex characters of the SHA-256 of its real path. It holds `project.json` (the path), `state.json` (threads, plans and notes) and `plans/<id>.md`, and since M8b `conversations/<thread>.jsonl`: each conversation's log, one chat event per line (`user`, `text`, `tool`, `question`, `notice`), appended as it happens.
+  - `projects/models.json` (M8b): each agent's last reported model list, used by the Model selects and Build approval.
   - `run/mcp.sock`: the socket, present only while Lokkit runs.
 - **Finding a project's folder:** `grep -H '"path"' ~/Library/Application\ Support/Lokkit/projects/*/project.json`.
 - **Reading its state:** `node -e 'const s=require(process.argv[1]);console.log({version:s.version,threads:s.threads.length,plans:s.plans.map(p=>p.status+" "+p.title),notes:s.notes.length})' "<folder>/state.json"`.
+- **Reading a conversation's log** (M8b): the thread's id is its `id` in `state.json`'s `threads`. This prints each line's number, kind and first 100 characters, and skips a torn last line:
+
+  ```sh
+  node -e 'require("fs").readFileSync(process.argv[1],"utf8").split("\n").forEach((l,i)=>{try{const e=JSON.parse(l);const t=e.type==="tool"?e.name+": "+e.summary:e.type==="question"?e.questions.map(q=>q.question).join(" / "):e.text;console.log(String(i+1).padStart(4),e.type.padEnd(8),String(t).replace(/\s+/g," ").slice(0,100))}catch{}})' "<folder>/conversations/<thread>.jsonl"
+  ```
+
+  These are line numbers, not the row numbers that `read_conversation` and the handoff use: a tool or question logged again as it changes keeps one row (`conversationRows` in `handoff.ts`). It shows conversation text, so don't paste its output where an account or secret could leak.
+- **State version 3** (M8b): the first save from M8b writes `state.json` as version 3, which an older Lokkit refuses. Since a dev run shares this folder with the packaged app, `npm start` on M8b upgrades the packaged app's projects too; move the pinned copy forward first ([traps](traps.md)).
 - **Read only.** Quit Lokkit before changing anything there. A `state.json` it can't read stops all writes to that project until fixed, and a plan file whose SHA-256 no longer matches is refused when read ([ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md)). To start a project over, quit Lokkit and move its folder aside.
-- **No trace switch.** The relay, the Electron process and the server log nothing per call. The traces used for live check M9 (`LOKKIT_TRACE`, `LOKKIT_MCP_TRACE`) were removed once M9 was answered (854e161). To see what an agent did, read the thread's plans and notes in the pane or in `state.json`.
+- **No trace switch.** The relay, the Electron process and the server log nothing per call. The traces used for live check M9 (`LOKKIT_TRACE`, `LOKKIT_MCP_TRACE`) were removed once M9 was answered (854e161). To see what an agent did, read the thread's plans and notes in the pane or in `state.json`, and since M8b its conversation's log (above).
 
 ### Builds (M4a)
 

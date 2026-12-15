@@ -44,7 +44,7 @@ readWhen: changing what a thread saves or when; changing resume for Claude Code 
 **Amended for M7 (2026-12-14; [ADR-0021](ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md)):**
 
 - **The centre column** shows the selected thread's chat, live or past, in place of its terminal. A past thread shows its history and Resume.
-- **History comes from the agents,** not from Lokkit: on resume, or on opening a past thread, Lokkit reads the conversation through the agent's own route (the SDK's `getSessionMessages` for Claude Code, the turns `thread/resume` returns for Codex) and shows it in the chat view. Lokkit still saves no conversation text in `state.json`; it saves ids, titles and times as before.
+- **History comes from the agents,** not from Lokkit: on resume, or on opening a past thread, Lokkit reads the conversation through the agent's own route (the SDK's `getSessionMessages` for Claude Code, the turns `thread/resume` returns for Codex) and shows it in the chat view. Until M8b, Lokkit saved no conversation text; it saved ids, titles and times as before (M8b amendment below).
 - **Resume, Claude Code:** the SDK's `sessionId` at start and `resume` later replace `--session-id` and `--resume`.
 - **Resume, Codex:** `thread/start` returns the thread's id, which the driver reports as a `conversation` event and Lokkit saves, and `thread/resume` reopens it. The session-file fallback is gone; a thread saved before M7 keeps its saved id.
 - **When it's saved:** when the first message is sent, after Switch to Plan, when the agent names its conversation, and when the session ends.

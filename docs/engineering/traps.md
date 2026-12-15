@@ -276,6 +276,7 @@
 ### Codex has no flag to name a thread at start
 
 - **History (M7, 2026-12-14):** since M7, `thread/start` returns the thread's id, which the Codex driver reports as its `conversation` event.
+- **History (M8b, 2026-12-15):** a thread's history no longer depends on its Codex id: it comes from Lokkit's own log, and a thread with a log but no agent session id (after a switch, before its first message, or with an id that was never learned) resumes as a fresh session from that log, with the handoff ([ADR-0024](decisions/ADR-0024-lokkit-owns-each-conversations-log-and-an-agent-change-is-a-fresh-session.md)). A thread with neither an id nor a log still can't be resumed (`Sessions.resume`).
 - **What goes wrong:** Claude takes `--session-id <uuid>` at start and `--resume <uuid>` later, so Lokkit knows each Claude conversation. Codex 0.175.0 has no such start flag, so Lokkit doesn't know a Codex thread's id, and `codex resume` without one opens a picker of the folder's threads.
 - **What to do:** don't build on resuming a known Codex thread without a way to learn its id.
   - *M3 (2026-12-10):* Codex names its thread in every tool call's `_meta.threadId`, which the relay forwards (M9). If no call named it, Lokkit reads the first record of Codex's session files begun between this launch and the next Codex launch in the same folder, and keeps the id only if exactly one matches (M10). With neither, the thread shows "This Codex thread can't be resumed." `buildLaunch` refuses `codex resume` without an id, so the picker never opens.
@@ -657,3 +658,51 @@
 - **What goes wrong:** asked to use its question tool in Discuss, Codex 0.175.0 wrote the question as text, with no card, then kept the turn at "working…" while idle for about 3 minutes; a message sent then was queued. In Plan it did send a question card. This is row 71's behaviour (P7).
 - **What to do:** press Stop, then answer in a new message. Don't read a long "working…" after a text question as a hang of Lokkit's.
 - **Source:** `docs/checklists/live-sessions.md`, §15 S5 and S7 (Codex); roadmap row 71.
+
+### Agents can read saved conversations
+
+- **What goes wrong:** since M8b Lokkit saves each conversation's text in `<userData>/projects/<key>/conversations/<thread>.jsonl`. The data-folder rule stops agents writing there, not reading, so any agent the user runs, in any project, can read every saved conversation, as it can read the user's other files.
+- **What to do:** don't treat the logs as private from the user's agents. Anything said in a conversation should be fine for the user's own agents to see. Don't put secrets in a conversation.
+- **Source:** [ADR-0024](decisions/ADR-0024-lokkit-owns-each-conversations-log-and-an-agent-change-is-a-fresh-session.md) (Consequences); `sandboxProfile` in `src/app/main/policy.ts` denies only `file-write*`.
+
+### State version 3 locks out an older Lokkit
+
+- **What goes wrong:** M8b writes `state.json` as version 3 the first time it saves a project. An older Lokkit refuses a version it doesn't know and stops writing that project's state, so a pinned older copy (the packaged app) can't use any project the dev build has opened.
+- **What to do:** move the pinned copy forward with M8b before using both on the same projects. A dev run shares `~/Library/Application Support/Lokkit` with the packaged app ([dev-workflow](dev-workflow.md)), so even `npm start` upgrades the user's real state.
+- **Source:** `STATE_VERSION` in `src/app/main/store.ts`; [ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md) (M8b amendment).
+
+### Uncommitted Code edits block a Build's merge
+
+- **What goes wrong:** a Code session edits the project's checkout and Lokkit never commits them. A Build's merge refuses a checkout with uncommitted changes to tracked files, so it is refused until the user deals with them: "The project has uncommitted changes to tracked files, which a Code conversation may have made. Review them, commit or stash them, then merge." While a Code session is live, merge and docs setup are refused outright.
+- **What to do:** close the Code conversation, review its changes with git, commit or stash them, then merge.
+- **Source:** [ADR-0025](decisions/ADR-0025-code-mode-edits-the-users-checkout-without-a-build.md); `src/app/main/builds.ts` (merge), `src/app/main/actions.ts` (`CODE_LIVE_MERGE`, `CODE_LIVE_DOCS`).
+
+### A thread's agent fields are replaced on every save
+
+- **What goes wrong:** until M8b's T11, `store.upsertThread` merged the new record over the old one, so after a switch to the other agent the old agent's session id, model and effort stayed on the thread, and a resume opened the old agent's session.
+- **What to do:** `upsertThread` now drops `claudeSessionId`, `codexThreadId`, `model` and `effort` from the stored record before it merges (`withoutAgentFields`). Every record Sessions saves must carry all of the agent fields it means to keep.
+- **Source:** `src/app/main/store.ts`; `store.test.ts`; M8b T11.
+
+### A failed import isn't tried again once the user talks
+
+- **What goes wrong:** a thread from before M8b gets its agent's history imported only while it has no log. If the import fails, Lokkit shows one notice and goes on; the notice and the next message are logged, so the log now exists and the import is never tried again. The earlier turns then show only in the agent's own history.
+- **What to do:** if the notice appears, close the thread before sending anything and resume it again to retry. Read from the code; not checked live.
+- **Source:** `Sessions.#importHistory` in `src/app/main/sessions.ts`; [ADR-0024](decisions/ADR-0024-lokkit-owns-each-conversations-log-and-an-agent-change-is-a-fresh-session.md).
+
+### A model change on Codex's `thread/resume` doesn't keep the effort
+
+- **What goes wrong:** `thread/resume` with a `model` reported the effort as `xhigh`, neither the earlier one nor the new model's default (P14c, Codex 0.175.0).
+- **What to do:** Lokkit sends both `model` and `effort` on every `turn/start`, so the saved choice holds whatever the resume reports.
+- **Source:** `spike/chat/CHECKLIST.md`, P14; `src/app/main/codex.ts`.
+
+### Claude's `modelUsage` lists helper models
+
+- **What goes wrong:** a turn's `modelUsage` also lists the helper models Claude Code used (Haiku, the session's first model), so it can't say which model answered (P15, Claude Code 2.1.346). Some models list no effort levels (`claude-haiku-4-5-20251001`).
+- **What to do:** in a probe or live check, read the session's model from the init message, not `modelUsage`. Lokkit itself shows the model it set, not one read back from a turn. A model with no effort levels gets no Effort select.
+- **Source:** `spike/chat/CHECKLIST.md`, P15; `SessionPicker` in `src/app/renderer/SessionPanel.tsx`.
+
+### Claude finds Lokkit's tools through ToolSearch
+
+- **What goes wrong:** Claude Code defers MCP tools, so when the handoff names `read_conversation`, Claude first calls `ToolSearch` to load it, then calls it (P17). It can look like a detour.
+- **What to do:** nothing; count the `read_conversation` call, not the first tool call, in a live check.
+- **Source:** `spike/chat/CHECKLIST.md`, P17.

@@ -20,7 +20,7 @@ readWhen: starting, resuming or ending an agent session; touching sign-in, crede
 - **Mechanisms chosen from the probes** (`spike/chat/CHECKLIST.md`, run by the user on 2026-12-14 with claude 2.1.346, codex 0.175.0 and SDK 0.3.346):
   - P1: the SDK session works on the installed `claude` with the user's claude.ai login and no API key.
   - P4 and P5: a `result` (Claude) or `turn/completed` (Codex) ends each turn; `interrupt()` and `turn/interrupt` stop one. Claude reports an interrupted turn as a `result` with `is_error`, which Lokkit reads as stopped.
-  - P6: a resumed thread shows its earlier messages, read from the agent's own history (`getSessionMessages`, `thread/resume`). Lokkit still saves no conversation text.
+  - P6: a resumed thread shows its earlier messages, read from the agent's own history (`getSessionMessages`, `thread/resume`). Until M8b, Lokkit saved no conversation text (M8b amendment below).
   - P7: Claude's `AskUserQuestion` reaches `canUseTool` and gets a question card. Codex sent no user-input request, so it asks in prose.
   - P8: Lokkit's relay is the only MCP server: Claude through `mcpServers` with `strictMcpConfig`; Codex through one `config.mcp_servers` table on `thread/start` holding the relay and every server from the user's config turned off.
   - P9: Claude gets Lokkit's skills from its plugin folder through `plugins`.
