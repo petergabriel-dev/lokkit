@@ -15,8 +15,9 @@ These rules describe outcomes, not mechanisms. How each one is met is recorded i
    - Why: two sessions writing to the same files would overwrite each other's work. Parallel Builds each get their own worktree. Approved by the user on 2026-12-10, and this wording on 2026-12-14. ([ADR-0004](decisions/ADR-0004-builds-run-in-their-own-worktree.md), [ADR-0016](decisions/ADR-0016-builds-run-straight-through-review-at-merge.md))
 6. **Lokkit never sees, stores or relays an agent's credentials, and never modifies agent binaries. Sign-in runs each CLI's own login command.**
    - Why: each user signs in to the unmodified CLI with their own account, the use closest to Anthropic's policy, and credentials stay out of Lokkit. Approved by the user on 2026-12-14, in place of "never drives agents headlessly". ([ADR-0001](decisions/ADR-0001-electron-app-running-unmodified-agent-clis.md), [ADR-0021](decisions/ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md))
-7. **No TCP or UDP listener while remote access is deferred, and a same-user local channel never carries approval.**
-   - Why: no remote process can reach Lokkit or trigger an approval. ([ADR-0008](decisions/ADR-0008-no-network-listener.md))
+7. **No TCP or UDP listener while remote access is deferred, and no channel that another process can open ever carries approval.**
+   - Why: no remote process can reach Lokkit or trigger an approval, and no local one can either. ([ADR-0008](decisions/ADR-0008-no-network-listener.md))
+   - Reworded on 2026-12-15, approved by the user ([ADR-0023](decisions/ADR-0023-a-server-process-owns-lokkits-state-and-agents.md)): Lokkit's server process asks the Electron process to confirm over their private parent-to-child channel, which no other process can open. The agents' socket, which any process of the user's can open, carries no approval.
 8. **No dependency on Pi.**
    - Why: Lokkit must work for people who don't use Pi. ([ADR-0001](decisions/ADR-0001-electron-app-running-unmodified-agent-clis.md))
 9. **A saved plan's body never changes.**
