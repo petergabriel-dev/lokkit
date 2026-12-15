@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { DriverSession } from "./claude.ts";
 import { claudeOptions, codexLaunch, FIRST_MESSAGES, PLANNER_FIRST_MESSAGES, type AgentInput, type ChatEvent, type Cli } from "./policy.ts";
-import { cwdOrphans, killGroup, parseCwd, parseTree, readLoginPath, Sessions, type BuildTarget, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
+import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, Sessions, type BuildTarget, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { projectKey } from "./store.ts";
 
 // The agent processes are fake: a shell script that prints what it was started with and where, then
@@ -1085,4 +1085,20 @@ test("M6: readLoginPath runs the login shell with stdin closed and a minimal env
 	const group = Number(readFileSync(pidFile, "utf8"));
 	await pause(200);
 	assert.throws(() => process.kill(-group, 0), /ESRCH/, "nothing of the shell's group is left");
+});
+
+test("MF-M7-1: Stop's processes are those below the app-server, sparing the CLI's own helpers and theirs", () => {
+	const rows = parseCommands([
+		"  100     1 /opt/codex bin/codex",
+		"  101   100 /bin/zsh",
+		"  102   101 /bin/sleep",
+		"  103   100 /opt/codex bin/codex-code-mode-host",
+		"  104   103 /usr/bin/node",
+		"  105   100 /opt/codex bin/sub/tool",
+		"  106     1 /bin/zsh",
+		"not a row",
+	].join("\n"));
+	assert.equal(rows.length, 7);
+	assert.deepEqual(commandsIn(rows, 100), [101, 105, 102]);
+	assert.deepEqual(commandsIn(rows, 999), []);
 });

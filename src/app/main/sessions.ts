@@ -105,7 +105,7 @@ export interface SessionOptions {
 
 const DRIVERS: Readonly<Record<Cli, StartDriver>> = {
 	claude: (input, onEvent) => startClaude(input, { onEvent }),
-	codex: (input, onEvent) => startCodex(input, { onEvent, processes: { below: processesBelow, end: (pids) => endProcesses(pids) } }),
+	codex: (input, onEvent) => startCodex(input, { onEvent, processes: { below: commandsBelow, end: (pids) => endProcesses(pids) } }),
 };
 
 /** What the channel needs to act for a session: its thread id and its checked project. */
@@ -809,14 +809,41 @@ async function processTree(): Promise<TreeProc[]> {
 	return parseTree(await ps(["-A", "-o", "pid=,ppid=,pgid=,etime="], 8 << 20));
 }
 
-/** Every pid below `pid`, from one `ps`. Throws when `ps` gave nothing, so no caller takes that for "none". */
-export async function processesBelow(pid: number): Promise<number[]> {
-	const all = await processTree();
-	if (all.length === 0) throw new Error("ps listed no processes");
-	const children = new Map<number, number[]>();
-	for (const p of all) children.set(p.ppid, [...(children.get(p.ppid) ?? []), p.pid]);
+/**
+ * The pids below `pid` that aren't the CLI's own helpers, from one `ps`. A helper is a process whose
+ * executable is in the same folder as `pid`'s: Codex starts `codex-code-mode-host` there mid-turn,
+ * and ending it breaks Codex's next call ("connection reset", MF-M7-1). A helper's own children are
+ * spared with it. Throws when `ps` gave nothing, so no caller takes that for "none".
+ */
+export async function commandsBelow(pid: number): Promise<number[]> {
+	const rows = parseCommands(await ps(["-A", "-o", "pid=,ppid=,comm="], 8 << 20));
+	if (rows.length === 0) throw new Error("ps listed no processes");
+	return commandsIn(rows, pid);
+}
+
+/** `ps -o pid=,ppid=,comm=` lines; `comm` is the executable's path, spaces included. */
+export function parseCommands(output: string): { pid: number; ppid: number; command: string }[] {
+	return output.split("\n").flatMap((line) => {
+		const match = /^\s*(\d+)\s+(\d+)\s(.+)$/.exec(line);
+		return match ? [{ pid: Number(match[1]), ppid: Number(match[2]), command: match[3]!.trim() }] : [];
+	});
+}
+
+/** commandsBelow over rows already read. */
+export function commandsIn(rows: readonly { pid: number; ppid: number; command: string }[], pid: number): number[] {
+	const own = rows.find((r) => r.pid === pid)?.command;
+	const folder = own === undefined ? undefined : own.slice(0, own.lastIndexOf("/") + 1);
+	const helper = (command: string) => folder !== undefined && folder !== "" && command.startsWith(folder) && !command.slice(folder.length).includes("/");
+	const children = new Map<number, typeof rows[number][]>();
+	for (const r of rows) children.set(r.ppid, [...(children.get(r.ppid) ?? []), r]);
 	const found: number[] = [];
-	for (const queue = [pid]; queue.length;) for (const c of children.get(queue.shift()!) ?? []) found.push(c), queue.push(c);
+	for (const queue = [pid]; queue.length;) {
+		for (const c of children.get(queue.shift()!) ?? []) {
+			if (helper(c.command)) continue;
+			found.push(c.pid);
+			queue.push(c.pid);
+		}
+	}
 	return found;
 }
 

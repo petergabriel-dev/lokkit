@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { itemEvents, startCodex, type CodexDeps } from "./codex.ts";
-import { endProcesses, processesBelow } from "./sessions.ts";
+import { commandsBelow, endProcesses } from "./sessions.ts";
 import { CODEX_DISABLED_FEATURES, SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from "./policy.ts";
 
 // The Codex driver against a fake app-server script in a temp folder: no test starts `codex`.
@@ -237,7 +237,7 @@ test("MF-M7-1: stop ends the command the turn started, spares what the thread st
 	const pids = join(dir, "stop-pids");
 	rmSync(pids, { recursive: true, force: true });
 	mkdirSync(pids);
-	const { events, session, idle, until } = run({}, { processes: { below: (pid) => processesBelow(pid), end: (list) => endProcesses(list, 200) } }, [pids]);
+	const { events, session, idle, until } = run({}, { processes: { below: (pid) => commandsBelow(pid), end: (list) => endProcesses(list, 200) } }, [pids]);
 	t.after(async () => {
 		for (const name of ["command.pid", "relay.pid"]) {
 			try {
