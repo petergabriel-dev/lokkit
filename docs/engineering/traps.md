@@ -619,3 +619,10 @@
 - **What goes wrong:** when a Claude Code session driving Lokkit lost its Pi Build lease (it went back to pending), its writes failed with `EPERM`, its edits were blocked by a hook, and AppleScript said "Application isn't running". None of it was Lokkit's fault.
 - **What to do:** when those three show up together, check the lease with the bridge's `recall_memory` in build mode before debugging Lokkit, and have it approved again in Pi with `/build-lease approve`.
 - **Source:** the M5 drive (2026-12-12), during Build B.
+
+### Codex's `turn/interrupt` leaves its command running
+
+- **What goes wrong:** in the packaged app, Stop on a Codex turn running a 200-second shell loop reported the turn stopped, but the loop kept running under `codex app-server` until the tab was closed, and its row stayed "running" (MF-M7-1). Codex 0.175.0 ends the turn on `turn/interrupt`, not the command, and never completes the command's item.
+- **Why:** a command item's `processId` names Codex's own PTY session, not an OS pid, and `command/exec/terminate` ends only commands the client started with `command/exec`.
+- **What to do:** Lokkit lists the processes below the app-server before each `turn/start`, and after `turn/interrupt` ends, one pid at a time, those that are new (`deps.processes` in `codex.ts`, `processesBelow` and `endProcesses` in `sessions.ts`). Its MCP servers start with the thread, so they are in the list and are spared. A tool row the turn left open is closed as failed. A process the turn started that detached and left the app-server's tree still escapes Stop; closing the tab ends it as before.
+- **Source:** `docs/checklists/live-sessions.md`, §14.11 (MF-M7-1); `src/app/main/codex.test.ts`.

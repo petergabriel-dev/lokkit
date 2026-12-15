@@ -13,6 +13,13 @@ export interface CodexDeps {
 	spawn?: (command: string, args: string[], options: { cwd: string; env: Record<string, string>; stdio: ["pipe", "pipe", "pipe"]; detached: true }) => ChildProcessWithoutNullStreams;
 	/** Lokkit's version, sent as clientInfo. */
 	version?: string;
+	/**
+	 * The processes below a pid, and a way to end some (MF-M7-1). `turn/interrupt` ends Codex's turn
+	 * but not a command it is running, so Stop ends what the turn started: the processes below the
+	 * app-server that weren't there when the turn began. Its MCP servers, Lokkit's relay among them,
+	 * start with the thread, so they're never new. Without it, Stop only interrupts.
+	 */
+	processes?: { below(pid: number): Promise<number[]>; end(pids: number[]): void };
 }
 
 type Json = Record<string, unknown>;
@@ -44,6 +51,10 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	let turnActive = false;
 	let turnId: string | undefined;
 	let stopping = false;
+	/** The processes below the app-server when the turn began; undefined if they couldn't be listed. */
+	let baseline: Promise<number[] | undefined> = Promise.resolve(undefined);
+	/** Tool items started and not yet completed: an interrupted turn may never complete them. */
+	const open = new Map<string, Json>();
 	let closing = false;
 	let ended = false;
 	let counter = 0;
@@ -63,8 +74,11 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	const startTurn = (text: string) => {
 		turnActive = true;
 		turnId = undefined;
+		const pid = child.pid;
+		baseline = pid !== undefined && deps.processes ? deps.processes.below(pid).catch(() => undefined) : Promise.resolve(undefined);
 		status("working");
-		request("turn/start", { threadId, input: [{ type: "text", text }] }).then(
+		// The baseline is taken before the turn starts, so nothing the turn runs is in it.
+		void baseline.then(() => request("turn/start", { threadId, input: [{ type: "text", text }] })).then(
 			(result) => (turnId ??= str(obj(result.turn).id) || undefined),
 			(error: Error) => {
 				notice("error", `Codex didn't start the turn: ${error.message}`);
@@ -91,14 +105,22 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 				emit({ type: "delta", id: str(params.itemId), text: str(params.delta) });
 				return;
 			case "item/started":
-			case "item/completed":
-				for (const event of itemEvents(obj(params.item), method === "item/completed")) emit(event);
+			case "item/completed": {
+				const item = obj(params.item);
+				const events = itemEvents(item, method === "item/completed");
+				if (method === "item/completed") open.delete(str(item.id));
+				else if (events.some((e) => obj(e).type === "tool")) open.set(str(item.id), item);
+				for (const event of events) emit(event);
 				return;
+			}
 			case "error":
 				if (params.willRetry !== true) notice("error", str(obj(params.error).message) || "Codex reported an error.");
 				return;
 			case "turn/completed": {
 				const turn = obj(params.turn);
+				// A tool the turn left open didn't finish: its row reads failed, not running.
+				for (const item of open.values()) for (const event of itemEvents({ ...item, status: "failed" }, true)) emit(event);
+				open.clear();
 				if (turn.status === "interrupted") notice("info", STOPPED_TEXT);
 				else if (turn.status === "failed") notice("error", str(obj(turn.error).message) || "Codex's turn failed.");
 				// A question left unanswered when the turn ends is withdrawn.
@@ -257,6 +279,12 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 				questions.delete(id);
 			}
 			if (turnId) await request("turn/interrupt", { threadId, turnId }).catch(() => {});
+			const pid = child.pid;
+			const before = await baseline;
+			if (pid === undefined || before === undefined || !deps.processes) return;
+			const known = new Set(before);
+			const now = await deps.processes.below(pid).catch(() => []);
+			deps.processes.end(now.filter((p) => !known.has(p)));
 		},
 		answer(id, answers) {
 			const q = questions.get(id);

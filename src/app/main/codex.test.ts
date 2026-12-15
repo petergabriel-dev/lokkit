@@ -1,10 +1,11 @@
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { itemEvents, startCodex } from "./codex.ts";
+import { itemEvents, startCodex, type CodexDeps } from "./codex.ts";
+import { endProcesses, processesBelow } from "./sessions.ts";
 import { CODEX_DISABLED_FEATURES, SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from "./policy.ts";
 
 // The Codex driver against a fake app-server script in a temp folder: no test starts `codex`.
@@ -46,6 +47,13 @@ async function turn(id, text) {
 	} else if (text === "long") {
 		await new Promise((r) => (interrupt = r));
 		status = "interrupted";
+	} else if (text === "command") {
+		// As Codex 0.175.0 does: the command keeps running after the interrupt, and its item never completes.
+		const cmd = require("node:child_process").spawn("/bin/sleep", ["60"], { stdio: "ignore" });
+		require("node:fs").writeFileSync(process.argv[2] + "/command.pid", String(cmd.pid));
+		note("item/started", { turnId: id, item: { type: "commandExecution", id: "cmd-long", command: "sleep 60", cwd: "/p", commandActions: [], status: "inProgress" } });
+		await new Promise((r) => (interrupt = r));
+		status = "interrupted";
 	} else if (text === "garbage") {
 		process.stdout.write("not json\n");
 		process.stdout.write("{".repeat(1024 * 1024 + 10) + "\n");
@@ -63,6 +71,11 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 	if (m.id !== undefined && m.method === undefined) return waiting.get(m.id)?.(m.result ?? { error: m.error });
 	if (m.method === "initialize") return out({ id: m.id, result: { userAgent: "fake" } });
 	if (m.method === "initialized") return;
+	if (m.method === "thread/start" && process.argv[2]) {
+		// Started with the thread, like an MCP server: Stop must spare it.
+		const relay = require("node:child_process").spawn("/bin/sleep", ["60"], { stdio: "ignore" });
+		require("node:fs").writeFileSync(process.argv[2] + "/relay.pid", String(relay.pid));
+	}
 	if (m.method === "thread/start") return out({ id: m.id, result: { thread: { id: THREAD, turns: [] } } });
 	if (m.method === "thread/resume") return out({ id: m.id, result: { thread: { id: m.params.threadId, turns: [{ id: "t0", status: "completed", items: [
 		{ type: "userMessage", id: "u0", content: [{ type: "text", text: "Earlier question" }] },
@@ -87,15 +100,16 @@ function input(extra: Partial<AgentInput> = {}): AgentInput {
 	};
 }
 
-function run(extra: Partial<AgentInput> = {}) {
+function run(extra: Partial<AgentInput> = {}, deps: Pick<CodexDeps, "processes"> = {}, serverArgs: string[] = []) {
 	const events: ChatEvent[] = [];
 	const spawned: { command: string; args: string[] }[] = [];
 	const session = startCodex(input(extra), {
+		...deps,
 		onEvent: (e) => events.push(e),
 		// The sandbox rule is left out here: it can't nest under some test runners, and sandbox.test.ts runs it.
 		spawn: (command, args, options) => {
 			spawned.push({ command, args });
-			return spawn(process.execPath, [script], options);
+			return spawn(process.execPath, [script, ...serverArgs], options);
 		},
 	});
 	const until = async (check: () => boolean, what: string) => {
@@ -192,6 +206,44 @@ test("stop interrupts the turn, which reads as stopped", async () => {
 	await idle(2);
 	assert.deepEqual(events.filter((e) => e.type === "notice").map((e) => (e as { text: string }).text), ["Stopped."]);
 	await session.close();
+});
+
+test("MF-M7-1: stop ends the command the turn started, spares what the thread started, and closes its row as failed", async (t) => {
+	const alive = (pid: number) => {
+		try {
+			process.kill(pid, 0);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	const pids = join(dir, "stop-pids");
+	rmSync(pids, { recursive: true, force: true });
+	mkdirSync(pids);
+	const { events, session, idle, until } = run({}, { processes: { below: (pid) => processesBelow(pid), end: (list) => endProcesses(list, 200) } }, [pids]);
+	t.after(async () => {
+		for (const name of ["command.pid", "relay.pid"]) {
+			try {
+				process.kill(Number(readFileSync(join(pids, name), "utf8")), "SIGKILL");
+			} catch {
+				// not started, or gone
+			}
+		}
+		await session.close();
+	});
+	await idle(1);
+	session.send("command");
+	await until(() => events.some((e) => e.type === "tool" && e.state === "running"), "the command's row");
+	const command = Number(readFileSync(join(pids, "command.pid"), "utf8"));
+	const relay = Number(readFileSync(join(pids, "relay.pid"), "utf8"));
+	assert.equal(alive(command), true);
+	await session.stop();
+	await idle(2);
+	await until(() => !alive(command), "the command to end");
+	assert.equal(alive(relay), true, "the thread's own process is spared");
+	const row = events.filter((e) => e.type === "tool" && e.id === "cmd-long").at(-1) as { state: string };
+	assert.equal(row.state, "failed");
+	assert.deepEqual(events.filter((e) => e.type === "notice").map((e) => (e as { text: string }).text), ["Stopped."]);
 });
 
 test("invariant 10: a line that isn't JSON, a line over 1 MiB, another thread's item and malformed messages are dropped", async () => {

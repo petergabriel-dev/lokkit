@@ -105,7 +105,7 @@ export interface SessionOptions {
 
 const DRIVERS: Readonly<Record<Cli, StartDriver>> = {
 	claude: (input, onEvent) => startClaude(input, { onEvent }),
-	codex: (input, onEvent) => startCodex(input, { onEvent }),
+	codex: (input, onEvent) => startCodex(input, { onEvent, processes: { below: processesBelow, end: (pids) => endProcesses(pids) } }),
 };
 
 /** What the channel needs to act for a session: its thread id and its checked project. */
@@ -801,6 +801,30 @@ async function lsofCwd(pid: number): Promise<string> {
 /** Every process's pid, parent, group and elapsed time: numbers only, so no process's own text can fake a line. */
 async function processTree(): Promise<TreeProc[]> {
 	return parseTree(await ps(["-A", "-o", "pid=,ppid=,pgid=,etime="], 8 << 20));
+}
+
+/** Every pid below `pid`, from one `ps`. Throws when `ps` gave nothing, so no caller takes that for "none". */
+export async function processesBelow(pid: number): Promise<number[]> {
+	const all = await processTree();
+	if (all.length === 0) throw new Error("ps listed no processes");
+	const children = new Map<number, number[]>();
+	for (const p of all) children.set(p.ppid, [...(children.get(p.ppid) ?? []), p.pid]);
+	const found: number[] = [];
+	for (const queue = [pid]; queue.length;) for (const c of children.get(queue.shift()!) ?? []) found.push(c), queue.push(c);
+	return found;
+}
+
+/**
+ * SIGTERM to each pid, then SIGKILL to each after `graceMs` (MF-M7-1: what a stopped Codex turn
+ * started). One pid at a time: Codex may run a command in the app-server's own group. A pid reused
+ * within the grace period would get the SIGKILL: improbable, as for #terminate.
+ */
+export function endProcesses(pids: readonly number[], graceMs = 3000): void {
+	if (pids.length === 0) return;
+	for (const pid of pids) killPid(pid, "SIGTERM");
+	setTimeout(() => {
+		for (const pid of pids) killPid(pid, "SIGKILL");
+	}, graceMs).unref();
 }
 
 /** `ps -o pid=,ppid=,pgid=,etime=` lines; `etime` is `[[dd-]hh:]mm:ss`. Any other line is dropped. */
