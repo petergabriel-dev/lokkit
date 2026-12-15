@@ -182,3 +182,29 @@ The model and effort a Build will run on, chosen before Approve Build. Frozen in
 - **Motion:** none.
 - **Accessibility:** visible labels "Build model" and "Build effort"; the selects come before the button in tab order; native `select`.
 - **Verification viewports:** 900×600 and 1280×800, light and dark.
+
+## M8c: the planner's suggestion beside Approve Build
+
+A model and effort the planner suggested with `request_build`, prefilled into the M8b selects. Frozen in the M8c plan (`m8c-proposal-cards`), task 2 (2026-12-16), for task 7. No token change.
+
+- **File path:** `src/app/renderer/PlansPane.tsx` (in `PlanDetail`); the line reuses `.plan-choice-note` in `app.css`.
+- **Base component:** reuse `SessionPicker` (the M8b selects) and the `.plan-choice-note` text style.
+- **Design delta (M8b → M8c):**
+  - **The selects' first value:** always "Agent default" → the suggested model and effort, when the suggested model is still in the agent's saved list.
+  - **Under the selects:** nothing → one muted line, "Suggested by the planner: <model label> · <effort>", or "… <model label>" without an effort.
+  - Approve Build, its native confirmation, the cap reason and the approve error are unchanged.
+- **Props/types:** no new props. The suggestion arrives in `plan.buildRequest` as optional `model` and `effort`.
+- **Variants:**
+  - **A suggestion in the list:** prefilled selects and the line.
+  - **No suggestion, or one no longer in the list:** as M8b; no line.
+- **States:**
+  - **Default:** the suggestion selected.
+  - **Changed by the user:** the selects show the user's choice; the line stays, so the suggestion is still visible.
+  - **Hover, focus-visible, active, disabled and error:** as M8b.
+  - **Loading and empty:** none; the suggestion comes with the project state.
+- **Tokens:** those `.plan-choice-note` already uses (`--text-xs`, and the muted colour of its parent).
+- **Layout per breakpoint:** the line sits under the selects, full width of the `--size-pane` column, at every width.
+- **Motion:** none.
+- **Accessibility:** plain text, read after the selects; the selects keep their visible labels.
+- **Agent text** (invariant 10): none. The model's label comes from Lokkit's saved list, never from the planner's text.
+- **Verification viewports:** 900×600 and 1280×800, light and dark.

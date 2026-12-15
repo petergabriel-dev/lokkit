@@ -101,3 +101,30 @@ An agent's question, answered in the chat. `Transcript` renders it for a `questi
 - **Accessibility:** one `fieldset` with a `legend` per question; native radios or checkboxes; arrow keys move within a radio group.
 - **Agent text** (invariant 10): every question, header, label and description is plain text.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## ProposalCard (M8c)
+
+An agent's suggestion for the next step (an agent, model or mode), acted on only by the user's click. `Transcript` renders it for a `proposal` row. Frozen in the M8c plan (`m8c-proposal-cards`), task 2 (2026-12-16), for task 8. No token change.
+
+- **File path:** `src/app/renderer/Proposal.tsx` (`ProposalCard`, the library's React components and the `<Renderer>` call), rows in `chat.ts`, `Row` in `Chat.tsx`, rules in `app.css`.
+- **Base component:** new; reuses `.button.button-small` and the layout of `.chat-question`. OpenUI's `<Renderer>` (`@openuidev/react-lang`) draws the card from the agent's OpenUI Lang, using only Lokkit's own components.
+- **Design delta (redesign):** not a redesign; a new row kind in the existing transcript.
+- **Props/types:** `{ id: string; ui: string; summary: string; live: boolean; enabled: boolean; lists: ProjectStateView["models"]; error?: string; onAction(id: string, action: ProposalAction): void; onDismiss(id: string): void }`. `live` is false for a settled or history row; `enabled` is true only while the session is idle.
+- **Variants:**
+  - **Clickable (live):** a small "Suggestion" label, the reason, then one button per action and Dismiss last.
+  - **Record (not live):** the label, the reason, and each action's label as plain text; no buttons.
+- **States:**
+  - **Default:** the clickable variant while the session is idle.
+  - **Hover and active:** as `.button`.
+  - **Focus-visible:** the ring on each button.
+  - **Disabled:** live, but the agent is working or waiting on a question: the buttons are disabled and a muted line reads "Available when the agent finishes its turn."
+  - **Loading:** after a click, every button is disabled and the card has `aria-busy` until the request answers.
+  - **Empty:** a card that fails to render shows its `summary` as plain text.
+  - **Error:** the server's refusal under the card with `role="alert"`.
+- **Tokens:** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--text-xs`, `--text-sm`, `--space-1`, `--space-2`, `--space-3` and `--radius-2`.
+- **Layout per breakpoint:** a full-width transcript row, at most 88ch, bordered like a QuestionCard: the "Suggestion" label (chip-sized, as a question's header), the reason, then the buttons in one row that wraps, with Dismiss last. The same at every viewport.
+- **Motion:** none; no token. OpenUI's wrapper `div` declares an opacity transition that runs only while a `Query()` loads, and Lokkit's library has no queries, so nothing moves and there's nothing to reduce.
+- **Accessibility:** `role="group"` labelled by the "Suggestion" label; native `button` elements; Tab order follows the reading order; the disabled line is tied to the buttons with `aria-describedby`; the transcript's status region announces the card's summary once.
+- **Agent text** (invariant 10): only the reason is the agent's, shown as plain text. Every button label is Lokkit's (`actionLabel`), with a model's label from Lokkit's own list, never from the card.
+- **Inline styles:** Lokkit's components set no `style`. OpenUI's two wrapper `div`s carry `position: relative` and `opacity: 1; transition: opacity 0.2s`, which React sets through the DOM, so the CSP's `style-src 'self'` allows them (the user's decision of 2026-12-16; probe O3 in `spike/openui/CHECKLIST.md`).
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
