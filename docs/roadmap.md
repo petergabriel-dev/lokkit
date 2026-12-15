@@ -271,7 +271,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M8a — Server process (no behaviour change)
 
-- **State: built and live-checked; waiting for your review and the local merge into `main`.** Branch `m8a-server-process`, built from Claude Code with Pi's Build lease.
+- **State: built, live-checked and merged into `main` on 2026-12-15, after your review,** as a fast-forward `335e253..8dbacfc` (10 commits). Not pushed. Branch `m8a-server-process`, built from Claude Code with Pi's Build lease.
 - **Built:** a second Lokkit process, the server (`server.ts`, `api.ts`, `rpc.ts`), owns the store, sessions, Builds, git and the relay's socket. The Electron process keeps the windows, menus, dialogs and notifications, and is the server's only client, over a private parent-to-child channel ([ADR-0023][adr23]). Agents no longer inherit a parent Claude Code session's variables (`f6ef98c`).
 - **Live check:** §15 of the [live-session checklist][live], 2026-12-15, on the dev build and the packaged copy. Every row passed; D2 and W2 had their steps corrected. Idle memory, deferred from M7, was measured there (M1–M2).
 - **Still open:** what M7 left (its entry above), apart from idle memory. The clean install from the README (§14.10) waits for the last M8 plan, when the README changes.
