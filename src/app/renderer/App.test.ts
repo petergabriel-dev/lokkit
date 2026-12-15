@@ -129,7 +129,7 @@ test("the panel header shows the CLI and mode in full: only the limits shorten, 
 
 test("the cap: Approve Build is disabled while capped, described by the reason, which shows only when capped", () => {
 	const pane = read("./PlansPane.tsx");
-	assert.ok(pane.includes("approveError={error} buildCap={state.buildCap} />"), "the reason comes from main's state; the window never counts");
+	assert.ok(pane.includes("approveError={error} buildCap={state.buildCap}\n"), "the reason comes from main's state; the window never counts");
 	assert.ok(pane.includes("disabled={approving !== undefined || plan.taskCount === 0 || buildCap !== undefined}"), "disabled while capped, natively");
 	assert.ok(pane.includes('aria-describedby={capped ? "plan-cap-reason" : undefined}'), "the reason is the button's description");
 	assert.ok(pane.includes('{capped && <p id="plan-cap-reason" className="muted plan-cap">{buildCap}</p>}'), "visible text, rendered only when capped");
@@ -262,4 +262,41 @@ test("M8b T6: SessionPicker's selects are the small controls' size, at most 16ch
 	assert.match(rule(".picker-label"), /font-size: var\(--text-xs\);\s*color: var\(--color-text-muted\);/);
 	assert.doesNotMatch(`${select}${rule(".picker")}${rule(".picker-label")}`, /#[0-9a-f]{3,6}\b/i, "no colour outside tokens.css");
 	assert.ok(!panel.includes("style="), "no style attribute");
+});
+
+test("M8b T8: beside Approve Build, Build model and Build effort selects from the plan's agent's saved list, Agent default first", async () => {
+	const { render } = await import("./render.ts");
+	const { PlanDetail } = await import("./PlansPane.tsx");
+	const noop = () => {};
+	const plan = { id: "p-0123456789ab", thread: "t1", title: "Add the picker", status: "draft" as const, sha256: "a".repeat(64), bytes: 10, taskCount: 2, createdAt: "2026-12-15T00:00:00.000Z" };
+	const models = { codex: [{ id: "gpt-b", label: "GPT B", efforts: ["medium", "high"] }] };
+	const props = { plan, plans: [plan], builds: [], threadName: () => "Codex · Plan", onOpen: noop, onClear: async () => undefined, onRestore: async () => undefined, onApprove: noop, agent: "codex" as const, models };
+
+	const listed = render(PlanDetail, props);
+	assert.match(listed, /<div class="plan-choice"><label class="picker"><span class="picker-label">Build model<\/span><select class="picker-select"><option value="" selected="">Agent default<\/option><option value="gpt-b">GPT B<\/option><\/select><\/label><\/div>/);
+	assert.ok(listed.indexOf("plan-choice") < listed.indexOf("Approve Build"), "the selects come before the button");
+	assert.doesNotMatch(listed, /Build effort/, "no effort until a model with levels is chosen");
+	// No saved list for the plan's agent: Agent default only, disabled, and the muted line.
+	const none = render(PlanDetail, { ...props, agent: "claude" as const });
+	assert.match(none, /<select class="picker-select" disabled=""><option value="" selected="">Agent default<\/option><\/select>/);
+	assert.match(none, /<p class="muted plan-choice-note">Start a Claude Code session once to list its models\.<\/p>/);
+	// Disabled while approving and at the Build cap, as Approve Build is.
+	assert.match(render(PlanDetail, { ...props, approving: plan.id }), /<select class="picker-select" disabled="">/);
+	assert.match(render(PlanDetail, { ...props, buildCap: "Three Builds are open." }), /<select class="picker-select" disabled="">/);
+	// A revision for a Build, a plan already built, and no Approve: no selects.
+	assert.doesNotMatch(render(PlanDetail, { ...props, plan: { ...plan, status: "active" as const } }), /plan-choice/);
+	assert.doesNotMatch(render(PlanDetail, { ...props, onApprove: undefined }), /plan-choice/);
+
+	// The picker with defaults: Agent default and Model default are choices, and the Effort select shows the model's levels.
+	const { SessionPicker } = await import("./SessionPanel.tsx");
+	const chosen = render(SessionPicker, { models: models.codex, model: "gpt-b", labels: ["Build model", "Build effort"] as const, defaults: true, disabled: false, onChange: noop });
+	assert.match(chosen, /<option value="">Agent default<\/option><option value="gpt-b" selected="">GPT B<\/option>/);
+	assert.match(chosen, /<span class="picker-label">Build effort<\/span><select class="picker-select"><option value="" selected="">Model default<\/option><option value="medium">medium<\/option><option value="high">high<\/option><\/select>/);
+
+	// The choice goes with the approval, and App passes it on.
+	const pane = read("./PlansPane.tsx");
+	assert.ok(pane.includes("onClick={() => onApprove(plan.id, model, effort)}"));
+	assert.ok(pane.includes("agent={plan.buildRequest?.cli ?? state.threads.find((t) => t.id === plan.thread)?.cli} models={state.models}"));
+	assert.ok(app.includes("const result = await window.lokkit.approveBuild(planId, model, effort);"));
+	assert.match(rule(".plan-choice"), /flex-wrap: wrap;/);
 });

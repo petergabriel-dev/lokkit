@@ -383,13 +383,13 @@ export function App() {
 		setReviews((all) => ({ ...all, [buildId]: { ...(all[buildId] ?? { open: false, loading: false }), ...change } }));
 
 	// Approve only sends the request: the main process shows what will start and asks the user there.
-	async function approveBuild(planId: string) {
+	async function approveBuild(planId: string, model?: string, effort?: string) {
 		if (busyBuilds.current.has("approve")) return;
 		busyBuilds.current.add("approve");
 		setApproving(planId);
 		setApproveError(undefined);
 		try {
-			const result = await window.lokkit.approveBuild(planId);
+			const result = await window.lokkit.approveBuild(planId, model, effort);
 			if (!result.ok) {
 				if (!result.canceled) setApproveError(result.error);
 				return;
@@ -795,7 +795,7 @@ export function App() {
 			<SetupCommandDialog open={setup.open} value={state.setupCommand ?? ""} error={setup.error} onSave={saveSetupCommand} onClose={() => setSetup({ open: false })} />
 			<McpServersDialog open={mcp.open} servers={mcp.servers} allowed={mcp.allowed} error={mcp.error} onSave={saveMcpAllowlist} onClose={() => setMcp({ open: false, allowed: [] })} />
 			{plansOpen && (
-				<PlansPane state={state} activeThreadId={activeThreadId} onApprove={(planId) => void approveBuild(planId)} busy={approving} error={approveError}
+				<PlansPane state={state} activeThreadId={activeThreadId} onApprove={(planId, model, effort) => void approveBuild(planId, model, effort)} busy={approving} error={approveError}
 					onApproveRevision={(buildId, planId) => {
 						const build = state.builds.find((b) => b.id === buildId);
 						if (build) void approveRevision(build, planId);
