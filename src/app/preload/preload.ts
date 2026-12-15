@@ -21,14 +21,20 @@ const api = {
 	openProject: (): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open"),
 	/** This window's project, or null. */
 	getProject: (): Promise<ProjectInfo | null> => ipcRenderer.invoke("project:get"),
-	startSession: (cli: Cli, mode: Mode): Promise<SessionResult> => ipcRenderer.invoke("session:start", { cli, mode }),
+	/** A new conversation; with `from` (M8c), one that starts from a record of that conversation, optionally on a model from the agent's saved list. */
+	startSession: (cli: Cli, mode: Mode, from?: { from: string; model?: string; effort?: string }): Promise<SessionResult> =>
+		ipcRenderer.invoke("session:start", from === undefined ? { cli, mode } : {
+			cli, mode, from: from.from, ...(from.model !== undefined ? { model: from.model } : {}), ...(from.model !== undefined && from.effort !== undefined ? { effort: from.effort } : {}),
+		}),
 	/** Sends the fixed Switch to Plan message into the running Discuss session. */
 	switchToPlan: (id: string): Promise<SessionResult> => ipcRenderer.invoke("session:switch-to-plan", { id }),
 	/** Continues the conversation with the other agent, or in Code mode, in a fresh session that starts from a record of it (M8b). */
 	/** Opens the Switch… button's native menu for a session's agent and mode (M8b); a choice comes back as a menu command. */
 	showSwitchMenu: (cli: "claude" | "codex", mode: "discuss" | "plan" | "code"): void => ipcRenderer.send("menu:switch", { cli, mode }),
-	switchSession: (id: string, target: { cli: "claude" | "codex" } | { mode: "code" }): Promise<SessionResult> =>
-		ipcRenderer.invoke("session:switch", "cli" in target ? { id, cli: target.cli } : { id, mode: "code" }),
+	switchSession: (id: string, target: { cli: "claude" | "codex"; model?: string; effort?: string } | { mode: "code" }): Promise<SessionResult> =>
+		ipcRenderer.invoke("session:switch", !("cli" in target) ? { id, mode: "code" } : {
+			id, cli: target.cli, ...(target.model !== undefined ? { model: target.model } : {}), ...(target.model !== undefined && target.effort !== undefined ? { effort: target.effort } : {}),
+		}),
 	/** Changes the session's model and effort from its next turn, to ones in the list its agent reported (M8b). */
 	setModel: (id: string, model: string, effort?: string): Promise<SessionResult> =>
 		ipcRenderer.invoke("session:set-model", effort === undefined ? { id, model } : { id, model, effort }),

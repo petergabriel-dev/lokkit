@@ -1189,6 +1189,24 @@ test("M8b: parseBuildApprove takes a plan id, and a model and effort in their ch
 	}
 });
 
+test("M8c: a switch may carry a model, and a start may name the conversation it starts from; exact keys, an effort only with a model", () => {
+	const UUID = "123e4567-e89b-42d3-a456-426614174000";
+	assert.deepEqual(parseSwitch({ id: UUID, cli: "codex", model: "gpt-6" }), { id: UUID, target: { cli: "codex", model: "gpt-6" } });
+	assert.deepEqual(parseSwitch({ id: UUID, cli: "claude", model: "opus", effort: "high" }), { id: UUID, target: { cli: "claude", model: "opus", effort: "high" } });
+	for (const bad of [
+		{ id: UUID, cli: "codex", effort: "high" }, { id: UUID, cli: "codex", model: "a b" }, { id: UUID, cli: "codex", model: "" }, { id: UUID, cli: "codex", model: "m", effort: "x".repeat(33) },
+		{ id: UUID, cli: "codex", model: 5 }, { id: UUID, mode: "code", model: "m" }, { id: UUID, cli: "codex", model: "m", effort: "e", extra: 1 },
+	]) assert.equal(parseSwitch(bad), null, JSON.stringify(bad));
+	assert.deepEqual(parseStartRequest({ cli: "codex", mode: "plan", from: UUID }), { cli: "codex", mode: "plan", from: UUID });
+	assert.deepEqual(parseStartRequest({ cli: "codex", mode: "code", from: UUID, model: "gpt-6" }), { cli: "codex", mode: "code", from: UUID, model: "gpt-6" });
+	assert.deepEqual(parseStartRequest({ cli: "claude", mode: "discuss", from: UUID, model: "opus", effort: "low" }), { cli: "claude", mode: "discuss", from: UUID, model: "opus", effort: "low" });
+	for (const bad of [
+		{ cli: "claude", mode: "discuss", model: "opus" }, { cli: "claude", mode: "discuss", from: UUID, effort: "low" }, { cli: "claude", mode: "discuss", from: "not-a-session" },
+		{ cli: "claude", mode: "build", from: UUID }, { cli: "claude", mode: "discuss", from: UUID, model: "a b" }, { cli: "claude", mode: "discuss", from: UUID, model: "m", effort: "e", x: 1 },
+		{ cli: "claude", mode: "discuss", from: null }, { cli: "claude", mode: "discuss", from: UUID, model: undefined },
+	]) assert.equal(parseStartRequest(bad), null, JSON.stringify(bad));
+});
+
 test("M8b: parseSwitch has exact keys, a session id and an agent; an agent's handoff is at most 64 KiB of text", () => {
 	const UUID = "123e4567-e89b-42d3-a456-426614174000";
 	assert.deepEqual(parseSwitch({ id: UUID, cli: "codex" }), { id: UUID, target: { cli: "codex" } });

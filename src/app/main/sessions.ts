@@ -14,7 +14,7 @@ import { buildHandoff } from "./handoff.ts";
 import {
 	BUILD_ID, canSwitchToPlan, chatEvent, CLI_NAMES, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID,
-	type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type SwitchTarget,
+	type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget,
 } from "./policy.ts";
 import type { ModelLists, ProposalContext } from "./proposals.ts";
 import { LOG_FULL, projectKey, type Store } from "./store.ts";
@@ -181,6 +181,8 @@ interface Session {
 	handoff: string | undefined;
 	/** Its agent process has exited: an open tab that no longer changes anything. */
 	ended: boolean;
+	/** M8c: the notice naming the conversation this one started from, logged once with its first save. */
+	startedFrom: string | undefined;
 }
 
 export class Sessions {
@@ -201,15 +203,44 @@ export class Sessions {
 		this.#options = options;
 	}
 
-	/** Starts a session for a user action. `project` must be the owner window's checked project. */
-	async start(owner: number, project: string, { cli, mode }: { cli: Cli; mode: StartMode }): Promise<SessionResult> {
+	/**
+	 * Starts a session for a user action. `project` must be the owner window's checked project. With
+	 * `from` (M8c), the new conversation's first message carries a record of that one, which must be
+	 * open in this window, not a Build, and have a message; it is only read, never changed. A model
+	 * and effort come from the agent's saved list.
+	 */
+	async start(owner: number, project: string, { cli, mode, from, model, effort }: StartRequest): Promise<SessionResult> {
 		const generation = this.#generation(owner);
 		// A Build starts through startBuild only, with a worktree and the user's approval behind it (invariant 1).
 		if (!START_MODES.includes(mode)) return { ok: false, error: ONLY_DISCUSS_AND_PLAN };
+		let handoff: string | undefined;
+		let startedFrom: string | undefined;
+		if (from !== undefined) {
+			const source = this.#own(owner, from);
+			if (!source || source.project !== project) return { ok: false, error: "That conversation isn't open in this window." };
+			if (source.build || source.mode === "build") return { ok: false, error: "A new conversation can't start from a Build." };
+			if (!source.messaged) return { ok: false, error: "That conversation has no messages yet, so there's nothing to start from." };
+			const name = `${CLI_NAMES[source.cli]} in ${MODE_NAMES[source.mode]}`;
+			try {
+				handoff = this.#handoff(project, from, name);
+			} catch {
+				handoff = undefined;
+			}
+			if (handoff === undefined) return { ok: false, error: "Lokkit has no record of that conversation to start from." };
+			startedFrom = `Started from a record of another conversation (${name}). That conversation is unchanged.`;
+		}
+		if (model !== undefined) {
+			const refusal = this.#savedModel(cli, model, effort);
+			if (refusal) return { ok: false, error: refusal };
+		}
 		// One Code session per checkout (invariant 5). No await before the session is held, so two starts can't both pass.
 		if (mode === "code" && this.codeLive(project)) return { ok: false, error: CODE_RUNNING };
 		const session = newSession({ id: randomUUID(), owner, cli, mode, project, createdAt: new Date().toISOString() });
 		session.claudeSessionId = cli === "claude" ? randomUUID() : undefined;
+		session.handoff = handoff;
+		session.startedFrom = startedFrom;
+		session.model = model;
+		session.effort = model === undefined ? undefined : effort;
 		// Held from now on, so the agent's first events reach the window.
 		this.#sessions.set(session.id, session);
 		try {
@@ -470,14 +501,22 @@ export class Sessions {
 		if (busy) return refuse(busy);
 		if ("cli" in target && session.cli === cli) return refuse(`This conversation is already with ${CLI_NAMES[cli]}.`);
 		if ("mode" in target && session.mode === "code") return refuse("This conversation is already in Code.");
+		// M8c: a model for the new agent, from its saved list, checked before the old agent ends.
+		if ("cli" in target && target.model !== undefined) {
+			const refusal = this.#savedModel(cli, target.model, target.effort);
+			if (refusal) return refuse(refusal);
+		}
 		const generation = this.#generation(owner);
 		const next = newSession({ id, owner, cli, mode, project: session.project, createdAt: session.createdAt });
 		next.claudeSessionId = cli === "claude" ? randomUUID() : undefined;
 		next.messaged = session.messaged;
-		// The same agent keeps its model and effort; another agent's list is its own.
+		// The same agent keeps its model and effort; another agent's list is its own, so only a model the switch names.
 		if (cli === session.cli) {
 			next.model = session.model;
 			next.effort = session.effort;
+		} else if ("cli" in target && target.model !== undefined) {
+			next.model = target.model;
+			next.effort = target.effort;
 		}
 		try {
 			// The new agent is found and signed in, and its prompt reads, before the old one ends.
@@ -517,6 +556,21 @@ export class Sessions {
 	codeLive(project: string, except?: Session): boolean {
 		for (const s of this.#sessions.values()) if (s !== except && s.mode === "code" && s.project === project && !s.ended) return true;
 		return false;
+	}
+
+	/** Why a model and effort aren't in the agent's saved list (store.models), or undefined when they are. */
+	#savedModel(cli: Cli, model: string, effort: string | undefined): string | undefined {
+		let list: readonly ModelOption[] | undefined;
+		try {
+			list = this.#options.savedModels?.()[cli];
+		} catch {
+			list = undefined;
+		}
+		if (!list) return `Lokkit has no model list for ${CLI_NAMES[cli]} yet. Start a ${CLI_NAMES[cli]} session once to list its models.`;
+		const found = list.find((m) => m.id === model);
+		if (!found) return `That model isn't in ${CLI_NAMES[cli]}'s list.`;
+		if (effort !== undefined && !found.efforts.includes(effort)) return `${found.label} doesn't offer that effort.`;
+		return undefined;
 	}
 
 	/** The record a fresh session of this conversation starts from, or undefined when its log has no rows. */
@@ -798,6 +852,12 @@ export class Sessions {
 			session.messaged = true;
 			session.handoff = undefined;
 			this.#saveThread(session);
+			// M8c: logged only now that the thread is saved, so no log is left for a thread that never was.
+			if (session.startedFrom !== undefined) {
+				const text = session.startedFrom;
+				session.startedFrom = undefined;
+				this.#deliver(session, { type: "notice", id: `started-from-${randomUUID()}`, level: "info", text });
+			}
 		}
 	}
 
@@ -977,7 +1037,7 @@ export class Sessions {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined, ended: false };
+	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined, ended: false, startedFrom: undefined };
 }
 
 /**

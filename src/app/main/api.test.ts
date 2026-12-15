@@ -228,6 +228,30 @@ test("api: a session's methods reach its owner's session, and its events carry t
 	assert.deepEqual(events.filter((e) => e.event === "session:exit").map((e) => e.payload), [{ owner: 7, id: other.session.id, exitCode: 0 }]);
 });
 
+test("M8c: session:start from another conversation, and session:switch with a model, through the server", async (t) => {
+	const { userData, electron, call, launches } = setup(t);
+	await electron.request("init", { userData });
+	const source = await call("session:start", 7, { cli: "claude", mode: "discuss" }) as { ok: true; session: { id: string } };
+	assert.equal(source.ok, true, JSON.stringify(source));
+	const from = source.session.id;
+	assert.deepEqual(await call("session:start", 7, { cli: "codex", mode: "plan", from }), { ok: false, error: "That conversation has no messages yet, so there's nothing to start from." });
+	assert.equal(await call("session:send", 7, { id: from, text: "shape it" }), true);
+	// Another window can't start from it; malformed requests never reach Sessions.
+	assert.deepEqual(await call("session:start", 8, { cli: "codex", mode: "plan", from }), { ok: false, error: "That conversation isn't open in this window." });
+	for (const bad of [{ cli: "codex", mode: "plan", from, effort: "high" }, { cli: "codex", mode: "plan", model: "m" }, { cli: "codex", mode: "build", from }]) {
+		assert.deepEqual(await call("session:start", 7, bad), refused("session:start"), JSON.stringify(bad));
+	}
+	const started = await call("session:start", 7, { cli: "codex", mode: "plan", from }) as { ok: true; session: { id: string; cli: string; mode: string } };
+	assert.ok(started.ok && started.session.cli === "codex" && started.session.mode === "plan" && started.session.id !== from, JSON.stringify(started));
+	assert.match(launches.at(-1)!.input.handoff!, /^\[1\] user: shape it$/m);
+
+	// A switch naming a model the agent has no saved list for is refused, and the session runs on.
+	assert.deepEqual(await call("session:switch", 7, { id: from, cli: "codex", model: "gpt-6" }),
+		{ ok: false, error: "Lokkit has no model list for Codex yet. Start a Codex session once to list its models.", running: true });
+	assert.deepEqual(await call("session:switch", 7, { id: from, cli: "codex", effort: "high" }), refused("session:switch"));
+	assert.ok(alive(launches[0]!.pid));
+});
+
 test("api: sign-in status and login, whose lines carry the owner", async (t) => {
 	const { userData, electron, call, events } = setup(t);
 	await electron.request("init", { userData });

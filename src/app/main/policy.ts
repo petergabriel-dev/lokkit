@@ -813,12 +813,27 @@ function record(value: unknown, keys: readonly string[]): Record<string, unknown
 	return value as Record<string, unknown>;
 }
 
+/** A window's start request: a fresh conversation, or (M8c) one that starts from another's record, optionally on a model from the target agent's saved list. */
+export type StartRequest = { cli: Cli; mode: StartMode; from?: string; model?: string; effort?: string };
+
 // START_MODES only: a window can't start a Build. That takes the main process's approve handler (invariant 1).
-export function parseStartRequest(value: unknown): { cli: Cli; mode: StartMode } | null {
-	const r = record(value, ["cli", "mode"]);
+// `{ cli, mode }`, or (M8c) `{ cli, mode, from }` with an optional model, and an effort only with a model.
+export function parseStartRequest(value: unknown): StartRequest | null {
+	const r = record(value, ["cli", "mode"]) ?? record(value, ["cli", "mode", "from"]) ?? record(value, ["cli", "mode", "from", "model"]) ?? record(value, ["cli", "mode", "from", "model", "effort"]);
 	if (!r || !CLIS.includes(r.cli as Cli) || !START_MODES.includes(r.mode as StartMode)) return null;
-	return { cli: r.cli as Cli, mode: r.mode as StartMode };
+	if (r.from === undefined) return { cli: r.cli as Cli, mode: r.mode as StartMode };
+	if (!isSessionId(r.from) || !modelChoice(r)) return null;
+	return { cli: r.cli as Cli, mode: r.mode as StartMode, from: r.from, ...modelFields(r) };
 }
+
+/** A model, if given, is a model id; an effort, if given, is an effort level. Sessions checks both against a list. */
+function modelChoice(r: Record<string, unknown>): boolean {
+	// A key that is there must hold a value: `{ model: undefined }` is refused, not read as no model.
+	if (Object.hasOwn(r, "model") && !(str(r.model) && MODEL_ID.test(r.model))) return false;
+	return !Object.hasOwn(r, "effort") || (str(r.effort) && EFFORT.test(r.effort));
+}
+const modelFields = (r: Record<string, unknown>): { model?: string; effort?: string } =>
+	({ ...(r.model !== undefined ? { model: r.model as string } : {}), ...(r.effort !== undefined ? { effort: r.effort as string } : {}) });
 
 export function parseSessionId(value: unknown): string | null {
 	const r = record(value, ["id"]);
@@ -1460,13 +1475,16 @@ export function parseSwitchMenu(value: unknown): { cli: Cli; mode: StartMode } |
 	return { cli: r.cli as Cli, mode: r.mode as StartMode };
 }
 
-/** Where a switch goes (M8b): the other agent, or Code mode with the same agent. */
-export type SwitchTarget = { cli: Cli } | { mode: "code" };
+/** Where a switch goes (M8b): the other agent, optionally (M8c) on a model from its saved list, or Code mode with the same agent. */
+export type SwitchTarget = { cli: Cli; model?: string; effort?: string } | { mode: "code" };
 
-/** `session:switch`: `{ id, cli }` or `{ id, mode: "code" }`, a fresh session of the conversation (M8b). */
+/** `session:switch`: `{ id, cli }`, `{ id, cli, model, effort? }` (M8c) or `{ id, mode: "code" }`, a fresh session of the conversation (M8b). */
 export function parseSwitch(value: unknown): { id: string; target: SwitchTarget } | null {
-	const agent = record(value, ["id", "cli"]);
-	if (agent && isSessionId(agent.id) && (agent.cli === "claude" || agent.cli === "codex")) return { id: agent.id, target: { cli: agent.cli } };
+	const agent = record(value, ["id", "cli"]) ?? record(value, ["id", "cli", "model"]) ?? record(value, ["id", "cli", "model", "effort"]);
+	if (agent && isSessionId(agent.id) && (agent.cli === "claude" || agent.cli === "codex")) {
+		if (!modelChoice(agent)) return null;
+		return { id: agent.id, target: { cli: agent.cli, ...modelFields(agent) } };
+	}
 	const mode = record(value, ["id", "mode"]);
 	if (mode && isSessionId(mode.id) && mode.mode === "code") return { id: mode.id, target: { mode: "code" } };
 	return null;

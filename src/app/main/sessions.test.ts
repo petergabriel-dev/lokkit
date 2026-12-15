@@ -1537,3 +1537,86 @@ test("M8c: a proposal card is logged before the window gets it, changes nothing 
 	assert.equal(sessions.postProposal(other.session.id, card).ok, false);
 	assert.equal(store.readConversation(PROJECT, other.session.id).filter((e) => e.type === "proposal").length, 0);
 });
+
+test("M8c: a switch may carry the new agent's model from its saved list, checked before the old agent ends", async (t) => {
+	const { sessions, last, threads, store } = setup(t);
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	sessions.send(1, id, "first ask");
+	const first = last(id);
+	// No saved list for Codex yet: refused, and the old agent runs on.
+	assert.deepEqual(await sessions.switchSession(1, id, { cli: "codex", model: "gpt-6" }),
+		{ ok: false, error: "Lokkit has no model list for Codex yet. Start a Codex session once to list its models.", running: true });
+	store.setModels("codex", [{ id: "gpt-6", label: "GPT-6", efforts: ["medium", "high"] }]);
+	assert.deepEqual(await sessions.switchSession(1, id, { cli: "codex", model: "gpt-5" }), { ok: false, error: "That model isn't in Codex's list.", running: true });
+	assert.deepEqual(await sessions.switchSession(1, id, { cli: "codex", model: "gpt-6", effort: "low" }), { ok: false, error: "GPT-6 doesn't offer that effort.", running: true });
+	assert.equal(alive(first.pid), true, "every refusal left the old agent running");
+	assert.equal(last(id), first);
+
+	const switched = await sessions.switchSession(1, id, { cli: "codex", model: "gpt-6", effort: "high" });
+	assert.ok(switched.ok, JSON.stringify(switched));
+	assert.deepEqual([switched.session.model, switched.session.effort], ["gpt-6", "high"]);
+	assert.deepEqual([last(id).cli, last(id).input.model, last(id).input.effort], ["codex", "gpt-6", "high"]);
+	assert.deepEqual([threads.at(-1)!.thread.model, threads.at(-1)!.thread.effort], ["gpt-6", "high"], "the thread saves them");
+});
+
+test("M8c: a new conversation may start from another's record: open in this window, not a Build, with a message; the source is left as it was", async (t) => {
+	const { sessions, last, threads, events, store } = setup(t);
+	const source = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	assert.ok(source.ok);
+	const from = source.session.id;
+	// Not yet messaged: nothing to start from.
+	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", from }), { ok: false, error: "That conversation has no messages yet, so there's nothing to start from." });
+	sessions.send(1, from, "shape the importer");
+	last(from).emit({ type: "text", id: "a1", text: "Shaped: three steps." });
+	const sourceLaunch = last(from);
+	const before = { log: store.readConversation(PROJECT, from), token: sessions.byToken(sourceLaunch.token), events: events.get(from)!.length, threads: threads.filter((s) => s.thread.id === from) };
+
+	// Another window, another project, an unknown id: refused.
+	assert.deepEqual(await sessions.start(2, PROJECT, { cli: "codex", mode: "plan", from }), { ok: false, error: "That conversation isn't open in this window." });
+	assert.deepEqual(await sessions.start(1, "/elsewhere", { cli: "codex", mode: "plan", from }), { ok: false, error: "That conversation isn't open in this window." });
+	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", from: randomUUID() }), { ok: false, error: "That conversation isn't open in this window." });
+	// A model the target agent's saved list doesn't have.
+	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", from, model: "gpt-6" }), { ok: false, error: "Lokkit has no model list for Codex yet. Start a Codex session once to list its models." });
+	store.setModels("codex", [{ id: "gpt-6", label: "GPT-6", efforts: ["high"] }]);
+
+	const started = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", from, model: "gpt-6", effort: "high" });
+	assert.ok(started.ok, JSON.stringify(started));
+	const id = started.session.id;
+	assert.notEqual(id, from);
+	const launch = last(id);
+	assert.deepEqual([launch.cli, launch.input.mode, launch.input.form, launch.input.model, launch.input.effort], ["codex", "plan", "start", "gpt-6", "high"]);
+	assert.match(launch.input.handoff!, /^Lokkit: this conversation was with Claude Code in Discuss until now\./);
+	assert.match(launch.input.handoff!, /^\[1\] user: shape the importer$/m);
+	assert.match(launch.input.handoff!, /^\[2\] agent: Shaped: three steps\.$/m);
+	// Nothing saved or logged for the new thread before its first message.
+	assert.ok(!threads.some((s) => s.thread.id === id));
+	assert.deepEqual(store.readConversation(PROJECT, id), []);
+	sessions.send(1, id, "plan it");
+	assert.deepEqual(launch.sent, [`${launch.input.handoff}\n\nplan it`], "the record goes with the first message");
+	sessions.send(1, id, "and again");
+	assert.equal(launch.sent[1], "and again", "and only the first");
+	const notice = "Started from a record of another conversation (Claude Code in Discuss). That conversation is unchanged.";
+	const log = store.readConversation(PROJECT, id);
+	assert.equal(log.filter((e) => e.type === "notice" && e.text === notice).length, 1, "the notice is logged once");
+	assert.ok(threads.some((s) => s.thread.id === id && s.thread.model === "gpt-6" && s.thread.claudeSessionId === undefined));
+	// The source is exactly as it was.
+	assert.deepEqual({ log: store.readConversation(PROJECT, from), token: sessions.byToken(sourceLaunch.token), events: events.get(from)!.length, threads: threads.filter((s) => s.thread.id === from) }, before);
+	assert.equal(last(from), sourceLaunch);
+	assert.equal(alive(sourceLaunch.pid), true);
+
+	// Code: one per checkout, as today; a second is refused.
+	const code = await sessions.start(1, PROJECT, { cli: "claude", mode: "code", from });
+	assert.ok(code.ok, JSON.stringify(code));
+	sessions.send(1, code.session.id, "build the first step");
+	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "code", from }), { ok: false, error: "A Code conversation is already running in this project. Close it first." });
+	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", from: code.session.id }).then((r) => r.ok), true, "a Code conversation may be a source");
+});
+
+test("M8c: a Build is never a source for a new conversation", async (t) => {
+	const { sessions, dir } = setup(t);
+	const started = await sessions.startBuild(1, PROJECT, target(dir), "start");
+	assert.ok(started.ok, JSON.stringify(started));
+	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", from: started.session.id }), { ok: false, error: "A new conversation can't start from a Build." });
+});
