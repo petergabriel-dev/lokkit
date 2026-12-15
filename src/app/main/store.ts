@@ -25,6 +25,8 @@ export const STATE_VERSION = 3;
 const MODELS_VERSION = 1;
 /** A conversation's log stops growing here (Section 1 of the M8b plan). */
 export const MAX_CONVERSATION_BYTES = 64 * 1024 * 1024;
+/** appendConversation's refusal once a log is full. */
+export const LOG_FULL = "This conversation's log is full, so Lokkit no longer saves it.";
 /** project.json's version, which hasn't changed. */
 const PROJECT_VERSION = 1;
 export const MAX_PLANS = 2000;
@@ -678,7 +680,7 @@ export class Store {
 		}
 		// A torn last line (a crash mid-append) gets its own line ended first, so this event isn't joined to it.
 		const text = size > 0 && !endsWithNewline(path, size) ? `\n${line}` : line;
-		if (size + Buffer.byteLength(text, "utf8") > MAX_CONVERSATION_BYTES) throw new StoreError("This conversation's log is full, so Lokkit no longer saves it.");
+		if (size + Buffer.byteLength(text, "utf8") > MAX_CONVERSATION_BYTES) throw new StoreError(LOG_FULL);
 		try {
 			appendFileSync(path, text, { mode: 0o600 });
 		} catch (error) {

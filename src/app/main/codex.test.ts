@@ -106,6 +106,7 @@ function run(extra: Partial<AgentInput> = {}, deps: Pick<CodexDeps, "processes">
 	const events: ChatEvent[] = [];
 	const spawned: { command: string; args: string[] }[] = [];
 	const session = startCodex(input(extra), {
+		launch: "L",
 		...deps,
 		onEvent: (e) => events.push(e),
 		// The sandbox rule is left out here: it can't nest under some test runners, and sandbox.test.ts runs it.
@@ -142,8 +143,8 @@ test("two turns: deltas then the whole text; a message sent mid-turn is held unt
 	session.send("hello");
 	await until(() => events.some((e) => e.type === "text" && e.id === "msg-turn-2") && statuses(events).at(-1) === "idle", "the second turn");
 	assert.deepEqual(without(events, "status"), [
-		{ type: "user", id: "user-1", text: "hello" },
-		{ type: "user", id: "user-2", text: "hello" },
+		{ type: "user", id: "L-user-1", text: "hello" },
+		{ type: "user", id: "L-user-2", text: "hello" },
 		{ type: "conversation", id: THREAD },
 		{ type: "delta", id: "msg-turn-1", text: "Hel" },
 		{ type: "delta", id: "msg-turn-1", text: "lo" },
@@ -189,10 +190,10 @@ test("a requestUserInput question becomes a card and the answer goes back by que
 	session.send("ask");
 	await until(() => events.some((e) => e.type === "question"), "the question");
 	const card = events.find((e) => e.type === "question")!;
-	assert.deepEqual(card, { type: "question", id: "ask-2", questions: [{ question: "Which colour?", header: "Colour", multiSelect: false, options: [{ label: "Red", description: "" }, { label: "Blue", description: "" }] }] });
+	assert.deepEqual(card, { type: "question", id: "L-ask-2", questions: [{ question: "Which colour?", header: "Colour", multiSelect: false, options: [{ label: "Red", description: "" }, { label: "Blue", description: "" }] }] });
 	assert.equal(statuses(events).at(-1), "waiting");
-	assert.equal(session.answer("ask-9", { "Which colour?": "Blue" }), false);
-	assert.equal(session.answer("ask-2", { "Which colour?": "Blue" }), true);
+	assert.equal(session.answer("L-ask-9", { "Which colour?": "Blue" }), false);
+	assert.equal(session.answer("L-ask-2", { "Which colour?": "Blue" }), true);
 	await idle(2);
 	assert.deepEqual(events.find((e) => e.type === "text"), { type: "text", id: "msg-turn-1", text: 'answer={"answers":{"colour":{"answers":["Blue"]}}}' });
 	await session.close();

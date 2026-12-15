@@ -73,7 +73,7 @@ const statuses = (events: ChatEvent[]) => events.filter((e) => e.type === "statu
 function run(extra: Partial<Parameters<typeof startClaude>[1]> = {}) {
 	const { fake, query } = fakeSdk();
 	const events: ChatEvent[] = [];
-	const session = startClaude(INPUT, { onEvent: (e) => events.push(e), query, ...extra });
+	const session = startClaude(INPUT, { onEvent: (e) => events.push(e), query, launch: "L", ...extra });
 	return { fake, events, session };
 }
 
@@ -116,11 +116,11 @@ test("two turns: deltas, then the whole text; a message sent mid-turn waits for 
 	await tick();
 	assert.deepEqual(events.filter((e) => e.type !== "status"), [
 		{ type: "conversation", id: CONVERSATION },
-		{ type: "user", id: "user-1", text: "Hello?" },
+		{ type: "user", id: "L-user-1", text: "Hello?" },
 		{ type: "delta", id: "msg_1", text: "Hi" },
 		{ type: "delta", id: "msg_1", text: " there" },
 		{ type: "text", id: "msg_1", text: "Hi there." },
-		{ type: "user", id: "user-2", text: "And again?" },
+		{ type: "user", id: "L-user-2", text: "And again?" },
 		{ type: "text", id: "msg_2", text: "Again." },
 	]);
 	assert.deepEqual(statuses(events), ["idle", "working", "working", "idle"]);
@@ -160,13 +160,13 @@ test("a question: AskUserQuestion becomes a question card, the answer goes back,
 	const decided = fake.options.canUseTool("AskUserQuestion", { questions }, { signal });
 	await tick();
 	const card = events.find((e) => e.type === "question");
-	assert.deepEqual(card, { type: "question", id: "ask-2", questions });
+	assert.deepEqual(card, { type: "question", id: "L-ask-2", questions });
 	assert.equal(statuses(events).at(-1), "waiting");
-	assert.equal(session.answer("ask-99", { "Which colour?": "Blue" }), false);
-	assert.equal(session.answer("ask-2", { "Which colour?": "Blue" }), true);
+	assert.equal(session.answer("L-ask-99", { "Which colour?": "Blue" }), false);
+	assert.equal(session.answer("L-ask-2", { "Which colour?": "Blue" }), true);
 	assert.deepEqual(await decided, { behavior: "allow", updatedInput: { questions, answers: { "Which colour?": "Blue" } } });
 	assert.equal(statuses(events).at(-1), "working");
-	assert.equal(session.answer("ask-2", { "Which colour?": "Red" }), false, "answered once");
+	assert.equal(session.answer("L-ask-2", { "Which colour?": "Red" }), false, "answered once");
 	const denied = await fake.options.canUseTool("Bash", { command: "rm -rf /" }, { signal });
 	assert.equal(denied.behavior, "deny");
 	assert.ok(events.some((e) => e.type === "notice" && e.text.includes("Bash")));
@@ -251,4 +251,13 @@ test("history reads the conversation's earlier messages as chat events", async (
 	assert.deepEqual(history[0], { type: "user", id: history[0]!.type === "user" ? history[0]!.id : "", text: "First question" });
 	assert.deepEqual(history.at(-1), { type: "tool", id: "toolu_h", name: "Read", summary: "/p/a.md", state: "ok", detail: "text" });
 	await session.close();
+});
+
+test("M8b: each launch puts its own random prefix on the ids it numbers, so two launches' rows never share an id", async () => {
+	const ids = [run({ launch: undefined }), run({ launch: undefined })].map(({ events, session }) => {
+		session.send("Same text");
+		return (events.find((e) => e.type === "user") as { id: string }).id;
+	});
+	for (const id of ids) assert.match(id, /^[0-9a-f]{8}-user-1$/);
+	assert.notEqual(ids[0], ids[1]);
 });

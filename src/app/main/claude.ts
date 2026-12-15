@@ -5,6 +5,7 @@
 // Nothing from the init message (account, organisation, API key source) leaves this file (invariant 6).
 import { getSessionMessages, query, type Options, type PermissionResult, type SDKMessage, type SDKUserMessage, type SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { chatEvent, claudeOptions, wrapCommand, type AgentInput, type ChatEvent } from "./policy.ts";
 
 /** What Lokkit holds of a running agent, Claude's or Codex's. */
@@ -37,6 +38,8 @@ export interface ClaudeDeps {
 	query?: typeof query;
 	getSessionMessages?: typeof getSessionMessages;
 	spawn?: typeof spawn;
+	/** The prefix on the ids this driver numbers itself; random per launch, so two launches' rows never share an id. Tests fix it. */
+	launch?: string;
 }
 
 const STOPPED_TEXT = "Stopped.";
@@ -71,15 +74,16 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 	let stopping = false;
 	let ended = false;
 	let asked = 0;
+	const launch = deps.launch ?? randomBytes(4).toString("hex");
 	const pending = new Map<string, { input: Record<string, unknown>; resolve: (result: PermissionResult) => void }>();
 	const status = (value: "idle" | "working" | "waiting") => !ended && emit({ type: "status", status: value });
 
 	const canUseTool = async (toolName: string, toolInput: Record<string, unknown>, { signal }: { signal: AbortSignal }): Promise<PermissionResult> => {
 		if (toolName !== "AskUserQuestion") {
-			emit({ type: "notice", id: `denied-${++asked}`, level: "info", text: `Claude asked to use ${toolName}; Lokkit doesn't approve tools one by one, so it was declined.` });
+			emit({ type: "notice", id: `${launch}-denied-${++asked}`, level: "info", text: `Claude asked to use ${toolName}; Lokkit doesn't approve tools one by one, so it was declined.` });
 			return { behavior: "deny", message: DENIED };
 		}
-		const id = `ask-${++asked}`;
+		const id = `${launch}-ask-${++asked}`;
 		const before = pending.size;
 		emit({ type: "question", id, questions: toolInput.questions });
 		return new Promise<PermissionResult>((resolve) => {
@@ -159,7 +163,7 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 		},
 		send(text) {
 			if (ended) return;
-			emit({ type: "user", id: `user-${++asked}`, text });
+			emit({ type: "user", id: `${launch}-user-${++asked}`, text });
 			if (working) held.push(text);
 			else push(text);
 		},

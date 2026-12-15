@@ -53,14 +53,13 @@ export function chatFrom(events: readonly ChatEvent[], start: ChatState = EMPTY_
 }
 
 /**
- * A resumed thread's earlier rows, from the main process's history, before the rows that arrived
- * live while it was read. A row in both shows once: the same kind and id, or a user message with the
- * same text (Lokkit's first message to a resumed session can be in both, under different ids).
+ * A resumed thread's earlier rows, from its log, before the rows that arrived live while it was
+ * read. The log holds every row the window was sent, so a row in both (the same kind and id) shows
+ * once. Ids are unique across launches (each driver prefixes its own per launch).
  */
 export function withHistory(past: ChatState, now: ChatState): ChatState {
 	const ids = new Set(now.rows.map((r) => `${r.kind}:${r.id}`));
-	const said = new Set(now.rows.flatMap((r) => (r.kind === "user" ? [r.text] : [])));
-	const earlier = past.rows.filter((r) => !ids.has(`${r.kind}:${r.id}`) && !(r.kind === "user" && said.has(r.text)));
+	const earlier = past.rows.filter((r) => !ids.has(`${r.kind}:${r.id}`));
 	const rows = [...earlier, ...now.rows];
 	const over = Math.max(0, rows.length - MAX_ROWS);
 	return { rows: rows.slice(over), hidden: past.hidden + now.hidden + over };

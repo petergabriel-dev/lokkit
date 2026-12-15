@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import type { DriverSession } from "./claude.ts";
 import { claudeOptions, codexLaunch, FIRST_MESSAGES, PLANNER_FIRST_MESSAGES, type AgentInput, type ChatEvent, type Cli } from "./policy.ts";
 import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, Sessions, type BuildTarget, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
-import { projectKey } from "./store.ts";
+import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
 
 // The agent processes are fake: a shell script that prints what it was started with and where, then
 // waits on stdin. The drivers are fake too, but they run policy.ts's real option builders, so an
@@ -96,6 +96,10 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	const started: { owner: number; project: string; build: string; live?: boolean }[] = [];
 	const watch = new Map<string, string>();
 	const inputs: string[] = [];
+	// Each conversation's log, in a real store in the test's folder.
+	const store = new Store(join(dir, "store"));
+	// What each driver's history() returns, and the sessions it was asked for.
+	const history: { events: ChatEvent[]; fail: boolean; asked: string[] } = { events: [{ type: "user", id: "earlier", text: "an earlier message" }], fail: false, asked: [] };
 
 	const fake = (cli: Cli): StartDriver => (input, onEvent) => {
 		if (failStart) throw new Error("the agent didn't start");
@@ -131,7 +135,8 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			send(text, instructions) {
 				launch.sent.push(text);
 				if (instructions !== undefined) launch.instructed.push(instructions);
-				onEvent({ type: "user", id: `user-${launch.sent.length}`, text });
+				// As the real drivers do: a per-launch prefix on the ids it numbers itself.
+				onEvent({ type: "user", id: `L${launches.indexOf(launch)}-user-${launch.sent.length}`, text });
 			},
 			async stop() {
 				launch.stops += 1;
@@ -141,7 +146,9 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 				return question === "ask-1";
 			},
 			async history() {
-				return [{ type: "user", id: "earlier", text: "an earlier message" }];
+				history.asked.push(id);
+				if (history.fail) throw new Error("no history");
+				return history.events;
 			},
 			async close() {
 				launch.closed = true;
@@ -172,6 +179,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			},
 			buildInput: (_owner, _project, build) => inputs.push(build),
 		},
+		log: store,
 		killGraceMs: 2000,
 		mcp: { command: process.execPath, args: ["/lokkit/out/main/mcp.js"], socket: join(dir, "run", "mcp.sock") },
 		dataDir: data,
@@ -201,7 +209,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		assert.ok(found, `no launch of ${id}`);
 		return found;
 	};
-	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs };
+	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history };
 }
 
 /** A Build of this project with an empty folder where Lokkit would have made its worktree. */
@@ -242,7 +250,7 @@ const alive = (pid: number) => {
 // ── Discuss and Plan ──
 
 test("a Claude Discuss session: its driver gets the checked input, its events reach its window, and close leaves no process", async (t) => {
-	const { dir, data, sessions, events, last, exits, waitFor } = setup(t);
+	const { dir, data, sessions, events, last, exits, waitFor, store } = setup(t);
 	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
@@ -267,10 +275,12 @@ test("a Claude Discuss session: its driver gets the checked input, its events re
 	assert.equal(await sessions.close(1, id), true);
 	assert.deepEqual([alive(pid), launch.closed, sessions.size, sessions.live(id)], [false, true, 0, false]);
 	assert.deepEqual(exits, [], "a closed session's exit isn't sent: the window closed it");
-	// Its late events go nowhere: a resume may already own its id.
+	// Its late events go nowhere, and aren't logged: a resume may already own its id.
 	const before = events.get(id)!.length;
+	const logged = store.readConversation(PROJECT, id).length;
 	launch.emit({ type: "notice", id: "late", level: "info", text: "late" });
 	assert.equal(events.get(id)!.length, before);
+	assert.equal(store.readConversation(PROJECT, id).length, logged);
 	assert.equal(await sessions.close(1, id), false);
 });
 
@@ -289,7 +299,10 @@ test("send, stop, answer and history reach only the owner window's running sessi
 	assert.equal(sessions.answer(1, id, "ask-9", { "Which?": "A" }), false, "the driver has no such question");
 	assert.equal(sessions.answer(2, id, "ask-1", { "Which?": "A" }), false);
 	assert.deepEqual(launch.answers, [{ id: "ask-1", answers: { "Which?": "A" } }, { id: "ask-9", answers: { "Which?": "A" } }]);
-	assert.deepEqual(await sessions.history(1, id), [{ type: "user", id: "earlier", text: "an earlier message" }]);
+	// History is the session's own log: a new session's is empty until something is said.
+	assert.deepEqual(await sessions.history(1, id), []);
+	assert.equal(sessions.send(1, id, "hello"), true);
+	assert.deepEqual(await sessions.history(1, id), [{ type: "user", id: "L0-user-1", text: "hello" }]);
 	assert.equal(await sessions.history(2, id), null);
 
 	launch.end();
@@ -1101,4 +1114,118 @@ test("MF-M7-1: Stop's processes are those below the app-server, sparing the CLI'
 	assert.equal(rows.length, 7);
 	assert.deepEqual(commandsIn(rows, 100), [101, 105, 102]);
 	assert.deepEqual(commandsIn(rows, 999), []);
+});
+
+// ── M8b: the conversation's log ──
+
+test("every kept event is logged before the window gets it; deltas, status and conversation ids aren't; a start, close and resume gives the same events in order", async (t) => {
+	const { sessions, last, events, store, history } = setup(t);
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	assert.ok(result.ok, JSON.stringify(result));
+	const { id } = result.session;
+	const launch = last(id);
+	sessions.send(1, id, "first question");
+	const said: ChatEvent[] = [
+		{ type: "delta", id: "a1", text: "Thin" },
+		{ type: "text", id: "a1", text: "Thinking done." },
+		{ type: "tool", id: "t1", name: "Bash", summary: "ls", state: "running" },
+		{ type: "tool", id: "t1", name: "Bash", summary: "ls", state: "ok", detail: "a" },
+		{ type: "question", id: "L0-ask-2", questions: [{ question: "Which?", header: "", multiSelect: false, options: [{ label: "A", description: "" }] }] },
+		{ type: "notice", id: "L0-notice-3", level: "info", text: "noted" },
+		{ type: "status", status: "working" },
+	];
+	// Each kept event is in the log by the time the driver's call returns, and the window gets every event.
+	const seen: number[] = [];
+	const before = events.get(id)!.length;
+	for (const event of said) {
+		launch.emit(event);
+		seen.push(store.readConversation(PROJECT, id).length);
+	}
+	assert.deepEqual(seen, [1, 2, 3, 4, 5, 6, 6]);
+	assert.deepEqual(events.get(id)!.slice(before), said);
+	const kept = store.readConversation(PROJECT, id);
+	assert.deepEqual(kept.map((e) => e.type), ["user", "text", "tool", "tool", "question", "notice"]);
+	assert.deepEqual(await sessions.history(1, id), kept);
+
+	await sessions.close(1, id);
+	const saved: ThreadInfo = { id, cli: "claude", mode: "discuss", createdAt: "2026-12-15T00:00:00.000Z", lastActiveAt: "2026-12-15T00:00:00.000Z", claudeSessionId: launch.input.conversation! };
+	const resumed = await sessions.resume(1, PROJECT, saved);
+	assert.ok(resumed.ok, JSON.stringify(resumed));
+	assert.deepEqual(history.asked, [], "a thread with a log isn't imported");
+	assert.deepEqual(await sessions.history(1, id), kept, "the resumed session serves the same events, in order");
+	// The second launch's own numbered ids differ from the first's, so its question is a second row.
+	last(id).emit({ type: "question", id: "L1-ask-2", questions: [{ question: "Which?", header: "", multiSelect: false, options: [{ label: "A", description: "" }] }] });
+	assert.deepEqual((await sessions.history(1, id))!.filter((e) => e.type === "question").map((e) => e.id), ["L0-ask-2", "L1-ask-2"]);
+});
+
+test("a resumed thread with no log imports its agent's history once, before anything else is logged; then never again", async (t) => {
+	const { sessions, last, events, store, history } = setup(t);
+	const id = randomUUID();
+	const saved: ThreadInfo = { id, cli: "codex", mode: "discuss", createdAt: "2026-12-14T00:00:00.000Z", lastActiveAt: "2026-12-14T00:00:00.000Z", codexThreadId: randomUUID() };
+	history.events = [{ type: "user", id: "item-1", text: "an old question" }, { type: "text", id: "item-2", text: "an old answer" }];
+	const resumed = await sessions.resume(1, PROJECT, saved);
+	assert.ok(resumed.ok, JSON.stringify(resumed));
+	assert.deepEqual(history.asked, [id]);
+	sessions.send(1, id, "a new question");
+	assert.deepEqual(store.readConversation(PROJECT, id).map((e) => e.id), ["item-1", "item-2", "L0-user-1"]);
+	assert.ok(!events.get(id)!.some((e) => e.type === "notice"));
+	await sessions.close(1, id);
+
+	assert.ok((await sessions.resume(1, PROJECT, saved)).ok);
+	assert.deepEqual(history.asked, [id], "imported once only");
+	assert.equal(store.readConversation(PROJECT, id).length, 3);
+	assert.equal(last(id).input.form, "resume");
+});
+
+test("a failed import writes nothing and shows one notice; an empty history writes nothing; both are tried again", async (t) => {
+	const { sessions, events, store, history } = setup(t);
+	const id = randomUUID();
+	const saved: ThreadInfo = { id, cli: "claude", mode: "plan", createdAt: "2026-12-14T00:00:00.000Z", lastActiveAt: "2026-12-14T00:00:00.000Z", claudeSessionId: randomUUID() };
+	history.fail = true;
+	assert.ok((await sessions.resume(1, PROJECT, saved)).ok);
+	assert.equal(store.hasConversation(PROJECT, id), false);
+	const notices = events.get(id)!.filter((e) => e.type === "notice");
+	assert.equal(notices.length, 1);
+	assert.match((notices[0] as { text: string }).text, /couldn't load this conversation's earlier messages/);
+	await sessions.close(1, id);
+
+	history.fail = false;
+	history.events = [];
+	assert.ok((await sessions.resume(1, PROJECT, saved)).ok);
+	assert.equal(store.hasConversation(PROJECT, id), false);
+	await sessions.close(1, id);
+
+	history.events = [{ type: "user", id: "old", text: "found it" }];
+	assert.ok((await sessions.resume(1, PROJECT, saved)).ok);
+	assert.deepEqual(history.asked, [id, id, id]);
+	assert.deepEqual(store.readConversation(PROJECT, id).map((e) => e.id), ["old"]);
+});
+
+test("a Build's resume imports its history before its first message", async (t) => {
+	const { dir, sessions, store, history } = setup(t);
+	history.events = [{ type: "user", id: "old-1", text: "Start the Build." }, { type: "text", id: "old-2", text: "Task 1 done." }];
+	const build = target(dir, "claude", { claudeSessionId: randomUUID() });
+	assert.ok((await sessions.resumeBuild(1, PROJECT, build, "resume")).ok);
+	assert.deepEqual(store.readConversation(PROJECT, build.thread).map((e) => e.type === "user" || e.type === "text" ? e.text : e.type), ["Start the Build.", "Task 1 done.", FIRST_MESSAGES.resume]);
+	// A new Build session has nothing to import.
+	const fresh = target(dir);
+	assert.ok((await sessions.startBuild(1, PROJECT, fresh, "start")).ok);
+	assert.deepEqual(history.asked, [build.thread]);
+});
+
+test("a full log shows one notice and the session carries on; nothing more is logged", async (t) => {
+	const { dir, sessions, last, events } = setup(t);
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	assert.ok(result.ok, JSON.stringify(result));
+	const { id } = result.session;
+	sessions.send(1, id, "one");
+	const path = join(dir, "store", projectKey(PROJECT), "conversations", `${id}.jsonl`);
+	writeFileSync(path, `${readFileSync(path, "utf8")}${"x".repeat(MAX_CONVERSATION_BYTES - 200)}\n`);
+	for (let i = 0; i < 3; i++) last(id).emit({ type: "text", id: `a${i}`, text: "y".repeat(300) });
+	const notices = events.get(id)!.filter((e) => e.type === "notice");
+	assert.equal(notices.length, 1);
+	assert.match((notices[0] as { text: string }).text, /log is full/);
+	assert.equal(events.get(id)!.filter((e) => e.type === "text").length, 3, "the window still gets every event");
+	assert.equal(sessions.send(1, id, "two"), true);
+	assert.ok(sessions.live(id));
 });

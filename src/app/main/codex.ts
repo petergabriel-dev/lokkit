@@ -3,6 +3,7 @@
 // chat events through policy.ts's chatEvent (invariant 10). Lokkit answers no request for
 // credentials: an auth-token refresh, like any request it doesn't know, gets an error (invariant 6).
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import type { DriverSession } from "./claude.ts";
 import { chatEvent, codexLaunch, type AgentInput, type ChatEvent } from "./policy.ts";
 
@@ -13,6 +14,8 @@ export interface CodexDeps {
 	spawn?: (command: string, args: string[], options: { cwd: string; env: Record<string, string>; stdio: ["pipe", "pipe", "pipe"]; detached: true }) => ChildProcessWithoutNullStreams;
 	/** Lokkit's version, sent as clientInfo. */
 	version?: string;
+	/** The prefix on the ids this driver numbers itself; random per launch, so two launches' rows never share an id. Tests fix it. */
+	launch?: string;
 	/**
 	 * The processes below a pid, and a way to end some (MF-M7-1). `turn/interrupt` ends Codex's turn
 	 * but not a command it is running, so Stop ends what the turn started: the processes below the
@@ -61,6 +64,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	let closing = false;
 	let ended = false;
 	let counter = 0;
+	const prefix = deps.launch ?? randomBytes(4).toString("hex");
 
 	const status = (value: "starting" | "idle" | "working" | "waiting") => !ended && emit({ type: "status", status: value });
 	const write = (message: Json) => {
@@ -72,7 +76,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 			calls.set(id, { resolve, reject });
 			write({ id, method, params });
 		});
-	const notice = (level: "info" | "error", text: string) => emit({ type: "notice", id: `notice-${++counter}`, level, text });
+	const notice = (level: "info" | "error", text: string) => emit({ type: "notice", id: `${prefix}-notice-${++counter}`, level, text });
 
 	/**
 	 * `instructions` replace the thread's developer instructions from this turn on, resume included:
@@ -165,7 +169,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 					notice("info", "Codex asked for input Lokkit can't relay, so it was declined.");
 					return write({ id: rpc, result: { answers: {} } });
 				}
-				const id = `ask-${++counter}`;
+				const id = `${prefix}-ask-${++counter}`;
 				const items = asked.map((q) => ({ id: str(q.id), question: str(q.question) }));
 				questions.set(id, { rpc, items });
 				const card = asked.map((q) => ({ question: str(q.question), header: str(q.header), multiSelect: false, options: Array.isArray(q.options) ? q.options : [] }));
@@ -280,7 +284,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		},
 		send(text, instructions) {
 			if (ended) return;
-			emit({ type: "user", id: `user-${++counter}`, text });
+			emit({ type: "user", id: `${prefix}-user-${++counter}`, text });
 			if (!ready || turnActive) held.push({ text, instructions });
 			else startTurn(text, instructions);
 		},

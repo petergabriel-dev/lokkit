@@ -186,6 +186,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					// The user answered a Build that was waiting for them. The store writes only if a marker was set.
 					buildInput: (_owner, project, build) => void builds.userReplied(project, build),
 				},
+				// Each conversation's log (ADR-0024): written only here, by the store.
+				log: store,
 				mcp: { command: options.execPath, args: [options.relay], socket: SOCKET },
 				dataDir,
 				pluginDir: options.pluginDir,

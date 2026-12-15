@@ -11,11 +11,17 @@ import { newToken } from "./channel.ts";
 import { startClaude, type DriverSession } from "./claude.ts";
 import { startCodex } from "./codex.ts";
 import {
-	BUILD_ID, canSwitchToPlan, checkProject, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, parseCodexServers,
+	BUILD_ID, canSwitchToPlan, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID,
-	type AgentInput, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoginResult, type Mode, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode,
+	type AgentInput, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode,
 } from "./policy.ts";
-import { projectKey } from "./store.ts";
+import { LOG_FULL, projectKey, type Store } from "./store.ts";
+
+/** Where each conversation's log is kept: the store (ADR-0024). */
+export type ConversationLog = Pick<Store, "appendConversation" | "hasConversation" | "importConversation" | "readConversation">;
+
+const LOG_FULL_NOTICE = "This conversation's log is full, so Lokkit no longer saves it. The session carries on.";
+const IMPORT_FAILED = "Lokkit couldn't load this conversation's earlier messages. It tries again the next time you open the thread, if nothing new was said.";
 
 const run = promisify(execFile);
 
@@ -83,6 +89,8 @@ export interface SessionOptions {
 	/** The main process environment: PATH, LOKKIT_*_BIN, and the base of each child's environment. */
 	env: Readonly<Record<string, string | undefined>>;
 	events: SessionEvents;
+	/** Each conversation's log: every kept event is appended before the window gets it, and history is read from it. */
+	log: ConversationLog;
 	/** How long a session gets to exit after SIGHUP before SIGKILL. */
 	killGraceMs?: number;
 	/** Lokkit's MCP relay: the command and arguments that start it, and the app's socket. */
@@ -139,6 +147,10 @@ interface Session {
 	messaged: boolean;
 	/** A Build session's Build. The session runs in its worktree, never in the project. */
 	build: { id: string; worktree: string; others: readonly string[] } | undefined;
+	/** Events held while the agent's own history is imported into a new log, then logged and sent in order. */
+	held: LoggedEvent[] | undefined;
+	/** The log refused a write: full (one notice shown) or failing (one console line). Nothing more is logged. */
+	logStopped: boolean;
 }
 
 export class Sessions {
@@ -201,11 +213,13 @@ export class Sessions {
 		session.codexThreadId = cli === "codex" ? saved : undefined;
 		// A saved thread has a conversation, so it's saved again at exit.
 		session.messaged = true;
+		this.#holdForImport(session);
 		// Held from now on, so a second resume of this thread is refused while this one starts.
 		this.#sessions.set(id, session);
 		try {
 			await this.#prepare(session);
 			await this.#launch(session, mode, "resume", generation);
+			await this.#importHistory(session);
 			return { ok: true, session: info(session) };
 		} catch (error) {
 			if (this.#sessions.get(id) === session && !session.driver) this.#sessions.delete(id);
@@ -251,10 +265,13 @@ export class Sessions {
 		session.codexThreadId = cli === "codex" && resume ? saved : undefined;
 		session.messaged = resume;
 		session.build = { id: buildId, worktree: build.worktree, others: [...build.otherWorktrees] };
+		if (resume) this.#holdForImport(session);
 		this.#sessions.set(id, session);
 		try {
 			await this.#prepare(session);
 			await this.#launch(session, "build", resume ? "resume" : "start", generation);
+			// Before the first message, so the imported history comes first in the log.
+			await this.#importHistory(session);
 			this.#message(session, FIRST_MESSAGES[kick]);
 			return { ok: true, session: info(session) };
 		} catch (error) {
@@ -404,12 +421,12 @@ export class Sessions {
 		return this.#own(owner, id)?.driver?.answer(questionId, answers) ?? false;
 	}
 
-	/** The earlier messages of a session open in this window, as chat events; null when it isn't running. */
-	async history(owner: number, id: string): Promise<ChatEvent[] | null> {
-		const driver = this.#own(owner, id)?.driver;
-		if (!driver) return null;
+	/** The conversation of a session open in this window, from its log; null when it isn't running. */
+	async history(owner: number, id: string): Promise<LoggedEvent[] | null> {
+		const session = this.#own(owner, id);
+		if (!session?.driver) return null;
 		try {
-			return await driver.history();
+			return this.#options.log.readConversation(session.project, session.id);
 		} catch {
 			return [];
 		}
@@ -524,6 +541,68 @@ export class Sessions {
 	}
 
 	/** A message into the running session: the conversation now exists, so the thread is saved. */
+	// A resumed thread with no log yet (one saved before M8b) gets its agent's history imported once.
+	// Until then, its kept events are held, so nothing makes a log before the import does.
+	#holdForImport(session: Session): void {
+		try {
+			if (!this.#options.log.hasConversation(session.project, session.id)) session.held = [];
+		} catch {
+			// The log can't be checked, so nothing is imported; logging reports its own failure.
+		}
+	}
+
+	async #importHistory(session: Session): Promise<void> {
+		const held = session.held;
+		if (!held) return;
+		try {
+			// An empty history writes nothing, so a thread whose agent couldn't give it is tried again.
+			const events = await session.driver!.history();
+			if (events.length) this.#options.log.importConversation(session.project, session.id, events);
+		} catch {
+			if (this.#current(session)) this.#forward(session, { type: "notice", id: `import-${randomUUID()}`, level: "error", text: IMPORT_FAILED });
+		} finally {
+			session.held = undefined;
+			for (const event of held) this.#deliver(session, event);
+		}
+	}
+
+	#current(session: Session): boolean {
+		return this.#sessions.get(session.id) === session;
+	}
+
+	// A kept event is appended to the log first, then sent: the window never shows a row the log lacks.
+	#deliver(session: Session, event: ChatEvent): void {
+		if (!this.#current(session)) return;
+		if (isLogged(event)) {
+			if (session.held) {
+				session.held.push(event);
+				return;
+			}
+			this.#log(session, event);
+		}
+		this.#forward(session, event);
+	}
+
+	#log(session: Session, event: LoggedEvent): void {
+		if (session.logStopped) return;
+		try {
+			this.#options.log.appendConversation(session.project, session.id, event);
+		} catch (error) {
+			session.logStopped = true;
+			if (error instanceof Error && error.message === LOG_FULL) this.#forward(session, { type: "notice", id: `log-full-${randomUUID()}`, level: "info", text: LOG_FULL_NOTICE });
+			// The store's messages name an error code, never conversation text.
+			else console.error(`lokkit: a conversation's log stopped: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+
+	#forward(session: Session, event: ChatEvent): void {
+		try {
+			this.#options.events.event(session.owner, session.id, event);
+		} catch {
+			// Forwarding is main's job; a failure there never ends the session.
+		}
+	}
+
 	#message(session: Session, text: string, instructions?: string): void {
 		session.driver!.send(text, instructions);
 		if (!session.messaged) {
@@ -591,12 +670,7 @@ export class Sessions {
 				session.codexThreadId = event.id.toLowerCase();
 				if (session.messaged) this.#saveThread(session);
 			}
-			if (!current()) return;
-			try {
-				events.event(session.owner, session.id, event);
-			} catch {
-				// Forwarding is main's job; a failure there never ends the session.
-			}
+			this.#deliver(session, event);
 		};
 		const driver = (this.#options.drivers ?? DRIVERS)[session.cli](input, onEvent);
 		session.driver = driver;
@@ -693,7 +767,7 @@ export class Sessions {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined };
+	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, logStopped: false };
 }
 
 /**

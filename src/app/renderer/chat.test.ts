@@ -42,15 +42,17 @@ test("a resumed thread's history goes above its live rows, each row once, within
 	const past = chatFrom([
 		{ type: "user", id: "h1", text: "Earlier question" },
 		{ type: "text", id: "a1", text: "Earlier answer" },
-		{ type: "user", id: "h2", text: "Continue the Build. Call Lokkit's get_build tool first." },
+		{ type: "user", id: "L0-user-1", text: "Continue the Build. Call Lokkit's get_build tool first." },
+		{ type: "user", id: "L1-user-1", text: "Continue the Build. Call Lokkit's get_build tool first." },
 	]);
-	// Lokkit's first message arrived live under another id, and so did the agent's reply a1.
+	// The log holds the rows that also arrived live, under the same ids. The same text under two ids
+	// is two messages (M8b: rows aren't matched by text), so both earlier messages stay.
 	const now = chatFrom([
-		{ type: "user", id: "user-1", text: "Continue the Build. Call Lokkit's get_build tool first." },
+		{ type: "user", id: "L1-user-1", text: "Continue the Build. Call Lokkit's get_build tool first." },
 		{ type: "text", id: "a1", text: "Earlier answer" },
 	]);
 	const merged = withHistory(past, now);
-	assert.deepEqual(merged.rows.map((r) => `${r.kind}:${r.id}`), ["user:h1", "user:user-1", "agent:a1"]);
+	assert.deepEqual(merged.rows.map((r) => `${r.kind}:${r.id}`), ["user:h1", "user:L0-user-1", "user:L1-user-1", "agent:a1"]);
 	assert.equal(merged.hidden, 0);
 	const many = chatFrom(Array.from({ length: MAX_ROWS }, (_, i): ChatEvent => ({ type: "notice", id: `n${i}`, level: "info", text: String(i) })));
 	const capped = withHistory(many, now);

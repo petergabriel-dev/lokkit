@@ -213,7 +213,8 @@ test("api: a session's methods reach its owner's session, and its events carry t
 	assert.equal(await call("session:stop", 7, { id }), undefined);
 	assert.equal(launches[0]!.stops, 1);
 	assert.equal(await call("session:answer", 7, { id, questionId: "ask-1", answers: { q: "a" } }), true);
-	assert.deepEqual(await call("session:history", 7, { id }), [{ type: "user", id: "earlier", text: "an earlier message" }]);
+	// History comes from the conversation's log, which holds what the window was sent.
+	assert.deepEqual(await call("session:history", 7, { id }), [{ type: "user", id: "user-1", text: "hello" }]);
 	assert.equal(await call("session:close", 7, { id }), true);
 	assert.equal(alive(launches[0]!.pid), false);
 
