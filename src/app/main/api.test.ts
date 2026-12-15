@@ -476,3 +476,19 @@ test("M8b: session:switch continues the conversation with the other agent; a bad
 	assert.deepEqual([launches[1]!.cli, launches[1]!.input.session, launches[1]!.input.form], ["claude", id, "start"]);
 	assert.equal(await call("session:close", 7, { id }), true);
 });
+
+test("M8b T13: a thread switched to another agent and closed before its first message comes back as logged, so the window can resume it", async (t) => {
+	const { userData, electron, call, launches, until } = setup(t);
+	await electron.request("init", { userData });
+	const started = await call("session:start", 7, { cli: "codex", mode: "plan" }) as { ok: true; session: { id: string } };
+	assert.equal(started.ok, true, JSON.stringify(started));
+	const { id } = started.session;
+	assert.equal(await call("session:send", 7, { id, text: "hello" }), true);
+	launches[0]!.emit({ type: "user", id: "L0-user-1", text: "hello" });
+	const switched = await call("session:switch", 7, { id, cli: "claude" }) as { ok: boolean };
+	assert.ok(switched.ok, JSON.stringify(switched));
+	await until(() => launches.length === 2, "the new launch");
+	assert.equal(await call("session:close", 7, { id }), true);
+	const thread = (await call("state:get", 7) as { threads: { id: string; cli: string; logged?: boolean; codexThreadId?: string; claudeSessionId?: string }[] }).threads.find((t) => t.id === id)!;
+	assert.deepEqual([thread.cli, thread.logged, thread.codexThreadId, thread.claudeSessionId], ["claude", true, undefined, undefined]);
+});

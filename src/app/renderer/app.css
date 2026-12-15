@@ -211,6 +211,11 @@ body {
 	--mode-tint: var(--color-mode-build-tint);
 }
 
+.thread-item[data-mode="code"] {
+	--mode-color: var(--color-mode-code);
+	--mode-tint: var(--color-mode-code-tint);
+}
+
 .thread-item[data-selected] {
 	background: var(--color-surface);
 	border-left-color: var(--mode-color);
@@ -617,6 +622,12 @@ body {
 .panel[data-mode="build"] {
 	--mode-color: var(--color-mode-build);
 	--mode-tint: var(--color-mode-build-tint);
+}
+
+/* M8b: Code, the fourth mode, drawn as the other three. */
+.panel[data-mode="code"] {
+	--mode-color: var(--color-mode-code);
+	--mode-tint: var(--color-mode-code-tint);
 }
 
 /* A band in the mode's tint. Two groups: what runs (shrinks, with an ellipsis), then its state and buttons,
@@ -1154,6 +1165,10 @@ body {
 
 .chat-mode-build .chat-user {
 	border-left-color: var(--color-mode-build);
+}
+
+.chat-mode-code .chat-user {
+	border-left-color: var(--color-mode-code);
 }
 
 .chat-prose {

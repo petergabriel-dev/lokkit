@@ -25,6 +25,8 @@ const api = {
 	/** Sends the fixed Switch to Plan message into the running Discuss session. */
 	switchToPlan: (id: string): Promise<SessionResult> => ipcRenderer.invoke("session:switch-to-plan", { id }),
 	/** Continues the conversation with the other agent, or in Code mode, in a fresh session that starts from a record of it (M8b). */
+	/** Opens the Switch… button's native menu for a session's agent and mode (M8b); a choice comes back as a menu command. */
+	showSwitchMenu: (cli: "claude" | "codex", mode: "discuss" | "plan" | "code"): void => ipcRenderer.send("menu:switch", { cli, mode }),
 	switchSession: (id: string, target: { cli: "claude" | "codex" } | { mode: "code" }): Promise<SessionResult> =>
 		ipcRenderer.invoke("session:switch", "cli" in target ? { id, cli: target.cli } : { id, mode: "code" }),
 	/** Changes the session's model and effort from its next turn, to ones in the list its agent reported (M8b). */

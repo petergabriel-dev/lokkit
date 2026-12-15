@@ -523,6 +523,8 @@ export type MenuCommand =
 	| { type: "open-project" }
 	| { type: "new-session"; cli: Cli; mode: Mode }
 	| { type: "switch-to-plan" }
+	/** M8b: the Switch… menu's and the Session menu's targets: the other agent, or Code. The server decides. */
+	| { type: "switch"; cli?: Cli; mode?: "code" }
 	| { type: "stop" }
 	| { type: "close-session" }
 	| { type: "next-session" }
@@ -537,7 +539,8 @@ export type MenuCommand =
 
 /** A window's project state, sent on request and pushed after every change. `error` when it can't be read. */
 export interface ProjectStateView {
-	threads: ThreadRecord[];
+	/** `logged`: no agent session id, but a conversation log, so the thread resumes from it (M8b). */
+	threads: (ThreadRecord & { logged?: true })[];
 	plans: PlanRecord[];
 	notes: NoteRecord[];
 	builds: BuildView[];
@@ -1411,6 +1414,26 @@ export function parseSetModel(value: unknown): { id: string; model: string; effo
 	if (!r || !isSessionId(r.id) || !str(r.model) || !MODEL_ID.test(r.model)) return null;
 	if (r.effort !== undefined && !(str(r.effort) && EFFORT.test(r.effort))) return null;
 	return { id: r.id, model: r.model, ...(r.effort !== undefined ? { effort: r.effort as string } : {}) };
+}
+
+/**
+ * The Switch… menu for a session (M8b): its valid targets, "Code" from Discuss and Plan and the other
+ * agent from Discuss, Plan and Code, each with the command it sends. Only labels; the server decides again.
+ */
+export function switchMenuItems(cli: Cli, mode: Mode): { label: string; command: MenuCommand }[] {
+	if (mode === "build") return [];
+	const other: Cli = cli === "claude" ? "codex" : "claude";
+	return [
+		...(mode === "discuss" || mode === "plan" ? [{ label: "Code", command: { type: "switch", mode: "code" } as MenuCommand }] : []),
+		{ label: CLI_NAMES[other], command: { type: "switch", cli: other } },
+	];
+}
+
+/** `menu:switch`: `{ cli, mode }`, the session's own agent and mode, which pick the menu's items. */
+export function parseSwitchMenu(value: unknown): { cli: Cli; mode: StartMode } | null {
+	const r = record(value, ["cli", "mode"]);
+	if (!r || !CLIS.includes(r.cli as Cli) || !START_MODES.includes(r.mode as StartMode)) return null;
+	return { cli: r.cli as Cli, mode: r.mode as StartMode };
 }
 
 /** Where a switch goes (M8b): the other agent, or Code mode with the same agent. */

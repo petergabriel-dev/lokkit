@@ -9,7 +9,7 @@ import inspector from "node:inspector";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-	checkProject, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, refused, REFUSED, WINDOW_METHODS, windowOptions,
+	checkProject, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseSwitchMenu, refused, REFUSED, switchMenuItems, WINDOW_METHODS, windowOptions,
 	type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type StartMode as Mode, type WindowMethod,
 } from "./policy.ts";
 import { Notifier } from "./notify.ts";
@@ -32,6 +32,9 @@ const NEW_SESSION_ITEMS: readonly { label: string; cli: Cli; mode: Mode; acceler
 	{ label: "Claude Code · Plan", cli: "claude", mode: "plan" },
 	{ label: "Codex · Discuss", cli: "codex", mode: "discuss", accelerator: "Shift+CmdOrCtrl+T" },
 	{ label: "Codex · Plan", cli: "codex", mode: "plan" },
+	// M8b: Code, with no shortcut.
+	{ label: "Claude Code · Code", cli: "claude", mode: "code" },
+	{ label: "Codex · Code", cli: "codex", mode: "code" },
 ];
 
 interface WindowState {
@@ -263,6 +266,10 @@ function setAppMenu(): void {
 			label: "Session",
 			submenu: [
 				{ label: "Switch to Plan", accelerator: "Shift+CmdOrCtrl+P", click: toFocused({ type: "switch-to-plan" }) },
+				// M8b: no shortcut; each does nothing where it doesn't apply, and the server decides.
+				{ label: "Switch to Code", click: toFocused({ type: "switch", mode: "code" }) },
+				{ label: "Switch to Claude Code", click: toFocused({ type: "switch", cli: "claude" }) },
+				{ label: "Switch to Codex", click: toFocused({ type: "switch", cli: "codex" }) },
 				// Stops the agent's current turn; the session carries on (Composer spec).
 				{ label: "Stop", accelerator: "CmdOrCtrl+.", click: toFocused({ type: "stop" }) },
 				// ⌘W closes the active session, as tabs do in Terminal; Ctrl-F2 doesn't reach the menu bar in Lokkit (live check AP7).
@@ -363,6 +370,17 @@ function registerIpc(): void {
 		if (method === "session:stop") ipcMain.on(method, (event, payload: unknown) => void forward(method, event, payload));
 		else ipcMain.handle(method, (event, payload: unknown) => forward(method, event, payload));
 	}
+
+	// M8b: the Switch… button's native menu. The payload picks the labels only; a choice is a menu command,
+	// which the window sends as session:switch, and the server decides whether it may.
+	ipcMain.on("menu:switch", (event, payload: unknown) => {
+		const state = senderWindow(event);
+		const session = parseSwitchMenu(payload);
+		if (!state || !session) return;
+		const items = switchMenuItems(session.cli, session.mode);
+		if (!items.length) return;
+		Menu.buildFromTemplate(items.map(({ label, command }) => ({ label, click: () => send(state.id, "menu:command", command) }))).popup({ window: state.win });
+	});
 
 	ipcMain.on("menu:new-session", (event) => {
 		const state = senderWindow(event);

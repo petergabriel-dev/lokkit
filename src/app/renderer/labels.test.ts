@@ -102,3 +102,9 @@ test("a review's summary says how it merges, the index Lokkit rebuilds and any s
 		"main ← lokkit/b-1 · 1 commit · main has moved: Lokkit will make a merge commit · Lokkit will rebuild the decisions index · ADR-0019 would be used by two decision records: renumber one afterwards");
 	assert.equal(reviewSummary({ ...review, merge: { refused: "It conflicts with main." } }), "main ← lokkit/b-1 · 3 commits · Can't merge yet");
 });
+
+test("M8b T13: a Code thread is named and labelled as the other modes, with its current agent", () => {
+	assert.equal(threadLabel({ cli: "codex", mode: "code", lastActiveAt: AFTERNOON }), `Codex · Code · ${when(AFTERNOON)}`);
+	assert.equal(threadLabel({ cli: "claude", mode: "code", title: "Rename helper", lastActiveAt: AFTERNOON }), "Rename helper");
+	assert.equal(planThreadName({ cli: "claude", mode: "code" }), "Claude Code · Code");
+});

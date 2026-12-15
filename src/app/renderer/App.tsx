@@ -65,7 +65,8 @@ function threadRows(sessions: SessionView[], state: ProjectStateView, started: M
 		planCount: id ? state.plans.filter((p) => p.thread === id && p.status !== "cleared").length : 0,
 		noteCount: id ? state.notes.filter((n) => n.thread === id).length : 0,
 	});
-	const resumable = (t: ProjectStateView["threads"][number]) => (t.cli === "claude" ? t.claudeSessionId : t.codexThreadId) !== undefined;
+	// A thread with no agent session id resumes from its log (M8b).
+	const resumable = (t: ProjectStateView["threads"][number]) => (t.cli === "claude" ? t.claudeSessionId : t.codexThreadId) !== undefined || t.logged === true;
 	// A Build thread's row shows its Build's progress and state.
 	const build = (id: string | null) => {
 		const found = id ? state.builds.find((b) => b.thread === id) : undefined;
@@ -320,6 +321,43 @@ export function App() {
 		} finally {
 			switching.current.delete(key);
 		}
+	}
+
+	/**
+	 * Continues the session's conversation with the other agent, or in Code (M8b): a fresh session in
+	 * the same tab and thread. The server checks it again; a refusal shows in the header and the session carries on.
+	 */
+	async function switchSession(key: string, target: { cli: Cli } | { mode: "code" }) {
+		const session = current.current.sessions.find((s) => s.key === key);
+		if (!session?.id || session.mode === "build" || session.status !== "idle") return;
+		// Where it doesn't apply, the Session menu's item does nothing.
+		if ("cli" in target ? target.cli === session.cli : session.mode === "code") return;
+		if (switching.current.has(key)) return;
+		switching.current.add(key);
+		const id = session.id;
+		const to = "cli" in target ? CLI_LABELS[target.cli] : "Code";
+		// Another agent reports its own models; until it does, the selects wait.
+		if ("cli" in target) reported.current.delete(id);
+		patch(key, { status: "switching", switchingTo: to, error: undefined, notice: undefined, ...("cli" in target ? { models: undefined } : {}) });
+		try {
+			const result = await window.lokkit.switchSession(id, target);
+			patch(key, result.ok
+				? {
+					cli: result.session.cli, mode: result.session.mode, status: runningStatus(id), switchingTo: undefined, version: result.session.version,
+					expectedVersion: result.session.expectedVersion, model: result.session.model, effort: result.session.effort, models: reported.current.get(id),
+				}
+				: result.running ? { status: runningStatus(id), switchingTo: undefined, notice: result.error, noticeAt: Date.now() }
+				: { status: "exited", switchingTo: undefined, exitCode: undefined, error: result.error });
+		} finally {
+			switching.current.delete(key);
+		}
+	}
+
+	/** The Switch… button: main shows the native menu of this session's valid targets. */
+	function showSwitchMenu(key: string) {
+		const session = current.current.sessions.find((s) => s.key === key);
+		if (!session?.id || session.mode === "build" || session.status !== "idle") return;
+		window.lokkit.showSwitchMenu(session.cli, session.mode);
 	}
 
 	async function closeSession(key: string) {
@@ -664,6 +702,7 @@ export function App() {
 			case "open-project": return void openProject();
 			case "new-session": return void startSession(command.cli, command.mode);
 			case "switch-to-plan": return void (active && switchToPlan(active));
+			case "switch": return void (active && switchSession(active, command.cli ? { cli: command.cli } : { mode: "code" }));
 			case "stop": {
 				const session = current.current.sessions.find((s) => s.key === active);
 				return void (session?.id && isRunning(session.status) && window.lokkit.stop(session.id));
@@ -785,7 +824,7 @@ export function App() {
 							sendError={session.id ? sendErrors[session.id] : undefined}
 							onSend={(id, text) => void sendMessage(id, text)} onStop={(id) => window.lokkit.stop(id)}
 							onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
-							onSwitchToPlan={(key) => void switchToPlan(key)} onSetModel={(key, model, effort) => void setModel(key, model, effort)}
+							onSwitchToPlan={(key) => void switchToPlan(key)} onSwitchMenu={showSwitchMenu} onSetModel={(key, model, effort) => void setModel(key, model, effort)}
 							build={build} onStopBuild={(key) => void closeSession(key)} onReview={(id) => void loadReview(id)}
 							login={logins[session.cli]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
 							{...(build ? planActions(build) : {})} />

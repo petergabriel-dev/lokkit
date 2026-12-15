@@ -300,3 +300,69 @@ test("M8b T8: beside Approve Build, Build model and Build effort selects from th
 	assert.ok(app.includes("const result = await window.lokkit.approveBuild(planId, model, effort);"));
 	assert.match(rule(".plan-choice"), /flex-wrap: wrap;/);
 });
+
+test("M8b T13: Switch… is last in the header: with Switch to Plan in Discuss, alone in Plan and Code, and absent in a Build; Code draws as the other modes", async () => {
+	const { render } = await import("./render.ts");
+	const { SessionPanel } = await import("./SessionPanel.tsx");
+	const noop = () => {};
+	const base = { key: "s1", id: "11111111-1111-4111-8111-111111111111", cli: "claude" as const, status: "idle" as const, models: [] };
+	const props = (session: object, extra: object = {}) => ({ session: { ...base, mode: "discuss" as const, ...session }, label: "x", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop,
+		onSwitchToPlan: noop, onSwitchMenu: noop, onSetModel: noop, onSignIn: noop, onCheckSignIn: noop, ...extra });
+	const SWITCH = '<button type="button" class="button button-small" aria-haspopup="menu" aria-busy="false">Switch…</button>';
+
+	const discuss = render(SessionPanel, props({}));
+	assert.ok(discuss.includes(">Switch to Plan</button>") && discuss.includes(SWITCH));
+	assert.ok(discuss.indexOf("Switch to Plan") < discuss.indexOf("Switch…"), "Switch… is last");
+	assert.ok(discuss.indexOf(SWITCH) + SWITCH.length === discuss.indexOf("</span></div>"), "last in the button group");
+	for (const mode of ["plan", "code"] as const) {
+		const html = render(SessionPanel, props({ mode }));
+		assert.ok(html.includes(SWITCH) && !html.includes("Switch to Plan"), mode);
+	}
+	const code = render(SessionPanel, props({ mode: "code" }));
+	assert.match(code, /<main class="panel" data-mode="code"/);
+	assert.match(code, /<span class="mode-word">Code<\/span><\/span><span class="panel-limits"> · full access: changes your checkout; you commit<\/span>/);
+	assert.match(code, /chat-transcript chat-mode-code/);
+	// Disabled unless idle; while switching it reads Switching… with aria-busy, and the status names the target.
+	for (const status of ["starting", "working", "waiting"] as const) assert.match(render(SessionPanel, props({ status })), /aria-haspopup="menu" disabled="" aria-busy="false">Switch…/, status);
+	const switching = render(SessionPanel, props({ status: "switching", switchingTo: "Codex" }));
+	assert.match(switching, /aria-haspopup="menu" disabled="" aria-busy="true">Switching…<\/button>/);
+	assert.match(switching, /<span class="panel-status" aria-live="polite"> · switching to Codex…<\/span>/);
+	assert.match(switching, />Switch to Plan<\/button>/, "Switch to Plan isn't the one switching");
+	// A refusal shows in the header status, and the session carries on.
+	assert.ok(app.includes(": result.running ? { status: runningStatus(id), switchingTo: undefined, notice: result.error, noticeAt: Date.now() }"));
+	// A Build has neither; nor has an ended or failed session.
+	const build = { id: "b-0123456789ab", status: "active", done: 0, total: 2, ready: false };
+	assert.doesNotMatch(render(SessionPanel, props({ mode: "build" }, { build })), /Switch/);
+	for (const status of ["exited", "error"] as const) assert.doesNotMatch(render(SessionPanel, props({ status })), /Switch…/);
+
+	// The wiring: the button asks main for the native menu; a choice comes back as a menu command and goes to switchSession.
+	assert.ok(app.includes("window.lokkit.showSwitchMenu(session.cli, session.mode);"));
+	assert.ok(app.includes('case "switch": return void (active && switchSession(active, command.cli ? { cli: command.cli } : { mode: "code" }));'));
+	assert.ok(app.includes("const result = await window.lokkit.switchSession(id, target);"));
+	assert.ok(app.includes('if ("cli" in target ? target.cli === session.cli : session.mode === "code") return;'), "does nothing where it doesn't apply");
+	assert.ok(app.includes("|| t.logged === true;"), "a thread with a log and no session id is resumable");
+	for (const selector of ['.panel[data-mode="code"]', '.thread-item[data-mode="code"]']) {
+		assert.match(rule(selector), /--mode-color: var\(--color-mode-code\);\s*--mode-tint: var\(--color-mode-code-tint\);/, selector);
+	}
+	assert.match(rule(".chat-mode-code .chat-user"), /border-left-color: var\(--color-mode-code\);/);
+	// A Code row in the thread list: the row's mode attribute picks the colours, and its chip says Code.
+	const { ThreadList } = await import("./ThreadList.tsx");
+	const list = render(ThreadList, { threads: [{ id: "t1", cli: "codex", mode: "code", lastActiveAt: "2026-12-15T00:00:00.000Z", resumable: true, planCount: 0, noteCount: 0, live: "idle" }], onSelect: noop, onClose: noop, onRename: noop, onNew: noop });
+	assert.match(list, /data-mode="code"/);
+	assert.match(list, /<span class="mode-word">Code<\/span>/);
+});
+
+test("M8b T13: the menus: File → New Session offers Code for each agent with no shortcut; the Session menu and the Switch… menu name the targets", async () => {
+	const main = read("../main/main.ts");
+	assert.ok(main.includes('{ label: "Claude Code · Code", cli: "claude", mode: "code" },') && main.includes('{ label: "Codex · Code", cli: "codex", mode: "code" },'));
+	for (const item of ['{ label: "Switch to Code", click: toFocused({ type: "switch", mode: "code" }) },', '{ label: "Switch to Claude Code", click: toFocused({ type: "switch", cli: "claude" }) },', '{ label: "Switch to Codex", click: toFocused({ type: "switch", cli: "codex" }) },']) {
+		assert.ok(main.includes(item), item);
+	}
+	assert.ok(main.includes('ipcMain.on("menu:switch", (event, payload: unknown) => {') && main.includes("const session = parseSwitchMenu(payload);"));
+	const { switchMenuItems, parseSwitchMenu } = await import("../main/policy.ts");
+	const labels = (cli: "claude" | "codex", mode: "discuss" | "plan" | "code" | "build") => switchMenuItems(cli, mode).map((i) => i.label);
+	assert.deepEqual([labels("claude", "discuss"), labels("codex", "plan"), labels("claude", "code"), labels("codex", "build")], [["Code", "Codex"], ["Code", "Claude Code"], ["Codex"], []]);
+	assert.deepEqual(switchMenuItems("claude", "plan").map((i) => i.command), [{ type: "switch", mode: "code" }, { type: "switch", cli: "codex" }]);
+	assert.deepEqual(parseSwitchMenu({ cli: "codex", mode: "code" }), { cli: "codex", mode: "code" });
+	for (const bad of [{ cli: "codex", mode: "build" }, { cli: "x", mode: "plan" }, { cli: "codex", mode: "plan", label: "Delete" }, null]) assert.equal(parseSwitchMenu(bad), null, JSON.stringify(bad));
+});

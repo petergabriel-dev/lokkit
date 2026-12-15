@@ -1,0 +1,136 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e2]:
+    - generic [ref=e3]: Code, idle
+    - main "x" [ref=e4]:
+      - generic [ref=e5]:
+        - generic [ref=e6]:
+          - generic [ref=e7]: Claude Code 2.1.346 · Code
+          - generic [ref=e8]: "· full access: changes your checkout; you commit"
+        - generic [ref=e9]:
+          - generic [ref=e10]:
+            - generic [ref=e11]: Model
+            - combobox "Model" [ref=e12]:
+              - option "Opus 5.5" [selected]
+          - generic [ref=e13]:
+            - generic [ref=e14]: Effort
+            - combobox "Effort" [ref=e15]:
+              - option "low"
+              - option "high" [selected]
+          - button "Switch…" [ref=e16]
+      - region "Conversation" [ref=e17]:
+        - generic [ref=e18]: Rename the helper to formatWhen.
+        - paragraph [ref=e19]: Switched to Code. The agent starts again from a record of this conversation, and now changes the project's files.
+        - paragraph [ref=e22]: Renamed it in labels.ts and its two callers.
+      - status [ref=e23]
+      - generic [ref=e25]:
+        - textbox "Message to Claude Code" [ref=e26]:
+          - /placeholder: Message Claude Code…
+        - button "Send" [disabled] [ref=e28]
+  - generic [ref=e29]:
+    - generic [ref=e30]: "Discuss, idle: Switch to Plan and Switch…"
+    - main "x" [ref=e31]:
+      - generic [ref=e32]:
+        - generic [ref=e33]:
+          - generic [ref=e34]: Claude Code 2.1.346 · Discuss
+          - generic [ref=e35]: "· full access: told not to change the project"
+        - generic [ref=e36]:
+          - generic [ref=e37]:
+            - generic [ref=e38]: Model
+            - combobox "Model" [ref=e39]:
+              - option "Opus 5.5" [selected]
+          - generic [ref=e40]:
+            - generic [ref=e41]: Effort
+            - combobox "Effort" [ref=e42]:
+              - option "low"
+              - option "high" [selected]
+          - button "Switch to Plan" [ref=e43]
+          - button "Switch…" [ref=e44]
+      - region "Conversation" [ref=e45]:
+        - generic [ref=e46]: Rename the helper to formatWhen.
+        - paragraph [ref=e47]: Switched to Code. The agent starts again from a record of this conversation, and now changes the project's files.
+        - paragraph [ref=e50]: Renamed it in labels.ts and its two callers.
+      - status [ref=e51]
+      - generic [ref=e53]:
+        - textbox "Message to Claude Code" [ref=e54]:
+          - /placeholder: Message Claude Code…
+        - button "Send" [disabled] [ref=e56]
+  - generic [ref=e57]:
+    - generic [ref=e58]: Plan, switching to Codex
+    - main "x" [ref=e59]:
+      - generic [ref=e60]:
+        - generic [ref=e61]:
+          - generic [ref=e62]: Claude Code 2.1.346 · Plan
+          - generic [ref=e63]: "· full access: told not to change the project"
+        - generic [ref=e64]:
+          - generic [ref=e65]: · switching to Codex…
+          - generic [ref=e66]:
+            - generic [ref=e67]: Model
+            - combobox "Model" [disabled] [ref=e68]:
+              - option "Opus 5.5" [selected]
+          - generic [ref=e69]:
+            - generic [ref=e70]: Effort
+            - combobox "Effort" [disabled] [ref=e71]:
+              - option "low"
+              - option "high" [selected]
+          - button "Switching…" [disabled] [ref=e72]
+      - region "Conversation" [ref=e73]:
+        - paragraph [ref=e74]: starting…
+        - generic [ref=e75]: Rename the helper to formatWhen.
+        - paragraph [ref=e76]: Switched to Code. The agent starts again from a record of this conversation, and now changes the project's files.
+        - paragraph [ref=e79]: Renamed it in labels.ts and its two callers.
+      - status [ref=e80]
+      - generic [ref=e82]:
+        - textbox "Message to Claude Code" [disabled] [ref=e83]:
+          - /placeholder: Message Claude Code…
+        - button "Send" [disabled] [ref=e85]
+  - generic [ref=e86]:
+    - generic [ref=e87]: Code, 320px centre
+    - main "x" [ref=e88]:
+      - generic [ref=e89]:
+        - generic [ref=e90]:
+          - generic [ref=e91]: Claude Code 2.1.346 · Code
+          - generic [ref=e92]: "· full access: changes your checkout; you commit"
+        - generic [ref=e93]:
+          - generic [ref=e94]:
+            - generic [ref=e95]: Model
+            - combobox "Model" [ref=e96]:
+              - option "Opus 5.5" [selected]
+          - generic [ref=e97]:
+            - generic [ref=e98]: Effort
+            - combobox "Effort" [ref=e99]:
+              - option "low"
+              - option "high" [selected]
+          - button "Switch…" [ref=e100]
+      - region "Conversation" [ref=e101]:
+        - generic [ref=e102]: Rename the helper to formatWhen.
+        - paragraph [ref=e103]: Switched to Code. The agent starts again from a record of this conversation, and now changes the project's files.
+        - paragraph [ref=e106]: Renamed it in labels.ts and its two callers.
+      - status [ref=e107]
+      - generic [ref=e109]:
+        - textbox "Message to Claude Code" [ref=e110]:
+          - /placeholder: Message Claude Code…
+        - button "Send" [disabled] [ref=e112]
+  - navigation "Threads" [ref=e114]:
+    - button "New thread" [ref=e115]: + New thread
+    - list [ref=e116]:
+      - listitem [ref=e117]:
+        - button "Claude Code · Code · Dec 15, 6:00 PM" [ref=e118]:
+          - generic [ref=e119]:
+            - generic [ref=e120]: Claude Code
+            - generic [ref=e121]: · Code
+            - generic: · Dec 15, 6:00 PM
+        - button "Close Claude Code · Code · Dec 15, 6:00 PM" [ref=e122]:
+          - generic [aria-hidden] [ref=e123]: ×
+      - listitem [ref=e124]:
+        - button "Codex · Plan · Dec 15, 5:00 PM · ended 1 plan" [ref=e125]:
+          - generic [ref=e126]:
+            - generic [ref=e127]: Codex
+            - generic [ref=e128]: · Plan
+            - generic [ref=e129]: · Dec 15, 5:00 PM · ended
+          - generic [ref=e130]: 1 plan
+      - listitem [ref=e131]:
+        - button "Fix the date label · Code · ended" [ref=e132]:
+          - generic [ref=e133]:
+            - generic [ref=e134]: Fix the date label
+            - generic [ref=e135]: · Code
+            - generic [ref=e136]: · ended
