@@ -5,6 +5,7 @@
 import { check as docsCheck } from "../../docs/docs.ts";
 import { TOOL_NAMES } from "../../mcp/tools.ts";
 import type { Builds } from "./builds.ts";
+import { conversationRows, type ConversationRow } from "./handoff.ts";
 import { checkPlan, diffPlans, type PlanTask } from "./plans.ts";
 import type { Mode } from "./policy.ts";
 import { MAX_NEEDS_USER, MAX_PLAN_CHANGE_PROPOSAL, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, StoreError, type BuildRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker } from "./store.ts";
@@ -33,6 +34,10 @@ export interface ToolResult {
 const STATUSES: readonly string[] = ["draft", "active", "completed", "cleared", "all"];
 const PLAN_ID = /^p-[0-9a-f]{12}$/;
 const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** read_conversation's index stops at this many UTF-8 bytes; a row's text comes this many characters at a time. */
+export const CONVERSATION_INDEX_BYTES = 32 * 1024;
+export const CONVERSATION_PAGE_CHARS = 4000;
+const PREVIEW_CHARS = 80;
 
 class ArgumentError extends Error {}
 
@@ -217,6 +222,38 @@ export const handlers: Readonly<Record<string, Handler>> = {
 			"Lokkit passes your proposal to the planner thread that wrote this plan. The planner writes a revision and the user decides. Stop and wait: task_done and changes_done are refused until then. When the user approves or dismisses it, Lokkit restarts this session itself: never ask the user to resume it.");
 	},
 
+	// The calling session's own conversation, from the thread Lokkit launched it for: no argument names another.
+	read_conversation(store, { id, project }, raw) {
+		const args = parse(raw, [], ["row", "offset"]);
+		const rows = conversationRows(store.readConversation(project, id));
+		if (args.row === undefined) {
+			if (args.offset !== undefined) throw new ArgumentError("offset goes with row.");
+			const index: { n: number; kind: ConversationRow["kind"]; preview: string }[] = [];
+			// The answer is pretty-printed: each entry is counted as printed, with room kept for the rest.
+			let used = 256;
+			for (let i = rows.length - 1; i >= 0; i--) {
+				const row = rows[i]!;
+				const entry = { n: row.n, kind: row.kind, preview: preview(row.text) };
+				const size = Buffer.byteLength(JSON.stringify(entry, null, 2), "utf8") + 24;
+				if (used + size > CONVERSATION_INDEX_BYTES) break;
+				index.push(entry);
+				used += size;
+			}
+			return ok({ rows: rows.length, index, ...(index.length < rows.length ? { more: `The ${rows.length - index.length} oldest rows aren't listed; read any of them by number.` } : {}) });
+		}
+		if (!Number.isSafeInteger(args.row) || (args.row as number) < 1) throw new ArgumentError("row must be a whole number from 1.");
+		if (args.offset !== undefined && (!Number.isSafeInteger(args.offset) || (args.offset as number) < 0)) throw new ArgumentError("offset must be a whole number from 0.");
+		const row = rows[(args.row as number) - 1];
+		if (!row) throw new ArgumentError(rows.length ? `There's no row ${args.row}: this conversation has rows 1 to ${rows.length}.` : "This conversation has no rows yet.");
+		const text = fullText(row);
+		const offset = (args.offset as number | undefined) ?? 0;
+		if (offset > text.length) throw new ArgumentError(`offset must be at most ${text.length}, the length of row ${row.n}.`);
+		let end = Math.min(text.length, offset + CONVERSATION_PAGE_CHARS);
+		// Never half a surrogate pair: the next page starts with the whole character.
+		if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1]!)) end--;
+		return ok({ n: row.n, kind: row.kind, length: text.length, offset, ...(end < text.length ? { next: end } : {}) }, text.slice(offset, end));
+	},
+
 };
 
 /**
@@ -281,6 +318,17 @@ function planId(value: unknown, name: string): string {
 function summary(plan: PlanRecord, thread: string, threads: readonly ThreadRecord[]): PlanRecord & { own: boolean; cli?: ThreadRecord["cli"]; mode?: ThreadRecord["mode"] } {
 	const owner = threads.find((t) => t.id === plan.thread);
 	return { ...plan, own: plan.thread === thread, ...(owner ? { cli: owner.cli, mode: owner.mode } : {}) };
+}
+
+/** A row's first characters, on one line. */
+function preview(text: string): string {
+	const line = text.replace(/\s+/g, " ").trim();
+	return line.length <= PREVIEW_CHARS ? line : `${line.slice(0, PREVIEW_CHARS).replace(/[\uD800-\uDBFF]$/, "")}…`;
+}
+
+/** A row's whole text: a tool row with its output and diff. */
+function fullText(row: ConversationRow): string {
+	return [row.text, ...(row.detail !== undefined ? [`output:\n${row.detail}`] : []), ...(row.diff !== undefined ? [`diff:\n${row.diff}`] : [])].join("\n\n");
 }
 
 function briefTasks(tasks: PlanTask[]): { id: string; title: string }[] {

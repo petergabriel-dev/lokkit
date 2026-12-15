@@ -37,10 +37,10 @@ const error = (result: ToolResult) => {
 	return result.content[0]!.text;
 };
 
-test("invariant 1: agents get exactly these sixteen tools, each with a handler, and none that approves, merges, discards, switches or commits", () => {
+test("invariant 1: agents get exactly these seventeen tools, each with a handler, and none that approves, merges, discards, switches or commits", () => {
 	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "changes_done", "check_plan", "clear_plan", "diff_plans", "docs_check", "get_build", "get_notes", "get_plan", "list_plans",
-		"needs_user", "propose_plan_change", "request_build", "restore_plan", "save_plan", "task_done"]);
-	assert.equal(TOOL_NAMES.length, 16);
+		"needs_user", "propose_plan_change", "read_conversation", "request_build", "restore_plan", "save_plan", "task_done"]);
+	assert.equal(TOOL_NAMES.length, 17);
 	assert.deepEqual(Object.keys(handlers).sort(), [...TOOL_NAMES].sort());
 	for (const tool of TOOLS) {
 		assert.doesNotMatch(tool.name, /approve|start|merge|discard|tick|commit|activ|complet|limit|setup|review|switch|dismiss|deliver/);
@@ -412,4 +412,64 @@ test("propose_plan_change: refused outside a Build and while one waits; the plan
 	// A later save from the planner without basedOn revises its draft, the revision, so it's checked too (F3); another thread's isn't.
 	assert.match(error(await asPlanner("save_plan", { text: plan("unrelated") })), /can't replace Build/);
 	assert.equal(json(await call("save_plan", { text: plan("unrelated") }, other)).revisionFor, undefined);
+});
+
+test("M8b: read_conversation reads the calling session's own log: an index newest first, a row by pages, and refusals as error results", async (t) => {
+	const { store, project, call } = setup(t);
+	assert.deepEqual(json(await call(A, "read_conversation")), { rows: 0, index: [] });
+	const long = `${"a".repeat(3999)}🙂${"b".repeat(5000)}`;
+	store.appendConversation(project, A, { type: "user", id: "L-user-1", text: "First ask,\n  on two lines" });
+	store.appendConversation(project, A, { type: "text", id: "t1", text: long });
+	store.appendConversation(project, A, { type: "tool", id: "x1", name: "Bash", summary: "npm test", state: "ok", detail: "438 pass" });
+	store.appendConversation(project, B, { type: "user", id: "L-user-1", text: "B's secret" });
+
+	const index = json(await call(A, "read_conversation", {}));
+	assert.equal(index.rows, 3);
+	assert.deepEqual(index.index.map((r: { n: number; kind: string }) => [r.n, r.kind]), [[3, "tool"], [2, "agent"], [1, "user"]]);
+	assert.equal(index.index[2].preview, "First ask, on two lines");
+	assert.equal(index.index[1].preview, `${"a".repeat(80)}…`);
+	assert.equal(index.index[0].preview, "Bash: npm test (ok)");
+
+	// A row in pages of 4,000 characters, never splitting a character, to the end.
+	const page = async (args: object) => {
+		const result = await call(A, "read_conversation", args);
+		return { meta: json(result), text: result.content[1]!.text };
+	};
+	const first = await page({ row: 2 });
+	assert.deepEqual(first.meta, { n: 2, kind: "agent", length: long.length, offset: 0, next: 3999 });
+	assert.equal(first.text, "a".repeat(3999));
+	let offset = first.meta.next as number;
+	let read = first.text;
+	for (;;) {
+		const next = await page({ row: 2, offset });
+		read += next.text;
+		if (next.meta.next === undefined) break;
+		offset = next.meta.next;
+	}
+	assert.equal(read, long);
+	assert.equal((await page({ row: 3 })).text, "Bash: npm test (ok)\n\noutput:\n438 pass");
+
+	for (const [args, message] of [
+		[{ row: 4 }, /no row 4: this conversation has rows 1 to 3/],
+		[{ row: 0 }, /row must be a whole number from 1/],
+		[{ row: 1.5 }, /row must be a whole number from 1/],
+		[{ row: "1" }, /row must be a whole number from 1/],
+		[{ row: 1, offset: -1 }, /offset must be a whole number from 0/],
+		[{ row: 1, offset: 10_000 }, /offset must be at most/],
+		[{ offset: 2 }, /offset goes with row/],
+		[{ row: 1, thread: B }, /Unknown argument: thread/],
+	] as const) assert.match(error(await call(A, "read_conversation", args)), message, JSON.stringify(args));
+	// B's log is B's: A never sees it, and B sees only its own.
+	assert.doesNotMatch(JSON.stringify(index), /secret/);
+	assert.deepEqual(json(await call(B, "read_conversation")).index.map((r: { preview: string }) => r.preview), ["B's secret"]);
+});
+
+test("M8b: read_conversation's index stops at 32 KiB, and says how many older rows it left out", async (t) => {
+	const { store, project, call } = setup(t);
+	for (let i = 0; i < 600; i++) store.appendConversation(project, A, { type: "user", id: `L-user-${i}`, text: `${i} ${"w".repeat(200)}` });
+	const result = await call(A, "read_conversation");
+	const index = json(result);
+	assert.ok(Buffer.byteLength(result.content[0]!.text, "utf8") <= 32 * 1024);
+	assert.ok(index.index.length < 600 && index.index[0].n === 600);
+	assert.equal(index.more, `The ${600 - index.index.length} oldest rows aren't listed; read any of them by number.`);
 });
