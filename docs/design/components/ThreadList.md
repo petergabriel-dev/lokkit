@@ -143,3 +143,20 @@ A Build row's progress and state move to their own line, so nothing on it is cut
 - **Motion:** none; `prefers-reduced-motion` not applicable.
 - **Accessibility:** unchanged: a `nav` list of buttons with roving `tabIndex`, F2, F6 and `aria-current`. The row's accessible name and its `title` text are the same words as before (only their layout changes). The state stays words. The close button stays 24×24 px.
 - **Verification viewports:** 900×600 and 1200×800, dark and light, plus the defaults 375, 768 and 1280 px wide.
+
+## M8b: Code rows and a conversation's agent
+
+Code, the fourth mode, in the thread list. Frozen in the M8b plan (`m8b-conversations`), task T1 (2026-12-15), for T13. No other change.
+
+- **File path:** `src/app/renderer/ThreadList.tsx`, `src/app/renderer/labels.ts`, rules in `app.css`.
+- **Base component:** reuse ThreadList's row.
+- **Design delta:** not a redesign. A Code row is drawn as a Discuss or Plan row: its chip reads "Code" in `--color-mode-code` on `--color-mode-code-tint`, and when selected its 2 px left rule is `--color-mode-code`.
+- **Agent name:** an untitled row names the conversation's current agent. After a switch the row names the new agent; the thread id stays the same.
+- **Props/types:** `ThreadRow.mode` adds `"code"`.
+- **Variants:** live Code row and past Code row; the other rows are unchanged.
+- **States:** as the [M5 redesign](#m5-redesign-signal-frozen-in-plan-b): default, hover, focus-visible, active (selected), with disabled, loading, empty and error unchanged.
+- **Tokens:** `--color-mode-code`, `--color-mode-code-tint`, and the tokens already used.
+- **Layout per breakpoint:** unchanged: a fixed `--size-sidebar` column.
+- **Motion:** none.
+- **Accessibility:** unchanged; the chip is text, so the mode is never colour-only.
+- **Verification viewports:** 900×600 and 1200×800, light and dark.

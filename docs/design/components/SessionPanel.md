@@ -232,3 +232,55 @@ The panel's error state when the agent's CLI reports it isn't signed in. Frozen 
 - **Motion:** none.
 - **Accessibility:** native buttons; the result is announced through the existing status.
 - **Verification viewports:** 900×600 and 1280×800, light and dark.
+
+## M8b: SessionPicker, Switch… and Code mode
+
+The model and effort selects, the Switch… button and Code, the fourth mode, in the session header. Frozen in the M8b plan (`m8b-conversations`), task T1 (2026-12-15): SessionPicker for T6, Switch… and Code for T13. The sections above stay as history; where they disagree, this one wins.
+
+### SessionPicker
+
+- **File path:** `src/app/renderer/SessionPanel.tsx` (adds the `SessionPicker` export), rules in `app.css`.
+- **Base component:** new, built from native `select` elements styled as the existing small controls (`.button`'s height, border and radius).
+- **Design delta:** not a redesign; existing tokens.
+- **Props/types:** `{ models: { id: string; label: string; efforts: string[] }[]; model?: string; effort?: string; disabled: boolean; reason?: string; onChange(model: string, effort: string | undefined): void }`.
+- **Variants:**
+  - **With effort levels:** a Model select and an Effort select.
+  - **Without effort levels** (the chosen model lists none): the Effort select is hidden.
+  - **Build session:** no selects. The Build's model and effort show as header text ("· <model label> · <effort>"), or nothing when the Build uses the agent's default.
+- **States:**
+  - **Default:** the saved model and effort selected.
+  - **Hover, focus-visible and active:** as the existing small controls; focus-visible is the 2 px `--color-focus` ring with a 2 px offset.
+  - **Disabled:** while the session is starting, working, waiting for an answer or switching. `reason` is the select's `title` ("Wait for the turn to end.").
+  - **Loading:** one disabled option, "Models…", until the session reports its list.
+  - **Empty:** the list has no models: one option, "Agent default", and the select is disabled.
+  - **Error:** the server refused the change. The refusal shows in the header's existing status, and the select returns to the saved value.
+- **Tokens:** `--color-control-border`, `--color-surface`, `--color-text`, `--color-text-muted`, `--color-focus`, `--font-ui`, `--text-xs`, `--radius-2`, `--space-1`, `--space-2`.
+- **Layout per breakpoint:** in the header's button group, before Switch to Plan. Each select is at most 16ch wide and ends its label in an ellipsis; the options carry the full label. At a narrow centre the group wraps to the header's second line with the buttons (MF11), and the mode chip is never cut.
+- **Motion:** none.
+- **Accessibility:** each `select` has a visible `label` ("Model", "Effort") at `--text-xs` muted; keyboard as native. A change is announced through the header's `aria-live="polite"` status ("Model: <label>", "Effort: <level>"). Model labels are agent-written and render as plain text.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark, and a 320 px centre.
+
+### Switch… and Code mode
+
+- **File path:** `src/app/renderer/SessionPanel.tsx`, `src/app/renderer/labels.ts`, rules in `app.css`; the native menus in `src/app/main/main.ts`.
+- **Base component:** reuse the header, `.button` and `.mode-word`.
+- **Design delta:** not a redesign. Code is a fourth mode drawn exactly as the other three: its chip is `--color-mode-code` on `--color-mode-code-tint`, its header band is `--color-mode-code-tint`, and its user-message rule is `--color-mode-code`.
+- **Props/types:** `session.mode` adds `"code"`; SessionPanel adds `onSwitchMenu(id)`; `MenuCommand` adds `{ type: "switch"; cli?: Cli; mode?: "code" }`. `MODE_LABELS.code` is "Code". The limits text for Code is "full access: changes your checkout; you commit".
+- **Variants:**
+  - **Discuss:** Switch to Plan and Switch….
+  - **Plan and Code:** Switch… only.
+  - **Build:** neither.
+- **Switch… menu:** a native menu, opened by the button, listing only the valid targets: "Code" in Discuss and Plan, and "<other agent>" (Claude Code or Codex) in Discuss, Plan and Code. The Session menu has the same items, "Switch to Code" and "Switch to <agent>", which do nothing where they don't apply. File → New Session gains "Claude Code · Code" and "Codex · Code", with no shortcut.
+- **States:**
+  - **Default:** enabled while the session is idle.
+  - **Hover, focus-visible and active:** as `.button`.
+  - **Disabled:** while starting, working, waiting for an answer or switching.
+  - **Loading:** the button reads "Switching…" with `aria-busy`, and the header status shows " · switching to <target>…".
+  - **Empty:** not applicable.
+  - **Error:** a refusal ("Wait for the turn to end.", "Codex isn't signed in.", "A Code conversation is already running in this project. Close it first.") shows in the header status; the session carries on.
+- **After a switch:** the transcript keeps every row, then a notice row "Switched to <agent>. It starts from a record of this conversation." The header names the new agent and mode.
+- **Tokens:** `--color-mode-code`, `--color-mode-code-tint`, and those of the Signal header.
+- **Layout per breakpoint:** Switch… is last in the header's button group and wraps with it (MF11).
+- **Motion:** the header band's existing crossfade on a mode change, `--duration-fade` with `--ease-out`; none under `prefers-reduced-motion`.
+- **Accessibility:** a native button named "Switch…" that opens a native menu, so the menu is keyboard-reachable and announced by the OS. The result is announced through the header status. The mode is always also shown in words.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark, and a 320 px centre.

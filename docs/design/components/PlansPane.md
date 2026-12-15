@@ -155,3 +155,30 @@ Approve Build is disabled while 3 Builds of the project are open, and says why i
 - **Motion:** none; `prefers-reduced-motion` not applicable.
 - **Accessibility:** the button has `aria-describedby` pointing at the reason's `id`, so the reason is its accessible description. The disabled state is native `disabled`. The reason is visible text, not colour and not only a tooltip.
 - **Verification viewports:** 900×600 and 1200×800, dark and light, plus the defaults 375, 768 and 1280 px wide.
+
+## M8b: a Build's model and effort beside Approve Build
+
+The model and effort a Build will run on, chosen before Approve Build. Frozen in the M8b plan (`m8b-conversations`), task T1 (2026-12-15), for T8. No token change. The native confirmation can't hold a picker, so the choice is made here and the confirmation names it.
+
+- **File path:** `src/app/renderer/PlansPane.tsx` (in `PlanDetail`), rules in `app.css`.
+- **Base component:** reuse `SessionPicker` from [SessionPanel](SessionPanel.md#sessionpicker).
+- **Design delta (before → M8b):**
+  - **Above the plan actions:** nothing → one line with the "Build model" and "Build effort" selects, for a draft that can be approved.
+  - Approve Build, the cap reason and the approve error are unchanged.
+- **Props/types:** `PlansPane` gains `models?: Partial<Record<"claude" | "codex", { id: string; label: string; efforts: string[] }[]>>`; `onApprove?(planId: string, model?: string, effort?: string): void`.
+- **Variants:**
+  - **A saved list for the plan's agent:** "Agent default" first, then the agent's models; the Effort select shows the chosen model's levels.
+  - **No saved list:** one option, "Agent default", and a muted line "Start a <agent> session once to list its models."
+  - **A revision for a Build:** no selects (Approve revision… switches an existing Build, which keeps its model).
+- **States:**
+  - **Default:** "Agent default" selected.
+  - **Hover, focus-visible and active:** as the existing controls.
+  - **Disabled:** while approving and while the Build cap holds, as Approve Build.
+  - **Loading:** none: the lists come with the project state.
+  - **Empty:** the no-list variant.
+  - **Error:** the existing approve error line with `role="alert"`.
+- **Tokens:** those of SessionPicker, plus `--space-3`.
+- **Layout per breakpoint:** the selects sit on their own line above the Approve Build button, in the fixed `--size-pane` column; the same at every width. They wrap under each other when the line is too narrow.
+- **Motion:** none.
+- **Accessibility:** visible labels "Build model" and "Build effort"; the selects come before the button in tab order; native `select`.
+- **Verification viewports:** 900×600 and 1280×800, light and dark.
