@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { check as checkDocs, DocsWriteError, rebuildIndex, update as updateDocs, type Finding } from "../../docs/docs.ts";
 import { DECISIONS_DIR, DECISIONS_INDEX, DOCS_DIR } from "../../docs/format.ts";
 import { GitError, type BuildTree, type Git } from "./git.ts";
-import { BUILD_ID, buildCap, checkWorktree, childEnv, pickBin, type Cli, type StoreResult } from "./policy.ts";
+import { BUILD_ID, buildCap, checkWorktree, childEnv, pickBin, type Cli, type ModelOption, type StoreResult } from "./policy.ts";
 import type { NotifyKind } from "./notify.ts";
 import type { PlanTask } from "./plans.ts";
 import { MAX_SUMMARY, PLAN_CHANGE_WAITING, projectKey, type BuildRecord, type Store, type ThreadRecord, type Tracker } from "./store.ts";
@@ -70,6 +70,15 @@ export interface StartPreflight {
 	setupCommand?: string;
 	/** Tracked files with uncommitted changes in the project. They won't be in the Build. */
 	uncommitted: string[];
+	/** The model chosen beside Approve Build, from the agent's saved list (M8b); none: the agent's default. */
+	model?: { id: string; label: string };
+	effort?: string;
+}
+
+/** A Build's model and effort as the window asked for them. */
+export interface BuildChoice {
+	model?: string;
+	effort?: string;
 }
 
 export type SetupResult = NonNullable<BuildRecord["setup"]>;
@@ -190,9 +199,9 @@ export class Builds {
 	}
 
 	/** Whether `planId` can be built now, and what the user is about to approve. */
-	async preflight(project: string, planId: string): Promise<StoreResult<{ preflight: StartPreflight }>> {
+	async preflight(project: string, planId: string, choice: BuildChoice = {}): Promise<StoreResult<{ preflight: StartPreflight }>> {
 		try {
-			return { ok: true, preflight: await this.#preflight(project, planId) };
+			return { ok: true, preflight: await this.#preflight(project, planId, undefined, choice) };
 		} catch (error) {
 			return refusal(error);
 		}
@@ -203,12 +212,12 @@ export class Builds {
 	 * the setup command if the project has one, then the Build's record. `buildId` is the id the
 	 * confirmation showed. A failure before the record is written removes the worktree and branch.
 	 */
-	async start(project: string, planId: string, buildId?: string): Promise<StoreResult<{ build: BuildRecord; thread: ThreadRecord }>> {
+	async start(project: string, planId: string, buildId?: string, choice: BuildChoice = {}): Promise<StoreResult<{ build: BuildRecord; thread: ThreadRecord }>> {
 		const { store, git } = this.#o;
 		let made: { path: string; branch: string } | undefined;
 		let reserved = false;
 		try {
-			const pre = await this.#preflight(project, planId, buildId);
+			const pre = await this.#preflight(project, planId, buildId, choice);
 			await mkdir(join(pre.worktree, ".."), { recursive: true, mode: 0o700 });
 			// Something already at the Build's path isn't this call's to use, or to remove afterwards.
 			if (await access(pre.worktree).then(() => true, () => false)) throw new Error(`Lokkit can't start this Build: ${pre.worktree} already exists.`);
@@ -227,6 +236,7 @@ export class Builds {
 			const setup = pre.setupCommand === undefined ? undefined : await runSetup(pre.setupCommand, project, checked.path, this.#o.env, this.#o.setupTimeoutMs ?? SETUP_TIMEOUT_MS);
 			const created = store.createBuild(project, {
 				id: pre.build, plan: pre.plan.id, cli: pre.cli, baseBranch: pre.baseBranch, baseSha: pre.baseSha, worktree: checked.path, gitDir: tree.gitDir, ...(setup ? { setup } : {}),
+				...(pre.model ? { model: pre.model.id } : {}), ...(pre.effort !== undefined ? { effort: pre.effort } : {}),
 			});
 			return { ok: true, ...created };
 		} catch (error) {
@@ -685,7 +695,7 @@ export class Builds {
 		}
 	}
 
-	async #preflight(project: string, planId: string, buildId?: string): Promise<StartPreflight> {
+	async #preflight(project: string, planId: string, buildId?: string, choice: BuildChoice = {}): Promise<StartPreflight> {
 		const { store, git, env } = this.#o;
 		const state = store.snapshot(project);
 		const plan = state.plans.find((p) => p.id === planId);
@@ -695,6 +705,7 @@ export class Builds {
 		const cli = plan.buildRequest?.cli ?? state.threads.find((t) => t.id === plan.thread)?.cli;
 		if (!cli) throw new Error(`Lokkit doesn't know which agent should build plan ${plan.id}. Ask the planner to request the Build.`);
 		this.#capCheck(project);
+		const model = chosenModel(store.models()[cli]?.list, cli, choice);
 
 		const repo = await git.repoState(project);
 		if (!repo.ok) {
@@ -717,6 +728,7 @@ export class Builds {
 		return {
 			plan: { id: plan.id, title: plan.title, taskCount: plan.taskCount }, cli, build, baseBranch: repo.branch, baseSha: repo.head,
 			worktree: await this.#expected(project, build), ...(state.setupCommand !== undefined ? { setupCommand: state.setupCommand } : {}), uncommitted: repo.changes,
+			...(model ? { model: { id: model.id, label: model.label } } : {}), ...(choice.effort !== undefined ? { effort: choice.effort } : {}),
 		};
 	}
 
@@ -814,4 +826,21 @@ function message(subject: string, fallback: string, summary: string | undefined,
 
 function refusal(error: unknown): { ok: false; error: string } {
 	return { ok: false, error: error instanceof Error ? error.message : String(error) };
+}
+
+/**
+ * The model a Build was approved with: one in the agent's saved list (M8b), and an effort that model
+ * offers. None chosen is the agent's default. Never free text from the window.
+ */
+function chosenModel(list: readonly ModelOption[] | undefined, cli: Cli, { model, effort }: BuildChoice): ModelOption | undefined {
+	if (model === undefined) {
+		if (effort !== undefined) throw new Error("Choose a model to choose its effort.");
+		return undefined;
+	}
+	const agent = cli === "claude" ? "Claude Code" : "Codex";
+	if (!list) throw new Error(`Start a ${agent} session once to list its models.`);
+	const found = list.find((m) => m.id === model);
+	if (!found) throw new Error(`That model isn't in ${agent}'s list. Choose another.`);
+	if (effort !== undefined && !found.efforts.includes(effort)) throw new Error(`${found.label} doesn't offer that effort. Choose another.`);
+	return found;
 }

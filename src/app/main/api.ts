@@ -101,6 +101,9 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		try {
 			const state = ready.store.snapshot(project);
 			const { threads, plans, notes, setupCommand } = state;
+			// Each agent's last reported list, for the selects beside Approve Build (M8b).
+			const saved = ready.store.models();
+			const models = Object.fromEntries((["claude", "codex"] as const).flatMap((cli) => (saved[cli] ? [[cli, saved[cli].list]] : [])));
 			// Whether a Build's session is running is the one thing here that isn't saved state.
 			const builds = buildViews(state).map((build) => ({ ...build, live: ready!.sessions.live(build.thread) }));
 			// Read each time the state is sent: docs setup, or the user, may add the manifest at any time.
@@ -108,7 +111,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// The cap (M6): counted here, so the window never counts on its own. Builds.start checks it again.
 			const cap = buildCap(state.builds);
 			return {
-				threads, plans, notes, builds, ...(setupCommand !== undefined ? { setupCommand } : {}), ...(docsMissing ? { docsMissing } : {}),
+				threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(setupCommand !== undefined ? { setupCommand } : {}), ...(docsMissing ? { docsMissing } : {}),
 				...(cap ? { buildCap: cap } : {}),
 			};
 		} catch (error) {
@@ -188,7 +191,12 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				},
 				// Each conversation's log (ADR-0024): written only here, by the store.
 				log: store,
-				saveModels: (cli, models) => store.setModels(cli, models),
+				// A new list is saved, and the session's window gets it beside Approve Build.
+				saveModels: (cli, models, project) => {
+					if (JSON.stringify(store.models()[cli]?.list) === JSON.stringify(models)) return;
+					store.setModels(cli, models);
+					pushState(project);
+				},
 				mcp: { command: options.execPath, args: [options.relay], socket: SOCKET },
 				dataDir,
 				pluginDir: options.pluginDir,

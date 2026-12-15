@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { applyInit, planInit } from "../../docs/docs.ts";
 import { confirmOver, serve } from "./api.ts";
 import type { DriverSession } from "./claude.ts";
-import { EMPTY_PROJECT_STATE, REFUSED, refused, type AgentInput, type Cli, type WindowMethod } from "./policy.ts";
+import { EMPTY_PROJECT_STATE, REFUSED, refused, type AgentInput, type ChatEvent, type Cli, type WindowMethod } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
 import { Store } from "./store.ts";
@@ -58,6 +58,8 @@ interface Launch {
 	stops: number;
 	/** Ends the agent on its own, as a crash does. */
 	end(): void;
+	/** Sends an event as the agent would. */
+	emit(event: ChatEvent): void;
 }
 
 function setup(t: TestContext) {
@@ -78,7 +80,7 @@ function setup(t: TestContext) {
 			exitCode = code;
 			resolve();
 		}));
-		const launch: Launch = { cli, input, pid: child.pid!, sent: [], stops: 0, end: () => child.stdin.end() };
+		const launch: Launch = { cli, input, pid: child.pid!, sent: [], stops: 0, end: () => child.stdin.end(), emit: onEvent };
 		launches.push(launch);
 		onEvent({ type: "conversation", id: input.conversation ?? randomUUID() });
 		onEvent({ type: "status", status: "idle" });
@@ -435,4 +437,24 @@ test("M8b: session:set-model reaches the owner's session, and a bad payload gets
 	assert.deepEqual(await call("session:set-model", 7, { id, model: "opus" }), { ok: false, error: "This session hasn't listed its models yet.", running: true });
 	assert.deepEqual(await call("session:set-model", 8, { id, model: "opus" }), { ok: false, error: "That session isn't open in this window." });
 	assert.equal(await call("session:close", 7, { id }), true);
+});
+
+test("M8b: a session's reported model list is saved once and reaches its project's state, for the selects beside Approve Build", async (t) => {
+	const { userData, electron, call, launches, events, until } = setup(t);
+	await electron.request("init", { userData });
+	const started = await call("session:start", 7, { cli: "codex", mode: "plan" }) as { ok: true; session: { id: string } };
+	assert.equal(started.ok, true, JSON.stringify(started));
+	assert.equal((await call("state:get", 7) as { models?: unknown }).models, undefined, "no list yet");
+	const models = [{ id: "gpt-b", label: "GPT B", efforts: ["medium"] }];
+	const pushes = () => events.filter((e) => e.event === "state:changed").length;
+	const before = pushes();
+	launches[0]!.emit({ type: "models", models });
+	await until(() => pushes() > before, "the state push");
+	assert.deepEqual((await call("state:get", 7) as { models?: unknown }).models, { codex: models });
+	// The same list again writes and pushes nothing.
+	const after = pushes();
+	launches[0]!.emit({ type: "models", models });
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	assert.equal(pushes(), after);
+	assert.equal(await call("session:close", 7, { id: started.session.id }), true);
 });

@@ -98,7 +98,7 @@ export interface SessionOptions {
 	/** Each conversation's log: every kept event is appended before the window gets it, and history is read from it. */
 	log: ConversationLog;
 	/** Saves an agent's reported model list (store.setModels), for Build approval. A throw is caught here. */
-	saveModels?(cli: Cli, models: ModelOption[]): void;
+	saveModels?(cli: Cli, models: ModelOption[], project: string): void;
 	/** How long a session gets to exit after SIGHUP before SIGKILL. */
 	killGraceMs?: number;
 	/** Lokkit's MCP relay: the command and arguments that start it, and the app's socket. */
@@ -716,7 +716,7 @@ export class Sessions {
 			if (event.type === "models" && current()) {
 				session.models = event.models;
 				try {
-					this.#options.saveModels?.(session.cli, event.models);
+					this.#options.saveModels?.(session.cli, event.models, session.project);
 				} catch (error) {
 					console.error(`lokkit: couldn't save a model list: ${error instanceof Error ? error.message : String(error)}`);
 				}

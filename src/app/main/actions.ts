@@ -50,20 +50,23 @@ export class BuildActions {
 	 * that still holds afterwards. An agent's request_build, or a branch switch in a terminal, while
 	 * the dialog is open can't change what the user agreed to.
 	 */
-	approve(owner: number, project: string, { planId }: { planId: string }): Promise<ApproveResult> {
+	approve(owner: number, project: string, { planId, model, effort }: { planId: string; model?: string; effort?: string }): Promise<ApproveResult> {
 		return answer<ApproveResult>(async () => {
 			const { builds, sessions, confirm } = this.#o;
-			const shown = await builds.preflight(project, planId);
+			const choice = { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) };
+			const shown = await builds.preflight(project, planId, choice);
 			if (!shown.ok) return shown;
 			if (!await confirm(owner, approveConfirmation(shown.preflight))) return CANCELED;
-			const now = await builds.preflight(project, planId);
+			const now = await builds.preflight(project, planId, choice);
 			if (!now.ok) return now;
 			const [a, b] = [shown.preflight, now.preflight];
-			if (a.cli !== b.cli || a.baseBranch !== b.baseBranch || a.baseSha !== b.baseSha || a.setupCommand !== b.setupCommand || a.plan.title !== b.plan.title || a.plan.taskCount !== b.plan.taskCount) {
+			if (a.cli !== b.cli || a.baseBranch !== b.baseBranch || a.baseSha !== b.baseSha || a.setupCommand !== b.setupCommand || a.plan.title !== b.plan.title || a.plan.taskCount !== b.plan.taskCount
+				// The model the dialog named, by id and label, with its effort (M8b): a new list can't swap it.
+				|| a.model?.id !== b.model?.id || a.model?.label !== b.model?.label || a.effort !== b.effort) {
 				return { ok: false, error: CHANGED };
 			}
 			// The id the confirmation's worktree path was made from.
-			const started = await builds.start(project, planId, a.build);
+			const started = await builds.start(project, planId, a.build, choice);
 			if (!started.ok) return started;
 			const session = await sessions.startBuild(owner, project, this.#target(project, started.build.id).target, "start");
 			return { ok: true, build: started.build.id, session };
@@ -291,6 +294,8 @@ export class BuildActions {
 				createdAt: thread?.createdAt ?? build.createdAt,
 				...(thread?.claudeSessionId ? { claudeSessionId: thread.claudeSessionId } : {}),
 				...(thread?.codexThreadId ? { codexThreadId: thread.codexThreadId } : {}),
+				// Chosen at approval (M8b): every launch of the Build's session uses them.
+				...(build.model !== undefined ? { model: build.model } : {}), ...(build.effort !== undefined ? { effort: build.effort } : {}),
 			},
 		};
 	}

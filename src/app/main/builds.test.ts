@@ -1423,3 +1423,20 @@ test("the cap: start checks again after the confirmation, and two concurrent sta
 	assert.ok((await builds.discard(project, store.snapshot(project).builds[0]!.id)).ok);
 	assert.ok((await builds.start(project, plans[4]!)).ok);
 });
+
+test("M8b: the preflight names a model and effort from the agent's saved list; start records them; a model outside it leaves nothing", async (t) => {
+	const fx = await fixture(t);
+	const { builds, project, saved, store } = fx;
+	const cli = (await builds.preflight(project, saved.id) as { ok: true; preflight: { cli: "claude" | "codex" } }).preflight.cli;
+	store.setModels(cli, [{ id: "m-1", label: "Model One", efforts: ["low"] }]);
+	await refused(builds.preflight(project, saved.id, { model: "m-2" }), /isn't in .*'s list/);
+	await refused(builds.start(project, saved.id, undefined, { model: "m-1", effort: "max" }), /doesn't offer that effort/);
+	await fx.untouched(saved.id);
+	const pre = await builds.preflight(project, saved.id, { model: "m-1", effort: "low" });
+	assert.ok(pre.ok, JSON.stringify(pre));
+	assert.deepEqual([pre.preflight.model, pre.preflight.effort], [{ id: "m-1", label: "Model One" }, "low"]);
+	const started = await builds.start(project, saved.id, pre.preflight.build, { model: "m-1", effort: "low" });
+	assert.ok(started.ok, JSON.stringify(started));
+	assert.deepEqual([started.build.model, started.build.effort], ["m-1", "low"]);
+	assert.deepEqual(store.snapshot(project).builds[0]!.model, "m-1");
+});

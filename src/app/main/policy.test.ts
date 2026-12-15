@@ -707,14 +707,17 @@ test("invariants 1 and 10: confirmations put Cancel first in line, and show agen
 	const pre = { plan: { id: "p-0123456789ab", title: "Add  the\nguard\n\nBase branch: evil", taskCount: 1 }, cli: "claude" as const, build: "b-0123456789ab", baseBranch: "main", baseSha: "a".repeat(40), worktree: "/w/k/b-0123456789ab", uncommitted: [] };
 	const approve = approveConfirmation(pre);
 	assert.equal(approve.message, "Start a Build of “Add the guard Base branch: evil”?");
-	assert.deepEqual(approve.detail.split("\n\n").slice(0, 4), ["1 task, built by Claude Code.", "Base branch: main", "Worktree: /w/k/b-0123456789ab", "No setup command."]);
+	assert.deepEqual(approve.detail.split("\n\n").slice(0, 5), ["1 task, built by Claude Code.", "Model: Agent default.", "Base branch: main", "Worktree: /w/k/b-0123456789ab", "No setup command."]);
+	// M8b: the chosen model's agent-written label on one line, cut at 120 characters, with its effort.
+	assert.equal(approveConfirmation({ ...pre, model: { id: "fable", label: "Fable\n5.2" }, effort: "low" }).detail.split("\n\n")[1], "Model: Fable 5.2, effort low.");
+	assert.equal(approveConfirmation({ ...pre, model: { id: "m", label: "x".repeat(300) } }).detail.split("\n\n")[1], `Model: ${"x".repeat(119)}….`);
 	assert.ok(!approve.detail.includes("uncommitted"));
 	assert.equal(approveConfirmation({ ...pre, plan: { ...pre.plan, title: "x".repeat(300) } }).message.length, "Start a Build of “”?".length + 120);
 	// Many changed files: the first eight, then a count. A file name is one line too.
 	const many = approveConfirmation({ ...pre, cli: "codex", setupCommand: "npm ci", uncommitted: ["a\nWorktree: /etc", ...Array.from({ length: 10 }, (_, i) => `f${i}.ts`)] }).detail.split("\n\n");
 	assert.equal(many[0], "1 task, built by Codex.");
-	assert.equal(many[3], "Setup command, which Lokkit runs in the worktree outside any sandbox before the agent starts:\nnpm ci");
-	assert.equal(many[4], "11 files have uncommitted changes in the project. They won't be in the Build:\na Worktree: /etc\nf0.ts\nf1.ts\nf2.ts\nf3.ts\nf4.ts\nf5.ts\nf6.ts\nand 3 more");
+	assert.equal(many[4], "Setup command, which Lokkit runs in the worktree outside any sandbox before the agent starts:\nnpm ci");
+	assert.equal(many[5], "11 files have uncommitted changes in the project. They won't be in the Build:\na Worktree: /etc\nf0.ts\nf1.ts\nf2.ts\nf3.ts\nf4.ts\nf5.ts\nf6.ts\nand 3 more");
 
 	const merging = { title: "T\nx", baseBranch: "main", commits: 1, kind: "merge" as const, head: "a".repeat(40), regenerate: false, duplicateAdrs: [] };
 	assert.deepEqual(mergeConfirmation(merging), {
@@ -822,7 +825,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	// The window gets one function per action, and each sends exactly the keys its parser takes.
 	const preload = read("preload/preload.ts");
 	for (const call of [
-		'approveBuild: (planId: string): Promise<ApproveResult> => ipcRenderer.invoke("build:approve", { planId })',
+		'ipcRenderer.invoke("build:approve", { planId, ...(model !== undefined ? { model } : {}), ...(model !== undefined && effort !== undefined ? { effort } : {}) })',
 		'resumeBuild: (buildId: string): Promise<SessionResult> => ipcRenderer.invoke("build:resume", { buildId })',
 		'reviewBuild: (buildId: string): Promise<ReviewResult> => ipcRenderer.invoke("build:review", { buildId })',
 		'ipcRenderer.invoke("build:request-changes", { buildId, note })',
@@ -1139,5 +1142,15 @@ test("M8b: the launch options carry the conversation's model and effort, and not
 	for (const bad of [{ model: "a b" }, { effort: "x/y" }, { model: 3 }]) {
 		assert.throws(() => claudeOptions(claudeAgent("discuss", "start", bad as never)), /model|effort/);
 		assert.throws(() => codexLaunch(codexAgent("discuss", "start", bad as never)), /model|effort/);
+	}
+});
+
+test("M8b: parseBuildApprove takes a plan id, and a model and effort in their checked forms, with exact keys", () => {
+	const planId = "p-0123456789ab";
+	assert.deepEqual(parseBuildApprove({ planId }), { planId });
+	assert.deepEqual(parseBuildApprove({ planId, model: "gpt-6.2-sol" }), { planId, model: "gpt-6.2-sol" });
+	assert.deepEqual(parseBuildApprove({ planId, model: "fable", effort: "low" }), { planId, model: "fable", effort: "low" });
+	for (const bad of [{ planId, effort: "low" }, { planId, model: "a b" }, { planId, model: "m", effort: "x/y" }, { planId, model: "m", effort: "low", extra: 1 }, { planId: "p-1", model: "m" }, { planId, model: 3 }]) {
+		assert.equal(parseBuildApprove(bad), null, JSON.stringify(bad));
 	}
 });

@@ -184,6 +184,7 @@ test("approve shows what will start, and starts exactly that", async (t) => {
 	assert.equal(build.worktree, join(root, projectKey(project), build.id));
 	assert.deepEqual(detail.split("\n\n"), [
 		"2 tasks, built by Codex.",
+		"Model: Agent default.",
 		"Base branch: main",
 		`Worktree: ${build.worktree}`,
 		"Setup command, which Lokkit runs in the worktree outside any sandbox before the agent starts:\nnpm ci --ignore-scripts",
@@ -615,4 +616,54 @@ test("row 43: a bad allowlist is refused before any dialog, and a change while t
 	assert.deepEqual(await actions.setMcpAllowlist(7, project, ["github"]), { ok: false, error: MCP_CHANGED });
 	assert.deepEqual(store.snapshot(project).mcpAllowlist, ["docs"], "only the change made meanwhile");
 	assert.equal(count("store.setMcpAllowlist"), 1, "only the test's own call");
+});
+
+// ── M8b: a Build's model and effort at approval ──
+
+test("M8b: Approve with a model and effort from the agent's saved list names them, records them and launches with them; anything else is refused", async (t) => {
+	const { project, store, actions, saved, shown, state, calls, count } = await fixture(t);
+	// No list saved yet for the planner's agent (Codex): a model can't be checked, so nothing starts.
+	assert.deepEqual(await actions.approve(7, project, { planId: saved.id, model: "gpt-b" }), { ok: false, error: "Start a Codex session once to list its models." });
+	store.setModels("codex", [{ id: "gpt-b", label: "GPT B", efforts: ["medium", "high"] }]);
+	for (const [choice, error] of [
+		[{ model: "gpt-z" }, "That model isn't in Codex's list. Choose another."],
+		[{ model: "gpt-b", effort: "ultra" }, "GPT B doesn't offer that effort. Choose another."],
+		[{ effort: "high" }, "Choose a model to choose its effort."],
+	] as const) assert.deepEqual(await actions.approve(7, project, { planId: saved.id, ...choice }), { ok: false, error }, JSON.stringify(choice));
+	assert.equal(count("builds.start"), 0);
+	assert.equal(shown.length, 0, "no dialog for a refused choice");
+
+	state.answers.push(true);
+	const result = await actions.approve(7, project, { planId: saved.id, model: "gpt-b", effort: "high" });
+	assert.ok(result.ok, JSON.stringify(result));
+	assert.equal(shown.at(-1)!.detail.split("\n\n")[1], "Model: GPT B, effort high.");
+	const build = store.snapshot(project).builds.find((b) => b.id === result.build)!;
+	assert.deepEqual([build.model, build.effort], ["gpt-b", "high"]);
+	const target = calls.find((c) => c.name === "startBuild")!.args[2] as BuildTarget;
+	assert.deepEqual([target.model, target.effort], ["gpt-b", "high"]);
+	// A resume of the Build launches with them too.
+	await actions.resume(7, project, { buildId: build.id });
+	const resumed = calls.filter((c) => c.name === "resumeBuild").at(-1)!.args[2] as BuildTarget;
+	assert.deepEqual([resumed.model, resumed.effort], ["gpt-b", "high"]);
+});
+
+test("M8b: the second read stops when the saved list changed while the dialog was open; no model is the agent's default, as before", async (t) => {
+	const { project, store, actions, saved, shown, state, count } = await fixture(t);
+	store.setModels("codex", [{ id: "gpt-b", label: "GPT B", efforts: ["high"] }]);
+	// The list reports the same id under another label: what the dialog named no longer holds.
+	state.answers.push(true);
+	state.during = () => store.setModels("codex", [{ id: "gpt-b", label: "GPT B (new)", efforts: ["high"] }]);
+	assert.deepEqual(await actions.approve(7, project, { planId: saved.id, model: "gpt-b", effort: "high" }), { ok: false, error: "The project changed while the confirmation was open, so nothing was started. Approve the plan again." });
+	// The model left the list.
+	state.answers.push(true);
+	state.during = () => store.setModels("codex", [{ id: "gpt-c", label: "GPT C", efforts: [] }]);
+	assert.deepEqual(await actions.approve(7, project, { planId: saved.id, model: "gpt-b" }), { ok: false, error: "That model isn't in Codex's list. Choose another." });
+	assert.equal(count("builds.start"), 0);
+
+	state.answers.push(true);
+	const plain = await actions.approve(7, project, { planId: saved.id });
+	assert.ok(plain.ok, JSON.stringify(plain));
+	assert.equal(shown.at(-1)!.detail.split("\n\n")[1], "Model: Agent default.");
+	const build = store.snapshot(project).builds.find((b) => b.id === plain.build)!;
+	assert.ok(!("model" in build) && !("effort" in build));
 });

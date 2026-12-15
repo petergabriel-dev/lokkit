@@ -538,6 +538,8 @@ export interface ProjectStateView {
 	plans: PlanRecord[];
 	notes: NoteRecord[];
 	builds: BuildView[];
+	/** Each agent's last reported model list (M8b), for the selects beside Approve Build. Agent-written: plain text. */
+	models?: { [K in Cli]?: ModelOption[] };
 	/** Run in each new Build worktree, outside any sandbox. Only the user sets it, in Lokkit. */
 	setupCommand?: string;
 	/** The project has no `docs/engineering/manifest.json`: Lokkit offers to set up its engineering docs. */
@@ -687,10 +689,13 @@ const SHOWN_FILES = 8;
 
 export function approveConfirmation(pre: StartPreflight): Confirmation {
 	const files = pre.uncommitted;
+	// The model's label is agent-written: one line, cut at 120 characters.
+	const model = pre.model ? `Model: ${shown(pre.model.label)}${pre.effort !== undefined ? `, effort ${pre.effort}` : ""}.` : "Model: Agent default.";
 	return {
 		message: `Start a Build of “${shown(pre.plan.title)}”?`,
 		detail: [
 			`${count(pre.plan.taskCount, "task")}, built by ${CLI_NAMES[pre.cli]}.`,
+			model,
 			`Base branch: ${pre.baseBranch}`,
 			`Worktree: ${pre.worktree}`,
 			pre.setupCommand === undefined
@@ -819,10 +824,16 @@ const isBuildId = (value: unknown): value is string => typeof value === "string"
 const isText = (value: unknown): value is string => typeof value === "string" && Buffer.byteLength(value, "utf8") <= MAX_INPUT_BYTES;
 
 /** `build:approve`. The window names a plan only: the Build's id, branch and folder are Lokkit's to choose. */
-export function parseBuildApprove(value: unknown): { planId: string } | null {
-	const r = record(value, ["planId"]);
+/**
+ * `build:approve`: `{ planId, model?, effort? }`. An effort only with a model; both in their checked
+ * forms. The server accepts them only if they're in the agent's saved list (builds.ts).
+ */
+export function parseBuildApprove(value: unknown): { planId: string; model?: string; effort?: string } | null {
+	const r = record(value, ["planId"]) ?? record(value, ["planId", "model"]) ?? record(value, ["planId", "model", "effort"]);
 	if (!r || typeof r.planId !== "string" || !PLAN_ID.test(r.planId)) return null;
-	return { planId: r.planId };
+	if (r.model !== undefined && !(str(r.model) && MODEL_ID.test(r.model))) return null;
+	if (r.effort !== undefined && !(str(r.effort) && EFFORT.test(r.effort))) return null;
+	return { planId: r.planId, ...(r.model !== undefined ? { model: r.model as string } : {}), ...(r.effort !== undefined ? { effort: r.effort as string } : {}) };
 }
 
 /** `build:resume`. */
