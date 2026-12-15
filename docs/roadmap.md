@@ -258,9 +258,9 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - Still open:
     - resume replays some rows differently from the live view (MF-M7-4);
     - Codex shows its questions as text, with no card (MF-M7-6, row 71).
+- **Codex's data-folder writes (2026-12-15):** W1–W8 pass on Lokkit's exact Codex launch with a neutral prompt, because Codex refuses write probes under Lokkit's mode prompts (§14.13).
 - **Left before the switchover:**
-  - Codex's data-folder writes: W1–W2 were Inconclusive (Codex refused), and W3–W7 were deferred. Probe P3 covers the rule itself.
-  - Idle memory (§14.9, M1–M2) and the clean install from the README (§14.10, I1–I3) were deferred.
+  - Idle memory (§14.9, M1–M2) and the clean install from the README (§14.10, I1–I3) were deferred. You moved both to M8's live check (2026-12-15).
   - Codex Q2, and sign-out and sign-in (S2–S4), were deferred too.
   - Row 72 (Claude in Chrome in an SDK session) is still open.
 
@@ -309,7 +309,7 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 | 37 | End a session's detached orphans that macOS hides from `ps -E`: Apple's own programs, such as `/usr/bin/perl`. They keep the CLI's sandbox | [ADR-0003][adr3]; [traps](engineering/traps.md); live-session checklist RF7 | M6 | Open |
 | 38 | Read a managed Claude Code profile (`com.anthropic.claudecode.plist`) for `excludedCommands`, rather than refusing Claude whenever one exists | [ADR-0003][adr3]; `src/app/main/policy.ts:300` | M6 | Open |
 | 39 | Build sessions: should closing one end the daemons it started (Gradle, watchman), which other tools may be using by then? | [ADR-0003][adr3]; [ADR-0016][adr16]; [traps](engineering/traps.md) | M4a | Verified for Claude Code (2026-12-11), with a known escape: a detached `node` process was ended, a detached Apple program survived (§10.2 L2, S2a; EF3, row 53). Not run for Codex (EF2, row 52). Decided (user, 2026-12-10): end them |
-| 40 | The relay reaches the app from inside each CLI's sandbox, and an agent's shell can't write Lokkit's store | [ADR-0003][adr3]; [ADR-0014][adr14] | M3 | Verified: the relay from both CLIs (M2, M5, X1); Claude's shell denied (M4, L1). Codex's sandbox denies the write (L2), but no Codex agent issued it (M7) |
+| 40 | The relay reaches the app from inside each CLI's sandbox, and an agent's shell can't write Lokkit's store | [ADR-0003][adr3]; [ADR-0014][adr14] | M3 | Verified: the relay from both CLIs (M2, M5, X1); Claude's shell denied (M4, L1). Codex's sandbox denies the write (L2); a Codex agent issued it on 2026-12-15 and was denied (live-session checklist §14.13) |
 | 41 | How Lokkit learns a Codex thread's id, to resume it | [ADR-0015][adr15]; [traps](engineering/traps.md) | M3 | Verified: `_meta.threadId` in tool calls (M9, X1), else the session file (M10, R4) |
 | 42 | A scratch worktree where Discuss and Plan can run commands that write, such as tests and builds: always on, one per session. Invariant 2's wording was approved on 2026-12-10, and its ADR written on 2026-12-11 | [ADR-0003][adr3], Consequences; the M3 plan; [ADR-0017][adr17] | M4b | Verified (2026-12-12): Claude Code in Discuss and Plan and Codex in Plan ran a test in the scratch worktree with the main checkout clean; preparing then ready, setup in staging, a fresh copy, kept across Switch to Plan, removed on close, a leftover swept, a planted folder refused (§11.2 SC1–SC7). Rows 63 and 68 came out of it |
 | 43 | An opt-in allowlist of your own MCP servers for Lokkit's sessions | [ADR-0003][adr3], Consequences; the M3 plan | M5 | Verified (2026-12-12, §12.7): a server ticked in File → MCP Servers… and allowed in the native confirmation loads in a new session (`/mcp`), and its tool call runs with no prompt in Discuss; unticked and stopped, a new session lists only `lokkit`. Built in plan A, per project, every mode, auto-approved |
