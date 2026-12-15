@@ -62,6 +62,8 @@ interface Launch {
 	token: string;
 	pid: number;
 	sent: string[];
+	/** The instructions each message carried, where it carried any. */
+	instructed: string[];
 	stops: number;
 	answers: { id: string; answers: Record<string, string> }[];
 	closed: boolean;
@@ -112,7 +114,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			child.on("error", () => resolve());
 		});
 		const launch: Launch = {
-			cli, input, token: input.mcp.env.LOKKIT_TOKEN!, pid: child.pid!, sent: [], stops: 0, answers: [], closed: false, done: false,
+			cli, input, token: input.mcp.env.LOKKIT_TOKEN!, pid: child.pid!, sent: [], instructed: [], stops: 0, answers: [], closed: false, done: false,
 			overlapped: launches.some((l) => l.input.session === id && !l.done),
 			emit: onEvent,
 			end: () => child.stdin.end(),
@@ -126,8 +128,9 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			get exitCode() {
 				return exitCode;
 			},
-			send(text) {
+			send(text, instructions) {
 				launch.sent.push(text);
+				if (instructions !== undefined) launch.instructed.push(instructions);
 				onEvent({ type: "user", id: `user-${launch.sent.length}`, text });
 			},
 			async stop() {
@@ -332,6 +335,7 @@ test("Switch to Plan, for both agents: a fixed message into the running session,
 	assert.equal(switched.session.mode, "plan");
 	assert.equal(launches.length, 1, "no restart");
 	assert.deepEqual(last(id).sent, ["hello", PLANNER_FIRST_MESSAGES.switched]);
+	assert.deepEqual(last(id).instructed, ["PLAN-PROMPT"], "the switch carries Plan's prompt (MF-M7-2)");
 	assert.deepEqual([threads.at(-1)!.thread.mode, threads.at(-1)!.thread.claudeSessionId], ["plan", last(id).input.conversation]);
 	assert.deepEqual(await sessions.switchToPlan(1, id), { ok: false, error: "Only a Discuss session can switch to Plan.", running: true });
 	// The relay acts for the session as Plan from now on.
@@ -347,6 +351,7 @@ test("Switch to Plan, for both agents: a fixed message into the running session,
 	assert.ok(codexSwitched.ok && codexSwitched.session.mode === "plan", JSON.stringify(codexSwitched));
 	assert.equal(launches.length, 2, "no restart");
 	assert.deepEqual(last(other).sent, ["hello", PLANNER_FIRST_MESSAGES.switched]);
+	assert.deepEqual(last(other).instructed, ["PLAN-PROMPT"]);
 	const saved = threads.at(-1)!.thread;
 	assert.deepEqual([saved.id, saved.mode, saved.codexThreadId], [other, "plan", saved.codexThreadId]);
 	assert.match(saved.codexThreadId!, UUID_RE);

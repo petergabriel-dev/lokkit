@@ -44,8 +44,11 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	let nextId = 1;
 	const calls = new Map<number, { resolve(value: Json): void; reject(error: Error): void }>();
 	const questions = new Map<string, { rpc: unknown; items: { id: string; question: string }[] }>();
-	const held: string[] = [];
+	const held: { text: string; instructions?: string }[] = [];
 	let threadId: string | undefined;
+	/** The thread's model and effort, which a collaboration mode must name (MF-M7-2). */
+	let model = "";
+	let effort: unknown = null;
 	let turns: unknown[] = [];
 	let ready = false;
 	let turnActive = false;
@@ -71,14 +74,22 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		});
 	const notice = (level: "info" | "error", text: string) => emit({ type: "notice", id: `notice-${++counter}`, level, text });
 
-	const startTurn = (text: string) => {
+	/**
+	 * `instructions` replace the thread's developer instructions from this turn on, resume included:
+	 * the turn carries them as the `plan` collaboration mode (MF-M7-2). The `default` mode ignores them.
+	 */
+	const startTurn = (text: string, instructions?: string) => {
 		turnActive = true;
 		turnId = undefined;
 		const pid = child.pid;
 		baseline = pid !== undefined && deps.processes ? deps.processes.below(pid).catch(() => undefined) : Promise.resolve(undefined);
 		status("working");
 		// The baseline is taken before the turn starts, so nothing the turn runs is in it.
-		void baseline.then(() => request("turn/start", { threadId, input: [{ type: "text", text }] })).then(
+		void baseline.then(() => request("turn/start", {
+			threadId,
+			input: [{ type: "text", text }],
+			...(instructions !== undefined && model ? { collaborationMode: { mode: "plan", settings: { model, reasoning_effort: effort, developer_instructions: instructions } } } : {}),
+		})).then(
 			(result) => (turnId ??= str(obj(result.turn).id) || undefined),
 			(error: Error) => {
 				notice("error", `Codex didn't start the turn: ${error.message}`);
@@ -91,7 +102,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		turnId = undefined;
 		stopping = false;
 		const next = held.shift();
-		if (next !== undefined) startTurn(next);
+		if (next !== undefined) startTurn(next.text, next.instructions);
 		else status("idle");
 	};
 
@@ -245,11 +256,13 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 			const result = await request(launch.method, launch.params);
 			const thread = obj(result.thread);
 			threadId = str(thread.id);
+			model = str(result.model);
+			effort = typeof result.reasoningEffort === "string" ? result.reasoningEffort : null;
 			turns = Array.isArray(thread.turns) ? thread.turns : [];
 			emit({ type: "conversation", id: threadId });
 			ready = true;
 			const next = held.shift();
-			if (next !== undefined) startTurn(next);
+			if (next !== undefined) startTurn(next.text, next.instructions);
 			else status("idle");
 		} catch (error) {
 			if (ended) return;
@@ -265,11 +278,11 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		get exitCode() {
 			return child.exitCode;
 		},
-		send(text) {
+		send(text, instructions) {
 			if (ended) return;
 			emit({ type: "user", id: `user-${++counter}`, text });
-			if (!ready || turnActive) held.push(text);
-			else startTurn(text);
+			if (!ready || turnActive) held.push({ text, instructions });
+			else startTurn(text, instructions);
 		},
 		async stop() {
 			if (!turnActive || stopping || ended) return;

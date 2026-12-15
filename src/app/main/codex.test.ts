@@ -25,7 +25,7 @@ const item = (turnId, it) => { note("item/started", { turnId, item: { ...it, sta
 const say = (turnId, text) => item(turnId, { type: "agentMessage", id: "msg-" + turnId, text });
 const ask = (method, params) => new Promise((resolve) => { const id = "srv-" + Math.random(); waiting.set(id, resolve); out({ id, method, params }); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function turn(id, text) {
+async function turn(id, text, params) {
 	note("turn/started", { turn: { id, status: "inProgress", items: [] } });
 	let status = "completed";
 	if (text === "hello") {
@@ -54,6 +54,8 @@ async function turn(id, text) {
 		note("item/started", { turnId: id, item: { type: "commandExecution", id: "cmd-long", command: "sleep 60", cwd: "/p", commandActions: [], status: "inProgress" } });
 		await new Promise((r) => (interrupt = r));
 		status = "interrupted";
+	} else if (text === "mode") {
+		say(id, "mode=" + JSON.stringify(params.collaborationMode ?? null));
 	} else if (text === "garbage") {
 		process.stdout.write("not json\n");
 		process.stdout.write("{".repeat(1024 * 1024 + 10) + "\n");
@@ -76,14 +78,14 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 		const relay = require("node:child_process").spawn("/bin/sleep", ["60"], { stdio: "ignore" });
 		require("node:fs").writeFileSync(process.argv[2] + "/relay.pid", String(relay.pid));
 	}
-	if (m.method === "thread/start") return out({ id: m.id, result: { thread: { id: THREAD, turns: [] } } });
+	if (m.method === "thread/start") return out({ id: m.id, result: { model: "gpt-test", reasoningEffort: "medium", thread: { id: THREAD, turns: [] } } });
 	if (m.method === "thread/resume") return out({ id: m.id, result: { thread: { id: m.params.threadId, turns: [{ id: "t0", status: "completed", items: [
 		{ type: "userMessage", id: "u0", content: [{ type: "text", text: "Earlier question" }] },
 		{ type: "agentMessage", id: "m0", text: "Earlier answer" },
 		{ type: "reasoning", id: "r0" },
 		{ type: "commandExecution", id: "c0", command: "pwd", cwd: "/p", commandActions: [], status: "completed", exitCode: 0, aggregatedOutput: "/p" },
 	] }] } } });
-	if (m.method === "turn/start") { const id = "turn-" + ++turns; out({ id: m.id, result: { turn: { id, status: "inProgress", items: [] } } }); return void turn(id, m.params.input[0].text); }
+	if (m.method === "turn/start") { const id = "turn-" + ++turns; out({ id: m.id, result: { turn: { id, status: "inProgress", items: [] } } }); return void turn(id, m.params.input[0].text, m.params); }
 	if (m.method === "turn/interrupt") { out({ id: m.id, result: {} }); return interrupt?.(); }
 	out({ id: m.id, error: { code: -32601, message: "unknown" } });
 });
@@ -205,6 +207,21 @@ test("stop interrupts the turn, which reads as stopped", async () => {
 	await session.stop();
 	await idle(2);
 	assert.deepEqual(events.filter((e) => e.type === "notice").map((e) => (e as { text: string }).text), ["Stopped."]);
+	await session.close();
+});
+
+test("MF-M7-2: instructions sent with a message become the plan collaboration mode, on that turn only", async () => {
+	const { events, session, idle } = run();
+	await idle(1);
+	session.send("mode", "PLAN-PROMPT");
+	await idle(2);
+	session.send("mode");
+	await idle(3);
+	const texts = events.filter((e) => e.type === "text").map((e) => (e as { text: string }).text);
+	assert.deepEqual(texts, [
+		`mode=${JSON.stringify({ mode: "plan", settings: { model: "gpt-test", reasoning_effort: "medium", developer_instructions: "PLAN-PROMPT" } })}`,
+		"mode=null",
+	]);
 	await session.close();
 });
 

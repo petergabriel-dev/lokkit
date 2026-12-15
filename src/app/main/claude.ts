@@ -13,8 +13,11 @@ export interface DriverSession {
 	readonly pid: number | undefined;
 	/** The process's exit code once it has exited, or null (killed by a signal, or still running). */
 	readonly exitCode: number | null;
-	/** Sends a message now, or after the current turn ends. */
-	send(text: string): void;
+	/**
+	 * Sends a message now, or after the current turn ends. `instructions`, at Switch to Plan, is the
+	 * mode's prompt from that turn on, where the agent can take it (Codex, MF-M7-2); else unused.
+	 */
+	send(text: string, instructions?: string): void;
 	/** Interrupts the current turn; messages sent meanwhile still go after it. */
 	stop(): Promise<void>;
 	/** Answers the pending question `id`; false if no such question is pending. */

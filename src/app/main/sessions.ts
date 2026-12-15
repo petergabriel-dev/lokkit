@@ -364,8 +364,14 @@ export class Sessions {
 		if (!canSwitchToPlan(session.cli, session.mode)) return refuse("Only a Discuss session can switch to Plan.");
 		if (!session.driver) return refuse("This session isn't running.");
 		if (!session.messaged) return refuse("Send your first message, then switch to Plan.");
+		let instructions: string;
+		try {
+			instructions = launchPrompt(this.#options.prompts, session.cli, "plan", this.#options.pluginDir, this.#options.skills);
+		} catch (error) {
+			return refuse(error instanceof Error ? error.message : String(error));
+		}
 		session.mode = "plan";
-		this.#message(session, PLANNER_FIRST_MESSAGES.switched);
+		this.#message(session, PLANNER_FIRST_MESSAGES.switched, instructions);
 		this.#saveThread(session);
 		return { ok: true, session: info(session) };
 	}
@@ -518,8 +524,8 @@ export class Sessions {
 	}
 
 	/** A message into the running session: the conversation now exists, so the thread is saved. */
-	#message(session: Session, text: string): void {
-		session.driver!.send(text);
+	#message(session: Session, text: string, instructions?: string): void {
+		session.driver!.send(text, instructions);
 		if (!session.messaged) {
 			session.messaged = true;
 			this.#saveThread(session);
