@@ -5,7 +5,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import type { DriverSession } from "./claude.ts";
-import { chatEvent, codexLaunch, type AgentInput, type ChatEvent } from "./policy.ts";
+import { chatEvent, codexLaunch, type AgentInput, type ChatEvent, type ModelOption } from "./policy.ts";
 
 export interface CodexDeps {
 	/** Every event, already checked by chatEvent. */
@@ -54,6 +54,10 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	let effort: unknown = null;
 	let turns: unknown[] = [];
 	let ready = false;
+	/** The conversation's choice: sent on every turn/start while there is one (probe P14c). */
+	let chosen: { model?: string; effort?: string } = { ...(input.model !== undefined ? { model: input.model } : {}), ...(input.effort !== undefined ? { effort: input.effort } : {}) };
+	let models: ModelOption[] | undefined;
+	const reportModels = () => models && emit({ type: "models", models, ...chosen });
 	let turnActive = false;
 	let turnId: string | undefined;
 	let stopping = false;
@@ -89,10 +93,15 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		baseline = pid !== undefined && deps.processes ? deps.processes.below(pid).catch(() => undefined) : Promise.resolve(undefined);
 		status("working");
 		// The baseline is taken before the turn starts, so nothing the turn runs is in it.
+		const turnModel = chosen.model ?? model;
+		const turnEffort = chosen.effort ?? effort;
 		void baseline.then(() => request("turn/start", {
 			threadId,
 			input: [{ type: "text", text }],
-			...(instructions !== undefined && model ? { collaborationMode: { mode: "plan", settings: { model, reasoning_effort: effort, developer_instructions: instructions } } } : {}),
+			...(chosen.model !== undefined ? { model: chosen.model } : {}),
+			...(chosen.effort !== undefined ? { effort: chosen.effort } : {}),
+			// The Plan turn names the same model and effort as every other turn.
+			...(instructions !== undefined && turnModel ? { collaborationMode: { mode: "plan", settings: { model: turnModel, reasoning_effort: turnEffort, developer_instructions: instructions } } } : {}),
 		})).then(
 			(result) => (turnId ??= str(obj(result.turn).id) || undefined),
 			(error: Error) => {
@@ -264,6 +273,18 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 			effort = typeof result.reasoningEffort === "string" ? result.reasoningEffort : null;
 			turns = Array.isArray(thread.turns) ? thread.turns : [];
 			emit({ type: "conversation", id: threadId });
+			// The models Codex offers (probe P13), hidden ones left out. No list: the picker stays off.
+			try {
+				const listed = await request("model/list", {});
+				const data = Array.isArray(listed.data) ? listed.data.map(obj) : [];
+				models = data.filter((m) => m.hidden !== true).map((m) => ({
+					id: str(m.id), label: str(m.displayName),
+					efforts: (Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts : []).map((e) => str(obj(e).reasoningEffort)),
+				}));
+				reportModels();
+			} catch {
+				// An older Codex without model/list.
+			}
 			ready = true;
 			const next = held.shift();
 			if (next !== undefined) startTurn(next.text, next.instructions);
@@ -311,6 +332,11 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 			write({ id: q.rpc, result: { answers: result } });
 			if (questions.size === 0) status("working");
 			return true;
+		},
+		async setModel(next, level) {
+			// From the next turn/start, which carries both (probe P14b).
+			chosen = { model: next, ...(level !== undefined ? { effort: level } : {}) };
+			reportModels();
 		},
 		async history() {
 			await opened;

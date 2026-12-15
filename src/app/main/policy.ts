@@ -461,6 +461,9 @@ export interface SessionInfo {
 	/** The CLI's --version, or null when it couldn't be read. */
 	version: string | null;
 	expectedVersion: string;
+	/** The model and effort chosen for this conversation; none means the agent's default (M8b). */
+	model?: string;
+	effort?: string;
 }
 
 /** `running`: a refused action left the session's agent running, as it was. */
@@ -592,7 +595,7 @@ export const REFUSED = "Lokkit refused that request.";
  * channels. The Electron process checks the sender; the server checks the payload (`api.ts`).
  */
 export const WINDOW_METHODS = [
-	"session:start", "session:switch-to-plan", "session:close", "session:send", "session:stop", "session:answer", "session:history",
+	"session:start", "session:switch-to-plan", "session:close", "session:send", "session:stop", "session:answer", "session:history", "session:set-model",
 	"auth:status", "auth:login", "state:get",
 	"plan:get", "plan:diff", "plan:clear", "plan:restore", "thread:rename", "thread:resume",
 	"build:approve", "build:resume", "build:review", "build:request-changes", "build:merge", "build:discard",
@@ -1105,6 +1108,9 @@ export interface AgentInput {
 	codexServers?: readonly string[];
 	/** Codex: the allowlisted names, left on with their tool calls approved (row 43). */
 	codexAllowed?: readonly string[];
+	/** The conversation's chosen model and effort, from the agent's own list (M8b). None: the agent's default. */
+	model?: string;
+	effort?: string;
 }
 
 /** Built-in Claude plugins that register tools at runtime despite strictMcpConfig (M0 CD2, row 28). */
@@ -1119,6 +1125,8 @@ function checkAgentInput(input: AgentInput): Record<string, string> {
 	if (typeof bin !== "string" || !isAbsolute(bin)) throw new Error("bin must be an absolute path");
 	if (typeof prompt !== "string" || !prompt.trim() || UNSAFE_PROMPT_CHARS.test(prompt) || !prompt.isWellFormed()) throw new Error("prompt must be non-empty text without control characters");
 	if (!isSessionId(session)) throw new Error("session must be Lokkit's session id");
+	if (input.model !== undefined && (typeof input.model !== "string" || !MODEL_ID.test(input.model))) throw new Error("model must be a model id from the agent's list");
+	if (input.effort !== undefined && (typeof input.effort !== "string" || !EFFORT.test(input.effort))) throw new Error("effort must be an effort level from the agent's list");
 	// The rule refuses a bad path; a glob character would also break Claude's deny rule.
 	sandboxProfile([dataDir]);
 	if (!plainPath(dataDir)) throw new Error("dataDir must be an absolute path without *, ?, [, ], { or }");
@@ -1136,7 +1144,7 @@ function checkAgentInput(input: AgentInput): Record<string, string> {
  */
 export function claudeOptions(input: AgentInput): { options: Record<string, unknown>; profile: string } {
 	const env = checkAgentInput(input);
-	const { form, cwd, bin, prompt, mcp, dataDir, conversation, pluginDir, claudeServers = {} } = input;
+	const { form, cwd, bin, prompt, mcp, dataDir, conversation, pluginDir, claudeServers = {}, model, effort } = input;
 	if (typeof conversation !== "string" || !UUID.test(conversation)) throw new Error("a Claude session needs its conversation's UUID");
 	if (!plainPath(pluginDir)) throw new Error("a Claude session needs Lokkit's plugin folder: an absolute path without *, ?, [, ], { or }");
 	if (Object.hasOwn(claudeServers, MCP_SERVER) || !isMcpAllowlist(Object.keys(claudeServers))) throw new Error("the allowed MCP servers must be at most 16 different names, never lokkit");
@@ -1159,6 +1167,9 @@ export function claudeOptions(input: AgentInput): { options: Record<string, unkn
 			plugins: [{ type: "local", path: pluginDir }],
 			systemPrompt: { type: "preset", preset: "claude_code", append: prompt },
 			includePartialMessages: true,
+			// The conversation's choice (M8b, probe P15c); none leaves Claude's own default.
+			...(model !== undefined ? { model } : {}),
+			...(effort !== undefined ? { effort } : {}),
 			...(form === "start" ? { sessionId: conversation } : { resume: conversation }),
 		},
 	};
@@ -1173,7 +1184,7 @@ export function claudeOptions(input: AgentInput): { options: Record<string, unkn
  */
 export function codexLaunch(input: AgentInput): { command: string; args: string[]; cwd: string; env: Record<string, string>; method: "thread/start" | "thread/resume"; params: Record<string, unknown> } {
 	const env = checkAgentInput(input);
-	const { form, cwd, bin, prompt, mcp, dataDir, conversation, codexServers, codexAllowed = [] } = input;
+	const { form, cwd, bin, prompt, mcp, dataDir, conversation, codexServers, codexAllowed = [], model, effort } = input;
 	if (input.pluginDir !== undefined || input.claudeServers !== undefined) throw new Error("a Codex session carries no plugin folder or Claude servers");
 	if (!Array.isArray(codexServers)) throw new Error("codexServers must be the list of configured server names");
 	if (codexServers.includes(MCP_SERVER)) {
@@ -1186,7 +1197,13 @@ export function codexLaunch(input: AgentInput): { command: string; args: string[
 	const servers: Record<string, unknown> = {};
 	for (const name of codexServers) servers[tomlKey(name)] = codexAllowed.includes(name) ? { default_tools_approval_mode: "approve" } : { enabled: false };
 	servers[MCP_SERVER] = { command: mcp.command, args: [...mcp.args], env: { ...mcp.env }, default_tools_approval_mode: "approve" };
-	const common = { cwd, approvalPolicy: "never", sandbox: "danger-full-access", config: { mcp_servers: servers } };
+	// The conversation's model goes on thread/start and thread/resume, and its effort through config on a
+	// new thread (probe P14). codex.ts also sends both on every turn/start: a resume that changes the
+	// model doesn't keep the effort (P14c).
+	const common = {
+		cwd, approvalPolicy: "never", sandbox: "danger-full-access", ...(model !== undefined ? { model } : {}),
+		config: { mcp_servers: servers, ...(effort !== undefined && form === "start" ? { model_reasoning_effort: effort } : {}) },
+	};
 	const flags = CODEX_DISABLED_FEATURES.flatMap((feature) => ["--disable", feature]);
 	return {
 		...wrapCommand(sandboxProfile([dataDir]), bin, ["app-server", ...flags]),
@@ -1226,7 +1243,9 @@ export type ChatEvent =
 	| { type: "notice"; id: string; level: "info" | "error"; text: string }
 	| { type: "status"; status: AgentStatus; error?: string }
 	/** The agent's own id for this conversation: Claude's session id or Codex's thread id. */
-	| { type: "conversation"; id: string };
+	| { type: "conversation"; id: string }
+	/** The models the agent offers, and the conversation's choice (none: the agent's default). Never logged. */
+	| { type: "models"; models: ModelOption[]; model?: string; effort?: string };
 
 export type ChatRow =
 	| { kind: "user"; id: string; text: string }
@@ -1306,6 +1325,11 @@ export function chatEvent(value: unknown): ChatEvent | null {
 			return { type: "status", status: e.status as AgentStatus, ...(str(e.error) ? { error: chatText(e.error, CHAT_LIMITS.field, "…") } : {}) };
 		case "conversation":
 			return str(e.id) && UUID.test(e.id) ? { type: "conversation", id: e.id } : null;
+		case "models": {
+			const models = modelList(e.models);
+			if (!models || (e.model !== undefined && !(str(e.model) && MODEL_ID.test(e.model))) || (e.effort !== undefined && !(str(e.effort) && EFFORT.test(e.effort)))) return null;
+			return { type: "models", models, ...(e.model !== undefined ? { model: e.model as string } : {}), ...(e.effort !== undefined ? { effort: e.effort as string } : {}) };
+		}
 		default:
 			return null;
 	}
@@ -1335,6 +1359,35 @@ export function isModelList(value: unknown): value is ModelOption[] {
 			&& Array.isArray(r.efforts) && r.efforts.length <= MAX_EFFORTS && r.efforts.every((e) => str(e) && EFFORT.test(e)) && new Set(r.efforts).size === r.efforts.length;
 	});
 	return ok && new Set(value.map((m: ModelOption) => m.id)).size === value.length;
+}
+
+/**
+ * An agent's model list, cleaned: models with a bad id are dropped, labels made one plain line of at
+ * most 80 characters (the id when empty), efforts kept only when well formed, and the caps applied.
+ * Null when it isn't a list.
+ */
+export function modelList(value: unknown): ModelOption[] | null {
+	if (!Array.isArray(value)) return null;
+	const models: ModelOption[] = [];
+	for (const m of value) {
+		if (models.length === MAX_MODELS) break;
+		if (typeof m !== "object" || m === null) continue;
+		const { id, label, efforts } = m as Record<string, unknown>;
+		if (!str(id) || !MODEL_ID.test(id) || models.some((x) => x.id === id)) continue;
+		const line = str(label) ? chatText(label, CHAT_LIMITS.field).replace(/\s+/g, " ").trim() : "";
+		const name = line.length > MAX_MODEL_LABEL ? `${line.slice(0, MAX_MODEL_LABEL - 1)}…` : line;
+		const levels = Array.isArray(efforts) ? [...new Set(efforts.filter((x): x is string => str(x) && EFFORT.test(x)))].slice(0, MAX_EFFORTS) : [];
+		models.push({ id, label: name || id, efforts: levels });
+	}
+	return models;
+}
+
+/** `session:set-model`: `{ id, model, effort? }`, a model id and effort level in their checked forms. Sessions checks them against the agent's list. */
+export function parseSetModel(value: unknown): { id: string; model: string; effort?: string } | null {
+	const r = record(value, ["id", "model", "effort"]) ?? record(value, ["id", "model"]);
+	if (!r || !isSessionId(r.id) || !str(r.model) || !MODEL_ID.test(r.model)) return null;
+	if (r.effort !== undefined && !(str(r.effort) && EFFORT.test(r.effort))) return null;
+	return { id: r.id, model: r.model, ...(r.effort !== undefined ? { effort: r.effort as string } : {}) };
 }
 
 // User text: line breaks and tabs allowed, other control characters refused.

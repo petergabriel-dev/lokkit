@@ -15,7 +15,7 @@ import { notificationBody, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
 	buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume,
-	parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parseSetupCommand, parseStartRequest, refused, REFUSED, worktreesRoot,
+	parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parseSetModel, parseSetupCommand, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type McpAllowlistResult, type McpServersResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type RevisionResult, type SessionResult, type SetupCommandResult, type Skills, type StoreResult, type ThreadResult, type WindowMethod,
@@ -188,6 +188,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				},
 				// Each conversation's log (ADR-0024): written only here, by the store.
 				log: store,
+				saveModels: (cli, models) => store.setModels(cli, models),
 				mcp: { command: options.execPath, args: [options.relay], socket: SOCKET },
 				dataDir,
 				pluginDir: options.pluginDir,
@@ -263,6 +264,12 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	window("session:switch-to-plan", ({ sessions }, { owner, payload }) => guard((error) => ({ ok: false, error }), () => {
 		const id = parseSessionId(payload);
 		return id ? sessions.switchToPlan(owner, id) : refused("session:switch-to-plan");
+	}));
+
+	// M8b: a model and effort from the list the session's agent reported; Sessions checks them against it.
+	window("session:set-model", ({ sessions }, { owner, payload }) => guard((error) => ({ ok: false, error }), () => {
+		const request = parseSetModel(payload);
+		return request ? sessions.setModel(owner, request.id, request.model, request.effort) : refused("session:set-model");
 	}));
 
 	window("session:close", ({ sessions }, { owner, payload }) => guard(() => false, () => {

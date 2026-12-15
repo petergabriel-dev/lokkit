@@ -13,7 +13,7 @@ import { startCodex } from "./codex.ts";
 import {
 	BUILD_ID, canSwitchToPlan, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID,
-	type AgentInput, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode,
+	type AgentInput, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode,
 } from "./policy.ts";
 import { LOG_FULL, projectKey, type Store } from "./store.ts";
 
@@ -37,6 +37,9 @@ export interface ThreadInfo {
 	lastActiveAt: string;
 	claudeSessionId?: string;
 	codexThreadId?: string;
+	/** The conversation's chosen model and effort (M8b). */
+	model?: string;
+	effort?: string;
 }
 
 /**
@@ -58,6 +61,9 @@ export interface BuildTarget {
 	/** The thread's saved conversation, if it has one: resumeBuild continues it. */
 	claudeSessionId?: string;
 	codexThreadId?: string;
+	/** The model and effort chosen at approval, from the agent's saved list (M8b). */
+	model?: string;
+	effort?: string;
 }
 
 export interface SessionEvents {
@@ -91,6 +97,8 @@ export interface SessionOptions {
 	events: SessionEvents;
 	/** Each conversation's log: every kept event is appended before the window gets it, and history is read from it. */
 	log: ConversationLog;
+	/** Saves an agent's reported model list (store.setModels), for Build approval. A throw is caught here. */
+	saveModels?(cli: Cli, models: ModelOption[]): void;
 	/** How long a session gets to exit after SIGHUP before SIGKILL. */
 	killGraceMs?: number;
 	/** Lokkit's MCP relay: the command and arguments that start it, and the app's socket. */
@@ -151,6 +159,11 @@ interface Session {
 	held: LoggedEvent[] | undefined;
 	/** The log refused a write: full (one notice shown) or failing (one console line). Nothing more is logged. */
 	logStopped: boolean;
+	/** The models this session's agent last reported; undefined until it reports them. */
+	models: ModelOption[] | undefined;
+	/** The conversation's chosen model and effort, passed at every launch and saved with the thread. */
+	model: string | undefined;
+	effort: string | undefined;
 }
 
 export class Sessions {
@@ -211,6 +224,8 @@ export class Sessions {
 		const session = newSession({ id, owner, cli, mode, project, createdAt: thread.createdAt });
 		session.claudeSessionId = cli === "claude" ? saved : undefined;
 		session.codexThreadId = cli === "codex" ? saved : undefined;
+		session.model = thread.model;
+		session.effort = thread.effort;
 		// A saved thread has a conversation, so it's saved again at exit.
 		session.messaged = true;
 		this.#holdForImport(session);
@@ -265,6 +280,9 @@ export class Sessions {
 		session.codexThreadId = cli === "codex" && resume ? saved : undefined;
 		session.messaged = resume;
 		session.build = { id: buildId, worktree: build.worktree, others: [...build.otherWorktrees] };
+		// Chosen at approval and kept on the Build's record: every launch of its session uses them.
+		session.model = build.model;
+		session.effort = build.effort;
 		if (resume) this.#holdForImport(session);
 		this.#sessions.set(id, session);
 		try {
@@ -390,6 +408,32 @@ export class Sessions {
 		session.mode = "plan";
 		this.#message(session, PLANNER_FIRST_MESSAGES.switched, instructions);
 		this.#saveThread(session);
+		return { ok: true, session: info(session) };
+	}
+
+	/**
+	 * Changes a running Discuss, Plan or Code session's model and effort from its next turn, to a model
+	 * and effort in the list its agent last reported. Saved with the thread, so a resume keeps them.
+	 */
+	async setModel(owner: number, id: string, model: string, effort: string | undefined): Promise<SessionResult> {
+		const session = this.#own(owner, id);
+		if (!session) return { ok: false, error: "That session isn't open in this window." };
+		const refuse = (error: string): SessionResult => ({ ok: false, error, running: session.driver !== undefined });
+		if (session.build) return refuse("A Build's model and effort are chosen when it's approved.");
+		const driver = session.driver;
+		if (!driver) return refuse("This session isn't running.");
+		if (!session.models) return refuse("This session hasn't listed its models yet.");
+		const found = session.models.find((m) => m.id === model);
+		if (!found) return refuse("That model isn't in this session's list.");
+		if (effort !== undefined && !found.efforts.includes(effort)) return refuse(`${found.label} doesn't offer that effort.`);
+		try {
+			await driver.setModel(model, effort);
+		} catch (error) {
+			return refuse(`The agent didn't take the change: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		session.model = model;
+		session.effort = effort;
+		if (session.messaged) this.#saveThread(session);
 		return { ok: true, session: info(session) };
 	}
 
@@ -658,6 +702,8 @@ export class Sessions {
 			env, session: session.id,
 			mcp: { command: mcp.command, args: mcp.args, env: relayEnv(mcp.socket, token) },
 			dataDir: this.#options.dataDir,
+			...(session.model !== undefined ? { model: session.model } : {}),
+			...(session.effort !== undefined ? { effort: session.effort } : {}),
 			...(session.cli === "claude"
 				? { conversation: session.claudeSessionId, pluginDir: this.#options.pluginDir, claudeServers }
 				: { codexServers, codexAllowed: codexNames, ...(form === "resume" ? { conversation: session.codexThreadId } : {}) }),
@@ -666,6 +712,15 @@ export class Sessions {
 		const current = () => this.#sessions.get(session.id) === session;
 		const onEvent = (event: ChatEvent) => {
 			// Codex names its thread when the driver opens it. The first name is kept: Resume continues that thread.
+			// The agent's model list: kept for set-model's checks and saved for Build approval.
+			if (event.type === "models" && current()) {
+				session.models = event.models;
+				try {
+					this.#options.saveModels?.(session.cli, event.models);
+				} catch (error) {
+					console.error(`lokkit: couldn't save a model list: ${error instanceof Error ? error.message : String(error)}`);
+				}
+			}
 			if (event.type === "conversation" && session.cli === "codex" && !session.codexThreadId) {
 				session.codexThreadId = event.id.toLowerCase();
 				if (session.messaged) this.#saveThread(session);
@@ -706,6 +761,8 @@ export class Sessions {
 			...(session.build ? { build: session.build.id } : {}),
 			...(session.claudeSessionId ? { claudeSessionId: session.claudeSessionId } : {}),
 			...(session.codexThreadId ? { codexThreadId: session.codexThreadId } : {}),
+			...(session.model !== undefined ? { model: session.model } : {}),
+			...(session.effort !== undefined ? { effort: session.effort } : {}),
 		};
 		try {
 			this.#options.events.thread(session.owner, session.project, thread);
@@ -767,7 +824,7 @@ export class Sessions {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, logStopped: false };
+	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, logStopped: false, models: undefined, model: undefined, effort: undefined };
 }
 
 /**
@@ -786,7 +843,10 @@ function folder(session: Session): string {
 }
 
 function info(session: Session): SessionInfo {
-	return { id: session.id, cli: session.cli, mode: session.mode, version: session.version, expectedVersion: EXPECTED_VERSIONS[session.cli] };
+	return {
+		id: session.id, cli: session.cli, mode: session.mode, version: session.version, expectedVersion: EXPECTED_VERSIONS[session.cli],
+		...(session.model !== undefined ? { model: session.model } : {}), ...(session.effort !== undefined ? { effort: session.effort } : {}),
+	};
 }
 
 function signalGroup(pid: number, signal: NodeJS.Signals): void {

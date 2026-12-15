@@ -15,7 +15,7 @@ import {
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
 	EMPTY_PROJECT_STATE, REFUSED, refused, WINDOW_METHODS,
-	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, claudeOptions, codexLaunch, parseAnswer, parseAuthLogin, parseSend, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
+	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parseSetModel, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 } from "./policy.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
 
@@ -1070,8 +1070,8 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 });
 
 test("M8a: refused(method) is each window request's refusal from before the server process, for every method main forwards", () => {
-	assert.equal(WINDOW_METHODS.length, 29);
-	assert.equal(new Set(WINDOW_METHODS).size, 29);
+	assert.equal(WINDOW_METHODS.length, 30);
+	assert.equal(new Set(WINDOW_METHODS).size, 30);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1081,4 +1081,63 @@ test("M8a: refused(method) is each window request's refusal from before the serv
 	};
 	for (const method of WINDOW_METHODS) assert.deepEqual(refused(method), method in special ? special[method] : { ok: false, error: REFUSED }, method);
 	assert.equal(REFUSED, "Lokkit refused that request.");
+});
+
+// ── M8b: model and effort ──
+
+test("M8b: parseSetModel has exact keys, a model id of [\\w.:-] up to 128 characters and an optional effort level", () => {
+	const UUID = "123e4567-e89b-42d3-a456-426614174000";
+	assert.deepEqual(parseSetModel({ id: UUID, model: "claude-opus-5-5" }), { id: UUID, model: "claude-opus-5-5" });
+	assert.deepEqual(parseSetModel({ id: UUID, model: "gpt-6.2-sol", effort: "xhigh" }), { id: UUID, model: "gpt-6.2-sol", effort: "xhigh" });
+	for (const bad of [
+		null, {}, { id: UUID }, { id: "nope", model: "m" }, { id: UUID, model: "" }, { id: UUID, model: "a b" }, { id: UUID, model: "x".repeat(129) },
+		{ id: UUID, model: "m", effort: "" }, { id: UUID, model: "m", effort: "a/b" }, { id: UUID, model: "m", effort: 3 }, { id: UUID, model: "m", effort: "low", extra: 1 },
+		{ id: UUID, model: ["m"] },
+	]) assert.equal(parseSetModel(bad), null, JSON.stringify(bad));
+});
+
+test("M8b: an agent's model list is cleaned and capped before it leaves the server; a models event carries it", () => {
+	const raw = [
+		{ id: "ok", label: "Fine", efforts: ["low", "low", "a/b", 7, "high"] },
+		{ id: "bad id", label: "dropped" },
+		{ id: "ok", label: "a repeat, dropped" },
+		{ id: "lines", label: "two\nlines\u0007 here", efforts: "low" },
+		{ id: "long", label: "x".repeat(100) },
+		{ id: "blank", label: "   " },
+		null,
+	];
+	const clean = modelList(raw)!;
+	assert.deepEqual(clean.map((m) => m.id), ["ok", "lines", "long", "blank"]);
+	assert.deepEqual(clean[0]!.efforts, ["low", "high"]);
+	assert.equal(clean[1]!.label, "two lines here");
+	assert.equal(clean[2]!.label.length, 80);
+	assert.ok(clean[2]!.label.endsWith("…"));
+	assert.equal(clean[3]!.label, "blank");
+	assert.ok(isModelList(clean));
+	assert.equal(modelList("x"), null);
+	assert.equal(modelList(Array.from({ length: 100 }, (_, i) => ({ id: `m${i}`, label: "M", efforts: [] })))!.length, 64);
+	assert.deepEqual(chatEvent({ type: "models", models: raw, model: "ok", effort: "low" }), { type: "models", models: clean, model: "ok", effort: "low" });
+	assert.deepEqual(chatEvent({ type: "models", models: [] }), { type: "models", models: [] });
+	for (const bad of [{ type: "models" }, { type: "models", models: [], model: "a b" }, { type: "models", models: [], effort: 3 }]) assert.equal(chatEvent(bad), null, JSON.stringify(bad));
+});
+
+test("M8b: the launch options carry the conversation's model and effort, and nothing without a choice", () => {
+	const claude = claudeOptions(claudeAgent("discuss", "start", { model: "fable", effort: "low" })).options;
+	assert.deepEqual([claude.model, claude.effort], ["fable", "low"]);
+	const plain = claudeOptions(claudeAgent("discuss", "resume")).options;
+	assert.ok(!("model" in plain) && !("effort" in plain));
+
+	const start = codexLaunch(codexAgent("plan", "start", { model: "gpt-6.2-sol", effort: "medium" }));
+	assert.equal(start.params.model, "gpt-6.2-sol");
+	assert.equal((start.params.config as Record<string, unknown>).model_reasoning_effort, "medium");
+	// Resume takes the model; the effort goes on every turn/start instead (probe P14c).
+	const resume = codexLaunch(codexAgent("plan", "resume", { model: "gpt-6.2-sol", effort: "medium" }));
+	assert.equal(resume.params.model, "gpt-6.2-sol");
+	assert.ok(!("model_reasoning_effort" in (resume.params.config as Record<string, unknown>)));
+	const none = codexLaunch(codexAgent("plan", "start"));
+	assert.ok(!("model" in none.params) && !("model_reasoning_effort" in (none.params.config as Record<string, unknown>)));
+	for (const bad of [{ model: "a b" }, { effort: "x/y" }, { model: 3 }]) {
+		assert.throws(() => claudeOptions(claudeAgent("discuss", "start", bad as never)), /model|effort/);
+		assert.throws(() => codexLaunch(codexAgent("discuss", "start", bad as never)), /model|effort/);
+	}
 });

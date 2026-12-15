@@ -24,6 +24,9 @@ const api = {
 	startSession: (cli: Cli, mode: Mode): Promise<SessionResult> => ipcRenderer.invoke("session:start", { cli, mode }),
 	/** Sends the fixed Switch to Plan message into the running Discuss session. */
 	switchToPlan: (id: string): Promise<SessionResult> => ipcRenderer.invoke("session:switch-to-plan", { id }),
+	/** Changes the session's model and effort from its next turn, to ones in the list its agent reported (M8b). */
+	setModel: (id: string, model: string, effort?: string): Promise<SessionResult> =>
+		ipcRenderer.invoke("session:set-model", effort === undefined ? { id, model } : { id, model, effort }),
 	/** The user's message: at most 64 KiB, not only white space. False when main refused it or the session isn't running. */
 	send: (id: string, text: string): Promise<boolean> => ipcRenderer.invoke("session:send", { id, text }),
 	/** Stops the agent's current turn. */

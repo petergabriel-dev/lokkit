@@ -62,6 +62,8 @@ interface Launch {
 	token: string;
 	pid: number;
 	sent: string[];
+	/** Each setModel call. */
+	models: [string, string | undefined][];
 	/** The instructions each message carried, where it carried any. */
 	instructed: string[];
 	stops: number;
@@ -118,7 +120,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			child.on("error", () => resolve());
 		});
 		const launch: Launch = {
-			cli, input, token: input.mcp.env.LOKKIT_TOKEN!, pid: child.pid!, sent: [], instructed: [], stops: 0, answers: [], closed: false, done: false,
+			cli, input, token: input.mcp.env.LOKKIT_TOKEN!, pid: child.pid!, sent: [], models: [], instructed: [], stops: 0, answers: [], closed: false, done: false,
 			overlapped: launches.some((l) => l.input.session === id && !l.done),
 			emit: onEvent,
 			end: () => child.stdin.end(),
@@ -144,6 +146,9 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			answer(question, answers) {
 				launch.answers.push({ id: question, answers });
 				return question === "ask-1";
+			},
+			async setModel(model, effort) {
+				launch.models.push([model, effort]);
 			},
 			async history() {
 				history.asked.push(id);
@@ -180,6 +185,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			buildInput: (_owner, _project, build) => inputs.push(build),
 		},
 		log: store,
+		saveModels: (cli, models) => store.setModels(cli, models),
 		killGraceMs: 2000,
 		mcp: { command: process.execPath, args: ["/lokkit/out/main/mcp.js"], socket: join(dir, "run", "mcp.sock") },
 		dataDir: data,
@@ -1228,4 +1234,55 @@ test("a full log shows one notice and the session carries on; nothing more is lo
 	assert.equal(events.get(id)!.filter((e) => e.type === "text").length, 3, "the window still gets every event");
 	assert.equal(sessions.send(1, id, "two"), true);
 	assert.ok(sessions.live(id));
+});
+
+// ── M8b: model and effort ──
+
+const LIST = [{ id: "opus", label: "Opus 5.5", efforts: ["low", "high"] }, { id: "haiku-4-5", label: "Haiku 4.5", efforts: [] }];
+
+test("set-model: refused until the agent lists its models, for a model or effort not in the list, and in another window; applied and saved otherwise; a resume keeps it", async (t) => {
+	const { sessions, last, events, store, threads } = setup(t);
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	assert.ok(result.ok, JSON.stringify(result));
+	const { id } = result.session;
+	const launch = last(id);
+	assert.deepEqual(await sessions.setModel(1, id, "opus", "low"), { ok: false, error: "This session hasn't listed its models yet.", running: true });
+	launch.emit({ type: "models", models: LIST });
+	assert.deepEqual(events.get(id)!.at(-1), { type: "models", models: LIST }, "the window gets the list");
+	assert.deepEqual(store.models().claude?.list, LIST, "the list is saved for Build approval");
+	assert.deepEqual(store.readConversation(PROJECT, id), [], "a models event isn't logged");
+
+	assert.deepEqual(await sessions.setModel(1, id, "sonnet", undefined), { ok: false, error: "That model isn't in this session's list.", running: true });
+	assert.deepEqual(await sessions.setModel(1, id, "opus", "max"), { ok: false, error: "Opus 5.5 doesn't offer that effort.", running: true });
+	assert.deepEqual(await sessions.setModel(1, id, "haiku-4-5", "low"), { ok: false, error: "Haiku 4.5 doesn't offer that effort.", running: true });
+	assert.deepEqual(await sessions.setModel(2, id, "opus", "low"), { ok: false, error: "That session isn't open in this window." });
+	assert.deepEqual(launch.models, [], "nothing refused reached the agent");
+
+	const changed = await sessions.setModel(1, id, "opus", "high");
+	assert.ok(changed.ok && changed.session.model === "opus" && changed.session.effort === "high", JSON.stringify(changed));
+	assert.deepEqual(launch.models, [["opus", "high"]]);
+	// Not saved before the first message; saved with it, and every save after carries the choice.
+	assert.ok(!threads.some((s) => s.thread.id === id));
+	sessions.send(1, id, "hello");
+	assert.deepEqual([threads.at(-1)!.thread.model, threads.at(-1)!.thread.effort], ["opus", "high"]);
+	await sessions.close(1, id);
+
+	const saved = threads.at(-1)!.thread;
+	const resumed = await sessions.resume(1, PROJECT, saved);
+	assert.ok(resumed.ok && resumed.session.model === "opus", JSON.stringify(resumed));
+	assert.deepEqual([last(id).input.model, last(id).input.effort], ["opus", "high"], "a resume launches with the saved choice");
+	// A launch with no choice carries none.
+	const plain = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan" });
+	assert.ok(plain.ok);
+	assert.ok(!("model" in last(plain.session.id).input) && !("effort" in last(plain.session.id).input));
+});
+
+test("set-model is refused for a Build session; a Build launches with its approved model and effort", async (t) => {
+	const { dir, sessions, last } = setup(t);
+	const build = target(dir, "codex", { model: "gpt-b", effort: "medium" });
+	assert.ok((await sessions.startBuild(1, PROJECT, build, "start")).ok);
+	last(build.thread).emit({ type: "models", models: [{ id: "gpt-b", label: "GPT B", efforts: ["medium"] }] });
+	assert.deepEqual(await sessions.setModel(1, build.thread, "gpt-b", "medium"), { ok: false, error: "A Build's model and effort are chosen when it's approved.", running: true });
+	assert.deepEqual([last(build.thread).input.model, last(build.thread).input.effort], ["gpt-b", "medium"]);
+	assert.deepEqual(last(build.thread).models, []);
 });

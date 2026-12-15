@@ -3,10 +3,10 @@
 // spawnClaudeCodeProcess, under the data-folder rule (invariant 2, ADR-0022), and maps the SDK's
 // messages to chat events through policy.ts's chatEvent, which caps and cleans them (invariant 10).
 // Nothing from the init message (account, organisation, API key source) leaves this file (invariant 6).
-import { getSessionMessages, query, type Options, type PermissionResult, type SDKMessage, type SDKUserMessage, type SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
+import { getSessionMessages, query, type EffortLevel, type Options, type PermissionResult, type SDKMessage, type SDKUserMessage, type SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chatEvent, claudeOptions, wrapCommand, type AgentInput, type ChatEvent } from "./policy.ts";
+import { chatEvent, claudeOptions, wrapCommand, type AgentInput, type ChatEvent, type ModelOption } from "./policy.ts";
 
 /** What Lokkit holds of a running agent, Claude's or Codex's. */
 export interface DriverSession {
@@ -25,6 +25,11 @@ export interface DriverSession {
 	answer(id: string, answers: Record<string, string>): boolean;
 	/** The conversation's earlier messages, as chat events. */
 	history(): Promise<ChatEvent[]>;
+	/**
+	 * Changes the model and effort from the next turn (M8b, probes P14 and P15b), and reports the
+	 * list again with the new choice. Sessions has checked both against the agent's reported list.
+	 */
+	setModel(model: string, effort: string | undefined): Promise<void>;
 	/** Ends the session and its process. */
 	close(): Promise<void>;
 	/** Settles when the session has ended, for whatever reason. */
@@ -103,6 +108,20 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 	const q = (deps.query ?? query)({ prompt, options: sdkOptions });
 	const mapper = new Mapper(emit);
 
+	// The models Claude offers (probe P15a): `value` is the id Lokkit saves and sends, `displayName` its label.
+	let models: ModelOption[] | undefined;
+	let chosen: { model?: string; effort?: string } = { ...(input.model !== undefined ? { model: input.model } : {}), ...(input.effort !== undefined ? { effort: input.effort } : {}) };
+	const reportModels = () => models && emit({ type: "models", models, ...chosen });
+	void Promise.resolve()
+		.then(() => q.supportedModels())
+		.then((list) => {
+			models = list.map((m) => ({ id: m.value, label: m.displayName, efforts: m.supportsEffort ? [...(m.supportedEffortLevels ?? [])] : [] }));
+			if (!ended) reportModels();
+		})
+		.catch(() => {
+			// No list: the picker stays off, and a change is refused until one is reported.
+		});
+
 	const push = (text: string) => {
 		working = true;
 		prompt.push(text);
@@ -179,6 +198,14 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 			question.resolve({ behavior: "allow", updatedInput: { ...question.input, answers } });
 			if (pending.size === 0) status("working");
 			return true;
+		},
+		async setModel(model, effort) {
+			// Both apply from the next turn of the running session (probe P15b); null restores the model's default effort.
+			await q.setModel(model);
+			// Sessions checked the level against Claude's own list for this model.
+			await q.applyFlagSettings({ effortLevel: (effort ?? null) as EffortLevel | null });
+			chosen = { model, ...(effort !== undefined ? { effort } : {}) };
+			reportModels();
 		},
 		async history() {
 			const messages = await (deps.getSessionMessages ?? getSessionMessages)(conversation, { dir: input.cwd });

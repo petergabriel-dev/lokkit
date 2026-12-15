@@ -96,6 +96,7 @@ function setup(t: TestContext) {
 			},
 			answer: (question) => question === "ask-1",
 			history: async () => [{ type: "user", id: "earlier", text: "an earlier message" }],
+			setModel: async () => {},
 			async close() {
 				child.stdin.end();
 				await exited;
@@ -418,4 +419,20 @@ test("api: re-link lists saved state whose folder is gone and moves it into a pr
 	assert.deepEqual(await electron.request("relink:apply", { key: 3 }), { ok: false, error: REFUSED });
 	assert.deepEqual(await electron.request("relink:apply", { key: listed.orphans[0]!.key, project: here }), { ok: true });
 	assert.equal(gone.store.snapshot(here).plans.length, 1);
+});
+
+test("M8b: session:set-model reaches the owner's session, and a bad payload gets refused('session:set-model')", async (t) => {
+	const { userData, electron, call, until, events } = setup(t);
+	await electron.request("init", { userData });
+	const started = await call("session:start", 7, { cli: "claude", mode: "discuss" }) as { ok: true; session: { id: string } };
+	assert.equal(started.ok, true, JSON.stringify(started));
+	const { id } = started.session;
+	await until(() => events.some((e) => e.event === "session:event" && e.payload.id === id), "the session's first event");
+	for (const bad of [{ id, model: "a b" }, { id, model: "m", effort: "x", extra: 1 }, { id }]) {
+		assert.deepEqual(await call("session:set-model", 7, bad), { ok: false, error: REFUSED }, JSON.stringify(bad));
+	}
+	// The fake agent reported no list, so even a well-formed choice is refused, and the session runs on.
+	assert.deepEqual(await call("session:set-model", 7, { id, model: "opus" }), { ok: false, error: "This session hasn't listed its models yet.", running: true });
+	assert.deepEqual(await call("session:set-model", 8, { id, model: "opus" }), { ok: false, error: "That session isn't open in this window." });
+	assert.equal(await call("session:close", 7, { id }), true);
 });

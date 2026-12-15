@@ -27,6 +27,9 @@ function fakeSdk() {
 		closed: false,
 		queue: [] as Out[],
 		wake: undefined as (() => void) | undefined,
+		/** What supportedModels() returns; undefined makes it reject, as with no list. */
+		models: undefined as unknown[] | undefined,
+		calls: [] as unknown[][],
 		push(...messages: Out[]) {
 			this.queue.push(...messages);
 			this.wake?.();
@@ -51,6 +54,12 @@ function fakeSdk() {
 		}
 		return Object.assign(out(), {
 			interrupt: async () => void fake.interrupts++,
+			supportedModels: async () => {
+				if (!fake.models) throw new Error("no list");
+				return fake.models;
+			},
+			setModel: async (model?: string) => void fake.calls.push(["setModel", model]),
+			applyFlagSettings: async (settings: unknown) => void fake.calls.push(["applyFlagSettings", settings]),
 			close: () => {
 				fake.closed = true;
 				fake.push(null);
@@ -70,10 +79,11 @@ const toolResult = (id: string, content: unknown, isError = false) => ({ type: "
 const result = (extra: Record<string, unknown> = {}) => ({ type: "result", subtype: "success", is_error: false, result: "", errors: [], uuid: uuid(), ...extra });
 const statuses = (events: ChatEvent[]) => events.filter((e) => e.type === "status").map((e) => (e as { status: string }).status);
 
-function run(extra: Partial<Parameters<typeof startClaude>[1]> = {}) {
+function run(extra: Partial<Parameters<typeof startClaude>[1]> = {}, models?: unknown[], input: AgentInput = INPUT) {
 	const { fake, query } = fakeSdk();
+	fake.models = models;
 	const events: ChatEvent[] = [];
-	const session = startClaude(INPUT, { onEvent: (e) => events.push(e), query, launch: "L", ...extra });
+	const session = startClaude(input, { onEvent: (e) => events.push(e), query, launch: "L", ...extra });
 	return { fake, events, session };
 }
 
@@ -260,4 +270,28 @@ test("M8b: each launch puts its own random prefix on the ids it numbers, so two 
 	});
 	for (const id of ids) assert.match(id, /^[0-9a-f]{8}-user-1$/);
 	assert.notEqual(ids[0], ids[1]);
+});
+
+test("M8b: Claude reports supportedModels() as its list with the conversation's choice, and setModel changes model and effort in the running session", async () => {
+	const listed = [
+		{ value: "default", displayName: "Default (recommended)", description: "", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high"] },
+		{ value: "fable", resolvedModel: "claude-fable-5-2", displayName: "Fable 5.2", description: "", supportsEffort: true, supportedEffortLevels: ["low", "max"] },
+		{ value: "claude-haiku-4-5-20251001", displayName: "Haiku 4.5", description: "", supportsEffort: false },
+	];
+	const { fake, events, session } = run({}, listed, { ...INPUT, model: "fable", effort: "low" });
+	await tick();
+	const models = [{ id: "default", label: "Default (recommended)", efforts: ["low", "medium", "high"] }, { id: "fable", label: "Fable 5.2", efforts: ["low", "max"] }, { id: "claude-haiku-4-5-20251001", label: "Haiku 4.5", efforts: [] }];
+	assert.deepEqual(events.filter((e) => e.type === "models"), [{ type: "models", models, model: "fable", effort: "low" }]);
+	assert.equal((fake.options as { model?: string }).model, "fable");
+	assert.equal((fake.options as { effort?: string }).effort, "low");
+
+	await session.setModel("default", "high");
+	await session.setModel("claude-haiku-4-5-20251001", undefined);
+	assert.deepEqual(fake.calls, [["setModel", "default"], ["applyFlagSettings", { effortLevel: "high" }], ["setModel", "claude-haiku-4-5-20251001"], ["applyFlagSettings", { effortLevel: null }]]);
+	assert.deepEqual(events.filter((e) => e.type === "models").slice(1).map((e) => [(e as { model?: string }).model, (e as { effort?: string }).effort]), [["default", "high"], ["claude-haiku-4-5-20251001", undefined]]);
+	// No list reported: no models event, and launch options carry no model.
+	const plain = run();
+	await tick();
+	assert.ok(!plain.events.some((e) => e.type === "models"));
+	assert.ok(!("model" in plain.fake.options) && !("effort" in plain.fake.options));
 });

@@ -54,6 +54,8 @@ async function turn(id, text, params) {
 		note("item/started", { turnId: id, item: { type: "commandExecution", id: "cmd-long", command: "sleep 60", cwd: "/p", commandActions: [], status: "inProgress" } });
 		await new Promise((r) => (interrupt = r));
 		status = "interrupted";
+	} else if (text === "turnparams") {
+		say(id, "turn=" + JSON.stringify({ model: params.model ?? null, effort: params.effort ?? null, plan: params.collaborationMode?.settings ?? null }));
 	} else if (text === "mode") {
 		say(id, "mode=" + JSON.stringify(params.collaborationMode ?? null));
 	} else if (text === "garbage") {
@@ -78,6 +80,11 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 		const relay = require("node:child_process").spawn("/bin/sleep", ["60"], { stdio: "ignore" });
 		require("node:fs").writeFileSync(process.argv[2] + "/relay.pid", String(relay.pid));
 	}
+	if (m.method === "model/list" && process.argv.includes("models")) return out({ id: m.id, result: { nextCursor: null, data: [
+		{ id: "gpt-a", model: "gpt-a", displayName: "GPT A", hidden: false, isDefault: true, defaultReasoningEffort: "low", supportedReasoningEfforts: [{ reasoningEffort: "low", description: "" }, { reasoningEffort: "ultra", description: "" }] },
+		{ id: "gpt-hidden", model: "gpt-hidden", displayName: "Hidden", hidden: true, isDefault: false, supportedReasoningEfforts: [] },
+		{ id: "gpt-b", model: "gpt-b", displayName: "GPT\u0007 B", hidden: false, isDefault: false, supportedReasoningEfforts: [{ reasoningEffort: "medium", description: "" }] },
+	] } });
 	if (m.method === "thread/start") return out({ id: m.id, result: { model: "gpt-test", reasoningEffort: "medium", thread: { id: THREAD, turns: [] } } });
 	if (m.method === "thread/resume") return out({ id: m.id, result: { thread: { id: m.params.threadId, turns: [{ id: "t0", status: "completed", items: [
 		{ type: "userMessage", id: "u0", content: [{ type: "text", text: "Earlier question" }] },
@@ -301,4 +308,36 @@ test("Codex's asynchronous questions show as text", () => {
 	]);
 	assert.deepEqual(itemEvents({ type: "reasoning", id: "r" }, true), []);
 	assert.deepEqual(itemEvents({ type: "userMessage", id: "u", content: [] }, true), []);
+});
+
+test("M8b: Codex reports model/list (hidden ones left out, labels cleaned), and its choice goes on thread/start and every turn/start", async () => {
+	const { events, session, until, idle } = run({ model: "gpt-a", effort: "ultra" }, {}, ["", "models"]);
+	await idle(1);
+	assert.deepEqual(events.filter((e) => e.type === "models"), [{ type: "models", models: [{ id: "gpt-a", label: "GPT A", efforts: ["low", "ultra"] }, { id: "gpt-b", label: "GPT B", efforts: ["medium"] }], model: "gpt-a", effort: "ultra" }]);
+	const turn = async (n: number) => {
+		session.send("turnparams");
+		await until(() => events.some((e) => e.type === "text" && e.id === `msg-turn-${n}`), `turn ${n}`);
+		return JSON.parse((events.find((e) => e.type === "text" && e.id === `msg-turn-${n}`) as { text: string }).text.slice(5));
+	};
+	assert.deepEqual(await turn(1), { model: "gpt-a", effort: "ultra", plan: null });
+	await session.setModel("gpt-b", "medium");
+	assert.deepEqual(events.filter((e) => e.type === "models").at(-1), { type: "models", models: [{ id: "gpt-a", label: "GPT A", efforts: ["low", "ultra"] }, { id: "gpt-b", label: "GPT B", efforts: ["medium"] }], model: "gpt-b", effort: "medium" });
+	await idle(2);
+	assert.deepEqual(await turn(2), { model: "gpt-b", effort: "medium", plan: null });
+	// The Plan turn names the same model and effort.
+	session.send("turnparams", "PLAN INSTRUCTIONS");
+	await until(() => events.some((e) => e.type === "text" && e.id === "msg-turn-3"), "turn 3");
+	const plan = JSON.parse((events.find((e) => e.type === "text" && e.id === "msg-turn-3") as { text: string }).text.slice(5));
+	assert.deepEqual(plan, { model: "gpt-b", effort: "medium", plan: { model: "gpt-b", reasoning_effort: "medium", developer_instructions: "PLAN INSTRUCTIONS" } });
+	await session.close();
+});
+
+test("M8b: with no choice, Codex's turns carry no model or effort, and an app-server without model/list reports no list", async () => {
+	const { events, session, until, idle } = run();
+	await idle(1);
+	assert.ok(!events.some((e) => e.type === "models"));
+	session.send("turnparams");
+	await until(() => events.some((e) => e.type === "text"), "the turn");
+	assert.deepEqual(JSON.parse((events.find((e) => e.type === "text") as { text: string }).text.slice(5)), { model: null, effort: null, plan: null });
+	await session.close();
 });
