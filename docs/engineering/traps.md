@@ -706,3 +706,27 @@
 - **What goes wrong:** Claude Code defers MCP tools, so when the handoff names `read_conversation`, Claude first calls `ToolSearch` to load it, then calls it (P17). It can look like a detour.
 - **What to do:** nothing; count the `read_conversation` call, not the first tool call, in a live check.
 - **Source:** `spike/chat/CHECKLIST.md`, P17.
+
+### OpenUI's parser accepts a card whose root is another component
+
+- **What goes wrong:** a program whose root is `SwitchAgent(...)` instead of `ProposalCard(...)` parses with no error (probe O5d, `@openuidev/lang-core` 1.3.0).
+- **What to do:** after parsing, check `root.typeName` yourself; `parseProposal` and `proposalParses` do.
+- **Source:** `spike/openui/CHECKLIST.md`, O5; `src/app/main/proposals.ts`.
+
+### zod's `eval` test is a CSP violation unless it's turned off first
+
+- **What goes wrong:** zod tests whether `eval` works (`Function("")` inside a `try`) while OpenUI's imports are evaluated. Under Lokkit's CSP that's reported as a violation. Calling `z.config({ jitless: true })` in the page's own code is too late (probe O3).
+- **What to do:** keep `import "./jitless.ts";` the first import of `src/app/renderer/main.tsx`; `App.test.ts` checks it.
+- **Source:** `spike/openui/CHECKLIST.md`, O3; [ADR-0027](decisions/ADR-0027-lokkit-draws-agent-proposals-with-openui.md).
+
+### Installing OpenUI reports to PostHog unless telemetry is off
+
+- **What goes wrong:** `@openuidev/lang-core`'s `postinstall` sends an install event unless `OPENUI_TELEMETRY_DISABLED` or `DO_NOT_TRACK` is set (probe O2). The renderer bundle also holds OpenUI's opt-in runtime telemetry code with its PostHog host; it can't send from Lokkit (no `process.env` in the page, `connect-src 'none'`), but a scan for remote hosts finds it.
+- **What to do:** set `OPENUI_TELEMETRY_DISABLED=1` and `DO_NOT_TRACK=1` before `npm install`. Lokkit sets both for every process it starts (`withoutTelemetry`). Don't treat the host string in the bundle as a request.
+- **Source:** `spike/openui/CHECKLIST.md`, O2 and the task 8 check; `src/app/main/policy.ts`.
+
+### `codex exec` waits for stdin to close
+
+- **What goes wrong:** a probe that ran `codex exec` through `execFile` left stdin open, and every try hit the 240 s timeout (O8's first run, 0/3).
+- **What to do:** close the child's stdin (or redirect `< /dev/null`) and read the answer with `--output-last-message <file>`.
+- **Source:** `spike/openui/CHECKLIST.md`, O8; `spike/openui/o8.ts`.
