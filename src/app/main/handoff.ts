@@ -16,7 +16,7 @@ export const HANDOFF_END = "--- end of Lokkit's record ---";
 /** One row of a conversation, as the handoff and read_conversation number it: from 1, in log order. */
 export interface ConversationRow {
 	n: number;
-	kind: "user" | "agent" | "tool" | "question" | "notice";
+	kind: "user" | "agent" | "tool" | "question" | "notice" | "proposal";
 	/** The row's whole text, one row per id: a tool row is its latest state. */
 	text: string;
 	/** A tool row's output and diff, kept apart so the handoff can keep a part of them. */
@@ -60,6 +60,10 @@ export function conversationRows(events: readonly LoggedEvent[]): ConversationRo
 				break;
 			case "notice":
 				put(`notice:${event.id}`, { kind: "notice", text: event.text });
+				break;
+			case "proposal":
+				// Lokkit's summary, not the card's OpenUI Lang: ranked with notices, among the rest, newest first.
+				put(`proposal:${event.id}`, { kind: "proposal", text: event.summary });
 				break;
 		}
 	}

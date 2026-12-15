@@ -924,6 +924,7 @@ test("a conversation's log: appended as one line per kept event, cleaned, owner-
 		{ type: "tool", id: "t-1", name: "Bash", summary: "ls", state: "ok", detail: "a\nb" },
 		{ type: "question", id: "q-1", questions: [{ question: "Colour?", header: "Colour", options: [{ label: "Blue" }], multiSelect: false }] },
 		{ type: "notice", id: "n-1", level: "info", text: "Switched." },
+		{ type: "proposal", id: "p-1", ui: 'root = ProposalCard("Plan it", [SwitchToPlan()])', summary: "Suggestion: Switch to Plan. Plan it" },
 	] as const;
 	for (const event of events) store.appendConversation(project, A, event as never);
 	assert.equal(store.hasConversation(project, A), true);
@@ -932,7 +933,8 @@ test("a conversation's log: appended as one line per kept event, cleaned, owner-
 	assert.equal(mode(join(dir, "conversations")), 0o700);
 	assert.equal(readFileSync(path, "utf8").split("\n").length, events.length + 1);
 	const read = store.readConversation(project, A);
-	assert.deepEqual(read.map((e) => e.type), ["user", "text", "tool", "question", "notice"]);
+	assert.deepEqual(read.map((e) => e.type), ["user", "text", "tool", "question", "notice", "proposal"]);
+	assert.deepEqual(read[5], events[5], "a proposal line round-trips unchanged");
 	assert.deepEqual(read[1], { type: "text", id: "a-1", text: "hi there" }, "control characters are cleaned before the write");
 
 	// Deltas, status and conversation ids are never logged, nor anything chatEvent refuses.

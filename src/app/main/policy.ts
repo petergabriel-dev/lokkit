@@ -1281,6 +1281,8 @@ export type ChatEvent =
 	| { type: "tool"; id: string; name: string; summary: string; state: ToolState; detail?: string; diff?: string }
 	| { type: "question"; id: string; questions: ChatQuestion[] }
 	| { type: "notice"; id: string; level: "info" | "error"; text: string }
+	/** An agent's proposal card (M8c, ADR-0026): its OpenUI Lang, as the server checked it, and Lokkit's one-line summary. */
+	| { type: "proposal"; id: string; ui: string; summary: string }
 	| { type: "status"; status: AgentStatus; error?: string }
 	/** The agent's own id for this conversation: Claude's session id or Codex's thread id. */
 	| { type: "conversation"; id: string }
@@ -1292,10 +1294,13 @@ export type ChatRow =
 	| { kind: "agent"; id: string; text: string }
 	| { kind: "tool"; id: string; name: string; summary: string; state: ToolState; detail?: string; diff?: string }
 	| { kind: "question"; id: string; questions: ChatQuestion[]; answers?: Record<string, string> }
-	| { kind: "notice"; id: string; level: "info" | "error"; text: string };
+	| { kind: "notice"; id: string; level: "info" | "error"; text: string }
+	| { kind: "proposal"; id: string; ui: string; summary: string };
 
 /** Section 1's caps, in UTF-8 bytes except the summary, which is characters. */
 export const CHAT_LIMITS = { text: 64 * 1024, detail: 16 * 1024, summary: 200, field: 2 * 1024, questions: 4, options: 4 } as const;
+/** A proposal card's OpenUI Lang, in UTF-8 bytes: over is refused, never cut (proposals.ts's PROPOSAL_LIMITS.ui). */
+export const MAX_PROPOSAL_UI = 4096;
 const TRUNCATED = "\n… truncated";
 const CHAT_ID = /^[\w.:-]{1,128}$/;
 
@@ -1360,6 +1365,11 @@ export function chatEvent(value: unknown): ChatEvent | null {
 		}
 		case "notice":
 			return id && (e.level === "info" || e.level === "error") && str(e.text) ? { type: "notice", id, level: e.level, text: chatText(e.text, CHAT_LIMITS.field, "…") } : null;
+		case "proposal":
+			// Refused, never cut or cleaned: a changed card is a different card. The summary is Lokkit's, one line.
+			if (!id || !str(e.ui) || !str(e.summary) || e.ui.trim() === "" || chatText(e.ui, MAX_PROPOSAL_UI) !== e.ui || /[\r\n]/.test(e.summary)) return null;
+			if (e.summary.trim() === "" || chatText(e.summary, CHAT_LIMITS.field) !== e.summary) return null;
+			return { type: "proposal", id, ui: e.ui, summary: e.summary };
 		case "status":
 			if (!AGENT_STATUSES.includes(e.status as AgentStatus) || (e.error !== undefined && !str(e.error))) return null;
 			return { type: "status", status: e.status as AgentStatus, ...(str(e.error) ? { error: chatText(e.error, CHAT_LIMITS.field, "…") } : {}) };
@@ -1376,7 +1386,7 @@ export function chatEvent(value: unknown): ChatEvent | null {
 }
 
 /** The kinds of chat event a conversation's log keeps: deltas, status and conversation ids are never logged. */
-export const LOGGED_EVENTS = ["user", "text", "tool", "question", "notice"] as const satisfies readonly ChatEvent["type"][];
+export const LOGGED_EVENTS = ["user", "text", "tool", "question", "notice", "proposal"] as const satisfies readonly ChatEvent["type"][];
 /** An event a conversation's log keeps. */
 export type LoggedEvent = Extract<ChatEvent, { type: (typeof LOGGED_EVENTS)[number] }>;
 export const isLogged = (event: ChatEvent): event is LoggedEvent => (LOGGED_EVENTS as readonly string[]).includes(event.type);

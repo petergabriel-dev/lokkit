@@ -465,6 +465,15 @@ test("M8b: read_conversation reads the calling session's own log: an index newes
 	assert.deepEqual(json(await call(B, "read_conversation")).index.map((r: { preview: string }) => r.preview), ["B's secret"]);
 });
 
+test("M8c: read_conversation lists and reads a proposal through the same rows, as Lokkit's summary", async (t) => {
+	const { store, project, call } = setup(t);
+	store.appendConversation(project, A, { type: "user", id: "L-user-1", text: "Ready?" });
+	store.appendConversation(project, A, { type: "proposal", id: "p-1", ui: 'root = ProposalCard("Plan it", [SwitchToPlan()])', summary: "Suggestion: Switch to Plan. Plan it" });
+	const index = json(await call(A, "read_conversation"));
+	assert.deepEqual(index.index[0], { n: 2, kind: "proposal", preview: "Suggestion: Switch to Plan. Plan it" });
+	assert.equal((await call(A, "read_conversation", { row: 2 })).content[1]!.text, "Suggestion: Switch to Plan. Plan it");
+});
+
 test("M8b: read_conversation's index stops at 32 KiB, and says how many older rows it left out", async (t) => {
 	const { store, project, call } = setup(t);
 	for (let i = 0; i < 600; i++) store.appendConversation(project, A, { type: "user", id: `L-user-${i}`, text: `${i} ${"w".repeat(200)}` });

@@ -15,7 +15,7 @@ import {
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
 	EMPTY_PROJECT_STATE, REFUSED, refused, WINDOW_METHODS,
-	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
+	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 } from "./policy.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
 
@@ -1036,6 +1036,28 @@ test("invariant 10: chat events are capped and cleaned before IPC, and anything 
 		{ type: "status", status: "running" }, { type: "conversation", id: "not-a-uuid" }, { type: "notice", id: "n", level: "warn", text: "x" },
 		{ type: "question", id: "q", questions: [] }, { type: "question", id: "q", questions: [{ question: "Q?", options: [] }] },
 	]) assert.equal(chatEvent(bad), null, JSON.stringify(bad));
+});
+
+test("M8c: a proposal event is logged, and refused whole (never cut or cleaned) when its card or summary is wrong", async () => {
+	const { PROPOSAL_LIMITS } = await import("./proposals.ts");
+	assert.equal(MAX_PROPOSAL_UI, PROPOSAL_LIMITS.ui, "policy.ts and proposals.ts agree on the card's cap");
+	const ui = 'root = ProposalCard("Plan it", [SwitchToPlan()])';
+	const event = { type: "proposal", id: "p-1", ui, summary: "Suggestion: Switch to Plan. Plan it" } as const;
+	assert.deepEqual(chatEvent(event), event);
+	assert.ok(LOGGED_EVENTS.includes("proposal") && isLogged(event));
+	// Exactly at the cap is kept; one byte over is refused.
+	const room = MAX_PROPOSAL_UI - Buffer.byteLength('root = ProposalCard("", [SwitchToPlan()])', "utf8");
+	const at = `root = ProposalCard("${"é".repeat(Math.floor(room / 2))}${room % 2 ? "x" : ""}", [SwitchToPlan()])`;
+	assert.equal(Buffer.byteLength(at, "utf8"), MAX_PROPOSAL_UI);
+	assert.equal(chatEvent({ ...event, ui: at })?.type, "proposal");
+	for (const bad of [
+		{ ...event, ui: `${at} ` }, { ...event, ui: "" }, { ...event, ui: "  " }, { ...event, ui: `${ui}\u0007` }, { ...event, ui: 5 },
+		{ ...event, summary: "two\nlines" }, { ...event, summary: "" }, { ...event, summary: "x".repeat(CHAT_LIMITS.field + 1) }, { ...event, summary: undefined },
+		{ ...event, id: "has space" }, { type: "proposal", id: "p", ui },
+	]) assert.equal(chatEvent(bad), null, JSON.stringify(bad).slice(0, 120));
+	// policy.ts stays free of OpenUI and the proposal module: the renderer imports only its types.
+	const source = readFileSync(new URL("./policy.ts", import.meta.url), "utf8");
+	assert.doesNotMatch(source, /^import[^;]*from "(\.\/proposals\.ts|@openuidev[^"]*|zod[^"]*)"/m);
 });
 
 test("invariant 10: at most 4 questions of 4 options reach the page, as plain text", () => {

@@ -87,6 +87,26 @@ test("a single row larger than the budget is cut to fit, on a character boundary
 	assert.match(big.text, /Left out to fit: rows 2\./);
 });
 
+test("M8c: a proposal is a row whose text is Lokkit's summary, ranked with notices: among the rest, newest first", () => {
+	const proposal: LoggedEvent = { type: "proposal", id: "p1", ui: 'root = ProposalCard("r", [SwitchToPlan()])', summary: "Suggestion: Switch to Plan. Ready to plan" };
+	const notice: LoggedEvent = { type: "notice", id: "n1", level: "info", text: "Model: Opus · high, from the next turn......" };
+	const rows = conversationRows([user("u1", "Shape it"), agent("a1", "Shaped."), proposal]);
+	assert.deepEqual(rows.at(-1), { n: 3, kind: "proposal", text: "Suggestion: Switch to Plan. Ready to plan" });
+	assert.match(buildHandoff([user("u1", "Shape it"), proposal], { from: "Codex" }).text, /^\[2\] proposal: Suggestion: Switch to Plan\. Ready to plan$/m);
+	assert.doesNotMatch(buildHandoff([user("u1", "Shape it"), proposal], { from: "Codex" }).text, /ProposalCard/, "the card's OpenUI Lang stays out of the record");
+	// Whichever of a proposal and a notice is newer is kept first, as between two notices.
+	for (const [older, newer] of [[proposal, notice], [notice, proposal]] as const) {
+		const events = [user("u1", "Shape it"), agent("a1", "Shaped."), older, newer];
+		const whole = size(buildHandoff(events, { from: "Codex" }).text);
+		let kept: number[] = [];
+		for (let max = whole; max > 0; max -= 8) {
+			const { omitted } = buildHandoff(events, { from: "Codex", maxBytes: max });
+			if (omitted.length) { kept = [1, 2, 3, 4].filter((n) => !omitted.includes(n)); break; }
+		}
+		assert.deepEqual(kept, [1, 2, 4], `${older.type} then ${newer.type}: the newer is kept`);
+	}
+});
+
 test("buildHandoff on 10,000 events takes under 100 ms and never returns more than 64 KiB", () => {
 	const events: LoggedEvent[] = [];
 	for (let i = 0; i < 10_000; i++) {
