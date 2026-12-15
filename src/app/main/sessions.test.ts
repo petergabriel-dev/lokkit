@@ -1486,3 +1486,10 @@ test("M8b: Switch to Code is a fresh session with the handoff, with the same age
 	assert.ok(build.ok, JSON.stringify(build));
 	assert.deepEqual(await sessions.switchSession(1, build.session.id, { mode: "code" }), { ok: false, error: "A Build keeps the agent and mode it was approved with.", running: true });
 });
+
+test("invariant 4 (M8b): Lokkit never commits what a Code session changed: Sessions runs no git, and the Code prompt leaves commits to the user", () => {
+	const source = readFileSync(fileURLToPath(new URL("./sessions.ts", import.meta.url)), "utf8");
+	assert.doesNotMatch(source, /from "\.\/git\.ts"|from "\.\/builds\.ts"|["'`]git["'`]|commitPaths|commitAll/);
+	const prompt = readFileSync(fileURLToPath(new URL("../prompts/code.md", import.meta.url)), "utf8");
+	assert.match(prompt, /Don't commit, push, switch branches or rewrite history: the user reviews your changes and commits them with git\. Lokkit never commits them either\./);
+});
