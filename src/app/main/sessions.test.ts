@@ -98,6 +98,8 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	const started: { owner: number; project: string; build: string; live?: boolean }[] = [];
 	const watch = new Map<string, string>();
 	const inputs: string[] = [];
+	// M8c: whether each proposal was already in the log when the window got it.
+	const loggedFirst: boolean[] = [];
 	// Each conversation's log, in a real store in the test's folder.
 	const store = new Store(join(dir, "store"));
 	// What each driver's history() returns, and the sessions it was asked for.
@@ -176,7 +178,10 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			LOKKIT_CLAUDE_BIN: join(dir, "claude"), LOKKIT_CODEX_BIN: join(dir, "codex"), NODE_BIN: process.execPath, ...envExtra,
 		},
 		events: {
-			event: (_owner, id, event) => events.set(id, [...(events.get(id) ?? []), event]),
+			event: (_owner, id, event) => {
+				if (event.type === "proposal") loggedFirst.push(store.readConversation(PROJECT, id).some((e) => e.type === "proposal" && e.id === event.id));
+				events.set(id, [...(events.get(id) ?? []), event]);
+			},
 			exit: (owner, id, exitCode) => exits.push({ owner, id, exitCode }),
 			thread: (owner, project, thread) => threads.push({ owner, project, thread }),
 			buildEnded: (owner, project, build) => ended.push({ owner, project, build }),
@@ -189,6 +194,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		},
 		log: store,
 		saveModels: (cli, models) => store.setModels(cli, models),
+		savedModels: () => ({ claude: store.models().claude?.list, codex: store.models().codex?.list }),
 		killGraceMs: 2000,
 		mcp: { command: process.execPath, args: ["/lokkit/out/main/mcp.js"], socket: join(dir, "run", "mcp.sock") },
 		dataDir: data,
@@ -218,7 +224,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		assert.ok(found, `no launch of ${id}`);
 		return found;
 	};
-	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history };
+	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst };
 }
 
 /** A Build of this project with an empty folder where Lokkit would have made its worktree. */
@@ -1492,4 +1498,42 @@ test("invariant 4 (M8b): Lokkit never commits what a Code session changed: Sessi
 	assert.doesNotMatch(source, /from "\.\/git\.ts"|from "\.\/builds\.ts"|["'`]git["'`]|commitPaths|commitAll/);
 	const prompt = readFileSync(fileURLToPath(new URL("../prompts/code.md", import.meta.url)), "utf8");
 	assert.match(prompt, /Don't commit, push, switch branches or rewrite history: the user reviews your changes and commits them with git\. Lokkit never commits them either\./);
+});
+
+test("M8c: a proposal card is logged before the window gets it, changes nothing of the session or its thread, and is refused once the session has ended", async (t) => {
+	const { sessions, last, events, store, threads, loggedFirst } = setup(t);
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	assert.ok(result.ok, JSON.stringify(result));
+	const { id } = result.session;
+	const launch = last(id);
+	assert.deepEqual(sessions.proposalContext(id), { cli: "claude", mode: "discuss", saved: { claude: undefined, codex: undefined } });
+	launch.emit({ type: "models", models: LIST });
+	sessions.send(1, id, "which agent?");
+	const before = { token: sessions.byToken(launch.token), context: sessions.proposalContext(id), threads: threads.length, thread: threads.at(-1) };
+	assert.deepEqual(before.context!.models, LIST);
+	assert.deepEqual(before.context!.saved.claude, LIST, "the saved lists come from the store");
+
+	const card = { ui: 'root = ProposalCard("Plan it", [SwitchToPlan()])', summary: "Suggestion: Switch to Plan. Plan it" };
+	assert.deepEqual(sessions.postProposal(id, card), { ok: true });
+	const shown = events.get(id)!.at(-1)!;
+	assert.ok(shown.type === "proposal" && /^proposal-[0-9a-f-]{36}$/.test(shown.id) && shown.ui === card.ui && shown.summary === card.summary, JSON.stringify(shown));
+	assert.deepEqual(loggedFirst, [true], "in the log before the window got it");
+	assert.deepEqual(store.readConversation(PROJECT, id).at(-1), shown);
+	// Nothing of the session, its saved thread or its agent changed.
+	assert.deepEqual({ token: sessions.byToken(launch.token), context: sessions.proposalContext(id), threads: threads.length, thread: threads.at(-1) }, before);
+	assert.deepEqual([launch.models, launch.stops, launch.sent.length], [[], 0, 1]);
+	// A card chatEvent would refuse is refused here too, and nothing is logged or sent.
+	assert.equal(sessions.postProposal(id, { ...card, summary: "two\nlines" }).ok, false);
+	assert.equal(events.get(id)!.filter((e) => e.type === "proposal").length, 1);
+
+	// Ended: closed by the user, or exited on its own.
+	await sessions.close(1, id);
+	assert.equal(sessions.proposalContext(id), undefined);
+	assert.deepEqual(sessions.postProposal(id, card), { ok: false, error: "This session has ended, so Lokkit can't show its card." });
+	const other = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan" });
+	assert.ok(other.ok);
+	last(other.session.id).end();
+	await until(() => sessions.proposalContext(other.session.id) === undefined, "the session never ended");
+	assert.equal(sessions.postProposal(other.session.id, card).ok, false);
+	assert.equal(store.readConversation(PROJECT, other.session.id).filter((e) => e.type === "proposal").length, 0);
 });

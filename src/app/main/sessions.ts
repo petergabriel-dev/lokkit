@@ -12,10 +12,11 @@ import { startClaude, type DriverSession } from "./claude.ts";
 import { startCodex } from "./codex.ts";
 import { buildHandoff } from "./handoff.ts";
 import {
-	BUILD_ID, canSwitchToPlan, CLI_NAMES, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, START_MODES, parseCodexServers,
+	BUILD_ID, canSwitchToPlan, chatEvent, CLI_NAMES, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID,
 	type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type SwitchTarget,
 } from "./policy.ts";
+import type { ModelLists, ProposalContext } from "./proposals.ts";
 import { LOG_FULL, projectKey, type Store } from "./store.ts";
 
 /** Where each conversation's log is kept: the store (ADR-0024). */
@@ -104,6 +105,8 @@ export interface SessionOptions {
 	log: ConversationLog;
 	/** Saves an agent's reported model list (store.setModels), for Build approval. A throw is caught here. */
 	saveModels?(cli: Cli, models: ModelOption[], project: string): void;
+	/** Both agents' saved model lists (store.models), for a proposal card's checks (M8c). */
+	savedModels?(): ModelLists;
 	/** How long a session gets to exit after SIGHUP before SIGKILL. */
 	killGraceMs?: number;
 	/** Lokkit's MCP relay: the command and arguments that start it, and the app's socket. */
@@ -726,6 +729,36 @@ export class Sessions {
 	}
 
 	// A kept event is appended to the log first, then sent: the window never shows a row the log lacks.
+	/**
+	 * A running session's agent, mode and model lists, for the propose tool (M8c, ADR-0026), or
+	 * undefined once it has ended. Reads only.
+	 */
+	proposalContext(id: string): ProposalContext | undefined {
+		const session = this.#sessions.get(id);
+		if (!session || !session.driver || session.ended) return undefined;
+		let saved: ModelLists = {};
+		try {
+			saved = this.#options.savedModels?.() ?? {};
+		} catch {
+			// No saved lists: a card may still name no model.
+		}
+		return { cli: session.cli, mode: session.mode, ...(session.models ? { models: session.models } : {}), saved };
+	}
+
+	/**
+	 * Logs, then sends, one proposal card the propose tool checked. Changes nothing of the session or
+	 * its saved thread: only the user's click on the card acts, through a window request.
+	 */
+	postProposal(id: string, card: { ui: string; summary: string }): { ok: true } | { ok: false; error: string } {
+		const session = this.#sessions.get(id);
+		if (!session || !session.driver || session.ended) return { ok: false, error: "This session has ended, so Lokkit can't show its card." };
+		if (session.mode === "build") return { ok: false, error: "propose isn't available in a Build session." };
+		const event = chatEvent({ type: "proposal", id: `proposal-${randomUUID()}`, ui: card.ui, summary: card.summary });
+		if (!event) return { ok: false, error: "Lokkit couldn't show that card." };
+		this.#deliver(session, event);
+		return { ok: true };
+	}
+
 	#deliver(session: Session, event: ChatEvent): void {
 		if (!this.#current(session)) return;
 		if (isLogged(event)) {

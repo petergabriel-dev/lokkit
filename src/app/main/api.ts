@@ -194,6 +194,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				// Each conversation's log (ADR-0024): written only here, by the store.
 				log: store,
 				// A new list is saved, and the session's window gets it beside Approve Build.
+				savedModels: () => {
+					const saved = store.models();
+					return { ...(saved.claude ? { claude: saved.claude.list } : {}), ...(saved.codex ? { codex: saved.codex.list } : {}) };
+				},
 				saveModels: (cli, models, project) => {
 					if (JSON.stringify(store.models()[cli]?.list) === JSON.stringify(models)) return;
 					store.setModels(cli, models);
@@ -214,7 +218,11 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const actions = new BuildActions({ store, builds, sessions, git, confirm });
 			const channel = new Channel<TokenSession>({
 				session: (token) => sessions.byToken(token),
-				call: (session, tool, args) => callTool(store, session, tool, args, builds),
+				// propose's sink (M8c): a running session's context and one checked card. Nothing else of Sessions.
+				call: (session, tool, args) => callTool(store, session, tool, args, builds, {
+					context: (id) => sessions.proposalContext(id),
+					post: (id, card) => sessions.postProposal(id, card),
+				}),
 			});
 			// Before any window: a session started without the channel would have tools that can't save.
 			await channel.listen(SOCKET);

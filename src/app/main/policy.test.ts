@@ -808,7 +808,10 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	}
 	// The server gives agents' tools only the done signals.
 	assert.deepEqual(api.match(/\bbuilds\.\w+\(/g), ["builds.userReplied("], "the only Builds method api.ts calls itself");
-	assert.ok(api.includes("callTool(store, session, tool, args, builds)"));
+	assert.ok(api.includes("callTool(store, session, tool, args, builds, {"));
+	// propose's sink (M8c) reaches two Sessions methods, neither of which switches, starts or sets a model.
+	const sink = api.slice(api.indexOf("callTool(store, session, tool, args, builds, {"), api.indexOf("}),", api.indexOf("callTool(store, session, tool, args, builds, {")));
+	assert.deepEqual(sink.match(/\bsessions\.\w+\(/g), ["sessions.proposalContext(", "sessions.postProposal("]);
 	// main constructs none of the server's parts (M8a).
 	assert.doesNotMatch(main, /\bnew (?:Sessions|Store|Builds|Git|Channel|BuildActions)\(|callTool\(/);
 	assert.doesNotMatch(main, /import \{[^}]*\b(?:Sessions|Store|Builds|Git|Channel|BuildActions|callTool)\b[^}]*\} from/);

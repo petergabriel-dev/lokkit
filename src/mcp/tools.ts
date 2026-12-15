@@ -6,6 +6,7 @@
 // a Build, switches it to a revised plan, or changes a launch limit. An agent changes only its own thread's drafts and notes, and a
 // Build's agent signals only its own Build: no tool takes a Build's id, a commit or a path. Lokkit
 // does the committing (invariant 4). read_conversation reads only the calling session's own conversation.
+// propose only shows a card: the user's click on it is a window request, checked again (ADR-0026).
 
 export interface ToolDefinition {
 	name: string;
@@ -86,6 +87,9 @@ export const TOOLS: readonly ToolDefinition[] = [
 			row: { type: "integer", minimum: 1, description: "A row number, from the index or the record Lokkit started this session with." },
 			offset: { type: "integer", minimum: 0, description: "Where in the row's text to start: the next offset from the last answer. Default 0." },
 		}),
+	tool("propose",
+		"Suggest the user's next step as a card in Lokkit's chat: another agent, a model, Plan or Code, or a new conversation. Use it only when the user asks which agent, model or mode to use, or at a step change. Call it without arguments first: the answer lists the actions this conversation allows, the model ids you may name, and the card's syntax. Then pass the card as ui. A card changes nothing: only the user's click acts, so never say a switch or a new conversation has happened. Not available in a Build session.",
+		{ ui: { type: "string", minLength: 1, maxLength: 4096, description: "The card, in OpenUI Lang, as propose without arguments describes it. Leave it out to read the options." } }),
 ];
 
 export const TOOL_NAMES: readonly string[] = TOOLS.map((t) => t.name);

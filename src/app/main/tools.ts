@@ -8,6 +8,7 @@ import type { Builds } from "./builds.ts";
 import { conversationRows, type ConversationRow } from "./handoff.ts";
 import { checkPlan, diffPlans, type PlanTask } from "./plans.ts";
 import type { Mode } from "./policy.ts";
+import { parseProposal, proposalOptions, type ProposalContext } from "./proposals.ts";
 import { MAX_NEEDS_USER, MAX_PLAN_CHANGE_PROPOSAL, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, StoreError, type BuildRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
 export interface ToolSession {
@@ -24,6 +25,17 @@ export interface ToolSession {
 
 /** The done signals and a proposal: all of Builds that a tool can reach (invariant 1). Never the switch. */
 export type BuildSignals = Pick<Builds, "taskDone" | "changesDone" | "needsUser" | "proposePlanChange">;
+
+/**
+ * All that propose can reach (M8c, ADR-0026): a running session's agent, mode and model lists, and a
+ * way to show it one checked card. Never a switch, a start or a model change (invariant 1).
+ */
+export interface ProposalSink {
+	/** The running session's context, or undefined once it has ended. */
+	context(sessionId: string): ProposalContext | undefined;
+	/** Logs, then shows, one card the handler has checked. */
+	post(sessionId: string, card: { ui: string; summary: string }): { ok: true } | { ok: false; error: string };
+}
 
 
 export interface ToolResult {
@@ -47,17 +59,17 @@ const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }],
 /**
  * Runs one tool for one session. Never throws. `builds` carries the done signals for Build sessions.
  */
-export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals): Promise<ToolResult> {
+export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals, proposals?: ProposalSink): Promise<ToolResult> {
 	try {
 		if (typeof name !== "string" || !TOOL_NAMES.includes(name)) return fail(`Lokkit has no tool named ${JSON.stringify(name)}.`);
-		return await handlers[name]!(store, session, args ?? {}, builds);
+		return await handlers[name]!(store, session, args ?? {}, builds, proposals);
 	} catch (error) {
 		if (error instanceof ArgumentError || error instanceof StoreError) return fail(error.message);
 		return fail(`Lokkit couldn't do that: ${error instanceof Error ? error.message : String(error)}`);
 	}
 }
 
-type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals) => Promise<ToolResult> | ToolResult;
+type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals, proposals?: ProposalSink) => Promise<ToolResult> | ToolResult;
 
 // One handler per tool in src/mcp/tools.ts; a test checks the two lists match.
 export const handlers: Readonly<Record<string, Handler>> = {
@@ -254,6 +266,21 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		return ok({ n: row.n, kind: row.kind, length: text.length, offset, ...(end < text.length ? { next: end } : {}) }, text.slice(offset, end));
 	},
 
+
+	// M8c (ADR-0026): shows a card and changes nothing. The click is the user's, through a window request.
+	propose(_store, { id, mode }, raw, _builds, proposals) {
+		const { ui } = parse(raw, [], ["ui"]);
+		if (mode === "build") throw new ArgumentError("propose isn't available in a Build session.");
+		const context = proposals?.context(id);
+		if (!proposals || !context) throw new ArgumentError("Lokkit can't show a card for this session: it isn't running.");
+		if (ui === undefined) return { content: [{ type: "text", text: proposalOptions(context) }] };
+		const card = parseProposal(ui, context);
+		if (!card.ok) throw new ArgumentError(card.error);
+		const posted = proposals.post(id, { ui: ui as string, summary: card.summary });
+		if (!posted.ok) throw new ArgumentError(posted.error);
+		return ok({ shown: true, summary: card.summary },
+			"The card is shown to the user in Lokkit. Nothing has changed: no agent, model or mode switches, and no conversation starts, unless the user clicks one of its actions. Don't say that anything has switched.");
+	},
 };
 
 /**

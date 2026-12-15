@@ -11,7 +11,8 @@ import { TOOL_NAMES, TOOLS } from "../../mcp/tools.ts";
 import { ALL_DONE, Builds } from "./builds.ts";
 import { Git } from "./git.ts";
 import { worktreesRoot, type Mode } from "./policy.ts";
-import { callTool, handlers, type ToolResult, type ToolSession } from "./tools.ts";
+import { callTool, handlers, type ProposalSink, type ToolResult, type ToolSession } from "./tools.ts";
+import type { ProposalContext } from "./proposals.ts";
 import { MAX_PLAN_CHANGE_PROPOSAL, PLAN_CHANGE_WAITING, Store } from "./store.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
@@ -38,10 +39,10 @@ const error = (result: ToolResult) => {
 	return result.content[0]!.text;
 };
 
-test("invariant 1: agents get exactly these seventeen tools, each with a handler, and none that approves, merges, discards, switches or commits", () => {
+test("invariant 1: agents get exactly these eighteen tools, each with a handler, and none that approves, merges, discards, switches or commits", () => {
 	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "changes_done", "check_plan", "clear_plan", "diff_plans", "docs_check", "get_build", "get_notes", "get_plan", "list_plans",
-		"needs_user", "propose_plan_change", "read_conversation", "request_build", "restore_plan", "save_plan", "task_done"]);
-	assert.equal(TOOL_NAMES.length, 17);
+		"needs_user", "propose", "propose_plan_change", "read_conversation", "request_build", "restore_plan", "save_plan", "task_done"]);
+	assert.equal(TOOL_NAMES.length, 18);
 	assert.deepEqual(Object.keys(handlers).sort(), [...TOOL_NAMES].sort());
 	for (const tool of TOOLS) {
 		assert.doesNotMatch(tool.name, /approve|start|merge|discard|tick|commit|activ|complet|limit|setup|review|switch|dismiss|deliver/);
@@ -51,8 +52,8 @@ test("invariant 1: agents get exactly these seventeen tools, each with a handler
 		assert.deepEqual(Object.keys(tool.inputSchema.properties).filter((key) => /build|commit|branch|worktree|path|thread_id|session/i.test(key)), [], tool.name);
 	}
 	const props = (name: string) => Object.keys(TOOLS.find((tool) => tool.name === name)!.inputSchema.properties).sort();
-	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user"), props("propose_plan_change")],
-		[["cli", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["proposal", "reason"]]);
+	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user"), props("propose_plan_change"), props("propose")],
+		[["cli", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["proposal", "reason"], ["ui"]]);
 });
 
 test("invariant 1: no tool call can make a plan active or completed, or change another thread's plan", async (t) => {
@@ -498,4 +499,69 @@ test("invariant 1 (M8b): no tool handler changes a session's mode, agent or Buil
 		assert.equal(session.mode, mode);
 	}
 	assert.doesNotMatch(TOOLS.map((tool) => tool.name).join(" "), /code|mode|agent/);
+});
+
+test("M8c: propose shows a checked card through its sink, refuses everything else as an error result, and never in a Build", async (t) => {
+	const { store, session } = setup(t);
+	const opus = { id: "opus", label: "Opus", efforts: ["low", "high"] };
+	const gpt = { id: "gpt", label: "GPT", efforts: ["high"] };
+	const posted: { id: string; card: { ui: string; summary: string } }[] = [];
+	const contexts = new Map<string, ProposalContext>();
+	let refuse: string | undefined;
+	const sink: ProposalSink = {
+		context: (id) => contexts.get(id),
+		post: (id, card) => {
+			if (refuse) return { ok: false, error: refuse };
+			posted.push({ id, card });
+			return { ok: true };
+		},
+	};
+	const propose = (mode: Mode, args?: unknown) => {
+		contexts.set(A, { cli: "claude", mode, models: [opus], saved: { claude: [opus], codex: [gpt] } });
+		return callTool(store, session(A, mode), "propose", args, undefined, sink);
+	};
+	// Without arguments: the options for this session's mode.
+	for (const [mode, allowed] of [["discuss", /SwitchAgent.*SwitchToPlan.*SwitchToCode.*SetModel.*NewThread/s], ["plan", /"SwitchAgent",\s*"SetModel"\s*\]/], ["code", /"SwitchAgent",\s*"SetModel",\s*"NewThread"\s*\]/]] as const) {
+		const options = await propose(mode);
+		assert.equal(options.isError, undefined, options.content[0]!.text);
+		assert.match(options.content[0]!.text, allowed, mode);
+	}
+	assert.equal(posted.length, 0, "reading the options shows nothing");
+
+	// A valid card is posted once, with Lokkit's summary; the reply says nothing has changed.
+	const card = 'root = ProposalCard("Codex fits", [a])\na = SwitchAgent("codex", "gpt", "high")';
+	const shown = await propose("discuss", { ui: card });
+	assert.deepEqual(json(shown), { shown: true, summary: "Suggestion: Switch to Codex on GPT · high. Codex fits" });
+	assert.match(shown.content[1]!.text, /Nothing has changed/);
+	assert.deepEqual(posted, [{ id: A, card: { ui: card, summary: "Suggestion: Switch to Codex on GPT · high. Codex fits" } }]);
+	assert.ok((await propose("code", { ui: 'root = ProposalCard("Too big", [NewThread("claude", "plan")])' })).isError === undefined);
+	assert.ok((await propose("plan", { ui: 'root = ProposalCard("Cheaper", [SetModel("opus", "low")])' })).isError === undefined);
+	posted.length = 0;
+
+	// Every refusal is an error result, and nothing is posted.
+	for (const [mode, args, message] of [
+		["build", {}, /^propose isn't available in a Build session\.$/],
+		["build", { ui: card }, /^propose isn't available in a Build session\.$/],
+		["discuss", { ui: 5 }, /must be the card's OpenUI Lang/],
+		["discuss", { ui: "x".repeat(4097) }, /over 4096 bytes/],
+		["discuss", { ui: 'root = SwitchAgent("codex")' }, /root = ProposalCard/],
+		["discuss", { ui: 'root = ProposalCard("r", [Delete()])' }, /doesn't parse/],
+		["discuss", { ui: 'root = ProposalCard("r", [SwitchToPlan(), SwitchToCode(), SwitchToPlan(), SwitchToCode()])' }, /1 to 3 actions/],
+		["discuss", { ui: `root = ProposalCard("${"r".repeat(201)}", [SwitchToPlan()])` }, /1 to 200 characters/],
+		["plan", { ui: 'root = ProposalCard("r", [SwitchToCode()])' }, /isn't available in Plan/],
+		["code", { ui: 'root = ProposalCard("r", [NewThread("codex", "code")])' }, /only start a Plan/],
+		["discuss", { ui: 'root = ProposalCard("r", [SwitchAgent("claude")])' }, /other agent/],
+		["discuss", { ui: 'root = ProposalCard("r", [SetModel("gpt")])' }, /isn't in Claude Code's model list/],
+		["discuss", { ui: 'root = ProposalCard("r", [SwitchAgent("codex", "gpt", "low")])' }, /doesn't offer effort/],
+		["discuss", { ui: card, thread: B }, /Unknown argument: thread/],
+	] as const) assert.match(error(await propose(mode, args)), message, `${mode} ${JSON.stringify(args).slice(0, 80)}`);
+	assert.equal(posted.length, 0);
+	// The sink's own refusal, an ended session, and no sink at all.
+	refuse = "This session has ended, so Lokkit can't show its card.";
+	assert.equal(error(await propose("discuss", { ui: card })), refuse);
+	refuse = undefined;
+	contexts.clear();
+	assert.match(error(await callTool(store, session(A, "discuss"), "propose", { ui: card }, undefined, sink)), /isn't running/);
+	assert.match(error(await callTool(store, session(A, "discuss"), "propose", {})), /isn't running/);
+	assert.equal(posted.length, 0);
 });
