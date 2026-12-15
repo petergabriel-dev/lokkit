@@ -31,6 +31,12 @@ readWhen: changing the app's dependencies, build or windows; touching the render
 - **Renderer baseline, agent output:** chat events rendered as React text, never as HTML, replace "agent output only as xterm terminal data".
 - **New pinned runtime dependency:** `@anthropic-ai/claude-agent-sdk` 0.3.346, in the main process only (`claude.ts`). Its per-platform Claude Code binaries are left out of the package ([ADR-0020](ADR-0020-local-distribution-fuses-and-start-up-path.md)).
 
+**Amended for M8c (2026-12-16; [ADR-0027](ADR-0027-lokkit-draws-agent-proposals-with-openui.md)):**
+
+- **OpenUI and zod join the UI stack,** pinned: `@openuidev/react-lang` 1.3.0, `@openuidev/lang-core` 1.3.0 and `zod` 4.6.7. They draw proposal cards only, with Lokkit's own component library; no OpenUI component library is installed.
+- **Two inline styles are allowed under `style-src 'self'`:** OpenUI's `<Renderer>` wrapper `div`s set `position: relative` and `opacity: 1; transition: opacity 0.2s` through the DOM, which the CSP permits. Lokkit's own components still set no `style`, and the CSP is unchanged.
+- **zod runs `jitless`,** set by `src/app/renderer/jitless.ts`, the renderer entry's first import, so it never tests for `eval`.
+
 ## Why
 
 - The user chose the React and Vite renderer, xterm.js with node-pty, packaging in M6 and the scoped dependency rule on 2026-12-09, in the M2 discussion. The draft spec's Electron Forge is a packager, so it's M6's question.

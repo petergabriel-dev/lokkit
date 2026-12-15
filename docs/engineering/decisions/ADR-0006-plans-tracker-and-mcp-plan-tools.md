@@ -62,6 +62,11 @@ readWhen: changing plan saving or validation, task seeding, ticks, plan statuses
 - A seventeenth tool, `read_conversation`, for every session (M7 removed `scratch`, so the count is seventeen again). It reads the calling session's own conversation log only, from the session Lokkit launched, never from an argument: an index of the rows, newest first, up to 32 KiB, or one row's full text from an offset, 4,000 characters at a time. It's read-only.
 - No tool starts Code mode or changes a session's agent, model, effort or mode ([ADR-0025](ADR-0025-code-mode-edits-the-users-checkout-without-a-build.md), [invariant 1](../invariants.md)).
 
+**Amended for M8c (2026-12-16; [ADR-0026](ADR-0026-agents-propose-next-steps-as-cards-and-only-a-click-acts.md)):**
+
+- An eighteenth tool, `propose`, for Discuss, Plan and Code sessions. Without arguments it returns what this session may propose; with `ui` it checks a card and shows it in the session's window. It changes nothing: only the user's click acts. A Build is refused.
+- `request_build` may carry `model` and `effort`, from the saved model list of the agent that will build. They are saved on the plan's build request and only prefill the selects beside Approve Build; a model or effort outside that list is refused with the tool's error. The Build still gets its model only from the window's approve request.
+
 ## Why
 
 - The rules are carried from `pi-extensions`, where they are in use:

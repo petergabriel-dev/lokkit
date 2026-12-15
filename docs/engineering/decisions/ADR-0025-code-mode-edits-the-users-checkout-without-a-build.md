@@ -17,6 +17,10 @@ readWhen: touching Code mode, its prompt, codeLive, Switch to Code, or the merge
 - **Switch to Code** (`session:switch { id, mode: "code" }`) from Discuss or Plan is a fresh session with the handoff ([ADR-0024](ADR-0024-lokkit-owns-each-conversations-log-and-an-agent-change-is-a-fresh-session.md)), with the same agent, model and effort. Code never switches to Discuss or Plan, and a Build is never Code. A Code session may change agent and stays Code.
 - **Only a user action in Lokkit's UI starts Code or switches to it** (rule 1). No relay tool and no agent message can, and no tool handler changes a session's mode.
 
+**Amended for M8c (2026-12-16; [ADR-0026](ADR-0026-agents-propose-next-steps-as-cards-and-only-a-click-acts.md)):**
+
+- A Code session may propose a new Plan conversation (`NewThread` with mode `plan`), another agent or a model; the user's click starts or changes it. A Code session still never switches to Discuss or Plan.
+
 ## Why
 
 - Small changes (a rename, a label, a one-file fix) don't need a plan, a worktree and a review. The user wants to make them in a conversation and commit them themselves.

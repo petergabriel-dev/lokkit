@@ -19,6 +19,12 @@ readWhen: touching the conversation log, session history, the model picker, sess
 - **`read_conversation` is the seventeenth relay tool.** It reads the calling session's own log only, from the session Lokkit launched, never from an argument. With no arguments it returns an index of the rows, newest first, up to 32 KiB. With `{ row, offset? }` it returns that row's full text, 4,000 characters at a time.
 - **The design follows T3 Code's handoff budget** (`pingdotgg/t3code`, MIT): `packages/provider-core/src/server/handoffBudget.ts` and `apps/server/src/orchestration-v2/ContextHandoffService.ts`. Lokkit's code is written fresh, so `THIRD_PARTY_NOTICES.md` needs no entry.
 
+**Amended for M8c (2026-12-16; [ADR-0026](ADR-0026-agents-propose-next-steps-as-cards-and-only-a-click-acts.md)):**
+
+- **The log keeps `proposal` events** (`LOGGED_EVENTS`), before the window gets them. The handoff and `read_conversation` show one as a single row whose text is Lokkit's summary of the card.
+- **A switch may carry a model** (`session:switch { id, cli, model, effort? }`). The model and effort must be in the new agent's saved list, and are checked before the old agent ends; the new session starts with them. A switch without a model still drops them.
+- **A new conversation may start from another's record** (`session:start` with `from`). The source must be open in the same window and project, not a Build, and have messages. The new conversation's first message carries `buildHandoff`'s record of the source, which is only read. After that first message is saved, one notice is logged: "Started from a record of another conversation (<agent> in <mode>). That conversation is unchanged."
+
 ## Why
 
 - Each agent's own history differs in shape and can't be read across agents. Switching agent mid-conversation needs a record that Lokkit owns.
