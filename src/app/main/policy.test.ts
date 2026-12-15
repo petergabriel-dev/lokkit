@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
 	BUILD_CAP_REASON, BUILD_ID, buildCap, checkWorktree, FIRST_MESSAGES, MAX_OPEN_BUILDS, worktreesRoot, type Kick,
 	PLANNER_FIRST_MESSAGES, type PlannerKick,
-	canSwitchToPlan, checkProject, childEnv, CLIS, CODEX_DISABLED_FEATURES,
+	canSwitchToPlan, checkProject, childEnv, NO_TELEMETRY, withoutTelemetry, CLIS, CODEX_DISABLED_FEATURES,
 	combinedPrompt, CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, MODES, parseCodexServers,
 	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, MAX_THREAD_TITLE, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
 	tomlKey, windowOptions, type Form, type Mode,
@@ -205,7 +205,7 @@ test("M7: every Discuss session carries Discuss then Plan, and both agents can s
 
 test("childEnv drops Electron's variables and NODE_OPTIONS, and says there's no terminal", () => {
 	const env = childEnv({ PATH: "/usr/bin", HOME: "/h", NODE_OPTIONS: "--inspect", ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ATTACH_CONSOLE: "1", GONE: undefined, TERM: "screen", COLORTERM: "truecolor" });
-	assert.deepEqual(env, { PATH: "/usr/bin", HOME: "/h", TERM: "dumb" });
+	assert.deepEqual(env, { PATH: "/usr/bin", HOME: "/h", TERM: "dumb", ...NO_TELEMETRY });
 });
 
 test("childEnv drops a parent Claude Code session's markers and cmux's variables, and keeps the user's own settings", () => {
@@ -216,7 +216,16 @@ test("childEnv drops a parent Claude Code session's markers and cmux's variables
 		CLAUDE_CODE_CHILD_NOTES_DIR: "/n", CMUX_SOCKET: "/s", CMUX_CUA_SOCKET_AUTH_TOKEN: "t",
 		CLAUDE_CONFIG_DIR: "/cfg", ANTHROPIC_MODEL: "m", CMUXTERM: "kept: not the CMUX_ prefix",
 	});
-	assert.deepEqual(env, { PATH: "/usr/bin", CLAUDE_CONFIG_DIR: "/cfg", ANTHROPIC_MODEL: "m", CMUXTERM: "kept: not the CMUX_ prefix", TERM: "dumb" });
+	assert.deepEqual(env, { PATH: "/usr/bin", CLAUDE_CONFIG_DIR: "/cfg", ANTHROPIC_MODEL: "m", CMUXTERM: "kept: not the CMUX_ prefix", TERM: "dumb", ...NO_TELEMETRY });
+});
+
+test("M8c: every child Lokkit starts has OpenUI's install and runtime telemetry off, whatever the parent says", () => {
+	const env = childEnv({ PATH: "/usr/bin", OPENUI_TELEMETRY_DISABLED: "0", DO_NOT_TRACK: "false", OPENUI_RUNTIME_TELEMETRY_ENABLED: "1" });
+	assert.deepEqual(env, { PATH: "/usr/bin", TERM: "dumb", OPENUI_TELEMETRY_DISABLED: "1", DO_NOT_TRACK: "1" });
+	// The server's own environment (main.ts) goes through the same function.
+	assert.deepEqual(withoutTelemetry({ A: "a", OPENUI_RUNTIME_TELEMETRY_ENABLED: "true" }), { A: "a", OPENUI_TELEMETRY_DISABLED: "1", DO_NOT_TRACK: "1" });
+	const main = readFileSync(fileURLToPath(new URL("./main.ts", import.meta.url)), "utf8");
+	assert.match(main, /withoutTelemetry\(\{ \.\.\.process\.env, ELECTRON_RUN_AS_NODE: "1" \}\)/);
 });
 
 test("parseVersion reads the first x.y.z", () => {

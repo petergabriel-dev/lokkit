@@ -5,7 +5,8 @@ The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron 
 ### Lokkit (`src/`)
 
 - **Node:** the first `node` on PATH must be 22.18 or newer. Homebrew's Node 25.8.2 (`/opt/homebrew/bin/node`) works; `/usr/local/bin/node` 22.17.0 doesn't ([traps](traps.md)). `node -p process.features.typescript` prints `strip` on a Node that can run the code.
-- **Setup:** `npm install`. There's no native module and no `postinstall` step since M7, when `node-pty` went.
+- **Setup:** `npm install`. There's no native module and no `postinstall` step of Lokkit's own since M7, when `node-pty` went.
+  - **Turn OpenUI's install telemetry off first (M8c):** `@openuidev/lang-core` has a `postinstall` script that reports each install to its makers (a random id, a salted hash of the git origin, versions, OS, CI) unless `OPENUI_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` is set. Set them in your shell profile, or run `OPENUI_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 npm ci`. Every process Lokkit itself starts already has both set, a Build's setup command included (`withoutTelemetry` in `policy.ts`). Probe O2 in `spike/openui/CHECKLIST.md`.
 - **Tests:** `npm test` runs `src/**/*.test.ts`, `test/**/*.test.ts` and the spike's tests. None of them starts an agent or reads Pi. The Build tests (`git.test.ts`, `builds.test.ts`, `actions.test.ts`) run the real `git` on repositories in temp folders, so `git` must be on PATH.
 - **Typecheck:** `npm run typecheck` (`tsc`, no output files).
 - **Running the CLI from source**, from the folder of the repository you want to work on:

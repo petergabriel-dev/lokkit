@@ -9,7 +9,7 @@ import inspector from "node:inspector";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-	checkProject, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseSwitchMenu, refused, REFUSED, switchMenuItems, WINDOW_METHODS, windowOptions,
+	checkProject, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseSwitchMenu, refused, REFUSED, switchMenuItems, WINDOW_METHODS, windowOptions, withoutTelemetry,
 	type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type StartMode as Mode, type WindowMethod,
 } from "./policy.ts";
 import { Notifier } from "./notify.ts";
@@ -107,8 +107,9 @@ function errorText(error: unknown): string {
  * Called after the single-instance lock, so one app instance has one server: the store's one writer.
  */
 async function startServer(): Promise<string | undefined> {
-	// Its environment is this process's, PATH included, without NODE_OPTIONS, which could open an inspector.
-	const env: Record<string, string | undefined> = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
+	// Its environment is this process's, PATH included, without NODE_OPTIONS, which could open an inspector,
+	// and with OpenUI's telemetry off (M8c): the server parses proposal cards with @openuidev/lang-core.
+	const env: Record<string, string | undefined> = withoutTelemetry({ ...process.env, ELECTRON_RUN_AS_NODE: "1" });
 	delete env.NODE_OPTIONS;
 	// No execArgv: nothing like --inspect reaches it. Messages go over the IPC channel (fd 3), never stdout.
 	const child = spawn(process.execPath, [SERVER], { env, stdio: ["ignore", "inherit", "inherit", "ipc"], serialization: "advanced" });

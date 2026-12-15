@@ -44,10 +44,13 @@ lokkit docs check
 
 ## Build the two files yourself
 
-From Terminal.app, in this repository, after `npm ci`:
+From Terminal.app, in this repository:
 
 ```sh
+OPENUI_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 npm ci
 npm run package
 ```
+
+The two variables stop a dependency, OpenUI's `@openuidev/lang-core`, from reporting the install to its makers ([dev-workflow](docs/engineering/dev-workflow.md)).
 
 Both files land in `dist/`. See [docs/engineering/dev-workflow.md](docs/engineering/dev-workflow.md) for how to check them.

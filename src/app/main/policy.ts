@@ -224,7 +224,8 @@ const CLAUDE_SESSION_VARIABLES = new Set([
  * Code session's markers and the cmux terminal's variables (CMUX_*, which include its sockets and an auth
  * token), which belong to the shell Lokkit may have been started from. The agent's output
  * goes to the chat view through pipes, not a terminal (M7), so TERM is "dumb" and COLORTERM goes:
- * the commands it runs draw no colour or cursor codes into tool output.
+ * the commands it runs draw no colour or cursor codes into tool output. OpenUI's telemetry is off
+ * (NO_TELEMETRY): an `npm ci` a Build's setup command or an agent runs would otherwise report the install.
  */
 export function childEnv(parent: Readonly<Record<string, string | undefined>>): Record<string, string> {
 	const env: Record<string, string> = {};
@@ -234,7 +235,20 @@ export function childEnv(parent: Readonly<Record<string, string | undefined>>): 
 	}
 	delete env.COLORTERM;
 	env.TERM = "dumb";
-	return env;
+	return withoutTelemetry(env);
+}
+
+/**
+ * M8c, the user's decision of 2026-12-16: OpenUI's `@openuidev/lang-core` reports each install to its
+ * makers from a postinstall script unless one of these is set, and its runtime telemetry is opt-in by
+ * OPENUI_RUNTIME_TELEMETRY_ENABLED. Every process Lokkit starts gets them set and that one removed.
+ */
+export const NO_TELEMETRY = { OPENUI_TELEMETRY_DISABLED: "1", DO_NOT_TRACK: "1" } as const;
+
+export function withoutTelemetry<T extends Record<string, string | undefined>>(env: T): T {
+	const out = { ...env, ...NO_TELEMETRY };
+	delete out.OPENUI_RUNTIME_TELEMETRY_ENABLED;
+	return out;
 }
 
 /** The first x.y.z in a CLI's --version output, or null. */
