@@ -208,6 +208,17 @@ test("childEnv drops Electron's variables and NODE_OPTIONS, and says there's no 
 	assert.deepEqual(env, { PATH: "/usr/bin", HOME: "/h", TERM: "dumb" });
 });
 
+test("childEnv drops a parent Claude Code session's markers and cmux's variables, and keeps the user's own settings", () => {
+	// Seen 2026-12-15: a Lokkit started from an agent's shell passed these on to its agents.
+	const env = childEnv({
+		PATH: "/usr/bin", CLAUDECODE: "1", CLAUDE_PID: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_EXECPATH: "/c", CLAUDE_CODE_SESSION_ID: "s",
+		CLAUDE_CODE_SESSION_ATTENDED: "1", CLAUDE_CODE_MESSAGING_SOCKET: "/s", CLAUDE_CODE_MESSAGING_TOKEN: "t", CLAUDE_CODE_CHILD_SESSION: "1",
+		CLAUDE_CODE_CHILD_NOTES_DIR: "/n", CMUX_SOCKET: "/s", CMUX_CUA_SOCKET_AUTH_TOKEN: "t",
+		CLAUDE_CONFIG_DIR: "/cfg", ANTHROPIC_MODEL: "m", CMUXTERM: "kept: not the CMUX_ prefix",
+	});
+	assert.deepEqual(env, { PATH: "/usr/bin", CLAUDE_CONFIG_DIR: "/cfg", ANTHROPIC_MODEL: "m", CMUXTERM: "kept: not the CMUX_ prefix", TERM: "dumb" });
+});
+
 test("parseVersion reads the first x.y.z", () => {
 	assert.equal(parseVersion("2.1.340 (Claude Code)"), "2.1.340");
 	assert.equal(parseVersion("WARNING: proceeding, even though we could not create PATH aliases\ncodex-cli 0.175.0"), "0.175.0");

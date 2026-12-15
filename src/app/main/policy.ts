@@ -204,14 +204,27 @@ export function canSwitchToPlan(_cli: Cli, mode: Mode): boolean {
 }
 
 /**
- * The child's environment: Electron's own variables and NODE_OPTIONS removed. The agent's output
+ * A Claude Code session's own markers, set for the processes it runs. A Lokkit started from inside one
+ * (an agent's shell) must not pass them on: they would tie Lokkit's agents to that session, hand them its
+ * messaging token, and keep the Agent SDK from setting its own entrypoint. The user's own settings
+ * (CLAUDE_CONFIG_DIR and the like) stay.
+ */
+const CLAUDE_SESSION_VARIABLES = new Set([
+	"CLAUDECODE", "CLAUDE_PID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SESSION_ATTENDED",
+	"CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
+]);
+
+/**
+ * The child's environment: Electron's own variables and NODE_OPTIONS removed, and so are a parent Claude
+ * Code session's markers and the cmux terminal's variables (CMUX_*, which include its sockets and an auth
+ * token), which belong to the shell Lokkit may have been started from. The agent's output
  * goes to the chat view through pipes, not a terminal (M7), so TERM is "dumb" and COLORTERM goes:
  * the commands it runs draw no colour or cursor codes into tool output.
  */
 export function childEnv(parent: Readonly<Record<string, string | undefined>>): Record<string, string> {
 	const env: Record<string, string> = {};
 	for (const [key, value] of Object.entries(parent)) {
-		if (value === undefined || key.startsWith("ELECTRON_") || key === "NODE_OPTIONS") continue;
+		if (value === undefined || key.startsWith("ELECTRON_") || key === "NODE_OPTIONS" || key.startsWith("CMUX_") || CLAUDE_SESSION_VARIABLES.has(key)) continue;
 		env[key] = value;
 	}
 	delete env.COLORTERM;
