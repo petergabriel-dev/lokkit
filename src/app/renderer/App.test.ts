@@ -200,3 +200,66 @@ test("invariant 10, M7 task 17: hostile agent text stays text in every chat comp
 	// The tool's output only renders once expanded; it is a pre's text child, never markup.
 	assert.ok(read("./Chat.tsx").includes('{open && <pre className="chat-code">{output || "No output."}</pre>}'));
 });
+
+test("M8b T6: SessionPicker shows the saved model and effort, its loading, empty and disabled states, and a Build's choice as text", async () => {
+	const { render } = await import("./render.ts");
+	const { SessionPanel, SessionPicker } = await import("./SessionPanel.tsx");
+	const noop = () => {};
+	const models = [{ id: "opus", label: "Opus 5.5", efforts: ["low", "high"] }, { id: "haiku", label: "Haiku 4.5", efforts: [] }];
+
+	// With effort levels: both selects, each with a visible label, on the saved choice.
+	const both = render(SessionPicker, { models, model: "opus", effort: "high", disabled: false, onChange: noop });
+	assert.match(both, /<label class="picker"><span class="picker-label">Model<\/span><select class="picker-select"><option value="opus" selected="">Opus 5.5<\/option><option value="haiku">Haiku 4\.5<\/option><\/select><\/label>/);
+	assert.match(both, /<span class="picker-label">Effort<\/span><select class="picker-select"><option value="low">low<\/option><option value="high" selected="">high<\/option><\/select>/);
+	// No effort saved: the model's default shows, and isn't a choice to send.
+	assert.match(render(SessionPicker, { models, model: "opus", disabled: false, onChange: noop }), /<option value="" disabled="" selected="">Model default<\/option>/);
+	// Without effort levels: no Effort select.
+	assert.doesNotMatch(render(SessionPicker, { models, model: "haiku", disabled: false, onChange: noop }), /Effort/);
+	// No choice saved: the agent's default, and no Effort select until a model is chosen.
+	const unset = render(SessionPicker, { models, disabled: false, onChange: noop });
+	assert.match(unset, /<select class="picker-select"><option value="" disabled="" selected="">Agent default<\/option><option value="opus">/);
+	assert.doesNotMatch(unset, /Effort/);
+	// Loading: one disabled option until the agent reports its list. Empty: Agent default, disabled.
+	assert.match(render(SessionPicker, { models: undefined, disabled: false, onChange: noop }), /<select class="picker-select" disabled=""><option value="" disabled="" selected="">Models…<\/option><\/select>/);
+	assert.match(render(SessionPicker, { models: [], disabled: false, onChange: noop }), /<select class="picker-select" disabled=""><option value="" disabled="" selected="">Agent default<\/option><\/select>/);
+	// Disabled while the agent works, with the reason as the title.
+	assert.match(render(SessionPicker, { models, model: "opus", effort: "low", disabled: true, reason: "Wait for the turn to end.", onChange: noop }), /<select class="picker-select" disabled="" title="Wait for the turn to end\.">/);
+	// Model labels are agent-written: text only (invariant 10).
+	const hostile = render(SessionPicker, { models: [{ id: "x", label: "<img src=x onerror=alert(1)>", efforts: [] }], model: "x", disabled: false, onChange: noop });
+	assert.match(hostile, /&lt;img src=x onerror=alert\(1\)&gt;/);
+	assert.doesNotMatch(hostile, /<img/);
+
+	// In the panel: before Switch to Plan while running; none once the session has ended; a Build shows text.
+	const session = { key: "s1", id: "123e4567-e89b-42d3-a456-426614174000", cli: "claude" as const, mode: "discuss" as const, status: "idle" as const, models, model: "opus", effort: "high" };
+	const props = { session, label: "Claude Code · Discuss", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSwitchToPlan: noop, onSetModel: noop, onSignIn: noop, onCheckSignIn: noop };
+	const live = render(SessionPanel, props);
+	assert.ok(live.indexOf("picker-select") < live.indexOf("Switch to Plan"));
+	assert.match(render(SessionPanel, { ...props, session: { ...session, status: "working" as const } }), /<select class="picker-select" disabled="" title="Wait for the turn to end\.">/);
+	assert.doesNotMatch(render(SessionPanel, { ...props, session: { ...session, status: "exited" as const } }), /picker/);
+	const build = { id: "b-000000000001", done: 1, total: 3, ready: false, status: "active" as const };
+	const building = render(SessionPanel, { ...props, session: { ...session, mode: "build" as const }, build });
+	assert.doesNotMatch(building, /<select/);
+	assert.match(building, /<span class="panel-choice"> · Opus 5\.5 · high<\/span>/);
+	assert.doesNotMatch(render(SessionPanel, { ...props, session: { ...session, mode: "build" as const, model: undefined, effort: undefined }, build }), /panel-choice/, "the agent's default: nothing");
+});
+
+test("M8b T6: App sends a choice with setModel, announces what the server answered, and keeps the list for a tab that learns its id later", () => {
+	for (const call of [
+		"const result = await window.lokkit.setModel(id, model, effort);",
+		"patch(key, { model: result.session.model, effort: result.session.effort, notice: said, noticeAt: Date.now() });",
+		"patch(key, { notice: result.error, noticeAt: Date.now() });",
+		"reported.current.set(id, models);",
+		"models: reported.current.get(result.session.id), model: result.session.model, effort: result.session.effort,",
+		"onSetModel={(key, model, effort) => void setModel(key, model, effort)}",
+	]) assert.ok(app.includes(call), call);
+	assert.ok(app.includes("const said = result.session.model !== session.model ? `Model: ${label}` : `Effort: ${result.session.effort ?? \"model default\"}`;"));
+});
+
+test("M8b T6: SessionPicker's selects are the small controls' size, at most 16ch, with the focus ring and existing tokens only", () => {
+	const select = rule(".picker-select");
+	for (const line of ["max-width: 16ch;", "height: var(--space-6);", "border: 1px solid var(--color-control-border);", "text-overflow: ellipsis;"]) assert.ok(select.includes(line), line);
+	assert.match(rule(".picker-select:focus-visible"), /outline: 2px solid var\(--color-focus\);\s*outline-offset: 2px;/);
+	assert.match(rule(".picker-label"), /font-size: var\(--text-xs\);\s*color: var\(--color-text-muted\);/);
+	assert.doesNotMatch(`${select}${rule(".picker")}${rule(".picker-label")}`, /#[0-9a-f]{3,6}\b/i, "no colour outside tokens.css");
+	assert.ok(!panel.includes("style="), "no style attribute");
+});

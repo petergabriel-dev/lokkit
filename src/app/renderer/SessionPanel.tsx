@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import type { AgentStatus, BuildView, ChatRow, Cli, Mode } from "../main/policy.ts";
+import type { AgentStatus, BuildView, ChatRow, Cli, Mode, ModelOption } from "../main/policy.ts";
 import { Composer, Transcript } from "./Chat.tsx";
 import { buildState, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
 
@@ -26,6 +26,56 @@ export interface SessionView {
 	expectedVersion?: string;
 	/** The CLI reported it isn't signed in, so nothing started: the error state offers its login. */
 	signedOut?: boolean;
+	/** The models the agent reported (M8b); undefined until it reports them. Agent-written: plain text. */
+	models?: ModelOption[];
+	/** The conversation's saved model and effort, as the server last answered; none is the agent's default. */
+	model?: string;
+	effort?: string;
+}
+
+interface PickerProps {
+	models: ModelOption[] | undefined;
+	model?: string;
+	effort?: string;
+	disabled: boolean;
+	reason?: string;
+	onChange(model: string, effort: string | undefined): void;
+}
+
+/**
+ * The model and effort selects in a session's header (M8b, SessionPanel.md "SessionPicker"). Native
+ * selects showing the saved choice: a refused change leaves them on it. Labels are agent-written and
+ * render as text only (invariant 10).
+ */
+export function SessionPicker({ models, model, effort, disabled, reason, onChange }: PickerProps) {
+	const chosen = models?.find((m) => m.id === model);
+	const efforts = chosen?.efforts ?? [];
+	const off = disabled || !models || models.length === 0;
+	return (
+		<>
+			<label className="picker">
+				<span className="picker-label">Model</span>
+				<select className="picker-select" value={chosen ? chosen.id : ""} disabled={off} title={disabled ? reason : undefined}
+					onChange={(e) => {
+						const next = models?.find((m) => m.id === e.target.value);
+						if (next) onChange(next.id, effort !== undefined && next.efforts.includes(effort) ? effort : undefined);
+					}}>
+					{!models ? <option value="" disabled>Models…</option> : !chosen && <option value="" disabled>Agent default</option>}
+					{models?.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+				</select>
+			</label>
+			{chosen && efforts.length > 0 && (
+				<label className="picker">
+					<span className="picker-label">Effort</span>
+					<select className="picker-select" value={effort !== undefined && efforts.includes(effort) ? effort : ""} disabled={off} title={disabled ? reason : undefined}
+						onChange={(e) => e.target.value && onChange(chosen.id, e.target.value)}>
+						{(effort === undefined || !efforts.includes(effort)) && <option value="" disabled>Model default</option>}
+						{efforts.map((level) => <option key={level} value={level}>{level}</option>)}
+					</select>
+				</label>
+			)}
+		</>
+	);
 }
 
 /** A CLI's login in this window: its lines, and how it ended. */
@@ -170,6 +220,8 @@ interface Props extends PlanChangeActions {
 	onStop(id: string): void;
 	onAnswer(id: string, questionId: string, answers: Record<string, string>): void;
 	onSwitchToPlan(key: string): void;
+	/** Changes the session's model and effort from its next turn (M8b). */
+	onSetModel?(key: string, model: string, effort: string | undefined): void;
 	/** A Build session's Build. */
 	build?: PanelBuild;
 	/** Stop Build: ends the session, by its key. The Build stays, paused. */
@@ -182,7 +234,7 @@ interface Props extends PlanChangeActions {
 }
 
 export function SessionPanel({
-	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchToPlan, build, onStopBuild, onReview,
+	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchToPlan, onSetModel, build, onStopBuild, onReview,
 	login, onSignIn, onCheckSignIn, ...planActions
 }: Props) {
 	const composer = useRef<HTMLTextAreaElement>(null);
@@ -214,6 +266,10 @@ export function SessionPanel({
 	const warn = session.expectedVersion !== undefined && session.version !== session.expectedVersion;
 	const chatStatus = agentStatus(session.status);
 	const { id } = session;
+	// A Build's model and effort were chosen at approval: header text, never a select (SessionPicker spec).
+	const buildChoice = build && session.model !== undefined
+		? [session.models?.find((m) => m.id === session.model)?.label ?? session.model, ...(session.effort !== undefined ? [session.effort] : [])].map((part) => ` · ${part}`).join("")
+		: "";
 
 	return (
 		<main className="panel" data-mode={session.mode} id={`panel-${session.key}`} hidden={!active} aria-label={name}>
@@ -224,6 +280,7 @@ export function SessionPanel({
 					<span className="panel-limits">{` · ${MODE_LIMITS[session.mode]}`}</span>
 				</span>
 				<span className="panel-state">
+					{buildChoice && <span className="panel-choice">{buildChoice}</span>}
 					{build && <span className="panel-progress">{` · ${build.done}/${build.total}`}</span>}
 					<span className="panel-status" aria-live="polite">{status && ` · ${status}`}</span>
 					{build && onReview && <button type="button" className="button button-small" disabled={starting} onClick={() => onReview(build.id)}>Review</button>}
@@ -232,6 +289,11 @@ export function SessionPanel({
 						<button type="button" className="button button-small" disabled={starting} onClick={() => onStopBuild(session.key)}>
 							{session.status === "exited" || session.status === "error" ? "Close" : "Stop Build"}
 						</button>
+					)}
+					{!build && onSetModel && session.status !== "error" && session.status !== "exited" && (
+						<SessionPicker models={session.models} model={session.model} effort={session.effort}
+							disabled={session.status !== "idle"} reason={session.status === "working" || session.status === "waiting" ? "Wait for the turn to end." : "Wait for the session to start."}
+							onChange={(model, effort) => onSetModel(session.key, model, effort)} />
 					)}
 					{session.mode === "discuss" && (
 						<button type="button" className="button button-small" aria-keyshortcuts="Meta+Shift+P"

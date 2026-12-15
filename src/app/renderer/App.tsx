@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, Mode, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
+import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, Mode, ModelOption, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, withHistory, type ChatState } from "./chat.ts";
 import { isRunning, PastThreadPanel, SessionPanel, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
@@ -134,6 +134,8 @@ export function App() {
 	const dropped = useRef(new Set<string>());
 	// Each session's last state from its agent, so a tab added after it arrived starts in it.
 	const agentStatus = useRef(new Map<string, AgentStatus>());
+	// Each session's last model list (M8b), so a tab that learns its id after the list arrived still gets it.
+	const reported = useRef(new Map<string, ModelOption[]>());
 
 	const patch = (key: string, change: Partial<SessionView>) =>
 		setSessions((list) => list.map((s) => (s.key === key ? { ...s, ...change } : s)));
@@ -146,6 +148,7 @@ export function App() {
 	function dropChat(id: string) {
 		dropped.current.add(id);
 		agentStatus.current.delete(id);
+		reported.current.delete(id);
 		setChats(({ [id]: _gone, ...rest }) => rest);
 		setQuestionErrors(({ [id]: _gone, ...rest }) => rest);
 		setSendErrors(({ [id]: _gone, ...rest }) => rest);
@@ -167,6 +170,12 @@ export function App() {
 	function onAgentEvent(id: string, event: ChatEvent) {
 		if (dropped.current.has(id)) return;
 		if (event.type === "conversation") return;
+		// The agent's model list (M8b): the header's selects, never a row.
+		if (event.type === "models") {
+			const { models, model, effort } = event;
+			reported.current.set(id, models);
+			return setSessions((list) => list.map((s) => (s.id === id ? { ...s, models, model, effort } : s)));
+		}
 		if (event.type !== "status") return addEvent(id, event);
 		agentStatus.current.set(id, event.status);
 		// Why the agent stopped; the exit event that follows ends the tab.
@@ -227,8 +236,29 @@ export function App() {
 			return;
 		}
 		patch(key, result.ok
-			? { id: result.session.id, status: runningStatus(result.session.id), version: result.session.version, expectedVersion: result.session.expectedVersion }
+			? {
+				id: result.session.id, status: runningStatus(result.session.id), version: result.session.version, expectedVersion: result.session.expectedVersion,
+				models: reported.current.get(result.session.id), model: result.session.model, effort: result.session.effort,
+			}
 			: { status: "error", error: result.error, signedOut: result.signedOut });
+	}
+
+	/**
+	 * The model and effort from the session's next turn (M8b). The header shows what the server
+	 * answered: a refusal leaves the selects on the saved choice, and its reason shows in the status.
+	 */
+	async function setModel(key: string, model: string, effort: string | undefined) {
+		const session = current.current.sessions.find((s) => s.key === key);
+		if (!session?.id || session.status !== "idle") return;
+		const id = session.id;
+		const result = await window.lokkit.setModel(id, model, effort);
+		if (result.ok) {
+			const label = session.models?.find((m) => m.id === result.session.model)?.label ?? result.session.model ?? model;
+			const said = result.session.model !== session.model ? `Model: ${label}` : `Effort: ${result.session.effort ?? "model default"}`;
+			patch(key, { model: result.session.model, effort: result.session.effort, notice: said, noticeAt: Date.now() });
+		} else {
+			patch(key, { notice: result.error, noticeAt: Date.now() });
+		}
 	}
 
 	const patchLogin = (cli: Cli, change: Partial<LoginView>) =>
@@ -342,6 +372,7 @@ export function App() {
 		acceptChat(session.id);
 		setSessions((list) => [...list, {
 			key, id: session.id, cli: session.cli, mode: session.mode, status: runningStatus(session.id), version: session.version, expectedVersion: session.expectedVersion,
+			models: reported.current.get(session.id), model: session.model, effort: session.effort,
 		}]);
 		setActiveKey((active) => (select || active === session.id ? key : active));
 		if (history) void loadHistory(session.id);
@@ -754,7 +785,7 @@ export function App() {
 							sendError={session.id ? sendErrors[session.id] : undefined}
 							onSend={(id, text) => void sendMessage(id, text)} onStop={(id) => window.lokkit.stop(id)}
 							onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
-							onSwitchToPlan={(key) => void switchToPlan(key)}
+							onSwitchToPlan={(key) => void switchToPlan(key)} onSetModel={(key, model, effort) => void setModel(key, model, effort)}
 							build={build} onStopBuild={(key) => void closeSession(key)} onReview={(id) => void loadReview(id)}
 							login={logins[session.cli]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
 							{...(build ? planActions(build) : {})} />
