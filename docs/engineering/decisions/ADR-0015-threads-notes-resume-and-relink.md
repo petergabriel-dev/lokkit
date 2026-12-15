@@ -51,6 +51,14 @@ readWhen: changing what a thread saves or when; changing resume for Claude Code 
 - **Every resume is a new start** through the drivers (`claudeOptions`, `codexLaunch`), with the thread's saved mode and the data-folder rule ([ADR-0022](ADR-0022-full-access-except-lokkits-app-data-folder.md)), not `buildLaunch`.
 - The last bullet's "the conversation stays in the CLI's own terminal" now reads: the conversation stays in the agent's own session store.
 
+**Amended for M8b (2026-12-15; [ADR-0024](ADR-0024-lokkit-owns-each-conversations-log-and-an-agent-change-is-a-fresh-session.md), [ADR-0025](ADR-0025-code-mode-edits-the-users-checkout-without-a-build.md)):**
+
+- **A thread is a conversation, and Lokkit keeps its log** (`conversations/<thread>.jsonl`). History comes from that log, not from the agent. A thread saved before M8b gets its agent's history imported once, when it's next resumed. The M7 bullet's "Lokkit still saves no conversation text" no longer holds.
+- **A thread can change agent.** `session:switch` starts the other agent fresh in the same thread, with a record of the conversation on its first message. The thread is saved with the new agent and no agent session id until that message is sent.
+- **A thread with a log and no agent session id resumes from its log**, the same way, instead of being refused. The thread list offers Resume for it (`logged` in the project state).
+- **A thread saves its model and effort**, and every launch passes them. They're dropped when the agent changes.
+- **Code is a fourth mode a thread can have.** A Code thread resumes as Code, and at most one is live per project.
+
 ## Why
 
 - **Plans need their discussion.** A plan made in one thread is revised in another, so the decisions behind it must outlive the session. Notes are the agent-written, typed record that any thread of the project can read. The full transcript stays the CLI's.

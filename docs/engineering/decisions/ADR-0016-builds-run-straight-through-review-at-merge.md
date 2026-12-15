@@ -57,6 +57,11 @@ M4a's verdicts (2026-12-11) cite steps of the [live-session checklist](../../che
 - How a stopped Build reaches the user as a notification. → M6
 - Added by M4a's findings, settled in M4b (2026-12-12, §11.2): "Needs you" for Codex **Verified**: it called `needs_user` on its own, and the answer reached it (row 52; Q1). A detached process a Codex Build started ended on Stop Build (row 39 for Codex; Q1). A made-up task id's refusal for Codex is unit-tested only. A Build's state shows whole at 1200 px and wider, and is cut in the live header at 900×600 (row 51; V1, MF11). The Plans pane shows the real Build state (row 54; V1).
 
+**Amended for M8b (2026-12-15; [ADR-0024](ADR-0024-lokkit-owns-each-conversations-log-and-an-agent-change-is-a-fresh-session.md), [ADR-0025](ADR-0025-code-mode-edits-the-users-checkout-without-a-build.md)):**
+
+- **A Build's model and effort are chosen at approval,** beside Approve Build, from the agent's last reported list, or the agent's default. The server accepts only a model and effort in that list. The native confirmation names them ("Model: Agent default." when none), and the second read compares them too. The Build's record keeps them, and every launch of its session uses them. A Build session's model can't be changed afterwards.
+- **Merge is refused while a Code session is live in the project,** checked before the dialog and again after it. The uncommitted-changes refusal now says a Code conversation may have made the changes.
+
 ## Why
 
 - The user, 2026-12-10: "I don't want to keep the current behavior where it does each task one by one and has to ask me to proceed. The build should now be straight away, but it should only stop when it runs in to major blockers or needs actual clarifications, or if there's a blocker and it requires a modification to the plan".

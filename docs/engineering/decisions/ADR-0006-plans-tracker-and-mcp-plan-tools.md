@@ -57,6 +57,11 @@ readWhen: changing plan saving or validation, task seeding, ticks, plan statuses
 - **Statuses at a switch**, which only the user makes ([invariant 1](../invariants.md)): the Build's old plan becomes cleared and replaced by the revision, and the revision becomes active. It's the one case where an active plan is replaced by a revision. Ticks carry over by task id, so finished tasks keep their commits.
 - *Verified in the app (2026-12-12; [live-session checklist](../../checklists/live-sessions.md) §11.2):* seventeen tools listed (LCD1); `get_plan` gave each planner the proposal (PC2, PC5); a revision without the finished task was refused and nothing saved (PC3); at the switch the old plan read "Cleared" and the revision went on with task 1's commit kept (PC4). Refusing `task_done` and `changes_done` while a change waits is unit-tested only (`builds.test.ts`).
 
+**Amended for M8b (2026-12-15; [ADR-0024](ADR-0024-lokkit-owns-each-conversations-log-and-an-agent-change-is-a-fresh-session.md)):**
+
+- A seventeenth tool, `read_conversation`, for every session (M7 removed `scratch`, so the count is seventeen again). It reads the calling session's own conversation log only, from the session Lokkit launched, never from an argument: an index of the rows, newest first, up to 32 KiB, or one row's full text from an offset, 4,000 characters at a time. It's read-only.
+- No tool starts Code mode or changes a session's agent, model, effort or mode ([ADR-0025](ADR-0025-code-mode-edits-the-users-checkout-without-a-build.md), [invariant 1](../invariants.md)).
+
 ## Why
 
 - The rules are carried from `pi-extensions`, where they are in use:
