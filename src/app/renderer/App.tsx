@@ -440,10 +440,11 @@ export function App() {
 		}
 	}
 
-	async function loadReview(buildId: string) {
-		patchReview(buildId, { open: true, loading: true, error: undefined });
+	/** Loads the review. `refused` is a refused merge's message, which stays shown over the reload. */
+	async function loadReview(buildId: string, refused?: string) {
+		patchReview(buildId, { open: true, loading: true, error: refused });
 		const result = await window.lokkit.reviewBuild(buildId);
-		patchReview(buildId, result.ok ? { loading: false, review: result.review } : { loading: false, error: result.error });
+		patchReview(buildId, result.ok ? { loading: false, review: result.review, error: refused } : { loading: false, error: result.error });
 	}
 
 	// Merge is of the commit the review showed. The main process confirms with the user, then ends the Build's session.
@@ -461,8 +462,9 @@ export function App() {
 			} else if (result.canceled) {
 				patchReview(buildId, { busy: undefined });
 			} else {
-				patchReview(buildId, { busy: undefined, error: [result.error, ...(result.files ?? [])].join("\n") });
-				void loadReview(buildId);
+				// The reload shows what changed since, and keeps the refusal on screen.
+				patchReview(buildId, { busy: undefined });
+				void loadReview(buildId, [result.error, ...(result.files ?? [])].join("\n"));
 			}
 		} finally {
 			busyBuilds.current.delete(buildId);

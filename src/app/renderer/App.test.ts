@@ -366,3 +366,11 @@ test("M8b T13: the menus: File → New Session offers Code for each agent with n
 	assert.deepEqual(parseSwitchMenu({ cli: "codex", mode: "code" }), { cli: "codex", mode: "code" });
 	for (const bad of [{ cli: "codex", mode: "build" }, { cli: "x", mode: "plan" }, { cli: "codex", mode: "plan", label: "Delete" }, null]) assert.equal(parseSwitchMenu(bad), null, JSON.stringify(bad));
 });
+
+test("a refused merge stays shown: the review reloads with the refusal, not over it (M8b live check, F1)", () => {
+	assert.ok(app.includes("async function loadReview(buildId: string, refused?: string) {"));
+	assert.ok(app.includes("patchReview(buildId, { open: true, loading: true, error: refused });"));
+	assert.ok(app.includes("patchReview(buildId, result.ok ? { loading: false, review: result.review, error: refused } : { loading: false, error: result.error });"));
+	assert.ok(app.includes('void loadReview(buildId, [result.error, ...(result.files ?? [])].join("\\n"));'));
+	assert.ok(!app.includes("void loadReview(buildId);"), "no reload that clears a refusal");
+});
