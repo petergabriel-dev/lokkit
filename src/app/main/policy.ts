@@ -115,8 +115,22 @@ const PLAN_ON_REQUEST = "The rest of this prompt is Lokkit's Plan mode. You move
  * switch is a fixed message into the running session and Plan's rules are there from the start.
  */
 export function combinedPrompt(discuss: string, plan: string): string {
-	return `${discuss.trimEnd()}\n\n${PLAN_ON_REQUEST}\n\n${plan.trimEnd()}\n`;
+	return `${discuss.trimEnd()}\n\n${PLAN_ON_REQUEST}\n\n${withoutShared(plan, discuss).trimEnd()}\n`;
 }
+
+/**
+ * The Plan prompt without the paragraphs Discuss already gave that the combined prompt must carry
+ * once (M8c): the propose section, identical in every planner and Code prompt.
+ */
+function withoutShared(plan: string, discuss: string): string {
+	let out = plan;
+	// Only the exact paragraph: everything else in the Plan prompt and its template stays byte for byte.
+	for (const paragraph of discuss.split(/\n{2,}/).map((p) => p.trim()).filter((p) => p.startsWith(SHARED_PREFIX))) {
+		out = out.replace(`\n\n${paragraph}`, "");
+	}
+	return out;
+}
+const SHARED_PREFIX = "Proposing the next step: ";
 
 export interface Prompts {
 	discuss: string;

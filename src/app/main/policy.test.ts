@@ -185,7 +185,9 @@ test("M7: every Discuss session carries Discuss then Plan, and both agents can s
 		assert.equal(launchPrompt(prompts, cli, "plan", PLUGIN_DIR, []), PLAN, cli);
 	}
 	assert.ok(COMBINED.startsWith(DISCUSS.trimEnd()), "Discuss comes first");
-	assert.ok(COMBINED.trimEnd().endsWith(PLAN.trimEnd()), "the whole Plan prompt follows");
+	// The whole Plan prompt follows, but for the propose section Discuss already carries (M8c: once).
+	const shared = DISCUSS.split("\n\n").find((p) => p.startsWith("Proposing the next step: "))!;
+	assert.ok(COMBINED.trimEnd().endsWith(PLAN.replace(`\n\n${shared}`, "").trimEnd()), "the whole Plan prompt follows");
 	assert.ok(COMBINED.indexOf("asks you to move to Plan") < COMBINED.indexOf("You are in Lokkit's Plan mode."), "Plan applies only on request");
 	assert.ok(COMBINED.includes("You move to Plan only when a message from Lokkit says this conversation has switched to Plan, or the user asks you to plan or to move to Plan."));
 	assert.ok(COMBINED.includes("Neither mode changes the project.") && !COMBINED.includes("isn't available") && !COMBINED.includes("equally read-only"));
@@ -386,6 +388,28 @@ test("the Build prompt is what a Build launch carries, and the planner knows req
 		assert.ok(text.includes("The tool starts nothing: the user approves the Build in Lokkit's Plans pane. Never say a Build has started."));
 	}
 	assert.ok(!DISCUSS.includes("request_build"));
+});
+
+test("M8c T9: Discuss, Plan and Code say when and how to propose; the Build prompt doesn't; the combined prompt says it once", () => {
+	const CODE = readPrompt("code.md");
+	const section = DISCUSS.split("\n\n").find((p) => p.startsWith("Proposing the next step: "));
+	assert.ok(section, "Discuss has the section");
+	for (const [name, text] of [["discuss", DISCUSS], ["plan", PLAN], ["code", CODE]] as const) {
+		assert.equal(text.split(section!).length - 1, 1, `${name} carries the same section once`);
+		assert.ok(text.includes("`propose`"), name);
+	}
+	assert.equal(COMBINED.split(section!).length - 1, 1, "the combined prompt carries it once");
+	assert.ok(!BUILD.includes("`propose`") && !BUILD.includes("Proposing the next step"), "a Build never proposes");
+	for (const part of [
+		"only when the user asks which agent, model or mode to use, or at a step change",
+		"the discussion is shaped and ready to plan, a plan is saved and the user wants it built, or a Code task has grown too large",
+		"Call `propose` without arguments first, and use only the actions, model ids and syntax it returns",
+		"One card, with one reason line",
+		"never say that a switch or a new conversation has happened",
+		"If `propose` refuses the card, fix it, or make the suggestion in words",
+	]) assert.ok(section!.includes(part), part);
+	// Removing the Plan copy changes nothing else: the combined prompt is the old one minus that paragraph.
+	assert.equal(COMBINED.replace(`\n\n${section}`, ""), `${DISCUSS.replace(`\n\n${section}`, "").trimEnd()}\n\n${COMBINED.split(DISCUSS.trimEnd())[1]!.trimStart().split("\n\n")[0]}\n\n${PLAN.replace(`\n\n${section}`, "").trimEnd()}\n`);
 });
 
 test("each M4b tool appears in the prompt of each mode that can call it, and in no other", () => {
