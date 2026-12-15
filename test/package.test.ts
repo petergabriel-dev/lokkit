@@ -16,7 +16,7 @@ test("packaging: asar off, the bundle id, darwin/arm64, the installed Electron, 
 });
 
 test("packaging: the ignore keeps out/, the plugin, package.json and node_modules with the SDK's JavaScript, and drops the rest and the SDK's binaries", () => {
-	for (const kept of ["", "/out", "/out/main/main.js", "/out/main/mcp.js", "/src", "/src/app", "/src/app/plugin", "/src/app/plugin/skills/impeccable/SKILL.md",
+	for (const kept of ["", "/out", "/out/main/main.js", "/out/main/mcp.js", "/out/main/server.js", "/src", "/src/app", "/src/app/plugin", "/src/app/plugin/skills/impeccable/SKILL.md",
 		"/package.json", "/node_modules", "/node_modules/react/package.json", "/node_modules/@anthropic-ai", "/node_modules/@anthropic-ai/claude-agent-sdk",
 		"/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs", "/node_modules/@anthropic-ai/claude-agent-sdk/package.json"]) {
 		assert.equal(ignorePath(kept), false, kept);
