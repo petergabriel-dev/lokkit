@@ -344,14 +344,14 @@
 ### SIGUSR1 opens Node's inspector, a network listener
 
 - **What goes wrong:** SIGUSR1 sent to Lokkit's main process opened Node's inspector on `127.0.0.1:9229`, which breaks [invariant 7](invariants.md) (review F7).
-- **What to do:** the main process listens for SIGUSR1 and does nothing (`src/app/main/main.ts:263`). With the listener installed, the signal no longer opened the port. The test "invariant 7: main takes SIGUSR1" guards it. The packaged app also has the inspector arguments fuse off; whether that alone stops SIGUSR1 is checked at the M6 merge gate, step 7, and the listener stays either way.
+- **What to do:** the Electron process listens for SIGUSR1 and does nothing (`src/app/main/main.ts`), and since M8a so does the server process (`src/app/main/server.ts`). With the listener installed, the signal no longer opened the port. The test "invariant 7: main takes SIGUSR1" guards it. The packaged app also has the inspector arguments fuse off; whether that alone stops SIGUSR1 is checked at the M6 merge gate, step 7, and the listener stays either way.
 - **Source:** `lsof` on the built app before and after the fix, 2026-12-10 (commit 6d9afcd); [dev-workflow](dev-workflow.md), Checking SIGUSR1.
 
 ### `app.quit()` stalls after a cancelled quit
 
 - **What goes wrong:** Lokkit cancels the first quit so it can end its sessions. After a cancelled quit that a signal started, a second `app.quit()` stalled: `before-quit` fired and `will-quit` never did.
-- **What to do:** after `sessions.closeAll()`, call `app.exit(0)`.
-- **Source:** M2 task 4 (commit 975d135); `src/app/main/main.ts:249-256`.
+- **What to do:** once the sessions have ended, call `app.exit(0)`. Since M8a that's after the server's `shutdown` answers (`before-quit` in `src/app/main/main.ts`).
+- **Source:** M2 task 4 (commit 975d135); `src/app/main/main.ts` (`before-quit`).
 
 ### xterm turns function keys into terminal input
 
@@ -394,7 +394,7 @@
 - **Limits:**
   - macOS's `ps -E` doesn't show the environment of Apple's own programs, such as `/usr/bin/perl`, `/bin/sh` and `/bin/sleep`, even for the same user (0 of 400 checks). It does show `node`'s. So the tag can't find an Apple program that detaches and loses its parent; the cwd match above is what catches it.
   - The cwd match misses a process that changed its cwd out of the session's folder, and one from a Discuss or Plan session that never used its scratch worktree (its cwd is the project, which is never matched).
-  - Unit-tested with fake `ps` and `lsof` output. That `lsof` reads a detached Apple program's cwd from Lokkit's unsandboxed main process is checked live at §13.5 (RF7); the Build sandbox's `ps` couldn't run the real thing.
+  - Unit-tested with fake `ps` and `lsof` output. That `lsof` reads a detached Apple program's cwd from Lokkit's unsandboxed main process (the server process since M8a) is checked live at §13.5 (RF7); the Build sandbox's `ps` couldn't run the real thing.
   - A command that clears its environment escapes too.
   - Either way, the process keeps the CLI's sandbox, so it can't write the project. One that a Build started can still write that Build's worktree.
   - Seen again for a Build in M4a: a detached `/bin/sleep` outlived its closed Build session, while a detached `node` process carried the tag and was ended (§10.2 L2 and S2a, EF3).
@@ -412,7 +412,7 @@
 
 - **What goes wrong:** macOS limits a Unix socket's path to 104 bytes. Lokkit's socket is `<userData>/run/mcp.sock`, and `channel.ts` refuses a path over 100 bytes. Lokkit then shows "Lokkit can't start" and exits with code 1. The default, `~/Library/Application Support/Lokkit/run/mcp.sock`, fits unless the home folder's path is very long.
 - **What to do:** keep `userData` short. Don't move the socket into the project or a deep folder.
-- **Source:** `src/app/main/channel.ts:18`, `:61`; `src/app/main/main.ts:418-422`; `src/app/main/channel.test.ts:110`.
+- **Source:** `src/app/main/channel.ts:18`, `:61`; `init` in `src/app/main/api.ts` and `startServer`'s caller in `src/app/main/main.ts`; `src/app/main/channel.test.ts:110`.
 
 ### A moved project's Claude threads may not resume
 
@@ -605,7 +605,7 @@
 
 - **What goes wrong:** `PLUGIN_DIR` is `../../src/app/plugin` from `out/main/`, so a package that drops or archives `src/app/plugin` starts with no plugin.
 - **What to do:** `scripts/package.ts` keeps `src/app/plugin` as real files at the same relative place, with asar off (`ignorePath`, `test/package.test.ts`), so `PLUGIN_DIR` is unchanged. Moving either the plugin or `out/main` means changing both. That `/skills` lists the `lokkit:` skills in the packaged app is checked at the M6 merge gate, step 6.
-- **Source:** `src/app/main/main.ts` (`PLUGIN_DIR`).
+- **Source:** `src/app/main/server.ts` (`PLUGIN_DIR`; in `main.ts` until M8a).
 
 ### A layout fix can break the row beside it, and a markup test won't see it
 
@@ -626,3 +626,34 @@
 - **Why:** a command item's `processId` names Codex's own PTY session, not an OS pid, and `command/exec/terminate` ends only commands the client started with `command/exec`.
 - **What to do:** Lokkit lists the processes below the app-server before each `turn/start`, and after `turn/interrupt` ends, one pid at a time, those that are new (`deps.processes` in `codex.ts`, `commandsBelow` and `endProcesses` in `sessions.ts`). Its MCP servers start with the thread, so they are in the list and are spared. Codex's own helpers, whose executable is in the same folder as `codex`'s, are spared with their children: Codex starts `codex-code-mode-host` mid-turn, and the first version of this fix ended it, so Codex's next call failed with "connection reset" (live rerun, 2026-12-15). A tool row the turn left open is closed as failed. A process the turn started that detached and left the app-server's tree still escapes Stop; closing the tab ends it as before.
 - **Source:** `docs/checklists/live-sessions.md`, §14.11 (MF-M7-1); `src/app/main/codex.test.ts`.
+
+### A parent Claude Code session's variables reached Lokkit's agents
+
+- **What goes wrong:** a Lokkit started from an agent's shell, such as Claude Code's or cmux's, passed that shell's variables on to its own agents: `CLAUDECODE`, the parent's session id, its messaging socket and token, and cmux's `CMUX_*` variables, which include its sockets and an auth token. An inherited `CLAUDE_CODE_ENTRYPOINT` also kept the Agent SDK from setting its own.
+- **What to do:** `childEnv` drops those variables, as it drops Electron's and `NODE_OPTIONS`; the user's own settings, such as `CLAUDE_CONFIG_DIR`, stay. Run live checks from a plain terminal, or with a clean environment (`env -i` with `HOME`, `PATH` and the locale), as §15 did.
+- **Source:** M8a live check, 2026-12-15 (commit f6ef98c); `CLAUDE_SESSION_VARIABLES` and `childEnv` in `src/app/main/policy.ts`; its test in `policy.test.ts`.
+
+### Nothing ends the agents if the server process dies
+
+- **What goes wrong:** agents are started detached, as children of the server. If the server is killed or crashes, Lokkit has no process left to end them, as before M8a when the main process crashed. The app only shows "Lokkit has to quit".
+- **Seen:** in §15 Q4, after `kill -9` of the server, both agents and their relays had exited by the time the app quit. Lokkit didn't end them, and a different agent version may not exit.
+- **What to do:** after a server crash, check for leftover agents (dev-workflow, Checking for leftover processes) and end them by hand. `run/mcp.sock` is left too; the next start replaces it.
+- **Source:** M8a plan, risk R7; `docs/checklists/live-sessions.md`, §15 Q4; `lost` in `src/app/main/main.ts`.
+
+### The Agent SDK still loads in the Electron process
+
+- **What goes wrong:** `main.ts` imports `readLoginPath` from `sessions.ts`, so the bundle chunk with `sessions.ts`, and the Agent SDK it imports, still loads in the Electron process, as before M8a, though only the server runs sessions.
+- **What to do:** nothing yet; it's marked `ponytail:` in `main.ts`. Moving `readLoginPath` out of `sessions.ts` would drop the SDK from the Electron process.
+- **Source:** `src/app/main/main.ts` (the `readLoginPath` import).
+
+### Claude Code may put a long shell command in the background itself
+
+- **What goes wrong:** asked to run `sleep 30` and then say done, Claude Code 2.1.346 ran it in the background on its own and ended the turn at once. Stop then has no turn to stop, and the command keeps running until it ends. M7 at `335e253` does the same, so it isn't the server process.
+- **What to do:** to test Stop on Claude Code, use a turn that keeps the agent busy, such as a long count, not a shell command.
+- **Source:** `docs/checklists/live-sessions.md`, §15 S4.
+
+### Codex's Discuss question can hold its turn open
+
+- **What goes wrong:** asked to use its question tool in Discuss, Codex 0.175.0 wrote the question as text, with no card, then kept the turn at "working…" while idle for about 3 minutes; a message sent then was queued. In Plan it did send a question card. This is row 71's behaviour (P7).
+- **What to do:** press Stop, then answer in a new message. Don't read a long "working…" after a text question as a hang of Lokkit's.
+- **Source:** `docs/checklists/live-sessions.md`, §15 S5 and S7 (Codex); roadmap row 71.

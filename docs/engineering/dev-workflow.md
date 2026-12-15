@@ -1,6 +1,6 @@
 ## Dev-workflow
 
-The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron app with Discuss and Plan sessions (M2), its MCP relay, saved plans, threads and notes (M3), Builds (M4a), plan changes and docs setup (M4b), skills and the MCP allowlist (M5), notifications and packaging (M6), the chat view with its two agent drivers and sign-in (M7), and the M0 and M7 spikes. M7 removed the terminal and scratch worktrees.
+The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron app with Discuss and Plan sessions (M2), its MCP relay, saved plans, threads and notes (M3), Builds (M4a), plan changes and docs setup (M4b), skills and the MCP allowlist (M5), notifications and packaging (M6), the chat view with its two agent drivers and sign-in (M7), the server process (M8a), and the M0 and M7 spikes. M7 removed the terminal and scratch worktrees.
 
 ### Lokkit (`src/`)
 
@@ -23,20 +23,31 @@ The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron 
   - There's no dev server and no hot reload ([invariant 7](invariants.md)). After any change, prompts included, quit and run `npm start` again: the prompts are bundled at build time.
   - A plain terminal, because an agent's shell is already inside a Seatbelt sandbox, and Lokkit starts every agent under its own data-folder rule: sandboxes can't nest, so no session would start ([traps](traps.md)).
 - **Choosing a CLI:** `LOKKIT_CLAUDE_BIN` and `LOKKIT_CODEX_BIN` replace the PATH lookup. A path that isn't an executable file gives the panel's failed state (live check AP11).
-- **DevTools:** View → Toggle Developer Tools (⌥⌘I). Lokkit refuses to start with `--inspect…` or `--remote-debugging-port`, and exits with code 1.
+- **DevTools:** View → Toggle Developer Tools (⌥⌘I). Lokkit refuses to start with `--inspect…` or `--remote-debugging-port`, and exits with code 1. There's no Reload menu item: `location.reload()` in the DevTools console reloads the window, which ends its sessions.
 - **Checking for a listener:** with sessions running, the M12 command in the [live-session checklist](../checklists/live-sessions.md) (§9.1) lists Lokkit's pids, then should print only `(end lsof)`, then a count of at least 1 for `mcp.sock`. Since M3, AP6's `pgrep -f` also matches the agent sessions, whose arguments name Electron's path for the relay, and Claude Code listens on a `127.0.0.1` port in every session ([traps](traps.md)).
 - **Checking for leftover processes:** a few seconds after quitting, the AP10 command should print `none`: no Lokkit process and no session process is left. For a process that detached from its session, use RF7 in the checklist.
-- **Checking SIGUSR1:** with Lokkit running, no session needed, run `kill -USR1 "$(pgrep -o -f node_modules/electron/dist/Electron.app)"`. The oldest match is the main process, which starts before its helpers. The AP6 command should then still print only `(end lsof)`. Before the fix, the signal opened `127.0.0.1:9229` (review F7). The test "invariant 7: main takes SIGUSR1" guards the listener.
+- **Checking SIGUSR1:** with Lokkit running, no session needed, run `kill -USR1 "$(pgrep -o -f node_modules/electron/dist/Electron.app)"`. The oldest match is the Electron process, which starts before its helpers. Since M8a, signal the server too (below). The AP6 command should then still print only `(end lsof)`. Before the fix, the signal opened `127.0.0.1:9229` (review F7). The test "invariant 7: main takes SIGUSR1" guards the listener.
+
+### The server process (M8a)
+
+The Electron process starts the server, `out/main/server.js`, on its own binary as Node, before the first window ([ADR-0023](decisions/ADR-0023-a-server-process-owns-lokkits-state-and-agents.md)).
+
+- **Finding it:** `pgrep -P <app pid> -f server.js`. Its command line is the app's binary, then `…/out/main/server.js`: `Electron` in a dev run, `Lokkit` in the packaged app. Agents are its children, not the app's, and each agent's relay is the agent's child.
+- **Its output:** the server inherits the app's stdout and stderr, so in `npm start` its lines show in the same terminal, prefixed `lokkit server:` for an uncaught error. It also logs the Agent SDK's own warnings there, such as `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED`. Nothing goes to a file.
+- **The channel:** fd 3 of the server, a Unix socket pair with the app. `lsof -nP -a -p <server pid> -d 3` shows it; no agent or relay holds it (checklist §15, P3).
+- **Ending:** Quit, Ctrl-C in the `npm start` terminal, and `kill -9` of the app each end the server and every agent within a second or two (§15, Q1–Q3). If the server dies first, the app shows "Lokkit has to quit" and exits; `run/mcp.sock` may be left, and the next start replaces it (Q4).
+- **Signals:** the server takes `SIGUSR1` like the app, so check both: `kill -USR1 <server pid>`, then the listener check.
+- **Debugging it:** it refuses to run with an inspector open, and without the app's channel (`node out/main/server.js` alone exits 1). Test its methods with `api.test.ts` instead, which needs no Electron.
 
 ### Lokkit's state (M3)
 
-- **Where:** `~/Library/Application Support/Lokkit/` (Electron's `userData`).
+- **Where:** `~/Library/Application Support/Lokkit/` (Electron's `userData`). `npm start` names it `lokkit`; on a case-insensitive disk, as on this Mac, that's the same folder, so a dev run and the packaged app share state.
   - `projects/<key>/`: one folder per project, `<key>` being the first 32 hex characters of the SHA-256 of its real path. It holds `project.json` (the path), `state.json` (threads, plans and notes) and `plans/<id>.md`.
   - `run/mcp.sock`: the socket, present only while Lokkit runs.
 - **Finding a project's folder:** `grep -H '"path"' ~/Library/Application\ Support/Lokkit/projects/*/project.json`.
 - **Reading its state:** `node -e 'const s=require(process.argv[1]);console.log({version:s.version,threads:s.threads.length,plans:s.plans.map(p=>p.status+" "+p.title),notes:s.notes.length})' "<folder>/state.json"`.
 - **Read only.** Quit Lokkit before changing anything there. A `state.json` it can't read stops all writes to that project until fixed, and a plan file whose SHA-256 no longer matches is refused when read ([ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md)). To start a project over, quit Lokkit and move its folder aside.
-- **No trace switch.** The relay and main process log nothing per call. The traces used for live check M9 (`LOKKIT_TRACE`, `LOKKIT_MCP_TRACE`) were removed once M9 was answered (854e161). To see what an agent did, read the thread's plans and notes in the pane or in `state.json`.
+- **No trace switch.** The relay, the Electron process and the server log nothing per call. The traces used for live check M9 (`LOKKIT_TRACE`, `LOKKIT_MCP_TRACE`) were removed once M9 was answered (854e161). To see what an agent did, read the thread's plans and notes in the pane or in `state.json`.
 
 ### Builds (M4a)
 
@@ -90,7 +101,7 @@ The two local artifacts, nothing published ([ADR-0020](decisions/ADR-0020-local-
 - **Checking the fuse (M6 merge gate, step 7):** quit every other Lokkit, then check three starts.
   - `dist/Lokkit-darwin-arm64/Lokkit.app/Contents/MacOS/Lokkit --inspect=9229`: with the fuse off, Node ignores the flag, so no inspector opens, Lokkit's guard (`inspector.url()`) has nothing to refuse, and the app runs normally. The guard's exit 1 applies only to a run without the fuse.
   - The same with `NODE_OPTIONS=--inspect=9229`: Electron logs "Most NODE_OPTIONs are not supported in packaged apps" and runs normally.
-  - A normal start, then `kill -USR1 "$(pgrep -o -f Lokkit.app/Contents/MacOS/Lokkit)"` (the oldest match is the main process).
+  - A normal start, then `kill -USR1 "$(pgrep -o -f Lokkit.app/Contents/MacOS/Lokkit)"` (the oldest match is the Electron process), and the same for the server (M8a, below).
   - After each, the AP6 command should print only `(end lsof)`: no listener of Lokkit's. A Claude Code session's own `127.0.0.1` port is not Lokkit's ([traps](traps.md)). All three passed at the M6 merge gate (checklist §13.3).
 - **Starting the packaged app:** quit the pinned copy first. Both share `~/Library/Application Support/Lokkit` and the single-instance lock, so a second start only brings the first one's window forward and exits 0: a false pass. Check that the window is the packaged app's. A packaged start, by double-click, `open` or its binary, reads the login shell's PATH; `npm start` doesn't.
 - **Checking the CLI tarball:** `npm install -g --prefix "$TMPDIR/lokkit-cli" dist/lokkit-0.0.0.tgz`, then from this repository `"$TMPDIR/lokkit-cli/bin/lokkit" docs check` reports 0 errors. Checked in the M6 Build with a temp npm cache (`--cache "$TMPDIR/npm-cache"`).
