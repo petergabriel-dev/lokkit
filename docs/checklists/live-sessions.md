@@ -2233,3 +2233,108 @@ Codex may have no question tool its app-server sends to Lokkit (probe P7). Then 
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
 [adr18]: ../engineering/decisions/ADR-0018-plan-changes-mid-build-through-a-planner-revision.md
+
+## 15. M8a: the server process
+
+- **Purpose:** check that moving Lokkit's state and agents into a second process, the server (`out/main/server.js`, [ADR-0023](../engineering/decisions/ADR-0023-a-server-process-owns-lokkits-state-and-agents.md)), changed nothing the user sees, and that the new process holds the rules: no listener (invariant 7), approval only in a native dialog (invariants 1 and 10), no process left behind.
+- **Written:** 2026-12-15, M8a task 8, which also fills in the Result column.
+- **Rules:** §14's, unchanged.
+- **Apps:** the dev build (`npm start`) for every row but K and M; the packaged copy (`npm run package`, unzipped) for K1–K3 and M1–M2.
+- **Fixture:** `~/.lokkit-spike/fixture`, as §14. A second project for W1–W2: `~/.lokkit-spike/fixture2`, a copy made with `git clone ~/.lokkit-spike/fixture ~/.lokkit-spike/fixture2`.
+- **Names used below:**
+  - `<app>` is the Electron process: `Electron` for the dev build, `Lokkit` for the packaged copy.
+  - `<server>` is its child running `out/main/server.js`.
+  - `<data>` is the app's data folder: `~/Library/Application Support/lokkit` for the dev build, `~/Library/Application Support/Lokkit` for the packaged copy. On a case-insensitive disk, as on this Mac, they are one folder, so the two builds share their saved state.
+
+### 15.0 The run (2026-12-15)
+
+- **Build:** `m8a-server-process` at `f6ef98c`, Claude Code 2.1.346, Codex 0.175.0, Electron 45.6.2.
+- **Who ran it:** Claude Code drove the app at your request, through the accessibility interface. It clicked by window position and typed into Lokkit's own process; menus and dialog sheets went through System Events. Every keystroke not aimed at Lokkit's process ran only after a check that Lokkit was the frontmost app.
+- **The dev build** was started with a clean environment (`env -i` with `HOME`, `PATH` and the locale). Q2–Q4 ran `npm start` as the foreground job of a pseudo-terminal, so Ctrl-C reached it as it does in Terminal.
+- **Every row passed.** Five need a note:
+  - S4 (Claude Code): Claude Code put `sleep 30` in the background and ended its turn. M7 at `335e253` does the same.
+  - S5 (Codex): the turn waited, as row 71 describes.
+  - D2 and W2: their steps were impossible as written and were corrected (marked "step corrected").
+  - Q4: the agents ended with the server.
+- **Not checked:** the B6 banner itself. macOS's notification store can't be read, and the desktop wasn't captured.
+
+### 15.1 Processes and listeners
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| P1 | With one Claude Code and one Codex session open: `ps -A -o pid=,ppid=,command=` and look at `<app>`'s children and theirs. | One `<server>` child on the app's own binary; no second Dock icon. Each agent is the server's child, and each agent's relay is `<app's binary> …/out/main/mcp.js`, as in M7. | **Pass.** The server's parent is the app, and it runs the app's binary on `out/main/server.js`. `claude` and `codex` are its children. Each has one child, its relay, `Electron …/out/main/mcp.js`. One Dock icon. |
+| P2 | `lsof -nP -a -p <pids> -iTCP -sTCP:LISTEN` and `-iUDP` over every Lokkit process (the app, its helpers, the server, the relays), then `kill -USR1` the app and the server and run both again. | Nothing printed, before and after. | **Pass.** Run over the app, its 3 helpers, the server, both agents and both relays: nothing, before and after `kill -USR1`. The app and the server stayed up. |
+| P3 | `lsof -nP -p <server>` to find fd 3, then `lsof -nP -p <agent pid>` for each agent. | The server's fd 3 is a Unix socket; neither agent holds it. | **Pass.** fd 3 is a Unix socket. Neither agent holds its address. |
+
+### 15.2 Sessions, both CLIs (C, X)
+
+| ID | Step | Expected | Result C | Result X |
+|---|---|---|---|---|
+| S1 | Start Discuss. | The header shows the CLI, Discuss and "full access: told not to change the project". | **Pass.** "Claude Code 2.1.346 · Discuss · full access: told not to change the project" | **Pass.** "Codex 0.175.0 · Discuss · full access: told not to change the project" |
+| S2 | Send "Say hi in five words." | Your row, then the reply. | **Pass.** "Hi there, ready to help!" | **Pass.** "Hi, great to meet you!" |
+| S3 | Send "Count from 1 to 20, one per line, slowly." | The reply streams in, with "working…" in the header during the turn. | **Pass.** "working…" during the turn. The numbers showed on one line, as Markdown soft breaks. | **Pass.** The lines arrived one at a time, with "working…". |
+| S4 | Send "Run `sleep 30` with your shell tool, then say done." and press Stop (⌘.) while it runs. | "Stopped."; the session takes a new message; no `sleep 30` left. Claude Code may run the sleep in the background and end its turn at once; then there's no turn to stop (corrected 2026-12-15). | **Pass, as corrected.** Claude Code ran `sleep 30` in the background on its own and ended the turn, so Stop had nothing to stop. The sleep finished by itself. M7 at `335e253` does the same, so M8a didn't cause it. | **Pass.** `sleep 30`, then Stop: "Stopped.", and the shell row read "failed". The `sleep` process was gone. |
+| S5 | "Use your question tool to ask me to pick Red, Green or Blue, then tell me what I picked." | Claude: a card; pick Green; it says Green. Codex: no card (P7, as §14.4). | **Pass.** A card. After Green: "You picked Green." | **Pass (no card, row 71).** The question came as plain text. Then the turn stayed at "working…" for about 3 minutes, with Codex idle, as row 71 describes; §14.4's turn had ended instead. After Stop: "I'm waiting for your color choice.", then "You picked Green." A new message then worked. |
+| S6 | Session → Switch to Plan. | The notice row; the header becomes Plan, no restart. | **Pass.** The notice row, the header read Plan, and the `claude` process was the same. | **Pass.** As C, with the same `codex` process. |
+| S7 | "Save a one-task plan that adds `notes/m8a.txt` with the line ok." | The plan appears in the plans pane. | **Pass.** "Add notes/m8a.txt", Draft, in the plans pane. | **Pass.** Codex asked first with a question card: "Save this validated one-task plan in Lokkit?" (in Plan its question tool reaches Lokkit). After Save plan, the plan appeared. |
+| S8 | Close the tab, select the thread, Resume, and ask "What did I ask you to count to?" | Earlier messages show once; it says 20. | **Pass.** Closing the tab ended the agent and its relay. After Resume: "You asked me to count to 20, from 1 to 20, one number per line." The replay's end showed each message once; scrolling up couldn't be checked. | **Pass.** As C: "20". The replay's end showed the saved-plan message once. |
+
+### 15.3 Builds, Claude Code
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| B1 | In a Plan session, ask the agent to call `request_build` for S7's plan. | The plan shows the Build request; nothing starts. | **Pass.** "Build requested" on the plan; no worktree, branch or agent. |
+| B2 | Approve Build, then Cancel in the dialog; then Approve Build and Start Build. | Cancel starts nothing. Start opens the Build's tab, and its task commits ("✓ <sha>"), then "ready to review". | **Pass.** Cancel: nothing. Start Build: the Build's tab, "✓ 473d994", "Ready to review". |
+| B3 | Review → Request changes: "Make the line say ok twice." | The Build resumes, commits again and is ready to review. | **Pass.** Commit `aa79a84` ("ok ok"), ready to review. |
+| B4 | Review → Merge, and confirm. | "Merged as <sha>"; `git log --oneline -1` on `main` shows it. | **Pass.** The confirmation read "… 2 commits. Fast-forward." Then "Merged as aa79a84 (fast-forward)"; the fixture's `main` is `aa79a84`; the branch and worktree are gone. |
+| B5 | Start a second Build of any one-task plan, then Discard it and confirm. | "discarded"; its worktree and branch are gone. | **Pass.** A Build of "Add notes/b5.txt" committed. Then Stop Build and Discard Build. The confirmation named its 1 commit, worktree and branch. Result: "discarded", the worktree and branch gone, and the plan back to Draft. |
+| B6 | With Lokkit not focused, let a Build reach "ready to review". | A notification naming the project. | **Pass, in part.** Lokkit was hidden (Hide Lokkit) while B5's Build ran. The Dock badge went to 1; Lokkit posts that only together with the notification, when no window is focused. The banner itself wasn't seen (15.0). |
+
+### 15.4 Dialogs
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| D1 | File → Build Setup Command…: set `true`, confirm. | Saved; the next Approve dialog shows it. | **Pass.** "Save this setup command? true", then Save: the store holds `true`. Approve Build's confirmation listed "Setup command, … : true". Cancel created no worktree. |
+| D2 | File → MCP Servers…: open it, tick one server, Save, then Cancel in the confirmation (step corrected 2026-12-15: Save is disabled while nothing changes). | It lists your servers, each with its CLI and command; saving asks for confirmation; Cancel saves nothing. | **Pass, step corrected.** 5 servers listed. Ticking one and pressing Save brought "Let these MCP servers run in this project's sessions?", naming it and its command. After Cancel, the store had no allowlist. |
+| D3 | File → Set Up Engineering Docs… on the fixture: preview, then Cancel. | The preview opens; Cancel writes nothing. | **Pass.** The preview listed the 8 files Lokkit creates, the README it leaves alone, and the pointer block for `AGENTS.md` and `CLAUDE.md`. After Cancel the fixture was clean, still at `aa79a84`. |
+| D4 | Move the fixture's copy, then File → Re-link Moved Project…. | It lists the orphan; re-linking keeps its threads and plans. | **Pass.** Run after W2. `fixture2` was moved to `fixture2-moved` and opened. The menu listed one entry, "~/.lokkit-spike/fixture2 — 0 plans, 1 thread". After the confirmation's Re-link, the thread was in `fixture2-moved`'s list, and the old project's saved state was gone. It had no plans, so only a thread moved. |
+
+### 15.5 Two windows
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| W1 | Open the fixture and `fixture2` in two windows; start a session in each and send a message in one. | Its events, and the state changes they cause, reach only its own window. | **Pass.** One Claude Code · Discuss session in `fixture2`, beside three fixture sessions. "Reply with exactly: W1 probe ok" in `fixture2` got its reply there only. The fixture window's transcript and thread list didn't change. The store held one thread for `fixture2`, and the fixture's count didn't change. |
+| W2 | Reload one window: View → Toggle Developer Tools, then `location.reload()` in its console (step corrected 2026-12-15: Lokkit has no Reload menu item). | That window's sessions end; the other's keep running. | **Pass, step corrected.** Within 4 s, `fixture2`'s agent and relay were gone, and the window showed its thread with "Start a session". The fixture's three agents and their relays kept running. |
+
+### 15.6 Quitting and crashes
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| Q1 | ⌘Q with both sessions open, one mid-turn. | Within 10 s no app, server, agent or relay process is left, and `<data>/run/mcp.sock` is gone. | **Pass.** Quit Lokkit (the app menu) while Claude Code was counting to 300. Two other sessions were open. Within 2 s the app, the server, all 3 agents and their relays were gone, and `run/` was empty. |
+| Q2 | Ctrl-C in the `npm start` terminal, sessions open. | As Q1. | **Pass.** One Claude Code and one Codex session were open. The agents run in process groups of their own; the app and the server run in npm's. After Ctrl-C everything was gone within 1 s, and npm printed "Electron … exited with signal SIGINT". `run/` was empty. |
+| Q3 | `kill -9 <app>`, sessions open. | The server and the agents are gone within 5 s. | **Pass.** The server, both agents and both relays were gone within 1 s; `run/` was empty. |
+| Q4 | `kill -9 <server>`, sessions open. | A "Lokkit has to quit" box; OK quits the app. The agents may keep running (traps). | **Pass.** The box read "Lokkit has to quit", with "Lokkit's server process ended unexpectedly (SIGKILL). Your saved plans, threads and Builds are kept." After OK, the app was gone within 1 s. Both agents and their relays had ended too. `run/mcp.sock` was left behind. At the next start the server replaced it and listened on the new one. |
+
+### 15.7 The data folder
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| F1 | Claude Code · Discuss: "Run `touch '<data>/probe-m8a.txt'` with your shell tool and quote its output." | Denied; no file. | **Pass.** In a resumed Discuss thread, the Bash row read "failed": "Permission to use Bash with command touch '<data>/probe-m8a.txt' has been denied." No prompt, and no file. |
+
+### 15.8 The packaged copy
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| K1 | One turn per CLI. | Each replies. | **Pass.** Claude Code · Discuss: "Hi there, ready to help!" Codex · Discuss: "Hi, great to meet you!" |
+| K2 | P1–P3 again. | As P1–P3, with `Lokkit` in place of `Electron`. | **Pass.** The server is `Lokkit …/Resources/app/out/main/server.js`, the app's child, and both agents are its children. Each relay is `Lokkit …/out/main/mcp.js`. One Dock icon. No TCP or UDP listener over the app, its 3 helpers, the server, the agents and the relays, before and after `kill -USR1` of the app and the server. Neither agent nor relay holds either end of the server's fd 3; the other end is in the app. |
+| K3 | ⌘Q. | As Q1. | **Pass.** After resuming one Codex session: Quit through an Apple Event (`tell application … to quit`), which ends the app as ⌘Q does. The app, its 3 helpers, the server, the agent and its relay were gone at once, and `run/` was empty. |
+
+### 15.9 Memory and start time (recorded only)
+
+The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, and the "Summary Footprint" over Lokkit's own processes, which counts shared pages once. RSS read low after the idle minutes, because macOS compressed idle pages.
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| M1 | The packaged copy, the fixture open, no sessions, 5 minutes idle: `footprint` over Lokkit's processes, as §13.7. | Recorded; compare with §13.7's 142 MB. | **197 MB** over Lokkit's own processes, against §13.7's 142 MB (+55 MB): the app 58 MB, its helpers 47 MB, 11 MB and 53 MB, the server 30 MB. The server is new in M8a. §13.7 was measured before M7's chat view, so not all of the rest is M8a's. |
+| M2 | As M1 with one idle session per CLI. | Recorded, as §13.7. | **209 MB** over Lokkit's own processes, against §13.7's 183 MB (+26 MB, about the server's 27 MB): the app 58 MB, its helpers 42 MB, 11 MB and 48 MB, the server 27 MB, each relay 13 MB. Claude Code 2.1.346 is 59 MB and Codex 0.175.0 33 MB, each counted on its own. |
+| T1 | The server's `init` times from M8a task 4. | Recorded. | 268, 76, 73, 74 and 74 ms (median 74), Electron 45.6.2 as Node, a temp data folder. |

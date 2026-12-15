@@ -264,6 +264,26 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - Codex Q2, and sign-out and sign-in (S2–S4), were deferred too.
   - Row 72 (Claude in Chrome in an SDK session) is still open.
 
+### M8 — Orchestration server
+
+- **Goal:** the user talks to coding agents through Lokkit as an orchestration server. A main agent organises which agent and model the user discusses, plans and builds with.
+- **Decided by you on 2026-12-15:** three plans, in order; invariant 7 reworded so that no channel another process can open ever carries approval ([ADR-0023][adr23]).
+
+#### M8a — Server process (no behaviour change)
+
+- **State: built and live-checked; waiting for your review and the local merge into `main`.** Branch `m8a-server-process`, built from Claude Code with Pi's Build lease.
+- **Built:** a second Lokkit process, the server (`server.ts`, `api.ts`, `rpc.ts`), owns the store, sessions, Builds, git and the relay's socket. The Electron process keeps the windows, menus, dialogs and notifications, and is the server's only client, over a private parent-to-child channel ([ADR-0023][adr23]). Agents no longer inherit a parent Claude Code session's variables (`f6ef98c`).
+- **Live check:** §15 of the [live-session checklist][live], 2026-12-15, on the dev build and the packaged copy. Every row passed; D2 and W2 had their steps corrected. Idle memory, deferred from M7, was measured there (M1–M2).
+- **Still open:** what M7 left (its entry above), apart from idle memory. The clean install from the README (§14.10) waits for the last M8 plan, when the README changes.
+
+#### M8b — Conversations
+
+- **Scope (not planned yet):** conversations, history that Lokkit owns, an agent and model picker, and direct edits.
+
+#### M8c — Coordinator
+
+- **Scope (not planned yet):** the coordinator and handoffs between agents.
+
 ## Deferred to verify
 
 Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed; nothing to decide) or Dropped (no longer needed). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day. M3 settled rows 15, 16 and 34, and added rows 40–46, on 2026-12-10; its step names point into §9 of the live-session checklist. M3's findings added row 47 the same day. M4's discussion and the M4a plan (2026-12-10) split M4 into M4a and M4b, reworded rows 17, 20, 31, 35, 39 and 42, moved row 23 to M4a, dropped row 46 and added rows 48–50. M4a settled rows 17, 23, 31, 35, 39 and 48–50 on 2026-12-11, some in part, and added rows 51–56; its step names point into §10 of the live-session checklist. The M4b plan (2026-12-11) added rows 57–60, the launch questions it probes before building scratch worktrees, and moved row 56 from design to M4b. M4b settled rows 42, 47, 52 and 54–60, and row 51 in part, on 2026-12-12, and added rows 61–69 from its live check's findings; its step names point into §11 of the live-session checklist. On 2026-12-12 you moved row 61 and row 51's remainder to M5, assigned rows 62–64 and 66–69 to M5 and row 65 to M6. M5's plan A settled rows 18 and 19 the same day, from §12.1 and §12.1b of the live-session checklist, and fixed rows 43, 62, 63 and 67–69 in code. On 2026-12-12 row 21 was closed against row 56, which M4b verified, and M6 took rows 44 and 51's remainder (M5F1); M6's step names point into §13 of the live-session checklist.
@@ -382,5 +402,6 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 [adr20]: engineering/decisions/ADR-0020-local-distribution-fuses-and-start-up-path.md
 [adr21]: engineering/decisions/ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md
 [adr22]: engineering/decisions/ADR-0022-full-access-except-lokkits-app-data-folder.md
+[adr23]: engineering/decisions/ADR-0023-a-server-process-owns-lokkits-state-and-agents.md
 [live]: checklists/live-sessions.md
 [m0]: ../spike/m0/CHECKLIST.md
