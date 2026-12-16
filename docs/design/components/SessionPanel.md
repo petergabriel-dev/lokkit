@@ -324,3 +324,21 @@ Home, the fifth mode, in the session panel, and the centre's empty state that st
 - **Motion:** none.
 - **Accessibility:** the title is a heading; the buttons are native and reachable by Tab; F6 lands on the first button when the thread list is empty; the window's status region announces "Home started with <agent>." when the start succeeds.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## M9b: Home's work rows, and Start Home's open work
+
+Where Home's [WorkRow](Chat.md#workrow-m9b)s show. Frozen in the M9b plan (`m9b-home-work`), task 1 (2026-12-16), for task 8. No token change.
+
+- **File path:** `src/app/renderer/SessionPanel.tsx` (`SessionPanel` passes the rows to `Transcript` for a Home session; `StartHome` gains a list), `src/app/renderer/Chat.tsx` (`Transcript`), rules in `app.css`.
+- **Base component:** reuse `Transcript` and `StartHome`.
+- **Design delta (M9a → M9b):**
+  - **Home's transcript:** its own rows → its own rows with each WorkRow at its place (WorkRow, "Place in the transcript"). Live or ended, a Home tab shows them. Other modes are unchanged.
+  - **StartHome:** the title and the agent buttons → the same, then, when there is open work, an "Open work" heading (`--text-sm` semibold) and the WorkRows in a list, `--space-3` under the buttons.
+- **Props/types:** `Transcript` gains `work?: { placed: readonly Placement[]; render(item: WorkItem): ReactNode; announce?: string }`; `StartHome` gains `work?: ReactNode`.
+- **States:** as WorkRow's own. Loading: a starting Home shows "starting…" above its rows. Empty: no open work means no rows and no "Open work" heading.
+- **Behaviour:** Open thread selects that thread's row. Open review selects the Build's thread and opens its review. Open plan and Read plan open the Plans pane on that plan. Approve Build from Home's card leaves Home selected. The transcript follows a new or moved row only while it is already at the bottom.
+- **Tokens:** those of WorkRow; `--space-3`.
+- **Layout per breakpoint:** rows sit in the transcript's flow; in StartHome the list is as wide as the title block, at most 88ch. The same at every viewport.
+- **Motion:** none.
+- **Accessibility:** the "Open work" heading labels the list (`aria-labelledby`); the transcript's status region announces a row's change once (WorkRow).
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.

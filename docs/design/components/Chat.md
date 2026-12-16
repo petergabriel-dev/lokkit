@@ -159,3 +159,52 @@ Home's card for handing the discussion off to a Plan conversation: the agent, mo
 - **Accessibility:** native `select` elements, each with a visible `label`; native `button`s; Tab order follows the reading order (Agent, Model, Effort, Plan, Dismiss); the card stays `role="group"` labelled by "Suggestion".
 - **Agent text** (invariant 10): only the reason is the agent's, as plain text. Every option label and the button label are Lokkit's; a model's label comes from Lokkit's saved list, never from the card.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## WorkRow (M9b)
+
+One live row in Home's transcript for each planner (a Plan session) and each Build in the project, written by Lokkit from the window's own state, never by an agent. A planner's pending question shows inside its row as the same QuestionCard. Frozen in the M9b plan (`m9b-home-work`), task 1 (2026-12-16), for tasks 7 and 8. Adds no token.
+
+- **File path:** `src/app/renderer/Work.tsx` (`WorkRow`), the items and their places in `src/app/renderer/work.ts`, mounted by `Transcript` for a Home session and by `StartHome`, rules in `app.css`.
+- **Base component:** new row. Reuses `.chat-row`, the `.mode-word` chip (the row sets `data-mode` to `plan` or `build`, so the chip takes that mode's colour and tint), `.button.button-small`, [QuestionCard](#questioncard) unchanged, and [ApproveBuildCard](#approvebuildcard-m9b) for an approve item.
+- **Design delta:** not a redesign; new row kinds in the existing transcript.
+- **Props/types:** `{ item: WorkItem; connected: readonly Cli[]; models?: ProjectStateView["models"]; approving?: string; approveError?: string; buildCap?: string; questionErrors?: Readonly<Record<string, string>>; onOpenThread(thread: string): void; onOpenReview(buildId: string): void; onOpenPlan(planId: string): void; onAnswer(session: string, questionId: string, answers: Record<string, string>): void; onApprove(planId: string, choice: { cli?: Cli; model?: string; effort?: string }): void }`.
+- **Variants:**
+  - **Build row:** the "Build" chip, the plan's title, then "<state> · <done>/<total>" with the words of `buildState` (Building, Paused, Needs you, Plan change, Ready to review, Merged, Discarded). Buttons: Open thread, always; Open review while ready to review; Open plan while a revision waits for approval. Never Merge, Discard, Resume or Approve revision: those stay in the Build's own panel, its review and the Plans pane.
+  - **Planner row:** the "Plan" chip, the thread's label (as the thread list shows it), then one state: "Planning…" (starting or working), "Asking you" (a pending question), "Replied" (a turn ended with no pending question), "Idle", "Ended" (the session exited, its tab still open) or "Closed" (the tab is gone). Button: Open thread, except for a closed planner with no saved thread.
+    - **Asking:** under the line, "From <thread label>" in `--color-text-muted`, then each pending question as a QuestionCard. An answer here is the planner's own answer: the card in the planner's thread reads answered too.
+    - **Replied:** under the line, the first 3 lines of the planner's last reply, at most 240 characters, ending in "…" when cut, as plain text in `--color-text-muted`.
+  - **Approve item:** drawn by [ApproveBuildCard](#approvebuildcard-m9b).
+- **States:**
+  - **Default:** the line and its buttons.
+  - **Hover and active:** as `.button`.
+  - **Focus-visible:** the 2 px `--color-focus` ring with a 2 px offset on each button and on the QuestionCard's inputs.
+  - **Disabled:** the QuestionCard while its answer is sending, as QuestionCard.
+  - **Loading:** the QuestionCard's "Sending…" with `aria-busy`.
+  - **Empty:** with no item, no row is drawn.
+  - **Error:** a refused answer under its card in `--color-danger-text` with `role="alert"`, as QuestionCard ("Lokkit couldn't send your answer: the agent isn't waiting for it.").
+- **Place in the transcript:** a row is placed after the transcript's last row when it first appears. It stays there while it updates (a task done, Planning… and back), and moves to after the last row only when it turns to something that wants the user: needs you, plan change, a revision waiting, ready to review, paused, asking, replied. A row whose work ended (merged, discarded, closed) stays where it is with its final state. Nothing about a row is saved or sent to Home's agent: a new Home, or a reload, lists only open work, after its first row.
+- **Tokens:** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--color-mode-plan`, `--color-mode-plan-tint`, `--color-mode-build`, `--color-mode-build-tint`, `--font-ui`, `--text-xs`, `--text-sm`, `--space-1`, `--space-2`, `--space-3`, `--radius-2` and `--size-row`.
+- **Layout per breakpoint:** a full-width transcript row, at most 88ch, with a 1 px `--color-border` border, `--radius-2` corners and `--space-2` `--space-3` padding. One line at least `--size-row` high: the chip, the title (one line, ending in an ellipsis), the state in `--color-text-muted`, then the buttons pushed right; when the column is narrow the buttons wrap to a second line before the title shrinks below 12ch. A question or preview sits under the line with `--space-2` above it. The same at every viewport.
+- **Motion:** none; a moved row is not animated, so there is nothing to reduce under `prefers-reduced-motion`.
+- **Accessibility:** each row is `role="group"` with `aria-label` "<Build|Planner>: <title>, <state>"; native buttons; the state is words, never colour alone; Tab order follows the reading order. The transcript's status region says once, in Lokkit's words, what a row turned to: "A planner is asking you something", "A planner replied", "Build needs you", "Build ready to review", "Build requested". A row that moves keeps its React key, so focus and a QuestionCard's picks stay with it.
+- **Agent text** (invariant 10): the plan's title, the thread's label, the questions and the preview are plain React text: no Markdown, no link, no raw HTML. Every state word and button label is Lokkit's.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## ApproveBuildCard (M9b)
+
+Home's card for a Build a planner requested with `request_build`: the plan, Read plan, and the same Approve Build control as the Plans pane. Frozen in the M9b plan (`m9b-home-work`), task 1 (2026-12-16), for tasks 6–8. Adds no token.
+
+- **File path:** `src/app/renderer/Work.tsx` (the approve item of `WorkRow`), the control `ApproveBuild` in `src/app/renderer/PlansPane.tsx`, rules in `app.css`.
+- **Base component:** the WorkRow frame, and [ApproveBuild](PlansPane.md#m9b-the-agent-select-beside-approve-build) reused unchanged.
+- **Design delta:** not a redesign; a new row kind in the existing transcript.
+- **Props/types:** those of WorkRow; the item carries the plan (`PlanRecord`) and the agent the planner requested.
+- **When it shows:** a draft plan with a build request that isn't a Build's revision. It goes once the plan is no longer a draft, the request is cleared, or the plan is cleared. A draft without a request is approved in the Plans pane, as before.
+- **Variants:** one: a "Build requested" label (chip-sized, as a question's header), the plan's title, "<n> tasks", a Read plan button, then ApproveBuild (Agent, Build model, Build effort, the suggestion line, Approve Build).
+- **Behaviour:** Read plan opens the Plans pane on the plan. Approve Build sends the window's own `build:approve` with the chosen agent, model and effort; the Electron process asks in its native confirmation, which names them. After a start, Home stays selected and the new Build's row appears; the card goes when the plan is no longer a draft.
+- **States:** as ApproveBuild: default; hover and active as `.button`; focus-visible ring on each select and button; disabled while a Build is starting, at the Build cap (the reason as visible text), and for a plan with no tasks; loading ("Starting…", `aria-busy`); empty (no saved list: "Agent default" alone and the note to start a session); error (the refusal in `role="alert"`; a cancelled confirmation shows nothing).
+- **Tokens:** those of WorkRow, and those of ApproveBuild.
+- **Layout per breakpoint:** the WorkRow frame; the label, then the title and task count on one line, then Read plan, then the ApproveBuild block with its selects in one row that wraps. The same at every viewport.
+- **Motion:** none.
+- **Accessibility:** `role="group"` labelled "Build requested: <title>"; native `select`s with visible labels and native `button`s; Tab order: Read plan, Agent, Build model, Build effort, Approve Build.
+- **Agent text** (invariant 10): only the plan's title is agent-written, as plain text. Option labels are Lokkit's, or a model's label from Lokkit's saved list.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.

@@ -208,3 +208,31 @@ A model and effort the planner suggested with `request_build`, prefilled into th
 - **Accessibility:** plain text, read after the selects; the selects keep their visible labels.
 - **Agent text** (invariant 10): none. The model's label comes from Lokkit's saved list, never from the planner's text.
 - **Verification viewports:** 900×600 and 1280×800, light and dark.
+
+## M9b: the Agent select beside Approve Build
+
+The agent that builds the plan, chosen with its model and effort, in one control shared with Home's [ApproveBuildCard](Chat.md#approvebuildcard-m9b). Frozen in the M9b plan (`m9b-home-work`), task 1 (2026-12-16), for task 6. No token change.
+
+- **File path:** `src/app/renderer/PlansPane.tsx` (`ApproveBuild`, exported, used by `PlanDetail` and by Home's card), rules in `app.css`.
+- **Base component:** the M8b `.plan-choice` block, its SessionPicker selects and the Approve Build button, moved into one component. The Agent select restyles the PlanHandoff card's Agent select (`.picker`).
+- **Design delta (M8c → M9b):**
+  - **The choice line:** "Build model", "Build effort" → "Agent", "Build model", "Build effort".
+  - **The building agent:** fixed by the planner's request → the Agent select, starting on it.
+  - Approve Build, its native confirmation (which already names the agent), the cap reason, the suggestion line and the approve error are unchanged.
+- **Props/types:** `{ plan: PlanRecord; agent?: Cli; models?: ProjectStateView["models"]; connected: readonly Cli[]; approving?: string; error?: string; buildCap?: string; onApprove(planId: string, choice: { cli?: Cli; model?: string; effort?: string }): void }`.
+- **Agent select:** the signed-in agents, plus the agent the planner requested, with Lokkit's labels ("Claude Code", "Codex"). It starts on the planner's request, else the planner's own agent. Changing it resets the model to "Agent default" and the effort with it.
+- **Prefill:** the planner's suggested model and effort while the chosen agent is the one requested and its saved list still holds them, with the line "Suggested by the planner: …"; otherwise "Agent default". The project's planner default is not used for Builds.
+- **Variants:** as M8b and M8c, plus the Agent select. A revision for a Build: no selects (unchanged).
+- **States:**
+  - **Default:** the requested agent and the suggestion, or "Agent default".
+  - **Hover, focus-visible and active:** as the existing controls.
+  - **Disabled:** while a Build is starting, while the Build cap holds, and Approve Build for a plan with no tasks.
+  - **Loading:** "Starting…" with `aria-busy` on Approve Build.
+  - **Empty:** the chosen agent has no saved list: "Agent default" alone and "Start a <agent> session once to list its models."
+  - **Error:** the approve error with `role="alert"`.
+- **Tokens:** those of SessionPicker and `.plan-choice`, and `--color-control-border` for the selects.
+- **Layout per breakpoint:** the three selects in one row that wraps, each with its label above, then the actions; in the `--size-pane` column they wrap under each other. The same at every width.
+- **Motion:** none.
+- **Accessibility:** visible labels "Agent", "Build model" and "Build effort"; native `select`s before the button in tab order.
+- **Agent text** (invariant 10): none; every option label is Lokkit's or from Lokkit's saved list.
+- **Verification viewports:** 900×600 and 1280×800, light and dark.

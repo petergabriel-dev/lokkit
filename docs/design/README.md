@@ -1,7 +1,7 @@
 # Lokkit design
 
-- **Status:** the M5 redesign: Signal, picked by the project owner on 2026-12-12 from plan B's prototype. It replaces Quiet Native, the M2 placeholder (2026-12-09). M7 adds the chat style Worklog inside Signal, picked by the project owner on 2026-12-14; it replaces the terminal in the centre column. M9a adds Home, a fifth mode, and the Defaults dialog (2026-12-16), with no redesign.
-- **Source:** M5 plan B (`p-3a25b7cb78de`), Section 4, Redesign target and Directions (Signal); the M7 plan (`m7-chat-view`), Redesign target and Frontend Component Specs (Worklog); the M9a plan (`m9a-home`), tasks 1 and 8–10 (Home).
+- **Status:** the M5 redesign: Signal, picked by the project owner on 2026-12-12 from plan B's prototype. It replaces Quiet Native, the M2 placeholder (2026-12-09). M7 adds the chat style Worklog inside Signal, picked by the project owner on 2026-12-14; it replaces the terminal in the centre column. M9a adds Home, a fifth mode, and the Defaults dialog (2026-12-16), with no redesign. M9b adds Home's work rows, the mirrored question, the Approve Build card and the Agent select beside Approve Build (2026-12-16), with no redesign and no token.
+- **Source:** M5 plan B (`p-3a25b7cb78de`), Section 4, Redesign target and Directions (Signal); the M7 plan (`m7-chat-view`), Redesign target and Frontend Component Specs (Worklog); the M9a plan (`m9a-home`), tasks 1 and 8–10 (Home); the M9b plan (`m9b-home-work`), tasks 1 and 6–8 (Home's work rows).
 - **Tokens:** [`src/app/renderer/tokens.css`](../../src/app/renderer/tokens.css), declared in [`manifest.json`](manifest.json). Contrast is checked by [`tokens.test.ts`](../../src/app/renderer/tokens.test.ts).
 
 ## Surface
@@ -9,6 +9,7 @@
 - **Kind:** Operate. Lokkit is a tool you work in, not a page you read.
 - **Primary path:** open a project → start or resume a thread → discuss → plan → save (M3) → approve → build → (plan change) → review → merge (M4a, 2026-12-10; the plan change added in M4b, 2026-12-11).
 - **From M9a (2026-12-16):** open a project → Home starts → discuss in Home (Home may make a small change itself) → confirm the handoff on a card or by a typed yes → a Plan conversation starts → save → approve → build → review → merge. Manual sessions stay under File → New Session.
+- **From M9b (2026-12-16):** after the handoff, Home lists each planner and Build as a live row: the user answers a planner's card questions there, approves the requested Build on Home's card (agent, model and effort), and opens the review from the Build's row. Merge stays in the review.
 - **Impression:** the conversation is the product. The chrome only says which agent is running, in which mode, and with which limits, and shows the threads, plans and notes around it (M7, 2026-12-14; until M7 it read "the terminal is the product").
 
 ## Direction: Signal
@@ -114,7 +115,7 @@ Every pair passes.
 - [OpenProject](components/OpenProject.md): the empty window, before a project is open.
 - [ThreadList](components/ThreadList.md): the project's threads, live and past, in the left column (M3).
 - [SessionPanel](components/SessionPanel.md): one session's header, version warning and chat view (a terminal until M7), and PastThreadPanel for a thread that isn't running (M3).
-- [Chat](components/Chat.md): the chat view's Transcript, Composer and QuestionCard (M7).
+- [Chat](components/Chat.md): the chat view's Transcript, Composer and QuestionCard (M7); since M9b also Home's WorkRow and ApproveBuildCard.
 - [PlansPane](components/PlansPane.md): saved plans, their tasks and lineage, and discussion notes, in the right column (M3).
 - [BuildReview](components/BuildReview.md): a Build's commits, task by task, with Merge and Request changes, in the centre column (M4a).
 - [SetupCommandDialog](components/SetupCommandDialog.md): the project's setup command, run in each new Build worktree (M4a; scratch worktrees, named in M5, went in M7).
