@@ -93,6 +93,18 @@ export interface SessionEvents {
 	buildStopped?(owner: number, project: string, build: string): void;
 	/** The user sent a message to a Build session: an answer, if the Build was waiting for one. */
 	buildInput?(owner: number, project: string, build: string): void;
+	/**
+	 * M9a: Lokkit opened a session the window didn't ask for by itself: a planner from Home's handoff.
+	 * The window adds it to its list without taking focus.
+	 */
+	opened?(owner: number, session: SessionInfo): void;
+}
+
+/** M9a: the agent, model and effort a Plan handoff names; with no cli, Home's own agent and its default model. */
+export interface HandoffChoice {
+	cli?: Cli;
+	model?: string;
+	effort?: string;
 }
 
 /** Starts an agent: claude.ts's startClaude or codex.ts's startCodex, or a test's fake. */
@@ -186,6 +198,10 @@ interface Session {
 	ended: boolean;
 	/** M8c: the notice naming the conversation this one started from, logged once with its first save. */
 	startedFrom: string | undefined;
+	/** M9a: how many messages the user has sent this conversation through the window. */
+	userTurns: number;
+	/** M9a: the user message (by userTurns) a Plan handoff last started from; -1 for none. */
+	handoffTurn: number;
 }
 
 export class Sessions {
@@ -433,6 +449,71 @@ export class Sessions {
 	}
 
 	/**
+	 * M9a: Home hands its discussion to a new Plan conversation, in the same window and project. The one
+	 * path for both entries: the window's request after the user clicked Plan on Home's card (`owner`
+	 * is that window), and Home's own `start_plan` tool after the user said yes (`owner` undefined: the
+	 * relay named the session). The planner starts from a record of Home's conversation with the fixed
+	 * handoff message, so it plans without the user typing; the window gets `opened`, and Home a notice.
+	 * Home is only read, never changed. At most one handoff per user message; the tool is refused a
+	 * second, and a click counts too. A refusal or failed launch starts nothing and saves nothing.
+	 */
+	async planHandoff(owner: number | undefined, id: string, choice: HandoffChoice): Promise<SessionResult> {
+		const home = owner === undefined ? this.#sessions.get(id) : this.#own(owner, id);
+		if (!home || home.mode !== "home") return { ok: false, error: "Only Home hands a discussion to Plan." };
+		if (!home.driver || home.ended) return { ok: false, error: "Home isn't running." };
+		if (home.userTurns === 0) return { ok: false, error: "Home has no message from you yet, so there's nothing to plan from." };
+		if (owner === undefined && home.handoffTurn === home.userTurns) {
+			return { ok: false, error: "A Plan conversation already started from this message. Tell the user, and wait for their next message." };
+		}
+		const cli = choice.cli ?? home.cli;
+		const { model } = choice;
+		const effort = model === undefined ? undefined : choice.effort;
+		if (choice.effort !== undefined && model === undefined) return { ok: false, error: "An effort needs a model." };
+		let label: string | undefined;
+		if (model !== undefined) {
+			const refusal = this.#savedModel(cli, model, effort);
+			if (refusal) return { ok: false, error: refusal };
+			label = this.#options.savedModels?.()[cli]?.find((m) => m.id === model)?.label;
+		}
+		let handoff: string | undefined;
+		try {
+			handoff = this.#handoff(home.project, home.id, `${CLI_NAMES[home.cli]} in Home`);
+		} catch {
+			handoff = undefined;
+		}
+		if (handoff === undefined) return { ok: false, error: "Lokkit has no record of Home's conversation to plan from." };
+		// No await from here until the planner is held and the message marked, so two calls in one turn can't both pass.
+		const turn = home.handoffTurn;
+		home.handoffTurn = home.userTurns;
+		const generation = this.#generation(home.owner);
+		const session = newSession({ id: randomUUID(), owner: home.owner, cli, mode: "plan", project: home.project, createdAt: new Date().toISOString() });
+		session.claudeSessionId = cli === "claude" ? randomUUID() : undefined;
+		session.handoff = handoff;
+		session.startedFrom = "Started from a record of your Home conversation, which is unchanged.";
+		session.model = model;
+		session.effort = effort;
+		this.#sessions.set(session.id, session);
+		try {
+			await this.#prepare(session);
+			await this.#launch(session, "plan", "start", generation);
+		} catch (error) {
+			if (this.#sessions.get(session.id) === session && !session.driver) this.#sessions.delete(session.id);
+			if (home.handoffTurn === home.userTurns) home.handoffTurn = turn;
+			return failure(error);
+		}
+		// The window learns of the planner first, so the first message's events find it in its list.
+		try {
+			this.#options.events.opened?.(session.owner, info(session));
+		} catch {
+			// Telling the window is main's job; the planner runs either way, and shows in the threads list.
+		}
+		this.#message(session, PLANNER_FIRST_MESSAGES.handoff);
+		const text = `Planning started with ${CLI_NAMES[cli]} · ${label ?? "Default model"}.`;
+		if (this.#sessions.get(home.id) === home) this.#deliver(home, { type: "notice", id: `handoff-${randomUUID()}`, level: "info", text });
+		return { ok: true, session: info(session) };
+	}
+
+	/**
 	 * Ends a Build's session, in whichever window it is open, and waits for its processes to exit:
 	 * before Lokkit merges or discards the Build. `thread` is the Build's thread id.
 	 */
@@ -521,6 +602,8 @@ export class Sessions {
 		const next = newSession({ id, owner, cli, mode, project: session.project, createdAt: session.createdAt });
 		next.claudeSessionId = cli === "claude" ? randomUUID() : undefined;
 		next.messaged = session.messaged;
+		next.userTurns = session.userTurns;
+		next.handoffTurn = session.handoffTurn;
 		// The same agent keeps its model and effort; another agent's list is its own, so only a model the switch names.
 		if (cli === session.cli) {
 			next.model = session.model;
@@ -679,6 +762,7 @@ export class Sessions {
 			this.#forward(session, { type: "notice", id: `held-${randomUUID()}`, level: "error", text: held.notice });
 			return false;
 		}
+		session.userTurns += 1;
 		if (session.build) {
 			try {
 				this.#options.events.buildInput?.(session.owner, session.project, session.build.id);
@@ -1107,7 +1191,7 @@ export class Sessions {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined, ended: false, startedFrom: undefined };
+	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1 };
 }
 
 /**

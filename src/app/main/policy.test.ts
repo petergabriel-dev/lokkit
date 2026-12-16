@@ -16,7 +16,7 @@ import {
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
 	EMPTY_PROJECT_STATE, REFUSED, refused, WINDOW_METHODS,
 	START_MODES, parseSwitchMenu, switchMenuItems,
-	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
+	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 } from "./policy.ts";
 import { validatePlanDocsTags } from "./plans.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
@@ -841,9 +841,11 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	// The server gives agents' tools only the done signals.
 	assert.deepEqual(api.match(/\bbuilds\.\w+\(/g), ["builds.userReplied("], "the only Builds method api.ts calls itself");
 	assert.ok(api.includes("callTool(store, session, tool, args, builds, {"));
-	// propose's sink (M8c) reaches two Sessions methods, neither of which switches, starts or sets a model.
+	// propose's sink (M8c) reaches two Sessions methods, neither of which switches, starts or sets a model;
+	// start_plan's (M9a) reaches only Home's Plan handoff, with no window as its owner: the relay named the session.
 	const sink = api.slice(api.indexOf("callTool(store, session, tool, args, builds, {"), api.indexOf("}),", api.indexOf("callTool(store, session, tool, args, builds, {")));
-	assert.deepEqual(sink.match(/\bsessions\.\w+\(/g), ["sessions.proposalContext(", "sessions.postProposal("]);
+	assert.deepEqual(sink.match(/\bsessions\.\w+\(/g), ["sessions.proposalContext(", "sessions.postProposal(", "sessions.planHandoff("]);
+	assert.ok(sink.includes("handoff: (id, choice) => sessions.planHandoff(undefined, id, choice),"));
 	// main constructs none of the server's parts (M8a).
 	assert.doesNotMatch(main, /\bnew (?:Sessions|Store|Builds|Git|Channel|BuildActions)\(|callTool\(/);
 	assert.doesNotMatch(main, /import \{[^}]*\b(?:Sessions|Store|Builds|Git|Channel|BuildActions|callTool)\b[^}]*\} from/);
@@ -1139,8 +1141,8 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 });
 
 test("M8a: refused(method) is each window request's refusal from before the server process, for every method main forwards", () => {
-	assert.equal(WINDOW_METHODS.length, 31);
-	assert.equal(new Set(WINDOW_METHODS).size, 31);
+	assert.equal(WINDOW_METHODS.length, 32);
+	assert.equal(new Set(WINDOW_METHODS).size, 32);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1318,4 +1320,19 @@ test("M9a T2: the Home prompt names start_plan, the card, Code's rules, and no B
 	assert.match(handoff, /^Lokkit started this Plan conversation from the record above/);
 	assert.match(handoff, /save the plan\.$/);
 	assert.ok(!/[\u0000-\u001F\u007F]/.test(handoff));
+});
+
+test("M9a T6: parsePlanHandoff takes a session id and an agent, a model and an effort in their checked forms, with exact keys; an effort only with a model", () => {
+	const UUID = "123e4567-e89b-42d3-a456-426614174000";
+	assert.deepEqual(parsePlanHandoff({ id: UUID, cli: "codex" }), { id: UUID, cli: "codex" });
+	assert.deepEqual(parsePlanHandoff({ id: UUID, cli: "claude", model: "claude-opus-5-5" }), { id: UUID, cli: "claude", model: "claude-opus-5-5" });
+	assert.deepEqual(parsePlanHandoff({ id: UUID, cli: "claude", model: "m1", effort: "high" }), { id: UUID, cli: "claude", model: "m1", effort: "high" });
+	for (const bad of [
+		undefined, null, [], "x", { id: UUID }, { cli: "codex" }, { id: "nope", cli: "codex" }, { id: UUID, cli: "gemini" },
+		{ id: UUID, cli: "codex", effort: "high" }, { id: UUID, cli: "codex", model: undefined }, { id: UUID, cli: "codex", model: "a b" },
+		{ id: UUID, cli: "codex", model: "x".repeat(129) }, { id: UUID, cli: "codex", model: "m1", effort: "very high!" },
+		{ id: UUID, cli: "codex", mode: "plan" }, { id: UUID, cli: "codex", from: UUID }, { id: UUID, cli: "codex", model: "m1", effort: "low", extra: 1 },
+	]) assert.equal(parsePlanHandoff(bad), null, JSON.stringify(bad));
+	assert.ok(WINDOW_METHODS.includes("session:plan-handoff"));
+	assert.deepEqual(refused("session:plan-handoff"), { ok: false, error: REFUSED });
 });

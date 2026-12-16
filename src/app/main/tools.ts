@@ -7,7 +7,7 @@ import { TOOL_NAMES } from "../../mcp/tools.ts";
 import type { Builds } from "./builds.ts";
 import { conversationRows, type ConversationRow } from "./handoff.ts";
 import { checkPlan, diffPlans, type PlanTask } from "./plans.ts";
-import type { Cli, Mode } from "./policy.ts";
+import type { Cli, Mode, SessionResult } from "./policy.ts";
 import { parseProposal, proposalOptions, type ProposalContext } from "./proposals.ts";
 import { MAX_NEEDS_USER, MAX_PLAN_CHANGE_PROPOSAL, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, StoreError, type BuildRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
@@ -37,6 +37,14 @@ export interface ProposalSink {
 	post(sessionId: string, card: { ui: string; summary: string }): { ok: true } | { ok: false; error: string };
 }
 
+/**
+ * All that start_plan can reach (M9a, ADR-0028): Home's one Plan handoff, for the calling session
+ * only. Sessions checks the session is a live Home and the once-per-message rule. Never a switch, a
+ * Build, a mode change or a default (invariant 1).
+ */
+export interface PlanSink {
+	handoff(sessionId: string, choice: { cli?: Cli; model?: string; effort?: string }): Promise<SessionResult>;
+}
 
 export interface ToolResult {
 	content: { type: "text"; text: string }[];
@@ -59,17 +67,17 @@ const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }],
 /**
  * Runs one tool for one session. Never throws. `builds` carries the done signals for Build sessions.
  */
-export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals, proposals?: ProposalSink): Promise<ToolResult> {
+export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink): Promise<ToolResult> {
 	try {
 		if (typeof name !== "string" || !TOOL_NAMES.includes(name)) return fail(`Lokkit has no tool named ${JSON.stringify(name)}.`);
-		return await handlers[name]!(store, session, args ?? {}, builds, proposals);
+		return await handlers[name]!(store, session, args ?? {}, builds, proposals, planner);
 	} catch (error) {
 		if (error instanceof ArgumentError || error instanceof StoreError) return fail(error.message);
 		return fail(`Lokkit couldn't do that: ${error instanceof Error ? error.message : String(error)}`);
 	}
 }
 
-type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals, proposals?: ProposalSink) => Promise<ToolResult> | ToolResult;
+type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink) => Promise<ToolResult> | ToolResult;
 
 // One handler per tool in src/mcp/tools.ts; a test checks the two lists match.
 export const handlers: Readonly<Record<string, Handler>> = {
@@ -283,6 +291,27 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		if (!posted.ok) throw new ArgumentError(posted.error);
 		return ok({ shown: true, summary: card.summary },
 			"The card is shown to the user in Lokkit. Nothing has changed: no agent, model or mode switches, and no conversation starts, unless the user clicks one of its actions. Don't say that anything has switched.");
+	},
+
+	// M9a: Home's one way to start a conversation: a Plan from its own record, after the user's yes.
+	async start_plan(store, { id, project, mode }, raw, _builds, _proposals, planner) {
+		const args = parse(raw, [], ["cli", "model", "effort"]);
+		if (mode !== "home") throw new ArgumentError(`start_plan is for Home only. This is a ${mode} session.`);
+		if (args.cli !== undefined && args.cli !== "claude" && args.cli !== "codex") throw new ArgumentError("cli must be claude or codex.");
+		if (args.model !== undefined && (typeof args.model !== "string" || !args.model || args.model.length > 128)) throw new ArgumentError("model must be a model id from the agent's saved list.");
+		if (args.effort !== undefined && (typeof args.effort !== "string" || !args.effort || args.effort.length > 32)) throw new ArgumentError("effort must be an effort the model offers.");
+		if (args.model !== undefined && args.cli === undefined) throw new ArgumentError("Pass cli with a model.");
+		if (args.effort !== undefined && args.model === undefined) throw new ArgumentError("An effort needs a model.");
+		if (!planner) throw new ArgumentError("Lokkit can't start a Plan conversation for this session.");
+		// No agent named: the project's planner default, which only the user sets; else Home's own agent.
+		const choice = args.cli !== undefined
+			? { cli: args.cli as Cli, ...(args.model !== undefined ? { model: args.model as string } : {}), ...(args.effort !== undefined ? { effort: args.effort as string } : {}) }
+			: { ...(store.snapshot(project).defaults?.planner ?? {}) };
+		const result = await planner.handoff(id, choice);
+		if (!result.ok) throw new ArgumentError(result.error);
+		const { cli, model, effort } = result.session;
+		return ok({ started: true, cli, ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) },
+			"A Plan conversation is open in Lokkit beside this one, and plans the work from a record of this conversation. Tell the user planning started there. Don't plan here, and don't call start_plan again for this message.");
 	},
 };
 

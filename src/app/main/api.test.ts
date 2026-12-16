@@ -29,7 +29,7 @@ exec cat
 `;
 // A real folder that isn't temp: checkProject refuses temp folders.
 const PROJECT = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)));
-const PROMPTS = { discuss: "D", plan: "P", combined: "C", build: "B" };
+const PROMPTS = { discuss: "D", plan: "P", combined: "C", build: "B", code: "K", home: "H" };
 
 function pair(): [Port, Port, () => void] {
 	const sides = [0, 1].map(() => ({ message: [] as ((m: unknown) => void)[], close: [] as (() => void)[], open: true }));
@@ -124,7 +124,7 @@ function setup(t: TestContext) {
 	});
 	const electron = new Peer(electronSide);
 	const events: { event: string; payload: Record<string, unknown> }[] = [];
-	for (const event of ["session:event", "session:exit", "auth:line", "state:changed", "notify"]) {
+	for (const event of ["session:event", "session:exit", "session:opened", "auth:line", "state:changed", "notify"]) {
 		electron.on(event, (payload) => events.push({ event, payload: payload as Record<string, unknown> }));
 	}
 	const userData = join(dir, "data");
@@ -524,4 +524,28 @@ test("M9a T3: a project's defaults reach its windows in the state, and a project
 	// Written by the store as the window's request will write it (task 10); read here as every window reads it.
 	new Store(join(userData, "projects")).setDefault(PROJECT, "planner", { cli: "codex" });
 	assert.deepEqual((await call("state:get", 7) as { defaults?: unknown }).defaults, { planner: { cli: "codex" } });
+});
+
+test("M9a T6: the window's Plan handoff starts the planner, tells the window, and saves the planner default; a refusal saves nothing", async (t) => {
+	const { userData, electron, call, events, launches } = setup(t);
+	await electron.request("init", { userData });
+	const home = await call("session:start", 1, { cli: "claude", mode: "home" }) as { ok: true; session: { id: string } };
+	assert.ok(home.ok, JSON.stringify(home));
+	const { id } = home.session;
+	const defaults = async () => (await call("state:get", 1) as { defaults?: unknown }).defaults;
+	// Refused before a message, by the parser, and for a model outside the saved list: no default saved.
+	assert.deepEqual(await call("session:plan-handoff", 1, { id, cli: "codex" }), { ok: false, error: "Home has no message from you yet, so there's nothing to plan from." });
+	assert.equal(await call("session:send", 1, { id, text: "plan the importer" }), true);
+	assert.deepEqual(await call("session:plan-handoff", 1, { id, cli: "codex", effort: "high" }), refused("session:plan-handoff"));
+	assert.deepEqual(await call("session:plan-handoff", 1, { id, cli: "codex", session: id }), refused("session:plan-handoff"));
+	assert.deepEqual(await call("session:plan-handoff", 1, { id, cli: "codex" }, null), { ok: false, error: "Open a project first." });
+	assert.equal((await call("session:plan-handoff", 1, { id, cli: "codex", model: "nope" }) as { ok: boolean }).ok, false);
+	assert.equal(await defaults(), undefined);
+	assert.equal(launches.length, 1);
+
+	const result = await call("session:plan-handoff", 1, { id, cli: "codex" }) as { ok: true; session: { id: string; cli: string; mode: string } };
+	assert.ok(result.ok, JSON.stringify(result));
+	assert.deepEqual([result.session.cli, result.session.mode, launches.length, launches[1]!.input.mode], ["codex", "plan", 2, "plan"]);
+	assert.deepEqual(events.filter((e) => e.event === "session:opened").map((e) => e.payload), [{ owner: 1, session: result.session }]);
+	assert.deepEqual(await defaults(), { planner: { cli: "codex" } });
 });

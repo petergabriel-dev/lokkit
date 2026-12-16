@@ -10,8 +10,8 @@ import { applyInit, planInit } from "../../docs/docs.ts";
 import { TOOL_NAMES, TOOLS } from "../../mcp/tools.ts";
 import { ALL_DONE, Builds } from "./builds.ts";
 import { Git } from "./git.ts";
-import { worktreesRoot, type Mode } from "./policy.ts";
-import { callTool, handlers, type ProposalSink, type ToolResult, type ToolSession } from "./tools.ts";
+import { worktreesRoot, type Mode, type SessionResult } from "./policy.ts";
+import { callTool, handlers, type PlanSink, type ProposalSink, type ToolResult, type ToolSession } from "./tools.ts";
 import type { ProposalContext } from "./proposals.ts";
 import { MAX_PLAN_CHANGE_PROPOSAL, PLAN_CHANGE_WAITING, Store } from "./store.ts";
 
@@ -39,21 +39,22 @@ const error = (result: ToolResult) => {
 	return result.content[0]!.text;
 };
 
-test("invariant 1: agents get exactly these eighteen tools, each with a handler, and none that approves, merges, discards, switches or commits", () => {
+test("invariant 1: agents get exactly these nineteen tools, each with a handler, and none that approves, merges, discards, switches or commits", () => {
 	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "changes_done", "check_plan", "clear_plan", "diff_plans", "docs_check", "get_build", "get_notes", "get_plan", "list_plans",
-		"needs_user", "propose", "propose_plan_change", "read_conversation", "request_build", "restore_plan", "save_plan", "task_done"]);
-	assert.equal(TOOL_NAMES.length, 18);
+		"needs_user", "propose", "propose_plan_change", "read_conversation", "request_build", "restore_plan", "save_plan", "start_plan", "task_done"]);
+	assert.equal(TOOL_NAMES.length, 19);
 	assert.deepEqual(Object.keys(handlers).sort(), [...TOOL_NAMES].sort());
 	for (const tool of TOOLS) {
-		assert.doesNotMatch(tool.name, /approve|start|merge|discard|tick|commit|activ|complet|limit|setup|review|switch|dismiss|deliver/);
+		// M9a: start_plan is the one tool that starts anything, and only a Plan from its own Home (tested below).
+		assert.doesNotMatch(tool.name === "start_plan" ? "plan" : tool.name, /approve|start|merge|discard|tick|commit|activ|complet|limit|setup|review|switch|dismiss|deliver/);
 		assert.equal(tool.inputSchema.additionalProperties, false);
 		assert.ok(tool.description.length > 20);
 		// No tool takes a Build's id, a commit, a branch or a path: a Build agent acts on its own Build only.
 		assert.deepEqual(Object.keys(tool.inputSchema.properties).filter((key) => /build|commit|branch|worktree|path|thread_id|session/i.test(key)), [], tool.name);
 	}
 	const props = (name: string) => Object.keys(TOOLS.find((tool) => tool.name === name)!.inputSchema.properties).sort();
-	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user"), props("propose_plan_change"), props("propose")],
-		[["cli", "effort", "model", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["proposal", "reason"], ["ui"]]);
+	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user"), props("propose_plan_change"), props("propose"), props("start_plan")],
+		[["cli", "effort", "model", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["proposal", "reason"], ["ui"], ["cli", "effort", "model"]]);
 });
 
 test("invariant 1: no tool call can make a plan active or completed, or change another thread's plan", async (t) => {
@@ -517,7 +518,7 @@ test("invariant 1 (M8b): no tool handler changes a session's mode, agent or Buil
 	const source = readFileSync(fileURLToPath(new URL("./tools.ts", import.meta.url)), "utf8");
 	assert.doesNotMatch(source, /sessions\.ts|switchSession|switchToPlan|\.mode\s*=[^=]|\.cli\s*=[^=]|\.build\s*=[^=]/);
 	// Every tool, called with a frozen session: none tries to change it.
-	for (const mode of ["discuss", "plan", "code", "build"] as const) {
+	for (const mode of ["discuss", "plan", "code", "home", "build"] as const) {
 		const session = Object.freeze({ id: A, project, mode, cwd: project });
 		for (const name of TOOL_NAMES) {
 			const result = await callTool(store, session, name, {});
@@ -591,4 +592,62 @@ test("M8c: propose shows a checked card through its sink, refuses everything els
 	assert.match(error(await callTool(store, session(A, "discuss"), "propose", { ui: card }, undefined, sink)), /isn't running/);
 	assert.match(error(await callTool(store, session(A, "discuss"), "propose", {})), /isn't running/);
 	assert.equal(posted.length, 0);
+});
+
+// --- M9a: start_plan ---------------------------------------------------------------------------------
+
+/** A fake PlanSink: records each handoff and answers as Sessions would for a started planner. */
+function plannerSink(answer?: (id: string, choice: object) => SessionResult) {
+	const calls: { id: string; choice: object }[] = [];
+	const sink: PlanSink = {
+		handoff: async (id, choice) => {
+			calls.push({ id, choice });
+			return answer?.(id, choice) ?? { ok: true, session: { id: B, cli: choice.cli ?? "claude", mode: "plan", version: null, expectedVersion: "1", ...(choice.model ? { model: choice.model } : {}) } };
+		},
+	};
+	return { sink, calls };
+}
+
+test("M9a T6: start_plan is refused in Discuss, Plan, Code and Build, and reaches nothing there", async (t) => {
+	const { store, project } = setup(t);
+	const { sink, calls } = plannerSink();
+	for (const mode of ["discuss", "plan", "code", "build"] as const) {
+		const result = await callTool(store, { id: A, project, mode, cwd: project }, "start_plan", {}, undefined, undefined, sink);
+		assert.equal(error(result), `start_plan is for Home only. This is a ${mode} session.`);
+	}
+	assert.equal(calls.length, 0);
+});
+
+test("M9a T6: no tool but start_plan starts a session, and it starts only Plan from its own Home", async (t) => {
+	const { store, project } = setup(t);
+	const home = (id = A): ToolSession => ({ id, project, mode: "home", cwd: project });
+	// Every other tool, in Home, never reaches the sink.
+	const { sink, calls } = plannerSink();
+	for (const name of TOOL_NAMES.filter((n) => n !== "start_plan")) await callTool(store, home(), name, {}, undefined, undefined, sink);
+	assert.equal(calls.length, 0);
+	const source = readFileSync(fileURLToPath(new URL("./tools.ts", import.meta.url)), "utf8");
+	assert.equal(source.match(/planner\.\w+\(/g)?.join(), "planner.handoff(");
+
+	// The calling session's id, never an argument; no agent named: the project's planner default, else nothing (Home's own).
+	assert.deepEqual(json(await callTool(store, home(), "start_plan", {}, undefined, undefined, sink)), { started: true, cli: "claude" });
+	assert.deepEqual(calls.at(-1), { id: A, choice: {} });
+	store.setModels("codex", [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }]);
+	store.setDefault(project, "planner", { cli: "codex", model: "gpt-6", effort: "high" });
+	assert.deepEqual(json(await callTool(store, home(B), "start_plan", {}, undefined, undefined, sink)), { started: true, cli: "codex", model: "gpt-6" });
+	assert.deepEqual(calls.at(-1), { id: B, choice: { cli: "codex", model: "gpt-6", effort: "high" } });
+	// The user's named agent wins; a model needs its agent and an effort its model.
+	await callTool(store, home(), "start_plan", { cli: "claude", model: "m1" }, undefined, undefined, sink);
+	assert.deepEqual(calls.at(-1), { id: A, choice: { cli: "claude", model: "m1" } });
+	const before = calls.length;
+	assert.equal(error(await callTool(store, home(), "start_plan", { model: "m1" }, undefined, undefined, sink)), "Pass cli with a model.");
+	assert.equal(error(await callTool(store, home(), "start_plan", { cli: "codex", effort: "high" }, undefined, undefined, sink)), "An effort needs a model.");
+	assert.equal(error(await callTool(store, home(), "start_plan", { cli: "gemini" }, undefined, undefined, sink)), "cli must be claude or codex.");
+	assert.match(error(await callTool(store, home(), "start_plan", { session: B }, undefined, undefined, sink)), /^Unknown argument: session\./);
+	assert.equal(calls.length, before);
+	// Sessions' refusal (here, the once-per-message rule) comes back as the error result; no sink, no start.
+	const refusing = plannerSink(() => ({ ok: false, error: "A Plan conversation already started from this message. Tell the user, and wait for their next message." }));
+	assert.match(error(await callTool(store, home(), "start_plan", {}, undefined, undefined, refusing.sink)), /already started from this message/);
+	assert.match(error(await callTool(store, home(), "start_plan", {})), /can't start a Plan conversation/);
+	// The tool never saved a default: the one set above is unchanged.
+	assert.deepEqual(store.snapshot(project).defaults, { planner: { cli: "codex", model: "gpt-6", effort: "high" } });
 });

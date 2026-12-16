@@ -638,7 +638,7 @@ export const REFUSED = "Lokkit refused that request.";
  * channels. The Electron process checks the sender; the server checks the payload (`api.ts`).
  */
 export const WINDOW_METHODS = [
-	"session:start", "session:switch-to-plan", "session:close", "session:send", "session:stop", "session:answer", "session:history", "session:set-model", "session:switch",
+	"session:start", "session:switch-to-plan", "session:close", "session:send", "session:stop", "session:answer", "session:history", "session:set-model", "session:switch", "session:plan-handoff",
 	"auth:status", "auth:login", "state:get",
 	"plan:get", "plan:diff", "plan:clear", "plan:restore", "thread:rename", "thread:resume",
 	"build:approve", "build:resume", "build:review", "build:request-changes", "build:merge", "build:discard",
@@ -1511,6 +1511,16 @@ export function parseSwitch(value: unknown): { id: string; target: SwitchTarget 
 	const mode = record(value, ["id", "mode"]);
 	if (mode && isSessionId(mode.id) && mode.mode === "code") return { id: mode.id, target: { mode: "code" } };
 	return null;
+}
+
+/**
+ * `session:plan-handoff` (M9a): `{ id, cli, model?, effort? }`, the Home session and the planner the
+ * user picked on Home's card. An effort needs a model; Sessions checks both against the saved list.
+ */
+export function parsePlanHandoff(value: unknown): { id: string; cli: Cli; model?: string; effort?: string } | null {
+	const r = record(value, ["id", "cli"]) ?? record(value, ["id", "cli", "model"]) ?? record(value, ["id", "cli", "model", "effort"]);
+	if (!r || !isSessionId(r.id) || !CLIS.includes(r.cli as Cli) || !modelChoice(r)) return null;
+	return { id: r.id, cli: r.cli as Cli, ...modelFields(r) };
 }
 
 // User text: line breaks and tabs allowed, other control characters refused.

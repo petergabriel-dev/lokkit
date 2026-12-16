@@ -15,7 +15,7 @@ import { notificationBody, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
 	buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume,
-	parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
+	parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type McpAllowlistResult, type McpServersResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type RevisionResult, type SessionResult, type SetupCommandResult, type Skills, type StoreResult, type ThreadResult, type WindowMethod,
@@ -190,6 +190,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					buildStopped: (_owner, project, build) => notifyBuild(project, build, "stopped"),
 					// The user answered a Build that was waiting for them. The store writes only if a marker was set.
 					buildInput: (_owner, project, build) => void builds.userReplied(project, build),
+					// M9a: a planner Home handed off to, for its window's list.
+					opened: (owner, session) => peer.emit("session:opened", { owner, session }),
 				},
 				// Each conversation's log (ADR-0024): written only here, by the store.
 				log: store,
@@ -222,6 +224,9 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				call: (session, tool, args) => callTool(store, session, tool, args, builds, {
 					context: (id) => sessions.proposalContext(id),
 					post: (id, card) => sessions.postProposal(id, card),
+				}, {
+					// start_plan's sink (M9a): Home's one Plan handoff, for the calling session only.
+					handoff: (id, choice) => sessions.planHandoff(undefined, id, choice),
 				}),
 			});
 			// Before any window: a session started without the channel would have tools that can't save.
@@ -294,6 +299,24 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	window("session:switch", ({ sessions }, { owner, payload }) => guard((error) => ({ ok: false, error }), () => {
 		const request = parseSwitch(payload);
 		return request ? sessions.switchSession(owner, request.id, request.target) : refused("session:switch");
+	}));
+
+	// M9a: the user clicked Plan on Home's card. On success the choice becomes the project's planner
+	// default: only this request saves it, never the tool (invariant 1).
+	window("session:plan-handoff", ({ sessions, store }, { owner, project, payload }) => guard((error) => ({ ok: false, error }), async () => {
+		const request = parsePlanHandoff(payload);
+		if (!request) return refused("session:plan-handoff");
+		if (project === undefined) return { ok: false, error: "Open a project first." };
+		const { id, ...choice } = request;
+		const result = await sessions.planHandoff(owner, id, choice);
+		if (result.ok) {
+			try {
+				store.setDefault(project, "planner", choice);
+			} catch (error) {
+				console.error(`lokkit: couldn't save the planner default: ${errorText(error)}`);
+			}
+		}
+		return result;
 	}));
 
 	window("session:close", ({ sessions }, { owner, payload }) => guard(() => false, () => {

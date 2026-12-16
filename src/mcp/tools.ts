@@ -95,6 +95,13 @@ export const TOOLS: readonly ToolDefinition[] = [
 	tool("propose",
 		"Suggest the user's next step as a card in Lokkit's chat: another agent, a model, Plan or Code, or a new conversation. Use it only when the user asks which agent, model or mode to use, or at a step change. Call it without arguments first: the answer lists the actions this conversation allows, the model ids you may name, and the card's syntax. Then pass the card as ui. A card changes nothing: only the user's click acts, so never say a switch or a new conversation has happened. Not available in a Build session.",
 		{ ui: { type: "string", minLength: 1, maxLength: 4096, description: "The card, in OpenUI Lang, as propose without arguments describes it. Leave it out to read the options." } }),
+	tool("start_plan",
+		"Home sessions only. Start a Plan conversation from Lokkit's record of this Home conversation, only after the user said yes to planning in their latest message. It opens beside Home and plans the work there; Home goes on. Call it at most once per user message. Leave cli out to use the project's planner default, or Home's own agent; pass cli, model and effort only when the user named them. It starts nothing else, never a Build.",
+		{
+			cli: { type: "string", enum: ["claude", "codex"], description: "The agent that should plan, only when the user names one." },
+			model: { type: "string", maxLength: 128, description: "A model id from that agent's saved list. Only with cli." },
+			effort: { type: "string", maxLength: 32, description: "An effort that model offers. Only with model." },
+		}),
 ];
 
 export const TOOL_NAMES: readonly string[] = TOOLS.map((t) => t.name);

@@ -124,6 +124,11 @@ async function startServer(): Promise<string | undefined> {
 		const { owner, id, exitCode } = payload as { owner: number; id: string; exitCode: number | null };
 		send(owner, "session:exit", { id, exitCode });
 	});
+	// M9a: a planner Home handed off to, for the window that owns Home.
+	peer.on("session:opened", (payload) => {
+		const { owner, session } = payload as { owner: number; session: unknown };
+		send(owner, "session:opened", session);
+	});
 	peer.on("auth:line", (payload) => {
 		const { owner, cli, text } = payload as { owner: number; cli: Cli; text: string };
 		send(owner, "auth:line", { cli, text });

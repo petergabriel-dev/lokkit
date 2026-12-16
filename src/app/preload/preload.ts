@@ -5,7 +5,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
 	ApproveResult, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, Mode, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
-	McpAllowlistResult, McpServersResult, ProjectStateView, ReviewResult, RevisionResult, SessionResult, SetupCommandResult, ThreadResult,
+	McpAllowlistResult, McpServersResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, SetupCommandResult, ThreadResult,
 } from "../main/policy.ts";
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
@@ -58,6 +58,11 @@ const api = {
 	/** Each chat event of this window's sessions, checked and capped in main (invariant 10). */
 	onEvent: (callback: (id: string, event: ChatEvent) => void): (() => void) =>
 		subscribe<{ id: string; event: ChatEvent }>("session:event", ({ id, event }) => callback(id, event)),
+	/** M9a: hands Home's discussion to a Plan conversation with the agent, model and effort picked on its card. */
+	planHandoff: (id: string, cli: Cli, model?: string, effort?: string): Promise<SessionResult> =>
+		ipcRenderer.invoke("session:plan-handoff", { id, cli, ...(model !== undefined ? { model } : {}), ...(model !== undefined && effort !== undefined ? { effort } : {}) }),
+	/** M9a: a session Lokkit opened for this window: a planner from Home's handoff. */
+	onOpened: (callback: (session: SessionInfo) => void): (() => void) => subscribe<SessionInfo>("session:opened", callback),
 	onExit: (callback: (id: string, exitCode: number | null) => void): (() => void) =>
 		subscribe<{ id: string; exitCode: number | null }>("session:exit", ({ id, exitCode }) => callback(id, exitCode)),
 	onMenuCommand: (callback: (command: MenuCommand) => void): (() => void) => subscribe("menu:command", callback),

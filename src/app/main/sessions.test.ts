@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { DriverSession } from "./claude.ts";
-import { claudeOptions, codexLaunch, FIRST_MESSAGES, PLANNER_FIRST_MESSAGES, type AgentInput, type ChatEvent, type Cli } from "./policy.ts";
+import { claudeOptions, codexLaunch, FIRST_MESSAGES, PLANNER_FIRST_MESSAGES, type AgentInput, type ChatEvent, type Cli, type SessionInfo } from "./policy.ts";
 import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, Sessions, type BuildTarget, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
 
@@ -100,6 +100,8 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	const inputs: string[] = [];
 	// M8c: whether each proposal was already in the log when the window got it.
 	const loggedFirst: boolean[] = [];
+	// M9a: each session Lokkit opened for a window by itself: a planner from Home's handoff.
+	const opened: { owner: number; session: SessionInfo }[] = [];
 	// Each conversation's log, in a real store in the test's folder.
 	const store = new Store(join(dir, "store"));
 	// What each driver's history() returns, and the sessions it was asked for.
@@ -191,6 +193,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 				started.push({ owner, project, build, ...(thread ? { live: sessions.live(thread) } : {}) });
 			},
 			buildInput: (_owner, _project, build) => inputs.push(build),
+			opened: (owner, session) => opened.push({ owner, session }),
 		},
 		log: store,
 		saveModels: (cli, models) => store.setModels(cli, models),
@@ -224,7 +227,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		assert.ok(found, `no launch of ${id}`);
 		return found;
 	};
-	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst };
+	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, opened };
 }
 
 /** A Build of this project with an empty folder where Lokkit would have made its worktree. */
@@ -1759,4 +1762,102 @@ test("M9a T5: checkoutBusy names a live Code session or Home in a turn; a hold r
 	const code = await sessions.start(1, PROJECT, { cli: "claude", mode: "code" });
 	assert.ok(code.ok);
 	assert.equal(sessions.checkoutBusy(PROJECT), "code");
+});
+
+test("M9a T6: the window's handoff starts a Plan conversation from Home's record with the fixed message; the window is told, Home gets a notice and stays as it was", async (t) => {
+	const { sessions, last, launches, events, threads, store, opened } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	const homeLaunch = last(id);
+	assert.deepEqual(await sessions.planHandoff(1, id, { cli: "codex" }), { ok: false, error: "Home has no message from you yet, so there's nothing to plan from." });
+	sessions.send(1, id, "let's add a login form");
+	const count = launches.length;
+	const result = await sessions.planHandoff(1, id, { cli: "codex" });
+	assert.ok(result.ok, JSON.stringify(result));
+	const planner = result.session;
+	assert.notEqual(planner.id, id);
+	assert.deepEqual([planner.cli, planner.mode, launches.length], ["codex", "plan", count + 1]);
+	const launch = last(planner.id);
+	assert.deepEqual([launch.input.mode, launch.input.prompt, launch.input.cwd, launch.input.form], ["plan", "PLAN-PROMPT", PROJECT, "start"]);
+	// The planner's first message: Home's record, then the fixed handoff text. Nothing agent-written leads it.
+	assert.equal(launch.sent.length, 1);
+	assert.match(launch.sent[0]!, /^Lokkit: this conversation was with Claude Code in Home until now\./);
+	assert.match(launch.sent[0]!, /let's add a login form/);
+	assert.ok(launch.sent[0]!.endsWith(`\n\n${PLANNER_FIRST_MESSAGES.handoff}`));
+	// The window learns of it; the planner's thread is saved as Plan; Home gets Lokkit's notice.
+	assert.deepEqual(opened, [{ owner: 1, session: planner }]);
+	assert.deepEqual(threads.filter((x) => x.thread.id === planner.id).at(-1)?.thread.mode, "plan");
+	assert.ok(events.get(id)!.some((e) => e.type === "notice" && e.level === "info" && e.text === "Planning started with Codex · Default model."));
+	assert.ok(events.get(planner.id)!.some((e) => e.type === "notice" && e.text === "Started from a record of your Home conversation, which is unchanged."));
+	// Home is untouched: the same process, still Home, still live; nothing was sent to it.
+	assert.deepEqual([last(id), homeLaunch.sent.length, sessions.homeLive(PROJECT)], [homeLaunch, 1, true]);
+	// A model from the saved list: its label in the notice.
+	store.setModels("claude", [{ id: "m1", label: "Opus", efforts: ["low", "high"] }]);
+	sessions.send(1, id, "and a logout button");
+	const named = await sessions.planHandoff(1, id, { cli: "claude", model: "m1", effort: "high" });
+	assert.ok(named.ok, JSON.stringify(named));
+	assert.deepEqual([named.session.model, named.session.effort, last(named.session.id).input.model, last(named.session.id).input.effort], ["m1", "high", "m1", "high"]);
+	assert.ok(events.get(id)!.some((e) => e.type === "notice" && e.text === "Planning started with Claude Code · Opus."));
+});
+
+test("M9a T6: start_plan's path is once per user message, counted with the window's click; only a live Home of its own hands off", async (t) => {
+	const { sessions, events, store, opened } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	sessions.send(1, id, "plan the importer");
+	const ONCE = { ok: false, error: "A Plan conversation already started from this message. Tell the user, and wait for their next message." };
+	// The tool (no owner: the relay named the session), with no agent named: Home's own agent.
+	const first = await sessions.planHandoff(undefined, id, {});
+	assert.ok(first.ok, JSON.stringify(first));
+	assert.equal(first.session.cli, "claude");
+	assert.deepEqual(await sessions.planHandoff(undefined, id, { cli: "codex" }), ONCE);
+	// Two calls in one turn at once: one passes.
+	sessions.send(1, id, "and the exporter");
+	const both = await Promise.all([sessions.planHandoff(undefined, id, {}), sessions.planHandoff(undefined, id, {})]);
+	assert.equal(both.filter((r) => r.ok).length, 1, JSON.stringify(both));
+	// A click counts as this message's handoff too; the user's next message allows one more.
+	sessions.send(1, id, "one more");
+	assert.ok((await sessions.planHandoff(1, id, { cli: "codex" })).ok);
+	assert.deepEqual(await sessions.planHandoff(undefined, id, {}), ONCE);
+	assert.equal(opened.length, 3);
+	assert.equal(events.get(id)!.filter((e) => e.type === "notice" && /^Planning started with/.test(e.text)).length, 3);
+
+	// Refusals start nothing.
+	const plan = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	assert.ok(plan.ok);
+	sessions.send(1, plan.session.id, "x");
+	assert.deepEqual(await sessions.planHandoff(1, plan.session.id, { cli: "claude" }), { ok: false, error: "Only Home hands a discussion to Plan." });
+	assert.deepEqual(await sessions.planHandoff(undefined, plan.session.id, {}), { ok: false, error: "Only Home hands a discussion to Plan." });
+	sessions.send(1, id, "next");
+	assert.deepEqual(await sessions.planHandoff(2, id, { cli: "claude" }), { ok: false, error: "Only Home hands a discussion to Plan." }, "another window's Home");
+	assert.deepEqual(await sessions.planHandoff(1, id, { cli: "codex", model: "m1" }), { ok: false, error: "Lokkit has no model list for Codex yet. Start a Codex session once to list its models." });
+	store.setModels("codex", [{ id: "g1", label: "G1", efforts: ["low"] }]);
+	assert.deepEqual(await sessions.planHandoff(1, id, { cli: "codex", model: "g1", effort: "high" }), { ok: false, error: "G1 doesn't offer that effort." });
+	assert.deepEqual(await sessions.planHandoff(1, id, { cli: "codex", effort: "low" }), { ok: false, error: "An effort needs a model." });
+	assert.equal(opened.length, 3);
+	await sessions.close(1, id);
+	assert.deepEqual(await sessions.planHandoff(undefined, id, {}), { ok: false, error: "Only Home hands a discussion to Plan." });
+});
+
+test("M9a T6: a failed planner launch starts nothing and saves nothing, and leaves the message's handoff unused", async (t) => {
+	const { dir, sessions, threads, events, opened, launches } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	sessions.send(1, id, "plan the importer");
+	// The planner's agent isn't signed in: its launch fails before any process starts.
+	writeFileSync(join(dir, "signedout"), "");
+	const count = launches.length;
+	const saved = threads.length;
+	const failed = await sessions.planHandoff(undefined, id, { cli: "codex" });
+	assert.equal(failed.ok, false);
+	assert.deepEqual([launches.length, threads.length, opened.length], [count, saved, 0]);
+	assert.ok(!events.get(id)!.some((e) => e.type === "notice" && /^Planning started/.test(e.text)));
+	// The same message may try again once the agent is signed in.
+	rmSync(join(dir, "signedout"));
+	const again = await sessions.planHandoff(undefined, id, { cli: "codex" });
+	assert.ok(again.ok, JSON.stringify(again));
+	assert.equal(opened.length, 1);
 });
