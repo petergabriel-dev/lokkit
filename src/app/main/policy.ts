@@ -11,7 +11,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, normalize, sep } from "node:path";
 import type { BuildReview, MergePreflight, RevisionPreflight, StartPreflight, TaskNames } from "./builds.ts";
 import type { PlanTask, SectionDiff } from "./plans.ts";
-import type { NoteRecord, PlanRecord, ThreadRecord } from "./store.ts";
+import type { Defaults, NoteRecord, PlanRecord, ThreadRecord } from "./store.ts";
 
 export type Cli = "claude" | "codex";
 /** The modes a window may start itself. Build starts only from the main process, after the user's approval. Home is M9a's Coordinator. */
@@ -581,6 +581,8 @@ export interface ProjectStateView {
 	models?: { [K in Cli]?: ModelOption[] };
 	/** Run in each new Build worktree, outside any sandbox. Only the user sets it, in Lokkit. */
 	setupCommand?: string;
+	/** What Home and a planner start with (M9a). Only the user sets them, in Lokkit. */
+	defaults?: Defaults;
 	/** The project has no `docs/engineering/manifest.json`: Lokkit offers to set up its engineering docs. */
 	docsMissing?: boolean;
 	/** Why Approve Build is off: MAX_OPEN_BUILDS of the project's Builds are open. Main counts, never the window. */

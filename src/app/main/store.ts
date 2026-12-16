@@ -5,7 +5,7 @@
 //
 // <root>/<first 32 hex of sha256(project path)>/
 //   project.json   { version, path }
-//   state.json     { version, threads, plans, notes, builds, setupCommand?, mcpAllowlist? }, replaced atomically
+//   state.json     { version, threads, plans, notes, builds, setupCommand?, mcpAllowlist?, defaults? }, replaced atomically
 //   plans/<id>.md  each plan body, written once and never changed (invariant 9)
 //   conversations/<thread>.jsonl   each conversation's log, one chat event per line, appended (M8b)
 // <root>/models.json   { version, claude?, codex? }: each agent's last reported model list (M8b)
@@ -18,9 +18,10 @@ import { chatEvent, EFFORT, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOW
 
 /**
  * state.json's version. Version 1 (M3) had no Builds; version 2 had no Code threads and no
- * model choices. Both are read as version 3 and written back as 3.
+ * model choices; version 3 had no Home threads and no defaults (M9a). Each is read as version 4
+ * and written back as 4. An app before M9a refuses version 4 whole, so it never drops what it can't read.
  */
-export const STATE_VERSION = 3;
+export const STATE_VERSION = 4;
 /** models.json's version. */
 const MODELS_VERSION = 1;
 /** A conversation's log stops growing here (Section 1 of the M8b plan). */
@@ -151,7 +152,20 @@ export interface ProjectState {
 	 * (row 43). Set by the user in Lokkit only, through actions.ts after a confirmation; sorted.
 	 */
 	mcpAllowlist?: string[];
+	/** The agent, model and effort Home and a planner start with (M9a). Set by the user in Lokkit only, never by a tool. */
+	defaults?: Defaults;
 }
+
+/** An agent with an optional model and effort from its saved list: an effort only with a model. */
+export interface Choice {
+	cli: Cli;
+	model?: string;
+	effort?: string;
+}
+/** Which default: the one Home starts with, or the one a planner starts with after Home's handoff (M9a). */
+export type DefaultRole = "home" | "planner";
+export type Defaults = { [R in DefaultRole]?: Choice };
+export const DEFAULT_ROLES: readonly DefaultRole[] = ["home", "planner"];
 
 /** A plan's task with where its Build stands on it. */
 export type TrackerTask = PlanTask & { done: boolean; commit?: string };
@@ -593,6 +607,36 @@ export class Store {
 		return state.mcpAllowlist ?? [];
 	}
 
+	/**
+	 * Sets or (with undefined) removes one of the project's defaults (M9a). The agent must be one
+	 * Lokkit knows; a model must be in that agent's saved list, and an effort one that model offers.
+	 * Only a window request reaches this, never a tool (invariant 1). A refusal changes nothing.
+	 */
+	setDefault(project: string, role: DefaultRole, choice: Choice | undefined): Defaults {
+		if (!DEFAULT_ROLES.includes(role)) throw new StoreError("That isn't a default Lokkit keeps.");
+		const clean = choice === undefined ? undefined : this.#checkChoice(choice);
+		const state = this.#read(project);
+		const defaults: Defaults = { ...state.defaults };
+		if (clean) defaults[role] = clean;
+		else delete defaults[role];
+		if (JSON.stringify(state.defaults ?? {}) === JSON.stringify(defaults)) return state.defaults ?? {};
+		if (Object.keys(defaults).length) state.defaults = defaults;
+		else delete state.defaults;
+		this.#write(project, state);
+		return state.defaults ?? {};
+	}
+
+	// A choice checked against models.json: exact keys, a known agent, a model from its list, an effort that model offers.
+	#checkChoice(choice: unknown): Choice {
+		const refuse = () => new StoreError("That agent, model or effort isn't one Lokkit has for it.");
+		if (!isObject(choice) || Object.getPrototypeOf(choice) !== Object.prototype || !isChoiceRecord(choice)) throw refuse();
+		const { cli, model, effort } = choice as unknown as Choice;
+		if (model === undefined) return { cli };
+		const found = this.models()[cli]?.list.find((m) => m.id === model);
+		if (!found || (effort !== undefined && !found.efforts.includes(effort))) throw refuse();
+		return { cli, model, ...(effort !== undefined ? { effort } : {}) };
+	}
+
 	// One change to an active Build. `change` returns false when there was nothing to change.
 	#change(project: string, buildId: string, change: (build: BuildRecord, state: ProjectState) => boolean | void): BuildRecord {
 		const state = this.#read(project);
@@ -857,9 +901,11 @@ export class Store {
 		const merge = <T extends { id: string }>(a: T[], b: T[]) => [...a, ...b.filter((x) => !a.some((y) => y.id === x.id))];
 		const setupCommand = state.setupCommand ?? old.setupCommand;
 		const mcpAllowlist = state.mcpAllowlist ?? old.mcpAllowlist;
+		const defaults = state.defaults ?? old.defaults;
 		const merged: ProjectState = {
 			version: STATE_VERSION, threads: merge(state.threads, old.threads), plans: merge(state.plans, old.plans), notes: merge(state.notes, old.notes),
 			builds: merge(state.builds, old.builds), ...(setupCommand !== undefined ? { setupCommand } : {}), ...(mcpAllowlist !== undefined ? { mcpAllowlist } : {}),
+			...(defaults !== undefined ? { defaults } : {}),
 		};
 		this.#write(project, merged);
 		rmSync(from, { recursive: true, force: true });
@@ -948,12 +994,14 @@ function parseState(text: string): ProjectState {
 	const data = JSON.parse(text) as (Omit<Partial<ProjectState>, "version"> & { version?: unknown }) | null;
 	// Version 1 (M3) had no Builds and no setup command, and carries neither.
 	const old = data?.version === 1 && data.builds === undefined && data.setupCommand === undefined && data.mcpAllowlist === undefined;
-	if (!data || !(old || data.version === 2 || data.version === STATE_VERSION) || !Array.isArray(data.threads) || !Array.isArray(data.plans) || !Array.isArray(data.notes)) {
+	if (!data || !(old || data.version === 2 || data.version === 3 || data.version === STATE_VERSION) || !Array.isArray(data.threads) || !Array.isArray(data.plans) || !Array.isArray(data.notes)) {
 		throw new Error("unknown state.json");
 	}
+	// Home threads and defaults came with version 4 (M9a): an older file holding them isn't one Lokkit wrote.
+	if (data.version !== STATE_VERSION && (data.defaults !== undefined || data.threads.some((t) => isObject(t) && t.mode === "home"))) throw new Error("unknown state.json");
 	const builds = old ? [] : data.builds;
 	if (!Array.isArray(builds) || !data.threads.every(isThread) || !data.plans.every(isPlan) || !data.notes.every(isNote) || !builds.every(isBuild)
-		|| !optional(data.setupCommand, isSetupCommand) || !optional(data.mcpAllowlist, isMcpAllowlist)) throw new Error("bad record in state.json");
+		|| !optional(data.setupCommand, isSetupCommand) || !optional(data.mcpAllowlist, isMcpAllowlist) || !optional(data.defaults, isDefaults)) throw new Error("bad record in state.json");
 	// A Build thread names a Build that names it back, and no two Builds share an id.
 	const ids = new Set(builds.map((b) => b.id));
 	if (ids.size !== builds.length || !data.threads.every((t) => t.mode !== "build" || builds.some((b) => b.id === t.build && b.thread === t.id))) {
@@ -993,6 +1041,17 @@ function isBuild(b: unknown): boolean {
 		&& optional(b.needsUser, (n) => isObject(n) && isLine(n.reason, MAX_NEEDS_USER) && isText(n.at))
 		&& optional(b.planChange, isPlanChange)
 		&& optional(b.setup, isSetup) && optional(b.mergedAt, isText) && optional(b.mergeCommit, matches(COMMIT)) && isChoice(b);
+}
+
+/** A default as saved: exactly cli, model? and effort?, with a known agent and a model and effort in their checked forms. */
+function isChoiceRecord(r: Fields): boolean {
+	return Object.keys(r).every((key) => key === "cli" || key === "model" || key === "effort") && isCli(r.cli) && isChoice(r)
+		&& !(Object.hasOwn(r, "model") && r.model === undefined) && !(Object.hasOwn(r, "effort") && r.effort === undefined);
+}
+
+/** The project's defaults: an object with only the roles Lokkit keeps, each a choice. */
+function isDefaults(d: unknown): boolean {
+	return isObject(d) && Object.keys(d).every((key) => (DEFAULT_ROLES as readonly string[]).includes(key) && isObject(d[key]) && isChoiceRecord(d[key] as Fields));
 }
 
 /** A model and effort as saved: an effort only with a model. */

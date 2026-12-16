@@ -516,3 +516,12 @@ test("M8b T13: a thread switched to another agent and closed before its first me
 	const thread = (await call("state:get", 7) as { threads: { id: string; cli: string; logged?: boolean; codexThreadId?: string; claudeSessionId?: string }[] }).threads.find((t) => t.id === id)!;
 	assert.deepEqual([thread.cli, thread.logged, thread.codexThreadId, thread.claudeSessionId], ["claude", true, undefined, undefined]);
 });
+
+test("M9a T3: a project's defaults reach its windows in the state, and a project without them sends none", async (t) => {
+	const { userData, electron, call } = setup(t);
+	await electron.request("init", { userData });
+	assert.equal((await call("state:get", 7) as { defaults?: unknown }).defaults, undefined);
+	// Written by the store as the window's request will write it (task 10); read here as every window reads it.
+	new Store(join(userData, "projects")).setDefault(PROJECT, "planner", { cli: "codex" });
+	assert.deepEqual((await call("state:get", 7) as { defaults?: unknown }).defaults, { planner: { cli: "codex" } });
+});

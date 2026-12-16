@@ -100,7 +100,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		if (project === undefined || !ready) return EMPTY_PROJECT_STATE;
 		try {
 			const state = ready.store.snapshot(project);
-			const { plans, notes, setupCommand } = state;
+			const { plans, notes, setupCommand, defaults } = state;
 			// A thread switched to another agent and closed before its first message resumes from its log (M8b).
 			const threads = state.threads.map((t) => (t.claudeSessionId || t.codexThreadId || t.build || !ready!.store.hasConversation(project, t.id) ? t : { ...t, logged: true as const }));
 			// Each agent's last reported list, for the selects beside Approve Build (M8b).
@@ -113,7 +113,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// The cap (M6): counted here, so the window never counts on its own. Builds.start checks it again.
 			const cap = buildCap(state.builds);
 			return {
-				threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(setupCommand !== undefined ? { setupCommand } : {}), ...(docsMissing ? { docsMissing } : {}),
+				threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(setupCommand !== undefined ? { setupCommand } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
 				...(cap ? { buildCap: cap } : {}),
 			};
 		} catch (error) {

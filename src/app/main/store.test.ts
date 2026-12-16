@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { buildViews, MAX_CONVERSATION_BYTES, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_PLAN_CHANGE_PROPOSAL, MAX_SETUP_COMMAND, PLAN_CHANGE_WAITING, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
+import { buildViews, DEFAULT_ROLES, MAX_CONVERSATION_BYTES, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_PLAN_CHANGE_PROPOSAL, MAX_SETUP_COMMAND, PLAN_CHANGE_WAITING, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -28,7 +28,7 @@ const thread = (id: string, extra: Partial<ThreadRecord> = {}): ThreadRecord =>
 
 test("a project with no saved state reads as empty and creates nothing", (t) => {
 	const { root, project, store } = setup(t);
-	assert.deepEqual(store.snapshot(project), { version: 3, threads: [], plans: [], notes: [], builds: [] });
+	assert.deepEqual(store.snapshot(project), { version: 4, threads: [], plans: [], notes: [], builds: [] });
 	assert.equal(existsSync(root), false);
 });
 
@@ -211,7 +211,7 @@ test("a corrupt or unknown state.json is never overwritten", (t) => {
 	const { project, store, dir } = setup(t);
 	store.savePlan(project, A, plan());
 	const path = join(dir, "state.json");
-	for (const bad of ["{not json", JSON.stringify({ version: 4, threads: [], plans: [], notes: [], builds: [] }), JSON.stringify({ version: 2, threads: [], plans: [], notes: [] })]) {
+	for (const bad of ["{not json", JSON.stringify({ version: 5, threads: [], plans: [], notes: [], builds: [] }), JSON.stringify({ version: 2, threads: [], plans: [], notes: [] })]) {
 		writeFileSync(path, bad);
 		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/);
 		assert.throws(() => store.savePlan(project, A, plan("new")), StoreError);
@@ -316,7 +316,7 @@ function built(t: TestContext) {
 	return { ...fx, saved, build, buildThread, first: first!, second: second!, path: join(fx.dir, "state.json") };
 }
 
-test("version 1 → 3 round trip without loss", (t) => {
+test("version 1 → 4 round trip without loss", (t) => {
 	const { project, store, dir } = setup(t);
 	const saved = store.savePlan(project, A, plan()).plan;
 	store.upsertThread(project, thread(A, { title: "Socket work", claudeSessionId: B }));
@@ -327,14 +327,14 @@ test("version 1 → 3 round trip without loss", (t) => {
 	const v1 = `${JSON.stringify({ version: 1, threads, plans, notes })}\n`;
 	writeFileSync(path, v1);
 
-	assert.deepEqual(store.snapshot(project), { version: 3, threads, plans, notes, builds: [] });
+	assert.deepEqual(store.snapshot(project), { version: 4, threads, plans, notes, builds: [] });
 	assert.equal(store.getPlan(project, saved.id).text, plan());
 	assert.equal(readFileSync(path, "utf8"), v1, "reading rewrites nothing");
 
-	// The next write saves version 3, with every old record as it was.
-	store.addNotes(project, A, [{ type: "lesson", text: "added under version 3" }]);
+	// The next write saves version 4, with every old record as it was.
+	store.addNotes(project, A, [{ type: "lesson", text: "added under version 4" }]);
 	const written = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(written.version, 3);
+	assert.equal(written.version, 4);
 	assert.deepEqual(written.builds, []);
 	assert.deepEqual(written.threads, threads);
 	assert.deepEqual(written.plans, plans);
@@ -894,7 +894,7 @@ test("notify: no revision event without a waiting plan change", (t) => {
 const C = "33333333-3333-4333-8333-333333333333";
 const textOf = (event: object) => (event as { text?: string }).text;
 
-test("version 2 → 3: a version 2 file reads as 3, keeps every record, and the next write saves 3; Code threads and model choices are checked", (t) => {
+test("version 2 → 4: a version 2 file reads as 4, keeps every record, and the next write saves 4; Code threads and model choices are checked", (t) => {
 	const { project, store, dir } = setup(t);
 	store.upsertThread(project, thread(A, { claudeSessionId: B }));
 	store.addNotes(project, A, [{ type: "decision", text: "kept" }]);
@@ -903,11 +903,11 @@ test("version 2 → 3: a version 2 file reads as 3, keeps every record, and the 
 	const v2 = `${JSON.stringify({ ...now, version: 2 })}\n`;
 	writeFileSync(path, v2);
 
-	assert.deepEqual(store.snapshot(project), { ...now, version: 3 });
+	assert.deepEqual(store.snapshot(project), { ...now, version: 4 });
 	assert.equal(readFileSync(path, "utf8"), v2, "reading rewrites nothing");
 	store.upsertThread(project, thread(B, { mode: "code", cli: "codex", model: "gpt-6.2-sol", effort: "medium" }));
 	const written = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(written.version, 3);
+	assert.equal(written.version, 4);
 	assert.deepEqual(written.threads[0], now.threads[0]);
 	assert.deepEqual(written.threads[1], thread(B, { mode: "code", cli: "codex", model: "gpt-6.2-sol", effort: "medium" }));
 
@@ -1080,4 +1080,106 @@ test("M8b: saving a thread replaces its agent's ids, model and effort whole, and
 	const saved = store.upsertThread(project, { id, cli: "codex", mode: "plan", createdAt: "2026-12-15T00:00:00.000Z", lastActiveAt: "y" });
 	assert.deepEqual(saved, { id, cli: "codex", mode: "plan", createdAt: "2026-12-15T00:00:00.000Z", lastActiveAt: "y", title: "My thread" });
 	assert.deepEqual(store.snapshot(project).threads.find((t) => t.id === id), saved);
+});
+
+// --- M9a: state version 4, Home threads and defaults --------------------------------------------------
+
+const MODELS = {
+	claude: [{ id: "opus-5", label: "Opus 5", efforts: ["low", "high"] }, { id: "haiku-5", label: "Haiku 5", efforts: [] }],
+	codex: [{ id: "gpt-6.2-sol", label: "GPT-6.2 Sol", efforts: ["medium"] }],
+};
+
+test("M9a T3: version 3 → 4 without loss; Home threads and defaults come only with version 4", (t) => {
+	const { project, store, dir } = setup(t);
+	store.upsertThread(project, thread(A, { mode: "code", claudeSessionId: B }));
+	store.addNotes(project, A, [{ type: "decision", text: "kept" }]);
+	const path = join(dir, "state.json");
+	const now = JSON.parse(readFileSync(path, "utf8"));
+	assert.equal(now.version, 4);
+	const v3 = `${JSON.stringify({ ...now, version: 3 })}\n`;
+	writeFileSync(path, v3);
+	assert.deepEqual(store.snapshot(project), now);
+	assert.equal(readFileSync(path, "utf8"), v3, "reading rewrites nothing");
+	// The next write saves version 4, with a Home thread beside the old records.
+	store.upsertThread(project, thread(B, { mode: "home", cli: "codex" }));
+	const written = JSON.parse(readFileSync(path, "utf8"));
+	assert.equal(written.version, 4);
+	assert.deepEqual(written.threads, [now.threads[0], thread(B, { mode: "home", cli: "codex" })]);
+	assert.deepEqual(written.notes, now.notes);
+	// An older file holding a Home thread or defaults isn't one Lokkit wrote: refused whole, never rewritten.
+	for (const old of [2, 3]) {
+		for (const bad of [{ ...written, version: old }, { ...now, version: old, defaults: { home: { cli: "claude" } } }]) {
+			const text = JSON.stringify(bad);
+			writeFileSync(path, text);
+			assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, text);
+			assert.throws(() => store.addNotes(project, A, [{ type: "decision", text: "x" }]), StoreError);
+			assert.equal(readFileSync(path, "utf8"), text);
+		}
+	}
+	// A Home thread never names a Build.
+	const withBuild = JSON.stringify({ ...written, threads: [{ ...written.threads[1], build: "b-000000000000" }] });
+	writeFileSync(path, withBuild);
+	assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/);
+});
+
+test("M9a T3: setDefault saves a choice from the saved lists, round-trips, removes, and refuses everything else without a write", (t) => {
+	const { project, store, dir, changes } = setup(t);
+	store.setModels("claude", MODELS.claude);
+	store.setModels("codex", MODELS.codex);
+	assert.deepEqual(DEFAULT_ROLES, ["home", "planner"]);
+	assert.deepEqual(store.setDefault(project, "home", { cli: "claude" }), { home: { cli: "claude" } });
+	assert.deepEqual(store.setDefault(project, "planner", { cli: "codex", model: "gpt-6.2-sol", effort: "medium" }),
+		{ home: { cli: "claude" }, planner: { cli: "codex", model: "gpt-6.2-sol", effort: "medium" } });
+	assert.deepEqual(store.setDefault(project, "home", { cli: "claude", model: "haiku-5" }).home, { cli: "claude", model: "haiku-5" });
+	// Round trip: read back from disk by a new store.
+	const again = new Store(join(dir, ".."));
+	assert.deepEqual(again.snapshot(project).defaults, { home: { cli: "claude", model: "haiku-5" }, planner: { cli: "codex", model: "gpt-6.2-sol", effort: "medium" } });
+	// Setting the same value again writes nothing.
+	const count = changes.length;
+	store.setDefault(project, "home", { cli: "claude", model: "haiku-5" });
+	assert.equal(changes.length, count);
+
+	const path = join(dir, "state.json");
+	const before = readFileSync(path, "utf8");
+	for (const [role, choice] of [
+		["home", { cli: "gemini" }],
+		["home", { cli: "claude", model: "gpt-6.2-sol" }], // another agent's model
+		["home", { cli: "claude", model: "opus-6" }], // not in the list
+		["home", { cli: "claude", model: "opus-5", effort: "medium" }], // an effort the model doesn't offer
+		["home", { cli: "claude", model: "haiku-5", effort: "low" }], // a model with no efforts
+		["home", { cli: "claude", effort: "low" }], // an effort without a model
+		["home", { cli: "claude", model: undefined }],
+		["home", { cli: "claude", extra: 1 }],
+		["home", { cli: "claude", model: "x".repeat(129) }],
+		["home", "claude"],
+		["home", null],
+		["builder", { cli: "claude" }],
+	] as const) {
+		assert.throws(() => store.setDefault(project, role as never, choice as never), StoreError, JSON.stringify([role, choice]));
+	}
+	assert.equal(readFileSync(path, "utf8"), before, "a refusal changes nothing");
+	// With no saved list for an agent, only the agent itself can be a default.
+	const fresh = setup(t);
+	assert.deepEqual(fresh.store.setDefault(fresh.project, "planner", { cli: "codex" }), { planner: { cli: "codex" } });
+	assert.throws(() => fresh.store.setDefault(fresh.project, "planner", { cli: "codex", model: "gpt-6.2-sol" }), StoreError);
+	// Removing both leaves no defaults key.
+	store.setDefault(project, "home", undefined);
+	assert.deepEqual(store.setDefault(project, "planner", undefined), {});
+	assert.equal("defaults" in JSON.parse(readFileSync(path, "utf8")), false);
+});
+
+test("M9a T3: defaults in the file are checked: only known roles, exact keys, checked forms", (t) => {
+	const { project, store, dir } = setup(t);
+	store.addNotes(project, A, [{ type: "decision", text: "kept" }]);
+	const path = join(dir, "state.json");
+	const now = JSON.parse(readFileSync(path, "utf8"));
+	for (const defaults of [{ home: { cli: "claude" }, planner: { cli: "codex", model: "m", effort: "high" } }, {}]) {
+		writeFileSync(path, JSON.stringify({ ...now, defaults }));
+		assert.deepEqual(store.snapshot(project).defaults, defaults);
+	}
+	for (const defaults of [[], "x", { builder: { cli: "claude" } }, { home: { cli: "gemini" } }, { home: { cli: "claude", effort: "low" } },
+		{ home: { cli: "claude", model: "has space" } }, { home: { cli: "claude", other: 1 } }, { home: "claude" }]) {
+		writeFileSync(path, JSON.stringify({ ...now, defaults }));
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, JSON.stringify(defaults));
+	}
 });
