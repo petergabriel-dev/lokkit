@@ -105,6 +105,9 @@ export function App() {
 	// Each CLI's login in this window (M7 task 12).
 	const [logins, setLogins] = useState<Partial<Record<Cli, LoginView>>>({});
 	const loggingIn = useRef(new Set<Cli>());
+	// M9a: the agents signed in, as their own status commands said: what Home's PlanHandoff card offers.
+	const [connected, setConnected] = useState<readonly Cli[]>([]);
+	const connect = (cli: Cli, on: boolean) => setConnected((all) => (on ? (all.includes(cli) ? all : [...all, cli].sort()) : all.filter((c) => c !== cli)));
 	const [state, setState] = useState<ProjectStateView>(EMPTY_STATE);
 	const [threadsOpen, setThreadsOpen] = useState(true);
 	const [plansOpen, setPlansOpen] = useState(() => window.innerWidth >= WIDE);
@@ -247,6 +250,7 @@ export function App() {
 				models: reported.current.get(result.session.id), model: result.session.model, effort: result.session.effort,
 			}
 			: { status: "error", error: result.error, signedOut: result.signedOut });
+		if (!result.ok && result.signedOut) connect(cli, false);
 		return result;
 	}
 
@@ -300,6 +304,12 @@ export function App() {
 				result = await startSession(action.cli, action.mode, { from: id, ...(action.model !== undefined ? { model: action.model } : {}), ...(action.effort !== undefined ? { effort: action.effort } : {}) });
 				if (result?.ok) settleCards(id);
 				break;
+			case "plan-handoff":
+				// M9a: the card's selects always name the agent; Home stays live and focused.
+				if (session.mode !== "home" || action.cli === undefined) return;
+				result = await window.lokkit.planHandoff(id, action.cli, action.model, action.effort);
+				if (result.ok) settleCards(id);
+				break;
 		}
 		setProposalErrors((all) => {
 			const { [cardId]: _old, ...rest } = all[id] ?? {};
@@ -312,6 +322,7 @@ export function App() {
 
 	/** Signed in: the tabs that couldn't start for it start again, in place. */
 	function signedIn(cli: Cli) {
+		connect(cli, true);
 		setLogins(({ [cli]: _done, ...rest }) => rest);
 		for (const tab of current.current.sessions.filter((s) => s.cli === cli && s.signedOut && s.id === null && s.mode !== "build")) {
 			patch(tab.key, { status: "starting", error: undefined, signedOut: undefined });
@@ -778,6 +789,8 @@ export function App() {
 
 	useEffect(() => {
 		void window.lokkit.getProject().then(setProject);
+		// M9a: which agents are signed in, read once; Sign in… and a signed-out start update it.
+		for (const cli of ["claude", "codex"] as const) void window.lokkit.authStatus(cli).then((status) => connect(cli, status.signedIn), () => {});
 		const unsubscribe = [
 			window.lokkit.onMenuCommand((command) => commands.current(command)),
 			window.lokkit.onEvent((id, event) => events.current(id, event)),
@@ -876,7 +889,8 @@ export function App() {
 							onSend={(id, text) => void sendMessage(id, text)} onStop={(id) => window.lokkit.stop(id)}
 							onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
 							onSwitchToPlan={(key) => void switchToPlan(key)} onSwitchMenu={showSwitchMenu} onSetModel={(key, model, effort) => void setModel(key, model, effort)}
-							savedModels={state.models} proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal}
+							savedModels={state.models} connected={connected} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
+							proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal}
 							onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}
 							build={build} onStopBuild={(key) => void closeSession(key)} onReview={(id) => void loadReview(id)}
 							login={logins[session.cli]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}

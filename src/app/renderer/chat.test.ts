@@ -270,3 +270,60 @@ test("M8c: the Transcript draws a proposal row as a card, clickable only with ha
 	assert.doesNotMatch(render(Transcript, { rows: settleProposals({ rows, hidden: 0 }).rows, mode: "discuss", status: "idle", onAnswer: noop, cards }), /<button/);
 	assert.match(render(Transcript, { rows, mode: "discuss", status: "idle", onAnswer: noop, cards: { ...cards, errors: { p1: "Refused." } } }), /role="alert">Refused\.<\/p>/);
 });
+
+test("M9a T8: Home's PlanHandoff card: Agent, Model and Effort selects with Lokkit's labels, its prefill order, and its disabled, record, empty and error states", async () => {
+	const { ProposalCard, handoffPrefill } = await import("./Proposal.tsx");
+	const lists = { codex: [{ id: "gpt-b", label: "GPT B", efforts: ["low", "high"] }], claude: [{ id: "opus", label: "Opus", efforts: [] }] };
+	const handoff = (args: string) => `root = ProposalCard("Ready to <b>plan</b>", [PlanHandoff(${args})])`;
+	const base = { id: "p1", ui: handoff('"codex", "gpt-b", "high"'), summary: "Suggestion: Plan with Codex · GPT B · high. Ready", cli: "claude" as const, lists, connected: ["claude", "codex"] as const, onAction: noop, onDismiss: noop };
+	// The values chosen, leaving out the selects on their default ("Default model", "Default effort").
+	const selected = (html: string) => [...html.matchAll(/<option value="([^"]*)" selected="">/g)].map((m) => m[1]).filter(Boolean);
+
+	// Live: three labelled selects, then Plan, then Dismiss, in reading order; the reason is plain text.
+	const live = render(ProposalCard, { ...base, live: true, enabled: true });
+	assert.match(live, /<p class="chat-proposal-reason">Ready to &lt;b&gt;plan&lt;\/b&gt;<\/p>/);
+	const labels = [...live.matchAll(/<label class="picker-label" for="([^"]+)">(\w+)<\/label><select id="\1" class="picker-select"/g)].map((m) => m[2]);
+	assert.deepEqual(labels, ["Agent", "Model", "Effort"]);
+	assert.match(live, /<option value="claude">Claude Code<\/option><option value="codex" selected="">Codex<\/option>/);
+	assert.match(live, /<option value="">Default model<\/option><option value="gpt-b" selected="">GPT B<\/option>/);
+	assert.match(live, /<option value="">Default effort<\/option><option value="low">low<\/option><option value="high" selected="">high<\/option>/);
+	assert.match(live, /<\/div><\/div><button type="button" class="button button-small">Plan<\/button><button type="button" class="button button-small">Dismiss<\/button>/);
+	assert.doesNotMatch(live, /<b>|<script|dangerously/);
+
+	// Prefill: the card's own, else the planner default, else Home's own agent on its default model.
+	assert.deepEqual(selected(render(ProposalCard, { ...base, ui: handoff(""), live: true, enabled: true, plannerDefault: { cli: "codex", model: "gpt-b", effort: "low" } })), ["codex", "gpt-b", "low"]);
+	assert.deepEqual(selected(render(ProposalCard, { ...base, ui: handoff(""), live: true, enabled: true })), ["claude"]);
+	// Only the signed-in agents; a value the lists or sign-ins don't hold falls back to the next source.
+	const onlyClaude = render(ProposalCard, { ...base, live: true, enabled: true, connected: ["claude"] });
+	assert.doesNotMatch(onlyClaude, /value="codex"/);
+	assert.deepEqual(selected(onlyClaude), ["claude"]);
+	assert.deepEqual(handoffPrefill({ cli: "codex", model: "gpt-z" }, { cli: "claude", connected: ["claude", "codex"], lists, plannerDefault: { cli: "codex", model: "gpt-b", effort: "nope" } }), { cli: "codex", model: "gpt-b" });
+	assert.equal(handoffPrefill({}, { cli: "claude", connected: [], lists }), null);
+	// Effort is disabled on the default model, and on a model with no levels.
+	const opus = render(ProposalCard, { ...base, ui: handoff('"claude", "opus"'), live: true, enabled: true });
+	assert.match(opus, /for="([^"]+)">Effort<\/label><select id="\1" class="picker-select" disabled="">/);
+	const plain = render(ProposalCard, { ...base, ui: handoff('"codex"'), live: true, enabled: true });
+	assert.match(plain, /for="([^"]+)">Effort<\/label><select id="\1" class="picker-select" disabled="">/);
+	assert.match(plain, /<option value="" selected="">Default model<\/option>/);
+
+	// Working or waiting: every select and button disabled, tied to the line.
+	const busy = render(ProposalCard, { ...base, live: true, enabled: false });
+	const line = /<p class="chat-proposal-note" id="([^"]+)">Available when the agent finishes its turn\.<\/p>/.exec(busy);
+	assert.ok(line, busy);
+	assert.equal([...busy.matchAll(new RegExp(`<select id="[^"]+" class="picker-select" disabled="" aria-describedby="${line[1]}">`, "g"))].length, 3);
+	assert.equal([...busy.matchAll(new RegExp(`<button type="button" class="button button-small" disabled="" aria-describedby="${line[1]}">`, "g"))].length, 2);
+
+	// A record: one line from Lokkit's labels, leaving out a part not chosen; no controls.
+	const record = render(ProposalCard, { ...base, live: false, enabled: true });
+	assert.match(record, /<span class="chat-proposal-action">Plan with Codex · GPT B · high<\/span>/);
+	assert.doesNotMatch(record, /<select|<button/);
+	assert.match(render(ProposalCard, { ...base, ui: handoff('"codex"'), live: false, enabled: true }), /<span class="chat-proposal-action">Plan with Codex<\/span>/);
+
+	// No agent signed in: the line, and Plan disabled.
+	const none = render(ProposalCard, { ...base, live: true, enabled: true, connected: [] });
+	assert.match(none, /<span class="chat-proposal-note">Sign in to an agent to plan\.<\/span><button type="button" class="button button-small" disabled="">Plan<\/button>/);
+	assert.doesNotMatch(none, /<select/);
+
+	// The server's refusal under the card.
+	assert.match(render(ProposalCard, { ...base, live: true, enabled: true, error: "Home isn't running." }), /<p class="chat-proposal-error" role="alert">Home isn&#x27;t running\.<\/p><\/div>$/);
+});

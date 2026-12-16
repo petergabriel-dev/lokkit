@@ -417,7 +417,7 @@ test("M8c T8: a card's click is checked, then goes to the window's own handlers;
 		"result = await setModel(key, action.model, action.effort);", "result = await startSession(action.cli, action.mode, { from: id,",
 	]) assert.ok(app.includes(call), call);
 	// Each handler settles the session's cards only once the server said yes; Dismiss settles them locally, unlogged.
-	assert.equal(app.match(/if \(result\.ok\) settleCards\(id\);/g)?.length, 2, "switchToPlan and switchSession");
+	assert.equal(app.match(/if \(result\.ok\) settleCards\(id\);/g)?.length, 3, "switchToPlan, switchSession and (M9a) the Plan handoff");
 	assert.ok(app.includes("if (result?.ok) settleCards(id);"), "a card-started thread");
 	assert.ok(app.includes("patch(key, { model: result.session.model, effort: result.session.effort, notice: said, noticeAt: Date.now() });\n\t\t\tsettleCards(id);"));
 	assert.ok(app.includes("onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}"));
@@ -431,4 +431,25 @@ test("M8c T8: a card's click is checked, then goes to the window's own handlers;
 	const entry = read("./main.tsx");
 	assert.ok(entry.indexOf('import "./jitless.ts";') > 0 && entry.indexOf('import "./jitless.ts";') < entry.indexOf("import ", entry.indexOf('import "./jitless.ts";') + 1));
 	assert.match(read("./jitless.ts"), /z\.config\(\{ jitless: true \}\);/);
+});
+
+test("M9a T8: a PlanHandoff click is checked twice, sends the one handoff request for Home, settles its cards on success and leaves the refusal under the card", () => {
+	const proposal = read("./Proposal.tsx");
+	// The card reports its click through the same checked action as every other; App checks it again.
+	assert.ok(proposal.includes('void trigger("Plan", undefined, { type: ACTION, params });'));
+	assert.ok(app.includes('case "plan-handoff":'));
+	assert.ok(app.includes('if (session.mode !== "home" || action.cli === undefined) return;'));
+	assert.equal(app.match(/window\.lokkit\.planHandoff\(/g)?.length, 1, "one request");
+	assert.ok(app.includes("result = await window.lokkit.planHandoff(id, action.cli, action.model, action.effort);\n\t\t\t\tif (result.ok) settleCards(id);"));
+	// A refusal: the same per-card error the other actions use, shown under the card.
+	assert.ok(app.includes("return { ...all, [id]: result && !result.ok ? { ...rest, [cardId]: result.error } : rest };"));
+	// The selects offer the agents signed in, and the planner default from the project's state.
+	assert.ok(app.includes("connected={connected} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}"));
+	assert.ok(app.includes("window.lokkit.authStatus(cli).then((status) => connect(cli, status.signedIn)"));
+	assert.ok(app.includes("connect(cli, true);"), "a sign-in adds the agent");
+	assert.doesNotMatch(proposal, /window\.lokkit/, "the card sends nothing itself");
+	assert.doesNotMatch(proposal, /style=|style:|dangerouslySetInnerHTML/);
+	const css = [".chat-handoff-fields", ".chat-handoff-field"].map(rule).join("\n");
+	assert.doesNotMatch(css, /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i);
+	assert.match(rule(".chat-handoff-fields"), /flex-wrap: wrap;/);
 });

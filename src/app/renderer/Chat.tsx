@@ -45,6 +45,9 @@ export interface TranscriptProps {
 export interface ProposalProps {
 	cli: Cli;
 	lists: ModelLists;
+	/** M9a: the agents signed in, and the project's planner default, for a PlanHandoff's selects. */
+	connected?: readonly Cli[];
+	plannerDefault?: { cli: Cli; model?: string; effort?: string };
 	/** The server's refusal of a card's last click, by card id. */
 	errors?: Readonly<Record<string, string>>;
 	onAction(cardId: string, action: ProposalAction): Promise<void> | void;
@@ -130,7 +133,8 @@ function Row({ row, onAnswer, error, status, cards }: { row: ChatRow; onAnswer: 
 			return (
 				<div className="chat-row">
 					<ProposalCard id={row.id} ui={row.ui} summary={row.summary} live={!row.settled && cards !== undefined && status !== "ended" && status !== "error"}
-						enabled={status === "idle"} cli={cards?.cli ?? "claude"} lists={cards?.lists ?? {}} {...(cards?.errors?.[row.id] ? { error: cards.errors[row.id] } : {})}
+						enabled={status === "idle"} cli={cards?.cli ?? "claude"} lists={cards?.lists ?? {}} connected={cards?.connected ?? []}
+						{...(cards?.plannerDefault ? { plannerDefault: cards.plannerDefault } : {})} {...(cards?.errors?.[row.id] ? { error: cards.errors[row.id] } : {})}
 						onAction={(id, action) => cards?.onAction(id, action)} onDismiss={(id) => cards?.onDismiss(id)} />
 				</div>
 			);

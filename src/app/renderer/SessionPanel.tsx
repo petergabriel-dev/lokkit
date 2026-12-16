@@ -238,6 +238,9 @@ interface Props extends PlanChangeActions {
 	onSetModel?(key: string, model: string, effort: string | undefined): void;
 	/** M8c: both agents' saved model lists, for proposal cards' labels. */
 	savedModels?: ProjectStateView["models"];
+	/** M9a: the agents signed in, and the project's planner default, for Home's PlanHandoff card. */
+	connected?: readonly Cli[];
+	plannerDefault?: { cli: Cli; model?: string; effort?: string };
 	/** The server's refusal of a card's last click, by card id. */
 	proposalErrors?: Readonly<Record<string, string>>;
 	/** A click on a proposal card's action, already checked by proposalAction. Without it, cards are records. */
@@ -256,7 +259,7 @@ interface Props extends PlanChangeActions {
 
 export function SessionPanel({
 	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchToPlan, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
-	savedModels, proposalErrors, onProposal, onDismissProposal,
+	savedModels, connected, plannerDefault, proposalErrors, onProposal, onDismissProposal,
 	login, onSignIn, onCheckSignIn, ...planActions
 }: Props) {
 	const composer = useRef<HTMLTextAreaElement>(null);
@@ -348,6 +351,7 @@ export function SessionPanel({
 						onAnswer={(questionId, answers) => id && onAnswer(id, questionId, answers)}
 						cards={!build && onProposal && onDismissProposal ? {
 							cli: session.cli, lists: { ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) },
+							...(connected ? { connected } : {}), ...(plannerDefault ? { plannerDefault } : {}),
 							...(proposalErrors ? { errors: proposalErrors } : {}),
 							onAction: (cardId, action) => onProposal(session.key, cardId, action), onDismiss: (cardId) => onDismissProposal(session.key, cardId),
 						} : undefined} />

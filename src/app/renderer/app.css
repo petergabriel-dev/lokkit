@@ -1454,6 +1454,25 @@ body {
 	content: "· ";
 }
 
+/* M9a: PlanHandoff's Agent, Model and Effort, each label above its select; the three wrap as one group. */
+.chat-handoff-fields {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: var(--space-2);
+}
+
+.chat-handoff-field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+}
+
+/* With labels above the selects, the buttons sit on the selects' line. */
+.chat-proposal-actions:has(.chat-handoff-fields) {
+	align-items: flex-end;
+}
+
 .chat-proposal-note {
 	margin: 0;
 	font-size: var(--text-xs);
