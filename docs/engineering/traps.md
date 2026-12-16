@@ -731,3 +731,39 @@
 - **What goes wrong:** a probe that ran `codex exec` through `execFile` left stdin open, and every try hit the 240 s timeout (O8's first run, 0/3).
 - **What to do:** close the child's stdin (or redirect `< /dev/null`) and read the answer with `--output-last-message <file>`.
 - **Source:** `spike/openui/CHECKLIST.md`, O8; `spike/openui/o8.ts`.
+
+### State version 4 locks out M8b and M8c
+
+- **What goes wrong:** M9a writes `state.json` as version 4 the first time it saves a project. M8b and M8c refuse version 4 and stop writing that project's state, so a pinned M8c copy can't use a project the dev build has opened.
+- **What to do:** move the pinned copy forward with M9a before using both on the same projects; `npm start` shares the packaged app's data folder ([dev-workflow](dev-workflow.md)).
+- **Source:** `STATE_VERSION` in `src/app/main/store.ts`; [ADR-0028](decisions/ADR-0028-home-is-a-coordinator-conversation.md).
+
+### Home counts as the checkout's writer
+
+- **What goes wrong:** Home edits the project's checkout like Code, so anything that guards the checkout against Code must also guard it against Home. A check written as "is Code live?" lets a Home edit the files under a merge or a second writer.
+- **What to do:** use `Sessions.checkoutBusy` (Code live, or Home starting, working or waiting) for actions on the checkout and `#writerRefusal` for starts, resumes and switches; take `holdCheckout` with no `await` after the last check and release it in `finally`. Merge and docs setup are refused with "Home is working in this project and may be changing its files. Wait for it to finish, then merge." (or "…then set up the docs.").
+- **Source:** [ADR-0028](decisions/ADR-0028-home-is-a-coordinator-conversation.md); `src/app/main/sessions.ts`, `src/app/main/actions.ts` (`HOME_BUSY_MERGE`, `HOME_BUSY_DOCS`, `MERGE_HOLD`, `DOCS_HOLD`).
+
+### `proposals.ts` has its own start-mode list, which must not gain `home`
+
+- **What goes wrong:** `proposals.ts` keeps a local `START_MODES` (discuss, plan, code) for `NewThread`, separate from `policy.ts`'s, which since M9a includes `home`. Importing `policy.ts`'s list, or adding `home` to the local one, would let a card offer a new Home, which only a window may start.
+- **What to do:** leave the local list as it is; a new mode a card may start is a decision, not a refactor.
+- **Source:** `src/app/main/proposals.ts` (`START_MODES`, `NewThread`); [ADR-0026](decisions/ADR-0026-agents-propose-next-steps-as-cards-and-only-a-click-acts.md) (M9a amendment).
+
+### No call in `tools.ts` may look like a Build's `.start(`
+
+- **What goes wrong:** "invariant 1: builds.ts has no Electron, deletes nothing itself, and no MCP tool reaches start or discard" in `builds.test.ts` fails on any `.start(` call in `src/app/main/tools.ts` or `channel.ts`, whatever the object, so a sink method named `start` breaks it.
+- **What to do:** name the method for what it does. `start_plan`'s sink method is `PlanSink.handoff`, which calls `Sessions.planHandoff`.
+- **Source:** `src/app/main/builds.test.ts`; `src/app/main/tools.ts` (`PlanSink`).
+
+### `start_plan` is exempt from the tool-name check
+
+- **What goes wrong:** the "nineteen tools" test refuses any tool name matching `start`, among others, to keep tools that start or approve things out. `start_plan` matches.
+- **What to do:** keep the exemption to `start_plan` alone. It is tested separately: refused outside Home, and the only tool that starts a session ("M9a T6: no tool but start_plan starts a session, and it starts only Plan from its own Home").
+- **Source:** `src/app/main/tools.test.ts`.
+
+### A fresh start with a model is Home's only
+
+- **What goes wrong:** `parseStartRequest` accepts `model` and `effort` without `from` only for `mode: "home"`, so Home can start on its default. A Discuss, Plan or Code start with a model and no `from` is refused (`null`).
+- **What to do:** start other modes on the agent's default model and let the user pick one in the header, or start from another conversation with `from`. Changing this widens what a window may start and needs a policy test.
+- **Source:** `src/app/main/policy.ts` (`parseStartRequest`); `policy.test.ts` ("M9a T9: a fresh Home may start on a model and effort; no other fresh start names one").
