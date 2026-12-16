@@ -1,0 +1,81 @@
+---
+id: ADR-0029
+title: Home shows Lokkit-written rows for every planner and Build, from the window's own state
+status: Active
+date: 2026-12-16
+readWhen: touching Home's work rows (work.ts, Work.tsx, the Transcript's work prop, StartHome's Open work), the mirrored question card, the Approve Build card or ApproveBuild's Agent select, build:approve's cli, planner notifications, or menu:context
+---
+
+# ADR-0029: Home shows Lokkit-written rows for every planner and Build, from the window's own state
+
+## Decision
+
+- **Lokkit writes one live row in Home's transcript per planner (a Plan session) and per Build** (M9b, 2026-12-16), and one card per draft plan a planner asked to build that isn't a Build's revision. The window derives them from its own sessions, chats and project state (`src/app/renderer/work.ts`): no server request, no agent text read as an instruction. A row is placed after Home's last row when it first appears and updates in place; it moves to the bottom only when it turns to something that wants the user (needs you, plan change, a revision waiting, ready to review, paused, asking, replied, a new build request). A task done never moves it. Ended work (merged, discarded, a closed planner) stays where it is with its final state. The Start Home view lists the same open work.
+- **The rows are UI only.** They are never logged, never sent to Home's agent, and never wake it. Home's agent gets no new tool; the nineteen MCP tools are unchanged. A reload or a new Home lists only open work, after Home's first row.
+- **A planner's pending question is mirrored, not relayed.** Its row shows the question as the same `QuestionCard` its thread shows, and an answer there goes through the window's existing `session:answer` with the planner's own session id. A question is pending only while its session is `waiting` and the question row has no answer after the last user row; no driver says a question was withdrawn.
+- **Approve Build is offered in Home**, on the request's card, through one `ApproveBuild` control shared with the Plans pane. It has an Agent select (the signed-in agents plus the one requested, starting on the request) before the Build model and effort selects. `build:approve` may carry `cli`; the chosen agent replaces the planner's request in both reads of the preflight, its saved list checks the model, the native confirmation names it, and the Build records it. Without a chosen agent a request changed during the dialog is still refused as changed. Approving from Home leaves Home selected.
+- **Merge stays in the review.** No row has Merge, Discard, Resume or Approve revision; a Build row opens its thread, its review when ready, or the revision's plan.
+- **Planner questions and replies notify**, from the Plan session's own status in Lokkit (`waiting` → asks; a turn's end → replied), in Lokkit's words only ([ADR-0019](ADR-0019-notifications-from-lokkits-own-build-state.md)).
+- **Session → Switch to Plan is disabled outside a running Discuss session.** The page sends `menu:context { switchToPlan }`; main keeps it per window and applies the focused window's value to the shared menu. The server still decides every switch.
+
+## Why
+
+- The user asked to follow every worker from Home without opening each thread, to answer a planner where they already are, and to approve a requested Build there, while Merge keeps its review. Recorded in the M9 discussion and the approved M9b plan (`m9b-home-work`).
+- Deriving rows from state the window already has keeps one source of truth and needs no new request or event. One window serves one project, so its sessions are the project's live planners.
+- Not waking Home's agent keeps a coordinator turn from starting on every task tick, and keeps the agent from reading worker events as instructions (rule 10).
+- Answering through the planner's own path means the answer is the user's click in the planner's conversation, with no tool that answers for the user (rule 1).
+- An explicit agent in `build:approve` lets the user pick who builds after a planner's request, without letting a later `request_build` change a choice the user confirmed.
+- **Evidence (tests):**
+  - `work.test.ts`: "M9b T5: pending questions are unanswered question rows after the last user row, only while waiting; withdrawn and answered ones aren't"; "M9b T5: placeWork adds open work only, updates in place on a task tick, and moves a row only to a new attention"; "M9b T5: a planner moves on asking and on replied; a gone planner reads closed and stays; a gone approve item goes"; "M9b T5: a host change starts empty: a new Home lists only open work, after the row count it's given"; "M9b T5: NFR the same input returns the same object, and an unchanged item keeps its object"; "M9b T5: NFR under 5 ms for 10 planners of 2,000 rows and 3 Builds"; "M9b T5: work.ts imports no React and does no I/O".
+  - `chat.test.ts`: "M9b T7: no work row has a Merge, Discard, Resume or Approve revision control, and Work.tsx names none of those requests"; "M9b T7: a planner row: each state in words; asking mirrors the QuestionCard under From <label>; replied shows the preview as plain text"; "M9b T8: Home's transcript draws each work row after the row count it was placed at; other rows unchanged"; "M9b T8: the transcript follows a new or moved work row only while at the bottom, keys a row by its item, and announces once"; "M9b T8: SessionPanel draws work rows only in a Home session's transcript".
+  - `App.test.ts`: "M9b T8: Home's rows: answers reach the planner's own session, approve from Home keeps Home selected, Open review selects and loads"; "M9b T8: Start Home lists open work under an Open work heading; none, no heading"; "M9b T6: ApproveBuild's Agent select: signed-in agents plus the requested one, starting on the request; each state"; "M9b T6: approveChoice: a new agent resets the model to its default; the click sends the agent only once picked"; "M9b T4: Session → Switch to Plan is enabled only for a running Discuss session with an id; the page sends it when it changes".
+  - `policy.test.ts`: "M9b T2: parseBuildApprove takes the building agent, alone or before a model and effort, with exact keys"; "M9b T4: menu:context takes exactly { switchToPlan } as a boolean; main keeps it per window and enables only that item".
+  - `builds.test.ts`: "M9b T2: the preflight builds with the agent chosen beside Approve Build, checks its own list, and start records it".
+  - `actions.test.ts`: "M9b T2: Approve with an agent names it, checks its list and starts it; Cancel starts nothing; a request_build during the dialog can't change it"; "M9b T2: without an agent, a request_build for another agent while the dialog is open is refused as changed".
+  - `sessions.test.ts`, `notify.test.ts` and `api.test.ts`: the planner notifications (ADR-0019).
+
+## Rejected
+
+- **A relay to Home's agent with an answer tool.** It would wake the coordinator on every event, put worker events in its context as text it might act on, and give an agent a way to answer for the user.
+- **A Merge button in Home.** Merge stays after the review (rule 4); Home's Build row opens the review instead.
+- **Logging the rows in Home's conversation.** They are a view of live state, not history: a logged row would go stale, and a resumed Home would read it as the agent's past.
+- **A pinned strip above Home's transcript.** The user chose rows in the transcript's flow that move only when they want attention.
+- **A row per event.** One live row per worker, updated in place, keeps the transcript readable; a task tick never adds or moves anything.
+
+## Amends
+
+- [ADR-0019](ADR-0019-notifications-from-lokkits-own-build-state.md): a Plan session's own status also notifies.
+- [ADR-0028](ADR-0028-home-is-a-coordinator-conversation.md): Home also shows the workers' rows.
+
+## Affects
+
+Docs:
+
+- `docs/engineering/architecture.md`, `conventions.md`, `traps.md`
+- `docs/design/README.md`, `docs/design/components/Chat.md` (WorkRow, ApproveBuildCard), `PlansPane.md` (the Agent select), `SessionPanel.md` (Home's work rows, StartHome's open work)
+
+Code:
+
+- `src/app/renderer/work.ts`, `src/app/renderer/Work.tsx`
+- `src/app/renderer/App.tsx` (the placement, `approveBuild`'s `select`, `openThread`, `openReview`, `menuSwitchToPlan`), `Chat.tsx` (`Transcript`'s `work`), `SessionPanel.tsx` (`StartHome`'s `work`), `PlansPane.tsx` (`ApproveBuild`, `approveChoice`), `labels.ts` (`BUILD_STATE_WORDS`), `app.css`
+- `src/app/main/policy.ts` (`parseBuildApprove`'s `cli`, `parseMenuContext`), `builds.ts` (`BuildChoice.cli`), `actions.ts` (`approve`)
+- `src/app/main/sessions.ts` (`SessionEvents.planner`), `notify.ts` (`plannerBody`), `api.ts`
+- `src/app/main/main.ts` (`menu:context`, `applyMenuContext`), `src/app/preload/preload.ts` (`approveBuild`'s choice, `setMenuContext`)
+
+## Consequences
+
+- Good: Home follows every worker without a request, a tool or an agent turn, and the rows can't reach an agent.
+- Good: rules 1 and 4 hold: an answer is the user's click in the planner's own path, Approve Build is the same confirmed action, and Merge is only after the review.
+- Bad/risk: the rows exist only in the window. A reload loses where they sat and lists open work afresh, and nothing in Home's log says what happened.
+- Bad/risk: no driver says a question was withdrawn, so the mirror follows the planner's status alone: it shows while the planner is `waiting`, and an answer the agent no longer takes is refused under the card.
+
+## Read when
+
+- touching `work.ts`, `Work.tsx`, the Transcript's `work`, or StartHome's open work
+- touching the mirrored question card or how an answer reaches a session
+- touching ApproveBuild, its Agent select, or `build:approve`'s `cli`
+- touching planner notifications or `menu:context`
+
+## Supersedes
+
+- (none)
