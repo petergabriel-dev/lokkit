@@ -294,7 +294,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M8c — Proposal cards (stage 1 of the coordinator)
 
-- **State: built and live-checked; not merged.** Waiting for your review. Branch `m8c-proposal-cards`, built from Claude Code with Pi's Build lease, plan `m8c-proposal-cards` (13 tasks after step 0, M8b's merge). Not pushed.
+- **State: built, live-checked and merged into `main` on 2026-12-16, after your review,** as a fast-forward `f0005f9..c09bf86` (13 commits). Not pushed. Branch `m8c-proposal-cards`, built from Claude Code with Pi's Build lease, plan `m8c-proposal-cards` (13 tasks after step 0, M8b's merge).
 - **Built:**
   - Agents in Discuss, Plan and Code suggest the next step as a card in the chat, through the relay's eighteenth tool, `propose`: another agent, a model and effort, Plan, Code, or a new conversation started from this one's record. Only your click acts, through the window's own requests ([ADR-0026][adr26]).
   - Cards are written in OpenUI Lang with Lokkit's own components, checked in the server, and drawn by OpenUI's React renderer. OpenUI's telemetry is off in every process Lokkit starts ([ADR-0027][adr27]).
