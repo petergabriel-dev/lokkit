@@ -69,7 +69,8 @@ export function buildState(build: BuildProgress, running: boolean): BuildState {
 	return running ? "" : "paused";
 }
 
-const ACTIVE_WORDS: Record<BuildState, string> = {
+/** A Build's state in words, as the Plans pane and Home's Build rows say it (M9b). */
+export const BUILD_STATE_WORDS: Readonly<Record<BuildState, string>> = {
 	"": "Building", paused: "Paused", "needs you": "Needs you", "plan change": "Plan change", "ready to review": "Ready to review",
 	merged: "Merged", discarded: "Discarded",
 };
@@ -87,7 +88,7 @@ export function planStatus(
 ): string {
 	if (plan.status === "draft" && revision) return "Revision for a Build · waiting for your approval";
 	if (plan.status === "draft" && plan.buildRequest) return `Build requested · ${CLI_LABELS[plan.buildRequest.cli]}`;
-	if (plan.status === "active" && build) return `${ACTIVE_WORDS[buildState(build, build.live ?? false)]} · ${build.done}/${build.total}`;
+	if (plan.status === "active" && build) return `${BUILD_STATE_WORDS[buildState(build, build.live ?? false)]} · ${build.done}/${build.total}`;
 	if (plan.status === "completed" && build?.mergedAt) return `Built · merged ${when(build.mergedAt, format)}`;
 	return { draft: "Draft", active: "Active", completed: "Completed", cleared: "Cleared" }[plan.status];
 }

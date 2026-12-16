@@ -107,7 +107,8 @@ test("M9b T5: one approve item per draft plan with a build request that isn't a 
 		plan("p-built", { status: "active", buildRequest: { cli: "claude", at: "t3" } }),
 	]));
 	const approves = items.filter((i) => i.kind === "approve");
-	assert.deepEqual(approves, [{ kind: "approve", key: "approve:p-ask", plan: "p-ask", title: "Plan p-ask", request: { cli: "claude", at: "t1", model: "opus" }, attention: "request:t1" }]);
+	const ask = plan("p-ask", { status: "draft", buildRequest: { cli: "claude", at: "t1", model: "opus" } });
+	assert.deepEqual(approves, [{ kind: "approve", key: "approve:p-ask", plan: "p-ask", title: "Plan p-ask", request: { cli: "claude", at: "t1", model: "opus" }, record: ask, attention: "request:t1" }]);
 });
 
 test("M9b T5: NFR the same input returns the same object, and an unchanged item keeps its object", () => {
@@ -222,7 +223,7 @@ test("M9b T5: a host change starts empty: a new Home lists only open work, after
 
 test("M9b T5: interleave puts each work row after its row count, in placement order; rows placed before the hidden cut come first", () => {
 	const rows = [user("u1"), agent("a1", "x"), user("u2"), agent("a2", "y")];
-	const work = (key: string, n: number): PlacedWork => ({ item: { kind: "approve", key, plan: key, title: key, request: { cli: "codex", at: "t" }, attention: "" }, at: n });
+	const work = (key: string, n: number): PlacedWork => ({ item: { kind: "approve", key, plan: key, title: key, request: { cli: "codex", at: "t" }, record: plan(key), attention: "" }, at: n });
 	const keys = (entries: ReturnType<typeof interleave>) => entries.map((e) => (e.kind === "row" ? e.row.id : `[${e.item.key}]`));
 	assert.deepEqual(keys(interleave(rows, 0, [work("w2", 2), work("w0", 0), work("w4", 4), work("w2b", 2)])), ["[w0]", "u1", "a1", "[w2]", "[w2b]", "u2", "a2", "[w4]"]);
 	// 10 rows hidden: a row placed at 3 was before the cut, and one at 12 is after the 2nd kept row.

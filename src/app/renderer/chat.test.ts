@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { render } from "./render.ts";
 import type { ChatEvent } from "../main/policy.ts";
@@ -326,4 +327,83 @@ test("M9a T8: Home's PlanHandoff card: Agent, Model and Effort selects with Lokk
 
 	// The server's refusal under the card.
 	assert.match(render(ProposalCard, { ...base, live: true, enabled: true, error: "Home isn't running." }), /<p class="chat-proposal-error" role="alert">Home isn&#x27;t running\.<\/p><\/div>$/);
+});
+
+// ── M9b T7: Home's work rows ──
+
+const work = await import("./Work.tsx");
+const plainPlan = { id: "p-0123456789ab", thread: "t1", title: "Add the <cap>", status: "draft" as const, sha256: "a".repeat(64), bytes: 10, taskCount: 3, createdAt: "2026-12-16T00:00:00.000Z" };
+const rowProps = {
+	connected: ["claude", "codex"] as const, onOpenThread: noop, onOpenReview: noop, onOpenPlan: noop, onAnswer: noop, onApprove: noop,
+};
+const buildRow = (extra: object = {}) => ({ kind: "build" as const, key: "build:b1", build: "b1", thread: "th1", title: "Add the <cap>", state: "" as const, done: 2, total: 7, attention: "", ...extra });
+const plannerRow = (extra: object = {}) => ({ kind: "planner" as const, key: "planner:k", session: "s1", saved: true, label: "Shape **the** cap", state: "planning" as const, questions: [], attention: "", ...extra });
+const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
+
+test("M9b T7: a Build row: its chip, title and state in buildState's words, Open thread always, Open review when ready, Open plan when a revision waits", () => {
+	const building = render(work.WorkRow, { ...rowProps, item: buildRow() });
+	assert.match(building, /^<div class="chat-row"><div class="work-card" data-mode="build" role="group" aria-label="Build: Add the &lt;cap&gt;, Building · 2\/7"><div class="work-line"><span class="mode-word">Build<\/span><span class="work-title">Add the &lt;cap&gt;<\/span><span class="work-state">Building · 2\/7<\/span>/);
+	assert.deepEqual(buttons(building), ["Open thread"]);
+	const words = { paused: "Paused", "needs you": "Needs you", "plan change": "Plan change", "ready to review": "Ready to review", merged: "Merged", discarded: "Discarded" };
+	for (const [state, text] of Object.entries(words)) assert.match(render(work.WorkRow, { ...rowProps, item: buildRow({ state }) }), new RegExp(`<span class="work-state">${text} · 2/7</span>`), state);
+	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: buildRow({ state: "ready to review", done: 7 }) })), ["Open thread", "Open review"]);
+	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: buildRow({ state: "plan change", revision: "p-1" }) })), ["Open thread", "Open plan"]);
+});
+
+test("M9b T7: a planner row: each state in words; asking mirrors the QuestionCard under From <label>; replied shows the preview as plain text", () => {
+	const words = { planning: "Planning…", asking: "Asking you", replied: "Replied", idle: "Idle", ended: "Ended", closed: "Closed" };
+	for (const [state, text] of Object.entries(words)) {
+		const html = render(work.WorkRow, { ...rowProps, item: plannerRow({ state }) });
+		assert.match(html, new RegExp(`role="group" aria-label="Planner: Shape \\*\\*the\\*\\* cap, ${text}"`), state);
+		assert.match(html, /<span class="mode-word">Plan<\/span><span class="work-title">Shape \*\*the\*\* cap<\/span>/, "the label as text, never Markdown");
+	}
+	const q = { kind: "question" as const, id: "q1", questions: [{ question: "Which <b>cap</b>?", header: "Cap", options: [{ label: "Three", description: "" }], multiSelect: false }] };
+	const asking = render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "asking", questions: [q] }), questionErrors: { q1: "Lokkit couldn't send your answer: the agent isn't waiting for it." } });
+	assert.match(asking, /<div class="work-body"><p class="work-from">From Shape \*\*the\*\* cap<\/p><div class="chat-question">/);
+	assert.match(asking, /Which &lt;b&gt;cap&lt;\/b&gt;\?/);
+	// The same QuestionCard (its radio group's name comes from useId, so it's left out of the comparison).
+	const unnamed = (html: string) => html.replace(/ name="[^"]*"/g, "");
+	assert.ok(unnamed(asking).includes(unnamed(render(QuestionCard, { id: "q1", questions: q.questions, onAnswer: noop, error: "Lokkit couldn't send your answer: the agent isn't waiting for it." }))), "the same QuestionCard, with its error as an alert");
+	assert.match(asking, /role="alert">Lokkit couldn&#x27;t send your answer/);
+	const replied = render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "replied", preview: "Saved **the** plan.\n<a href=x>link</a>…" }) });
+	assert.match(replied, /<p class="work-preview">Saved \*\*the\*\* plan\.\n&lt;a href=x&gt;link&lt;\/a&gt;…<\/p>/);
+	assert.doesNotMatch(replied, /<a |<strong>/);
+	// Open thread: not while starting (no thread yet), nor for a closed planner never saved.
+	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: plannerRow() })), ["Open thread"]);
+	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: plannerRow({ session: null }) })), []);
+	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "closed", saved: false }) })), []);
+	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "closed", saved: true }) })), ["Open thread"]);
+});
+
+test("M9b T7: the Approve Build card: Build requested, the title, its tasks, Read plan, then ApproveBuild on the requested agent", () => {
+	const record = { ...plainPlan, buildRequest: { cli: "codex" as const, at: "t", model: "gpt-b" } };
+	const item = { kind: "approve" as const, key: "approve:p", plan: record.id, title: record.title, request: record.buildRequest, record, attention: "request:t" };
+	const models = { codex: [{ id: "gpt-b", label: "GPT B", efforts: [] }] };
+	const card = render(work.WorkRow, { ...rowProps, item, models });
+	assert.match(card, /<div class="work-card" data-mode="build" role="group" aria-label="Build requested: Add the &lt;cap&gt;"><div class="work-line"><span class="work-label">Build requested<\/span><span class="work-title">Add the &lt;cap&gt;<\/span><span class="work-state">3 tasks<\/span><span class="work-actions"><button type="button" class="button button-small">Read plan<\/button><\/span><\/div><div class="work-body"><div class="plan-choice">/);
+	assert.match(card, /<option value="codex" selected="">Codex<\/option>/);
+	assert.match(card, /<option value="gpt-b" selected="">GPT B<\/option>/);
+	assert.deepEqual(buttons(card), ["Read plan", "Approve Build"], "Read plan, then the selects, then Approve Build: reading order");
+	assert.match(render(work.WorkRow, { ...rowProps, item: { ...item, record: { ...record, taskCount: 1 } } }), /<span class="work-state">1 task<\/span>/);
+	// Loading, capped and refused, as ApproveBuild.
+	assert.match(render(work.WorkRow, { ...rowProps, item, approving: record.id }), /aria-busy="true">Starting…<\/button>/);
+	assert.match(render(work.WorkRow, { ...rowProps, item, buildCap: "Three Builds are open." }), /class="muted plan-cap">Three Builds are open\.<\/p>/);
+	assert.match(render(work.WorkRow, { ...rowProps, item, approveError: "Canceled?" }), /<p class="error" role="alert">Canceled\?<\/p>/);
+});
+
+test("M9b T7: no work row has a Merge, Discard, Resume or Approve revision control, and Work.tsx names none of those requests", () => {
+	const items = [
+		...["", "paused", "needs you", "plan change", "ready to review", "merged", "discarded"].map((state) => buildRow({ state, revision: "p-1" })),
+		...["planning", "asking", "replied", "idle", "ended", "closed"].map((state) => plannerRow({ state })),
+		{ kind: "approve" as const, key: "approve:p", plan: plainPlan.id, title: "T", request: { cli: "codex" as const, at: "t" }, record: { ...plainPlan, buildRequest: { cli: "codex" as const, at: "t" } }, attention: "" },
+	];
+	for (const item of items) {
+		const html = render(work.WorkRow, { ...rowProps, item } as never);
+		for (const label of buttons(html)) assert.ok(["Open thread", "Open review", "Open plan", "Read plan", "Approve Build"].includes(label!), `${item.key}: ${label}`);
+		// "Merged" and "Discarded" are states in words; no control says Merge, Discard, Resume or Approve revision.
+		assert.doesNotMatch(html, />(Merge|Discard|Resume)…?<|Approve revision/, item.key);
+	}
+	const source = readFileSync(new URL("./Work.tsx", import.meta.url), "utf8").replace(/^\s*\/\/.*$/gm, "");
+	assert.doesNotMatch(source, /mergeBuild|discardBuild|resumeBuild|approveRevision|build:merge|build:discard|build:resume|build:approve-revision|window\.lokkit/);
+	assert.doesNotMatch(source, /dangerouslySetInnerHTML|style=/);
 });

@@ -38,7 +38,12 @@ export type WorkItem =
 		preview?: string;
 		attention: string;
 	}
-	| { kind: "approve"; key: string; plan: string; title: string; request: NonNullable<PlanRecord["buildRequest"]>; attention: string };
+	| {
+		kind: "approve"; key: string; plan: string; title: string; request: NonNullable<PlanRecord["buildRequest"]>;
+		/** The plan itself, for ApproveBuild: its tasks and the planner's suggestion. */
+		record: PlanRecord;
+		attention: string;
+	};
 
 /** A work row's place in Home's transcript: after `at` of its rows (hidden ones counted). */
 export interface PlacedWork {
@@ -147,7 +152,7 @@ export function workItems(
 		...sessions.filter((s) => s.mode === "plan").map((s) => plannerItem(s, s.id === null ? undefined : chats[s.id], state.threads)),
 		...state.plans
 			.filter((p) => p.status === "draft" && p.buildRequest && !revisionOf(state.builds, p))
-			.map((p): WorkItem => ({ kind: "approve", key: `approve:${p.id}`, plan: p.id, title: p.title, request: p.buildRequest!, attention: `request:${p.buildRequest!.at}` })),
+			.map((p): WorkItem => ({ kind: "approve", key: `approve:${p.id}`, plan: p.id, title: p.title, request: p.buildRequest!, record: p, attention: `request:${p.buildRequest!.at}` })),
 	];
 	const before = new Map(previous.map((i) => [i.key, i]));
 	const items = fresh.map((item) => {

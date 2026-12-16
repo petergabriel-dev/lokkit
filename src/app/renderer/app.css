@@ -1475,6 +1475,93 @@ body {
 	display: block;
 }
 
+/* M9b: Home's work rows (Chat.md "WorkRow", "ApproveBuildCard"): Lokkit's own rows in the transcript,
+   framed, with the mode chip in Plan's or Build's colours. One line at least a row high: the chip, the
+   title (it shrinks to 12ch, with an ellipsis), the state, then the buttons, which wrap to a second line
+   before the title gets any narrower. A question, a preview or Approve Build sits under the line. */
+.work-card {
+	--mode-color: var(--color-mode-plan);
+	--mode-tint: var(--color-mode-plan-tint);
+	max-width: 88ch;
+	padding: var(--space-2) var(--space-3);
+	font-family: var(--font-ui);
+	color: var(--color-text);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-2);
+}
+
+.work-card[data-mode="build"] {
+	--mode-color: var(--color-mode-build);
+	--mode-tint: var(--color-mode-build-tint);
+}
+
+.work-line {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1) var(--space-2);
+	min-height: var(--size-row);
+	font-size: var(--text-sm);
+}
+
+.work-line .mode-word,
+.work-state {
+	flex: none;
+}
+
+.work-title {
+	flex: 1 1 12ch;
+	min-width: 12ch;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.work-state {
+	color: var(--color-text-muted);
+}
+
+.work-actions {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	margin-left: auto;
+}
+
+/* "Build requested": chip-sized, as a question's header. */
+.work-label {
+	flex: none;
+	padding: 0 var(--space-2);
+	font-size: var(--text-xs);
+	color: var(--color-text-muted);
+	border: 1px solid var(--color-control-border);
+	border-radius: var(--radius-2);
+}
+
+.work-body {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--space-2);
+	margin-top: var(--space-2);
+}
+
+.work-from {
+	margin: 0;
+	font-size: var(--text-xs);
+	color: var(--color-text-muted);
+}
+
+.work-preview {
+	margin: var(--space-2) 0 0;
+	font-size: var(--text-sm);
+	color: var(--color-text-muted);
+	white-space: pre-line;
+	overflow-wrap: break-word;
+}
+
 /* M8c: a proposal card (docs/design/components/Chat.md#proposalcard-m8c). OpenUI's two wrapper divs
    set their own inline position and opacity (accepted 2026-12-16); nothing here relies on them. */
 .chat-proposal {
