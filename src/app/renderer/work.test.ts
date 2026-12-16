@@ -1,0 +1,269 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import type { BuildView, ChatRow, ProjectStateView } from "../main/policy.ts";
+import type { PlanRecord } from "../main/store.ts";
+import { chatFrom, EMPTY_CHAT, type ChatState } from "./chat.ts";
+import type { SessionView } from "./SessionPanel.tsx";
+import { interleave, NO_WORK, pendingQuestions, placeWork, replyPreview, workItems, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
+
+const chat = (...rows: ChatRow[]): ChatState => ({ rows, hidden: 0 });
+const user = (id: string): ChatRow => ({ kind: "user", id, text: id });
+const agent = (id: string, text: string): ChatRow => ({ kind: "agent", id, text });
+const question = (id: string, answers?: Record<string, string>): ChatRow => ({ kind: "question", id, questions: [{ question: "Which?", header: "Pick", options: [{ label: "A", description: "" }], multiSelect: false }], ...(answers ? { answers } : {}) }) as ChatRow;
+
+const planner = (key: string, status: SessionView["status"], id: string | null = key): SessionView => ({ key, id, cli: "codex", mode: "plan", status });
+const plan = (id: string, extra: Partial<PlanRecord> = {}): PlanRecord => ({ id, thread: "t", title: `Plan ${id}`, status: "active", sha256: "x", bytes: 1, taskCount: 3, createdAt: "2026-12-16T00:00:00.000Z", ...extra });
+const build = (id: string, extra: Partial<BuildView> = {}): BuildView => ({
+	id, plan: `p-${id}`, thread: `th-${id}`, cli: "claude", status: "active", baseBranch: "main", branch: `b-${id}`, done: 0, total: 3, ticks: [], ready: false, live: true, ...extra,
+});
+const project = (builds: BuildView[] = [], plans: PlanRecord[] = [], threads: ProjectStateView["threads"] = []) =>
+	({ builds, plans: [...builds.map((b) => plan(b.plan)), ...plans], threads });
+
+const only = (items: readonly WorkItem[], key: string) => {
+	const item = items.find((i) => i.key === key);
+	assert.ok(item, `no ${key} in ${items.map((i) => i.key).join(", ")}`);
+	return item;
+};
+
+test("M9b T5: pending questions are unanswered question rows after the last user row, only while waiting; withdrawn and answered ones aren't", () => {
+	const rows = chat(question("old"), user("u1"), agent("a1", "Let me ask."), question("q1"), question("q2", { Pick: "A" }));
+	assert.deepEqual(pendingQuestions(rows, "waiting").map((q) => q.id), ["q1"], "q2 is answered, old is before the last user row");
+	for (const status of ["working", "idle", "exited", "starting"] as const) assert.deepEqual(pendingQuestions(rows, status), [], `${status}: withdrawn or settled`);
+	assert.deepEqual(pendingQuestions(undefined, "waiting"), []);
+	assert.deepEqual(pendingQuestions(chat(question("q"), user("u")), "waiting"), [], "a question before the user's next message is over");
+});
+
+test("M9b T5: a reply's preview is the last agent row after the last user row: 3 lines, at most 240 characters, with … when cut", () => {
+	assert.deepEqual(replyPreview(chat(user("u"), agent("a1", "first"), agent("a2", "one\ntwo"))), { id: "a2", text: "one\ntwo" });
+	assert.deepEqual(replyPreview(chat(user("u"), agent("a", "1\n2\n3\n4\n5"))), { id: "a", text: "1\n2\n3…" });
+	const long = replyPreview(chat(user("u"), agent("a", "x".repeat(500))))!;
+	assert.equal(Array.from(long.text).length, 240);
+	assert.ok(long.text.endsWith("…"));
+	assert.deepEqual(replyPreview(chat(user("u"), agent("a", "y".repeat(240)))), { id: "a", text: "y".repeat(240) }, "240 stays whole");
+	assert.equal(replyPreview(chat(agent("a", "before"), user("u"))), undefined, "no reply to the last message yet");
+	assert.equal(replyPreview(chat(user("u"), agent("a", "  \n "))), undefined);
+	assert.equal(replyPreview(undefined), undefined);
+});
+
+test("M9b T5: a Build's item has buildState's state, its tasks, its plan's title, a waiting revision, and attention only when it wants the user", () => {
+	const items = workItems([], {}, project(
+		[
+			build("run", { done: 1 }),
+			build("off", { live: false }),
+			build("need", { needsUser: { reason: "r", at: "t1" } }),
+			build("ready", { ready: true, done: 3 }),
+			build("chg", { planChange: { reason: "r", at: "t2", delivered: true } }),
+			build("rev", { planChange: { reason: "r", at: "t3", delivered: true, revision: "p-revdraft" } }),
+			build("done", { status: "merged", done: 3 }),
+		],
+		[plan("p-revdraft", { status: "draft", buildRequest: { cli: "codex", at: "t9" } })],
+	));
+	const b = (id: string) => only(items, `build:${id}`) as Extract<WorkItem, { kind: "build" }>;
+	assert.deepEqual([b("run").state, b("run").done, b("run").total, b("run").title, b("run").attention, b("run").thread], ["", 1, 3, "Plan p-run", "", "th-run"]);
+	assert.deepEqual([b("off").state, b("off").attention], ["paused", "paused"]);
+	assert.deepEqual([b("need").state, b("need").attention], ["needs you", "needs:t1"]);
+	assert.deepEqual([b("ready").state, b("ready").attention], ["ready to review", "ready to review"]);
+	assert.deepEqual([b("chg").state, b("chg").attention, b("chg").revision], ["plan change", "change:t2:", undefined]);
+	assert.deepEqual([b("rev").state, b("rev").attention, b("rev").revision], ["plan change", "change:t3:p-revdraft", "p-revdraft"]);
+	assert.deepEqual([b("done").state, b("done").attention], ["merged", ""]);
+	// A Build's revision is never an approve item: it's approved in the Plans pane.
+	assert.equal(items.some((i) => i.kind === "approve"), false);
+});
+
+test("M9b T5: a planner's states: planning, asking with its questions, replied with a preview, idle, ended", () => {
+	const chats = {
+		work: chat(user("u")),
+		ask: chat(user("u"), question("q1")),
+		withdrawn: chat(user("u"), question("q1")),
+		replied: chat(user("u"), agent("a", "Here's the plan.")),
+		fresh: EMPTY_CHAT,
+		gone: chat(user("u"), agent("a", "bye")),
+	};
+	const sessions = [
+		planner("start", "starting", null), planner("work", "working"), planner("ask", "waiting"), planner("withdrawn", "working"),
+		planner("replied", "idle"), planner("fresh", "idle"), planner("gone", "exited"), planner("err", "error"),
+		{ ...planner("discuss", "idle"), mode: "discuss" as const },
+	];
+	const threads = [{ id: "replied", cli: "codex" as const, mode: "plan" as const, title: "Shape the cap", createdAt: "x", lastActiveAt: "2026-12-16T00:00:00.000Z" }];
+	const items = workItems(sessions, chats, project([], [], threads));
+	const p = (key: string) => only(items, `planner:${key}`) as Extract<WorkItem, { kind: "planner" }>;
+	assert.equal(items.some((i) => i.key === "planner:discuss"), false, "only Plan sessions");
+	assert.deepEqual([p("start").state, p("start").session, p("start").label], ["planning", null, "Codex · Plan"]);
+	assert.deepEqual([p("work").state, p("work").attention], ["planning", ""]);
+	assert.deepEqual([p("ask").state, p("ask").questions.map((q) => q.id), p("ask").attention], ["asking", ["q1"], "ask:q1"]);
+	assert.deepEqual([p("withdrawn").state, p("withdrawn").questions], ["planning", []]);
+	assert.deepEqual([p("replied").state, p("replied").preview, p("replied").attention, p("replied").label, p("replied").saved], ["replied", "Here's the plan.", "reply:a", "Shape the cap", true]);
+	assert.deepEqual([p("fresh").state, p("fresh").attention, p("fresh").saved], ["idle", "", false]);
+	assert.deepEqual([p("gone").state, p("gone").attention, "preview" in p("gone")], ["ended", "", false]);
+	assert.equal(p("err").state, "ended");
+});
+
+test("M9b T5: one approve item per draft plan with a build request that isn't a Build's revision", () => {
+	const items = workItems([], {}, project([build("x", { planChange: { reason: "r", at: "t", delivered: true, revision: "p-rev" } })], [
+		plan("p-ask", { status: "draft", buildRequest: { cli: "claude", at: "t1", model: "opus" } }),
+		plan("p-rev", { status: "draft", buildRequest: { cli: "claude", at: "t2" } }),
+		plan("p-plain", { status: "draft" }),
+		plan("p-built", { status: "active", buildRequest: { cli: "claude", at: "t3" } }),
+	]));
+	const approves = items.filter((i) => i.kind === "approve");
+	assert.deepEqual(approves, [{ kind: "approve", key: "approve:p-ask", plan: "p-ask", title: "Plan p-ask", request: { cli: "claude", at: "t1", model: "opus" }, attention: "request:t1" }]);
+});
+
+test("M9b T5: NFR the same input returns the same object, and an unchanged item keeps its object", () => {
+	const chats = { a: chat(user("u"), agent("r", "done")), b: chat(user("u")) };
+	const sessions = [planner("a", "idle"), planner("b", "working")];
+	const state = project([build("x")]);
+	const first = workItems(sessions, chats, state);
+	assert.equal(workItems(sessions, chats, state, first), first);
+	assert.equal(workItems([...sessions], { ...chats }, { ...state, builds: [...state.builds] }, first), first, "equal values, new containers");
+	const next = workItems([planner("a", "idle"), planner("b", "waiting")], { ...chats, b: chat(user("u"), question("q")) }, state, first);
+	assert.notEqual(next, first);
+	assert.equal(only(next, "planner:a"), only(first, "planner:a"));
+	assert.equal(only(next, "build:x"), only(first, "build:x"));
+	assert.notEqual(only(next, "planner:b"), only(first, "planner:b"));
+	let placed = placeWork(NO_WORK, "home", first, 1);
+	assert.equal(placeWork(placed, "home", first, 9), placed, "nothing changed: the same placement");
+	placed = placeWork(placed, "home", next, 4);
+	assert.equal(placeWork(placed, "home", next, 4), placed);
+});
+
+const at = (placement: WorkPlacement) => placement.placed.map((p) => `${p.item.key}@${p.at}`);
+
+test("M9b T5: placeWork adds open work only, updates in place on a task tick, and moves a row only to a new attention", () => {
+	const state = (b: BuildView, ...more: BuildView[]) => project([b, ...more]);
+	let items = workItems([], {}, state(build("x"), build("old", { status: "merged" }), build("gone", { status: "discarded" })));
+	let placed = placeWork(NO_WORK, "home", items, 1);
+	assert.deepEqual(at(placed), ["build:x@1"], "merged and discarded Builds aren't added");
+
+	// A task tick updates in place.
+	items = workItems([], {}, state(build("x", { done: 1 })), items);
+	placed = placeWork(placed, "home", items, 5);
+	assert.deepEqual(at(placed), ["build:x@1"]);
+	assert.equal((placed.placed[0]!.item as Extract<WorkItem, { kind: "build" }>).done, 1);
+
+	// Each state that wants the user moves it to the bottom; going back to building doesn't.
+	const moves: [Partial<BuildView>, number][] = [
+		[{ needsUser: { reason: "r", at: "n1" } }, 7],
+		[{ needsUser: { reason: "r", at: "n1" }, done: 2 }, 8],
+		[{ done: 2 }, 9],
+		[{ planChange: { reason: "r", at: "c1", delivered: false } }, 10],
+		[{ planChange: { reason: "r", at: "c1", delivered: true, revision: "p-rev" } }, 11],
+		[{ ready: true, done: 3 }, 12],
+		[{ live: false, done: 2 }, 13],
+		[{ live: true, done: 2 }, 14],
+	];
+	const expected = [7, 7, 7, 10, 11, 12, 13, 13];
+	moves.forEach(([extra, count], i) => {
+		const plans = extra.planChange?.revision ? [plan("p-rev", { status: "draft" })] : [];
+		items = workItems([], {}, project([build("x", extra)], plans), items);
+		placed = placeWork(placed, "home", items, count);
+		assert.deepEqual(at(placed), [`build:x@${expected[i]}`], JSON.stringify(extra));
+	});
+
+	// Merged: it stays where it is with its final state.
+	items = workItems([], {}, state(build("x", { status: "merged", done: 3 })), items);
+	placed = placeWork(placed, "home", items, 20);
+	assert.deepEqual(at(placed), ["build:x@13"]);
+	assert.equal((placed.placed[0]!.item as Extract<WorkItem, { kind: "build" }>).state, "merged");
+});
+
+test("M9b T5: a planner moves on asking and on replied; a gone planner reads closed and stays; a gone approve item goes", () => {
+	let chats: Record<string, ChatState> = { a: chat(user("u")) };
+	const approve = plan("p-1", { status: "draft", buildRequest: { cli: "codex", at: "r1" } });
+	let items = workItems([planner("a", "working")], chats, project([], [approve]));
+	let placed = placeWork(NO_WORK, "home", items, 2);
+	assert.deepEqual(at(placed), ["planner:a@2", "approve:p-1@2"]);
+
+	chats = { a: chat(user("u"), question("q1")) };
+	items = workItems([planner("a", "waiting")], chats, project([], [approve]), items);
+	placed = placeWork(placed, "home", items, 4);
+	assert.deepEqual(at(placed), ["approve:p-1@2", "planner:a@4"], "asking moves it to the bottom, after the others");
+
+	// Answered: working again, no move.
+	chats = { a: chat(user("u"), question("q1", { Pick: "A" })) };
+	items = workItems([planner("a", "working")], chats, project([], [approve]), items);
+	placed = placeWork(placed, "home", items, 6);
+	assert.deepEqual(at(placed), ["approve:p-1@2", "planner:a@4"]);
+
+	chats = { a: chat(user("u"), question("q1", { Pick: "A" }), agent("r", "Saved.")) };
+	items = workItems([planner("a", "idle")], chats, project([], [approve]), items);
+	placed = placeWork(placed, "home", items, 7);
+	assert.deepEqual(at(placed), ["approve:p-1@2", "planner:a@7"], "replied moves it");
+
+	// The planner asks to build again: a new request time moves the approve item.
+	const again = { ...approve, buildRequest: { cli: "codex" as const, at: "r2" } };
+	items = workItems([planner("a", "idle")], chats, project([], [again]), items);
+	placed = placeWork(placed, "home", items, 8);
+	assert.deepEqual(at(placed), ["planner:a@7", "approve:p-1@8"]);
+
+	// Approved (the plan is active) and the tab closed: the approve item goes, the planner reads closed and stays.
+	items = workItems([], chats, project([], [{ ...again, status: "active" }]), items);
+	placed = placeWork(placed, "home", items, 9);
+	assert.deepEqual(at(placed), ["planner:a@7"]);
+	const closed = placed.placed[0]!.item as Extract<WorkItem, { kind: "planner" }>;
+	assert.deepEqual([closed.state, closed.questions, closed.attention, "preview" in closed], ["closed", [], "", false]);
+	assert.equal(placeWork(placed, "home", items, 10), placed, "closed stays closed, unchanged");
+
+	// An ended planner isn't added, but one already placed shows it ended.
+	assert.deepEqual(at(placeWork(NO_WORK, "home", workItems([planner("z", "exited")], {}, project()), 1)), []);
+});
+
+test("M9b T5: a host change starts empty: a new Home lists only open work, after the row count it's given", () => {
+	const items = workItems([planner("a", "working")], {}, project([build("x"), build("y", { status: "merged" })]));
+	const placed = placeWork(NO_WORK, "home-1", items, 5);
+	const fresh = placeWork(placed, "home-2", items, 1);
+	assert.equal(fresh.host, "home-2");
+	assert.deepEqual(at(fresh), ["build:x@1", "planner:a@1"]);
+	const none = placeWork(fresh, undefined, items, 0);
+	assert.deepEqual([none.host, at(none)], [undefined, ["build:x@0", "planner:a@0"]], "no Home tab: Start Home's list");
+	assert.deepEqual(placeWork(NO_WORK, "home", [], 0), { host: "home", placed: [] });
+});
+
+test("M9b T5: interleave puts each work row after its row count, in placement order; rows placed before the hidden cut come first", () => {
+	const rows = [user("u1"), agent("a1", "x"), user("u2"), agent("a2", "y")];
+	const work = (key: string, n: number): PlacedWork => ({ item: { kind: "approve", key, plan: key, title: key, request: { cli: "codex", at: "t" }, attention: "" }, at: n });
+	const keys = (entries: ReturnType<typeof interleave>) => entries.map((e) => (e.kind === "row" ? e.row.id : `[${e.item.key}]`));
+	assert.deepEqual(keys(interleave(rows, 0, [work("w2", 2), work("w0", 0), work("w4", 4), work("w2b", 2)])), ["[w0]", "u1", "a1", "[w2]", "[w2b]", "u2", "a2", "[w4]"]);
+	// 10 rows hidden: a row placed at 3 was before the cut, and one at 12 is after the 2nd kept row.
+	assert.deepEqual(keys(interleave(rows, 10, [work("late", 12), work("early", 3)])), ["[early]", "u1", "a1", "[late]", "u2", "a2"]);
+	// A count past the rows (a reset chat) puts the row last.
+	assert.deepEqual(keys(interleave(rows, 0, [work("past", 99)])), ["u1", "a1", "u2", "a2", "[past]"]);
+	assert.deepEqual(keys(interleave([], 0, [])), []);
+});
+
+test("M9b T5: NFR under 5 ms for 10 planners of 2,000 rows and 3 Builds", () => {
+	const chats: Record<string, ChatState> = {};
+	const sessions: SessionView[] = [];
+	for (let n = 0; n < 10; n++) {
+		const events = [];
+		for (let i = 0; i < 1999; i++) events.push(i % 2 ? { type: "text" as const, id: `a${i}`, text: `reply ${i}\nline two` } : { type: "user" as const, id: `u${i}`, text: `ask ${i}` });
+		events.push({ type: "question" as const, id: "q", questions: [{ question: "Which?", header: "Pick", options: [{ label: "A", description: "" }], multiSelect: false }] });
+		chats[`s${n}`] = chatFrom(events);
+		assert.equal(chats[`s${n}`]!.rows.length, 2000);
+		sessions.push(planner(`s${n}`, n % 2 ? "waiting" : "idle"));
+	}
+	const state = project([build("a"), build("b", { needsUser: { reason: "r", at: "t" } }), build("c", { ready: true })]);
+	const run = (previous: readonly WorkItem[] = []) => {
+		const items = workItems(sessions, chats, state, previous);
+		return { items, placed: placeWork(NO_WORK, "home", items, 2000) };
+	};
+	for (let i = 0; i < 20; i++) run();
+	const times: number[] = [];
+	for (let i = 0; i < 50; i++) {
+		const start = performance.now();
+		run();
+		times.push(performance.now() - start);
+	}
+	times.sort((a, b) => a - b);
+	const median = times[25]!;
+	assert.ok(median < 5, `median ${median.toFixed(2)} ms`);
+	assert.equal(run().items.length, 13);
+});
+
+test("M9b T5: work.ts imports no React and does no I/O", () => {
+	const source = readFileSync(new URL("./work.ts", import.meta.url), "utf8");
+	const imports = source.split("\n").filter((l) => l.startsWith("import"));
+	assert.ok(imports.every((l) => l.startsWith("import type") || l.includes('from "./labels.ts"')), imports.join("\n"));
+	assert.ok(!/react|window\.|document\.|lokkit\.|fetch\(|node:/.test(source.replace(/^\/\/.*$/gm, "")));
+});

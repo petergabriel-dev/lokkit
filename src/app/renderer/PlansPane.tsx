@@ -4,6 +4,7 @@ import type { SectionDiff } from "../main/plans.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { CLI_LABELS, planStatus, planThreadName, when } from "./labels.ts";
 import { SessionPicker } from "./SessionPanel.tsx";
+import { revisionOf } from "./work.ts";
 
 interface Props {
 	state: ProjectStateView;
@@ -51,10 +52,6 @@ const CHANGE: Record<SectionDiff["change"], string> = { same: "same", changed: "
 /** A plan's Build: the one that's running or merged; a discarded Build left its plan a draft. */
 const buildOf = (builds: BuildView[], plan: PlanRecord): BuildView | undefined =>
 	plan.status === "active" || plan.status === "completed" ? builds.find((b) => b.plan === plan.id && b.status !== "discarded") : undefined;
-
-/** The active Build whose waiting plan change this draft revises. */
-const revisionOf = (builds: BuildView[], plan: PlanRecord): BuildView | undefined =>
-	plan.status === "draft" ? builds.find((b) => b.status === "active" && b.planChange?.revision === plan.id) : undefined;
 
 /** A plan's status in words, with its Build's (labels.ts `planStatus`). */
 function PlanStatus({ plan, builds }: { plan: PlanRecord; builds: BuildView[] }) {
