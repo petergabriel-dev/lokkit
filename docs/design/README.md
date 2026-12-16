@@ -1,13 +1,14 @@
 # Lokkit design
 
-- **Status:** the M5 redesign: Signal, picked by the project owner on 2026-12-12 from plan B's prototype. It replaces Quiet Native, the M2 placeholder (2026-12-09). M7 adds the chat style Worklog inside Signal, picked by the project owner on 2026-12-14; it replaces the terminal in the centre column.
-- **Source:** M5 plan B (`p-3a25b7cb78de`), Section 4, Redesign target and Directions (Signal); the M7 plan (`m7-chat-view`), Redesign target and Frontend Component Specs (Worklog).
+- **Status:** the M5 redesign: Signal, picked by the project owner on 2026-12-12 from plan B's prototype. It replaces Quiet Native, the M2 placeholder (2026-12-09). M7 adds the chat style Worklog inside Signal, picked by the project owner on 2026-12-14; it replaces the terminal in the centre column. M9a adds Home, a fifth mode, and the Defaults dialog (2026-12-16), with no redesign.
+- **Source:** M5 plan B (`p-3a25b7cb78de`), Section 4, Redesign target and Directions (Signal); the M7 plan (`m7-chat-view`), Redesign target and Frontend Component Specs (Worklog); the M9a plan (`m9a-home`), tasks 1 and 8–10 (Home).
 - **Tokens:** [`src/app/renderer/tokens.css`](../../src/app/renderer/tokens.css), declared in [`manifest.json`](manifest.json). Contrast is checked by [`tokens.test.ts`](../../src/app/renderer/tokens.test.ts).
 
 ## Surface
 
 - **Kind:** Operate. Lokkit is a tool you work in, not a page you read.
 - **Primary path:** open a project → start or resume a thread → discuss → plan → save (M3) → approve → build → (plan change) → review → merge (M4a, 2026-12-10; the plan change added in M4b, 2026-12-11).
+- **From M9a (2026-12-16):** open a project → Home starts → discuss in Home (Home may make a small change itself) → confirm the handoff on a card or by a typed yes → a Plan conversation starts → save → approve → build → review → merge. Manual sessions stay under File → New Session.
 - **Impression:** the conversation is the product. The chrome only says which agent is running, in which mode, and with which limits, and shows the threads, plans and notes around it (M7, 2026-12-14; until M7 it read "the terminal is the product").
 
 ## Direction: Signal
@@ -16,7 +17,7 @@
 - **Type:**
   - Chrome: `--font-ui` (the macOS system font). `--text-xs` (12 px) semibold for mode chips and meta (counts, dates, status), `--text-sm` (13 px) for body, `--text-md` (15 px) semibold for titles (plan, review, dialog), and `--text-lg` (20 px) semibold for the empty-state title.
   - Code, tool lines and tool output: `--font-mono` (SF Mono). It set the terminal at 13 px until M7.
-- **Colour:** cool slate neutrals that follow the OS light or dark theme, plus one colour per mode: blue for Discuss, violet for Plan, green for Build, and orange for Code (M8b, 2026-12-15). Each mode also has a tint (`--color-mode-<mode>-tint`) for its chip and the header band. Mode is always also shown in words.
+- **Colour:** cool slate neutrals that follow the OS light or dark theme, plus one colour per mode: blue for Discuss, violet for Plan, green for Build, orange for Code (M8b, 2026-12-15), and teal for Home (M9a, 2026-12-16). Each mode also has a tint (`--color-mode-<mode>-tint`) for its chip and the header band. Mode is always also shown in words.
 - **Lines and chips:**
   - 1 px `--color-border` between columns.
   - The centre header is a band filled with the active mode's tint, with a bottom border and no left rule.
@@ -62,7 +63,7 @@ The centre column's chat view, from M7 (2026-12-14). It replaces the terminal an
 
 ## Contrast
 
-WCAG 2.2 AA: 4.5:1 for text and the mode colours; 3:1 for the focus ring and control borders. `tokens.test.ts` computes every pair below from the base tokens with the WCAG relative-luminance formula and fails if one drops under its minimum; this table is copied from its output (2026-12-12; the `--color-code-bg` rows added and the terminal's rows removed 2026-12-14; the Code mode rows added 2026-12-15).
+WCAG 2.2 AA: 4.5:1 for text and the mode colours; 3:1 for the focus ring and control borders. `tokens.test.ts` computes every pair below from the base tokens with the WCAG relative-luminance formula and fails if one drops under its minimum; this table is copied from its output (2026-12-12; the `--color-code-bg` rows added and the terminal's rows removed 2026-12-14; the Code mode rows added 2026-12-15; the Home mode rows added 2026-12-16).
 
 | Pair | Light | Dark |
 |---|---|---|
@@ -72,12 +73,14 @@ WCAG 2.2 AA: 4.5:1 for text and the mode colours; 3:1 for the focus ring and con
 | `--color-text` on `--color-mode-plan-tint` | 15.01 | 13.71 |
 | `--color-text` on `--color-mode-build-tint` | 15.54 | 12.65 |
 | `--color-text` on `--color-mode-code-tint` | 15.50 | 13.30 |
+| `--color-text` on `--color-mode-home-tint` | 15.39 | 12.75 |
 | `--color-text-muted` on `--color-bg` | 5.68 | 7.56 |
 | `--color-text-muted` on `--color-surface` | 6.20 | 6.94 |
 | `--color-text-muted` on `--color-mode-discuss-tint` | 5.32 | 6.21 |
 | `--color-text-muted` on `--color-mode-plan-tint` | 5.25 | 6.31 |
 | `--color-text-muted` on `--color-mode-build-tint` | 5.43 | 5.82 |
 | `--color-text-muted` on `--color-mode-code-tint` | 5.42 | 6.12 |
+| `--color-text-muted` on `--color-mode-home-tint` | 5.38 | 5.87 |
 | `--color-mode-discuss` on `--color-bg` | 5.33 | 7.55 |
 | `--color-mode-discuss` on `--color-surface` | 5.82 | 6.92 |
 | `--color-mode-discuss` on `--color-mode-discuss-tint` | 4.99 | 6.20 |
@@ -90,6 +93,9 @@ WCAG 2.2 AA: 4.5:1 for text and the mode colours; 3:1 for the focus ring and con
 | `--color-mode-code` on `--color-bg` | 5.38 | 9.00 |
 | `--color-mode-code` on `--color-surface` | 5.88 | 8.26 |
 | `--color-mode-code` on `--color-mode-code-tint` | 5.14 | 7.28 |
+| `--color-mode-home` on `--color-bg` | 5.74 | 9.64 |
+| `--color-mode-home` on `--color-surface` | 6.27 | 8.84 |
+| `--color-mode-home` on `--color-mode-home-tint` | 5.44 | 7.48 |
 | `--color-danger-text` on `--color-bg` | 5.33 | 7.28 |
 | `--color-danger-text` on `--color-surface` | 5.83 | 6.67 |
 | `--color-warning-text` on `--color-warning-bg` | 7.08 | 9.55 |
@@ -113,12 +119,13 @@ Every pair passes.
 - [BuildReview](components/BuildReview.md): a Build's commits, task by task, with Merge and Request changes, in the centre column (M4a).
 - [SetupCommandDialog](components/SetupCommandDialog.md): the project's setup command, run in each new Build worktree (M4a; scratch worktrees, named in M5, went in M7).
 - [McpServersDialog](components/McpServersDialog.md): the project's MCP server allowlist (M5).
+- [DefaultsDialog](components/DefaultsDialog.md): the project's default agent, model and effort for Home and for planners (M9a).
 
 ## Accessibility (non-negotiable)
 
 - AA contrast in both themes (table above, enforced by `tokens.test.ts`) and a visible 2 px `:focus-visible` ring in `--color-focus` with a 2 px offset.
 - Every pointer target is at least 24×24 px (WCAG 2.2 SC 2.5.8). The impeccable playbook's 44 px touch-target gate doesn't apply: Lokkit is a pointer-and-keyboard macOS app with a 900×600 minimum window (constraint recorded 2026-12-12).
-- Every action is reachable from the macOS menu with accelerators: F6 focuses the threads list and ⇧F6 the plans pane (M3), from anywhere, the Composer included.
+- Every action is reachable from the macOS menu with accelerators: F6 focuses the threads list and ⇧F6 the plans pane (M3), from anywhere, the Composer included. File → Defaults… opens the DefaultsDialog (M9a); File → New Session keeps the manual Discuss, Plan and Code sessions.
 - Agent-written text (plan bodies, titles, notes, diff lines, errors, and from M7 chat messages, tool output and questions) is shown only as text: no raw HTML and no links ([invariant 10](../engineering/invariants.md)). Chat Markdown becomes React elements, with links and images as plain text.
 - Mode, limits and Build state are shown in words, never by colour alone. Every thread row shows its mode word, titled rows included (M5).
 - The conversation is native text: a screen reader reads it with no special mode (M7; xterm.js's screen reader mode is gone).

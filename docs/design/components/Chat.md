@@ -128,3 +128,34 @@ An agent's suggestion for the next step (an agent, model or mode), acted on only
 - **Agent text** (invariant 10): only the reason is the agent's, shown as plain text. Every button label is Lokkit's (`actionLabel`), with a model's label from Lokkit's own list, never from the card.
 - **Inline styles:** Lokkit's components set no `style`. OpenUI's two wrapper `div`s carry `position: relative` and `opacity: 1; transition: opacity 0.2s`, which React sets through the DOM, so the CSP's `style-src 'self'` allows them (the user's decision of 2026-12-16; probe O3 in `spike/openui/CHECKLIST.md`).
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## PlanHandoff (M9a)
+
+Home's card for handing the discussion off to a Plan conversation: the agent, model and effort as dropdowns, then Plan. `ProposalCard` draws it for a `PlanHandoff` action. Frozen in the M9a plan (`m9a-home`), task 1 (2026-12-16), for task 8. Adds no token: Home's mode tokens are used by the header and thread list, not by the card.
+
+- **File path:** `src/app/renderer/Proposal.tsx` (the `PlanHandoff` component in Lokkit's OpenUI library), wiring in `App.tsx`, rules in `app.css`.
+- **Base component:** reuse `ProposalCard` (its label, reason, Dismiss, disabled line, error and settling). The selects restyle the Build selects beside Approve Build in `PlansPane.tsx` (the native `select` styled as the small controls, as SessionPicker).
+- **Design delta:** not a redesign; a new action inside the existing card.
+- **Props/types:** from the card's context: `live`, `pressable`, `lists: ModelLists`, plus `connected: readonly Cli[]` (the agents signed in) and `plannerDefault?: { cli; model?; effort? }` (the project's planner default). From the action: `cli?`, `model?`, `effort?`. The click sends `{ kind: "plan-handoff", cli, model?, effort? }`.
+- **Variants:**
+  - **Clickable (live):** the "Suggestion" label, the reason, then three labelled selects (Agent, Model, Effort) in one row that wraps, then the Plan button, then Dismiss.
+  - **Record (not live):** the label, the reason, and "Plan with <agent> · <model> · <effort>" as plain text, leaving out a part that wasn't chosen; no controls.
+- **Prefill:** the action's own values; else the project's planner default; else Home's own agent with "Default model". An agent, model or effort the lists don't hold is never preselected: the select falls back to the next source.
+- **Agent select:** only the agents in `connected`. Changing it resets Model to "Default model" and Effort to the model's default.
+- **Model select:** "Default model" first, then the agent's saved list with Lokkit's labels.
+- **Effort select:** "Default effort" first, then the chosen model's levels. Disabled while Model is "Default model" or the model lists no levels.
+- **States:**
+  - **Default:** the clickable variant while Home is idle.
+  - **Hover and active:** as `.button` and the small controls.
+  - **Focus-visible:** the 2 px `--color-focus` ring with a 2 px offset on each select and button.
+  - **Disabled:** live, but Home is working or waiting on a question: every select and button is disabled, and the existing line "Available when the agent finishes its turn." is tied to them with `aria-describedby`.
+  - **Loading:** after Plan is clicked, every control is disabled and the card has `aria-busy` until the request answers.
+  - **Empty:** an agent with no saved list shows only "Default model"; `connected` empty (no agent signed in) shows the reason and "Sign in to an agent to plan." in `--color-text-muted`, with Plan disabled.
+  - **Error:** the server's refusal under the card in `--color-danger-text` with `role="alert"`; the selects keep the user's choice.
+- **After success:** the card settles into its record, and Home's transcript gets Lokkit's notice "Planning started with <agent> · <model>." (task 6).
+- **Tokens:** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--text-xs`, `--text-sm`, `--space-1`, `--space-2`, `--space-3` and `--radius-2`.
+- **Layout per breakpoint:** the card as ProposalCard (full-width row, at most 88ch). Each select has its label above it at `--text-xs` muted and is at most 16ch wide, ending its option label in an ellipsis; the three wrap as a group before the buttons. The same at every viewport.
+- **Motion:** none.
+- **Accessibility:** native `select` elements, each with a visible `label`; native `button`s; Tab order follows the reading order (Agent, Model, Effort, Plan, Dismiss); the card stays `role="group"` labelled by "Suggestion".
+- **Agent text** (invariant 10): only the reason is the agent's, as plain text. Every option label and the button label are Lokkit's; a model's label comes from Lokkit's saved list, never from the card.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.

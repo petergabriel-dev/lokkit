@@ -160,3 +160,28 @@ Code, the fourth mode, in the thread list. Frozen in the M8b plan (`m8b-conversa
 - **Motion:** none.
 - **Accessibility:** unchanged; the chip is text, so the mode is never colour-only.
 - **Verification viewports:** 900×600 and 1200×800, light and dark.
+
+## M9a: Home pinned first, and no New thread button
+
+Home, the fifth mode, in the thread list. Frozen in the M9a plan (`m9a-home`), task 1 (2026-12-16), for task 9. Where this section disagrees with those above, it wins.
+
+- **Superseded:** the "+ New thread" button at the top of the list (M3) and `onNew`. Manual sessions start from File → New Session (⌘T).
+- **File path:** `src/app/renderer/ThreadList.tsx`, `src/app/renderer/labels.ts`, rules in `app.css`; ordering in `threadRows` in `App.tsx`.
+- **Base component:** reuse ThreadList's row.
+- **Design delta:** not a redesign.
+  - **Home row:** drawn as a Discuss row; its chip reads "Home" in `--color-mode-home` on `--color-mode-home-tint`, and when selected its 2 px left rule is `--color-mode-home`. An untitled Home row reads "<agent> · Home" with the date, as other rows.
+  - **Order:** the live Home row is always first; every other row keeps today's order. A past Home is an ordinary row in that order.
+  - **Top of the list:** the "+ New thread" button is removed; nothing replaces it.
+- **Props/types:** `ThreadRow.mode` adds `"home"`; `onNew` is removed.
+- **Variants:** live Home (pinned first), past Home, and the other rows unchanged.
+- **States:**
+  - **Default, hover, focus-visible, active (selected):** as the [M5 redesign](#m5-redesign-signal-frozen-in-plan-b).
+  - **Disabled:** not applicable.
+  - **Loading:** "starting…" status words, as other rows.
+  - **Empty:** "No threads yet." The centre's Start Home buttons are the way in.
+  - **Error:** `.threads-error` as today.
+- **Tokens:** `--color-mode-home`, `--color-mode-home-tint`, and the tokens already used.
+- **Layout per breakpoint:** unchanged: a fixed `--size-sidebar` column.
+- **Motion:** none.
+- **Accessibility:** unchanged list semantics. The pinned row is an ordinary row in the list, first in the roving order. F6 focuses the current row, or, when the list is empty, the first Start Home button in the centre. The chip is text, so the mode is never colour-only.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.

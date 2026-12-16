@@ -1,5 +1,5 @@
 /* Lokkit design tokens: Signal, the M5 redesign (plan B, picked 2026-12-12), with the M7 chat style Worklog
-   (2026-12-14) and M8b's Code mode colour (2026-12-15). See docs/design/README.md.
+   (2026-12-14) M8b's Code mode colour (2026-12-15) and M9a's Home mode colour (2026-12-16). See docs/design/README.md.
    Dark values follow the OS through prefers-color-scheme. Never use a colour outside this file. */
 
 /* @primitive */
@@ -34,6 +34,10 @@
 	--orange-300: #FF9D5C;
 	--orange-700: #A8470A;
 	--orange-900: #3A2110;
+	--teal-50: #DFF3F0;
+	--teal-300: #45CFC2;
+	--teal-700: #0B6C66;
+	--teal-900: #0F2F2D;
 	--amber-50: #FFF3D1;
 	--amber-250: #F6CF6A;
 	--amber-800: #714A00;
@@ -80,10 +84,12 @@
 	--color-mode-plan: var(--violet-600);
 	--color-mode-build: var(--green-700);
 	--color-mode-code: var(--orange-700);
+	--color-mode-home: var(--teal-700);
 	--color-mode-discuss-tint: var(--blue-50);
 	--color-mode-plan-tint: var(--violet-50);
 	--color-mode-build-tint: var(--green-50);
 	--color-mode-code-tint: var(--orange-50);
+	--color-mode-home-tint: var(--teal-50);
 	--color-warning-bg: var(--amber-50);
 	--color-warning-text: var(--amber-800);
 	--color-danger-text: var(--red-600);
@@ -104,10 +110,12 @@
 		--color-mode-plan: var(--violet-300);
 		--color-mode-build: var(--green-300);
 		--color-mode-code: var(--orange-300);
+		--color-mode-home: var(--teal-300);
 		--color-mode-discuss-tint: var(--blue-900);
 		--color-mode-plan-tint: var(--violet-900);
 		--color-mode-build-tint: var(--green-900);
 		--color-mode-code-tint: var(--orange-900);
+		--color-mode-home-tint: var(--teal-900);
 		--color-warning-bg: var(--amber-950);
 		--color-warning-text: var(--amber-250);
 		--color-danger-text: var(--red-300);

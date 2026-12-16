@@ -284,3 +284,43 @@ The model and effort selects, the Switch… button and Code, the fourth mode, in
 - **Motion:** the header band's existing crossfade on a mode change, `--duration-fade` with `--ease-out`; none under `prefers-reduced-motion`.
 - **Accessibility:** a native button named "Switch…" that opens a native menu, so the menu is keyboard-reachable and announced by the OS. The result is announced through the header status. The mode is always also shown in words.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark, and a 320 px centre.
+
+## M9a: Home's header and Start Home
+
+Home, the fifth mode, in the session panel, and the centre's empty state that starts it. Frozen in the M9a plan (`m9a-home`), task 1 (2026-12-16), for task 9. The sections above stay as history; where they disagree, this one wins.
+
+### Home's header
+
+- **File path:** `src/app/renderer/SessionPanel.tsx`, `src/app/renderer/labels.ts`, rules in `app.css`.
+- **Base component:** reuse the header, `.mode-word`, SessionPicker and Switch….
+- **Design delta:** not a redesign. Home is a fifth mode drawn as the other four: its chip is `--color-mode-home` on `--color-mode-home-tint`, its header band is `--color-mode-home-tint`, and its user-message rule is `--color-mode-home`.
+- **Props/types:** `session.mode` adds `"home"`. `MODE_LABELS.home` is "Home". The limits text for Home is "full access: changes your checkout; you commit".
+- **Variants:** Home has SessionPicker and Switch…; its Switch… menu lists only the other agent. No Switch to Plan, and no Code item.
+- **States:** as [Switch… and Code mode](#switch-and-code-mode): default, hover, focus-visible, active, disabled (starting, working, waiting, switching), loading ("Switching…"), error (the refusal in the header status). Empty: not applicable.
+- **Tokens:** `--color-mode-home`, `--color-mode-home-tint`, and those of the Signal header.
+- **Layout per breakpoint:** unchanged; the button group wraps (MF11).
+- **Motion:** the header band's existing crossfade; none under `prefers-reduced-motion`.
+- **Accessibility:** unchanged; the mode is also in words.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark, and a 320 px centre.
+
+### StartHome (the centre's empty state)
+
+- **File path:** `src/app/renderer/SessionPanel.tsx` (adds the `StartHome` export), mounted by `App.tsx` where "Start a session: File → New Session (⌘T)." was, rules in `app.css`.
+- **Base component:** new, from `.button` and the empty-state title style (`--text-lg` semibold).
+- **Design delta:** not a redesign. The centre's empty line "Start a session: File → New Session (⌘T)." → a title "Start Home with" and one button per agent: "Claude Code", "Codex".
+- **Props/types:** `{ starting?: Cli; error?: string; onStart(cli: Cli): void }`.
+- **Variants:** one.
+- **When it shows:** a project is open, no thread is selected, and no Home is live: the window found no Home default, the default's agent isn't signed in, or the user closed Home.
+- **Behaviour:** a click starts Home with that agent (and the saved default's model when the agent matches) and saves it as the Home default. An agent that isn't signed in starts a tab that shows the existing sign-in panel; once signed in, Home starts in place.
+- **States:**
+  - **Default:** both buttons enabled.
+  - **Hover, focus-visible and active:** as `.button`; the 2 px `--color-focus` ring with a 2 px offset.
+  - **Disabled:** both buttons while a start is pending.
+  - **Loading:** the pressed button reads "Starting Home…" with `aria-busy`.
+  - **Empty:** not applicable; this is the empty state.
+  - **Error:** the start's refusal under the buttons in `--color-danger-text` with `role="alert"`; the buttons stay.
+- **Tokens:** `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--text-lg`, `--text-sm`, `--space-2`, `--space-3`, `--space-6`.
+- **Layout per breakpoint:** centred in the centre column; the title, then the buttons in a row that wraps; the same at every viewport.
+- **Motion:** none.
+- **Accessibility:** the title is a heading; the buttons are native and reachable by Tab; F6 lands on the first button when the thread list is empty; the window's status region announces "Home started with <agent>." when the start succeeds.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
