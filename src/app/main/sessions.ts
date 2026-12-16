@@ -27,6 +27,9 @@ const IMPORT_FAILED = "Lokkit couldn't load this conversation's earlier messages
 const switched = (cli: Cli) => `Switched to ${CLI_NAMES[cli]}. It starts from a record of this conversation.`;
 const SWITCHED_TO_CODE = "Switched to Code. The agent starts again from a record of this conversation, and now changes the project's files.";
 const CODE_RUNNING = "A Code conversation is already running in this project. Close it first.";
+// M9a: Home edits the checkout too, so it and Code are the checkout's one writer (invariant 5).
+const HOME_OPEN = "Home is already open in this project.";
+const HOME_EDITS = "Home already edits this checkout. Ask it there, or close Home first.";
 const MODE_NAMES: Readonly<Record<Mode, string>> = { discuss: "Discuss", plan: "Plan", code: "Code", build: "Build", home: "Home" };
 
 const run = promisify(execFile);
@@ -219,6 +222,8 @@ export class Sessions {
 			const source = this.#own(owner, from);
 			if (!source || source.project !== project) return { ok: false, error: "That conversation isn't open in this window." };
 			if (source.build || source.mode === "build") return { ok: false, error: "A new conversation can't start from a Build." };
+			// M9a: Home hands off only through its own Plan handoff.
+			if (source.mode === "home") return { ok: false, error: "Home hands its discussion to Plan itself: confirm on its card, or tell it to plan." };
 			if (!source.messaged) return { ok: false, error: "That conversation has no messages yet, so there's nothing to start from." };
 			const name = `${CLI_NAMES[source.cli]} in ${MODE_NAMES[source.mode]}`;
 			try {
@@ -233,8 +238,9 @@ export class Sessions {
 			const refusal = this.#savedModel(cli, model, effort);
 			if (refusal) return { ok: false, error: refusal };
 		}
-		// One Code session per checkout (invariant 5). No await before the session is held, so two starts can't both pass.
-		if (mode === "code" && this.codeLive(project)) return { ok: false, error: CODE_RUNNING };
+		// One Code or Home session per checkout (invariant 5). No await before the session is held, so two starts can't both pass.
+		const writer = this.#writerRefusal(project, mode);
+		if (writer) return { ok: false, error: writer };
 		const session = newSession({ id: randomUUID(), owner, cli, mode, project, createdAt: new Date().toISOString() });
 		session.claudeSessionId = cli === "claude" ? randomUUID() : undefined;
 		session.handoff = handoff;
@@ -290,8 +296,9 @@ export class Sessions {
 		session.handoff = handoff;
 		// A saved thread has a conversation, so it's saved again at exit.
 		session.messaged = true;
-		// One Code session per checkout: still no await since the check above.
-		if (mode === "code" && this.codeLive(project)) return { ok: false, error: CODE_RUNNING };
+		// One Code or Home session per checkout: still no await since the check above.
+		const writer = this.#writerRefusal(project, mode as StartMode);
+		if (writer) return { ok: false, error: writer };
 		if (known) this.#holdForImport(session);
 		// Held from now on, so a second resume of this thread is refused while this one starts.
 		this.#sessions.set(id, session);
@@ -501,6 +508,8 @@ export class Sessions {
 		if (busy) return refuse(busy);
 		if ("cli" in target && session.cli === cli) return refuse(`This conversation is already with ${CLI_NAMES[cli]}.`);
 		if ("mode" in target && session.mode === "code") return refuse("This conversation is already in Code.");
+		// M9a: Home stays Home; it changes the checkout itself, so it never moves to Code.
+		if ("mode" in target && session.mode === "home") return refuse("Home already changes the checkout itself, so it stays Home.");
 		// M8c: a model for the new agent, from its saved list, checked before the old agent ends.
 		if ("cli" in target && target.model !== undefined) {
 			const refusal = this.#savedModel(cli, target.model, target.effort);
@@ -530,8 +539,9 @@ export class Sessions {
 		if (this.#sessions.get(id) !== session) return { ok: false, error: "That session closed." };
 		const changed = idle();
 		if (changed) return refuse(changed);
-		// One Code session per checkout (invariant 5); this conversation's own old session doesn't count.
-		if (mode === "code" && this.codeLive(session.project, session)) return refuse(CODE_RUNNING);
+		// One Code or Home session per checkout (invariant 5); this conversation's own old session doesn't count.
+		const writer = this.#writerRefusal(session.project, mode, session);
+		if (writer) return refuse(writer);
 		this.#sessions.set(id, next);
 		// Not current any more, so its last events and its exit are neither sent nor logged.
 		await this.#terminate(session);
@@ -554,8 +564,27 @@ export class Sessions {
 	 * setup are refused meanwhile (ADR-0025). `except` is a session being replaced by a switch.
 	 */
 	codeLive(project: string, except?: Session): boolean {
-		for (const s of this.#sessions.values()) if (s !== except && s.mode === "code" && s.project === project && !s.ended) return true;
+		return this.#live(project, "code", except);
+	}
+
+	/** Whether a Home session is live in this project (M9a): held, and its agent hasn't exited. */
+	homeLive(project: string, except?: Session): boolean {
+		return this.#live(project, "home", except);
+	}
+
+	#live(project: string, mode: Mode, except?: Session): boolean {
+		for (const s of this.#sessions.values()) if (s !== except && s.mode === mode && s.project === project && !s.ended) return true;
 		return false;
+	}
+
+	/**
+	 * Why a Code or Home session can't hold this checkout now (invariant 5, M9a): another Home, or the
+	 * other writer. Synchronous, so a caller checks it with no await before the session is held.
+	 */
+	#writerRefusal(project: string, mode: Mode, except?: Session): string | undefined {
+		if (mode === "home") return this.homeLive(project, except) ? HOME_OPEN : this.codeLive(project, except) ? CODE_RUNNING : undefined;
+		if (mode === "code") return this.homeLive(project, except) ? HOME_EDITS : this.codeLive(project, except) ? CODE_RUNNING : undefined;
+		return undefined;
 	}
 
 	/** Why a model and effort aren't in the agent's saved list (store.models), or undefined when they are. */
@@ -1048,7 +1077,7 @@ function relayEnv(socket: string, token: string): Record<string, string> {
 	return { ELECTRON_RUN_AS_NODE: "1", LOKKIT_SOCKET: socket, LOKKIT_TOKEN: token };
 }
 
-const ONLY_DISCUSS_AND_PLAN = "Lokkit starts sessions in Discuss, Plan and Code only. A Build starts when you approve its plan.";
+const ONLY_DISCUSS_AND_PLAN = "Lokkit starts sessions in Discuss, Plan, Code and Home only. A Build starts when you approve its plan.";
 
 /** Where a session runs: its project, or its Build's worktree. */
 function folder(session: Session): string {

@@ -51,7 +51,7 @@ exec cat
 `;
 
 const PROJECT = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)));
-const PROMPTS = { discuss: "DISCUSS-PROMPT", plan: "PLAN-PROMPT", combined: "COMBINED-PROMPT", build: "BUILD-PROMPT", code: "CODE-PROMPT" };
+const PROMPTS = { discuss: "DISCUSS-PROMPT", plan: "PLAN-PROMPT", combined: "COMBINED-PROMPT", build: "BUILD-PROMPT", code: "CODE-PROMPT", home: "HOME-PROMPT" };
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** One agent process a fake driver started: what Sessions gave it, and what it was told since. */
@@ -491,9 +491,9 @@ test("a missing CLI, a temp project or a driver that fails to start fails with a
 	assert.equal(failing.sessions.size, 0);
 	// A window can't start a Build through start, nor resume one through resume (invariant 1).
 	const viaStart = await failing.sessions.start(1, PROJECT, { cli: "claude", mode: "build" as never });
-	assert.ok(!viaStart.ok && /Discuss, Plan and Code only/.test(viaStart.error), JSON.stringify(viaStart));
+	assert.ok(!viaStart.ok && /Discuss, Plan, Code and Home only/.test(viaStart.error), JSON.stringify(viaStart));
 	const viaResume = await failing.sessions.resume(1, PROJECT, { id: randomUUID(), cli: "claude", mode: "build", createdAt: "", lastActiveAt: "", claudeSessionId: randomUUID() });
-	assert.ok(!viaResume.ok && /Discuss, Plan and Code only/.test(viaResume.error), JSON.stringify(viaResume));
+	assert.ok(!viaResume.ok && /Discuss, Plan, Code and Home only/.test(viaResume.error), JSON.stringify(viaResume));
 });
 
 test("M7 task 14: the user's sandbox settings and Codex rules no longer refuse a launch (full access, ADR-0022)", async (t) => {
@@ -1619,4 +1619,91 @@ test("M8c: a Build is never a source for a new conversation", async (t) => {
 	const started = await sessions.startBuild(1, PROJECT, target(dir), "start");
 	assert.ok(started.ok, JSON.stringify(started));
 	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", from: started.session.id }), { ok: false, error: "A new conversation can't start from a Build." });
+});
+
+// --- M9a: Home ---------------------------------------------------------------------------------------
+
+const HOME_OPEN = "Home is already open in this project.";
+const HOME_EDITS = "Home already edits this checkout. Ask it there, or close Home first.";
+
+test("M9a T4: Home runs in the project's checkout with the Home prompt; one per project, even when two start at once", async (t) => {
+	const { sessions, last, launches } = setup(t);
+	const results = await Promise.all([sessions.start(1, PROJECT, { cli: "claude", mode: "home" }), sessions.start(1, PROJECT, { cli: "codex", mode: "home" })]);
+	assert.equal(results.filter((r) => r.ok).length, 1, JSON.stringify(results));
+	assert.deepEqual(results.find((r) => !r.ok), { ok: false, error: HOME_OPEN });
+	const started = results.find((r) => r.ok)!;
+	assert.ok(started.ok);
+	const launch = last(started.session.id);
+	assert.deepEqual([launch.input.mode, launch.input.prompt, launch.input.cwd, launches.length], ["home", "HOME-PROMPT", PROJECT, 1]);
+	assert.deepEqual([sessions.homeLive(PROJECT), sessions.codeLive(PROJECT)], [true, false]);
+	// Discuss and Plan aren't limited by Home.
+	assert.ok((await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" })).ok);
+	// A Home whose agent exited no longer counts.
+	launch.end();
+	await until(() => !sessions.homeLive(PROJECT), "the exit");
+	const again = await sessions.start(1, PROJECT, { cli: "codex", mode: "home" });
+	assert.ok(again.ok, JSON.stringify(again));
+	await sessions.close(1, again.session.id);
+	assert.equal(sessions.homeLive(PROJECT), false);
+});
+
+test("M9a T4: Home and Code are the checkout's one writer, in both orders, for start, resume and Switch to Code", async (t) => {
+	const { sessions, threads } = setup(t);
+	// Code first: Home is refused.
+	const code = await sessions.start(1, PROJECT, { cli: "claude", mode: "code" });
+	assert.ok(code.ok);
+	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "home" }), { ok: false, error: CODE_RUNNING });
+	sessions.send(1, code.session.id, "rename the helper");
+	await sessions.close(1, code.session.id);
+	const savedCode = threads.at(-1)!.thread;
+	assert.equal(savedCode.mode, "code");
+
+	// Home first: Code's start, resume and Switch to Code are refused.
+	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	assert.ok(home.ok, JSON.stringify(home));
+	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "code" }), { ok: false, error: HOME_EDITS });
+	assert.deepEqual(await sessions.resume(1, PROJECT, savedCode), { ok: false, error: HOME_EDITS });
+	const plan = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	assert.ok(plan.ok);
+	assert.deepEqual(await sessions.switchSession(1, plan.session.id, { mode: "code" }), { ok: false, error: HOME_EDITS, running: true });
+	assert.equal(sessions.codeLive(PROJECT), false);
+	// A saved Home resumes only when no Home is live.
+	sessions.send(1, home.session.id, "what's next?");
+	await sessions.close(1, home.session.id);
+	const savedHome = threads.at(-1)!.thread;
+	assert.equal(savedHome.mode, "home");
+	const other = await sessions.start(1, PROJECT, { cli: "codex", mode: "home" });
+	assert.ok(other.ok);
+	assert.deepEqual(await sessions.resume(1, PROJECT, savedHome), { ok: false, error: HOME_OPEN });
+	await sessions.close(1, other.session.id);
+	const resumed = await sessions.resume(1, PROJECT, savedHome);
+	assert.ok(resumed.ok, JSON.stringify(resumed));
+	assert.deepEqual([resumed.session.mode, resumed.session.id, sessions.homeLive(PROJECT)], ["home", savedHome.id, true]);
+	// Code is still refused while the resumed Home is live, and allowed once it closes.
+	assert.deepEqual(await sessions.resume(1, PROJECT, savedCode), { ok: false, error: HOME_EDITS });
+	await sessions.close(1, resumed.session.id);
+	const codeAgain = await sessions.resume(1, PROJECT, savedCode);
+	assert.ok(codeAgain.ok, JSON.stringify(codeAgain));
+});
+
+test("M9a T4: Home changes agent and stays Home; it never becomes Discuss, Plan or Code, and nothing starts from it", async (t) => {
+	const { sessions, last, events } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	sessions.send(1, id, "tidy the README");
+	assert.deepEqual(await sessions.switchSession(1, id, { mode: "code" }), { ok: false, error: "Home already changes the checkout itself, so it stays Home.", running: true });
+	assert.deepEqual(await sessions.switchToPlan(1, id), { ok: false, error: "Only a Discuss session can switch to Plan.", running: true });
+	// A new conversation never starts from Home through the window's start: only Home's own handoff (task 6).
+	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "claude", mode: "plan", from: id }),
+		{ ok: false, error: "Home hands its discussion to Plan itself: confirm on its card, or tell it to plan." });
+	const switched = await sessions.switchSession(1, id, { cli: "codex" });
+	assert.ok(switched.ok, JSON.stringify(switched));
+	assert.deepEqual([switched.session.id, switched.session.cli, switched.session.mode, sessions.homeLive(PROJECT)], [id, "codex", "home", true]);
+	const next = last(id);
+	assert.deepEqual([next.input.mode, next.input.prompt, next.input.cwd], ["home", "HOME-PROMPT", PROJECT]);
+	assert.match(next.input.handoff!, /tidy the README/);
+	assert.ok(events.get(id)!.some((e) => e.type === "notice" && /^Switched to Codex/.test(e.text)));
+	// The agent switch doesn't count its own old session as a second Home.
+	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "claude", mode: "home" }), { ok: false, error: HOME_OPEN });
 });
