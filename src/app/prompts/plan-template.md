@@ -114,12 +114,12 @@ When implementation changes project truth (behavior, architecture, setup, conven
 | `[DOCS:conventions]` | Naming, style, patterns, coding rules changed |
 | `[DOCS:invariants]` | Must-not-break rules added or changed |
 | `[DOCS:traps]` | New gotchas, pitfalls, or known issues discovered |
-| `[DOCS:decisions]` | High-impact decision recorded as ADR |
+| `[DOCS:decisions]` | High-impact decision recorded as ADR; also tag `[ADR:new]`, `[ADR:update]` or `[ADR:supersede]` |
 | `[DOCS:design]` | Design-system tokens, specs, or preview changed |
 
 Schedule `[DOCS:design]` tasks in step 0, in the order above; they are implementation inputs. Other docs tags are write-back after implementation.
 
-A `[DOCS:decisions]` task must also include one of:
+A decisions docs task must also include one of:
 
 - `[ADR:new]` — new architectural decision
 - `[ADR:update]` — revise an existing ADR
@@ -141,7 +141,7 @@ Example docs tasks:
   - **Checkpoint:** Commit before next task
 ```
 
-Omit `[DOCS:*]` tags only when no project truth changes. A `[DOCS]` tag without a specific area is invalid — always specify the area.
+Omit docs tags only when no project truth changes. A docs tag must name its area, such as `[DOCS:traps]`; one without an area is invalid.
 
 ---
 
@@ -155,7 +155,7 @@ A checklist that must be fully checked before the feature is considered complete
 - [ ] No [LOAD-BEARING] task was skipped or deferred
 - [ ] Every [LOAD-BEARING] task restated its invariants before editing and verified each before commit
 - [ ] Acceptance criteria pass for every task
-- [ ] All `[DOCS:*]` and `[ADR:*]` tasks from Section 4 are implemented
+- [ ] All docs and ADR tasks from Section 4 are implemented
 - [ ] NFR benchmarks verified (manually or via test)
 - [ ] No critical or high-severity bugs open
 - [ ] Peer code review completed

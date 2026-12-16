@@ -17,6 +17,7 @@ import {
 	EMPTY_PROJECT_STATE, REFUSED, refused, WINDOW_METHODS,
 	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 } from "./policy.ts";
+import { validatePlanDocsTags } from "./plans.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
 
 const REPO = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)));
@@ -295,6 +296,11 @@ test("invariant 2: checkProject refuses a path that Claude's sandbox would read 
 		assert.equal(r.ok, false, name);
 		if (!r.ok) assert.match(r.message, /reads as a pattern/, name);
 	}
+});
+
+test("every docs and ADR tag in the Plan prompt passes check_plan, since planners copy the template", () => {
+	// Live checks 16.0 and 17.0: the template's wildcard line failed every planner's first check_plan.
+	assert.deepEqual(validatePlanDocsTags(PLAN).filter((f) => !f.valid).map((f) => f.tag), []);
 });
 
 test("the ported prompts carry no Pi tools or paths", () => {
