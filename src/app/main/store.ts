@@ -76,7 +76,7 @@ export interface PlanRecord {
 export interface ThreadRecord {
 	id: string;
 	cli: Cli;
-	mode: "discuss" | "plan" | "build" | "code";
+	mode: "discuss" | "plan" | "build" | "code" | "home";
 	/** A Build thread's Build. Set with mode "build", by createBuild only. */
 	build?: string;
 	title?: string;
@@ -971,7 +971,7 @@ const matches = (pattern: RegExp) => (value: unknown) => typeof value === "strin
 
 function isThread(t: unknown): boolean {
 	return isObject(t) && matches(UUID)(t.id) && isCli(t.cli)
-		&& (t.mode === "build" ? matches(BUILD_ID)(t.build) : (t.mode === "discuss" || t.mode === "plan" || t.mode === "code") && t.build === undefined)
+		&& (t.mode === "build" ? matches(BUILD_ID)(t.build) : (t.mode === "discuss" || t.mode === "plan" || t.mode === "code" || t.mode === "home") && t.build === undefined)
 		&& optional(t.title, isText) && isText(t.createdAt) && isText(t.lastActiveAt)
 		&& optional(t.claudeSessionId, matches(UUID)) && optional(t.codexThreadId, matches(UUID)) && isChoice(t);
 }

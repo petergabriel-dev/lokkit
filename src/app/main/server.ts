@@ -8,6 +8,7 @@ import { join } from "node:path";
 import buildPrompt from "../prompts/build.md?raw";
 import codePrompt from "../prompts/code.md?raw";
 import discussPrompt from "../prompts/discuss.md?raw";
+import homePrompt from "../prompts/home.md?raw";
 import planTemplate from "../prompts/plan-template.md?raw";
 import planBase from "../prompts/plan.md?raw";
 import { serve } from "./api.ts";
@@ -31,7 +32,7 @@ function start(): void {
 	const PLAN_PROMPT = planPrompt(planBase, planTemplate);
 	const { shutdown } = serve({
 		port: processPort(process),
-		prompts: { discuss: discussPrompt, plan: PLAN_PROMPT, combined: combinedPrompt(discussPrompt, PLAN_PROMPT), build: buildPrompt, code: codePrompt },
+		prompts: { discuss: discussPrompt, plan: PLAN_PROMPT, combined: combinedPrompt(discussPrompt, PLAN_PROMPT), build: buildPrompt, code: codePrompt, home: homePrompt },
 		env: process.env,
 		execPath: process.execPath,
 		relay: RELAY,

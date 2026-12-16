@@ -52,10 +52,12 @@ test("a Build thread's label shows its progress, and its state is one phrase", (
 });
 
 test("every mode has a label and says what it can change", () => {
-	assert.deepEqual(MODE_LABELS, { discuss: "Discuss", plan: "Plan", build: "Build", code: "Code" });
+	assert.deepEqual(MODE_LABELS, { discuss: "Discuss", plan: "Plan", build: "Build", code: "Code", home: "Home" });
 	assert.deepEqual(MODE_LIMITS, {
 		discuss: "full access: told not to change the project", plan: "full access: told not to change the project", build: "full access: told to stay in its worktree",
 		code: "full access: changes your checkout; you commit",
+		// M9a: Home edits the checkout under Code's rules.
+		home: "full access: changes your checkout; you commit",
 	});
 });
 

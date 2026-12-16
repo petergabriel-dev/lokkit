@@ -15,6 +15,7 @@ import {
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
 	EMPTY_PROJECT_STATE, REFUSED, refused, WINDOW_METHODS,
+	START_MODES, parseSwitchMenu, switchMenuItems,
 	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 } from "./policy.ts";
 import { validatePlanDocsTags } from "./plans.ts";
@@ -46,7 +47,8 @@ const KICKS: Kick[] = ["start", "resume", "changes", "dismissed"];
 
 test("invariants 1 and 6: every first message Lokkit sends an agent is fixed text, one per kick", () => {
 	assert.deepEqual(Object.keys(FIRST_MESSAGES), KICKS);
-	const planner: PlannerKick[] = ["planChange", "switched"];
+	// M9a adds Home's handoff.
+	const planner: PlannerKick[] = ["planChange", "switched", "handoff"];
 	assert.deepEqual(Object.keys(PLANNER_FIRST_MESSAGES), planner);
 	for (const text of [...Object.values(FIRST_MESSAGES), ...Object.values(PLANNER_FIRST_MESSAGES)]) {
 		assert.ok(text.length > 0 && text.length < 400 && !/[\u0000-\u001f]/.test(text), text);
@@ -1266,4 +1268,54 @@ test("M8b T12: a window may start Code, never Build; Code launches with its own 
 	assert.match(code, /Don't commit, push, switch branches/);
 	assert.match(code, /Lokkit never commits them either/);
 	assert.match(code, /suggest planning it in Lokkit's Plan mode/);
+});
+
+// --- M9a: Home -------------------------------------------------------------------------------------
+
+test("M9a T2: a window may start Home; no menu, card or switch does", () => {
+	for (const cli of CLIS) assert.deepEqual(parseStartRequest({ cli, mode: "home" }), { cli, mode: "home" });
+	assert.ok(START_MODES.includes("home"), "a window may start or resume Home");
+	assert.ok(!(MODES as readonly string[]).includes("home"), "Home isn't a planner mode: a Build's plan change never goes to it");
+	// No switch makes or leaves Home: Switch… from Home lists only the other agent, and no menu names Home.
+	for (const cli of CLIS) {
+		assert.deepEqual(switchMenuItems(cli, "home").map((i) => i.command), [{ type: "switch", cli: cli === "claude" ? "codex" : "claude" }]);
+		for (const mode of ["discuss", "plan", "code", "home", "build"] as const) {
+			for (const item of switchMenuItems(cli, mode)) assert.notEqual((item.command as { mode?: string }).mode, "home", `${cli} ${mode}`);
+		}
+		assert.equal(canSwitchToPlan(cli, "home"), false);
+		assert.deepEqual(parseSwitchMenu({ cli, mode: "home" }), { cli, mode: "home" });
+	}
+	for (const bad of [{ id: UUID, mode: "home" }, { id: UUID, cli: "claude", mode: "home" }]) assert.equal(parseSwitch(bad), null, JSON.stringify(bad));
+	// File → New Session lists Discuss, Plan and Code only.
+	const main = readFileSync(fileURLToPath(new URL("./main.ts", import.meta.url)), "utf8");
+	const items = main.slice(main.indexOf("const NEW_SESSION_ITEMS"), main.indexOf("];", main.indexOf("const NEW_SESSION_ITEMS")));
+	assert.ok(items.includes('mode: "code"') && !items.includes('"home"'), "no New Session item starts Home");
+	// Home launches with its own prompt, in either agent.
+	const prompts = { discuss: "D", plan: "P", combined: "C", build: "B", code: "CODE", home: "HOME" };
+	for (const cli of CLIS) assert.equal(launchPrompt(prompts, cli, "home", PLUGIN_DIR, []), "HOME");
+	assert.throws(() => launchPrompt({ ...prompts, home: undefined }, "claude", "home", PLUGIN_DIR, []), /no home prompt/);
+	assert.ok(claudeOptions(claudeAgent("home", "start")).options.systemPrompt !== undefined);
+	assert.ok(codexLaunch(codexAgent("home", "start")));
+});
+
+test("M9a T2: the Home prompt names start_plan, the card, Code's rules, and no Build tool", () => {
+	const HOME = readPrompt("home.md");
+	for (const part of [
+		"You are Home, Lokkit's Coordinator",
+		"under Code's rules",
+		"Don't commit, push, switch branches or rewrite history",
+		"Lokkit never commits them either",
+		"a PlanHandoff action through Lokkit's `propose` tool",
+		"call `propose` without arguments first",
+		"call Lokkit's `start_plan` tool",
+		"Call it once per user message, and only after a yes",
+		"Never say that planning has started before the tool's result says so or the user has clicked Plan",
+		"Don't write plans, save plans or request a Build yourself",
+	]) assert.ok(HOME.includes(part), part);
+	for (const tool of ["`request_build`", "`save_plan`", "`propose_plan_change`", "`task_done`", "`changes_done`", "`needs_user`", "`get_build`"]) assert.ok(!HOME.includes(tool), tool);
+	// The planner's first message after a handoff is Lokkit's own fixed text (invariant 10).
+	const handoff = PLANNER_FIRST_MESSAGES.handoff;
+	assert.match(handoff, /^Lokkit started this Plan conversation from the record above/);
+	assert.match(handoff, /save the plan\.$/);
+	assert.ok(!/[\u0000-\u001F\u007F]/.test(handoff));
 });

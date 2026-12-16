@@ -27,7 +27,7 @@ const IMPORT_FAILED = "Lokkit couldn't load this conversation's earlier messages
 const switched = (cli: Cli) => `Switched to ${CLI_NAMES[cli]}. It starts from a record of this conversation.`;
 const SWITCHED_TO_CODE = "Switched to Code. The agent starts again from a record of this conversation, and now changes the project's files.";
 const CODE_RUNNING = "A Code conversation is already running in this project. Close it first.";
-const MODE_NAMES: Readonly<Record<Mode, string>> = { discuss: "Discuss", plan: "Plan", code: "Code", build: "Build" };
+const MODE_NAMES: Readonly<Record<Mode, string>> = { discuss: "Discuss", plan: "Plan", code: "Code", build: "Build", home: "Home" };
 
 const run = promisify(execFile);
 

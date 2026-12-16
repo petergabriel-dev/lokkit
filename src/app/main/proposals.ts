@@ -35,9 +35,10 @@ export const PROPOSAL_LIMITS = { ui: 4096, actions: 3, reason: 200, options: 16 
 const MODEL_ID = /^[\w.:-]{1,128}$/;
 const EFFORT = /^[\w-]{1,32}$/;
 const CLIS: readonly Cli[] = ["claude", "codex"];
+// The modes a NewThread card may start: never Home (M9a), which only a window starts.
 const START_MODES: readonly StartMode[] = ["discuss", "plan", "code"];
 const AGENT: Readonly<Record<Cli, string>> = { claude: "Claude Code", codex: "Codex" };
-const MODE: Readonly<Record<StartMode, string>> = { discuss: "Discuss", plan: "Plan", code: "Code" };
+const MODE: Readonly<Record<StartMode, string>> = { discuss: "Discuss", plan: "Plan", code: "Code", home: "Home" };
 
 /** The actions each mode may propose. A Build proposes nothing (it keeps the agent and mode it was approved with). */
 export const ALLOWED: Readonly<Record<Mode, readonly ProposalKind[]>> = {
@@ -45,6 +46,8 @@ export const ALLOWED: Readonly<Record<Mode, readonly ProposalKind[]>> = {
 	plan: ["switch-agent", "set-model"],
 	code: ["switch-agent", "set-model", "new-thread"],
 	build: [],
+	// M9a: Home's card actions come with PlanHandoff (task 7).
+	home: [],
 };
 
 // ── The library: one set of names and prop schemas for the server's parser and the renderer ──

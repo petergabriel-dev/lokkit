@@ -14,23 +14,24 @@ import type { PlanTask, SectionDiff } from "./plans.ts";
 import type { NoteRecord, PlanRecord, ThreadRecord } from "./store.ts";
 
 export type Cli = "claude" | "codex";
-/** The modes a window may start itself. Build starts only from the main process, after the user's approval. */
-export type StartMode = "discuss" | "plan" | "code";
+/** The modes a window may start itself. Build starts only from the main process, after the user's approval. Home is M9a's Coordinator. */
+export type StartMode = "discuss" | "plan" | "code" | "home";
 export type Mode = StartMode | "build";
 export type Form = "start" | "resume";
 /** Why a Build session is being launched; picks its first message. */
 export type Kick = "start" | "resume" | "changes" | "dismissed";
 /**
  * Why a Discuss or Plan session is being launched with a first message: a Build proposed a plan
- * change (ADR-0018), or the user switched a Claude Discuss session to Plan (row 62; Claude Plan only).
+ * change (ADR-0018), the user switched a Claude Discuss session to Plan (row 62; Claude Plan only), or
+ * (M9a) Home handed its discussion off to a new Plan conversation.
  */
-export type PlannerKick = "planChange" | "switched";
+export type PlannerKick = "planChange" | "switched" | "handoff";
 
 export const CLIS: readonly Cli[] = ["claude", "codex"];
 /** The planner modes: Discuss and Plan. A Build's plan change goes back to a thread in one of them. */
 export const MODES: readonly StartMode[] = ["discuss", "plan"];
-/** What a window may start or resume (M8b adds Code). Never Build (invariant 1). */
-export const START_MODES: readonly StartMode[] = [...MODES, "code"];
+/** What a window may start or resume (M8b adds Code, M9a Home). Never Build (invariant 1). */
+export const START_MODES: readonly StartMode[] = [...MODES, "code", "home"];
 const LAUNCH_MODES: readonly Mode[] = [...START_MODES, "build"];
 // A Build's first message, passed as the CLI's prompt argument so the Build starts without typing
 // (ADR-0002, ADR-0016). Fixed text only: the plan and any change note reach the agent through get_build.
@@ -47,6 +48,8 @@ export const PLANNER_FIRST_MESSAGES: Readonly<Record<PlannerKick, string>> = {
 	planChange: "A Build proposes a change to your plan. Call Lokkit's get_plan tool to read it.",
 	// Row 62 (live finding R1): a resumed agent took its Discuss turns for mistakes.
 	switched: "Lokkit switched this conversation from Discuss to Plan here. Your earlier turns followed Discuss's rules and were right then; Plan's rules apply from now. Say in one line that you're in Plan, then wait for the user.",
+	// M9a: Home's handoff. The record of Home's conversation comes before this message, as for any handoff.
+	handoff: "Lokkit started this Plan conversation from the record above: the user's Home conversation, which reached a shared understanding of the work and handed it to you. Plan that work. Check the project where you need to, ask the user about anything still open, then save the plan.",
 };
 const FORMS: readonly Form[] = ["start", "resume"];
 
@@ -141,6 +144,8 @@ export interface Prompts {
 	build?: string;
 	/** The Code prompt (M8b). */
 	code?: string;
+	/** The Home prompt (M9a). */
+	home?: string;
 }
 
 /**
@@ -1472,7 +1477,8 @@ export function parseSetModel(value: unknown): { id: string; model: string; effo
 
 /**
  * The Switch… menu for a session (M8b): its valid targets, "Code" from Discuss and Plan and the other
- * agent from Discuss, Plan and Code, each with the command it sends. Only labels; the server decides again.
+ * agent from Discuss, Plan, Code and (M9a) Home, each with the command it sends. No item makes or
+ * leaves Home. Only labels; the server decides again.
  */
 export function switchMenuItems(cli: Cli, mode: Mode): { label: string; command: MenuCommand }[] {
 	if (mode === "build") return [];
