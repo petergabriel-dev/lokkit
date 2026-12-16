@@ -1336,3 +1336,13 @@ test("M9a T6: parsePlanHandoff takes a session id and an agent, a model and an e
 	assert.ok(WINDOW_METHODS.includes("session:plan-handoff"));
 	assert.deepEqual(refused("session:plan-handoff"), { ok: false, error: REFUSED });
 });
+
+test("M9a T9: a fresh Home may start on a model and effort; no other fresh start names one", () => {
+	assert.deepEqual(parseStartRequest({ cli: "codex", mode: "home", model: "gpt-6" }), { cli: "codex", mode: "home", model: "gpt-6" });
+	assert.deepEqual(parseStartRequest({ cli: "claude", mode: "home", model: "opus", effort: "high" }), { cli: "claude", mode: "home", model: "opus", effort: "high" });
+	assert.deepEqual(parseStartRequest({ cli: "claude", mode: "home" }), { cli: "claude", mode: "home" });
+	for (const bad of [
+		{ cli: "claude", mode: "discuss", model: "opus" }, { cli: "claude", mode: "plan", model: "opus", effort: "low" }, { cli: "claude", mode: "code", model: "opus" },
+		{ cli: "claude", mode: "home", effort: "low" }, { cli: "claude", mode: "home", model: "a b" }, { cli: "claude", mode: "home", model: undefined }, { cli: "claude", mode: "home", model: "m", effort: "e", x: 1 },
+	]) assert.equal(parseStartRequest(bad), null, JSON.stringify(bad));
+});
