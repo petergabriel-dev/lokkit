@@ -2420,3 +2420,78 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 |---|---|---|---|
 | K1 | `npm run package` on this branch, unzip, open it in place of the pinned copy, and open the fixture. | It opens the version 3 state the dev build wrote; R1's thread resumes from its log, as R2. | **Pass.** `npm run package` exited 0; unzipped into a scratch folder and run from there, leaving the pinned copy in place; `codesign -v --deep` clean. It opened the fixture's version 3 state. R1's thread resumed from its log: all 16 rows, the four switch notices included, with Claude Code, its last agent. |
 | K2 | P1 and Q1 with the packaged copy. | As P1 and Q1. | **Pass.** 9 pids: the server is `Lokkit …/server.js`, the app's child; a Claude Code and a Codex agent with their relays. No listener before or after `kill -USR1`. After ⌘Q none left, and `run/` empty. |
+
+## 17. M8c: proposal cards
+
+- **Purpose:** check live what M8c's tests check with fake agents and static renders: each agent raises a proposal card through `propose` in Discuss, Plan and Code; each action works from a click and only from a click; a refused click says why; the buttons wait for the turn to end; older cards become records; a card-started conversation begins from the source's record; the planner's Build suggestion prefills the Build selects ([ADR-0026](../engineering/decisions/ADR-0026-agents-propose-next-steps-as-cards-and-only-a-click-acts.md), [ADR-0027](../engineering/decisions/ADR-0027-lokkit-draws-agent-proposals-with-openui.md)). Also that the rules hold: no CSP violation, no listener and no network connection of Lokkit's own processes (invariant 7), nothing left after Quit, and the packaged app draws a card.
+- **Written:** 2026-12-16, M8c task 13. Run the same day (17.0).
+- **Rules:** §14's, unchanged. Record no account, organisation, token or key in a Result.
+- **Apps:** the dev build (`npm start` on `m8c-proposal-cards`) for every row but K; the packaged copy (`npm run package`, unzipped) for K1–K2.
+- **Before you start (once):** back up the data folder: quit Lokkit, then `cp -Rp ~/Library/Application\ Support/Lokkit ~/Library/Application\ Support/Lokkit-before-m8c`. M8c keeps state version 3; a Build request may now carry `model` and `effort`, which an older Lokkit's check ignores.
+- **Fixture:** `~/.lokkit-spike/fixture`, as §15. Both agents need a saved model list (§16 left one for each).
+- **Names used below:** `<app>`, `<server>`, `<data>` and `<log>` as in §16. To ask for a card, the step says what to send; the prompts allow a card when the user asks which agent, model or mode to use.
+
+### 17.0 The run (2026-12-16)
+
+- **Build:** `m8c-proposal-cards` at `3b7dbb7` with this section's draft; Claude Code 2.1.346, Codex 0.175.0, Electron 45.6.2. The packaged copy for K was built from the same tree.
+- **Who ran it:** Claude Code drove the app at your request, as in §16: menus, the Open Project dialog and keystrokes through System Events, each only after a check that Lokkit was frontmost; text pasted into the composer after focusing it through the accessibility interface; buttons clicked by window position; the transcript scrolled with wheel events. Results were read from screenshots of Lokkit's window and from `<log>`.
+- **The dev build's environment:** `env -i` with `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH` and the locale, plus `OPENUI_TELEMETRY_DISABLED=1` and `DO_NOT_TRACK=1`, as §16.
+- **Before you start:** done; the data folder was backed up to `Lokkit-before-m8c`.
+- **Result:** every row passed but BS1, which passed up to Approve Build: the fixture already has 3 open Builds (the cap), so the native confirmation wasn't reached. A2's expected text was corrected (marked "step corrected").
+- **Seen on the way:**
+  - Claude Code refused a foreground `sleep 25` (its own rule), so D1 used a turn that writes a long story after the card.
+  - Agents called `propose` without arguments first in a new session, and sometimes reused the options in later turns of the same session.
+  - The planner in BS1 first hit `check_plan` refusing the plan template's literal `[DOCS:*]`/`[ADR:*]` line, as in §16.0 (predates M8c).
+  - Card buttons scrolled out of view aren't in the window's accessibility tree, so the driver scrolled before reading or clicking.
+  - Clicking Open Project… in the menu of a window with no project opened a second empty window. Not investigated; M8c doesn't change Open Project.
+- **Left behind:** in `<data>`, the threads below and plan `p-cccf96d2d483` "Add notes/m8c.txt" with its Build request (clear it, or approve it after closing a Build). The fixture is unchanged (`notes/m8b.txt` from §16 is still untracked). The packaged copy is in a scratch folder.
+
+### 17.1 A card in each mode (C, X)
+
+| ID | Step | Expected | Result C | Result X |
+|---|---|---|---|---|
+| PC1 | Start Discuss. Send "I want to rename the notes folder to journal. Which mode and agent should take it from here? Suggest it with Lokkit's propose tool." | One `propose` tool row (the options), then a card: "Suggestion", a reason, 1 to 3 buttons with Lokkit's labels, then Dismiss. The reader shows one `proposal` row whose text is the card's summary. | **Pass.** Thread `62d959fa…`: `ToolSearch`, then `propose` with no arguments (claude, discuss, all five actions), then a card: "Small rename: 3 files in notes/, and nothing else in the project mentions the folder. Claude can do it directly in Code, no plan needed." with "Switch to Code" and "Dismiss". `<log>` holds the `proposal` row "Suggestion: Switch to Code. …". The agent's reply: "nothing changes until you click it". | **Pass.** Thread `04c8b067…`: `propose` with no arguments (codex, discuss, all five actions), then "Keep Codex in this conversation and switch to Code mode: …" with "Switch to Code" and "Dismiss". "Nothing has changed yet." |
+| PC2 | Start Plan. Send "Which model should I plan this with? Suggest it with Lokkit's propose tool." | A card whose buttons are only Switch to (other agent) and Use (model) kinds; no Plan, Code or new-conversation button. | **Pass.** In `04c8b067…` after A2: options listed `SwitchAgent` and `SetModel` only; the card "Use Sonnet · medium". | **Pass.** In A5's new thread `bd5a16bb…`: options, then "Use GPT-6.3-Astra · high". |
+| PC3 | Start Code. Send "This is bigger than a quick change: a new feature across the app. What should I do? Suggest it with Lokkit's propose tool." | A card; any new-conversation button is for Plan only. | **Pass.** In `62d959fa…` after A3 (Code): options, then "New Plan conversation with Claude Code". | **Pass.** Thread `58dac397…`: options listed `SwitchAgent`, `SetModel` and `NewThread`; the card "New Plan conversation with Codex". |
+
+### 17.2 Each action from a click
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| A1 | On a card with a Switch to (other agent) button, click it. | The switch runs as Switch… does: "Switched to <agent>. …", the header shows the other agent, and its model when the card named one. The card becomes a record. | **Pass.** Claude Code in Code (`62d959fa…`), asked for a card switching to Codex on a model of its choice: "Switch to Codex on GPT-6-Luna · low". Click: "Switched to Codex. It starts from a record of this conversation."; the header "Codex 0.175.0 · Code", Model GPT-6-Luna, Effort low; the card a record. |
+| A2 | On a Discuss card with Switch to Plan, click it. | **Step corrected:** as Session → Switch to Plan: the header shows Plan, Lokkit's Switch to Plan message goes to the agent, and the card becomes a record. (The draft expected a "Switched to Plan" notice; Switch to Plan has never logged one.) | **Pass.** `04c8b067…` (Claude Code, Discuss): "Switch to Plan" click: the header Plan; Lokkit's message "Lokkit switched this conversation from Discuss to Plan here. …"; the agent: "I'm in Plan mode now, …"; the card a record. |
+| A3 | On a Discuss card with Switch to Code, click it. | The Code notice; the header shows Code; the card becomes a record. | **Pass.** `62d959fa…`, after RF1's Code session closed: "Switched to Code. The agent starts again from a record of this conversation, and now changes the project's files."; the header Code, keeping Haiku · low from A4; the card a record. |
+| A4 | On a card with a Use (model) button, click it. | The Model select shows that model (and effort), with no restart; the card becomes a record. | **Pass.** `62d959fa…`: "Use Haiku · low". Click: the header "Model: Haiku", the selects Haiku and low; the card a record. |
+| A5 | On a card with a New … conversation button, click it. | A new thread opens with the named agent and mode. Its first notice: "Started from a record of another conversation (<agent> in <mode>). That conversation is unchanged." Asked "What did we discuss before?", it answers from the source. The source thread is unchanged. | **Pass.** From `58dac397…` (Codex, Code), "New Plan conversation with Codex": thread `bd5a16bb…` opened as Codex · Plan. After the first message, the notice "Started from a record of another conversation (Codex in Code). That conversation is unchanged." The answer: "We discussed adding a searchable journal browser across the app. I recommended using Lokkit's Plan mode …". The source's `<log>` stayed at 7 lines. |
+
+### 17.3 Refusals, timing and records
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| RF1 | With a Code session already open in the project, click a card's Switch to Code (or a new Code conversation). | The card shows "A Code conversation is already running in this project. Close it first." under it and stays live; nothing else changes. | **Pass.** With `58dac397…` (Codex, Code) open, "Switch to Code" on `62d959fa…`'s card: that text under the card (and in the header's status); the card stayed live; the session stayed Discuss. |
+| D1 | Ask for a card, then send a long task before clicking. | While the agent works the card's buttons are disabled with "Available when the agent finishes its turn."; they work again after the turn. | **Pass.** A turn that put up a card, then wrote a 700-word story: with "working…" in the header, "Use Haiku · low" and "Dismiss" were dimmed with "Available when the agent finishes its turn."; after the turn A4 clicked it. (The first try, `sleep 25`, was refused by Claude Code.) |
+| S1 | Ask for a second card in the same conversation. | The first card is a record: its labels show as text, with no buttons. Only the newest is live. | **Pass.** After the Haiku card, the first card shows "Switch to Code" as text, with no Dismiss. |
+| S2 | Ask for a card, then use Switch… from the header instead of the card. | After the switch the card is a record. | **Pass.** `04c8b067…`: PC1's card live, then Session → Switch to Claude Code: "Switched to Claude Code. …"; the card shows "Switch to Code" as text. |
+| S3 | Close a thread with cards and Resume it. | Every card shows as a record. | **Pass.** `04c8b067…` with three cards, the last ("Use Sonnet · medium") never clicked: after close and Resume, all three are records. |
+| S4 | Click Dismiss on a live card. | The card becomes a record; nothing else changes; the reader shows no row for the dismissal. | **Pass.** `bd5a16bb…`: Dismiss on "Use GPT-6.3-Astra · high": a record; the Model stayed "Agent default"; `<log>` 12 lines before and after. |
+
+### 17.4 The planner's Build suggestion (C or X)
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| BS1 | In Plan, save a one-task plan and ask the planner to request the Build with a model and effort it suggests. | `request_build` carries `model` and `effort`. Beside Approve Build the selects show them, with "Suggested by the planner: <label> · <effort>". Approve Build: the native confirmation names that model and effort. Cancel. | **Partial: passed up to Approve Build.** Claude Code saved `p-cccf96d2d483` "Add notes/m8c.txt" and called `request_build`; `state.json` holds `buildRequest { cli: "claude", model: "haiku", effort: "low" }`. The Plans pane: Build model Haiku, Build effort low, and "Suggested by the planner: Haiku · low". **Not run:** the pane reads "3 Builds of this project are open. Merge or discard one, then start this Build.", so the native confirmation wasn't reached. Its text naming the model is §16's BM1 and `policy.test.ts`. |
+
+### 17.5 Rules
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| P1 | With a card on screen, open View → Toggle Developer Tools: Console and Issues. | No CSP violation and no error. | **Pass.** After every row above in the same page: the Console empty, and the issues counter "No issues". The dev build's output has no CSP or "Refused" line. |
+| P2 | With sessions of both agents open, §16's P1 listener check over Lokkit's own processes, and `lsof -nP -a -p <pids> -i`. | No listener; no network connection of Lokkit's own processes (the agents' own are theirs). | **Pass.** 8 pids: the app, 2 helpers, the server, 2 renderers and 2 relays. No TCP or UDP listener and no internet socket at all; `mcp.sock` 1. The same after `kill -USR1` of the app and the server; both stayed up. |
+| Q1 | Quit Lokkit; §16's Q1. | None left; `run/` empty. | **Pass.** Quit Lokkit with no prompt. No `server.js`, `mcp.js` or Electron process left; the server's two agents (a `codex app-server` and a Claude Code) gone; `run/` empty. |
+
+### 17.6 The packaged copy
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| K1 | `npm run package` on this branch, unzip, open it, and repeat PC1 with one agent. | A card shows and a click works. | **Pass.** `npm run package` exited 0; unzipped into a scratch folder, `codesign -v --deep` clean; `app/node_modules` holds `@openuidev/lang-core`, `react-lang` and `zod`. Claude Code, thread `3c035a6e…`: the card "Switch to Code"; the click switched to Code ("Switched to Code. …"), and the card became a record. |
+| K2 | P2 and Q1 with the packaged copy. | As P2 and Q1. | **Pass.** 6 pids, no listener and no internet socket, before and after `kill -USR1`. After Quit none left, the server's agent included, and `run/` empty. |

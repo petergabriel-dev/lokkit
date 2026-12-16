@@ -292,9 +292,19 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - `check_plan` refuses the plan template's own literal `[DOCS:*]`/`[ADR:*]` line (§16.0). This predates M8b.
   - What M8a left.
 
-#### M8c — Coordinator
+#### M8c — Proposal cards (stage 1 of the coordinator)
 
-- **Scope (not planned yet):** the coordinator and handoffs between agents.
+- **State: built and live-checked; not merged.** Waiting for your review. Branch `m8c-proposal-cards`, built from Claude Code with Pi's Build lease, plan `m8c-proposal-cards` (13 tasks after step 0, M8b's merge). Not pushed.
+- **Built:**
+  - Agents in Discuss, Plan and Code suggest the next step as a card in the chat, through the relay's eighteenth tool, `propose`: another agent, a model and effort, Plan, Code, or a new conversation started from this one's record. Only your click acts, through the window's own requests ([ADR-0026][adr26]).
+  - Cards are written in OpenUI Lang with Lokkit's own components, checked in the server, and drawn by OpenUI's React renderer. OpenUI's telemetry is off in every process Lokkit starts ([ADR-0027][adr27]).
+  - `request_build` may suggest a model and effort, which prefill the selects beside Approve Build.
+  - The Discuss, Plan and Code prompts say when to propose.
+- **Live check:** §17 of the [live-session checklist][live], 2026-12-16, on the dev build and the packaged copy. Every row passed but BS1: the suggestion prefilled the Build selects with its line, but the fixture's 3 open Builds (the cap) kept Approve Build from reaching the native confirmation. A2's expected text was corrected.
+- **Still open:**
+  - BS1's last step: Approve Build with a planner's suggestion, up to the native confirmation (row 74).
+  - The clean install from the README (§14.10) is still deferred. M8c added the two telemetry variables to the README's install steps.
+  - What M8b left.
 
 ## Deferred to verify
 
@@ -375,6 +385,7 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 | 71 | Codex doesn't ask through `item/tool/requestUserInput`: it asks in an agent message, then waits until the turn times out (P7-codex) | [ADR-0021][adr21]; `spike/chat/CHECKLIST.md`, P7 | M7 task 19 (§14.4) | Open |
 | 72 | Whether Claude in Chrome can appear in an SDK session: the SDK has no `--no-chrome`, and no probe covered it | [ADR-0021][adr21]; [traps](engineering/traps.md) | M7 task 19 | Open |
 | 73 | One session per agent in the packaged app, and the rest of §14 | [ADR-0020][adr20]; live-session checklist §14 | M7 task 19 | Open: one session per agent ran in the packaged app (§14.11, §14.12); the steps the M7 entry lists as left are deferred |
+| 74 | Approve Build with the planner's suggested model reaches the native confirmation, which names that model (§17 BS1 stopped at the cap of 3 open Builds) | [ADR-0026][adr26]; live-session checklist §17.4 BS1 | M8c review | Open |
 
 ## Later (not scheduled)
 
@@ -387,6 +398,7 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 - Publishing: the npm package and the app download. M6 builds local artifacts only.
 - Out of M7's scope (2026-12-14): turn-end notifications for Discuss and Plan, attachments and images, a model picker, slash commands. Linux and Windows are above.
 - A legal review of the Agent SDK and app-server routes before wider distribution ([ADR-0021][adr21]).
+- Out of M8c's scope (2026-12-16): stage 2 of the coordinator, a Coordinator thread that proposes across conversations; agent-drawn UI in any chat with OpenUI; `@openuidev/react-ui` in place of `Chat.tsx`, which would need its own probes and possibly a CSP decision ([ADR-0027][adr27]).
 
 ## Related
 
@@ -417,5 +429,7 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 [adr23]: engineering/decisions/ADR-0023-a-server-process-owns-lokkits-state-and-agents.md
 [adr24]: engineering/decisions/ADR-0024-lokkit-owns-each-conversations-log-and-an-agent-change-is-a-fresh-session.md
 [adr25]: engineering/decisions/ADR-0025-code-mode-edits-the-users-checkout-without-a-build.md
+[adr26]: engineering/decisions/ADR-0026-agents-propose-next-steps-as-cards-and-only-a-click-acts.md
+[adr27]: engineering/decisions/ADR-0027-lokkit-draws-agent-proposals-with-openui.md
 [live]: checklists/live-sessions.md
 [m0]: ../spike/m0/CHECKLIST.md
