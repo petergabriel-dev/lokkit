@@ -273,6 +273,28 @@ merge / docs setup ──▶ checkoutBusy? (before and after the dialog) ──�
 6. **The checkout hold** (`Sessions.checkoutBusy`, `holdCheckout`; `actions.ts`): merge and docs setup are refused while Code is live or Home is starting, working or waiting, before the native dialog and again after it. After the second check, with no `await` between, the checkout is held until the action ends (released in `finally`); meanwhile a message to Home or Code is refused with a notice ("Lokkit is merging into this checkout. Send again in a moment.") and a Home or Code start is refused.
 7. **Defaults** (`state.json` version 4, `defaults: { home?, planner? }`): each `{ cli, model?, effort? }` from the saved lists, checked by `Store.setDefault` and `setDefaults` (all or nothing). File → Defaults… opens the Defaults dialog, which saves both through `defaults:set` with no native confirmation; a default grants nothing, and every start checks it again. No tool reaches a default setter.
 
+#### Worker rows (built in M9b)
+
+Home's transcript shows a Lokkit-written row for every planner (a Plan session in the window) and every Build in the project, and a card for each draft plan a planner asked to build that isn't a Build's revision ([ADR-0029](decisions/ADR-0029-home-shows-lokkit-written-rows-for-planners-and-builds.md)). The window builds them from state it already has: no new request, event or tool, nothing logged, nothing sent to Home's agent. Tested with pure functions, static renders and fake agents; the live check with real agents (§19 of the [live-session checklist](../checklists/live-sessions.md)) hasn't run yet.
+
+```text
+sessions + chats + project state ──▶ workItems ──▶ placeWork (host: the Home tab) ──▶ interleave ──▶ Transcript ──▶ WorkRow
+                                                        └──▶ workAnnouncement ──▶ the transcript's status region
+mirrored question ──▶ answer() ──▶ session:answer (the planner's own session)
+Approve Build on the card ──▶ build:approve { planId, cli?, model?, effort? } ──▶ native confirmation (names the agent)
+a Plan session's status ──▶ SessionEvents.planner ──▶ notify (asks / replied)
+Home's selected session ──▶ menu:context { switchToPlan } ──▶ Session → Switch to Plan enabled or not
+```
+
+1. **Items** (`workItems` in `src/app/renderer/work.ts`): a Build's item has `buildState`'s state, its tasks, its plan's title and a waiting revision; a planner's is planning, asking (with its pending questions), replied (with a preview of its last reply: 3 lines, at most 240 characters), idle or ended; an approve item carries its plan. Each has an attention key: what it wants from the user. An unchanged item keeps its object, and with nothing changed the same array comes back.
+2. **Places** (`placeWork`): `App.tsx` runs it in an effect on the sessions, chats and state, with the Home tab's key as host and at least 1 as the row count, so a new Home's rows sit after its first row. Open work is added at the count; a row updates in place and moves to the count only when its attention changes to a new value, so a task tick never moves it. A gone planner reads "Closed" and stays, a gone approve item goes, an ended Build stays. A new host starts empty. With no Home, the same rows are StartHome's "Open work" list.
+3. **Drawing** (`Transcript`'s `work` in `Chat.tsx`, `Work.tsx`): `interleave` puts each row after its count; each is drawn once per placement and keyed by its item, so a Home delta re-renders none and a moved row keeps its focus and a QuestionCard's picks. The transcript follows a new or moved row only while at the bottom. `SessionPanel` passes the rows only to the Home tab.
+4. **Buttons:** a Build row opens its thread, its review while ready, or the waiting revision's plan; a planner row opens its thread; the card's Read plan opens the Plans pane. No row merges, discards, resumes or approves a revision.
+5. **The mirrored question:** a planner's question is pending only while its session is `waiting` and the question row has no answer after the last user row. Its row shows the same `QuestionCard`, and an answer goes through `answer()` with the planner's session id, so the planner's own card reads answered and a refusal shows under the mirror.
+6. **Approve Build** (`ApproveBuild` in `PlansPane.tsx`, shared with the Plans pane): the Agent select lists the signed-in agents plus the requested one and starts on the request; a new agent resets the model and effort. The agent goes in `build:approve` only once the user picked it (`approveChoice`), so an untouched request still reaches main as the planner's. Approving from Home leaves Home selected (`approveBuild`'s `select`).
+7. **Notifications:** a Plan session's status turning to `waiting` reports *asks*, and a turn's end *replied* (`Sessions`, `SessionEvents.planner`); `api.ts` sends `notify` with `plannerBody` ([ADR-0019](decisions/ADR-0019-notifications-from-lokkits-own-build-state.md)).
+8. **Session → Switch to Plan** is enabled only while the focused window's selected session is a running Discuss session: the page sends `menu:context` when that changes (`menuSwitchToPlan`), and main applies it on focus, blur and close (`applyMenuContext`).
+
 ### Flow
 
 1. **Discuss and Plan** (built in M2 and M3): the agent runs in the project's main checkout with full access except Lokkit's data folder, told not to change the project ([ADR-0022](decisions/ADR-0022-full-access-except-lokkits-app-data-folder.md); read-only until M7), and saves the plan through an MCP plan tool ([ADR-0006](decisions/ADR-0006-plans-tracker-and-mcp-plan-tools.md)).
@@ -281,7 +303,7 @@ merge / docs setup ──▶ checkoutBusy? (before and after the dialog) ──�
 4. **A plan change** (built in M4b): the Build agent proposes, its planner revises, and the user approves the revision or dismisses the proposal ([ADR-0018](decisions/ADR-0018-plan-changes-mid-build-through-a-planner-revision.md)).
 5. **Code** (built in M8b): the user starts a Code session, or switches a Discuss or Plan conversation to Code; the agent edits the project's checkout and the user commits with git ([ADR-0025](decisions/ADR-0025-code-mode-edits-the-users-checkout-without-a-build.md)).
 6. **A proposal** (built in M8c): an agent shows a card; the user clicks one of its buttons or dismisses it, and the click is a window request like any other ([ADR-0026](decisions/ADR-0026-agents-propose-next-steps-as-cards-and-only-a-click-acts.md)).
-7. **Home** (built in M9a): the project opens on Home; it edits the checkout for small changes, and after the user's yes (the card's Plan click or `start_plan`) it hands the discussion to a Plan conversation ([ADR-0028](decisions/ADR-0028-home-is-a-coordinator-conversation.md)).
+7. **Home** (built in M9a): the project opens on Home; it edits the checkout for small changes, and after the user's yes (the card's Plan click or `start_plan`) it hands the discussion to a Plan conversation ([ADR-0028](decisions/ADR-0028-home-is-a-coordinator-conversation.md)). Since M9b Home also shows a row for each planner and Build, answers a planner's question and approves a requested Build ([ADR-0029](decisions/ADR-0029-home-shows-lokkit-written-rows-for-planners-and-builds.md)).
 8. **End of plan** (built in M4a): the user reviews the branch, may ask for changes, and merges it from Lokkit or discards it ([ADR-0004](decisions/ADR-0004-builds-run-in-their-own-worktree.md)). Lokkit rebuilds the generated docs after the merge ([ADR-0009](decisions/ADR-0009-engineering-docs-module-and-cli.md)).
 
 ### Trust boundaries

@@ -767,3 +767,33 @@
 - **What goes wrong:** `parseStartRequest` accepts `model` and `effort` without `from` only for `mode: "home"`, so Home can start on its default. A Discuss, Plan or Code start with a model and no `from` is refused (`null`).
 - **What to do:** start other modes on the agent's default model and let the user pick one in the header, or start from another conversation with `from`. Changing this widens what a window may start and needs a policy test.
 - **Source:** `src/app/main/policy.ts` (`parseStartRequest`); `policy.test.ts` ("M9a T9: a fresh Home may start on a model and effort; no other fresh start names one").
+
+### A planner's question is pending only while its session is `waiting`
+
+- **What goes wrong:** no driver sends an event when a question is withdrawn (the agent moves on, is stopped, or the turn ends). A mirror that showed every unanswered question row would keep offering one the agent no longer takes.
+- **What to do:** treat a question as pending only while its session's status is `waiting` and the row has no answer after the last user row (`pendingQuestions` in `work.ts`). An answer the agent no longer takes is refused under the card ("Lokkit couldn't send your answer: the agent isn't waiting for it.").
+- **Source:** `src/app/renderer/work.ts`; `work.test.ts` ("M9b T5: pending questions are unanswered question rows after the last user row, only while waiting; withdrawn and answered ones aren't").
+
+### Home's work rows are not history
+
+- **What goes wrong:** the rows are drawn from live state and are never logged, so they aren't in Home's conversation log, `session:history` or a switch's handoff. Reading Home's log for what a planner or Build did finds nothing, and a reload places the rows afresh.
+- **What to do:** read the project state and the planners' own logs for what happened; keep the rows out of `applyChatEvent`, `LOGGED_EVENTS` and anything sent to an agent.
+- **Source:** [ADR-0029](decisions/ADR-0029-home-shows-lokkit-written-rows-for-planners-and-builds.md); `App.test.ts` ("M9b T8: Home's rows: answers reach the planner's own session, approve from Home keeps Home selected, Open review selects and loads").
+
+### The app menu is shared by every window
+
+- **What goes wrong:** macOS has one application menu for all of Lokkit's windows, built once in `setAppMenu`. Setting an item's `enabled` from one window's message changes it for every window.
+- **What to do:** keep per-window state in `WindowState` (`switchToPlan`) and apply only the focused window's value (`applyMenuContext`), again on focus, blur and a window closing. With no Lokkit window focused, Switch to Plan is disabled.
+- **Source:** `src/app/main/main.ts` (`applyMenuContext`, `menu:context`); `policy.test.ts` ("M9b T4: menu:context takes exactly { switchToPlan } as a boolean; main keeps it per window and enables only that item").
+
+### The approve item's agent goes to main only once the user picks it
+
+- **What goes wrong:** `build:approve` with `cli` makes main ignore a `request_build` made while the dialog is open. Sending the request's agent on every click would silently drop main's "the project changed" refusal for an untouched choice.
+- **What to do:** send `cli` only when the user changed the Agent select, or when there's no request or planner agent to fall back on (`approveChoice` in `PlansPane.tsx`).
+- **Source:** `src/app/renderer/PlansPane.tsx`; `App.test.ts` ("M9b T6: approveChoice: a new agent resets the model to its default; the click sends the agent only once picked"); `actions.test.ts` ("M9b T2: without an agent, a request_build for another agent while the dialog is open is refused as changed").
+
+### Hooks in `App` go above its early return
+
+- **What goes wrong:** `App` returns `OpenProject` early when no project is open. A hook placed below that return runs on some renders and not others, and React fails.
+- **What to do:** put every hook (`useCallback` for `renderWork`, the work effect) above `if (!project) return …`.
+- **Source:** `src/app/renderer/App.tsx`; `App.test.ts` ("M9b T8: Home's rows: answers reach the planner's own session, approve from Home keeps Home selected, Open review selects and loads").
