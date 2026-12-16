@@ -560,8 +560,9 @@
 ### File-menu items do nothing while Lokkit isn't the active app
 
 - **What goes wrong:** under automation, File → Build Setup Command… was chosen through the accessibility API while another app was in front, and nothing happened. That item, like New Session and Open Project…, sends its command to the focused window, and Lokkit has none then.
-- **What to do:** bring Lokkit to the front before choosing a menu item from a script. A person who clicks the menu has already done so.
-- **Source:** `src/app/main/main.ts` (`toFocused`); `docs/checklists/live-sessions.md`, §10.2, "What differed".
+- **Open Project… is the exception:** with no focused window it opens a new, empty window instead of doing nothing. In §17, System Events brought Lokkit to the front with no window focused, and Open Project… from the menu opened a second window. By hand (2026-12-16), a click into the window and then ⌘O opened only the folder picker.
+- **What to do:** bring Lokkit to the front and focus its window before choosing a menu item from a script. A person who clicks the menu has already done so.
+- **Source:** `src/app/main/main.ts` (`toFocused`); `docs/checklists/live-sessions.md`, §10.2, "What differed", and §17.0.
 
 ### A Build can't serve a page or start a browser
 

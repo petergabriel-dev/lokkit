@@ -288,9 +288,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 - **Live check:** §16 of the [live-session checklist][live], 2026-12-16, on the dev build and the packaged copy. Every row passed.
   - The run found that the review pane hid every merge refusal (F1). That predates M8b (`3b22997`). It was fixed in `89b602f` at your request, then rechecked live.
 - **Before you run it day to day:** M8b writes `state.json` as version 3, which the pinned packaged copy can't read, and the dev build shares its data folder. Move the pinned copy forward after the merge (dev-workflow, "Moving it forward"). The pre-M8b data is backed up in `Lokkit-before-m8b`.
-- **Still open:**
-  - `check_plan` refuses the plan template's own literal `[DOCS:*]`/`[ADR:*]` line (§16.0). This predates M8b.
-  - What M8a left.
+- **Still open:** what M8a left. (`check_plan` refusing the plan template's own docs tags, §16.0, was fixed after M8c; see the M8c entry.)
 
 #### M8c — Proposal cards (stage 1 of the coordinator)
 
@@ -300,9 +298,9 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - Cards are written in OpenUI Lang with Lokkit's own components, checked in the server, and drawn by OpenUI's React renderer. OpenUI's telemetry is off in every process Lokkit starts ([ADR-0027][adr27]).
   - `request_build` may suggest a model and effort, which prefill the selects beside Approve Build.
   - The Discuss, Plan and Code prompts say when to propose.
-- **Live check:** §17 of the [live-session checklist][live], 2026-12-16, on the dev build and the packaged copy. Every row passed but BS1: the suggestion prefilled the Build selects with its line, but the fixture's 3 open Builds (the cap) kept Approve Build from reaching the native confirmation. A2's expected text was corrected.
+- **Live check:** §17 of the [live-session checklist][live], 2026-12-16, on the dev build and the packaged copy. Every row passed but BS1: the suggestion prefilled the Build selects with its line, but the fixture's 3 open Builds (the cap) kept Approve Build from reaching the native confirmation. A2's expected text was corrected. BS1's last step passed by hand later that day, after the fixture was reset (row 74).
+- **Follow-ups (branch `m8c-followups`, not merged):** the plan template's own docs tags now pass `check_plan`, with a test over the whole Plan prompt (`d206e39`; §16.0 and §17.0 saw every planner's first `check_plan` fail on them). The hand checks are recorded in §17 and the traps.
 - **Still open:**
-  - BS1's last step: Approve Build with a planner's suggestion, up to the native confirmation (row 74).
   - The clean install from the README (§14.10) is still deferred. M8c added the two telemetry variables to the README's install steps.
   - What M8b left.
 
@@ -385,7 +383,7 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 | 71 | Codex doesn't ask through `item/tool/requestUserInput`: it asks in an agent message, then waits until the turn times out (P7-codex) | [ADR-0021][adr21]; `spike/chat/CHECKLIST.md`, P7 | M7 task 19 (§14.4) | Open |
 | 72 | Whether Claude in Chrome can appear in an SDK session: the SDK has no `--no-chrome`, and no probe covered it | [ADR-0021][adr21]; [traps](engineering/traps.md) | M7 task 19 | Open |
 | 73 | One session per agent in the packaged app, and the rest of §14 | [ADR-0020][adr20]; live-session checklist §14 | M7 task 19 | Open: one session per agent ran in the packaged app (§14.11, §14.12); the steps the M7 entry lists as left are deferred |
-| 74 | Approve Build with the planner's suggested model reaches the native confirmation, which names that model (§17 BS1 stopped at the cap of 3 open Builds) | [ADR-0026][adr26]; live-session checklist §17.4 BS1 | M8c review | Open |
+| 74 | Approve Build with the planner's suggested model reaches the native confirmation, which names that model (§17 BS1 stopped at the cap of 3 open Builds) | [ADR-0026][adr26]; live-session checklist §17.4 BS1 | M8c review | Verified (2026-12-16) by hand: on the dev build at `927d579`, the planner's Haiku · low prefilled the selects, Approve Build's native confirmation named the model and effort, and the Build ran on Haiku · low (§17.4 BS1) |
 
 ## Later (not scheduled)
 
@@ -399,6 +397,7 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 - Out of M7's scope (2026-12-14): turn-end notifications for Discuss and Plan, attachments and images, a model picker, slash commands. Linux and Windows are above.
 - A legal review of the Agent SDK and app-server routes before wider distribution ([ADR-0021][adr21]).
 - Out of M8c's scope (2026-12-16): stage 2 of the coordinator, a Coordinator thread that proposes across conversations; agent-drawn UI in any chat with OpenUI; `@openuidev/react-ui` in place of `Chat.tsx`, which would need its own probes and possibly a CSP decision ([ADR-0027][adr27]).
+- Upstream, not Lokkit's (2026-12-16): Pi's own plan template (pi-extensions) has the same wildcard Definition of Done line that `check_plan` refused in Lokkit's copy, and Pi's `validate_docs_tags` rejects it too.
 
 ## Related
 
