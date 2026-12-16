@@ -304,6 +304,25 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - The clean install from the README (§14.10) is still deferred. M8c added the two telemetry variables to the README's install steps.
   - What M8b left.
 
+### M9 — Home, the Coordinator conversation
+
+- **Goal:** opening a project starts one conversation, Home, where the user discusses work, Home makes small changes itself, and larger work goes to a planner. Approve Build and Merge stay the user's clicks.
+- **Decided by you on 2026-12-16:** three plans, in order. M9a: Home. M9b: worker events and the question relay in Home. M9c: the "What now?" digest and cross-thread tools. Invariants 1, 4 and 5 reworded with the M9a plan ([ADR-0028][adr28]).
+
+#### M9a — Home
+
+- **State: built and live-checked on 2026-12-16; not merged.** Branch `m9a-home` from `main` at `6b54411`, built from Claude Code with Pi's Build lease, plan `m9a-home` (14 tasks). Not pushed. Waiting for your review.
+- **Built:**
+  - A project opens on Home, started with the project's Home default, or on "Start Home with" and the two agents when there is none. Home edits the checkout and you commit, as in Code ([ADR-0028][adr28]).
+  - Home hands work to a Plan conversation from a card with Agent, Model and Effort selects (the relay's card action `PlanHandoff`), or after a typed yes through the nineteenth tool, `start_plan`, at most once per user message. The planner starts from a record of Home with a fixed message, and is added to the list without taking focus.
+  - One writer per checkout: Home or Code, never both. Merge and docs setup wait while Home is mid-turn, and Lokkit holds the checkout while it merges.
+  - Per-project defaults for Home and the planner, set in File → Defaults… or by a card's choice. State version 4.
+- **Live check:** §18 of the [live-session checklist][live], 2026-12-16, on the dev build and the packaged copy. Every row passed but two: H5 was not reached (both agents keep the once-per-message rule themselves, so Lokkit's refusal never ran), and H6's last step was not reached (the fast-forward merge was over before a message could be sent). Both are covered by tests named in their rows.
+- **Before you run it day to day:** M9a writes `state.json` as version 4, which M8b and M8c refuse, and the dev build shares its data folder. Move the pinned copy forward after the merge (dev-workflow, "Moving it forward"). The pre-M9a data is backed up in `Lokkit-before-m9a`.
+- **Still open:**
+  - On Home, Session → Switch to Plan is enabled and does nothing, as it has in every mode but Discuss since M8b (§18.0).
+  - What M8c left.
+
 ## Deferred to verify
 
 Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed; nothing to decide) or Dropped (no longer needed). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day. M3 settled rows 15, 16 and 34, and added rows 40–46, on 2026-12-10; its step names point into §9 of the live-session checklist. M3's findings added row 47 the same day. M4's discussion and the M4a plan (2026-12-10) split M4 into M4a and M4b, reworded rows 17, 20, 31, 35, 39 and 42, moved row 23 to M4a, dropped row 46 and added rows 48–50. M4a settled rows 17, 23, 31, 35, 39 and 48–50 on 2026-12-11, some in part, and added rows 51–56; its step names point into §10 of the live-session checklist. The M4b plan (2026-12-11) added rows 57–60, the launch questions it probes before building scratch worktrees, and moved row 56 from design to M4b. M4b settled rows 42, 47, 52 and 54–60, and row 51 in part, on 2026-12-12, and added rows 61–69 from its live check's findings; its step names point into §11 of the live-session checklist. On 2026-12-12 you moved row 61 and row 51's remainder to M5, assigned rows 62–64 and 66–69 to M5 and row 65 to M6. M5's plan A settled rows 18 and 19 the same day, from §12.1 and §12.1b of the live-session checklist, and fixed rows 43, 62, 63 and 67–69 in code. On 2026-12-12 row 21 was closed against row 56, which M4b verified, and M6 took rows 44 and 51's remainder (M5F1); M6's step names point into §13 of the live-session checklist.
@@ -396,7 +415,7 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 - Publishing: the npm package and the app download. M6 builds local artifacts only.
 - Out of M7's scope (2026-12-14): turn-end notifications for Discuss and Plan, attachments and images, a model picker, slash commands. Linux and Windows are above.
 - A legal review of the Agent SDK and app-server routes before wider distribution ([ADR-0021][adr21]).
-- Out of M8c's scope (2026-12-16): stage 2 of the coordinator, a Coordinator thread that proposes across conversations; agent-drawn UI in any chat with OpenUI; `@openuidev/react-ui` in place of `Chat.tsx`, which would need its own probes and possibly a CSP decision ([ADR-0027][adr27]).
+- Out of M8c's scope (2026-12-16): agent-drawn UI in any chat with OpenUI; `@openuidev/react-ui` in place of `Chat.tsx`, which would need its own probes and possibly a CSP decision ([ADR-0027][adr27]).
 - Upstream, not Lokkit's (2026-12-16): Pi's own plan template (pi-extensions) has the same wildcard Definition of Done line that `check_plan` refused in Lokkit's copy, and Pi's `validate_docs_tags` rejects it too.
 
 ## Related
@@ -430,5 +449,6 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 [adr25]: engineering/decisions/ADR-0025-code-mode-edits-the-users-checkout-without-a-build.md
 [adr26]: engineering/decisions/ADR-0026-agents-propose-next-steps-as-cards-and-only-a-click-acts.md
 [adr27]: engineering/decisions/ADR-0027-lokkit-draws-agent-proposals-with-openui.md
+[adr28]: engineering/decisions/ADR-0028-home-is-a-coordinator-conversation.md
 [live]: checklists/live-sessions.md
 [m0]: ../spike/m0/CHECKLIST.md
