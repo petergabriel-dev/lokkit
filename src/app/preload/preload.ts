@@ -33,6 +33,8 @@ const api = {
 	/** Continues the conversation with the other agent, or in Code mode, in a fresh session that starts from a record of it (M8b). */
 	/** Opens the Switch… button's native menu for a session's agent and mode (M8b); a choice comes back as a menu command. */
 	showSwitchMenu: (cli: "claude" | "codex", mode: "discuss" | "plan" | "code" | "home"): void => ipcRenderer.send("menu:switch", { cli, mode }),
+	/** M9b: whether the selected session may switch to Plan, so the Session menu's item is enabled only then. */
+	setMenuContext: (switchToPlan: boolean): void => ipcRenderer.send("menu:context", { switchToPlan }),
 	switchSession: (id: string, target: { cli: "claude" | "codex"; model?: string; effort?: string } | { mode: "code" }): Promise<SessionResult> =>
 		ipcRenderer.invoke("session:switch", !("cli" in target) ? { id, mode: "code" } : {
 			id, cli: target.cli, ...(target.model !== undefined ? { model: target.model } : {}), ...(target.model !== undefined && target.effort !== undefined ? { effort: target.effort } : {}),

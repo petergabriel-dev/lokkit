@@ -9,7 +9,7 @@ import inspector from "node:inspector";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-	checkProject, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseSwitchMenu, refused, REFUSED, switchMenuItems, WINDOW_METHODS, windowOptions, withoutTelemetry,
+	checkProject, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseMenuContext, parseSwitchMenu, refused, REFUSED, switchMenuItems, WINDOW_METHODS, windowOptions, withoutTelemetry,
 	type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type StartMode as Mode, type WindowMethod,
 } from "./policy.ts";
 import { Notifier } from "./notify.ts";
@@ -42,6 +42,19 @@ interface WindowState {
 	win: BrowserWindow;
 	/** One project per window, chosen in main's folder dialog. The renderer never sends paths. */
 	project: ProjectInfo | null;
+	/** M9b: whether its selected session may switch to Plan, as its page last said (`menu:context`). */
+	switchToPlan: boolean;
+}
+
+/**
+ * M9b: Session → Switch to Plan is enabled only while the focused window's selected session may switch.
+ * One menu serves every window, so it follows focus; with no Lokkit window focused it's disabled.
+ */
+function applyMenuContext(): void {
+	const item = Menu.getApplicationMenu()?.getMenuItemById("switch-to-plan");
+	if (!item) return;
+	const win = BrowserWindow.getFocusedWindow();
+	item.enabled = win ? windows.get(win.id)?.switchToPlan === true : false;
 }
 
 const windows = new Map<number, WindowState>();
@@ -187,7 +200,7 @@ function bindProject(state: WindowState, project: ProjectInfo): void {
 
 function createWindow(project: ProjectInfo | null = null): void {
 	const win = new BrowserWindow(windowOptions(PRELOAD));
-	const state: WindowState = { id: win.id, win, project: null };
+	const state: WindowState = { id: win.id, win, project: null, switchToPlan: false };
 	windows.set(state.id, state);
 	if (project) bindProject(state, project);
 	// Keep the title main sets, not the page's <title>.
@@ -201,6 +214,7 @@ function createWindow(project: ProjectInfo | null = null): void {
 	win.on("closed", () => {
 		windows.delete(state.id);
 		ownerClosed(state.id, true);
+		applyMenuContext();
 	});
 	void win.loadFile(INDEX);
 }
@@ -272,7 +286,8 @@ function setAppMenu(): void {
 		{
 			label: "Session",
 			submenu: [
-				{ label: "Switch to Plan", accelerator: "Shift+CmdOrCtrl+P", click: toFocused({ type: "switch-to-plan" }) },
+				// M9b: enabled only for a running Discuss session in the focused window (applyMenuContext).
+				{ id: "switch-to-plan", label: "Switch to Plan", accelerator: "Shift+CmdOrCtrl+P", enabled: false, click: toFocused({ type: "switch-to-plan" }) },
 				// M8b: no shortcut; each does nothing where it doesn't apply, and the server decides.
 				{ label: "Switch to Code", click: toFocused({ type: "switch", mode: "code" }) },
 				{ label: "Switch to Claude Code", click: toFocused({ type: "switch", cli: "claude" }) },
@@ -380,6 +395,14 @@ function registerIpc(): void {
 
 	// M8b: the Switch… button's native menu. The payload picks the labels only; a choice is a menu command,
 	// which the window sends as session:switch, and the server decides whether it may.
+	// M9b: the page says whether its selected session may switch to Plan; only that menu item follows it.
+	ipcMain.on("menu:context", (event, payload: unknown) => {
+		const state = senderWindow(event);
+		const context = parseMenuContext(payload);
+		if (!state || !context) return;
+		state.switchToPlan = context.switchToPlan;
+		applyMenuContext();
+	});
 	ipcMain.on("menu:switch", (event, payload: unknown) => {
 		const state = senderWindow(event);
 		const session = parseSwitchMenu(payload);
@@ -446,7 +469,11 @@ function start(): void {
 	});
 
 	// Focusing any Lokkit window clears the badge.
-	app.on("browser-window-focus", () => notifier.focus());
+	app.on("browser-window-focus", () => {
+		notifier.focus();
+		applyMenuContext();
+	});
+	app.on("browser-window-blur", () => applyMenuContext());
 
 	app.on("window-all-closed", () => {
 		if (process.platform !== "darwin") app.quit();

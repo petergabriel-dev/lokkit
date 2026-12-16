@@ -92,6 +92,14 @@ export function threadRows(sessions: SessionView[], state: ProjectStateView, sta
 	return [...live.filter(pinned), ...live.filter((row) => !pinned(row)), ...past];
 }
 
+/**
+ * M9b: whether Session → Switch to Plan applies to the selected session: a running Discuss session with
+ * an id, as switchToPlan below and canSwitchToPlan in policy.ts. Anything else, or nothing selected, is false.
+ */
+export function menuSwitchToPlan(session: Pick<SessionView, "id" | "mode" | "status"> | undefined): boolean {
+	return session !== undefined && session.id !== null && session.mode === "discuss" && isRunning(session.status);
+}
+
 export function App() {
 	const [project, setProject] = useState<ProjectInfo | null>(null);
 	const [opening, setOpening] = useState(false);
@@ -900,6 +908,10 @@ export function App() {
 		});
 		return off;
 	}, [project]);
+
+	// M9b: Session → Switch to Plan follows the selected session; main applies it to the focused window's menu.
+	const canSwitch = menuSwitchToPlan(sessions.find((s) => s.key === activeKey));
+	useEffect(() => window.lokkit.setMenuContext(canSwitch), [canSwitch]);
 
 	// A waiting proposal goes to its planner with no click, once (ADR-0018).
 	useEffect(() => {

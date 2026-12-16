@@ -1506,6 +1506,15 @@ export function switchMenuItems(cli: Cli, mode: Mode): { label: string; command:
 	];
 }
 
+/**
+ * M9b `menu:context`: `{ switchToPlan }`, whether the window's selected session may switch to Plan now.
+ * It only enables or disables Session → Switch to Plan; the server still decides every switch.
+ */
+export function parseMenuContext(value: unknown): { switchToPlan: boolean } | null {
+	const r = record(value, ["switchToPlan"]);
+	return r && typeof r.switchToPlan === "boolean" ? { switchToPlan: r.switchToPlan } : null;
+}
+
 /** `menu:switch`: `{ cli, mode }`, the session's own agent and mode, which pick the menu's items. */
 export function parseSwitchMenu(value: unknown): { cli: Cli; mode: StartMode } | null {
 	const r = record(value, ["cli", "mode"]);

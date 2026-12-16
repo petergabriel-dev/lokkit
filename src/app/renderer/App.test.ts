@@ -53,6 +53,21 @@ test("M7 task 13: Switch to Plan shows in Discuss for both agents, and the page 
 	assert.ok(app.includes("if (switching.current.has(key)) return undefined;"), "refused while a switch is under way");
 });
 
+test("M9b T4: Session → Switch to Plan is enabled only for a running Discuss session with an id; the page sends it when it changes", async () => {
+	await import("./render.ts");
+	const { menuSwitchToPlan } = await import("./App.tsx");
+	const statuses = ["starting", "idle", "working", "waiting", "exited", "switching", "error"] as const;
+	for (const mode of ["discuss", "plan", "code", "home", "build"] as const) {
+		for (const status of statuses) {
+			const running = status === "idle" || status === "working" || status === "waiting";
+			assert.equal(menuSwitchToPlan({ id: "s-1", mode, status }), mode === "discuss" && running, `${mode} ${status}`);
+		}
+	}
+	assert.equal(menuSwitchToPlan({ id: null, mode: "discuss", status: "idle" }), false, "not started yet");
+	assert.equal(menuSwitchToPlan(undefined), false, "nothing selected, or a past thread");
+	assert.ok(app.includes("useEffect(() => window.lokkit.setMenuContext(canSwitch), [canSwitch]);"));
+});
+
 /** The body of the first app.css rule whose selector list is exactly `selector`. */
 function rule(selector: string): string {
 	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");

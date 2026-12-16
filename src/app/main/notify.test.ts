@@ -95,7 +95,8 @@ test("notify.ts imports no Electron, and main posts no notification at start", (
 	// main posts only on the server's notify event, and only for a project open in a window.
 	assert.equal(main.match(/notifier\.post\(/g)?.length, 1);
 	assert.ok(main.includes('peer.on("notify", (payload) => {') && main.includes("if (![...windows.values()].some((w) => w.project?.path === project)) return;"));
-	assert.ok(main.includes('app.on("browser-window-focus", () => notifier.focus());'));
+	// M9b: focus also re-applies the Session menu's context; the badge still clears first.
+	assert.ok(main.includes('app.on("browser-window-focus", () => {\n\t\tnotifier.focus();\n\t\tapplyMenuContext();\n\t});'));
 	assert.ok(main.includes("if (!Notification.isSupported()) return;"));
 	assert.ok(main.includes('app.dock?.bounce("informational")'));
 });

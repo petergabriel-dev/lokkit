@@ -15,7 +15,7 @@ import {
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
 	EMPTY_PROJECT_STATE, REFUSED, refused, WINDOW_METHODS,
-	START_MODES, parseSwitchMenu, switchMenuItems,
+	START_MODES, parseMenuContext, parseSwitchMenu, switchMenuItems,
 	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 } from "./policy.ts";
 import { validatePlanDocsTags } from "./plans.ts";
@@ -1358,4 +1358,20 @@ test("M9a T9: a fresh Home may start on a model and effort; no other fresh start
 		{ cli: "claude", mode: "discuss", model: "opus" }, { cli: "claude", mode: "plan", model: "opus", effort: "low" }, { cli: "claude", mode: "code", model: "opus" },
 		{ cli: "claude", mode: "home", effort: "low" }, { cli: "claude", mode: "home", model: "a b" }, { cli: "claude", mode: "home", model: undefined }, { cli: "claude", mode: "home", model: "m", effort: "e", x: 1 },
 	]) assert.equal(parseStartRequest(bad), null, JSON.stringify(bad));
+});
+
+test("M9b T4: menu:context takes exactly { switchToPlan } as a boolean; main keeps it per window and enables only that item", () => {
+	assert.deepEqual(parseMenuContext({ switchToPlan: true }), { switchToPlan: true });
+	assert.deepEqual(parseMenuContext({ switchToPlan: false }), { switchToPlan: false });
+	for (const bad of [undefined, null, {}, { switchToPlan: "true" }, { switchToPlan: 1 }, { switchToPlan: true, mode: "plan" }, [true]]) {
+		assert.equal(parseMenuContext(bad), null, JSON.stringify(bad));
+	}
+	const main = readFileSync(fileURLToPath(new URL("./main.ts", import.meta.url)), "utf8");
+	const handler = main.slice(main.indexOf('ipcMain.on("menu:context"'), main.indexOf('ipcMain.on("menu:switch"'));
+	assert.ok(handler.includes("const state = senderWindow(event);") && handler.includes("const context = parseMenuContext(payload);") && handler.includes("if (!state || !context) return;"), handler);
+	assert.ok(!/forward\(|server\.request|peer\./.test(handler), "the message reaches no server request");
+	assert.ok(main.includes('{ id: "switch-to-plan", label: "Switch to Plan", accelerator: "Shift+CmdOrCtrl+P", enabled: false,'), "disabled until a window says otherwise");
+	const apply = main.slice(main.indexOf("function applyMenuContext"), main.indexOf("\n}\n", main.indexOf("function applyMenuContext")));
+	assert.ok(apply.includes('getMenuItemById("switch-to-plan")') && apply.includes("BrowserWindow.getFocusedWindow()") && apply.includes(": false;"), apply);
+	for (const hook of ['app.on("browser-window-blur", () => applyMenuContext());', "applyMenuContext();\n\t});"]) assert.ok(main.includes(hook), hook);
 });
