@@ -137,7 +137,7 @@ async function startServer(): Promise<string | undefined> {
 		const { project, state } = payload as { project: string; state: unknown };
 		for (const w of windows.values()) if (w.project?.path === project) send(w.id, "state:changed", state);
 	});
-	// A Build event, as Lokkit's own text: only for a project open in a window.
+	// A Build or (M9b) planner event, as Lokkit's own text: only for a project open in a window.
 	peer.on("notify", (payload) => {
 		const { project, body } = payload as { project: string; body: string };
 		if (![...windows.values()].some((w) => w.project?.path === project)) return;

@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { notificationBody, Notifier, NOTIFY_TITLE, type NotifyCalls, type NotifyKind } from "./notify.ts";
+import { notificationBody, Notifier, NOTIFY_TITLE, plannerBody, type NotifyCalls, type NotifyKind } from "./notify.ts";
 
 test("each kind's text: the folder name, the plan title in quotes, and Lokkit's own words", () => {
 	const words: Record<NotifyKind, string> = {
@@ -12,6 +12,12 @@ test("each kind's text: the folder name, the plan title in quotes, and Lokkit's 
 		revision: "app: “Add the cap” has a revision waiting for your approval",
 	};
 	for (const [kind, text] of Object.entries(words)) assert.equal(notificationBody("app", "Add the cap", kind as NotifyKind), text);
+});
+
+test("M9b T3: a planner's two bodies are the folder name and Lokkit's words only, control characters stripped", () => {
+	assert.equal(plannerBody("app", "asks"), "app: a planner is asking you something");
+	assert.equal(plannerBody("app", "replied"), "app: a planner replied");
+	assert.equal(plannerBody("my\napp\u0007", "replied"), "my app : a planner replied");
 });
 
 test("invariant 10: the title is cut to 80 characters and control characters are stripped", () => {

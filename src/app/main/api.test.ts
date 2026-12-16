@@ -3,7 +3,7 @@ import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -485,6 +485,27 @@ test("M8b: a session's reported model list is saved once and reaches its project
 	await new Promise((resolve) => setTimeout(resolve, 100));
 	assert.equal(pushes(), after);
 	assert.equal(await call("session:close", 7, { id: started.session.id }), true);
+});
+
+test("M9b T3: a planner's question and turn end reach Electron as notify events in Lokkit's words; a Discuss session's don't", async (t) => {
+	const { userData, electron, call, launches, events, until } = setup(t);
+	await electron.request("init", { userData });
+	const notes = () => events.filter((e) => e.event === "notify").map((e) => e.payload);
+	const discuss = await call("session:start", 7, { cli: "codex", mode: "discuss" }) as { ok: true; session: { id: string } };
+	assert.equal(discuss.ok, true, JSON.stringify(discuss));
+	for (const status of ["working", "waiting", "idle"] as const) launches[0]!.emit({ type: "status", status });
+	const plan = await call("session:start", 7, { cli: "codex", mode: "plan" }) as { ok: true; session: { id: string } };
+	assert.equal(plan.ok, true, JSON.stringify(plan));
+	launches[1]!.emit({ type: "status", status: "working" });
+	launches[1]!.emit({ type: "status", status: "waiting" });
+	launches[1]!.emit({ type: "status", status: "idle" });
+	await until(() => notes().length === 2, "two notify events");
+	const folder = basename(PROJECT);
+	assert.deepEqual(notes(), [
+		{ project: PROJECT, body: `${folder}: a planner is asking you something` },
+		{ project: PROJECT, body: `${folder}: a planner replied` },
+	]);
+	for (const id of [discuss.session.id, plan.session.id]) assert.equal(await call("session:close", 7, { id }), true);
 });
 
 test("M8b: session:switch continues the conversation with the other agent; a bad payload is refused before Sessions", async (t) => {

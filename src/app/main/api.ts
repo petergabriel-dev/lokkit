@@ -11,7 +11,7 @@ import { BuildActions } from "./actions.ts";
 import { Builds } from "./builds.ts";
 import { Channel } from "./channel.ts";
 import { Git } from "./git.ts";
-import { notificationBody, type NotifyKind } from "./notify.ts";
+import { notificationBody, plannerBody, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
 	buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume,
@@ -192,6 +192,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					buildInput: (_owner, project, build) => void builds.userReplied(project, build),
 					// M9a: a planner Home handed off to, for its window's list.
 					opened: (owner, session) => peer.emit("session:opened", { owner, session }),
+					// M9b: a planner asks or replied, as Lokkit's own words (ADR-0019). Electron shows it only for an open project.
+					planner: (_owner, project, kind) => peer.emit("notify", { project, body: plannerBody(basename(project), kind) }),
 				},
 				// Each conversation's log (ADR-0024): written only here, by the store.
 				log: store,

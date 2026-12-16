@@ -102,6 +102,9 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	const loggedFirst: boolean[] = [];
 	// M9a: each session Lokkit opened for a window by itself: a planner from Home's handoff.
 	const opened: { owner: number; session: SessionInfo }[] = [];
+	// M9b: each planner event, as "<owner> <project> <kind>".
+	const planner: string[] = [];
+	const plannerThrows = { on: false };
 	// Each conversation's log, in a real store in the test's folder.
 	const store = new Store(join(dir, "store"));
 	// What each driver's history() returns, and the sessions it was asked for.
@@ -194,6 +197,10 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			},
 			buildInput: (_owner, _project, build) => inputs.push(build),
 			opened: (owner, session) => opened.push({ owner, session }),
+			planner: (owner, project, kind) => {
+				if (plannerThrows.on) throw new Error("boom");
+				planner.push(`${owner} ${project} ${kind}`);
+			},
 		},
 		log: store,
 		saveModels: (cli, models) => store.setModels(cli, models),
@@ -227,7 +234,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		assert.ok(found, `no launch of ${id}`);
 		return found;
 	};
-	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, opened };
+	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, opened, planner, plannerThrows };
 }
 
 /** A Build of this project with an empty folder where Lokkit would have made its worktree. */
@@ -1860,4 +1867,77 @@ test("M9a T6: a failed planner launch starts nothing and saves nothing, and leav
 	const again = await sessions.planHandoff(undefined, id, { cli: "codex" });
 	assert.ok(again.ok, JSON.stringify(again));
 	assert.equal(opened.length, 1);
+});
+
+// ── M9b T3: planner notifications ──
+
+test("M9b T3: a Plan session reports asks on waiting and replied when a turn ends; never at launch, twice for one wait, or after it closed", async (t) => {
+	const { sessions, last, planner } = setup(t);
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	assert.ok(started.ok, JSON.stringify(started));
+	const agent = last(started.session.id);
+	assert.deepEqual(planner, [], "starting to idle is the launch, not a reply");
+	agent.emit({ type: "status", status: "working" });
+	agent.emit({ type: "status", status: "waiting" });
+	agent.emit({ type: "status", status: "waiting" });
+	agent.emit({ type: "status", status: "working" });
+	agent.emit({ type: "status", status: "idle" });
+	agent.emit({ type: "status", status: "idle" });
+	agent.emit({ type: "status", status: "waiting" });
+	agent.emit({ type: "status", status: "idle" });
+	assert.deepEqual(planner, [`1 ${PROJECT} asks`, `1 ${PROJECT} replied`, `1 ${PROJECT} asks`, `1 ${PROJECT} replied`]);
+	await sessions.close(1, started.session.id);
+	agent.emit({ type: "status", status: "working" });
+	agent.emit({ type: "status", status: "idle" });
+	assert.equal(planner.length, 4, "a closed session's late events report nothing");
+});
+
+test("M9b T3: Discuss, Code, Home and Build sessions never report; a Discuss session switched to Plan does from then on", async (t) => {
+	const { dir, sessions, last, planner } = setup(t);
+	const turn = (id: string) => {
+		const agent = last(id);
+		for (const status of ["working", "waiting", "idle"] as const) agent.emit({ type: "status", status });
+	};
+	const discuss = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	assert.ok(discuss.ok);
+	turn(discuss.session.id);
+	const code = await sessions.start(1, PROJECT, { cli: "codex", mode: "code" });
+	assert.ok(code.ok, JSON.stringify(code));
+	turn(code.session.id);
+	await sessions.close(1, code.session.id);
+	const home = await sessions.start(1, PROJECT, { cli: "codex", mode: "home" });
+	assert.ok(home.ok, JSON.stringify(home));
+	turn(home.session.id);
+	const build = await sessions.startBuild(1, PROJECT, target(dir), "start");
+	assert.ok(build.ok, JSON.stringify(build));
+	turn(build.session.id);
+	assert.deepEqual(planner, []);
+
+	sessions.send(1, discuss.session.id, "hello");
+	assert.ok((await sessions.switchToPlan(1, discuss.session.id)).ok);
+	turn(discuss.session.id);
+	assert.deepEqual(planner, [`1 ${PROJECT} asks`, `1 ${PROJECT} replied`]);
+});
+
+test("M9b T3: a throw in the report reaches neither the driver nor the session", async (t) => {
+	const { sessions, last, events, planner, plannerThrows } = setup(t);
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	const agent = last(id);
+	plannerThrows.on = true;
+	const errors: string[] = [];
+	const original = console.error;
+	console.error = (...args: unknown[]) => void errors.push(args.map(String).join(" "));
+	try {
+		agent.emit({ type: "status", status: "working" });
+		assert.doesNotThrow(() => agent.emit({ type: "status", status: "idle" }));
+	} finally {
+		console.error = original;
+	}
+	assert.deepEqual(planner, []);
+	assert.match(errors.join("\n"), /couldn't report a planner's state: boom/);
+	assert.equal(sessions.live(id), true);
+	// The status still reached the window after the throw.
+	assert.deepEqual(events.get(id)!.filter((e) => e.type === "status").at(-1), { type: "status", status: "idle" });
 });

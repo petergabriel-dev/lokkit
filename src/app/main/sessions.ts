@@ -16,6 +16,7 @@ import {
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID,
 	type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget,
 } from "./policy.ts";
+import type { PlannerKind } from "./notify.ts";
 import type { ModelLists, ProposalContext } from "./proposals.ts";
 import { LOG_FULL, projectKey, type Store } from "./store.ts";
 
@@ -98,6 +99,11 @@ export interface SessionEvents {
 	 * The window adds it to its list without taking focus.
 	 */
 	opened?(owner: number, session: SessionInfo): void;
+	/**
+	 * M9b: a Plan session's own status changed in a way the user may want to know about: it waits on a
+	 * question ("asks"), or a turn ended ("replied"). From Lokkit's status, never the agent's text.
+	 */
+	planner?(owner: number, project: string, kind: PlannerKind): void;
 }
 
 /** M9a: the agent, model and effort a Plan handoff names; with no cli, Home's own agent and its default model. */
@@ -1085,7 +1091,22 @@ export class Sessions {
 		const onEvent = (event: ChatEvent) => {
 			// Codex names its thread when the driver opens it. The first name is kept: Resume continues that thread.
 			// The agent's model list: kept for set-model's checks and saved for Build approval.
-			if (event.type === "status" && current()) session.status = event.status;
+			if (event.type === "status" && current()) {
+				const before = session.status;
+				session.status = event.status;
+				// M9b: a planner's question, or its turn's end. Starting to idle is the launch, not a reply.
+				const kind = session.mode !== "plan" ? undefined
+					: event.status === "waiting" && before !== "waiting" ? "asks"
+					: event.status === "idle" && (before === "working" || before === "waiting") ? "replied"
+					: undefined;
+				if (kind) {
+					try {
+						events.planner?.(session.owner, session.project, kind);
+					} catch (error) {
+						console.error(`lokkit: couldn't report a planner's state: ${error instanceof Error ? error.message : String(error)}`);
+					}
+				}
+			}
 			if (event.type === "models" && current()) {
 				session.models = event.models;
 				try {

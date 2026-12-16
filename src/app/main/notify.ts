@@ -19,6 +19,19 @@ export const NOTIFY_WORDS: Readonly<Record<NotifyKind, string>> = {
 export const NOTIFY_TITLE = "Lokkit";
 export const MAX_NOTIFY_PLAN_TITLE = 80;
 
+/** M9b: what a planner (a Plan session) did that the user may want to know about. Home, Discuss and Code never notify. */
+export type PlannerKind = "asks" | "replied";
+
+export const PLANNER_WORDS: Readonly<Record<PlannerKind, string>> = {
+	asks: "a planner is asking you something",
+	replied: "a planner replied",
+};
+
+/** `<project folder name>: <words>`: only Lokkit's words, never the question, the reply or the thread's title (invariant 10). */
+export function plannerBody(folder: string, kind: PlannerKind): string {
+	return `${plain(folder)}: ${PLANNER_WORDS[kind]}`;
+}
+
 /** `<project folder name>: “<plan title>” <words>`, as one plain line. */
 export function notificationBody(folder: string, planTitle: string, kind: NotifyKind): string {
 	const chars = Array.from(plain(planTitle).trim());
@@ -53,7 +66,7 @@ export class Notifier {
 		this.#calls = calls;
 	}
 
-	/** One Build event. Nothing while a Lokkit window is focused: the user can see it there. */
+	/** One Build or planner event. Nothing while a Lokkit window is focused: the user can see it there. */
 	post(body: string, onClick: () => void): void {
 		let focused = true;
 		attempt("check for a focused window", () => (focused = this.#calls.focused()));
