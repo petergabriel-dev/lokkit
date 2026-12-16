@@ -299,7 +299,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - `request_build` may suggest a model and effort, which prefill the selects beside Approve Build.
   - The Discuss, Plan and Code prompts say when to propose.
 - **Live check:** §17 of the [live-session checklist][live], 2026-12-16, on the dev build and the packaged copy. Every row passed but BS1: the suggestion prefilled the Build selects with its line, but the fixture's 3 open Builds (the cap) kept Approve Build from reaching the native confirmation. A2's expected text was corrected. BS1's last step passed by hand later that day, after the fixture was reset (row 74).
-- **Follow-ups (branch `m8c-followups`, not merged):** the plan template's own docs tags now pass `check_plan`, with a test over the whole Plan prompt (`d206e39`; §16.0 and §17.0 saw every planner's first `check_plan` fail on them). The hand checks are recorded in §17 and the traps.
+- **Follow-ups (branch `m8c-followups`, merged into `main` on 2026-12-16 after your review, as a fast-forward `927d579..cf34869`; not pushed):** the plan template's own docs tags now pass `check_plan`, with a test over the whole Plan prompt (`d206e39`; §16.0 and §17.0 saw every planner's first `check_plan` fail on them). The hand checks are recorded in §17 and the traps.
 - **Still open:**
   - The clean install from the README (§14.10) is still deferred. M8c added the two telemetry variables to the README's install steps.
   - What M8b left.
