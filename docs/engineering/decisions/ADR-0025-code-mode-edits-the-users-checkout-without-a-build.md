@@ -21,6 +21,11 @@ readWhen: touching Code mode, its prompt, codeLive, Switch to Code, or the merge
 
 - A Code session may propose a new Plan conversation (`NewThread` with mode `plan`), another agent or a model; the user's click starts or changes it. A Code session still never switches to Discuss or Plan.
 
+**Amended for M9a (2026-12-16, approved by the user with the M9a plan; [ADR-0028](ADR-0028-home-is-a-coordinator-conversation.md)):**
+
+- A Home session also edits the project's checkout, under Code's rules: it changes files and never commits. Home and Code share the one-writer rule: at most one live Home per project, Home is refused while Code is live, and a Code start, resume or Switch to Code is refused while a Home is live ("Home already edits this checkout. Ask it there, or close Home first."). The checks sit with no `await` before the session is held, as `codeLive`'s do.
+- The merge and docs-setup guard now also refuses while a Home is starting, working or waiting, before the native dialog and again after it. After the second check Lokkit holds the checkout until the merge or setup ends (released in `finally`); while it is held, a message to Home or Code is refused with a notice, and a Home or Code start is refused.
+
 ## Why
 
 - Small changes (a rename, a label, a one-file fix) don't need a plan, a worktree and a review. The user wants to make them in a conversation and commit them themselves.

@@ -22,6 +22,12 @@ readWhen: touching the propose tool, proposals.ts, the proposal chat event, Prop
 - **`request_build` may suggest a model and effort** from the saved list of the agent that will build. They are saved on `plan.buildRequest` and only prefill the selects beside Approve Build, with a line "Suggested by the planner: <label> · <effort>". The Build gets a model only from the window's own approve request.
 - **The prompts say when to propose:** Discuss, Plan and Code carry one identical paragraph (only when the user asks which agent, model or mode to use, or at a step change; options first; one card; a card changes nothing). The combined Discuss prompt carries it once. The Build prompt doesn't name `propose`.
 
+**Amended for M9a (2026-12-16, approved by the user with the M9a plan; [ADR-0028](ADR-0028-home-is-a-coordinator-conversation.md)):**
+
+- `PlanHandoff(cli?, model?, effort?)` is a sixth card action, for Home only. A Home proposes only `PlanHandoff`, `SwitchAgent` and `SetModel`, with at most one `PlanHandoff` per card. Its Plan button sends the window's `session:plan-handoff`, and the card shows agent, model and effort selects with Lokkit's labels.
+- `start_plan`, the relay's nineteenth tool, is the one tool that starts a conversation: a Plan conversation from its own Home's record, after the user's yes, at most once per user message. It is refused in every other mode.
+- The rejections above of a dispatcher agent and of a self-advancing pipeline stand for Builds and merges: no tool or card approves, merges or advances a Build, and Approve Build and Merge stay the user's clicks.
+
 ## Why
 
 - The agent often knows when the work has changed shape (shaped enough to plan, too large for Code, better suited to the other agent), and the user had to notice and use the menus. A card puts the suggestion where the user is reading, as one click.
