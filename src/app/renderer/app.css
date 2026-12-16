@@ -182,6 +182,36 @@ body {
 	color: var(--color-danger-text);
 }
 
+/* M9b: the project's open work under the buttons (the section's gap puts --space-3 above it), as Home's
+   rows, as wide as 88ch at most. Each row's own .chat-row padding is dropped: the list spaces them. */
+.start-home-work {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	width: 100%;
+	max-width: 88ch;
+}
+
+.start-home-work-title {
+	margin: 0;
+	font-size: var(--text-sm);
+	font-weight: 600;
+	color: var(--color-text);
+}
+
+.start-home-work-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.start-home-work-list .chat-row {
+	padding: 0;
+}
+
 /* --- ThreadList --- */
 
 .threads {

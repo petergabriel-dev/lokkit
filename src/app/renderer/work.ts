@@ -226,3 +226,21 @@ export function interleave(rows: readonly ChatRow[], hidden: number, placed: rea
 	for (; next < rows.length; next++) out.push({ kind: "row", row: rows[next]! });
 	return out;
 }
+
+/**
+ * What the transcript's status region says once when rows turn to something that wants the user, in
+ * Lokkit's words: the newest such row's. Nothing for a row that only updated, or one that went quiet.
+ */
+export function workAnnouncement(previous: WorkPlacement, next: WorkPlacement): string | undefined {
+	if (previous === next) return undefined;
+	const before = new Map((previous.host === next.host ? previous.placed : []).map((p) => [p.item.key, p.item.attention]));
+	let said: string | undefined;
+	for (const { item } of next.placed) {
+		if (item.attention === "" || before.get(item.key) === item.attention) continue;
+		const words = item.kind === "approve" ? "Build requested"
+			: item.kind === "planner" ? (item.state === "asking" ? "A planner is asking you something" : item.state === "replied" ? "A planner replied" : undefined)
+			: item.state === "needs you" ? "Build needs you" : item.state === "ready to review" ? "Build ready to review" : undefined;
+		if (words) said = words;
+	}
+	return said;
+}

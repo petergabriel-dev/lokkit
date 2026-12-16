@@ -392,7 +392,7 @@ test("M9b T6: ApproveBuild's Agent select: signed-in agents plus the requested o
 	assert.match(detail, /<option value="claude">Claude Code<\/option>/);
 	const pane = read("./PlansPane.tsx");
 	assert.ok(pane.includes("models={state.models} connected={connected} />"));
-	assert.ok(app.includes("onApprove={(planId, choice) => void approveBuild(planId, choice)} busy={approving} error={approveError} connected={connected}"));
+	assert.ok(app.includes("onApprove={(planId, choice) => void approveBuild(planId, choice)} busy={approving} error={approveError?.text} connected={connected}"));
 	assert.ok(!/style=/.test(pane), "no style attribute");
 });
 
@@ -583,7 +583,7 @@ test("M9a T9: the window starts a fresh Home on open with the Home default when 
 	assert.ok(app.includes("if (opened && homeTried.current !== opened) {"));
 	assert.ok(app.includes("if (home) void window.lokkit.authStatus(home.cli).then((status) => status.signedIn && void startHome(home.cli), () => {});"));
 	// StartHome shows with nothing selected and no Home alive, where the old empty line was.
-	assert.ok(app.includes("{!activeRow && !sessions.some(homeAlive) && <StartHome starting={homeStart.starting} error={homeStart.error} onStart={(cli) => void startHome(cli, true)} />}"));
+	assert.ok(app.includes("{!activeRow && !sessions.some(homeAlive) && <StartHome starting={homeStart.starting} error={homeStart.error} onStart={(cli) => void startHome(cli, true)}\n"));
 	assert.doesNotMatch(app, /Start a session: File → New Session/);
 	// One Home at a time from this window; the default's model only for the default's agent; signed out keeps the tab for its sign-in panel.
 	assert.ok(app.includes("if (!current.current.project || homeStarting.current || current.current.sessions.some(homeAlive)) return;"));
@@ -635,4 +635,56 @@ test("M9a T10: the Defaults dialog: two fieldsets of Agent, Model and Effort wit
 	assert.ok(app.includes("if (remember && saved?.cli !== cli) void window.lokkit.setDefaults({ ...current.current.state.defaults, home: { cli } })"));
 	for (const selector of [".defaults-row", ".defaults-legend", ".defaults-fields", ".defaults-field", ".defaults-error"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
 	assert.match(rule(".defaults-fields"), /flex-wrap: wrap;/);
+});
+
+test("M9b T8: Home's rows: answers reach the planner's own session, approve from Home keeps Home selected, Open review selects and loads", async () => {
+	// The placement follows the window's own state, with the Home tab as host; nothing goes to Home's agent or log.
+	assert.ok(app.includes("const next = workItems(sessions, chats, state, items.current);"));
+	assert.ok(app.includes("const placement = placeWork(prev.placement, home?.key, next, count);"));
+	assert.ok(app.includes("{...(session.key === home?.key ? { work: homeWork } : {})}"), "only the Home tab's transcript");
+	const effect = app.slice(app.indexOf("const items = useRef<readonly WorkItem[]>([]);"), app.indexOf("// A waiting proposal goes to its planner"));
+	assert.doesNotMatch(effect, /window\.lokkit|send\(|addEvent|appendConversation/, "UI only");
+	// An answer from Home is the planner's own: the same answer() as its thread, by the planner's session id;
+	// a refusal shows under the mirror from the planner's own errors.
+	assert.ok(app.includes("onAnswer={(session, questionId, answers) => void answer(session, questionId, answers)}"));
+	assert.ok(app.includes("questionErrors={item.kind === \"planner\" && item.session ? questionErrors[item.session] : undefined}"));
+	// Answered in the planner's chat: its card reads answered, and the mirror's question is no longer pending.
+	const { answerQuestion } = await import("./chat.ts");
+	const { workItems } = await import("./work.ts");
+	const q = { kind: "question" as const, id: "q1", questions: [{ question: "Which?", header: "", options: [{ label: "A", description: "" }], multiSelect: false }] };
+	const chat: import("./chat.ts").ChatState = { rows: [{ kind: "user", id: "u", text: "x" }, q], hidden: 0 };
+	const answered = answerQuestion(chat, "q1", { "Which?": "A" });
+	assert.deepEqual(answered.rows[1], { ...q, answers: { "Which?": "A" } });
+	const planner = { key: "k", id: "s", cli: "codex" as const, mode: "plan" as const, status: "waiting" as const };
+	const mirror = (c: typeof chat) => workItems([planner], { s: c }, { builds: [], plans: [], threads: [] })[0] as { state: string; questions: unknown[] };
+	assert.deepEqual([mirror(chat).state, mirror(chat).questions.length], ["asking", 1]);
+	assert.deepEqual([mirror(answered).state, mirror(answered).questions.length], ["planning", 0]);
+	// Approve from Home's card: the chosen agent, model and effort, and the Build isn't selected.
+	assert.ok(app.includes("onApprove={(planId, choice) => void approveBuild(planId, choice, false)}"));
+	assert.ok(app.includes("async function approveBuild(planId: string, choice: BuildChoice, select = true) {"));
+	assert.ok(app.includes("if (result.session.ok) addSession(result.session.session, select, false);"));
+	assert.ok(app.includes("approveError={item.kind === \"approve\" && approveError?.plan === item.plan ? approveError.text : undefined}"), "a refusal shows under its own card");
+	// Open thread selects the thread's row, live or past; Open review also loads the review; Open plan and Read plan open the Plans pane.
+	assert.ok(app.includes("const openThread = (thread: string) => setActiveKey(current.current.sessions.find((s) => s.id === thread)?.key ?? thread);"));
+	const review = app.slice(app.indexOf("const openReview = (buildId: string) => {"), app.indexOf("// Drawn once per change"));
+	assert.ok(review.includes("openThread(build.thread);") && review.includes("void loadReview(build.id);"), review);
+	assert.ok(app.includes("onOpenThread={openThread} onOpenReview={openReview} onOpenPlan={readRevision}"));
+	// The render callback changes only with what a row shows, so a Home delta re-renders none.
+	assert.ok(app.includes("), [connected, state.models, state.buildCap, approving, approveError, questionErrors]);"));
+	// Hooks before the window's early return.
+	assert.ok(app.indexOf("const renderWork = useCallback(") < app.indexOf("if (!project) return <OpenProject"));
+});
+
+test("M9b T8: Start Home lists open work under an Open work heading; none, no heading", async () => {
+	const { render } = await import("./render.ts");
+	const { StartHome } = await import("./SessionPanel.tsx");
+	const { createElement } = await import("react");
+	const noop = () => {};
+	const none = render(StartHome, { onStart: noop });
+	assert.doesNotMatch(none, /Open work/);
+	const listed = render(StartHome, { onStart: noop, work: [createElement("li", { key: "a" }, "row a"), createElement("li", { key: "b" }, "row b")] });
+	assert.match(listed, /<section class="start-home-work" aria-labelledby="start-home-work-title"><h3 class="start-home-work-title" id="start-home-work-title">Open work<\/h3><ul class="start-home-work-list"><li>row a<\/li><li>row b<\/li><\/ul><\/section><\/section>$/);
+	assert.ok(app.includes("{...(work.placement.placed.length ? { work: work.placement.placed.map((p) => <li key={p.item.key}>{renderWork(p.item)}</li>) } : {})} />}"));
+	assert.match(rule(".start-home-work"), /max-width: 88ch;/);
+	assert.match(rule(".start-home-work-title"), /font-size: var\(--text-sm\);[\s\S]*font-weight: 600;/);
 });

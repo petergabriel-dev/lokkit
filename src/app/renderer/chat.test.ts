@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { createElement } from "react";
 import { render } from "./render.ts";
 import type { ChatEvent } from "../main/policy.ts";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, MAX_ROWS, settleProposals, withHistory } from "./chat.ts";
@@ -406,4 +407,63 @@ test("M9b T7: no work row has a Merge, Discard, Resume or Approve revision contr
 	const source = readFileSync(new URL("./Work.tsx", import.meta.url), "utf8").replace(/^\s*\/\/.*$/gm, "");
 	assert.doesNotMatch(source, /mergeBuild|discardBuild|resumeBuild|approveRevision|build:merge|build:discard|build:resume|build:approve-revision|window\.lokkit/);
 	assert.doesNotMatch(source, /dangerouslySetInnerHTML|style=/);
+});
+
+// ── M9b T8: Home's transcript with its work rows ──
+
+const { NO_WORK, placeWork, workAnnouncement, workItems } = await import("./work.ts");
+
+test("M9b T8: Home's transcript draws each work row after the row count it was placed at; other rows unchanged", () => {
+	const rows = [{ kind: "user" as const, id: "u1", text: "hi" }, { kind: "agent" as const, id: "a1", text: "hello" }, { kind: "user" as const, id: "u2", text: "next" }];
+	const item = (key: string) => ({ kind: "approve" as const, key, plan: key, title: `T ${key}`, request: { cli: "codex" as const, at: "t" }, record: { ...plainPlan, id: key }, attention: "" });
+	const placed = [{ item: item("w1"), at: 1 }, { item: item("w3"), at: 3 }];
+	const html = render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, work: { placed, render: (i: { key: string }) => createElement("p", { className: "w" }, i.key) } } as never);
+	const order = [...html.matchAll(/class="(chat-row chat-user|chat-row chat-agent|w)"[^>]*>(?:<[^>]+>)*([^<]+)/g)].map((m) => m[2]);
+	assert.deepEqual(order, ["hi", "w1", "hello", "next", "w3"]);
+	// Without work, as before.
+	assert.doesNotMatch(render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop }), /class="w"/);
+});
+
+test("M9b T8: the transcript follows a new or moved work row only while at the bottom, keys a row by its item, and announces once", () => {
+	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
+	assert.ok(source.includes("if (el && atBottom.current) el.scrollTop = el.scrollHeight;\n\t}, [rows, status, placed]);"), "the follow rule depends on the placement");
+	assert.ok(source.includes("<Fragment key={`work:${entry.item.key}`}>{drawn.get(entry.item.key)}</Fragment>"), "a moved row keeps its key, so its focus and picks go with it");
+	assert.ok(source.includes("const drawn = useMemo(() => new Map((placed ?? []).map((p) => [p.item.key, draw!(p.item)])), [placed, draw]);"), "a Home delta re-renders no work row");
+	assert.ok(source.includes("if (announce) setAnnouncement(announce);\n\t}, [announce]);"));
+	// What's said: the newest row that turned to something that wants the user, in Lokkit's words.
+	const plannerSession = (status: "working" | "waiting" | "idle") => ({ key: "k", id: "s", cli: "codex" as const, mode: "plan" as const, status });
+	const project = { builds: [], plans: [], threads: [] };
+	const q = { kind: "question" as const, id: "q", questions: [{ question: "?", header: "", options: [], multiSelect: false }] };
+	const step = (prev: ReturnType<typeof placeWork>, status: "working" | "waiting" | "idle", rows: object[]) => {
+		const next = placeWork(prev, "home", workItems([plannerSession(status)], { s: { rows: rows as never, hidden: 0 } }, project), 1);
+		return { next, said: workAnnouncement(prev, next) };
+	};
+	const working = step(NO_WORK, "working", [{ kind: "user", id: "u", text: "x" }]);
+	assert.equal(working.said, undefined);
+	const asking = step(working.next, "waiting", [{ kind: "user", id: "u", text: "x" }, q]);
+	assert.equal(asking.said, "A planner is asking you something");
+	const replied = step(asking.next, "idle", [{ kind: "user", id: "u", text: "x" }, { kind: "agent", id: "a", text: "done" }]);
+	assert.equal(replied.said, "A planner replied");
+	assert.equal(workAnnouncement(replied.next, replied.next), undefined, "nothing changed, nothing said");
+	const build = (extra: object) => ({ id: "b", plan: "p", thread: "t", cli: "claude" as const, status: "active" as const, baseBranch: "main", branch: "x", done: 1, total: 2, ticks: [], ready: false, live: true, ...extra });
+	const withBuild = (prev: ReturnType<typeof placeWork>, extra: object) => {
+		const next = placeWork(prev, "home", workItems([], {}, { builds: [build(extra)], plans: [{ ...plainPlan, id: "p", status: "active" as const }], threads: [] }), 1);
+		return { next, said: workAnnouncement(prev, next) };
+	};
+	const b1 = withBuild(NO_WORK, {});
+	assert.equal(withBuild(b1.next, { needsUser: { reason: "r", at: "t" } }).said, "Build needs you");
+	assert.equal(withBuild(b1.next, { ready: true, done: 2 }).said, "Build ready to review");
+	const requested = placeWork(NO_WORK, "home", workItems([], {}, { builds: [], plans: [{ ...plainPlan, buildRequest: { cli: "codex" as const, at: "t" } }], threads: [] }), 1);
+	assert.equal(workAnnouncement(NO_WORK, requested), "Build requested");
+});
+
+test("M9b T8: SessionPanel draws work rows only in a Home session's transcript", async () => {
+	const { SessionPanel } = await import("./SessionPanel.tsx");
+	const work = { placed: [{ item: { kind: "approve" as const, key: "w", plan: "w", title: "T", request: { cli: "codex" as const, at: "t" }, record: plainPlan, attention: "" }, at: 0 }], render: () => createElement("p", { className: "w" }, "work row") };
+	const panel = (mode: "home" | "discuss") => render(SessionPanel, {
+		session: { key: "k", id: "s", cli: "codex", mode, status: "idle" }, label: "Codex", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop,
+		onSwitchToPlan: noop, onSignIn: noop, onCheckSignIn: noop, work,
+	} as never);
+	assert.match(panel("home"), /<p class="w">work row<\/p>/);
+	assert.doesNotMatch(panel("discuss"), /work row/);
 });

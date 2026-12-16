@@ -1,12 +1,13 @@
 // The chat view in the Worklog style (docs/design/components/Chat.md): the Transcript of a live
 // session. Agent text is Markdown rendered to React elements with links and images as plain text and
 // no raw HTML (invariant 10); the user's text is plain.
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AgentStatus, ChatQuestion, ChatRow, Cli, Mode } from "../main/policy.ts";
 import type { ModelLists, ProposalAction } from "../main/proposals.ts";
 import { ProposalCard } from "./Proposal.tsx";
+import { interleave, type PlacedWork, type WorkItem } from "./work.ts";
 
 // Links show their text and images their alt text: nothing in agent text can navigate or load.
 const MARKDOWN: Components = {
@@ -39,6 +40,15 @@ export interface TranscriptProps {
 	questionErrors?: Readonly<Record<string, string>>;
 	/** M8c: proposal cards. Without onProposal, cards are records. */
 	cards?: ProposalProps;
+	/** M9b: Home's work rows, each after the row count it was placed at; never logged or sent to the agent. */
+	work?: TranscriptWork;
+}
+
+/** Home's work rows (M9b): where they sit, how App draws one, and what the status region says once. */
+export interface TranscriptWork {
+	placed: readonly PlacedWork[];
+	render(item: WorkItem): ReactNode;
+	announce?: string;
 }
 
 /** What the Transcript needs to draw clickable proposal cards (M8c). */
@@ -54,7 +64,7 @@ export interface ProposalProps {
 	onDismiss(cardId: string): void;
 }
 
-export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionErrors = {}, cards }: TranscriptProps) {
+export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionErrors = {}, cards, work }: TranscriptProps) {
 	const scroller = useRef<HTMLDivElement>(null);
 	const atBottom = useRef(true);
 	const [announcement, setAnnouncement] = useState("");
@@ -79,11 +89,23 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 		setAnnouncement(lastCard.summary);
 	}, [lastCard]);
 
-	// Follow new rows only while the view is already at the bottom.
+	// M9b: a work row's change, said once in Lokkit's words.
+	const announce = work?.announce;
+	useEffect(() => {
+		if (announce) setAnnouncement(announce);
+	}, [announce]);
+
+	// M9b: each work row drawn once per placement, so a Home delta re-renders none of them.
+	const placed = work?.placed;
+	const draw = work?.render;
+	const drawn = useMemo(() => new Map((placed ?? []).map((p) => [p.item.key, draw!(p.item)])), [placed, draw]);
+	const entries = useMemo(() => interleave(rows, hidden, placed ?? []), [rows, hidden, placed]);
+
+	// Follow new rows, and a new or moved work row, only while the view is already at the bottom.
 	useLayoutEffect(() => {
 		const el = scroller.current;
 		if (el && atBottom.current) el.scrollTop = el.scrollHeight;
-	}, [rows, status]);
+	}, [rows, status, placed]);
 	const onScroll = () => {
 		const el = scroller.current;
 		if (el) atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
@@ -99,8 +121,11 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 				) : empty ? (
 					<p className="chat-row chat-muted">Send a message to start.</p>
 				) : null}
-				{rows.map((row) => (
-					<Row key={`${row.kind}:${row.id}`} row={row} onAnswer={onAnswer} error={row.kind === "question" ? questionErrors[row.id] : undefined} status={status} cards={cards} />
+				{entries.map((entry) => entry.kind === "work" ? (
+					// The same key wherever the row moves, so its focus and a QuestionCard's picks go with it.
+					<Fragment key={`work:${entry.item.key}`}>{drawn.get(entry.item.key)}</Fragment>
+				) : (
+					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} onAnswer={onAnswer} error={entry.row.kind === "question" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} />
 				))}
 				{status === "working" && <p className="chat-row chat-muted">working…</p>}
 			</div>

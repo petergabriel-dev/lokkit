@@ -1,7 +1,7 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentStatus, BuildView, ChatRow, Cli, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
 import type { ProposalAction } from "../main/proposals.ts";
-import { Composer, Transcript } from "./Chat.tsx";
+import { Composer, Transcript, type TranscriptWork } from "./Chat.tsx";
 import { buildState, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
 
 /** A tab's state: the agent's own (idle, working, waiting) while it runs, else Lokkit's. */
@@ -18,7 +18,7 @@ export const homeAlive = (session: Pick<SessionView, "mode" | "status">): boolea
  * click starts Home with that agent; while a start is pending both are disabled and the pressed one
  * reads "Starting Home…". The start's refusal shows under the buttons.
  */
-export function StartHome({ starting, error, onStart }: { starting?: Cli; error?: string; onStart(cli: Cli): void }) {
+export function StartHome({ starting, error, onStart, work }: { starting?: Cli; error?: string; onStart(cli: Cli): void; work?: ReactNode }) {
 	return (
 		<section className="start-home" aria-labelledby="start-home-title">
 			<h2 className="start-home-title" id="start-home-title">Start Home with</h2>
@@ -30,6 +30,13 @@ export function StartHome({ starting, error, onStart }: { starting?: Cli; error?
 				))}
 			</div>
 			{error && <p className="start-home-error" role="alert">{error}</p>}
+			{/* M9b: the project's open work, as Home's rows; none, no heading. */}
+			{work && (
+				<section className="start-home-work" aria-labelledby="start-home-work-title">
+					<h3 className="start-home-work-title" id="start-home-work-title">Open work</h3>
+					<ul className="start-home-work-list">{work}</ul>
+				</section>
+			)}
 		</section>
 	);
 }
@@ -279,12 +286,14 @@ interface Props extends PlanChangeActions {
 	login?: LoginView;
 	onSignIn(cli: Cli): void;
 	onCheckSignIn(cli: Cli): void;
+	/** M9b: Home's work rows; drawn only in a Home session's transcript. */
+	work?: TranscriptWork;
 }
 
 export function SessionPanel({
 	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchToPlan, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
 	savedModels, connected, plannerDefault, proposalErrors, onProposal, onDismissProposal,
-	login, onSignIn, onCheckSignIn, ...planActions
+	login, onSignIn, onCheckSignIn, work, ...planActions
 }: Props) {
 	const composer = useRef<HTMLTextAreaElement>(null);
 	const label = CLI_LABELS[session.cli];
@@ -378,7 +387,7 @@ export function SessionPanel({
 							...(connected ? { connected } : {}), ...(plannerDefault ? { plannerDefault } : {}),
 							...(proposalErrors ? { errors: proposalErrors } : {}),
 							onAction: (cardId, action) => onProposal(session.key, cardId, action), onDismiss: (cardId) => onDismissProposal(session.key, cardId),
-						} : undefined} />
+						} : undefined} {...(session.mode === "home" && work ? { work } : {})} />
 					<Composer agent={label} status={chatStatus} error={sendError} textareaRef={composer}
 						onSend={(text) => {
 							setNoticeShown(false);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, Mode, ModelOption, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, settleProposals, withHistory, type ChatState } from "./chat.ts";
@@ -10,6 +10,8 @@ import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
 import { CLI_LABELS, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList, type ThreadRow } from "./ThreadList.tsx";
+import { NO_WORK, placeWork, workAnnouncement, workItems, type WorkItem, type WorkPlacement } from "./work.ts";
+import { WorkRow } from "./Work.tsx";
 
 /** A Build's review in this window: open in place of its chat, with what was last loaded. */
 interface ReviewState {
@@ -144,7 +146,8 @@ export function App() {
 	const switching = useRef(new Set<string>());
 	// Builds: the plan whose Build is starting, each Build's review, and the setup-command dialog.
 	const [approving, setApproving] = useState<string>();
-	const [approveError, setApproveError] = useState<string>();
+	// Why the last approval was refused, and of which plan: Home's card shows it only under its own plan.
+	const [approveError, setApproveError] = useState<{ plan: string; text: string }>();
 	const [reviews, setReviews] = useState<Record<string, ReviewState>>({});
 	const [setup, setSetup] = useState<{ open: boolean; error?: string }>({ open: false });
 	// The MCP Servers dialog (row 43): the list from main, undefined while it loads.
@@ -548,7 +551,8 @@ export function App() {
 		setReviews((all) => ({ ...all, [buildId]: { ...(all[buildId] ?? { open: false, loading: false }), ...change } }));
 
 	// Approve only sends the request: the main process shows what will start and asks the user there.
-	async function approveBuild(planId: string, choice: BuildChoice) {
+	// From Home's card (M9b) the new Build isn't selected: Home stays, and the Build's row appears there.
+	async function approveBuild(planId: string, choice: BuildChoice, select = true) {
 		if (busyBuilds.current.has("approve")) return;
 		busyBuilds.current.add("approve");
 		setApproving(planId);
@@ -556,10 +560,10 @@ export function App() {
 		try {
 			const result = await window.lokkit.approveBuild(planId, choice);
 			if (!result.ok) {
-				if (!result.canceled) setApproveError(result.error);
+				if (!result.canceled) setApproveError({ plan: planId, text: result.error });
 				return;
 			}
-			if (result.session.ok) addSession(result.session.session, true, false);
+			if (result.session.ok) addSession(result.session.session, select, false);
 			else setError(`The Build started, but its session didn't: ${result.session.error} Select the Build's thread and choose Resume to try again.`);
 		} finally {
 			busyBuilds.current.delete("approve");
@@ -699,7 +703,7 @@ export function App() {
 		try {
 			const refused = await restarting(build.thread, () => window.lokkit.approveRevision(build.id, planId),
 				"The Build switched to the revision, but its session didn't start. Select the Build's thread and choose Resume:");
-			setApproveError(refused);
+			setApproveError(refused === undefined ? undefined : { plan: planId, text: refused });
 			return refused;
 		} finally {
 			busyBuilds.current.delete(build.id);
@@ -913,12 +917,49 @@ export function App() {
 	const canSwitch = menuSwitchToPlan(sessions.find((s) => s.key === activeKey));
 	useEffect(() => window.lokkit.setMenuContext(canSwitch), [canSwitch]);
 
+	// M9b: Home's work rows (ADR-0029): the items from the window's own state, and where they sit in the Home
+	// tab's transcript. UI only: nothing here is logged or sent to Home's agent. The same items and placement
+	// come back while nothing changed, so a Home delta re-renders no row.
+	const items = useRef<readonly WorkItem[]>([]);
+	const [work, setWork] = useState<{ placement: WorkPlacement; announce?: string }>({ placement: NO_WORK });
+	const home = sessions.find(homeAlive) ?? sessions.find((s) => s.mode === "home");
+	useEffect(() => {
+		const next = workItems(sessions, chats, state, items.current);
+		items.current = next;
+		const chat = home?.id ? chats[home.id] : undefined;
+		// After Home's first row at the earliest: a new Home lists its open work under its first message.
+		const count = Math.max(1, (chat?.hidden ?? 0) + (chat?.rows.length ?? 0));
+		setWork((prev) => {
+			const placement = placeWork(prev.placement, home?.key, next, count);
+			return placement === prev.placement ? prev : { placement, announce: workAnnouncement(prev.placement, placement) ?? prev.announce };
+		});
+	}, [sessions, chats, state, home?.key, home?.id]);
+
 	// A waiting proposal goes to its planner with no click, once (ADR-0018).
 	useEffect(() => {
 		for (const build of state.builds) {
 			if (build.status === "active" && build.planChange && !build.planChange.delivered && !build.planChange.error) void deliverPlanChange(build, false);
 		}
 	}, [state]);
+
+	// M9b: a work row's buttons only open things. Open thread selects the thread's row, live or past.
+	const openThread = (thread: string) => setActiveKey(current.current.sessions.find((s) => s.id === thread)?.key ?? thread);
+	const openReview = (buildId: string) => {
+		const build = current.current.state.builds.find((b) => b.id === buildId);
+		if (!build) return;
+		openThread(build.thread);
+		// A fresh open, as the Build panel's Review: no refusal to keep.
+		void loadReview(build.id);
+	};
+	// Drawn once per change of what a row shows; its handlers read the latest state through refs and setters.
+	const renderWork = useCallback((item: WorkItem) => (
+		<WorkRow item={item} connected={connected} models={state.models} approving={approving} buildCap={state.buildCap}
+			approveError={item.kind === "approve" && approveError?.plan === item.plan ? approveError.text : undefined}
+			questionErrors={item.kind === "planner" && item.session ? questionErrors[item.session] : undefined}
+			onOpenThread={openThread} onOpenReview={openReview} onOpenPlan={readRevision}
+			onAnswer={(session, questionId, answers) => void answer(session, questionId, answers)}
+			onApprove={(planId, choice) => void approveBuild(planId, choice, false)} />
+	), [connected, state.models, state.buildCap, approving, approveError, questionErrors]);
 
 	if (!project) return <OpenProject busy={opening} error={error} onOpen={() => void openProject()} />;
 
@@ -940,6 +981,8 @@ export function App() {
 		onRedeliver: () => deliverPlanChange(build, true),
 	});
 
+	const homeWork = { placed: work.placement.placed, render: renderWork, ...(work.announce ? { announce: work.announce } : {}) };
+
 	return (
 		<div className="app" data-threads={threadsOpen || undefined} data-plans={plansOpen || undefined}>
 			{threadsOpen && (
@@ -949,7 +992,8 @@ export function App() {
 			<div className="centre">
 				{error && <p className="error app-alert" role="alert">{error}</p>}
 				{/* M9a: with nothing selected and no Home, the way in is Home. */}
-				{!activeRow && !sessions.some(homeAlive) && <StartHome starting={homeStart.starting} error={homeStart.error} onStart={(cli) => void startHome(cli, true)} />}
+				{!activeRow && !sessions.some(homeAlive) && <StartHome starting={homeStart.starting} error={homeStart.error} onStart={(cli) => void startHome(cli, true)}
+					{...(work.placement.placed.length ? { work: work.placement.placed.map((p) => <li key={p.item.key}>{renderWork(p.item)}</li>) } : {})} />}
 				<p className="visually-hidden" role="status">{said}</p>
 				{activeBuild && review && (
 					<BuildReview key={activeBuild.id} build={activeBuild} title={state.plans.find((p) => p.id === activeBuild.plan)?.title ?? "Build"}
@@ -980,7 +1024,7 @@ export function App() {
 							onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}
 							build={build} onStopBuild={(key) => void closeSession(key)} onReview={(id) => void loadReview(id)}
 							login={logins[session.cli]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
-							{...(build ? planActions(build) : {})} />
+							{...(build ? planActions(build) : {})} {...(session.key === home?.key ? { work: homeWork } : {})} />
 					);
 				})}
 			</div>
@@ -988,7 +1032,7 @@ export function App() {
 			<DefaultsDialog open={defaultsOpen} defaults={state.defaults ?? {}} lists={state.models ?? {}} connected={connected} onSave={saveDefaults} onClose={() => setDefaultsOpen(false)} />
 			<McpServersDialog open={mcp.open} servers={mcp.servers} allowed={mcp.allowed} error={mcp.error} onSave={saveMcpAllowlist} onClose={() => setMcp({ open: false, allowed: [] })} />
 			{plansOpen && (
-				<PlansPane state={state} activeThreadId={activeThreadId} onApprove={(planId, choice) => void approveBuild(planId, choice)} busy={approving} error={approveError} connected={connected}
+				<PlansPane state={state} activeThreadId={activeThreadId} onApprove={(planId, choice) => void approveBuild(planId, choice)} busy={approving} error={approveError?.text} connected={connected}
 					onApproveRevision={(buildId, planId) => {
 						const build = state.builds.find((b) => b.id === buildId);
 						if (build) void approveRevision(build, planId);
