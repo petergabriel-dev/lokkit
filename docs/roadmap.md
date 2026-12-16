@@ -311,7 +311,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M9a — Home
 
-- **State: built and live-checked on 2026-12-16; not merged.** Branch `m9a-home` from `main` at `6b54411`, built from Claude Code with Pi's Build lease, plan `m9a-home` (14 tasks). Not pushed. Waiting for your review.
+- **State: built, live-checked and merged into `main` on 2026-12-16, after your review,** as a fast-forward `6b54411..d95515b` (15 commits). Not pushed. Branch `m9a-home`, built from Claude Code with Pi's Build lease, plan `m9a-home` (14 tasks).
 - **Built:**
   - A project opens on Home, started with the project's Home default, or on "Start Home with" and the two agents when there is none. Home edits the checkout and you commit, as in Code ([ADR-0028][adr28]).
   - Home hands work to a Plan conversation from a card with Agent, Model and Effort selects (the relay's card action `PlanHandoff`), or after a typed yes through the nineteenth tool, `start_plan`, at most once per user message. The planner starts from a record of Home with a fixed message, and is added to the list without taking focus.
