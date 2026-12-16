@@ -7,6 +7,7 @@ import { homeAlive, isRunning, PastThreadPanel, SessionPanel, StartHome, type Lo
 import { focusPlans, PlansPane } from "./PlansPane.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
+import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
 import { CLI_LABELS, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList, type ThreadRow } from "./ThreadList.tsx";
 
@@ -114,6 +115,8 @@ export function App() {
 	const homeStarting = useRef(false);
 	const homeTried = useRef<string | null>(null);
 	const [said, setSaid] = useState("");
+	// M9a: File → Defaults….
+	const [defaultsOpen, setDefaultsOpen] = useState(false);
 	const connect = (cli: Cli, on: boolean) => setConnected((all) => (on ? (all.includes(cli) ? all : [...all, cli].sort()) : all.filter((c) => c !== cli)));
 	const [state, setState] = useState<ProjectStateView>(EMPTY_STATE);
 	const [threadsOpen, setThreadsOpen] = useState(true);
@@ -449,13 +452,15 @@ export function App() {
 	 * agent. Signed out, the tab shows the sign-in panel and Home starts in place once signed in; any
 	 * other refusal closes the tab and shows under StartHome's buttons.
 	 */
-	async function startHome(cli: Cli) {
+	async function startHome(cli: Cli, remember = false) {
 		if (!current.current.project || homeStarting.current || current.current.sessions.some(homeAlive)) return;
 		homeStarting.current = true;
 		setHomeStart({ starting: cli });
 		setError(undefined);
 		const saved = current.current.state.defaults?.home;
 		const choice = saved?.cli === cli && saved.model !== undefined ? { model: saved.model, ...(saved.effort !== undefined ? { effort: saved.effort } : {}) } : undefined;
+		// StartHome's click makes this agent the Home default (its saved model kept when the agent is the same).
+		if (remember && saved?.cli !== cli) void window.lokkit.setDefaults({ ...current.current.state.defaults, home: { cli } }).catch(() => {});
 		const key = `session-${++nextKey}`;
 		started.current.set(key, new Date().toISOString());
 		setSessions((list) => [...list, { key, id: null, cli, mode: "home", status: "starting" }]);
@@ -476,6 +481,14 @@ export function App() {
 		} finally {
 			homeStarting.current = false;
 		}
+	}
+
+	/** M9a: the Defaults dialog's Save. Resolves to the server's refusal; success closes it, and the state push shows the new defaults. */
+	async function saveDefaults(next: DefaultsValue): Promise<string | undefined> {
+		const result = await window.lokkit.setDefaults(next);
+		if (!result.ok) return result.error;
+		setDefaultsOpen(false);
+		return undefined;
 	}
 
 	// Continues a past thread in a new tab, its earlier messages above. Main runs the launch checks and refuses a thread
@@ -832,6 +845,7 @@ export function App() {
 			case "focus-plans": return showPlans();
 			case "setup-command": return current.current.project ? setSetup({ open: true }) : setError("Open a project first, then set its Build setup command.");
 			case "mcp-servers": return current.current.project ? void openMcpServers() : setError("Open a project first, then choose its MCP servers.");
+			case "defaults": return current.current.project ? setDefaultsOpen(true) : setError("Open a project first, then set its defaults.");
 			case "docs-init": return void initDocs();
 		}
 	}
@@ -923,7 +937,7 @@ export function App() {
 			<div className="centre">
 				{error && <p className="error app-alert" role="alert">{error}</p>}
 				{/* M9a: with nothing selected and no Home, the way in is Home. */}
-				{!activeRow && !sessions.some(homeAlive) && <StartHome starting={homeStart.starting} error={homeStart.error} onStart={(cli) => void startHome(cli)} />}
+				{!activeRow && !sessions.some(homeAlive) && <StartHome starting={homeStart.starting} error={homeStart.error} onStart={(cli) => void startHome(cli, true)} />}
 				<p className="visually-hidden" role="status">{said}</p>
 				{activeBuild && review && (
 					<BuildReview key={activeBuild.id} build={activeBuild} title={state.plans.find((p) => p.id === activeBuild.plan)?.title ?? "Build"}
@@ -959,6 +973,7 @@ export function App() {
 				})}
 			</div>
 			<SetupCommandDialog open={setup.open} value={state.setupCommand ?? ""} error={setup.error} onSave={saveSetupCommand} onClose={() => setSetup({ open: false })} />
+			<DefaultsDialog open={defaultsOpen} defaults={state.defaults ?? {}} lists={state.models ?? {}} connected={connected} onSave={saveDefaults} onClose={() => setDefaultsOpen(false)} />
 			<McpServersDialog open={mcp.open} servers={mcp.servers} allowed={mcp.allowed} error={mcp.error} onSave={saveMcpAllowlist} onClose={() => setMcp({ open: false, allowed: [] })} />
 			{plansOpen && (
 				<PlansPane state={state} activeThreadId={activeThreadId} onApprove={(planId, model, effort) => void approveBuild(planId, model, effort)} busy={approving} error={approveError}

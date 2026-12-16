@@ -5,8 +5,9 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
 	ApproveResult, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, Mode, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
-	McpAllowlistResult, McpServersResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, SetupCommandResult, ThreadResult,
+	McpAllowlistResult, McpServersResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, ThreadResult,
 } from "../main/policy.ts";
+import type { Defaults } from "../main/store.ts";
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
 	const listener = (_event: IpcRendererEvent, payload: T) => callback(payload);
@@ -105,6 +106,8 @@ const api = {
 	getMcpServers: (): Promise<McpServersResult> => ipcRenderer.invoke("mcp-servers:get"),
 	/** Saves the servers this project's sessions may run, after main's native confirmation. */
 	setMcpAllowlist: (names: string[]): Promise<McpAllowlistResult> => ipcRenderer.invoke("mcp-servers:set", { names }),
+	/** M9a: saves the project's Home and planner defaults; a role left out is removed. The server checks each against the saved lists. */
+	setDefaults: (defaults: Defaults): Promise<DefaultsResult> => ipcRenderer.invoke("defaults:set", defaults),
 };
 
 export type LokkitApi = typeof api;

@@ -568,6 +568,8 @@ export type MenuCommand =
 	| { type: "focus-plans" }
 	| { type: "setup-command" }
 	| { type: "mcp-servers" }
+	/** M9a: File → Defaults…, the project's Home and planner defaults. */
+	| { type: "defaults" }
 	| { type: "docs-init" };
 
 /** A window's project state, sent on request and pushed after every change. `error` when it can't be read. */
@@ -643,7 +645,7 @@ export const WINDOW_METHODS = [
 	"plan:get", "plan:diff", "plan:clear", "plan:restore", "thread:rename", "thread:resume",
 	"build:approve", "build:resume", "build:review", "build:request-changes", "build:merge", "build:discard",
 	"build:deliver-plan-change", "build:approve-revision", "build:dismiss-plan-change",
-	"docs:init", "setup-command:set", "mcp-servers:get", "mcp-servers:set",
+	"docs:init", "setup-command:set", "mcp-servers:get", "mcp-servers:set", "defaults:set",
 ] as const;
 export type WindowMethod = (typeof WINDOW_METHODS)[number];
 
@@ -688,6 +690,8 @@ export type ChangesResult = ActionResult<{ session: SessionResult }>;
 export type MergeResult = ActionResult<{ kind: "ff" | "merge"; commit: string; warnings: string[] }>;
 export type DiscardResult = ActionResult<object>;
 export type SetupCommandResult = ActionResult<{ setupCommand?: string }>;
+/** M9a: the project's defaults after a save. */
+export type DefaultsResult = StoreResult<{ defaults: Defaults }>;
 /** Delivering a plan change: the planner's session, opened with it. */
 export type DeliverResult = ActionResult<{ session: SessionResult }>;
 /** Approving a revision: the Build's session, resumed on its new plan. */

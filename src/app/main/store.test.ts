@@ -1183,3 +1183,23 @@ test("M9a T3: defaults in the file are checked: only known roles, exact keys, ch
 		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, JSON.stringify(defaults));
 	}
 });
+
+test("M9a T10: setDefaults saves both roles at once, removes a role left out, and refuses the whole save when either is wrong", (t) => {
+	const { project, store, dir } = setup(t);
+	store.setModels("claude", MODELS.claude);
+	store.setModels("codex", MODELS.codex);
+	assert.deepEqual(store.setDefaults(project, { home: { cli: "claude", model: "opus-5" }, planner: { cli: "codex" } }),
+		{ home: { cli: "claude", model: "opus-5" }, planner: { cli: "codex" } });
+	assert.deepEqual(store.setDefaults(project, { planner: { cli: "codex", model: "gpt-6.2-sol", effort: "medium" } }), { planner: { cli: "codex", model: "gpt-6.2-sol", effort: "medium" } });
+	const path = join(dir, "state.json");
+	const before = readFileSync(path, "utf8");
+	for (const next of [
+		{ home: { cli: "claude" }, planner: { cli: "claude", model: "gpt-6.2-sol" } }, // a valid Home doesn't save beside a wrong planner
+		{ home: { cli: "claude" }, builder: { cli: "claude" } },
+		{ home: { cli: "gemini" } },
+		[], null, "home", Object.create({ home: { cli: "claude" } }),
+	]) assert.throws(() => store.setDefaults(project, next), StoreError, JSON.stringify(next));
+	assert.equal(readFileSync(path, "utf8"), before, "a refusal changes nothing");
+	assert.deepEqual(store.setDefaults(project, {}), {});
+	assert.equal(store.snapshot(project).defaults, undefined);
+});

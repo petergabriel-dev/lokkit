@@ -626,6 +626,26 @@ export class Store {
 		return state.defaults ?? {};
 	}
 
+	/**
+	 * M9a: the project's defaults as the Defaults dialog saves them: both roles at once, a role left out
+	 * removed. Every choice is checked before anything is written, so a refusal of either writes nothing.
+	 */
+	setDefaults(project: string, next: unknown): Defaults {
+		if (!isObject(next) || Object.getPrototypeOf(next) !== Object.prototype || !Object.keys(next).every((key) => (DEFAULT_ROLES as readonly string[]).includes(key))) {
+			throw new StoreError("Those aren't defaults Lokkit keeps.");
+		}
+		const defaults: Defaults = {};
+		for (const role of DEFAULT_ROLES) {
+			if (Object.hasOwn(next, role)) defaults[role] = this.#checkChoice((next as Record<string, unknown>)[role]);
+		}
+		const state = this.#read(project);
+		if (JSON.stringify(state.defaults ?? {}) === JSON.stringify(defaults)) return state.defaults ?? {};
+		if (Object.keys(defaults).length) state.defaults = defaults;
+		else delete state.defaults;
+		this.#write(project, state);
+		return state.defaults ?? {};
+	}
+
 	// A choice checked against models.json: exact keys, a known agent, a model from its list, an effort that model offers.
 	#checkChoice(choice: unknown): Choice {
 		const refuse = () => new StoreError("That agent, model or effort isn't one Lokkit has for it.");

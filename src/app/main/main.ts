@@ -257,6 +257,7 @@ function setAppMenu(): void {
 				{ type: "separator" },
 				{ label: "Build Setup Command…", click: toFocused({ type: "setup-command" }) },
 				{ label: "MCP Servers…", click: toFocused({ type: "mcp-servers" }) },
+				{ label: "Defaults…", click: toFocused({ type: "defaults" }) },
 				{ label: "Set Up Engineering Docs…", click: toFocused({ type: "docs-init" }) },
 				{ label: "Re-link Moved Project…", click: () => {
 					const win = BrowserWindow.getFocusedWindow();

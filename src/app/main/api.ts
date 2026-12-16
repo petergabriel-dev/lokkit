@@ -18,7 +18,7 @@ import {
 	parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type McpAllowlistResult, type McpServersResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
-	type RevisionResult, type SessionResult, type SetupCommandResult, type Skills, type StoreResult, type ThreadResult, type WindowMethod,
+	type DefaultsResult, type RevisionResult, type SessionResult, type SetupCommandResult, type Skills, type StoreResult, type ThreadResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import { Sessions, type StartDriver, type TokenSession } from "./sessions.ts";
@@ -500,6 +500,19 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		const command = parseSetupCommand(payload);
 		return build(owner, project, command !== null, (owner, project) => actions.setSetupCommand(owner, project, command!));
 	});
+
+	// M9a: the project's Home and planner defaults, from the Defaults dialog (and StartHome's click). No
+	// confirmation: a default grants nothing, and every start checks it again. The store checks every
+	// choice against the saved lists; a refusal writes nothing. Only this window's own project.
+	window("defaults:set", ({ store }, { project, payload }) => guard((error): DefaultsResult => ({ ok: false, error }), (): DefaultsResult => {
+		if (project === undefined) return { ok: false, error: "Open a project first." };
+		try {
+			return { ok: true, defaults: store.setDefaults(project, payload) };
+		} catch (error) {
+			if (error instanceof StoreError) return { ok: false, error: error.message };
+			throw error;
+		}
+	}));
 
 	// Row 43: the user's own MCP servers as names, CLIs and commands only (mcpServerViews), never env, args or headers.
 	window("mcp-servers:get", ({ store, sessions }, { owner, project, payload }): Promise<McpServersResult> => build(owner, project, payload === undefined, async (_owner, project) => {

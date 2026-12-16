@@ -549,3 +549,26 @@ test("M9a T6: the window's Plan handoff starts the planner, tells the window, an
 	assert.deepEqual(events.filter((e) => e.event === "session:opened").map((e) => e.payload), [{ owner: 1, session: result.session }]);
 	assert.deepEqual(await defaults(), { planner: { cli: "codex" } });
 });
+
+test("M9a T10: defaults:set saves a window's own project's defaults from the saved lists, refuses anything else without a write, and reaches the window in the state", async (t) => {
+	const { userData, electron, call, events, dir } = setup(t);
+	await electron.request("init", { userData });
+	const other = join(dir, "other");
+	mkdirSync(other);
+	const store = new Store(join(userData, "projects"));
+	store.setModels("codex", [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }]);
+	const defaults = async (project = PROJECT) => (await call("state:get", 1, undefined, project) as { defaults?: unknown }).defaults;
+	assert.deepEqual(await call("defaults:set", 1, { home: { cli: "claude" }, planner: { cli: "codex", model: "gpt-6", effort: "high" } }),
+		{ ok: true, defaults: { home: { cli: "claude" }, planner: { cli: "codex", model: "gpt-6", effort: "high" } } });
+	assert.ok(events.some((e) => e.event === "state:changed" && e.payload.project === PROJECT));
+	// Outside the saved lists, or not a default Lokkit keeps: refused, and nothing changes.
+	for (const bad of [{ planner: { cli: "codex", model: "gpt-9" } }, { home: { cli: "claude", effort: "low" } }, { home: { cli: "gemini" } }, { builder: { cli: "claude" } }, "home", null]) {
+		const result = await call("defaults:set", 1, bad) as { ok: boolean };
+		assert.equal(result.ok, false, JSON.stringify(bad));
+	}
+	assert.deepEqual(await defaults(), { home: { cli: "claude" }, planner: { cli: "codex", model: "gpt-6", effort: "high" } });
+	// A window changes only its own project's defaults; one with no project, none.
+	assert.deepEqual(await call("defaults:set", 2, { home: { cli: "codex" } }, other), { ok: true, defaults: { home: { cli: "codex" } } });
+	assert.deepEqual(await defaults(), { home: { cli: "claude" }, planner: { cli: "codex", model: "gpt-6", effort: "high" } });
+	assert.deepEqual(await call("defaults:set", 3, { home: { cli: "codex" } }, null), { ok: false, error: "Open a project first." });
+});

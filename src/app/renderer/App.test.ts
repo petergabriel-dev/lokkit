@@ -500,7 +500,7 @@ test("M9a T9: the window starts a fresh Home on open with the Home default when 
 	assert.ok(app.includes("if (opened && homeTried.current !== opened) {"));
 	assert.ok(app.includes("if (home) void window.lokkit.authStatus(home.cli).then((status) => status.signedIn && void startHome(home.cli), () => {});"));
 	// StartHome shows with nothing selected and no Home alive, where the old empty line was.
-	assert.ok(app.includes("{!activeRow && !sessions.some(homeAlive) && <StartHome starting={homeStart.starting} error={homeStart.error} onStart={(cli) => void startHome(cli)} />}"));
+	assert.ok(app.includes("{!activeRow && !sessions.some(homeAlive) && <StartHome starting={homeStart.starting} error={homeStart.error} onStart={(cli) => void startHome(cli, true)} />}"));
 	assert.doesNotMatch(app, /Start a session: File → New Session/);
 	// One Home at a time from this window; the default's model only for the default's agent; signed out keeps the tab for its sign-in panel.
 	assert.ok(app.includes("if (!current.current.project || homeStarting.current || current.current.sessions.some(homeAlive)) return;"));
@@ -520,4 +520,36 @@ test("M9a T9: a planner Home opened joins the list without focus; a past Home re
 		assert.match(rule(selector), /--mode-color: var\(--color-mode-home\);\s*--mode-tint: var\(--color-mode-home-tint\);/, selector);
 	}
 	assert.match(rule(".chat-mode-home .chat-user"), /border-left-color: var\(--color-mode-home\);/);
+});
+
+test("M9a T10: the Defaults dialog: two fieldsets of Agent, Model and Effort with Lokkit's labels; Not set; not signed in; Save until changed; no confirmation", async () => {
+	const { render } = await import("./render.ts");
+	const { DefaultsDialog } = await import("./DefaultsDialog.tsx");
+	const noop = () => {};
+	const lists = { codex: [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }], claude: [{ id: "opus", label: "Opus", efforts: [] }] };
+	const html = render(DefaultsDialog, { open: false, defaults: { planner: { cli: "codex", model: "gpt-6", effort: "high" } }, lists, connected: ["codex"], onSave: async () => undefined, onClose: noop });
+	assert.match(html, /^<dialog class="dialog" aria-labelledby="([^"]+)"><form class="dialog-form"><h2 id="\1" class="dialog-title">Defaults<\/h2>/);
+	assert.deepEqual([...html.matchAll(/<legend class="defaults-legend">(\w+)<\/legend>/g)].map((m) => m[1]), ["Home", "Planner"]);
+	assert.equal([...html.matchAll(/<label class="picker-label" for="([^"]+)">(?:Agent|Model|Effort)<\/label><select id="\1" class="picker-select"/g)].length, 6);
+	const [home, planner] = html.split('<fieldset class="defaults-row"').slice(1);
+	// Home has no default: Not set, and its Model and Effort disabled. An agent not signed in is still listed, marked.
+	assert.match(home!, /<option value="" selected="">Not set<\/option><option value="claude">Claude Code \(not signed in\)<\/option><option value="codex">Codex<\/option>/);
+	assert.equal([...home!.matchAll(/class="picker-select" disabled="">/g)].length, 2);
+	// Planner: the saved choice selected, with Lokkit's labels.
+	assert.match(planner!, /<option value="codex" selected="">Codex<\/option>/);
+	assert.match(planner!, /<option value="">Default model<\/option><option value="gpt-6" selected="">GPT-6<\/option>/);
+	assert.match(planner!, /<option value="">Default effort<\/option><option value="low">low<\/option><option value="high" selected="">high<\/option>/);
+	assert.match(html, /Home starts with these when the project opens\. A planner uses them unless you pick others on the card\. Choosing on the card also updates Planner\./);
+	assert.match(html, /<button type="button" class="button button-small">Cancel<\/button><button type="submit" class="button button-small" disabled="" aria-busy="false">Save<\/button>/);
+	const source = read("./DefaultsDialog.tsx");
+	assert.ok(source.includes('{saving ? "Saving…" : "Save"}') && source.includes("aria-busy={saving || undefined}"));
+	assert.ok(source.includes('{error && <p className="error defaults-error" role="alert">{error}</p>}'));
+	assert.doesNotMatch(source, /confirm\(|style=|dangerouslySetInnerHTML|window\.lokkit/);
+	// App: File → Defaults… opens it; Save goes through defaults:set; StartHome's click makes its agent the Home default.
+	assert.ok(read("../main/main.ts").includes('{ label: "Defaults…", click: toFocused({ type: "defaults" }) },'));
+	assert.ok(app.includes('case "defaults": return current.current.project ? setDefaultsOpen(true) :'));
+	assert.ok(app.includes("const result = await window.lokkit.setDefaults(next);"));
+	assert.ok(app.includes("if (remember && saved?.cli !== cli) void window.lokkit.setDefaults({ ...current.current.state.defaults, home: { cli } })"));
+	for (const selector of [".defaults-row", ".defaults-legend", ".defaults-fields", ".defaults-field", ".defaults-error"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
+	assert.match(rule(".defaults-fields"), /flex-wrap: wrap;/);
 });
