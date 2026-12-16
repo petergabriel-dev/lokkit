@@ -94,6 +94,8 @@ const LIBRARY = proposalLibrary({
 	SwitchToCode: action("SwitchToCode"),
 	SetModel: action("SetModel"),
 	NewThread: action("NewThread"),
+	// M9a: a stand-in until the card with its agent, model and effort selects (task 8).
+	PlanHandoff: action("PlanHandoff"),
 });
 
 /** A card that throws while drawing shows its summary instead. */

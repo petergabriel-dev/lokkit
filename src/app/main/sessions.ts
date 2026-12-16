@@ -116,6 +116,8 @@ export interface SessionOptions {
 	/** The main process environment: PATH, LOKKIT_*_BIN, and the base of each child's environment. */
 	env: Readonly<Record<string, string | undefined>>;
 	events: SessionEvents;
+	/** M9a: the project's planner default, which Home's cards offer; set only by the user. */
+	plannerDefault?: (project: string) => { cli: Cli; model?: string; effort?: string } | undefined;
 	/** Each conversation's log: every kept event is appended before the window gets it, and history is read from it. */
 	log: ConversationLog;
 	/** Saves an agent's reported model list (store.setModels), for Build approval. A throw is caught here. */
@@ -950,7 +952,16 @@ export class Sessions {
 		} catch {
 			// No saved lists: a card may still name no model.
 		}
-		return { cli: session.cli, mode: session.mode, ...(session.models ? { models: session.models } : {}), saved };
+		// M9a: Home's card offers the project's planner default; no other mode hands off.
+		let plannerDefault: ProposalContext["plannerDefault"];
+		if (session.mode === "home") {
+			try {
+				plannerDefault = this.#options.plannerDefault?.(session.project);
+			} catch {
+				plannerDefault = undefined;
+			}
+		}
+		return { cli: session.cli, mode: session.mode, ...(session.models ? { models: session.models } : {}), saved, ...(plannerDefault ? { plannerDefault } : {}) };
 	}
 
 	/**

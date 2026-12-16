@@ -12,7 +12,9 @@ export type ProposalAction =
 	| { kind: "switch-to-plan" }
 	| { kind: "switch-to-code" }
 	| { kind: "set-model"; model: string; effort?: string }
-	| { kind: "new-thread"; cli: Cli; mode: StartMode; model?: string; effort?: string };
+	| { kind: "new-thread"; cli: Cli; mode: StartMode; model?: string; effort?: string }
+	// M9a: Home hands its discussion to a Plan conversation. The click always names the agent; the card may not.
+	| { kind: "plan-handoff"; cli?: Cli; model?: string; effort?: string };
 
 export type ProposalKind = ProposalAction["kind"];
 
@@ -27,6 +29,8 @@ export interface ProposalContext {
 	models?: readonly ModelOption[];
 	/** Both agents' saved lists. */
 	saved: ModelLists;
+	/** M9a, Home only: the project's planner default, which a PlanHandoff with no agent of its own falls back to. */
+	plannerDefault?: { cli: Cli; model?: string; effort?: string };
 }
 
 /** Section 1 of the M8c plan. Over a cap is refused, never cut: a cut card is a different card. */
@@ -46,8 +50,8 @@ export const ALLOWED: Readonly<Record<Mode, readonly ProposalKind[]>> = {
 	plan: ["switch-agent", "set-model"],
 	code: ["switch-agent", "set-model", "new-thread"],
 	build: [],
-	// M9a: Home's card actions come with PlanHandoff (task 7).
-	home: [],
+	// M9a: Home hands off to Plan, and may change its own agent or model; only Home hands off.
+	home: ["plan-handoff", "switch-agent", "set-model"],
 };
 
 // ── The library: one set of names and prop schemas for the server's parser and the renderer ──
@@ -63,6 +67,7 @@ export const COMPONENTS = {
 	SwitchToCode: { kind: "switch-to-code", description: "Continue this conversation in Code mode, with the same agent.", props: z.object({}) },
 	SetModel: { kind: "set-model", description: "Change this conversation's model and effort, from its next turn.", props: z.object({ model, effort: effort.optional() }) },
 	NewThread: { kind: "new-thread", description: "Start a new conversation from this one's record. This one stays as it is.", props: z.object({ cli, mode: z.enum(START_MODES as [StartMode, StartMode, StartMode]), model: model.optional(), effort: effort.optional() }) },
+	PlanHandoff: { kind: "plan-handoff", description: "Hand this discussion to a new Plan conversation, which plans from its record. The user picks the agent, model and effort on the card; leave them out to offer the planner default.", props: z.object({ cli: cli.optional(), model: model.optional(), effort: effort.optional() }) },
 } as const satisfies Record<string, { kind: ProposalKind; description: string; props: z.ZodObject }>;
 
 export type ActionComponent = keyof typeof COMPONENTS;
@@ -91,7 +96,7 @@ export function proposalLibrary<C>(render: Record<typeof ROOT | ActionComponent,
 let server: { library: ReturnType<typeof proposalLibrary<null>>; parser: ReturnType<typeof createParser> } | undefined;
 function serverLibrary() {
 	if (!server) {
-		const library = proposalLibrary<null>({ ProposalCard: null, SwitchAgent: null, SwitchToPlan: null, SwitchToCode: null, SetModel: null, NewThread: null });
+		const library = proposalLibrary<null>({ ProposalCard: null, SwitchAgent: null, SwitchToPlan: null, SwitchToCode: null, SetModel: null, NewThread: null, PlanHandoff: null });
 		server = { library, parser: createParser(library.toJSONSchema(), library.root) };
 	}
 	return server;
@@ -108,6 +113,7 @@ export function proposalOptions(ctx: ProposalContext): string {
 		"A model and effort must come from the lists below, for the agent the action names; SetModel uses this conversation's own list. An effort needs a model.",
 		`SwitchAgent names the other agent, ${AGENT[ctx.cli === "claude" ? "codex" : "claude"]}.`,
 		...(ctx.mode === "code" ? ["From Code, NewThread may only start a Plan conversation."] : []),
+		...(ctx.mode === "home" ? ["At most one PlanHandoff per card, only once you and the user agree on the work. A model needs its agent (cli). The user can change all three on the card before clicking Plan."] : []),
 		"Pass the whole program as propose's ui argument. The card changes nothing: never say a switch or a new conversation has happened.",
 	];
 	const syntax = serverLibrary().library.prompt({ preamble: "A Lokkit proposal card, written in OpenUI Lang.", additionalRules: rules });
@@ -119,6 +125,7 @@ export function proposalOptions(ctx: ProposalContext): string {
 		};
 		return JSON.stringify({
 			agent: ctx.cli, mode: ctx.mode, actions: allowed,
+			...(ctx.mode === "home" ? { plannerDefault: ctx.plannerDefault ?? "none: Home's own agent and its default model" } : {}),
 			models: { thisConversation: list(ctx.models), claude: list(ctx.saved.claude), codex: list(ctx.saved.codex) },
 		}, null, 1);
 	};
@@ -176,7 +183,9 @@ export function parseProposal(ui: unknown, ctx: ProposalContext): ParsedProposal
 		if (typeof checked === "string") return fail(checked);
 		actions.push(checked);
 	}
-	const labels = actions.map((a) => actionLabel(a, ctx.cli, { ...ctx.saved, ...(ctx.models ? { [ctx.cli]: ctx.models } : {}) }));
+	if (actions.filter((a) => a.kind === "plan-handoff").length > 1) return fail("A card has at most one PlanHandoff.");
+	const lists = { ...ctx.saved, ...(ctx.models ? { [ctx.cli]: ctx.models } : {}) };
+	const labels = actions.map((a) => (a.kind === "plan-handoff" ? handoffSummary(handoffChoice(a, ctx), ctx.saved) : actionLabel(a, ctx.cli, lists)));
 	return { ok: true, reason: reason.text, actions, summary: `Suggestion: ${labels.join(" · ")}. ${reason.text}` };
 }
 
@@ -217,7 +226,25 @@ function cardAction(node: unknown, ctx: ProposalContext): ProposalAction | strin
 		case "new-thread":
 			if (ctx.mode === "code" && action.mode !== "plan") return "From Code, NewThread may only start a Plan conversation.";
 			return modelCheck(name, action, ctx.saved[action.cli], action.cli) ?? action;
+		case "plan-handoff":
+			if (action.cli === undefined) return action.model === undefined && action.effort === undefined ? action : "PlanHandoff: a model needs its agent (cli).";
+			return modelCheck(name, action, ctx.saved[action.cli], action.cli) ?? action;
 	}
+}
+
+/**
+ * The agent, model and effort a PlanHandoff offers before the user changes anything: its own, else
+ * the project's planner default, else Home's own agent on its default model.
+ */
+export function handoffChoice(action: { cli?: Cli; model?: string; effort?: string }, ctx: { cli: Cli; plannerDefault?: { cli: Cli; model?: string; effort?: string } }): { cli: Cli; model?: string; effort?: string } {
+	if (action.cli !== undefined) return { cli: action.cli, ...(action.model !== undefined ? { model: action.model } : {}), ...(action.effort !== undefined ? { effort: action.effort } : {}) };
+	return ctx.plannerDefault ? { ...ctx.plannerDefault } : { cli: ctx.cli };
+}
+
+/** "Plan with <agent> · <model> · <effort>", from Lokkit's labels, leaving out a part not chosen. */
+export function handoffSummary(choice: { cli: Cli; model?: string; effort?: string }, lists: ModelLists): string {
+	const model = choice.model === undefined ? undefined : lists[choice.cli]?.find((m) => m.id === choice.model)?.label ?? choice.model;
+	return ["Plan with " + AGENT[choice.cli], ...(model !== undefined ? [model] : []), ...(model !== undefined && choice.effort !== undefined ? [choice.effort] : [])].join(" · ");
 }
 
 /** A model, if named, is in the list; an effort is one that model offers; an effort needs a model. */
@@ -238,6 +265,7 @@ const KEYS: Readonly<Record<ProposalKind, { required: readonly string[]; optiona
 	"switch-to-code": { required: [], optional: [] },
 	"set-model": { required: ["model"], optional: ["effort"] },
 	"new-thread": { required: ["cli", "mode"], optional: ["model", "effort"] },
+	"plan-handoff": { required: [], optional: ["cli", "model", "effort"] },
 };
 
 /**
@@ -256,6 +284,8 @@ export function proposalAction(value: unknown): ProposalAction | null {
 	if ("model" in v && !(str(v.model) && MODEL_ID.test(v.model))) return null;
 	if ("effort" in v && !(str(v.effort) && EFFORT.test(v.effort))) return null;
 	if ("effort" in v && !("model" in v)) return null;
+	// A PlanHandoff's model belongs to the agent it names.
+	if (v.kind === "plan-handoff" && "model" in v && !("cli" in v)) return null;
 	return { ...v } as ProposalAction;
 }
 
@@ -275,5 +305,8 @@ export function actionLabel(action: ProposalAction, cli: Cli, lists: ModelLists)
 			return `Use ${named(cli, action)}`;
 		case "new-thread":
 			return `New ${MODE[action.mode]} conversation with ${AGENT[action.cli]}${on(action.cli, action)}`;
+		case "plan-handoff":
+			// The agent, model and effort are the card's selects; the button is the one verb.
+			return "Plan";
 	}
 }

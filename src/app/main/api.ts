@@ -212,6 +212,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				worktrees,
 				// Row 43: set only through actions.setMcpAllowlist, after the user confirms.
 				mcpAllowlist: (project) => store.snapshot(project).mcpAllowlist ?? [],
+				// M9a: what Home's PlanHandoff card offers first; set through the window's requests only.
+				plannerDefault: (project) => store.snapshot(project).defaults?.planner,
 				pathNote: note,
 				...(options.drivers ? { drivers: options.drivers } : {}),
 			});

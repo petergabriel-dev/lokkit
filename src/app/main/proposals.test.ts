@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { ModelOption } from "./policy.ts";
-import { actionLabel, ALLOWED, parseProposal, PROPOSAL_LIMITS, proposalAction, proposalOptions, type ProposalContext } from "./proposals.ts";
+import { actionLabel, ALLOWED, handoffChoice, handoffSummary, parseProposal, PROPOSAL_LIMITS, proposalAction, proposalOptions, type ProposalContext } from "./proposals.ts";
 
 const opus: ModelOption = { id: "claude-opus", label: "Opus", efforts: ["low", "high"] };
 const sonnet: ModelOption = { id: "claude-sonnet", label: "Sonnet", efforts: [] };
@@ -156,4 +156,86 @@ test("M8c T3: proposals.ts imports no Node built-in and only types from policy.t
 	assert.doesNotMatch(source, /from "node:/);
 	assert.match(source, /import type \{[^}]+\} from "\.\/policy\.ts"/);
 	assert.doesNotMatch(source, /^import \{[^}]*\} from "\.\/policy\.ts"/m);
+});
+
+// --- M9a: PlanHandoff --------------------------------------------------------------------------------
+
+const home = (over: Partial<ProposalContext> = {}) => ctx({ mode: "home", ...over });
+
+test("M9a T7: only Home offers PlanHandoff, and Home offers only PlanHandoff, SwitchAgent and SetModel", () => {
+	assert.deepEqual(ALLOWED.home, ["plan-handoff", "switch-agent", "set-model"]);
+	for (const action of ["PlanHandoff()", `PlanHandoff("codex", "gpt-codex", "xhigh")`, `SwitchAgent("codex")`, `SetModel("claude-opus", "high")`]) ok(card(action), home());
+	for (const action of ["SwitchToPlan()", "SwitchToCode()", `NewThread("codex", "plan")`]) refused(card(action), /isn't available in Home\. Use only: PlanHandoff, SwitchAgent, SetModel\./, home());
+	for (const mode of ["discuss", "plan", "code"] as const) {
+		assert.ok(!ALLOWED[mode].includes("plan-handoff"), mode);
+		refused(card("PlanHandoff()"), /isn't available in/, ctx({ mode }));
+	}
+	refused(card("PlanHandoff()"), /Build session/, ctx({ mode: "build" }));
+	// No card starts Home.
+	refused(card(`NewThread("claude", "home")`), /doesn't parse/);
+});
+
+test("M9a T7: a PlanHandoff's model needs its agent and comes from that agent's saved list; an effort needs a model that offers it; one per card", () => {
+	assert.deepEqual(ok(card(`PlanHandoff("codex", "gpt-codex", "xhigh")`), home()).actions, [{ kind: "plan-handoff", cli: "codex", model: "gpt-codex", effort: "xhigh" }]);
+	assert.deepEqual(ok(card("PlanHandoff()"), home()).actions, [{ kind: "plan-handoff" }]);
+	assert.deepEqual(ok(card(`PlanHandoff("claude")`), home()).actions, [{ kind: "plan-handoff", cli: "claude" }]);
+	refused(card(`PlanHandoff("codex", "claude-opus")`), /"claude-opus" isn't in Codex's model list/, home());
+	refused(card(`PlanHandoff("claude", "claude-sonnet", "low")`), /Sonnet doesn't offer effort "low"/, home());
+	refused(card(`PlanHandoff("claude", null, "low")`), /an effort needs a model|values aren't valid/, home());
+	refused(card(`PlanHandoff(null, "claude-opus")`), /needs its agent|values aren't valid/, home());
+	refused(card(`PlanHandoff("codex", "gpt-codex")`), /no model list for Codex/, home({ saved: { claude: saved.claude } }));
+	refused(card(`PlanHandoff("gemini")`), /doesn't parse/, home());
+	refused(card("PlanHandoff()", `PlanHandoff("codex")`), /at most one PlanHandoff/, home());
+	ok(card("PlanHandoff()", `SwitchAgent("codex")`, `SetModel("claude-opus")`), home());
+});
+
+test("M9a T7: the button reads Plan; the summary reads Plan with the offered agent, model and effort, from Lokkit's labels", () => {
+	assert.equal(actionLabel({ kind: "plan-handoff", cli: "codex", model: "gpt-codex" }, "claude", saved), "Plan");
+	assert.equal(ok(card(`PlanHandoff("codex", "gpt-codex", "xhigh")`), home()).summary, "Suggestion: Plan with Codex · GPT Codex · xhigh. Codex fits this refactor");
+	// No values of its own: the planner default, else Home's own agent with its default model.
+	assert.equal(ok(card("PlanHandoff()"), home()).summary, "Suggestion: Plan with Claude Code. Codex fits this refactor");
+	assert.equal(ok(card("PlanHandoff()"), home({ plannerDefault: { cli: "codex", model: "gpt-codex" } })).summary, "Suggestion: Plan with Codex · GPT Codex. Codex fits this refactor");
+	assert.equal(ok(card(`PlanHandoff("claude")`, `SwitchAgent("codex")`), home({ plannerDefault: { cli: "codex" } })).summary, "Suggestion: Plan with Claude Code · Switch to Codex. Codex fits this refactor");
+	assert.deepEqual(handoffChoice({}, { cli: "codex" }), { cli: "codex" });
+	assert.deepEqual(handoffChoice({ cli: "claude", model: "claude-opus" }, { cli: "codex", plannerDefault: { cli: "codex", model: "gpt-codex" } }), { cli: "claude", model: "claude-opus" });
+	// A model id the lists don't hold shows as the id, never the card's text; an effort without a model is left out.
+	assert.equal(handoffSummary({ cli: "codex", model: "gpt-9" }, saved), "Plan with Codex · gpt-9");
+	assert.equal(handoffSummary({ cli: "codex", effort: "high" }, saved), "Plan with Codex");
+});
+
+test("M9a T7: proposalAction checks a PlanHandoff click: exact keys, a model only with its agent, an effort only with a model", () => {
+	assert.deepEqual(proposalAction({ kind: "plan-handoff" }), { kind: "plan-handoff" });
+	assert.deepEqual(proposalAction({ kind: "plan-handoff", cli: "codex", model: "gpt-codex", effort: "xhigh" }), { kind: "plan-handoff", cli: "codex", model: "gpt-codex", effort: "xhigh" });
+	for (const bad of [
+		{ kind: "plan-handoff", model: "gpt-codex" }, { kind: "plan-handoff", cli: "codex", effort: "low" }, { kind: "plan-handoff", cli: "gemini" },
+		{ kind: "plan-handoff", cli: "codex", mode: "plan" }, { kind: "plan-handoff", cli: "codex", from: "x" }, { kind: "plan-handoff", cli: "codex", model: "a b" },
+	]) assert.equal(proposalAction(bad), null, JSON.stringify(bad));
+});
+
+test("M9a T7: Home's options name its three actions, the planner default and the one-PlanHandoff rule; other modes name no default", () => {
+	const text = proposalOptions(home({ plannerDefault: { cli: "codex", model: "gpt-codex", effort: "xhigh" } }));
+	const view = JSON.parse(text.slice(0, text.indexOf("\n\n")));
+	assert.deepEqual([view.mode, view.actions, view.plannerDefault], ["home", ["PlanHandoff", "SwitchAgent", "SetModel"], { cli: "codex", model: "gpt-codex", effort: "xhigh" }]);
+	assert.match(text, /At most one PlanHandoff per card/);
+	assert.match(text, /PlanHandoff\(/);
+	assert.match(JSON.parse(proposalOptions(home()).split("\n\n")[0]!).plannerDefault, /^none/);
+	assert.ok(new TextEncoder().encode(text).length <= PROPOSAL_LIMITS.options);
+	assert.equal(JSON.parse(proposalOptions(ctx()).split("\n\n")[0]!).plannerDefault, undefined);
+});
+
+test("M9a T7: a 4 KiB Home card with a PlanHandoff, hostile or not, is checked in under 50 ms", () => {
+	parseProposal(card("PlanHandoff()"), home());
+	const inputs = [
+		`root = ProposalCard("${"x".repeat(200)}", [a, b, c])\na = PlanHandoff("codex", "gpt-codex", "xhigh")\nb = SetModel("claude-opus", "high")\nc = SwitchAgent("codex")\n` + `d${"=1\n".repeat(900)}`.slice(0, 3000),
+		`root = ProposalCard("x", [${"PlanHandoff(), ".repeat(250)}])`,
+		"root = " + "PlanHandoff(".repeat(600),
+	];
+	for (const input of inputs) {
+		const ui = input.slice(0, PROPOSAL_LIMITS.ui);
+		const t = performance.now();
+		const result = parseProposal(ui, home());
+		const ms = performance.now() - t;
+		assert.ok(ms < 50, `${ms} ms`);
+		assert.equal(typeof result.ok, "boolean");
+	}
 });
