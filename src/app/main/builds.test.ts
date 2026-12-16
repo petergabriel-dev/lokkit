@@ -1440,3 +1440,25 @@ test("M8b: the preflight names a model and effort from the agent's saved list; s
 	assert.deepEqual([started.build.model, started.build.effort], ["m-1", "low"]);
 	assert.deepEqual(store.snapshot(project).builds[0]!.model, "m-1");
 });
+
+test("M9b T2: the preflight builds with the agent chosen beside Approve Build, checks its own list, and start records it", async (t) => {
+	const fx = await fixture(t);
+	const { builds, project, saved, store } = fx;
+	const requested = (await builds.preflight(project, saved.id) as { ok: true; preflight: { cli: "claude" | "codex" } }).preflight.cli;
+	const other = requested === "claude" ? "codex" : "claude";
+	store.setModels(requested, [{ id: "m-req", label: "Requested's", efforts: [] }]);
+	store.setModels(other, [{ id: "m-other", label: "Other's", efforts: ["high"] }]);
+	// The chosen agent replaces the planner's, and its list, not the planner agent's, checks the model.
+	const chosen = await builds.preflight(project, saved.id, { cli: other });
+	assert.ok(chosen.ok, JSON.stringify(chosen));
+	assert.equal(chosen.preflight.cli, other);
+	await refused(builds.preflight(project, saved.id, { cli: other, model: "m-req" }), /isn't in .*'s list/);
+	await refused(builds.start(project, saved.id, undefined, { cli: other, model: "m-req" }), /isn't in .*'s list/);
+	await fx.untouched(saved.id);
+	const pre = await builds.preflight(project, saved.id, { cli: other, model: "m-other", effort: "high" });
+	assert.ok(pre.ok, JSON.stringify(pre));
+	const started = await builds.start(project, saved.id, pre.preflight.build, { cli: other, model: "m-other", effort: "high" });
+	assert.ok(started.ok, JSON.stringify(started));
+	assert.equal(started.build.cli, other);
+	assert.equal(store.snapshot(project).builds[0]!.cli, other);
+});

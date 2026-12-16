@@ -79,9 +79,9 @@ const api = {
 	/** Resumes a saved thread of this project. A Build's thread resumes its Build. */
 	resumeThread: (id: string): Promise<SessionResult> => ipcRenderer.invoke("thread:resume", { id }),
 	/** Asks to build a saved plan. Main shows what will start in a native dialog; nothing starts unless the user confirms there. */
-	/** Asks main to start a Build, on a model and effort from the agent's saved list (M8b) or the agent's default. */
-	approveBuild: (planId: string, model?: string, effort?: string): Promise<ApproveResult> =>
-		ipcRenderer.invoke("build:approve", { planId, ...(model !== undefined ? { model } : {}), ...(model !== undefined && effort !== undefined ? { effort } : {}) }),
+	/** Asks main to start a Build, on a model and effort from the agent's saved list (M8b) or the agent's default; since M9b by the agent chosen, else the planner's. */
+	approveBuild: (planId: string, choice: { cli?: Cli; model?: string; effort?: string } = {}): Promise<ApproveResult> =>
+		ipcRenderer.invoke("build:approve", { planId, ...(choice.cli !== undefined ? { cli: choice.cli } : {}), ...(choice.model !== undefined ? { model: choice.model } : {}), ...(choice.model !== undefined && choice.effort !== undefined ? { effort: choice.effort } : {}) }),
 	/** Opens a paused Build's session again, in its worktree. */
 	resumeBuild: (buildId: string): Promise<SessionResult> => ipcRenderer.invoke("build:resume", { buildId }),
 	/** The Build's branch as it is now: commits, diffs, warnings, and whether it can merge. */

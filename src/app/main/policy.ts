@@ -893,12 +893,18 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
  * `build:approve`: `{ planId, model?, effort? }`. An effort only with a model; both in their checked
  * forms. The server accepts them only if they're in the agent's saved list (builds.ts).
  */
-export function parseBuildApprove(value: unknown): { planId: string; model?: string; effort?: string } | null {
-	const r = record(value, ["planId"]) ?? record(value, ["planId", "model"]) ?? record(value, ["planId", "model", "effort"]);
+export function parseBuildApprove(value: unknown): { planId: string; cli?: Cli; model?: string; effort?: string } | null {
+	// M9b: optionally the agent that builds it, chosen beside Approve Build in place of the planner's request.
+	const r = record(value, ["planId"]) ?? record(value, ["planId", "model"]) ?? record(value, ["planId", "model", "effort"])
+		?? record(value, ["planId", "cli"]) ?? record(value, ["planId", "cli", "model"]) ?? record(value, ["planId", "cli", "model", "effort"]);
 	if (!r || typeof r.planId !== "string" || !PLAN_ID.test(r.planId)) return null;
+	if (r.cli !== undefined && r.cli !== "claude" && r.cli !== "codex") return null;
 	if (r.model !== undefined && !(str(r.model) && MODEL_ID.test(r.model))) return null;
 	if (r.effort !== undefined && !(str(r.effort) && EFFORT.test(r.effort))) return null;
-	return { planId: r.planId, ...(r.model !== undefined ? { model: r.model as string } : {}), ...(r.effort !== undefined ? { effort: r.effort as string } : {}) };
+	return {
+		planId: r.planId, ...(r.cli !== undefined ? { cli: r.cli as Cli } : {}),
+		...(r.model !== undefined ? { model: r.model as string } : {}), ...(r.effort !== undefined ? { effort: r.effort as string } : {}),
+	};
 }
 
 /** `build:resume`. */

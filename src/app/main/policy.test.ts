@@ -871,7 +871,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	// The window gets one function per action, and each sends exactly the keys its parser takes.
 	const preload = read("preload/preload.ts");
 	for (const call of [
-		'ipcRenderer.invoke("build:approve", { planId, ...(model !== undefined ? { model } : {}), ...(model !== undefined && effort !== undefined ? { effort } : {}) })',
+		'ipcRenderer.invoke("build:approve", { planId, ...(choice.cli !== undefined ? { cli: choice.cli } : {}), ...(choice.model !== undefined ? { model: choice.model } : {}), ...(choice.model !== undefined && choice.effort !== undefined ? { effort: choice.effort } : {}) })',
 		'resumeBuild: (buildId: string): Promise<SessionResult> => ipcRenderer.invoke("build:resume", { buildId })',
 		'reviewBuild: (buildId: string): Promise<ReviewResult> => ipcRenderer.invoke("build:review", { buildId })',
 		'ipcRenderer.invoke("build:request-changes", { buildId, note })',
@@ -1219,6 +1219,19 @@ test("M8b: parseBuildApprove takes a plan id, and a model and effort in their ch
 	assert.deepEqual(parseBuildApprove({ planId, model: "gpt-6.2-sol" }), { planId, model: "gpt-6.2-sol" });
 	assert.deepEqual(parseBuildApprove({ planId, model: "fable", effort: "low" }), { planId, model: "fable", effort: "low" });
 	for (const bad of [{ planId, effort: "low" }, { planId, model: "a b" }, { planId, model: "m", effort: "x/y" }, { planId, model: "m", effort: "low", extra: 1 }, { planId: "p-1", model: "m" }, { planId, model: 3 }]) {
+		assert.equal(parseBuildApprove(bad), null, JSON.stringify(bad));
+	}
+});
+
+test("M9b T2: parseBuildApprove takes the building agent, alone or before a model and effort, with exact keys", () => {
+	const planId = "p-0123456789ab";
+	assert.deepEqual(parseBuildApprove({ planId, cli: "claude" }), { planId, cli: "claude" });
+	assert.deepEqual(parseBuildApprove({ planId, cli: "codex", model: "gpt-6" }), { planId, cli: "codex", model: "gpt-6" });
+	assert.deepEqual(parseBuildApprove({ planId, cli: "claude", model: "opus", effort: "high" }), { planId, cli: "claude", model: "opus", effort: "high" });
+	for (const bad of [
+		{ planId, cli: "gemini" }, { planId, cli: "" }, { planId, cli: null }, { planId, cli: ["claude"] }, { planId, cli: "Claude" },
+		{ planId, cli: "codex", effort: "low" }, { planId, cli: "codex", model: "m", extra: 1 }, { cli: "codex" },
+	]) {
 		assert.equal(parseBuildApprove(bad), null, JSON.stringify(bad));
 	}
 });

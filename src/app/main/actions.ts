@@ -14,7 +14,7 @@ import type { Builds } from "./builds.ts";
 import type { Git } from "./git.ts";
 import {
 	approveConfirmation, discardConfirmation, docsInitConfirmation, isMcpAllowlist, MAX_MCP_ALLOWLIST, mcpConfirmation, mcpServerViews, mergeConfirmation, revisionConfirmation, setupConfirmation,
-	type McpAllowlistResult, type McpServerView,
+	type Cli, type McpAllowlistResult, type McpServerView,
 	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DocsInitResult, type DiscardResult, type DismissResult, type MergeResult, type ReviewResult,
 	type RevisionResult, type SessionResult, type SetupCommandResult,
 } from "./policy.ts";
@@ -61,10 +61,12 @@ export class BuildActions {
 	 * that still holds afterwards. An agent's request_build, or a branch switch in a terminal, while
 	 * the dialog is open can't change what the user agreed to.
 	 */
-	approve(owner: number, project: string, { planId, model, effort }: { planId: string; model?: string; effort?: string }): Promise<ApproveResult> {
+	approve(owner: number, project: string, { planId, cli, model, effort }: { planId: string; cli?: Cli; model?: string; effort?: string }): Promise<ApproveResult> {
 		return answer<ApproveResult>(async () => {
 			const { builds, sessions, confirm } = this.#o;
-			const choice = { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) };
+			// M9b: the user's agent, when chosen, is the one both reads and the start use, so a request_build
+			// made while the dialog is open can't change it; without one, a changed request is refused below.
+			const choice = { ...(cli !== undefined ? { cli } : {}), ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) };
 			const shown = await builds.preflight(project, planId, choice);
 			if (!shown.ok) return shown;
 			if (!await confirm(owner, approveConfirmation(shown.preflight))) return CANCELED;

@@ -77,6 +77,8 @@ export interface StartPreflight {
 
 /** A Build's model and effort as the window asked for them. */
 export interface BuildChoice {
+	/** M9b: the agent the user chose beside Approve Build; none: the planner's request, else the planner's own agent. */
+	cli?: Cli;
 	model?: string;
 	effort?: string;
 }
@@ -703,7 +705,7 @@ export class Builds {
 		if (!plan) throw new Error(`There's no plan ${JSON.stringify(planId)} in this project.`);
 		if (plan.status !== "draft") throw new Error(`Plan ${plan.id} is ${plan.status}; only a draft can be built.`);
 		if (plan.taskCount < 1) throw new Error(`Plan ${plan.id} has no tasks, so there's nothing to build.`);
-		const cli = plan.buildRequest?.cli ?? state.threads.find((t) => t.id === plan.thread)?.cli;
+		const cli = choice.cli ?? plan.buildRequest?.cli ?? state.threads.find((t) => t.id === plan.thread)?.cli;
 		if (!cli) throw new Error(`Lokkit doesn't know which agent should build plan ${plan.id}. Ask the planner to request the Build.`);
 		this.#capCheck(project);
 		const model = chosenModel(store.models()[cli]?.list, cli, choice);

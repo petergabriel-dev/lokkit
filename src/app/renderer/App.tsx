@@ -546,7 +546,7 @@ export function App() {
 		setApproving(planId);
 		setApproveError(undefined);
 		try {
-			const result = await window.lokkit.approveBuild(planId, model, effort);
+			const result = await window.lokkit.approveBuild(planId, { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) });
 			if (!result.ok) {
 				if (!result.canceled) setApproveError(result.error);
 				return;

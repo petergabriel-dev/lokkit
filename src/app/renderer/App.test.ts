@@ -328,7 +328,7 @@ test("M8b T8: beside Approve Build, Build model and Build effort selects from th
 	const pane = read("./PlansPane.tsx");
 	assert.ok(pane.includes("onClick={() => onApprove(plan.id, model, effort)}"));
 	assert.ok(pane.includes("agent={plan.buildRequest?.cli ?? state.threads.find((t) => t.id === plan.thread)?.cli} models={state.models}"));
-	assert.ok(app.includes("const result = await window.lokkit.approveBuild(planId, model, effort);"));
+	assert.ok(app.includes("const result = await window.lokkit.approveBuild(planId, { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) });"));
 	assert.match(rule(".plan-choice"), /flex-wrap: wrap;/);
 });
 

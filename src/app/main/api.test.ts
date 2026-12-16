@@ -388,10 +388,14 @@ test("api: approve and discard act only on a true confirmation, asked of the own
 	assert.ok(!existsSync(worktrees) || readdirSync(worktrees).length === 0);
 
 	answer = true;
-	const approved = await call("build:approve", 5, { planId: plan.id }, path) as { ok: boolean; build?: string };
+	// M9b T2: a malformed agent is refused unread; the agent the window chose reaches the Build.
+	assert.deepEqual(await call("build:approve", 5, { planId: plan.id, cli: "gemini" }, path), refused("build:approve"));
+	assert.equal(builds().length, 0);
+	const approved = await call("build:approve", 5, { planId: plan.id, cli: "claude" }, path) as { ok: boolean; build?: string };
 	assert.equal(approved.ok, true, JSON.stringify(approved));
 	const buildId = approved.build!;
 	assert.equal(builds()[0]!.status, "active");
+	assert.equal(builds()[0]!.cli, "claude");
 
 	for (const no of [false, "yes"]) {
 		answer = no;

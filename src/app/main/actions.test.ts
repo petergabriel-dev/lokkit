@@ -673,6 +673,41 @@ test("M8c: approving with no model in the payload starts the Build on the agent'
 	assert.ok(!("model" in build) && !("effort" in build), "the suggestion never reaches the Build on its own");
 });
 
+test("M9b T2: Approve with an agent names it, checks its list and starts it; Cancel starts nothing; a request_build during the dialog can't change it", async (t) => {
+	const { project, store, actions, saved, shown, state, calls, count } = await fixture(t);
+	// The planner (Codex) asked for Codex; the user picks Claude Code.
+	store.requestBuild(project, "user", saved.id, "codex");
+	store.setModels("claude", [{ id: "opus", label: "Opus", efforts: ["high"] }]);
+	store.setModels("codex", [{ id: "gpt-b", label: "GPT B", efforts: [] }]);
+	assert.deepEqual(await actions.approve(7, project, { planId: saved.id, cli: "claude", model: "gpt-b" }), { ok: false, error: "That model isn't in Claude Code's list. Choose another." });
+	assert.equal(shown.length, 0, "no dialog for a refused choice");
+
+	state.answers.push(false);
+	assert.deepEqual(await actions.approve(7, project, { planId: saved.id, cli: "claude", model: "opus" }), { ok: false, error: "Canceled.", canceled: true });
+	assert.match(shown.at(-1)!.detail.split("\n\n")[0]!, /built by Claude Code\.$/);
+	assert.equal(count("builds.start"), 0);
+
+	// The planner asks again, for Codex, while the dialog is open: the user's choice still holds.
+	state.answers.push(true);
+	state.during = () => store.requestBuild(project, "user", saved.id, "codex", { model: "gpt-b" });
+	const result = await actions.approve(7, project, { planId: saved.id, cli: "claude", model: "opus", effort: "high" });
+	assert.ok(result.ok, JSON.stringify(result));
+	assert.match(shown.at(-1)!.detail.split("\n\n")[0]!, /built by Claude Code\.$/);
+	assert.equal(shown.at(-1)!.detail.split("\n\n")[1], "Model: Opus, effort high.");
+	const build = store.snapshot(project).builds.find((b) => b.id === result.build)!;
+	assert.deepEqual([build.cli, build.model, build.effort], ["claude", "opus", "high"]);
+	const target = calls.find((c) => c.name === "startBuild")!.args[2] as BuildTarget;
+	assert.equal(target.cli, "claude");
+});
+
+test("M9b T2: without an agent, a request_build for another agent while the dialog is open is refused as changed", async (t) => {
+	const { project, store, actions, saved, state, count } = await fixture(t);
+	state.answers.push(true);
+	state.during = () => store.requestBuild(project, "user", saved.id, "claude");
+	assert.deepEqual(await actions.approve(7, project, { planId: saved.id }), { ok: false, error: "The project changed while the confirmation was open, so nothing was started. Approve the plan again." });
+	assert.equal(count("builds.start"), 0);
+});
+
 test("M8b: the second read stops when the saved list changed while the dialog was open; no model is the agent's default, as before", async (t) => {
 	const { project, store, actions, saved, shown, state, count } = await fixture(t);
 	store.setModels("codex", [{ id: "gpt-b", label: "GPT B", efforts: ["high"] }]);
