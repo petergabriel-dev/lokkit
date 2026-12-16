@@ -20,6 +20,8 @@ readWhen: touching Home (the home mode, home.md, StartHome, the pinned row), Ses
 - **Per-project defaults, version 4 of `state.json`:** `defaults: { home?, planner? }`, each `{ cli, model?, effort? }` from the saved lists. The Defaults dialog (File → Defaults…) sets both through `defaults:set` with no native confirmation, because a default grants nothing and every start checks it again. The Plan click updates the planner default; StartHome's click the Home default. No tool reaches a default.
 - **The user's clicks stay Approve Build and Merge.** Home never approves, merges, discards or switches a Build's plan, and no tool starts anything but this one Plan conversation.
 
+**Amended for M9b (2026-12-16; [ADR-0029](ADR-0029-home-shows-lokkit-written-rows-for-planners-and-builds.md)):** Home's transcript also shows Lokkit-written rows for every planner and Build in the project, and a card per Build a planner requested, derived in the window and never logged or sent to Home's agent. A planner's pending question can be answered from its row through the planner's own `session:answer`, and the requested Build can be approved from Home with the same native confirmation; Home's agent still approves nothing, and Merge stays in the review. StartHome lists the same open work. No tool is added.
+
 ## Why
 
 - The user asked for one surface: discuss with a coordinator, let it make small edits itself, and hand the agreed work to planning without changing windows or modes by hand, while still clicking only Approve Build and Merge. Recorded in the M9 discussion and the approved M9a plan (`m9a-home`).
@@ -64,6 +66,7 @@ Code:
 - `src/app/main/proposals.ts` (`PlanHandoff`, `handoffChoice`, `handoffSummary`)
 - `src/app/main/api.ts`, `src/app/main/main.ts`, `src/app/preload/preload.ts`
 - `src/app/renderer/App.tsx`, `Proposal.tsx`, `SessionPanel.tsx` (`StartHome`), `ThreadList.tsx`, `DefaultsDialog.tsx`, `Chat.tsx`, `app.css`, `tokens.css`, `labels.ts`
+- M9b ([ADR-0029](ADR-0029-home-shows-lokkit-written-rows-for-planners-and-builds.md)): `src/app/renderer/work.ts` and `Work.tsx` (Home's work rows), `PlansPane.tsx` (`ApproveBuild`), and the `work` props of `Chat.tsx`'s `Transcript` and `SessionPanel.tsx`'s `StartHome`
 
 ## Consequences
 
