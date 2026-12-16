@@ -320,8 +320,23 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 - **Live check:** §18 of the [live-session checklist][live], 2026-12-16, on the dev build and the packaged copy. Every row passed but two: H5 was not reached (both agents keep the once-per-message rule themselves, so Lokkit's refusal never ran), and H6's last step was not reached (the fast-forward merge was over before a message could be sent). Both are covered by tests named in their rows.
 - **Before you run it day to day:** M9a writes `state.json` as version 4, which M8b and M8c refuse, and the dev build shares its data folder. Move the pinned copy forward after the merge (dev-workflow, "Moving it forward"). The pre-M9a data is backed up in `Lokkit-before-m9a`.
 - **Still open:**
-  - On Home, Session → Switch to Plan is enabled and does nothing, as it has in every mode but Discuss since M8b (§18.0).
+  - Closed by M9b (§19 W11): on Home, Session → Switch to Plan was enabled and did nothing (§18.0); it is now enabled only for a running Discuss, in the focused window.
   - What M8c left.
+
+#### M9b — Worker events and the question relay in Home
+
+- **State: built and live-checked on branch `m9b-home-work`** (12 commits on `main`'s `ef56b9f`), built from Claude Code with Pi's Build lease, plan `m9b-home-work` (12 tasks). Not merged, not pushed.
+- **Built:**
+  - Home's transcript has one Lokkit-written row per planner and per Build, and a card per draft plan a planner asked to build. The window derives them from its own state; they're never logged or sent to Home's agent ([ADR-0029][adr29]). A row is placed once and updates in place; it moves to the bottom only when it turns to something that wants the user.
+  - A planner's unanswered question is mirrored in its row and answered from Home through the planner's own `session:answer`.
+  - The card's Approve Build has an Agent select beside Build model and Build effort, shared with the Plans pane; the native confirmation names the agent, and Home stays selected. Merge stays in the review.
+  - Planner questions and replies notify, as Build events do, while no Lokkit window is focused.
+  - Start Home lists the open work under "Open work".
+  - Session → Switch to Plan is enabled only for a running Discuss, in the focused window.
+- **Live check:** §19 of the [live-session checklist][live], 2026-12-16, on the dev build and the packaged copy, driven through cmux-cua. 12 of 13 rows passed. W10 failed: Start Home's open work can't show a planner, because closing Home selects the next tab (row 76). W1 ran with a ready Build in place of a paused one; W3 passed on Claude Code only (row 71); W4's banner words were not read.
+- **Still open:**
+  - Rows 75 (a Stop counts as a reply) and 76 (Start Home with a live planner).
+  - What M9a left.
 
 ## Deferred to verify
 
@@ -399,10 +414,12 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 | 68 | An empty `staging` folder stays under `~/.lokkit/worktrees/<project key>/` after the scratch worktrees go (MF9) | [ADR-0017][adr17]; live-session checklist §11.2 SC5 | M5 | Verified (2026-12-12, §12.7 SC1): no `staging` folder is left after a preparation or after the scratch worktree goes |
 | 69 | The planner prompt doesn't say that the decisions index is generated at the commit, so a plan may check it too early (MF10) | [ADR-0009][adr9]; live-session checklist §11.2 M1; [traps](engineering/traps.md) | M5 | Verified (2026-12-12, §12.7): the Plan prompt and template say Lokkit rebuilds the index at each commit and that gates use `docs_check` |
 | 70 | OpenAI's terms for an app driving Codex through `app-server` with a ChatGPT login | [ADR-0021][adr21]; M7 plan, risk R5 | before anyone else uses Lokkit | Open |
-| 71 | Codex doesn't ask through `item/tool/requestUserInput`: it asks in an agent message, then waits until the turn times out (P7-codex) | [ADR-0021][adr21]; `spike/chat/CHECKLIST.md`, P7 | M7 task 19 (§14.4) | Open |
+| 71 | Codex doesn't ask through `item/tool/requestUserInput`: it asks in an agent message, then waits until the turn times out (P7-codex) | [ADR-0021][adr21]; `spike/chat/CHECKLIST.md`, P7; live-session checklist §19.0 | M7 task 19 (§14.4) | Open. Seen again on 2026-12-16 (§19 W3): Codex 0.175's planner sent its question as an agent message carrying a `questions` list, so Lokkit showed no card and Home no "Asking you" row |
 | 72 | Whether Claude in Chrome can appear in an SDK session: the SDK has no `--no-chrome`, and no probe covered it | [ADR-0021][adr21]; [traps](engineering/traps.md) | M7 task 19 | Open |
 | 73 | One session per agent in the packaged app, and the rest of §14 | [ADR-0020][adr20]; live-session checklist §14 | M7 task 19 | Open: one session per agent ran in the packaged app (§14.11, §14.12); the steps the M7 entry lists as left are deferred |
 | 74 | Approve Build with the planner's suggested model reaches the native confirmation, which names that model (§17 BS1 stopped at the cap of 3 open Builds) | [ADR-0026][adr26]; live-session checklist §17.4 BS1 | M8c review | Verified (2026-12-16) by hand: on the dev build at `927d579`, the planner's Haiku · low prefilled the selects, Approve Build's native confirmation named the model and effort, and the Build ran on Haiku · low (§17.4 BS1) |
+| 75 | A user's Stop of a planner counts as its reply: Home's row moves to the bottom as "Replied" and the planner "replied" notification and announcement go out (`sessions.ts` reads any working-to-idle change in Plan as a reply) | [ADR-0029][adr29]; live-session checklist §19.0 | M9b review | Open |
+| 76 | Start Home's "Open work" can't show a planner: closing Home selects the next live tab, and Start Home shows only with nothing selected (§19 W10) | [ADR-0029][adr29]; live-session checklist §19.3 W10 | M9b review | Open |
 
 ## Later (not scheduled)
 
@@ -450,5 +467,6 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 [adr26]: engineering/decisions/ADR-0026-agents-propose-next-steps-as-cards-and-only-a-click-acts.md
 [adr27]: engineering/decisions/ADR-0027-lokkit-draws-agent-proposals-with-openui.md
 [adr28]: engineering/decisions/ADR-0028-home-is-a-coordinator-conversation.md
+[adr29]: engineering/decisions/ADR-0029-home-shows-lokkit-written-rows-for-planners-and-builds.md
 [live]: checklists/live-sessions.md
 [m0]: ../spike/m0/CHECKLIST.md
