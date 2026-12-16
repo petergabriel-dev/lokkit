@@ -1707,3 +1707,56 @@ test("M9a T4: Home changes agent and stays Home; it never becomes Discuss, Plan 
 	// The agent switch doesn't count its own old session as a second Home.
 	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "claude", mode: "home" }), { ok: false, error: HOME_OPEN });
 });
+
+test("M9a T5: checkoutBusy names a live Code session or Home in a turn; a hold refuses Home's and Code's messages and starts until released", async (t) => {
+	const { sessions, last, events, threads } = setup(t);
+	assert.equal(sessions.checkoutBusy(PROJECT), undefined);
+	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	const launch = last(id);
+	for (const status of ["working", "waiting", "starting"] as const) {
+		launch.emit({ type: "status", status });
+		assert.equal(sessions.checkoutBusy(PROJECT), "home", status);
+	}
+	launch.emit({ type: "status", status: "idle" });
+	assert.equal(sessions.checkoutBusy(PROJECT), undefined, "an idle Home doesn't stop a merge");
+	// A Plan session in a turn never holds up the checkout.
+	const plan = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan" });
+	assert.ok(plan.ok);
+	last(plan.session.id).emit({ type: "status", status: "working" });
+	assert.equal(sessions.checkoutBusy(PROJECT), undefined);
+
+	// Held: Home's message is refused with a notice that isn't logged, and nothing reaches the agent.
+	const NOTICE = "Lokkit is merging into this checkout. Send again in a moment.";
+	const release = sessions.holdCheckout(PROJECT, NOTICE);
+	const sent = launch.sent.length;
+	assert.equal(sessions.send(1, id, "rename the helper"), false);
+	assert.equal(launch.sent.length, sent);
+	assert.ok(events.get(id)!.some((e) => e.type === "notice" && e.level === "error" && e.text === NOTICE));
+	// A Plan session's message still goes through; a Home or Code start is refused with the notice.
+	assert.equal(sessions.send(1, plan.session.id, "go on"), true);
+	await sessions.close(1, id);
+	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "claude", mode: "home" }), { ok: false, error: NOTICE });
+	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "claude", mode: "code" }), { ok: false, error: NOTICE });
+	// Released (twice is harmless): the next start and message pass.
+	release();
+	release();
+	const again = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	assert.ok(again.ok, JSON.stringify(again));
+	assert.equal(sessions.send(1, again.session.id, "rename the helper"), true);
+	assert.deepEqual(last(again.session.id).sent, ["rename the helper"]);
+	assert.ok(threads.length > 0);
+	// Two holds at once: released one at a time.
+	const a = sessions.holdCheckout(PROJECT, NOTICE);
+	const b = sessions.holdCheckout(PROJECT, "Lokkit is setting up the docs in this checkout. Send again in a moment.");
+	a();
+	assert.equal(sessions.send(1, again.session.id, "x"), false);
+	b();
+	assert.equal(sessions.send(1, again.session.id, "x"), true);
+	// A Code session is busy as long as it's live, idle or not.
+	await sessions.close(1, again.session.id);
+	const code = await sessions.start(1, PROJECT, { cli: "claude", mode: "code" });
+	assert.ok(code.ok);
+	assert.equal(sessions.checkoutBusy(PROJECT), "code");
+});

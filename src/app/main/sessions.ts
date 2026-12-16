@@ -201,6 +201,8 @@ export class Sessions {
 	// Logins under way, by CLI.
 	readonly #logins = new Map<Cli, Promise<LoginResult>>();
 	#quitting = false;
+	/** Projects whose checkout Lokkit is merging into or setting up (M9a): how many holds, and the latest notice. */
+	readonly #held = new Map<string, { count: number; notice: string }>();
 
 	constructor(options: SessionOptions) {
 		this.#options = options;
@@ -572,6 +574,38 @@ export class Sessions {
 		return this.#live(project, "home", except);
 	}
 
+	/**
+	 * Why Lokkit can't write this checkout now (M9a, invariant 4): a live Code session, or a Home in a
+	 * turn (starting, working or waiting on a question). Synchronous, for a check with no await before
+	 * holdCheckout.
+	 */
+	checkoutBusy(project: string): "code" | "home" | undefined {
+		if (this.codeLive(project)) return "code";
+		for (const s of this.#sessions.values()) {
+			if (s.mode === "home" && s.project === project && !s.ended && (s.status === "starting" || s.status === "working" || s.status === "waiting")) return "home";
+		}
+		return undefined;
+	}
+
+	/**
+	 * Holds the checkout while Lokkit merges into it or sets up its docs (M9a): a Home or Code session
+	 * of the project can't start, and a message to one is refused with `notice`. Returns the release,
+	 * which the caller runs in `finally`; a release runs once.
+	 */
+	holdCheckout(project: string, notice: string): () => void {
+		const held = this.#held.get(project);
+		this.#held.set(project, { count: (held?.count ?? 0) + 1, notice });
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			const now = this.#held.get(project);
+			if (!now) return;
+			if (now.count <= 1) this.#held.delete(project);
+			else this.#held.set(project, { ...now, count: now.count - 1 });
+		};
+	}
+
 	#live(project: string, mode: Mode, except?: Session): boolean {
 		for (const s of this.#sessions.values()) if (s !== except && s.mode === mode && s.project === project && !s.ended) return true;
 		return false;
@@ -582,6 +616,7 @@ export class Sessions {
 	 * other writer. Synchronous, so a caller checks it with no await before the session is held.
 	 */
 	#writerRefusal(project: string, mode: Mode, except?: Session): string | undefined {
+		if ((mode === "home" || mode === "code") && this.#held.has(project)) return this.#held.get(project)!.notice;
 		if (mode === "home") return this.homeLive(project, except) ? HOME_OPEN : this.codeLive(project, except) ? CODE_RUNNING : undefined;
 		if (mode === "code") return this.homeLive(project, except) ? HOME_EDITS : this.codeLive(project, except) ? CODE_RUNNING : undefined;
 		return undefined;
@@ -638,6 +673,12 @@ export class Sessions {
 	send(owner: number, id: string, text: string): boolean {
 		const session = this.#own(owner, id);
 		if (!session?.driver) return false;
+		// M9a: while Lokkit merges into or sets up the checkout, its writers wait (invariant 4).
+		const held = this.#held.get(session.project);
+		if (held && (session.mode === "home" || session.mode === "code")) {
+			this.#forward(session, { type: "notice", id: `held-${randomUUID()}`, level: "error", text: held.notice });
+			return false;
+		}
 		if (session.build) {
 			try {
 				this.#options.events.buildInput?.(session.owner, session.project, session.build.id);

@@ -74,6 +74,9 @@ async function fixture(t: TestContext) {
 		mcp: { claude: {} as Record<string, ClaudeServer>, codex: [] as CodexServer[] },
 		// M8b: whether a Code session is live in the project, as Sessions.codeLive answers.
 		codeLive: false,
+		// M9a: whether Home is in a turn; and how many checkout holds are open now.
+		homeBusy: false,
+		held: 0,
 	};
 	const session = (name: string) => async (...args: unknown[]) => {
 		log.push(`sessions.${name}`);
@@ -89,7 +92,15 @@ async function fixture(t: TestContext) {
 	};
 	const actions = new BuildActions({
 		store, builds, git,
-		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp), codeLive: () => state.codeLive, endBuild: async (thread) => void (log.push("sessions.endBuild"), calls.push({ name: "endBuild", args: [thread] })) },
+		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp),
+			checkoutBusy: () => (state.codeLive ? "code" : state.homeBusy ? "home" : undefined),
+			holdCheckout: () => {
+				log.push("sessions.holdCheckout");
+				state.held += 1;
+				let once = false;
+				return () => void (once || (once = true, state.held -= 1, log.push("sessions.release")));
+			},
+			endBuild: async (thread) => void (log.push("sessions.endBuild"), calls.push({ name: "endBuild", args: [thread] })) },
 		confirm: async (owner, confirmation) => {
 			log.push("confirm");
 			shown.push(confirmation);
@@ -151,7 +162,8 @@ test("invariant 1: without the confirm button nothing starts, merges, discards o
 	state.answers.push(true);
 	const merged = await actions.merge(7, project, { buildId: build.id, head });
 	assert.deepEqual(merged, { ok: true, kind: "ff", commit: head, warnings: [] });
-	assert.deepEqual(log, ["builds.mergePreflight", "confirm", "sessions.endBuild", "builds.merge"]);
+	// M9a: the checkout is held from after the dialog until the merge ends.
+	assert.deepEqual(log, ["builds.mergePreflight", "confirm", "sessions.holdCheckout", "sessions.endBuild", "builds.merge", "sessions.release"]);
 	assert.deepEqual(calls, [{ name: "endBuild", args: [build.thread] }]);
 	assert.equal(await raw(project, "rev-parse", "main"), head);
 
@@ -718,4 +730,56 @@ test("M8b: merge and docs setup are refused while a Code session is live in the 
 	state.answers.push(true);
 	const done = await actions.initDocs(7, dir);
 	assert.ok(done.ok, JSON.stringify(done));
+});
+
+test("M9a T5: merge and docs setup are refused while Home is in a turn, before and after the dialog; allowed when Home is idle, under a hold released in finally", async (t) => {
+	const fx = await fixture(t);
+	const { project, actions, state, start, finish, raw, log } = fx;
+	const build = await start();
+	const head = await finish(build.id);
+	const MERGE = "Home is working in this project and may be changing its files. Wait for it to finish, then merge.";
+	state.homeBusy = true;
+	log.length = 0;
+	assert.deepEqual(await actions.merge(7, project, { buildId: build.id, head }), { ok: false, error: MERGE });
+	assert.deepEqual(log, [], "no preflight, no dialog, no hold");
+	// Home starting a turn while the dialog is open stops the merge too, before any hold.
+	state.homeBusy = false;
+	state.answers.push(true);
+	state.during = () => void (state.homeBusy = true);
+	assert.deepEqual(await actions.merge(7, project, { buildId: build.id, head }), { ok: false, error: MERGE });
+	assert.equal(fx.count("builds.merge") + fx.count("sessions.endBuild") + fx.count("sessions.holdCheckout"), 0);
+	// A merge that fails inside still releases its hold.
+	state.homeBusy = false;
+	state.answers.push(true);
+	const stale = await actions.merge(7, project, { buildId: build.id, head: "0".repeat(40) });
+	assert.equal(stale.ok, false);
+	assert.equal(state.held, 0);
+	// Home idle: the merge runs, the hold taken after the dialog and released after the merge.
+	log.length = 0;
+	state.answers.push(true);
+	assert.deepEqual(await actions.merge(7, project, { buildId: build.id, head }), { ok: true, kind: "ff", commit: head, warnings: [] });
+	assert.equal(await raw(project, "rev-parse", "main"), head);
+	const order = log.filter((e) => ["confirm", "sessions.holdCheckout", "sessions.endBuild", "builds.merge", "sessions.release"].includes(e));
+	assert.deepEqual(order, ["confirm", "sessions.holdCheckout", "sessions.endBuild", "builds.merge", "sessions.release"]);
+	assert.equal(state.held, 0);
+
+	const { dir } = await plainProject(fx, {});
+	const DOCS = "Home is working in this project and may be changing its files. Wait for it to finish, then set up the docs.";
+	state.homeBusy = true;
+	assert.deepEqual(await actions.initDocs(7, dir), { ok: false, error: DOCS });
+	state.homeBusy = false;
+	state.answers.push(true);
+	state.during = () => void (state.homeBusy = true);
+	assert.deepEqual(await actions.initDocs(7, dir), { ok: false, error: DOCS });
+	assert.equal(fx.count("git.commitPaths"), 0);
+	state.homeBusy = false;
+	state.answers.push(true);
+	log.length = 0;
+	const done = await actions.initDocs(7, dir);
+	assert.ok(done.ok, JSON.stringify(done));
+	// The earlier deepEqual(log, []) narrows log's type; read it as the string list it is.
+	const entries: string[] = log;
+	assert.deepEqual(entries.filter((e) => e.startsWith("sessions.")), ["sessions.holdCheckout", "sessions.release"]);
+	assert.ok(entries.indexOf("git.commitPaths") < entries.indexOf("sessions.release"));
+	assert.equal(state.held, 0);
 });
