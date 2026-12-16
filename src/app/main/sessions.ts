@@ -210,6 +210,8 @@ interface Session {
 	userTurns: number;
 	/** M9a: the user message (by userTurns) a Plan handoff last started from; -1 for none. */
 	handoffTurn: number;
+	/** M9b: the user stopped the running turn, so its end isn't a planner's reply. Cleared when it ends. */
+	stopping: boolean;
 }
 
 export class Sessions {
@@ -784,8 +786,10 @@ export class Sessions {
 
 	/** Stops the session's current turn. False when it isn't running. */
 	stop(owner: number, id: string): boolean {
-		const driver = this.#own(owner, id)?.driver;
-		if (!driver) return false;
+		const session = this.#own(owner, id);
+		const driver = session?.driver;
+		if (!session || !driver) return false;
+		if (session.status === "working" || session.status === "waiting") session.stopping = true;
 		void driver.stop().catch(() => {});
 		return true;
 	}
@@ -1094,10 +1098,13 @@ export class Sessions {
 			if (event.type === "status" && current()) {
 				const before = session.status;
 				session.status = event.status;
-				// M9b: a planner's question, or its turn's end. Starting to idle is the launch, not a reply.
+				// M9b: a planner's question, or its turn's end. Starting to idle is the launch, not a reply,
+				// and a turn the user stopped ends without one.
+				const stopped = session.stopping && event.status !== "working" && event.status !== "waiting";
+				if (stopped) session.stopping = false;
 				const kind = session.mode !== "plan" ? undefined
 					: event.status === "waiting" && before !== "waiting" ? "asks"
-					: event.status === "idle" && (before === "working" || before === "waiting") ? "replied"
+					: event.status === "idle" && (before === "working" || before === "waiting") && !stopped ? "replied"
 					: undefined;
 				if (kind) {
 					try {
@@ -1223,7 +1230,7 @@ export class Sessions {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1 };
+	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false };
 }
 
 /**

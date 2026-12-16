@@ -79,6 +79,9 @@ export function pendingQuestions(chat: ChatState | undefined, status: SessionVie
 	return sinceLastUser(chat.rows).filter((r): r is QuestionRow => r.kind === "question" && r.answers === undefined);
 }
 
+/** Lokkit's own notice for a turn the user stopped, as claude.ts and codex.ts write it. */
+const STOPPED = "Stopped.";
+
 /** The last agent row after the last user row: its first 3 lines, at most 240 characters, "…" when cut. */
 export function replyPreview(chat: ChatState | undefined): { id: string; text: string } | undefined {
 	if (!chat) return undefined;
@@ -115,7 +118,10 @@ function plannerItem(session: SessionView, chat: ChatState | undefined, threads:
 	const record = session.id === null ? undefined : threads.find((t) => t.id === session.id);
 	const label = record ? threadLabel({ cli: record.cli, mode: record.mode, lastActiveAt: record.lastActiveAt, ...(record.title !== undefined ? { title: record.title } : {}) }) : planThreadName({ cli: session.cli, mode: session.mode });
 	const questions = pendingQuestions(chat, session.status);
-	const preview = session.status === "idle" ? replyPreview(chat) : undefined;
+	// A turn the user stopped ends on the drivers' "Stopped." notice: idle, not a reply (row 75).
+	const last = chat?.rows.at(-1);
+	const stopped = last?.kind === "notice" && last.level === "info" && last.text === STOPPED;
+	const preview = session.status === "idle" && !stopped ? replyPreview(chat) : undefined;
 	const state: PlannerState =
 		session.status === "exited" || session.status === "error" ? "ended"
 		: questions.length ? "asking"

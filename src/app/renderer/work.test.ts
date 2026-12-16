@@ -99,6 +99,16 @@ test("M9b T5: a planner's states: planning, asking with its questions, replied w
 	assert.equal(p("err").state, "ended");
 });
 
+test("M9b row 75: a planner whose turn the user stopped is idle with no attention, not replied; its next answer is a reply", () => {
+	const stopped = chat(user("u"), agent("a", "What single line?"), { kind: "notice", id: "n", level: "info", text: "Stopped." });
+	const items = workItems([planner("p", "idle")], { p: stopped }, project());
+	const item = only(items, "planner:p") as Extract<WorkItem, { kind: "planner" }>;
+	assert.deepEqual([item.state, item.attention, "preview" in item], ["idle", "", false]);
+	// The next turn's answer is a reply again.
+	const next = workItems([planner("p", "idle")], { p: chat(...stopped.rows, user("v"), agent("b", "Done.")) }, project(), items);
+	assert.equal((only(next, "planner:p") as Extract<WorkItem, { kind: "planner" }>).state, "replied");
+});
+
 test("M9b T5: one approve item per draft plan with a build request that isn't a Build's revision", () => {
 	const items = workItems([], {}, project([build("x", { planChange: { reason: "r", at: "t", delivered: true, revision: "p-rev" } })], [
 		plan("p-ask", { status: "draft", buildRequest: { cli: "claude", at: "t1", model: "opus" } }),

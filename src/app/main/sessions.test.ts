@@ -1892,6 +1892,26 @@ test("M9b T3: a Plan session reports asks on waiting and replied when a turn end
 	assert.equal(planner.length, 4, "a closed session's late events report nothing");
 });
 
+test("M9b row 75: a turn the user stopped ends without a reply; the next turn's end is one, and a Stop while idle changes nothing", async (t) => {
+	const { sessions, last, planner } = setup(t);
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	assert.ok(started.ok, JSON.stringify(started));
+	const agent = last(started.session.id);
+	agent.emit({ type: "status", status: "working" });
+	assert.equal(sessions.stop(1, started.session.id), true);
+	agent.emit({ type: "status", status: "idle" });
+	assert.deepEqual(planner, [], "a stopped turn isn't a reply");
+	agent.emit({ type: "status", status: "working" });
+	agent.emit({ type: "status", status: "waiting" });
+	assert.equal(sessions.stop(1, started.session.id), true);
+	agent.emit({ type: "status", status: "idle" });
+	assert.deepEqual(planner, [`1 ${PROJECT} asks`], "stopped while asking: the ask was reported, the end isn't a reply");
+	assert.equal(sessions.stop(1, started.session.id), true);
+	agent.emit({ type: "status", status: "working" });
+	agent.emit({ type: "status", status: "idle" });
+	assert.deepEqual(planner, [`1 ${PROJECT} asks`, `1 ${PROJECT} replied`], "a Stop while idle leaves the next reply alone");
+});
+
 test("M9b T3: Discuss, Code, Home and Build sessions never report; a Discuss session switched to Plan does from then on", async (t) => {
 	const { dir, sessions, last, planner } = setup(t);
 	const turn = (id: string) => {
