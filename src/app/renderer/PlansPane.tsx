@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { BuildView, Cli, DiffResult, ModelOption, PlanResult, ProjectStateView } from "../main/policy.ts";
 import type { SectionDiff } from "../main/plans.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
@@ -16,10 +16,13 @@ interface Props {
 	onClear(id: string): Promise<string | undefined>;
 	onRestore(id: string): Promise<string | undefined>;
 	/**
-	 * Asks to build a draft, on a model and effort from the agent's saved list or the agent's default (M8b).
-	 * It only sends the request: the main process checks the choice and confirms with the user (invariant 10).
+	 * Asks to build a draft, by the agent chosen beside it (M9b), on a model and effort from that agent's
+	 * saved list or its default (M8b). It only sends the request: the main process checks the choice and
+	 * confirms with the user (invariants 1 and 10).
 	 */
-	onApprove?(planId: string, model?: string, effort?: string): void;
+	onApprove?(planId: string, choice: BuildChoice): void;
+	/** The agents signed in, for the Agent select beside Approve Build (M9b). */
+	connected?: readonly Cli[];
 	/** Asks to switch a Build to its planner's revision. The main process confirms with the user (invariant 1). */
 	onApproveRevision?(buildId: string, planId: string): void;
 	/** Asks to set up the project's engineering docs. The main process confirms with the user. */
@@ -65,7 +68,7 @@ export function focusPlans(): void {
 }
 
 // Agent text (titles, plan bodies, notes) is rendered only as React text: never markup, never a link (invariant 10).
-export function PlansPane({ state, builds = state.builds, activeThreadId, onClear, onRestore, onApprove, onApproveRevision, onInitDocs, busy, error, docsBusy, docsError, docsNotice, show }: Props) {
+export function PlansPane({ state, builds = state.builds, activeThreadId, onClear, onRestore, onApprove, onApproveRevision, onInitDocs, busy, error, docsBusy, docsError, docsNotice, show, connected = [] }: Props) {
 	const [tab, setTab] = useState<Tab>("plans");
 	const [planId, setPlanId] = useState<string>();
 	const tabs = useRef<HTMLDivElement>(null);
@@ -134,7 +137,7 @@ export function PlansPane({ state, builds = state.builds, activeThreadId, onClea
 				{tab === "plans" && (plan
 					? <PlanDetail key={plan.id} plan={plan} plans={state.plans} builds={builds} threadName={threadName} onOpen={openPlan} onClear={onClear} onRestore={onRestore}
 						onApprove={onApprove} onApproveRevision={onApproveRevision} approving={busy} approveError={error} buildCap={state.buildCap}
-						agent={plan.buildRequest?.cli ?? state.threads.find((t) => t.id === plan.thread)?.cli} models={state.models} />
+						agent={plan.buildRequest?.cli ?? state.threads.find((t) => t.id === plan.thread)?.cli} models={state.models} connected={connected} />
 					: (
 						<>
 							{state.docsMissing && (
@@ -196,6 +199,114 @@ function PlanList({ plans, builds, threadName, onOpen }: ListProps) {
 	);
 }
 
+/** The agent, model and effort a Build is approved with (M9b): none is the planner's request and the agent's default. */
+export interface BuildChoice {
+	cli?: Cli;
+	model?: string;
+	effort?: string;
+}
+
+const AGENTS: readonly Cli[] = ["claude", "codex"];
+
+interface ApproveBuildProps {
+	plan: PlanRecord;
+	/** The agent the planner asked for, else the planner's own: where the Agent select starts. */
+	agent?: Cli;
+	/** Each agent's last reported model list, from the project state (M8b). */
+	models?: ProjectStateView["models"];
+	/** The agents signed in: the Agent select's choices, with `agent`. */
+	connected: readonly Cli[];
+	/** The plan whose Build is starting, if any. */
+	approving?: string;
+	error?: string;
+	/** Why no Build can start: the project's open Builds are at the cap. Main counts them (M6). */
+	buildCap?: string;
+	onApprove(planId: string, choice: BuildChoice): void;
+	/** More actions on Approve Build's line: the Plans pane's Clear. */
+	children?: ReactNode;
+}
+
+/**
+ * What ApproveBuild shows and sends, from the user's picks so far (pure, for the tests). The agent: the
+ * user's, else the planner's request, else the planner's own, else the first signed in. The model and
+ * effort: the user's, else the planner's suggestion for the agent it asked for while that agent's list
+ * still has it, else the agent's default.
+ */
+export function approveChoice({ plan, agent, models, connected, picked, choice }: {
+	plan: PlanRecord; agent?: Cli; models?: ProjectStateView["models"]; connected: readonly Cli[]; picked?: Cli; choice?: { model?: string; effort?: string };
+}) {
+	const cli = picked ?? agent ?? connected[0];
+	const agents = AGENTS.filter((c) => c === cli || c === agent || connected.includes(c));
+	const list: ModelOption[] | undefined = cli ? models?.[cli] : undefined;
+	const request = plan.buildRequest;
+	const suggested = request?.model !== undefined && request.cli === cli ? list?.find((m) => m.id === request.model) : undefined;
+	const suggestedEffort = suggested && request?.effort !== undefined && suggested.efforts.includes(request.effort) ? request.effort : undefined;
+	const current = choice ?? (suggested ? { model: suggested.id, ...(suggestedEffort !== undefined ? { effort: suggestedEffort } : {}) } : {});
+	const chosen = list?.find((m) => m.id === current.model);
+	// A list that changed since the pick drops a model it no longer has, and an effort that model doesn't offer.
+	const model = chosen?.id;
+	const effort = chosen && current.effort !== undefined && chosen.efforts.includes(current.effort) ? current.effort : undefined;
+	// The agent goes with the request only once the user picked it, or when there was none to fall back on:
+	// otherwise main reads the planner's request itself, and refuses one that changed during the dialog.
+	const send: BuildChoice = {
+		...(cli !== undefined && (picked !== undefined || agent === undefined) ? { cli } : {}),
+		...(model !== undefined ? { model } : {}),
+		...(effort !== undefined ? { effort } : {}),
+	};
+	return { cli, agents, list, suggested, suggestedEffort, model, effort, send };
+}
+
+/**
+ * Approve Build with the agent, model and effort that build the plan (M9b, PlansPane.md): in the Plans
+ * pane and in Home's card. It only sends the request: main checks the choice against the agent's saved
+ * list and confirms with the user in a native dialog that names them (invariants 1 and 10).
+ */
+export function ApproveBuild({ plan, agent, models, connected, approving, error, buildCap, onApprove, children }: ApproveBuildProps) {
+	const ids = useId();
+	const [picked, setPicked] = useState<Cli>();
+	const [choice, setChoice] = useState<{ model?: string; effort?: string }>();
+	const { cli, agents, list, suggested, suggestedEffort, model, effort, send } = approveChoice({ plan, agent, models, connected, picked, choice });
+	const off = approving !== undefined || buildCap !== undefined;
+	const capped = buildCap !== undefined;
+	return (
+		<>
+			{/* The agent, model and effort, before the button that starts it: the confirmation names them. */}
+			<div className="plan-choice">
+				<label className="picker">
+					<span className="picker-label">Agent</span>
+					<select className="picker-select" value={cli ?? ""} disabled={off || agents.length === 0}
+						onChange={(e) => {
+							const next = agents.find((c) => c === e.target.value);
+							if (!next) return;
+							// A new agent resets the model and effort to its defaults.
+							setPicked(next);
+							setChoice({});
+						}}>
+						{agents.length === 0 && <option value="" disabled>No agent signed in</option>}
+						{agents.map((c) => <option key={c} value={c}>{CLI_LABELS[c]}</option>)}
+					</select>
+				</label>
+				<SessionPicker models={list ?? []} model={model} effort={effort} labels={["Build model", "Build effort"]} defaults
+					disabled={off} onChange={(next, level) => setChoice({ ...(next !== undefined ? { model: next } : {}), ...(level !== undefined ? { effort: level } : {}) })} />
+				{!list && cli && <p className="muted plan-choice-note">Start a {CLI_LABELS[cli]} session once to list its models.</p>}
+				{suggested && <p className="muted plan-choice-note">Suggested by the planner: {suggested.label}{suggestedEffort !== undefined ? ` · ${suggestedEffort}` : ""}</p>}
+			</div>
+			<p className="plan-actions">
+				{/* Starting covers the setup command too, which can take minutes. At the cap, the reason is visible
+				    text under the actions and the button's description, not a tooltip. */}
+				<button type="button" className="button button-small" disabled={off || plan.taskCount === 0 || cli === undefined} aria-busy={approving === plan.id}
+					aria-describedby={capped ? `${ids}-cap` : undefined}
+					title={plan.taskCount === 0 ? "This plan has no tasks to build." : undefined} onClick={() => onApprove(plan.id, send)}>
+					{approving === plan.id ? "Starting…" : "Approve Build"}
+				</button>
+				{children}
+			</p>
+			{capped && <p id={`${ids}-cap`} className="muted plan-cap">{buildCap}</p>}
+			{error && <p className="error" role="alert">{error}</p>}
+		</>
+	);
+}
+
 interface DetailProps {
 	plan: PlanRecord;
 	plans: PlanRecord[];
@@ -204,10 +315,12 @@ interface DetailProps {
 	onOpen(id: string | undefined): void;
 	onClear(id: string): Promise<string | undefined>;
 	onRestore(id: string): Promise<string | undefined>;
-	onApprove?(planId: string, model?: string, effort?: string): void;
+	onApprove?(planId: string, choice: BuildChoice): void;
 	onApproveRevision?(buildId: string, planId: string): void;
 	/** The agent that would build it: the planner's request, or the planner's own (as builds.ts reads it). */
 	agent?: Cli;
+	/** The agents signed in, for the Agent select (M9b). */
+	connected?: readonly Cli[];
 	/** Each agent's last reported model list, from the project state (M8b). */
 	models?: ProjectStateView["models"];
 	/** The plan whose Build is starting, or the revision being approved, if any. */
@@ -217,30 +330,18 @@ interface DetailProps {
 	buildCap?: string;
 }
 
-export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, onRestore, onApprove, onApproveRevision, approving, approveError, buildCap, agent, models }: DetailProps) {
+export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, onRestore, onApprove, onApproveRevision, approving, approveError, buildCap, agent, models, connected = [] }: DetailProps) {
 	const build = buildOf(builds, plan);
 	// A draft the planner saved as a Build's revision: approving it switches that Build, not starts one.
 	const revisionFor = revisionOf(builds, plan);
-	// The cap's reason shows only where Approve Build does: on a draft that isn't a revision.
-	const capped = buildCap !== undefined && plan.status === "draft" && !revisionFor && onApprove !== undefined;
+	// Approve Build, with its agent, model and effort (M9b): on a draft that isn't a revision.
+	const approvable = plan.status === "draft" && !revisionFor && onApprove !== undefined;
 	const [body, setBody] = useState<PlanResult>();
 	const [diff, setDiff] = useState<DiffResult>();
 	// A revision opens with its changes shown: they are what the user approves.
 	const [showChanges, setShowChanges] = useState(revisionFor !== undefined);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string>();
-	const list: ModelOption[] | undefined = agent ? models?.[agent] : undefined;
-	// M8c: the planner's suggestion, only while its model is still in the list; the label is Lokkit's, from the list.
-	const request = plan.buildRequest;
-	const suggested = request?.model !== undefined ? list?.find((m) => m.id === request.model) : undefined;
-	const suggestedEffort = suggested && request?.effort !== undefined && suggested.efforts.includes(request.effort) ? request.effort : undefined;
-	// The Build's model and effort (M8b): the suggestion, else the agent's default, until the user picks one from its saved list.
-	const [choice, setChoice] = useState<{ model?: string; effort?: string }>();
-	const current = choice ?? (suggested ? { model: suggested.id, ...(suggestedEffort !== undefined ? { effort: suggestedEffort } : {}) } : {});
-	const picked = list?.find((m) => m.id === current.model);
-	// A list that changed since the pick drops a model it no longer has, and an effort that model doesn't offer.
-	const model = picked?.id;
-	const effort = picked && current.effort !== undefined && picked.efforts.includes(current.effort) ? current.effort : undefined;
 
 	// A plan's text never changes after it's saved, so it's read once per plan.
 	useEffect(() => {
@@ -271,6 +372,17 @@ export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, o
 		}
 	};
 
+	// Restore or Clear: on Approve Build's line when it shows.
+	const clear = plan.status === "cleared" ? (
+		<button type="button" className="button button-small" disabled={busy} aria-busy={busy} onClick={() => void change(onRestore)}>Restore</button>
+	) : (
+		// A plan that's being built, or was built, stays: its Build's history points at it.
+		<button type="button" className="button button-small" disabled={busy || plan.status !== "draft" || approving === plan.id} aria-busy={busy}
+			title={plan.status === "draft" ? undefined : "A plan that is being built, or was built, can't be cleared."} onClick={() => void change(onClear)}>
+			Clear
+		</button>
+	);
+
 	return (
 		<div className="plan">
 			<button type="button" className="pane-link" data-back onClick={() => onOpen(undefined)}>← Plans</button>
@@ -283,44 +395,25 @@ export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, o
 					{plan.replacedBy && <button type="button" className="pane-link" onClick={() => onOpen(plan.replacedBy)}>Replaced by {title(plan.replacedBy)}</button>}
 				</p>
 			)}
-			{plan.status === "draft" && !revisionFor && onApprove && (
-				// A Build's model and effort, before the button that starts it: the confirmation names them.
-				<div className="plan-choice">
-					<SessionPicker models={list ?? []} model={model} effort={effort} labels={["Build model", "Build effort"]} defaults
-						disabled={approving !== undefined || buildCap !== undefined} onChange={(next, level) => setChoice({ ...(next !== undefined ? { model: next } : {}), ...(level !== undefined ? { effort: level } : {}) })} />
-					{!list && agent && <p className="muted plan-choice-note">Start a {CLI_LABELS[agent]} session once to list its models.</p>}
-					{suggested && <p className="muted plan-choice-note">Suggested by the planner: {suggested.label}{suggestedEffort !== undefined ? ` · ${suggestedEffort}` : ""}</p>}
-				</div>
+			{approvable ? (
+				<ApproveBuild plan={plan} agent={agent} models={models} connected={connected} approving={approving} error={approveError} buildCap={buildCap} onApprove={onApprove!}>
+					{clear}
+				</ApproveBuild>
+			) : (
+				<>
+					<p className="plan-actions">
+						{revisionFor && onApproveRevision && (
+							<button type="button" className="button button-small" disabled={approving !== undefined} aria-busy={approving === plan.id || undefined}
+								onClick={() => onApproveRevision(revisionFor.id, plan.id)}>
+								{approving === plan.id ? "Approving…" : "Approve revision…"}
+							</button>
+						)}
+						{clear}
+					</p>
+					{approveError && plan.status === "draft" && <p className="error" role="alert">{approveError}</p>}
+				</>
 			)}
-			<p className="plan-actions">
-				{revisionFor && onApproveRevision && (
-					<button type="button" className="button button-small" disabled={approving !== undefined} aria-busy={approving === plan.id || undefined}
-						onClick={() => onApproveRevision(revisionFor.id, plan.id)}>
-						{approving === plan.id ? "Approving…" : "Approve revision…"}
-					</button>
-				)}
-				{plan.status === "draft" && !revisionFor && onApprove && (
-					// Starting covers the setup command too, which can take minutes.
-					// At the cap, the reason is visible text under the actions and the button's description, not a tooltip.
-					<button type="button" className="button button-small" disabled={approving !== undefined || plan.taskCount === 0 || buildCap !== undefined} aria-busy={approving === plan.id}
-						aria-describedby={capped ? "plan-cap-reason" : undefined}
-						title={plan.taskCount === 0 ? "This plan has no tasks to build." : undefined} onClick={() => onApprove(plan.id, model, effort)}>
-						{approving === plan.id ? "Starting…" : "Approve Build"}
-					</button>
-				)}
-				{plan.status === "cleared" ? (
-					<button type="button" className="button button-small" disabled={busy} aria-busy={busy} onClick={() => void change(onRestore)}>Restore</button>
-				) : (
-					// A plan that's being built, or was built, stays: its Build's history points at it.
-					<button type="button" className="button button-small" disabled={busy || plan.status !== "draft" || approving === plan.id} aria-busy={busy}
-						title={plan.status === "draft" ? undefined : "A plan that is being built, or was built, can't be cleared."} onClick={() => void change(onClear)}>
-						Clear
-					</button>
-				)}
-			</p>
-			{capped && <p id="plan-cap-reason" className="muted plan-cap">{buildCap}</p>}
 			{error && <p className="error" role="alert">{error}</p>}
-			{approveError && plan.status === "draft" && <p className="error" role="alert">{approveError}</p>}
 			{plan.basedOn && (
 				<>
 					<button type="button" className="pane-link" aria-pressed={showChanges} onClick={() => setShowChanges((v) => !v)}>

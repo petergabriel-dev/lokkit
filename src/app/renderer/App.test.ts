@@ -145,10 +145,12 @@ test("the panel header shows the CLI and mode in full: only the limits shorten, 
 test("the cap: Approve Build is disabled while capped, described by the reason, which shows only when capped", () => {
 	const pane = read("./PlansPane.tsx");
 	assert.ok(pane.includes("approveError={error} buildCap={state.buildCap}\n"), "the reason comes from main's state; the window never counts");
-	assert.ok(pane.includes("disabled={approving !== undefined || plan.taskCount === 0 || buildCap !== undefined}"), "disabled while capped, natively");
-	assert.ok(pane.includes('aria-describedby={capped ? "plan-cap-reason" : undefined}'), "the reason is the button's description");
-	assert.ok(pane.includes('{capped && <p id="plan-cap-reason" className="muted plan-cap">{buildCap}</p>}'), "visible text, rendered only when capped");
-	assert.ok(pane.includes('const capped = buildCap !== undefined && plan.status === "draft" && !revisionFor && onApprove !== undefined;'), "only where Approve Build shows");
+	// M9b: in ApproveBuild, whose id is its own (useId), so the Plans pane's and Home's cards never share one.
+	assert.ok(pane.includes("const off = approving !== undefined || buildCap !== undefined;"));
+	assert.ok(pane.includes("disabled={off || plan.taskCount === 0 || cli === undefined}"), "disabled while capped, natively");
+	assert.ok(pane.includes("aria-describedby={capped ? `${ids}-cap` : undefined}"), "the reason is the button's description");
+	assert.ok(pane.includes("{capped && <p id={`${ids}-cap`} className=\"muted plan-cap\">{buildCap}</p>}"), "visible text, rendered only when capped");
+	assert.ok(pane.includes('const approvable = plan.status === "draft" && !revisionFor && onApprove !== undefined;'), "only where Approve Build shows");
 	assert.match(rule(".plan-cap"), /font-size: var\(--text-sm\);/);
 });
 
@@ -319,12 +321,13 @@ test("M8b T8: beside Approve Build, Build model and Build effort selects from th
 	const props = { plan, plans: [plan], builds: [], threadName: () => "Codex · Plan", onOpen: noop, onClear: async () => undefined, onRestore: async () => undefined, onApprove: noop, agent: "codex" as const, models };
 
 	const listed = render(PlanDetail, props);
-	assert.match(listed, /<div class="plan-choice"><label class="picker"><span class="picker-label">Build model<\/span><select class="picker-select"><option value="" selected="">Agent default<\/option><option value="gpt-b">GPT B<\/option><\/select><\/label><\/div>/);
+	// M9b: the Agent select first, on the plan's agent.
+	assert.match(listed, /<div class="plan-choice"><label class="picker"><span class="picker-label">Agent<\/span><select class="picker-select"><option value="codex" selected="">Codex<\/option><\/select><\/label><label class="picker"><span class="picker-label">Build model<\/span><select class="picker-select"><option value="" selected="">Agent default<\/option><option value="gpt-b">GPT B<\/option><\/select><\/label><\/div>/);
 	assert.ok(listed.indexOf("plan-choice") < listed.indexOf("Approve Build"), "the selects come before the button");
 	assert.doesNotMatch(listed, /Build effort/, "no effort until a model with levels is chosen");
 	// No saved list for the plan's agent: Agent default only, disabled, and the muted line.
 	const none = render(PlanDetail, { ...props, agent: "claude" as const });
-	assert.match(none, /<select class="picker-select" disabled=""><option value="" selected="">Agent default<\/option><\/select>/);
+	assert.match(none, /<span class="picker-label">Build model<\/span><select class="picker-select" disabled=""><option value="" selected="">Agent default<\/option><\/select>/);
 	assert.match(none, /<p class="muted plan-choice-note">Start a Claude Code session once to list its models\.<\/p>/);
 	// Disabled while approving and at the Build cap, as Approve Build is.
 	assert.match(render(PlanDetail, { ...props, approving: plan.id }), /<select class="picker-select" disabled="">/);
@@ -341,10 +344,75 @@ test("M8b T8: beside Approve Build, Build model and Build effort selects from th
 
 	// The choice goes with the approval, and App passes it on.
 	const pane = read("./PlansPane.tsx");
-	assert.ok(pane.includes("onClick={() => onApprove(plan.id, model, effort)}"));
+	assert.ok(pane.includes("onClick={() => onApprove(plan.id, send)}"));
 	assert.ok(pane.includes("agent={plan.buildRequest?.cli ?? state.threads.find((t) => t.id === plan.thread)?.cli} models={state.models}"));
-	assert.ok(app.includes("const result = await window.lokkit.approveBuild(planId, { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) });"));
+	assert.ok(app.includes("const result = await window.lokkit.approveBuild(planId, choice);"));
 	assert.match(rule(".plan-choice"), /flex-wrap: wrap;/);
+});
+
+test("M9b T6: ApproveBuild's Agent select: signed-in agents plus the requested one, starting on the request; each state", async () => {
+	const { render } = await import("./render.ts");
+	const { ApproveBuild, PlanDetail } = await import("./PlansPane.tsx");
+	const noop = () => {};
+	const plan = { id: "p-0123456789ab", thread: "t1", title: "Add the picker", status: "draft" as const, sha256: "a".repeat(64), bytes: 10, taskCount: 2, createdAt: "2026-12-15T00:00:00.000Z" };
+	const models = { codex: [{ id: "gpt-b", label: "GPT B", efforts: ["high"] }], claude: [{ id: "opus", label: "Opus", efforts: [] }] };
+	const props = { plan: { ...plan, buildRequest: { cli: "codex" as const, at: "x", model: "gpt-b", effort: "high" } }, agent: "codex" as const, models, connected: ["claude"] as const, onApprove: noop };
+	const agentSelect = (html: string) => html.slice(html.indexOf("<span class=\"picker-label\">Agent</span>"), html.indexOf("</select>", html.indexOf("picker-label\">Agent")) + 9);
+
+	// Default: Claude Code signed in, Codex requested: both, Lokkit's labels, on the request, with its suggestion.
+	const shown = render(ApproveBuild, props);
+	assert.equal(agentSelect(shown), '<span class="picker-label">Agent</span><select class="picker-select"><option value="claude">Claude Code</option><option value="codex" selected="">Codex</option></select>');
+	assert.match(shown, /<option value="gpt-b" selected="">GPT B<\/option>/);
+	assert.match(shown, /Suggested by the planner: GPT B · high/);
+	assert.match(shown, /<button type="button" class="button button-small" aria-busy="false">Approve Build<\/button>/);
+	// No request: the planner's own agent; none of either: the first signed in.
+	assert.match(agentSelect(render(ApproveBuild, { ...props, plan, agent: "claude" as const, connected: [] })), /<option value="claude" selected="">Claude Code<\/option><\/select>$/);
+	assert.match(agentSelect(render(ApproveBuild, { ...props, plan, agent: undefined, connected: ["codex"] as const })), /<option value="codex" selected="">Codex<\/option><\/select>$/);
+	// Empty: no agent at all: a disabled select saying so, and Approve Build off.
+	const nobody = render(ApproveBuild, { ...props, plan, agent: undefined, connected: [] });
+	assert.match(nobody, /<select class="picker-select" disabled=""><option value="" disabled="" selected="">No agent signed in<\/option><\/select>/);
+	assert.match(nobody, /<button type="button" class="button button-small" disabled="" aria-busy="false">Approve Build<\/button>/);
+	// Empty list for the agent: Agent default alone and the note.
+	assert.match(render(ApproveBuild, { ...props, models: {} }), /Start a Codex session once to list its models\./);
+	// Loading: Starting… and aria-busy; every select off.
+	const starting = render(ApproveBuild, { ...props, approving: plan.id });
+	assert.match(starting, /<button type="button" class="button button-small" disabled="" aria-busy="true">Starting…<\/button>/);
+	assert.equal((starting.match(/<select class="picker-select" disabled="">/g) ?? []).length, 3);
+	// Capped: the reason as visible text, the button's description, with an id of its own.
+	const capped = render(ApproveBuild, { ...props, buildCap: "Three Builds are open." });
+	const described = capped.match(/aria-describedby="([^"]+)"/)![1]!;
+	assert.match(capped, new RegExp(`<p id="${described.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}" class="muted plan-cap">Three Builds are open\\.</p>`));
+	// No tasks: off, with its title.
+	assert.match(render(ApproveBuild, { ...props, plan: { ...props.plan, taskCount: 0 } }), /<button type="button" class="button button-small" disabled="" aria-busy="false" title="This plan has no tasks to build\.">Approve Build/);
+	// Error: the refusal as an alert.
+	assert.match(render(ApproveBuild, { ...props, error: "That model isn't in Codex's list." }), /<p class="error" role="alert">That model isn&#x27;t in Codex&#x27;s list\.<\/p>/);
+	// The Plans pane draws it with Clear on its line, and passes the signed-in agents.
+	const detail = render(PlanDetail, { ...props, plans: [props.plan], builds: [], threadName: () => "Codex · Plan", onOpen: noop, onClear: async () => undefined, onRestore: async () => undefined });
+	assert.match(detail, /Approve Build<\/button><button type="button" class="button button-small" aria-busy="false">Clear<\/button><\/p>/);
+	assert.match(detail, /<option value="claude">Claude Code<\/option>/);
+	const pane = read("./PlansPane.tsx");
+	assert.ok(pane.includes("models={state.models} connected={connected} />"));
+	assert.ok(app.includes("onApprove={(planId, choice) => void approveBuild(planId, choice)} busy={approving} error={approveError} connected={connected}"));
+	assert.ok(!/style=/.test(pane), "no style attribute");
+});
+
+test("M9b T6: approveChoice: a new agent resets the model to its default; the click sends the agent only once picked", async () => {
+	const { approveChoice } = await import("./PlansPane.tsx");
+	const plan = { id: "p-0123456789ab", thread: "t1", title: "P", status: "draft" as const, sha256: "a".repeat(64), bytes: 10, taskCount: 2, createdAt: "x", buildRequest: { cli: "codex" as const, at: "x", model: "gpt-b", effort: "high" } };
+	const models = { codex: [{ id: "gpt-b", label: "GPT B", efforts: ["high"] }], claude: [{ id: "opus", label: "Opus", efforts: ["high"] }] };
+	const base = { plan, agent: "codex" as const, models, connected: ["claude", "codex"] as const };
+	// Untouched: the suggestion, and no agent sent: main reads the request itself.
+	assert.deepEqual(approveChoice(base).send, { model: "gpt-b", effort: "high" });
+	// Another agent: its default, and the agent sent. The suggestion was for Codex, so it doesn't follow.
+	const other = approveChoice({ ...base, picked: "claude", choice: {} });
+	assert.deepEqual([other.cli, other.model, other.effort, other.suggested, other.send], ["claude", undefined, undefined, undefined, { cli: "claude" }]);
+	// A model from its list, then back to Codex: reset again, and Codex's suggestion doesn't come back.
+	assert.deepEqual(approveChoice({ ...base, picked: "claude", choice: { model: "opus", effort: "high" } }).send, { cli: "claude", model: "opus", effort: "high" });
+	assert.deepEqual(approveChoice({ ...base, picked: "codex", choice: {} }).send, { cli: "codex" });
+	// A model the chosen agent doesn't list is dropped: never another agent's model.
+	assert.deepEqual(approveChoice({ ...base, picked: "claude", choice: { model: "gpt-b", effort: "high" } }).send, { cli: "claude" });
+	// No agent to fall back on: the first signed in goes with the request.
+	assert.deepEqual(approveChoice({ ...base, plan: { ...plan, buildRequest: undefined }, agent: undefined, connected: ["codex"] }).send, { cli: "codex" });
 });
 
 test("M8b T13: Switch… is last in the header: with Switch to Plan in Discuss, alone in Plan and Code, and absent in a Build; Code draws as the other modes", async () => {

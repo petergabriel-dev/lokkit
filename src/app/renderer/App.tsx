@@ -4,7 +4,7 @@ import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, settleProposals, withHistory, type ChatState } from "./chat.ts";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
 import { homeAlive, isRunning, PastThreadPanel, SessionPanel, StartHome, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
-import { focusPlans, PlansPane } from "./PlansPane.tsx";
+import { focusPlans, PlansPane, type BuildChoice } from "./PlansPane.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
@@ -548,13 +548,13 @@ export function App() {
 		setReviews((all) => ({ ...all, [buildId]: { ...(all[buildId] ?? { open: false, loading: false }), ...change } }));
 
 	// Approve only sends the request: the main process shows what will start and asks the user there.
-	async function approveBuild(planId: string, model?: string, effort?: string) {
+	async function approveBuild(planId: string, choice: BuildChoice) {
 		if (busyBuilds.current.has("approve")) return;
 		busyBuilds.current.add("approve");
 		setApproving(planId);
 		setApproveError(undefined);
 		try {
-			const result = await window.lokkit.approveBuild(planId, { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) });
+			const result = await window.lokkit.approveBuild(planId, choice);
 			if (!result.ok) {
 				if (!result.canceled) setApproveError(result.error);
 				return;
@@ -988,7 +988,7 @@ export function App() {
 			<DefaultsDialog open={defaultsOpen} defaults={state.defaults ?? {}} lists={state.models ?? {}} connected={connected} onSave={saveDefaults} onClose={() => setDefaultsOpen(false)} />
 			<McpServersDialog open={mcp.open} servers={mcp.servers} allowed={mcp.allowed} error={mcp.error} onSave={saveMcpAllowlist} onClose={() => setMcp({ open: false, allowed: [] })} />
 			{plansOpen && (
-				<PlansPane state={state} activeThreadId={activeThreadId} onApprove={(planId, model, effort) => void approveBuild(planId, model, effort)} busy={approving} error={approveError}
+				<PlansPane state={state} activeThreadId={activeThreadId} onApprove={(planId, choice) => void approveBuild(planId, choice)} busy={approving} error={approveError} connected={connected}
 					onApproveRevision={(buildId, planId) => {
 						const build = state.builds.find((b) => b.id === buildId);
 						if (build) void approveRevision(build, planId);
