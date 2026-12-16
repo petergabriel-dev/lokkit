@@ -310,7 +310,7 @@ Home, the fifth mode, in the session panel, and the centre's empty state that st
 - **Design delta:** not a redesign. The centre's empty line "Start a session: File → New Session (⌘T)." → a title "Start Home with" and one button per agent: "Claude Code", "Codex".
 - **Props/types:** `{ starting?: Cli; error?: string; onStart(cli: Cli): void }`.
 - **Variants:** one.
-- **When it shows:** a project is open, no thread is selected, and no Home is live: the window found no Home default, the default's agent isn't signed in, or the user closed Home.
+- **When it shows:** a project is open, no thread is selected, and no Home is live: the window found no Home default, the default's agent isn't signed in, or the user closed Home. Closing Home selects nothing, even with other tabs open, so this view and its open work show (M9b row 76); closing any other tab selects its neighbour.
 - **Behaviour:** a click starts Home with that agent (and the saved default's model when the agent matches) and saves it as the Home default. An agent that isn't signed in starts a tab that shows the existing sign-in panel; once signed in, Home starts in place.
 - **States:**
   - **Default:** both buttons enabled.

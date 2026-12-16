@@ -102,6 +102,17 @@ export function menuSwitchToPlan(session: Pick<SessionView, "id" | "mode" | "sta
 	return session !== undefined && session.id !== null && session.mode === "discuss" && isRunning(session.status);
 }
 
+/**
+ * What's selected after the selected tab closes. A stopped Build stays selected, as its paused thread:
+ * Resume, Review and Discard are there. Closing Home selects nothing, so the centre shows Start Home with
+ * the open work (M9b row 76). Any other tab hands the selection to the tab that took its place.
+ */
+export function selectionAfterClose(closed: Pick<SessionView, "id" | "mode">, rest: readonly { key: string }[], index: number): string | undefined {
+	if (closed.mode === "build" && closed.id) return closed.id;
+	if (closed.mode === "home") return undefined;
+	return rest[Math.min(index, rest.length - 1)]?.key;
+}
+
 export function App() {
 	const [project, setProject] = useState<ProjectInfo | null>(null);
 	const [opening, setOpening] = useState(false);
@@ -450,8 +461,7 @@ export function App() {
 		started.current.delete(key);
 		const rest = list.filter((s) => s.key !== key);
 		setSessions(rest);
-		// A stopped Build stays selected, as its paused thread: Resume, Review and Discard are there.
-		if (active === key) setActiveKey(session.mode === "build" && session.id ? session.id : rest[Math.min(index, rest.length - 1)]?.key);
+		if (active === key) setActiveKey(selectionAfterClose(session, rest, index));
 		if (session.id) {
 			dropChat(session.id);
 			await window.lokkit.close(session.id);

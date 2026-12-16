@@ -675,6 +675,20 @@ test("M9b T8: Home's rows: answers reach the planner's own session, approve from
 	assert.ok(app.indexOf("const renderWork = useCallback(") < app.indexOf("if (!project) return <OpenProject"));
 });
 
+test("M9b row 76: closing Home selects nothing, so Start Home shows; a Build stays selected; another tab hands over to its neighbour", async () => {
+	await import("./render.ts");
+	const { selectionAfterClose } = await import("./App.tsx");
+	const rest = [{ key: "plan" }, { key: "code" }];
+	assert.equal(selectionAfterClose({ id: "h", mode: "home" }, rest, 0), undefined, "Start Home, with a planner still open");
+	assert.equal(selectionAfterClose({ id: "b", mode: "build" }, rest, 0), "b");
+	assert.equal(selectionAfterClose({ id: "d", mode: "discuss" }, rest, 0), "plan");
+	assert.equal(selectionAfterClose({ id: "d", mode: "discuss" }, rest, 5), "code");
+	assert.equal(selectionAfterClose({ id: "d", mode: "discuss" }, [], 0), undefined);
+	// Start Home shows with nothing selected and no Home, and lists the open work.
+	assert.ok(app.includes("if (active === key) setActiveKey(selectionAfterClose(session, rest, index));"));
+	assert.ok(app.includes("{!activeRow && !sessions.some(homeAlive) && <StartHome"));
+});
+
 test("M9b T8: Start Home lists open work under an Open work heading; none, no heading", async () => {
 	const { render } = await import("./render.ts");
 	const { StartHome } = await import("./SessionPanel.tsx");
