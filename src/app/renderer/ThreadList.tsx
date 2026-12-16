@@ -27,7 +27,6 @@ interface Props {
 	onSelect(id: string): void;
 	onClose(id: string): void;
 	onRename(id: string, title: string): void;
-	onNew(): void;
 }
 
 const SUFFIX: Record<SessionStatus, string> = { starting: "starting…", idle: "", working: "", waiting: "", switching: "", exited: "ended", error: "failed" };
@@ -40,14 +39,14 @@ function statusOf(thread: ThreadRow): string {
 	return buildState(thread.build, running) || (thread.live ? SUFFIX[thread.live] : "");
 }
 
-/** Focuses the list's current row, or the New thread button when there are no threads (F6). */
+/** Focuses the list's current row, or (M9a) the first Start Home button when there are no threads (F6). */
 export function focusThreads(): void {
-	(document.querySelector<HTMLElement>('.thread[tabindex="0"]') ?? document.querySelector<HTMLElement>(".thread-new"))?.focus();
+	(document.querySelector<HTMLElement>('.thread[tabindex="0"]') ?? document.querySelector<HTMLElement>(".start-home-actions .button"))?.focus();
 }
 
 // A list of buttons with a roving tabindex: Up/Down and Home/End move focus, Enter/Space select (the
 // native button click), F2 renames. Close buttons are mouse targets; the keyboard path is ⌘W.
-export function ThreadList({ threads, activeId, error, onSelect, onClose, onRename, onNew }: Props) {
+export function ThreadList({ threads, activeId, error, onSelect, onClose, onRename }: Props) {
 	const list = useRef<HTMLUListElement>(null);
 	const [renaming, setRenaming] = useState<string>();
 	const [focusId, setFocusId] = useState<string>();
@@ -86,11 +85,8 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 
 	return (
 		<nav className="threads" aria-label="Threads">
-			<button type="button" className="thread-new" onClick={onNew}>
-				<span aria-hidden="true">+</span> New thread
-			</button>
 			{error && <p className="error threads-error" role="alert">{error}</p>}
-			{threads.length === 0 && !error && <p className="muted threads-empty">No threads yet. Start one: File → New Session (⌘T).</p>}
+			{threads.length === 0 && !error && <p className="muted threads-empty">No threads yet.</p>}
 			<ul className="thread-list" ref={list} onKeyDown={onKeyDown} hidden={threads.length === 0}>
 				{threads.map((thread) => {
 					const selected = thread.id === activeId;

@@ -10,6 +10,30 @@ export type SessionStatus = "starting" | "idle" | "working" | "waiting" | "exite
 /** The session's agent is running: its own state, not Lokkit's. */
 export const isRunning = (status: SessionStatus): boolean => status === "idle" || status === "working" || status === "waiting";
 
+/** M9a: a Home tab whose agent is starting or running: the one the list pins first, and the window doesn't start again. */
+export const homeAlive = (session: Pick<SessionView, "mode" | "status">): boolean => session.mode === "home" && session.status !== "exited" && session.status !== "error";
+
+/**
+ * The centre's empty state (M9a, SessionPanel.md "StartHome"): a title, then one button per agent. A
+ * click starts Home with that agent; while a start is pending both are disabled and the pressed one
+ * reads "Starting Home…". The start's refusal shows under the buttons.
+ */
+export function StartHome({ starting, error, onStart }: { starting?: Cli; error?: string; onStart(cli: Cli): void }) {
+	return (
+		<section className="start-home" aria-labelledby="start-home-title">
+			<h2 className="start-home-title" id="start-home-title">Start Home with</h2>
+			<div className="start-home-actions">
+				{(["claude", "codex"] as const).map((cli) => (
+					<button key={cli} type="button" className="button" disabled={starting !== undefined} aria-busy={starting === cli || undefined} onClick={() => onStart(cli)}>
+						{starting === cli ? "Starting Home…" : CLI_LABELS[cli]}
+					</button>
+				))}
+			</div>
+			{error && <p className="start-home-error" role="alert">{error}</p>}
+		</section>
+	);
+}
+
 export interface SessionView {
 	/** Stable key for this tab, known before main assigns the session id. */
 	key: string;

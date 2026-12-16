@@ -3,7 +3,7 @@ import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, settleProposals, withHistory, type ChatState } from "./chat.ts";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
-import { isRunning, PastThreadPanel, SessionPanel, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
+import { homeAlive, isRunning, PastThreadPanel, SessionPanel, StartHome, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
 import { focusPlans, PlansPane } from "./PlansPane.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
@@ -60,7 +60,7 @@ const exitText = (exitCode: number | null) => (exitCode === null ? "Session ende
  * One row per thread: this window's sessions first, in the order they started, then the project's
  * past threads, newest first. A session and its saved thread share an id, so each shows once.
  */
-function threadRows(sessions: SessionView[], state: ProjectStateView, started: Map<string, string>): ThreadRow[] {
+export function threadRows(sessions: SessionView[], state: ProjectStateView, started: Map<string, string>): ThreadRow[] {
 	const saved = new Map(state.threads.map((t) => [t.id, t]));
 	const counts = (id: string | null) => ({
 		planCount: id ? state.plans.filter((p) => p.thread === id && p.status !== "cleared").length : 0,
@@ -86,7 +86,9 @@ function threadRows(sessions: SessionView[], state: ProjectStateView, started: M
 	const past = state.threads.filter((t) => !open.has(t.id))
 		.sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))
 		.map((t): ThreadRow => ({ id: t.id, cli: t.cli, mode: t.mode, title: t.title, lastActiveAt: t.lastActiveAt, resumable: resumable(t), ...counts(t.id), ...build(t.id) }));
-	return [...live, ...past];
+	// M9a: the live Home is always first; every other row keeps its order. A past Home is an ordinary row.
+	const pinned = (row: ThreadRow) => row.mode === "home" && row.live !== undefined && row.live !== "exited" && row.live !== "error";
+	return [...live.filter(pinned), ...live.filter((row) => !pinned(row)), ...past];
 }
 
 export function App() {
@@ -107,6 +109,11 @@ export function App() {
 	const loggingIn = useRef(new Set<Cli>());
 	// M9a: the agents signed in, as their own status commands said: what Home's PlanHandoff card offers.
 	const [connected, setConnected] = useState<readonly Cli[]>([]);
+	// M9a: StartHome's pending start and refusal; whether this project's window has tried its fresh Home; what the status region says.
+	const [homeStart, setHomeStart] = useState<{ starting?: Cli; error?: string }>({});
+	const homeStarting = useRef(false);
+	const homeTried = useRef<string | null>(null);
+	const [said, setSaid] = useState("");
 	const connect = (cli: Cli, on: boolean) => setConnected((all) => (on ? (all.includes(cli) ? all : [...all, cli].sort()) : all.filter((c) => c !== cli)));
 	const [state, setState] = useState<ProjectStateView>(EMPTY_STATE);
 	const [threadsOpen, setThreadsOpen] = useState(true);
@@ -220,7 +227,7 @@ export function App() {
 	}
 
 	/** A new tab; with `from` (M8c), a conversation that starts from a record of that one. Returns what main answered. */
-	async function startSession(cli: Cli, mode: Mode, from?: { from: string; model?: string; effort?: string }): Promise<SessionResult | undefined> {
+	async function startSession(cli: Cli, mode: Mode, from?: { from?: string; model?: string; effort?: string }): Promise<SessionResult | undefined> {
 		if (!current.current.project) {
 			setError("Open a project first, then start a session.");
 			return undefined;
@@ -234,7 +241,7 @@ export function App() {
 	}
 
 	/** Starts a Discuss or Plan session in the tab `key`: a new tab, or one whose CLI wasn't signed in. */
-	async function launchInto(key: string, cli: Cli, mode: Mode, from?: { from: string; model?: string; effort?: string }): Promise<SessionResult> {
+	async function launchInto(key: string, cli: Cli, mode: Mode, from?: { from?: string; model?: string; effort?: string }): Promise<SessionResult> {
 		const result = await window.lokkit.startSession(cli, mode, from);
 		if (closed.current.has(key)) {
 			closed.current.delete(key);
@@ -437,10 +444,49 @@ export function App() {
 		}
 	}
 
+	/**
+	 * M9a: starts Home with `cli` in a new tab, on the Home default's model when that default names this
+	 * agent. Signed out, the tab shows the sign-in panel and Home starts in place once signed in; any
+	 * other refusal closes the tab and shows under StartHome's buttons.
+	 */
+	async function startHome(cli: Cli) {
+		if (!current.current.project || homeStarting.current || current.current.sessions.some(homeAlive)) return;
+		homeStarting.current = true;
+		setHomeStart({ starting: cli });
+		setError(undefined);
+		const saved = current.current.state.defaults?.home;
+		const choice = saved?.cli === cli && saved.model !== undefined ? { model: saved.model, ...(saved.effort !== undefined ? { effort: saved.effort } : {}) } : undefined;
+		const key = `session-${++nextKey}`;
+		started.current.set(key, new Date().toISOString());
+		setSessions((list) => [...list, { key, id: null, cli, mode: "home", status: "starting" }]);
+		setActiveKey(key);
+		try {
+			const result = await launchInto(key, cli, "home", choice);
+			if (result.ok) {
+				setHomeStart({});
+				setSaid(`Home started with ${CLI_LABELS[cli]}.`);
+			} else if (result.signedOut) {
+				setHomeStart({});
+			} else {
+				started.current.delete(key);
+				setSessions((list) => list.filter((s) => s.key !== key));
+				setActiveKey((active) => (active === key ? undefined : active));
+				setHomeStart({ error: result.error });
+			}
+		} finally {
+			homeStarting.current = false;
+		}
+	}
+
 	// Continues a past thread in a new tab, its earlier messages above. Main runs the launch checks and refuses a thread
 	// that's already open, in this window or another.
 	async function resumeThread(id: string) {
 		if (resumingNow.current.has(id) || current.current.sessions.some((s) => s.id === id)) return;
+		// M9a: a past Home replaces a live Home that has no message yet (it has no thread); one with messages is the server's to refuse.
+		if (current.current.state.threads.find((t) => t.id === id)?.mode === "home") {
+			const fresh = current.current.sessions.find((s) => homeAlive(s) && !current.current.state.threads.some((t) => t.id === s.id));
+			if (fresh) await closeSession(fresh.key);
+		}
 		resumingNow.current.add(id);
 		setResuming((all) => ({ ...all, [id]: { busy: true } }));
 		// Events may arrive before the call returns, under the id this thread had before.
@@ -698,6 +744,13 @@ export function App() {
 
 	// A new plan from a running session shows in its header: "Plan saved: <title>".
 	function onProjectState(next: ProjectStateView) {
+		// M9a: a fresh Home each time the project opens, with the Home default, when its agent is signed in. Never awaited by a render.
+		const opened = current.current.project?.path ?? null;
+		if (opened && homeTried.current !== opened) {
+			homeTried.current = opened;
+			const home = next.defaults?.home;
+			if (home) void window.lokkit.authStatus(home.cli).then((status) => status.signedIn && void startHome(home.cli), () => {});
+		}
 		const seen = seenPlans.current;
 		const added = seen ? next.plans.filter((p) => !seen.has(p.id)) : [];
 		seenPlans.current = new Set(next.plans.map((p) => p.id));
@@ -786,6 +839,10 @@ export function App() {
 	commands.current = onCommand;
 	const events = useRef(onAgentEvent);
 	events.current = onAgentEvent;
+	const opened = useRef<(session: SessionInfo) => void>(() => {});
+	opened.current = (session: SessionInfo) => {
+		if (!current.current.sessions.some((s) => s.id === session.id)) addSession(session, false, true);
+	};
 
 	useEffect(() => {
 		void window.lokkit.getProject().then(setProject);
@@ -794,6 +851,8 @@ export function App() {
 		const unsubscribe = [
 			window.lokkit.onMenuCommand((command) => commands.current(command)),
 			window.lokkit.onEvent((id, event) => events.current(id, event)),
+			// M9a: a planner Home handed off to joins the list without taking focus; Home stays selected.
+			window.lokkit.onOpened((session) => opened.current(session)),
 			window.lokkit.onAuthLine((cli, text) => setLogins((all) => {
 				const login = all[cli];
 				return login?.busy ? { ...all, [cli]: { ...login, lines: [...login.lines, text] } } : all;
@@ -859,12 +918,13 @@ export function App() {
 		<div className="app" data-threads={threadsOpen || undefined} data-plans={plansOpen || undefined}>
 			{threadsOpen && (
 				<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey}
-					onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)}
-					onNew={() => window.lokkit.showNewSessionMenu()} />
+					onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)} />
 			)}
 			<div className="centre">
 				{error && <p className="error app-alert" role="alert">{error}</p>}
-				{!activeRow && <p className="muted empty">Start a session: File → New Session (⌘T).</p>}
+				{/* M9a: with nothing selected and no Home, the way in is Home. */}
+				{!activeRow && !sessions.some(homeAlive) && <StartHome starting={homeStart.starting} error={homeStart.error} onStart={(cli) => void startHome(cli)} />}
+				<p className="visually-hidden" role="status">{said}</p>
 				{activeBuild && review && (
 					<BuildReview key={activeBuild.id} build={activeBuild} title={state.plans.find((p) => p.id === activeBuild.plan)?.title ?? "Build"}
 						review={review.review} loading={review.loading} error={review.error} notice={review.notice} busy={review.busy}

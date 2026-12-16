@@ -151,6 +151,37 @@ body {
 	margin: auto;
 }
 
+/* M9a: StartHome, the centre's empty state: a title, then one button per agent in a row that wraps. */
+.start-home {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--space-3);
+	margin: auto;
+	padding: var(--space-6);
+	font-family: var(--font-ui);
+}
+
+.start-home-title {
+	margin: 0;
+	font-size: var(--text-lg);
+	font-weight: 600;
+	color: var(--color-text);
+}
+
+.start-home-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: var(--space-2);
+}
+
+.start-home-error {
+	margin: 0;
+	font-size: var(--text-sm);
+	color: var(--color-danger-text);
+}
+
 /* --- ThreadList --- */
 
 .threads {
@@ -160,22 +191,6 @@ body {
 	min-height: 0;
 	background: var(--color-bg);
 	border-right: 1px solid var(--color-border);
-}
-
-.thread-new {
-	flex: none;
-	height: var(--size-row);
-	padding: 0 var(--space-3);
-	font: inherit;
-	text-align: left;
-	color: var(--color-text-muted);
-	background: none;
-	border: 0;
-	border-bottom: 1px solid var(--color-border);
-}
-
-.thread-new:hover {
-	color: var(--color-text);
 }
 
 .threads-empty,
@@ -214,6 +229,12 @@ body {
 .thread-item[data-mode="code"] {
 	--mode-color: var(--color-mode-code);
 	--mode-tint: var(--color-mode-code-tint);
+}
+
+/* M9a: Home, the fifth mode, drawn as the other four. */
+.thread-item[data-mode="home"] {
+	--mode-color: var(--color-mode-home);
+	--mode-tint: var(--color-mode-home-tint);
 }
 
 .thread-item[data-selected] {
@@ -345,7 +366,6 @@ body {
 }
 
 .thread:focus-visible,
-.thread-new:focus-visible,
 .thread-rename:focus-visible {
 	outline: 2px solid var(--color-focus);
 	outline-offset: -2px;
@@ -628,6 +648,11 @@ body {
 .panel[data-mode="code"] {
 	--mode-color: var(--color-mode-code);
 	--mode-tint: var(--color-mode-code-tint);
+}
+
+.panel[data-mode="home"] {
+	--mode-color: var(--color-mode-home);
+	--mode-tint: var(--color-mode-home-tint);
 }
 
 /* A band in the mode's tint. Two groups: what runs (shrinks, with an ellipsis), then its state and buttons,
@@ -1169,6 +1194,10 @@ body {
 
 .chat-mode-code .chat-user {
 	border-left-color: var(--color-mode-code);
+}
+
+.chat-mode-home .chat-user {
+	border-left-color: var(--color-mode-home);
 }
 
 .chat-prose {

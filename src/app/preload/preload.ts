@@ -22,9 +22,10 @@ const api = {
 	/** This window's project, or null. */
 	getProject: (): Promise<ProjectInfo | null> => ipcRenderer.invoke("project:get"),
 	/** A new conversation; with `from` (M8c), one that starts from a record of that conversation, optionally on a model from the agent's saved list. */
-	startSession: (cli: Cli, mode: Mode, from?: { from: string; model?: string; effort?: string }): Promise<SessionResult> =>
+	/** A new conversation; with `from`, one that starts from its record. A model without `from` is for Home only (M9a). */
+	startSession: (cli: Cli, mode: Mode, from?: { from?: string; model?: string; effort?: string }): Promise<SessionResult> =>
 		ipcRenderer.invoke("session:start", from === undefined ? { cli, mode } : {
-			cli, mode, from: from.from, ...(from.model !== undefined ? { model: from.model } : {}), ...(from.model !== undefined && from.effort !== undefined ? { effort: from.effort } : {}),
+			cli, mode, ...(from.from !== undefined ? { from: from.from } : {}), ...(from.model !== undefined ? { model: from.model } : {}), ...(from.model !== undefined && from.effort !== undefined ? { effort: from.effort } : {}),
 		}),
 	/** Sends the fixed Switch to Plan message into the running Discuss session. */
 	switchToPlan: (id: string): Promise<SessionResult> => ipcRenderer.invoke("session:switch-to-plan", { id }),
@@ -53,8 +54,6 @@ const api = {
 	signIn: (cli: Cli): Promise<LoginResult> => ipcRenderer.invoke("auth:login", { cli }),
 	onAuthLine: (callback: (cli: Cli, text: string) => void): (() => void) =>
 		subscribe<{ cli: Cli; text: string }>("auth:line", ({ cli, text }) => callback(cli, text)),
-	/** Opens the native menu of the four session types; the choice arrives through onMenuCommand. */
-	showNewSessionMenu: (): void => ipcRenderer.send("menu:new-session"),
 	/** Each chat event of this window's sessions, checked and capped in main (invariant 10). */
 	onEvent: (callback: (id: string, event: ChatEvent) => void): (() => void) =>
 		subscribe<{ id: string; event: ChatEvent }>("session:event", ({ id, event }) => callback(id, event)),

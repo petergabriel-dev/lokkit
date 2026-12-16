@@ -840,9 +840,14 @@ export type StartRequest = { cli: Cli; mode: StartMode; from?: string; model?: s
 // START_MODES only: a window can't start a Build. That takes the main process's approve handler (invariant 1).
 // `{ cli, mode }`, or (M8c) `{ cli, mode, from }` with an optional model, and an effort only with a model.
 export function parseStartRequest(value: unknown): StartRequest | null {
-	const r = record(value, ["cli", "mode"]) ?? record(value, ["cli", "mode", "from"]) ?? record(value, ["cli", "mode", "from", "model"]) ?? record(value, ["cli", "mode", "from", "model", "effort"]);
+	const r = record(value, ["cli", "mode"]) ?? record(value, ["cli", "mode", "from"]) ?? record(value, ["cli", "mode", "from", "model"]) ?? record(value, ["cli", "mode", "from", "model", "effort"])
+		?? record(value, ["cli", "mode", "model"]) ?? record(value, ["cli", "mode", "model", "effort"]);
 	if (!r || !CLIS.includes(r.cli as Cli) || !START_MODES.includes(r.mode as StartMode)) return null;
-	if (r.from === undefined) return { cli: r.cli as Cli, mode: r.mode as StartMode };
+	// M9a: a fresh Home may start on its default's model; every other fresh start takes the agent's default.
+	if (!Object.hasOwn(r, "from")) {
+		if (!Object.hasOwn(r, "model")) return { cli: r.cli as Cli, mode: r.mode as StartMode };
+		return r.mode === "home" && modelChoice(r) ? { cli: r.cli as Cli, mode: "home", ...modelFields(r) } : null;
+	}
 	if (!isSessionId(r.from) || !modelChoice(r)) return null;
 	return { cli: r.cli as Cli, mode: r.mode as StartMode, from: r.from, ...modelFields(r) };
 }

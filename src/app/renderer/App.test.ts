@@ -378,7 +378,7 @@ test("M8b T13: Switch… is last in the header: with Switch to Plan in Discuss, 
 	assert.match(rule(".chat-mode-code .chat-user"), /border-left-color: var\(--color-mode-code\);/);
 	// A Code row in the thread list: the row's mode attribute picks the colours, and its chip says Code.
 	const { ThreadList } = await import("./ThreadList.tsx");
-	const list = render(ThreadList, { threads: [{ id: "t1", cli: "codex", mode: "code", lastActiveAt: "2026-12-15T00:00:00.000Z", resumable: true, planCount: 0, noteCount: 0, live: "idle" }], onSelect: noop, onClose: noop, onRename: noop, onNew: noop });
+	const list = render(ThreadList, { threads: [{ id: "t1", cli: "codex", mode: "code", lastActiveAt: "2026-12-15T00:00:00.000Z", resumable: true, planCount: 0, noteCount: 0, live: "idle" }], onSelect: noop, onClose: noop, onRename: noop });
 	assert.match(list, /data-mode="code"/);
 	assert.match(list, /<span class="mode-word">Code<\/span>/);
 });
@@ -452,4 +452,72 @@ test("M9a T8: a PlanHandoff click is checked twice, sends the one handoff reques
 	const css = [".chat-handoff-fields", ".chat-handoff-field"].map(rule).join("\n");
 	assert.doesNotMatch(css, /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i);
 	assert.match(rule(".chat-handoff-fields"), /flex-wrap: wrap;/);
+});
+
+// --- M9a: Home in the window -------------------------------------------------------------------------
+
+test("M9a T9: the live Home row is always first; every other row keeps its order, and a past or ended Home is ordinary", async () => {
+	const { threadRows } = await import("./App.tsx");
+	const { EMPTY_PROJECT_STATE } = await import("../main/policy.ts");
+	const at = (n: number) => `2026-12-1${n}T00:00:00.000Z`;
+	const tab = (key: string, mode: "home" | "plan" | "discuss", status: SessionStatusT) => ({ key, id: `id-${key}`, cli: "claude" as const, mode, status });
+	const started = new Map([["a", at(1)], ["h", at(2)], ["b", at(3)]]);
+	const state = {
+		...EMPTY_PROJECT_STATE,
+		threads: [
+			{ id: "past-home", cli: "codex" as const, mode: "home" as const, createdAt: at(1), lastActiveAt: at(1), claudeSessionId: undefined },
+			{ id: "past-plan", cli: "codex" as const, mode: "plan" as const, createdAt: at(2), lastActiveAt: at(2) },
+		],
+	};
+	const ids = (sessions: ReturnType<typeof tab>[]) => threadRows(sessions, state as never, started).map((r) => r.id);
+	assert.deepEqual(ids([tab("a", "plan", "idle"), tab("h", "home", "working"), tab("b", "discuss", "idle")]), ["h", "a", "b", "past-plan", "past-home"]);
+	assert.deepEqual(ids([tab("a", "plan", "idle"), tab("h", "home", "starting")]), ["h", "a", "past-plan", "past-home"], "a starting Home too");
+	// An ended Home tab isn't pinned: it keeps its place.
+	assert.deepEqual(ids([tab("a", "plan", "idle"), tab("h", "home", "exited")]), ["a", "h", "past-plan", "past-home"]);
+});
+type SessionStatusT = "starting" | "idle" | "working" | "waiting" | "switching" | "exited" | "error";
+
+test("M9a T9: StartHome: the title, one button per agent, the pending start, and the refusal under the buttons", async () => {
+	const { render } = await import("./render.ts");
+	const { StartHome } = await import("./SessionPanel.tsx");
+	const noop = () => {};
+	const idle = render(StartHome, { onStart: noop });
+	assert.equal(idle, '<section class="start-home" aria-labelledby="start-home-title"><h2 class="start-home-title" id="start-home-title">Start Home with</h2><div class="start-home-actions"><button type="button" class="button">Claude Code</button><button type="button" class="button">Codex</button></div></section>');
+	const pending = render(StartHome, { starting: "codex", onStart: noop });
+	assert.match(pending, /<button type="button" class="button" disabled="">Claude Code<\/button><button type="button" class="button" disabled="" aria-busy="true">Starting Home…<\/button>/);
+	assert.match(render(StartHome, { error: "Home is already open in this project.", onStart: noop }), /<\/div><p class="start-home-error" role="alert">Home is already open in this project\.<\/p><\/section>$/);
+	for (const selector of [".start-home", ".start-home-title", ".start-home-actions", ".start-home-error"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
+	assert.match(rule(".start-home-title"), /font-size: var\(--text-lg\);\s*font-weight: 600;/);
+	assert.match(rule(".start-home-actions"), /flex-wrap: wrap;/);
+});
+
+test("M9a T9: the window starts a fresh Home on open with the Home default when its agent is signed in, else shows StartHome; no New thread button", () => {
+	const list = read("./ThreadList.tsx");
+	assert.doesNotMatch(list + app, /onNew|thread-new|New thread|showNewSessionMenu/);
+	assert.ok(list.includes('<p className="muted threads-empty">No threads yet.</p>'));
+	assert.ok(list.includes('document.querySelector<HTMLElement>(".start-home-actions .button")'), "F6 lands on the first Start Home button");
+	// Once per project open, from the state's Home default, after its agent's own status says signed in; never awaited by a render.
+	assert.ok(app.includes("if (opened && homeTried.current !== opened) {"));
+	assert.ok(app.includes("if (home) void window.lokkit.authStatus(home.cli).then((status) => status.signedIn && void startHome(home.cli), () => {});"));
+	// StartHome shows with nothing selected and no Home alive, where the old empty line was.
+	assert.ok(app.includes("{!activeRow && !sessions.some(homeAlive) && <StartHome starting={homeStart.starting} error={homeStart.error} onStart={(cli) => void startHome(cli)} />}"));
+	assert.doesNotMatch(app, /Start a session: File → New Session/);
+	// One Home at a time from this window; the default's model only for the default's agent; signed out keeps the tab for its sign-in panel.
+	assert.ok(app.includes("if (!current.current.project || homeStarting.current || current.current.sessions.some(homeAlive)) return;"));
+	assert.ok(app.includes("const choice = saved?.cli === cli && saved.model !== undefined ?"));
+	assert.ok(app.includes("} else if (result.signedOut) {"));
+	assert.ok(app.includes("setSaid(`Home started with ${CLI_LABELS[cli]}.`);"));
+	assert.ok(app.includes('<p className="visually-hidden" role="status">{said}</p>'));
+});
+
+test("M9a T9: a planner Home opened joins the list without focus; a past Home replaces a message-less live Home, and one with messages is the server's to refuse", () => {
+	assert.ok(app.includes("window.lokkit.onOpened((session) => opened.current(session)),"));
+	assert.ok(app.includes("if (!current.current.sessions.some((s) => s.id === session.id)) addSession(session, false, true);"), "not selected; its first message loads from the log");
+	assert.ok(app.includes('if (current.current.state.threads.find((t) => t.id === id)?.mode === "home") {'));
+	assert.ok(app.includes("const fresh = current.current.sessions.find((s) => homeAlive(s) && !current.current.state.threads.some((t) => t.id === s.id));\n\t\t\tif (fresh) await closeSession(fresh.key);"));
+	// Home's rows and panel take Home's colours, as the other modes.
+	for (const selector of ['.panel[data-mode="home"]', '.thread-item[data-mode="home"]']) {
+		assert.match(rule(selector), /--mode-color: var\(--color-mode-home\);\s*--mode-tint: var\(--color-mode-home-tint\);/, selector);
+	}
+	assert.match(rule(".chat-mode-home .chat-user"), /border-left-color: var\(--color-mode-home\);/);
 });

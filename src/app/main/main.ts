@@ -387,15 +387,6 @@ function registerIpc(): void {
 		if (!items.length) return;
 		Menu.buildFromTemplate(items.map(({ label, command }) => ({ label, click: () => send(state.id, "menu:command", command) }))).popup({ window: state.win });
 	});
-
-	ipcMain.on("menu:new-session", (event) => {
-		const state = senderWindow(event);
-		if (!state) return;
-		Menu.buildFromTemplate(NEW_SESSION_ITEMS.map(({ label, cli, mode }) => ({
-			label,
-			click: () => send(state.id, "menu:command", { type: "new-session", cli, mode } satisfies MenuCommand),
-		}))).popup({ window: state.win });
-	});
 }
 
 function start(): void {
