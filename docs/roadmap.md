@@ -325,7 +325,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M9b — Worker events and the question relay in Home
 
-- **State: built and live-checked on branch `m9b-home-work`** (12 task commits, then the fixes for rows 75–77 and their re-checks, on `main`'s `ef56b9f`), built from Claude Code with Pi's Build lease, plan `m9b-home-work` (12 tasks). Not merged, not pushed.
+- **State: built, live-checked and merged into `main` on 2026-12-17, at your request,** as a fast-forward `ef56b9f..c46f2c4`, together with row 71's fix on top (20 commits). Not pushed. Branch `m9b-home-work` (12 task commits, then the fixes for rows 75–77 and their re-checks), built from Claude Code with Pi's Build lease, plan `m9b-home-work` (12 tasks); row 71 on `row71-codex-questions` (3 commits, plan `row71-codex-async-questions`, §19.7). `npm test` 570/570 and typecheck clean on `main` after the merge.
 - **Built:**
   - Home's transcript has one Lokkit-written row per planner and per Build, and a card per draft plan a planner asked to build. The window derives them from its own state; they're never logged or sent to Home's agent ([ADR-0029][adr29]). A row is placed once and updates in place; it moves to the bottom only when it turns to something that wants the user.
   - A planner's unanswered question is mirrored in its row and answered from Home through the planner's own `session:answer`.
@@ -336,6 +336,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 - **Live check:** §19 of the [live-session checklist][live], 2026-12-16, on the dev build and the packaged copy, driven through cmux-cua. 12 of 13 rows passed. W10 failed: Start Home's open work can't show a planner, because closing Home selects the next tab (row 76). W1 ran with a ready Build in place of a paused one; W3 passed on Claude Code only (row 71); W4's banner words were not read. Rows 75 and 76 were fixed on the branch and re-checked live (§19.5): W10 passes, and a Stop is no longer a reply. Row 77, found in that re-check, was fixed and re-checked too (§19.6).
 - **Still open:**
   - What M9a left.
+  - Closed after M9b's merge: row 71, a Codex planner's question now shows as a card and in Home (§19.7).
 
 ## Deferred to verify
 
