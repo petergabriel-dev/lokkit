@@ -46,6 +46,8 @@ export interface NotifyCalls {
 	show(title: string, body: string, onClick: () => void): void;
 	bounce(): void;
 	badge(count: number): void;
+	/** M9c: the clock, in milliseconds; Date.now unless a test passes one. */
+	now?(): number;
 }
 
 /** A failure is logged and goes no further: a notification never changes, delays or fails a Build. */
@@ -61,27 +63,70 @@ export class Notifier {
 	readonly #calls: NotifyCalls;
 	// Events since a Lokkit window was last focused: the badge.
 	#unseen = 0;
+	// M9c: when Lokkit went to the background (the last blur, or the first event after none was seen),
+	// the projects whose events notified since, and each project's return still to tell its window.
+	#awaySince: number | undefined;
+	readonly #changed = new Set<string>();
+	readonly #pending = new Map<string, number>();
 
 	constructor(calls: NotifyCalls) {
 		this.#calls = calls;
 	}
 
-	/** One Build or planner event. Nothing while a Lokkit window is focused: the user can see it there. */
-	post(body: string, onClick: () => void): void {
+	#now(): number {
+		return this.#calls.now?.() ?? Date.now();
+	}
+
+	/**
+	 * One Build or planner event. Nothing while a Lokkit window is focused: the user can see it there.
+	 * M9c: otherwise `project` is marked as changed while the user was away.
+	 */
+	post(body: string, onClick: () => void, project?: string): void {
 		let focused = true;
 		attempt("check for a focused window", () => (focused = this.#calls.focused()));
 		if (focused) return;
 		this.#unseen += 1;
+		if (project !== undefined) {
+			this.#awaySince ??= this.#now();
+			this.#changed.add(project);
+		}
 		attempt("show a notification", () => this.#calls.show(NOTIFY_TITLE, body, onClick));
 		attempt("bounce the Dock icon", () => this.#calls.bounce());
 		attempt("set the Dock badge", () => this.#calls.badge(this.#unseen));
 	}
 
-	/** A Lokkit window was focused: the badge clears. */
-	focus(): void {
-		if (this.#unseen === 0) return;
-		this.#unseen = 0;
-		attempt("clear the Dock badge", () => this.#calls.badge(0));
+	/** M9c: a Lokkit window lost focus; if no other takes it, Lokkit is in the background from now. */
+	blur(): void {
+		this.#awaySince = this.#now();
+	}
+
+	/**
+	 * A Lokkit window was focused: the badge clears. M9c: each project that changed while Lokkit was in
+	 * the background gets a pending return holding the time away (the longest, if it already had one).
+	 * The focused window's project's return, if any, comes back once, in milliseconds; the others wait
+	 * for their own window's focus.
+	 */
+	focus(project?: string): number | undefined {
+		if (this.#awaySince !== undefined) {
+			const away = Math.max(0, this.#now() - this.#awaySince);
+			for (const changed of this.#changed) this.#pending.set(changed, Math.max(away, this.#pending.get(changed) ?? 0));
+			this.#changed.clear();
+			this.#awaySince = undefined;
+		}
+		if (this.#unseen !== 0) {
+			this.#unseen = 0;
+			attempt("clear the Dock badge", () => this.#calls.badge(0));
+		}
+		if (project === undefined) return undefined;
+		const away = this.#pending.get(project);
+		this.#pending.delete(project);
+		return away;
+	}
+
+	/** M9c: the project's window closed: its return, pending or still to come, is forgotten. */
+	forget(project: string): void {
+		this.#pending.delete(project);
+		this.#changed.delete(project);
 	}
 
 	get unseen(): number {

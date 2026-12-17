@@ -570,7 +570,12 @@ export type MenuCommand =
 	| { type: "mcp-servers" }
 	/** M9a: File → Defaults…, the project's Home and planner defaults. */
 	| { type: "defaults" }
-	| { type: "docs-init" };
+	| { type: "docs-init" }
+	/**
+	 * M9c: not a menu item. Main tells a project's window that the user came back to Lokkit after its
+	 * project changed while Lokkit was in the background, and for how long, in milliseconds.
+	 */
+	| { type: "returned"; awayMs: number };
 
 /** A window's project state, sent on request and pushed after every change. `error` when it can't be read. */
 export interface ProjectStateView {

@@ -31,6 +31,7 @@ test("invariant 10: the title is cut to 80 characters and control characters are
 });
 
 function fake(focused = false) {
+	let clock = 0;
 	const log: string[] = [];
 	const clicks: (() => void)[] = [];
 	const calls: NotifyCalls & { focused(): boolean } = {
@@ -41,8 +42,9 @@ function fake(focused = false) {
 		},
 		bounce: () => log.push("bounce"),
 		badge: (count) => log.push(`badge ${count}`),
+		now: () => clock,
 	};
-	return { calls, log, clicks, setFocused: (value: boolean) => (focused = value) };
+	return { calls, log, clicks, setFocused: (value: boolean) => (focused = value), tick: (ms: number) => (clock += ms) };
 }
 
 test("nothing while a window is focused; otherwise a banner, a bounce, and a badge counting events until focus", () => {
@@ -96,7 +98,100 @@ test("notify.ts imports no Electron, and main posts no notification at start", (
 	assert.equal(main.match(/notifier\.post\(/g)?.length, 1);
 	assert.ok(main.includes('peer.on("notify", (payload) => {') && main.includes("if (![...windows.values()].some((w) => w.project?.path === project)) return;"));
 	// M9b: focus also re-applies the Session menu's context; the badge still clears first.
-	assert.ok(main.includes('app.on("browser-window-focus", () => {\n\t\tnotifier.focus();\n\t\tapplyMenuContext();\n\t});'));
+	// M9c: focus hands the window its project's return, and blur marks Lokkit away.
+	assert.ok(main.includes('const awayMs = notifier.focus(state?.project?.path);\n\t\tif (state && awayMs !== undefined) send(state.id, "menu:command", { type: "returned", awayMs } satisfies MenuCommand);\n\t\tapplyMenuContext();'));
+	assert.ok(main.includes('app.on("browser-window-blur", () => {\n\t\tnotifier.blur();\n\t\tapplyMenuContext();\n\t});'));
+	assert.ok(main.includes("notifier.post(body, () => showProject(project), project);"));
+	assert.ok(main.includes("if (path !== undefined && ![...windows.values()].some((w) => w.project?.path === path)) notifier.forget(path);"));
 	assert.ok(main.includes("if (!Notification.isSupported()) return;"));
 	assert.ok(main.includes('app.dock?.bounce("informational")'));
+});
+
+// --- M9c: time away, and each project's return ------------------------------------------------------
+
+const MIN = 60_000;
+
+test("M9c T3: no event, no return; an event while focused, no return", () => {
+	const f = fake(true);
+	const notifier = new Notifier(f.calls);
+	notifier.blur();
+	f.tick(10 * MIN);
+	assert.equal(notifier.focus("/p"), undefined, "away, but nothing changed");
+	notifier.post("a", () => {}, "/p");
+	f.tick(10 * MIN);
+	assert.equal(notifier.focus("/p"), undefined, "a focused window shows it already");
+	assert.equal(notifier.focus(), undefined);
+});
+
+test("M9c T3: blur, an event, focus: the time away comes back once, for that project's window", () => {
+	const f = fake();
+	const notifier = new Notifier(f.calls);
+	notifier.blur();
+	f.tick(2 * MIN);
+	notifier.post("a", () => {}, "/p");
+	f.tick(4 * MIN);
+	notifier.post("b", () => {}, "/p");
+	f.tick(1 * MIN);
+	f.setFocused(true);
+	assert.equal(notifier.focus("/p"), 7 * MIN, "from the blur, not the event");
+	assert.equal(f.log.at(-1), "badge 0", "the badge still clears");
+	assert.equal(notifier.focus("/p"), undefined, "once");
+	// No blur seen (Lokkit started in the background): from the first event.
+	const g = fake();
+	const fresh = new Notifier(g.calls);
+	g.tick(30 * MIN);
+	fresh.post("a", () => {}, "/p");
+	g.tick(3 * MIN);
+	assert.equal(fresh.focus("/p"), 3 * MIN);
+	// An event with no project (none today) marks nothing.
+	const h = fake();
+	const none = new Notifier(h.calls);
+	none.blur();
+	none.post("a", () => {});
+	h.tick(MIN);
+	assert.equal(none.focus("/p"), undefined);
+});
+
+test("M9c T3: two projects: each return waits for its own window's focus; another window's focus doesn't take it", () => {
+	const f = fake();
+	const notifier = new Notifier(f.calls);
+	notifier.blur();
+	notifier.post("a", () => {}, "/a");
+	notifier.post("b", () => {}, "/b");
+	f.tick(6 * MIN);
+	assert.equal(notifier.focus("/a"), 6 * MIN);
+	// Working in /a for a while, then switching to /b's window: /b's return still holds its time away.
+	notifier.blur();
+	f.tick(5);
+	assert.equal(notifier.focus("/b"), 6 * MIN);
+	assert.equal(notifier.focus("/b"), undefined);
+	// A window with no project takes no return.
+	notifier.blur();
+	notifier.post("c", () => {}, "/c");
+	f.tick(MIN);
+	assert.equal(notifier.focus(undefined), undefined);
+	assert.equal(notifier.focus("/c"), MIN, "still /c's when its window is focused");
+});
+
+test("M9c T3: a quick switch between two Lokkit windows is a few milliseconds away; forget drops a closed window's return", () => {
+	const f = fake();
+	const notifier = new Notifier(f.calls);
+	notifier.blur();
+	f.tick(3);
+	notifier.post("a", () => {}, "/a");
+	f.tick(2);
+	assert.equal(notifier.focus("/a"), 5, "a return, but far below any away time");
+	notifier.blur();
+	notifier.post("a", () => {}, "/a");
+	notifier.post("b", () => {}, "/b");
+	f.tick(9 * MIN);
+	notifier.forget("/a");
+	assert.equal(notifier.focus("/a"), undefined, "forgotten before the focus");
+	assert.equal(notifier.focus("/b"), 9 * MIN);
+	notifier.blur();
+	notifier.post("b", () => {}, "/b");
+	f.tick(MIN);
+	assert.equal(notifier.focus("/x"), undefined);
+	notifier.forget("/b");
+	assert.equal(notifier.focus("/b"), undefined, "forgotten after another window's focus");
 });

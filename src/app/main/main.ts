@@ -154,7 +154,7 @@ async function startServer(): Promise<string | undefined> {
 	peer.on("notify", (payload) => {
 		const { project, body } = payload as { project: string; body: string };
 		if (![...windows.values()].some((w) => w.project?.path === project)) return;
-		notifier.post(body, () => showProject(project));
+		notifier.post(body, () => showProject(project), project);
 	});
 	// The server asks; the user answers here, in a native dialog (invariants 1 and 10).
 	peer.handle("confirm", (params) => {
@@ -213,6 +213,9 @@ function createWindow(project: ProjectInfo | null = null): void {
 	win.webContents.on("render-process-gone", () => ownerClosed(state.id, false));
 	win.on("closed", () => {
 		windows.delete(state.id);
+		// M9c: a closed project window's return is forgotten, unless another window still has the project.
+		const path = state.project?.path;
+		if (path !== undefined && ![...windows.values()].some((w) => w.project?.path === path)) notifier.forget(path);
 		ownerClosed(state.id, true);
 		applyMenuContext();
 	});
@@ -469,11 +472,17 @@ function start(): void {
 	});
 
 	// Focusing any Lokkit window clears the badge.
-	app.on("browser-window-focus", () => {
-		notifier.focus();
+	app.on("browser-window-focus", (_event, win) => {
+		const state = windows.get(win.id);
+		// M9c: a return to this project after it changed while Lokkit was in the background.
+		const awayMs = notifier.focus(state?.project?.path);
+		if (state && awayMs !== undefined) send(state.id, "menu:command", { type: "returned", awayMs } satisfies MenuCommand);
 		applyMenuContext();
 	});
-	app.on("browser-window-blur", () => applyMenuContext());
+	app.on("browser-window-blur", () => {
+		notifier.blur();
+		applyMenuContext();
+	});
 
 	app.on("window-all-closed", () => {
 		if (process.platform !== "darwin") app.quit();

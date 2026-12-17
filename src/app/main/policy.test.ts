@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	BUILD_CAP_REASON, BUILD_ID, buildCap, checkWorktree, FIRST_MESSAGES, MAX_OPEN_BUILDS, worktreesRoot, type Kick,
-	PLANNER_FIRST_MESSAGES, type PlannerKick,
+	PLANNER_FIRST_MESSAGES, type PlannerKick, type MenuCommand,
 	canSwitchToPlan, checkProject, childEnv, NO_TELEMETRY, withoutTelemetry, CLIS, CODEX_DISABLED_FEATURES,
 	combinedPrompt, CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, MODES, parseCodexServers,
 	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, MAX_THREAD_TITLE, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
@@ -1373,5 +1373,14 @@ test("M9b T4: menu:context takes exactly { switchToPlan } as a boolean; main kee
 	assert.ok(main.includes('{ id: "switch-to-plan", label: "Switch to Plan", accelerator: "Shift+CmdOrCtrl+P", enabled: false,'), "disabled until a window says otherwise");
 	const apply = main.slice(main.indexOf("function applyMenuContext"), main.indexOf("\n}\n", main.indexOf("function applyMenuContext")));
 	assert.ok(apply.includes('getMenuItemById("switch-to-plan")') && apply.includes("BrowserWindow.getFocusedWindow()") && apply.includes(": false;"), apply);
-	for (const hook of ['app.on("browser-window-blur", () => applyMenuContext());', "applyMenuContext();\n\t});"]) assert.ok(main.includes(hook), hook);
+	// M9c: blur also marks Lokkit away (notify.test.ts); both focus and blur still re-apply the menu's context.
+	for (const hook of ['app.on("browser-window-blur", () => {\n\t\tnotifier.blur();\n\t\tapplyMenuContext();\n\t});', "applyMenuContext();\n\t});"]) assert.ok(main.includes(hook), hook);
+});
+
+test("M9c T3: MenuCommand carries the user's return with the time away in milliseconds", () => {
+	const returned: MenuCommand = { type: "returned", awayMs: 300_000 };
+	assert.deepEqual(returned, { type: "returned", awayMs: 300_000 });
+	// @ts-expect-error the time away is a number
+	const wrong: MenuCommand = { type: "returned", awayMs: "5" };
+	assert.ok(wrong);
 });
