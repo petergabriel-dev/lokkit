@@ -340,7 +340,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M9c — What now?
 
-- **State: built and live-checked on branch `m9c-what-now`, not merged.** Built from Claude Code with Pi's Build lease, plan `m9c-what-now` (10 tasks). It waits for your review; nothing is pushed.
+- **State: built, live-checked and merged into `main` on 2026-12-17, at your request,** as a fast-forward `54bfa0c..df2cffa` (10 commits). Not pushed. Branch `m9c-what-now`, built from Claude Code with Pi's Build lease, plan `m9c-what-now` (10 tasks). `npm test` 596/596, typecheck and `lokkit docs check` clean before the merge. The pinned copy was moved forward to `df2cffa` and packaged the same day.
 - **Built:**
   - A new Home lists open work under "What now?", what wants you first.
   - Lokkit tracks how long it has been in the background. After the project's away time (File → Defaults…, 1 to 240 minutes, 5 by default), if something in that project changed, its window gathers the open rows under a new "What now?" when focused again. If Home is idle, no Build is ready and Lokkit doesn't hold the checkout, Lokkit also sends Home one fixed message, shown and logged as "Lokkit asked Home what's next." That turn can't start a plan.
