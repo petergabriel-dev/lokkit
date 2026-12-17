@@ -231,6 +231,9 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				}, {
 					// start_plan's sink (M9a): Home's one Plan handoff, for the calling session only.
 					handoff: (id, choice) => sessions.planHandoff(undefined, id, choice),
+				}, {
+					// get_work's sink (M9c): which of the project's sessions are running. A read only.
+					live: (project) => sessions.liveSessions(project),
 				}),
 			});
 			// Before any window: a session started without the channel would have tools that can't save.

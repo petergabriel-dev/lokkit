@@ -874,6 +874,13 @@ export class Sessions {
 		return this.#sessions.size;
 	}
 
+	/** M9c: the project's sessions with a running agent, for Home's get_work. Reads only; in start order. */
+	liveSessions(project: string): { thread: string; cli: Cli; mode: Mode; status: AgentStatus }[] {
+		return [...this.#sessions.values()]
+			.filter((s) => s.project === project && s.driver !== undefined && !s.ended)
+			.map((s) => ({ thread: s.id, cli: s.cli, mode: s.mode, status: s.status }));
+	}
+
 	/** Whether the session with this id has a running agent. */
 	live(id: string): boolean {
 		return this.#sessions.get(id)?.driver !== undefined;

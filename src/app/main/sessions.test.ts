@@ -2034,3 +2034,21 @@ test("M9c T4: skipped, with nothing sent, shown or logged: Home working, waiting
 	assert.deepEqual(sessions.whatNow(1, code.session.id), { ok: false, error: "Skipped: that isn't this window's Home." });
 	assert.deepEqual(last(code.session.id).sent, []);
 });
+
+test("M9c T5: liveSessions lists the project's running sessions with their agent, mode and status, and no ended or closed one", async (t) => {
+	const { sessions, last, exits } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const plan = await sessions.start(2, PROJECT, { cli: "codex", mode: "plan" });
+	const gone = await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss" });
+	assert.ok(home.ok && plan.ok && gone.ok);
+	last(plan.session.id).emit({ type: "status", status: "working" });
+	await sessions.close(1, gone.session.id);
+	assert.deepEqual(sessions.liveSessions(PROJECT), [
+		{ thread: home.session.id, cli: "claude", mode: "home", status: "idle" },
+		{ thread: plan.session.id, cli: "codex", mode: "plan", status: "working" },
+	]);
+	assert.deepEqual(sessions.liveSessions(`${PROJECT}-other`), []);
+	last(plan.session.id).end();
+	for (const deadline = Date.now() + 5000; !exits.some((e) => e.id === plan.session.id) && Date.now() < deadline;) await pause(20);
+	assert.deepEqual(sessions.liveSessions(PROJECT).map((s) => s.thread), [home.session.id]);
+});
