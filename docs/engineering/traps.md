@@ -762,7 +762,7 @@
 
 ### `start_plan` is exempt from the tool-name check
 
-- **What goes wrong:** the "nineteen tools" test refuses any tool name matching `start`, among others, to keep tools that start or approve things out. `start_plan` matches.
+- **What goes wrong:** the tool-list test ("invariant 1: agents get exactly these twenty tools, each with a handler, and none that approves, merges, discards, switches or commits", "nineteen" before M9c added `get_work`) refuses any tool name matching `start`, among others, to keep tools that start or approve things out. `start_plan` matches.
 - **What to do:** keep the exemption to `start_plan` alone. It is tested separately: refused outside Home, and the only tool that starts a session ("M9a T6: no tool but start_plan starts a session, and it starts only Plan from its own Home").
 - **Source:** `src/app/main/tools.test.ts`.
 
@@ -780,9 +780,31 @@
 
 ### Home's work rows are not history
 
-- **What goes wrong:** the rows are drawn from live state and are never logged, so they aren't in Home's conversation log, `session:history` or a switch's handoff. Reading Home's log for what a planner or Build did finds nothing, and a reload places the rows afresh.
-- **What to do:** read the project state and the planners' own logs for what happened; keep the rows out of `applyChatEvent`, `LOGGED_EVENTS` and anything sent to an agent.
-- **Source:** [ADR-0029](decisions/ADR-0029-home-shows-lokkit-written-rows-for-planners-and-builds.md); `App.test.ts` ("M9b T8: Home's rows: answers reach the planner's own session, approve from Home keeps Home selected, Open review selects and loads").
+- **What goes wrong:** the rows are drawn from live state and are never logged, so they aren't in Home's conversation log, `session:history` or a switch's handoff. Reading Home's log for what a planner or Build did finds nothing, and a reload places the rows afresh. Since M9c the "What now?" heading is the same: a transcript entry drawn from the placement's `heading`, never a logged row. A reload or a new Home draws one heading over the open work. Earlier headings from returns before the reload are gone.
+- **What to do:** read the project state and the planners' own logs for what happened, or ask Home, which reads them through `get_work` and `read_conversation`'s `thread`. Keep the rows and the heading out of `applyChatEvent`, `LOGGED_EVENTS` and anything sent to an agent.
+- **Source:** [ADR-0029](decisions/ADR-0029-home-shows-lokkit-written-rows-for-planners-and-builds.md), [ADR-0030](decisions/ADR-0030-home-regathers-open-work-and-lokkit-asks-home-whats-next-on-return.md); `App.test.ts` ("M9b T8: Home's rows: answers reach the planner's own session, approve from Home keeps Home selected, Open review selects and loads"); `work.test.ts` ("M9c T6: interleave puts one heading before the first work row placed at the heading's count, and none when no row is there").
+
+### Lokkit's own Home turn blocks Merge while it runs
+
+- **What goes wrong:** Lokkit's message to Home on a return makes Home "working" like any turn. Merge and docs setup are refused while Home is in a turn (invariant 4), so a Build that becomes ready while that turn runs can't be merged until it ends.
+- **What to do:** keep the guard that skips the message while any Build of the project is ready to review (`session:what-now` in `api.ts`). Keep the message asking for a few lines. Don't send it while Home is working, waiting or held. If the refusal shows, Stop ends Home's turn. Don't relax Merge's check for Lokkit's turn: the checkout rule is the same whoever started the turn.
+- **Source:** `src/app/main/api.ts`, `sessions.ts` (`whatNow`); `api.test.ts` ("M9c T4: session:what-now asks the window's own Home, takes exactly { id }, and is skipped while a Build of the project is ready to review"); `sessions.test.ts` ("M9c T4: skipped, with nothing sent, shown or logged: Home working, waiting, ended or held; a Plan or Code session; another window's Home"); live, §20 N5.
+
+### A Lokkit: message is not a user message
+
+- **What goes wrong:** `HOME_WHAT_NOW` reaches Home's agent through the same `send` as the user's text. Both drivers then emit a `user` event for it inside `send`. Left alone, that event would show as a user row, be logged as the user's, count as a user message, and let `start_plan`'s once-per-message rule read Lokkit's turn as the user's yes.
+- **What to do:**
+  - Send it only through `Sessions.whatNow`. That sets `muteUser`, so the driver's `user` event for the message is dropped, and it delivers the notice "Lokkit asked Home what's next." in its place.
+  - Leave `userTurns` alone and mark `whatNowTurn`, so `planHandoff` refuses `start_plan` with `WHAT_NOW_NO_PLAN` until the user's own next message.
+
+  A driver that emitted the `user` event later than inside `send` would break the mute. The test runs fakes of both agents that emit it inside `send`, as `claude.ts` and `codex.ts` do. Live, §20 N4 and N10 showed no user row for the message.
+- **Source:** `src/app/main/sessions.ts` (`whatNow`, `muteUser`, `whatNowTurn`), `policy.ts` (`HOME_WHAT_NOW`, `WHAT_NOW_NOTICE`, `WHAT_NOW_NO_PLAN`); `sessions.test.ts` ("M9c T4: Lokkit's message to an idle Home: the fixed text to the agent, its notice shown and logged, no user row, no user message counted, and start_plan waits for the user").
+
+### Start Home keeps Open work
+
+- **What goes wrong:** the "What now?" heading belongs to Home's transcript. With no Home running, the centre shows Start Home, whose open work keeps M9b's "Open work" heading. A return then gathers nothing visible and asks no one, because there is no Home to ask.
+- **What to do:** leave Start Home's list as it is. Starting Home places the open work under "What now?" as a new host. Don't add a second heading to Start Home.
+- **Source:** `src/app/renderer/SessionPanel.tsx` (`StartHome`), `work.ts` (`returnAction`); `App.test.ts` ("M9b T8: Start Home lists open work under an Open work heading; none, no heading"; "M9c T7: a return gathers Home's open rows after the away time (5 minutes unset), and asks only a running, idle Home").
 
 ### The app menu is shared by every window
 
