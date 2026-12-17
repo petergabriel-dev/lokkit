@@ -771,8 +771,8 @@
 ### A planner's question is pending only while its session is `waiting`
 
 - **What goes wrong:** no driver sends an event when a question is withdrawn (the agent moves on, is stopped, or the turn ends). A mirror that showed every unanswered question row would keep offering one the agent no longer takes.
-- **What to do:** treat a question as pending only while its session's status is `waiting` and the row has no answer after the last user row (`pendingQuestions` in `work.ts`). An answer the agent no longer takes is refused under the card ("Lokkit couldn't send your answer: the agent isn't waiting for it.").
-- **Source:** `src/app/renderer/work.ts`; `work.test.ts` ("M9b T5: pending questions are unanswered question rows after the last user row, only while waiting; withdrawn and answered ones aren't").
+- **What to do:** treat a question as pending only while its session's status is `waiting` and the row has no answer after the last user row (`pendingQuestions` in `work.ts`). An answer the agent no longer takes is refused under the card ("Lokkit couldn't send your answer: the agent isn't waiting for it."). A Stop is the one withdrawal the transcript can see: both drivers write Lokkit's "Stopped." notice before the turn's end, and `applyChatEvent` marks the turn's unanswered questions `withdrawn` on it, so the session's own card reads "Not answered: stopped" (row 77). Any other withdrawal still leaves that card answerable, and the answer is refused as above.
+- **Source:** `src/app/renderer/work.ts`, `chat.ts` (`STOPPED_NOTICE`, `endsStopped`); `chat.test.ts` ("row 77: Lokkit's Stopped. notice withdraws the turn's unanswered questions; answered ones, other notices and an error notice withdraw none"); `work.test.ts` ("M9b T5: pending questions are unanswered question rows after the last user row, only while waiting; withdrawn and answered ones aren't").
 
 ### Home's work rows are not history
 

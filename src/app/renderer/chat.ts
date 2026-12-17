@@ -13,6 +13,15 @@ export interface ChatState {
 
 export const EMPTY_CHAT: ChatState = { rows: [], hidden: 0 };
 
+/** Lokkit's own notice for a turn the user stopped, as claude.ts and codex.ts write it before the turn's end. */
+export const STOPPED_NOTICE = "Stopped.";
+
+/** The rows end on Lokkit's notice for a turn the user stopped. */
+export function endsStopped(rows: readonly ChatRow[]): boolean {
+	const last = rows.at(-1);
+	return last?.kind === "notice" && last.level === "info" && last.text === STOPPED_NOTICE;
+}
+
 /**
  * One event applied: a delta appends to its agent row, or opens it; `text` replaces that row's
  * text; a tool or question row is updated by id, or appended. Status and conversation events don't
@@ -40,8 +49,11 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 			const next: ChatRow = { kind: "question", id: event.id, questions: event.questions };
 			return at === -1 ? append(state, next) : replace(state, at, next);
 		}
-		case "notice":
-			return append(state, { kind: "notice", id: event.id, level: event.level, text: event.text });
+		case "notice": {
+			// A Stop withdraws the turn's unanswered questions: their cards take no answer (row 77).
+			const stopped = event.level === "info" && event.text === STOPPED_NOTICE;
+			return append(stopped ? withdrawQuestions(state) : state, { kind: "notice", id: event.id, level: event.level, text: event.text });
+		}
 		case "proposal":
 			// One clickable card at a time (M8c): a new one makes every earlier one a record.
 			return append(settleProposals(state), { kind: "proposal", id: event.id, ui: event.ui, summary: event.summary });
@@ -76,6 +88,13 @@ export function withHistory(past: ChatState, now: ChatState): ChatState {
 export function settleProposals(state: ChatState): ChatState {
 	if (!state.rows.some((r) => r.kind === "proposal" && !r.settled)) return state;
 	return { rows: state.rows.map((r) => (r.kind === "proposal" && !r.settled ? { ...r, settled: true } : r)), hidden: state.hidden };
+}
+
+/** Every unanswered question row marked withdrawn. The same state when there's none. */
+function withdrawQuestions(state: ChatState): ChatState {
+	const open = (r: ChatRow) => r.kind === "question" && r.answers === undefined && !r.withdrawn;
+	if (!state.rows.some(open)) return state;
+	return { rows: state.rows.map((r) => (open(r) ? { ...(r as Extract<ChatRow, { kind: "question" }>), withdrawn: true as const } : r)), hidden: state.hidden };
 }
 
 /** Marks a question row answered, so its card shows the answers and takes no more. */

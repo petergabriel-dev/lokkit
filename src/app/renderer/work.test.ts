@@ -275,6 +275,6 @@ test("M9b T5: NFR under 5 ms for 10 planners of 2,000 rows and 3 Builds", () => 
 test("M9b T5: work.ts imports no React and does no I/O", () => {
 	const source = readFileSync(new URL("./work.ts", import.meta.url), "utf8");
 	const imports = source.split("\n").filter((l) => l.startsWith("import"));
-	assert.ok(imports.every((l) => l.startsWith("import type") || l.includes('from "./labels.ts"')), imports.join("\n"));
+	assert.ok(imports.every((l) => l.startsWith("import type") || l.includes('from "./labels.ts"') || l.includes('from "./chat.ts"')), imports.join("\n"));
 	assert.ok(!/react|window\.|document\.|lokkit\.|fetch\(|node:/.test(source.replace(/^\/\/.*$/gm, "")));
 });

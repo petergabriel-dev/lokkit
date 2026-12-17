@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { render } from "./render.ts";
 import type { ChatEvent } from "../main/policy.ts";
-import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, MAX_ROWS, settleProposals, withHistory } from "./chat.ts";
+import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, MAX_ROWS, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
 
 const { AgentText, Composer, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, questionAnswers, Transcript } = await import("./Chat.tsx");
 const noop = () => {};
@@ -198,6 +198,38 @@ test("the QuestionCard answered shows the answers with its inputs disabled; a re
 	const transcript = render(Transcript, { rows: [{ kind: "question", id: "ask-1", questions: [COLOUR] }], mode: "plan", status: "waiting", onAnswer: noop, questionErrors: { "ask-1": "Refused." } });
 	assert.match(transcript, /<div class="chat-row"><div class="chat-question">/, "the Transcript renders the card");
 	assert.match(transcript, /role="alert">Refused\.</);
+});
+
+// ── Row 77: a stopped turn in the session's own tab ──
+
+test("row 77: Lokkit's Stopped. notice withdraws the turn's unanswered questions; answered ones, other notices and an error notice withdraw none", () => {
+	const ask = (id: string): ChatEvent => ({ type: "question", id, questions: [COLOUR] });
+	const answered = answerQuestion(chatFrom([ask("q1")]), "q1", { "Which colour?": "Blue" });
+	const asking = chatFrom([ask("q2")], answered);
+	for (const event of [
+		{ type: "notice", id: "n1", level: "info", text: "Something else." },
+		{ type: "notice", id: "n2", level: "error", text: STOPPED_NOTICE },
+	] as ChatEvent[]) assert.equal(applyChatEvent(asking, event).rows.some((r) => r.kind === "question" && r.withdrawn), false, JSON.stringify(event));
+	const stopped = applyChatEvent(asking, { type: "notice", id: "n3", level: "info", text: STOPPED_NOTICE });
+	assert.deepEqual(stopped.rows.map((r) => (r.kind === "question" ? `${r.id}:${r.answers ? "answered" : r.withdrawn ? "withdrawn" : "open"}` : r.kind)), ["q1:answered", "q2:withdrawn", "notice"]);
+	assert.equal(endsStopped(stopped.rows), true);
+	assert.equal(endsStopped(chatFrom([{ type: "user", id: "u", text: "x" }], stopped).rows), false, "only while the notice is the last row");
+	// Nothing to withdraw: the rows before the notice keep their objects.
+	const quiet = applyChatEvent(answered, { type: "notice", id: "n4", level: "info", text: STOPPED_NOTICE });
+	assert.equal(quiet.rows[0], answered.rows[0]);
+});
+
+test("row 77: a withdrawn QuestionCard is greyed with Not answered: stopped and no Submit; the tab announces Agent stopped, not Agent replied", () => {
+	const withdrawn = render(QuestionCard, { id: "ask-1", questions: [COLOUR], withdrawn: true, onAnswer: noop });
+	assert.match(withdrawn, /<fieldset class="chat-question-set" disabled="">/);
+	assert.match(withdrawn, /<p class="chat-question-answer">Not answered: stopped<\/p>/);
+	assert.doesNotMatch(withdrawn, />Submit</);
+	const transcript = render(Transcript, { rows: [{ kind: "question", id: "ask-1", questions: [COLOUR], withdrawn: true }, { kind: "notice", id: "n", level: "info", text: STOPPED_NOTICE }], mode: "plan", status: "idle", onAnswer: noop });
+	assert.match(transcript, /Not answered: stopped/);
+	assert.doesNotMatch(transcript, />Submit</);
+	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
+	assert.ok(source.includes('const ANNOUNCE_STOPPED = "Agent stopped";'));
+	assert.ok(source.includes('const text = status === "idle" && endsStopped(rows) ? ANNOUNCE_STOPPED : ANNOUNCE[status];'));
 });
 
 // ── M8c: proposal cards ──

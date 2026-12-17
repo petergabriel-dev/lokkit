@@ -6,6 +6,7 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AgentStatus, ChatQuestion, ChatRow, Cli, Mode } from "../main/policy.ts";
 import type { ModelLists, ProposalAction } from "../main/proposals.ts";
+import { endsStopped } from "./chat.ts";
 import { ProposalCard } from "./Proposal.tsx";
 import { interleave, type PlacedWork, type WorkItem } from "./work.ts";
 
@@ -28,6 +29,8 @@ export function AgentText({ text }: { text: string }) {
 }
 
 const ANNOUNCE: Partial<Record<AgentStatus, string>> = { idle: "Agent replied", waiting: "Agent needs an answer", ended: "Session ended" };
+/** A turn the user stopped ends idle too, after Lokkit's "Stopped." notice (row 77). */
+const ANNOUNCE_STOPPED = "Agent stopped";
 
 export interface TranscriptProps {
 	rows: readonly ChatRow[];
@@ -76,7 +79,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 		previous.current = status;
 		if (from === status) return;
 		if (status === "idle" && from !== "working" && from !== "waiting") return;
-		const text = ANNOUNCE[status];
+		const text = status === "idle" && endsStopped(rows) ? ANNOUNCE_STOPPED : ANNOUNCE[status];
 		if (text) setAnnouncement(text);
 	}, [status]);
 
@@ -151,7 +154,7 @@ function Row({ row, onAnswer, error, status, cards }: { row: ChatRow; onAnswer: 
 		case "question":
 			return (
 				<div className="chat-row">
-					<QuestionCard id={row.id} questions={row.questions} answers={row.answers} onAnswer={onAnswer} error={error} />
+					<QuestionCard id={row.id} questions={row.questions} answers={row.answers} withdrawn={row.withdrawn === true} onAnswer={onAnswer} error={error} />
 				</div>
 			);
 		case "proposal":
@@ -301,17 +304,20 @@ export interface QuestionCardProps {
 	id: string;
 	questions: readonly ChatQuestion[];
 	answers?: Readonly<Record<string, string>>;
+	/** The user stopped the turn before answering: greyed, with no Submit (row 77). */
+	withdrawn?: boolean;
 	onAnswer(id: string, answers: Record<string, string>): void;
 	/** Why the answer was refused; shown under the card. */
 	error?: string;
 }
 
-export function QuestionCard({ id, questions, answers, onAnswer, error }: QuestionCardProps) {
+export function QuestionCard({ id, questions, answers, withdrawn = false, onAnswer, error }: QuestionCardProps) {
 	const name = useId();
 	const [picks, setPicks] = useState<Pick[]>(() => questions.map(() => ({ chosen: [], other: null })));
 	const [sending, setSending] = useState(false);
 	useEffect(() => setSending(false), [error]);
 	const answered = answers !== undefined;
+	const closed = answered || withdrawn;
 	const ready = questionAnswers(questions, picks);
 	const update = (i: number, next: (pick: Pick, multi: boolean) => Pick) => setPicks((all) => all.map((pick, j) => (j === i ? next(pick, questions[i]!.multiSelect) : pick)));
 	const choose = (i: number, label: string, on: boolean) =>
@@ -319,18 +325,18 @@ export function QuestionCard({ id, questions, answers, onAnswer, error }: Questi
 	const chooseOther = (i: number, on: boolean) => update(i, (pick, multi) => (multi ? { ...pick, other: on ? (pick.other ?? "") : null } : { chosen: [], other: on ? (pick.other ?? "") : null }));
 	const typeOther = (i: number, text: string) => update(i, (pick, multi) => (multi ? { ...pick, other: text } : { chosen: [], other: text }));
 	const submit = () => {
-		if (!ready || answered || sending) return;
+		if (!ready || closed || sending) return;
 		setSending(true);
 		onAnswer(id, ready);
 	};
 	return (
-		<div className="chat-question" aria-busy={sending && !answered ? true : undefined}>
+		<div className="chat-question" aria-busy={sending && !closed ? true : undefined}>
 			{questions.map((q, i) => {
 				const group = `${name}-${i}`;
 				const pick = picks[i]!;
 				const type = q.multiSelect ? "checkbox" : "radio";
 				return (
-					<fieldset key={i} className="chat-question-set" disabled={answered || sending}>
+					<fieldset key={i} className="chat-question-set" disabled={closed || sending}>
 						<legend className="chat-question-legend">
 							{q.header && <span className="chat-question-header">{q.header}</span>}
 							<span className="chat-question-text">{q.question}</span>
@@ -359,7 +365,8 @@ export function QuestionCard({ id, questions, answers, onAnswer, error }: Questi
 					</fieldset>
 				);
 			})}
-			{!answered && (
+			{!answered && withdrawn && <p className="chat-question-answer">Not answered: stopped</p>}
+			{!closed && (
 				<button type="button" className="button button-small" disabled={!ready || sending} onClick={submit}>
 					{sending ? "Sending…" : "Submit"}
 				</button>

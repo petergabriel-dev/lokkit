@@ -1344,7 +1344,8 @@ export type ChatRow =
 	| { kind: "user"; id: string; text: string }
 	| { kind: "agent"; id: string; text: string }
 	| { kind: "tool"; id: string; name: string; summary: string; state: ToolState; detail?: string; diff?: string }
-	| { kind: "question"; id: string; questions: ChatQuestion[]; answers?: Record<string, string> }
+	/** `withdrawn`: the user stopped the turn before answering (row 77); the card takes no answer. */
+	| { kind: "question"; id: string; questions: ChatQuestion[]; answers?: Record<string, string>; withdrawn?: true }
 	| { kind: "notice"; id: string; level: "info" | "error"; text: string }
 	/** `settled`: a record, no buttons (M8c): a later card, a switch, a model change, a card-started thread, Dismiss, or history. */
 	| { kind: "proposal"; id: string; ui: string; summary: string; settled?: true };

@@ -39,7 +39,7 @@ The conversation: the user's messages, the agent's text, tool calls, questions a
 - **Motion:** none; no token. Nothing to reduce under `prefers-reduced-motion`.
 - **Accessibility:**
   - A scroll region with `tabIndex=0` and `aria-label="Conversation"`.
-  - A separate visually hidden `role="status"` announces "Agent replied", "Agent needs an answer" and "Session ended" once each, never the streamed text.
+  - A separate visually hidden `role="status"` announces "Agent replied", "Agent needs an answer" and "Session ended" once each, never the streamed text. A turn the user stopped (its last row Lokkit's "Stopped." notice) announces "Agent stopped" in place of "Agent replied" (row 77, 2026-12-17).
   - Each tool row is a native `button` with `aria-expanded`.
 - **Agent text** (invariant 10): Markdown rendered to React elements (`react-markdown` with `remark-gfm`), links and images as plain text, no raw HTML. The user's text is plain, with `white-space: pre-wrap`.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
@@ -92,6 +92,7 @@ An agent's question, answered in the chat. `Transcript` renders it for a `questi
   - **Focus-visible:** the ring on each input and on the button.
   - **Active:** as `.button`.
   - **Disabled:** once answered, the inputs are disabled and the chosen labels show as text. Submit is disabled until every question has an answer.
+  - **Withdrawn** (row 77, 2026-12-17): the user stopped the turn before answering. The inputs are disabled, Submit is gone, and one line under the questions reads "Not answered: stopped" in the answered line's style.
   - **Loading:** after Submit, "Sending…" with `aria-busy`.
   - **Empty:** not applicable; a question always has options.
   - **Error:** a refusal under the card with `role="alert"`.
