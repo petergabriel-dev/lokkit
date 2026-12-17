@@ -338,6 +338,18 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - What M9a left.
   - Closed after M9b's merge: row 71, a Codex planner's question now shows as a card and in Home (§19.7).
 
+#### M9c — What now?
+
+- **State: built and live-checked on branch `m9c-what-now`, not merged.** Built from Claude Code with Pi's Build lease, plan `m9c-what-now` (10 tasks). It waits for your review; nothing is pushed.
+- **Built:**
+  - A new Home lists open work under "What now?", what wants you first.
+  - Lokkit tracks how long it has been in the background. After the project's away time (File → Defaults…, 1 to 240 minutes, 5 by default), if something in that project changed, its window gathers the open rows under a new "What now?" when focused again. If Home is idle, no Build is ready and Lokkit doesn't hold the checkout, Lokkit also sends Home one fixed message, shown and logged as "Lokkit asked Home what's next." That turn can't start a plan.
+  - Home's twentieth tool, `get_work`, reads the project's Builds, conversations and requested Builds, or one plan's Build. `read_conversation` with `thread` reads another conversation of the project. Both are Home-only and read-only, and they mark what they return as data.
+- **Live check:** §20 of the [live-session checklist][live], 2026-12-17, on the dev build at `94fe051`, driven through cmux-cua. All ten rows passed, N10 with Codex as Home. In N8, Home first answered from a stale row number, and read the planner's thread again when asked (§20.0).
+- **Still open:**
+  - What M9b left.
+  - The packaged copy wasn't run for M9c.
+
 ## Deferred to verify
 
 Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed; nothing to decide) or Dropped (no longer needed). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day. M3 settled rows 15, 16 and 34, and added rows 40–46, on 2026-12-10; its step names point into §9 of the live-session checklist. M3's findings added row 47 the same day. M4's discussion and the M4a plan (2026-12-10) split M4 into M4a and M4b, reworded rows 17, 20, 31, 35, 39 and 42, moved row 23 to M4a, dropped row 46 and added rows 48–50. M4a settled rows 17, 23, 31, 35, 39 and 48–50 on 2026-12-11, some in part, and added rows 51–56; its step names point into §10 of the live-session checklist. The M4b plan (2026-12-11) added rows 57–60, the launch questions it probes before building scratch worktrees, and moved row 56 from design to M4b. M4b settled rows 42, 47, 52 and 54–60, and row 51 in part, on 2026-12-12, and added rows 61–69 from its live check's findings; its step names point into §11 of the live-session checklist. On 2026-12-12 you moved row 61 and row 51's remainder to M5, assigned rows 62–64 and 66–69 to M5 and row 65 to M6. M5's plan A settled rows 18 and 19 the same day, from §12.1 and §12.1b of the live-session checklist, and fixed rows 43, 62, 63 and 67–69 in code. On 2026-12-12 row 21 was closed against row 56, which M4b verified, and M6 took rows 44 and 51's remainder (M5F1); M6's step names point into §13 of the live-session checklist.
