@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { DriverSession } from "./claude.ts";
-import { claudeOptions, codexLaunch, FIRST_MESSAGES, PLANNER_FIRST_MESSAGES, type AgentInput, type ChatEvent, type Cli, type SessionInfo } from "./policy.ts";
+import { claudeOptions, codexLaunch, FIRST_MESSAGES, HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type SessionInfo } from "./policy.ts";
 import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, Sessions, type BuildTarget, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
 
@@ -1960,4 +1960,77 @@ test("M9b T3: a throw in the report reaches neither the driver nor the session",
 	assert.equal(sessions.live(id), true);
 	// The status still reached the window after the throw.
 	assert.deepEqual(events.get(id)!.filter((e) => e.type === "status").at(-1), { type: "status", status: "idle" });
+});
+
+// --- M9c: Lokkit asks Home what's next -----------------------------------------------------------------
+
+test("M9c T4: Lokkit's message to an idle Home: the fixed text to the agent, its notice shown and logged, no user row, no user message counted, and start_plan waits for the user", async (t) => {
+	for (const cli of ["claude", "codex"] as const) {
+		const { sessions, last, events, store, opened } = setup(t);
+		const home = await sessions.start(1, PROJECT, { cli, mode: "home" });
+		assert.ok(home.ok);
+		const { id } = home.session;
+		// Before any user message: asked, and it counts none, so there's still nothing to plan from.
+		assert.deepEqual(sessions.whatNow(1, id), { ok: true, asked: true }, cli);
+		assert.deepEqual(await sessions.planHandoff(1, id, {}), { ok: false, error: "Home has no message from you yet, so there's nothing to plan from." });
+		sessions.send(1, id, "plan the importer later");
+		const before = (events.get(id) ?? []).length;
+		assert.deepEqual(sessions.whatNow(1, id), { ok: true, asked: true }, cli);
+		// The agent got exactly the fixed text each time, around the user's message.
+		assert.deepEqual(last(id).sent, [HOME_WHAT_NOW, "plan the importer later", HOME_WHAT_NOW], cli);
+		// The window got Lokkit's notice and no user row for it; the log keeps the same.
+		const added = events.get(id)!.slice(before);
+		assert.deepEqual(added.map((e) => e.type), ["notice"], cli);
+		const notice = added[0] as Extract<ChatEvent, { type: "notice" }>;
+		assert.deepEqual([notice.level, notice.text], ["info", WHAT_NOW_NOTICE]);
+		assert.match(notice.id, /^what-now-[0-9a-f-]{36}$/);
+		const logged = store.readConversation(PROJECT, id);
+		assert.deepEqual(logged.filter((e) => e.type === "user").map((e) => (e as { text: string }).text), ["plan the importer later"], cli);
+		assert.equal(logged.filter((e) => e.type === "notice" && e.text === WHAT_NOW_NOTICE).length, 2, cli);
+		// In the turn Lokkit started, start_plan is refused; nothing opens.
+		assert.deepEqual(await sessions.planHandoff(undefined, id, {}), { ok: false, error: WHAT_NOW_NO_PLAN }, cli);
+		assert.equal(opened.length, 0);
+		// The user's next message shows as theirs again, and start_plan may follow it.
+		sessions.send(1, id, "yes, plan it");
+		assert.ok(events.get(id)!.some((e) => e.type === "user" && e.text === "yes, plan it"), cli);
+		const planned = await sessions.planHandoff(undefined, id, {});
+		assert.ok(planned.ok, JSON.stringify(planned));
+	}
+});
+
+test("M9c T4: skipped, with nothing sent, shown or logged: Home working, waiting, ended or held; a Plan or Code session; another window's Home", async (t) => {
+	const { sessions, last, events, store, exits } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	const launch = last(id);
+	const quiet = (sid: string) => [last(sid).sent.length, (events.get(sid) ?? []).length, store.readConversation(PROJECT, sid).length];
+	const start = quiet(id);
+	launch.emit({ type: "status", status: "working" });
+	assert.deepEqual(sessions.whatNow(1, id), { ok: false, error: "Skipped: Home isn't idle." });
+	launch.emit({ type: "status", status: "waiting" });
+	assert.deepEqual(sessions.whatNow(1, id), { ok: false, error: "Skipped: Home isn't idle." });
+	launch.emit({ type: "status", status: "idle" });
+	const marker = quiet(id);
+	assert.equal(start[0], marker[0]);
+	const release = sessions.holdCheckout(PROJECT, "Lokkit is merging into this checkout. Send again in a moment.");
+	assert.deepEqual(sessions.whatNow(1, id), { ok: false, error: "Skipped: Lokkit holds the checkout." });
+	release();
+	assert.deepEqual(sessions.whatNow(2, id), { ok: false, error: "Skipped: that isn't this window's Home." });
+	assert.deepEqual(quiet(id), marker, "nothing sent, shown or logged");
+	const plan = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	assert.ok(plan.ok);
+	assert.deepEqual(sessions.whatNow(1, plan.session.id), { ok: false, error: "Skipped: that isn't this window's Home." });
+	assert.deepEqual(last(plan.session.id).sent, []);
+	// An ended Home: its agent exited on its own, its tab still open.
+	launch.end();
+	for (const deadline = Date.now() + 5000; !exits.some((e) => e.id === id) && Date.now() < deadline;) await pause(20);
+	assert.ok(exits.some((e) => e.id === id), "Home's agent exited");
+	assert.deepEqual(sessions.whatNow(1, id), { ok: false, error: "Skipped: Home isn't running." });
+	assert.deepEqual(quiet(id), marker);
+	await sessions.close(1, id);
+	const code = await sessions.start(1, PROJECT, { cli: "codex", mode: "code" });
+	assert.ok(code.ok, JSON.stringify(code));
+	assert.deepEqual(sessions.whatNow(1, code.session.id), { ok: false, error: "Skipped: that isn't this window's Home." });
+	assert.deepEqual(last(code.session.id).sent, []);
 });

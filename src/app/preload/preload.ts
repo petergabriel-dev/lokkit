@@ -5,7 +5,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
 	ApproveResult, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, Mode, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
-	McpAllowlistResult, McpServersResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, ThreadResult,
+	McpAllowlistResult, McpServersResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, ThreadResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { Defaults } from "../main/store.ts";
 
@@ -48,6 +48,8 @@ const api = {
 	stop: (id: string): void => ipcRenderer.send("session:stop", { id }),
 	/** Answers the agent's question `questionId`, keyed by question text. False when it was refused. */
 	answer: (id: string, questionId: string, answers: Record<string, string>): Promise<boolean> => ipcRenderer.invoke("session:answer", { id, questionId, answers }),
+	/** M9c: asks this window's Home what's next, after the user came back. A skip is a refusal saying why. */
+	whatNow: (id: string): Promise<WhatNowResult> => ipcRenderer.invoke("session:what-now", { id }),
 	/** A running session's earlier messages, as chat events; null when it isn't running here. */
 	history: (id: string): Promise<ChatEvent[] | null> => ipcRenderer.invoke("session:history", { id }),
 	close: (id: string): Promise<boolean> => ipcRenderer.invoke("session:close", { id }),

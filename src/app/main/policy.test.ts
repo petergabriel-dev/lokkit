@@ -1141,8 +1141,9 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 });
 
 test("M8a: refused(method) is each window request's refusal from before the server process, for every method main forwards", () => {
-	assert.equal(WINDOW_METHODS.length, 33);
-	assert.equal(new Set(WINDOW_METHODS).size, 33);
+	// M9c: 34 with session:what-now.
+	assert.equal(WINDOW_METHODS.length, 34);
+	assert.equal(new Set(WINDOW_METHODS).size, 34);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);

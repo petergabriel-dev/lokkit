@@ -13,7 +13,7 @@ import { startCodex } from "./codex.ts";
 import { buildHandoff } from "./handoff.ts";
 import {
 	BUILD_ID, canSwitchToPlan, chatEvent, CLI_NAMES, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, MODES, START_MODES, parseCodexServers,
-	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID,
+	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
 	type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget,
 } from "./policy.ts";
 import type { PlannerKind } from "./notify.ts";
@@ -212,6 +212,10 @@ interface Session {
 	handoffTurn: number;
 	/** M9b: the user stopped the running turn, so its end isn't a planner's reply. Cleared when it ends. */
 	stopping: boolean;
+	/** M9c: the user message (by userTurns) Lokkit last asked Home what's next after; -1 for none. start_plan waits for the next. */
+	whatNowTurn: number;
+	/** M9c: the driver's echo of Lokkit's own message is dropped, so it never shows or logs as the user's. */
+	muteUser: boolean;
 }
 
 export class Sessions {
@@ -475,6 +479,10 @@ export class Sessions {
 		if (owner === undefined && home.handoffTurn === home.userTurns) {
 			return { ok: false, error: "A Plan conversation already started from this message. Tell the user, and wait for their next message." };
 		}
+		// M9c: Lokkit's own message isn't the user's yes: the tool waits for the user's next message.
+		if (owner === undefined && home.whatNowTurn === home.userTurns) {
+			return { ok: false, error: WHAT_NOW_NO_PLAN };
+		}
 		const cli = choice.cli ?? home.cli;
 		const { model } = choice;
 		const effort = model === undefined ? undefined : choice.effort;
@@ -614,6 +622,7 @@ export class Sessions {
 		next.messaged = session.messaged;
 		next.userTurns = session.userTurns;
 		next.handoffTurn = session.handoffTurn;
+		next.whatNowTurn = session.whatNowTurn;
 		// The same agent keeps its model and effort; another agent's list is its own, so only a model the switch names.
 		if (cli === session.cli) {
 			next.model = session.model;
@@ -792,6 +801,30 @@ export class Sessions {
 		if (session.status === "working" || session.status === "waiting") session.stopping = true;
 		void driver.stop().catch(() => {});
 		return true;
+	}
+
+	/**
+	 * M9c: Lokkit asks its window's Home what's next, after the user came back (ADR-0030). Only a running,
+	 * idle Home whose checkout isn't held; the caller has checked that no Build is ready to review. One
+	 * fixed message (HOME_WHAT_NOW): no worker text (invariant 10). It shows and logs as Lokkit's notice,
+	 * never as a user row; it counts no user message, and start_plan waits for the user's next (invariant 1).
+	 */
+	whatNow(owner: number, id: string): WhatNowResult {
+		const session = this.#own(owner, id);
+		if (!session || session.mode !== "home") return { ok: false, error: "Skipped: that isn't this window's Home." };
+		if (!session.driver || session.ended) return { ok: false, error: "Skipped: Home isn't running." };
+		if (session.status !== "idle") return { ok: false, error: "Skipped: Home isn't idle." };
+		if (this.#held.has(session.project)) return { ok: false, error: "Skipped: Lokkit holds the checkout." };
+		this.#deliver(session, { type: "notice", id: `what-now-${randomUUID()}`, level: "info", text: WHAT_NOW_NOTICE });
+		session.whatNowTurn = session.userTurns;
+		session.muteUser = true;
+		try {
+			this.#message(session, HOME_WHAT_NOW);
+		} finally {
+			// A driver that ended meanwhile echoes nothing: the next user message must still show.
+			session.muteUser = false;
+		}
+		return { ok: true, asked: true };
 	}
 
 	/** Answers the session's pending question. False when it isn't running or has no such question. */
@@ -1093,6 +1126,11 @@ export class Sessions {
 		// A closed session's last events and exit aren't forwarded: a resume may already own its id.
 		const current = () => this.#sessions.get(session.id) === session;
 		const onEvent = (event: ChatEvent) => {
+			// M9c: Lokkit's own message to Home: its notice stands in for the user row the driver echoes.
+			if (event.type === "user" && session.muteUser) {
+				session.muteUser = false;
+				return;
+			}
 			// Codex names its thread when the driver opens it. The first name is kept: Resume continues that thread.
 			// The agent's model list: kept for set-model's checks and saved for Build approval.
 			if (event.type === "status" && current()) {
@@ -1230,7 +1268,7 @@ export class Sessions {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false };
+	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, whatNowTurn: -1, muteUser: false };
 }
 
 /**

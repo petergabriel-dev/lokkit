@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { applyInit, planInit } from "../../docs/docs.ts";
 import { confirmOver, serve } from "./api.ts";
 import type { DriverSession } from "./claude.ts";
-import { EMPTY_PROJECT_STATE, REFUSED, refused, type AgentInput, type ChatEvent, type Cli, type WindowMethod } from "./policy.ts";
+import { EMPTY_PROJECT_STATE, HOME_WHAT_NOW, REFUSED, refused, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type WindowMethod } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
 import { Store } from "./store.ts";
@@ -596,4 +596,35 @@ test("M9a T10: defaults:set saves a window's own project's defaults from the sav
 	assert.deepEqual(await call("defaults:set", 2, { home: { cli: "codex" } }, other), { ok: true, defaults: { home: { cli: "codex" } } });
 	assert.deepEqual(await defaults(), { home: { cli: "claude" }, planner: { cli: "codex", model: "gpt-6", effort: "high" } });
 	assert.deepEqual(await call("defaults:set", 3, { home: { cli: "codex" } }, null), { ok: false, error: "Open a project first." });
+});
+
+test("M9c T4: session:what-now asks the window's own Home, takes exactly { id }, and is skipped while a Build of the project is ready to review", async (t) => {
+	const { userData, electron, call, launches, events } = setup(t);
+	await electron.request("init", { userData });
+	assert.ok(WINDOW_METHODS.includes("session:what-now"));
+	const home = await call("session:start", 1, { cli: "claude", mode: "home" }) as { ok: true; session: { id: string } };
+	assert.ok(home.ok, JSON.stringify(home));
+	const { id } = home.session;
+	// Exact keys, and the window's own project.
+	for (const bad of [undefined, {}, { id, extra: 1 }, { id: "not-an-id" }, "x"]) {
+		assert.deepEqual(await call("session:what-now", 1, bad), refused("session:what-now"), JSON.stringify(bad));
+	}
+	assert.deepEqual(await call("session:what-now", 1, { id }, null), refused("session:what-now"));
+	assert.deepEqual(await call("session:what-now", 2, { id }), { ok: false, error: "Skipped: that isn't this window's Home." });
+	assert.deepEqual(launches[0]!.sent, []);
+	// A Build of this project ready to review: skipped, so Lokkit's own turn never holds up its Merge.
+	const store = new Store(join(userData, "projects"));
+	const planner = "11111111-1111-4111-8111-111111111111";
+	store.upsertThread(PROJECT, { id: planner, cli: "codex", mode: "plan", createdAt: "2026-12-17T00:00:00.000Z", lastActiveAt: "x" });
+	const plan = store.savePlan(PROJECT, planner, "# Build it\n\n## Section 1 — NFRs\nx\n## Section 2 — Metrics\nx\n## Section 3 — Risks\nx\n## Section 4 — Tasks\n- [ ] first task\n## Section 5 — Done\nx\n").plan;
+	const { build } = store.createBuild(PROJECT, { id: "b-0000000000c9", plan: plan.id, cli: "codex", baseBranch: "main", baseSha: "a".repeat(40), worktree: "/worktrees/key/b-0000000000c9", gitDir: "/work/app/.git/worktrees/b-0000000000c9" });
+	const task = store.tracker(PROJECT, build.id).tasks[0]!.id;
+	assert.equal((await call("session:what-now", 1, { id }) as { ok: boolean }).ok, true, "a Build still working doesn't skip it");
+	store.tick(PROJECT, build.id, task, "b".repeat(40));
+	assert.deepEqual(await call("session:what-now", 1, { id }), { ok: false, error: "Skipped: a Build is ready to review." });
+	assert.deepEqual(launches[0]!.sent, [HOME_WHAT_NOW], "once: the first call only");
+	// The notice reached the window as Lokkit's; no user row did.
+	const shown = events.filter((e) => e.event === "session:event" && e.payload.id === id).map((e) => e.payload.event as { type: string; text?: string });
+	assert.ok(shown.some((e) => e.type === "notice" && e.text === WHAT_NOW_NOTICE));
+	assert.ok(!shown.some((e) => e.type === "user"));
 });

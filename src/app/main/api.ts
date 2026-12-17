@@ -18,7 +18,7 @@ import {
 	parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type McpAllowlistResult, type McpServersResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
-	type DefaultsResult, type RevisionResult, type SessionResult, type SetupCommandResult, type Skills, type StoreResult, type ThreadResult, type WindowMethod,
+	type DefaultsResult, type RevisionResult, type SessionResult, type SetupCommandResult, type Skills, type StoreResult, type ThreadResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import { Sessions, type StartDriver, type TokenSession } from "./sessions.ts";
@@ -342,6 +342,15 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	window("session:answer", ({ sessions }, { owner, payload }) => guard(() => false, () => {
 		const request = parseAnswer(payload);
 		return request ? sessions.answer(owner, request.id, request.questionId, request.answers) : false;
+	}));
+
+	// M9c (ADR-0030): the window asks its Home what's next after the user came back. Skipped while a
+	// Build of the project is ready to review, so Lokkit's own turn never holds up its Merge (invariant 4).
+	window("session:what-now", ({ sessions, store }, { owner, project, payload }) => guard((error): WhatNowResult => ({ ok: false, error }), (): WhatNowResult => {
+		const id = parseSessionId(payload);
+		if (!id || project === undefined) return { ok: false, error: REFUSED };
+		if (buildViews(store.snapshot(project)).some((b) => b.status === "active" && b.ready)) return { ok: false, error: "Skipped: a Build is ready to review." };
+		return sessions.whatNow(owner, id);
 	}));
 
 	window("session:history", ({ sessions }, { owner, payload }) => guard(() => null, () => {
