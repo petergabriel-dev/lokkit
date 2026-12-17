@@ -22,6 +22,8 @@ readWhen: touching Home (the home mode, home.md, StartHome, the pinned row), Ses
 
 **Amended for M9b (2026-12-16; [ADR-0029](ADR-0029-home-shows-lokkit-written-rows-for-planners-and-builds.md)):** Home's transcript also shows Lokkit-written rows for every planner and Build in the project, and a card per Build a planner requested, derived in the window and never logged or sent to Home's agent. A planner's pending question can be answered from its row through the planner's own `session:answer`, and the requested Build can be approved from Home with the same native confirmation; Home's agent still approves nothing, and Merge stays in the review. StartHome lists the same open work. No tool is added.
 
+**Amended by ADR-0030 for M9c (2026-12-17; [ADR-0030](ADR-0030-home-regathers-open-work-and-lokkit-asks-home-whats-next-on-return.md)):** Home has a twentieth tool, `get_work`, which lists the project's open Builds, live conversations and Build requests, or details one plan's Build. `read_conversation` takes `thread` to read another conversation of the project, under a fixed line that marks it as data. Both are Home-only and write nothing. Lokkit may send an idle Home one fixed message on a return ("Lokkit asked Home what's next."); `start_plan` is refused in that turn until the user's own next message. The Defaults dialog also sets the away time (`defaults.awayMinutes`, state version 4). Tests: `tools.test.ts` "M9c T5: get_work, and read_conversation with thread, are refused outside Home and reach nothing; without thread read_conversation is unchanged"; `sessions.test.ts` "M9c T4: Lokkit's message to an idle Home: the fixed text to the agent, its notice shown and logged, no user row, no user message counted, and start_plan waits for the user"; live, §20 N4, N8 and N10.
+
 ## Why
 
 - The user asked for one surface: discuss with a coordinator, let it make small edits itself, and hand the agreed work to planning without changing windows or modes by hand, while still clicking only Approve Build and Merge. Recorded in the M9 discussion and the approved M9a plan (`m9a-home`).
@@ -67,6 +69,7 @@ Code:
 - `src/app/main/api.ts`, `src/app/main/main.ts`, `src/app/preload/preload.ts`
 - `src/app/renderer/App.tsx`, `Proposal.tsx`, `SessionPanel.tsx` (`StartHome`), `ThreadList.tsx`, `DefaultsDialog.tsx`, `Chat.tsx`, `app.css`, `tokens.css`, `labels.ts`
 - M9b ([ADR-0029](ADR-0029-home-shows-lokkit-written-rows-for-planners-and-builds.md)): `src/app/renderer/work.ts` and `Work.tsx` (Home's work rows), `PlansPane.tsx` (`ApproveBuild`), and the `work` props of `Chat.tsx`'s `Transcript` and `SessionPanel.tsx`'s `StartHome`
+- M9c ([ADR-0030](ADR-0030-home-regathers-open-work-and-lokkit-asks-home-whats-next-on-return.md)): `src/app/main/tools.ts` (`get_work`, `read_conversation`'s `thread`), `sessions.ts` (`whatNow`, `liveSessions`), `src/app/prompts/home.md`, and `DefaultsDialog.tsx` (Away time)
 
 ## Consequences
 
