@@ -499,3 +499,32 @@ test("M9b T8: SessionPanel draws work rows only in a Home session's transcript",
 	assert.match(panel("home"), /<p class="w">work row<\/p>/);
 	assert.doesNotMatch(panel("discuss"), /work row/);
 });
+
+// ── M9c T7: "What now?" ──
+
+test("M9c T7: Home's transcript draws one h3 \"What now?\" above the rows gathered at its count, and none without a gathered row", async () => {
+	const { WHAT_NOW, whatNowAnnouncement } = await import("./Chat.tsx");
+	const rows = [{ kind: "user" as const, id: "u1", text: "hi" }, { kind: "agent" as const, id: "a1", text: "hello" }];
+	const item = (key: string) => ({ kind: "approve" as const, key, plan: key, title: `T ${key}`, request: { cli: "codex" as const, at: "t" }, record: { ...plainPlan, id: key }, attention: "" });
+	const draw = (i: { key: string }) => createElement("p", { className: "w" }, i.key);
+	const placed = [{ item: item("w1"), at: 1 }, { item: item("g1"), at: 2 }, { item: item("g2"), at: 2 }];
+	const html = render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, work: { placed, render: draw, heading: 2, gathered: 1 } } as never);
+	assert.equal(WHAT_NOW, "What now?");
+	assert.equal([...html.matchAll(/<h3 class="work-heading">What now\?<\/h3>/g)].length, 1);
+	const order = [...html.matchAll(/class="(chat-row chat-user|chat-row chat-agent|w|work-heading)"[^>]*>(?:<[^>]+>)*([^<]+)/g)].map((m) => m[2]);
+	assert.deepEqual(order, ["hi", "w1", "hello", "What now?", "g1", "g2"]);
+	// No row at the heading's count, or no gather: no heading.
+	assert.doesNotMatch(render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, work: { placed, render: draw, heading: 5, gathered: 1 } } as never), /work-heading/);
+	assert.doesNotMatch(render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, work: { placed, render: draw } } as never), /work-heading/);
+	// Said once per gather, in Lokkit's words, with how many rows it gathered; scrolled to the bottom once, without motion.
+	assert.equal(whatNowAnnouncement(2), "What now? 2 open.");
+	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
+	assert.ok(source.includes("if (open) setAnnouncement(whatNowAnnouncement(open));\n\t}, [gathered]);"));
+	assert.ok(source.includes("el.scrollTop = el.scrollHeight;\n\t\tatBottom.current = true;\n\t}, [gathered]);"));
+	const css = readFileSync(new URL("./app.css", import.meta.url), "utf8");
+	const rule = css.slice(css.indexOf(".work-heading {"), css.indexOf("}", css.indexOf(".work-heading {")));
+	for (const token of ["var(--font-ui)", "var(--text-sm)", "var(--color-text)", "margin: var(--space-3) 0 0;", "padding: 0 var(--space-3);", "max-width: 88ch", "font-weight: 600"]) assert.ok(rule.includes(token), token);
+	// The --space-2 below it is the next transcript row's own top padding.
+	assert.ok(css.includes(".chat-row {\n\tmargin: 0;\n\tpadding: var(--space-2) var(--space-3);\n}"));
+	assert.doesNotMatch(rule, /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i);
+});

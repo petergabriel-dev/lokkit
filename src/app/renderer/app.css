@@ -979,6 +979,18 @@ body {
 	margin-top: var(--space-2);
 }
 
+/* --- WhatNowHeading (M9c): the heading over Home's gathered open work; StartHome's "Open work" type rule.
+   Inset as a transcript row (.chat-row); the next row's own top padding is the --space-2 below it. --- */
+.work-heading {
+	max-width: 88ch;
+	margin: var(--space-3) 0 0;
+	padding: 0 var(--space-3);
+	font-family: var(--font-ui);
+	font-size: var(--text-sm);
+	font-weight: 600;
+	color: var(--color-text);
+}
+
 /* --- DefaultsDialog (M9a) --- */
 
 /* Each role a fieldset: its legend above its three selects, which wrap; each select at most 16ch (.picker-select). */
@@ -1686,4 +1698,14 @@ body {
 .chat-question-answer,
 .chat-question-error {
 	margin: 0;
+}
+
+/* M9c: the Away time input, 8ch wide; the dialog's input rule otherwise. */
+.defaults-away {
+	width: 8ch;
+	box-sizing: content-box;
+}
+
+.defaults-away:focus-visible {
+	outline-offset: 2px;
 }

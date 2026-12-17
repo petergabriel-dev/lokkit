@@ -10,7 +10,7 @@ import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
 import { CLI_LABELS, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList, type ThreadRow } from "./ThreadList.tsx";
-import { NO_WORK, placeWork, workAnnouncement, workItems, type WorkItem, type WorkPlacement } from "./work.ts";
+import { gatherWork, NO_WORK, placeWork, returnAction, workAnnouncement, workItems, type WorkItem, type WorkPlacement } from "./work.ts";
 import { WorkRow } from "./Work.tsx";
 
 /** A Build's review in this window: open in place of its chat, with what was last loaded. */
@@ -142,8 +142,8 @@ export function App() {
 	const [state, setState] = useState<ProjectStateView>(EMPTY_STATE);
 	const [threadsOpen, setThreadsOpen] = useState(true);
 	const [plansOpen, setPlansOpen] = useState(() => window.innerWidth >= WIDE);
-	const current = useRef({ project, opening, sessions, activeKey, state });
-	current.current = { project, opening, sessions, activeKey, state };
+	const current = useRef({ project, opening, sessions, activeKey, state, chats });
+	current.current = { project, opening, sessions, activeKey, state, chats };
 	// When each session started: the time in an unnamed thread's label until it's saved.
 	const started = useRef(new Map<string, string>());
 	// Past threads being resumed, and why a resume failed, by thread id.
@@ -868,8 +868,27 @@ export function App() {
 			case "setup-command": return current.current.project ? setSetup({ open: true }) : setError("Open a project first, then set its Build setup command.");
 			case "mcp-servers": return current.current.project ? void openMcpServers() : setError("Open a project first, then choose its MCP servers.");
 			case "defaults": return current.current.project ? setDefaultsOpen(true) : setError("Open a project first, then set its defaults.");
+			case "returned": return onReturned(command.awayMs);
 			case "docs-init": return void initDocs();
 		}
+	}
+	/**
+	 * M9c (ADR-0030): the user came back to this project after it changed. Away for the project's away time:
+	 * Home's open rows gather under "What now?" after its last row, and a running, idle Home is asked what's
+	 * next. The gather is UI only; a skipped or refused request shows nothing.
+	 */
+	function onReturned(awayMs: number) {
+		const { sessions: all, state: now, chats: logs } = current.current;
+		const home = all.find(homeAlive) ?? all.find((s) => s.mode === "home");
+		const action = returnAction(awayMs, now.defaults?.awayMinutes, home);
+		if (!action.gather) return;
+		const chat = home?.id ? logs[home.id] : undefined;
+		const count = Math.max(1, (chat?.hidden ?? 0) + (chat?.rows.length ?? 0));
+		setWork((prev) => {
+			const placement = gatherWork(prev.placement, count);
+			return placement === prev.placement ? prev : { placement, announce: prev.announce, gathered: (prev.gathered ?? 0) + 1 };
+		});
+		if (action.ask) void window.lokkit.whatNow(action.ask).catch(() => undefined);
 	}
 	const commands = useRef(onCommand);
 	commands.current = onCommand;
@@ -931,7 +950,7 @@ export function App() {
 	// tab's transcript. UI only: nothing here is logged or sent to Home's agent. The same items and placement
 	// come back while nothing changed, so a Home delta re-renders no row.
 	const items = useRef<readonly WorkItem[]>([]);
-	const [work, setWork] = useState<{ placement: WorkPlacement; announce?: string }>({ placement: NO_WORK });
+	const [work, setWork] = useState<{ placement: WorkPlacement; announce?: string; gathered?: number }>({ placement: NO_WORK });
 	const home = sessions.find(homeAlive) ?? sessions.find((s) => s.mode === "home");
 	useEffect(() => {
 		const next = workItems(sessions, chats, state, items.current);
@@ -941,7 +960,10 @@ export function App() {
 		const count = Math.max(1, (chat?.hidden ?? 0) + (chat?.rows.length ?? 0));
 		setWork((prev) => {
 			const placement = placeWork(prev.placement, home?.key, next, count);
-			return placement === prev.placement ? prev : { placement, announce: workAnnouncement(prev.placement, placement) ?? prev.announce };
+			if (placement === prev.placement) return prev;
+			// M9c: a new Home's first open rows come gathered under "What now?", announced once.
+			const fresh = placement.heading !== undefined && placement.host !== prev.placement.host;
+			return { placement, announce: workAnnouncement(prev.placement, placement) ?? prev.announce, gathered: fresh ? (prev.gathered ?? 0) + 1 : prev.gathered };
 		});
 	}, [sessions, chats, state, home?.key, home?.id]);
 
@@ -991,7 +1013,10 @@ export function App() {
 		onRedeliver: () => deliverPlanChange(build, true),
 	});
 
-	const homeWork = { placed: work.placement.placed, render: renderWork, ...(work.announce ? { announce: work.announce } : {}) };
+	const homeWork = {
+		placed: work.placement.placed, render: renderWork, ...(work.announce ? { announce: work.announce } : {}),
+		...(work.placement.heading !== undefined ? { heading: work.placement.heading } : {}), ...(work.gathered !== undefined ? { gathered: work.gathered } : {}),
+	};
 
 	return (
 		<div className="app" data-threads={threadsOpen || undefined} data-plans={plansOpen || undefined}>

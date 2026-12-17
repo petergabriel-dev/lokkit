@@ -6,10 +6,23 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { Cli } from "../main/policy.ts";
 import type { ModelLists } from "../main/proposals.ts";
-import { CLI_LABELS } from "./labels.ts";
+import { AWAY_MINUTES, CLI_LABELS, isAwayMinutes } from "./labels.ts";
 
 export type Choice = { cli: Cli; model?: string; effort?: string };
-export type DefaultsValue = { home?: Choice; planner?: Choice };
+/** M9c: `awayMinutes` is the project's away time; unset means 5. */
+export type DefaultsValue = { home?: Choice; planner?: Choice; awayMinutes?: number };
+
+export const AWAY_ERROR = "Enter a whole number of minutes from 1 to 240.";
+export const AWAY_HELP = "After Lokkit has been in the background this long and something changed, Home gathers open work under What now? and suggests what's next. 1 to 240; 5 if empty.";
+
+/** M9c: the Away time field's text as the server keeps it: undefined when empty, a number when valid, else null. */
+export function parseAway(text: string): number | undefined | null {
+	const trimmed = text.trim();
+	if (trimmed === "") return undefined;
+	if (!/^\d+$/.test(trimmed)) return null;
+	const minutes = Number(trimmed);
+	return isAwayMinutes(minutes) ? minutes : null;
+}
 
 interface Props {
 	open: boolean;
@@ -32,23 +45,27 @@ function clean(choice: Choice | undefined): Choice | undefined {
 }
 
 function same(a: DefaultsValue, b: DefaultsValue): boolean {
-	return ROLES.every(([role]) => JSON.stringify(clean(a[role])) === JSON.stringify(clean(b[role])));
+	return ROLES.every(([role]) => JSON.stringify(clean(a[role])) === JSON.stringify(clean(b[role])))
+		&& (a.awayMinutes ?? AWAY_MINUTES.default) === (b.awayMinutes ?? AWAY_MINUTES.default);
 }
 
 export function DefaultsDialog({ open, defaults, lists, connected, onSave, onClose }: Props) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const [value, setValue] = useState<DefaultsValue>(defaults);
+	const [away, setAway] = useState(defaults.awayMinutes?.toString() ?? "");
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string>();
 	const heading = useId();
 	const help = useId();
 	const ids = useId();
+	const awayId = `${ids}-away`;
 
 	useEffect(() => {
 		const element = dialog.current;
 		if (!element) return;
 		if (open && !element.open) {
 			setValue(defaults);
+			setAway(defaults.awayMinutes?.toString() ?? "");
 			setError(undefined);
 			element.showModal();
 		} else if (!open && element.open) {
@@ -57,10 +74,12 @@ export function DefaultsDialog({ open, defaults, lists, connected, onSave, onClo
 		// Only `open` opens or closes it: a state push while it's open must not reset the selects.
 	}, [open]);
 
-	const unchanged = same(value, defaults);
+	const minutes = parseAway(away);
+	const invalid = minutes === null;
+	const unchanged = !invalid && same({ ...value, ...(minutes !== undefined ? { awayMinutes: minutes } : { awayMinutes: undefined }) }, defaults);
 	const submit = async (event: FormEvent) => {
 		event.preventDefault();
-		if (unchanged || saving) return;
+		if (unchanged || invalid || saving) return;
 		setSaving(true);
 		setError(undefined);
 		try {
@@ -69,6 +88,7 @@ export function DefaultsDialog({ open, defaults, lists, connected, onSave, onClo
 				const choice = clean(value[role]);
 				if (choice) next[role] = choice;
 			}
+			if (minutes !== undefined) next.awayMinutes = minutes;
 			setError(await onSave(next));
 		} finally {
 			setSaving(false);
@@ -129,13 +149,24 @@ export function DefaultsDialog({ open, defaults, lists, connected, onSave, onClo
 						</fieldset>
 					);
 				})}
+				<fieldset className="defaults-row">
+					<legend className="defaults-legend">What now?</legend>
+					<div className="defaults-field">
+						<label className="picker-label" htmlFor={awayId}>Away time (minutes)</label>
+						<input id={awayId} className="dialog-input defaults-away" name="awayMinutes" autoComplete="off" type="number" inputMode="numeric" min={AWAY_MINUTES.min} max={AWAY_MINUTES.max} step={1}
+							placeholder={String(AWAY_MINUTES.default)} value={away} disabled={saving} aria-invalid={invalid || undefined}
+							aria-describedby={invalid ? `${awayId}-help ${awayId}-error` : `${awayId}-help`} onChange={(e) => setAway(e.target.value)} />
+						<p id={`${awayId}-help`} className="muted dialog-help">{AWAY_HELP}</p>
+						{invalid && <p id={`${awayId}-error`} className="error defaults-error" role="alert">{AWAY_ERROR}</p>}
+					</div>
+				</fieldset>
 				<p id={help} className="muted dialog-help">
 					Home starts with these when the project opens. A planner uses them unless you pick others on the card. Choosing on the card also updates Planner.
 				</p>
 				{error && <p className="error defaults-error" role="alert">{error}</p>}
 				<div className="dialog-actions">
 					<button type="button" className="button button-small" onClick={onClose}>Cancel</button>
-					<button type="submit" className="button button-small" disabled={unchanged || saving} aria-busy={saving}>{saving ? "Saving…" : "Save"}</button>
+					<button type="submit" className="button button-small" disabled={unchanged || invalid || saving} aria-busy={saving}>{saving ? "Saving…" : "Save"}</button>
 				</div>
 			</form>
 		</dialog>

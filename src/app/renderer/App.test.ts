@@ -702,3 +702,59 @@ test("M9b T8: Start Home lists open work under an Open work heading; none, no he
 	assert.match(rule(".start-home-work"), /max-width: 88ch;/);
 	assert.match(rule(".start-home-work-title"), /font-size: var\(--text-sm\);[\s\S]*font-weight: 600;/);
 });
+
+test("M9c T7: a return gathers Home's open rows after the away time (5 minutes unset), and asks only a running, idle Home", async () => {
+	const { returnAction } = await import("./work.ts");
+	const home = (status: "idle" | "working" | "waiting" | "starting", id: string | null = "h") => ({ id, status });
+	const MIN = 60_000;
+	// The default: 4:59 does nothing; 5:00 gathers and asks an idle Home.
+	assert.deepEqual(returnAction(5 * MIN - 1000, undefined, home("idle")), { gather: false });
+	assert.deepEqual(returnAction(5 * MIN, undefined, home("idle")), { gather: true, ask: "h" });
+	// A set away time.
+	assert.deepEqual(returnAction(9 * MIN, 10, home("idle")), { gather: false });
+	assert.deepEqual(returnAction(10 * MIN, 10, home("idle")), { gather: true, ask: "h" });
+	assert.deepEqual(returnAction(MIN, 1, home("idle")), { gather: true, ask: "h" });
+	// A Home in a turn, starting, without an id, or absent: gathered, not asked.
+	for (const h of [home("working"), home("waiting"), home("starting"), home("idle", null), undefined]) assert.deepEqual(returnAction(6 * MIN, undefined, h), { gather: true }, JSON.stringify(h));
+	// App: the command reaches the rule; the gather is UI only; a skip or refusal shows nothing.
+	assert.ok(app.includes('case "returned": return onReturned(command.awayMs);'));
+	assert.ok(app.includes("const action = returnAction(awayMs, now.defaults?.awayMinutes, home);"));
+	assert.ok(app.includes("const placement = gatherWork(prev.placement, count);"));
+	assert.ok(app.includes("if (action.ask) void window.lokkit.whatNow(action.ask).catch(() => undefined);"));
+	const handler = app.slice(app.indexOf("function onReturned("), app.indexOf("const commands = useRef(onCommand);"));
+	assert.doesNotMatch(handler, /setError|lokkit\.send\(|history\(/, "nothing shown for a skip, nothing sent or logged but the one request");
+	// Hooks stay above App's early return: onReturned is a plain function, not a hook.
+	assert.doesNotMatch(handler, /use[A-Z]\w*\(/);
+});
+
+test("M9c T7: the Defaults dialog's What now? row: Away time with its help, the saved value, its error, and Save sends it with the roles", async () => {
+	const { render } = await import("./render.ts");
+	const { AWAY_ERROR, AWAY_HELP, DefaultsDialog, parseAway } = await import("./DefaultsDialog.tsx");
+	const noop = () => {};
+	const props = (defaults: object) => ({ open: false, defaults, lists: {}, connected: [], onSave: async () => undefined, onClose: noop });
+	const unset = render(DefaultsDialog, props({}));
+	assert.deepEqual([...unset.matchAll(/<legend class="defaults-legend">([^<]+)<\/legend>/g)].map((m) => m[1]), ["Home", "Planner", "What now?"]);
+	const input = unset.match(/<label class="picker-label" for="([^"]+)">Away time \(minutes\)<\/label><input id="\1" class="dialog-input defaults-away"([^>]*)\/>/);
+	assert.ok(input, "a visible label for the input");
+	for (const attr of ['name="awayMinutes"', 'autoComplete="off"', 'type="number"', 'inputMode="numeric"', 'min="1"', 'max="240"', 'step="1"', 'placeholder="5"', `aria-describedby="${input[1]}-help"`, 'value=""']) {
+		assert.ok(input[2]!.includes(attr), attr);
+	}
+	assert.doesNotMatch(input[2]!, /aria-invalid/);
+	assert.ok(unset.includes(`<p id="${input[1]}-help" class="muted dialog-help">${AWAY_HELP.replace(/'/g, "&#x27;")}</p>`));
+	assert.doesNotMatch(unset, /role="alert"/);
+	// The saved value shows.
+	assert.match(render(DefaultsDialog, props({ awayMinutes: 12 })), /class="dialog-input defaults-away"[^>]* value="12"\/>/);
+	// What the field's text saves as: empty is unset; 1 to 240 whole; anything else is the error.
+	assert.deepEqual(["", " ", "1", "5", "240", " 30 "].map(parseAway), [undefined, undefined, 1, 5, 240, 30]);
+	for (const bad of ["0", "241", "2.5", "-1", "1e2", "abc", "5 5"]) assert.equal(parseAway(bad), null, bad);
+	assert.equal(AWAY_ERROR, "Enter a whole number of minutes from 1 to 240.");
+	const source = read("./DefaultsDialog.tsx");
+	assert.ok(source.includes('{invalid && <p id={`${awayId}-error`} className="error defaults-error" role="alert">{AWAY_ERROR}</p>}'));
+	assert.ok(source.includes("aria-invalid={invalid || undefined}"));
+	assert.ok(source.includes("aria-describedby={invalid ? `${awayId}-help ${awayId}-error` : `${awayId}-help`}"));
+	assert.ok(source.includes("disabled={unchanged || invalid || saving}"), "an error disables Save");
+	assert.ok(source.includes("if (minutes !== undefined) next.awayMinutes = minutes;"), "Save sends the away time with the roles, in one defaults:set");
+	assert.ok(app.includes("const result = await window.lokkit.setDefaults(next);"));
+	assert.match(rule(".defaults-away"), /width: 8ch;/);
+	assert.match(rule(".defaults-away:focus-visible"), /outline-offset: 2px;/);
+});

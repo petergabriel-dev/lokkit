@@ -5,7 +5,7 @@
 import type { ChatRow, ProjectStateView } from "../main/policy.ts";
 import type { PlanRecord } from "../main/store.ts";
 import { endsStopped, type ChatState } from "./chat.ts";
-import { buildState, planThreadName, threadLabel, type BuildState } from "./labels.ts";
+import { AWAY_MINUTES, buildState, isAwayMinutes, planThreadName, threadLabel, type BuildState } from "./labels.ts";
 import type { SessionView } from "./SessionPanel.tsx";
 
 type BuildView = ProjectStateView["builds"][number];
@@ -246,6 +246,17 @@ export function placeWork(previous: WorkPlacement, host: string | undefined, ite
 	// M9c: a new host's first open rows come gathered, what wants the user first, under "What now?".
 	if (previous.host !== host) return added.length ? { host, placed: byRank(added), heading: count } : { host, placed: [] };
 	return { host, placed: [...kept, ...moved, ...added], ...(previous.heading !== undefined ? { heading: previous.heading } : {}) };
+}
+
+/**
+ * M9c (ADR-0030): what the user's return to this project does. Away for at least the project's away
+ * time (5 minutes when unset): gather Home's open rows, and ask Home what's next when it's running and
+ * idle. Shorter: nothing.
+ */
+export function returnAction(awayMs: number, awayMinutes: number | undefined, home: Pick<SessionView, "id" | "status"> | undefined): { gather: boolean; ask?: string } {
+	const minutes = isAwayMinutes(awayMinutes) ? awayMinutes : AWAY_MINUTES.default;
+	if (!(awayMs >= minutes * 60_000)) return { gather: false };
+	return home?.id && home.status === "idle" ? { gather: true, ask: home.id } : { gather: true };
 }
 
 export type TranscriptEntry = { kind: "row"; row: ChatRow } | { kind: "work"; item: WorkItem } | { kind: "heading" };

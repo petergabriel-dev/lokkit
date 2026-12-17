@@ -52,7 +52,15 @@ export interface TranscriptWork {
 	placed: readonly PlacedWork[];
 	render(item: WorkItem): ReactNode;
 	announce?: string;
+	/** M9c: the row count the last gather placed its rows at, where "What now?" goes. */
+	heading?: number;
+	/** M9c: changes with each gather, which is announced and scrolled to once. */
+	gathered?: number;
 }
+
+/** M9c: the heading over Home's gathered open work, and what the status region says once per gather. */
+export const WHAT_NOW = "What now?";
+export const whatNowAnnouncement = (open: number) => `${WHAT_NOW} ${open} open.`;
 
 /** What the Transcript needs to draw clickable proposal cards (M8c). */
 export interface ProposalProps {
@@ -102,7 +110,22 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 	const placed = work?.placed;
 	const draw = work?.render;
 	const drawn = useMemo(() => new Map((placed ?? []).map((p) => [p.item.key, draw!(p.item)])), [placed, draw]);
-	const entries = useMemo(() => interleave(rows, hidden, placed ?? []), [rows, hidden, placed]);
+	const heading = work?.heading;
+	const entries = useMemo(() => interleave(rows, hidden, placed ?? [], heading), [rows, hidden, placed, heading]);
+
+	// M9c: a gather is said once, in Lokkit's words, and scrolls the transcript to the bottom once, without motion.
+	const gathered = work?.gathered;
+	useEffect(() => {
+		if (gathered === undefined) return;
+		const open = (placed ?? []).filter((p) => p.at === heading).length;
+		if (open) setAnnouncement(whatNowAnnouncement(open));
+	}, [gathered]);
+	useLayoutEffect(() => {
+		const el = scroller.current;
+		if (gathered === undefined || !el) return;
+		el.scrollTop = el.scrollHeight;
+		atBottom.current = true;
+	}, [gathered]);
 
 	// Follow new rows, and a new or moved work row, only while the view is already at the bottom.
 	useLayoutEffect(() => {
@@ -124,7 +147,9 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 				) : empty ? (
 					<p className="chat-row chat-muted">Send a message to start.</p>
 				) : null}
-				{entries.map((entry) => entry.kind === "heading" ? null : entry.kind === "work" ? (
+				{entries.map((entry) => entry.kind === "heading" ? (
+					<h3 key="what-now" className="work-heading">{WHAT_NOW}</h3>
+				) : entry.kind === "work" ? (
 					// The same key wherever the row moves, so its focus and a QuestionCard's picks go with it.
 					<Fragment key={`work:${entry.item.key}`}>{drawn.get(entry.item.key)}</Fragment>
 				) : (
