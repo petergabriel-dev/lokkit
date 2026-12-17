@@ -5,7 +5,7 @@ import type { BuildView, ChatRow, ProjectStateView } from "../main/policy.ts";
 import type { PlanRecord } from "../main/store.ts";
 import { chatFrom, EMPTY_CHAT, type ChatState } from "./chat.ts";
 import type { SessionView } from "./SessionPanel.tsx";
-import { interleave, NO_WORK, pendingQuestions, placeWork, replyPreview, workItems, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
+import { gatherWork, interleave, NO_WORK, pendingQuestions, placeWork, replyPreview, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
 
 const chat = (...rows: ChatRow[]): ChatState => ({ rows, hidden: 0 });
 const user = (id: string): ChatRow => ({ kind: "user", id, text: id });
@@ -183,7 +183,8 @@ test("M9b T5: a planner moves on asking and on replied; a gone planner reads clo
 	let chats: Record<string, ChatState> = { a: chat(user("u")) };
 	const approve = plan("p-1", { status: "draft", buildRequest: { cli: "codex", at: "r1" } });
 	let items = workItems([planner("a", "working")], chats, project([], [approve]));
-	let placed = placeWork(NO_WORK, "home", items, 2);
+	// M9c: a Home that already had a placement, so its rows come in arrival order (a new Home's are gathered).
+	let placed = placeWork({ host: "home", placed: [] }, "home", items, 2);
 	assert.deepEqual(at(placed), ["planner:a@2", "approve:p-1@2"]);
 
 	chats = { a: chat(user("u"), question("q1")) };
@@ -234,7 +235,7 @@ test("M9b T5: a host change starts empty: a new Home lists only open work, after
 test("M9b T5: interleave puts each work row after its row count, in placement order; rows placed before the hidden cut come first", () => {
 	const rows = [user("u1"), agent("a1", "x"), user("u2"), agent("a2", "y")];
 	const work = (key: string, n: number): PlacedWork => ({ item: { kind: "approve", key, plan: key, title: key, request: { cli: "codex", at: "t" }, record: plan(key), attention: "" }, at: n });
-	const keys = (entries: ReturnType<typeof interleave>) => entries.map((e) => (e.kind === "row" ? e.row.id : `[${e.item.key}]`));
+	const keys = (entries: ReturnType<typeof interleave>) => entries.map((e) => (e.kind === "row" ? e.row.id : e.kind === "heading" ? "#" : `[${e.item.key}]`));
 	assert.deepEqual(keys(interleave(rows, 0, [work("w2", 2), work("w0", 0), work("w4", 4), work("w2b", 2)])), ["[w0]", "u1", "a1", "[w2]", "[w2b]", "u2", "a2", "[w4]"]);
 	// 10 rows hidden: a row placed at 3 was before the cut, and one at 12 is after the 2nd kept row.
 	assert.deepEqual(keys(interleave(rows, 10, [work("late", 12), work("early", 3)])), ["[early]", "u1", "a1", "[late]", "u2", "a2"]);
@@ -277,4 +278,109 @@ test("M9b T5: work.ts imports no React and does no I/O", () => {
 	const imports = source.split("\n").filter((l) => l.startsWith("import"));
 	assert.ok(imports.every((l) => l.startsWith("import type") || l.includes('from "./labels.ts"') || l.includes('from "./chat.ts"')), imports.join("\n"));
 	assert.ok(!/react|window\.|document\.|lokkit\.|fetch\(|node:/.test(source.replace(/^\/\/.*$/gm, "")));
+});
+
+// --- M9c: "What now?" -----------------------------------------------------------------------------------
+
+/** One item of every state, in an order that isn't workRank's. */
+function everyState() {
+	const sessions = [planner("idle", "idle"), planner("planning", "working"), planner("replied", "idle"), planner("asking", "waiting"), planner("ended", "exited")];
+	const chats: Record<string, ChatState> = {
+		replied: chat(user("u"), agent("a", "Done: the plan is saved.")),
+		asking: chat(user("u"), question("q1")),
+	};
+	const state = project(
+		[
+			build("building"), build("paused", { live: false }), build("ready", { ready: true }), build("change", { planChange: { reason: "r", at: "t", delivered: true } }),
+			build("needs", { needsUser: { reason: "r", at: "t" } }), build("merged", { status: "merged" }),
+		],
+		[plan("p-asked", { status: "draft", buildRequest: { cli: "codex", at: "t" } })],
+	);
+	return workItems(sessions, chats, state);
+}
+const ORDER = ["planner:asking", "build:needs", "build:change", "build:ready", "approve:p-asked", "build:paused", "planner:replied", "build:building", "planner:planning", "planner:idle"];
+const keysAt = (placement: WorkPlacement) => placement.placed.map((p) => `${p.item.key}@${p.at}`);
+
+test("M9c T6: workRank orders one item of every state: asking, needs you, plan change, ready to review, Build requested, paused, replied, building or planning, idle", () => {
+	const items = everyState();
+	const open = items.filter((i) => i.key !== "build:merged" && i.key !== "planner:ended");
+	assert.deepEqual([...open].sort((a, b) => workRank(a) - workRank(b)).map((i) => i.key), ORDER);
+});
+
+test("M9c T6: gatherWork moves every open row to the count, what wants the user first, under the heading; rows that aren't open stay; no open row, the same placement", () => {
+	const items = everyState();
+	// Placed over time, as M9b does: each at the count it arrived at.
+	let placement = placeWork(NO_WORK, undefined, items.slice(0, 4), 2);
+	placement = placeWork(placement, undefined, items, 7);
+	assert.equal(placement.heading, undefined, "M9b's placement: no heading");
+	const gathered = gatherWork(placement, 12);
+	assert.equal(gathered.heading, 12);
+	assert.equal(gathered.host, placement.host);
+	const ended = placement.placed.filter((p) => p.item.key === "build:merged" || p.item.key === "planner:ended");
+	assert.deepEqual(gathered.placed.slice(0, ended.length), ended, "ended rows stay where they are, as the same objects");
+	assert.deepEqual(gathered.placed.slice(ended.length).map((p) => `${p.item.key}@${p.at}`), ORDER.map((k) => `${k}@12`));
+	// The same gather again: the same object. Nothing open: the same object.
+	assert.equal(gatherWork(gathered, 12), gathered);
+	const quiet: WorkPlacement = { host: "home", placed: ended };
+	assert.equal(gatherWork(quiet, 30), quiet);
+	assert.equal(gatherWork(NO_WORK, 3), NO_WORK);
+});
+
+test("M9c T6: a new Home places its first open rows in that order with the heading; a Home that had a placement is placed as in M9b", () => {
+	const items = everyState();
+	const fresh = placeWork(NO_WORK, "home-1", items, 1);
+	assert.equal(fresh.heading, 1);
+	assert.deepEqual(keysAt(fresh), ORDER.map((k) => `${k}@1`), "open rows only, what wants the user first");
+	// The same Home afterwards: an unchanged input is the same object, and the heading stays.
+	assert.equal(placeWork(fresh, "home-1", items, 9), fresh);
+	// A row with new attention moves to the bottom, after the heading's rows, as in M9b; the heading keeps its count.
+	const asking = workItems([planner("idle", "waiting")], { idle: chat(user("u"), question("q9")) }, project());
+	const moved = placeWork(fresh, "home-1", [...items.filter((i) => i.key !== "planner:idle"), asking[0]!], 9);
+	assert.equal(moved.heading, 1);
+	assert.deepEqual(keysAt(moved).at(-1), "planner:idle@9");
+	// A new Home with nothing open: no heading.
+	assert.deepEqual(placeWork(NO_WORK, "home-2", [], 0), { host: "home-2", placed: [] });
+});
+
+test("M9c T6: interleave puts one heading before the first work row placed at the heading's count, and none when no row is there", () => {
+	const rows = [user("u1"), agent("a1", "x"), user("u2"), agent("a2", "y")];
+	const work = (key: string, n: number): PlacedWork => ({ item: { kind: "approve", key, plan: key, title: key, request: { cli: "codex", at: "t" }, record: plan(key), attention: "" }, at: n });
+	const keys = (entries: ReturnType<typeof interleave>) => entries.map((e) => (e.kind === "row" ? e.row.id : e.kind === "heading" ? "#" : `[${e.item.key}]`));
+	const placed = [work("w1", 1), work("g1", 4), work("g2", 4)];
+	assert.deepEqual(keys(interleave(rows, 0, placed, 4)), ["u1", "[w1]", "a1", "u2", "a2", "#", "[g1]", "[g2]"]);
+	assert.deepEqual(keys(interleave(rows, 0, placed, 2)), ["u1", "[w1]", "a1", "u2", "a2", "[g1]", "[g2]"], "no row at the heading's count: no heading");
+	assert.deepEqual(keys(interleave(rows, 0, placed)), ["u1", "[w1]", "a1", "u2", "a2", "[g1]", "[g2]"], "no heading without a gather");
+	// A row that later moved on new attention goes after the gathered ones; the heading stays above them.
+	assert.deepEqual(keys(interleave(rows, 0, [...placed, work("late", 4)], 4)), ["u1", "[w1]", "a1", "u2", "a2", "#", "[g1]", "[g2]", "[late]"]);
+	// Gathered before the hidden cut: still one heading, first.
+	assert.deepEqual(keys(interleave(rows, 10, [work("g", 3)], 3)), ["#", "[g]", "u1", "a1", "u2", "a2"]);
+});
+
+test("M9c T6: NFR a gather and its transcript entries take under 5 ms for 10 planners of 2,000 rows and 3 Builds", () => {
+	const chats: Record<string, ChatState> = {};
+	const sessions: SessionView[] = [];
+	for (let n = 0; n < 10; n++) {
+		const events = [];
+		for (let i = 0; i < 1999; i++) events.push(i % 2 ? { type: "text" as const, id: `a${i}`, text: `reply ${i}\nline two` } : { type: "user" as const, id: `u${i}`, text: `ask ${i}` });
+		events.push({ type: "question" as const, id: "q", questions: [{ question: "Which?", header: "Pick", options: [{ label: "A", description: "" }], multiSelect: false }] });
+		chats[`s${n}`] = chatFrom(events);
+		sessions.push(planner(`s${n}`, n % 2 ? "waiting" : "idle"));
+	}
+	const state = project([build("a"), build("b", { needsUser: { reason: "r", at: "t" } }), build("c", { ready: true })]);
+	const homeRows = chats.s0!.rows;
+	const run = () => {
+		const items = workItems(sessions, chats, state);
+		const gathered = gatherWork(placeWork(NO_WORK, undefined, items, 10), 2000);
+		return interleave(homeRows, 0, gathered.placed, gathered.heading);
+	};
+	for (let i = 0; i < 20; i++) run();
+	const times: number[] = [];
+	for (let i = 0; i < 50; i++) {
+		const start = performance.now();
+		run();
+		times.push(performance.now() - start);
+	}
+	times.sort((a, b) => a - b);
+	assert.ok(times[25]! < 5, `median ${times[25]!.toFixed(2)} ms`);
+	assert.equal(run().filter((e) => e.kind === "heading").length, 1);
 });

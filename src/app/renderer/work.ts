@@ -55,6 +55,8 @@ export interface PlacedWork {
 export interface WorkPlacement {
 	host: string | undefined;
 	placed: readonly PlacedWork[];
+	/** M9c: the row count the last gather placed its open rows at, where "What now?" goes. */
+	heading?: number;
 }
 
 export const NO_WORK: WorkPlacement = { host: undefined, placed: [] };
@@ -168,6 +170,41 @@ const isOpen = (item: WorkItem): boolean =>
 	item.kind === "approve" || (item.kind === "build" ? item.state !== "merged" && item.state !== "discarded" : item.state !== "ended" && item.state !== "closed");
 
 /**
+ * M9c: what wants the user first, under "What now?": asking, needs you, plan change, ready to review,
+ * Build requested, paused, replied, then building or planning, then idle.
+ */
+export function workRank(item: WorkItem): number {
+	if (item.kind === "approve") return 4;
+	if (item.kind === "planner") return item.state === "asking" ? 0 : item.state === "replied" ? 6 : item.state === "planning" ? 7 : 8;
+	switch (item.state) {
+		case "needs you": return 1;
+		case "plan change": return 2;
+		case "ready to review": return 3;
+		case "paused": return 5;
+		default: return 7;
+	}
+}
+
+/** Placed rows in workRank's order; rows of one rank keep their order. */
+const byRank = (placed: readonly PlacedWork[]): PlacedWork[] =>
+	placed.map((p, i) => ({ p, i })).sort((a, b) => workRank(a.p.item) - workRank(b.p.item) || a.i - b.i).map(({ p }) => p);
+
+/**
+ * M9c (ADR-0030): every open placed row moves to `count`, what wants the user first, under the "What
+ * now?" heading there. A row that isn't open stays where it is. With no open row, or one already
+ * gathered at `count` in order, `previous` itself comes back.
+ */
+export function gatherWork(previous: WorkPlacement, count: number): WorkPlacement {
+	const stay = previous.placed.filter((p) => !isOpen(p.item));
+	const open = previous.placed.filter((p) => isOpen(p.item));
+	if (!open.length) return previous;
+	const gathered = byRank(open).map((p) => (p.at === count ? p : { item: p.item, at: count }));
+	const placed = [...stay, ...gathered];
+	if (previous.heading === count && placed.every((p, i) => p === previous.placed[i])) return previous;
+	return { host: previous.host, placed, heading: count };
+}
+
+/**
  * Home's work rows after `items` changed. A new host starts empty. An open item not yet placed goes
  * after row `count`. A placed item updates in place, and moves to `count` only when its attention
  * turns to a new non-empty value: a task done never moves it. A placed planner that's gone reads
@@ -206,22 +243,30 @@ export function placeWork(previous: WorkPlacement, host: string | undefined, ite
 	const added: PlacedWork[] = [];
 	for (const item of byKey.values()) if (isOpen(item)) added.push({ item, at: count });
 	if (!changed && !added.length) return previous;
-	return { host, placed: [...kept, ...moved, ...added] };
+	// M9c: a new host's first open rows come gathered, what wants the user first, under "What now?".
+	if (previous.host !== host) return added.length ? { host, placed: byRank(added), heading: count } : { host, placed: [] };
+	return { host, placed: [...kept, ...moved, ...added], ...(previous.heading !== undefined ? { heading: previous.heading } : {}) };
 }
 
-export type TranscriptEntry = { kind: "row"; row: ChatRow } | { kind: "work"; item: WorkItem };
+export type TranscriptEntry = { kind: "row"; row: ChatRow } | { kind: "work"; item: WorkItem } | { kind: "heading" };
 
 /**
  * Home's rows with each work row after the row count it was placed at, in placement order. Rows
- * placed before the hidden cut come first.
+ * placed before the hidden cut come first. M9c: one "What now?" heading entry before the first work
+ * row placed at `heading`, and none when no row is placed there.
  */
-export function interleave(rows: readonly ChatRow[], hidden: number, placed: readonly PlacedWork[]): TranscriptEntry[] {
+export function interleave(rows: readonly ChatRow[], hidden: number, placed: readonly PlacedWork[], heading?: number): TranscriptEntry[] {
 	const order = placed.map((p, i) => ({ p, i })).sort((a, b) => a.p.at - b.p.at || a.i - b.i);
 	const out: TranscriptEntry[] = [];
 	let next = 0;
+	let headed = heading === undefined;
 	for (const { p } of order) {
 		const upTo = Math.min(Math.max(p.at - hidden, 0), rows.length);
 		for (; next < upTo; next++) out.push({ kind: "row", row: rows[next]! });
+		if (!headed && p.at === heading) {
+			out.push({ kind: "heading" });
+			headed = true;
+		}
 		out.push({ kind: "work", item: p.item });
 	}
 	for (; next < rows.length; next++) out.push({ kind: "row", row: rows[next]! });

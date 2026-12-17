@@ -124,7 +124,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 				) : empty ? (
 					<p className="chat-row chat-muted">Send a message to start.</p>
 				) : null}
-				{entries.map((entry) => entry.kind === "work" ? (
+				{entries.map((entry) => entry.kind === "heading" ? null : entry.kind === "work" ? (
 					// The same key wherever the row moves, so its focus and a QuestionCard's picks go with it.
 					<Fragment key={`work:${entry.item.key}`}>{drawn.get(entry.item.key)}</Fragment>
 				) : (
