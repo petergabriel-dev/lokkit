@@ -2638,3 +2638,16 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 | R75b | Control: the same planner answers a one-sentence question with Finder in front. | The badge goes to 1; Home's row reads "Replied". | **Pass.** Sent at 2:46:20; the badge read 1 at 2:46:22 and cleared when Lokkit came forward. |
 | R75c | Let the planner ask a card question, then Stop with Finder in front. | No badge for the end of the turn. | **Pass.** The planner asked "Red or blue?" with its question tool; stopped at about 2:48:30: "Stopped.", and the badge stayed empty through 2:48:41. Home was closed by then (R76), so its row wasn't read; the test "M9b row 75: a planner whose turn the user stopped is idle with no attention, not replied; its next answer is a reply" covers it. |
 | R76 | With the planner asking a card question and its row in Home, close Home (its tab's ×). Answer the card in Start Home. | Nothing is selected: Start Home shows "Open work" with the planner's "Asking you" row and its card; the answer reaches the planner. | **Pass.** At 2:47 the planner asked "Should a new note be called w10b.txt or w10c.txt?". Home's × left no tab selected: the centre read "Start Home with" (Claude Code, Codex), then "Open work": the planner's row "Asking you" with "From Claude Code · Plan · Dec 16, 2:43 PM" and the card, and the "Build requested · Add notes/w10.txt" card. Picked w10c.txt and Submit: the planner's own card read "Answered: w10c.txt", it replied "You chose `w10c.txt` for the new note, and I haven't created or changed anything.", and its row moved below the w10 card as "Replied" with that sentence. |
+
+### 19.6 Re-check of row 77 (2026-12-17)
+
+- **Build:** `m9b-home-work` at `68c3dbd` (row 77's fix), the dev build in §18's environment; Claude Code 2.1.346. Driven as §19.0; each Stop clicked with Lokkit in front (§19.5).
+- **Result:** all four rows pass. A Stop now reads as stopped in the session's own tab, live and in a resumed thread's history; a turn that isn't stopped still announces "Agent replied".
+- **Left behind:** the fixture's state gains the Dec 17, 11:15 AM Claude Code Home and Plan threads; no file in the fixture changed.
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| R77a | A Claude Code planner asks a card question; Session → Stop while it waits. | The card's options are disabled, Submit is gone, and "Not answered: stopped" shows under the question; the tab's status region says "Agent stopped". | **Pass.** File → New Session → Claude Code · Plan at 11:15 AM; it asked "Red or blue?" with its question tool (11:15:17). After Stop the tab read the card, "Not answered: stopped", "Stopped." and the status region "Agent stopped"; no Submit. A click on "Red", by accessibility and then as a foreground mouse click, selected nothing. |
+| R77b | Stop the planner 6 seconds into a long read-only turn. | The status region says "Agent stopped", not "Agent replied". | **Pass.** "Stopped.", then "Agent stopped". |
+| R77c | Control: the planner answers a one-sentence question. | The status region says "Agent replied". | **Pass.** |
+| R77d | Close the planner's tab, open its thread from Home's row and Resume it. | The history shows the withdrawn card as in R77a. | **Pass.** The resumed thread showed the card with "Not answered: stopped", then "Stopped.", then the later turns. |

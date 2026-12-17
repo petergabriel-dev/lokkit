@@ -325,7 +325,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M9b — Worker events and the question relay in Home
 
-- **State: built and live-checked on branch `m9b-home-work`** (12 task commits, then the fixes for rows 75 and 76 and their re-check, on `main`'s `ef56b9f`), built from Claude Code with Pi's Build lease, plan `m9b-home-work` (12 tasks). Not merged, not pushed.
+- **State: built and live-checked on branch `m9b-home-work`** (12 task commits, then the fixes for rows 75–77 and their re-checks, on `main`'s `ef56b9f`), built from Claude Code with Pi's Build lease, plan `m9b-home-work` (12 tasks). Not merged, not pushed.
 - **Built:**
   - Home's transcript has one Lokkit-written row per planner and per Build, and a card per draft plan a planner asked to build. The window derives them from its own state; they're never logged or sent to Home's agent ([ADR-0029][adr29]). A row is placed once and updates in place; it moves to the bottom only when it turns to something that wants the user.
   - A planner's unanswered question is mirrored in its row and answered from Home through the planner's own `session:answer`.
@@ -333,9 +333,8 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - Planner questions and replies notify, as Build events do, while no Lokkit window is focused.
   - Start Home lists the open work under "Open work".
   - Session → Switch to Plan is enabled only for a running Discuss, in the focused window.
-- **Live check:** §19 of the [live-session checklist][live], 2026-12-16, on the dev build and the packaged copy, driven through cmux-cua. 12 of 13 rows passed. W10 failed: Start Home's open work can't show a planner, because closing Home selects the next tab (row 76). W1 ran with a ready Build in place of a paused one; W3 passed on Claude Code only (row 71); W4's banner words were not read. Rows 75 and 76 were fixed on the branch and re-checked live (§19.5): W10 passes, and a Stop is no longer a reply.
+- **Live check:** §19 of the [live-session checklist][live], 2026-12-16, on the dev build and the packaged copy, driven through cmux-cua. 12 of 13 rows passed. W10 failed: Start Home's open work can't show a planner, because closing Home selects the next tab (row 76). W1 ran with a ready Build in place of a paused one; W3 passed on Claude Code only (row 71); W4's banner words were not read. Rows 75 and 76 were fixed on the branch and re-checked live (§19.5): W10 passes, and a Stop is no longer a reply. Row 77, found in that re-check, was fixed and re-checked too (§19.6).
 - **Still open:**
-  - Row 77: a stopped turn in the planner's own tab ("Agent replied", and a withdrawn question card that stays answerable), found in the re-check.
   - What M9a left.
 
 ## Deferred to verify
@@ -420,7 +419,7 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 | 74 | Approve Build with the planner's suggested model reaches the native confirmation, which names that model (§17 BS1 stopped at the cap of 3 open Builds) | [ADR-0026][adr26]; live-session checklist §17.4 BS1 | M8c review | Verified (2026-12-16) by hand: on the dev build at `927d579`, the planner's Haiku · low prefilled the selects, Approve Build's native confirmation named the model and effort, and the Build ran on Haiku · low (§17.4 BS1) |
 | 75 | A user's Stop of a planner counts as its reply: Home's row moves to the bottom as "Replied" and the planner "replied" notification and announcement go out (`sessions.ts` reads any working-to-idle change in Plan as a reply) | [ADR-0029][adr29]; live-session checklist §19.0 | M9b review | Verified (§19.5 R75a–R75c), fixed in `bea048c` |
 | 76 | Start Home's "Open work" can't show a planner: closing Home selects the next live tab, and Start Home shows only with nothing selected (§19 W10) | [ADR-0029][adr29]; live-session checklist §19.3 W10 | M9b review | Verified (§19.5 R76), fixed in `da0dcf8` |
-| 77 | A stopped turn in a session's own tab reads like an ending one: its status region says "Agent replied", and a question card the Stop withdrew keeps its options and Submit | live-session checklist §19.5 | M9b re-check | Open |
+| 77 | A stopped turn in a session's own tab reads like an ending one: its status region says "Agent replied", and a question card the Stop withdrew keeps its options and Submit | live-session checklist §19.5 | M9b re-check | Verified (§19.6 R77a–R77d), fixed in `68c3dbd` |
 
 ## Later (not scheduled)
 
