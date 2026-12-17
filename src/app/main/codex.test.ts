@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { itemEvents, startCodex, type CodexDeps } from "./codex.ts";
+import { asyncCard, itemEvents, startCodex, type CodexDeps } from "./codex.ts";
 import { commandsBelow, endProcesses } from "./sessions.ts";
 import { CODEX_DISABLED_FEATURES, SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from "./policy.ts";
 
@@ -44,6 +44,20 @@ async function turn(id, text, params) {
 	} else if (text === "ask") {
 		const a = await ask("item/tool/requestUserInput", { threadId: THREAD, turnId: id, itemId: "q-1", isBlocking: true, questions: [{ id: "colour", header: "Colour", question: "Which colour?", options: [{ label: "Red", description: "" }, { label: "Blue", description: "" }] }] });
 		say(id, "answer=" + JSON.stringify(a));
+	} else if (text.startsWith("async")) {
+		// As Codex 0.175 does (row 71): an agent message with async questions, then a sleep until the turn ends.
+		const questions = { asyncask: [{ title: "Which colour?", options: ["Red", "Blue"] }], asyncdelta: [{ title: "Which colour?", options: ["Red", "Blue"] }],
+			asyncend: [{ title: "Which colour?", options: ["Red", "Blue"] }], asyncwide: [{ title: "Which?", options: ["a", "b", "c", "d", "e"] }],
+			asyncnoopt: [{ title: "Which file?", options: ["a.ts"] }, { title: "Why?" }] }[text];
+		if (text === "asyncdelta") note("item/agentMessage/delta", { turnId: id, itemId: "ask-" + id, delta: "Which" });
+		item(id, { type: "agentMessage", id: "ask-" + id, text: "Which colour?\n- Red\n- Blue", phase: "final_answer", delivery: "async", questions });
+		if (text === "asyncend") await sleep(100);
+		else if (text === "asyncask" || text === "asyncdelta") {
+			await new Promise((r) => (interrupt = r));
+			status = "interrupted";
+		}
+	} else if (text.startsWith("The user answered")) {
+		say(id, "got=" + JSON.stringify(text));
 	} else if (text === "long") {
 		await new Promise((r) => (interrupt = r));
 		status = "interrupted";
@@ -206,6 +220,94 @@ test("a requestUserInput question becomes a card and the answer goes back by que
 	await idle(2);
 	assert.deepEqual(events.find((e) => e.type === "text"), { type: "text", id: "msg-turn-1", text: 'answer={"answers":{"colour":{"answers":["Blue"]}}}' });
 	await session.close();
+});
+
+const COLOUR_CARD = { type: "question", id: "L-ask-2", questions: [{ question: "Which colour?", header: "", multiSelect: false, options: [{ label: "Red", description: "" }, { label: "Blue", description: "" }] }] };
+const notices = (events: ChatEvent[]) => events.filter((e) => e.type === "notice").map((e) => (e as { text: string }).text);
+
+test("row 71: an async question is a card and waiting; the answer ends the turn quietly and goes as the next turn", async () => {
+	const { events, session, idle, until } = run();
+	await idle(1);
+	session.send("asyncask");
+	await until(() => events.some((e) => e.type === "question"), "the card");
+	assert.deepEqual(events.find((e) => e.type === "question"), COLOUR_CARD);
+	assert.equal(events.some((e) => e.type === "text"), false, "the card stands for the message");
+	assert.equal(statuses(events).at(-1), "waiting");
+	assert.equal(session.answer("L-ask-9", { "Which colour?": "Blue" }), false);
+	assert.equal(session.answer("L-ask-2", {}), false, "no answer, nothing sent");
+	assert.equal(session.answer("L-ask-2", { "Which colour?": "Blue" }), true);
+	assert.equal(session.answer("L-ask-2", { "Which colour?": "Red" }), false, "answered once");
+	await idle(2);
+	assert.deepEqual(events.filter((e) => e.type === "text"), [{ type: "text", id: "msg-turn-2", text: `got=${JSON.stringify("The user answered your question in Lokkit:\n\nWhich colour?\nAnswer: Blue")}` }]);
+	assert.deepEqual(notices(events), [], "Lokkit's own interrupt isn't a Stop (row 77)");
+	// No idle between the asking turn and the answer's (row 75: only the answer turn's end is a reply).
+	assert.deepEqual(statuses(events), ["starting", "idle", "working", "waiting", "working", "working", "idle"]);
+	await session.close();
+});
+
+test("row 71: Stop while an async card waits reads stopped and withdraws it", async () => {
+	const { events, session, idle, until } = run();
+	await idle(1);
+	session.send("asyncask");
+	await until(() => statuses(events).at(-1) === "waiting", "waiting");
+	await session.stop();
+	await idle(2);
+	assert.deepEqual(notices(events), ["Stopped."]);
+	assert.equal(session.answer("L-ask-2", { "Which colour?": "Blue" }), false);
+	assert.deepEqual(statuses(events), ["starting", "idle", "working", "waiting", "idle"]);
+	await session.close();
+});
+
+test("row 71: an async question the turn ends without is withdrawn", async () => {
+	const { events, session, idle } = run();
+	await idle(1);
+	session.send("asyncend");
+	await idle(2);
+	assert.deepEqual(events.find((e) => e.type === "question"), COLOUR_CARD);
+	assert.equal(session.answer("L-ask-2", { "Which colour?": "Blue" }), false);
+	assert.deepEqual(notices(events), []);
+	await session.close();
+});
+
+test("row 71: async questions that don't fit a card stay text, with no waiting", async () => {
+	const { events, session, idle } = run();
+	await idle(1);
+	session.send("asyncwide");
+	await idle(2);
+	session.send("asyncnoopt");
+	await idle(3);
+	assert.equal(events.some((e) => e.type === "question"), false);
+	assert.deepEqual(events.filter((e) => e.type === "text").map((e) => e.id), ["ask-turn-1", "ask-turn-2"]);
+	assert.equal(statuses(events).includes("waiting"), false);
+	await session.close();
+});
+
+test("row 71: a streamed async message keeps its text, with the card after it", async () => {
+	const { events, session, idle, until } = run();
+	await idle(1);
+	session.send("asyncdelta");
+	await until(() => events.some((e) => e.type === "question"), "the card");
+	assert.deepEqual(without(events, "status", "user", "conversation"), [
+		{ type: "delta", id: "ask-turn-1", text: "Which" },
+		{ type: "text", id: "ask-turn-1", text: "Which colour?\n- Red\n- Blue\n\n- Which colour? (Red, Blue)" },
+		COLOUR_CARD,
+	]);
+	await session.stop();
+	await idle(2);
+	await session.close();
+});
+
+test("row 71: asyncCard takes only Codex's async shape, whole, and no secret", () => {
+	const ask = (questions: unknown, extra = {}) => asyncCard({ type: "agentMessage", id: "m", delivery: "async", questions, ...extra }, "x");
+	assert.deepEqual(ask([{ title: "Pick", options: ["a"] }]), { type: "question", id: "x", questions: [{ question: "Pick", header: "", multiSelect: false, options: [{ label: "a", description: "" }] }] });
+	assert.equal(ask([{ title: "Pick", options: ["a"] }], { delivery: "sync" }), null);
+	assert.equal(ask([{ title: "Pick", options: ["a"], isSecret: true }]), null);
+	assert.equal(ask([{ title: "", options: ["a"] }]), null);
+	assert.equal(ask([{ title: "Pick", options: [] }]), null);
+	assert.equal(ask([{ title: "Pick", options: [1] }]), null);
+	assert.equal(ask(Array.from({ length: 5 }, () => ({ title: "Pick", options: ["a"] }))), null);
+	assert.equal(ask([]), null);
+	assert.equal(asyncCard({ type: "reasoning", delivery: "async", questions: [{ title: "Pick", options: ["a"] }] }, "x"), null);
 });
 
 test("stop interrupts the turn, which reads as stopped", async () => {

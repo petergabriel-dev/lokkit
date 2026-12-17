@@ -5,7 +5,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import type { DriverSession } from "./claude.ts";
-import { chatEvent, codexLaunch, type AgentInput, type ChatEvent, type ModelOption } from "./policy.ts";
+import { CHAT_LIMITS, chatEvent, codexLaunch, type AgentInput, type ChatEvent, type ModelOption } from "./policy.ts";
 
 export interface CodexDeps {
 	/** Every event, already checked by chatEvent. */
@@ -30,6 +30,8 @@ type Json = Record<string, unknown>;
 export const MAX_LINE_BYTES = 1024 * 1024;
 const CLOSE_GRACE_MS = 3000;
 const STOPPED_TEXT = "Stopped.";
+/** Lokkit's words before the user's answers to an async question (row 71). */
+const ANSWERED_TEXT = "The user answered your question in Lokkit:";
 
 const obj = (value: unknown): Json => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {});
 const str = (value: unknown) => (typeof value === "string" ? value : "");
@@ -46,7 +48,12 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 
 	let nextId = 1;
 	const calls = new Map<number, { resolve(value: Json): void; reject(error: Error): void }>();
-	const questions = new Map<string, { rpc: unknown; items: { id: string; question: string }[] }>();
+	/** Pending questions: a requestUserInput (answered through its rpc) or an async one (row 71: answered by the next turn). */
+	const questions = new Map<string, { rpc: unknown; items: { id: string; question: string }[]; async?: true }>();
+	/** Agent message items that streamed text this turn: their completed text is shown even when they ask. */
+	const streamed = new Set<string>();
+	/** Lokkit interrupted the turn to deliver an answer (row 71): its end isn't a Stop. */
+	let relaying = false;
 	const held: { text: string; instructions?: string }[] = [];
 	let threadId: string | undefined;
 	/** The thread's model and effort, which a collaboration mode must name (MF-M7-2). */
@@ -83,6 +90,13 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 			write({ id, method, params });
 		});
 	const notice = (level: "info" | "error", text: string) => emit({ type: "notice", id: `${prefix}-notice-${++counter}`, level, text });
+	/** Withdraws every pending question: a requestUserInput gets no answers; an async one has no request to answer. */
+	const withdraw = () => {
+		for (const [id, q] of questions) {
+			if (!q.async) write({ id: q.rpc, result: { answers: {} } });
+			questions.delete(id);
+		}
+	};
 
 	/**
 	 * `instructions` replace the thread's developer instructions from this turn on, resume included:
@@ -116,6 +130,8 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		turnActive = false;
 		turnId = undefined;
 		stopping = false;
+		relaying = false;
+		streamed.clear();
 		const next = held.shift();
 		if (next !== undefined) startTurn(next.text, next.instructions);
 		else status("idle");
@@ -128,11 +144,21 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 				turnId = str(obj(params.turn).id) || turnId;
 				return;
 			case "item/agentMessage/delta":
+				streamed.add(str(params.itemId));
 				emit({ type: "delta", id: str(params.itemId), text: str(params.delta) });
 				return;
 			case "item/started":
 			case "item/completed": {
 				const item = obj(params.item);
+				// Row 71: Codex asks through `request_user_input_async`, then sleeps. Its question becomes a card.
+				const card = method === "item/completed" ? asyncCard(item, `${prefix}-ask-${counter + 1}`) : null;
+				if (card) {
+					counter++;
+					if (streamed.has(str(item.id))) for (const event of itemEvents(item, true)) emit(event);
+					questions.set(card.id, { rpc: undefined, items: card.questions.map((q) => ({ id: "", question: q.question })), async: true });
+					deps.onEvent(card);
+					return status("waiting");
+				}
 				const events = itemEvents(item, method === "item/completed");
 				if (method === "item/completed") open.delete(str(item.id));
 				else if (events.some((e) => obj(e).type === "tool")) open.set(str(item.id), item);
@@ -147,13 +173,11 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 				// A tool the turn left open didn't finish: its row reads failed, not running.
 				for (const item of open.values()) for (const event of itemEvents({ ...item, status: "failed" }, true)) emit(event);
 				open.clear();
-				if (turn.status === "interrupted") notice("info", STOPPED_TEXT);
+				// Lokkit's own interrupt, to deliver an answer, isn't a Stop (rows 75 and 77); the user's Stop still is.
+				if (turn.status === "interrupted" && !(relaying && !stopping)) notice("info", STOPPED_TEXT);
 				else if (turn.status === "failed") notice("error", str(obj(turn.error).message) || "Codex's turn failed.");
 				// A question left unanswered when the turn ends is withdrawn.
-				for (const [id, q] of questions) {
-					write({ id: q.rpc, result: { answers: {} } });
-					questions.delete(id);
-				}
+				withdraw();
 				endTurn();
 				return;
 			}
@@ -317,10 +341,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		async stop() {
 			if (!turnActive || stopping || ended) return;
 			stopping = true;
-			for (const [id, q] of questions) {
-				write({ id: q.rpc, result: { answers: {} } });
-				questions.delete(id);
-			}
+			withdraw();
 			if (turnId) await request("turn/interrupt", { threadId, turnId }).catch(() => {});
 			const pid = child.pid;
 			const before = await baseline;
@@ -332,6 +353,20 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		answer(id, answers) {
 			const q = questions.get(id);
 			if (!q) return false;
+			if (q.async) {
+				// Row 71: Codex sleeps until the turn ends, so Lokkit ends it and sends the answer as the next turn.
+				const lines = q.items.filter((item) => answers[item.question] !== undefined).map((item) => `${item.question}\nAnswer: ${answers[item.question]}`);
+				if (lines.length === 0) return false;
+				questions.delete(id);
+				held.unshift({ text: [ANSWERED_TEXT, ...lines].join("\n\n") });
+				if (questions.size === 0) status("working");
+				// No turn id yet: the answer waits for the turn's own end. A failed interrupt: the same.
+				if (turnId && !stopping) {
+					relaying = true;
+					void request("turn/interrupt", { threadId, turnId }).catch(() => (relaying = false));
+				}
+				return true;
+			}
 			questions.delete(id);
 			const result = Object.fromEntries(q.items.filter((item) => answers[item.question] !== undefined).map((item) => [item.id, { answers: [answers[item.question]] }]));
 			write({ id: q.rpc, result: { answers: result } });
@@ -373,6 +408,22 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		},
 		exited,
 	};
+}
+
+/**
+ * Row 71: a live agent message carrying Codex 0.175's async questions (`request_user_input_async`:
+ * `delivery: "async"`, `questions: [{ title, options: string[] }]`) as a question card, checked by
+ * chatEvent. Null when it isn't one, or doesn't fit a card whole: then it stays text (itemEvents).
+ */
+export function asyncCard(item: Json, id: string): Extract<ChatEvent, { type: "question" }> | null {
+	if (item.type !== "agentMessage" || item.delivery !== "async" || !Array.isArray(item.questions)) return null;
+	const asked = item.questions.map(obj);
+	if (asked.length === 0 || asked.length > CHAT_LIMITS.questions) return null;
+	const fits = (q: Json) =>
+		q.isSecret !== true && str(q.title) !== "" && Array.isArray(q.options) && q.options.length > 0 && q.options.length <= CHAT_LIMITS.options && q.options.every((o) => str(o) !== "");
+	if (!asked.every(fits)) return null;
+	const event = chatEvent({ type: "question", id, questions: asked.map((q) => ({ question: str(q.title), header: "", multiSelect: false, options: (q.options as string[]).map((label) => ({ label, description: "" })) })) });
+	return event?.type === "question" ? event : null;
 }
 
 /** One thread item as raw chat events: agent text, a tool row, or, when replaying, the user's message. */
