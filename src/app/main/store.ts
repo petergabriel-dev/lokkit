@@ -14,6 +14,7 @@ import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSy
 import { isAbsolute, join } from "node:path";
 import { carryOver, checkPlan, type PlanTask } from "./plans.ts";
 import type { NotifyKind } from "./notify.ts";
+import { AWAY_MINUTES, isAwayMinutes } from "../renderer/labels.ts";
 import { chatEvent, EFFORT, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOWLIST, MODEL_ID, type BuildView, type ChatEvent, type LoggedEvent, type ModelOption } from "./policy.ts";
 
 /**
@@ -164,8 +165,14 @@ export interface Choice {
 }
 /** Which default: the one Home starts with, or the one a planner starts with after Home's handoff (M9a). */
 export type DefaultRole = "home" | "planner";
-export type Defaults = { [R in DefaultRole]?: Choice };
+/**
+ * The project's defaults. M9c: `awayMinutes`, the time away before a return gathers Home's open work
+ * (labels.ts's AWAY_MINUTES); absent means the default, so 5 is never saved.
+ */
+export type Defaults = { [R in DefaultRole]?: Choice } & { awayMinutes?: number };
 export const DEFAULT_ROLES: readonly DefaultRole[] = ["home", "planner"];
+/** Every key a defaults save may carry: the roles, and (M9c) the away time. */
+const DEFAULT_KEYS: readonly string[] = [...DEFAULT_ROLES, "awayMinutes"];
 
 /** A plan's task with where its Build stands on it. */
 export type TrackerTask = PlanTask & { done: boolean; commit?: string };
@@ -629,14 +636,20 @@ export class Store {
 	/**
 	 * M9a: the project's defaults as the Defaults dialog saves them: both roles at once, a role left out
 	 * removed. Every choice is checked before anything is written, so a refusal of either writes nothing.
+	 * M9c: with the away time, a whole number of minutes from 1 to 240; left out, or 5, it's removed.
 	 */
 	setDefaults(project: string, next: unknown): Defaults {
-		if (!isObject(next) || Object.getPrototypeOf(next) !== Object.prototype || !Object.keys(next).every((key) => (DEFAULT_ROLES as readonly string[]).includes(key))) {
+		if (!isObject(next) || Object.getPrototypeOf(next) !== Object.prototype || !Object.keys(next).every((key) => DEFAULT_KEYS.includes(key))) {
 			throw new StoreError("Those aren't defaults Lokkit keeps.");
 		}
 		const defaults: Defaults = {};
 		for (const role of DEFAULT_ROLES) {
 			if (Object.hasOwn(next, role)) defaults[role] = this.#checkChoice((next as Record<string, unknown>)[role]);
+		}
+		if (Object.hasOwn(next, "awayMinutes")) {
+			const away = (next as Record<string, unknown>).awayMinutes;
+			if (!isAwayMinutes(away)) throw new StoreError(`The away time must be a whole number of minutes from ${AWAY_MINUTES.min} to ${AWAY_MINUTES.max}.`);
+			if (away !== AWAY_MINUTES.default) defaults.awayMinutes = away;
 		}
 		const state = this.#read(project);
 		if (JSON.stringify(state.defaults ?? {}) === JSON.stringify(defaults)) return state.defaults ?? {};
@@ -1069,9 +1082,10 @@ function isChoiceRecord(r: Fields): boolean {
 		&& !(Object.hasOwn(r, "model") && r.model === undefined) && !(Object.hasOwn(r, "effort") && r.effort === undefined);
 }
 
-/** The project's defaults: an object with only the roles Lokkit keeps, each a choice. */
+/** The project's defaults: an object with only the roles Lokkit keeps, each a choice, and (M9c) the away time. */
 function isDefaults(d: unknown): boolean {
-	return isObject(d) && Object.keys(d).every((key) => (DEFAULT_ROLES as readonly string[]).includes(key) && isObject(d[key]) && isChoiceRecord(d[key] as Fields));
+	return isObject(d) && Object.keys(d).every((key) => key === "awayMinutes" ? isAwayMinutes(d[key])
+		: (DEFAULT_ROLES as readonly string[]).includes(key) && isObject(d[key]) && isChoiceRecord(d[key] as Fields));
 }
 
 /** A model and effort as saved: an effort only with a model. */

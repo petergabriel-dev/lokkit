@@ -37,6 +37,15 @@ export interface PlanChangeState {
 export type BuildState = "" | "merged" | "discarded" | "plan change" | "needs you" | "ready to review" | "paused";
 
 /** Agent and error text as one plain line: no control characters, whatever it contains (invariant 10). */
+/**
+ * M9c: how long Lokkit must be in the background before a return gathers Home's open work under
+ * "What now?". A project's default in File → Defaults…; the store checks it, and the window reads it.
+ */
+export const AWAY_MINUTES = { min: 1, max: 240, default: 5 } as const;
+/** A whole number of minutes from 1 to 240. */
+export const isAwayMinutes = (value: unknown): value is number =>
+	typeof value === "number" && Number.isInteger(value) && value >= AWAY_MINUTES.min && value <= AWAY_MINUTES.max;
+
 export const plain = (text: string): string => text.replace(/[\u0000-\u001F\u007F-\u009F]/g, " ");
 
 /**

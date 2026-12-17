@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { AWAY_MINUTES } from "../renderer/labels.ts";
 import { buildViews, DEFAULT_ROLES, MAX_CONVERSATION_BYTES, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_PLAN_CHANGE_PROPOSAL, MAX_SETUP_COMMAND, PLAN_CHANGE_WAITING, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
@@ -1202,4 +1203,68 @@ test("M9a T10: setDefaults saves both roles at once, removes a role left out, an
 	assert.equal(readFileSync(path, "utf8"), before, "a refusal changes nothing");
 	assert.deepEqual(store.setDefaults(project, {}), {});
 	assert.equal(store.snapshot(project).defaults, undefined);
+});
+
+// --- M9c: the away time, kept with the defaults ------------------------------------------------------
+
+test("M9c T2: the away time saves a whole number from 1 to 240, removes 5 or a left-out value, and refuses the rest without a write", (t) => {
+	const { project, store, dir } = setup(t);
+	store.setModels("claude", MODELS.claude);
+	assert.deepEqual(AWAY_MINUTES, { min: 1, max: 240, default: 5 });
+	assert.deepEqual(store.setDefaults(project, { awayMinutes: 1 }), { awayMinutes: 1 });
+	assert.deepEqual(store.setDefaults(project, { awayMinutes: 240 }), { awayMinutes: 240 });
+	// 5 is the default: saving it removes the key, as leaving it out does.
+	assert.deepEqual(store.setDefaults(project, { awayMinutes: 5 }), {});
+	assert.equal(store.snapshot(project).defaults, undefined);
+	assert.deepEqual(store.setDefaults(project, { awayMinutes: 12 }), { awayMinutes: 12 });
+	assert.deepEqual(store.setDefaults(project, {}), {});
+	// Both roles and the away time at once; read back by a new store.
+	assert.deepEqual(store.setDefaults(project, { home: { cli: "claude", model: "opus-5" }, planner: { cli: "codex" }, awayMinutes: 30 }),
+		{ home: { cli: "claude", model: "opus-5" }, planner: { cli: "codex" }, awayMinutes: 30 });
+	assert.deepEqual(new Store(join(dir, "..")).snapshot(project).defaults, { home: { cli: "claude", model: "opus-5" }, planner: { cli: "codex" }, awayMinutes: 30 });
+	const path = join(dir, "state.json");
+	const before = readFileSync(path, "utf8");
+	for (const awayMinutes of [0, 241, 2.5, -1, "5", null, Number.NaN, Number.POSITIVE_INFINITY, true, [5]]) {
+		assert.throws(() => store.setDefaults(project, { home: { cli: "claude" }, awayMinutes }), /away time must be a whole number of minutes from 1 to 240/, JSON.stringify(awayMinutes));
+	}
+	assert.equal(readFileSync(path, "utf8"), before, "a refusal changes nothing");
+	// A role's own save keeps the away time, and removing both roles leaves it.
+	assert.deepEqual(store.setDefault(project, "home", { cli: "claude" }), { home: { cli: "claude" }, planner: { cli: "codex" }, awayMinutes: 30 });
+	store.setDefault(project, "home", undefined);
+	assert.deepEqual(store.setDefault(project, "planner", undefined), { awayMinutes: 30 });
+	assert.equal(JSON.parse(readFileSync(path, "utf8")).version, 4);
+});
+
+test("M9c T2: the away time in the file is checked, and a version 4 file without it round-trips unchanged", (t) => {
+	const { project, store, dir } = setup(t);
+	store.addNotes(project, A, [{ type: "decision", text: "kept" }]);
+	store.setDefault(project, "home", { cli: "claude" });
+	const path = join(dir, "state.json");
+	const written = readFileSync(path, "utf8");
+	assert.equal("awayMinutes" in JSON.parse(written).defaults, false);
+	// A write that doesn't touch the defaults writes them back byte for byte, with no away time added.
+	store.addNotes(project, A, [{ type: "decision", text: "again" }]);
+	const after = JSON.parse(readFileSync(path, "utf8"));
+	assert.deepEqual(after.defaults, { home: { cli: "claude" } });
+	assert.equal("awayMinutes" in after.defaults, false);
+	// The Defaults dialog's save of the same values, with no away time, writes nothing.
+	const same = readFileSync(path, "utf8");
+	assert.deepEqual(store.setDefaults(project, { home: { cli: "claude" } }), { home: { cli: "claude" } });
+	assert.deepEqual(store.setDefaults(project, { home: { cli: "claude" }, awayMinutes: 5 }), { home: { cli: "claude" } });
+	assert.equal(readFileSync(path, "utf8"), same, "unchanged byte for byte");
+	const now = JSON.parse(readFileSync(path, "utf8"));
+	for (const awayMinutes of [1, 5, 240]) {
+		writeFileSync(path, JSON.stringify({ ...now, defaults: { awayMinutes } }));
+		assert.deepEqual(store.snapshot(project).defaults, { awayMinutes });
+	}
+	for (const awayMinutes of [0, 241, 2.5, "5", null]) {
+		const text = JSON.stringify({ ...now, defaults: { home: { cli: "claude" }, awayMinutes } });
+		writeFileSync(path, text);
+		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/, text);
+		assert.equal(readFileSync(path, "utf8"), text);
+	}
+	// An older file can't carry it either: defaults came with version 4.
+	const old = JSON.stringify({ ...now, version: 3, defaults: { awayMinutes: 10 } });
+	writeFileSync(path, old);
+	assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/);
 });
