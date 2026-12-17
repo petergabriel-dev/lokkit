@@ -342,3 +342,27 @@ Where Home's [WorkRow](Chat.md#workrow-m9b)s show. Frozen in the M9b plan (`m9b-
 - **Motion:** none.
 - **Accessibility:** the "Open work" heading labels the list (`aria-labelledby`); the transcript's status region announces a row's change once (WorkRow).
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## M9c: What now? on open and on return
+
+Where Home's [WhatNowHeading](Chat.md#whatnowheading-m9c) shows, and how Lokkit asks Home what's next. Frozen in the M9c plan (`m9c-what-now`), task 1 (2026-12-17), for task 7. No token change.
+
+- **File path:** `src/app/renderer/App.tsx` (the gather and the request), `src/app/renderer/Chat.tsx` (`Transcript`), rules in `app.css`.
+- **Base component:** reuse `Transcript`, WorkRow and the existing info notice row (`.chat-notice.chat-muted`).
+- **Design delta (M9b → M9c):**
+  - **A new Home:** its open rows → the same rows under "What now?", what wants the user first.
+  - **On return:** nothing → after Lokkit was in the background at least the project's away time (File → Defaults…, 5 minutes when unset) and one of the project's Build or planner events notified meanwhile, focusing the project's window moves every open row under one new "What now?" heading after Home's last row.
+  - **Lokkit asks Home:** on such a return, when Home is running and idle and no Build of the project is ready to review, Lokkit sends Home a fixed message. Home's transcript shows the info notice "Lokkit asked Home what's next." in place of a user row, then Home's reply as any reply. Nothing else shows when it's skipped.
+  - **StartHome:** unchanged; with no Home running, the open work stays under "Open work".
+- **Props/types:** `Transcript`'s `work` gains `heading?` and `gathered?` (WhatNowHeading).
+- **States:**
+  - **Default:** as above.
+  - **Loading:** Home's "working…" while it answers, as any turn.
+  - **Empty:** no open work, no heading and no gather; a return still may ask Home.
+  - **Error:** none shown: a refused or skipped request changes nothing.
+- **Behaviour:** the gather scrolls the transcript to the bottom once and announces once (WhatNowHeading). The notice is logged with Home's conversation, so history, resume and a switch's handoff read it as Lokkit's; the heading and rows are not.
+- **Tokens:** those of WorkRow and WhatNowHeading.
+- **Layout per breakpoint:** the heading and rows in the transcript's flow, at most 88ch. The same at every viewport.
+- **Motion:** none.
+- **Accessibility:** the heading is an `h3`; the notice is plain text in the transcript, not `role="alert"`; the status region's announcement is the gather's.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.

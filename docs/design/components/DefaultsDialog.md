@@ -27,3 +27,27 @@ The project's defaults: the agent, model and effort Home starts with, and those 
 - **Accessibility:** a native `<dialog>` opened with `showModal()` (focus trap, Escape cancels), `aria-labelledby` its title; each row is a `fieldset` with its `legend` ("Home", "Planner"); each select has a visible `label`; focus returns to where it was on close.
 - **Agent text** (invariant 10): none. Model labels come from Lokkit's saved lists and render as text.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## M9c: Away time
+
+A third row: how long Lokkit must be in the background before Home gathers open work under "What now?" on return. Frozen in the M9c plan (`m9c-what-now`), task 1 (2026-12-17), for task 7. No token change.
+
+- **File path:** `src/app/renderer/DefaultsDialog.tsx`, rules in `app.css`.
+- **Base component:** reuse DefaultsDialog: a third `fieldset.defaults-row`, and the dialog's text field rule (`.dialog-input`, as SetupCommandDialog's).
+- **Design delta:** not a redesign. Two rows → three: Home, Planner, What now?.
+- **Props/types:** the defaults value gains `awayMinutes?: number`; `onSave` sends it with the roles in one request.
+- **Variants:** one. Legend "What now?", label "Away time (minutes)", a number input (`min=1`, `max=240`, `step=1`, `inputMode="numeric"`), and the help line "After Lokkit has been in the background this long and something changed, Home gathers open work under What now? and suggests what's next. 1 to 240; 5 if empty."
+- **States:**
+  - **Default:** the saved value, or empty with the placeholder "5".
+  - **Hover and active:** as `.dialog-input`.
+  - **Focus-visible:** the 2 px `--color-focus` ring with a 2 px offset.
+  - **Disabled:** while saving.
+  - **Loading:** Save reads "Saving…" and the dialog has `aria-busy`, as the other rows.
+  - **Empty:** saves as unset: 5 minutes.
+  - **Error:** a value that isn't a whole number from 1 to 240 shows "Enter a whole number of minutes from 1 to 240." under the field in `--color-danger-text` with `role="alert"`; the input has `aria-invalid`; Save is disabled. The server checks again and refuses anything else.
+- **Tokens:** those of DefaultsDialog; no new token.
+- **Layout per breakpoint:** the row under Planner; the label above the input; the input 8ch wide. The same at every viewport.
+- **Motion:** none.
+- **Accessibility:** a `fieldset` with its `legend`; a visible `label`; the help line and the error joined to the input by `aria-describedby`.
+- **Agent text** (invariant 10): none.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.

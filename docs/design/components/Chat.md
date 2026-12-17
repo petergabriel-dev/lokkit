@@ -183,7 +183,7 @@ One live row in Home's transcript for each planner (a Plan session) and each Bui
   - **Loading:** the QuestionCard's "Sending…" with `aria-busy`.
   - **Empty:** with no item, no row is drawn.
   - **Error:** a refused answer under its card in `--color-danger-text` with `role="alert"`, as QuestionCard ("Lokkit couldn't send your answer: the agent isn't waiting for it.").
-- **Place in the transcript:** a row is placed after the transcript's last row when it first appears. It stays there while it updates (a task done, Planning… and back), and moves to after the last row only when it turns to something that wants the user: needs you, plan change, a revision waiting, ready to review, paused, asking, replied. A row whose work ended (merged, discarded, closed) stays where it is with its final state. Nothing about a row is saved or sent to Home's agent: a new Home, or a reload, lists only open work, after its first row.
+- **Place in the transcript:** a row is placed after the transcript's last row when it first appears. It stays there while it updates (a task done, Planning… and back), and moves to after the last row only when it turns to something that wants the user: needs you, plan change, a revision waiting, ready to review, paused, asking, replied. A row whose work ended (merged, discarded, closed) stays where it is with its final state. Nothing about a row is saved or sent to Home's agent: a new Home, or a reload, lists only open work, after its first row. **M9c:** a new Home places its open rows under a [WhatNowHeading](#whatnowheading-m9c), what wants the user first; and when the user returns to Lokkit after the project's away time with something changed (the [M9c section of SessionPanel](SessionPanel.md#m9c-what-now-on-open-and-on-return)), every open row moves under one new heading after the last row, in that order. A row that isn't open stays where it is. After a gather, a row again moves only when it turns to something new that wants the user.
 - **Tokens:** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--color-mode-plan`, `--color-mode-plan-tint`, `--color-mode-build`, `--color-mode-build-tint`, `--font-ui`, `--text-xs`, `--text-sm`, `--space-1`, `--space-2`, `--space-3`, `--radius-2` and `--size-row`.
 - **Layout per breakpoint:** a full-width transcript row, at most 88ch, with a 1 px `--color-border` border, `--radius-2` corners and `--space-2` `--space-3` padding. One line at least `--size-row` high: the chip, the title (one line, ending in an ellipsis), the state in `--color-text-muted`, then the buttons pushed right; when the column is narrow the buttons wrap to a second line before the title shrinks below 12ch. A question or preview sits under the line with `--space-2` above it. The same at every viewport.
 - **Motion:** none; a moved row is not animated, so there is nothing to reduce under `prefers-reduced-motion`.
@@ -208,4 +208,26 @@ Home's card for a Build a planner requested with `request_build`: the plan, Read
 - **Motion:** none.
 - **Accessibility:** `role="group"` labelled "Build requested: <title>"; native `select`s with visible labels and native `button`s; Tab order: Read plan, Agent, Build model, Build effort, Approve Build.
 - **Agent text** (invariant 10): only the plan's title is agent-written, as plain text. Option labels are Lokkit's, or a model's label from Lokkit's saved list.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## WhatNowHeading (M9c)
+
+The heading over Home's gathered open work. Written by Lokkit, never by an agent; drawn from the window's state, never logged or sent to an agent. Frozen in the M9c plan (`m9c-what-now`), task 1 (2026-12-17), for tasks 6 and 7. Adds no token.
+
+- **File path:** `src/app/renderer/Chat.tsx` (`Transcript`), its entry from `interleave` in `src/app/renderer/work.ts`, rules in `app.css`.
+- **Base component:** new entry in the existing transcript; the type rule of StartHome's "Open work" heading (`.start-home-work-title`), under a new class `.work-heading`.
+- **Design delta:** not a redesign. Home's transcript gains one heading above the gathered [WorkRow](#workrow-m9b)s.
+- **Props/types:** `TranscriptWork` gains `heading?: number`, the row count the last gather was placed at, and `gathered?: number`, a count that changes with each gather. `interleave` returns `{ kind: "heading" }` before the first work row placed at `heading`.
+- **Variants:** one. The text "What now?".
+- **Order under it:** asking, needs you, plan change, ready to review, Build requested, paused, replied, then building or planning, then idle.
+- **States:**
+  - **Default:** the heading above the gathered rows.
+  - **Hover, focus-visible, active, disabled and loading:** none; the heading isn't interactive.
+  - **Empty:** with no row placed at `heading`, no heading is drawn. Only the newest gather has a heading; an earlier one's rows have moved under it.
+  - **Error:** none.
+- **Tokens:** `--font-ui`, `--text-sm`, `--color-text`, `--space-2`, `--space-3`.
+- **Layout per breakpoint:** a full-width transcript row, at most 88ch, `--space-3` above and `--space-2` below, semibold. The same at every viewport.
+- **Motion:** none. A gather scrolls the transcript to the bottom once, without animation, so there is nothing to reduce under `prefers-reduced-motion`.
+- **Accessibility:** an `h3`. The gathered rows keep their `role="group"` labels. The transcript's status region says once per gather, in Lokkit's words: "What now? <n> open." Colour is never the only signal: the heading is text.
+- **Agent text** (invariant 10): none. The heading and the announcement are Lokkit's; the rows under it are WorkRows, unchanged.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
