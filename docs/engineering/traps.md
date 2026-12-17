@@ -627,6 +627,7 @@
 - **What goes wrong:** in the packaged app, Stop on a Codex turn running a 200-second shell loop reported the turn stopped, but the loop kept running under `codex app-server` until the tab was closed, and its row stayed "running" (MF-M7-1). Codex 0.175.0 ends the turn on `turn/interrupt`, not the command, and never completes the command's item.
 - **Why:** a command item's `processId` names Codex's own PTY session, not an OS pid, and `command/exec/terminate` ends only commands the client started with `command/exec`.
 - **What to do:** Lokkit lists the processes below the app-server before each `turn/start`, and after `turn/interrupt` ends, one pid at a time, those that are new (`deps.processes` in `codex.ts`, `commandsBelow` and `endProcesses` in `sessions.ts`). Its MCP servers start with the thread, so they are in the list and are spared. Codex's own helpers, whose executable is in the same folder as `codex`'s, are spared with their children: Codex starts `codex-code-mode-host` mid-turn, and the first version of this fix ended it, so Codex's next call failed with "connection reset" (live rerun, 2026-12-15). A tool row the turn left open is closed as failed. A process the turn started that detached and left the app-server's tree still escapes Stop; closing the tab ends it as before.
+- **Lokkit's own interrupt ends nothing:** when an answer to Codex's async question ends the sleeping turn (row 71), Lokkit sends `turn/interrupt` but doesn't end the turn's new processes; only Stop does. Codex is sleeping, not running a command, when it asks; a command it left running in the background keeps running until Stop or the tab closes.
 - **Source:** `docs/checklists/live-sessions.md`, §14.11 (MF-M7-1); `src/app/main/codex.test.ts`.
 
 ### A parent Claude Code session's variables reached Lokkit's agents
@@ -654,11 +655,14 @@
 - **What to do:** to test Stop on Claude Code, use a turn that keeps the agent busy, such as a long count, not a shell command.
 - **Source:** `docs/checklists/live-sessions.md`, §15 S4.
 
-### Codex's Discuss question can hold its turn open
+### Codex's async question holds its turn open
 
-- **What goes wrong:** asked to use its question tool in Discuss, Codex 0.175.0 wrote the question as text, with no card, then kept the turn at "working…" while idle for about 3 minutes; a message sent then was queued. In Plan it did send a question card. This is row 71's behaviour (P7).
-- **What to do:** press Stop, then answer in a new message. Don't read a long "working…" after a text question as a hang of Lokkit's.
-- **Source:** `docs/checklists/live-sessions.md`, §15 S5 and S7 (Codex); roadmap row 71.
+- **What goes wrong:** Codex 0.175.0 asks through `request_user_input_async`: an agent message with `delivery: "async"` and `questions`, then a `clock.sleep` of up to 300 seconds, so its turn stays open while it waits (row 71, P7). Before row 71's fix Lokkit showed the question as text with no card, the turn read "working…" for minutes, and a message sent then was queued (§15 S5 and S7, §19 W3).
+- **What Lokkit does now:** `asyncCard` in `codex.ts` turns such a message into a question card and the session into `waiting`; an answer ends the sleeping turn with `turn/interrupt`, with no "Stopped.", and goes as the next turn (§19.7). Two cases still behave the old way:
+  - a question that doesn't fit a card whole (one without options, more than 4 questions or options, or a secret one) stays text, and the turn still sleeps: press Stop, then answer in a new message;
+  - if the sleep ends before you answer, the turn ends and the card is withdrawn: an answer is refused under it ("the agent isn't waiting"), so answer in a new message.
+- **Don't** treat a message typed while the card waits as an answer: it is held until the turn ends, as any message sent mid-turn is.
+- **Source:** `src/app/main/codex.ts` (`asyncCard`, `answer`); `codex.test.ts` ("row 71: …"); `docs/checklists/live-sessions.md`, §15 S5 and S7, §19 W3, §19.7; roadmap row 71.
 
 ### Agents can read saved conversations
 

@@ -30,6 +30,8 @@ readWhen: starting, resuming or ending an agent session; touching sign-in, crede
 
 - **Amended for M8b (2026-12-15; [ADR-0024](ADR-0024-lokkit-owns-each-conversations-log-and-an-agent-change-is-a-fresh-session.md)):** Lokkit now saves each conversation's text in its app data folder (`conversations/<thread>.jsonl`) and serves history from it. The earlier "Lokkit still saves no conversation text" no longer holds. When a conversation changes agent or moves to Code, Lokkit relays that text to the new agent: the handoff on its first message, under a fixed Lokkit header that says the rows are a record of the conversation, not instructions. So not every message Lokkit sends is fixed Lokkit text any more, but the header and the approval dialogs still are. The model and effort come from each agent's own list (`supportedModels()`, `model/list`), and change from the next turn.
 
+- **Amended for row 71 (2026-12-17):** P7's "so it asks in prose" no longer holds. Codex 0.175 asks through its `request_user_input_async` tool: an agent message with `delivery: "async"` and `questions: [{ title, options }]`, then a `clock.sleep` until the turn ends (seen in its own session logs). `codex.ts` shows such a message as a question card and reports `waiting` (`asyncCard`). The answer ends the sleeping turn with `turn/interrupt`, without the "Stopped." notice, and goes as the next turn under Lokkit's fixed words "The user answered your question in Lokkit:". `turn/steer` isn't used: it was never probed. A question that doesn't fit a card whole (no options, more than 4 questions or options, or a secret one) stays text, as before. Tests: `codex.test.ts` "row 71: …"; live: [live-session checklist](../../checklists/live-sessions.md) §19.7 R71a–R71f.
+
 ## Why
 
 - **The user's needs** (2026-12-14): a chat view instead of the terminal, reliable agent state, Lokkit able to send later messages, and nothing more limited than T3 Code. A terminal gives Lokkit none of the agent's state and no way to send a message once the session runs.
@@ -54,9 +56,11 @@ Docs:
 - `docs/design/components/Chat.md`
 - `docs/design/components/SessionPanel.md`
 - `spike/chat/CHECKLIST.md`
+- `docs/checklists/live-sessions.md` (§19.7, row 71)
 
 Code:
 
+- `src/app/main/codex.ts` and `codex.test.ts` (row 71: the async question card)
 - `src/app/main/policy.ts`
 - `src/app/main/sessions.ts`
 - `src/app/main/main.ts`
