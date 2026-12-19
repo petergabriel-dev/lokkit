@@ -8,6 +8,8 @@ readWhen: touching the propose tool, proposals.ts, the proposal chat event, Prop
 
 # ADR-0026: Agents propose next steps as cards, and only a click acts
 
+> 2026-12-19, approved by the user with the M10a plan ([ADR-0031](ADR-0031-conversations-and-the-checkout-claim.md)): Only PlanHandoff, SwitchAgent and SetModel remain. SwitchToPlan, SwitchToCode and NewThread are retired; old cards fall back to plain summaries. Evidence: added in task 5.
+
 ## Decision
 
 - **An agent may suggest the user's next step, and only the user acts on it** (M8c, 2026-12-16). The suggestion is a card in the chat: another agent, a model and effort, Plan, Code, or a new conversation. Nothing changes until the user clicks one of its buttons, and the click is an ordinary window request (rule 1).

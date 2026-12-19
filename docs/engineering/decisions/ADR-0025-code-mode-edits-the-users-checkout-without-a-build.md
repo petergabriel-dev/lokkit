@@ -1,12 +1,14 @@
 ---
 id: ADR-0025
 title: Code mode edits the user's checkout without a Build
-status: Active
+status: Superseded
 date: 2026-12-15
 readWhen: touching Code mode, its prompt, codeLive, Switch to Code, or the merge and docs-setup guards; adding a mode; changing what runs in the project's checkout
 ---
 
 # ADR-0025: Code mode edits the user's checkout without a Build
+
+> 2026-12-19, approved by the user with the M10a plan ([ADR-0031](ADR-0031-conversations-and-the-checkout-claim.md)): Superseded. Conversations replace Code; the original decision below is historical.
 
 ## Decision
 

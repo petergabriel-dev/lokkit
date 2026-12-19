@@ -10,6 +10,8 @@ readWhen: changing Switch to Plan, session ids or resume; changing the mode prom
 
 > **Superseded on 2026-12-14 by [ADR-0021](ADR-0021-agent-sdk-and-codex-app-server-in-lokkits-chat-view.md).** Switch to Plan is now a fixed message sent into the running session, for both agents, with no relaunch. The text below is kept as the record of the earlier design.
 
+> 2026-12-19, approved by the user with the M10a plan ([ADR-0031](ADR-0031-conversations-and-the-checkout-claim.md)): Switch to Plan was removed in M10a.
+
 ## Decision
 
 - **Claude Code:**

@@ -8,6 +8,8 @@ readWhen: touching the "What now?" heading or gatherWork, the Notifier's away tr
 
 # ADR-0030: Home regathers open work under "What now?", and Lokkit asks an idle Home what's next on return
 
+> 2026-12-19, approved by the user with the M10a plan ([ADR-0031](ADR-0031-conversations-and-the-checkout-claim.md)): On return ask only the conversation the user lands on, if idle and eligible. Both get_work and the thread argument of read_conversation cover only its own workers. Evidence: added in task 9 and added in task 16.
+
 ## Decision
 
 - **A new Home lists the open work under one "What now?" heading**, ordered by what wants the user first: asking, needs you, plan change, ready to review, Build requested, paused, replied, building or planning, idle (`workRank`, `gatherWork` in `src/app/renderer/work.ts`). The heading is an `h3` in the transcript, announced once in its status region (M9c, 2026-12-17). Start Home keeps M9b's "Open work" list.

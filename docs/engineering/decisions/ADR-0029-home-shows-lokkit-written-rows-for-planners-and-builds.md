@@ -8,6 +8,8 @@ readWhen: touching Home's work rows (work.ts, Work.tsx, the Transcript's work pr
 
 # ADR-0029: Home shows Lokkit-written rows for every planner and Build, from the window's own state
 
+> 2026-12-19, approved by the user with the M10a plan ([ADR-0031](ADR-0031-conversations-and-the-checkout-claim.md)): Rows show only the workers started by this conversation. Each conversation keeps its own placement across selections. Evidence: added in task 16.
+
 ## Decision
 
 - **Lokkit writes one live row in Home's transcript per planner (a Plan session) and per Build** (M9b, 2026-12-16), and one card per draft plan a planner asked to build that isn't a Build's revision. The window derives them from its own sessions, chats and project state (`src/app/renderer/work.ts`): no server request, no agent text read as an instruction. A row is placed after Home's last row when it first appears and updates in place; it moves to the bottom only when it turns to something that wants the user (needs you, plan change, a revision waiting, ready to review, paused, asking, replied, a new build request). A task done never moves it. Ended work (merged, discarded, a closed planner) stays where it is with its final state. The Start Home view lists the same open work; closing Home selects nothing, so it shows even while planners run (`selectionAfterClose`, §19 row 76, 2026-12-16).

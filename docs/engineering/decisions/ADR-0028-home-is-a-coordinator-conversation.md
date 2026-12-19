@@ -8,6 +8,8 @@ readWhen: touching Home (the home mode, home.md, StartHome, the pinned row), Ses
 
 # ADR-0028: Home is a Coordinator conversation that edits the checkout and hands off to Plan
 
+> 2026-12-19, approved by the user with the M10a plan ([ADR-0031](ADR-0031-conversations-and-the-checkout-claim.md)): Several conversations can run together. The first message starts and names one; “plan this” authorizes the handoff. A turn claims the checkout before editing instead of reserving it for a whole session. Evidence: added in task 6 and added in task 7.
+
 ## Decision
 
 - **Home is a fifth mode and the project's one surface** (M9a, 2026-12-16). A project's window starts a fresh Home when it opens, with the project's Home default, once that agent's own status says it is signed in. Without a default, or signed out, the centre shows StartHome ("Start Home with" Claude Code / Codex), and a click there makes that agent the Home default. Manual Discuss, Plan and Code sessions stay in File → New Session; the "+ New thread" button is gone. The live Home row is pinned first in the thread list.
