@@ -61,7 +61,9 @@ test("M10b T9: one native modal: showModal, focus to the selected tab, back to t
 	assert.ok(source.includes(`tabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();`));
 	assert.ok(source.includes("(opener.current as HTMLElement | null)?.focus?.();"));
 	assert.equal((source.match(/<dialog/g) ?? []).length, 1, "one dialog");
-	assert.doesNotMatch(source, /window\.lokkit|mergeBuild|discardBuild|approveBuild|dangerouslySetInnerHTML|style=/);
+	// Only reads: the plans a tab shows. Every action is a callback the window confirms in main.
+	assert.deepEqual([...new Set(source.match(/window\.lokkit\.\w+/g))], ["window.lokkit.getPlan"]);
+	assert.doesNotMatch(source, /mergeBuild|discardBuild|approveBuild|dangerouslySetInnerHTML|style=/);
 	const dialog = rule(".worker-modal");
 	assert.match(dialog, /inset: var\(--space-6\);/);
 	assert.match(dialog, /background: var\(--color-bg\);/);
@@ -99,4 +101,58 @@ test("M10b T9: a planner's tabs: its saved log read-only with no composer; its l
 	assert.match(own, /Cap at &lt;3&gt;/);
 	assert.doesNotMatch(own, /Other/);
 	assert.match(render(modal.PlannerNotes, { notes, thread: "t3" }), /No notes yet\./);
+});
+
+// ── M10b T10: a Build's tabs and header actions ──
+
+const ok = (tasks: { id: string; title: string }[]) => ({ ok: true as const, plan: {} as never, text: "", tasks: tasks.map((t) => ({ ...t, metadata: {} as never })), warnings: [] });
+const build = (extra: object = {}) => ({ id: "b1", status: "active" as const, live: true, ticks: [{ task: "t1", commit: "abcdef1234" }], ...extra });
+
+test("M10b T10: header actions by status: Stop while running, Resume while paused, Discard while active; none when merged or discarded; busy disables all", () => {
+	const actions = (b: object, busy?: "stop" | "resume" | "discard") => buttons(render(modal.BuildActions, { build: build(b) as never, busy, onStop: noop, onResume: noop, onDiscard: noop }));
+	assert.deepEqual(actions({}), ["Stop", "Discard"]);
+	assert.deepEqual(actions({ live: false }), ["Resume", "Discard"]);
+	assert.deepEqual(actions({ status: "merged" }), []);
+	assert.deepEqual(actions({ status: "discarded", live: false }), []);
+	const busy = render(modal.BuildActions, { build: build() as never, busy: "stop", onStop: noop, onResume: noop, onDiscard: noop });
+	assert.match(busy, /disabled="" aria-busy="true">Stopping…<\/button><button[^>]*disabled="">Discard/);
+	assert.deepEqual([modal.buildEndedLine("active"), modal.buildEndedLine("merged"), modal.buildEndedLine("discarded")],
+		["This Build is paused. Resume it to continue.", "This Build was merged.", "This Build was discarded."]);
+});
+
+test("M10b T10: Plan & tasks: each task with ✓ and its commit when done; a waiting revision shows the reason, Kept, Added and Removed, Approve revision… and Dismiss", () => {
+	const plan = ok([{ id: "t1", title: "Add <cap>" }, { id: "t2", title: "Wire it" }, { id: "t3", title: "Drop it" }]);
+	const plain = render(modal.BuildTasks, { build: build(), plan, onApproveRevision: noop, onDismiss: noop });
+	assert.match(plain, /<h3>Tasks \(3\)<\/h3><ol class="plan-tasks"><li data-done="true">Add &lt;cap&gt;<span class="plan-task-done"> <span aria-hidden="true">✓<\/span><span class="visually-hidden">done, commit<\/span> <code>abcdef1<\/code><\/span><\/li><li>Wire it<\/li>/);
+	assert.doesNotMatch(plain, /Plan change|<button/);
+	assert.match(render(modal.BuildTasks, { build: build(), plan: undefined, onApproveRevision: noop, onDismiss: noop }), /Loading…/);
+	const revision = ok([{ id: "t1", title: "Add <cap>" }, { id: "t2", title: "Wire it" }, { id: "t4", title: "Test it" }]);
+	const change = build({ planChange: { reason: "The <API> moved.", at: "t", delivered: true, revision: "p-rev" } });
+	const html = render(modal.BuildTasks, { build: change as never, plan, revision, onApproveRevision: noop, onDismiss: noop });
+	assert.match(html, /<section class="worker-revision" aria-label="Plan change"><h3>Plan change<\/h3><p>The &lt;API&gt; moved\.<\/p>/);
+	assert.match(html, /<h3>Kept \(2\)<\/h3><ul class="plan-tasks"><li>Add &lt;cap&gt;<\/li><li>Wire it<\/li><\/ul>/);
+	assert.match(html, /<h3>Added \(1\)<\/h3><ul class="plan-tasks"><li>Test it<\/li><\/ul>/);
+	assert.match(html, /<h3>Removed \(1\)<\/h3><ul class="plan-tasks"><li>Drop it<\/li><\/ul>/);
+	assert.deepEqual(buttons(html), ["Approve revision…", "Dismiss"]);
+	// A plan change with no revision yet: Dismiss only; Approve revision… only while a revision waits.
+	assert.deepEqual(buttons(render(modal.BuildTasks, { build: build({ planChange: { reason: "r", at: "t", delivered: false } }) as never, plan, onApproveRevision: noop, onDismiss: noop })), ["Dismiss"]);
+	assert.match(render(modal.BuildTasks, { build: change as never, plan, revision, busy: "approve", onApproveRevision: noop, onDismiss: noop }), /aria-busy="true">Approving…/);
+	// A merged Build's plan change is history: nothing to approve.
+	assert.deepEqual(buttons(render(modal.BuildTasks, { build: { ...change, status: "merged" } as never, plan, revision, onApproveRevision: noop, onDismiss: noop })), []);
+});
+
+test("M10b T10: Review in the modal: a section with the intro line, Merge only when the review allows it, no Back to conversation; merged and discarded read-only", async () => {
+	const { BuildReview } = await import("./BuildReview.tsx");
+	const view = { id: "b1", status: "active" as const, baseBranch: "main", branch: "lokkit/b1", ready: true };
+	const review = { head: "a".repeat(40), title: "Plan", baseBranch: "main", branch: "lokkit/b1", baseMoved: false, commits: [], uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] }, merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } } as never;
+	const props = { build: view, title: "Plan", review, loading: false, onRefresh: noop, onMerge: noop, onRequestChanges: noop, inModal: true };
+	const html = render(BuildReview, props);
+	assert.match(html, /^<section class="review review-modal" data-mode="build" aria-label="Review: Plan"><p class="review-intro">Task by task, oldest first\. Merging takes the reviewed commits into main\.<\/p>/);
+	assert.deepEqual(buttons(html), ["Request changes", "Merge", "Refresh"]);
+	assert.doesNotMatch(html, /Back to conversation|panel-header/);
+	assert.match(html, /<button type="button" class="button button-small" aria-busy="false">Merge<\/button>/, "Merge enabled once the review allows it");
+	assert.match(render(BuildReview, { ...props, review: { ...(review as object), merge: { refused: "Not yet." } } as never }), /disabled="" aria-busy="false">Merge</);
+	for (const status of ["merged", "discarded"] as const) assert.deepEqual(buttons(render(BuildReview, { ...props, build: { ...view, status } })), [], status);
+	// M10a's merge wait still shows, with Cancel merge.
+	assert.match(render(BuildReview, { ...props, waiting: { name: "Header work", line: "Header work is editing the checkout." }, onCancelMerge: noop }), /Merge waits for the checkout[\s\S]*Cancel merge/);
 });

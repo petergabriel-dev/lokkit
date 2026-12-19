@@ -5,7 +5,8 @@
 // (Approve Build, Approve revision, Merge, Discard) stay main's (invariants 1, 4 and 10).
 // Agent text (titles, plan bodies, notes, the transcript) is plain React text; every label is Lokkit's.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { ChatEvent } from "../main/policy.ts";
+import type { BuildView, ChatEvent, PlanResult } from "../main/policy.ts";
+import type { PlanTask } from "../main/plans.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { Transcript } from "./Chat.tsx";
 import { chatFrom } from "./chat.ts";
@@ -180,6 +181,144 @@ export function SavedLog({ events, ended }: { events: readonly ChatEvent[] | nul
 export function PlannerNotes({ notes, thread }: { notes: readonly NoteRecord[]; thread: string | undefined }) {
 	const own = thread === undefined ? [] : notes.filter((n) => n.thread === thread);
 	return own.length ? <div className="worker-body"><NoteGroups notes={own} /></div> : <p className="muted worker-message">No notes yet.</p>;
+}
+
+/** A Build's Chat when its session isn't running: the line in place of the composer. */
+export function buildEndedLine(status: BuildView["status"]): string {
+	return status === "merged" ? "This Build was merged." : status === "discarded" ? "This Build was discarded." : "This Build is paused. Resume it to continue.";
+}
+
+type HeaderBuild = Pick<BuildView, "status" | "live">;
+
+/**
+ * A Build's header actions, each only when it applies: Stop while its session runs (ends the session, which pauses
+ * the Build; no confirmation), Resume while paused, Discard while active (main's native confirmation). A merged or
+ * discarded Build has none. While one runs, all are disabled and it reads busy.
+ */
+export function BuildActions({ build, busy, onStop, onResume, onDiscard }: { build: HeaderBuild; busy?: "stop" | "resume" | "discard"; onStop(): void; onResume(): void; onDiscard(): void }) {
+	if (build.status !== "active") return null;
+	const running = build.live === true;
+	const off = busy !== undefined;
+	const action = (id: "stop" | "resume" | "discard", label: string, busyLabel: string, run: () => void) => (
+		<button type="button" className="button button-small" disabled={off} aria-busy={busy === id || undefined} onClick={run}>{busy === id ? busyLabel : label}</button>
+	);
+	return (
+		<>
+			{running ? action("stop", "Stop", "Stopping…", onStop) : action("resume", "Resume", "Resuming…", onResume)}
+			{action("discard", "Discard", "Discarding…", onDiscard)}
+		</>
+	);
+}
+
+/** A revision's tasks against the Build's plan, by task id (stable for the same title): kept, added and removed. */
+export function taskChanges(current: readonly PlanTask[], revision: readonly PlanTask[]): { kept: PlanTask[]; added: PlanTask[]; removed: PlanTask[] } {
+	const before = new Set(current.map((t) => t.id));
+	const after = new Set(revision.map((t) => t.id));
+	return { kept: revision.filter((t) => before.has(t.id)), added: revision.filter((t) => !before.has(t.id)), removed: current.filter((t) => !after.has(t.id)) };
+}
+
+export interface BuildTasksProps {
+	build: Pick<BuildView, "id" | "status" | "ticks" | "planChange">;
+	/** The Build's plan, read with getPlan; undefined while it loads. */
+	plan: PlanResult | undefined;
+	/** The waiting revision, read with getPlan, when one waits. */
+	revision?: PlanResult;
+	/** While Approve revision… or Dismiss is sending. */
+	busy?: "approve" | "dismiss";
+	onApproveRevision(buildId: string, planId: string): void;
+	onDismiss(buildId: string): void;
+}
+
+const TaskList = ({ tasks }: { tasks: readonly PlanTask[] }) => <ul className="plan-tasks">{tasks.map((t) => <li key={t.id}>{t.title}</li>)}</ul>;
+
+/**
+ * A Build's Plan & tasks: each task with ✓ and its commit when done; while a revision waits, the Build's reason, the
+ * revision's tasks as Kept, Added and Removed, Approve revision… (main's native confirmation) and Dismiss.
+ */
+export function BuildTasks({ build, plan, revision, busy, onApproveRevision, onDismiss }: BuildTasksProps) {
+	const waiting = build.status === "active" ? build.planChange : undefined;
+	const revisionId = waiting?.revision;
+	const changes = plan?.ok && revision?.ok ? taskChanges(plan.tasks, revision.tasks) : undefined;
+	return (
+		<div className="worker-body">
+			{waiting && (
+				// The Build agent's reason is agent text: plain text only (invariant 10).
+				<section className="worker-revision" aria-label="Plan change">
+					<h3>Plan change</h3>
+					<p>{waiting.reason}</p>
+					{revisionId && !revision && <p className="muted" aria-live="polite">Loading…</p>}
+					{revision && !revision.ok && <p className="error" role="alert">{revision.error}</p>}
+					{changes && (
+						<>
+							{([["Kept", changes.kept], ["Added", changes.added], ["Removed", changes.removed]] as const).map(([heading, tasks]) => (
+								<div key={heading}>
+									<h3>{heading} ({tasks.length})</h3>
+									{tasks.length ? <TaskList tasks={tasks} /> : <p className="muted">None.</p>}
+								</div>
+							))}
+						</>
+					)}
+					<p className="plan-actions">
+						{revisionId && (
+							<button type="button" className="button button-small" disabled={busy !== undefined} aria-busy={busy === "approve" || undefined}
+								onClick={() => onApproveRevision(build.id, revisionId)}>
+								{busy === "approve" ? "Approving…" : "Approve revision…"}
+							</button>
+						)}
+						<button type="button" className="button button-small" disabled={busy !== undefined} aria-busy={busy === "dismiss" || undefined} onClick={() => onDismiss(build.id)}>
+							{busy === "dismiss" ? "Dismissing…" : "Dismiss"}
+						</button>
+					</p>
+				</section>
+			)}
+			{!plan && <p className="muted" aria-live="polite">Loading…</p>}
+			{plan && !plan.ok && <p className="error" role="alert">{plan.error}</p>}
+			{plan?.ok && (
+				<>
+					<h3>Tasks ({plan.tasks.length})</h3>
+					{plan.tasks.length ? (
+						<ol className="plan-tasks">
+							{plan.tasks.map((t) => {
+								const commit = build.ticks.find((tick) => tick.task === t.id)?.commit;
+								return (
+									<li key={t.id} data-done={commit !== undefined || undefined}>
+										{t.title}
+										{commit !== undefined && (
+											<span className="plan-task-done"> <span aria-hidden="true">✓</span><span className="visually-hidden">done, commit</span> <code>{commit.slice(0, 7)}</code></span>
+										)}
+									</li>
+								);
+							})}
+						</ol>
+					) : <p className="muted">No tasks.</p>}
+				</>
+			)}
+		</div>
+	);
+}
+
+/** The Plan & tasks tab: reads the Build's plan and its waiting revision, then draws BuildTasks. */
+export function BuildTasksTab(props: Omit<BuildTasksProps, "plan" | "revision"> & { planId: string }) {
+	const [plan, setPlan] = useState<PlanResult>();
+	const [revision, setRevision] = useState<PlanResult>();
+	const revisionId = props.build.status === "active" ? props.build.planChange?.revision : undefined;
+	useEffect(() => {
+		let live = true;
+		void window.lokkit.getPlan(props.planId).then((result) => live && setPlan(result));
+		return () => {
+			live = false;
+		};
+	}, [props.planId]);
+	useEffect(() => {
+		setRevision(undefined);
+		if (revisionId === undefined) return;
+		let live = true;
+		void window.lokkit.getPlan(revisionId).then((result) => live && setRevision(result));
+		return () => {
+			live = false;
+		};
+	}, [revisionId]);
+	return <BuildTasks {...props} plan={plan} revision={revision} />;
 }
 
 /** The planner's Plan tab when it has none yet. */
