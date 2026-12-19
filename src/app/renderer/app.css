@@ -632,6 +632,59 @@ body {
 	border-left: 1px solid var(--color-border);
 }
 
+/* M10b: below 1,200 px, opened, the library overlays the conversation's right side; no scrim. */
+.pane[data-overlay] {
+	position: fixed;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 2;
+	width: var(--size-pane);
+}
+
+.pane-title {
+	margin: 0;
+	padding: var(--space-2) var(--space-3) var(--space-1);
+	font-size: var(--text-sm);
+	font-weight: 600;
+}
+
+.pane-cleared-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--space-1) var(--space-2);
+	padding: var(--space-1) var(--space-2);
+	color: var(--color-text-muted);
+}
+
+/* M10b: the header's quiet text button for the library. */
+.panel-toggle {
+	min-height: var(--space-6);
+	margin-left: var(--space-2);
+	padding: 0 var(--space-1);
+	font: inherit;
+	font-size: var(--text-sm);
+	color: var(--color-text-muted);
+	background: none;
+	border: 0;
+	border-radius: var(--radius-1);
+}
+
+.panel-toggle:hover {
+	color: var(--color-text);
+}
+
+.panel-toggle:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: -2px;
+}
+
+.start-conversation-bar {
+	display: flex;
+	justify-content: flex-end;
+}
+
 .pane-tabs {
 	box-sizing: border-box;
 	display: flex;

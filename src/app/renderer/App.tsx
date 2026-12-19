@@ -4,7 +4,7 @@ import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, settleProposals, withHistory, type ChatState } from "./chat.ts";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
 import { homeAlive, isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
-import { focusPlans, PlansPane, type BuildChoice } from "./PlansPane.tsx";
+import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type PlansChoice } from "./PlansPane.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
@@ -51,13 +51,11 @@ function OpenProject({ busy, error, onOpen }: OpenProjectProps) {
 }
 
 /** M10b: the worker the WorkerModal shows: a planner by its thread (a session id), or a Build. */
-type ModalWorker = { kind: "planner"; thread: string } | { kind: "build"; build: string };
+type ModalWorker = { kind: "planner"; thread: string; plan?: string } | { kind: "build"; build: string };
 
 let nextKey = 0;
 // Ids for the notice rows the page adds itself, such as "Session ended".
 let nextNotice = 0;
-// Below this width at window load, the plans pane starts closed (ThreadList spec).
-const WIDE = 1100;
 const EMPTY_STATE: ProjectStateView = { threads: [], plans: [], notes: [], builds: [] };
 
 /** A running tab's state from its agent's: null for ended and error, which the exit event settles. */
@@ -120,7 +118,21 @@ export function App() {
 	const connect = (cli: Cli, on: boolean) => setConnected((all) => (on ? (all.includes(cli) ? all : [...all, cli].sort()) : all.filter((c) => c !== cli)));
 	const [state, setState] = useState<ProjectStateView>(EMPTY_STATE);
 	const [threadsOpen, setThreadsOpen] = useState(true);
-	const [plansOpen, setPlansOpen] = useState(() => window.innerWidth >= WIDE);
+	// M10b: the library shows by the window's width and the user's last show or hide (PlansPane.tsx plansVisible).
+	const [width, setWidth] = useState(() => window.innerWidth);
+	const [plansChoice, setPlansChoice] = useState<PlansChoice>();
+	useEffect(() => {
+		const resized = () => setWidth(window.innerWidth);
+		window.addEventListener("resize", resized);
+		return () => window.removeEventListener("resize", resized);
+	}, []);
+	const plansOpen = plansVisible(width, plansChoice);
+	const plansOverlay = plansOpen && width < PLANS_WIDE;
+	/** Shows or hides the library: the user's choice, made on this side of 1,200 px. A function flips what shows. */
+	const setPlansOpen = (shown: boolean | ((open: boolean) => boolean)) => setPlansChoice((choice) => {
+		const now = window.innerWidth;
+		return { shown: typeof shown === "function" ? shown(plansVisible(now, choice)) : shown, wide: now >= PLANS_WIDE };
+	});
 	// M10a: the bare composer starts on the project's conversation default, or the first signed-in agent.
 	const choice: AgentChoice = pick ?? state.defaults?.home ?? { cli: connected[0] ?? "claude" };
 	const current = useRef({ project, opening, sessions, activeKey, state, chats, draft, choice, modal });
@@ -1056,7 +1068,8 @@ export function App() {
 				onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}
 				build={build} onStopBuild={(key) => void closeSession(key)} onReview={(id) => openWorker({ kind: "build", build: id }, "review")}
 				login={logins[session.cli]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
-				{...(build ? planActions(build) : {})} {...(homeWork && session.key === host?.key ? { work: homeWork } : {})} />
+				{...(build ? planActions(build) : {})} {...(homeWork && session.key === host?.key ? { work: homeWork } : {})}
+				{...(session.mode === "home" ? { plansShown: plansOpen, onTogglePlans: () => setPlansOpen((open) => !open) } : {})} />
 		);
 	};
 
@@ -1087,7 +1100,7 @@ export function App() {
 			const running = session !== undefined && (isRunning(session.status) || session.status === "starting");
 			const plan = latestPlan(state.plans, thread);
 			const panel = tab === "plan" ? (
-				<PlannerPlan plans={state.plans} thread={thread} builds={state.builds} threadName={(id) => planThreadName(state.threads.find((t) => t.id === id))}
+				<PlannerPlan key={worker.plan ?? thread} initial={worker.plan} plans={state.plans} thread={thread} builds={state.builds} threadName={(id) => planThreadName(state.threads.find((t) => t.id === id))}
 					onClear={async (id) => {
 						const result = await window.lokkit.clearPlan(id);
 						return result.ok ? undefined : result.error;
@@ -1146,7 +1159,7 @@ export function App() {
 	}
 
 	return (
-		<div className="app" data-threads={threadsOpen || undefined} data-plans={plansOpen || undefined}>
+		<div className="app" data-threads={threadsOpen || undefined} data-plans={(plansOpen && !plansOverlay) || undefined}>
 			{threadsOpen && (
 				<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey} onNew={newConversation}
 					onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)} />
@@ -1157,6 +1170,7 @@ export function App() {
 				{!activeRow && (
 					<StartConversation choice={choice} models={state.models} connected={connected} busy={start.busy} error={start.error}
 						draft={draft} onDraft={setDraft} onChoice={setPick} onSend={(text) => void startConversation(text)} textareaRef={startField}
+						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
 						{...(start.signIn ? { signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)} /> } : {})} />
 				)}
 				<p className="visually-hidden" role="status">{said}</p>
@@ -1170,6 +1184,7 @@ export function App() {
 				{past && !review && (
 					<PastThreadPanel key={past.id} thread={past} label={past.mode === "home" ? conversationName(past) : threadLabel(past)} busy={resuming[past.id]?.busy ?? false}
 						log={pastLog} {...(homeWork && past.mode === "home" ? { work: homeWork } : {})}
+						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
 						error={resuming[past.id]?.error} onResume={(id) => void resumeThread(id)}
 						build={activeBuild} onReview={(id) => void loadReview(id)} onDiscard={() => activeBuild && void discardBuild(activeBuild)}
 						{...(activeBuild ? planActions(activeBuild) : {})} />
@@ -1187,21 +1202,15 @@ export function App() {
 			<DefaultsDialog open={defaultsOpen} defaults={state.defaults ?? {}} lists={state.models ?? {}} connected={connected} onSave={saveDefaults} onClose={() => setDefaultsOpen(false)} />
 			<McpServersDialog open={mcp.open} servers={mcp.servers} allowed={mcp.allowed} error={mcp.error} onSave={saveMcpAllowlist} onClose={() => setMcp({ open: false, allowed: [] })} />
 			{plansOpen && (
-				<PlansPane state={state} activeThreadId={activeThreadId} onApprove={(planId, choice) => void approveBuild(planId, choice)} busy={approving} error={approveError?.text} connected={connected}
-					onApproveRevision={(buildId, planId) => {
-						const build = state.builds.find((b) => b.id === buildId);
-						if (build) void approveRevision(build, planId);
+				// M10b: the read-only library. A plan opens its planner's Plan tab; "Open its Build" opens the Build; no Approve here.
+				<PlansPane state={state} show={showPlan} overlay={plansOverlay} onClose={() => setPlansOpen(false)}
+					onOpenPlan={(planId) => {
+						const plan = state.plans.find((p) => p.id === planId);
+						if (plan) openWorker({ kind: "planner", thread: plan.thread, plan: plan.id }, "plan");
 					}}
-					onInitDocs={() => void initDocs()} docsBusy={docs.busy} docsError={docs.error} docsNotice={docs.notice} show={showPlan}
-					docsWaiting={checkoutWait(state.checkout, { docs: true })} onCancelSetup={() => void window.lokkit.cancelDocsWait()}
-					onClear={async (id) => {
-						const result = await window.lokkit.clearPlan(id);
-						return result.ok ? undefined : result.error;
-					}}
-					onRestore={async (id) => {
-						const result = await window.lokkit.restorePlan(id);
-						return result.ok ? undefined : result.error;
-					}} />
+					onOpenBuild={(buildId) => openWorker({ kind: "build", build: buildId })}
+					onInitDocs={() => void initDocs()} docsBusy={docs.busy} docsError={docs.error} docsNotice={docs.notice}
+					docsWaiting={checkoutWait(state.checkout, { docs: true })} onCancelSetup={() => void window.lokkit.cancelDocsWait()} />
 			)}
 		</div>
 	);

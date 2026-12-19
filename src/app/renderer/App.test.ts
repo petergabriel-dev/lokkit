@@ -123,13 +123,14 @@ test("the panel header shows the CLI and mode in full: only the limits shorten, 
 
 test("the cap: Approve Build is disabled while capped, described by the reason, which shows only when capped", () => {
 	const pane = read("./PlansPane.tsx");
-	assert.ok(pane.includes("approveError={error} buildCap={state.buildCap}\n"), "the reason comes from main's state; the window never counts");
+	// M10b: Approve Build is in the planner's WorkerModal Plan tab, not the library.
+	assert.ok(app.includes("approving={approving} approveError={approveError?.text} buildCap={state.buildCap}"), "the reason comes from main's state; the window never counts");
 	// M9b: in ApproveBuild, whose id is its own (useId), so the Plans pane's and Home's cards never share one.
 	assert.ok(pane.includes("const off = approving !== undefined || buildCap !== undefined;"));
 	assert.ok(pane.includes("disabled={off || plan.taskCount === 0 || cli === undefined}"), "disabled while capped, natively");
 	assert.ok(pane.includes("aria-describedby={capped ? `${ids}-cap` : undefined}"), "the reason is the button's description");
 	assert.ok(pane.includes("{capped && <p id={`${ids}-cap`} className=\"muted plan-cap\">{buildCap}</p>}"), "visible text, rendered only when capped");
-	assert.ok(pane.includes('const approvable = plan.status === "draft" && !revisionFor && onApprove !== undefined;'), "only where Approve Build shows");
+	assert.ok(pane.includes('const approvable = !readOnly && plan.status === "draft" && !revisionFor && onApprove !== undefined;'), "only where Approve Build shows, never in the library");
 	assert.match(rule(".plan-cap"), /font-size: var\(--text-sm\);/);
 });
 
@@ -324,7 +325,7 @@ test("M8b T8: beside Approve Build, Build model and Build effort selects from th
 	// The choice goes with the approval, and App passes it on.
 	const pane = read("./PlansPane.tsx");
 	assert.ok(pane.includes("onClick={() => onApprove(plan.id, send)}"));
-	assert.ok(pane.includes("agent={plan.buildRequest?.cli ?? state.threads.find((t) => t.id === plan.thread)?.cli} models={state.models}"));
+	assert.ok(app.includes("agent={plan?.buildRequest?.cli ?? record?.cli} models={state.models} connected={connected} />"), "M10b: in the WorkerModal's Plan tab");
 	assert.ok(app.includes("const result = await window.lokkit.approveBuild(planId, choice);"));
 	assert.match(rule(".plan-choice"), /flex-wrap: wrap;/);
 });
@@ -370,8 +371,9 @@ test("M9b T6: ApproveBuild's Agent select: signed-in agents plus the requested o
 	assert.match(detail, /Approve Build<\/button><button type="button" class="button button-small" aria-busy="false">Clear<\/button><\/p>/);
 	assert.match(detail, /<option value="claude">Claude Code<\/option>/);
 	const pane = read("./PlansPane.tsx");
-	assert.ok(pane.includes("models={state.models} connected={connected} />"));
-	assert.ok(app.includes("onApprove={(planId, choice) => void approveBuild(planId, choice)} busy={approving} error={approveError?.text} connected={connected}"));
+	// M10b: the WorkerModal's Plan tab approves; the library never does.
+	assert.ok(app.includes("onApprove={(planId, choice) => void approveBuild(planId, choice, false)}"));
+	assert.doesNotMatch(pane.slice(pane.indexOf("export function PlansPane("), pane.indexOf("/** The agent, model and effort a Build is approved with")), /ApproveBuild|onApprove/);
 	assert.ok(!/style=/.test(pane), "no style attribute");
 });
 
@@ -943,7 +945,7 @@ test("M10a T15: a waiting docs setup shows the same block with Cancel setup", as
 	assert.equal(checkoutWait({ ...checkout, docs: undefined }, { docs: true }), undefined);
 	assert.deepEqual(checkoutWait({ holder: { lokkit: "merge" }, waiting: [], merges: [], docs: true }, { docs: true })?.line, "Lokkit is merging a Build. This setup starts when it ends; nothing has changed yet.");
 	const state = { ...EMPTY_PROJECT_STATE, docsMissing: true, checkout };
-	const html = render(PlansPane, { state, onClear: async () => undefined, onRestore: async () => undefined, onApprove: noop, onInitDocs: noop, docsBusy: true, docsWaiting, onCancelSetup: noop });
+	const html = render(PlansPane, { state, onOpenPlan: noop, onOpenBuild: noop, onInitDocs: noop, docsBusy: true, docsWaiting, onCancelSetup: noop });
 	assert.match(html, /<p class="checkout-wait-title">Docs setup waits for the checkout<\/p><p class="checkout-wait-line">Importer is editing\. This setup starts when the checkout is free; nothing has changed yet\.<\/p><button type="button" class="button button-small">Cancel setup<\/button>/);
 	assert.doesNotMatch(html, /Setting up…/);
 	assert.ok(app.includes("docsWaiting={checkoutWait(state.checkout, { docs: true })} onCancelSetup={() => void window.lokkit.cancelDocsWait()}"));
@@ -984,4 +986,71 @@ test("M10a T16: a return gathers and asks only the selected conversation, when i
 	// The rows host is the selected live conversation; each keeps its own placement by its id.
 	assert.ok(app.includes('const host = sessions.find((s) => s.key === activeKey && s.mode === "home" && s.id !== null);'));
 	assert.ok(app.includes("const prev = all[conversation] ?? { placement: NO_WORK };"));
+});
+
+// ── M10b T12: the library ──
+
+test("M10b T12: plansVisible: shown at 1,200 px and wider with no choice, hidden below; a choice wins until the window crosses 1,200 px", async () => {
+	const { plansVisible, PLANS_WIDE } = await import("./PlansPane.tsx");
+	assert.equal(PLANS_WIDE, 1200);
+	const table: [number, Parameters<typeof plansVisible>[1], boolean][] = [
+		[1680, undefined, true], [1200, undefined, true], [1199, undefined, false], [900, undefined, false],
+		[1680, { shown: false, wide: true }, false], [1200, { shown: false, wide: true }, false], [1100, { shown: false, wide: true }, false],
+		[900, { shown: true, wide: false }, true], [1199, { shown: true, wide: false }, true], [1300, { shown: true, wide: false }, true],
+		[1300, { shown: false, wide: false }, true],
+	];
+	for (const [width, choice, shown] of table) assert.equal(plansVisible(width, choice), shown, `${width} ${JSON.stringify(choice)}`);
+	// App: the overlay below 1,200 px, no grid column for it, and the toggle in the header, the menu and ⇧F6.
+	assert.ok(app.includes("const plansOverlay = plansOpen && width < PLANS_WIDE;"));
+	assert.ok(app.includes("data-plans={(plansOpen && !plansOverlay) || undefined}"));
+	assert.ok(app.includes('window.addEventListener("resize", resized);'));
+	assert.match(rule(".pane[data-overlay]"), /position: fixed;[\s\S]*width: var\(--size-pane\);/);
+	assert.doesNotMatch(rule(".pane[data-overlay]"), /--color-scrim|#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i);
+});
+
+test("M10b T12: the library: Plans and notes; each plan reads <state> · <conversation> with Open its Build; no Approve, Clear, Restore or revision; all notes with their conversation; cleared plans apart", async () => {
+	const { render } = await import("./render.ts");
+	const { PlansPane } = await import("./PlansPane.tsx");
+	const { EMPTY_PROJECT_STATE } = await import("../main/policy.ts");
+	const noop = () => {};
+	const at = "2026-12-19T00:00:00.000Z";
+	const plan = (id: string, extra: object = {}) => ({ id, thread: "plan-t", title: `Plan <${id}>`, status: "draft" as const, sha256: "a".repeat(64), bytes: 1, taskCount: 3, createdAt: at, ...extra });
+	const state = {
+		...EMPTY_PROJECT_STATE,
+		threads: [{ id: "conv", cli: "codex" as const, mode: "home" as const, title: "Header work", createdAt: at, lastActiveAt: at }, { id: "plan-t", cli: "codex" as const, mode: "plan" as const, startedBy: "conv", createdAt: at, lastActiveAt: at }],
+		plans: [plan("p-draft", { buildRequest: { cli: "codex", at } }), plan("p-built", { status: "active" }), plan("p-gone", { status: "cleared" })],
+		builds: [{ id: "b1", plan: "p-built", thread: "bt", cli: "codex" as const, status: "active" as const, baseBranch: "main", branch: "b", done: 1, total: 3, ticks: [], ready: false, live: true, conversation: "conv" }],
+		notes: [{ id: "n1", thread: "plan-t", type: "decision" as const, text: "Cap at <3>", createdAt: at }],
+	};
+	const html = render(PlansPane, { state: state as never, onOpenPlan: noop, onOpenBuild: noop });
+	assert.match(html, /^<aside class="pane" aria-label="Plans and notes"><h2 class="pane-title">Plans and notes<\/h2><div class="pane-tabs" role="tablist"/);
+	assert.match(html, /<span class="pane-row-title">Plan &lt;p-draft&gt;<\/span><span class="pane-row-meta">Build requested · Codex · Header work<\/span>/);
+	assert.match(html, /<span class="pane-row-meta">Building · 1\/3 · Header work<\/span><\/button><button type="button" class="pane-link pane-build">Open its Build<\/button>/);
+	assert.doesNotMatch(html, /p-gone|Approve|Clear|Restore|revision/);
+	assert.match(html, /aria-pressed="false">Show cleared \(1\)<\/button>/);
+	assert.match(render(PlansPane, { state: { ...EMPTY_PROJECT_STATE }, onOpenPlan: noop, onOpenBuild: noop }), /No plans yet\./);
+	const overlay = render(PlansPane, { state: state as never, onOpenPlan: noop, onOpenBuild: noop, overlay: true, onClose: noop });
+	assert.match(overlay, /^<aside class="pane" data-overlay="true" aria-label="Plans and notes">/);
+	// Notes: every note, grouped, with its conversation (the static render opens on Plans, so check the group directly).
+	const { NoteGroups } = await import("./PlansPane.tsx");
+	assert.match(render(NoteGroups, { notes: state.notes, conversationOf: () => "Header work" }), /<span class="note-text">Cap at &lt;3&gt;<\/span><span class="muted note-time">[^<]* · Header work<\/span>/);
+	const pane = read("./PlansPane.tsx");
+	assert.ok(pane.includes('if (id !== undefined && threads.get(state.plans.find((p) => p.id === id)?.thread ?? "")?.mode === "plan") return onOpenPlan(id);'), "a planner's plan opens its WorkerModal");
+	assert.ok(pane.includes("onClear={noop} onRestore={noop} readOnly />"), "a plan without a planner reads in place, read-only");
+	assert.ok(app.includes('if (plan) openWorker({ kind: "planner", thread: plan.thread, plan: plan.id }, "plan");'));
+	assert.ok(app.includes('onOpenBuild={(buildId) => openWorker({ kind: "build", build: buildId })}'));
+});
+
+test("M10b T12: the header toggle, the View menu's Show or Hide Plans and Notes (⌥⌘2), and ⇧F6 showing then focusing", async () => {
+	const { render } = await import("./render.ts");
+	const { PlansToggle } = await import("./SessionPanel.tsx");
+	assert.equal(render(PlansToggle, { shown: true, onToggle: () => {} }), '<button type="button" class="panel-toggle" aria-pressed="true">Hide plans and notes</button>');
+	assert.equal(render(PlansToggle, { shown: false, onToggle: () => {} }), '<button type="button" class="panel-toggle" aria-pressed="false">Show plans and notes</button>');
+	const main = read("../main/main.ts");
+	assert.ok(main.includes('{ label: "Show or Hide Plans and Notes", accelerator: "Alt+CmdOrCtrl+2", click: toFocused({ type: "toggle-plans" }) }'));
+	assert.ok(!main.includes("Toggle Plans & Notes"));
+	assert.ok(app.includes("function showPlans() {\n\t\tsetPlansOpen(true);\n\t\trequestAnimationFrame(focusPlans);"));
+	assert.equal((app.match(/plansShown=\{plansOpen\} onTogglePlans=\{\(\) => setPlansOpen\(\(open\) => !open\)\}/g) ?? []).length, 2, "the past conversation and the bare composer");
+	assert.ok(app.includes('{...(session.mode === "home" ? { plansShown: plansOpen, onTogglePlans: () => setPlansOpen((open) => !open) } : {})}'));
+	assert.match(rule(".panel-toggle:focus-visible"), /outline: 2px solid var\(--color-focus\);/);
 });

@@ -276,7 +276,7 @@ function setAppMenu(): void {
 			label: "View",
 			submenu: [
 				{ label: "Toggle Threads", accelerator: "Alt+CmdOrCtrl+1", click: toFocused({ type: "toggle-threads" }) },
-				{ label: "Toggle Plans & Notes", accelerator: "Alt+CmdOrCtrl+2", click: toFocused({ type: "toggle-plans" }) },
+				{ label: "Show or Hide Plans and Notes", accelerator: "Alt+CmdOrCtrl+2", click: toFocused({ type: "toggle-plans" }) },
 				{ type: "separator" },
 				{ label: "Focus Threads", accelerator: "F6", click: toFocused({ type: "focus-threads" }) },
 				{ label: "Focus Plans", accelerator: "Shift+F6", click: toFocused({ type: "focus-plans" }) },

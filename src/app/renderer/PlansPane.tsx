@@ -2,36 +2,22 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import type { BuildView, Cli, DiffResult, ModelOption, PlanResult, ProjectStateView } from "../main/policy.ts";
 import type { SectionDiff } from "../main/plans.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
-import { CLI_LABELS, planStatus, planThreadName, when } from "./labels.ts";
+import { CLI_LABELS, conversationName, planStatus, planThreadName, when } from "./labels.ts";
 import { CheckoutWaitBlock } from "./BuildReview.tsx";
 import { SessionPicker } from "./SessionPanel.tsx";
 import { revisionOf } from "./work.ts";
 
 interface Props {
 	state: ProjectStateView;
-	/** The project's Builds; `state.builds` when left out. */
-	builds?: BuildView[];
-	/** The selected thread's saved id, for the notes of "This thread". */
-	activeThreadId?: string;
-	/** Each resolves with the refusal's message, or undefined when done. */
-	onClear(id: string): Promise<string | undefined>;
-	onRestore(id: string): Promise<string | undefined>;
-	/**
-	 * Asks to build a draft, by the agent chosen beside it (M9b), on a model and effort from that agent's
-	 * saved list or its default (M8b). It only sends the request: the main process checks the choice and
-	 * confirms with the user (invariants 1 and 10).
-	 */
-	onApprove?(planId: string, choice: BuildChoice): void;
-	/** The agents signed in, for the Agent select beside Approve Build (M9b). */
-	connected?: readonly Cli[];
-	/** Asks to switch a Build to its planner's revision. The main process confirms with the user (invariant 1). */
-	onApproveRevision?(buildId: string, planId: string): void;
+	/** M10b: opens the plan's planner in the WorkerModal, on Plan. Called only for a plan whose thread is a planner's. */
+	onOpenPlan(planId: string): void;
+	/** M10b: opens the plan's Build in the WorkerModal. */
+	onOpenBuild(buildId: string): void;
+	/** M10b: below 1,200 px it overlays the conversation's right side; Esc closes it and returns focus. */
+	overlay?: boolean;
+	onClose?(): void;
 	/** Asks to set up the project's engineering docs. The main process confirms with the user. */
 	onInitDocs?(): void;
-	/** The plan whose Build is starting, or the revision being approved. */
-	busy?: string;
-	/** Why the last approval was refused. */
-	error?: string;
 	/** Docs setup is waiting for the user's confirmation, or running. */
 	docsBusy?: boolean;
 	/** Why docs setup was refused, or what it couldn't do. */
@@ -42,8 +28,23 @@ interface Props {
 	docsWaiting?: { name: string; line: string };
 	/** M10a: Cancel setup: the window sends checkout:cancel-wait for the docs setup. */
 	onCancelSetup?(): void;
-	/** Opens this plan's detail when it changes: Read revision. `at` makes the same plan open again. */
+	/** Opens this plan when it changes. `at` makes the same plan open again. */
 	show?: { plan: string; at: number };
+}
+
+/** M10b: the width at and above which the library is a column, and below which it's hidden until opened. */
+export const PLANS_WIDE = 1200;
+
+/** M10b: the user's last show or hide, with the side of 1,200 px it was made on. */
+export type PlansChoice = { shown: boolean; wide: boolean } | undefined;
+
+/**
+ * M10b: whether the library shows. With no choice: shown at 1,200 px and wider, hidden below. A choice wins at any
+ * width until the window crosses 1,200 px again.
+ */
+export function plansVisible(width: number, choice: PlansChoice): boolean {
+	const wide = width >= PLANS_WIDE;
+	return choice !== undefined && choice.wide === wide ? choice.shown : wide;
 }
 
 type Tab = "plans" | "notes";
@@ -72,39 +73,35 @@ export function focusPlans(): void {
 	document.querySelector<HTMLElement>('.pane-tab[aria-selected="true"]')?.focus();
 }
 
+// M10b: a read-only library of every plan and note in the project; it follows no selection. Every action on a plan
+// lives in its planner's WorkerModal or on its Build's row: no Approve, Clear, Restore or revision here.
 // Agent text (titles, plan bodies, notes) is rendered only as React text: never markup, never a link (invariant 10).
-export function PlansPane({ state, builds = state.builds, activeThreadId, onClear, onRestore, onApprove, onApproveRevision, onInitDocs, busy, error, docsBusy, docsError, docsNotice, docsWaiting, onCancelSetup, show, connected = [] }: Props) {
+export function PlansPane({ state, onOpenPlan, onOpenBuild, overlay = false, onClose, onInitDocs, docsBusy, docsError, docsNotice, docsWaiting, onCancelSetup, show }: Props) {
 	const [tab, setTab] = useState<Tab>("plans");
+	// A plan with no planner (an old or adopted thread) opens read-only here, as before.
 	const [planId, setPlanId] = useState<string>();
 	const tabs = useRef<HTMLDivElement>(null);
 	const scroller = useRef<HTMLDivElement>(null);
+	const opener = useRef<Element | null>(null);
+	useEffect(() => {
+		if (overlay) opener.current = document.activeElement;
+	}, [overlay]);
 
-	const threadName = (id: string): string => {
-		return planThreadName(state.threads.find((t) => t.id === id));
+	const threads = new Map(state.threads.map((t) => [t.id, t]));
+	const threadName = (id: string): string => planThreadName(threads.get(id));
+	/** A plan's or note's conversation: its planner's, or its own when it carries one. */
+	const conversationOf = (thread: string | undefined, own?: string): string | undefined => {
+		const id = own ?? (thread === undefined ? undefined : threads.get(thread)?.startedBy);
+		const record = id === undefined ? undefined : threads.get(id);
+		return record ? conversationName(record) : undefined;
 	};
 
-	// Where focus goes after the user opens or closes a plan (F8, F9). Switching tabs sets nothing,
-	// so focus stays on the tab; a detail that closes on its own (re-link) moves no focus either.
-	const focusAfter = useRef<string | undefined>(undefined);
-
 	const openPlan = (id: string | undefined) => {
-		focusAfter.current = id === undefined ? (planId ?? "") : BACK;
+		if (id !== undefined && threads.get(state.plans.find((p) => p.id === id)?.thread ?? "")?.mode === "plan") return onOpenPlan(id);
 		setPlanId(id);
 		scroller.current?.scrollTo({ top: 0 });
 	};
 
-	useEffect(() => {
-		const target = focusAfter.current;
-		if (target === undefined) return;
-		focusAfter.current = undefined;
-		const body = scroller.current;
-		const element = target === BACK
-			? body?.querySelector<HTMLElement>("[data-back]")
-			: body?.querySelector<HTMLElement>(`[data-plan-id="${CSS.escape(target)}"]`) ?? body?.querySelector<HTMLElement>("button");
-		element?.focus();
-	}, [planId]);
-
-	// Read revision: the user asked for this plan, so its detail opens and takes focus.
 	useEffect(() => {
 		if (!show) return;
 		setTab("plans");
@@ -112,7 +109,7 @@ export function PlansPane({ state, builds = state.builds, activeThreadId, onClea
 		// openPlan is recreated each render; only a new request opens a plan.
 	}, [show?.plan, show?.at]);
 
-	// A plan that's no longer in the state (after a re-link, say) closes its detail.
+	// A plan that's no longer in the state closes its detail.
 	const plan = state.plans.find((p) => p.id === planId);
 	useEffect(() => {
 		if (planId !== undefined && !plan) setPlanId(undefined);
@@ -126,9 +123,17 @@ export function PlansPane({ state, builds = state.builds, activeThreadId, onClea
 		setTab(TABS[next]!.id);
 		tabs.current?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
 	};
+	const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+		if (!overlay || event.key !== "Escape" || !onClose) return;
+		event.preventDefault();
+		onClose();
+		(opener.current as HTMLElement | null)?.focus?.();
+	};
+	const noop = async () => undefined;
 
 	return (
-		<aside className="pane" aria-label="Plans and notes">
+		<aside className="pane" data-overlay={overlay || undefined} aria-label="Plans and notes" onKeyDown={onKeyDown}>
+			<h2 className="pane-title">Plans and notes</h2>
 			<div className="pane-tabs" role="tablist" aria-label="Plans and notes" ref={tabs} onKeyDown={onTabKey}>
 				{TABS.map((t) => (
 					<button key={t.id} type="button" role="tab" id={`pane-tab-${t.id}`} className="pane-tab" aria-selected={tab === t.id}
@@ -140,9 +145,7 @@ export function PlansPane({ state, builds = state.builds, activeThreadId, onClea
 			<div className="pane-body" ref={scroller} role="tabpanel" id={`pane-panel-${tab}`} aria-labelledby={`pane-tab-${tab}`}>
 				{state.error && <p className="error pane-message" role="alert">{state.error}</p>}
 				{tab === "plans" && (plan
-					? <PlanDetail key={plan.id} plan={plan} plans={state.plans} builds={builds} threadName={threadName} onOpen={openPlan} onClear={onClear} onRestore={onRestore}
-						onApprove={onApprove} onApproveRevision={onApproveRevision} approving={busy} approveError={error} buildCap={state.buildCap}
-						agent={plan.buildRequest?.cli ?? state.threads.find((t) => t.id === plan.thread)?.cli} models={state.models} connected={connected} />
+					? <PlanDetail key={plan.id} plan={plan} plans={state.plans} builds={state.builds} threadName={threadName} onOpen={openPlan} onClear={noop} onRestore={noop} readOnly />
 					: (
 						<>
 							{state.docsMissing && (
@@ -159,48 +162,67 @@ export function PlansPane({ state, builds = state.builds, activeThreadId, onClea
 							)}
 							{docsError && <p className="error pane-message" role="alert">{docsError}</p>}
 							<p className="muted pane-message pane-notice" aria-live="polite">{docsNotice}</p>
-							<PlanList plans={state.plans} builds={builds} threadName={threadName} onOpen={openPlan} />
+							<PlanList plans={state.plans} builds={state.builds} conversationOf={conversationOf} onOpen={openPlan} onOpenBuild={onOpenBuild} />
 						</>
 					))}
-				{tab === "notes" && <NoteList notes={state.notes} activeThreadId={activeThreadId} />}
+				{tab === "notes" && (state.notes.length
+					? <NoteGroups notes={state.notes} conversationOf={(n) => conversationOf(n.thread)} />
+					: <p className="muted pane-message">No notes yet.</p>)}
 			</div>
 		</aside>
 	);
 }
 
 interface ListProps {
-	plans: PlanRecord[];
+	plans: ProjectStateView["plans"];
 	builds: BuildView[];
-	threadName(id: string): string;
+	conversationOf(thread: string | undefined, own?: string): string | undefined;
 	onOpen(id: string): void;
+	onOpenBuild(buildId: string): void;
 }
 
-function PlanList({ plans, builds, threadName, onOpen }: ListProps) {
+/** M10b: each plan's title, then "<state> · <conversation>", and "Open its Build" when it has one; cleared plans apart. */
+function PlanList({ plans, builds, conversationOf, onOpen, onOpenBuild }: ListProps) {
 	const [showCleared, setShowCleared] = useState(false);
-	const cleared = plans.filter((p) => p.status === "cleared").length;
-	const shown = plans.filter((p) => showCleared || p.status !== "cleared")
-		.sort((a, b) => ORDER[a.status] - ORDER[b.status] || b.createdAt.localeCompare(a.createdAt));
+	const cleared = plans.filter((p) => p.status === "cleared").sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+	const shown = plans.filter((p) => p.status !== "cleared").sort((a, b) => ORDER[a.status] - ORDER[b.status] || b.createdAt.localeCompare(a.createdAt));
+	const meta = (p: ListProps["plans"][number]) => [planStatus(p, buildOf(builds, p), revisionOf(builds, p) !== undefined), conversationOf(p.thread, p.conversation)].filter(Boolean).join(" · ");
 	return (
 		<>
-			{plans.length === 0 && <p className="muted pane-message">No plans yet. In Plan, ask the agent to save the plan.</p>}
+			{shown.length === 0 && <p className="muted pane-message">No plans yet.</p>}
 			{shown.length > 0 && (
 				<ul className="pane-list">
-					{shown.map((p) => (
-						<li key={p.id}>
-							<button type="button" className="pane-row" data-plan-id={p.id} onClick={() => onOpen(p.id)}>
-								<span className="pane-row-title">{p.title}</span>
-								<span className="pane-row-meta">
-									<PlanStatus plan={p} builds={builds} /> · saved {when(p.createdAt)} · {threadName(p.thread)} · {buildOf(builds, p)?.done ?? 0}/{p.taskCount} tasks
-								</span>
-							</button>
-						</li>
-					))}
+					{shown.map((p) => {
+						const build = buildOf(builds, p);
+						return (
+							<li key={p.id}>
+								<button type="button" className="pane-row" data-plan-id={p.id} onClick={() => onOpen(p.id)}>
+									<span className="pane-row-title">{p.title}</span>
+									<span className="pane-row-meta">{meta(p)}</span>
+								</button>
+								{build && <button type="button" className="pane-link pane-build" onClick={() => onOpenBuild(build.id)}>Open its Build</button>}
+							</li>
+						);
+					})}
 				</ul>
 			)}
-			{cleared > 0 && (
-				<button type="button" className="pane-link" aria-pressed={showCleared} onClick={() => setShowCleared((v) => !v)}>
-					{showCleared ? `Hide cleared (${cleared})` : `Show cleared (${cleared})`}
-				</button>
+			{cleared.length > 0 && (
+				<>
+					<button type="button" className="pane-link" aria-pressed={showCleared} onClick={() => setShowCleared((v) => !v)}>
+						{showCleared ? `Hide cleared (${cleared.length})` : `Show cleared (${cleared.length})`}
+					</button>
+					{showCleared && (
+						<ul className="pane-list pane-cleared" aria-label="Cleared plans">
+							{cleared.map((p) => (
+								<li key={p.id} className="pane-cleared-row">
+									<span className="pane-row-title">{p.title}</span>
+									<span className="pane-row-meta">{meta(p)}</span>
+									<button type="button" className="pane-link" onClick={() => onOpen(p.id)}>Open</button>
+								</li>
+							))}
+						</ul>
+					)}
+				</>
 			)}
 		</>
 	);
@@ -337,14 +359,16 @@ export interface PlanDetailProps {
 	buildCap?: string;
 	/** M10b: in the WorkerModal's Plan tab: no "← Plans", and Clear reads "Clear draft". */
 	inModal?: boolean;
+	/** M10b: in the library: no action at all (no Approve, Clear, Restore or revision). */
+	readOnly?: boolean;
 }
 
-export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, onRestore, onApprove, onApproveRevision, approving, approveError, buildCap, agent, models, connected = [], inModal = false }: PlanDetailProps) {
+export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, onRestore, onApprove, onApproveRevision, approving, approveError, buildCap, agent, models, connected = [], inModal = false, readOnly = false }: PlanDetailProps) {
 	const build = buildOf(builds, plan);
 	// A draft the planner saved as a Build's revision: approving it switches that Build, not starts one.
 	const revisionFor = revisionOf(builds, plan);
 	// Approve Build, with its agent, model and effort (M9b): on a draft that isn't a revision.
-	const approvable = plan.status === "draft" && !revisionFor && onApprove !== undefined;
+	const approvable = !readOnly && plan.status === "draft" && !revisionFor && onApprove !== undefined;
 	const [body, setBody] = useState<PlanResult>();
 	const [diff, setDiff] = useState<DiffResult>();
 	// A revision opens with its changes shown: they are what the user approves.
@@ -404,7 +428,7 @@ export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, o
 					{plan.replacedBy && <button type="button" className="pane-link" onClick={() => onOpen(plan.replacedBy)}>Replaced by {title(plan.replacedBy)}</button>}
 				</p>
 			)}
-			{approvable ? (
+			{readOnly ? null : approvable ? (
 				<ApproveBuild plan={plan} agent={agent} models={models} connected={connected} approving={approving} error={approveError} buildCap={buildCap} onApprove={onApprove!}>
 					{clear}
 				</ApproveBuild>
@@ -495,27 +519,8 @@ function Changes({ diff }: { diff: DiffResult | undefined }) {
 	);
 }
 
-function NoteList({ notes, activeThreadId }: { notes: NoteRecord[]; activeThreadId?: string }) {
-	const [scope, setScope] = useState<"thread" | "all">("thread");
-	const effective = activeThreadId === undefined ? "all" : scope;
-	const shown = effective === "all" ? notes : notes.filter((n) => n.thread === activeThreadId);
-	return (
-		<>
-			<label className="pane-scope">
-				<span className="muted">Show</span>
-				<select value={effective} onChange={(event) => setScope(event.target.value as "thread" | "all")}>
-					<option value="thread" disabled={activeThreadId === undefined}>This thread</option>
-					<option value="all">All threads</option>
-				</select>
-			</label>
-			{shown.length === 0 && <p className="muted pane-message">No notes yet.</p>}
-			<NoteGroups notes={shown} />
-		</>
-	);
-}
-
 /** M10b: notes grouped by type, as the library shows them; the WorkerModal's Notes tab uses it too. */
-export function NoteGroups({ notes }: { notes: readonly NoteRecord[] }) {
+export function NoteGroups({ notes, conversationOf }: { notes: readonly NoteRecord[]; conversationOf?(note: NoteRecord): string | undefined }) {
 	return (
 		<>
 			{NOTE_TYPES.map((type) => {
@@ -528,7 +533,7 @@ export function NoteGroups({ notes }: { notes: readonly NoteRecord[] }) {
 							{group.map((n) => (
 								<li key={n.id}>
 									<span className="note-text">{n.text}</span>
-									<span className="muted note-time">{when(n.createdAt)}</span>
+									<span className="muted note-time">{[when(n.createdAt), conversationOf?.(n)].filter(Boolean).join(" · ")}</span>
 								</li>
 							))}
 						</ul>

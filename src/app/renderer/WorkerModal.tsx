@@ -328,8 +328,9 @@ export const NO_PLAN_YET = "No plan yet. The planner saves one when it's ready."
  * The planner's Plan tab: its latest plan's detail (PlanDetail in the modal: no "← Plans", "Clear draft"), with
  * ApproveBuild while a Build is requested and Restore when cleared; "Based on" and "Replaced by" switch the plan shown.
  */
-export function PlannerPlan({ plans, thread, ...detail }: Omit<PlanDetailProps, "plan" | "plans" | "onOpen" | "inModal"> & { plans: PlanRecord[]; thread: string | undefined }) {
-	const [shown, setShown] = useState<string>();
+export function PlannerPlan({ plans, thread, initial, ...detail }: Omit<PlanDetailProps, "plan" | "plans" | "onOpen" | "inModal"> & { plans: PlanRecord[]; thread: string | undefined; initial?: string | undefined }) {
+	// The plan the library opened, else the latest.
+	const [shown, setShown] = useState<string | undefined>(initial);
 	const plan = plans.find((p) => p.id === shown) ?? latestPlan(plans, thread);
 	if (!plan) return <p className="muted worker-message">{NO_PLAN_YET}</p>;
 	return <div className="worker-body"><PlanDetail key={plan.id} {...detail} plan={plan} plans={plans} onOpen={setShown} inModal /></div>;

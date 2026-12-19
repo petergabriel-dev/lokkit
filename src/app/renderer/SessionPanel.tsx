@@ -17,6 +17,15 @@ export const homeAlive = (session: Pick<SessionView, "mode" | "status">): boolea
 /** M10a: an agent and, optionally, a model and an effort from that agent's list. */
 export type AgentChoice = { cli: Cli; model?: string; effort?: string };
 
+/** M10b: the conversation header's toggle for the library, a native button with its words and aria-pressed. */
+export function PlansToggle({ shown, onToggle }: { shown: boolean; onToggle(): void }) {
+	return (
+		<button type="button" className="panel-toggle" aria-pressed={shown} onClick={onToggle}>
+			{shown ? "Hide plans and notes" : "Show plans and notes"}
+		</button>
+	);
+}
+
 /** M10a: the bare composer's help line. */
 export const START_HELP = "Starts on the project's default. Nothing is created until you send.";
 
@@ -25,13 +34,16 @@ export const START_HELP = "Starts on the project's default. Nothing is created u
  * and a help line. Nothing starts until Send; the window keeps the draft, so a refusal leaves it in the field
  * with the reason under it. `signIn` is today's sign-in panel, shown when the picked agent is signed out.
  */
-export function StartConversation({ choice, models, connected, busy = false, error, draft, onDraft, onChoice, onSend, signIn, textareaRef }: {
+export function StartConversation({ choice, models, connected, busy = false, error, draft, onDraft, onChoice, onSend, signIn, textareaRef, plansShown, onTogglePlans }: {
 	choice: AgentChoice; models: ProjectStateView["models"]; connected: readonly Cli[]; busy?: boolean; error?: string;
 	draft: string; onDraft(text: string): void; onChoice(choice: AgentChoice): void; onSend(text: string): void;
 	signIn?: ReactNode; textareaRef?: Ref<HTMLTextAreaElement>;
+	/** M10b: the library's show/hide toggle. */
+	plansShown?: boolean; onTogglePlans?(): void;
 }) {
 	return (
 		<section className="start-conversation" aria-labelledby="start-conversation-title">
+			{onTogglePlans && <div className="start-conversation-bar"><PlansToggle shown={plansShown ?? false} onToggle={onTogglePlans} /></div>}
 			<h2 className="start-conversation-title" id="start-conversation-title">What are we working on?</h2>
 			<Composer agent="a new conversation" placeholder="Describe the work, or say “plan …”" status={busy ? "starting" : "idle"} busy={busy}
 				error={error} value={draft} onChange={onDraft} onSend={onSend} onStop={() => {}} textareaRef={textareaRef}
@@ -273,6 +285,9 @@ function BuildLines({ build, actions }: { build: PanelBuild; actions: PlanChange
 
 interface Props extends PlanChangeActions {
 	session: SessionView;
+	/** M10b: a conversation's header toggle for the library. */
+	plansShown?: boolean;
+	onTogglePlans?(): void;
 	/** The thread's title or default label: the panel's accessible name. */
 	label: string;
 	active: boolean;
@@ -330,7 +345,7 @@ export function headerName(name: string): string {
 export function SessionPanel({
 	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
 	savedModels, connected, plannerDefault, proposalErrors, onProposal, onDismissProposal,
-	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, ...planActions
+	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, ...planActions
 }: Props) {
 	const composer = useRef<HTMLTextAreaElement>(null);
 	const label = CLI_LABELS[session.cli];
@@ -387,6 +402,7 @@ export function SessionPanel({
 						{status && ` · ${status}`}
 						{conversation && checkout && <> · <span className="panel-checkout">{CHECKOUT_LABELS[checkout]}</span></>}
 					</span>
+					{conversation && onTogglePlans && <PlansToggle shown={plansShown ?? false} onToggle={onTogglePlans} />}
 					{build && onReview && <button type="button" className="button button-small" disabled={starting} onClick={() => onReview(build.id)}>Review</button>}
 					{build && onStopBuild && (
 						// Once the session has ended, the Build is already paused: closing it shows Resume.
@@ -480,19 +496,24 @@ interface PastProps extends PlanChangeActions {
 	log?: readonly ChatEvent[] | null;
 	/** M10b: its workers' live rows, placed in its transcript as in a live conversation. */
 	work?: TranscriptWork;
+	plansShown?: boolean;
+	onTogglePlans?(): void;
 }
 
 /**
  * M10b: an ended conversation in the centre: its header, its saved transcript read-only with its workers' live rows,
  * and a bar at the end: "This conversation has ended." with Resume.
  */
-function PastConversation({ thread, label: name, busy, error, onResume, log, work }: PastProps) {
+function PastConversation({ thread, label: name, busy, error, onResume, log, work, plansShown, onTogglePlans }: PastProps) {
 	const chat = useMemo(() => (log ? chatFrom(log as ChatEvent[]) : undefined), [log]);
 	return (
 		<main className="panel" data-mode="home" aria-label={name}>
 			<div className="panel-header">
 				<span className="panel-what"><span className="panel-who">{name}</span></span>
-				<span className="panel-state"><span className="panel-status" aria-live="polite"> · {busy ? "resuming…" : "ended"}</span></span>
+				<span className="panel-state">
+					<span className="panel-status" aria-live="polite"> · {busy ? "resuming…" : "ended"}</span>
+					{onTogglePlans && <PlansToggle shown={plansShown ?? false} onToggle={onTogglePlans} />}
+				</span>
 			</div>
 			{chat ? (
 				<Transcript rows={chat.rows} hidden={chat.hidden} mode="home" status="ended" onAnswer={() => {}} {...(work ? { work } : {})} />
@@ -515,7 +536,7 @@ function PastConversation({ thread, label: name, busy, error, onResume, log, wor
 /** The centre for a selected thread that isn't running: what it was, and Resume. A paused Build also offers Review and Discard. */
 export function PastThreadPanel(props: PastProps) {
 	if (props.thread.mode === "home") return <PastConversation {...props} />;
-	const { thread, label: name, busy, error, onResume, build, onReview, onDiscard, log: _log, work: _work, ...planActions } = props;
+	const { thread, label: name, busy, error, onResume, build, onReview, onDiscard, log: _log, work: _work, plansShown: _shown, onTogglePlans: _toggle, ...planActions } = props;
 	const counts = [thread.planCount && `${thread.planCount} plan${thread.planCount === 1 ? "" : "s"}`, thread.noteCount && `${thread.noteCount} note${thread.noteCount === 1 ? "" : "s"}`]
 		.filter(Boolean).join(" · ");
 	return (
