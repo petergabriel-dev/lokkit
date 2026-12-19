@@ -105,7 +105,7 @@ An agent's question, answered in the chat. `Transcript` renders it for a `questi
 
 ## ProposalCard (M8c)
 
-An agent's suggestion for the next step (an agent, model or mode), acted on only by the user's click. `Transcript` renders it for a `proposal` row. Frozen in the M8c plan (`m8c-proposal-cards`), task 2 (2026-12-16), for task 8. No token change.
+An agent's suggestion for the next step (PlanHandoff, SwitchAgent or SetModel only; retired actions render as a plain summary), acted on only by the user's click. `Transcript` renders it for a `proposal` row. Frozen in the M8c plan (`m8c-proposal-cards`), task 2 (2026-12-16), for task 8. No token change.
 
 - **File path:** `src/app/renderer/Proposal.tsx` (`ProposalCard`, the library's React components and the `<Renderer>` call), rows in `chat.ts`, `Row` in `Chat.tsx`, rules in `app.css`.
 - **Base component:** new; reuses `.button.button-small` and the layout of `.chat-question`. OpenUI's `<Renderer>` (`@openuidev/react-lang`) draws the card from the agent's OpenUI Lang, using only Lokkit's own components.
@@ -231,3 +231,37 @@ The heading over Home's gathered open work. Written by Lokkit, never by an agent
 - **Accessibility:** an `h3`. The gathered rows keep their `role="group"` labels. The transcript's status region says once per gather, in Lokkit's words: "What now? <n> open." Colour is never the only signal: the heading is text.
 - **Agent text** (invariant 10): none. The heading and the announcement are Lokkit's; the rows under it are WorkRows, unchanged.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## M10a: Composer and picker (2026-12-19)
+
+Bare: “Describe the work, or say “plan …””. Live: “Write to this conversation, or say “plan …””. In a live conversation disable the picker while starting, working or waiting, with a reason. Only idle changes switch agents or set model and effort.
+
+Plain notices: “Busy: <name> is editing. This conversation makes the change when the checkout is free.” / “<name> is waiting for the checkout.” / “The checkout is free.”
+
+- **File path:** `src/app/renderer/SessionPanel.tsx` (`StartConversation`, `AgentPicker`), `src/app/renderer/Chat.tsx` (`Composer`), `src/app/renderer/App.tsx`, `src/app/renderer/app.css`
+- **Base component:** replace `StartHome` with `StartConversation`; reuse `Composer`; new `AgentPicker`, which reuses `SessionPicker` for Model and Effort
+- **Design delta (redesign):** the centre's empty view: a title and two agent buttons → a title, a composer and a help line; open work list under it → removed (open work shows in its own conversation); colour, type, radius and spacing → unchanged (Signal)
+- **Props/types:** `StartConversation { choice: { cli; model?; effort? }; models; connected; busy?: boolean; error?: string; draft: string; onDraft(text); onChoice(choice); onSend(text) }`. `AgentPicker { cli; model?; effort?; models; connected; disabled?: boolean; reason?: string; onChange(choice) }`. `Composer` gains `placeholder?: string`, `picker?: ReactNode`, `value?` and `onChange?` for a kept draft
+- **Variants:** bare (no conversation yet); a live conversation's composer uses the same `Composer` with its picker
+- **States:** default (field empty, Send disabled); hover and active as today's buttons and selects; focus-visible 2 px `--color-focus`; disabled (picker and field while starting); loading ("Starting…" on Send, `aria-busy`); empty (no signed-in agent: the picker lists both, each "(not signed in)", and Send still works and leads to sign-in); error (the refusal under the composer, `role="alert"`, the draft kept)
+- **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-danger-text`, `--font-ui`, `--text-sm`, `--space-1` to `--space-4`, `--radius-1`, `--size-row`, `--size-composer-max`
+- **Layout per breakpoint:** one column, centred in the centre column, as wide as the column up to the transcript's own maximum; title above, the composer with the picker at its lower left and Send at its lower right, the help line below. The same at 900×600, 1200×800, 1280×800 and 1680×1050; below a 480 px centre column the picker wraps above Send
+- **Motion:** none; nothing to reduce
+- **Accessibility:** `section` with `aria-labelledby` its `h2`; the field's label is "Message to a new conversation"; Agent, Model and Effort selects each have an accessible name; Enter sends, Shift+Enter adds a line; ⌘T and "+ New conversation" move focus to the field; the start and its refusal are announced in the window's status region; targets at least 24 × 24 px
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
+
+## M10a: work placement (2026-12-19)
+
+Keep placement separately per conversation. Gather only its own workers on first placement and on a qualifying return. Ask only the selected idle, running conversation, never while a Build is ready for review.
+
+- **File path:** `src/app/renderer/work.ts`, `src/app/renderer/App.tsx`, `src/app/renderer/SessionPanel.tsx`
+- **Base component:** reuse `WorkRow`, `Transcript` and the "What now?" heading unchanged
+- **Design delta (redesign):** unchanged (which rows a transcript holds changes; no visual property does)
+- **Props/types:** `workItems(sessions, chats, state, conversation, previous?)`; no component prop changes
+- **Variants:** as M9b and M9c
+- **States:** default, hover, focus-visible, active, disabled, loading, empty and error are `WorkRow`'s own, unchanged; empty for a conversation with no workers: no rows and no heading
+- **Tokens (by name):** none new; `WorkRow`'s existing tokens
+- **Layout per breakpoint:** unchanged
+- **Motion:** none
+- **Accessibility:** unchanged: a new or moved row is announced once in the transcript's status region; a row keeps its React key wherever it moves
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark

@@ -7,9 +7,7 @@
 ## Surface
 
 - **Kind:** Operate. Lokkit is a tool you work in, not a page you read.
-- **Primary path:** open a project → start or resume a thread → discuss → plan → save (M3) → approve → build → (plan change) → review → merge (M4a, 2026-12-10; the plan change added in M4b, 2026-12-11).
-- **From M9a (2026-12-16):** open a project → Home starts → discuss in Home (Home may make a small change itself) → confirm the handoff on a card or by a typed yes → a Plan conversation starts → save → approve → build → review → merge. Manual sessions stay under File → New Session.
-- **From M9b (2026-12-16):** after the handoff, Home lists each planner and Build as a live row: the user answers a planner's card questions there, approves the requested Build on Home's card (agent, model and effort), and opens the review from the Build's row. Merge stays in the review.
+- **Primary path (M10a, 2026-12-19):** open a project on its conversations → resume the latest past conversation or compose a first message. Nothing starts automatically. Sending creates and names a new conversation. Discuss, claim the checkout for a small edit, or hand off to a planner → save → approve Build → review → merge. Each conversation shows only its own workers.
 - **Impression:** the conversation is the product. The chrome only says which agent is running, in which mode, and with which limits, and shows the threads, plans and notes around it (M7, 2026-12-14; until M7 it read "the terminal is the product").
 
 ## Direction: Signal
@@ -18,7 +16,7 @@
 - **Type:**
   - Chrome: `--font-ui` (the macOS system font). `--text-xs` (12 px) semibold for mode chips and meta (counts, dates, status), `--text-sm` (13 px) for body, `--text-md` (15 px) semibold for titles (plan, review, dialog), and `--text-lg` (20 px) semibold for the empty-state title.
   - Code, tool lines and tool output: `--font-mono` (SF Mono). It set the terminal at 13 px until M7.
-- **Colour:** cool slate neutrals that follow the OS light or dark theme, plus one colour per mode: blue for Discuss, violet for Plan, green for Build, orange for Code (M8b, 2026-12-15), and teal for Home (M9a, 2026-12-16). Each mode also has a tint (`--color-mode-<mode>-tint`) for its chip and the header band. Mode is always also shown in words.
+- **Colour:** cool slate neutrals that follow the OS light or dark theme, plus one colour per mode: violet for Plan, green for Build and teal for conversations. Discuss and Code tokens stay unused until M10b. Each mode also has a tint (`--color-mode-<mode>-tint`) for its chip and the header band. Mode is always also shown in words.
 - **Lines and chips:**
   - 1 px `--color-border` between columns.
   - The centre header is a band filled with the active mode's tint, with a bottom border and no left rule.
@@ -32,7 +30,7 @@
   - The centre is a panel header at least `--size-header` (32 px) high, then the chat view fills the rest (the terminal until M7). The CLI and mode always show in full; only the limits shorten. When the centre is narrow, the progress, state and buttons wrap to a second line before the mode would be cut, so nothing else is cut off (MF11). The page itself never scrolls (`html` and `body` clip): each column scrolls on its own, and the narrowest columns add up to the 900 px minimum window width (review fix, 2026-12-12). A past thread shows [PastThreadPanel](components/SessionPanel.md#pastthreadpanel) instead.
   - A Build's review view replaces its session panel in the centre column while it's open (M4a). The panel stays mounted, so its conversation and draft survive, and Back to conversation switches back to it (M7).
   - Lists use 28 px rows (`--size-row`). Small buttons are 24 px high.
-- **Motion:** only the header band's background crossfades on a mode change (Switch to Plan), over `--duration-fade` with `--ease-out`. The version warning doesn't fade. Nothing moves under `prefers-reduced-motion`.
+- **Motion:** only the header band's background crossfades on a mode change, over `--duration-fade` with `--ease-out`. The version warning doesn't fade. Nothing moves under `prefers-reduced-motion`.
 - **Verification viewports** (a desktop app): 900×600, 1200×800, 1280×800 and 1680×1050, in light and dark.
 
 ## Chat: Worklog
@@ -115,18 +113,18 @@ Every pair passes.
 - [OpenProject](components/OpenProject.md): the empty window, before a project is open.
 - [ThreadList](components/ThreadList.md): the project's threads, live and past, in the left column (M3).
 - [SessionPanel](components/SessionPanel.md): one session's header, version warning and chat view (a terminal until M7), and PastThreadPanel for a thread that isn't running (M3).
-- [Chat](components/Chat.md): the chat view's Transcript, Composer and QuestionCard (M7); since M9b also Home's WorkRow and ApproveBuildCard.
+- [Chat](components/Chat.md): the chat view's Transcript, Composer and QuestionCard (M7); since M9b also each conversation's WorkRow and ApproveBuildCard.
 - [PlansPane](components/PlansPane.md): saved plans, their tasks and lineage, and discussion notes, in the right column (M3).
 - [BuildReview](components/BuildReview.md): a Build's commits, task by task, with Merge and Request changes, in the centre column (M4a).
 - [SetupCommandDialog](components/SetupCommandDialog.md): the project's setup command, run in each new Build worktree (M4a; scratch worktrees, named in M5, went in M7).
 - [McpServersDialog](components/McpServersDialog.md): the project's MCP server allowlist (M5).
-- [DefaultsDialog](components/DefaultsDialog.md): the project's default agent, model and effort for Home and for planners (M9a).
+- [DefaultsDialog](components/DefaultsDialog.md): the project's default agent, model and effort for conversations and for planners (M9a).
 
 ## Accessibility (non-negotiable)
 
 - AA contrast in both themes (table above, enforced by `tokens.test.ts`) and a visible 2 px `:focus-visible` ring in `--color-focus` with a 2 px offset.
 - Every pointer target is at least 24×24 px (WCAG 2.2 SC 2.5.8). The impeccable playbook's 44 px touch-target gate doesn't apply: Lokkit is a pointer-and-keyboard macOS app with a 900×600 minimum window (constraint recorded 2026-12-12).
-- Every action is reachable from the macOS menu with accelerators: F6 focuses the threads list and ⇧F6 the plans pane (M3), from anywhere, the Composer included. File → Defaults… opens the DefaultsDialog (M9a); File → New Session keeps the manual Discuss, Plan and Code sessions.
+- Every action is reachable from the macOS menu with accelerators: F6 focuses the threads list and ⇧F6 the plans pane (M3), from anywhere, the Composer included. File → Defaults… opens the DefaultsDialog (M9a); File → New Session (⌘T) focuses the bare composer. Session switches agents only, not modes.
 - Agent-written text (plan bodies, titles, notes, diff lines, errors, and from M7 chat messages, tool output and questions) is shown only as text: no raw HTML and no links ([invariant 10](../engineering/invariants.md)). Chat Markdown becomes React elements, with links and images as plain text.
 - Mode, limits and Build state are shown in words, never by colour alone. Every thread row shows its mode word, titled rows included (M5).
 - The conversation is native text: a screen reader reads it with no special mode (M7; xterm.js's screen reader mode is gone).

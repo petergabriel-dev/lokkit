@@ -236,3 +236,19 @@ The agent that builds the plan, chosen with its model and effort, in one control
 - **Accessibility:** visible labels "Agent", "Build model" and "Build effort"; native `select`s before the button in tab order.
 - **Agent text** (invariant 10): none; every option label is Lokkit's or from Lokkit's saved list.
 - **Verification viewports:** 900×600 and 1280×800, light and dark.
+
+## M10a: a docs setup that waits (2026-12-19)
+
+“Docs setup waits for the checkout” / “<name> is editing the checkout. The setup starts when its turn ends; nothing has changed yet.” / “Cancel setup”.
+
+- **File path:** `src/app/renderer/BuildReview.tsx`, `src/app/renderer/PlansPane.tsx`, `src/app/renderer/App.tsx`, `src/app/renderer/app.css`
+- **Base component:** reuse `BuildReview` and the Plans pane's docs setup line; the waiting block reuses the review's existing notice block
+- **Design delta (redesign):** the review's action area while a merge waits: "Merging…" on the button → a notice block with a title, one line and a Cancel merge button, the action buttons disabled; the docs line while it waits: "Setting up…" → the same block with Cancel setup; all other states → unchanged
+- **Props/types:** `BuildReview` gains `waiting?: { name: string }` and `onCancelMerge(): void`; the docs line gains `waiting?: { name: string }` and `onCancelSetup(): void`
+- **Variants:** waiting for a conversation; waiting for another of Lokkit's own actions ("Lokkit is merging another Build. This merge starts when it ends; nothing has changed yet.")
+- **States:** default (not waiting: as today); hover, focus-visible and active on the Cancel button as today's small buttons; disabled (Merge and Request changes while waiting); loading (after the wait: "Merging…" as today); empty none; error (a refusal after the wait shows as today's review error)
+- **Tokens (by name):** `--color-warning-bg`, `--color-warning-text`, `--color-border`, `--color-control-border`, `--color-text`, `--color-focus`, `--text-sm`, `--space-2`, `--space-3`, `--radius-1`
+- **Layout per breakpoint:** the block spans the action area's width; the title and line stack, with the button under them; no change per viewport
+- **Motion:** none
+- **Accessibility:** the block is `role="status"`, so the wait is announced once; Cancel is a button of at least 24 × 24 px and takes focus when the wait starts only if Merge had it
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark

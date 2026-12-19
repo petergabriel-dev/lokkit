@@ -10,7 +10,7 @@ The project's threads, live and past, in the window's left column. Frozen in the
 - **Row content:**
   - The title, or "Claude Code · Discuss · Dec 10, 14:32" when unnamed, with the mode word in its mode colour.
   - A second line "2 plans · 5 notes" when non-zero.
-  - A "+" New thread button sits at the top.
+  - The new conversation action sits at the foot.
 - **States:**
   - **Default:** `--color-text-muted`.
   - **Hover:** `--color-text`.
@@ -144,44 +144,18 @@ A Build row's progress and state move to their own line, so nothing on it is cut
 - **Accessibility:** unchanged: a `nav` list of buttons with roving `tabIndex`, F2, F6 and `aria-current`. The row's accessible name and its `title` text are the same words as before (only their layout changes). The state stays words. The close button stays 24×24 px.
 - **Verification viewports:** 900×600 and 1200×800, dark and light, plus the defaults 375, 768 and 1280 px wide.
 
-## M8b: Code rows and a conversation's agent
+## M10a: conversations and their workers (2026-12-19)
 
-Code, the fourth mode, in the thread list. Frozen in the M8b plan (`m8b-conversations`), task T1 (2026-12-15), for T13. No other change.
+Live conversations in start order, then past ones newest first. Each is followed by its own workers newest first. Hide unadopted work. Line two: “Editing the checkout” or “Waiting for the checkout”.
 
-- **File path:** `src/app/renderer/ThreadList.tsx`, `src/app/renderer/labels.ts`, rules in `app.css`.
-- **Base component:** reuse ThreadList's row.
-- **Design delta:** not a redesign. A Code row is drawn as a Discuss or Plan row: its chip reads "Code" in `--color-mode-code` on `--color-mode-code-tint`, and when selected its 2 px left rule is `--color-mode-code`.
-- **Agent name:** an untitled row names the conversation's current agent. After a switch the row names the new agent; the thread id stays the same.
-- **Props/types:** `ThreadRow.mode` adds `"code"`.
-- **Variants:** live Code row and past Code row; the other rows are unchanged.
-- **States:** as the [M5 redesign](#m5-redesign-signal-frozen-in-plan-b): default, hover, focus-visible, active (selected), with disabled, loading, empty and error unchanged.
-- **Tokens:** `--color-mode-code`, `--color-mode-code-tint`, and the tokens already used.
-- **Layout per breakpoint:** unchanged: a fixed `--size-sidebar` column.
-- **Motion:** none.
-- **Accessibility:** unchanged; the chip is text, so the mode is never colour-only.
-- **Verification viewports:** 900×600 and 1200×800, light and dark.
-
-## M9a: Home pinned first, and no New thread button
-
-Home, the fifth mode, in the thread list. Frozen in the M9a plan (`m9a-home`), task 1 (2026-12-16), for task 9. Where this section disagrees with those above, it wins.
-
-- **Superseded:** the "+ New thread" button at the top of the list (M3) and `onNew`. Manual sessions start from File → New Session (⌘T).
-- **File path:** `src/app/renderer/ThreadList.tsx`, `src/app/renderer/labels.ts`, rules in `app.css`; ordering in `threadRows` in `App.tsx`.
-- **Base component:** reuse ThreadList's row.
-- **Design delta:** not a redesign.
-  - **Home row:** drawn as a Discuss row; its chip reads "Home" in `--color-mode-home` on `--color-mode-home-tint`, and when selected its 2 px left rule is `--color-mode-home`. An untitled Home row reads "<agent> · Home" with the date, as other rows.
-  - **Order:** the live Home row is always first; every other row keeps today's order. A past Home is an ordinary row in that order.
-  - **Top of the list:** the "+ New thread" button is removed; nothing replaces it.
-- **Props/types:** `ThreadRow.mode` adds `"home"`; `onNew` is removed.
-- **Variants:** live Home (pinned first), past Home, and the other rows unchanged.
-- **States:**
-  - **Default, hover, focus-visible, active (selected):** as the [M5 redesign](#m5-redesign-signal-frozen-in-plan-b).
-  - **Disabled:** not applicable.
-  - **Loading:** "starting…" status words, as other rows.
-  - **Empty:** "No threads yet." The centre's Start Home buttons are the way in.
-  - **Error:** `.threads-error` as today.
-- **Tokens:** `--color-mode-home`, `--color-mode-home-tint`, and the tokens already used.
-- **Layout per breakpoint:** unchanged: a fixed `--size-sidebar` column.
-- **Motion:** none.
-- **Accessibility:** unchanged list semantics. The pinned row is an ordinary row in the list, first in the roving order. F6 focuses the current row, or, when the list is empty, the first Start Home button in the centre. The chip is text, so the mode is never colour-only.
-- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+- **File path:** `src/app/renderer/ThreadList.tsx`, `src/app/renderer/App.tsx` (`threadRows`), `src/app/renderer/labels.ts`, `src/app/renderer/app.css`
+- **Base component:** restyle `ThreadList`
+- **Design delta (redesign):** heading: none → "Conversations"; a conversation row: "<title> · Home chip", pinned first → the name alone on line 1, with no mode chip and no pin, and line 2 "<agent> · <model>" or the checkout words or "ended"; worker rows: siblings anywhere in the list → under their conversation, indented by `--space-3`, keeping their Plan or Build chip and today's lines; foot: nothing → "+ New conversation"; empty text: "No threads yet." → "No conversations yet. Your first message starts one."; selected rule, colours, row height and type → unchanged (Signal; a conversation keeps `--color-mode-home`)
+- **Props/types:** `ThreadRow` gains `child?: boolean` and `checkout?: "holds" | "waits"`; `Props` gains `onNew(): void`
+- **Variants:** conversation row (live, past); worker row (planner, Build), live or ended
+- **States:** default; hover; focus-visible 2 px `--color-focus`; active (selected: `--color-surface` and the 3 px left rule); disabled none; loading "starting…"; empty (the line above, with the button); error (the "failed" suffix); renaming as today (F2)
+- **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-mode-home`, `--color-mode-plan`, `--color-mode-plan-tint`, `--color-mode-build`, `--color-mode-build-tint`, `--color-warning-bg`, `--color-warning-text`, `--color-focus`, `--size-sidebar`, `--size-row`, `--font-ui`, `--text-sm`, `--space-1` to `--space-3`, `--radius-1`
+- **Layout per breakpoint:** the left column of `--size-sidebar` at every size; the list scrolls and the button stays at the foot; a title shortens with an ellipsis and nothing else is cut
+- **Motion:** none
+- **Accessibility:** `nav` with `aria-label="Conversations"`; one list of buttons with roving `tabindex` and `aria-current`; a worker row's accessible name ends with "of <conversation>"; Up/Down, Home/End, Enter, Space and F2 as today; F6 focuses the list, or the button when the list is empty; the button is a 24 px high or taller target
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
