@@ -12,6 +12,7 @@ import { startClaude, type DriverSession } from "./claude.ts";
 import { startCodex } from "./codex.ts";
 import { buildHandoff } from "./handoff.ts";
 import {
+	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_MERGE, CHECKOUT_DOCS, type CheckoutWait, type CheckoutView,
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
 	type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget,
@@ -74,6 +75,7 @@ export interface BuildTarget {
 }
 
 export interface SessionEvents {
+	checkout?(project: string): void;
 	/** A chat event from the session's agent, already checked by policy.ts's chatEvent (invariant 10). */
 	event(owner: number, id: string, event: ChatEvent): void;
 	/** The session's agent process ended on its own or was closed; its exit code when it had one. */
@@ -212,9 +214,28 @@ interface Session {
 	/** M9b: the user stopped the running turn, so its end isn't a planner's reply. Cleared when it ends. */
 	stopping: boolean;
 	/** M9c: the user message (by userTurns) Lokkit last asked Home what's next after; -1 for none. start_plan waits for the next. */
-	whatNowTurn: number;
+	lokkitTurn: number;
 	/** M9c: the driver's echo of Lokkit's own message is dropped, so it never shows or logs as the user's. */
 	muteUser: boolean;
+}
+
+type Release = () => void;
+interface Checkout {
+	holder?: Session;
+	action?: { kind: "merge" | "docs" };
+	waiting: Set<Session>;
+	told?: Session;
+	actions: Map<string, (release: Release | undefined) => void>;
+}
+
+function checkoutName(s: Session): string {
+	const name = s.title?.replace(/[\p{Cc}\s]+/gu, " ").trim() || `${CLI_NAMES[s.cli]} · ${s.createdAt.slice(0, 10)}`;
+	return shortTitle(name);
+}
+
+function shortTitle(name: string): string {
+	const chars = Array.from(name);
+	return chars.length > 60 ? chars.slice(0, 59).join("") + "…" : name;
 }
 
 export class Sessions {
@@ -230,8 +251,7 @@ export class Sessions {
 	// Logins under way, by CLI.
 	readonly #logins = new Map<Cli, Promise<LoginResult>>();
 	#quitting = false;
-	/** Projects whose checkout Lokkit is merging into or setting up (M9a): how many holds, and the latest notice. */
-	readonly #held = new Map<string, { count: number; notice: string }>();
+	readonly #locks = new Map<string, Checkout>();
 
 	constructor(options: SessionOptions) {
 		this.#options = options;
@@ -293,6 +313,7 @@ export class Sessions {
 		const generation = this.#generation(owner);
 		const session = newSession({ id, owner, cli, mode, project, createdAt: thread.createdAt });
 		session.startedBy = thread.startedBy;
+		session.title = thread.title;
 		session.claudeSessionId = cli === "claude" ? (known ? saved : randomUUID()) : undefined;
 		session.codexThreadId = cli === "codex" && known ? saved : undefined;
 		session.model = thread.model;
@@ -415,6 +436,7 @@ export class Sessions {
 		const generation = this.#generation(owner);
 		const session = newSession({ id, owner, cli, mode, project, createdAt: thread.createdAt });
 		session.startedBy = thread.startedBy;
+		session.title = thread.title;
 		session.claudeSessionId = cli === "claude" ? (resume ? saved : randomUUID()) : undefined;
 		session.codexThreadId = cli === "codex" && resume ? saved : undefined;
 		session.messaged = resume;
@@ -450,7 +472,7 @@ export class Sessions {
 			return { ok: false, error: "A Plan conversation already started from this message. Tell the user, and wait for their next message." };
 		}
 		// M9c: Lokkit's own message isn't the user's yes: the tool waits for the user's next message.
-		if (owner === undefined && home.whatNowTurn === home.userTurns) {
+		if (owner === undefined && home.lokkitTurn === home.userTurns) {
 			return { ok: false, error: WHAT_NOW_NO_PLAN };
 		}
 		const cli = choice.cli ?? home.cli;
@@ -557,9 +579,10 @@ export class Sessions {
 		next.claudeSessionId = cli === "claude" ? randomUUID() : undefined;
 		next.messaged = session.messaged;
 		next.startedBy = session.startedBy;
+		next.title = session.title;
 		next.userTurns = session.userTurns;
 		next.handoffTurn = session.handoffTurn;
-		next.whatNowTurn = session.whatNowTurn;
+		next.lokkitTurn = session.lokkitTurn;
 		if (target.model !== undefined) {
 			next.model = target.model;
 			next.effort = target.effort;
@@ -577,6 +600,7 @@ export class Sessions {
 		const changed = idle();
 		if (changed) return refuse(changed);
 		this.#sessions.set(id, next);
+		this.#advance(session.project, session);
 		// Not current any more, so its last events and its exit are neither sent nor logged.
 		await this.#terminate(session);
 		const from = CLI_NAMES[session.cli];
@@ -592,35 +616,154 @@ export class Sessions {
 		this.#deliver(next, { type: "notice", id: `switch-${randomUUID()}`, level: "info", text: switched(cli) });
 		return { ok: true, session: info(next) };
 	}
-	/**
-	 * Why Lokkit can't write this checkout now (M9a, invariant 4): a Home in a
-	 * turn (starting, working or waiting on a question). Synchronous, for a check with no await before
-	 * holdCheckout.
-	 */
-	checkoutBusy(project: string): "home" | undefined {
-		for (const s of this.#sessions.values()) {
-			if (s.mode === "home" && s.project === project && !s.ended && (s.status === "starting" || s.status === "working" || s.status === "waiting")) return "home";
+
+	#lock(project: string): Checkout {
+		let lock = this.#locks.get(project);
+		if (!lock) {
+			lock = { waiting: new Set(), actions: new Map() };
+			this.#locks.set(project, lock);
 		}
-		return undefined;
+		return lock;
 	}
 
-	/**
-	 * Holds the checkout while Lokkit merges into it or sets up its docs (M9a): a Home session
-	 * of the project can't start, and a message to one is refused with `notice`. Returns the release,
-	 * which the caller runs in `finally`; a release runs once.
-	 */
-	holdCheckout(project: string, notice: string): () => void {
-		const held = this.#held.get(project);
-		this.#held.set(project, { count: (held?.count ?? 0) + 1, notice });
-		let released = false;
+	#inTurn(s: Session): boolean {
+		return this.#current(s) && !!s.driver && s.driver.exitCode === null && !s.ended && (s.status === "working" || s.status === "waiting");
+	}
+
+	#changed(project: string): void {
+		// A claim answers from memory; a state push reads the store.
+		queueMicrotask(() => this.#options.events.checkout?.(project));
+	}
+
+	#advance(project: string, finished?: Session): void {
+		const lock = this.#locks.get(project);
+		if (!lock) return;
+		const gone = (s: Session) => !this.#current(s) || !s.driver || s.driver.exitCode !== null || s.ended || s.status === "ended";
+		let changed = false;
+		if (lock.holder && !this.#inTurn(lock.holder)) {
+			lock.holder = undefined;
+			changed = true;
+		}
+		for (const s of lock.waiting) if (gone(s)) {
+			lock.waiting.delete(s);
+			changed = true;
+		}
+		if (lock.told && (gone(lock.told) || lock.told === finished)) lock.told = undefined;
+		if (!lock.holder && !lock.action) {
+			const first = lock.actions.entries().next().value;
+			if (first) {
+				const [key, resolve] = first;
+				lock.actions.delete(key);
+				resolve(this.#take(project, lock, key));
+				return;
+			}
+			if (!lock.told) for (const s of lock.waiting) {
+				if (s.status !== "idle") continue;
+				lock.waiting.delete(s);
+				lock.told = s;
+				changed = true;
+				try {
+					this.#lokkitMessage(s, CHECKOUT_FREE, "The checkout is free.");
+				} catch {
+					lock.told = undefined;
+					continue;
+				}
+				break;
+			}
+			if (!lock.told && !lock.waiting.size) this.#locks.delete(project);
+		}
+		if (changed) this.#changed(project);
+	}
+
+	#take(project: string, lock: Checkout, key: string): () => void {
+		const action = { kind: key === "docs" ? "docs" as const : "merge" as const };
+		lock.action = action;
+		this.#changed(project);
 		return () => {
-			if (released) return;
-			released = true;
-			const now = this.#held.get(project);
-			if (!now) return;
-			if (now.count <= 1) this.#held.delete(project);
-			else this.#held.set(project, { ...now, count: now.count - 1 });
+			if (lock.action !== action) return;
+			lock.action = undefined;
+			this.#advance(project);
+			this.#changed(project);
 		};
+	}
+
+	waitForCheckout(project: string, what: CheckoutWait, _notice: string): Promise<Release | undefined> {
+		const key = "build" in what ? what.build : "docs";
+		const lock = this.#lock(project);
+		if (lock.actions.has(key)) return Promise.resolve(undefined);
+		return new Promise(resolve => {
+			lock.actions.set(key, resolve);
+			this.#advance(project);
+			if (lock.actions.has(key)) this.#changed(project);
+		});
+	}
+
+	cancelWait(project: string, what: CheckoutWait): boolean {
+		const key = "build" in what ? what.build : "docs";
+		const lock = this.#locks.get(project);
+		const resolve = lock?.actions.get(key);
+		if (!lock || !resolve) return false;
+		lock.actions.delete(key);
+		resolve(undefined);
+		this.#changed(project);
+		return true;
+	}
+
+	checkout(project: string): CheckoutView {
+		this.#advance(project);
+		const lock = this.#locks.get(project);
+		const s = lock?.holder;
+		return {
+			...(s ? { holder: { thread: s.id, name: checkoutName(s) } } : lock?.action ? { holder: { lokkit: lock.action.kind } } : {}),
+			waiting: Array.from(lock?.waiting ?? [], w => w.id),
+			merges: [...(lock?.actions.keys() ?? [])].filter(k => k !== "docs"),
+			...(lock?.actions.has("docs") ? { docs: true as const } : {}),
+		};
+	}
+
+	renamed(project: string, id: string, title: string): void {
+		const s = this.#sessions.get(id);
+		if (s?.project !== project || s.mode !== "home") return;
+		s.title = title;
+		if (this.#locks.get(project)?.holder === s) this.#changed(project);
+	}
+
+	claim(id: string): { ok: true; text: string } | { ok: false; error: string } {
+		const s = this.#sessions.get(id);
+		if (!s || s.mode !== "home" || !this.#inTurn(s)) return { ok: false, error: "Only a running conversation can claim the checkout during its turn." };
+		const project = s.project;
+		this.#advance(project);
+		const lock = this.#lock(project);
+		const holder = lock.holder;
+		if (!lock.action && (!holder || holder === s)) {
+			lock.holder = s;
+			lock.waiting.delete(s);
+			if (lock.told === s) lock.told = undefined;
+			if (!holder) this.#changed(project);
+			return { ok: true, text: CHECKOUT_GRANTED };
+		}
+		const busy = holder ? `Busy: ${checkoutName(holder)} is editing.` : lock.action?.kind === "docs" ? CHECKOUT_DOCS : CHECKOUT_MERGE;
+		if (!lock.waiting.has(s)) {
+			lock.waiting.add(s);
+			const waiting = `${checkoutName(s)} is waiting for the checkout.`;
+			queueMicrotask(() => {
+				this.#deliver(s, { type: "notice", id: randomUUID(), level: "info", text: busy + " This conversation makes the change when the checkout is free." });
+				if (holder) this.#deliver(holder, { type: "notice", id: randomUUID(), level: "info", text: waiting });
+			});
+			this.#changed(project);
+		}
+		return { ok: false, error: busy + CHECKOUT_REFUSED };
+	}
+
+	checkoutBusy(project: string): "home" | undefined {
+		const holder = this.checkout(project).holder;
+		return holder && "thread" in holder ? "home" : undefined;
+	}
+
+	holdCheckout(project: string, notice: string): Release {
+		const lock = this.#lock(project);
+		if (lock.holder || lock.action) throw new Error("The checkout is busy.");
+		return this.#take(project, lock, notice.includes("docs") ? "docs" : "merge");
 	}
 
 	/** Why a model and effort aren't in the agent's saved list (store.models), or undefined when they are. */
@@ -674,16 +817,9 @@ export class Sessions {
 	send(owner: number, id: string, text: string): boolean {
 		const session = this.#own(owner, id);
 		if (!session?.driver) return false;
-		// M9a: while Lokkit merges into or sets up the checkout, its writers wait (invariant 4).
-		const held = this.#held.get(session.project);
-		if (held && session.mode === "home") {
-			this.#forward(session, { type: "notice", id: `held-${randomUUID()}`, level: "error", text: held.notice });
-			return false;
-		}
 		if (session.mode === "home" && !session.messaged) {
 			const line = text.trimStart().split(/[\r\n\u2028\u2029]/, 1)[0]!.replace(/[\p{Cc}\s]+/gu, " ").trim();
-			const chars = Array.from(line);
-			session.title = chars.length > 60 ? chars.slice(0, 59).join("") + "…" : line;
+			session.title = shortTitle(line);
 		}
 		session.userTurns += 1;
 		if (session.build) {
@@ -718,17 +854,21 @@ export class Sessions {
 		if (!session || session.mode !== "home") return { ok: false, error: "Skipped: that isn't this window's Home." };
 		if (!session.driver || session.ended) return { ok: false, error: "Skipped: Home isn't running." };
 		if (session.status !== "idle") return { ok: false, error: "Skipped: Home isn't idle." };
-		if (this.#held.has(session.project)) return { ok: false, error: "Skipped: Lokkit holds the checkout." };
-		this.#deliver(session, { type: "notice", id: `what-now-${randomUUID()}`, level: "info", text: WHAT_NOW_NOTICE });
-		session.whatNowTurn = session.userTurns;
+		if (this.#locks.get(session.project)?.action) return { ok: false, error: "Skipped: Lokkit holds the checkout." };
+		this.#lokkitMessage(session, HOME_WHAT_NOW, WHAT_NOW_NOTICE);
+		return { ok: true, asked: true };
+	}
+
+	#lokkitMessage(session: Session, message: string, text: string): void {
+		this.#deliver(session, { type: "notice", id: `what-now-${randomUUID()}`, level: "info", text });
+		session.lokkitTurn = session.userTurns;
 		session.muteUser = true;
 		try {
-			this.#message(session, HOME_WHAT_NOW);
+			this.#message(session, message);
 		} finally {
 			// A driver that ended meanwhile echoes nothing: the next user message must still show.
 			session.muteUser = false;
 		}
-		return { ok: true, asked: true };
 	}
 
 	/** Answers the session's pending question. False when it isn't running or has no such question. */
@@ -751,6 +891,7 @@ export class Sessions {
 		const session = this.#own(owner, id);
 		if (!session) return false;
 		this.#sessions.delete(id);
+		this.#advance(session.project, session);
 		const done = this.#terminate(session);
 		this.#closing.set(id, done);
 		try {
@@ -1076,6 +1217,7 @@ export class Sessions {
 				if (session.messaged) this.#saveThread(session);
 			}
 			this.#deliver(session, event);
+			if (event.type === "status" && session.mode === "home" && !this.#inTurn(session)) this.#advance(session.project, session);
 		};
 		const driver = (this.#options.drivers ?? DRIVERS)[session.cli](input, onEvent);
 		session.driver = driver;
@@ -1094,6 +1236,7 @@ export class Sessions {
 			if (session.driver === driver) {
 				session.driver = undefined;
 				session.ended = true;
+				this.#advance(session.project, session);
 			}
 			// The thread is saved before `exited` resolves, so quitting waits for it.
 			if (session.messaged) this.#saveThread(session);
@@ -1181,7 +1324,7 @@ export class Sessions {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, whatNowTurn: -1, muteUser: false };
+	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false };
 }
 
 /**

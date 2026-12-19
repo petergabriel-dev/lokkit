@@ -117,7 +117,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// The cap (M6): counted here, so the window never counts on its own. Builds.start checks it again.
 			const cap = buildCap(state.builds);
 			return {
-				threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(setupCommand !== undefined ? { setupCommand } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
+				checkout: ready.sessions.checkout(project), threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(setupCommand !== undefined ? { setupCommand } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
 				...(cap ? { buildCap: cap } : {}),
 			};
 		} catch (error) {
@@ -177,6 +177,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				prompts: options.prompts,
 				env,
 				events: {
+					checkout: pushState,
 					event: (owner, id, event) => peer.emit("session:event", { owner, id, event }),
 					exit: (owner, id, exitCode) => peer.emit("session:exit", { owner, id, exitCode }),
 					thread: (_owner, project, thread) => {
@@ -418,9 +419,13 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return stored(project, id !== null, (project): PlanChangeResult => ({ ok: true, plan: store.restorePlan(project, id!, "user") }));
 	});
 
-	window("thread:rename", ({ store }, { project, payload }) => {
+	window("thread:rename", ({ store, sessions }, { project, payload }) => {
 		const request = parseRename(payload);
-		return stored(project, request !== null, (project): ThreadResult => ({ ok: true, thread: store.renameThread(project, request!.id, request!.title) }));
+		return stored(project, request !== null, (project): ThreadResult => {
+			const thread = store.renameThread(project, request!.id, request!.title);
+			sessions.renamed(project, thread.id, thread.title!);
+			return { ok: true, thread };
+		});
 	});
 
 	window("thread:resume", ({ store, sessions, actions }, { owner, project, payload }) => guard<SessionResult>((error) => ({ ok: false, error }), () => {

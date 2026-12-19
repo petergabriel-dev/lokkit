@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { DriverSession } from "./claude.ts";
-import { claudeOptions, codexLaunch, FIRST_MESSAGES, HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type SessionInfo } from "./policy.ts";
+import { claudeOptions, codexLaunch, FIRST_MESSAGES, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type SessionInfo } from "./policy.ts";
 import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, Sessions, type BuildTarget, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
 
@@ -140,7 +140,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		const driver: DriverSession = {
 			pid: child.pid,
 			get exitCode() {
-				return exitCode;
+				return launch.done ? exitCode ?? 1 : exitCode;
 			},
 			send(text, instructions) {
 				// As the real drivers do: the handoff goes before the first message only (M8b).
@@ -1463,52 +1463,6 @@ test("M9a T4: Home changes agent and stays Home; it never becomes Discuss, Plan 
 	assert.ok(events.get(id)!.some((e) => e.type === "notice" && /^Switched to Codex/.test(e.text)));
 });
 
-test("M9a T5: checkoutBusy names Home in a turn; a hold refuses its messages until released", async (t) => {
-	const { sessions, last, events, threads } = setup(t);
-	assert.equal(sessions.checkoutBusy(PROJECT), undefined);
-	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
-	assert.ok(home.ok);
-	const { id } = home.session;
-	const launch = last(id);
-	for (const status of ["working", "waiting", "starting"] as const) {
-		launch.emit({ type: "status", status });
-		assert.equal(sessions.checkoutBusy(PROJECT), "home", status);
-	}
-	launch.emit({ type: "status", status: "idle" });
-	assert.equal(sessions.checkoutBusy(PROJECT), undefined, "an idle Home doesn't stop a merge");
-	// A Plan session in a turn never holds up the checkout.
-	const plan = await sessions.resume(1, PROJECT, savedThread({ cli: "codex", mode: "plan", codexThreadId: randomUUID() }));
-	assert.ok(plan.ok);
-	last(plan.session.id).emit({ type: "status", status: "working" });
-	assert.equal(sessions.checkoutBusy(PROJECT), undefined);
-
-	// Held: Home's message is refused with a notice that isn't logged, and nothing reaches the agent.
-	const NOTICE = "Lokkit is merging into this checkout. Send again in a moment.";
-	const release = sessions.holdCheckout(PROJECT, NOTICE);
-	const sent = launch.sent.length;
-	assert.equal(sessions.send(1, id, "rename the helper"), false);
-	assert.equal(launch.sent.length, sent);
-	assert.ok(events.get(id)!.some((e) => e.type === "notice" && e.level === "error" && e.text === NOTICE));
-	// A Plan session's message still goes through; only messages to Home wait.
-	assert.equal(sessions.send(1, plan.session.id, "go on"), true);
-	await sessions.close(1, id);
-	// Released (twice is harmless): the next start and message pass.
-	release();
-	release();
-	const again = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
-	assert.ok(again.ok, JSON.stringify(again));
-	assert.equal(sessions.send(1, again.session.id, "rename the helper"), true);
-	assert.deepEqual(last(again.session.id).sent, ["rename the helper"]);
-	assert.ok(threads.length > 0);
-	// Two holds at once: released one at a time.
-	const a = sessions.holdCheckout(PROJECT, NOTICE);
-	const b = sessions.holdCheckout(PROJECT, "Lokkit is setting up the docs in this checkout. Send again in a moment.");
-	a();
-	assert.equal(sessions.send(1, again.session.id, "x"), false);
-	b();
-	assert.equal(sessions.send(1, again.session.id, "x"), true);
-});
-
 test("M9a T6: the window's handoff starts a Plan conversation from Home's record with the fixed message; the window is told, Home gets a notice and stays as it was", async (t) => {
 	const { sessions, last, launches, events, threads, store, opened } = setup(t);
 	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
@@ -1821,4 +1775,154 @@ test("M10a T6: a handoff's planner carries its conversation in the session, the 
 	assert.ok(resumed.ok);
 	assert.equal(resumed.session.startedBy, id);
 	assert.equal(sessions.liveSessions(PROJECT).find(s => s.thread === saved.id)?.startedBy, id);
+});
+
+async function checkoutFixture(t: Parameters<typeof setup>[0], count = 2) {
+	const fx = setup(t);
+	const ids = await Promise.all(Array.from({ length: count }, async (_, i) => {
+		const result = await fx.sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+		assert.ok(result.ok);
+		const id = result.session.id;
+		fx.sessions.send(1, id, "Conversation " + i);
+		fx.last(id).emit({ type: "status", status: "working" });
+		return id;
+	}));
+	const status = (id: string, status: "idle" | "working" | "waiting" | "error") => fx.last(id).emit({ type: "status", status });
+	const checkout = () => fx.sessions.checkout(PROJECT);
+	return { ...fx, a: ids[0]!, b: ids[1]!, c: ids[2]!, status, checkout };
+}
+
+test("M10a T7: one conversation holds the checkout; a second is refused by name, and the first's second claim in its turn is granted", async t => {
+	const { sessions, a, b, checkout, events, store, status } = await checkoutFixture(t);
+	assert.deepEqual(sessions.claim(a), { ok: true, text: CHECKOUT_GRANTED });
+	status(a, "waiting");
+	assert.ok(sessions.claim(a).ok);
+	sessions.renamed(PROJECT, a, "A\n\u0000" + "🌱".repeat(70));
+	const name = "A " + "🌱".repeat(57) + "…";
+	assert.deepEqual(sessions.claim(b), { ok: false, error: `Busy: ${name} is editing.` + CHECKOUT_REFUSED });
+	assert.deepEqual(checkout(), { holder: { thread: a, name }, waiting: [b], merges: [] });
+	await Promise.resolve();
+	for (const [id, text] of [[a, "Conversation 1 is waiting for the checkout."], [b, `Busy: ${name} is editing. This conversation makes the change when the checkout is free.`]] as const) {
+		assert.ok(events.get(id)?.some(e => e.type === "notice" && e.text === text));
+		assert.ok(store.readConversation(PROJECT, id).some(e => e.type === "notice" && e.text === text));
+	}
+});
+
+test("M10a T7: the claim is released when the turn finishes, is stopped, fails, when the process ends, and when the session is closed or switched", async t => {
+	const { sessions, a, b, c, status, last, checkout } = await checkoutFixture(t, 3);
+	for (const end of ["idle", "stop", "error"] as const) {
+		status(a, "working");
+		assert.ok(sessions.claim(a).ok);
+		if (end === "stop") sessions.stop(1, a);
+		status(a, end === "stop" ? "idle" : end);
+		assert.equal(checkout().holder, undefined);
+		assert.equal(sessions.claim(a).ok, false);
+	}
+	status(a, "working");
+	assert.ok(sessions.claim(a).ok);
+	last(a).end();
+	await until(() => !sessions.live(a), "exit");
+	assert.equal(checkout().holder, undefined);
+	assert.ok(sessions.claim(b).ok);
+	await sessions.close(1, b);
+	assert.ok(sessions.claim(c).ok);
+	status(c, "idle");
+	assert.ok((await sessions.switchSession(1, c, { cli: "codex" })).ok);
+	assert.equal(checkout().holder, undefined);
+});
+
+test("M10a T7: a claim whose holder is gone is free at the next read, with no release event", async t => {
+	const { sessions, a, b, last, checkout } = await checkoutFixture(t);
+	assert.ok(sessions.claim(a).ok);
+	last(a).done = true; // Driver reports an exit code before the exit promise resolves.
+	assert.equal(checkout().holder, undefined);
+	assert.ok(sessions.claim(b).ok);
+});
+
+test("M10a T7: on release a waiting merge goes before a waiting conversation, and waiters are told in order, one at a time", async t => {
+	const { sessions, a, b, c, status, last, checkout } = await checkoutFixture(t, 3);
+	sessions.claim(a);
+	for (const id of [b, c]) {
+		assert.equal(sessions.claim(id).ok, false);
+		status(id, "idle");
+	}
+	const merge = sessions.waitForCheckout(PROJECT, { build: "b-1" }, CHECKOUT_MERGE);
+	const docs = sessions.waitForCheckout(PROJECT, { docs: true }, CHECKOUT_DOCS);
+	assert.deepEqual(checkout().merges, ["b-1"]);
+	assert.equal(checkout().docs, true);
+	status(a, "idle");
+	assert.deepEqual(checkout().holder, { lokkit: "merge" });
+	(await merge)!();
+	assert.deepEqual(checkout().holder, { lokkit: "docs" });
+	assert.equal(last(b).sent.length, 1);
+	(await docs)!();
+	assert.equal(last(b).sent.at(-1), CHECKOUT_FREE);
+	assert.equal(last(c).sent.length, 1);
+	status(b, "working");
+	assert.ok(sessions.claim(b).ok);
+	status(b, "idle");
+	assert.equal(last(c).sent.at(-1), CHECKOUT_FREE);
+	assert.equal(last(b).sent.length, 2);
+});
+
+test("M10a T7: Lokkit's checkout message: the fixed text to the agent, its notice shown and logged, no user row, no user message counted, and start_plan waits for the user", async t => {
+	const { sessions, a, b, status, last, store } = await checkoutFixture(t);
+	sessions.claim(a);
+	sessions.claim(b);
+	await Promise.resolve();
+	status(b, "idle");
+	status(a, "idle");
+	assert.deepEqual(last(b).sent, ["Conversation 1", CHECKOUT_FREE]);
+	const log = store.readConversation(PROJECT, b);
+	assert.equal(log.filter(e => e.type === "user").length, 1);
+	assert.ok(log.some(e => e.type === "notice" && e.text === "The checkout is free."));
+	assert.deepEqual(await sessions.planHandoff(undefined, b, {}), { ok: false, error: WHAT_NOW_NO_PLAN });
+});
+
+test("M10a T7: a waiter in a turn is told when its turn ends; one that ended is dropped; one that doesn't claim hands on to the next", async t => {
+	const { sessions, a, b, c, status, last, checkout } = await checkoutFixture(t, 3);
+	sessions.claim(a);
+	sessions.claim(b);
+	sessions.claim(c);
+	status(a, "idle");
+	assert.equal(last(b).sent.length, 1);
+	status(b, "idle");
+	status(c, "idle");
+	assert.equal(last(b).sent.at(-1), CHECKOUT_FREE);
+	assert.equal(last(c).sent.length, 1);
+	status(b, "working");
+	status(b, "idle");
+	assert.equal(last(c).sent.at(-1), CHECKOUT_FREE);
+	status(c, "working");
+	sessions.claim(c);
+	status(b, "working");
+	sessions.claim(b);
+	await sessions.close(1, b);
+	assert.deepEqual(checkout().waiting, []);
+});
+
+test("M10a T7: while Lokkit holds the checkout a claim is refused in Lokkit's words, and a message is still delivered", async t => {
+	const { sessions, a, last } = await checkoutFixture(t, 1);
+	const release = await sessions.waitForCheckout(PROJECT, { docs: true }, CHECKOUT_DOCS);
+	assert.deepEqual(sessions.claim(a), { ok: false, error: CHECKOUT_DOCS + CHECKOUT_REFUSED });
+	const merge = sessions.waitForCheckout(PROJECT, { build: "b" }, CHECKOUT_MERGE);
+	assert.equal(sessions.cancelWait(PROJECT, { build: "b" }), true);
+	assert.equal(await merge, undefined);
+	assert.ok(sessions.send(1, a, "keep talking"));
+	assert.equal(last(a).sent.at(-1), "keep talking");
+	release!();
+});
+
+test("M10a T7: NFR a claim answers in under 50 ms and a waiting merge starts within 1 s of the release", async t => {
+	const { sessions, a, b, status } = await checkoutFixture(t);
+	const start = performance.now();
+	assert.ok(sessions.claim(a).ok);
+	assert.equal(sessions.claim(b).ok, false);
+	assert.ok(performance.now() - start < 50);
+	const merge = sessions.waitForCheckout(PROJECT, { build: "b" }, CHECKOUT_MERGE);
+	const end = performance.now();
+	status(a, "idle");
+	const release = await merge;
+	assert.ok(performance.now() - end < 1000);
+	release!();
 });

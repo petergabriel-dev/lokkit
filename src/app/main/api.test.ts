@@ -210,7 +210,8 @@ test("api: a session's methods reach its owner's session, and its events carry t
 	assert.deepEqual(launches[0]!.sent, ["hello"]);
 	// The first message saves the thread, and the state is pushed and read.
 	await until(() => events.some((e) => e.event === "state:changed" && e.payload.project === PROJECT), "the state");
-	const state = await call("state:get", 7) as { threads: { id: string }[] };
+	const state = await call("state:get", 7) as { threads: { id: string }[]; checkout: unknown };
+	assert.deepEqual(state.checkout, { waiting: [], merges: [] });
 	assert.ok(state.threads.some((thread) => thread.id === id));
 
 	assert.equal(await call("session:stop", 7, { id }), undefined);
