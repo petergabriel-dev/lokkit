@@ -1381,11 +1381,13 @@ test("M8b: a thread with a log and no agent session id resumes as a fresh sessio
 
 const CODE_RUNNING = "A Code conversation is already running in this project. Close it first.";
 
-test("invariant 4 (M8b): Lokkit never commits what a conversation changed: Sessions runs no git, and the conversation prompt leaves commits to the user", () => {
+test("invariant 4 (M10c): only the user's Commit commits a conversation's edits: Sessions runs no git, and the conversation prompt offers a commit and never commits itself", () => {
 	const source = readFileSync(fileURLToPath(new URL("./sessions.ts", import.meta.url)), "utf8");
 	assert.doesNotMatch(source, /from "\.\/git\.ts"|from "\.\/builds\.ts"|["'`]git["'`]|commitPaths|commitAll/);
 	const prompt = readFileSync(fileURLToPath(new URL("../prompts/home.md", import.meta.url)), "utf8");
-	assert.match(prompt, /Don't commit, push, switch branches or rewrite history: the user reviews your changes and commits them with git/);
+	assert.match(prompt, /show the user one card with one CommitOffer action through Lokkit's `propose` tool/);
+	assert.match(prompt, /The card commits nothing: Lokkit commits only when the user clicks Commit/);
+	assert.match(prompt, /Don't commit, push, switch branches or rewrite history yourself/);
 });
 
 test("M8c: a proposal card is logged before the window gets it, changes nothing of the session or its thread, and is refused once the session has ended", async (t) => {
