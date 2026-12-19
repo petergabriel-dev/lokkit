@@ -239,6 +239,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				}, {
 					// get_work's sink (M9c): which of the project's sessions are running. A read only.
 					live: (project) => sessions.liveSessions(project),
+				}, {
+					claim: (id) => sessions.claim(id),
 				}),
 			});
 			// Before any window: a session started without the channel would have tools that can't save.

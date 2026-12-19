@@ -63,6 +63,10 @@ export interface WorkSink {
 	live(project: string): LiveConversation[];
 }
 
+export interface ClaimSink {
+	claim(sessionId: string): { ok: true; text: string } | { ok: false; error: string };
+}
+
 export interface ToolResult {
 	content: { type: "text"; text: string }[];
 	isError?: true;
@@ -90,20 +94,28 @@ const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }],
 /**
  * Runs one tool for one session. Never throws. `builds` carries the done signals for Build sessions.
  */
-export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink): Promise<ToolResult> {
+export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink): Promise<ToolResult> {
 	try {
 		if (typeof name !== "string" || !TOOL_NAMES.includes(name)) return fail(`Lokkit has no tool named ${JSON.stringify(name)}.`);
-		return await handlers[name]!(store, session, args ?? {}, builds, proposals, planner, work);
+		return await handlers[name]!(store, session, args ?? {}, builds, proposals, planner, work, checkout);
 	} catch (error) {
 		if (error instanceof ArgumentError || error instanceof StoreError) return fail(error.message);
 		return fail(`Lokkit couldn't do that: ${error instanceof Error ? error.message : String(error)}`);
 	}
 }
 
-type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink) => Promise<ToolResult> | ToolResult;
+type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink) => Promise<ToolResult> | ToolResult;
 
 // One handler per tool in src/mcp/tools.ts; a test checks the two lists match.
 export const handlers: Readonly<Record<string, Handler>> = {
+	claim_checkout(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, checkout) {
+		parse(raw, []);
+		if (mode !== "home") return fail("claim_checkout is for conversations only.");
+		if (!checkout) return fail("The checkout claim is unavailable.");
+		const result = checkout.claim(id);
+		return result.ok ? { content: [{ type: "text", text: result.text }] } : fail(result.error);
+	},
+
 	save_plan(store, { id, project }, raw) {
 		const args = parse(raw, ["text"], ["basedOn"]);
 		const text = planText(args.text);

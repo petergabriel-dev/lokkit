@@ -39,10 +39,10 @@ const error = (result: ToolResult) => {
 	return result.content[0]!.text;
 };
 
-test("invariant 1: agents get exactly these twenty tools, each with a handler, and none that approves, merges, discards, switches or commits", () => {
-	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "changes_done", "check_plan", "clear_plan", "diff_plans", "docs_check", "get_build", "get_notes", "get_plan", "get_work", "list_plans",
+test("invariant 1: agents get exactly these twenty-one tools, each with a handler, and none that approves, merges, discards, switches or commits", () => {
+	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "changes_done", "check_plan", "claim_checkout", "clear_plan", "diff_plans", "docs_check", "get_build", "get_notes", "get_plan", "get_work", "list_plans",
 		"needs_user", "propose", "propose_plan_change", "read_conversation", "request_build", "restore_plan", "save_plan", "start_plan", "task_done"]);
-	assert.equal(TOOL_NAMES.length, 20);
+	assert.equal(TOOL_NAMES.length, 21);
 	assert.deepEqual(Object.keys(handlers).sort(), [...TOOL_NAMES].sort());
 	for (const tool of TOOLS) {
 		// M9a: start_plan is the one tool that starts anything, and only a Plan from its own Home (tested below).
@@ -845,4 +845,36 @@ test("M9c T5: no M9c read writes the store: the project's state and logs are the
 	for (const args of [{ thread: B }, { thread: B, row: 1 }]) await callTool(store, session(A, "home"), "read_conversation", args);
 	assert.deepEqual(files(), before);
 	assert.equal(JSON.stringify(store.snapshot(project)), snapshot);
+});
+
+test("M10a T8: claim_checkout is refused in Plan and Build, and reaches nothing there", async t => {
+	const { store, session } = setup(t);
+	let calls = 0;
+	for (const mode of ["plan", "build"] as const) {
+		const result = await callTool(store, session(A, mode), "claim_checkout", {}, undefined, undefined, undefined, undefined, {
+			claim: () => { calls++; return { ok: true, text: "unexpected" }; },
+		});
+		assert.match(error(result), /conversations only/);
+	}
+	assert.equal(calls, 0);
+});
+
+test("M10a T8: claim_checkout grants or answers Busy through its one-method sink, takes no argument, and writes nothing to the store", async t => {
+	const { store, session, project } = setup(t);
+	const before = store.snapshot(project);
+	const reached: string[] = [];
+	const claim = (id: string, args: unknown) => callTool(store, session(id, "home"), "claim_checkout", args, undefined, undefined, undefined, undefined, {
+		claim: caller => {
+			reached.push(caller);
+			return caller === A ? { ok: true, text: "Granted" } : { ok: false, error: "Busy: A is editing." };
+		},
+	});
+	assert.deepEqual(TOOLS.find(t => t.name === "claim_checkout")!.inputSchema, { type: "object", properties: {}, additionalProperties: false });
+	for (const key of ["thread", "path", "session", "build", "commit", "branch", "other"]) {
+		assert.match(error(await claim(A, { [key]: B })), /Unknown argument/);
+	}
+	assert.deepEqual(await claim(A, undefined), { content: [{ type: "text", text: "Granted" }] });
+	assert.equal(error(await claim(B, {})), "Busy: A is editing.");
+	assert.deepEqual(reached, [A, B]);
+	assert.deepEqual(store.snapshot(project), before);
 });

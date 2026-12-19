@@ -790,9 +790,11 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	// start_plan's (M9a) reaches only Home's Plan handoff, with no window as its owner: the relay named the session.
 	const sink = api.slice(api.indexOf("callTool(store, session, tool, args, builds, {"), api.indexOf("}),", api.indexOf("callTool(store, session, tool, args, builds, {")));
 	// get_work's (M9c) reaches only the list of the project's running sessions: a read.
-	assert.deepEqual(sink.match(/\bsessions\.\w+\(/g), ["sessions.proposalContext(", "sessions.postProposal(", "sessions.planHandoff(", "sessions.liveSessions("]);
+	// claim_checkout's (M10a) reaches only the calling session's claim: a lock and nothing else.
+	assert.deepEqual(sink.match(/\bsessions\.\w+\(/g), ["sessions.proposalContext(", "sessions.postProposal(", "sessions.planHandoff(", "sessions.liveSessions(", "sessions.claim("]);
 	assert.ok(sink.includes("handoff: (id, choice) => sessions.planHandoff(undefined, id, choice),"));
 	assert.ok(sink.includes("live: (project) => sessions.liveSessions(project),"));
+	assert.ok(sink.includes("claim: (id) => sessions.claim(id),"));
 	// main constructs none of the server's parts (M8a).
 	assert.doesNotMatch(main, /\bnew (?:Sessions|Store|Builds|Git|Channel|BuildActions)\(|callTool\(/);
 	assert.doesNotMatch(main, /import \{[^}]*\b(?:Sessions|Store|Builds|Git|Channel|BuildActions|callTool)\b[^}]*\} from/);
