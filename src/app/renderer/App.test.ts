@@ -451,24 +451,87 @@ test("M9a T8: a PlanHandoff click is checked twice, sends the one handoff reques
 
 // --- M9a: Home in the window -------------------------------------------------------------------------
 
-test("M9a T9: the live Home row is always first; every other row keeps its order, and a past or ended Home is ordinary", async () => {
-	const { threadRows } = await import("./App.tsx");
+// M10a T13: two conversations, each with a planner and a Build; old Discuss, Code and unadopted Plan threads.
+async function listFixture() {
 	const { EMPTY_PROJECT_STATE } = await import("../main/policy.ts");
 	const at = (n: number) => `2026-12-1${n}T00:00:00.000Z`;
-	const tab = (key: string, mode: "home" | "plan", status: SessionStatusT) => ({ key, id: `id-${key}`, cli: "claude" as const, mode, status });
-	const started = new Map([["a", at(1)], ["h", at(2)], ["b", at(3)]]);
+	const thread = (id: string, mode: string, n: number, more: Record<string, unknown> = {}) => ({ id, cli: "codex" as const, mode, createdAt: at(n), lastActiveAt: at(n), codexThreadId: "x", ...more });
+	const build = (id: string, threadId: string, conversation?: string) => ({ id, plan: `p-${id}`, thread: threadId, cli: "codex" as const, status: "active" as const, baseBranch: "main", branch: id, done: 1, total: 3, ticks: [], ...(conversation ? { conversation } : {}) });
 	const state = {
 		...EMPTY_PROJECT_STATE,
 		threads: [
-			{ id: "past-home", cli: "codex" as const, mode: "home" as const, createdAt: at(1), lastActiveAt: at(1), claudeSessionId: undefined },
-			{ id: "past-plan", cli: "codex" as const, mode: "plan" as const, createdAt: at(2), lastActiveAt: at(2) },
+			thread("conv-a", "home", 1, { title: "Header work" }), thread("conv-b", "home", 4, { title: "Importer" }),
+			thread("plan-a", "plan", 2, { startedBy: "conv-a" }), thread("plan-b", "plan", 5, { startedBy: "conv-b" }),
+			thread("build-a", "build", 3, { build: "b-a" }), thread("build-b", "build", 6, { build: "b-b" }),
+			thread("old-discuss", "discuss", 7), thread("old-code", "code", 8), thread("old-plan", "plan", 9), thread("old-build", "build", 9, { build: "b-old" }),
 		],
+		builds: [build("b-a", "build-a", "conv-a"), build("b-b", "build-b", "conv-b"), build("b-old", "old-build")],
 	};
-	const ids = (sessions: ReturnType<typeof tab>[]) => threadRows(sessions, state as never, started).map((r) => r.id);
-	assert.deepEqual(ids([tab("a", "plan", "idle"), tab("h", "home", "working"), tab("b", "plan", "idle")]), ["h", "a", "b", "past-plan", "past-home"]);
-	assert.deepEqual(ids([tab("a", "plan", "idle"), tab("h", "home", "starting")]), ["h", "a", "past-plan", "past-home"], "a starting Home too");
-	// An ended Home tab isn't pinned: it keeps its place.
-	assert.deepEqual(ids([tab("a", "plan", "idle"), tab("h", "home", "exited")]), ["a", "h", "past-plan", "past-home"]);
+	const tab = (key: string, id: string, mode: "home" | "plan", status: SessionStatusT, more: Record<string, unknown> = {}) => ({ key, id, cli: "codex" as const, mode, status, ...more });
+	return { state, tab, at };
+}
+
+test("M10a T13: the list shows conversations, live first then past, each followed by its own planners and Builds; nothing is pinned", async () => {
+	const { threadRows } = await import("./App.tsx");
+	const { state, tab, at } = await listFixture();
+	const ids = (sessions: ReturnType<typeof tab>[]) => threadRows(sessions as never, state as never, new Map([["k-a", at(1)], ["k-new", at(2)]])).map((r) => `${r.child ? "  " : ""}${r.id}`);
+	// No sessions: past conversations newest first, each with its workers newest first.
+	assert.deepEqual(ids([]), ["conv-b", "  build-b", "  plan-b", "conv-a", "  build-a", "  plan-a"]);
+	// Live conversations first, in start order; a live planner (its startedBy from the session) stays under its conversation.
+	assert.deepEqual(ids([tab("k-a", "conv-a", "home", "idle"), tab("k-new", "conv-new", "home", "working"), tab("k-p", "plan-new", "plan", "idle", { startedBy: "conv-new" })]),
+		["k-a", "  build-a", "  plan-a", "k-new", "  k-p", "conv-b", "  build-b", "  plan-b"]);
+	// An ended live conversation keeps its place: nothing is pinned.
+	assert.deepEqual(ids([tab("k-a", "conv-a", "home", "exited"), tab("k-new", "conv-new", "home", "idle")]).filter((id) => !id.startsWith(" ")), ["k-a", "k-new", "conv-b"]);
+	// A worker's accessible name ends with its conversation's.
+	const rows = threadRows([], state as never, new Map());
+	assert.deepEqual(rows.filter((r) => r.child).map((r) => r.of), ["Importer", "Importer", "Header work", "Header work"]);
+	assert.ok(rows.every((r) => r.mode === "home" ? !r.child : r.child));
+});
+
+test("M10a T13: old Discuss, Code and unadopted Plan threads and their Builds aren't listed; an adopted Build is, under the first conversation", async () => {
+	const { threadRows } = await import("./App.tsx");
+	const { state } = await listFixture();
+	const listed = threadRows([], state as never, new Map()).map((r) => r.id);
+	for (const id of ["old-discuss", "old-code", "old-plan", "old-build"]) assert.ok(!listed.includes(id), id);
+	// The store adopts an old Build into the first conversation (state version 5): its view carries that conversation.
+	const adopted = { ...state, builds: state.builds.map((b) => (b.id === "b-old" ? { ...b, conversation: "conv-a" } : b)) };
+	const rows = threadRows([], adopted as never, new Map()).map((r) => r.id);
+	assert.deepEqual(rows.slice(rows.indexOf("conv-a")), ["conv-a", "old-build", "build-a", "plan-a"]);
+});
+
+test("M10a T13: a conversation that holds or waits for the checkout says so on its second line; + New conversation sits at the foot and the empty text names the first message", async () => {
+	const { threadRows } = await import("./App.tsx");
+	const { render } = await import("./render.ts");
+	const { ThreadList, conversationLine } = await import("./ThreadList.tsx");
+	const { state, tab } = await listFixture();
+	const held = { ...state, checkout: { holder: { thread: "conv-a", name: "Header work" }, waiting: ["conv-b"], merges: [] } };
+	const rows = threadRows([tab("k-a", "conv-a", "home", "idle", { model: "gpt-6" }), tab("k-b", "conv-b", "home", "idle")] as never, held as never, new Map());
+	assert.deepEqual(rows.filter((r) => r.mode === "home").map((r) => [r.id, r.checkout, conversationLine(r)]), [["k-a", "holds", "Holds the checkout"], ["k-b", "waits", "Waiting for the checkout"]]);
+	// Free: its agent and model; ended or past: "ended"; starting and failed as today.
+	const base = { id: "c", cli: "codex" as const, mode: "home" as const, lastActiveAt: "", planCount: 0, noteCount: 0, resumable: true };
+	assert.equal(conversationLine({ ...base, live: "idle", model: "gpt-6" }), "Codex · gpt-6");
+	assert.equal(conversationLine({ ...base, live: "working" }), "Codex");
+	assert.equal(conversationLine(base), "ended");
+	assert.equal(conversationLine({ ...base, live: "exited" }), "ended");
+	assert.equal(conversationLine({ ...base, live: "starting" }), "starting…");
+	assert.equal(conversationLine({ ...base, live: "error" }), "failed");
+	const noop = () => {};
+	const html = render(ThreadList, { threads: rows, onSelect: noop, onClose: noop, onRename: noop, onNew: noop });
+	assert.match(html, /^<nav class="threads" aria-label="Conversations"><h2 class="threads-title">Conversations<\/h2>/);
+	// A conversation: its name alone on line 1 (no mode chip), its checkout words on line 2.
+	assert.match(html, /<span class="thread-line"><span class="thread-label">Header work<\/span><\/span><span class="thread-sub"><span class="visually-hidden"> · <\/span><span class="thread-checkout">Holds the checkout<\/span><\/span>/);
+	// A worker: indented, keeps its chip, and its name ends "of <conversation>".
+	assert.match(html, /<li class="thread-item" data-mode="plan" data-past="true" data-child="true">[\s\S]*?<span class="mode-word">Plan<\/span>[\s\S]*?<span class="visually-hidden"> of Header work<\/span>/);
+	assert.ok(html.endsWith('<div class="threads-foot"><button type="button" class="button button-small threads-new">+ New conversation</button></div></nav>'));
+	const empty = render(ThreadList, { threads: [], onSelect: noop, onClose: noop, onRename: noop, onNew: noop });
+	assert.match(empty, /<p class="muted threads-empty">No conversations yet\. Your first message starts one\.<\/p>/);
+	assert.match(empty, /threads-new">\+ New conversation<\/button>/);
+	const list = read("./ThreadList.tsx");
+	assert.ok(list.includes('document.querySelector<HTMLElement>(".threads-new")'), "F6 lands on the button when the list is empty");
+	assert.ok(app.includes("onSelect={setActiveKey} onNew={newConversation}"));
+	for (const selector of [".threads-title", ".threads-foot", ".threads-new", ".thread-item[data-child]", ".thread-checkout"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
+	assert.match(rule(".thread-item[data-child]"), /padding-left: var\(--space-3\);/);
+	assert.match(rule(".threads-new"), /min-height: var\(--space-6\);/);
 });
 type SessionStatusT = "starting" | "idle" | "working" | "waiting" | "switching" | "exited" | "error";
 
@@ -518,7 +581,6 @@ test("M10a T12: no agent starts on open: the latest conversation is selected as 
 	assert.ok(app.includes("if (latest && current.current.activeKey === undefined) setActiveKey(latest.id);"));
 	// The only start is the bare composer's: no window path starts an agent without a message.
 	assert.equal(app.split("window.lokkit.startSession(").length, 2);
-	assert.ok(list.includes('document.querySelector<HTMLElement>(".start-conversation .chat-composer-input")'), "F6 lands on the bare composer's field");
 });
 
 test("M10a T12: the first message sends one start with the picked agent, model and effort, and the conversation is listed only once it started", () => {

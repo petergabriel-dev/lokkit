@@ -2,6 +2,9 @@ import type { Cli, Mode } from "../main/policy.ts";
 
 export const CLI_LABELS: Record<Cli, string> = { claude: "Claude Code", codex: "Codex" };
 export const MODE_LABELS: Record<Mode, string> = { plan: "Plan", build: "Build", home: "Home" };
+
+/** M10a: a conversation's hold on the project's checkout, in words: its list row's second line, and its header's chip. */
+export const CHECKOUT_LABELS = { holds: "Holds the checkout", waits: "Waiting for the checkout" } as const;
 const storedLabels = { ...MODE_LABELS, discuss: "Discuss", code: "Code" };
 /** What a session in each mode may change, as its panel header says it: Lokkit tells it, the sandbox doesn't enforce it (ADR-0022). */
 export const MODE_LIMITS: Record<Mode, string> = {

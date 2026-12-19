@@ -63,6 +63,8 @@ export interface SessionView {
 	model?: string;
 	effort?: string;
 	switchingTo?: string;
+	/** M10a: a planner's conversation, the one that started it. */
+	startedBy?: string;
 }
 
 interface PickerProps {

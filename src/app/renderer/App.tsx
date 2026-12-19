@@ -60,39 +60,69 @@ function fromAgent(status: AgentStatus | undefined): SessionStatus | null {
 const exitText = (exitCode: number | null) => (exitCode === null ? "Session ended." : `Session ended (exit ${exitCode})`);
 
 /**
- * One row per thread: this window's sessions first, in the order they started, then the project's
- * past threads, newest first. A session and its saved thread share an id, so each shows once.
+ * M10a: the list is conversations: this window's live ones first, in the order they started, then the project's
+ * past ones, newest first; nothing is pinned. Each is followed by its own workers, newest first: the planners it
+ * started, and the Builds whose conversation it is. A thread with no conversation (an old Discuss, Code or
+ * unadopted Plan thread, and its Build) isn't listed. A session and its saved thread share an id, so each shows once.
  */
 export function threadRows(sessions: SessionView[], state: ProjectStateView, started: Map<string, string>): ThreadRow[] {
 	const saved = new Map(state.threads.map((t) => [t.id, t]));
-	const counts = (id: string | null) => ({
-		planCount: id ? state.plans.filter((p) => p.thread === id && p.status !== "cleared").length : 0,
-		noteCount: id ? state.notes.filter((n) => n.thread === id).length : 0,
-	});
+	// One pass each over plans, notes and Builds, so a long list costs no per-row search (T13 NFR).
+	const plans = new Map<string, number>();
+	for (const p of state.plans) if (p.status !== "cleared") plans.set(p.thread, (plans.get(p.thread) ?? 0) + 1);
+	const notes = new Map<string, number>();
+	for (const n of state.notes) if (n.thread) notes.set(n.thread, (notes.get(n.thread) ?? 0) + 1);
+	const builds = new Map(state.builds.map((b) => [b.thread, b]));
+	const counts = (id: string | null) => ({ planCount: id ? plans.get(id) ?? 0 : 0, noteCount: id ? notes.get(id) ?? 0 : 0 });
 	// A thread with no agent session id resumes from its log (M8b).
 	const resumable = (t: ProjectStateView["threads"][number]) => (t.cli === "claude" ? t.claudeSessionId : t.codexThreadId) !== undefined || t.logged === true;
 	// A Build thread's row shows its Build's progress and state.
 	const build = (id: string | null) => {
-		const found = id ? state.builds.find((b) => b.thread === id) : undefined;
+		const found = id ? builds.get(id) : undefined;
 		return found ? { build: found } : {};
 	};
-	const live = sessions.map((s): ThreadRow => {
+	const { holder, waiting = [] } = state.checkout ?? {};
+	const held = holder && "thread" in holder ? holder.thread : undefined;
+	const checkout = (id: string | null) => (id === null ? {} : id === held ? { checkout: "holds" as const } : waiting.includes(id) ? { checkout: "waits" as const } : {});
+	// Each row with its thread id and, for a worker, its conversation's.
+	type Entry = { row: ThreadRow; thread: string | null; owner?: string };
+	const ownerOf = (mode: Mode, thread: string | null, startedBy?: string) =>
+		mode === "plan" ? startedBy : mode === "build" && thread ? builds.get(thread)?.conversation : undefined;
+	const live = sessions.map((s): Entry => {
 		const thread = s.id ? saved.get(s.id) : undefined;
+		const model = s.model ?? thread?.model;
 		return {
-			id: s.key, cli: s.cli, mode: s.mode, title: thread?.title, live: s.status,
-			lastActiveAt: thread?.lastActiveAt ?? started.get(s.key) ?? new Date(0).toISOString(),
-			resumable: thread ? resumable(thread) : false,
-			...counts(s.id), ...build(s.id),
+			thread: s.id, owner: ownerOf(s.mode, s.id, s.startedBy ?? thread?.startedBy),
+			row: {
+				id: s.key, cli: s.cli, mode: s.mode, title: thread?.title, live: s.status,
+				lastActiveAt: thread?.lastActiveAt ?? started.get(s.key) ?? new Date(0).toISOString(),
+				resumable: thread ? resumable(thread) : false,
+				...(model !== undefined ? { model } : {}), ...counts(s.id), ...build(s.id), ...(s.mode === "home" ? checkout(s.id) : {}),
+			},
 		};
 	});
 	const open = new Set(sessions.map((s) => s.id));
 	const past = state.threads.filter((t) => !open.has(t.id))
 		.sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))
 		.filter(t => t.mode !== "discuss" && t.mode !== "code")
-		.map((t): ThreadRow => ({ id: t.id, cli: t.cli, mode: t.mode as Mode, title: t.title, lastActiveAt: t.lastActiveAt, resumable: resumable(t), ...counts(t.id), ...build(t.id) }));
-	// M9a: the live Home is always first; every other row keeps its order. A past Home is an ordinary row.
-	const pinned = (row: ThreadRow) => row.mode === "home" && row.live !== undefined && row.live !== "exited" && row.live !== "error";
-	return [...live.filter(pinned), ...live.filter((row) => !pinned(row)), ...past];
+		.map((t): Entry => ({
+			thread: t.id, owner: ownerOf(t.mode as Mode, t.id, t.startedBy),
+			row: {
+				id: t.id, cli: t.cli, mode: t.mode as Mode, title: t.title, lastActiveAt: t.lastActiveAt, resumable: resumable(t),
+				...(t.model !== undefined ? { model: t.model } : {}), ...counts(t.id), ...build(t.id),
+			},
+		}));
+	const all = [...live, ...past];
+	const workers = new Map<string, ThreadRow[]>();
+	for (const entry of all) {
+		if (entry.row.mode === "home" || entry.owner === undefined) continue;
+		workers.set(entry.owner, [...(workers.get(entry.owner) ?? []), entry.row]);
+	}
+	return all.filter((e) => e.row.mode === "home").flatMap(({ row, thread }) => {
+		const own = (thread ? workers.get(thread) ?? [] : []).sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt));
+		const of = threadLabel(row);
+		return [row, ...own.map((w) => ({ ...w, child: true, of }))];
+	});
 }
 
 /**
@@ -476,7 +506,7 @@ export function App() {
 		acceptChat(session.id);
 		setSessions((list) => [...list, {
 			key, id: session.id, cli: session.cli, mode: session.mode, status: runningStatus(session.id), version: session.version, expectedVersion: session.expectedVersion,
-			models: reported.current.get(session.id), model: session.model, effort: session.effort,
+			models: reported.current.get(session.id), model: session.model, effort: session.effort, ...(session.startedBy !== undefined ? { startedBy: session.startedBy } : {}),
 		}]);
 		setActiveKey((active) => (select || active === session.id ? key : active));
 		if (history) void loadHistory(session.id);
@@ -948,7 +978,7 @@ export function App() {
 	return (
 		<div className="app" data-threads={threadsOpen || undefined} data-plans={plansOpen || undefined}>
 			{threadsOpen && (
-				<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey}
+				<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey} onNew={newConversation}
 					onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)} />
 			)}
 			<div className="centre">
