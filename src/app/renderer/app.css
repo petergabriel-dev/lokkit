@@ -1239,6 +1239,35 @@ body {
 	gap: var(--space-2);
 }
 
+/* M10a: a merge or docs setup that waits for the checkout: a title and a line stacked, its Cancel under them,
+   spanning the action area, in the warning colours. */
+.checkout-wait {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3);
+	font-size: var(--text-sm);
+	color: var(--color-warning-text);
+	background: var(--color-warning-bg);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-1);
+}
+
+.checkout-wait-title {
+	margin: 0;
+	font-weight: 600;
+	color: var(--color-text);
+}
+
+.checkout-wait-line {
+	margin: 0;
+}
+
+.checkout-wait .button {
+	min-height: var(--space-6);
+}
+
 /* --- Chat: Transcript (Worklog, M7; docs/design/components/Chat.md) --- */
 
 .chat-transcript {

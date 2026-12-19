@@ -1,7 +1,28 @@
-import type { Cli, Mode } from "../main/policy.ts";
+import type { CheckoutView, CheckoutWait, Cli, Mode } from "../main/policy.ts";
 
 export const CLI_LABELS: Record<Cli, string> = { claude: "Claude Code", codex: "Codex" };
 export const MODE_LABELS: Record<Mode, string> = { plan: "Plan", build: "Build", home: "Conversation" };
+
+/**
+ * M10a: a merge or docs setup that waits for the checkout, from the project's state: who holds it (a conversation's
+ * name as plain text, or "Lokkit") and the block's line. Undefined when it doesn't wait. The window only shows it:
+ * the main process decides when the action runs.
+ */
+export function checkoutWait(checkout: CheckoutView | undefined, wait: CheckoutWait): { name: string; line: string } | undefined {
+	const merge = "build" in wait;
+	if (!checkout || !(merge ? checkout.merges.includes(wait.build) : checkout.docs === true)) return undefined;
+	const it = merge ? "merge" : "setup";
+	const holder = checkout.holder;
+	if (holder && "thread" in holder) {
+		const name = plain(holder.name);
+		return { name, line: `${name} is editing. This ${it} starts when the checkout is free; nothing has changed yet.` };
+	}
+	if (holder) {
+		const doing = holder.lokkit === "docs" ? "setting up the docs" : merge ? "merging another Build" : "merging a Build";
+		return { name: "Lokkit", line: `Lokkit is ${doing}. This ${it} starts when it ends; nothing has changed yet.` };
+	}
+	return { name: "", line: `This ${it} starts when the checkout is free; nothing has changed yet.` };
+}
 
 /** M10a: a conversation's name: its title, or its agent and the day it was last active. */
 export function conversationName(thread: { cli: Cli; title?: string; lastActiveAt: string }): string {

@@ -3,6 +3,7 @@ import type { BuildView, Cli, DiffResult, ModelOption, PlanResult, ProjectStateV
 import type { SectionDiff } from "../main/plans.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { CLI_LABELS, planStatus, planThreadName, when } from "./labels.ts";
+import { CheckoutWaitBlock } from "./BuildReview.tsx";
 import { SessionPicker } from "./SessionPanel.tsx";
 import { revisionOf } from "./work.ts";
 
@@ -37,6 +38,10 @@ interface Props {
 	docsError?: string;
 	/** What docs setup did: its commit, or what it left for the user. */
 	docsNotice?: string;
+	/** M10a: docs setup waits for the checkout: who holds it, and the block's line (checkoutWait). */
+	docsWaiting?: { name: string; line: string };
+	/** M10a: Cancel setup: the window sends checkout:cancel-wait for the docs setup. */
+	onCancelSetup?(): void;
 	/** Opens this plan's detail when it changes: Read revision. `at` makes the same plan open again. */
 	show?: { plan: string; at: number };
 }
@@ -68,7 +73,7 @@ export function focusPlans(): void {
 }
 
 // Agent text (titles, plan bodies, notes) is rendered only as React text: never markup, never a link (invariant 10).
-export function PlansPane({ state, builds = state.builds, activeThreadId, onClear, onRestore, onApprove, onApproveRevision, onInitDocs, busy, error, docsBusy, docsError, docsNotice, show, connected = [] }: Props) {
+export function PlansPane({ state, builds = state.builds, activeThreadId, onClear, onRestore, onApprove, onApproveRevision, onInitDocs, busy, error, docsBusy, docsError, docsNotice, docsWaiting, onCancelSetup, show, connected = [] }: Props) {
 	const [tab, setTab] = useState<Tab>("plans");
 	const [planId, setPlanId] = useState<string>();
 	const tabs = useRef<HTMLDivElement>(null);
@@ -143,7 +148,9 @@ export function PlansPane({ state, builds = state.builds, activeThreadId, onClea
 							{state.docsMissing && (
 								<div className="pane-offer">
 									<p className="pane-message">This project has no engineering docs.</p>
-									{onInitDocs && (
+									{docsWaiting && onCancelSetup ? (
+										<CheckoutWaitBlock title="Docs setup waits for the checkout" line={docsWaiting.line} cancel="Cancel setup" onCancel={onCancelSetup} />
+									) : onInitDocs && (
 										<button type="button" className="button button-small" disabled={docsBusy} aria-busy={docsBusy || undefined} onClick={onInitDocs}>
 											{docsBusy ? "Setting up…" : "Set up docs…"}
 										</button>

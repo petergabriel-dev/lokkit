@@ -816,3 +816,68 @@ test("M10a T14: a conversation's composer carries the picker and its placeholder
 	assert.ok(app.includes('if (!session?.id || session.mode === "build" || session.status !== "idle") return undefined;'));
 	assert.ok(app.includes('if (!session?.id || session.status !== "idle") return undefined;'));
 });
+
+test("M10a T15: a waiting merge shows its title, who is editing and Cancel merge, with Merge and Request changes disabled; Cancel sends the one request for that Build", async () => {
+	const { render } = await import("./render.ts");
+	const { BuildReview } = await import("./BuildReview.tsx");
+	const { checkoutWait } = await import("./labels.ts");
+	const noop = () => {};
+	const build = { id: "b-0000000000a1", status: "active" as const, baseBranch: "main", branch: "lokkit/b-0000000000a1", ready: true };
+	const review = { head: "a".repeat(40), title: "Plan", baseBranch: "main", branch: "lokkit/b-0000000000a1", baseMoved: false, commits: [], uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] }, merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } } as never;
+	// The state's checkout says this Build's merge waits, behind a conversation: its name as plain text.
+	const checkout = { holder: { thread: "c1", name: "Header\u0007work" }, waiting: [], merges: [build.id] };
+	const waiting = checkoutWait(checkout, { build: build.id });
+	assert.deepEqual(waiting, { name: "Header work", line: "Header work is editing. This merge starts when the checkout is free; nothing has changed yet." });
+	assert.equal(checkoutWait(checkout, { build: "b-0000000000b2" }), undefined, "another Build's merge doesn't wait");
+	assert.equal(checkoutWait({ waiting: [], merges: [] }, { build: build.id }), undefined);
+	assert.deepEqual(checkoutWait({ holder: { lokkit: "merge" }, waiting: [], merges: [build.id] }, { build: build.id })?.line, "Lokkit is merging another Build. This merge starts when it ends; nothing has changed yet.");
+	const html = render(BuildReview, { build, title: "Plan", review, loading: false, busy: "merge", waiting, onBack: noop, onRefresh: noop, onMerge: noop, onRequestChanges: noop, onCancelMerge: noop });
+	assert.match(html, /<div class="checkout-wait" role="status"><p class="checkout-wait-title">Merge waits for the checkout<\/p><p class="checkout-wait-line">Header work is editing\. This merge starts when the checkout is free; nothing has changed yet\.<\/p><button type="button" class="button button-small">Cancel merge<\/button><\/div><div class="review-buttons">/);
+	assert.match(html, /<button type="button" class="button button-small" disabled="" aria-busy="false">Request changes<\/button><button type="button" class="button button-small" disabled="" aria-busy="false">Merge<\/button>/);
+	assert.doesNotMatch(html, /Merging…/);
+	// Cancel sends checkout:cancel-wait for this Build only; the window never decides the merge may run.
+	assert.ok(app.includes("waiting={checkoutWait(state.checkout, { build: activeBuild.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(activeBuild.id)} />"));
+	const preload = read("../preload/preload.ts");
+	assert.ok(preload.includes('cancelMergeWait: (buildId: string): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { build: buildId })'));
+	for (const selector of [".checkout-wait", ".checkout-wait-title", ".checkout-wait-line", ".checkout-wait .button"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
+	assert.match(rule(".checkout-wait .button"), /min-height: var\(--space-6\);/);
+	// Cancel takes focus only when Merge started the wait.
+	const source = read("./BuildReview.tsx");
+	assert.ok(source.includes("if (waits && fromMerge.current) cancel.current?.focus();"));
+});
+
+test("M10a T15: a waiting docs setup shows the same block with Cancel setup", async () => {
+	const { render } = await import("./render.ts");
+	const { PlansPane } = await import("./PlansPane.tsx");
+	const { checkoutWait } = await import("./labels.ts");
+	const { EMPTY_PROJECT_STATE } = await import("../main/policy.ts");
+	const noop = () => {};
+	const checkout = { holder: { thread: "c1", name: "Importer" }, waiting: [], merges: [], docs: true as const };
+	const docsWaiting = checkoutWait(checkout, { docs: true });
+	assert.deepEqual(docsWaiting?.line, "Importer is editing. This setup starts when the checkout is free; nothing has changed yet.");
+	assert.equal(checkoutWait({ ...checkout, docs: undefined }, { docs: true }), undefined);
+	assert.deepEqual(checkoutWait({ holder: { lokkit: "merge" }, waiting: [], merges: [], docs: true }, { docs: true })?.line, "Lokkit is merging a Build. This setup starts when it ends; nothing has changed yet.");
+	const state = { ...EMPTY_PROJECT_STATE, docsMissing: true, checkout };
+	const html = render(PlansPane, { state, onClear: async () => undefined, onRestore: async () => undefined, onApprove: noop, onInitDocs: noop, docsBusy: true, docsWaiting, onCancelSetup: noop });
+	assert.match(html, /<p class="checkout-wait-title">Docs setup waits for the checkout<\/p><p class="checkout-wait-line">Importer is editing\. This setup starts when the checkout is free; nothing has changed yet\.<\/p><button type="button" class="button button-small">Cancel setup<\/button>/);
+	assert.doesNotMatch(html, /Setting up…/);
+	assert.ok(app.includes("docsWaiting={checkoutWait(state.checkout, { docs: true })} onCancelSetup={() => void window.lokkit.cancelDocsWait()}"));
+});
+
+test("M10a T15: when the wait ends the review shows the merge's own result or refusal as today", async () => {
+	const { render } = await import("./render.ts");
+	const { BuildReview } = await import("./BuildReview.tsx");
+	const noop = () => {};
+	const build = { id: "b-0000000000a1", status: "active" as const, baseBranch: "main", branch: "lokkit/b-0000000000a1", ready: true };
+	const review = { head: "a".repeat(40), title: "Plan", baseBranch: "main", branch: "lokkit/b-0000000000a1", baseMoved: false, commits: [], uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] }, merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } } as never;
+	const props = { build, title: "Plan", review, loading: false, onBack: noop, onRefresh: noop, onMerge: noop, onRequestChanges: noop, onCancelMerge: noop };
+	// No longer waiting, still merging: "Merging…" as today, and no block.
+	const merging = render(BuildReview, { ...props, busy: "merge" });
+	assert.match(merging, /aria-busy="true">Merging…<\/button>/);
+	assert.doesNotMatch(merging, /checkout-wait/);
+	// The merge's result or refusal shows as today.
+	assert.match(render(BuildReview, { ...props, notice: "Merged as aaaaaaa (fast-forward)." }), /<p class="review-notice" aria-live="polite">Merged as aaaaaaa \(fast-forward\)\.<\/p>/);
+	assert.match(render(BuildReview, { ...props, error: "The base branch moved." }), /<p class="error review-error" role="alert">The base branch moved\.<\/p>/);
+	// A canceled wait returns to ready: the merge's canceled result just clears busy.
+	assert.ok(app.includes("} else if (result.canceled) {\n\t\t\t\tpatchReview(buildId, { busy: undefined });"));
+});

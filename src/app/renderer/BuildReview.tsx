@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import type { BuildReview as ReviewData } from "../main/builds.ts";
 import type { BuildView } from "../main/policy.ts";
 import { reviewSummary } from "./labels.ts";
@@ -20,6 +20,24 @@ interface Props {
 	/** Sends the request with the commit this review shows. The main process confirms with the user (invariant 10). */
 	onMerge(head: string): void;
 	onRequestChanges(note: string): void;
+	/** M10a: the merge waits for the checkout: who holds it, and the block's line (checkoutWait). */
+	waiting?: { name: string; line: string };
+	/** M10a: Cancel merge: the window sends checkout:cancel-wait for this Build. */
+	onCancelMerge?(): void;
+}
+
+/**
+ * M10a: an action that waits for the project's checkout: a title, one line, and its Cancel button, in a status
+ * region so the wait is announced once. The review's merge and the Plans pane's docs setup draw it.
+ */
+export function CheckoutWaitBlock({ title, line, cancel, onCancel, buttonRef }: { title: string; line: string; cancel: string; onCancel(): void; buttonRef?: Ref<HTMLButtonElement> }) {
+	return (
+		<div className="checkout-wait" role="status">
+			<p className="checkout-wait-title">{title}</p>
+			<p className="checkout-wait-line">{line}</p>
+			<button type="button" className="button button-small" ref={buttonRef} onClick={onCancel}>{cancel}</button>
+		</div>
+	);
 }
 
 const MAX_NOTE = 2000;
@@ -28,8 +46,16 @@ const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 // A Build's commits, task by task, with Merge and Request changes. Commit titles, file names, diffs,
 // the setup command's output and the agent's findings are agent-written: they render only as React
 // text, never as markup or links (invariant 10).
-export function BuildReview({ build, title, review, loading, error, notice, busy, onBack, onRefresh, onMerge, onRequestChanges }: Props) {
+export function BuildReview({ build, title, review, loading, error, notice, busy, onBack, onRefresh, onMerge, onRequestChanges, waiting, onCancelMerge }: Props) {
 	const [note, setNote] = useState("");
+	// Cancel merge takes focus when the wait starts only if Merge had it (the click that started it).
+	const cancel = useRef<HTMLButtonElement>(null);
+	const fromMerge = useRef(false);
+	const waits = waiting !== undefined;
+	useEffect(() => {
+		if (waits && fromMerge.current) cancel.current?.focus();
+		if (!waits) fromMerge.current = false;
+	}, [waits]);
 	const active = build.status === "active";
 	const refused = review && "refused" in review.merge ? review.merge : undefined;
 	const setup = review?.setup && (review.setup.timedOut || review.setup.exit !== 0) ? review.setup : undefined;
@@ -111,14 +137,20 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 						)}
 					</>
 				)}
+				{active && waiting && onCancelMerge && (
+					<CheckoutWaitBlock title="Merge waits for the checkout" line={waiting.line} cancel="Cancel merge" onCancel={onCancelMerge} buttonRef={cancel} />
+				)}
 				<div className="review-buttons">
 					{active && (
 						<>
-							<button type="button" className="button button-small" disabled={!canRequest} aria-busy={busy === "changes"} onClick={() => onRequestChanges(note.trim())}>
+							<button type="button" className="button button-small" disabled={!canRequest || waits} aria-busy={busy === "changes"} onClick={() => onRequestChanges(note.trim())}>
 								{busy === "changes" ? "Sending…" : "Request changes"}
 							</button>
-							<button type="button" className="button button-small" disabled={!canMerge} aria-busy={busy === "merge"} onClick={() => review && onMerge(review.head)}>
-								{busy === "merge" ? "Merging…" : "Merge"}
+							<button type="button" className="button button-small" disabled={!canMerge || waits} aria-busy={busy === "merge" && !waits} onClick={() => {
+								fromMerge.current = true;
+								if (review) onMerge(review.head);
+							}}>
+								{busy === "merge" && !waits ? "Merging…" : "Merge"}
 							</button>
 							<button type="button" className="button button-small" disabled={loading || busy !== undefined} onClick={onRefresh}>Refresh</button>
 						</>

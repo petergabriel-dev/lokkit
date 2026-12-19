@@ -8,7 +8,7 @@ import { focusPlans, PlansPane, type BuildChoice } from "./PlansPane.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
-import { CLI_LABELS, conversationName, threadLabel } from "./labels.ts";
+import { checkoutWait, CLI_LABELS, conversationName, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList, type ThreadRow } from "./ThreadList.tsx";
 import { gatherWork, NO_WORK, placeWork, returnAction, workAnnouncement, workItems, type WorkItem, type WorkPlacement } from "./work.ts";
 import { WorkRow } from "./Work.tsx";
@@ -994,7 +994,8 @@ export function App() {
 					<BuildReview key={activeBuild.id} build={activeBuild} title={state.plans.find((p) => p.id === activeBuild.plan)?.title ?? "Build"}
 						review={review.review} loading={review.loading} error={review.error} notice={review.notice} busy={review.busy}
 						onBack={() => closeReview(activeBuild.id)} onRefresh={() => void loadReview(activeBuild.id)}
-						onMerge={(head) => void mergeBuild(activeBuild.id, head)} onRequestChanges={(note) => void requestChanges(activeBuild, note)} />
+						onMerge={(head) => void mergeBuild(activeBuild.id, head)} onRequestChanges={(note) => void requestChanges(activeBuild, note)}
+						waiting={checkoutWait(state.checkout, { build: activeBuild.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(activeBuild.id)} />
 				)}
 				{past && !review && (
 					<PastThreadPanel key={past.id} thread={past} label={threadLabel(past)} busy={resuming[past.id]?.busy ?? false}
@@ -1035,6 +1036,7 @@ export function App() {
 						if (build) void approveRevision(build, planId);
 					}}
 					onInitDocs={() => void initDocs()} docsBusy={docs.busy} docsError={docs.error} docsNotice={docs.notice} show={showPlan}
+					docsWaiting={checkoutWait(state.checkout, { docs: true })} onCancelSetup={() => void window.lokkit.cancelDocsWait()}
 					onClear={async (id) => {
 						const result = await window.lokkit.clearPlan(id);
 						return result.ok ? undefined : result.error;
