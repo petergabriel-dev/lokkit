@@ -375,7 +375,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M10b — The window
 
-- **State: built on branch `m10b-window`, 2026-12-20, not merged and not pushed.** 15 tasks of plan `m10b-window`, built in Claude Code with Pi's Build lease. `npm test` 658/658, typecheck and `lokkit docs check` clean. No app run by the agent: every frontend task is unverified in the app.
+- **State: built and merged into `main` on 2026-12-20, at your request, without the live check (it runs after M10d),** as a fast-forward from `62e204d` (16 commits, this record included). Not pushed. Branch `m10b-window`, 15 tasks of plan `m10b-window`, built in Claude Code with Pi's Build lease. `npm test` 658/658, typecheck and `lokkit docs check` clean before the merge. No app run by the agent: every frontend task is unverified in the app.
 - **Built:**
   - The Conversations list holds conversations only, newest activity first, each with a needs-you count chip. Workers are rows in their conversation.
   - Worker rows have Open and Reply. Reply goes to the worker's own session, or resumes a closed planner or paused Build with the text as its first message. A row reads "answered" once answered. Rows move only for what needs you and wait while the conversation's turn runs. "needs you ↓" shows when one is out of view.
