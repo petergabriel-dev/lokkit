@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { buildState } from "../renderer/labels.ts";
+import { buildState, conversationName } from "../renderer/labels.ts";
 import { BuildActions } from "./actions.ts";
 import { Offers } from "./offers.ts";
 import { Builds } from "./builds.ts";
@@ -16,14 +16,14 @@ import { notificationBody, plannerBody, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
 	buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
-	parseCancelWait, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
+	parseCancelWait, parseOfferCommit, parseOfferDecline, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type McpAllowlistResult, type McpServersResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
-	type DefaultsResult, type RevisionResult, type SessionResult, type SetupCommandResult, type Skills, type StoreResult, type ThreadResult, type WhatNowResult, type WindowMethod,
+	type DefaultsResult, type OfferResult, type OfferView, type RevisionResult, type SessionResult, type SetupCommandResult, type Skills, type StoreResult, type ThreadResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import { Sessions, type StartDriver, type TokenSession } from "./sessions.ts";
-import { buildViews, conversationOf, Store, StoreError } from "./store.ts";
+import { buildViews, conversationOf, Store, StoreError, type ProjectState } from "./store.ts";
 import { callTool } from "./tools.ts";
 
 export interface ServeOptions {
@@ -65,6 +65,8 @@ interface Ready {
 	sessions: Sessions;
 	builds: Builds;
 	actions: BuildActions;
+	/** M10c: commit offers; the window's Commit reaches `commit`, and no tool does (invariant 1). */
+	offers: Offers;
 	channel: Channel<TokenSession>;
 }
 
@@ -117,9 +119,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const docsMissing = !existsSync(join(project, "docs", "engineering", "manifest.json"));
 			// The cap (M6): counted here, so the window never counts on its own. Builds.start checks it again.
 			const cap = buildCap(state.builds);
+			const offers = offerViews(state);
 			return {
 				checkout: ready.sessions.checkout(project), threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(setupCommand !== undefined ? { setupCommand } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
-				...(cap ? { buildCap: cap } : {}),
+				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}),
 			};
 		} catch (error) {
 			return { ...EMPTY_PROJECT_STATE, error: errorText(error) };
@@ -239,6 +242,12 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				call: (session, tool, args) => callTool(store, session, tool, args, builds, {
 					context: (id) => sessions.proposalContext(id),
 					post: (id, card) => sessions.postProposal(id, card),
+					// M10c: a CommitOffer card saves its offer first; the window draws it from the state.
+					offer: async (id, files, message) => {
+						const result = await offered.offer(session.project, id, files, message);
+						pushState(session.project);
+						return result;
+					},
 				}, {
 					// start_plan's sink (M9a): Home's one Plan handoff, for the calling session only.
 					handoff: (id, choice) => sessions.planHandoff(undefined, id, choice),
@@ -256,7 +265,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			});
 			// Before any window: a session started without the channel would have tools that can't save.
 			await channel.listen(SOCKET);
-			ready = { store, sessions, builds, actions, channel };
+			ready = { store, sessions, builds, actions, offers, channel };
 			return { ok: true };
 		} catch (error) {
 			starting = false;
@@ -541,6 +550,33 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 
 	// M10a: Cancel merge or Cancel setup while it waits for the checkout. Only this window's own project;
 	// a wait that already started acting is no longer waiting, so this changes nothing then.
+	// M10c (ADR-0032): the user's Commit on an offer, with the message the card shows. Waits for the checkout like a merge.
+	window("offer:commit", ({ offers }, { owner, project, payload }): Promise<OfferResult> => {
+		const request = parseOfferCommit(payload);
+		return build(owner, project, request !== null, async (owner, project) => {
+			const pending = offers.commit(owner, project, request!.id, request!.message);
+			pushState(project);
+			const result = await pending;
+			pushState(project);
+			return result.ok ? { ok: true as const } : result;
+		});
+	});
+
+	// M10c: Not now. The offer stays, with a single Commit.
+	window("offer:decline", ({ store }, { project, payload }) => guard((error): OfferResult => ({ ok: false, error }), (): OfferResult => {
+		const id = parseOfferDecline(payload);
+		if (id === null) return { ok: false as const, error: REFUSED };
+		if (project === undefined) return { ok: false as const, error: "Open a project first." };
+		try {
+			store.declineOffer(project, id);
+		} catch (error) {
+			if (error instanceof StoreError) return { ok: false as const, error: error.message };
+			throw error;
+		}
+		pushState(project);
+		return { ok: true as const };
+	}));
+
 	window("checkout:cancel-wait", ({ sessions }, { project, payload }) => guard(() => false, () => {
 		const what = parseCancelWait(payload);
 		return what !== null && project !== undefined && sessions.cancelWait(project, what);
@@ -599,4 +635,21 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 
 	peer.onClose(() => void shutdown());
 	return { peer, shutdown };
+}
+
+/** M10c: a project's commit offers as a window draws them, each named by its conversation. */
+function offerViews(state: ProjectState): OfferView[] {
+	const offers = state.offers ?? [];
+	const name = (conversation: string) => {
+		const thread = state.threads.find((t) => t.id === conversation);
+		return thread ? conversationName(thread) : "another conversation";
+	};
+	return offers.map((o) => ({
+		id: o.id, conversation: o.conversation, name: name(o.conversation), files: o.files, message: o.message, state: o.state,
+		...(o.commit ? { commit: { sha: o.commit.sha, branch: o.commit.branch, files: o.commit.files } } : {}),
+		taken: o.taken.map((t) => {
+			const by = offers.find((other) => other.id === t.offer);
+			return { path: t.path, conversation: by ? name(by.conversation) : "another conversation", sha: t.sha };
+		}),
+	}));
 }

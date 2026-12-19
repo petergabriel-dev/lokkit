@@ -34,8 +34,14 @@ export type BuildSignals = Pick<Builds, "taskDone" | "changesDone" | "needsUser"
 export interface ProposalSink {
 	/** The running session's context, or undefined once it has ended. */
 	context(sessionId: string): ProposalContext | undefined;
-	/** Logs, then shows, one card the handler has checked. */
-	post(sessionId: string, card: { ui: string; summary: string }): { ok: true } | { ok: false; error: string };
+	/** Logs, then shows, one card the handler has checked. M10c: `offer` names the commit offer it shows. */
+	post(sessionId: string, card: { ui: string; summary: string; offer?: string }): { ok: true } | { ok: false; error: string };
+	/**
+	 * M10c (ADR-0032): saves a conversation's commit offer with only the files it changed during its claim
+	 * (offers.ts), and says which it dropped. Throws a StoreError, with nothing saved, when none is left.
+	 * It commits nothing: only the window's offer:commit does (invariant 1).
+	 */
+	offer?(sessionId: string, files: readonly string[], message: string): Promise<{ offer: { id: string; files: string[] }; dropped: { path: string; reason: string }[] }>;
 }
 
 /**
@@ -345,7 +351,7 @@ export const handlers: Readonly<Record<string, Handler>> = {
 
 
 	// M8c (ADR-0026): shows a card and changes nothing. The click is the user's, through a window request.
-	propose(_store, { id, mode }, raw, _builds, proposals) {
+	async propose(_store, { id, mode }, raw, _builds, proposals) {
 		const { ui } = parse(raw, [], ["ui"]);
 		if (mode === "build") throw new ArgumentError("propose isn't available in a Build session.");
 		const context = proposals?.context(id);
@@ -353,6 +359,15 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		if (ui === undefined) return { content: [{ type: "text", text: proposalOptions(context) }] };
 		const card = parseProposal(ui, context);
 		if (!card.ok) throw new ArgumentError(card.error);
+		const commit = card.actions.find((a) => a.kind === "commit-offer");
+		if (commit) {
+			if (!proposals.offer) throw new ArgumentError("Lokkit can't keep a commit offer for this session.");
+			const { offer, dropped } = await proposals.offer(id, commit.files, commit.message);
+			const posted = proposals.post(id, { ui: ui as string, summary: card.summary, offer: offer.id });
+			if (!posted.ok) throw new ArgumentError(posted.error);
+			return ok({ shown: true, summary: card.summary, files: offer.files, ...(dropped.length ? { dropped } : {}) },
+				`The commit offer is shown to the user in Lokkit with ${offer.files.length === 1 ? "1 file" : `${offer.files.length} files`}.${dropped.length ? " Lokkit dropped the files listed in dropped, each with its reason." : ""} Nothing is committed unless the user clicks Commit: don't say it's committed, and don't commit with git yourself.`);
+		}
 		const posted = proposals.post(id, { ui: ui as string, summary: card.summary });
 		if (!posted.ok) throw new ArgumentError(posted.error);
 		return ok({ shown: true, summary: card.summary },

@@ -11,7 +11,9 @@ export type ProposalAction =
 	| { kind: "switch-agent"; cli: Cli; model?: string; effort?: string }
 	| { kind: "set-model"; model: string; effort?: string }
 	// M9a: Home hands its discussion to a Plan conversation. The click always names the agent; the card may not.
-	| { kind: "plan-handoff"; cli?: Cli; model?: string; effort?: string };
+	| { kind: "plan-handoff"; cli?: Cli; model?: string; effort?: string }
+	// M10c (ADR-0032): a conversation offers to commit its own edits. Its click is offer:commit, never this action.
+	| { kind: "commit-offer"; files: string[]; message: string };
 
 export type ProposalKind = ProposalAction["kind"];
 
@@ -32,6 +34,8 @@ export interface ProposalContext {
 
 /** Section 1 of the M8c plan. Over a cap is refused, never cut: a cut card is a different card. */
 export const PROPOSAL_LIMITS = { ui: 4096, actions: 3, reason: 200, options: 16 * 1024 } as const;
+/** M10c: a CommitOffer's files and message (the store checks each path again; offers.ts against the claim). */
+export const OFFER_LIMITS = { files: 100, path: 4096, message: 2000 } as const;
 
 const MODEL_ID = /^[\w.:-]{1,128}$/;
 const EFFORT = /^[\w-]{1,32}$/;
@@ -44,7 +48,8 @@ export const ALLOWED: Readonly<Record<Mode, readonly ProposalKind[]>> = {
 	plan: ["switch-agent", "set-model"],
 	build: [],
 	// M9a: Home hands off to Plan, and may change its own agent or model; only Home hands off.
-	home: ["plan-handoff", "switch-agent", "set-model"],
+	// M10c: only a conversation offers to commit its own edits.
+	home: ["plan-handoff", "switch-agent", "set-model", "commit-offer"],
 };
 
 // ── The library: one set of names and prop schemas for the server's parser and the renderer ──
@@ -57,6 +62,7 @@ const effort = z.string().describe("An effort level that model offers, from the 
 export const COMPONENTS = {
 	SwitchAgent: { kind: "switch-agent", description: "Continue this conversation with the other agent, in a fresh session that starts from its record.", props: z.object({ cli, model: model.optional(), effort: effort.optional() }) },
 	SetModel: { kind: "set-model", description: "Change this conversation's model and effort, from its next turn.", props: z.object({ model, effort: effort.optional() }) },
+	CommitOffer: { kind: "commit-offer", description: "Offer to commit the files you changed in this conversation, with a one-line commit message. Alone on its card. It commits nothing: Lokkit commits only when the user clicks Commit, and keeps only files that changed while you held the checkout.", props: z.object({ files: z.array(z.string()).describe(`1 to ${OFFER_LIMITS.files} paths relative to the project's top folder, exactly as git shows them.`), message: z.string().describe(`The commit message: 1 to ${OFFER_LIMITS.message} characters, its first line a short summary.`) }) },
 	PlanHandoff: { kind: "plan-handoff", description: "Hand this discussion to a new Plan conversation, which plans from its record. The user picks the agent, model and effort on the card; leave them out to offer the planner default.", props: z.object({ cli: cli.optional(), model: model.optional(), effort: effort.optional() }) },
 } as const satisfies Record<string, { kind: ProposalKind; description: string; props: z.ZodObject }>;
 
@@ -86,7 +92,7 @@ export function proposalLibrary<C>(render: Record<typeof ROOT | ActionComponent,
 let server: { library: ReturnType<typeof proposalLibrary<null>>; parser: ReturnType<typeof createParser> } | undefined;
 function serverLibrary() {
 	if (!server) {
-		const library = proposalLibrary<null>({ ProposalCard: null, SwitchAgent: null, SetModel: null, PlanHandoff: null });
+		const library = proposalLibrary<null>({ ProposalCard: null, SwitchAgent: null, SetModel: null, PlanHandoff: null, CommitOffer: null });
 		server = { library, parser: createParser(library.toJSONSchema(), library.root) };
 	}
 	return server;
@@ -102,7 +108,10 @@ export function proposalOptions(ctx: ProposalContext): string {
 		`The root statement is root = ProposalCard(reason, [actions]), with 1 to ${PROPOSAL_LIMITS.actions} actions and a reason of at most ${PROPOSAL_LIMITS.reason} characters on one line.`,
 		"A model and effort must come from the lists below, for the agent the action names; SetModel uses this conversation's own list. An effort needs a model.",
 		`SwitchAgent names the other agent, ${AGENT[ctx.cli === "claude" ? "codex" : "claude"]}.`,
-		...(ctx.mode === "home" ? ["At most one PlanHandoff per card, only once you and the user agree on the work. A model needs its agent (cli). The user can change all three on the card before clicking Plan."] : []),
+		...(ctx.mode === "home" ? [
+			"At most one PlanHandoff per card, only once you and the user agree on the work. A model needs its agent (cli). The user can change all three on the card before clicking Plan.",
+			"After a turn that changed files, show one card with one CommitOffer listing exactly the files you changed and a one-line message; it commits nothing. A CommitOffer goes alone on its card.",
+		] : []),
 		"Pass the whole program as propose's ui argument. The card changes nothing: never say a switch or a new conversation has happened.",
 	];
 	const syntax = serverLibrary().library.prompt({ preamble: "A Lokkit proposal card, written in OpenUI Lang.", additionalRules: rules });
@@ -173,6 +182,9 @@ export function parseProposal(ui: unknown, ctx: ProposalContext): ParsedProposal
 		actions.push(checked);
 	}
 	if (actions.filter((a) => a.kind === "plan-handoff").length > 1) return fail("A card has at most one PlanHandoff.");
+	const offer = actions.find((a) => a.kind === "commit-offer");
+	if (offer && actions.length > 1) return fail("A CommitOffer goes alone on its card.");
+	if (offer) return { ok: true, reason: reason.text, actions, summary: offerSummary(offer.files.length, offer.message) };
 	const lists = { ...ctx.saved, ...(ctx.models ? { [ctx.cli]: ctx.models } : {}) };
 	const labels = actions.map((a) => (a.kind === "plan-handoff" ? handoffSummary(handoffChoice(a, ctx), ctx.saved) : actionLabel(a, ctx.cli, lists)));
 	return { ok: true, reason: reason.text, actions, summary: `Suggestion: ${labels.join(" · ")}. ${reason.text}` };
@@ -210,7 +222,16 @@ function cardAction(node: unknown, ctx: ProposalContext): ProposalAction | strin
 		case "plan-handoff":
 			if (action.cli === undefined) return action.model === undefined && action.effort === undefined ? action : "PlanHandoff: a model needs its agent (cli).";
 			return modelCheck(name, action, ctx.saved[action.cli], action.cli) ?? action;
+		case "commit-offer":
+			return action;
 	}
+}
+
+/** Lokkit's one-line summary of a commit offer: its file count and its message's first line, cut at 120. */
+export function offerSummary(files: number, message: string): string {
+	const line = message.split("\n", 1)[0]!.replace(/[\u0000-\u001F\u007F-\u009F]/g, " ").trim();
+	const cut = line.length > 120 ? `${line.slice(0, 119)}…` : line;
+	return `Commit offer: ${files} ${files === 1 ? "file" : "files"}. ${cut}`.trim();
 }
 
 /**
@@ -244,6 +265,7 @@ const KEYS: Readonly<Record<ProposalKind, { required: readonly string[]; optiona
 	"switch-agent": { required: ["cli"], optional: ["model", "effort"] },
 	"set-model": { required: ["model"], optional: ["effort"] },
 	"plan-handoff": { required: [], optional: ["cli", "model", "effort"] },
+	"commit-offer": { required: ["files", "message"], optional: [] },
 };
 
 /**
@@ -263,6 +285,13 @@ export function proposalAction(value: unknown): ProposalAction | null {
 	if ("effort" in v && !("model" in v)) return null;
 	// A PlanHandoff's model belongs to the agent it names.
 	if (v.kind === "plan-handoff" && "model" in v && !("cli" in v)) return null;
+	// M10c: the shapes and limits only; the store and offers.ts check each path.
+	if (v.kind === "commit-offer") {
+		const files = v.files;
+		if (!Array.isArray(files) || files.length < 1 || files.length > OFFER_LIMITS.files || !files.every((f) => str(f) && f.length >= 1 && new TextEncoder().encode(f).length <= OFFER_LIMITS.path)) return null;
+		if (!str(v.message) || v.message.trim() === "" || v.message.length > OFFER_LIMITS.message) return null;
+		return { kind: "commit-offer", files: [...files] as string[], message: v.message };
+	}
 	return { ...v } as ProposalAction;
 }
 
@@ -279,5 +308,7 @@ export function actionLabel(action: ProposalAction, cli: Cli, lists: ModelLists)
 		case "plan-handoff":
 			// The agent, model and effort are the card's selects; the button is the one verb.
 			return "Plan";
+		case "commit-offer":
+			return "Commit";
 	}
 }

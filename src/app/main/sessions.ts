@@ -12,7 +12,7 @@ import { startClaude, type DriverSession } from "./claude.ts";
 import { startCodex } from "./codex.ts";
 import { buildHandoff } from "./handoff.ts";
 import {
-	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, type CheckoutWait, type CheckoutView,
+	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, OFFER_ID, type CheckoutWait, type CheckoutView,
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
 	type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget,
@@ -232,7 +232,7 @@ interface Checkout {
 }
 
 // M10c: a commit's wait is keyed by its offer id; a merge's by its Build id; docs setup by "docs".
-const OFFER_KEY = /^o-[0-9a-f]{12}$/;
+const OFFER_KEY = OFFER_ID;
 const waitKey = (what: CheckoutWait): string => "build" in what ? what.build : "offer" in what ? what.offer : "docs";
 
 function checkoutName(s: Session): string {
@@ -1112,11 +1112,11 @@ export class Sessions {
 	 * Logs, then sends, one proposal card the propose tool checked. Changes nothing of the session or
 	 * its saved thread: only the user's click on the card acts, through a window request.
 	 */
-	postProposal(id: string, card: { ui: string; summary: string }): { ok: true } | { ok: false; error: string } {
+	postProposal(id: string, card: { ui: string; summary: string; offer?: string }): { ok: true } | { ok: false; error: string } {
 		const session = this.#sessions.get(id);
 		if (!session || !session.driver || session.ended) return { ok: false, error: "This session has ended, so Lokkit can't show its card." };
 		if (session.mode === "build") return { ok: false, error: "propose isn't available in a Build session." };
-		const event = chatEvent({ type: "proposal", id: `proposal-${randomUUID()}`, ui: card.ui, summary: card.summary });
+		const event = chatEvent({ type: "proposal", id: `proposal-${randomUUID()}`, ui: card.ui, summary: card.summary, ...(card.offer ? { offer: card.offer } : {}) });
 		if (!event) return { ok: false, error: "Lokkit couldn't show that card." };
 		this.#deliver(session, event);
 		return { ok: true };

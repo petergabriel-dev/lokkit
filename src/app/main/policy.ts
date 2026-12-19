@@ -574,8 +574,31 @@ export interface ProjectStateView {
 	docsMissing?: boolean;
 	/** Why Approve Build is off: MAX_OPEN_BUILDS of the project's Builds are open. Main counts, never the window. */
 	buildCap?: string;
+	/** M10c: the project's commit offers, each with its conversation's name; absent when none. Agent-written: plain text. */
+	offers?: OfferView[];
 	error?: string;
 }
+
+/**
+ * M10c (ADR-0032): a commit offer as a window draws it. `taken` names, for each file another offer's
+ * commit took, that conversation's name and the commit; `name` is the offering conversation's.
+ */
+export interface OfferView {
+	id: string;
+	conversation: string;
+	name: string;
+	files: string[];
+	message: string;
+	state: "offered" | "declined" | "committed" | "empty";
+	commit?: { sha: string; branch: string; files: string[] };
+	taken: { path: string; conversation: string; sha: string }[];
+}
+
+/** M10c: what offer:commit and offer:decline answer. `canceled`: the user canceled the commit's wait. */
+export type OfferResult = { ok: true } | { ok: false; error: string; canceled?: true };
+
+/** M10c: a commit offer's id, as store.ts makes it. */
+export const OFFER_ID = /^o-[0-9a-f]{12}$/;
 
 /** At most this many open (active) Builds per project, so at most this many Build sessions. No queue (M6). */
 export const MAX_OPEN_BUILDS = 3;
@@ -632,6 +655,7 @@ export const WINDOW_METHODS = [
 	"build:approve", "build:resume", "build:review", "build:request-changes", "build:merge", "build:discard",
 	"build:deliver-plan-change", "build:approve-revision", "build:dismiss-plan-change",
 	"docs:init", "setup-command:set", "mcp-servers:get", "mcp-servers:set", "defaults:set", "checkout:cancel-wait",
+	"offer:commit", "offer:decline",
 ] as const;
 export type WindowMethod = (typeof WINDOW_METHODS)[number];
 
@@ -871,14 +895,34 @@ export function parseRename(value: unknown): { id: string; title: string } | nul
 
 const isBuildId = (value: unknown): value is string => typeof value === "string" && BUILD_ID.test(value);
 
-/** M10a: the window's Cancel merge or Cancel setup while it waits for the checkout: exactly `{ build }` or `{ docs: true }`. */
+/**
+ * M10a: the window's Cancel merge or Cancel setup while it waits for the checkout: exactly `{ build }` or
+ * `{ docs: true }`. M10c: or a commit's Cancel, `{ offer }`.
+ */
 export function parseCancelWait(value: unknown): CheckoutWait | null {
 	const build = record(value, ["build"]);
 	if (build && isBuildId(build.build)) return { build: build.build };
+	const offer = record(value, ["offer"]);
+	if (offer && typeof offer.offer === "string" && OFFER_ID.test(offer.offer)) return { offer: offer.offer };
 	const docs = record(value, ["docs"]);
 	return docs?.docs === true ? { docs: true } : null;
 }
 const isText = (value: unknown): value is string => typeof value === "string" && Buffer.byteLength(value, "utf8") <= MAX_INPUT_BYTES;
+
+/**
+ * M10c: `offer:commit`, exactly `{ id, message }`: the offer and the message the card shows at the click.
+ * offers.ts checks the message (offerMessage) and whether the offer is still open.
+ */
+export function parseOfferCommit(value: unknown): { id: string; message: string } | null {
+	const r = record(value, ["id", "message"]);
+	return r && typeof r.id === "string" && OFFER_ID.test(r.id) && isText(r.message) ? { id: r.id, message: r.message } : null;
+}
+
+/** M10c: `offer:decline` (Not now), exactly `{ id }`. */
+export function parseOfferDecline(value: unknown): string | null {
+	const r = record(value, ["id"]);
+	return r && typeof r.id === "string" && OFFER_ID.test(r.id) ? r.id : null;
+}
 
 /** `build:approve`. The window names a plan only: the Build's id, branch and folder are Lokkit's to choose. */
 /**
@@ -1341,8 +1385,11 @@ export type ChatEvent =
 	| { type: "tool"; id: string; name: string; summary: string; state: ToolState; detail?: string; diff?: string }
 	| { type: "question"; id: string; questions: ChatQuestion[] }
 	| { type: "notice"; id: string; level: "info" | "error"; text: string }
-	/** An agent's proposal card (M8c, ADR-0026): its OpenUI Lang, as the server checked it, and Lokkit's one-line summary. */
-	| { type: "proposal"; id: string; ui: string; summary: string }
+	/**
+	 * An agent's proposal card (M8c, ADR-0026): its OpenUI Lang, as the server checked it, and Lokkit's one-line
+	 * summary. M10c: `offer` names the commit offer Lokkit saved for a CommitOffer card, drawn from the project state.
+	 */
+	| { type: "proposal"; id: string; ui: string; summary: string; offer?: string }
 	| { type: "status"; status: AgentStatus; error?: string }
 	/** The agent's own id for this conversation: Claude's session id or Codex's thread id. */
 	| { type: "conversation"; id: string }
@@ -1357,7 +1404,7 @@ export type ChatRow =
 	| { kind: "question"; id: string; questions: ChatQuestion[]; answers?: Record<string, string>; withdrawn?: true }
 	| { kind: "notice"; id: string; level: "info" | "error"; text: string }
 	/** `settled`: a record, no buttons (M8c): a later card, a switch, a model change, a card-started thread, Dismiss, or history. */
-	| { kind: "proposal"; id: string; ui: string; summary: string; settled?: true };
+	| { kind: "proposal"; id: string; ui: string; summary: string; settled?: true; offer?: string };
 
 /** Section 1's caps, in UTF-8 bytes except the summary, which is characters. */
 export const CHAT_LIMITS = { text: 64 * 1024, detail: 16 * 1024, summary: 200, field: 2 * 1024, questions: 4, options: 4 } as const;
@@ -1431,7 +1478,8 @@ export function chatEvent(value: unknown): ChatEvent | null {
 			// Refused, never cut or cleaned: a changed card is a different card. The summary is Lokkit's, one line.
 			if (!id || !str(e.ui) || !str(e.summary) || e.ui.trim() === "" || chatText(e.ui, MAX_PROPOSAL_UI) !== e.ui || /[\r\n]/.test(e.summary)) return null;
 			if (e.summary.trim() === "" || chatText(e.summary, CHAT_LIMITS.field) !== e.summary) return null;
-			return { type: "proposal", id, ui: e.ui, summary: e.summary };
+			if (e.offer !== undefined && !(str(e.offer) && OFFER_ID.test(e.offer))) return null;
+			return { type: "proposal", id, ui: e.ui, summary: e.summary, ...(str(e.offer) ? { offer: e.offer } : {}) };
 		case "status":
 			if (!AGENT_STATUSES.includes(e.status as AgentStatus) || (e.error !== undefined && !str(e.error))) return null;
 			return { type: "status", status: e.status as AgentStatus, ...(str(e.error) ? { error: chatText(e.error, CHAT_LIMITS.field, "…") } : {}) };

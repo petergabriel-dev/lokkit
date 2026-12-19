@@ -689,3 +689,33 @@ test("M10b T3: thread:log reads a saved thread's log for its own project only, a
 	assert.equal(await call("thread:log", 1, { id }, null), null, "no project");
 	assert.equal(await call("thread:log", 1, { id }, join(userData, "elsewhere")), null, "another project");
 });
+
+test("M10c T6: offer:commit and offer:decline refuse a bad payload and a missing project; the state names each offer's conversation; Not now keeps the offer, Commit commits it", async (t) => {
+	const { dir, home, userData, electron, call, events } = setup(t);
+	await electron.request("init", { userData });
+	const { path, store } = await project(dir, home, userData);
+	const git = (...args: string[]) => run("git", args, { cwd: path, env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1" } });
+	const id = "22222222-2222-4222-8222-222222222222";
+	store.upsertThread(path, { id, cli: "claude", mode: "home", title: "Fix the counter", createdAt: "2026-12-20T00:00:00.000Z", lastActiveAt: "2026-12-20T00:00:00.000Z" });
+	writeFileSync(join(path, "tracked.txt"), "2\n");
+	const offer = store.addOffer(path, id, ["tracked.txt"], "Count to two");
+	for (const method of ["offer:commit", "offer:decline"] as const) {
+		assert.deepEqual(await call(method, 1, { bogus: 1 }, path), { ok: false, error: REFUSED }, method);
+		assert.deepEqual(await call(method, 1, method === "offer:commit" ? { id: offer.id, message: "m" } : { id: offer.id }, null), { ok: false, error: "Open a project first." }, method);
+	}
+	const offers = async () => (await call("state:get", 1, undefined, path) as { offers?: { id: string; name: string; state: string; commit?: { sha: string; branch: string } }[] }).offers;
+	assert.deepEqual((await offers())!.map((o) => [o.id, o.name, o.state]), [[offer.id, "Fix the counter", "offered"]]);
+
+	assert.deepEqual(await call("offer:decline", 1, { id: offer.id }, path), { ok: true });
+	assert.equal((await offers())![0]!.state, "declined");
+	assert.ok(events.some((e) => e.event === "state:changed" && e.payload.project === path));
+	assert.deepEqual(await call("offer:commit", 1, { id: offer.id, message: "  " }, path), { ok: false, error: "A commit message is 1 to 2000 characters, with no control characters but newlines." });
+
+	assert.deepEqual(await call("offer:commit", 1, { id: offer.id, message: "Count to two, edited" }, path), { ok: true });
+	const [committed] = (await offers())!;
+	assert.equal(committed!.state, "committed");
+	assert.equal(committed!.commit!.branch, "main");
+	assert.equal((await git("log", "-1", "--format=%H%n%B")).stdout.trim(), `${committed!.commit!.sha}\nCount to two, edited\n\nLokkit-Conversation: ${id}`);
+	assert.equal((await git("status", "--porcelain")).stdout, "");
+	assert.deepEqual(await call("offer:commit", 1, { id: offer.id, message: "again" }, path), { ok: false, error: "That offer is already committed." });
+});

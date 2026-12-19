@@ -9,7 +9,7 @@ import {
 	HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, type PlannerKick, type MenuCommand,
 	checkProject, childEnv, NO_TELEMETRY, withoutTelemetry, CLIS, CODEX_DISABLED_FEATURES,
 	CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, START_MODES, parseCodexServers,
-	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, MAX_THREAD_TITLE, parseCancelWait, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
+	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, MAX_THREAD_TITLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
 	tomlKey, windowOptions, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
@@ -746,6 +746,8 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		["build:deliver-plan-change", "parseBuildResume", "actions.deliverPlanChange(owner, project, request!)"],
 		["build:approve-revision", "parseRevisionApprove", "actions.approveRevision(owner, project, request!)"],
 		["build:dismiss-plan-change", "parseBuildResume", "actions.dismissPlanChange(owner, project, request!)"],
+		// M10c: the user's Commit on an offer; offers.ts waits for the checkout and commits under Lokkit's hold.
+		["offer:commit", "parseOfferCommit", "offers.commit(owner, project, request!.id, request!.message)"],
 	];
 	for (const [channel, parser, call] of handlers) {
 		const at = api.indexOf(`window("${channel}"`);
@@ -799,7 +801,8 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.ok(sink.includes("live: (project) => sessions.liveSessions(project),"));
 	// M10c: a fresh claim also fingerprints the checkout through offers.ts, and the tool reaches nothing else of it: never a commit.
 	assert.ok(sink.includes("const result = sessions.claim(id);") && sink.includes("if (result.ok && result.fresh) await offered.claimed(result.fresh.project, id);"));
-	assert.deepEqual(sink.match(/\b(?:offers|offered)\.\w+\(/g), ["offered.claimed("]);
+	// M10c T6: propose's CommitOffer saves an offer; no tool reaches offers.commit (invariant 1).
+	assert.deepEqual(sink.match(/\b(?:offers|offered)\.\w+\(/g), ["offered.offer(", "offered.claimed("]);
 	// main constructs none of the server's parts (M8a).
 	assert.doesNotMatch(main, /\bnew (?:Sessions|Store|Builds|Git|Channel|BuildActions)\(|callTool\(/);
 	assert.doesNotMatch(main, /import \{[^}]*\b(?:Sessions|Store|Builds|Git|Channel|BuildActions|callTool)\b[^}]*\} from/);
@@ -1098,9 +1101,9 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 });
 
 test("M8a: refused(method) is each window request's refusal from before the server process, for every method main forwards", () => {
-	// M10a: no mode switch (T6), and checkout:cancel-wait (T10). M10b: thread:log (T3).
-	assert.equal(WINDOW_METHODS.length, 35);
-	assert.equal(new Set(WINDOW_METHODS).size, 35);
+	// M10a: no mode switch (T6), and checkout:cancel-wait (T10). M10b: thread:log (T3). M10c: offer:commit and offer:decline (T6).
+	assert.equal(WINDOW_METHODS.length, 37);
+	assert.equal(new Set(WINDOW_METHODS).size, 37);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1323,8 +1326,8 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	}
 	assert.deepEqual(Object.keys(ALLOWED).sort(), ["build", "home", "plan"]);
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
-	// M10b T3 adds thread:log, a read; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 35);
+	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; still no mode switch.
+	assert.equal(WINDOW_METHODS.length, 37);
 });
 
 test("M10a T10: checkout:cancel-wait takes exactly { build } with a Build id, or { docs: true }; its refusal is false", () => {
@@ -1396,4 +1399,24 @@ test("M10b T2: thread:resume and build:resume take an optional message, checked 
 	// The plan-change handlers keep the message-free parser.
 	assert.equal(parseBuildResume({ buildId, message: "ok" }), null);
 	assert.ok("x".repeat(64 * 1024) === parseThreadResume({ id: UUID, message: "x".repeat(64 * 1024) })?.message);
+});
+
+test("M10c T6: offer:commit takes exactly { id, message }, offer:decline exactly { id }; Cancel takes { offer }; a proposal event names an offer only by its id", () => {
+	const id = "o-0123456789ab";
+	assert.deepEqual(parseOfferCommit({ id, message: "Fix it" }), { id, message: "Fix it" });
+	assert.equal(parseOfferDecline({ id }), id);
+	assert.deepEqual(parseCancelWait({ offer: id }), { offer: id });
+	for (const bad of [undefined, null, {}, { id }, { message: "m" }, { id: "o-xyz", message: "m" }, { id, message: 5 }, { id, message: "m", files: [] }, { id, message: "x".repeat(70 * 1024) }]) {
+		assert.equal(parseOfferCommit(bad), null, JSON.stringify(bad)?.slice(0, 60));
+	}
+	for (const bad of [undefined, {}, { id: "b-0123456789ab" }, { id, message: "m" }, id]) assert.equal(parseOfferDecline(bad), null, JSON.stringify(bad));
+	for (const bad of [{ offer: "o-0123" }, { offer: id, build: "b-0123456789ab" }]) assert.equal(parseCancelWait(bad), null, JSON.stringify(bad));
+	for (const method of ["offer:commit", "offer:decline"] as const) {
+		assert.ok(WINDOW_METHODS.includes(method));
+		assert.deepEqual(refused(method), { ok: false, error: REFUSED });
+	}
+	const card = { type: "proposal", id: "p1", ui: 'root = ProposalCard("r", [CommitOffer(["a"], "m")])', summary: "Commit offer: 1 file. m" };
+	assert.deepEqual(chatEvent({ ...card, offer: id }), { ...card, offer: id });
+	assert.deepEqual(chatEvent(card), card);
+	for (const offer of ["o-XYZ", "", 5, "o-0123456789abc"]) assert.equal(chatEvent({ ...card, offer }), null, String(offer));
 });

@@ -13,7 +13,7 @@ import { Git } from "./git.ts";
 import { worktreesRoot, type Mode, type SessionResult } from "./policy.ts";
 import { callTool, handlers, NOT_OWN_WORKER, OTHER_CONVERSATION, WORK_CAP, WORK_TEXT, type LiveConversation, type PlanSink, type ProposalSink, type ToolResult, type ToolSession, type WorkSink } from "./tools.ts";
 import type { ProposalContext } from "./proposals.ts";
-import { MAX_PLAN_CHANGE_PROPOSAL, PLAN_CHANGE_WAITING, Store } from "./store.ts";
+import { MAX_PLAN_CHANGE_PROPOSAL, PLAN_CHANGE_WAITING, Store, StoreError } from "./store.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -907,6 +907,37 @@ test("M10c T5: claim_checkout answers only once its sink's fresh claim has finge
 	});
 	assert.deepEqual(await answered, { content: [{ type: "text", text: "Granted" }] });
 	assert.deepEqual(order, ["fingerprinted", "answered"]);
+});
+
+test("M10c T6: propose's CommitOffer saves the offer through its sink before the card is posted with its id, reports dropped files, and posts nothing when nothing is kept", async t => {
+	const { store, session } = setup(t);
+	const posted: { id: string; card: { ui: string; summary: string; offer?: string } }[] = [];
+	const offered: { id: string; files: readonly string[]; message: string }[] = [];
+	let keep = true;
+	const sink: ProposalSink = {
+		context: () => ({ cli: "claude", mode: "home", models: [], saved: {} }),
+		post: (id, card) => {
+			posted.push({ id, card });
+			return { ok: true };
+		},
+		offer: async (id, files, message) => {
+			offered.push({ id, files, message });
+			if (!keep) throw new StoreError("None of those files can be offered: b.txt (it didn't change during your claim of the checkout).");
+			return { offer: { id: "o-0123456789ab", files: ["a.txt"] }, dropped: [{ path: "b.txt", reason: "it didn't change during your claim of the checkout" }] };
+		},
+	};
+	const ui = 'root = ProposalCard("Done editing", [CommitOffer(["a.txt", "b.txt"], "Fix a")])';
+	const shown = await callTool(store, session(A, "home"), "propose", { ui }, undefined, sink);
+	assert.equal(shown.isError, undefined, shown.content[0]!.text);
+	assert.deepEqual(json(shown), { shown: true, summary: "Commit offer: 2 files. Fix a", files: ["a.txt"], dropped: [{ path: "b.txt", reason: "it didn't change during your claim of the checkout" }] });
+	assert.match(shown.content[1]!.text, /Nothing is committed unless the user clicks Commit/);
+	assert.deepEqual(offered, [{ id: A, files: ["a.txt", "b.txt"], message: "Fix a" }]);
+	assert.deepEqual(posted, [{ id: A, card: { ui, summary: "Commit offer: 2 files. Fix a", offer: "o-0123456789ab" } }]);
+	keep = false;
+	assert.match(error(await callTool(store, session(A, "home"), "propose", { ui }, undefined, sink)), /None of those files can be offered/);
+	assert.equal(posted.length, 1, "nothing posted");
+	assert.match(error(await callTool(store, session(A, "home"), "propose", { ui }, undefined, { ...sink, offer: undefined })), /can't keep a commit offer/);
+	assert.equal(TOOLS.length, 21, "no new tool: the offer rides on propose");
 });
 
 // --- M10a T9: get_work and read_conversation's thread cover only the calling conversation's workers -----

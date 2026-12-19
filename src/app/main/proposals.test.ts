@@ -146,8 +146,8 @@ test("M8c T3: proposals.ts imports no Node built-in and only types from policy.t
 
 const home = (over: Partial<ProposalContext> = {}) => ctx({ mode: "home", ...over });
 
-test("M9a T7: only Home offers PlanHandoff, and Home offers only PlanHandoff, SwitchAgent and SetModel", () => {
-	assert.deepEqual(ALLOWED.home, ["plan-handoff", "switch-agent", "set-model"]);
+test("M9a T7: only Home offers PlanHandoff, and Home offers only PlanHandoff, SwitchAgent, SetModel and (M10c) CommitOffer", () => {
+	assert.deepEqual(ALLOWED.home, ["plan-handoff", "switch-agent", "set-model", "commit-offer"]);
 	for (const action of ["PlanHandoff()", `PlanHandoff("codex", "gpt-codex", "xhigh")`, `SwitchAgent("codex")`, `SetModel("claude-opus", "high")`]) ok(card(action), home());
 	for (const mode of ["plan"] as const) {
 		assert.ok(!ALLOWED[mode].includes("plan-handoff"), mode);
@@ -194,10 +194,10 @@ test("M9a T7: proposalAction checks a PlanHandoff click: exact keys, a model onl
 	]) assert.equal(proposalAction(bad), null, JSON.stringify(bad));
 });
 
-test("M9a T7: Home's options name its three actions, the planner default and the one-PlanHandoff rule; other modes name no default", () => {
+test("M9a T7: Home's options name its actions, the planner default and the one-PlanHandoff rule; other modes name no default", () => {
 	const text = proposalOptions(home({ plannerDefault: { cli: "codex", model: "gpt-codex", effort: "xhigh" } }));
 	const view = JSON.parse(text.slice(0, text.indexOf("\n\n")));
-	assert.deepEqual([view.mode, view.actions, view.plannerDefault], ["home", ["PlanHandoff", "SwitchAgent", "SetModel"], { cli: "codex", model: "gpt-codex", effort: "xhigh" }]);
+	assert.deepEqual([view.mode, view.actions, view.plannerDefault], ["home", ["PlanHandoff", "SwitchAgent", "SetModel", "CommitOffer"], { cli: "codex", model: "gpt-codex", effort: "xhigh" }]);
 	assert.match(text, /At most one PlanHandoff per card/);
 	assert.match(text, /PlanHandoff\(/);
 	assert.match(JSON.parse(proposalOptions(home()).split("\n\n")[0]!).plannerDefault, /^none/);
@@ -223,7 +223,8 @@ test("M9a T7: a 4 KiB Home card with a PlanHandoff, hostile or not, is checked i
 });
 
 test("M10a T5: a conversation offers PlanHandoff, SwitchAgent and SetModel, a planner SwitchAgent and SetModel, a Build nothing; the three removed cards are refused", () => {
-	const expected = { home: ["PlanHandoff", "SwitchAgent", "SetModel"], plan: ["SwitchAgent", "SetModel"], build: [] };
+	// M10c T6: a conversation also offers CommitOffer.
+	const expected = { home: ["PlanHandoff", "SwitchAgent", "SetModel", "CommitOffer"], plan: ["SwitchAgent", "SetModel"], build: [] };
 	for (const mode of ["home", "plan", "build"] as const) {
 		const context = ctx({ mode });
 		assert.deepEqual(JSON.parse(proposalOptions(context).split("\n\n")[0]!).actions, expected[mode]);
@@ -231,4 +232,21 @@ test("M10a T5: a conversation offers PlanHandoff, SwitchAgent and SetModel, a pl
 			assert.equal(parseProposal(card(action), context).ok, false);
 		}
 	}
+});
+
+test("M10c T6: CommitOffer is a conversation's only, alone on its card, with 1 to 100 files and a message; its button reads Commit and Lokkit writes its summary", () => {
+	const offer = `CommitOffer(["src/a.ts", "README.md"], "Fix the login check")`;
+	const result = ok(card(offer), home());
+	assert.deepEqual(result.actions, [{ kind: "commit-offer", files: ["src/a.ts", "README.md"], message: "Fix the login check" }]);
+	assert.equal(result.summary, "Commit offer: 2 files. Fix the login check");
+	assert.equal(ok(card(`CommitOffer(["a"], "One\\nand more")`), home()).summary, "Commit offer: 1 file. One");
+	assert.equal(actionLabel(result.actions[0]!, "claude", saved), "Commit");
+	refused(card(offer, `SwitchAgent("codex")`), /alone on its card/, home());
+	refused(card(offer), /isn't available in/, ctx({ mode: "plan" }));
+	refused(card(offer), /Build session/, ctx({ mode: "build" }));
+	for (const bad of [`CommitOffer([], "m")`, `CommitOffer(["a"], "")`, `CommitOffer(["a"], "   ")`, `CommitOffer("a", "m")`, `CommitOffer(["a"])`,
+		`CommitOffer([${Array.from({ length: 101 }, (_, i) => `"f${i}"`).join(", ")}], "m")`, `CommitOffer(["a"], "${"m".repeat(2001)}")`]) {
+		assert.equal(parseProposal(card(bad), home()).ok, false, bad.slice(0, 60));
+	}
+	assert.match(proposalOptions(home()), /CommitOffer goes alone on its card/);
 });

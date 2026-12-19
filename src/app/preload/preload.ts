@@ -5,7 +5,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
 	ApproveResult, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
-	McpAllowlistResult, McpServersResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, ThreadResult, WhatNowResult,
+	McpAllowlistResult, McpServersResult, OfferResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, ThreadResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { Defaults } from "../main/store.ts";
 
@@ -112,6 +112,12 @@ const api = {
 	/** M10a: stops a confirmed merge, or the docs setup, from waiting for the checkout. Nothing has changed yet; true if a wait was canceled. */
 	cancelMergeWait: (buildId: string): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { build: buildId }),
 	cancelDocsWait: (): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { docs: true }),
+	/** M10c: Cancel on a commit that waits for the checkout. Nothing has changed yet; true if a wait was canceled. */
+	cancelOfferWait: (id: string): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { offer: id }),
+	/** M10c (ADR-0032): the user's Commit on a conversation's offer, with the message the card shows. Lokkit's only commit of an offer. */
+	commitOffer: (id: string, message: string): Promise<OfferResult> => ipcRenderer.invoke("offer:commit", { id, message }),
+	/** M10c: Not now on an offer. The offer stays, with a single Commit. */
+	declineOffer: (id: string): Promise<OfferResult> => ipcRenderer.invoke("offer:decline", { id }),
 };
 
 export type LokkitApi = typeof api;

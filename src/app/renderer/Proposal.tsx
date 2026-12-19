@@ -195,6 +195,8 @@ function PlanHandoff({ props }: Rendered) {
 const LIBRARY = proposalLibrary({
 	ProposalCard: Root,
 	SwitchAgent: action("SwitchAgent"),
+	// M10c: Transcript draws a commit offer's card from the project state (Offer.tsx), never through OpenUI.
+	CommitOffer: () => null,
 	SetModel: action("SetModel"),
 	PlanHandoff,
 });
