@@ -221,3 +221,14 @@ test("M9a T7: a 4 KiB Home card with a PlanHandoff, hostile or not, is checked i
 		assert.equal(typeof result.ok, "boolean");
 	}
 });
+
+test("M10a T5: a conversation offers PlanHandoff, SwitchAgent and SetModel, a planner SwitchAgent and SetModel, a Build nothing; the three removed cards are refused", () => {
+	const expected = { home: ["PlanHandoff", "SwitchAgent", "SetModel"], plan: ["SwitchAgent", "SetModel"], build: [] };
+	for (const mode of ["home", "plan", "build"] as const) {
+		const context = ctx({ mode });
+		assert.deepEqual(JSON.parse(proposalOptions(context).split("\n\n")[0]!).actions, expected[mode]);
+		for (const action of ["SwitchToPlan()", "SwitchToCode()", 'NewThread("codex", "plan")']) {
+			assert.equal(parseProposal(card(action), context).ok, false);
+		}
+	}
+});

@@ -528,3 +528,14 @@ test("M9c T7: Home's transcript draws one h3 \"What now?\" above the rows gather
 	assert.ok(css.includes(".chat-row {\n\tmargin: 0;\n\tpadding: var(--space-2) var(--space-3);\n}"));
 	assert.doesNotMatch(rule, /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i);
 });
+
+test("M10a T5: a logged card Lokkit no longer draws shows as its summary, with no button", () => {
+	for (const action of ["SwitchToPlan()", "SwitchToCode()", 'NewThread("codex", "plan")']) {
+		const ui = `root = ProposalCard("Old reason", [${action}])`;
+		const { rows } = withHistory(chatFrom([card("old", ui)]), EMPTY_CHAT);
+		const cards = { cli: "claude" as const, lists: {}, onAction: noop, onDismiss: noop };
+		const html = render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, cards });
+		assert.match(html, />Suggestion old<\/p>/);
+		assert.doesNotMatch(html, /<button|Old reason/);
+	}
+});
