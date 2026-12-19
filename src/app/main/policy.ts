@@ -455,6 +455,7 @@ export type OpenProjectResult =
 	| { status: "error"; error: string };
 
 export interface SessionInfo {
+	startedBy?: string;
 	id: string;
 	cli: Cli;
 	mode: Mode;

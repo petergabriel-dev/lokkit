@@ -26,13 +26,14 @@ export type ConversationLog = Pick<Store, "appendConversation" | "hasConversatio
 const LOG_FULL_NOTICE = "This conversation's log is full, so Lokkit no longer saves it. The session carries on.";
 const IMPORT_FAILED = "Lokkit couldn't load this conversation's earlier messages. It tries again the next time you open the thread, if nothing new was said.";
 const switched = (cli: Cli) => `Switched to ${CLI_NAMES[cli]}. It starts from a record of this conversation.`;
-const HOME_OPEN = "Home is already open in this project.";
 const MODE_NAMES: Readonly<Record<Mode, string>> = { plan: "Plan", build: "Build", home: "Home" };
 
 const run = promisify(execFile);
 
 /** A session as a saved thread: what `main.ts` keeps in the store, and what `resume` takes back. */
 export interface ThreadInfo {
+	title?: string;
+	startedBy?: string;
 	/** The Lokkit session id, kept across resumes. */
 	id: string;
 	cli: Cli;
@@ -164,6 +165,8 @@ export interface TokenSession {
 }
 
 interface Session {
+	title?: string;
+	startedBy?: string;
 	id: string;
 	owner: number;
 	cli: Cli;
@@ -242,8 +245,6 @@ export class Sessions {
 			const refusal = this.#savedModel(cli, model, effort);
 			if (refusal) return { ok: false, error: refusal };
 		}
-		const writer = this.#writerRefusal(project, mode);
-		if (writer) return { ok: false, error: writer };
 		const session = newSession({ id: randomUUID(), owner, cli, mode, project, createdAt: new Date().toISOString() });
 		session.claudeSessionId = cli === "claude" ? randomUUID() : undefined;
 		session.model = model;
@@ -291,6 +292,7 @@ export class Sessions {
 		}
 		const generation = this.#generation(owner);
 		const session = newSession({ id, owner, cli, mode, project, createdAt: thread.createdAt });
+		session.startedBy = thread.startedBy;
 		session.claudeSessionId = cli === "claude" ? (known ? saved : randomUUID()) : undefined;
 		session.codexThreadId = cli === "codex" && known ? saved : undefined;
 		session.model = thread.model;
@@ -298,8 +300,6 @@ export class Sessions {
 		session.handoff = handoff;
 		// A saved thread has a conversation, so it's saved again at exit.
 		session.messaged = true;
-		const writer = this.#writerRefusal(project, mode as StartMode);
-		if (writer) return { ok: false, error: writer };
 		if (known) this.#holdForImport(session);
 		// Held from now on, so a second resume of this thread is refused while this one starts.
 		this.#sessions.set(id, session);
@@ -414,6 +414,7 @@ export class Sessions {
 		const mode = "plan";
 		const generation = this.#generation(owner);
 		const session = newSession({ id, owner, cli, mode, project, createdAt: thread.createdAt });
+		session.startedBy = thread.startedBy;
 		session.claudeSessionId = cli === "claude" ? (resume ? saved : randomUUID()) : undefined;
 		session.codexThreadId = cli === "codex" && resume ? saved : undefined;
 		session.messaged = resume;
@@ -476,6 +477,7 @@ export class Sessions {
 		const session = newSession({ id: randomUUID(), owner: home.owner, cli, mode: "plan", project: home.project, createdAt: new Date().toISOString() });
 		session.claudeSessionId = cli === "claude" ? randomUUID() : undefined;
 		session.handoff = handoff;
+		session.startedBy = home.id;
 		session.startedFrom = "Started from a record of your Home conversation, which is unchanged.";
 		session.model = model;
 		session.effort = effort;
@@ -554,6 +556,7 @@ export class Sessions {
 		const next = newSession({ id, owner, cli, mode, project: session.project, createdAt: session.createdAt });
 		next.claudeSessionId = cli === "claude" ? randomUUID() : undefined;
 		next.messaged = session.messaged;
+		next.startedBy = session.startedBy;
 		next.userTurns = session.userTurns;
 		next.handoffTurn = session.handoffTurn;
 		next.whatNowTurn = session.whatNowTurn;
@@ -573,8 +576,6 @@ export class Sessions {
 		if (this.#sessions.get(id) !== session) return { ok: false, error: "That session closed." };
 		const changed = idle();
 		if (changed) return refuse(changed);
-		const writer = this.#writerRefusal(session.project, mode, session);
-		if (writer) return refuse(writer);
 		this.#sessions.set(id, next);
 		// Not current any more, so its last events and its exit are neither sent nor logged.
 		await this.#terminate(session);
@@ -591,13 +592,6 @@ export class Sessions {
 		this.#deliver(next, { type: "notice", id: `switch-${randomUUID()}`, level: "info", text: switched(cli) });
 		return { ok: true, session: info(next) };
 	}
-
-
-	/** Whether a Home session is live in this project (M9a): held, and its agent hasn't exited. */
-	homeLive(project: string, except?: Session): boolean {
-		return this.#live(project, "home", except);
-	}
-
 	/**
 	 * Why Lokkit can't write this checkout now (M9a, invariant 4): a Home in a
 	 * turn (starting, working or waiting on a question). Synchronous, for a check with no await before
@@ -627,21 +621,6 @@ export class Sessions {
 			if (now.count <= 1) this.#held.delete(project);
 			else this.#held.set(project, { ...now, count: now.count - 1 });
 		};
-	}
-
-	#live(project: string, mode: Mode, except?: Session): boolean {
-		for (const s of this.#sessions.values()) if (s !== except && s.mode === mode && s.project === project && !s.ended) return true;
-		return false;
-	}
-
-	/**
-	 * Why a Home session can't hold this checkout now (invariant 5, M9a): another Home, or the
-	 * other writer. Synchronous, so a caller checks it with no await before the session is held.
-	 */
-	#writerRefusal(project: string, mode: Mode, except?: Session): string | undefined {
-		if (mode === "home" && this.#held.has(project)) return this.#held.get(project)!.notice;
-		if (mode === "home") return this.homeLive(project, except) ? HOME_OPEN : undefined;
-		return undefined;
 	}
 
 	/** Why a model and effort aren't in the agent's saved list (store.models), or undefined when they are. */
@@ -700,6 +679,11 @@ export class Sessions {
 		if (held && session.mode === "home") {
 			this.#forward(session, { type: "notice", id: `held-${randomUUID()}`, level: "error", text: held.notice });
 			return false;
+		}
+		if (session.mode === "home" && !session.messaged) {
+			const line = text.trimStart().split(/[\r\n\u2028\u2029]/, 1)[0]!.replace(/[\p{Cc}\s]+/gu, " ").trim();
+			const chars = Array.from(line);
+			session.title = chars.length > 60 ? chars.slice(0, 59).join("") + "…" : line;
 		}
 		session.userTurns += 1;
 		if (session.build) {
@@ -795,10 +779,10 @@ export class Sessions {
 	}
 
 	/** M9c: the project's sessions with a running agent, for Home's get_work. Reads only; in start order. */
-	liveSessions(project: string): { thread: string; cli: Cli; mode: Mode; status: AgentStatus }[] {
+	liveSessions(project: string): { thread: string; startedBy?: string; cli: Cli; mode: Mode; status: AgentStatus }[] {
 		return [...this.#sessions.values()]
 			.filter((s) => s.project === project && s.driver !== undefined && !s.ended)
-			.map((s) => ({ thread: s.id, cli: s.cli, mode: s.mode, status: s.status }));
+			.map((s) => ({ thread: s.id, cli: s.cli, mode: s.mode, status: s.status, ...(s.startedBy ? { startedBy: s.startedBy } : {}) }));
 	}
 
 	/** Whether the session with this id has a running agent. */
@@ -1127,6 +1111,8 @@ export class Sessions {
 
 	#saveThread(session: Session): void {
 		const thread: ThreadInfo = {
+			...(session.title ? { title: session.title } : {}),
+			...(session.startedBy ? { startedBy: session.startedBy } : {}),
 			id: session.id, cli: session.cli, mode: session.mode, createdAt: session.createdAt, lastActiveAt: new Date().toISOString(),
 			...(session.build ? { build: session.build.id } : {}),
 			// Until the handoff is sent, the agent's own conversation is empty: the thread resumes from its log.
@@ -1215,6 +1201,7 @@ function folder(session: Session): string {
 
 function info(session: Session): SessionInfo {
 	return {
+		...(session.startedBy ? { startedBy: session.startedBy } : {}),
 		id: session.id, cli: session.cli, mode: session.mode, version: session.version, expectedVersion: EXPECTED_VERSIONS[session.cli],
 		...(session.model !== undefined ? { model: session.model } : {}), ...(session.effort !== undefined ? { effort: session.effort } : {}),
 	};

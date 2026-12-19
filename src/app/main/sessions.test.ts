@@ -351,7 +351,7 @@ test("a session that ends on its own is sent once, with its exit code, and saved
 	assert.equal(sessions.send(1, id, "second"), true);
 	assert.equal(threads.length, 1, "saved at the first message only");
 	const { lastActiveAt, ...saved } = threads[0]!.thread;
-	assert.deepEqual(saved, { id, cli: "claude", mode: "home", createdAt: saved.createdAt, claudeSessionId: last(id).input.conversation });
+	assert.deepEqual(saved, { id, title: "first", cli: "claude", mode: "home", createdAt: saved.createdAt, claudeSessionId: last(id).input.conversation });
 	assert.ok(lastActiveAt >= saved.createdAt);
 	last(id).end();
 	await until(() => exits.length === 2);
@@ -1447,27 +1447,6 @@ test("M8c: a switch may carry the new agent's model from its saved list, checked
 	assert.deepEqual([last(id).cli, last(id).input.model, last(id).input.effort], ["codex", "gpt-6", "high"]);
 	assert.deepEqual([threads.at(-1)!.thread.model, threads.at(-1)!.thread.effort], ["gpt-6", "high"], "the thread saves them");
 });
-const HOME_OPEN = "Home is already open in this project.";
-test("M9a T4: Home runs in the project's checkout with the Home prompt; one per project, even when two start at once", async (t) => {
-	const { sessions, last, launches } = setup(t);
-	const results = await Promise.all([sessions.start(1, PROJECT, { cli: "claude", mode: "home" }), sessions.start(1, PROJECT, { cli: "codex", mode: "home" })]);
-	assert.equal(results.filter((r) => r.ok).length, 1, JSON.stringify(results));
-	assert.deepEqual(results.find((r) => !r.ok), { ok: false, error: HOME_OPEN });
-	const started = results.find((r) => r.ok)!;
-	assert.ok(started.ok);
-	const launch = last(started.session.id);
-	assert.deepEqual([launch.input.mode, launch.input.prompt, launch.input.cwd, launches.length], ["home", "HOME-PROMPT", PROJECT, 1]);
-	assert.deepEqual(sessions.homeLive(PROJECT), true);
-	// Discuss and Plan aren't limited by Home.
-	assert.ok((await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }))).ok);
-	// A Home whose agent exited no longer counts.
-	launch.end();
-	await until(() => !sessions.homeLive(PROJECT), "the exit");
-	const again = await sessions.start(1, PROJECT, { cli: "codex", mode: "home" });
-	assert.ok(again.ok, JSON.stringify(again));
-	await sessions.close(1, again.session.id);
-	assert.equal(sessions.homeLive(PROJECT), false);
-});
 
 test("M9a T4: Home changes agent and stays Home; it never becomes Discuss, Plan or Code, and nothing starts from it", async (t) => {
 	const { sessions, last, events } = setup(t);
@@ -1477,16 +1456,14 @@ test("M9a T4: Home changes agent and stays Home; it never becomes Discuss, Plan 
 	sessions.send(1, id, "tidy the README");
 	const switched = await sessions.switchSession(1, id, { cli: "codex" });
 	assert.ok(switched.ok, JSON.stringify(switched));
-	assert.deepEqual([switched.session.id, switched.session.cli, switched.session.mode, sessions.homeLive(PROJECT)], [id, "codex", "home", true]);
+	assert.deepEqual([switched.session.id, switched.session.cli, switched.session.mode, sessions.live(id)], [id, "codex", "home", true]);
 	const next = last(id);
 	assert.deepEqual([next.input.mode, next.input.prompt, next.input.cwd], ["home", "HOME-PROMPT", PROJECT]);
 	assert.match(next.input.handoff!, /tidy the README/);
 	assert.ok(events.get(id)!.some((e) => e.type === "notice" && /^Switched to Codex/.test(e.text)));
-	// The agent switch doesn't count its own old session as a second Home.
-	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "claude", mode: "home" }), { ok: false, error: HOME_OPEN });
 });
 
-test("M9a T5: checkoutBusy names a live Code session or Home in a turn; a hold refuses Home's and Code's messages and starts until released", async (t) => {
+test("M9a T5: checkoutBusy names Home in a turn; a hold refuses its messages until released", async (t) => {
 	const { sessions, last, events, threads } = setup(t);
 	assert.equal(sessions.checkoutBusy(PROJECT), undefined);
 	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
@@ -1512,10 +1489,9 @@ test("M9a T5: checkoutBusy names a live Code session or Home in a turn; a hold r
 	assert.equal(sessions.send(1, id, "rename the helper"), false);
 	assert.equal(launch.sent.length, sent);
 	assert.ok(events.get(id)!.some((e) => e.type === "notice" && e.level === "error" && e.text === NOTICE));
-	// A Plan session's message still goes through; a Home or Code start is refused with the notice.
+	// A Plan session's message still goes through; only messages to Home wait.
 	assert.equal(sessions.send(1, plan.session.id, "go on"), true);
 	await sessions.close(1, id);
-	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "claude", mode: "home" }), { ok: false, error: NOTICE });
 	// Released (twice is harmless): the next start and message pass.
 	release();
 	release();
@@ -1560,7 +1536,7 @@ test("M9a T6: the window's handoff starts a Plan conversation from Home's record
 	assert.ok(events.get(id)!.some((e) => e.type === "notice" && e.level === "info" && e.text === "Planning started with Codex · Default model."));
 	assert.ok(events.get(planner.id)!.some((e) => e.type === "notice" && e.text === "Started from a record of your Home conversation, which is unchanged."));
 	// Home is untouched: the same process, still Home, still live; nothing was sent to it.
-	assert.deepEqual([last(id), homeLaunch.sent.length, sessions.homeLive(PROJECT)], [homeLaunch, 1, true]);
+	assert.deepEqual([last(id), homeLaunch.sent.length, sessions.live(id)], [homeLaunch, 1, true]);
 	// A model from the saved list: its label in the notice.
 	store.setModels("claude", [{ id: "m1", label: "Opus", efforts: ["low", "high"] }]);
 	sessions.send(1, id, "and a logout button");
@@ -1794,4 +1770,55 @@ test("M10a T4: a saved Discuss or Code thread is refused on resume; a plan chang
 		assert.equal(opened.session.mode, "plan");
 		assert.deepEqual(last(thread.id).sent, [PLANNER]);
 	}
+});
+
+test("M10a T6: two conversations run in one checkout, in both orders, and neither start nor resume is refused for the other", async t => {
+	for (const order of [["claude", "codex"], ["codex", "claude"]] as const) {
+		const { sessions, last } = setup(t);
+		const [a, b] = await Promise.all(order.map(cli => sessions.start(1, PROJECT, { cli, mode: "home" })));
+		assert.ok(a?.ok && b?.ok);
+		assert.notEqual(a.session.id, b.session.id);
+		for (const { session } of [a, b]) {
+			const { cwd, prompt } = last(session.id).input;
+			assert.deepEqual([cwd, prompt], [PROJECT, "HOME-PROMPT"]);
+			assert.equal(sessions.send(2, session.id, "wrong window"), false);
+		}
+		const resumed = await sessions.resume(2, PROJECT, savedThread({ mode: "home", claudeSessionId: randomUUID() }));
+		assert.ok(resumed.ok);
+		assert.equal(sessions.liveSessions(PROJECT).length, 3);
+	}
+});
+
+test("M10a T6: a conversation is saved by its first message and named from it; a rename is kept", async t => {
+	const { sessions, threads, store } = setup(t);
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	assert.ok(result.ok);
+	const { id } = result.session;
+	assert.equal(threads.length, 0);
+	sessions.send(1, id, "  Ask\t  now\u0007" + "🌱".repeat(60) + "\nignore this");
+	const first = threads[0]!.thread;
+	assert.equal(first.title, "Ask now " + "🌱".repeat(51) + "…");
+	store.upsertThread(PROJECT, first);
+	store.renameThread(PROJECT, id, "My name");
+	sessions.send(1, id, "another title");
+	await sessions.close(1, id);
+	store.upsertThread(PROJECT, threads.at(-1)!.thread);
+	assert.equal(store.snapshot(PROJECT).threads[0]?.title, "My name");
+});
+
+test("M10a T6: a handoff's planner carries its conversation in the session, the saved thread and the window's push", async t => {
+	const { sessions, threads, opened } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	assert.ok(home.ok);
+	const { id } = home.session;
+	sessions.send(1, id, "plan this");
+	const plan = await sessions.planHandoff(1, id, { cli: "claude" });
+	assert.ok(plan.ok);
+	const saved = threads.find(e => e.thread.id === plan.session.id)!.thread;
+	assert.deepEqual([plan.session.startedBy, saved.startedBy, opened[0]!.session.startedBy], [id, id, id]);
+	await sessions.close(1, saved.id);
+	const resumed = await sessions.resume(1, PROJECT, saved);
+	assert.ok(resumed.ok);
+	assert.equal(resumed.session.startedBy, id);
+	assert.equal(sessions.liveSessions(PROJECT).find(s => s.thread === saved.id)?.startedBy, id);
 });

@@ -562,9 +562,10 @@ test("M9a T6: the window's Plan handoff starts the planner, tells the window, an
 	assert.equal(await defaults(), undefined);
 	assert.equal(launches.length, 1);
 
-	const result = await call("session:plan-handoff", 1, { id, cli: "codex" }) as { ok: true; session: { id: string; cli: string; mode: string } };
+	const result = await call("session:plan-handoff", 1, { id, cli: "codex" }) as { ok: true; session: { id: string; cli: string; mode: string; startedBy?: string } };
 	assert.ok(result.ok, JSON.stringify(result));
 	assert.deepEqual([result.session.cli, result.session.mode, launches.length, launches[1]!.input.mode], ["codex", "plan", 2, "plan"]);
+	assert.equal(result.session.startedBy, id);
 	assert.deepEqual(events.filter((e) => e.event === "session:opened").map((e) => e.payload), [{ owner: 1, session: result.session }]);
 	assert.deepEqual(await defaults(), { planner: { cli: "codex" } });
 });
