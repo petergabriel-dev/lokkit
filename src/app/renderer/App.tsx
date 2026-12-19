@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, Mode, ModelOption, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, settleProposals, withHistory, type ChatState } from "./chat.ts";
@@ -8,10 +8,14 @@ import { focusPlans, PlansPane, type BuildChoice } from "./PlansPane.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
-import { checkoutWait, CLI_LABELS, conversationName, threadLabel } from "./labels.ts";
+import { checkoutWait, CLI_LABELS, conversationName, planThreadName, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList, type ThreadRow } from "./ThreadList.tsx";
-import { gatherWork, NO_WORK, placeWork, returnAction, workAnnouncement, workItems, type WorkerTab, type WorkItem, type WorkPlacement } from "./work.ts";
-import { WorkRow } from "./Work.tsx";
+import {
+	gatherWork, needsCount, NO_WORK, othersNeedingYou, placeWork, pruneAnswered, returnAction, workAnnouncement, workByConversation, workItems,
+	isAnswered as isAnsweredIn, type Answered, type WorkerTab, type WorkItem, type WorkPlacement,
+} from "./work.ts";
+import { WorkRow, workStateWords } from "./Work.tsx";
+import { BuildActions, buildEndedLine, BuildTasksTab, latestPlan, PlannerNotes, PlannerPlan, SavedLog, WorkerModal, workerTab, type WaitingItem } from "./WorkerModal.tsx";
 import { threadRows } from "./rows.ts";
 
 /** A Build's review in this window: open in place of its chat, with what was last loaded. */
@@ -45,6 +49,9 @@ function OpenProject({ busy, error, onOpen }: OpenProjectProps) {
 		</main>
 	);
 }
+
+/** M10b: the worker the WorkerModal shows: a planner by its thread (a session id), or a Build. */
+type ModalWorker = { kind: "planner"; thread: string } | { kind: "build"; build: string };
 
 let nextKey = 0;
 // Ids for the notice rows the page adds itself, such as "Session ended".
@@ -84,6 +91,13 @@ export function App() {
 	// M8c: the server's refusal of a proposal card's last click, by session id, then card id.
 	const [proposalErrors, setProposalErrors] = useState<Record<string, Record<string, string>>>({});
 	const [sendErrors, setSendErrors] = useState<Record<string, string>>({});
+	// M10b: the worker open in the WorkerModal (one at a time) and its tab; the rows the user answered, by item key
+	// with the attention each had (work.ts Answered); saved logs read with thread:log, by thread id (undefined: loading,
+	// null: no saved record).
+	const [modal, setModal] = useState<{ worker: ModalWorker; tab: WorkerTab }>();
+	const [answered, setAnswered] = useState<Answered>(() => new Map());
+	const [logs, setLogs] = useState<Record<string, ChatEvent[] | null>>({});
+	const [workerBusy, setWorkerBusy] = useState<Record<string, "stop" | "resume" | "discard" | "approve" | "dismiss">>({});
 	// Each CLI's login in this window (M7 task 12).
 	const [logins, setLogins] = useState<Partial<Record<Cli, LoginView>>>({});
 	const loggingIn = useRef(new Set<Cli>());
@@ -109,8 +123,8 @@ export function App() {
 	const [plansOpen, setPlansOpen] = useState(() => window.innerWidth >= WIDE);
 	// M10a: the bare composer starts on the project's conversation default, or the first signed-in agent.
 	const choice: AgentChoice = pick ?? state.defaults?.home ?? { cli: connected[0] ?? "claude" };
-	const current = useRef({ project, opening, sessions, activeKey, state, chats, draft, choice });
-	current.current = { project, opening, sessions, activeKey, state, chats, draft, choice };
+	const current = useRef({ project, opening, sessions, activeKey, state, chats, draft, choice, modal });
+	current.current = { project, opening, sessions, activeKey, state, chats, draft, choice, modal };
 	// When each session started: the time in an unnamed thread's label until it's saved.
 	const started = useRef(new Map<string, string>());
 	// Past threads being resumed, and why a resume failed, by thread id.
@@ -195,13 +209,14 @@ export function App() {
 		setSendErrors(({ [id]: _old, ...rest }) => (sent ? rest : { ...rest, [id]: "Lokkit couldn't send that message: the session isn't running." }));
 	}
 
-	async function answer(id: string, questionId: string, answers: Record<string, string>) {
+	async function answer(id: string, questionId: string, answers: Record<string, string>): Promise<boolean> {
 		const accepted = await window.lokkit.answer(id, questionId, answers);
 		if (accepted) setChats((all) => (all[id] ? { ...all, [id]: answerQuestion(all[id], questionId, answers) } : all));
 		setQuestionErrors((all) => {
 			const { [questionId]: _old, ...rest } = all[id] ?? {};
 			return { ...all, [id]: accepted ? rest : { ...rest, [questionId]: "Lokkit couldn't send your answer: the agent isn't waiting for it." } };
 		});
+		return accepted;
 	}
 
 	async function openProject() {
@@ -443,7 +458,8 @@ export function App() {
 			key, id: session.id, cli: session.cli, mode: session.mode, status: runningStatus(session.id), version: session.version, expectedVersion: session.expectedVersion,
 			models: reported.current.get(session.id), model: session.model, effort: session.effort, ...(session.startedBy !== undefined ? { startedBy: session.startedBy } : {}),
 		}]);
-		setActiveKey((active) => (select || active === session.id ? key : active));
+		// M10b: only a conversation takes the centre; a worker opens in the WorkerModal.
+		if (session.mode === "home") setActiveKey((active) => (select || active === session.id ? key : active));
 		if (history) void loadHistory(session.id);
 		return key;
 	}
@@ -731,7 +747,9 @@ export function App() {
 	}
 
 	function cycle(step: 1 | -1) {
-		const { sessions: list, activeKey: active } = current.current;
+		const { activeKey: active } = current.current;
+		// M10b: conversations only; workers aren't in the centre.
+		const list = current.current.sessions.filter((s) => s.mode === "home");
 		if (list.length === 0) return;
 		const index = list.findIndex((s) => s.key === active);
 		setActiveKey(list[(index + step + list.length) % list.length]!.key);
@@ -753,8 +771,9 @@ export function App() {
 			case "toggle-threads": return setThreadsOpen((open) => !open);
 			case "toggle-plans": return setPlansOpen((open) => !open);
 			// F6 leaves the chat for the threads list.
-			case "focus-threads": return showThreads();
-			case "focus-plans": return showPlans();
+			// M10b: F6 and ⇧F6 do nothing while the WorkerModal is open.
+			case "focus-threads": return current.current.modal ? undefined : showThreads();
+			case "focus-plans": return current.current.modal ? undefined : showPlans();
 			case "setup-command": return current.current.project ? setSetup({ open: true }) : setError("Open a project first, then set its Build setup command.");
 			case "mcp-servers": return current.current.project ? void openMcpServers() : setError("Open a project first, then choose its MCP servers.");
 			case "defaults": return current.current.project ? setDefaultsOpen(true) : setError("Open a project first, then set its defaults.");
@@ -845,17 +864,22 @@ export function App() {
 	// M9b: Home's work rows (ADR-0029): the items from the window's own state, and where they sit in the Home
 	// tab's transcript. UI only: nothing here is logged or sent to Home's agent. The same items and placement
 	// come back while nothing changed, so a Home delta re-renders no row.
-	// M10a: one placement per conversation, keyed by its id, so selecting another and coming back moves nothing. Only
-	// the selected live conversation's rows are placed, from its own workers.
+	// M10a: one placement per conversation, keyed by its id, so selecting another and coming back moves nothing.
+	// M10b: the selected conversation's rows, live or ended (an ended one's rows go after its saved log's rows).
 	const items = useRef<Record<string, readonly WorkItem[]>>({});
 	const [work, setWork] = useState<Record<string, { placement: WorkPlacement; announce?: string; gathered?: number }>>({});
 	const host = sessions.find((s) => s.key === activeKey && s.mode === "home" && s.id !== null);
+	const pastConversation = host ? undefined : state.threads.find((t) => t.id === activeKey && t.mode === "home")?.id;
+	const conversation = host?.id ?? pastConversation;
+	const pastLog = pastConversation === undefined ? undefined : logs[pastConversation];
+	const pastChat = useMemo(() => (pastLog ? chatFrom(pastLog) : undefined), [pastLog]);
 	useEffect(() => {
-		const conversation = host?.id ?? undefined;
 		if (conversation === undefined) return;
+		const chat = host ? chats[conversation] : pastChat;
+		// An ended conversation's rows wait for its log, so they go after its last row.
+		if (!host && !chat) return;
 		const next = workItems(sessions, chats, state, conversation, items.current[conversation]);
 		items.current[conversation] = next;
-		const chat = chats[conversation];
 		// After the conversation's first row at the earliest: its open work goes under its first message.
 		const count = Math.max(1, (chat?.hidden ?? 0) + (chat?.rows.length ?? 0));
 		// M10b: no row lands inside the conversation's running reply; they wait for its turn to end.
@@ -869,7 +893,36 @@ export function App() {
 			const fresh = placement.heading !== undefined && (placement.host !== prev.placement.host || prev.placement.waiting === true);
 			return { ...all, [conversation]: { placement, announce: workAnnouncement(prev.placement, placement) ?? prev.announce, gathered: fresh ? (prev.gathered ?? 0) + 1 : prev.gathered } };
 		});
-	}, [sessions, chats, state, host?.id, host?.status]);
+	}, [sessions, chats, state, conversation, host?.status, pastChat]);
+
+	// M10b: every conversation's items, for the list's counts and the modal's "others need you"; computed here, in the
+	// renderer, from the window's own sessions and state. An answered row leaves the count until it asks again.
+	const allWorkRef = useRef<Readonly<Record<string, readonly WorkItem[]>>>({});
+	const allWork = useMemo(() => (allWorkRef.current = workByConversation(sessions, chats, state, allWorkRef.current)), [sessions, chats, state]);
+	useEffect(() => setAnswered((all) => pruneAnswered(all, Object.values(allWork).flat())), [allWork]);
+	const needs = useMemo(() => Object.fromEntries(Object.entries(allWork).map(([c, list]) => [c, needsCount(list, answered)])), [allWork, answered]);
+	const markAnswered = (item: WorkItem) => setAnswered((all) => new Map(all).set(item.key, item.attention));
+
+	// M10b: saved logs (thread:log), read again each time one comes into view: the selected ended conversation, and
+	// the open worker when it isn't running.
+	const modalThread = modal?.worker.kind === "planner" ? modal.worker.thread
+		: modal ? state.builds.find((b) => modal.worker.kind === "build" && b.id === modal.worker.build)?.thread : undefined;
+	const modalRunning = modalThread !== undefined && sessions.some((s) => s.id === modalThread && (isRunning(s.status) || s.status === "starting"));
+	const modalLog = modalThread !== undefined && !modalRunning ? modalThread : undefined;
+	useEffect(() => {
+		const ids = [pastConversation, modalLog].filter((id): id is string => id !== undefined);
+		let live = true;
+		for (const id of ids) {
+			setLogs(({ [id]: _old, ...rest }) => rest);
+			void window.lokkit.threadLog(id).then((events) => {
+				if (!live) return;
+				setLogs((all) => ({ ...all, [id]: events ? events.filter((e) => e.type !== "status" && e.type !== "conversation") : null }));
+			});
+		}
+		return () => {
+			live = false;
+		};
+	}, [pastConversation, modalLog]);
 
 	// A waiting proposal goes to its planner with no click, once (ADR-0018).
 	useEffect(() => {
@@ -878,36 +931,70 @@ export function App() {
 		}
 	}, [state]);
 
-	// M9b: a work row's buttons only open things. Open thread selects the thread's row, live or past.
-	const openThread = (thread: string) => setActiveKey(current.current.sessions.find((s) => s.id === thread)?.key ?? thread);
-	const openReview = (buildId: string) => {
-		const build = current.current.state.builds.find((b) => b.id === buildId);
-		if (!build) return;
-		openThread(build.thread);
-		// A fresh open, as the Build panel's Review: no refusal to keep.
-		void loadReview(build.id);
+	/** M10b: runs a worker's header or plan-change action, marked busy meanwhile. */
+	async function working(buildId: string, what: "stop" | "resume" | "discard" | "approve" | "dismiss", run: () => Promise<unknown>) {
+		setWorkerBusy((all) => ({ ...all, [buildId]: what }));
+		try {
+			await run();
+		} finally {
+			setWorkerBusy(({ [buildId]: _done, ...rest }) => rest);
+		}
+	}
+
+	// M10b: a row's buttons open its worker in the WorkerModal, on the tab asked for; nothing moves in the centre.
+	const openWorker = (worker: ModalWorker, tab?: WorkerTab) => {
+		const selected = workerTab(worker.kind, tab);
+		setModal({ worker, tab: selected });
+		// A fresh open of the review: no refusal to keep.
+		if (worker.kind === "build" && selected === "review") void loadReview(worker.build);
 	};
-	// M10b (interim until the WorkerModal is wired): Open goes where M9b's buttons went.
 	const openWork = (item: WorkItem, tab?: WorkerTab) => {
-		if (item.kind === "build") {
-			if (tab === "review") openReview(item.build);
-			else if (tab === "tasks" && item.revision) readRevision(item.revision);
-			else openThread(item.thread);
-		} else if (item.kind === "planner") {
-			if (item.session) openThread(item.session);
-		} else if (tab === "plan") readRevision(item.plan);
-		else openThread(item.record.thread);
+		if (item.kind === "build") return openWorker({ kind: "build", build: item.build }, tab);
+		if (item.kind === "planner") return item.session === null ? undefined : openWorker({ kind: "planner", thread: item.session }, tab);
+		// A Build request opens its planner: on Plan for Read the plan.
+		openWorker({ kind: "planner", thread: item.record.thread }, tab);
 	};
-	// M10b: a Reply to a running worker goes to its own session; the conversation's agent gets nothing.
+	const openWorkerTab = (tab: WorkerTab) => {
+		const open = current.current.modal;
+		if (!open) return;
+		setModal({ ...open, tab });
+		if (open.worker.kind === "build" && tab === "review") void loadReview(open.worker.build);
+	};
+	/**
+	 * M10b: a Reply goes to the worker's own session when it runs; a paused Build or a closed saved planner resumes
+	 * with the text as its one first message (thread:resume with message). The conversation's agent gets nothing. On
+	 * success the row reads answered; on failure the box keeps the text and shows the reason.
+	 */
 	const replyTo = async (item: WorkItem, text: string): Promise<string | undefined> => {
-		const id = item.kind === "planner" ? item.session : item.kind === "build" ? item.thread : null;
-		const running = id !== null && current.current.sessions.some((s) => s.id === id && isRunning(s.status));
-		if (!running) return "Lokkit couldn't send your reply: the worker isn't running.";
-		return (await window.lokkit.send(id, text)) ? undefined : "Lokkit couldn't send your reply: the session isn't running.";
+		if (item.kind === "approve") return undefined;
+		const id = item.kind === "planner" ? item.session : item.thread;
+		if (id === null) return "Lokkit couldn't send your reply: the planner hasn't started yet.";
+		const list = current.current.sessions;
+		if (list.some((s) => s.id === id && isRunning(s.status))) {
+			if (!(await window.lokkit.send(id, text))) return "Lokkit couldn't send your reply: the session isn't running.";
+		} else {
+			// An ended tab of the worker gives way to the resumed session, which loads its history afresh.
+			const stale = list.filter((s) => s.id === id);
+			acceptChat(id);
+			const result = await window.lokkit.resumeThread(id, text);
+			if (!result.ok) {
+				if (!stale.length) dropChat(id);
+				return `Lokkit couldn't resume ${item.kind === "planner" ? "the planner" : "the Build"}: ${result.error}`;
+			}
+			if (stale.length) {
+				for (const s of stale) started.current.delete(s.key);
+				setSessions((all) => all.filter((s) => !stale.includes(s)));
+				setChats(({ [id]: _old, ...rest }) => rest);
+			}
+			addSession(result.session, false, true);
+		}
+		markAnswered(item);
+		setSaid("Reply sent");
+		return undefined;
 	};
 	// Drawn once per change of what a row shows; its handlers read the latest state through refs and setters.
 	const renderWork = useCallback((item: WorkItem) => (
-		<WorkRow item={item} connected={connected} models={state.models} approving={approving} buildCap={state.buildCap}
+		<WorkRow item={item} answered={isAnsweredIn(item, answered)} connected={connected} models={state.models} approving={approving} buildCap={state.buildCap}
 			approveError={item.kind === "approve" && approveError?.plan === item.plan ? approveError.text : undefined}
 			questionErrors={item.kind === "planner" && item.session ? questionErrors[item.session] : undefined}
 			onOpen={openWork} onReply={replyTo}
@@ -919,13 +1006,13 @@ export function App() {
 				const build = current.current.state.builds.find((b) => b.id === buildId);
 				return build ? dismissPlanChange(build) : undefined;
 			}}
-			onAnswer={(session, questionId, answers) => void answer(session, questionId, answers)}
+			onAnswer={(session, questionId, answers) => void answer(session, questionId, answers).then((ok) => ok && markAnswered(item))}
 			onApprove={(planId, choice) => void approveBuild(planId, choice, false)} />
-	), [connected, state.models, state.buildCap, approving, approveError, questionErrors]);
+	), [connected, state.models, state.buildCap, approving, approveError, questionErrors, answered]);
 
 	if (!project) return <OpenProject busy={opening} error={error} onOpen={() => void openProject()} />;
 
-	const rows = threadRows(sessions, state, started.current);
+	const rows = threadRows(sessions, state, started.current, needs);
 	const activeRow = rows.find((row) => row.id === activeKey);
 	const past = activeRow && !activeRow.live ? activeRow : undefined;
 	// The selected thread's saved id: a session's id, or a past thread's.
@@ -937,17 +1024,126 @@ export function App() {
 	const closeReview = (buildId: string) => patchReview(buildId, { open: false });
 	// A Build panel's plan-change buttons; each resolves with the refusal its line shows.
 	const planActions = (build: BuildView) => ({
-		onReadRevision: readRevision,
+		// M10b: in the WorkerModal, the revision is on Plan & tasks.
+		onReadRevision: () => openWorker({ kind: "build", build: build.id }, "tasks"),
 		onApproveRevision: (_build: string, planId: string) => approveRevision(build, planId),
 		onDismissPlanChange: () => dismissPlanChange(build),
 		onRedeliver: () => deliverPlanChange(build, true),
 	});
 
-	const hosted = host?.id ? work[host.id] : undefined;
+	const hosted = conversation !== undefined ? work[conversation] : undefined;
 	const homeWork = hosted && {
 		placed: hosted.placement.placed, render: renderWork, ...(hosted.announce ? { announce: hosted.announce } : {}),
 		...(hosted.placement.heading !== undefined ? { heading: hosted.placement.heading } : {}), ...(hosted.gathered !== undefined ? { gathered: hosted.gathered } : {}),
 	};
+
+	// A session's panel: a conversation's in the centre, a worker's in the WorkerModal.
+	const panelFor = (session: SessionView, active: boolean) => {
+		const row = rows.find((r) => r.id === session.key);
+		const build = buildOf(session.id);
+		const chat = session.id ? chats[session.id] : undefined;
+		return (
+			<SessionPanel key={session.key} session={session} label={row ? threadLabel(row) : ""} active={active}
+				{...(row && session.mode === "home" ? { name: conversationName(row), ...(row.checkout ? { checkout: row.checkout } : {}) } : {})}
+				onSwitch={(key, target) => void switchSession(key, target)}
+				rows={chat?.rows ?? []} hidden={chat?.hidden} questionErrors={session.id ? questionErrors[session.id] : undefined}
+				sendError={session.id ? sendErrors[session.id] : undefined}
+				onSend={(id, text) => void sendMessage(id, text)} onStop={(id) => window.lokkit.stop(id)}
+				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
+				onSwitchMenu={showSwitchMenu} onSetModel={(key, model, effort) => void setModel(key, model, effort)}
+				savedModels={state.models} connected={connected} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
+				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal}
+				onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}
+				build={build} onStopBuild={(key) => void closeSession(key)} onReview={(id) => openWorker({ kind: "build", build: id }, "review")}
+				login={logins[session.cli]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
+				{...(build ? planActions(build) : {})} {...(homeWork && session.key === host?.key ? { work: homeWork } : {})} />
+		);
+	};
+
+	// M10b: a conversation's name, for "· from <conversation>" and the bubble.
+	const conversationTitle = (id: string | undefined): string | undefined => {
+		if (id === undefined) return undefined;
+		const record = state.threads.find((t) => t.id === id);
+		if (record) return conversationName(record);
+		const session = sessions.find((s) => s.id === id);
+		const row = session && rows.find((r) => r.id === session.key);
+		return row ? conversationName(row) : undefined;
+	};
+	const workerModal = modal && renderWorker(modal.worker, modal.tab);
+	const openKey = workerModal?.key;
+	const others: WaitingItem[] = workerModal ? othersNeedingYou(allWork, answered, openKey).map(({ conversation: c, item }) => ({
+		key: item.key, conversation: conversationTitle(c) ?? "A conversation", state: workStateWords(item),
+		kind: item.kind === "build" ? "Build" : item.kind === "planner" ? "Planner" : "Build requested", title: item.kind === "planner" ? item.label : item.title,
+	})) : [];
+
+	/** M10b: the open worker's header, tabs and panel; undefined when it's gone. */
+	function renderWorker(worker: ModalWorker, tab: WorkerTab): { key: string; kind: "planner" | "build"; state: string; title: string; conversation?: string; actions?: ReactNode; error?: string; panel: ReactNode } | undefined {
+		const flat = Object.values(allWork).flat();
+		if (worker.kind === "planner") {
+			const thread = worker.thread;
+			const session = sessions.find((s) => s.id === thread);
+			const record = state.threads.find((t) => t.id === thread);
+			const item = flat.find((i): i is Extract<WorkItem, { kind: "planner" }> => i.kind === "planner" && i.session === thread);
+			const running = session !== undefined && (isRunning(session.status) || session.status === "starting");
+			const plan = latestPlan(state.plans, thread);
+			const panel = tab === "plan" ? (
+				<PlannerPlan plans={state.plans} thread={thread} builds={state.builds} threadName={(id) => planThreadName(state.threads.find((t) => t.id === id))}
+					onClear={async (id) => {
+						const result = await window.lokkit.clearPlan(id);
+						return result.ok ? undefined : result.error;
+					}}
+					onRestore={async (id) => {
+						const result = await window.lokkit.restorePlan(id);
+						return result.ok ? undefined : result.error;
+					}}
+					onApprove={(planId, choice) => void approveBuild(planId, choice, false)}
+					onApproveRevision={(buildId, planId) => {
+						const build = state.builds.find((b) => b.id === buildId);
+						if (build) void approveRevision(build, planId);
+					}}
+					approving={approving} approveError={approveError?.text} buildCap={state.buildCap}
+					agent={plan?.buildRequest?.cli ?? record?.cli} models={state.models} connected={connected} />
+			) : tab === "notes" ? <PlannerNotes notes={state.notes} thread={thread} />
+				: running ? panelFor(session, true) : <SavedLog events={logs[thread]} ended="This planner has ended." />;
+			return {
+				key: item?.key ?? `planner-thread:${thread}`, kind: "planner", panel,
+				state: item ? workStateWords(item) : session ? "Ended" : "Closed",
+				title: item?.label ?? (record ? threadLabel({ cli: record.cli, mode: record.mode, lastActiveAt: record.lastActiveAt, ...(record.title !== undefined ? { title: record.title } : {}) }) : "Planner"),
+				...(conversationTitle(record?.startedBy ?? session?.startedBy) !== undefined ? { conversation: conversationTitle(record?.startedBy ?? session?.startedBy)! } : {}),
+			};
+		}
+		const build = state.builds.find((b) => b.id === worker.build);
+		if (!build) return undefined;
+		const session = sessions.find((s) => s.id === build.thread);
+		const running = session !== undefined && (isRunning(session.status) || session.status === "starting");
+		const key = `build:${build.id}`;
+		const item = flat.find((i) => i.key === key);
+		const title = state.plans.find((p) => p.id === build.plan)?.title ?? "Build";
+		const r = reviews[build.id];
+		const busy = workerBusy[build.id];
+		const panel = tab === "tasks" ? (
+			<BuildTasksTab build={build} planId={build.plan} busy={busy === "approve" || busy === "dismiss" ? busy : undefined}
+				onApproveRevision={(_id, planId) => void working(build.id, "approve", () => approveRevision(build, planId))}
+				onDismiss={() => void working(build.id, "dismiss", () => dismissPlanChange(build))} />
+		) : tab === "review" ? (
+			<BuildReview key={build.id} inModal build={build} title={title} review={r?.review} loading={r?.loading ?? true} error={r?.error} notice={r?.notice} busy={r?.busy}
+				onRefresh={() => void loadReview(build.id)} onMerge={(head) => void mergeBuild(build.id, head)} onRequestChanges={(note) => void requestChanges(build, note)}
+				waiting={checkoutWait(state.checkout, { build: build.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} />
+		) : running ? panelFor(session, true) : <SavedLog events={logs[build.thread]} ended={buildEndedLine(build.status)} />;
+		const resumingNowBusy = resuming[build.thread]?.busy === true;
+		return {
+			key, kind: "build", panel, title,
+			state: item ? workStateWords(item) : `${build.status === "merged" ? "Merged" : build.status === "discarded" ? "Discarded" : "Paused"} · ${build.done}/${build.total}`,
+			...(conversationTitle(build.conversation) !== undefined ? { conversation: conversationTitle(build.conversation)! } : {}),
+			actions: (
+				<BuildActions build={{ status: build.status, live: running }} busy={resumingNowBusy ? "resume" : busy === "stop" || busy === "discard" ? busy : undefined}
+					onStop={() => session && void working(build.id, "stop", () => closeSession(session.key))}
+					onResume={() => void resumeThread(build.thread)}
+					onDiscard={() => void working(build.id, "discard", () => discardBuild(build))} />
+			),
+			...(resuming[build.thread]?.error ? { error: resuming[build.thread]!.error! } : {}),
+		};
+	}
 
 	return (
 		<div className="app" data-threads={threadsOpen || undefined} data-plans={plansOpen || undefined}>
@@ -972,34 +1168,21 @@ export function App() {
 						waiting={checkoutWait(state.checkout, { build: activeBuild.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(activeBuild.id)} />
 				)}
 				{past && !review && (
-					<PastThreadPanel key={past.id} thread={past} label={threadLabel(past)} busy={resuming[past.id]?.busy ?? false}
+					<PastThreadPanel key={past.id} thread={past} label={past.mode === "home" ? conversationName(past) : threadLabel(past)} busy={resuming[past.id]?.busy ?? false}
+						log={pastLog} {...(homeWork && past.mode === "home" ? { work: homeWork } : {})}
 						error={resuming[past.id]?.error} onResume={(id) => void resumeThread(id)}
 						build={activeBuild} onReview={(id) => void loadReview(id)} onDiscard={() => activeBuild && void discardBuild(activeBuild)}
 						{...(activeBuild ? planActions(activeBuild) : {})} />
 				)}
-				{sessions.map((session) => {
-					const row = rows.find((r) => r.id === session.key);
-					const build = buildOf(session.id);
-					const chat = session.id ? chats[session.id] : undefined;
-					// The panel stays mounted under an open review, so its rows and draft survive the toggle.
-					return (
-						<SessionPanel key={session.key} session={session} label={row ? threadLabel(row) : ""} active={session.key === activeKey && !review}
-							{...(row && session.mode === "home" ? { name: conversationName(row), ...(row.checkout ? { checkout: row.checkout } : {}) } : {})}
-							onSwitch={(key, target) => void switchSession(key, target)}
-							rows={chat?.rows ?? []} hidden={chat?.hidden} questionErrors={session.id ? questionErrors[session.id] : undefined}
-							sendError={session.id ? sendErrors[session.id] : undefined}
-							onSend={(id, text) => void sendMessage(id, text)} onStop={(id) => window.lokkit.stop(id)}
-							onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
-							onSwitchMenu={showSwitchMenu} onSetModel={(key, model, effort) => void setModel(key, model, effort)}
-							savedModels={state.models} connected={connected} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
-							proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal}
-							onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}
-							build={build} onStopBuild={(key) => void closeSession(key)} onReview={(id) => void loadReview(id)}
-							login={logins[session.cli]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
-							{...(build ? planActions(build) : {})} {...(homeWork && session.key === host?.key ? { work: homeWork } : {})} />
-					);
-				})}
+				{/* M10b: the centre shows conversations only; a worker's panel is the WorkerModal's Chat tab. */}
+				{sessions.filter((session) => session.mode === "home").map((session) => panelFor(session, session.key === activeKey && !review))}
 			</div>
+			<WorkerModal open={workerModal !== undefined} kind={workerModal?.kind ?? "planner"} state={workerModal?.state ?? ""} title={workerModal?.title ?? ""}
+				{...(workerModal?.conversation !== undefined ? { conversation: workerModal.conversation } : {})} tab={modal?.tab ?? "chat"} others={others}
+				actions={workerModal?.actions} {...(workerModal?.error ? { error: workerModal.error } : {})}
+				onTab={openWorkerTab} onClose={() => setModal(undefined)}>
+				{workerModal?.panel}
+			</WorkerModal>
 			<SetupCommandDialog open={setup.open} value={state.setupCommand ?? ""} error={setup.error} onSave={saveSetupCommand} onClose={() => setSetup({ open: false })} />
 			<DefaultsDialog open={defaultsOpen} defaults={state.defaults ?? {}} lists={state.models ?? {}} connected={connected} onSave={saveDefaults} onClose={() => setDefaultsOpen(false)} />
 			<McpServersDialog open={mcp.open} servers={mcp.servers} allowed={mcp.allowed} error={mcp.error} onSave={saveMcpAllowlist} onClose={() => setMcp({ open: false, allowed: [] })} />

@@ -211,8 +211,24 @@ export function needsYou(item: WorkItem): boolean {
 /** M10b: each row the user answered (a QuestionCard or a Reply), by item key, with the attention it had then. */
 export type Answered = ReadonlyMap<string, string>;
 
-/** Answered until its attention changes: a new question or state needs the user again. */
-export const isAnswered = (item: WorkItem, answered: Answered): boolean => answered.get(item.key) === item.attention;
+/**
+ * Answered until its attention changes to a new value: a new question or state needs the user again. Going quiet
+ * (no attention: the worker took the answer and is working) keeps it answered; the window drops an entry once its
+ * row asks again (`pruneAnswered`).
+ */
+export const isAnswered = (item: WorkItem, answered: Answered): boolean => {
+	const at = answered.get(item.key);
+	return at !== undefined && (item.attention === at || item.attention === "");
+};
+
+/** The answered entries still true for `items`: one whose row turned to a new attention goes. `answered` itself when none goes. */
+export function pruneAnswered(answered: Answered, items: Iterable<WorkItem>): Answered {
+	let next: Map<string, string> | undefined;
+	for (const item of items) {
+		if (answered.has(item.key) && !isAnswered(item, answered)) (next ??= new Map(answered)).delete(item.key);
+	}
+	return next ?? answered;
+}
 
 /** M10b: a conversation's count in the list: its rows that need the user and that they haven't answered. */
 export const needsCount = (items: readonly WorkItem[], answered: Answered): number =>

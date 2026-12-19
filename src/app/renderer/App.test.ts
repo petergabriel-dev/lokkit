@@ -678,17 +678,83 @@ test("M9a T10: the Defaults dialog: two fieldsets of Agent, Model and Effort wit
 	assert.match(rule(".defaults-fields"), /flex-wrap: wrap;/);
 });
 
-test("M9b T8: Home's rows: answers reach the planner's own session, approve from Home keeps Home selected, Open review selects and loads", async () => {
+test("M10b T11: a worker never takes the centre: rows open the WorkerModal on the tab asked for; only conversations are selected, drawn or cycled", () => {
+	assert.doesNotMatch(app, /const openThread =|const openReview =/, "M9b's routes into the centre are gone");
+	const open = app.slice(app.indexOf("const openWorker = (worker: ModalWorker, tab?: WorkerTab) => {"), app.indexOf("/**\n\t * M10b: a Reply goes"));
+	assert.ok(open.includes("setModal({ worker, tab: selected });"));
+	assert.ok(open.includes('if (worker.kind === "build" && selected === "review") void loadReview(worker.build);'), "Open review loads the review in the modal");
+	assert.ok(open.includes('openWorker({ kind: "planner", thread: item.record.thread }, tab);'), "a Build request opens its planner (Read the plan: on Plan)");
+	assert.doesNotMatch(open, /setActiveKey/);
+	assert.ok(app.includes('if (session.mode === "home") setActiveKey((active) => (select || active === session.id ? key : active));'), "a new worker session never takes the selection");
+	assert.ok(app.includes('{sessions.filter((session) => session.mode === "home").map((session) => panelFor(session, session.key === activeKey && !review))}'));
+	assert.ok(app.includes('const list = current.current.sessions.filter((s) => s.mode === "home");'), "next and previous cycle conversations only");
+	// The worker's own panel and its review buttons lead into the modal.
+	assert.ok(app.includes('onReview={(id) => openWorker({ kind: "build", build: id }, "review")}'));
+	assert.ok(app.includes('onReadRevision: () => openWorker({ kind: "build", build: build.id }, "tasks"),'));
+	// One modal: the WorkerModal, closed by Close or Esc back to the conversation where it was.
+	assert.equal((app.match(/<WorkerModal /g) ?? []).length, 1);
+	assert.ok(app.includes("onTab={openWorkerTab} onClose={() => setModal(undefined)}>"));
+});
+
+test("M10b T11: F6 and ⇧F6 do nothing while the WorkerModal is open", () => {
+	assert.ok(app.includes('case "focus-threads": return current.current.modal ? undefined : showThreads();'));
+	assert.ok(app.includes('case "focus-plans": return current.current.modal ? undefined : showPlans();'));
+});
+
+test("M10b T11: Reply sends to a running worker's own session, else resumes it with the text as its first message; the row reads answered; a failure keeps the text", () => {
+	const reply = app.slice(app.indexOf("const replyTo = async (item: WorkItem, text: string)"), app.indexOf("// Drawn once per change"));
+	assert.ok(reply.includes("if (!(await window.lokkit.send(id, text))) return \"Lokkit couldn't send your reply: the session isn't running.\";"));
+	assert.ok(reply.includes("const result = await window.lokkit.resumeThread(id, text);"));
+	assert.ok(reply.includes('return `Lokkit couldn\'t resume ${item.kind === "planner" ? "the planner" : "the Build"}: ${result.error}`;'));
+	assert.ok(reply.includes("addSession(result.session, false, true);"), "resumed without taking the selection");
+	assert.ok(reply.includes("markAnswered(item);\n\t\tsetSaid(\"Reply sent\");\n\t\treturn undefined;"));
+	// Never the conversation's agent, and no approve, merge, discard or switch on this path (invariants 1, 4 and 10).
+	assert.doesNotMatch(reply, /approveBuild|approveRevision|mergeBuild|discardBuild|switchSession|whatNow|conversation/);
+});
+
+test("M10b T11: counts come from every conversation into the list and the modal's others; an ended conversation shows its log and its live rows", () => {
+	assert.ok(app.includes("const allWork = useMemo(() => (allWorkRef.current = workByConversation(sessions, chats, state, allWorkRef.current)), [sessions, chats, state]);"));
+	assert.ok(app.includes("const needs = useMemo(() => Object.fromEntries(Object.entries(allWork).map(([c, list]) => [c, needsCount(list, answered)])), [allWork, answered]);"));
+	assert.ok(app.includes("const rows = threadRows(sessions, state, started.current, needs);"));
+	assert.ok(app.includes("othersNeedingYou(allWork, answered, openKey)"));
+	assert.ok(app.includes("useEffect(() => setAnswered((all) => pruneAnswered(all, Object.values(allWork).flat())), [allWork]);"));
+	// The ended conversation: its log from thread:log, its rows after the log's last row.
+	assert.ok(app.includes("void window.lokkit.threadLog(id).then((events) => {"));
+	assert.ok(app.includes("const conversation = host?.id ?? pastConversation;"));
+	assert.ok(app.includes("if (!host && !chat) return;"), "an ended conversation's rows wait for its log");
+	assert.ok(app.includes('log={pastLog} {...(homeWork && past.mode === "home" ? { work: homeWork } : {})}'));
+});
+
+test("M10b T11: an ended conversation in the centre: its header, the saved transcript read-only with its rows, and the Resume bar", async () => {
+	const { render } = await import("./render.ts");
+	const { PastThreadPanel } = await import("./SessionPanel.tsx");
+	const thread = { id: "c1", cli: "codex" as const, mode: "home" as const, title: "Header work", lastActiveAt: "2026-12-19T00:00:00.000Z", resumable: true, planCount: 0, noteCount: 0 };
+	const base = { thread, label: "Header work", busy: false, onResume: () => {} };
+	const log = [{ type: "user" as const, id: "u", text: "Shape the <cap>" }, { type: "text" as const, id: "a", text: "Done." }];
+	const html = render(PastThreadPanel, { ...base, log });
+	assert.match(html, /^<main class="panel" data-mode="home" aria-label="Header work">/);
+	assert.match(html, /Shape the &lt;cap&gt;/);
+	assert.doesNotMatch(html, /<textarea/);
+	assert.match(html, /<div class="past-bar"><p class="muted">This conversation has ended\.<\/p><button type="button" class="button button-small" aria-busy="false">Resume<\/button><\/div><\/main>$/);
+	assert.match(render(PastThreadPanel, { ...base, log: null }), /Lokkit has no saved record of this conversation\./);
+	assert.match(render(PastThreadPanel, { ...base }), /Loading the conversation…/);
+	assert.match(render(PastThreadPanel, { ...base, busy: true, log }), /aria-busy="true">Resuming…/);
+	assert.doesNotMatch(render(PastThreadPanel, { ...base, thread: { ...thread, resumable: false }, log }), />Resume</);
+	for (const selector of [".past-bar", ".past-message"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
+});
+
+test("M9b T8 (M10b): a conversation's rows: answers reach the planner's own session, approve from a row keeps the conversation selected", async () => {
 	// The placement follows the window's own state, with the selected conversation as host (M10a); nothing goes to its agent or log.
 	assert.ok(app.includes("const next = workItems(sessions, chats, state, conversation, items.current[conversation]);"));
 	assert.ok(app.includes("const placement = placeWork(prev.placement, conversation, next, count, busy);"));
 	assert.ok(app.includes('const busy = host?.status === "working";'), "M10b: rows wait for the conversation's turn to end");
 	assert.ok(app.includes("{...(homeWork && session.key === host?.key ? { work: homeWork } : {})}"), "only the selected conversation's transcript");
-	const effect = app.slice(app.indexOf("const items = useRef<Record<string, readonly WorkItem[]>>({});"), app.indexOf("// A waiting proposal goes to its planner"));
+	const effect = app.slice(app.indexOf("const items = useRef<Record<string, readonly WorkItem[]>>({});"), app.indexOf("// M10b: saved logs (thread:log)"));
+	assert.ok(effect.includes("const allWork = useMemo("), "the counts are in the slice too");
 	assert.doesNotMatch(effect, /window\.lokkit|send\(|addEvent|appendConversation/, "UI only");
 	// An answer from Home is the planner's own: the same answer() as its thread, by the planner's session id;
 	// a refusal shows under the mirror from the planner's own errors.
-	assert.ok(app.includes("onAnswer={(session, questionId, answers) => void answer(session, questionId, answers)}"));
+	assert.ok(app.includes("onAnswer={(session, questionId, answers) => void answer(session, questionId, answers).then((ok) => ok && markAnswered(item))}"));
 	assert.ok(app.includes("questionErrors={item.kind === \"planner\" && item.session ? questionErrors[item.session] : undefined}"));
 	// Answered in the planner's chat: its card reads answered, and the mirror's question is no longer pending.
 	const { answerQuestion } = await import("./chat.ts");
@@ -706,14 +772,9 @@ test("M9b T8: Home's rows: answers reach the planner's own session, approve from
 	assert.ok(app.includes("async function approveBuild(planId: string, choice: BuildChoice, select = true) {"));
 	assert.ok(app.includes("if (result.session.ok) addSession(result.session.session, select, false);"));
 	assert.ok(app.includes("approveError={item.kind === \"approve\" && approveError?.plan === item.plan ? approveError.text : undefined}"), "a refusal shows under its own card");
-	// Open thread selects the thread's row, live or past; Open review also loads the review; Open plan and Read plan open the Plans pane.
-	assert.ok(app.includes("const openThread = (thread: string) => setActiveKey(current.current.sessions.find((s) => s.id === thread)?.key ?? thread);"));
-	const review = app.slice(app.indexOf("const openReview = (buildId: string) => {"), app.indexOf("// M10b (interim"));
-	assert.ok(review.includes("openThread(build.thread);") && review.includes("void loadReview(build.id);"), review);
-	// M10b T7: Open and Reply (interim routes until T11's modal); the review slice ends before them.
 	assert.ok(app.includes("onOpen={openWork} onReply={replyTo}"));
-	// The render callback changes only with what a row shows, so a Home delta re-renders none.
-	assert.ok(app.includes("), [connected, state.models, state.buildCap, approving, approveError, questionErrors]);"));
+	// The render callback changes only with what a row shows (and what's answered), so a conversation's delta re-renders none.
+	assert.ok(app.includes("), [connected, state.models, state.buildCap, approving, approveError, questionErrors, answered]);"));
 	// Hooks before the window's early return.
 	assert.ok(app.indexOf("const renderWork = useCallback(") < app.indexOf("if (!project) return <OpenProject"));
 });

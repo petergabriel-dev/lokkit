@@ -5,7 +5,7 @@ import type { BuildView, ChatRow, ProjectStateView } from "../main/policy.ts";
 import type { PlanRecord } from "../main/store.ts";
 import { chatFrom, EMPTY_CHAT, type ChatState } from "./chat.ts";
 import type { SessionView } from "./SessionPanel.tsx";
-import { gatherWork, interleave, isAnswered, needsCount, needsYou, NO_WORK, othersNeedingYou, pendingQuestions, placeWork, replyPreview, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
+import { gatherWork, interleave, isAnswered, pruneAnswered, needsCount, needsYou, NO_WORK, othersNeedingYou, pendingQuestions, placeWork, replyPreview, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
 
 const chat = (...rows: ChatRow[]): ChatState => ({ rows, hidden: 0 });
 const user = (id: string): ChatRow => ({ kind: "user", id, text: id });
@@ -548,4 +548,15 @@ test("M10b T4: NFR workByConversation and every count take under 5 ms for 20 con
 	}
 	times.sort((a, b) => a - b);
 	assert.ok(times[15]! < 5, `median ${times[15]!.toFixed(2)} ms`);
+});
+
+test("M10b T11: an answered row stays answered while it works quietly, and its entry goes once it asks again", () => {
+	const ask = (q: string) => only(workItems([planner("a", "waiting")], { a: chat(user("u"), question(q)) }, project(), "C"), "planner:a");
+	const working = only(workItems([planner("a", "working")], { a: chat(user("u"), question("q1", { Pick: "A" })) }, project(), "C"), "planner:a");
+	const answered = new Map([["planner:a", ask("q1").attention]]);
+	assert.equal(isAnswered(working, answered), true, "took the answer: working, still answered");
+	assert.equal(pruneAnswered(answered, [working]), answered, "nothing to drop: the same map");
+	const pruned = pruneAnswered(answered, [ask("q2")]);
+	assert.equal(pruned.has("planner:a"), false, "asked again: the entry goes");
+	assert.equal(isAnswered(working, pruned), false);
 });

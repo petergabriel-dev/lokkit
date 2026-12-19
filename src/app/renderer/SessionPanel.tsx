@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import type { AgentStatus, BuildView, ChatRow, Cli, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import type { AgentStatus, BuildView, ChatEvent, ChatRow, Cli, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
+import { chatFrom } from "./chat.ts";
 import type { ProposalAction } from "../main/proposals.ts";
 import { Composer, Transcript, type TranscriptWork } from "./Chat.tsx";
 import { buildState, CHECKOUT_LABELS, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
@@ -475,10 +476,46 @@ interface PastProps extends PlanChangeActions {
 	build?: PanelBuild;
 	onReview?(buildId: string): void;
 	onDiscard?(buildId: string): void;
+	/** M10b: an ended conversation's saved log (thread:log): undefined while it loads, null when Lokkit has none. */
+	log?: readonly ChatEvent[] | null;
+	/** M10b: its workers' live rows, placed in its transcript as in a live conversation. */
+	work?: TranscriptWork;
+}
+
+/**
+ * M10b: an ended conversation in the centre: its header, its saved transcript read-only with its workers' live rows,
+ * and a bar at the end: "This conversation has ended." with Resume.
+ */
+function PastConversation({ thread, label: name, busy, error, onResume, log, work }: PastProps) {
+	const chat = useMemo(() => (log ? chatFrom(log as ChatEvent[]) : undefined), [log]);
+	return (
+		<main className="panel" data-mode="home" aria-label={name}>
+			<div className="panel-header">
+				<span className="panel-what"><span className="panel-who">{name}</span></span>
+				<span className="panel-state"><span className="panel-status" aria-live="polite"> · {busy ? "resuming…" : "ended"}</span></span>
+			</div>
+			{chat ? (
+				<Transcript rows={chat.rows} hidden={chat.hidden} mode="home" status="ended" onAnswer={() => {}} {...(work ? { work } : {})} />
+			) : (
+				<p className="muted past-message">{log === null ? "Lokkit has no saved record of this conversation." : "Loading the conversation…"}</p>
+			)}
+			<div className="past-bar">
+				<p className="muted">This conversation has ended.</p>
+				{thread.resumable && (
+					<button type="button" className="button button-small" disabled={busy} aria-busy={busy} onClick={() => onResume(thread.id)}>
+						{busy ? "Resuming…" : "Resume"}
+					</button>
+				)}
+				{error && <p className="error" role="alert"><PathText text={error} /></p>}
+			</div>
+		</main>
+	);
 }
 
 /** The centre for a selected thread that isn't running: what it was, and Resume. A paused Build also offers Review and Discard. */
-export function PastThreadPanel({ thread, label: name, busy, error, onResume, build, onReview, onDiscard, ...planActions }: PastProps) {
+export function PastThreadPanel(props: PastProps) {
+	if (props.thread.mode === "home") return <PastConversation {...props} />;
+	const { thread, label: name, busy, error, onResume, build, onReview, onDiscard, log: _log, work: _work, ...planActions } = props;
 	const counts = [thread.planCount && `${thread.planCount} plan${thread.planCount === 1 ? "" : "s"}`, thread.noteCount && `${thread.noteCount} note${thread.noteCount === 1 ? "" : "s"}`]
 		.filter(Boolean).join(" · ");
 	return (
