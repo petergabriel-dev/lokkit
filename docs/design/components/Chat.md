@@ -292,3 +292,28 @@ Frozen in the M10b plan (`m10b-window`), task 1, for tasks 4, 7, 8 and 11. Match
 - **Accessibility:** `role="group"` labelled "<Planner|Build>: <title>, <state>"; Reply moves focus into the textarea; Esc in the box is Cancel and returns focus to Reply; the status region announces once what a row turned to (M9b's words) and "Reply sent"; the marker is a native button with its text; Merge and Discard never appear on a row
 - **Agent text** (invariant 10): titles, labels, questions and previews stay plain React text; every label is Lokkit's
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
+
+## M10c: CommitOfferCard (2026-12-20)
+
+Frozen in the M10c plan (`m10c-commits`), task 1, for tasks 7 and 8. Matches the boards CommitOffer and SharedFile, with one recorded delta. A conversation's offer to commit its own edits: the agent writes the files and the message through `propose`, Lokkit keeps only files that changed during the conversation's claim, and only the user's Commit commits ([invariant 4](../../engineering/invariants.md)). `Transcript` draws it for a `proposal` row whose event names an offer (`offer: "o-…"`), from the pushed project state's `offers`, in live and saved transcripts alike; `settleProposals` never turns it into a record.
+
+- **File path:** `src/app/renderer/Offer.tsx` (`CommitOfferCard`, `OfferRow`), `src/app/renderer/Chat.tsx` (the `proposal` row that names an offer), `src/app/renderer/app.css`
+- **Base component:** new; reuses `.button.button-small`, the M10a waiting block ([BuildReview](BuildReview.md), "M10a: a merge that waits") and the WorkRow card frame
+- **Design delta (redesign):** the board's header state "Not committed · on main" → "Not committed": the branch can change before the click, so only the committed state names it ("Committed <sha7> · on <branch>"). Everything else as the boards.
+- **Props/types:** `{ offer: OfferView; conversation: string; waiting?: { line: string }; busy?: boolean; error?: string; onCommit(id: string, message: string): void; onDecline(id: string): void; onCancelWait(id: string): void }`, where `OfferView = { id; conversation; files: string[]; message; state: "offered" | "declined" | "committed" | "empty"; commit?: { sha; branch; files: string[] }; taken: { path; conversation; sha }[] }`
+- **Variants and text:**
+  - **Offered:** a chip "Commit", then "<n> changed file" or "<n> changed files", then "Not committed" in `--color-text-muted`; the files (monospace list); the label "Commit message, written by the conversation"; a text field holding the message (one line, growing to 4 lines for a multi-line message); Commit (primary) and Not now.
+  - **Declined (Not now):** the header and files, the message as plain text, and a single Commit, which commits that stored message.
+  - **Waiting:** the M10a block, "Commit waits for the checkout" / "<name> is editing the checkout. The commit goes in when its turn ends; nothing has changed yet." / "Cancel"; while Lokkit merges or sets up docs: "Lokkit is merging a Build. The commit goes in when it ends; nothing has changed yet."
+  - **Committing:** Commit reads "Committing…" with `aria-busy`.
+  - **Committed:** the header reads "Committed <sha7> · on <branch>", then the files that went in; no buttons.
+  - **Empty:** "Nothing left to commit"; no buttons.
+  - **Taken:** one line per file under the buttons, "<file> already went in with <conversation>'s commit <sha7>.", and that file struck from the list (`text-decoration: line-through`, `--color-text-muted`).
+  - **Gone:** an offer no longer kept (pruned past 500, or unknown) reads "This commit offer is no longer kept."
+- **States:** default (offered); hover, focus-visible and active as `.button`; disabled (Commit while the message is blank or over 2,000 characters, and while busy or waiting); loading ("Committing…"); empty ("Nothing left to commit"); error (the server's reason under the buttons in `--color-danger-text`, `role="alert"`, the typed message kept)
+- **Tokens (by name):** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--radius-2`, `--space-2`, `--space-3`, `--text-sm`, `--text-xs`, `--font-mono`
+- **Layout per breakpoint:** a full-width transcript row, at most 88ch, with a 1 px `--color-border` border, `--radius-2` corners and `--space-3` padding. From a 550 px conversation the chip, count and state sit on one line; narrower, they wrap. The field is full width. Buttons wrap before shrinking under 24 px.
+- **Motion:** none
+- **Accessibility:** `role="group"` labelled "Commit offer: <n> files, <state>"; the field is a labelled `textarea` (`rows` 1 to 4); Commit and Not now are native buttons of at least 24 × 24 px with the focus ring; Not now moves focus to the remaining Commit; the waiting block is `role="status"`; the transcript's status region announces a state change once
+- **Agent text** (invariant 10): the files, the message and the conversation names are plain React text; every label and button text is Lokkit's
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark

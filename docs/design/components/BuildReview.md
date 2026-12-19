@@ -128,3 +128,23 @@ Frozen in the M10b plan (`m10b-window`), task 1, for task 10. Matches the board 
 - **Motion:** none
 - **Accessibility:** as today; Merge's confirmation is the native sheet, the only dialog above the modal
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
+
+## M10c: merge refused with the open offers (2026-12-20)
+
+Frozen in the M10c plan (`m10c-commits`), task 1, for task 8. Matches the board MergeRefused. When the merge is refused for uncommitted changes in the checkout (the refusal carries `uncommitted: true`), the review lists every open commit offer, so the user can commit them without leaving the review. Other refusals stay as today.
+
+- **File path:** `src/app/renderer/BuildReview.tsx`, `src/app/renderer/Offer.tsx` (`OfferRow`), `src/app/renderer/WorkerModal.tsx`, `src/app/renderer/app.css`
+- **Base component:** reuse `BuildReview`'s refusal block; `OfferRow` is new, sharing `CommitOfferCard`'s states ([Chat](Chat.md), "M10c: CommitOfferCard")
+- **Design delta (redesign):** the uncommitted refusal: one muted line and a file list → a block with a 1 px `--color-danger-text` border and `--radius-2` corners: the title "Merge refused. Nothing was changed." in `--color-danger-text` semibold, the line "The checkout has changes that aren't committed. Commit them here or in each conversation, or with git, then merge again.", then the offer rows; every other refusal → unchanged
+- **Offer rows:** one `OfferRow` per open offer (offered or declined, with files left), newest first: the conversation's name (semibold), its files (monospace, comma-separated), the quoted message ("“<message>”", first line), and Commit on the right. Commit commits the stored message; editing stays on the card. A row shows the card's waiting, committing, committed ("Committed <sha7> · on <branch>"), empty and error states inline. Committing here or on the card updates both, from the pushed state.
+- **Files in no offer:** when a refused file is in no open offer: "Not in any offer, so commit them with git:" and the list (monospace).
+- **All committed:** when no open offer is left and every refused file went in with an offer: "Everything is committed now. Merge again when you're ready." in place of the rows.
+- **Props/types:** `BuildReview` gains `offers: OfferView[]` (the project's open and just-committed offers), `offerWaits?: Record<string, { line: string }>`, `offerBusy?: string`, `offerErrors?: Record<string, string>`, `onCommitOffer(id: string, message: string): void` and `onCancelOfferWait(id: string): void`; `MergeState`'s refusal gains `uncommitted?: true`
+- **Variants:** refused with offers; refused with only files in no offer; refused with both; everything committed
+- **States:** default; hover, focus-visible and active on each Commit as `.button`; disabled (a row's Commit while it waits or commits); loading ("Committing…"); empty (no offers: only the files line); error (the row's reason in `--color-danger-text`, `role="alert"`)
+- **Tokens (by name):** `--color-danger-text`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-warning-bg`, `--color-warning-text`, `--radius-2`, `--space-2`, `--space-3`, `--text-sm`, `--text-xs`, `--font-mono`
+- **Layout per breakpoint:** the block spans the review's width; each row's name, files and message stack on the left with Commit on the right; below a 550 px panel, Commit moves under the text
+- **Motion:** none
+- **Accessibility:** the block is `role="alert"` when it first shows; each row is `role="group"` labelled "<conversation>: <n> files"; each Commit is a native button of at least 24 × 24 px with the focus ring
+- **Agent text** (invariant 10): conversation names, files and messages are plain React text
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
