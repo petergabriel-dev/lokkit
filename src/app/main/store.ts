@@ -21,8 +21,10 @@ import { chatEvent, EFFORT, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOW
  * state.json's version. Version 1 (M3) had no Builds; version 2 had no Code threads and no
  * model choices; version 3 had no Home threads and no defaults (M9a). Each is read as version 4
  * and written back as 4. An app before M9a refuses version 4 whole, so it never drops what it can't read.
+ * Version 5 (M10a) added a planner's conversation (startedBy). Version 6 (M10c) adds the commit offers;
+ * an older file is read as 6 with none, and an app before M10c refuses version 6 whole.
  */
-export const STATE_VERSION = 5;
+export const STATE_VERSION = 6;
 /** models.json's version. */
 const MODELS_VERSION = 1;
 /** A conversation's log stops growing here (Section 1 of the M8b plan). */
@@ -46,6 +48,11 @@ export const MAX_PLAN_CHANGE_REASON = 200;
 /** A plan change's proposal: what the Build agent says should change. */
 export const MAX_PLAN_CHANGE_PROPOSAL = 8000;
 export const PLAN_CHANGE_WAITING = "A plan change is waiting for the user's decision.";
+/** Commit offers (M10c, ADR-0032): files per offer, bytes per path, characters per message, offers kept per project. */
+export const MAX_OFFER_FILES = 100;
+export const MAX_OFFER_PATH_BYTES = 4096;
+export const MAX_OFFER_MESSAGE = 2000;
+export const MAX_OFFERS = 500;
 
 export type PlanStatus = "draft" | "active" | "completed" | "cleared";
 export type BuildStatus = "active" | "merged" | "discarded";
@@ -156,6 +163,27 @@ export interface ProjectState {
 	mcpAllowlist?: string[];
 	/** The agent, model and effort Home and a planner start with (M9a). Set by the user in Lokkit only, never by a tool. */
 	defaults?: Defaults;
+	/** M10c (ADR-0032): conversations' commit offers, oldest first. Absent means none. */
+	offers?: OfferRecord[];
+}
+
+export type OfferState = "offered" | "declined" | "committed" | "empty";
+
+/**
+ * A conversation's offer to commit its own edits (M10c, ADR-0032). The files and message are the
+ * agent's, checked against its claim before they get here; only the user's Commit commits them.
+ * `taken` lists files another offer's commit already took (the shared-file rule).
+ */
+export interface OfferRecord {
+	id: string;
+	/** The conversation (a home thread) that offered it. */
+	conversation: string;
+	files: string[];
+	message: string;
+	state: OfferState;
+	at: string;
+	commit?: { sha: string; branch: string; files: string[]; at: string };
+	taken: { path: string; offer: string; sha: string }[];
 }
 
 /** An agent with an optional model and effort from its saved list: an effort only with a model. */
@@ -238,6 +266,8 @@ const NOTE_ID = /^n-[0-9a-f]{12}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256 = /^[0-9a-f]{64}$/;
 const BUILD_ID = /^b-[0-9a-f]{12}$/;
+export const OFFER_ID = /^o-[0-9a-f]{12}$/;
+const OFFER_STATES: readonly string[] = ["offered", "declined", "committed", "empty"];
 const TASK_ID = /^task-[0-9a-f]{16}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
 const BUILD_STATUSES: readonly string[] = ["active", "merged", "discarded"];
@@ -950,9 +980,84 @@ export class Store {
 			builds: merge(state.builds, old.builds), ...(setupCommand !== undefined ? { setupCommand } : {}), ...(mcpAllowlist !== undefined ? { mcpAllowlist } : {}),
 			...(defaults !== undefined ? { defaults } : {}),
 		};
+		const offers = merge(state.offers ?? [], old.offers ?? []);
+		if (offers.length) merged.offers = offers;
 		this.#write(project, merged);
 		rmSync(from, { recursive: true, force: true });
 		return merged;
+	}
+
+	// ── Commit offers (M10c; ADR-0032) ──
+
+	/**
+	 * Saves a conversation's checked commit offer. The caller (offers.ts) has already kept only files that
+	 * changed during the conversation's claim; this checks the shapes and limits again. At the cap the
+	 * oldest committed or empty offer goes; with none to drop, the offer is refused. Nothing is written on a refusal.
+	 */
+	addOffer(project: string, conversation: string, files: readonly string[], message: string): OfferRecord {
+		const paths = offerFiles(files);
+		const text = offerMessage(message);
+		const state = this.#read(project);
+		if (!state.threads.some((t) => t.id === conversation && t.mode === "home")) throw new StoreError("Only a conversation of this project can offer a commit.");
+		const offers = [...(state.offers ?? [])];
+		if (offers.length >= MAX_OFFERS) {
+			const settled = offers.findIndex((o) => o.state === "committed" || o.state === "empty");
+			if (settled < 0) throw new StoreError(`This project already keeps ${MAX_OFFERS} open commit offers. Commit or settle some first.`);
+			offers.splice(settled, 1);
+		}
+		let id: string;
+		do id = `o-${randomBytes(6).toString("hex")}`; while (offers.some((o) => o.id === id));
+		const offer: OfferRecord = { id, conversation, files: paths, message: text, state: "offered", at: this.#now(), taken: [] };
+		offers.push(offer);
+		state.offers = offers;
+		this.#write(project, state);
+		return offer;
+	}
+
+	/** Not now: an offered offer becomes declined. A declined one stays so; a settled one is refused. */
+	declineOffer(project: string, id: string): OfferRecord {
+		return this.#offer(project, id, (offer) => {
+			if (offer.state === "declined") return false;
+			offer.state = "declined";
+		});
+	}
+
+	/**
+	 * The user's Commit went in. In the same write, every other open offer that lists one of the
+	 * committed files records that this commit took it (the shared-file rule).
+	 */
+	recordCommit(project: string, id: string, commit: { sha: string; branch: string; files: readonly string[] }): OfferRecord {
+		if (!COMMIT.test(String(commit.sha))) throw new StoreError("A commit needs its full commit id.");
+		if (!isLine(commit.branch, 255)) throw new StoreError("A commit needs its branch.");
+		return this.#offer(project, id, (offer, state) => {
+			const files = [...new Set(commit.files)];
+			if (!files.length || !files.every((f) => offer.files.includes(f))) throw new StoreError("A commit records only files of its own offer.");
+			offer.state = "committed";
+			offer.commit = { sha: commit.sha, branch: commit.branch, files, at: this.#now() };
+			for (const other of state.offers ?? []) {
+				if (other === offer || (other.state !== "offered" && other.state !== "declined")) continue;
+				for (const path of files) {
+					if (other.files.includes(path) && !other.taken.some((t) => t.path === path)) other.taken.push({ path, offer: id, sha: commit.sha });
+				}
+			}
+		});
+	}
+
+	/** The user's Commit found nothing left to commit. */
+	recordEmpty(project: string, id: string): OfferRecord {
+		return this.#offer(project, id, (offer) => {
+			offer.state = "empty";
+		});
+	}
+
+	// One open offer changed in one write; `false` from change means nothing changed, so nothing is written.
+	#offer(project: string, id: string, change: (offer: OfferRecord, state: ProjectState) => void | false): OfferRecord {
+		const state = this.#read(project);
+		const offer = state.offers?.find((o) => o.id === id);
+		if (!offer) throw new StoreError("That commit offer is no longer kept.");
+		if (offer.state !== "offered" && offer.state !== "declined") throw new StoreError(offer.state === "committed" ? "That offer is already committed." : "That offer has nothing left to commit.");
+		if (change(offer, state) !== false) this.#write(project, state);
+		return offer;
 	}
 
 	#now(): string {
@@ -1037,14 +1142,20 @@ function parseState(text: string): ProjectState {
 	const data = JSON.parse(text) as (Omit<Partial<ProjectState>, "version"> & { version?: unknown }) | null;
 	// Version 1 (M3) had no Builds and no setup command, and carries neither.
 	const old = data?.version === 1 && data.builds === undefined && data.setupCommand === undefined && data.mcpAllowlist === undefined;
-	if (!data || !(old || data.version === 2 || data.version === 3 || data.version === 4 || data.version === STATE_VERSION) || !Array.isArray(data.threads) || !Array.isArray(data.plans) || !Array.isArray(data.notes)) {
+	if (!data || !(old || data.version === 2 || data.version === 3 || data.version === 4 || data.version === 5 || data.version === STATE_VERSION) || !Array.isArray(data.threads) || !Array.isArray(data.plans) || !Array.isArray(data.notes)) {
 		throw new Error("unknown state.json");
 	}
 	// Home threads and defaults came with version 4 (M9a): an older file holding them isn't one Lokkit wrote.
-	if (data.version !== 4 && data.version !== STATE_VERSION && (data.defaults !== undefined || data.threads.some((t) => isObject(t) && t.mode === "home"))) throw new Error("unknown state.json");
+	if (data.version !== 4 && data.version !== 5 && data.version !== STATE_VERSION && (data.defaults !== undefined || data.threads.some((t) => isObject(t) && t.mode === "home"))) throw new Error("unknown state.json");
 	const builds = old ? [] : data.builds;
 	if (!Array.isArray(builds) || !data.threads.every(isThread) || !data.plans.every(isPlan) || !data.notes.every(isNote) || !builds.every(isBuild)
 		|| !optional(data.setupCommand, isSetupCommand) || !optional(data.mcpAllowlist, isMcpAllowlist) || !optional(data.defaults, isDefaults)) throw new Error("bad record in state.json");
+	// Offers came with version 6 (M10c): each names a conversation of this file, and ids are unique.
+	if (data.offers !== undefined) {
+		const homes = new Set(data.threads.filter((t) => isObject(t) && t.mode === "home").map((t) => t.id));
+		if (data.version !== STATE_VERSION || !Array.isArray(data.offers) || data.offers.length > MAX_OFFERS || !data.offers.every((o) => isOffer(o) && homes.has(o.conversation))
+			|| new Set(data.offers.map((o) => o.id)).size !== data.offers.length) throw new Error("bad offer in state.json");
+	}
 	// A Build thread names a Build that names it back, and no two Builds share an id.
 	const ids = new Set(builds.map((b) => b.id));
 	if (ids.size !== builds.length || !data.threads.every((t) => t.mode !== "build" || builds.some((b) => b.id === t.build && b.thread === t.id))) {
@@ -1054,9 +1165,10 @@ function parseState(text: string): ProjectState {
 	const homes = state.threads.filter(t => t.mode === "home");
 	const owners = new Set(homes.map(t => t.id));
 	for (const t of state.threads) {
-		if (t.startedBy !== undefined && (data.version !== STATE_VERSION || t.mode !== "plan" || !owners.has(t.startedBy))) throw new Error("bad planner owner in state.json");
+		if (t.startedBy !== undefined && ((data.version !== 5 && data.version !== STATE_VERSION) || t.mode !== "plan" || !owners.has(t.startedBy))) throw new Error("bad planner owner in state.json");
 	}
-	if (data.version !== STATE_VERSION && homes.length) {
+	// Version 5 (M10a) adopted the open work; a version 5 file already did.
+	if (data.version !== 5 && data.version !== STATE_VERSION && homes.length) {
 		adoptOpenWork(state, homes.reduce((a, b) => a.lastActiveAt >= b.lastActiveAt ? a : b).id);
 	}
 	return state;
@@ -1106,6 +1218,42 @@ function isBuild(b: unknown): boolean {
 		&& optional(b.needsUser, (n) => isObject(n) && isLine(n.reason, MAX_NEEDS_USER) && isText(n.at))
 		&& optional(b.planChange, isPlanChange)
 		&& optional(b.setup, isSetup) && optional(b.mergedAt, isText) && optional(b.mergeCommit, matches(COMMIT)) && isChoice(b);
+}
+
+/** A repository-relative path an offer may name: no NUL or newline, not absolute, no `..` part, at most 4,096 bytes. */
+export function isOfferPath(path: unknown): path is string {
+	return typeof path === "string" && path.length > 0 && Buffer.byteLength(path) <= MAX_OFFER_PATH_BYTES && !/[\u0000\n\r]/.test(path)
+		&& !path.startsWith("/") && !path.split("/").some((part) => part === ".." || part === "" || part === ".");
+}
+
+function isOfferMessage(value: unknown): boolean {
+	return typeof value === "string" && value.trim() === value && value.length >= 1 && value.length <= MAX_OFFER_MESSAGE && !UNSAFE.test(value) && value.isWellFormed();
+}
+
+function isOffer(o: unknown): o is OfferRecord {
+	return isObject(o) && matches(OFFER_ID)(o.id) && matches(UUID)(o.conversation) && OFFER_STATES.includes(o.state as string) && isText(o.at)
+		&& Array.isArray(o.files) && o.files.length >= 1 && o.files.length <= MAX_OFFER_FILES && o.files.every(isOfferPath) && new Set(o.files).size === o.files.length
+		&& isOfferMessage(o.message)
+		&& (o.state === "committed") === (o.commit !== undefined)
+		&& optional(o.commit, (c) => isObject(c) && matches(COMMIT)(c.sha) && isLine(c.branch, 255) && isText(c.at) && Array.isArray(c.files) && c.files.length >= 1
+			&& c.files.every((f) => (o.files as unknown[]).includes(f)))
+		&& Array.isArray(o.taken) && o.taken.every((t) => isObject(t) && (o.files as unknown[]).includes(t.path) && matches(OFFER_ID)(t.offer) && matches(COMMIT)(t.sha));
+}
+
+/** An offer's files, checked: 1 to 100 distinct repository-relative paths, kept in the agent's order. */
+function offerFiles(files: unknown): string[] {
+	if (!Array.isArray(files) || files.length < 1 || files.length > MAX_OFFER_FILES) throw new StoreError(`An offer lists 1 to ${MAX_OFFER_FILES} files.`);
+	const bad = files.find((f) => !isOfferPath(f));
+	if (bad !== undefined) throw new StoreError(`An offer's file must be a path inside the project, at most ${MAX_OFFER_PATH_BYTES} bytes, with no .. part: ${JSON.stringify(String(bad)).slice(0, 120)}`);
+	if (new Set(files).size !== files.length) throw new StoreError("An offer lists each file once.");
+	return [...files] as string[];
+}
+
+/** An offer's message, trimmed: 1 to 2,000 characters, newlines and tabs allowed, no other control characters. */
+export function offerMessage(message: unknown): string {
+	const text = typeof message === "string" ? message.trim() : "";
+	if (!isOfferMessage(text)) throw new StoreError(`A commit message is 1 to ${MAX_OFFER_MESSAGE} characters, with no control characters but newlines.`);
+	return text;
 }
 
 /** A default as saved: exactly cli, model? and effort?, with a known agent and a model and effort in their checked forms. */
