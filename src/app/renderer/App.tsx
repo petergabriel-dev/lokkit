@@ -1049,6 +1049,18 @@ export function App() {
 		...(hosted.placement.heading !== undefined ? { heading: hosted.placement.heading } : {}), ...(hosted.gathered !== undefined ? { gathered: hosted.gathered } : {}),
 	};
 
+	/** M10b: the other agent, when it's signed in: what "Switch to <other agent>" offers. */
+	const otherAgent = (cli: Cli): { other?: { cli: Cli; label: string } } => {
+		const other: Cli = cli === "claude" ? "codex" : "claude";
+		return connected.includes(other) ? { other: { cli: other, label: CLI_LABELS[other] } } : {};
+	};
+	/** M10b: in the bare composer, the switch sets the picker to the other agent; the draft stays for Send. */
+	const switchStartAgent = (cli: Cli) => {
+		sendAfterSignIn.current = null;
+		setPick({ cli });
+		setStart({});
+	};
+
 	// A session's panel: a conversation's in the centre, a worker's in the WorkerModal.
 	const panelFor = (session: SessionView, active: boolean) => {
 		const row = rows.find((r) => r.id === session.key);
@@ -1171,7 +1183,8 @@ export function App() {
 					<StartConversation choice={choice} models={state.models} connected={connected} busy={start.busy} error={start.error}
 						draft={draft} onDraft={setDraft} onChoice={setPick} onSend={(text) => void startConversation(text)} textareaRef={startField}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
-						{...(start.signIn ? { signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)} /> } : {})} />
+						{...(start.signIn ? { signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
+							{...otherAgent(start.signIn)} onSwitchAgent={switchStartAgent} /> } : {})} />
 				)}
 				<p className="visually-hidden" role="status">{said}</p>
 				{activeBuild && review && (

@@ -169,21 +169,34 @@ export interface LoginView {
 	terminal?: string;
 }
 
-/** The signed-out error state's one line and button: Sign in…, or the Terminal command and Check again. Text only (invariant 10). */
-export function SignIn({ cli, login, onSignIn, onCheckSignIn }: { cli: Cli; login?: LoginView; onSignIn(cli: Cli): void; onCheckSignIn(cli: Cli): void }) {
+/**
+ * The signed-out state: "Not signed in to <agent>." and Sign in…, or the Terminal command and Check again. M10b: with
+ * `other` (the other agent, signed in), "Switch to <other agent>" too; it isn't shown when that agent is signed out as
+ * well. Lokkit never handles credentials: the agent's own login does (invariant 6). Text only (invariant 10).
+ */
+export function SignIn({ cli, login, onSignIn, onCheckSignIn, other, onSwitchAgent }: {
+	cli: Cli; login?: LoginView; onSignIn(cli: Cli): void; onCheckSignIn(cli: Cli): void;
+	other?: { cli: Cli; label: string }; onSwitchAgent?(cli: Cli): void;
+}) {
 	const busy = login?.busy ?? false;
+	const switchTo = other && onSwitchAgent && (
+		<button type="button" className="button" disabled={busy} onClick={() => onSwitchAgent(other.cli)}>{`Switch to ${other.label}`}</button>
+	);
 	return (
 		<div className="panel-signin">
+			<p className="panel-signin-title">{`Not signed in to ${CLI_LABELS[cli]}.`}</p>
 			{login?.terminal ? (
 				<>
 					<p>Run this in Terminal, then check again: <code>{login.terminal}</code></p>
 					<p>
 						<button type="button" className="button" disabled={busy} aria-busy={busy} onClick={() => onCheckSignIn(cli)}>{busy ? "Checking…" : "Check again"}</button>
+						{switchTo}
 					</p>
 				</>
 			) : (
 				<p>
 					<button type="button" className="button" disabled={busy} aria-busy={busy} onClick={() => onSignIn(cli)}>{busy ? "Waiting for sign-in…" : "Sign in…"}</button>
+					{switchTo}
 				</p>
 			)}
 			{login && login.lines.length > 0 && (

@@ -629,7 +629,7 @@ test("M10a T12: a signed-out start keeps the message and sends it once after sig
 	assert.ok(signed.includes("if (sendAfterSignIn.current !== cli) return;\n\t\tsendAfterSignIn.current = null;"), "once");
 	assert.ok(signed.includes("const text = current.current.draft;\n\t\tif (text.trim()) void startConversation(text);"));
 	// Today's sign-in panel shows in the bare composer.
-	assert.ok(app.includes("signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)} />"));
+	assert.ok(app.includes("signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}\n\t\t\t\t\t\t\t{...otherAgent(start.signIn)} onSwitchAgent={switchStartAgent} />"));
 });
 
 test("M10a T12: File → New Session and the list's button show the bare composer and focus its field", () => {
@@ -1053,4 +1053,27 @@ test("M10b T12: the header toggle, the View menu's Show or Hide Plans and Notes 
 	assert.equal((app.match(/plansShown=\{plansOpen\} onTogglePlans=\{\(\) => setPlansOpen\(\(open\) => !open\)\}/g) ?? []).length, 2, "the past conversation and the bare composer");
 	assert.ok(app.includes('{...(session.mode === "home" ? { plansShown: plansOpen, onTogglePlans: () => setPlansOpen((open) => !open) } : {})}'));
 	assert.match(rule(".panel-toggle:focus-visible"), /outline: 2px solid var\(--color-focus\);/);
+});
+
+// ── M10b T13: sign-in with a switch ──
+
+test("M10b T13: signed out reads Not signed in to <agent>. with Sign in… and, when the other agent is signed in, Switch to <other agent>", async () => {
+	const { render } = await import("./render.ts");
+	const { SignIn } = await import("./SessionPanel.tsx");
+	const noop = () => {};
+	const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
+	const base = { cli: "claude" as const, onSignIn: noop, onCheckSignIn: noop };
+	const can = render(SignIn, { ...base, other: { cli: "codex", label: "Codex" }, onSwitchAgent: noop });
+	assert.match(can, /^<div class="panel-signin"><p class="panel-signin-title">Not signed in to Claude Code\.<\/p>/);
+	assert.deepEqual(buttons(can), ["Sign in…", "Switch to Codex"]);
+	// The other agent signed out too: no switch; its own Sign in… is the way.
+	assert.deepEqual(buttons(render(SignIn, { ...base, onSwitchAgent: noop })), ["Sign in…"]);
+	// Signing in by Terminal: Check again, then the switch.
+	assert.deepEqual(buttons(render(SignIn, { ...base, login: { busy: false, lines: [], terminal: "claude login" }, other: { cli: "codex", label: "Codex" }, onSwitchAgent: noop })), ["Check again", "Switch to Codex"]);
+	assert.match(render(SignIn, { ...base, login: { busy: true, lines: [] }, other: { cli: "codex", label: "Codex" }, onSwitchAgent: noop }), /disabled="">Switch to Codex/, "Switch waits while signing in");
+	// The bare composer: the picker moves to the other agent, the draft stays; only signed-in agents are offered (invariant 6: no credentials).
+	assert.ok(app.includes("return connected.includes(other) ? { other: { cli: other, label: CLI_LABELS[other] } } : {};"));
+	assert.ok(app.includes("const switchStartAgent = (cli: Cli) => {\n\t\tsendAfterSignIn.current = null;\n\t\tsetPick({ cli });\n\t\tsetStart({});\n\t};"));
+	const source = read("./SessionPanel.tsx");
+	assert.doesNotMatch(source.slice(source.indexOf("export function SignIn("), source.indexOf("/** What the Transcript and Composer show")), /password|token|apiKey|credential/i);
 });
