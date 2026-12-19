@@ -539,3 +539,19 @@ test("M10a T5: a logged card Lokkit no longer draws shows as its summary, with n
 		assert.doesNotMatch(html, /<button|Old reason/);
 	}
 });
+
+test("M10a T14: the Busy, waiting and free notices draw as Lokkit's notices, as plain text", () => {
+	const texts = [
+		"Busy: <b>Header</b> work is editing. This conversation makes the change when the checkout is free.",
+		"<img src=x onerror=alert(1)> is waiting for the checkout.",
+		"The checkout is free.",
+	];
+	const rows = texts.map((text, i) => ({ kind: "notice" as const, id: `n${i}`, level: "info" as const, text }));
+	const html = render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop });
+	// Each is a notice row, its text escaped: no markup from a conversation's name reaches the page.
+	assert.equal([...html.matchAll(/<p class="chat-row chat-notice chat-muted">/g)].length, 3);
+	assert.ok(html.includes("Busy: &lt;b&gt;Header&lt;/b&gt; work is editing. This conversation makes the change when the checkout is free."));
+	assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt; is waiting for the checkout."));
+	assert.ok(html.includes("The checkout is free."));
+	assert.doesNotMatch(html, /<b>|<img/);
+});

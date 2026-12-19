@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from 
 import type { AgentStatus, BuildView, ChatRow, Cli, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
 import type { ProposalAction } from "../main/proposals.ts";
 import { Composer, Transcript, type TranscriptWork } from "./Chat.tsx";
-import { buildState, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
+import { buildState, CHECKOUT_LABELS, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
 
 /** A tab's state: the agent's own (idle, working, waiting) while it runs, else Lokkit's. */
 export type SessionStatus = "starting" | "idle" | "working" | "waiting" | "exited" | "switching" | "error";
@@ -312,15 +312,29 @@ interface Props extends PlanChangeActions {
 	onCheckSignIn(cli: Cli): void;
 	/** M9b: Home's work rows; drawn only in a Home session's transcript. */
 	work?: TranscriptWork;
+	/** M10a: a conversation's name, first in its header (plain text, at most 60 characters). */
+	name?: string;
+	/** M10a: a conversation that holds or waits for the project's checkout: the chip after the limits. */
+	checkout?: "holds" | "waits";
+	/** M10a: the composer's picker chose another agent: today's switch. */
+	onSwitch?(key: string, target: AgentChoice): void;
+}
+
+/** M10a: a conversation's name in its header, one line of at most 60 characters. */
+export function headerName(name: string): string {
+	const text = plain(name);
+	return text.length > 60 ? `${text.slice(0, 59)}…` : text;
 }
 
 export function SessionPanel({
 	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
 	savedModels, connected, plannerDefault, proposalErrors, onProposal, onDismissProposal,
-	login, onSignIn, onCheckSignIn, work, ...planActions
+	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, ...planActions
 }: Props) {
 	const composer = useRef<HTMLTextAreaElement>(null);
 	const label = CLI_LABELS[session.cli];
+	// M10a: a conversation's header and composer; a planner's and a Build's stay as they were (their panel is M10b's).
+	const conversation = session.mode === "home" && !build;
 	// A refused switch's reason, or a saved plan's title, shows in the status until the next message (spec).
 	const [noticeShown, setNoticeShown] = useState(false);
 	useEffect(() => setNoticeShown(Boolean(session.notice)), [session.notice, session.noticeAt]);
@@ -358,13 +372,20 @@ export function SessionPanel({
 			<div className="panel-header">
 				{/* Only the limits shrink; the CLI and mode never do, and the progress, state and buttons wrap to a second line when they don't fit (row 51, MF11). */}
 				<span className="panel-what">
-					<span className="panel-who">{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span></span>
+					{conversation ? (
+						<span className="panel-who">{title !== undefined && `${headerName(title)} · `}{label}{session.version ? ` ${session.version}` : ""}</span>
+					) : (
+						<span className="panel-who">{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span></span>
+					)}
 					<span className="panel-limits">{` · ${MODE_LIMITS[session.mode]}`}</span>
 				</span>
 				<span className="panel-state">
 					{buildChoice && <span className="panel-choice">{buildChoice}</span>}
 					{build && <span className="panel-progress">{` · ${build.done}/${build.total}`}</span>}
-					<span className="panel-status" aria-live="polite">{status && ` · ${status}`}</span>
+					<span className="panel-status" aria-live="polite">
+						{status && ` · ${status}`}
+						{conversation && checkout && <> · <span className="panel-checkout">{CHECKOUT_LABELS[checkout]}</span></>}
+					</span>
 					{build && onReview && <button type="button" className="button button-small" disabled={starting} onClick={() => onReview(build.id)}>Review</button>}
 					{build && onStopBuild && (
 						// Once the session has ended, the Build is already paused: closing it shows Resume.
@@ -372,13 +393,13 @@ export function SessionPanel({
 							{session.status === "exited" || session.status === "error" ? "Close" : "Stop Build"}
 						</button>
 					)}
-					{!build && onSetModel && session.status !== "error" && session.status !== "exited" && (
+					{!build && !conversation && onSetModel && session.status !== "error" && session.status !== "exited" && (
 						<SessionPicker models={session.models} model={session.model} effort={session.effort}
 							disabled={session.status !== "idle"} reason={session.status === "working" || session.status === "waiting" ? "Wait for the turn to end." : "Wait for the session to start."}
 							onChange={(model, effort) => model !== undefined && onSetModel(session.key, model, effort)} />
 					)}
 					{/* M8b: last in the group. A native menu of the valid targets; enabled only while the session is idle. */}
-					{!build && session.mode !== "build" && onSwitchMenu && session.status !== "error" && session.status !== "exited" && (
+					{!build && !conversation && session.mode !== "build" && onSwitchMenu && session.status !== "error" && session.status !== "exited" && (
 						<button type="button" className="button button-small" aria-haspopup="menu"
 							disabled={session.status !== "idle"} aria-busy={switching && session.switchingTo !== undefined} onClick={() => onSwitchMenu(session.key)}>
 							{switching && session.switchingTo ? "Switching…" : "Switch…"}
@@ -407,6 +428,20 @@ export function SessionPanel({
 							onAction: (cardId, action) => onProposal(session.key, cardId, action), onDismiss: (cardId) => onDismissProposal(session.key, cardId),
 						} : undefined} {...(session.mode === "home" && work ? { work } : {})} />
 					<Composer agent={label} status={chatStatus} error={sendError} textareaRef={composer}
+						{...(conversation ? {
+							placeholder: "Write to this conversation, or say “plan …”",
+							// Only an idle conversation switches agents or sets its model and effort (Composer and picker spec).
+							...(session.status !== "exited" ? {
+								picker: <AgentPicker cli={session.cli} model={session.model} effort={session.effort}
+									models={{ ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) }} connected={connected ?? []}
+									disabled={session.status !== "idle"} reason={session.status === "working" || session.status === "waiting" ? "Wait for the turn to end." : "Wait for the session to start."}
+									onChange={(choice) => {
+										if (session.status !== "idle") return;
+										if (choice.cli !== session.cli) onSwitch?.(session.key, choice);
+										else if (choice.model !== undefined) onSetModel?.(session.key, choice.model, choice.effort);
+									}} />,
+							} : {}),
+						} : {})}
 						onSend={(text) => {
 							setNoticeShown(false);
 							if (id) onSend(id, text);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Cli, Mode } from "../main/policy.ts";
-import { buildState, CHECKOUT_LABELS, CLI_LABELS, MODE_LABELS, threadLabel, when, type BuildProgress } from "./labels.ts";
+import { buildState, CHECKOUT_LABELS, CLI_LABELS, conversationName, MODE_LABELS, threadLabel, when, type BuildProgress } from "./labels.ts";
 import type { SessionStatus } from "./SessionPanel.tsx";
 
 export interface ThreadRow {
@@ -111,7 +111,7 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 			<ul className="thread-list" ref={list} onKeyDown={onKeyDown} hidden={threads.length === 0}>
 				{threads.map((thread) => {
 					const selected = thread.id === activeId;
-					const label = threadLabel(thread);
+					const label = thread.mode === "home" ? conversationName(thread) : threadLabel(thread);
 					const suffix = statusOf(thread);
 					const active = thread.build?.status === "active" ? thread.build : undefined;
 					const needsYou = active?.planChange ? undefined : active?.needsUser;

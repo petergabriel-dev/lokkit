@@ -8,7 +8,7 @@ import { focusPlans, PlansPane, type BuildChoice } from "./PlansPane.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
-import { CLI_LABELS, threadLabel } from "./labels.ts";
+import { CLI_LABELS, conversationName, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList, type ThreadRow } from "./ThreadList.tsx";
 import { gatherWork, NO_WORK, placeWork, returnAction, workAnnouncement, workItems, type WorkItem, type WorkPlacement } from "./work.ts";
 import { WorkRow } from "./Work.tsx";
@@ -120,7 +120,7 @@ export function threadRows(sessions: SessionView[], state: ProjectStateView, sta
 	}
 	return all.filter((e) => e.row.mode === "home").flatMap(({ row, thread }) => {
 		const own = (thread ? workers.get(thread) ?? [] : []).sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt));
-		const of = threadLabel(row);
+		const of = conversationName(row);
 		return [row, ...own.map((w) => ({ ...w, child: true, of }))];
 	});
 }
@@ -1009,6 +1009,8 @@ export function App() {
 					// The panel stays mounted under an open review, so its rows and draft survive the toggle.
 					return (
 						<SessionPanel key={session.key} session={session} label={row ? threadLabel(row) : ""} active={session.key === activeKey && !review}
+							{...(row && session.mode === "home" ? { name: conversationName(row), ...(row.checkout ? { checkout: row.checkout } : {}) } : {})}
+							onSwitch={(key, target) => void switchSession(key, target)}
 							rows={chat?.rows ?? []} hidden={chat?.hidden} questionErrors={session.id ? questionErrors[session.id] : undefined}
 							sendError={session.id ? sendErrors[session.id] : undefined}
 							onSend={(id, text) => void sendMessage(id, text)} onStop={(id) => window.lokkit.stop(id)}

@@ -762,3 +762,57 @@ test("M9c T7: the Defaults dialog's What now? row: Away time with its help, the 
 	assert.match(rule(".defaults-away"), /width: 8ch;/);
 	assert.match(rule(".defaults-away:focus-visible"), /outline-offset: 2px;/);
 });
+
+test("M10a T14: a conversation's header shows its name, agent and limits, and the checkout chip in words when it holds or waits; a planner's and a Build's are unchanged", async () => {
+	const { render } = await import("./render.ts");
+	const { SessionPanel, headerName } = await import("./SessionPanel.tsx");
+	const noop = () => {};
+	const session = { key: "s1", id: "c1", cli: "codex" as const, mode: "home" as const, status: "idle" as const, version: "0.175.0", expectedVersion: "0.175.0" };
+	const props = { session, label: "Importer", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSignIn: noop, onCheckSignIn: noop, onSwitchMenu: noop, onSetModel: noop, name: "Importer\u0007" };
+	const free = render(SessionPanel, props);
+	// "<name> · <agent> <version> · limits", no mode chip; the name as plain text.
+	assert.match(free, /<span class="panel-who">Importer  · Codex 0\.175\.0<\/span><span class="panel-limits"> · full access: claims the checkout before editing; you commit<\/span>/);
+	assert.doesNotMatch(free, /mode-word|panel-checkout|Switch…/);
+	// The header's selects moved to the composer: the only selects are the composer's picker.
+	assert.doesNotMatch(free.slice(0, free.indexOf("chat-transcript")), /<select/);
+	const holds = render(SessionPanel, { ...props, checkout: "holds" });
+	assert.match(holds, /<span class="panel-status" aria-live="polite"> · <span class="panel-checkout">Holds the checkout<\/span><\/span>/);
+	assert.match(render(SessionPanel, { ...props, checkout: "waits" }), /<span class="panel-checkout">Waiting for the checkout<\/span>/);
+	// At most 60 characters, on one line.
+	assert.equal(headerName("x".repeat(80)), `${"x".repeat(59)}…`);
+	assert.equal(headerName("a\nb"), "a b");
+	// A planner's header is unchanged: its mode chip, its selects and Switch…, and never a chip.
+	const planner = render(SessionPanel, { ...props, session: { ...session, mode: "plan" as const }, checkout: "holds" });
+	assert.match(planner, /<span class="panel-who">Codex 0\.175\.0 · <span class="mode-word">Plan<\/span><\/span>/);
+	assert.match(planner, />Switch…<\/button>/);
+	assert.doesNotMatch(planner, /panel-checkout|Write to this conversation/);
+	// The window passes each conversation its name and its checkout from the list's row.
+	assert.ok(app.includes('{...(row && session.mode === "home" ? { name: conversationName(row), ...(row.checkout ? { checkout: row.checkout } : {}) } : {})}'));
+	for (const selector of [".panel-checkout"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
+});
+
+test("M10a T14: a conversation's composer carries the picker and its placeholder; an agent change sends the switch and a model change sets the model, only while idle", async () => {
+	const { render } = await import("./render.ts");
+	const { SessionPanel } = await import("./SessionPanel.tsx");
+	const noop = () => {};
+	const models = [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }];
+	const session = { key: "s1", id: "c1", cli: "codex" as const, mode: "home" as const, status: "idle" as const, models, model: "gpt-6", effort: "high" };
+	const props = { session, label: "Importer", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSignIn: noop, onCheckSignIn: noop, connected: ["codex" as const] };
+	const idle = render(SessionPanel, props);
+	assert.ok(idle.includes('placeholder="Write to this conversation, or say “plan …”"'));
+	assert.match(idle, /<div class="chat-composer-foot"><div class="chat-composer-picker"><label class="picker"><span class="picker-label">Agent<\/span><select class="picker-select">/);
+	assert.match(idle, /<option value="gpt-6" selected="">GPT-6<\/option>/);
+	// Working: the picker is disabled, with the reason as its title.
+	const working = render(SessionPanel, { ...props, session: { ...session, status: "working" as const } });
+	assert.equal([...working.matchAll(/<select class="picker-select" disabled="" title="Wait for the turn to end\.">/g)].length, 3);
+	// Ended: no picker.
+	assert.doesNotMatch(render(SessionPanel, { ...props, session: { ...session, status: "exited" as const } }), /chat-composer-picker/);
+	// The picker's change: another agent is today's switch, a model today's set-model; nothing unless idle.
+	const panel = read("./SessionPanel.tsx");
+	assert.ok(panel.includes("if (session.status !== \"idle\") return;\n\t\t\t\t\t\t\t\t\t\tif (choice.cli !== session.cli) onSwitch?.(session.key, choice);\n\t\t\t\t\t\t\t\t\t\telse if (choice.model !== undefined) onSetModel?.(session.key, choice.model, choice.effort);"));
+	assert.ok(app.includes("onSwitch={(key, target) => void switchSession(key, target)}"));
+	assert.ok(app.includes("onSetModel={(key, model, effort) => void setModel(key, model, effort)}"));
+	// switchSession and setModel still refuse a session that isn't idle.
+	assert.ok(app.includes('if (!session?.id || session.mode === "build" || session.status !== "idle") return undefined;'));
+	assert.ok(app.includes('if (!session?.id || session.status !== "idle") return undefined;'));
+});

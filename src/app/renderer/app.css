@@ -774,6 +774,15 @@ body {
 	color: var(--color-text-muted);
 }
 
+/* M10a: a conversation's checkout chip, after the limits, in the warning colours; never cut. */
+.panel-checkout {
+	padding: 0 var(--space-1);
+	font-size: var(--text-sm);
+	color: var(--color-warning-text);
+	background: var(--color-warning-bg);
+	border-radius: var(--radius-1);
+}
+
 /* M8b: SessionPicker, the model and effort selects. Native selects at the small controls' height,
    border and radius; each at most 16ch, its options carrying the full label. */
 .picker {

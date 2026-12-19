@@ -1,7 +1,12 @@
 import type { Cli, Mode } from "../main/policy.ts";
 
 export const CLI_LABELS: Record<Cli, string> = { claude: "Claude Code", codex: "Codex" };
-export const MODE_LABELS: Record<Mode, string> = { plan: "Plan", build: "Build", home: "Home" };
+export const MODE_LABELS: Record<Mode, string> = { plan: "Plan", build: "Build", home: "Conversation" };
+
+/** M10a: a conversation's name: its title, or its agent and the day it was last active. */
+export function conversationName(thread: { cli: Cli; title?: string; lastActiveAt: string }): string {
+	return thread.title ?? `${CLI_LABELS[thread.cli]} · ${when(thread.lastActiveAt)}`;
+}
 
 /** M10a: a conversation's hold on the project's checkout, in words: its list row's second line, and its header's chip. */
 export const CHECKOUT_LABELS = { holds: "Holds the checkout", waits: "Waiting for the checkout" } as const;
@@ -10,7 +15,7 @@ const storedLabels = { ...MODE_LABELS, discuss: "Discuss", code: "Code" };
 export const MODE_LIMITS: Record<Mode, string> = {
 	plan: "full access: told not to change the project",
 	build: "full access: told to stay in its worktree",
-	home: "full access: changes your checkout; you commit",
+	home: "full access: claims the checkout before editing; you commit",
 };
 
 /** A Build thread's progress and state, from the project's state. */

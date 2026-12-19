@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { buildState, dateFormat, MODE_LABELS, MODE_LIMITS, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
+import { buildState, CHECKOUT_LABELS, conversationName, dateFormat, MODE_LABELS, MODE_LIMITS, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
 
 const MORNING = "2026-12-10T09:05:00Z";
 const AFTERNOON = "2026-12-10T16:10:00Z";
@@ -52,11 +52,15 @@ test("a Build thread's label shows its progress, and its state is one phrase", (
 });
 
 test("every mode has a label and says what it can change", () => {
-	assert.deepEqual(MODE_LABELS, { plan: "Plan", build: "Build", home: "Home" });
+	// M10a T14: a conversation is named so, and says it claims the checkout before editing.
+	assert.deepEqual(MODE_LABELS, { plan: "Plan", build: "Build", home: "Conversation" });
 	assert.deepEqual(MODE_LIMITS, {
 		plan: "full access: told not to change the project", build: "full access: told to stay in its worktree",
-		home: "full access: changes your checkout; you commit",
+		home: "full access: claims the checkout before editing; you commit",
 	});
+	assert.deepEqual(CHECKOUT_LABELS, { holds: "Holds the checkout", waits: "Waiting for the checkout" });
+	assert.equal(conversationName({ cli: "codex", title: "Importer", lastActiveAt: "" }), "Importer");
+	assert.match(conversationName({ cli: "claude", lastActiveAt: "2026-12-19T10:00:00.000Z" }), /^Claude Code · \S/);
 });
 
 test("a setup command that failed or timed out gives a warning line, and a clean one none", () => {
