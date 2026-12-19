@@ -8,6 +8,8 @@ readWhen: changing conversation startup, worker ownership, checkout claims, merg
 
 # ADR-0031: Conversations replace Home, Discuss and Code, and one edits the checkout at a time under a claim
 
+> 2026-12-20, approved by the user with the M10c plan ([ADR-0032](ADR-0032-a-conversation-offers-to-commit-its-own-edits.md)): a conversation now offers to commit its own edits, and Lokkit commits them on the user's Commit. That replaces this record's "Users still commit conversation edits themselves" (Consequences); they still may, with git. Commit waits for the claim like merge and docs setup, with Cancel, and Lokkit holds the checkout while it commits. A fresh claim is fingerprinted before `claim_checkout` answers, and its release is reported once (`SessionEvents.released`), however the turn ends. Evidence: `offers.test.ts` ("M10c T5: commit waits for a held claim, commits under the hold, releases in finally, and Cancel leaves the offer unchanged") and `sessions.test.ts` ("M10c T5: claim says fresh only on a new grant; released fires once per claim, however the turn ends").
+
 ## Decision
 
 - 2026-12-19, approved by the user with the M10a plan. A project can run any number of conversations (internal id `home`). Sending the first message creates and names one and starts its agent. Opening a project starts nothing.
