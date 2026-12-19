@@ -5,7 +5,7 @@ import type { BuildView, ChatRow, ProjectStateView } from "../main/policy.ts";
 import type { PlanRecord } from "../main/store.ts";
 import { chatFrom, EMPTY_CHAT, type ChatState } from "./chat.ts";
 import type { SessionView } from "./SessionPanel.tsx";
-import { gatherWork, interleave, NO_WORK, pendingQuestions, placeWork, replyPreview, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
+import { gatherWork, interleave, isAnswered, needsCount, needsYou, NO_WORK, othersNeedingYou, pendingQuestions, placeWork, replyPreview, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
 
 const chat = (...rows: ChatRow[]): ChatState => ({ rows, hidden: 0 });
 const user = (id: string): ChatRow => ({ kind: "user", id, text: id });
@@ -165,7 +165,8 @@ test("M9b T5: placeWork adds open work only, updates in place on a task tick, an
 		[{ live: false, done: 2 }, 13],
 		[{ live: true, done: 2 }, 14],
 	];
-	const expected = [7, 7, 7, 10, 11, 12, 13, 13];
+	// M10b: paused updates in place, so the row stays where ready to review put it.
+	const expected = [7, 7, 7, 10, 11, 12, 12, 12];
 	moves.forEach(([extra, count], i) => {
 		const plans = extra.planChange?.revision ? [plan("p-rev", { status: "draft" })] : [];
 		items = workItems([], {}, project([build("x", extra)], plans), "C", items);
@@ -176,7 +177,7 @@ test("M9b T5: placeWork adds open work only, updates in place on a task tick, an
 	// Merged: it stays where it is with its final state.
 	items = workItems([], {}, state(build("x", { status: "merged", done: 3 })), "C", items);
 	placed = placeWork(placed, "home", items, 20);
-	assert.deepEqual(at(placed), ["build:x@13"]);
+	assert.deepEqual(at(placed), ["build:x@12"]);
 	assert.equal((placed.placed[0]!.item as Extract<WorkItem, { kind: "build" }>).state, "merged");
 });
 
@@ -202,18 +203,18 @@ test("M9b T5: a planner moves on asking and on replied; a gone planner reads clo
 	chats = { a: chat(user("u"), question("q1", { Pick: "A" }), agent("r", "Saved.")) };
 	items = workItems([planner("a", "idle")], chats, project([], [approve]), "C", items);
 	placed = placeWork(placed, "home", items, 7);
-	assert.deepEqual(at(placed), ["approve:p-1@2", "planner:a@7"], "replied moves it");
+	assert.deepEqual(at(placed), ["approve:p-1@2", "planner:a@4"], "M10b: replied updates in place");
 
 	// The planner asks to build again: a new request time moves the approve item.
 	const again = { ...approve, buildRequest: { cli: "codex" as const, at: "r2" } };
 	items = workItems([planner("a", "idle")], chats, project([], [again]), "C", items);
 	placed = placeWork(placed, "home", items, 8);
-	assert.deepEqual(at(placed), ["planner:a@7", "approve:p-1@8"]);
+	assert.deepEqual(at(placed), ["planner:a@4", "approve:p-1@8"]);
 
 	// Approved (the plan is active) and the tab closed: the approve item goes, the planner reads closed and stays.
 	items = workItems([], chats, project([], [{ ...again, status: "active" }]), "C", items);
 	placed = placeWork(placed, "home", items, 9);
-	assert.deepEqual(at(placed), ["planner:a@7"]);
+	assert.deepEqual(at(placed), ["planner:a@4"]);
 	const closed = placed.placed[0]!.item as Extract<WorkItem, { kind: "planner" }>;
 	assert.deepEqual([closed.state, closed.questions, closed.attention, "preview" in closed], ["closed", [], "", false]);
 	assert.equal(placeWork(placed, "home", items, 10), placed, "closed stays closed, unchanged");
@@ -445,4 +446,106 @@ test("M10a T16: NFR under 5 ms for 10 planners of 2,000 rows and 3 Builds, for o
 	}
 	times.sort((a, b) => a - b);
 	assert.ok(times[25]! < 5, `median ${times[25]!.toFixed(2)} ms`);
+});
+
+// ── M10b: needs you, answered, counts, held rows ──
+
+test("M10b T4: needsYou is asking, needs you, plan change (a revision waiting too), ready to review and a Build request; not replied, paused, building, planning, idle or ended", () => {
+	const sessions = [planner("asking", "waiting"), planner("replied", "idle"), planner("idle", "idle"), planner("planning", "working"), planner("ended", "exited")];
+	const chats = { asking: chat(user("u"), question("q")), replied: chat(user("u"), agent("a", "Done.")), idle: chat(user("u")) };
+	const builds = [
+		build("needs", { needsUser: { reason: "r", at: "t" } }), build("change", { planChange: { reason: "r", at: "c", delivered: true } }),
+		build("rev", { planChange: { reason: "r", at: "c", delivered: true, revision: "p-rev" } }), build("ready", { ready: true }),
+		build("paused", { live: false }), build("building"), build("merged", { status: "merged" }),
+	];
+	const items = workItems(sessions, chats, project(builds, [plan("p-rev", { status: "draft" }), plan("p-ask", { status: "draft", buildRequest: { cli: "codex", at: "r" } })]), "C");
+	const yes = items.filter(needsYou).map((i) => i.key).sort();
+	assert.deepEqual(yes, ["approve:p-ask", "build:change", "build:needs", "build:ready", "build:rev", "planner:asking"]);
+	assert.equal(needsCount(items, new Map()), 6);
+});
+
+test("M10b T4: an answered row leaves the count until its attention changes; a new question counts again", () => {
+	const ask = (q: string) => workItems([planner("a", "waiting")], { a: chat(user("u"), question(q)) }, project(), "C");
+	const first = ask("q1");
+	const item = only(first, "planner:a");
+	const answered = new Map([[item.key, item.attention]]);
+	assert.equal(isAnswered(item, answered), true);
+	assert.equal(needsCount(first, answered), 0);
+	const again = ask("q2");
+	assert.equal(isAnswered(only(again, "planner:a"), answered), false);
+	assert.equal(needsCount(again, answered), 1);
+	// A Reply to a running planner (no attention) reads answered while it stays so.
+	const running = workItems([planner("b", "working")], {}, project(), "C");
+	assert.equal(isAnswered(only(running, "planner:b"), new Map([["planner:b", ""]])), true);
+});
+
+test("M10b T4: workByConversation gives every conversation its own items from one sessions list, keeping objects; othersNeedingYou skips the open worker and the answered", () => {
+	const sessions = [planner("pa", "waiting"), { ...planner("pb", "waiting"), startedBy: "D" }, planner("pc", "working")];
+	const chats = { pa: chat(user("u"), question("q")), pb: chat(user("u"), question("q")) };
+	const state = project([build("own", { ready: true }), build("theirs", { conversation: "D", needsUser: { reason: "r", at: "t" } })]);
+	const all = workByConversation(sessions, chats, state);
+	assert.deepEqual(Object.keys(all).sort(), ["C", "D"]);
+	assert.deepEqual(all.C!.map((i) => i.key), ["build:own", "planner:pa", "planner:pc"]);
+	assert.deepEqual(all.D!.map((i) => i.key), ["build:theirs", "planner:pb"]);
+	assert.equal(workByConversation(sessions, chats, state, all), all, "nothing changed: the same object");
+	const others = othersNeedingYou(all, new Map([["planner:pb", only(all.D!, "planner:pb").attention]]), "build:own");
+	assert.deepEqual(others.map((o) => `${o.conversation}:${o.item.key}`), ["C:planner:pa", "D:build:theirs"]);
+	// An ended conversation's Build still counts: its items come from the state, not a running session.
+	assert.equal(needsCount(workByConversation([], {}, project([build("x", { conversation: "Old", ready: true })])).Old!, new Map()), 1);
+});
+
+test("M10b T4: during the conversation's turn a new row waits and a row that turns to need the user is held in place; both go after the turn's last row when it ends", () => {
+	let chats: Record<string, ChatState> = { a: chat(user("u")) };
+	let items = workItems([planner("a", "working")], chats, project([build("x")]), "C");
+	let placed = placeWork({ host: "C", placed: [] }, "C", items, 2);
+	assert.deepEqual(at(placed), ["build:x@2", "planner:a@2"]);
+	// The conversation is busy: the planner asks, a Build is requested.
+	chats = { a: chat(user("u"), question("q")) };
+	const request = plan("p-r", { status: "draft", buildRequest: { cli: "codex", at: "r" } });
+	items = workItems([planner("a", "waiting")], chats, project([build("x")], [request]), "C", items);
+	const busy = placeWork(placed, "C", items, 5, true);
+	assert.deepEqual(at(busy), ["build:x@2", "planner:a@2"], "held in place, the new request unplaced");
+	assert.equal((busy.placed[1]!.item as Extract<WorkItem, { kind: "planner" }>).state, "asking", "updated in place");
+	assert.deepEqual(busy.held, ["planner:a"]);
+	assert.equal(placeWork(busy, "C", items, 6, true), busy, "still busy, nothing new: the same placement");
+	// The turn ends at row 9.
+	placed = placeWork(busy, "C", items, 9);
+	assert.deepEqual(at(placed), ["build:x@2", "planner:a@9", "approve:p-r@9"]);
+	assert.equal(placed.held, undefined);
+	// A conversation opened mid-turn gathers once its turn ends.
+	const opened = placeWork(NO_WORK, "D", items, 3, true);
+	assert.deepEqual([opened.placed.length, opened.waiting], [0, true]);
+	const gathered = placeWork(opened, "D", items, 8);
+	assert.deepEqual([at(gathered), gathered.heading], [["planner:a@8", "approve:p-r@8", "build:x@8"], 8]);
+});
+
+test("M10b T4: NFR workByConversation and every count take under 5 ms for 20 conversations of 10 workers", () => {
+	const sessions: SessionView[] = [];
+	const chats: Record<string, ChatState> = {};
+	const builds: BuildView[] = [];
+	for (let c = 0; c < 20; c++) {
+		for (let w = 0; w < 5; w++) {
+			const key = `s${c}-${w}`;
+			sessions.push({ ...planner(key, w % 2 ? "waiting" : "idle"), startedBy: `C${c}` });
+			chats[key] = chat(user("u"), w % 2 ? question("q") : agent("a", "Done."));
+			builds.push(build(`b${c}-${w}`, { conversation: `C${c}`, ready: w % 2 === 0 }));
+		}
+	}
+	const state = project(builds);
+	const run = () => {
+		const all = workByConversation(sessions, chats, state);
+		let n = 0;
+		for (const items of Object.values(all)) n += needsCount(items, new Map());
+		return n;
+	};
+	assert.equal(run(), 20 * (2 + 3));
+	for (let i = 0; i < 10; i++) run();
+	const times: number[] = [];
+	for (let i = 0; i < 30; i++) {
+		const start = performance.now();
+		run();
+		times.push(performance.now() - start);
+	}
+	times.sort((a, b) => a - b);
+	assert.ok(times[15]! < 5, `median ${times[15]!.toFixed(2)} ms`);
 });

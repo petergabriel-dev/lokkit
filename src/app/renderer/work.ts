@@ -57,6 +57,10 @@ export interface WorkPlacement {
 	placed: readonly PlacedWork[];
 	/** M9c: the row count the last gather placed its open rows at, where "What now?" goes. */
 	heading?: number;
+	/** M10b: rows that turned to need the user during the conversation's turn; they move when it ends. */
+	held?: readonly string[];
+	/** M10b: the host's first gather waits for its running turn to end. */
+	waiting?: true;
 }
 
 export const NO_WORK: WorkPlacement = { host: undefined, placed: [] };
@@ -170,6 +174,64 @@ export function workItems(
 	return items.length === previous.length && items.every((item, i) => item === previous[i]) ? previous : items;
 }
 
+/**
+ * M10b: what needs the user, and so moves its row and counts on its conversation: a planner asking, a Build
+ * that needs you, has a plan change (a revision waiting included) or is ready to review, and a Build request.
+ * Replied and paused update in place and count nothing.
+ */
+export function needsYou(item: WorkItem): boolean {
+	if (item.kind === "approve") return true;
+	if (item.kind === "planner") return item.state === "asking";
+	return item.state === "needs you" || item.state === "plan change" || item.state === "ready to review";
+}
+
+/** M10b: each row the user answered (a QuestionCard or a Reply), by item key, with the attention it had then. */
+export type Answered = ReadonlyMap<string, string>;
+
+/** Answered until its attention changes: a new question or state needs the user again. */
+export const isAnswered = (item: WorkItem, answered: Answered): boolean => answered.get(item.key) === item.attention;
+
+/** M10b: a conversation's count in the list: its rows that need the user and that they haven't answered. */
+export const needsCount = (items: readonly WorkItem[], answered: Answered): number =>
+	items.reduce((n, item) => (needsYou(item) && !isAnswered(item, answered) ? n + 1 : n), 0);
+
+/**
+ * M10b: every conversation's items, for the list's counts and the modal's "others need you": each conversation
+ * that has a Build, a planner in the window or a Build request. Unchanged lists keep their objects, and with
+ * nothing changed `previous` itself comes back.
+ */
+export function workByConversation(
+	sessions: readonly SessionView[],
+	chats: Readonly<Record<string, ChatState>>,
+	state: Pick<ProjectStateView, "builds" | "plans" | "threads">,
+	previous: Readonly<Record<string, readonly WorkItem[]>> = {},
+): Readonly<Record<string, readonly WorkItem[]>> {
+	const startedBy = new Map(state.threads.map((t) => [t.id, t.startedBy]));
+	const conversations = new Set<string>();
+	for (const b of state.builds) if (b.conversation !== undefined) conversations.add(b.conversation);
+	for (const s of sessions) {
+		const by = s.mode === "plan" ? (s.startedBy ?? (s.id === null ? undefined : startedBy.get(s.id))) : undefined;
+		if (by !== undefined) conversations.add(by);
+	}
+	for (const p of state.plans) if (p.conversation !== undefined && p.status === "draft" && p.buildRequest) conversations.add(p.conversation);
+	const next: Record<string, readonly WorkItem[]> = {};
+	let same = Object.keys(previous).length === conversations.size;
+	for (const c of conversations) {
+		next[c] = workItems(sessions, chats, state, c, previous[c]);
+		if (next[c] !== previous[c]) same = false;
+	}
+	return same ? previous : next;
+}
+
+/** M10b: the rows that need the user in every conversation, but the open worker's, for the modal's count and bubble. */
+export function othersNeedingYou(all: Readonly<Record<string, readonly WorkItem[]>>, answered: Answered, open?: string): { conversation: string; item: WorkItem }[] {
+	const out: { conversation: string; item: WorkItem }[] = [];
+	for (const [conversation, items] of Object.entries(all)) {
+		for (const item of items) if (item.key !== open && needsYou(item) && !isAnswered(item, answered)) out.push({ conversation, item });
+	}
+	return out;
+}
+
 /** Open work is added to Home; ended work only updates a row already there. */
 const isOpen = (item: WorkItem): boolean =>
 	item.kind === "approve" || (item.kind === "build" ? item.state !== "merged" && item.state !== "discarded" : item.state !== "ended" && item.state !== "closed");
@@ -212,12 +274,24 @@ export function gatherWork(previous: WorkPlacement, count: number): WorkPlacemen
 /**
  * Home's work rows after `items` changed. A new host starts empty. An open item not yet placed goes
  * after row `count`. A placed item updates in place, and moves to `count` only when its attention
- * turns to a new non-empty value: a task done never moves it. A placed planner that's gone reads
- * "closed" and stays; a placed approve item that's gone is removed; a merged or discarded Build stays.
- * With nothing changed, `previous` itself comes back.
+ * turns to a new value that needs the user (M10b: replied and paused update in place): a task done never
+ * moves it. A placed planner that's gone reads "closed" and stays; a placed approve item that's gone is
+ * removed; a merged or discarded Build stays. With nothing changed, `previous` itself comes back.
+ *
+ * M10b: while `busy` (the conversation's turn runs) no row lands inside its reply: a new item waits unplaced,
+ * a row that turns to need the user updates in place and is held, and a first gather waits. When the turn
+ * ends they go after row `count`, its last row.
  */
-export function placeWork(previous: WorkPlacement, host: string | undefined, items: readonly WorkItem[], count: number): WorkPlacement {
+export function placeWork(previous: WorkPlacement, host: string | undefined, items: readonly WorkItem[], count: number, busy = false): WorkPlacement {
+	// M10b: a host's first gather while its turn runs waits for the turn to end.
+	if (previous.host !== host && busy) return { host, placed: [], waiting: true };
+	if (previous.host === host && previous.waiting) {
+		if (busy) return previous;
+		return placeWork(NO_WORK, host, items, count);
+	}
 	const start = previous.host === host ? previous.placed : [];
+	const wasHeld = new Set(previous.host === host ? previous.held : []);
+	const held: string[] = [];
 	const byKey = new Map(items.map((i) => [i.key, i]));
 	let changed = start !== previous.placed;
 	const kept: PlacedWork[] = [];
@@ -237,7 +311,13 @@ export function placeWork(previous: WorkPlacement, host: string | undefined, ite
 			} else kept.push(placed);
 			continue;
 		}
-		if (item.attention !== "" && item.attention !== placed.item.attention) {
+		const turned = item.attention !== "" && item.attention !== placed.item.attention && needsYou(item);
+		if ((turned || wasHeld.has(item.key)) && busy) {
+			// Held: updated in place until the turn ends.
+			held.push(item.key);
+			kept.push(item === placed.item ? placed : { item, at: placed.at });
+			if (item !== placed.item || !wasHeld.has(item.key)) changed = true;
+		} else if (turned || (wasHeld.has(item.key) && needsYou(item))) {
 			moved.push({ item, at: count });
 			changed = true;
 		} else if (item !== placed.item) {
@@ -246,11 +326,16 @@ export function placeWork(previous: WorkPlacement, host: string | undefined, ite
 		} else kept.push(placed);
 	}
 	const added: PlacedWork[] = [];
-	for (const item of byKey.values()) if (isOpen(item)) added.push({ item, at: count });
+	if (!busy) for (const item of byKey.values()) if (isOpen(item)) added.push({ item, at: count });
+	if (wasHeld.size !== held.length) changed = true;
 	if (!changed && !added.length) return previous;
 	// M9c: a new host's first open rows come gathered, what wants the user first, under "What now?".
 	if (previous.host !== host) return added.length ? { host, placed: byRank(added), heading: count } : { host, placed: [] };
-	return { host, placed: [...kept, ...moved, ...added], ...(previous.heading !== undefined ? { heading: previous.heading } : {}) };
+	return {
+		host, placed: [...kept, ...moved, ...added],
+		...(previous.heading !== undefined ? { heading: previous.heading } : {}),
+		...(held.length ? { held } : {}),
+	};
 }
 
 /**
