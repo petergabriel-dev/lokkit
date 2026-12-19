@@ -43,6 +43,9 @@ interface Props {
 const SUFFIX: Record<SessionStatus, string> = { starting: "starting…", idle: "", working: "", waiting: "", switching: "", exited: "ended", error: "failed" };
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
+/** M10b: the count chip's words: "1 needs you", "<n> need you"; none at 0. */
+export const needsWords = (n: number | undefined): string => (n ? `${n} ${n === 1 ? "needs" : "need"} you` : "");
+
 /** The words after a row's label. A Build row says what it waits for; one with no running session is paused. */
 function statusOf(thread: ThreadRow): string {
 	if (!thread.build) return thread.live ? SUFFIX[thread.live] : "ended";
@@ -51,13 +54,13 @@ function statusOf(thread: ThreadRow): string {
 }
 
 /**
- * M10a: a conversation's second line: its checkout words, else "starting…" or "failed", else "ended" when it isn't
+ * M10a: a conversation's second line: its checkout words, else "starting…" or "failed", else "Ended" when it isn't
  * running, else its agent and model.
  */
 export function conversationLine(thread: ThreadRow): string {
 	if (thread.checkout) return CHECKOUT_LABELS[thread.checkout];
 	if (thread.live === "starting" || thread.live === "error") return SUFFIX[thread.live];
-	if (!thread.live || thread.live === "exited") return "ended";
+	if (!thread.live || thread.live === "exited") return "Ended";
 	return thread.model ? `${CLI_LABELS[thread.cli]} · ${thread.model}` : CLI_LABELS[thread.cli];
 }
 
@@ -124,6 +127,7 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 					const counts = [thread.planCount && count(thread.planCount, "plan"), thread.noteCount && count(thread.noteCount, "note")].filter(Boolean).join(" · ");
 					const conversation = thread.mode === "home";
 					const line2 = conversation ? conversationLine(thread) : "";
+					const needs = conversation ? needsWords(thread.needs) : "";
 					return (
 						<li key={thread.id} className="thread-item" data-mode={thread.mode} data-selected={selected || undefined} data-past={!thread.live || undefined}
 							data-child={thread.child || undefined}>
@@ -131,13 +135,15 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 								<RenameField initial={thread.title ?? ""} label={label} onDone={(title) => finishRename(thread.id, title)} />
 							) : (
 								<button type="button" id={`thread-${thread.id}`} className="thread" aria-current={selected ? "true" : undefined}
-									aria-keyshortcuts="F2" tabIndex={thread.id === current ? 0 : -1} title={conversation ? `${label} · ${line2}` : full}
+									aria-keyshortcuts="F2" tabIndex={thread.id === current ? 0 : -1} title={conversation ? [label, line2, needs].filter(Boolean).join(", ") : full}
 									onFocus={() => setFocusId(thread.id)} onClick={() => onSelect(thread.id)}>
 									{conversation ? (
-										// M10a: a conversation: its name alone on line 1, with no chip; line 2 its agent and model, its checkout words or "ended".
+										// M10b: a conversation: its name on line 1 with its needs-you chip at the right; line 2 its agent and
+										// model, its checkout words or "Ended". Read as "<title>, <line 2>, <n> need(s) you": the chip comes last.
 										<>
 											<span className="thread-line"><span className="thread-label">{label}</span></span>
-											<span className="thread-sub"><span className="visually-hidden"> · </span><span className={thread.checkout ? "thread-checkout" : "thread-counts"}>{line2}</span></span>
+											<span className="thread-sub"><span className="visually-hidden">, </span><span className={thread.checkout ? "thread-checkout" : "thread-counts"}>{line2}</span></span>
+											{needs && <span className="thread-count"><span className="visually-hidden">, </span>{needs}</span>}
 										</>
 									) : (<>
 									{/* Line 1 is the title and the chip; a Build's progress and state get line 2, so only the title is ever cut (M5F1).

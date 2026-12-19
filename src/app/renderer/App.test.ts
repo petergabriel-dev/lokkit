@@ -499,6 +499,29 @@ test("M10b T5: each row carries its conversation's needs-you count; a worker ask
 	for (const id of ["old-discuss", "old-code", "old-plan", "old-build", "plan-a", "build-a"]) assert.ok(!listed.includes(id), id);
 });
 
+test("M10b T6: a conversation's row: a count chip only above 0, read last as \"<title>, <line 2>, <n> need(s) you\"; a past one reads Ended; the chip in the warning tokens, never cut", async () => {
+	const { render } = await import("./render.ts");
+	const { ThreadList, needsWords } = await import("./ThreadList.tsx");
+	assert.deepEqual([needsWords(0), needsWords(undefined), needsWords(1), needsWords(3)], ["", "", "1 needs you", "3 need you"]);
+	const row = { cli: "codex" as const, mode: "home" as const, lastActiveAt: "", planCount: 0, noteCount: 0, resumable: true };
+	const noop = () => {};
+	const html = render(ThreadList, {
+		threads: [{ ...row, id: "a", title: "Header work", live: "idle" as const, model: "gpt-6", needs: 2 }, { ...row, id: "b", title: "Importer", needs: 1 }, { ...row, id: "c", title: "Quiet", needs: 0 }],
+		activeId: "a", onSelect: noop, onClose: noop, onRename: noop, onNew: noop,
+	});
+	assert.match(html, /title="Header work, Codex · gpt-6, 2 need you"><span class="thread-line"><span class="thread-label">Header work<\/span><\/span><span class="thread-sub"><span class="visually-hidden">, <\/span><span class="thread-counts">Codex · gpt-6<\/span><\/span><span class="thread-count"><span class="visually-hidden">, <\/span>2 need you<\/span><\/button>/);
+	assert.match(html, /title="Importer, Ended, 1 needs you">[\s\S]*?<span class="thread-counts">Ended<\/span>[\s\S]*?1 needs you<\/span>/);
+	assert.match(html, /title="Quiet, Ended"><span class="thread-line"><span class="thread-label">Quiet<\/span><\/span><span class="thread-sub">[\s\S]*?<\/span><\/span><\/button>/, "no chip at 0");
+	assert.equal((html.match(/thread-count"/g) ?? []).length, 2);
+	assert.doesNotMatch(html, /data-child/);
+	const chip = rule(".thread-count");
+	for (const token of ["--color-warning-bg", "--color-warning-text", "--text-xs", "--radius-2"]) assert.ok(chip.includes(`var(${token})`), token);
+	assert.match(chip, /white-space: nowrap;/);
+	assert.match(chip, /font-weight: 600;/);
+	assert.match(rule(".thread-item"), /border-left: 3px solid transparent;/);
+	for (const selector of [".thread-count", '.thread-item[data-mode="home"] .thread', '.thread-item[data-mode="home"]']) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
+});
+
 test("M10a T13: a conversation that holds or waits for the checkout says so on its second line; + New conversation sits at the foot and the empty text names the first message", async () => {
 	const { threadRows } = await import("./rows.ts");
 	const { render } = await import("./render.ts");
@@ -507,19 +530,19 @@ test("M10a T13: a conversation that holds or waits for the checkout says so on i
 	const held = { ...state, checkout: { holder: { thread: "conv-a", name: "Header work" }, waiting: ["conv-b"], merges: [] } };
 	const rows = threadRows([tab("k-a", "conv-a", "home", "idle", { model: "gpt-6" }), tab("k-b", "conv-b", "home", "idle")] as never, held as never, new Map());
 	assert.deepEqual(rows.filter((r) => r.mode === "home").map((r) => [r.id, r.checkout, conversationLine(r)]), [["k-b", "waits", "Waiting for the checkout"], ["k-a", "holds", "Holds the checkout"]]);
-	// Free: its agent and model; ended or past: "ended"; starting and failed as today.
+	// Free: its agent and model; ended or past: "Ended" (M10b); starting and failed as today.
 	const base = { id: "c", cli: "codex" as const, mode: "home" as const, lastActiveAt: "", planCount: 0, noteCount: 0, resumable: true };
 	assert.equal(conversationLine({ ...base, live: "idle", model: "gpt-6" }), "Codex · gpt-6");
 	assert.equal(conversationLine({ ...base, live: "working" }), "Codex");
-	assert.equal(conversationLine(base), "ended");
-	assert.equal(conversationLine({ ...base, live: "exited" }), "ended");
+	assert.equal(conversationLine(base), "Ended");
+	assert.equal(conversationLine({ ...base, live: "exited" }), "Ended");
 	assert.equal(conversationLine({ ...base, live: "starting" }), "starting…");
 	assert.equal(conversationLine({ ...base, live: "error" }), "failed");
 	const noop = () => {};
 	const html = render(ThreadList, { threads: rows, onSelect: noop, onClose: noop, onRename: noop, onNew: noop });
 	assert.match(html, /^<nav class="threads" aria-label="Conversations"><h2 class="threads-title">Conversations<\/h2>/);
 	// A conversation: its name alone on line 1 (no mode chip), its checkout words on line 2.
-	assert.match(html, /<span class="thread-line"><span class="thread-label">Header work<\/span><\/span><span class="thread-sub"><span class="visually-hidden"> · <\/span><span class="thread-checkout">Holds the checkout<\/span><\/span>/);
+	assert.match(html, /<span class="thread-line"><span class="thread-label">Header work<\/span><\/span><span class="thread-sub"><span class="visually-hidden">, <\/span><span class="thread-checkout">Holds the checkout<\/span><\/span>/);
 	// M10b: no worker rows; workers are rows in their conversation.
 	assert.doesNotMatch(html, /data-child|data-mode="plan"|data-mode="build"/);
 	assert.ok(html.endsWith('<div class="threads-foot"><button type="button" class="button button-small threads-new">+ New conversation</button></div></nav>'));
@@ -618,10 +641,9 @@ test("M9a T9: a planner Home opened joins the list without focus; a past convers
 	assert.ok(app.includes("window.lokkit.onOpened((session) => opened.current(session)),"));
 	assert.ok(app.includes("if (!current.current.sessions.some((s) => s.id === session.id)) addSession(session, false, true);"), "not selected; its first message loads from the log");
 	assert.doesNotMatch(app, /const fresh = current\.current\.sessions\.find/);
-	// Home's rows and panel take Home's colours, as the other modes.
-	for (const selector of ['.panel[data-mode="home"]', '.thread-item[data-mode="home"]']) {
-		assert.match(rule(selector), /--mode-color: var\(--color-mode-home\);\s*--mode-tint: var\(--color-mode-home-tint\);/, selector);
-	}
+	// Home's panel takes Home's colours, as the other modes; M10b: a conversation's row has none, its selected rule muted.
+	assert.match(rule('.panel[data-mode="home"]'), /--mode-color: var\(--color-mode-home\);\s*--mode-tint: var\(--color-mode-home-tint\);/);
+	assert.match(rule('.thread-item[data-mode="home"]'), /--mode-color: var\(--color-text-muted\);/);
 	assert.match(rule(".chat-mode-home .chat-user"), /border-left-color: var\(--color-mode-home\);/);
 });
 

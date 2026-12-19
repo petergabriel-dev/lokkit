@@ -247,7 +247,7 @@ body {
 	--mode-tint: var(--color-mode-discuss-tint);
 	display: flex;
 	align-items: center;
-	border-left: 2px solid transparent;
+	border-left: 3px solid transparent;
 }
 
 .thread-item[data-mode="plan"] {
@@ -265,10 +265,35 @@ body {
 	--mode-tint: var(--color-mode-code-tint);
 }
 
-/* M9a: Home, the fifth mode, drawn as the other four. */
+/* M10b: a conversation has no colour; its selected rule is muted. */
 .thread-item[data-mode="home"] {
-	--mode-color: var(--color-mode-home);
-	--mode-tint: var(--color-mode-home-tint);
+	--mode-color: var(--color-text-muted);
+}
+
+/* M10b: a conversation's title and line 2 on the left, its needs-you chip centred on line 1 at the right. */
+.thread-item[data-mode="home"] .thread {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-content: center;
+	column-gap: var(--space-1);
+}
+
+.thread-item[data-mode="home"] .thread-sub {
+	grid-column: 1;
+}
+
+/* Never cut: the title shortens first. */
+.thread-count {
+	grid-row: 1;
+	grid-column: 2;
+	align-self: center;
+	padding: 0 var(--space-1);
+	font-size: var(--text-xs);
+	font-weight: 600;
+	white-space: nowrap;
+	color: var(--color-warning-text);
+	background: var(--color-warning-bg);
+	border-radius: var(--radius-2);
 }
 
 .thread-item[data-selected] {
@@ -283,7 +308,7 @@ body {
 	justify-content: center;
 	min-width: 0;
 	min-height: var(--size-row);
-	padding: var(--space-1) var(--space-1) var(--space-1) calc(var(--space-3) - 2px);
+	padding: var(--space-1) var(--space-1) var(--space-1) calc(var(--space-3) - 3px);
 	font: inherit;
 	text-align: left;
 	color: var(--color-text-muted);
@@ -390,7 +415,7 @@ body {
 	flex: 1;
 	min-width: 0;
 	height: calc(var(--size-row) - var(--space-1));
-	margin: var(--space-1) var(--space-1) var(--space-1) calc(var(--space-2) - 2px);
+	margin: var(--space-1) var(--space-1) var(--space-1) calc(var(--space-2) - 3px);
 	padding: 0 var(--space-1);
 	font: inherit;
 	color: var(--color-text);
