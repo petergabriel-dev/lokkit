@@ -4,7 +4,7 @@
 // available here).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
-	ApproveResult, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, Mode, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
+	ApproveResult, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	McpAllowlistResult, McpServersResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, ThreadResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { Defaults } from "../main/store.ts";
@@ -22,9 +22,10 @@ const api = {
 	openProject: (): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open"),
 	/** This window's project, or null. */
 	getProject: (): Promise<ProjectInfo | null> => ipcRenderer.invoke("project:get"),
-	startSession: (cli: Cli, mode: Mode, from?: { model?: string; effort?: string }): Promise<SessionResult> =>
-		ipcRenderer.invoke("session:start", from === undefined ? { cli, mode } : {
-			cli, mode, ...(from.model !== undefined ? { model: from.model } : {}), ...(from.model !== undefined && from.effort !== undefined ? { effort: from.effort } : {}),
+	/** M10a: starts a conversation with its first message, on a model and effort if given. */
+	startSession: (cli: Cli, message: string, from?: { model?: string; effort?: string }): Promise<SessionResult> =>
+		ipcRenderer.invoke("session:start", from?.model === undefined ? { cli, message } : {
+			cli, message, model: from.model, ...(from.effort !== undefined ? { effort: from.effort } : {}),
 		}),
 	/** Opens the Switch… button's native menu for a session's agent and mode (M8b); a choice comes back as a menu command. */
 	showSwitchMenu: (cli: "claude" | "codex", mode: "plan" | "home"): void => ipcRenderer.send("menu:switch", { cli, mode }),

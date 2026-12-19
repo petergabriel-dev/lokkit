@@ -151,65 +151,37 @@ body {
 	margin: auto;
 }
 
-/* M9a: StartHome, the centre's empty state: a title, then one button per agent in a row that wraps. */
-.start-home {
+/* M10a: StartConversation, the centre's empty view: a title, the composer with its picker, and a help line,
+   in one column as wide as the transcript's maximum (88ch). The composer's own band is dropped here. */
+.start-conversation {
 	display: flex;
 	flex-direction: column;
-	align-items: center;
 	gap: var(--space-3);
+	width: 100%;
+	max-width: 88ch;
+	box-sizing: border-box;
 	margin: auto;
-	padding: var(--space-6);
+	padding: var(--space-4);
 	font-family: var(--font-ui);
 }
 
-.start-home-title {
+.start-conversation-title {
 	margin: 0;
 	font-size: var(--text-lg);
 	font-weight: 600;
 	color: var(--color-text);
 }
 
-.start-home-actions {
-	display: flex;
-	flex-wrap: wrap;
-	justify-content: center;
-	gap: var(--space-2);
+.start-conversation .chat-composer {
+	padding: 0;
+	background: none;
+	border-top: 0;
 }
 
-.start-home-error {
+.start-conversation-help {
 	margin: 0;
 	font-size: var(--text-sm);
-	color: var(--color-danger-text);
-}
-
-/* M9b: the project's open work under the buttons (the section's gap puts --space-3 above it), as Home's
-   rows, as wide as 88ch at most. Each row's own .chat-row padding is dropped: the list spaces them. */
-.start-home-work {
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-2);
-	width: 100%;
-	max-width: 88ch;
-}
-
-.start-home-work-title {
-	margin: 0;
-	font-size: var(--text-sm);
-	font-weight: 600;
-	color: var(--color-text);
-}
-
-.start-home-work-list {
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-2);
-	margin: 0;
-	padding: 0;
-	list-style: none;
-}
-
-.start-home-work-list .chat-row {
-	padding: 0;
+	color: var(--color-text-muted);
 }
 
 /* --- ThreadList --- */
@@ -979,7 +951,7 @@ body {
 	margin-top: var(--space-2);
 }
 
-/* --- WhatNowHeading (M9c): the heading over Home's gathered open work; StartHome's "Open work" type rule.
+/* --- WhatNowHeading (M9c): the heading over a conversation's gathered open work.
    Inset as a transcript row (.chat-row); the next row's own top padding is the --space-2 below it. --- */
 .work-heading {
 	max-width: 88ch;
@@ -1441,6 +1413,24 @@ body {
 
 .chat-composer-line {
 	margin: var(--space-2) 0 0;
+}
+
+/* M10a: with a picker, it sits at the composer's lower left and Send at its lower right; when the
+   column is too narrow for both (below about 480 px), the picker wraps above Send. */
+.chat-composer-foot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	margin-top: var(--space-2);
+}
+
+.chat-composer-picker {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
 }
 
 /* --- Chat: QuestionCard (Worklog, M7) --- */

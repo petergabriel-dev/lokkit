@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import type { AgentStatus, BuildView, ChatRow, Cli, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
 import type { ProposalAction } from "../main/proposals.ts";
 import { Composer, Transcript, type TranscriptWork } from "./Chat.tsx";
@@ -13,30 +13,30 @@ export const isRunning = (status: SessionStatus): boolean => status === "idle" |
 /** M9a: a Home tab whose agent is starting or running: the one the list pins first, and the window doesn't start again. */
 export const homeAlive = (session: Pick<SessionView, "mode" | "status">): boolean => session.mode === "home" && session.status !== "exited" && session.status !== "error";
 
+/** M10a: an agent and, optionally, a model and an effort from that agent's list. */
+export type AgentChoice = { cli: Cli; model?: string; effort?: string };
+
+/** M10a: the bare composer's help line. */
+export const START_HELP = "Starts on the project's default. Nothing is created until you send.";
+
 /**
- * The centre's empty state (M9a, SessionPanel.md "StartHome"): a title, then one button per agent. A
- * click starts Home with that agent; while a start is pending both are disabled and the pressed one
- * reads "Starting Home…". The start's refusal shows under the buttons.
+ * The centre's empty view (M10a, SessionPanel.md "StartConversation"): a title, the composer with its picker,
+ * and a help line. Nothing starts until Send; the window keeps the draft, so a refusal leaves it in the field
+ * with the reason under it. `signIn` is today's sign-in panel, shown when the picked agent is signed out.
  */
-export function StartHome({ starting, error, onStart, work }: { starting?: Cli; error?: string; onStart(cli: Cli): void; work?: ReactNode }) {
+export function StartConversation({ choice, models, connected, busy = false, error, draft, onDraft, onChoice, onSend, signIn, textareaRef }: {
+	choice: AgentChoice; models: ProjectStateView["models"]; connected: readonly Cli[]; busy?: boolean; error?: string;
+	draft: string; onDraft(text: string): void; onChoice(choice: AgentChoice): void; onSend(text: string): void;
+	signIn?: ReactNode; textareaRef?: Ref<HTMLTextAreaElement>;
+}) {
 	return (
-		<section className="start-home" aria-labelledby="start-home-title">
-			<h2 className="start-home-title" id="start-home-title">Start Home with</h2>
-			<div className="start-home-actions">
-				{(["claude", "codex"] as const).map((cli) => (
-					<button key={cli} type="button" className="button" disabled={starting !== undefined} aria-busy={starting === cli || undefined} onClick={() => onStart(cli)}>
-						{starting === cli ? "Starting Home…" : CLI_LABELS[cli]}
-					</button>
-				))}
-			</div>
-			{error && <p className="start-home-error" role="alert">{error}</p>}
-			{/* M9b: the project's open work, as Home's rows; none, no heading. */}
-			{work && (
-				<section className="start-home-work" aria-labelledby="start-home-work-title">
-					<h3 className="start-home-work-title" id="start-home-work-title">Open work</h3>
-					<ul className="start-home-work-list">{work}</ul>
-				</section>
-			)}
+		<section className="start-conversation" aria-labelledby="start-conversation-title">
+			<h2 className="start-conversation-title" id="start-conversation-title">What are we working on?</h2>
+			<Composer agent="a new conversation" placeholder="Describe the work, or say “plan …”" status={busy ? "starting" : "idle"} busy={busy}
+				error={error} value={draft} onChange={onDraft} onSend={onSend} onStop={() => {}} textareaRef={textareaRef}
+				picker={<AgentPicker {...choice} models={models} connected={connected} disabled={busy} reason="The conversation is starting." onChange={onChoice} />} />
+			<p className="start-conversation-help">{START_HELP}</p>
+			{signIn}
 		</section>
 	);
 }
@@ -119,6 +119,31 @@ export function SessionPicker({ models, model, effort, disabled, reason, labels 
 	);
 }
 
+/**
+ * M10a (SessionPanel.md "StartConversation"): the agent select, then SessionPicker for that agent's model and
+ * effort, each with its agent's default first. An agent that isn't signed in still shows, marked so: Send leads
+ * to its sign-in. A new agent drops the model, which belongs to the other agent's list.
+ */
+export function AgentPicker({ cli, model, effort, models, connected, disabled = false, reason, onChange }: AgentChoice & {
+	models: ProjectStateView["models"]; connected: readonly Cli[]; disabled?: boolean; reason?: string; onChange(choice: AgentChoice): void;
+}) {
+	return (
+		<>
+			<label className="picker">
+				<span className="picker-label">Agent</span>
+				<select className="picker-select" value={cli} disabled={disabled} title={disabled ? reason : undefined}
+					onChange={(e) => onChange({ cli: e.target.value === "codex" ? "codex" : "claude" })}>
+					{(["claude", "codex"] as const).map((c) => (
+						<option key={c} value={c}>{connected.includes(c) ? CLI_LABELS[c] : `${CLI_LABELS[c]} (not signed in)`}</option>
+					))}
+				</select>
+			</label>
+			<SessionPicker models={models?.[cli]} model={model} effort={effort} disabled={disabled} reason={reason} defaults
+				onChange={(m, e) => onChange({ cli, ...(m !== undefined ? { model: m, ...(e !== undefined ? { effort: e } : {}) } : {}) })} />
+		</>
+	);
+}
+
 /** A CLI's login in this window: its lines, and how it ended. */
 export interface LoginView {
 	busy: boolean;
@@ -130,7 +155,7 @@ export interface LoginView {
 }
 
 /** The signed-out error state's one line and button: Sign in…, or the Terminal command and Check again. Text only (invariant 10). */
-function SignIn({ cli, login, onSignIn, onCheckSignIn }: { cli: Cli; login?: LoginView; onSignIn(cli: Cli): void; onCheckSignIn(cli: Cli): void }) {
+export function SignIn({ cli, login, onSignIn, onCheckSignIn }: { cli: Cli; login?: LoginView; onSignIn(cli: Cli): void; onCheckSignIn(cli: Cli): void }) {
 	const busy = login?.busy ?? false;
 	return (
 		<div className="panel-signin">

@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { execFile, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -276,7 +276,7 @@ const alive = (pid: number) => {
 
 test("a Claude Home session: its driver gets the checked input, its events reach its window, and close leaves no process", async (t) => {
 	const { dir, data, sessions, events, last, exits, waitFor, store } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
 	assert.equal(result.session.version, "9.9.9");
@@ -311,7 +311,7 @@ test("a Claude Home session: its driver gets the checked input, its events reach
 
 test("send, stop, answer and history reach only the owner window's running session", async (t) => {
 	const { sessions, last } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "codex", mode: "home" });
+	const result = await sessions.start(1, PROJECT, { cli: "codex" });
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
 	const launch = last(id);
@@ -337,14 +337,14 @@ test("send, stop, answer and history reach only the owner window's running sessi
 
 test("a session that ends on its own is sent once, with its exit code, and saved if it had a message", async (t) => {
 	const { sessions, last, exits, threads } = setup(t);
-	const quiet = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const quiet = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(quiet.ok);
 	last(quiet.session.id).end();
 	await until(() => exits.length === 1);
 	assert.deepEqual(exits, [{ owner: 1, id: quiet.session.id, exitCode: 0 }]);
 	assert.equal(threads.length, 0, "nothing to resume: no message was sent");
 
-	const talked = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const talked = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(talked.ok);
 	const { id } = talked.session;
 	assert.equal(sessions.send(1, id, "first"), true);
@@ -362,10 +362,10 @@ test("a session that ends on its own is sent once, with its exit code, and saved
 test("Codex: listed MCP servers are passed to its driver, its thread id is saved, and Resume continues that thread", async (t) => {
 	const { dir, sessions, last, launches, threads } = setup(t);
 	rmSync(join(dir, "servers.json"));
-	const missing = await sessions.start(1, PROJECT, { cli: "codex", mode: "home" });
+	const missing = await sessions.start(1, PROJECT, { cli: "codex" });
 	assert.deepEqual(missing, { ok: false, error: "`codex mcp list --json` failed, so Lokkit can't turn off your Codex MCP servers. Not launching." });
 	writeFileSync(join(dir, "servers.json"), '[{"name":"bad.name"}]');
-	const bad = await sessions.start(1, PROJECT, { cli: "codex", mode: "home" });
+	const bad = await sessions.start(1, PROJECT, { cli: "codex" });
 	assert.ok(!bad.ok && /unsupported name; not launching/.test(bad.error), JSON.stringify(bad));
 	writeFileSync(join(dir, "servers.json"), '[{"name":"lokkit"}]');
 	const clash = await sessions.resume(1, PROJECT, savedThread({ cli: "codex", mode: "plan", codexThreadId: randomUUID() }));
@@ -373,7 +373,7 @@ test("Codex: listed MCP servers are passed to its driver, its thread id is saved
 	assert.deepEqual([sessions.size, launches.length], [0, 0], "nothing launched");
 
 	writeFileSync(join(dir, "servers.json"), '[{"name":"github","env":{"TOKEN":"x"}},{"name":"docs"}]');
-	const result = await sessions.start(1, PROJECT, { cli: "codex", mode: "home" });
+	const result = await sessions.start(1, PROJECT, { cli: "codex" });
 	assert.ok(result.ok, JSON.stringify(result));
 	assert.equal(result.session.version, "0.175.0");
 	const { id } = result.session;
@@ -397,7 +397,7 @@ test("Codex: listed MCP servers are passed to its driver, its thread id is saved
 
 test("resume continues a saved Claude thread with its ids, and right after close it waits for the old process", async (t) => {
 	const { sessions, last, threads, events } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(result.ok);
 	const { id } = result.session;
 	sessions.send(1, id, "hello");
@@ -432,7 +432,7 @@ test("row 43: allowlisted servers reach the drivers as the user defined them; th
 	mkdirSync(join(dir, "claude-config"));
 	const github = { command: "/usr/local/bin/gh-mcp", env: { TOKEN: "ENV-SECRET" } };
 	writeFileSync(join(dir, "claude-config", ".claude.json"), JSON.stringify({ mcpServers: { github, other: { command: "/x" } } }));
-	const claude = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const claude = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(claude.ok, JSON.stringify(claude));
 	assert.deepEqual(last(claude.session.id).input.claudeServers, { github }, "only the allowlisted names Claude defines");
 
@@ -448,18 +448,16 @@ test("row 43: allowlisted servers reach the drivers as the user defined them; th
 
 test("a missing CLI, a temp project or a driver that fails to start fails with a message and leaves nothing running", async (t) => {
 	const { sessions, launches } = setup(t, { LOKKIT_CLAUDE_BIN: "/no/such/claude" });
-	const missing = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const missing = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.deepEqual(missing, { ok: false, error: "LOKKIT_CLAUDE_BIN points to /no/such/claude, which isn't an executable file." });
-	const temp = await sessions.start(1, realpathSync(tmpdir()), { cli: "codex", mode: "home" });
+	const temp = await sessions.start(1, realpathSync(tmpdir()), { cli: "codex" });
 	assert.ok(!temp.ok && /temporary folder/.test(temp.error), JSON.stringify(temp));
 	assert.deepEqual([sessions.size, launches.length], [0, 0]);
 
 	const failing = setup(t, {}, { failStart: true });
 	assert.deepEqual(await failing.sessions.resume(1, PROJECT, savedThread({ cli: "codex", mode: "plan", codexThreadId: randomUUID() })), { ok: false, error: "the agent didn't start" });
 	assert.equal(failing.sessions.size, 0);
-	// A window can't start a Build through start, nor resume one through resume (invariant 1).
-	const viaStart = await failing.sessions.start(1, PROJECT, { cli: "claude", mode: "build" as never });
-	assert.ok(!viaStart.ok && /Only a conversation can start here/.test(viaStart.error), JSON.stringify(viaStart));
+	// A window can't resume a Build through resume; start has no mode at all (invariant 1, M10a).
 	const viaResume = await failing.sessions.resume(1, PROJECT, { id: randomUUID(), cli: "claude", mode: "build", createdAt: "", lastActiveAt: "", claudeSessionId: randomUUID() });
 	assert.ok(!viaResume.ok && /Only a conversation can start here/.test(viaResume.error), JSON.stringify(viaResume));
 });
@@ -471,7 +469,7 @@ test("M7 task 14: the user's sandbox settings and Codex rules no longer refuse a
 	const rules = join(dir, "codex-home", "rules");
 	mkdirSync(rules, { recursive: true });
 	writeFileSync(join(rules, "default.rules"), 'prefix_rule(pattern=["touch"])\n');
-	assert.equal((await sessions.start(1, PROJECT, { cli: "claude", mode: "home" })).ok, true);
+	assert.equal((await sessions.start(1, PROJECT, { cli: "claude" })).ok, true);
 	assert.equal((await sessions.resume(1, PROJECT, savedThread({ cli: "codex", mode: "plan", codexThreadId: randomUUID() }))).ok, true);
 	assert.equal(launches.length, 2);
 });
@@ -479,19 +477,19 @@ test("M7 task 14: the user's sandbox settings and Codex rules no longer refuse a
 test("a start in flight when its window reloads is refused and launches nothing", async (t) => {
 	const { dir, sessions, launches } = setup(t);
 	writeFileSync(join(dir, "slow"), "");
-	const starting = sessions.start(1, PROJECT, { cli: "codex", mode: "home" });
+	const starting = sessions.start(1, PROJECT, { cli: "codex" });
 	await pause(300);
 	await sessions.closeOwner(1, { final: false });
 	assert.deepEqual(await starting, { ok: false, error: "The window was reloaded." });
 	assert.deepEqual([sessions.size, launches.length], [0, 0]);
 	// The reloaded page can start sessions again.
 	rmSync(join(dir, "slow"));
-	assert.equal((await sessions.start(1, PROJECT, { cli: "codex", mode: "home" })).ok, true);
+	assert.equal((await sessions.start(1, PROJECT, { cli: "codex" })).ok, true);
 });
 
 test("invariant 1: each agent process gets its own relay token, found by byToken until that process exits", async (t) => {
 	const { dir, sessions, last } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
 	const relay = last(id).input.mcp;
@@ -537,7 +535,7 @@ test("killGroup never signals group 0, group 1 or every process", () => {
 test("closing a session also ends a descendant that left its process group", async (t) => {
 	const { dir, sessions, waitFor } = setup(t);
 	writeFileSync(join(dir, "detach"), "");
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(result.ok);
 	const { id } = result.session;
 	const pid = Number((await waitFor(id, /PID (\d+)/))[1]);
@@ -554,7 +552,7 @@ test("closing a session also ends a descendant that left its process group", asy
 test("closing a session ends its tagged processes, even one that lost its parent", async (t) => {
 	const { dir, sessions, waitFor } = setup(t);
 	writeFileSync(join(dir, "orphan"), "");
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(result.ok);
 	const { id } = result.session;
 	const orphan = Number((await waitFor(id, /ORPHAN (\d+)/))[1]);
@@ -567,7 +565,7 @@ test("closing a session ends its tagged processes, even one that lost its parent
 
 test("closing a session spares processes that only mention its tag", async (t) => {
 	const { sessions } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(result.ok);
 	const tag = `LOKKIT_SESSION=${result.session.id}`;
 	// Started by the test, so none carries the tag in its environment.
@@ -596,18 +594,18 @@ test("closing a window or quitting ends its sessions and refuses new ones", asyn
 	}
 	await sessions.closeOwner(1, { final: true });
 	assert.deepEqual(pids.map(alive), [false, false, true]);
-	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "claude", mode: "home" }), { ok: false, error: "The window was closed." });
+	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "claude" }), { ok: false, error: "The window was closed." });
 
 	await sessions.closeAll();
 	assert.deepEqual(pids.map(alive), [false, false, false]);
 	assert.equal(sessions.size, 0);
-	assert.deepEqual(await sessions.start(3, PROJECT, { cli: "claude", mode: "home" }), { ok: false, error: "The window was closed." });
+	assert.deepEqual(await sessions.start(3, PROJECT, { cli: "claude" }), { ok: false, error: "The window was closed." });
 });
 
 test("a session that ignores SIGHUP is killed after the grace period", async (t) => {
 	const { dir, sessions, waitFor } = setup(t);
 	writeFileSync(join(dir, "claude"), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo 2.1.346; exit 0; fi\ntrap '' HUP\necho "PID $$"\nwhile :; do sleep 1; done\n`);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(result.ok);
 	const pid = Number((await waitFor(result.session.id, /PID (\d+)/))[1]);
 	const started = Date.now();
@@ -801,7 +799,7 @@ test("a Build session's tagged daemon ends on close, and the app hears that the 
 	assert.deepEqual(ended.at(-1), { owner: 2, project: PROJECT, build: other.id });
 	await sessions.endBuild(other.thread);
 	// It ends Builds only: a Discuss session carries on.
-	const discuss = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const discuss = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(discuss.ok);
 	await sessions.endBuild(discuss.session.id);
 	assert.equal(sessions.size, 1);
@@ -844,7 +842,7 @@ test("notify: only a Build session whose process exits on its own is stopped; cl
 
 	// Discuss and Plan never notify.
 	const plain = setup(t);
-	const discuss = await plain.sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const discuss = await plain.sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(discuss.ok);
 	plain.last(discuss.session.id).end();
 	await until(() => plain.exits.length === 1);
@@ -865,7 +863,7 @@ test("row 64: startBuild and resumeBuild each tell the app once, with the sessio
 	assert.ok((await sessions.requestChanges(1, PROJECT, build)).ok);
 	assert.equal(started.length, 2, "a change request into the running session starts nothing");
 	// A Discuss session isn't a Build: nothing is sent.
-	assert.ok((await sessions.start(1, PROJECT, { cli: "claude", mode: "home" })).ok);
+	assert.ok((await sessions.start(1, PROJECT, { cli: "claude" })).ok);
 	assert.equal(started.length, 2);
 });
 
@@ -939,7 +937,7 @@ test("a signed-out CLI starts nothing, and the result says so; a signed-in one s
 	const { dir, sessions, launches } = setup(t);
 	writeFileSync(join(dir, "signedout"), "");
 	for (const cli of ["claude", "codex"] as const) {
-		assert.deepEqual(await sessions.start(1, PROJECT, { cli, mode: "home" }), { ok: false, error: `Not signed in to ${cli === "claude" ? "Claude Code" : "Codex"}.`, signedOut: true });
+		assert.deepEqual(await sessions.start(1, PROJECT, { cli }), { ok: false, error: `Not signed in to ${cli === "claude" ? "Claude Code" : "Codex"}.`, signedOut: true });
 		assert.deepEqual(await sessions.authStatus(cli), { signedIn: false });
 	}
 	const build = await sessions.startBuild(1, PROJECT, target(dir), "start");
@@ -947,7 +945,7 @@ test("a signed-out CLI starts nothing, and the result says so; a signed-in one s
 	assert.deepEqual([sessions.size, launches.length], [0, 0], "nothing started");
 	rmSync(join(dir, "signedout"));
 	assert.deepEqual(await sessions.authStatus("claude"), { signedIn: true });
-	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const started = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(started.ok, JSON.stringify(started));
 });
 
@@ -1103,7 +1101,7 @@ test("MF-M7-1: Stop's processes are those below the app-server, sparing the CLI'
 
 test("every kept event is logged before the window gets it; deltas, status and conversation ids aren't; a start, close and resume gives the same events in order", async (t) => {
 	const { sessions, last, events, store, history } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
 	const launch = last(id);
@@ -1198,7 +1196,7 @@ test("a Build's resume imports its history before its first message", async (t) 
 
 test("a full log shows one notice and the session carries on; nothing more is logged", async (t) => {
 	const { dir, sessions, last, events } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
 	sessions.send(1, id, "one");
@@ -1219,7 +1217,7 @@ const LIST = [{ id: "opus", label: "Opus 5.5", efforts: ["low", "high"] }, { id:
 
 test("set-model: refused until the agent lists its models, for a model or effort not in the list, and in another window; applied and saved otherwise; a resume keeps it", async (t) => {
 	const { sessions, last, events, store, threads } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
 	const launch = last(id);
@@ -1268,7 +1266,7 @@ test("set-model is refused for a Build session; a Build launches with its approv
 
 test("M8b: a switch and a switch back: each a fresh session in the same thread, the old agent gone first, the first message carrying the record", async (t) => {
 	const { sessions, last, threads, events, store } = setup(t);
-	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const started = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(started.ok);
 	const { id } = started.session;
 	sessions.send(1, id, "first ask");
@@ -1319,7 +1317,7 @@ test("M8b: a switch and a switch back: each a fresh session in the same thread, 
 
 test("M8b: each refused switch leaves the session and its agent as they were", async (t) => {
 	const { dir, sessions, last, launches } = setup(t);
-	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const started = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(started.ok);
 	const { id } = started.session;
 	sessions.send(1, id, "hello");
@@ -1357,7 +1355,7 @@ test("M8b: each refused switch leaves the session and its agent as they were", a
 
 test("M8b: a thread with a log and no agent session id resumes as a fresh session from its log", async (t) => {
 	const { sessions, last, threads } = setup(t);
-	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const started = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(started.ok);
 	const { id } = started.session;
 	sessions.send(1, id, "hi there");
@@ -1389,7 +1387,7 @@ test("invariant 4 (M8b): Lokkit never commits what a conversation changed: Sessi
 
 test("M8c: a proposal card is logged before the window gets it, changes nothing of the session or its thread, and is refused once the session has ended", async (t) => {
 	const { sessions, last, events, store, threads, loggedFirst } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
 	const launch = last(id);
@@ -1427,7 +1425,7 @@ test("M8c: a proposal card is logged before the window gets it, changes nothing 
 
 test("M8c: a switch may carry the new agent's model from its saved list, checked before the old agent ends", async (t) => {
 	const { sessions, last, threads, store } = setup(t);
-	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const started = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(started.ok);
 	const { id } = started.session;
 	sessions.send(1, id, "first ask");
@@ -1450,7 +1448,7 @@ test("M8c: a switch may carry the new agent's model from its saved list, checked
 
 test("M9a T4: Home changes agent and stays Home; it never becomes Discuss, Plan or Code, and nothing starts from it", async (t) => {
 	const { sessions, last, events } = setup(t);
-	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(home.ok);
 	const { id } = home.session;
 	sessions.send(1, id, "tidy the README");
@@ -1465,7 +1463,7 @@ test("M9a T4: Home changes agent and stays Home; it never becomes Discuss, Plan 
 
 test("M9a T6: the window's handoff starts a Plan conversation from Home's record with the fixed message; the window is told, Home gets a notice and stays as it was", async (t) => {
 	const { sessions, last, launches, events, threads, store, opened } = setup(t);
-	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(home.ok);
 	const { id } = home.session;
 	const homeLaunch = last(id);
@@ -1502,7 +1500,7 @@ test("M9a T6: the window's handoff starts a Plan conversation from Home's record
 
 test("M9a T6: start_plan's path is once per user message, counted with the window's click; only a live Home of its own hands off", async (t) => {
 	const { sessions, events, store, opened } = setup(t);
-	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(home.ok);
 	const { id } = home.session;
 	sessions.send(1, id, "plan the importer");
@@ -1542,7 +1540,7 @@ test("M9a T6: start_plan's path is once per user message, counted with the windo
 
 test("M9a T6: a failed planner launch starts nothing and saves nothing, and leaves the message's handoff unused", async (t) => {
 	const { dir, sessions, threads, events, opened, launches } = setup(t);
-	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(home.ok);
 	const { id } = home.session;
 	sessions.send(1, id, "plan the importer");
@@ -1632,7 +1630,7 @@ test("M9b T3: a throw in the report reaches neither the driver nor the session",
 test("M9c T4: Lokkit's message to an idle Home: the fixed text to the agent, its notice shown and logged, no user row, no user message counted, and start_plan waits for the user", async (t) => {
 	for (const cli of ["claude", "codex"] as const) {
 		const { sessions, last, events, store, opened } = setup(t);
-		const home = await sessions.start(1, PROJECT, { cli, mode: "home" });
+		const home = await sessions.start(1, PROJECT, { cli });
 		assert.ok(home.ok);
 		const { id } = home.session;
 		// Before any user message: asked, and it counts none, so there's still nothing to plan from.
@@ -1665,7 +1663,7 @@ test("M9c T4: Lokkit's message to an idle Home: the fixed text to the agent, its
 
 test("M9c T4: skipped, with nothing sent, shown or logged: Home working, waiting, ended or held; a Plan or Code session; another window's Home", async (t) => {
 	const { sessions, last, events, store, exits } = setup(t);
-	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(home.ok);
 	const { id } = home.session;
 	const launch = last(id);
@@ -1698,7 +1696,7 @@ test("M9c T4: skipped, with nothing sent, shown or logged: Home working, waiting
 
 test("M9c T5: liveSessions lists the project's running sessions with their agent, mode and status, and no ended or closed one", async (t) => {
 	const { sessions, last, exits } = setup(t);
-	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
 	const plan = await sessions.resume(2, PROJECT, savedThread({ cli: "codex", mode: "plan", codexThreadId: randomUUID() }));
 	const gone = await sessions.resume(1, PROJECT, savedThread({ cli: "codex", mode: "plan", codexThreadId: randomUUID() }));
 	assert.ok(home.ok && plan.ok && gone.ok);
@@ -1729,7 +1727,7 @@ test("M10a T4: a saved Discuss or Code thread is refused on resume; a plan chang
 test("M10a T6: two conversations run in one checkout, in both orders, and neither start nor resume is refused for the other", async t => {
 	for (const order of [["claude", "codex"], ["codex", "claude"]] as const) {
 		const { sessions, last } = setup(t);
-		const [a, b] = await Promise.all(order.map(cli => sessions.start(1, PROJECT, { cli, mode: "home" })));
+		const [a, b] = await Promise.all(order.map(cli => sessions.start(1, PROJECT, { cli })));
 		assert.ok(a?.ok && b?.ok);
 		assert.notEqual(a.session.id, b.session.id);
 		for (const { session } of [a, b]) {
@@ -1745,7 +1743,7 @@ test("M10a T6: two conversations run in one checkout, in both orders, and neithe
 
 test("M10a T6: a conversation is saved by its first message and named from it; a rename is kept", async t => {
 	const { sessions, threads, store } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(result.ok);
 	const { id } = result.session;
 	assert.equal(threads.length, 0);
@@ -1762,7 +1760,7 @@ test("M10a T6: a conversation is saved by its first message and named from it; a
 
 test("M10a T6: a handoff's planner carries its conversation in the session, the saved thread and the window's push", async t => {
 	const { sessions, threads, opened } = setup(t);
-	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(home.ok);
 	const { id } = home.session;
 	sessions.send(1, id, "plan this");
@@ -1780,7 +1778,7 @@ test("M10a T6: a handoff's planner carries its conversation in the session, the 
 async function checkoutFixture(t: Parameters<typeof setup>[0], count = 2) {
 	const fx = setup(t);
 	const ids = await Promise.all(Array.from({ length: count }, async (_, i) => {
-		const result = await fx.sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
+		const result = await fx.sessions.start(1, PROJECT, { cli: "claude" });
 		assert.ok(result.ok);
 		const id = result.session.id;
 		fx.sessions.send(1, id, "Conversation " + i);
@@ -1960,4 +1958,40 @@ test("M10a T10: a conversation in a turn without a claim doesn't delay a wait; a
 	assert.ok(next);
 	assert.deepEqual(checkout().holder, { lokkit: "docs" });
 	next();
+});
+
+test("M10a T12: the first message starts the agent and is the first user turn; a refused, failed or signed-out start saves no thread and no log", async (t) => {
+	// Every file under the store: a conversation's log is one of them once it's written.
+	const files = (root: string): string[] => existsSync(root) ? readdirSync(root, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name)) : [];
+	const { dir, sessions, launches, threads, store } = setup(t);
+	const result = await sessions.start(1, PROJECT, { cli: "claude", message: "Fix the header\nand the footer" });
+	assert.ok(result.ok, JSON.stringify(result));
+	const { id } = result.session;
+	// The agent's first user turn is the window's message, sent once.
+	assert.deepEqual(launches.map((l) => l.sent), [["Fix the header\nand the footer"]]);
+	// It counts as the user's, as send's does: the thread is named from its first line and saved, and the log holds it.
+	assert.deepEqual(threads.map((x) => [x.thread.id, x.thread.mode, x.thread.title]), [[id, "home", "Fix the header"]]);
+	assert.deepEqual(store.readConversation(PROJECT, id).filter((e) => e.type === "user").map((e) => (e as { text: string }).text), ["Fix the header\nand the footer"]);
+	assert.equal(await sessions.close(1, id), true);
+
+	// Refused before a launch (a model with no saved list): nothing launched, saved or logged.
+	const before = files(join(dir, "store"));
+	const saved = threads.length;
+	const refused = await sessions.start(1, PROJECT, { cli: "codex", message: "x", model: "gpt-6" });
+	assert.ok(!refused.ok, JSON.stringify(refused));
+	assert.deepEqual([launches.length, threads.length, sessions.size], [1, saved, 0]);
+	assert.deepEqual(files(join(dir, "store")), before);
+	// Signed out: nothing launched, saved or logged, and the result says so.
+	writeFileSync(join(dir, "signedout"), "");
+	const out = await sessions.start(1, PROJECT, { cli: "claude", message: "x" });
+	assert.ok(!out.ok && out.signedOut === true, JSON.stringify(out));
+	assert.deepEqual([launches.length, threads.length, sessions.size], [1, saved, 0]);
+	assert.deepEqual(files(join(dir, "store")), before);
+
+	// The launch fails: nothing saved or logged.
+	const failing = setup(t, {}, { failStart: true });
+	const failed = await failing.sessions.start(1, PROJECT, { cli: "codex", message: "x" });
+	assert.deepEqual(failed, { ok: false, error: "the agent didn't start" });
+	assert.deepEqual([failing.threads.length, failing.sessions.size], [0, 0]);
+	assert.deepEqual(files(join(failing.dir, "store")).filter((f) => !f.endsWith(".lock")), []);
 });

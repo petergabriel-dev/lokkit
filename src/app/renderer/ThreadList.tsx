@@ -39,9 +39,9 @@ function statusOf(thread: ThreadRow): string {
 	return buildState(thread.build, running) || (thread.live ? SUFFIX[thread.live] : "");
 }
 
-/** Focuses the list's current row, or (M9a) the first Start Home button when there are no threads (F6). */
+/** Focuses the list's current row, or (M10a) the bare composer's field when there are no threads (F6). */
 export function focusThreads(): void {
-	(document.querySelector<HTMLElement>('.thread[tabindex="0"]') ?? document.querySelector<HTMLElement>(".start-home-actions .button"))?.focus();
+	(document.querySelector<HTMLElement>('.thread[tabindex="0"]') ?? document.querySelector<HTMLElement>(".start-conversation .chat-composer-input"))?.focus();
 }
 
 // A list of buttons with a roving tabindex: Up/Down and Home/End move focus, Enter/Space select (the

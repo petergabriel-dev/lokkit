@@ -71,6 +71,9 @@ test("invariant 1: parseStartRequest refuses build, so a window can't start a Bu
 	for (const cli of CLIS) {
 		assert.equal(parseStartRequest({ cli, mode: "build" }), null);
 		assert.equal(parseStartRequest({ cli, mode: "build", worktree: WORKTREE, kick: "start" }), null);
+		// M10a: there is no mode key at all.
+		assert.equal(parseStartRequest({ cli, message: "hi", mode: "build" }), null);
+		assert.equal(parseStartRequest({ cli, message: "hi", mode: "home" }), null);
 	}
 });
 
@@ -476,20 +479,20 @@ test("invariant 10: src/app and src/mcp never render raw HTML", () => {
 	}
 });
 
-test("invariant 10: IPC start requests accept only the known CLIs and modes, with exact keys", () => {
-	assert.deepEqual(parseStartRequest({ cli: "claude", mode: "home" }), { cli: "claude", mode: "home" });
+test("invariant 10: IPC start requests accept only the known CLIs and a message, with exact keys", () => {
+	assert.deepEqual(parseStartRequest({ cli: "claude", message: "hi" }), { cli: "claude", message: "hi" });
 	assert.equal(parseStartRequest({ cli: "codex", mode: "plan" }), null);
 	const bad: unknown[] = [
 		null, undefined, "claude", [], 1,
 		{ cli: "claude", mode: "build" },
-		{ cli: "gemini", mode: "home" },
+		{ cli: "gemini", message: "hi" },
 		{ cli: "claude" },
 		// The terminal's sizes are gone with it: an old payload is refused, not trimmed.
-		{ cli: "claude", mode: "home", cols: 80, rows: 24 },
+		{ cli: "claude", message: "hi", cols: 80, rows: 24 },
 		// Nothing may ride along: no project, args or env from the renderer.
-		{ cli: "claude", mode: "home", project: "/" },
-		{ cli: "claude", mode: "home", args: ["--dangerously-skip-permissions"] },
-		Object.assign(Object.create({ inherited: 1 }), { cli: "claude", mode: "home" }),
+		{ cli: "claude", message: "hi", project: "/" },
+		{ cli: "claude", message: "hi", args: ["--dangerously-skip-permissions"] },
+		Object.assign(Object.create({ inherited: 1 }), { cli: "claude", message: "hi" }),
 	];
 	for (const value of bad) assert.equal(parseStartRequest(value), null, JSON.stringify(value));
 });
@@ -1197,9 +1200,9 @@ test("M8c: a switch may carry a model, and a start may name the conversation it 
 		{ id: UUID, cli: "codex", model: 5 }, { id: UUID, mode: "code", model: "m" }, { id: UUID, cli: "codex", model: "m", effort: "e", extra: 1 },
 	]) assert.equal(parseSwitch(bad), null, JSON.stringify(bad));
 	for (const bad of [
-		{ cli: "claude", mode: "discuss", model: "opus" }, { cli: "claude", mode: "home", from: UUID, effort: "low" }, { cli: "claude", mode: "home", from: "not-a-session" },
-		{ cli: "claude", mode: "build", from: UUID }, { cli: "claude", mode: "home", from: UUID, model: "a b" }, { cli: "claude", mode: "home", from: UUID, model: "m", effort: "e", x: 1 },
-		{ cli: "claude", mode: "home", from: null }, { cli: "claude", mode: "home", from: UUID, model: undefined },
+		{ cli: "claude", mode: "discuss", model: "opus" }, { cli: "claude", message: "hi", from: UUID, effort: "low" }, { cli: "claude", message: "hi", from: "not-a-session" },
+		{ cli: "claude", mode: "build", from: UUID }, { cli: "claude", message: "hi", from: UUID, model: "a b" }, { cli: "claude", message: "hi", from: UUID, model: "m", effort: "e", x: 1 },
+		{ cli: "claude", message: "hi", from: null }, { cli: "claude", message: "hi", from: UUID, model: undefined },
 	]) assert.equal(parseStartRequest(bad), null, JSON.stringify(bad));
 });
 
@@ -1217,7 +1220,7 @@ test("M8b: parseSwitch has exact keys, a session id and an agent; an agent's han
 });
 
 test("M9a T2: a window may start Home; no menu, card or switch does", () => {
-	for (const cli of CLIS) assert.deepEqual(parseStartRequest({ cli, mode: "home" }), { cli, mode: "home" });
+	for (const cli of CLIS) assert.deepEqual(parseStartRequest({ cli, message: "hi" }), { cli, message: "hi" });
 	assert.ok(START_MODES.includes("home"), "a window may start or resume Home");
 	// No switch makes or leaves Home: Switch… from Home lists only the other agent, and no menu names Home.
 	for (const cli of CLIS) {
@@ -1286,12 +1289,12 @@ test("M9a T6: parsePlanHandoff takes a session id and an agent, a model and an e
 });
 
 test("M9a T9: a fresh Home may start on a model and effort; no other fresh start names one", () => {
-	assert.deepEqual(parseStartRequest({ cli: "codex", mode: "home", model: "gpt-6" }), { cli: "codex", mode: "home", model: "gpt-6" });
-	assert.deepEqual(parseStartRequest({ cli: "claude", mode: "home", model: "opus", effort: "high" }), { cli: "claude", mode: "home", model: "opus", effort: "high" });
-	assert.deepEqual(parseStartRequest({ cli: "claude", mode: "home" }), { cli: "claude", mode: "home" });
+	assert.deepEqual(parseStartRequest({ cli: "codex", message: "hi", model: "gpt-6" }), { cli: "codex", message: "hi", model: "gpt-6" });
+	assert.deepEqual(parseStartRequest({ cli: "claude", message: "hi", model: "opus", effort: "high" }), { cli: "claude", message: "hi", model: "opus", effort: "high" });
+	assert.deepEqual(parseStartRequest({ cli: "claude", message: "hi" }), { cli: "claude", message: "hi" });
 	for (const bad of [
 		{ cli: "claude", mode: "discuss", model: "opus" }, { cli: "claude", mode: "plan", model: "opus" }, { cli: "claude", mode: "code", model: "opus" },
-		{ cli: "claude", mode: "home", effort: "low" }, { cli: "claude", mode: "home", model: "a b" }, { cli: "claude", mode: "home", model: undefined }, { cli: "claude", mode: "home", model: "m", effort: "e", x: 1 },
+		{ cli: "claude", message: "hi", effort: "low" }, { cli: "claude", message: "hi", model: "a b" }, { cli: "claude", message: "hi", model: undefined }, { cli: "claude", message: "hi", model: "m", effort: "e", x: 1 },
 	]) assert.equal(parseStartRequest(bad), null, JSON.stringify(bad));
 });
 
@@ -1306,10 +1309,11 @@ test("M9c T3: MenuCommand carries the user's return with the time away in millis
 test("M10a T4: a window starts only a conversation; no request, menu or card names Discuss, Code or a mode switch", async () => {
 	const { ALLOWED } = await import("./proposals.ts");
 	for (const cli of CLIS) {
-		assert.deepEqual(parseStartRequest({ cli, mode: "home" }), { cli, mode: "home" });
-		assert.equal(parseStartRequest({ cli, mode: "home", from: UUID }), null);
+		assert.deepEqual(parseStartRequest({ cli, message: "hi" }), { cli, message: "hi" });
+		assert.equal(parseStartRequest({ cli, message: "hi", from: UUID }), null);
 		for (const mode of ["discuss", "code", "plan", "build"]) {
 			assert.equal(parseStartRequest({ cli, mode }), null);
+			assert.equal(parseStartRequest({ cli, message: "hi", mode }), null);
 			assert.equal(parseSwitch({ id: UUID, mode }), null);
 		}
 		for (const mode of START_MODES) assert.deepEqual(switchMenuItems(cli, mode).map(i => i.command), [{ type: "switch", cli: cli === "claude" ? "codex" : "claude" }]);
@@ -1347,4 +1351,24 @@ test("M10a T11: the conversation's prompt names claim_checkout before any edit, 
 	for (const tool of ["`request_build`", "`save_plan`", "`propose_plan_change`", "`task_done`", "`changes_done`", "`needs_user`", "`get_build`"]) assert.ok(!HOME.includes(tool), tool);
 	// No mode the user can no longer reach, and no Home by name.
 	for (const word of [/\bDiscuss\b/, /\bCode\b/, /\bSwitch\b/, /\bHome\b/, /thread list/]) assert.doesNotMatch(HOME, word);
+});
+
+test("M10a T12: session:start takes exactly an agent and a message, with a model and an effort in their checked forms", () => {
+	for (const cli of CLIS) assert.deepEqual(parseStartRequest({ cli, message: "fix the header" }), { cli, message: "fix the header" });
+	assert.deepEqual(parseStartRequest({ cli: "codex", message: "a\nb", model: "gpt-6" }), { cli: "codex", message: "a\nb", model: "gpt-6" });
+	assert.deepEqual(parseStartRequest({ cli: "claude", message: "x", model: "opus", effort: "high" }), { cli: "claude", message: "x", model: "opus", effort: "high" });
+	// The message is checked as session:send's text is: non-empty, at most 64 KiB, no control characters, well formed.
+	assert.ok(parseStartRequest({ cli: "claude", message: "é".repeat(32 * 1024) }));
+	for (const message of ["", "   ", "\n\t", "x".repeat(64 * 1024 + 1), "é".repeat(32 * 1024 + 1), "a\u0000b", "a\u001bb", "\uD800", 5, null, undefined, ["hi"]]) {
+		assert.equal(parseStartRequest({ cli: "claude", message }), null, JSON.stringify(message));
+		assert.equal(parseSend({ id: UUID, text: message }), null, `send agrees: ${JSON.stringify(message)}`);
+	}
+	for (const bad of [
+		{ cli: "claude" }, { message: "hi" }, { cli: "gemini", message: "hi" }, { cli: "claude", message: "hi", mode: "home" }, { cli: "claude", message: "hi", project: "/" },
+		{ cli: "claude", message: "hi", effort: "low" }, { cli: "claude", message: "hi", model: "a b" }, { cli: "claude", message: "hi", model: undefined },
+		{ cli: "claude", message: "hi", model: "m", effort: "very high!" }, { cli: "claude", message: "hi", model: "m", effort: "e", x: 1 },
+		Object.assign(Object.create({ inherited: 1 }), { cli: "claude", message: "hi" }),
+	]) assert.equal(parseStartRequest(bad), null, JSON.stringify(bad));
+	assert.ok(WINDOW_METHODS.includes("session:start"));
+	assert.deepEqual(refused("session:start"), { ok: false, error: REFUSED });
 });

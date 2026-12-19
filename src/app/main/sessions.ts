@@ -258,10 +258,15 @@ export class Sessions {
 		this.#options = options;
 	}
 
-	async start(owner: number, project: string, { cli, mode, model, effort }: StartRequest): Promise<SessionResult> {
+	/**
+	 * M10a: starts a conversation (a Build starts through startBuild only, with a worktree and the user's
+	 * approval behind it: invariant 1). The window's first message is the first user turn, sent once the agent
+	 * runs, so it names and saves the thread as send does. A start that is refused, fails to launch or finds the
+	 * agent signed out saves no thread and no log. Tests may leave the message out.
+	 */
+	async start(owner: number, project: string, { cli, model, effort, message }: Omit<StartRequest, "message"> & { message?: string }): Promise<SessionResult> {
 		const generation = this.#generation(owner);
-		// A Build starts through startBuild only, with a worktree and the user's approval behind it (invariant 1).
-		if (mode !== "home") return { ok: false, error: ONLY_CONVERSATIONS };
+		const mode = "home";
 		if (model !== undefined) {
 			const refusal = this.#savedModel(cli, model, effort);
 			if (refusal) return { ok: false, error: refusal };
@@ -275,11 +280,16 @@ export class Sessions {
 		try {
 			await this.#prepare(session);
 			await this.#launch(session, mode, "start", generation);
-			return { ok: true, session: info(session) };
 		} catch (error) {
 			if (this.#sessions.get(session.id) === session && !session.driver) this.#sessions.delete(session.id);
 			return failure(error);
 		}
+		if (message !== undefined && !this.send(owner, session.id, message)) {
+			// The window closed or the agent ended during the launch: nothing was sent, so nothing is saved.
+			await this.close(owner, session.id);
+			return { ok: false, error: "The conversation ended before its first message was sent. Send it again." };
+		}
+		return { ok: true, session: info(session) };
 	}
 
 	/**

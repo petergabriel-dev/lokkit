@@ -190,7 +190,7 @@ test("api: bad payloads and bad params are refused with each method's refusal, a
 	for (const params of [undefined, null, "x", { owner: "1", payload: {} }, { owner: -1, payload: {} }, { owner: 1.5, payload: {} }, { owner: 1, project: 3, payload: {} }]) {
 		assert.deepEqual(await electron.request("session:start", params), refused("session:start"), JSON.stringify(params));
 	}
-	assert.deepEqual(await call("session:start", 1, { cli: "claude", mode: "home" }, null), { ok: false, error: "Open a project first." });
+	assert.deepEqual(await call("session:start", 1, { cli: "claude", message: "hi" }, null), { ok: false, error: "Open a project first." });
 	assert.deepEqual(await call("state:get", 1, undefined, null), EMPTY_PROJECT_STATE);
 	assert.equal(launches.length, 0);
 });
@@ -198,7 +198,7 @@ test("api: bad payloads and bad params are refused with each method's refusal, a
 test("api: a session's methods reach its owner's session, and its events carry the owner", async (t) => {
 	const { userData, electron, call, launches, events, until } = setup(t);
 	await electron.request("init", { userData });
-	const started = await call("session:start", 7, { cli: "claude", mode: "home" }) as { ok: true; session: { id: string } };
+	const started = await call("session:start", 7, { cli: "claude", message: "hi" }) as { ok: true; session: { id: string } };
 	assert.equal(started.ok, true, JSON.stringify(started));
 	const { id } = started.session;
 	await until(() => events.some((e) => e.event === "session:event" && e.payload.id === id), "the session's first event");
@@ -207,7 +207,8 @@ test("api: a session's methods reach its owner's session, and its events carry t
 	// Another window's owner can't reach it.
 	assert.equal(await call("session:send", 8, { id, text: "not mine" }), false);
 	assert.equal(await call("session:send", 7, { id, text: "hello" }), true);
-	assert.deepEqual(launches[0]!.sent, ["hello"]);
+	// M10a: the start's message is the first user turn.
+	assert.deepEqual(launches[0]!.sent, ["hi", "hello"]);
 	// The first message saves the thread, and the state is pushed and read.
 	await until(() => events.some((e) => e.event === "state:changed" && e.payload.project === PROJECT), "the state");
 	const state = await call("state:get", 7) as { threads: { id: string }[]; checkout: unknown };
@@ -217,13 +218,13 @@ test("api: a session's methods reach its owner's session, and its events carry t
 	assert.equal(await call("session:stop", 7, { id }), undefined);
 	assert.equal(launches[0]!.stops, 1);
 	assert.equal(await call("session:answer", 7, { id, questionId: "ask-1", answers: { q: "a" } }), true);
-	// History comes from the conversation's log, which holds what the window was sent.
-	assert.deepEqual(await call("session:history", 7, { id }), [{ type: "user", id: "user-1", text: "hello" }]);
+	// History comes from the conversation's log, which holds what the window was sent: the start's message first (M10a).
+	assert.deepEqual(await call("session:history", 7, { id }), [{ type: "user", id: "user-1", text: "hi" }, { type: "user", id: "user-2", text: "hello" }]);
 	assert.equal(await call("session:close", 7, { id }), true);
 	assert.equal(alive(launches[0]!.pid), false);
 
 	// An agent that ends on its own: its exit goes to its owner (a closed one's doesn't, as before M8a).
-	const other = await call("session:start", 7, { cli: "codex", mode: "home" }) as { ok: true; session: { id: string } };
+	const other = await call("session:start", 7, { cli: "codex", message: "hi" }) as { ok: true; session: { id: string } };
 	launches[1]!.end();
 	await until(() => events.some((e) => e.event === "session:exit" && e.payload.id === other.session.id), "the exit");
 	assert.deepEqual(events.filter((e) => e.event === "session:exit").map((e) => e.payload), [{ owner: 7, id: other.session.id, exitCode: 0 }]);
@@ -232,7 +233,7 @@ test("api: a session's methods reach its owner's session, and its events carry t
 test("M8c: refused session:start from another conversation, and session:switch with a model, through the server", async (t) => {
 	const { userData, electron, call, launches } = setup(t);
 	await electron.request("init", { userData });
-	const source = await call("session:start", 7, { cli: "claude", mode: "home" }) as { ok: true; session: { id: string } };
+	const source = await call("session:start", 7, { cli: "claude", message: "hi" }) as { ok: true; session: { id: string } };
 	assert.equal(source.ok, true, JSON.stringify(source));
 	const from = source.session.id;
 	assert.equal(await call("session:send", 7, { id: from, text: "shape it" }), true);
@@ -257,8 +258,8 @@ test("api: sign-in status and login, whose lines carry the owner", async (t) => 
 test("api: owner:closed ends that window's sessions only", async (t) => {
 	const { userData, electron, call, launches, until } = setup(t);
 	await electron.request("init", { userData });
-	await call("session:start", 1, { cli: "claude", mode: "home" });
-	await call("session:start", 2, { cli: "codex", mode: "home" }, join(PROJECT, "src"));
+	await call("session:start", 1, { cli: "claude", message: "hi" });
+	await call("session:start", 2, { cli: "codex", message: "hi" }, join(PROJECT, "src"));
 	assert.equal(launches.length, 2);
 	assert.equal(await electron.request("owner:closed", { owner: 1, final: true }), true);
 	await until(() => !alive(launches[0]!.pid), "window 1's agent to end");
@@ -269,7 +270,7 @@ test("api: owner:closed ends that window's sessions only", async (t) => {
 test("api: the port closing ends every session and removes the socket; shutdown runs once", async (t) => {
 	const { userData, electron, call, launches, server, close } = setup(t);
 	await electron.request("init", { userData });
-	await call("session:start", 1, { cli: "claude", mode: "home" });
+	await call("session:start", 1, { cli: "claude", message: "hi" });
 	const socket = join(userData, "run", "mcp.sock");
 	assert.ok(existsSync(socket));
 	close();
@@ -285,10 +286,10 @@ test("api: the port closing ends every session and removes the socket; shutdown 
 test("api: a shutdown request ends sessions and refuses window methods after it", async (t) => {
 	const { userData, electron, call, launches } = setup(t);
 	await electron.request("init", { userData });
-	await call("session:start", 1, { cli: "claude", mode: "home" });
+	await call("session:start", 1, { cli: "claude", message: "hi" });
 	await electron.request("shutdown");
 	assert.equal(alive(launches[0]!.pid), false);
-	assert.deepEqual(await call("session:start", 1, { cli: "claude", mode: "home" }), refused("session:start"));
+	assert.deepEqual(await call("session:start", 1, { cli: "claude", message: "hi" }), refused("session:start"));
 	assert.equal(launches.length, 1);
 });
 
@@ -448,7 +449,7 @@ test("api: re-link lists saved state whose folder is gone and moves it into a pr
 test("M8b: session:set-model reaches the owner's session, and a bad payload gets refused('session:set-model')", async (t) => {
 	const { userData, electron, call, until, events } = setup(t);
 	await electron.request("init", { userData });
-	const started = await call("session:start", 7, { cli: "claude", mode: "home" }) as { ok: true; session: { id: string } };
+	const started = await call("session:start", 7, { cli: "claude", message: "hi" }) as { ok: true; session: { id: string } };
 	assert.equal(started.ok, true, JSON.stringify(started));
 	const { id } = started.session;
 	await until(() => events.some((e) => e.event === "session:event" && e.payload.id === id), "the session's first event");
@@ -464,7 +465,7 @@ test("M8b: session:set-model reaches the owner's session, and a bad payload gets
 test("M8b: a session's reported model list is saved once and reaches its project's state, for the selects beside Approve Build", async (t) => {
 	const { userData, electron, call, launches, events, until } = setup(t);
 	await electron.request("init", { userData });
-	const started = await call("session:start", 7, { cli: "codex", mode: "home" }) as { ok: true; session: { id: string } };
+	const started = await call("session:start", 7, { cli: "codex", message: "hi" }) as { ok: true; session: { id: string } };
 	assert.equal(started.ok, true, JSON.stringify(started));
 	assert.equal((await call("state:get", 7) as { models?: unknown }).models, undefined, "no list yet");
 	const models = [{ id: "gpt-b", label: "GPT B", efforts: ["medium"] }];
@@ -485,7 +486,7 @@ test("M9b T3: a planner's question and turn end reach Electron as notify events 
 	const { userData, electron, call, launches, events, until } = setup(t);
 	await electron.request("init", { userData });
 	const notes = () => events.filter((e) => e.event === "notify").map((e) => e.payload);
-	const discuss = await call("session:start", 7, { cli: "codex", mode: "home" }) as { ok: true; session: { id: string } };
+	const discuss = await call("session:start", 7, { cli: "codex", message: "hi" }) as { ok: true; session: { id: string } };
 	assert.equal(discuss.ok, true, JSON.stringify(discuss));
 	for (const status of ["working", "waiting", "idle"] as const) launches[0]!.emit({ type: "status", status });
 	await call("session:send", 7, { id: discuss.session.id, text: "plan it" });
@@ -506,7 +507,7 @@ test("M9b T3: a planner's question and turn end reach Electron as notify events 
 test("M8b: session:switch continues the conversation with the other agent; a bad payload is refused before Sessions", async (t) => {
 	const { userData, electron, call, launches, until } = setup(t);
 	await electron.request("init", { userData });
-	const started = await call("session:start", 7, { cli: "codex", mode: "home" }) as { ok: true; session: { id: string } };
+	const started = await call("session:start", 7, { cli: "codex", message: "hi" }) as { ok: true; session: { id: string } };
 	assert.equal(started.ok, true, JSON.stringify(started));
 	const { id } = started.session;
 	for (const bad of [{ id }, { id, cli: "gemini" }, { id, cli: "claude", mode: "code" }, { id, mode: "plan" }]) {
@@ -524,7 +525,7 @@ test("M8b: session:switch continues the conversation with the other agent; a bad
 test("M8b T13: a thread switched to another agent and closed before its first message comes back as logged, so the window can resume it", async (t) => {
 	const { userData, electron, call, launches, until } = setup(t);
 	await electron.request("init", { userData });
-	const started = await call("session:start", 7, { cli: "codex", mode: "home" }) as { ok: true; session: { id: string } };
+	const started = await call("session:start", 7, { cli: "codex", message: "hi" }) as { ok: true; session: { id: string } };
 	assert.equal(started.ok, true, JSON.stringify(started));
 	const { id } = started.session;
 	assert.equal(await call("session:send", 7, { id, text: "hello" }), true);
@@ -549,12 +550,13 @@ test("M9a T3: a project's defaults reach its windows in the state, and a project
 test("M9a T6: the window's Plan handoff starts the planner, tells the window, and saves the planner default; a refusal saves nothing", async (t) => {
 	const { userData, electron, call, events, launches } = setup(t);
 	await electron.request("init", { userData });
-	const home = await call("session:start", 1, { cli: "claude", mode: "home" }) as { ok: true; session: { id: string } };
+	const home = await call("session:start", 1, { cli: "claude", message: "hi" }) as { ok: true; session: { id: string } };
 	assert.ok(home.ok, JSON.stringify(home));
 	const { id } = home.session;
 	const defaults = async () => (await call("state:get", 1) as { defaults?: unknown }).defaults;
-	// Refused before a message, by the parser, and for a model outside the saved list: no default saved.
-	assert.deepEqual(await call("session:plan-handoff", 1, { id, cli: "codex" }), { ok: false, error: "Home has no message from you yet, so there's nothing to plan from." });
+	// M10a: a window's conversation starts with its first message, so it always has one to plan from.
+	// Refused by the parser, and for a model outside the saved list: no default saved.
+	assert.deepEqual(launches[0]!.sent, ["hi"]);
 	assert.equal(await call("session:send", 1, { id, text: "plan the importer" }), true);
 	assert.deepEqual(await call("session:plan-handoff", 1, { id, cli: "codex", effort: "high" }), refused("session:plan-handoff"));
 	assert.deepEqual(await call("session:plan-handoff", 1, { id, cli: "codex", session: id }), refused("session:plan-handoff"));
@@ -598,7 +600,7 @@ test("M9c T4: session:what-now asks the window's own Home, takes exactly { id },
 	const { userData, electron, call, launches, events } = setup(t);
 	await electron.request("init", { userData });
 	assert.ok(WINDOW_METHODS.includes("session:what-now"));
-	const home = await call("session:start", 1, { cli: "claude", mode: "home" }) as { ok: true; session: { id: string } };
+	const home = await call("session:start", 1, { cli: "claude", message: "hi" }) as { ok: true; session: { id: string } };
 	assert.ok(home.ok, JSON.stringify(home));
 	const { id } = home.session;
 	// Exact keys, and the window's own project.
@@ -607,7 +609,7 @@ test("M9c T4: session:what-now asks the window's own Home, takes exactly { id },
 	}
 	assert.deepEqual(await call("session:what-now", 1, { id }, null), refused("session:what-now"));
 	assert.deepEqual(await call("session:what-now", 2, { id }), { ok: false, error: "Skipped: that isn't this window's Home." });
-	assert.deepEqual(launches[0]!.sent, []);
+	assert.deepEqual(launches[0]!.sent, ["hi"], "only the start's first message");
 	// A Build of this project ready to review: skipped, so Lokkit's own turn never holds up its Merge.
 	const store = new Store(join(userData, "projects"));
 	const planner = "11111111-1111-4111-8111-111111111111";
@@ -618,11 +620,11 @@ test("M9c T4: session:what-now asks the window's own Home, takes exactly { id },
 	assert.equal((await call("session:what-now", 1, { id }) as { ok: boolean }).ok, true, "a Build still working doesn't skip it");
 	store.tick(PROJECT, build.id, task, "b".repeat(40));
 	assert.deepEqual(await call("session:what-now", 1, { id }), { ok: false, error: "Skipped: a Build is ready to review." });
-	assert.deepEqual(launches[0]!.sent, [HOME_WHAT_NOW], "once: the first call only");
-	// The notice reached the window as Lokkit's; no user row did.
+	assert.deepEqual(launches[0]!.sent, ["hi", HOME_WHAT_NOW], "once: the first call only");
+	// The notice reached the window as Lokkit's; the only user row is the start's own message.
 	const shown = events.filter((e) => e.event === "session:event" && e.payload.id === id).map((e) => e.payload.event as { type: string; text?: string });
 	assert.ok(shown.some((e) => e.type === "notice" && e.text === WHAT_NOW_NOTICE));
-	assert.ok(!shown.some((e) => e.type === "user"));
+	assert.deepEqual(shown.filter((e) => e.type === "user").map((e) => e.text), ["hi"]);
 });
 
 test("M10a T10: checkout:cancel-wait cancels only the window's own project's wait, takes exact keys, and is false when nothing waits", async (t) => {
@@ -635,4 +637,20 @@ test("M10a T10: checkout:cancel-wait cancels only the window's own project's wai
 	assert.equal(await call("checkout:cancel-wait", 1, { build: "b-0123456789ab" }), false);
 	assert.equal(await call("checkout:cancel-wait", 1, { docs: true }), false);
 	assert.equal(await call("checkout:cancel-wait", 1, { docs: true }, null), false);
+});
+
+test("M10a T12: session:start through the server: the message is the first user turn and is logged; an old mode payload or a bad message starts nothing", async (t) => {
+	const { userData, electron, call, launches, events, until } = setup(t);
+	await electron.request("init", { userData });
+	for (const bad of [{ cli: "claude", mode: "home" }, { cli: "claude", message: "hi", mode: "home" }, { cli: "claude", message: "" }, { cli: "claude", message: "a\u0000b" }, { cli: "claude", message: "x".repeat(64 * 1024 + 1) }]) {
+		assert.deepEqual(await call("session:start", 1, bad), refused("session:start"), JSON.stringify(bad).slice(0, 80));
+	}
+	assert.equal(launches.length, 0);
+	const started = await call("session:start", 1, { cli: "codex", message: "Plan the importer" }) as { ok: true; session: { id: string; mode: string } };
+	assert.ok(started.ok, JSON.stringify(started));
+	assert.equal(started.session.mode, "home");
+	assert.deepEqual(launches.map((l) => l.sent), [["Plan the importer"]]);
+	// The window gets the message as a user row, and the log holds it: history reads it back.
+	await until(() => events.some((e) => e.event === "session:event" && e.payload.id === started.session.id && (e.payload.event as { type: string }).type === "user"), "the user row");
+	assert.deepEqual(await call("session:history", 1, { id: started.session.id }), [{ type: "user", id: "user-1", text: "Plan the importer" }]);
 });

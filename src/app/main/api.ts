@@ -528,7 +528,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return build(owner, project, command !== null, (owner, project) => actions.setSetupCommand(owner, project, command!));
 	});
 
-	// M9a: the project's Home and planner defaults, from the Defaults dialog (and StartHome's click). No
+	// M9a: the project's Home and planner defaults, from the Defaults dialog. No
 	// confirmation: a default grants nothing, and every start checks it again. The store checks every
 	// choice against the saved lists; a refusal writes nothing. Only this window's own project.
 	window("defaults:set", ({ store }, { project, payload }) => guard((error): DefaultsResult => ({ ok: false, error }), (): DefaultsResult => {

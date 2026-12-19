@@ -1,5 +1,5 @@
 // The project's defaults (M9a, docs/design/components/DefaultsDialog.md): the agent, model and effort
-// Home starts with, and those a planner starts with when Home hands off. On SetupCommandDialog's native
+// a new conversation starts with, and those a planner starts with when a conversation hands off. On SetupCommandDialog's native
 // <dialog>: showModal() traps focus, Esc cancels, and focus returns to where it was when it closes.
 // Every label is Lokkit's: agent names, "Not set", "Default model", "Default effort", and model labels
 // from Lokkit's saved lists. No native confirmation: a default grants nothing, and every start checks it.
@@ -13,7 +13,7 @@ export type Choice = { cli: Cli; model?: string; effort?: string };
 export type DefaultsValue = { home?: Choice; planner?: Choice; awayMinutes?: number };
 
 export const AWAY_ERROR = "Enter a whole number of minutes from 1 to 240.";
-export const AWAY_HELP = "After Lokkit has been in the background this long and something changed, Home gathers open work under What now? and suggests what's next. 1 to 240; 5 if empty.";
+export const AWAY_HELP = "After Lokkit has been in the background this long and something changed, a conversation gathers open work under What now? and suggests what's next. 1 to 240; 5 if empty.";
 
 /** M9c: the Away time field's text as the server keeps it: undefined when empty, a number when valid, else null. */
 export function parseAway(text: string): number | undefined | null {
@@ -35,7 +35,7 @@ interface Props {
 	onClose(): void;
 }
 
-const ROLES = [["home", "Home"], ["planner", "Planner"]] as const;
+const ROLES = [["home", "Conversations"], ["planner", "Planner"]] as const;
 const CLIS: readonly Cli[] = ["claude", "codex"];
 
 /** A choice as the server keeps it: no empty keys, an effort only with a model. */
@@ -161,7 +161,7 @@ export function DefaultsDialog({ open, defaults, lists, connected, onSave, onClo
 					</div>
 				</fieldset>
 				<p id={help} className="muted dialog-help">
-					Home starts with these when the project opens. A planner uses them unless you pick others on the card. Choosing on the card also updates Planner.
+					A new conversation starts with these. A planner uses them unless you pick others on the card. Choosing on the card also updates Planner.
 				</p>
 				{error && <p className="error defaults-error" role="alert">{error}</p>}
 				<div className="dialog-actions">

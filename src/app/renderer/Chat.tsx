@@ -248,16 +248,27 @@ export interface ComposerProps {
 	onStop(): void;
 	/** The panel focuses the field when it's activated (task 11). */
 	textareaRef?: Ref<HTMLTextAreaElement>;
+	/** M10a: the field's placeholder; "Message <agent>…" when left out. */
+	placeholder?: string;
+	/** M10a: the agent picker, at the composer's lower left with Send at its lower right. */
+	picker?: ReactNode;
+	/** M10a: a kept draft. Given, the field shows it and Send leaves it for the owner to clear. */
+	value?: string;
+	onChange?(text: string): void;
+	/** M10a: a start is pending: Send reads "Starting…". */
+	busy?: boolean;
 }
 
-export function Composer({ agent, status, error, onSend, onStop, textareaRef }: ComposerProps) {
-	const [text, setText] = useState("");
+export function Composer({ agent, status, error, onSend, onStop, textareaRef, placeholder, picker, value, onChange, busy = false }: ComposerProps) {
+	const [own, setOwn] = useState("");
+	const text = value ?? own;
+	const setText = (next: string) => (onChange ? onChange(next) : setOwn(next));
 	const errorId = useId();
 	const { closed, working, canSend, problem } = composerState(status, text, error);
 	const send = () => {
 		if (!canSend) return;
 		onSend(text);
-		setText("");
+		if (value === undefined) setOwn("");
 	};
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		const action = composerKey({ key: event.key, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, working);
@@ -266,6 +277,18 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef }: 
 		if (action === "send") send();
 		else onStop();
 	};
+	const buttons = (
+		<div className="chat-composer-buttons">
+			{working && (
+				<button type="button" className="button button-small" onClick={onStop}>
+					Stop
+				</button>
+			)}
+			<button type="button" className="button button-small" disabled={!canSend} aria-busy={busy || undefined} onClick={send}>
+				{busy ? "Starting…" : "Send"}
+			</button>
+		</div>
+	);
 	return (
 		<div className="chat-composer">
 			<div className="chat-composer-row">
@@ -273,7 +296,7 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef }: 
 					ref={textareaRef}
 					className="chat-composer-input"
 					aria-label={`Message to ${agent}`}
-					placeholder={`Message ${agent}…`}
+					placeholder={placeholder ?? `Message ${agent}…`}
 					rows={1}
 					value={text}
 					disabled={closed}
@@ -282,17 +305,14 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef }: 
 					onChange={(event) => setText(event.target.value)}
 					onKeyDown={onKeyDown}
 				/>
-				<div className="chat-composer-buttons">
-					{working && (
-						<button type="button" className="button button-small" onClick={onStop}>
-							Stop
-						</button>
-					)}
-					<button type="button" className="button button-small" disabled={!canSend} onClick={send}>
-						Send
-					</button>
-				</div>
+				{!picker && buttons}
 			</div>
+			{picker && (
+				<div className="chat-composer-foot">
+					<div className="chat-composer-picker">{picker}</div>
+					{buttons}
+				</div>
+			)}
 			{status === "ended" && <p className="chat-composer-line chat-muted">This thread has ended. Resume it to continue.</p>}
 			{problem && (
 				<p id={errorId} className="chat-composer-line error" role="alert">

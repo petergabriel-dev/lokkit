@@ -4,7 +4,7 @@
 // (invariants 2, 6 and 8).
 //
 // A Build session needs a worktree and a first message, and the renderer can't ask for one:
-// parseStartRequest accepts START_MODES only (invariant 1).
+// parseStartRequest has no mode: a window starts only a conversation (invariant 1).
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -822,14 +822,18 @@ function record(value: unknown, keys: readonly string[]): Record<string, unknown
 	return value as Record<string, unknown>;
 }
 
-/** A window's start request: a fresh conversation, optionally on a saved model. */
-export type StartRequest = { cli: Cli; mode: "home"; model?: string; effort?: string };
+/**
+ * M10a: a window's start request: a fresh conversation and its first message, optionally on a saved model.
+ * There is no mode: a window starts only a conversation. A Build takes the main process's approve handler (invariant 1).
+ */
+export type StartRequest = { cli: Cli; message: string; model?: string; effort?: string };
 
-// START_MODES only: a window can't start a Build. That takes the main process's approve handler (invariant 1).
 export function parseStartRequest(value: unknown): StartRequest | null {
-	const r = record(value, ["cli", "mode"]) ?? record(value, ["cli", "mode", "model"]) ?? record(value, ["cli", "mode", "model", "effort"]);
-	if (!r || !CLIS.includes(r.cli as Cli) || r.mode !== "home" || !modelChoice(r)) return null;
-	return { cli: r.cli as Cli, mode: "home", ...modelFields(r) };
+	const r = record(value, ["cli", "message"]) ?? record(value, ["cli", "message", "model"]) ?? record(value, ["cli", "message", "model", "effort"]);
+	if (!r || !CLIS.includes(r.cli as Cli) || !modelChoice(r)) return null;
+	// The message is checked as session:send's text is.
+	if (!isText(r.message) || !r.message.trim() || USER_TEXT.test(r.message) || !r.message.isWellFormed()) return null;
+	return { cli: r.cli as Cli, message: r.message, ...modelFields(r) };
 }
 
 /** A model, if given, is a model id; an effort, if given, is an effort level. Sessions checks both against a list. */

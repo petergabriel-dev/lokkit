@@ -3,7 +3,7 @@ import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, settleProposals, withHistory, type ChatState } from "./chat.ts";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
-import { homeAlive, isRunning, PastThreadPanel, SessionPanel, StartHome, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
+import { homeAlive, isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
 import { focusPlans, PlansPane, type BuildChoice } from "./PlansPane.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
@@ -97,11 +97,11 @@ export function threadRows(sessions: SessionView[], state: ProjectStateView, sta
 
 /**
  * What's selected after the selected tab closes. A stopped Build stays selected, as its paused thread:
- * Resume, Review and Discard are there. Closing Home selects nothing, so the centre shows Start Home with
- * the open work (M9b row 76). Any other tab hands the selection to the tab that took its place.
+ * Resume, Review and Discard are there. A closed conversation stays selected as its own saved row (M10a);
+ * one that never started shows the bare composer. Any other tab hands the selection to the tab that took its place.
  */
 export function selectionAfterClose(closed: Pick<SessionView, "id" | "mode">, rest: readonly { key: string }[], index: number): string | undefined {
-	if (closed.mode === "build" && closed.id) return closed.id;
+	if ((closed.mode === "build" || closed.mode === "home") && closed.id) return closed.id;
 	if (closed.mode === "home") return undefined;
 	return rest[Math.min(index, rest.length - 1)]?.key;
 }
@@ -124,10 +124,17 @@ export function App() {
 	const loggingIn = useRef(new Set<Cli>());
 	// M9a: the agents signed in, as their own status commands said: what Home's PlanHandoff card offers.
 	const [connected, setConnected] = useState<readonly Cli[]>([]);
-	// M9a: StartHome's pending start and refusal; whether this project's window has tried its fresh Home; what the status region says.
-	const [homeStart, setHomeStart] = useState<{ starting?: Cli; error?: string }>({});
-	const homeStarting = useRef(false);
-	const homeTried = useRef<string | null>(null);
+	// M10a: the bare composer: its kept draft, the agent picked for it (none: the project's default), its pending
+	// start and refusal, and the agent whose sign-in sends the draft once. Which project has had its latest conversation
+	// selected on open; what the status region says.
+	const [draft, setDraft] = useState("");
+	const [pick, setPick] = useState<AgentChoice>();
+	const [start, setStart] = useState<{ busy?: boolean; error?: string; signIn?: Cli }>({});
+	const starting = useRef(false);
+	const sendAfterSignIn = useRef<Cli | null>(null);
+	const startField = useRef<HTMLTextAreaElement>(null);
+	const [focusStart, setFocusStart] = useState(0);
+	const selectedOnOpen = useRef<string | null>(null);
 	const [said, setSaid] = useState("");
 	// M9a: File → Defaults….
 	const [defaultsOpen, setDefaultsOpen] = useState(false);
@@ -135,8 +142,10 @@ export function App() {
 	const [state, setState] = useState<ProjectStateView>(EMPTY_STATE);
 	const [threadsOpen, setThreadsOpen] = useState(true);
 	const [plansOpen, setPlansOpen] = useState(() => window.innerWidth >= WIDE);
-	const current = useRef({ project, opening, sessions, activeKey, state, chats });
-	current.current = { project, opening, sessions, activeKey, state, chats };
+	// M10a: the bare composer starts on the project's conversation default, or the first signed-in agent.
+	const choice: AgentChoice = pick ?? state.defaults?.home ?? { cli: connected[0] ?? "claude" };
+	const current = useRef({ project, opening, sessions, activeKey, state, chats, draft, choice });
+	current.current = { project, opening, sessions, activeKey, state, chats, draft, choice };
 	// When each session started: the time in an unnamed thread's label until it's saved.
 	const started = useRef(new Map<string, string>());
 	// Past threads being resumed, and why a resume failed, by thread id.
@@ -144,9 +153,8 @@ export function App() {
 	const resumingNow = useRef(new Set<string>());
 	// The plans already seen, so a new one can be announced in its session's header; null until the first state.
 	const seenPlans = useRef<Set<string> | null>(null);
-	// Tabs closed while their session was starting, and sessions being switched to Plan; checked
-	// synchronously, unlike React state, so a second ⇧⌘P before a re-render does nothing.
-	const closed = useRef(new Set<string>());
+	// Sessions being switched to another agent; checked synchronously, unlike React state, so a second
+	// switch before a re-render does nothing.
 	const switching = useRef(new Set<string>());
 	// Builds: the plan whose Build is starting, each Build's review, and the setup-command dialog.
 	const [approving, setApproving] = useState<string>();
@@ -244,26 +252,6 @@ export function App() {
 		}
 	}
 
-	async function launchInto(key: string, cli: Cli, mode: Mode, from?: { model?: string; effort?: string }): Promise<SessionResult> {
-		const result = await window.lokkit.startSession(cli, mode, from);
-		if (closed.current.has(key)) {
-			closed.current.delete(key);
-			if (result.ok) {
-				dropChat(result.session.id);
-				void window.lokkit.close(result.session.id);
-			}
-			return result;
-		}
-		patch(key, result.ok
-			? {
-				id: result.session.id, status: runningStatus(result.session.id), version: result.session.version, expectedVersion: result.session.expectedVersion,
-				models: reported.current.get(result.session.id), model: result.session.model, effort: result.session.effort,
-			}
-			: { status: "error", error: result.error, signedOut: result.signedOut });
-		if (!result.ok && result.signedOut) connect(cli, false);
-		return result;
-	}
-
 	/**
 	 * The model and effort from the session's next turn (M8b). The header shows what the server
 	 * answered: a refusal leaves the selects on the saved choice, and its reason shows in the status.
@@ -320,14 +308,15 @@ export function App() {
 	const patchLogin = (cli: Cli, change: Partial<LoginView>) =>
 		setLogins((all) => ({ ...all, [cli]: { busy: false, lines: [], ...all[cli], ...change } }));
 
-	/** Signed in: the tabs that couldn't start for it start again, in place. */
+	/** Signed in: a bare composer's start that found this agent signed out is sent again, once, with the kept draft (M10a). */
 	function signedIn(cli: Cli) {
 		connect(cli, true);
 		setLogins(({ [cli]: _done, ...rest }) => rest);
-		for (const tab of current.current.sessions.filter((s) => s.cli === cli && s.signedOut && s.id === null && s.mode !== "build")) {
-			patch(tab.key, { status: "starting", error: undefined, signedOut: undefined });
-			void launchInto(tab.key, cli, tab.mode);
-		}
+		if (sendAfterSignIn.current !== cli) return;
+		sendAfterSignIn.current = null;
+		setStart({});
+		const text = current.current.draft;
+		if (text.trim()) void startConversation(text);
 	}
 
 	// Sign in…: main starts the CLI's own login; its lines arrive meanwhile, and the status is read again when it exits.
@@ -398,7 +387,6 @@ export function App() {
 		const index = list.findIndex((s) => s.key === key);
 		if (index === -1) return;
 		const session = list[index]!;
-		if (!session.id && session.status === "starting") closed.current.add(key);
 		started.current.delete(key);
 		const rest = list.filter((s) => s.key !== key);
 		setSessions(rest);
@@ -410,39 +398,41 @@ export function App() {
 	}
 
 	/**
-	 * M9a: starts Home with `cli` in a new tab, on the Home default's model when that default names this
-	 * agent. Signed out, the tab shows the sign-in panel and Home starts in place once signed in; any
-	 * other refusal closes the tab and shows under StartHome's buttons.
+	 * M10a: the bare composer's Send: one session:start with the picked agent, model and effort and the message, which
+	 * the agent gets as its first user turn. The conversation is listed and selected only once it has started; a
+	 * refusal keeps the draft and shows under it, and a signed-out agent shows its sign-in, which sends the draft once.
 	 */
-	async function startHome(cli: Cli, remember = false) {
-		if (!current.current.project || homeStarting.current || current.current.sessions.some(homeAlive)) return;
-		homeStarting.current = true;
-		setHomeStart({ starting: cli });
+	async function startConversation(text: string) {
+		if (!current.current.project || starting.current) return;
+		starting.current = true;
+		const { cli, model, effort } = current.current.choice;
+		setStart({ busy: true });
 		setError(undefined);
-		const saved = current.current.state.defaults?.home;
-		const choice = saved?.cli === cli && saved.model !== undefined ? { model: saved.model, ...(saved.effort !== undefined ? { effort: saved.effort } : {}) } : undefined;
-		// StartHome's click makes this agent the Home default (its saved model kept when the agent is the same).
-		if (remember && saved?.cli !== cli) void window.lokkit.setDefaults({ ...current.current.state.defaults, home: { cli } }).catch(() => {});
-		const key = `session-${++nextKey}`;
-		started.current.set(key, new Date().toISOString());
-		setSessions((list) => [...list, { key, id: null, cli, mode: "home", status: "starting" }]);
-		setActiveKey(key);
 		try {
-			const result = await launchInto(key, cli, "home", choice);
+			const result = await window.lokkit.startSession(cli, text, model === undefined ? undefined : { model, ...(effort !== undefined ? { effort } : {}) });
 			if (result.ok) {
-				setHomeStart({});
-				setSaid(`Home started with ${CLI_LABELS[cli]}.`);
-			} else if (result.signedOut) {
-				setHomeStart({});
-			} else {
-				started.current.delete(key);
-				setSessions((list) => list.filter((s) => s.key !== key));
-				setActiveKey((active) => (active === key ? undefined : active));
-				setHomeStart({ error: result.error });
+				addSession(result.session, true, false);
+				setDraft("");
+				setPick(undefined);
+				setStart({});
+				setSaid(`Conversation started with ${CLI_LABELS[cli]}.`);
+				return;
 			}
+			if (result.signedOut) {
+				connect(cli, false);
+				sendAfterSignIn.current = cli;
+			}
+			setStart({ error: result.error, ...(result.signedOut ? { signIn: cli } : {}) });
+			setSaid(result.error);
 		} finally {
-			homeStarting.current = false;
+			starting.current = false;
 		}
+	}
+
+	/** M10a: File → New Session and "+ New conversation": nothing selected, so the bare composer shows, its field focused. */
+	function newConversation() {
+		setActiveKey(undefined);
+		setFocusStart((n) => n + 1);
 	}
 
 	/** M9a: the Defaults dialog's Save. Resolves to the server's refusal; success closes it, and the state push shows the new defaults. */
@@ -457,11 +447,6 @@ export function App() {
 	// that's already open, in this window or another.
 	async function resumeThread(id: string) {
 		if (resumingNow.current.has(id) || current.current.sessions.some((s) => s.id === id)) return;
-		// M9a: a past Home replaces a live Home that has no message yet (it has no thread); one with messages is the server's to refuse.
-		if (current.current.state.threads.find((t) => t.id === id)?.mode === "home") {
-			const fresh = current.current.sessions.find((s) => homeAlive(s) && !current.current.state.threads.some((t) => t.id === s.id));
-			if (fresh) await closeSession(fresh.key);
-		}
 		resumingNow.current.add(id);
 		setResuming((all) => ({ ...all, [id]: { busy: true } }));
 		// Events may arrive before the call returns, under the id this thread had before.
@@ -720,12 +705,12 @@ export function App() {
 
 	// A new plan from a running session shows in its header: "Plan saved: <title>".
 	function onProjectState(next: ProjectStateView) {
-		// M9a: a fresh Home each time the project opens, with the Home default, when its agent is signed in. Never awaited by a render.
+		// M10a: no agent starts on open. The most recently active conversation is selected as a past thread, or nothing.
 		const opened = current.current.project?.path ?? null;
-		if (opened && homeTried.current !== opened) {
-			homeTried.current = opened;
-			const home = next.defaults?.home;
-			if (home) void window.lokkit.authStatus(home.cli).then((status) => status.signedIn && void startHome(home.cli), () => {});
+		if (opened && selectedOnOpen.current !== opened) {
+			selectedOnOpen.current = opened;
+			const latest = next.threads.filter((t) => t.mode === "home").sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))[0];
+			if (latest && current.current.activeKey === undefined) setActiveKey(latest.id);
 		}
 		const seen = seenPlans.current;
 		const added = seen ? next.plans.filter((p) => !seen.has(p.id)) : [];
@@ -791,7 +776,7 @@ export function App() {
 		const active = current.current.activeKey;
 		switch (command.type) {
 			case "open-project": return void openProject();
-			case "new-conversation": return setActiveKey(undefined);
+			case "new-conversation": return newConversation();
 			case "switch": return void (active && switchSession(active, { cli: command.cli }));
 			case "stop": {
 				const session = current.current.sessions.find((s) => s.key === active);
@@ -838,6 +823,11 @@ export function App() {
 	opened.current = (session: SessionInfo) => {
 		if (!current.current.sessions.some((s) => s.id === session.id)) addSession(session, false, true);
 	};
+
+	// M10a: New Session focuses the bare composer's field once it shows.
+	useEffect(() => {
+		if (focusStart) startField.current?.focus();
+	}, [focusStart]);
 
 	useEffect(() => {
 		void window.lokkit.getProject().then(setProject);
@@ -963,9 +953,12 @@ export function App() {
 			)}
 			<div className="centre">
 				{error && <p className="error app-alert" role="alert">{error}</p>}
-				{/* M9a: with nothing selected, the way in is Home. */}
-				{!activeRow && <StartHome starting={homeStart.starting} error={homeStart.error} onStart={(cli) => void startHome(cli, true)}
-					{...(work.placement.placed.length ? { work: work.placement.placed.map((p) => <li key={p.item.key}>{renderWork(p.item)}</li>) } : {})} />}
+				{/* M10a: with nothing selected, the bare composer: the first message starts a conversation. */}
+				{!activeRow && (
+					<StartConversation choice={choice} models={state.models} connected={connected} busy={start.busy} error={start.error}
+						draft={draft} onDraft={setDraft} onChoice={setPick} onSend={(text) => void startConversation(text)} textareaRef={startField}
+						{...(start.signIn ? { signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)} /> } : {})} />
+				)}
 				<p className="visually-hidden" role="status">{said}</p>
 				{activeBuild && review && (
 					<BuildReview key={activeBuild.id} build={activeBuild} title={state.plans.find((p) => p.id === activeBuild.plan)?.title ?? "Build"}

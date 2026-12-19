@@ -162,8 +162,8 @@ test("M7 task 12: the signed-out panel offers Sign in…, shows the login's line
 
 	// A failure that isn't about sign-in offers neither.
 	assert.doesNotMatch(render(SessionPanel, { ...props, session: { ...session, signedOut: undefined, error: "x" } }), /Sign in…|Check again/);
-	// App: a signed-in CLI's waiting tabs start again in place, and the login's lines reach only a login under way.
-	assert.ok(app.includes("void launchInto(tab.key, cli, tab.mode);"));
+	// App (M10a): signing in sends the bare composer's kept draft once, and the login's lines reach only a login under way.
+	assert.ok(app.includes("if (sendAfterSignIn.current !== cli) return;\n\t\tsendAfterSignIn.current = null;"));
 	assert.ok(app.includes("return login?.busy ? { ...all, [cli]: { ...login, lines: [...login.lines, text] } } : all;"));
 });
 
@@ -245,7 +245,7 @@ test("M8b T6: App sends a choice with setModel, announces what the server answer
 		"patch(key, { model: result.session.model, effort: result.session.effort, notice: said, noticeAt: Date.now() });",
 		"patch(key, { notice: result.error, noticeAt: Date.now() });",
 		"reported.current.set(id, models);",
-		"models: reported.current.get(result.session.id), model: result.session.model, effort: result.session.effort,",
+		"models: reported.current.get(session.id), model: session.model, effort: session.effort,",
 		"onSetModel={(key, model, effort) => void setModel(key, model, effort)}",
 	]) assert.ok(app.includes(call), call);
 	assert.ok(app.includes("const said = result.session.model !== session.model ? `Model: ${label}` : `Effort: ${result.session.effort ?? \"model default\"}`;"));
@@ -472,44 +472,90 @@ test("M9a T9: the live Home row is always first; every other row keeps its order
 });
 type SessionStatusT = "starting" | "idle" | "working" | "waiting" | "switching" | "exited" | "error";
 
-test("M9a T9: StartHome: the title, one button per agent, the pending start, and the refusal under the buttons", async () => {
+test("M10a T12: StartConversation: its title, field, picker on the project's default, help line, and its starting and refused states with the draft kept", async () => {
 	const { render } = await import("./render.ts");
-	const { StartHome } = await import("./SessionPanel.tsx");
+	const { StartConversation, START_HELP } = await import("./SessionPanel.tsx");
 	const noop = () => {};
-	const idle = render(StartHome, { onStart: noop });
-	assert.equal(idle, '<section class="start-home" aria-labelledby="start-home-title"><h2 class="start-home-title" id="start-home-title">Start Home with</h2><div class="start-home-actions"><button type="button" class="button">Claude Code</button><button type="button" class="button">Codex</button></div></section>');
-	const pending = render(StartHome, { starting: "codex", onStart: noop });
-	assert.match(pending, /<button type="button" class="button" disabled="">Claude Code<\/button><button type="button" class="button" disabled="" aria-busy="true">Starting Home…<\/button>/);
-	assert.match(render(StartHome, { error: "Home is already open in this project.", onStart: noop }), /<\/div><p class="start-home-error" role="alert">Home is already open in this project\.<\/p><\/section>$/);
-	for (const selector of [".start-home", ".start-home-title", ".start-home-actions", ".start-home-error"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
-	assert.match(rule(".start-home-title"), /font-size: var\(--text-lg\);\s*font-weight: 600;/);
-	assert.match(rule(".start-home-actions"), /flex-wrap: wrap;/);
-});
-
-test("M9a T9: the window starts a fresh Home on open with the Home default when its agent is signed in, else shows StartHome; no New thread button", () => {
-	const list = read("./ThreadList.tsx");
-	assert.doesNotMatch(list + app, /onNew|thread-new|New thread|showNewSessionMenu/);
-	assert.ok(list.includes('<p className="muted threads-empty">No threads yet.</p>'));
-	assert.ok(list.includes('document.querySelector<HTMLElement>(".start-home-actions .button")'), "F6 lands on the first Start Home button");
-	// Once per project open, from the state's Home default, after its agent's own status says signed in; never awaited by a render.
-	assert.ok(app.includes("if (opened && homeTried.current !== opened) {"));
-	assert.ok(app.includes("if (home) void window.lokkit.authStatus(home.cli).then((status) => status.signedIn && void startHome(home.cli), () => {});"));
-	// StartHome shows with nothing selected alive, where the old empty line was.
-	assert.ok(app.includes("{!activeRow && <StartHome starting={homeStart.starting} error={homeStart.error} onStart={(cli) => void startHome(cli, true)}\n"));
-	assert.doesNotMatch(app, /Start a session: File → New Session/);
-	// One Home at a time from this window; the default's model only for the default's agent; signed out keeps the tab for its sign-in panel.
-	assert.ok(app.includes("if (!current.current.project || homeStarting.current || current.current.sessions.some(homeAlive)) return;"));
-	assert.ok(app.includes("const choice = saved?.cli === cli && saved.model !== undefined ?"));
-	assert.ok(app.includes("} else if (result.signedOut) {"));
-	assert.ok(app.includes("setSaid(`Home started with ${CLI_LABELS[cli]}.`);"));
+	const models = { codex: [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }] };
+	const props = { choice: { cli: "codex" as const, model: "gpt-6", effort: "high" }, models, connected: ["codex" as const], draft: "", onDraft: noop, onChoice: noop, onSend: noop };
+	const idle = render(StartConversation, props);
+	assert.match(idle, /^<section class="start-conversation" aria-labelledby="start-conversation-title"><h2 class="start-conversation-title" id="start-conversation-title">What are we working on\?<\/h2><div class="chat-composer">/);
+	assert.ok(idle.includes('aria-label="Message to a new conversation" placeholder="Describe the work, or say “plan …”"'));
+	// The picker: the project's default selected; an agent not signed in is listed, marked; the agent's own default first.
+	assert.match(idle, /<div class="chat-composer-foot"><div class="chat-composer-picker"><label class="picker"><span class="picker-label">Agent<\/span><select class="picker-select"><option value="claude">Claude Code \(not signed in\)<\/option><option value="codex" selected="">Codex<\/option><\/select><\/label>/);
+	assert.match(idle, /<option value="">Agent default<\/option><option value="gpt-6" selected="">GPT-6<\/option>/);
+	assert.match(idle, /<option value="">Model default<\/option><option value="low">low<\/option><option value="high" selected="">high<\/option>/);
+	// Empty field: Send disabled; the help line under the composer; no open work list.
+	assert.match(idle, /<button type="button" class="button button-small" disabled="">Send<\/button><\/div><\/div><\/div><p class="start-conversation-help">/);
+	assert.ok(idle.endsWith(`<p class="start-conversation-help">${START_HELP.replace(/'/g, "&#x27;")}</p></section>`));
+	assert.doesNotMatch(idle, /Open work|start-home/);
+	// Starting: field, picker and Send disabled, Send reads Starting…; refused: the reason under the composer, the draft kept.
+	const busy = render(StartConversation, { ...props, draft: "fix the header", busy: true });
+	assert.match(busy, /<textarea class="chat-composer-input" aria-label="Message to a new conversation" placeholder="[^"]*" rows="1" disabled="">fix the header<\/textarea>/);
+	assert.match(busy, /disabled="" aria-busy="true">Starting…<\/button>/);
+	assert.equal([...busy.matchAll(/<select class="picker-select" disabled="" title="The conversation is starting\.">/g)].length, 3);
+	const refused = render(StartConversation, { ...props, draft: "fix the header", error: "The agent didn't start." });
+	assert.match(refused, />fix the header<\/textarea>/);
+	assert.match(refused, /<p id="[^"]+" class="chat-composer-line error" role="alert">The agent didn&#x27;t start\.<\/p><\/div><p class="start-conversation-help">/);
+	assert.match(refused, /<button type="button" class="button button-small">Send<\/button>/);
+	for (const selector of [".start-conversation", ".start-conversation-title", ".start-conversation-help", ".chat-composer-foot", ".chat-composer-picker"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
+	assert.match(rule(".start-conversation"), /max-width: 88ch;/);
+	assert.match(rule(".chat-composer-foot"), /flex-wrap: wrap;[\s\S]*justify-content: space-between;/);
+	// The live composer keeps its own placeholder and its Send.
+	const { Composer } = await import("./Chat.tsx");
+	assert.match(render(Composer, { agent: "Codex", status: "idle", onSend: noop, onStop: noop }), /placeholder="Message Codex…"[\s\S]*>Send<\/button><\/div><\/div><\/div>$/);
+	// The window: with nothing selected, the bare composer on the project's conversation default, else the first signed-in agent.
+	assert.ok(app.includes('const choice: AgentChoice = pick ?? state.defaults?.home ?? { cli: connected[0] ?? "claude" };'));
+	assert.ok(app.includes("{!activeRow && (\n\t\t\t\t\t<StartConversation choice={choice} models={state.models} connected={connected} busy={start.busy} error={start.error}"));
 	assert.ok(app.includes('<p className="visually-hidden" role="status">{said}</p>'));
 });
 
-test("M9a T9: a planner Home opened joins the list without focus; a past Home replaces a message-less live Home, and one with messages is the server's to refuse", () => {
+test("M10a T12: no agent starts on open: the latest conversation is selected as past, and with none the bare composer shows", () => {
+	const list = read("./ThreadList.tsx");
+	assert.doesNotMatch(app, /startHome|homeStart|homeTried|StartHome|authStatus\(home\.cli\)/);
+	assert.ok(app.includes("if (opened && selectedOnOpen.current !== opened) {"));
+	assert.ok(app.includes('const latest = next.threads.filter((t) => t.mode === "home").sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))[0];'));
+	assert.ok(app.includes("if (latest && current.current.activeKey === undefined) setActiveKey(latest.id);"));
+	// The only start is the bare composer's: no window path starts an agent without a message.
+	assert.equal(app.split("window.lokkit.startSession(").length, 2);
+	assert.ok(list.includes('document.querySelector<HTMLElement>(".start-conversation .chat-composer-input")'), "F6 lands on the bare composer's field");
+});
+
+test("M10a T12: the first message sends one start with the picked agent, model and effort, and the conversation is listed only once it started", () => {
+	const startFn = app.slice(app.indexOf("async function startConversation(text: string) {"), app.indexOf("function newConversation()"));
+	assert.ok(startFn.includes("if (!current.current.project || starting.current) return;"), "one start at a time");
+	assert.ok(startFn.includes("const result = await window.lokkit.startSession(cli, text, model === undefined ? undefined : { model, ...(effort !== undefined ? { effort } : {}) });"));
+	// Listed and selected only from the server's answer; the draft clears only then.
+	assert.ok(startFn.includes("if (result.ok) {\n\t\t\t\taddSession(result.session, true, false);\n\t\t\t\tsetDraft(\"\");"));
+	assert.doesNotMatch(startFn, /setSessions|status: "starting"/);
+	assert.ok(startFn.includes("setStart({ error: result.error, ...(result.signedOut ? { signIn: cli } : {}) });\n\t\t\tsetSaid(result.error);"));
+	assert.doesNotMatch(startFn, /setDefaults/, "a pick changes only this start");
+	// The preload request carries the message and no mode.
+	const preload = read("../preload/preload.ts");
+	assert.ok(preload.includes('ipcRenderer.invoke("session:start", from?.model === undefined ? { cli, message } : {\n\t\t\tcli, message, model: from.model, ...(from.effort !== undefined ? { effort: from.effort } : {}),'));
+});
+
+test("M10a T12: a signed-out start keeps the message and sends it once after sign-in", () => {
+	const startFn = app.slice(app.indexOf("async function startConversation(text: string) {"), app.indexOf("function newConversation()"));
+	assert.ok(startFn.includes("if (result.signedOut) {\n\t\t\t\tconnect(cli, false);\n\t\t\t\tsendAfterSignIn.current = cli;"));
+	const signed = app.slice(app.indexOf("function signedIn(cli: Cli) {"), app.indexOf("// Sign in…: main starts"));
+	assert.ok(signed.includes("if (sendAfterSignIn.current !== cli) return;\n\t\tsendAfterSignIn.current = null;"), "once");
+	assert.ok(signed.includes("const text = current.current.draft;\n\t\tif (text.trim()) void startConversation(text);"));
+	// Today's sign-in panel shows in the bare composer.
+	assert.ok(app.includes("signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)} />"));
+});
+
+test("M10a T12: File → New Session and the list's button show the bare composer and focus its field", () => {
+	assert.ok(app.includes('case "new-conversation": return newConversation();'));
+	assert.ok(app.includes("function newConversation() {\n\t\tsetActiveKey(undefined);\n\t\tsetFocusStart((n) => n + 1);\n\t}"));
+	assert.ok(app.includes("if (focusStart) startField.current?.focus();"));
+	assert.ok(app.includes("textareaRef={startField}"));
+});
+
+test("M9a T9: a planner Home opened joins the list without focus; a past conversation resumes beside the live ones (M10a)", () => {
 	assert.ok(app.includes("window.lokkit.onOpened((session) => opened.current(session)),"));
 	assert.ok(app.includes("if (!current.current.sessions.some((s) => s.id === session.id)) addSession(session, false, true);"), "not selected; its first message loads from the log");
-	assert.ok(app.includes('if (current.current.state.threads.find((t) => t.id === id)?.mode === "home") {'));
-	assert.ok(app.includes("const fresh = current.current.sessions.find((s) => homeAlive(s) && !current.current.state.threads.some((t) => t.id === s.id));\n\t\t\tif (fresh) await closeSession(fresh.key);"));
+	assert.doesNotMatch(app, /const fresh = current\.current\.sessions\.find/);
 	// Home's rows and panel take Home's colours, as the other modes.
 	for (const selector of ['.panel[data-mode="home"]', '.thread-item[data-mode="home"]']) {
 		assert.match(rule(selector), /--mode-color: var\(--color-mode-home\);\s*--mode-tint: var\(--color-mode-home-tint\);/, selector);
@@ -524,7 +570,7 @@ test("M9a T10: the Defaults dialog: two fieldsets of Agent, Model and Effort wit
 	const lists = { codex: [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }], claude: [{ id: "opus", label: "Opus", efforts: [] }] };
 	const html = render(DefaultsDialog, { open: false, defaults: { planner: { cli: "codex", model: "gpt-6", effort: "high" } }, lists, connected: ["codex"], onSave: async () => undefined, onClose: noop });
 	assert.match(html, /^<dialog class="dialog" aria-labelledby="([^"]+)"><form class="dialog-form"><h2 id="\1" class="dialog-title">Defaults<\/h2>/);
-	assert.deepEqual([...html.matchAll(/<legend class="defaults-legend">(\w+)<\/legend>/g)].map((m) => m[1]), ["Home", "Planner"]);
+	assert.deepEqual([...html.matchAll(/<legend class="defaults-legend">(\w+)<\/legend>/g)].map((m) => m[1]), ["Conversations", "Planner"]);
 	assert.equal([...html.matchAll(/<label class="picker-label" for="([^"]+)">(?:Agent|Model|Effort)<\/label><select id="\1" class="picker-select"/g)].length, 6);
 	const [home, planner] = html.split('<fieldset class="defaults-row"').slice(1);
 	// Home has no default: Not set, and its Model and Effort disabled. An agent not signed in is still listed, marked.
@@ -534,17 +580,16 @@ test("M9a T10: the Defaults dialog: two fieldsets of Agent, Model and Effort wit
 	assert.match(planner!, /<option value="codex" selected="">Codex<\/option>/);
 	assert.match(planner!, /<option value="">Default model<\/option><option value="gpt-6" selected="">GPT-6<\/option>/);
 	assert.match(planner!, /<option value="">Default effort<\/option><option value="low">low<\/option><option value="high" selected="">high<\/option>/);
-	assert.match(html, /Home starts with these when the project opens\. A planner uses them unless you pick others on the card\. Choosing on the card also updates Planner\./);
+	assert.match(html, /A new conversation starts with these\. A planner uses them unless you pick others on the card\. Choosing on the card also updates Planner\./);
 	assert.match(html, /<button type="button" class="button button-small">Cancel<\/button><button type="submit" class="button button-small" disabled="" aria-busy="false">Save<\/button>/);
 	const source = read("./DefaultsDialog.tsx");
 	assert.ok(source.includes('{saving ? "Saving…" : "Save"}') && source.includes("aria-busy={saving || undefined}"));
 	assert.ok(source.includes('{error && <p className="error defaults-error" role="alert">{error}</p>}'));
 	assert.doesNotMatch(source, /confirm\(|style=|dangerouslySetInnerHTML|window\.lokkit/);
-	// App: File → Defaults… opens it; Save goes through defaults:set; StartHome's click makes its agent the Home default.
+	// App: File → Defaults… opens it; Save goes through defaults:set.
 	assert.ok(read("../main/main.ts").includes('{ label: "Defaults…", click: toFocused({ type: "defaults" }) },'));
 	assert.ok(app.includes('case "defaults": return current.current.project ? setDefaultsOpen(true) :'));
 	assert.ok(app.includes("const result = await window.lokkit.setDefaults(next);"));
-	assert.ok(app.includes("if (remember && saved?.cli !== cli) void window.lokkit.setDefaults({ ...current.current.state.defaults, home: { cli } })"));
 	for (const selector of [".defaults-row", ".defaults-legend", ".defaults-fields", ".defaults-field", ".defaults-error"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
 	assert.match(rule(".defaults-fields"), /flex-wrap: wrap;/);
 });
@@ -587,32 +632,17 @@ test("M9b T8: Home's rows: answers reach the planner's own session, approve from
 	assert.ok(app.indexOf("const renderWork = useCallback(") < app.indexOf("if (!project) return <OpenProject"));
 });
 
-test("M9b row 76: closing Home selects nothing, so Start Home shows; a Build stays selected; another tab hands over to its neighbour", async () => {
+test("M9b row 76, M10a T12: a closed conversation stays selected as its saved row; a Build stays selected; another tab hands over to its neighbour", async () => {
 	await import("./render.ts");
 	const { selectionAfterClose } = await import("./App.tsx");
 	const rest = [{ key: "plan" }, { key: "code" }];
-	assert.equal(selectionAfterClose({ id: "h", mode: "home" }, rest, 0), undefined, "Start Home, with a planner still open");
+	assert.equal(selectionAfterClose({ id: "h", mode: "home" }, rest, 0), "h", "its own saved row");
+	assert.equal(selectionAfterClose({ id: null, mode: "home" }, rest, 0), undefined, "never started: the bare composer");
 	assert.equal(selectionAfterClose({ id: "b", mode: "build" }, rest, 0), "b");
 	assert.equal(selectionAfterClose({ id: "d", mode: "plan" }, rest, 0), "plan");
 	assert.equal(selectionAfterClose({ id: "d", mode: "plan" }, rest, 5), "code");
 	assert.equal(selectionAfterClose({ id: "d", mode: "plan" }, [], 0), undefined);
-	// Start Home shows with nothing selected, and lists the open work.
 	assert.ok(app.includes("if (active === key) setActiveKey(selectionAfterClose(session, rest, index));"));
-	assert.ok(app.includes("{!activeRow && <StartHome"));
-});
-
-test("M9b T8: Start Home lists open work under an Open work heading; none, no heading", async () => {
-	const { render } = await import("./render.ts");
-	const { StartHome } = await import("./SessionPanel.tsx");
-	const { createElement } = await import("react");
-	const noop = () => {};
-	const none = render(StartHome, { onStart: noop });
-	assert.doesNotMatch(none, /Open work/);
-	const listed = render(StartHome, { onStart: noop, work: [createElement("li", { key: "a" }, "row a"), createElement("li", { key: "b" }, "row b")] });
-	assert.match(listed, /<section class="start-home-work" aria-labelledby="start-home-work-title"><h3 class="start-home-work-title" id="start-home-work-title">Open work<\/h3><ul class="start-home-work-list"><li>row a<\/li><li>row b<\/li><\/ul><\/section><\/section>$/);
-	assert.ok(app.includes("{...(work.placement.placed.length ? { work: work.placement.placed.map((p) => <li key={p.item.key}>{renderWork(p.item)}</li>) } : {})} />}"));
-	assert.match(rule(".start-home-work"), /max-width: 88ch;/);
-	assert.match(rule(".start-home-work-title"), /font-size: var\(--text-sm\);[\s\S]*font-weight: 600;/);
 });
 
 test("M9c T7: a return gathers Home's open rows after the away time (5 minutes unset), and asks only a running, idle Home", async () => {
@@ -645,7 +675,7 @@ test("M9c T7: the Defaults dialog's What now? row: Away time with its help, the 
 	const noop = () => {};
 	const props = (defaults: object) => ({ open: false, defaults, lists: {}, connected: [], onSave: async () => undefined, onClose: noop });
 	const unset = render(DefaultsDialog, props({}));
-	assert.deepEqual([...unset.matchAll(/<legend class="defaults-legend">([^<]+)<\/legend>/g)].map((m) => m[1]), ["Home", "Planner", "What now?"]);
+	assert.deepEqual([...unset.matchAll(/<legend class="defaults-legend">([^<]+)<\/legend>/g)].map((m) => m[1]), ["Conversations", "Planner", "What now?"]);
 	const input = unset.match(/<label class="picker-label" for="([^"]+)">Away time \(minutes\)<\/label><input id="\1" class="dialog-input defaults-away"([^>]*)\/>/);
 	assert.ok(input, "a visible label for the input");
 	for (const attr of ['name="awayMinutes"', 'autoComplete="off"', 'type="number"', 'inputMode="numeric"', 'min="1"', 'max="240"', 'step="1"', 'placeholder="5"', `aria-describedby="${input[1]}-help"`, 'value=""']) {
