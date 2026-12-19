@@ -2721,3 +2721,45 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 | N7 | File → Defaults…: type 0, then 241, in Away time; then 1 and Save. Close the window, open the project again and reopen Defaults. | 0 and 241 show the error and don't save; 1 is saved and shows again after reopening. | **Pass.** The dialog opened centred with the "What now?" fieldset, "Away time (minutes)", placeholder 5 and the help text. 0 and 241 each showed "Enter a whole number of minutes from 1 to 240." in red under the help, and the field kept its focus ring. Return with 241 left `state.json` unchanged (modified 11:41:01). 1 and Return saved `awayMinutes: 1` (modified 13:20:40). After Close Window and Open Project, Defaults showed 1. |
 | N9 | Open `fixture-w11` in a second window with its away time at 1 and a Claude Code Home. Round 1: an event in the fixture only, away for more than a minute, return to the fixture. Round 2: an event in `fixture-w11` only, away for more than a minute, return to the fixture, then focus `fixture-w11`. | Each window gets its own return when focused: the fixture's ask in round 1; nothing in the fixture in round 2; `fixture-w11`'s ask when its window is focused. | **Pass.** Round 1: the fixture planner's poem came while away (13:51:07–13:52:26). Returning to the fixture gave its Home a second notice; `fixture-w11`'s Home got none. Round 2: the `fixture-w11` planner's kite story came while away (13:52:48–13:53:58). Returning to the fixture changed nothing (37 lines and two notices before and after). Focusing `fixture-w11` at 13:54:09 gave "Lokkit asked Home what's next." and "What now?" over the planner's "Replied" row. Its Home called `get_work` and `read_conversation` and answered: "Nothing needs you right now." |
 | N10 | N4 with Codex as Home, in `fixture-w11`. | As N4. | **Pass.** Home default set to Codex, the window closed and the project opened again: "Codex 0.175.0 · Home". A new Claude Code planner was asked to use its question tool for Cats or Dogs as Finder came forward (13:56:16). The badge read 1, and Lokkit was back at 13:57:31. Home read "Lokkit asked Home what's next.", then "What now?" over the planner's "Asking you" row with its card. Its tools: `lokkit.get_work`, then `lokkit.read_conversation` on the planner. Its answer: "**Waiting on you:** Claude’s planning conversation needs your choice between Cats and Dogs. I’d answer that first. There are no open Builds or pending Build requests." |
+
+## 21. M10a: Conversations
+
+- **Purpose:** check live what M10a's tests check with fake agents and static renders. Covered: several conversations in one project, each listed with its own planners and Builds; the bare composer, where the first message starts a conversation; the checkout claim (`claim_checkout`), its Busy notice and its release at a turn's end or a stop; a merge or docs setup that waits for the claim and can be canceled; "plan this" as the yes; a conversation's own work rows; and "What now?" asking only the conversation you land on. Each row runs with Claude Code and Codex where it names both.
+- **Written:** 2026-12-19, M10a task 17.
+- **Rules:** §14's, unchanged. Record no account, organisation, token or key in a Result. No headless agent run stands in for a row; a failed row is recorded with its finding.
+- **Apps:** the dev build (`npm start` on `m10a-conversations`), run from Terminal.app.
+- **Before you start:** M10a writes `state.json` as version 5, which a copy from before M10a refuses. Quit the pinned copy, copy the data folder to `Lokkit-before-m10a`, and run the dev build from Terminal.app. Sign in to both agents. CV8 needs the away time at 1 minute (§20's N7).
+- **Fixture:** `~/.lokkit-spike/fixture`, as §20 left it: a Home with a planner and a merged Build, and old Discuss, Plan and Code threads. CV6 needs two Builds ready to review. Each must be on a plan that a conversation of the fixture started.
+- **Names used below:** `<app>`, `<server>`, `<data>` and `<log>` as in §16. "A" and "B" are two conversations of the fixture.
+
+### 21.1 Conversations and the bare composer
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CV1 | Back up the data folder. Open a project that has today's Home with a planner and a Build. | Home is the first conversation, with its planner and Build rows under it. Old Discuss, Plan and Code threads aren't shown. Nothing starts on open: the latest conversation is selected, with Resume. | |
+| CV2 | Choose File → New Session (or "+ New conversation"). Look at the list, then send a first message. | The bare composer shows, its field focused, its picker on the project's default. Nothing is listed until the message is sent; then the conversation is, and it is selected. | |
+| CV10 | In the bare composer, pick an agent that can't start (sign it out, or point its binary away), and send "Fix the header\nand the footer". Then start one that can, with the same text. | The failed start lists nothing and leaves no thread in `state.json`. The text stays in the field with the reason under it, and a signed-out agent shows Sign in…. The started conversation is named "Fix the header" in the list and its header. | |
+
+### 21.2 The checkout claim
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CV4 | With Claude Code as A and B: ask A to edit a file, and ask B to edit another file while A works. | A calls `claim_checkout` before editing, and its header reads "Holds the checkout". B is refused with "Busy: A is editing. This conversation makes the change when the checkout is free." and changes nothing. A shows "B is waiting for the checkout." Once A's turn ends, B is told "The checkout is free." and makes its edit. | |
+| CV5 | Stop A in the middle of an edit, then ask B to edit. | B claims the checkout: A's claim was released when its turn stopped. | |
+| CV9 | Repeat CV4 with Codex as conversation A. | Same result: the claim works for both agents. | |
+| CV12 | With A holding the checkout, choose Merge on a ready Build, then ask B to edit. | The merge waits and B waits. When A's turn ends, the merge runs first. Then B is told "The checkout is free." and edits. | |
+
+### 21.3 A merge or docs setup that waits
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CV6 | While A holds the claim and edits a new, untracked file, choose Merge on a ready Build and confirm. Then choose Merge on a second ready Build, confirm, and choose Cancel merge while it waits. | The first review shows "Merge waits for the checkout", "A is editing.", and Cancel merge; Merge and Request changes are disabled. The merge goes ahead once A's turn ends: the untracked file doesn't block it. Cancel merge leaves the second Build ready to review, with `main` unchanged by it. | |
+| CV11 | In a project with no engineering docs, while A holds the claim, choose Set up docs… and confirm, then choose Cancel setup. | The Plans pane shows "Docs setup waits for the checkout" with Cancel setup. After Cancel setup the project is unchanged: no `docs/engineering/`, no commit. | |
+
+### 21.4 Planning and work rows
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CV3 | Start a planner from each of two conversations. Ask each conversation what's running. | Each conversation shows only its own planner's row, and `get_work` returns only its own. In the list each planner sits under its own conversation. | |
+| CV7 | Type "plan this with Codex" in a conversation. | A Codex planner starts at once, with no card or question. The conversation reads "Planning started with Codex · <model>. It shows as a row here.", and the planner's row shows in that conversation only. | |
+| CV8 | With two conversations, go away past the away time while a worker asks. Return to one of them. | The rows gather under "What now?" in the conversation you land on, and Lokkit's message goes only to that one. | |
