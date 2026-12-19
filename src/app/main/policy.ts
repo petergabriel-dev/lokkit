@@ -694,7 +694,7 @@ export type PlanChangeResult = StoreResult<{ plan: PlanRecord }>;
 export type ThreadResult = StoreResult<{ thread: ThreadRecord }>;
 
 /** What a Build action answers. `canceled` when the user chose Cancel in its confirmation; `files` names what blocks a merge. */
-export type ActionResult<T> = ({ ok: true } & T) | { ok: false; error: string; canceled?: true; files?: string[] };
+export type ActionResult<T> = ({ ok: true } & T) | { ok: false; error: string; canceled?: true; files?: string[]; uncommitted?: true };
 /** The Build is started even when its session couldn't launch: `session` then carries why, and Resume tries again. */
 export type ApproveResult = ActionResult<{ build: string; session: SessionResult }>;
 export type ReviewResult = ActionResult<{ review: BuildReview }>;

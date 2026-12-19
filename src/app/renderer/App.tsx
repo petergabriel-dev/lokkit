@@ -559,9 +559,10 @@ export function App() {
 			} else if (result.canceled) {
 				patchReview(buildId, { busy: undefined });
 			} else {
-				// The reload shows what changed since, and keeps the refusal on screen.
+				// The reload shows what changed since, and keeps the refusal on screen. M10c: a refusal for uncommitted
+				// changes is the review's own block, with the open offers, so it isn't said twice.
 				patchReview(buildId, { busy: undefined });
-				void loadReview(buildId, [result.error, ...(result.files ?? [])].join("\n"));
+				void loadReview(buildId, result.uncommitted ? undefined : [result.error, ...(result.files ?? [])].join("\n"));
 			}
 		} finally {
 			busyBuilds.current.delete(buildId);
@@ -1181,7 +1182,7 @@ export function App() {
 		) : tab === "review" ? (
 			<BuildReview key={build.id} build={build} title={title} review={r?.review} loading={r?.loading ?? true} error={r?.error} notice={r?.notice} busy={r?.busy}
 				onRefresh={() => void loadReview(build.id)} onMerge={(head) => void mergeBuild(build.id, head)} onRequestChanges={(note) => void requestChanges(build, note)}
-				waiting={checkoutWait(state.checkout, { build: build.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} />
+				waiting={checkoutWait(state.checkout, { build: build.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} offers={offerProps} />
 		) : running ? panelFor(session, true) : <SavedLog events={logs[build.thread]} ended={buildEndedLine(build.status)} />;
 		const resumingNowBusy = resuming[build.thread]?.busy === true;
 		return {

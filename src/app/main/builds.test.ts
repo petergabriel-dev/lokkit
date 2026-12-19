@@ -888,7 +888,10 @@ test("invariant 4: each refusal leaves the main checkout's HEAD, index and files
 
 	// The main checkout has uncommitted tracked changes, or is on another branch.
 	writeFileSync(join(project, "a.txt"), "the user is mid-edit\n");
-	await refusedBoth(/project has uncommitted changes to tracked files, which a Code conversation may have made\. Review them, commit or stash them, then merge\./, ["a.txt"]);
+	// M10c T8: Lokkit's own refusal, flagged so the review lists the open commit offers; no "Code conversation".
+	await refusedBoth(/^Merge refused\. Nothing was changed\. The checkout has changes that aren't committed\. Commit them here or in each conversation, or with git, then merge again\.$/, ["a.txt"]);
+	for (const result of [await builds.mergePreflight(project, build.id, reviewed), await builds.merge(project, build.id, reviewed)]) assert.equal((result as { uncommitted?: true }).uncommitted, true);
+	assert.equal((await builds.mergePreflight(project, build.id, "")).ok === false && "uncommitted" in (await builds.mergePreflight(project, build.id, "")), false, "only that refusal is flagged");
 	await raw(project, "checkout", "-q", "--", "a.txt");
 	await raw(project, "checkout", "-q", "-b", "elsewhere");
 	await refusedBoth(/project is on elsewhere, not main\. Check out main, then merge/);

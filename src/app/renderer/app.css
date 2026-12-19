@@ -2179,3 +2179,73 @@ body {
 	font-size: var(--text-sm);
 	color: var(--color-danger-text);
 }
+
+/* M10c: a merge refused for uncommitted changes, with the open offers (BuildReview.md, "M10c: merge refused
+   with the open offers"): spans the review's width; each row's text on the left, Commit on the right, and
+   under the text when the panel is narrow. */
+.review-refused {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	padding: var(--space-3);
+	font-size: var(--text-sm);
+	color: var(--color-text);
+	border: 1px solid var(--color-danger-text);
+	border-radius: var(--radius-2);
+	overflow-wrap: anywhere;
+}
+
+.review-refused-title {
+	margin: 0;
+	font-weight: 600;
+	color: var(--color-danger-text);
+}
+
+.review-refused-line {
+	margin: 0;
+}
+
+.review-refused .review-files {
+	font-family: var(--font-mono);
+	font-size: var(--text-xs);
+}
+
+.offer-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	gap: var(--space-2) var(--space-3);
+	padding-top: var(--space-2);
+	border-top: 1px solid var(--color-border);
+}
+
+.offer-row-text {
+	display: flex;
+	flex: 1 1 320px;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.offer-row-name {
+	font-weight: 600;
+}
+
+.offer-row-files {
+	font-family: var(--font-mono);
+	font-size: var(--text-xs);
+	color: var(--color-text-muted);
+}
+
+.offer-row-message {
+	color: var(--color-text-muted);
+}
+
+.offer-row-side .button {
+	min-width: 24px;
+	min-height: 24px;
+}
+
+.offer-row .checkout-wait,
+.offer-row .offer-error {
+	flex-basis: 100%;
+}

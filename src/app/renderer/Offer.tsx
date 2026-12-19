@@ -138,3 +138,79 @@ export function OfferSlot({ id, summary, offers }: { id: string; summary: string
 	if (!props) return <p className="chat-notice chat-muted">{OFFER_GONE}</p>;
 	return <CommitOfferCard key={props.offer.id} {...props} />;
 }
+
+/** An open offer's files that no other offer's commit took. */
+export const offerLeft = (offer: OfferView): string[] => offer.files.filter((path) => !offer.taken.some((t) => t.path === path));
+const isOpen = (offer: OfferView) => (offer.state === "offered" || offer.state === "declined") && offerLeft(offer).length > 0;
+
+/**
+ * M10c: one offer in the merge refusal (BuildReview.md, "M10c: merge refused with the open offers"): the
+ * conversation, its files and its message's first line, and Commit, which commits the stored message. The
+ * card's waiting, committing, committed, empty and error states show inline.
+ */
+export function OfferRow({ offer, waiting, busy = false, error, onCommit, onCancelWait }: Omit<CommitOfferCardProps, "conversation" | "onDecline">) {
+	const files = offer.state === "committed" && offer.commit ? offer.commit.files : offerLeft(offer);
+	const first = offer.message.split("\n", 1)[0]!;
+	return (
+		<div className="offer-row" role="group" aria-label={`${offer.name}: ${files.length} ${files.length === 1 ? "file" : "files"}`}>
+			<div className="offer-row-text">
+				<span className="offer-row-name">{offer.name}</span>
+				<span className="offer-row-files">{files.join(", ")}</span>
+				<span className="offer-row-message">{`“${first}”`}</span>
+			</div>
+			<div className="offer-row-side">
+				{isOpen(offer) ? (
+					<button type="button" className="button button-small" disabled={busy || waiting !== undefined} aria-busy={busy && !waiting ? true : undefined}
+						onClick={() => onCommit(offer.id, offer.message)}>
+						{busy && !waiting ? "Committing…" : "Commit"}
+					</button>
+				) : (
+					<span className={offer.state === "committed" ? "offer-state" : "offer-state offer-muted"}>{offerHeader(offer)}</span>
+				)}
+			</div>
+			{isOpen(offer) && waiting && <CheckoutWaitBlock title={OFFER_WAIT_TITLE} line={waiting.line} cancel="Cancel" onCancel={() => onCancelWait(offer.id)} />}
+			{error && <p className="offer-error" role="alert">{error}</p>}
+		</div>
+	);
+}
+
+export const MERGE_REFUSED_TITLE = "Merge refused. Nothing was changed.";
+export const MERGE_REFUSED_LINE = "The checkout has changes that aren't committed. Commit them here or in each conversation, or with git, then merge again.";
+export const NOT_IN_OFFER = "Not in any offer, so commit them with git:";
+export const ALL_COMMITTED = "Everything is committed now. Merge again when you're ready.";
+
+/**
+ * What the refusal block lists: the offers shown (open ones, newest first, and those committed or emptied since
+ * the block first showed), the refused files in none of them, and whether everything went in with an offer.
+ */
+export function refusalOffers(offers: readonly OfferView[], files: readonly string[], seen: ReadonlySet<string>): { rows: OfferView[]; loose: string[]; done: boolean } {
+	const rows = [...offers].reverse().filter((o) => isOpen(o) || seen.has(o.id));
+	const covered = new Set(rows.flatMap((o) => (isOpen(o) ? offerLeft(o) : o.state === "committed" && o.commit ? o.commit.files : [])));
+	const loose = files.filter((path) => !covered.has(path));
+	const done = !rows.some(isOpen) && loose.length === 0;
+	return { rows, loose, done };
+}
+
+/** M10c: the merge refused for uncommitted changes, with the project's open offers to commit from the review. */
+export function MergeRefusedOffers({ files, offers }: { files: readonly string[]; offers: OfferProps | undefined }) {
+	const seen = useRef(new Set<string>());
+	const all = offers?.offers ?? [];
+	for (const offer of all) if (isOpen(offer)) seen.current.add(offer.id);
+	const { rows, loose, done } = refusalOffers(all, files, seen.current);
+	return (
+		<div className="review-refused" role="alert">
+			<p className="review-refused-title">{MERGE_REFUSED_TITLE}</p>
+			<p className="review-refused-line">{MERGE_REFUSED_LINE}</p>
+			{done ? <p className="review-refused-line">{ALL_COMMITTED}</p> : rows.map((offer) => {
+				const props = offers ? offerCardProps(offers, offer.id) : undefined;
+				return props && <OfferRow key={offer.id} {...props} />;
+			})}
+			{!done && loose.length > 0 && (
+				<>
+					<p className="review-refused-line">{NOT_IN_OFFER}</p>
+					<ul className="review-files">{loose.map((path) => <li key={path}>{path}</li>)}</ul>
+				</>
+			)}
+		</div>
+	);
+}

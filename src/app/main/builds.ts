@@ -126,7 +126,11 @@ export const GENERATED_INDEX = `${DECISIONS}/${DECISIONS_INDEX}`;
  * which Lokkit rebuilds. `duplicateAdrs`: decision numbers two record files would share afterwards,
  * a warning, never a refusal.
  */
-export type MergeState = { kind: "ff" | "merge"; regenerate: boolean; duplicateAdrs: string[] } | { refused: string; files?: string[] };
+/** M10c: `uncommitted`: refused for changes in the checkout, so the review lists the open commit offers. */
+/** M10c: the merge refused for uncommitted changes in the checkout; the review lists the open commit offers under it. */
+export const UNCOMMITTED_REFUSAL = "Merge refused. Nothing was changed. The checkout has changes that aren't committed. Commit them here or in each conversation, or with git, then merge again.";
+
+export type MergeState = { kind: "ff" | "merge"; regenerate: boolean; duplicateAdrs: string[] } | { refused: string; files?: string[]; uncommitted?: true };
 
 /** What the user reviews before merging: the Build's branch as it is now. */
 export interface BuildReview {
@@ -348,11 +352,11 @@ export class Builds {
 	}
 
 	/** Whether the Build the user reviewed can be merged now, and what the Merge confirmation shows. Changes nothing. */
-	mergePreflight(project: string, buildId: string, reviewedHead: string): Promise<StoreResult<{ preflight: MergePreflight }> & { files?: string[] }> {
+	mergePreflight(project: string, buildId: string, reviewedHead: string): Promise<StoreResult<{ preflight: MergePreflight }> & { files?: string[]; uncommitted?: true }> {
 		return this.#serial(project, buildId, async () => {
 			try {
 				const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead);
-				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}) };
+				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}) };
 				const commits = (await this.#o.git.commits(tree, tracker.build.baseSha)).length;
 				return {
 					ok: true,
@@ -371,12 +375,12 @@ export class Builds {
 	 * worktree and branch are removed. `warnings` lists any of those last steps that didn't finish;
 	 * the merge stands.
 	 */
-	merge(project: string, buildId: string, reviewedHead: string): Promise<StoreResult<{ build: BuildRecord; kind: "ff" | "merge"; commit: string; warnings: string[] }> & { files?: string[] }> {
+	merge(project: string, buildId: string, reviewedHead: string): Promise<StoreResult<{ build: BuildRecord; kind: "ff" | "merge"; commit: string; warnings: string[] }> & { files?: string[]; uncommitted?: true }> {
 		return this.#serial(project, buildId, async () => {
 			const { store, git } = this.#o;
 			try {
 				const { tracker, tree, state } = await this.#mergeable(project, buildId, reviewedHead);
-				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}) };
+				if ("refused" in state) return { ok: false, error: state.refused, ...(state.files ? { files: state.files } : {}), ...(state.uncommitted ? { uncommitted: true as const } : {}) };
 				const { build, plan } = tracker;
 				const title = line(plan.title, 200) || plan.id;
 				// Only the decisions index is ever rebuilt; any other conflict refuses (ADR-0009).
@@ -435,7 +439,7 @@ export class Builds {
 		if (!repo.ok) return { refused: "The project folder is no longer a git repository's top folder." };
 		if (repo.branch !== build.baseBranch) return { refused: `The project is on ${repo.branch ?? "no branch"}, not ${build.baseBranch}. Check out ${build.baseBranch}, then merge.` };
 		// M8b: a Code conversation edits the checkout and never commits, so its changes stop a merge here.
-		if (repo.changes.length) return { refused: `The project has uncommitted changes to tracked files, which a Code conversation may have made. Review them, commit or stash them, then merge.`, files: repo.changes };
+		if (repo.changes.length) return { refused: UNCOMMITTED_REFUSAL, files: repo.changes, uncommitted: true };
 		const check = await git.mergeCheck(project, build.baseBranch, build.branch);
 		const indexOnly = check.kind === "conflict" && check.files.length === 1 && check.files[0] === GENERATED_INDEX;
 		if (check.kind === "conflict" && !indexOnly) return { refused: conflictText(build.baseBranch), files: check.files };

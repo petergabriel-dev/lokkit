@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type Ref } from "react";
 import type { BuildReview as ReviewData } from "../main/builds.ts";
 import type { BuildView } from "../main/policy.ts";
 import { reviewSummary } from "./labels.ts";
+import { MergeRefusedOffers, type OfferProps } from "./Offer.tsx";
 
 export type { ReviewData };
 
@@ -23,6 +24,8 @@ interface Props {
 	waiting?: { name: string; line: string };
 	/** M10a: Cancel merge: the window sends checkout:cancel-wait for this Build. */
 	onCancelMerge?(): void;
+	/** M10c: the project's commit offers and App's handlers, the same as the transcript's cards. */
+	offers?: OfferProps;
 }
 
 /**
@@ -46,7 +49,7 @@ const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 // the setup command's output and the agent's findings are agent-written: they render only as React
 // text, never as markup or links (invariant 10).
 // M10b: the WorkerModal's Review tab; its Close and Esc take the user back (no Back to conversation).
-export function BuildReview({ build, title, review, loading, error, notice, busy, onRefresh, onMerge, onRequestChanges, waiting, onCancelMerge }: Props) {
+export function BuildReview({ build, title, review, loading, error, notice, busy, onRefresh, onMerge, onRequestChanges, waiting, onCancelMerge, offers }: Props) {
 	const [note, setNote] = useState("");
 	// Cancel merge takes focus when the wait starts only if Merge had it (the click that started it).
 	const cancel = useRef<HTMLButtonElement>(null);
@@ -127,7 +130,8 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 							<textarea className="review-note" rows={2} maxLength={MAX_NOTE} value={note} disabled={!build.ready || busy !== undefined}
 								onChange={(event) => setNote(event.target.value)} />
 						</label>
-						{refused && (
+						{refused?.uncommitted && <MergeRefusedOffers files={refused.files ?? []} offers={offers} />}
+						{refused && !refused.uncommitted && (
 							<div className="muted review-reason">
 								{refused.refused}
 								{refused.files && <ul className="review-files">{refused.files.map((path) => <li key={path}>{path}</li>)}</ul>}

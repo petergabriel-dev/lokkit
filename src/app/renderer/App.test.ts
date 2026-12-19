@@ -377,7 +377,8 @@ test("a refused merge stays shown: the review reloads with the refusal, not over
 	assert.ok(app.includes("async function loadReview(buildId: string, refused?: string) {"));
 	assert.ok(app.includes("patchReview(buildId, { loading: true, error: refused });"));
 	assert.ok(app.includes("patchReview(buildId, result.ok ? { loading: false, review: result.review, error: refused } : { loading: false, error: result.error });"));
-	assert.ok(app.includes('void loadReview(buildId, [result.error, ...(result.files ?? [])].join("\\n"));'));
+	// M10c T8: an uncommitted refusal stays shown as the reloaded review's own block, with the open offers.
+	assert.ok(app.includes('void loadReview(buildId, result.uncommitted ? undefined : [result.error, ...(result.files ?? [])].join("\\n"));'));
 	assert.ok(!app.includes("void loadReview(buildId);"), "no reload that clears a refusal");
 });
 
@@ -900,7 +901,7 @@ test("M10a T15: a waiting merge shows its title, who is editing and Cancel merge
 	assert.match(html, /<button type="button" class="button button-small" disabled="" aria-busy="false">Request changes<\/button><button type="button" class="button button-small" disabled="" aria-busy="false">Merge<\/button>/);
 	assert.doesNotMatch(html, /Merging…/);
 	// Cancel sends checkout:cancel-wait for this Build only; the window never decides the merge may run.
-	assert.ok(app.includes("waiting={checkoutWait(state.checkout, { build: build.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} />"));
+	assert.ok(app.includes("waiting={checkoutWait(state.checkout, { build: build.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} offers={offerProps} />"));
 	const preload = read("../preload/preload.ts");
 	assert.ok(preload.includes('cancelMergeWait: (buildId: string): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { build: buildId })'));
 	for (const selector of [".checkout-wait", ".checkout-wait-title", ".checkout-wait-line", ".checkout-wait .button"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
@@ -1068,4 +1069,48 @@ test("M10c T7: App gives every conversation's transcript, live or ended, the off
 	assert.ok(preload.includes('declineOffer: (id: string): Promise<OfferResult> => ipcRenderer.invoke("offer:decline", { id }),'));
 	assert.ok(preload.includes('cancelOfferWait: (id: string): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { offer: id }),'));
 	assert.equal(panel.match(/offers \? \{ offers \} : \{\}/g)?.length, 2, "the live and the ended transcript");
+});
+
+test("M10c T8: a merge refused for uncommitted changes lists the open offers with Commit, the files in no offer, and, once all went in, Merge again; other refusals as today", async () => {
+	const { render } = await import("./render.ts");
+	const { BuildReview } = await import("./BuildReview.tsx");
+	const { refusalOffers, ALL_COMMITTED } = await import("./Offer.tsx");
+	const noop = () => {};
+	const build = { id: "b-0000000000a1", status: "active" as const, baseBranch: "main", branch: "lokkit/b-0000000000a1", ready: true };
+	const refusal = "Merge refused. Nothing was changed. The checkout has changes that aren't committed. Commit them here or in each conversation, or with git, then merge again.";
+	const review = (merge: unknown) => ({ head: "a".repeat(40), title: "Plan", baseBranch: "main", branch: "lokkit/b-0000000000a1", baseMoved: false, commits: [], uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] }, merge }) as never;
+	const offer = (id: string, name: string, files: string[], over: object = {}) => ({ id, conversation: "c", name, files, message: `Fix ${name}\nmore`, state: "offered" as const, taken: [], ...over });
+	const older = offer("o-00000000000a", "Login <fix>", ["a.ts"]);
+	const newer = offer("o-00000000000b", "Docs pass", ["README.md", "a.ts"], { state: "declined", taken: [{ path: "a.ts", conversation: "x", sha: "1".repeat(40) }] });
+	const settled = offer("o-00000000000c", "Old", ["z.ts"], { state: "committed", commit: { sha: "2".repeat(40), branch: "main", files: ["z.ts"] } });
+	const offers = { offers: [older, newer, settled], busy: { [older.id]: true }, errors: { [newer.id]: "That offer has nothing left to commit." }, onCommit: noop, onDecline: noop, onCancelWait: noop };
+	const props = { build, title: "Plan", loading: false, onRefresh: noop, onMerge: noop, onRequestChanges: noop, onCancelMerge: noop, offers };
+
+	const html = render(BuildReview, { ...props, review: review({ refused: refusal, files: ["a.ts", "README.md", "loose.txt"], uncommitted: true }) });
+	assert.match(html, /<div class="review-refused" role="alert"><p class="review-refused-title">Merge refused\. Nothing was changed\.<\/p><p class="review-refused-line">The checkout has changes that aren&#x27;t committed\. Commit them here or in each conversation, or with git, then merge again\.<\/p>/);
+	// Newest first; a settled offer from before isn't listed; names, files and messages plain; Commit commits the stored message.
+	assert.ok(html.indexOf("Docs pass") < html.indexOf("Login &lt;fix&gt;"));
+	assert.doesNotMatch(html, /Old|z\.ts/);
+	assert.match(html, /<div class="offer-row" role="group" aria-label="Docs pass: 1 file"><div class="offer-row-text"><span class="offer-row-name">Docs pass<\/span><span class="offer-row-files">README\.md<\/span><span class="offer-row-message">“Fix Docs pass”<\/span><\/div><div class="offer-row-side"><button type="button" class="button button-small">Commit<\/button><\/div><p class="offer-error" role="alert">That offer has nothing left to commit\.<\/p><\/div>/);
+	assert.match(html, /aria-label="Login &lt;fix&gt;: 1 file"[^]*aria-busy="true">Committing…<\/button>/);
+	assert.match(html, /<p class="review-refused-line">Not in any offer, so commit them with git:<\/p><ul class="review-files"><li>loose\.txt<\/li><\/ul>/);
+	assert.doesNotMatch(html, /review-reason/);
+
+	// Only files in no offer; then everything committed.
+	const none = render(BuildReview, { ...props, offers: { ...offers, offers: [] }, review: review({ refused: refusal, files: ["loose.txt"], uncommitted: true }) });
+	assert.doesNotMatch(none, /offer-row/);
+	assert.match(none, /Not in any offer, so commit them with git:/);
+	const committed = { ...older, state: "committed" as const, commit: { sha: "3".repeat(40), branch: "main", files: ["a.ts"] } };
+	assert.deepEqual(refusalOffers([committed], ["a.ts"], new Set([older.id])), { rows: [committed], loose: [], done: true });
+	assert.equal(refusalOffers([committed], ["a.ts", "b.ts"], new Set([older.id])).done, false);
+	assert.equal(ALL_COMMITTED, "Everything is committed now. Merge again when you're ready.");
+
+	// Any other refusal shows as today.
+	const other = render(BuildReview, { ...props, review: review({ refused: "The project is on elsewhere, not main. Check out main, then merge.", files: [] }) });
+	assert.match(other, /<div class="muted review-reason">The project is on elsewhere/);
+	assert.doesNotMatch(other, /review-refused/);
+	// One handler for the card and the row; an uncommitted refusal isn't said twice.
+	assert.ok(app.includes("onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} offers={offerProps} />"));
+	assert.ok(app.includes("void loadReview(buildId, result.uncommitted ? undefined : [result.error, ...(result.files ?? [])].join(\"\\n\"));"));
+	for (const selector of [".review-refused", ".review-refused-title", ".offer-row", ".offer-row-text", ".offer-row-files"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
 });

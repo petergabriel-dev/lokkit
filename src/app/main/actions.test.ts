@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { applyInit, planInit } from "../../docs/docs.ts";
 import { BuildActions } from "./actions.ts";
-import { Builds } from "./builds.ts";
+import { Builds, UNCOMMITTED_REFUSAL } from "./builds.ts";
 import { Git } from "./git.ts";
 import { worktreesRoot, type ClaudeServer, type CodexServer, type Confirmation, type SessionResult } from "./policy.ts";
 import type { BuildTarget } from "./sessions.ts";
@@ -888,6 +888,8 @@ test("M10a T10: after the wait a moved branch or uncommitted tracked changes sti
 	releaseClaim();
 	const second = await dirty;
 	assert.equal(second.ok, false, JSON.stringify(second));
+	// M10c T8: the refusal reaches the window flagged, with its files, so the review lists the open offers.
+	assert.deepEqual(second, { ok: false, error: UNCOMMITTED_REFUSAL, files: ["tracked.txt"], uncommitted: true });
 	assert.equal(state.held, 0);
 	assert.notEqual(await raw(project, "rev-parse", "main"), newHead);
 });
