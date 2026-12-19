@@ -764,6 +764,8 @@
 
 ### A merge after a conversation's edit is refused for uncommitted changes until M10c
 
+> Superseded on 2026-12-20 by M10c ([ADR-0032](decisions/ADR-0032-a-conversation-offers-to-commit-its-own-edits.md)): the merge is still refused, now as "Merge refused. Nothing was changed. The checkout has changes that aren't committed. …", and the review lists the open commit offers to commit from there. See the three M10c traps at the end of this file. The M10a record follows.
+
 - **What goes wrong:** a conversation edits the checkout and Lokkit never commits its changes. A Build's merge waits for the claim, then still refuses a checkout with uncommitted changes to tracked files: "The project has uncommitted changes to tracked files, which a Code conversation may have made. Review them, commit or stash them, then merge." (the wording predates M10a). A new, untracked file doesn't block it.
 - **What to do:** review the conversation's changes with git, commit or stash them, then merge. M10c is planned to bring commits.
 - **Source:** `src/app/main/builds.ts` (merge); `actions.test.ts` ("M10a T10: after the wait a moved branch or uncommitted tracked changes still refuse the merge").
@@ -841,3 +843,21 @@
 - **What goes wrong:** `App` returns `OpenProject` early when no project is open. A hook placed below that return runs on some renders and not others, and React fails.
 - **What to do:** put every hook (`useCallback` for `renderWork`, the work effect) above `if (!project) return …`.
 - **Source:** `src/app/renderer/App.tsx`; `App.test.ts` ("M9b T8: Home's rows: answers reach the planner's own session, approve from Home keeps Home selected, Open review selects and loads").
+
+### A claim and an edit in one message lose the edit's file from the offer
+
+- **What goes wrong:** Lokkit fingerprints the checkout when it grants a fresh claim, and `claim_checkout` answers only after that. An agent that calls `claim_checkout` alongside an edit in the same message may write the file before the fingerprint is read. The file then looks as it did before the claim, so the CommitOffer drops it ("it didn't change during your claim of the checkout").
+- **What to do:** keep the prompt's rule: call `claim_checkout` on its own and wait for its answer before any edit. Don't move the fingerprint after the answer.
+- **Source:** `src/app/main/offers.ts` (`claimed`), `api.ts` (the claim sink), `src/app/prompts/home.md`; `tools.test.ts` ("M10c T5: claim_checkout answers only once its sink's fresh claim has fingerprinted the checkout"), `policy.test.ts` ("M10c T9: the conversation's prompt claims the checkout alone and waits for the answer, offers one CommitOffer after a turn that changed files, offers a late one from that edit's files, and never commits itself").
+
+### Snapshots and last-claim changes are memory only
+
+- **What goes wrong:** `Offers` keeps each claim's fingerprint and each conversation's last-claim changes in memory. After a restart of the server process, a late offer ("offer that commit") for an earlier claim is refused ("Lokkit has no change of yours to offer"). An offer already saved in `state.json` survives and can still be committed.
+- **What to do:** offer in the turn that made the change, as the prompt says. If a late offer is refused, commit the files with git.
+- **Source:** `src/app/main/offers.ts`; `offers.test.ts` ("M10c T5: a late offer uses the last claim's changes, still uncommitted with the same fingerprint; a newer claim replaces them").
+
+### A hand edit during a claim counts as the conversation's
+
+- **What goes wrong:** the fingerprint sees the checkout, not who wrote it. A file the user edits by hand while a conversation holds the claim is a candidate for that conversation's offer, if the agent lists it. A file edited before the claim and untouched during it is not.
+- **What to do:** don't edit the checkout by hand while a conversation holds the claim (its chip says so). Check the card's file list before Commit.
+- **Source:** `src/app/main/offers.ts` (`changedFiles`); `offers.test.ts` ("M10c T5: the snapshot is taken before claim_checkout answers; a file changed during the claim is a candidate, a file only dirty before is not, a file cleaned is not").

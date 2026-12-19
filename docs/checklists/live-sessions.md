@@ -2803,3 +2803,41 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 | WN8 | Clear a draft in its Plan tab, show the cleared list, open the plan and Restore it. | It leaves the library, shows read-only under "Show cleared", and comes back on Restore. | |
 | WN9 | Hide and show Plans and notes with the button and the View menu. Narrow the window below 1,200 px and open it, then try 900 × 600. | It hides by itself below 1,200 px and opens over the conversation. At 900 × 600 the conversation keeps about 610 px. | |
 | WN11 | Sign Codex out, then write to a Codex conversation. | The conversation shows Sign in… and Switch to Claude Code. | |
+
+## 23. M10c: Commits
+
+- **Purpose:** check live what M10c's tests check against real git with fake agents and static renders. Covered: a conversation's CommitOffer card after a turn that changed files; Commit, with the message as edited, and Not now; the claim's snapshot, so only files changed during the claim are offered; the notice when no card was posted, and a late card; two offers that share a file; a commit that waits for another conversation's claim; refusals with nothing written; and the merge refused with the open offers. Each row runs with Claude Code and Codex where it names both.
+- **When:** after M10d, with §21, §22 and §24, by your decision of 2026-12-19. Not run yet.
+- **Written:** 2026-12-20, M10c task 10. CM1–CM7 come from the [workflow redesign](../research/workflow-redesign/README.md); CM8–CM12 were added by the M10c plan.
+- **Rules:** §14's, unchanged. Record no account, organisation, token or key in a Result. No headless agent run stands in for a row; a failed row is recorded with its finding.
+- **Apps:** the dev build (`npm start` on `m10c-commits`), run from Terminal.app. Prompts are bundled at build time: start it again after any change to `home.md`.
+- **Before you start:** M10c writes `state.json` as version 6, which a copy from before M10c refuses. Quit the pinned copy, copy `~/Library/Application Support/Lokkit` to `Lokkit-before-m10c` beside it, and run the dev build from Terminal.app. Sign in to both agents. The fixture's git has a user name and email, and is on `main` with nothing uncommitted.
+- **Fixture:** `~/.lokkit-spike/fixture`, as §22 left it. CM5 and CM6 need a Build ready to review, on a plan that a conversation of the fixture started.
+- **Names used below:** `<app>`, `<server>`, `<data>` and `<log>` as in §16. "A" and "B" are two conversations of the fixture.
+
+### 23.1 The card and Commit
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CM1 | Ask a conversation for a small edit. | After its turn, a card lists the file and a message. `git status` shows the change uncommitted. | |
+| CM2 | Choose Not now, then Commit. | `git log` shows one commit with exactly those files and that message; the card reads "Committed <hash> · on main". | |
+| CM3 | Ask a question that changes no files. | No card. | |
+| CM8 | Ask for another edit. On its card, change the message, then Commit. | `git log -1` shows the edited message, then a blank line and `Lokkit-Conversation: <the conversation's id>`. | |
+| CM9 | Ask for another edit and choose Not now. Quit Lokkit, open it again and select that conversation. | In its saved transcript the card still reads Not committed, with the message as text and a single Commit. | |
+
+### 23.2 What the card offers
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CM10 | With Claude Code, then with Codex: ask for an edit and to show no card. Then say "offer that commit". | After the first turn: "Changed with no commit offer: <file>. Ask for one, or commit them with git." Then a card lists that file. | |
+| CM4 | Have two conversations change the same file, one after the other. Commit the first. | The second card strikes the file through and says which commit took it. | |
+| CM11 | With B holding the checkout in a long turn, choose Commit on A's card. Choose Cancel, then Commit again. | "Commit waits for the checkout" with B's name. Cancel leaves the card offered and nothing committed. The second Commit goes in when B's turn ends. | |
+| CM12 | Check out a detached HEAD (`git checkout --detach`), then Commit an open offer. Check out `main` again. | "The project isn't on a branch, so Lokkit won't commit. Check out a branch, then Commit again." `git log` and `git status` are unchanged. | |
+
+### 23.3 The merge refused with the open offers
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CM5 | Merge a ready Build while two offers are open. Commit one from the refusal. | The merge is refused and lists both offers. The card in that conversation reads "Committed" too. | |
+| CM6 | Commit the other offer and merge again. | A merge commit, "Merge Build: <title>", since main moved. | |
+| CM7 | Change a tracked file by hand, then merge. | Refused. No offer lists the file, and the refusal says to commit it with git. | |

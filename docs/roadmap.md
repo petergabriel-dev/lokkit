@@ -371,7 +371,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 - **Still open:**
   - What M9c left.
   - On 2026-12-19, after you approved a plan change, the Codex Build `b-85ff724f587c` was sent "Continue the Build" twice and never answered; it stopped at task 7 of 18. The cause is not known.
-  - A conversation's uncommitted edits to tracked files still refuse a Build's merge until you commit or stash them; M10c brings commits.
+  - A conversation's uncommitted edits to tracked files still refuse a Build's merge until you commit or stash them; M10c brings commits. Since M10c the refusal lists the open commit offers, to commit from the review.
 
 #### M10b — The window
 
@@ -388,6 +388,24 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 - **Still open:**
   - "Switch to <other agent>" works only in the bare composer. In a started, signed-out conversation it isn't offered, because main refuses to switch a session that isn't running.
   - An ended conversation with no saved log places no rows.
+
+#### M10c — Commits
+
+- **State: built on branch `m10c-commits`, not merged,** 11 tasks of plan `m10c-commits`, built in Claude Code with Pi's Build lease. `npm test` 682/682, typecheck and `lokkit docs check` clean at task 10. No app run by the agent: the card and the merge refusal were checked as static renders with the app's CSS in a browser (light and dark), not in Electron.
+- **Built:**
+  - A conversation offers to commit its own edits as a CommitOffer card through `propose`, alone on its card. Lokkit keeps only the listed files that changed while that conversation held the checkout, fingerprinted when the claim is granted and again when it ends. The tool's answer names each dropped file and why ([ADR-0032][adr32]).
+  - Only the user's Commit commits: exactly the offer's files still uncommitted and not taken by another offer's commit, with the message as the card shows it (editable), on the branch checked out, with the trailer `Lokkit-Conversation: <id>`. No native confirmation. A commit waits for any claim like a merge, with Cancel. A detached HEAD or no git identity is refused with nothing written.
+  - Not now keeps the offer with a single Commit. An offer saved in `state.json` (version 6) survives a restart; a second offer that shares a file reads which commit took it.
+  - A turn that changed files and made no offer gets the notice "Changed with no commit offer: … Ask for one, or commit them with git." Asking afterwards gets a late offer from the last claim's changes.
+  - A merge refused for uncommitted changes reads "Merge refused. Nothing was changed. …" and lists the open offers with Commit, the files in no offer, and "Everything is committed now. Merge again when you're ready." once they all went in.
+  - The conversation's prompt claims the checkout on its own and waits for the answer, offers one CommitOffer after a turn that changed files, and never commits itself.
+- **Live check:** §23 of the [live-session checklist][live], CM1–CM12. It runs after M10d, with §21, §22 and §24.
+- **Before you run it day to day:** M10c writes `state.json` as version 6, which M10a and M10b refuse. Back up the data folder as `Lokkit-before-m10c` first (dev-workflow, "State version 6"). Prompts are bundled at build time, so a changed `home.md` needs a new `npm start`.
+- **Still open:**
+  - What M10b left.
+  - Claim snapshots and last-claim changes live in memory: after a restart a late offer for an earlier claim is refused ([traps](engineering/traps.md)).
+  - A file the user edits by hand while a conversation holds the claim can be offered as that conversation's.
+  - An offer is saved before its card is posted; if the post fails (the session ended in between), the offer stays kept and shows in the merge refusal, with no card in the transcript.
 
 ## Deferred to verify
 
@@ -521,5 +539,6 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 [adr28]: engineering/decisions/ADR-0028-home-is-a-coordinator-conversation.md
 [adr29]: engineering/decisions/ADR-0029-home-shows-lokkit-written-rows-for-planners-and-builds.md
 [adr31]: engineering/decisions/ADR-0031-conversations-and-the-checkout-claim.md
+[adr32]: engineering/decisions/ADR-0032-a-conversation-offers-to-commit-its-own-edits.md
 [live]: checklists/live-sessions.md
 [m0]: ../spike/m0/CHECKLIST.md
