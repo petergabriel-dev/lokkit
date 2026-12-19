@@ -50,6 +50,7 @@ export const CHECKOUT_GRANTED = "The checkout is yours until this turn ends. Mak
 export const CHECKOUT_REFUSED = " Don't change files in this turn. Say that you're waiting and end your turn: Lokkit will message this conversation when the checkout is free.";
 export const CHECKOUT_DOCS = "Busy: Lokkit is setting up the docs in this checkout.";
 export const CHECKOUT_MERGE = "Busy: Lokkit is merging into this checkout.";
+export const CHECKOUT_COMMIT = "Busy: Lokkit is committing in this checkout.";
 export const WHAT_NOW_NOTICE = "Lokkit asked Home what's next.";
 /** M9c: start_plan's refusal in the turn Lokkit started. */
 export const WHAT_NOW_NO_PLAN = "This turn answers Lokkit's message, not the user's: a Plan starts only after the user says yes in their own message. Wait for it.";
@@ -546,12 +547,14 @@ export type MenuCommand =
 	| { type: "returned"; awayMs: number };
 
 /** A window's project state, sent on request and pushed after every change. `error` when it can't be read. */
-export type CheckoutWait = { build: string } | { docs: true };
+export type CheckoutWait = { build: string } | { docs: true } | { offer: string };
 export interface CheckoutView {
-	holder?: { thread: string; name: string } | { lokkit: "merge" | "docs" };
+	holder?: { thread: string; name: string } | { lokkit: "merge" | "docs" | "commit" };
 	waiting: string[];
 	merges: string[];
 	docs?: true;
+	/** M10c: commits (by offer id) waiting for the checkout. */
+	commits?: string[];
 }
 
 export interface ProjectStateView {

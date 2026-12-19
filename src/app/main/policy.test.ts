@@ -797,7 +797,9 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.deepEqual(sink.match(/\bsessions\.\w+\(/g), ["sessions.proposalContext(", "sessions.postProposal(", "sessions.planHandoff(", "sessions.liveSessions(", "sessions.claim("]);
 	assert.ok(sink.includes("handoff: (id, choice) => sessions.planHandoff(undefined, id, choice),"));
 	assert.ok(sink.includes("live: (project) => sessions.liveSessions(project),"));
-	assert.ok(sink.includes("claim: (id) => sessions.claim(id),"));
+	// M10c: a fresh claim also fingerprints the checkout through offers.ts, and the tool reaches nothing else of it: never a commit.
+	assert.ok(sink.includes("const result = sessions.claim(id);") && sink.includes("if (result.ok && result.fresh) await offered.claimed(result.fresh.project, id);"));
+	assert.deepEqual(sink.match(/\b(?:offers|offered)\.\w+\(/g), ["offered.claimed("]);
 	// main constructs none of the server's parts (M8a).
 	assert.doesNotMatch(main, /\bnew (?:Sessions|Store|Builds|Git|Channel|BuildActions)\(|callTool\(/);
 	assert.doesNotMatch(main, /import \{[^}]*\b(?:Sessions|Store|Builds|Git|Channel|BuildActions|callTool)\b[^}]*\} from/);

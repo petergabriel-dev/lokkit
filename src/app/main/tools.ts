@@ -64,8 +64,9 @@ export interface WorkSink {
 	live(project: string): LiveConversation[];
 }
 
+/** claim_checkout's sink (M10a). M10c: async, since a fresh claim waits for offers.ts to fingerprint the checkout. */
 export interface ClaimSink {
-	claim(sessionId: string): { ok: true; text: string } | { ok: false; error: string };
+	claim(sessionId: string): Promise<{ ok: true; text: string } | { ok: false; error: string }> | { ok: true; text: string } | { ok: false; error: string };
 }
 
 export interface ToolResult {
@@ -111,11 +112,11 @@ type Handler = (store: Store, session: ToolSession, args: unknown, builds?: Buil
 
 // One handler per tool in src/mcp/tools.ts; a test checks the two lists match.
 export const handlers: Readonly<Record<string, Handler>> = {
-	claim_checkout(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, checkout) {
+	async claim_checkout(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, checkout) {
 		parse(raw, []);
 		if (mode !== "home") return fail("claim_checkout is for conversations only.");
 		if (!checkout) return fail("The checkout claim is unavailable.");
-		const result = checkout.claim(id);
+		const result = await checkout.claim(id);
 		return result.ok ? { content: [{ type: "text", text: result.text }] } : fail(result.error);
 	},
 

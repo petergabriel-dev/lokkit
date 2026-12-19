@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { buildState } from "../renderer/labels.ts";
 import { BuildActions } from "./actions.ts";
+import { Offers } from "./offers.ts";
 import { Builds } from "./builds.ts";
 import { Channel } from "./channel.ts";
 import { Git } from "./git.ts";
@@ -173,11 +174,14 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// Lokkit's only way to run git.
 			const git = new Git(env);
 			const builds = new Builds({ store, git, env, root: worktrees.root, ...(worktrees.temps ? { temps: worktrees.temps } : {}), pathNote: note, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
+			// M10c (ADR-0032): made once Sessions exists; a claim's release reaches it through this binding.
+			let offers: Offers | undefined;
 			const sessions = new Sessions({
 				prompts: options.prompts,
 				env,
 				events: {
 					checkout: pushState,
+					released: (project, id) => void offers?.released(project, id),
 					event: (owner, id, event) => peer.emit("session:event", { owner, id, event }),
 					exit: (owner, id, exitCode) => peer.emit("session:exit", { owner, id, exitCode }),
 					thread: (_owner, project, thread) => {
@@ -227,6 +231,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// Builds: starting, merging and discarding go through `actions`, each behind the user's
 			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
 			const actions = new BuildActions({ store, builds, sessions, git, confirm });
+			offers = new Offers({ store, git, sessions });
+			const offered = offers;
 			const channel = new Channel<TokenSession>({
 				session: (token) => sessions.byToken(token),
 				// propose's sink (M8c): a running session's context and one checked card. Nothing else of Sessions.
@@ -240,7 +246,12 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					// get_work's sink (M9c): which of the project's sessions are running. A read only.
 					live: (project) => sessions.liveSessions(project),
 				}, {
-					claim: (id) => sessions.claim(id),
+					// M10c: a fresh claim waits for the checkout's fingerprint, so the agent can't edit before it.
+					claim: async (id) => {
+						const result = sessions.claim(id);
+						if (result.ok && result.fresh) await offered.claimed(result.fresh.project, id);
+						return result.ok ? { ok: true, text: result.text } : result;
+					},
 				}),
 			});
 			// Before any window: a session started without the channel would have tools that can't save.

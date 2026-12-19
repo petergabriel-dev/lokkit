@@ -892,6 +892,23 @@ test("M10a T8: claim_checkout grants or answers Busy through its one-method sink
 	assert.deepEqual(store.snapshot(project), before);
 });
 
+test("M10c T5: claim_checkout answers only once its sink's fresh claim has fingerprinted the checkout", async t => {
+	const { store, session } = setup(t);
+	const order: string[] = [];
+	const answered = callTool(store, session(A, "home"), "claim_checkout", {}, undefined, undefined, undefined, undefined, {
+		claim: async () => {
+			await new Promise(r => setTimeout(r, 20));
+			order.push("fingerprinted");
+			return { ok: true, text: "Granted" };
+		},
+	}).then(result => {
+		order.push("answered");
+		return result;
+	});
+	assert.deepEqual(await answered, { content: [{ type: "text", text: "Granted" }] });
+	assert.deepEqual(order, ["fingerprinted", "answered"]);
+});
+
 // --- M10a T9: get_work and read_conversation's thread cover only the calling conversation's workers -----
 
 const PA = "77777777-7777-4777-8777-777777777777";

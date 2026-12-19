@@ -102,6 +102,8 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	const loggedFirst: boolean[] = [];
 	// M9a: each session Lokkit opened for a window by itself: a planner from Home's handoff.
 	const opened: { owner: number; session: SessionInfo }[] = [];
+	// M10c: each claim's release, as "<project> <id>".
+	const released: string[] = [];
 	// M9b: each planner event, as "<owner> <project> <kind>".
 	const planner: string[] = [];
 	const plannerThrows = { on: false };
@@ -197,6 +199,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			},
 			buildInput: (_owner, _project, build) => inputs.push(build),
 			opened: (owner, session) => opened.push({ owner, session }),
+			released: (project, id) => released.push(`${project} ${id}`),
 			planner: (owner, project, kind) => {
 				if (plannerThrows.on) throw new Error("boom");
 				planner.push(`${owner} ${project} ${kind}`);
@@ -234,7 +237,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		assert.ok(found, `no launch of ${id}`);
 		return found;
 	};
-	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, opened, planner, plannerThrows };
+	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, opened, planner, plannerThrows, released };
 }
 
 /** A Build of this project with an empty folder where Lokkit would have made its worktree. */
@@ -1792,9 +1795,9 @@ async function checkoutFixture(t: Parameters<typeof setup>[0], count = 2) {
 
 test("M10a T7: one conversation holds the checkout; a second is refused by name, and the first's second claim in its turn is granted", async t => {
 	const { sessions, a, b, checkout, events, store, status } = await checkoutFixture(t);
-	assert.deepEqual(sessions.claim(a), { ok: true, text: CHECKOUT_GRANTED });
+	assert.deepEqual(sessions.claim(a), { ok: true, text: CHECKOUT_GRANTED, fresh: { project: PROJECT } });
 	status(a, "waiting");
-	assert.ok(sessions.claim(a).ok);
+	assert.deepEqual(sessions.claim(a), { ok: true, text: CHECKOUT_GRANTED });
 	sessions.renamed(PROJECT, a, "A\n\u0000" + "🌱".repeat(70));
 	const name = "A " + "🌱".repeat(57) + "…";
 	assert.deepEqual(sessions.claim(b), { ok: false, error: `Busy: ${name} is editing.` + CHECKOUT_REFUSED });
@@ -2023,4 +2026,36 @@ test("M10b T2: a Reply resumes a closed thread or a paused Build with the user's
 	// No message: the kick, as before.
 	assert.ok((await sessions.resumeBuild(1, PROJECT, build, "resume")).ok);
 	assert.deepEqual(last(build.thread).sent, [FIRST_MESSAGES.resume]);
+});
+
+test("M10c T5: claim says fresh only on a new grant; released fires once per claim, however the turn ends", async t => {
+	const { sessions, a, b, status, last, released, events, store } = await checkoutFixture(t);
+	const fresh = (id: string) => { const r = sessions.claim(id); return r.ok && r.fresh !== undefined; };
+	assert.equal(fresh(a), true);
+	assert.equal(sessions.holds(a), true);
+	assert.equal(sessions.holds(b), false);
+	assert.equal(fresh(a), false, "a second claim in the same turn isn't fresh");
+	status(a, "waiting");
+	assert.equal(fresh(a), false);
+	for (const end of ["idle", "stop", "error"] as const) {
+		status(a, "working");
+		if (end !== "idle") assert.equal(fresh(a), false, "still held from before");
+		if (end === "stop") sessions.stop(1, a);
+		status(a, end === "stop" ? "idle" : end);
+		sessions.checkout(PROJECT);
+		await Promise.resolve();
+		assert.equal(sessions.holds(a), false);
+		status(a, "working");
+		assert.equal(fresh(a), true, `a new turn's claim is fresh after ${end}`);
+	}
+	last(a).end();
+	await until(() => !sessions.live(a), "exit");
+	sessions.checkout(PROJECT);
+	await Promise.resolve();
+	assert.deepEqual(released, Array.from({ length: 4 }, () => `${PROJECT} ${a}`), "one release per claim");
+	// A notice reaches a current conversation, logged; an unknown one gets nothing.
+	sessions.notice(b, "Changed with no commit offer: a.txt. Ask for one, or commit them with git.");
+	assert.ok(events.get(b)?.some((e) => e.type === "notice" && e.text.startsWith("Changed with no commit offer")));
+	assert.ok(store.readConversation(PROJECT, b).some((e) => e.type === "notice" && e.text.startsWith("Changed with no commit offer")));
+	assert.doesNotThrow(() => sessions.notice("00000000-0000-4000-8000-000000000000", "nobody"));
 });

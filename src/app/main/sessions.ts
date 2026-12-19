@@ -12,7 +12,7 @@ import { startClaude, type DriverSession } from "./claude.ts";
 import { startCodex } from "./codex.ts";
 import { buildHandoff } from "./handoff.ts";
 import {
-	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_MERGE, CHECKOUT_DOCS, type CheckoutWait, type CheckoutView,
+	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, type CheckoutWait, type CheckoutView,
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
 	type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget,
@@ -76,6 +76,8 @@ export interface BuildTarget {
 
 export interface SessionEvents {
 	checkout?(project: string): void;
+	/** M10c (ADR-0032): a conversation's claim ended, however its turn ended. Once per claim; offers.ts diffs the checkout. */
+	released?(project: string, id: string): void;
 	/** A chat event from the session's agent, already checked by policy.ts's chatEvent (invariant 10). */
 	event(owner: number, id: string, event: ChatEvent): void;
 	/** The session's agent process ended on its own or was closed; its exit code when it had one. */
@@ -222,12 +224,16 @@ interface Session {
 type Release = () => void;
 interface Checkout {
 	holder?: Session;
-	action?: { kind: "merge" | "docs" };
+	action?: { kind: "merge" | "docs" | "commit" };
 	waiting: Set<Session>;
 	told?: Session;
-	/** M10a: a merge (by Build id) or docs setup ("docs") waiting for the checkout, with the window that asked. */
+	/** M10a: a merge (by Build id), docs setup ("docs") or, since M10c, a commit (by offer id) waiting for the checkout, with the window that asked. */
 	actions: Map<string, { owner: number; resolve: (release: Release | undefined) => void }>;
 }
+
+// M10c: a commit's wait is keyed by its offer id; a merge's by its Build id; docs setup by "docs".
+const OFFER_KEY = /^o-[0-9a-f]{12}$/;
+const waitKey = (what: CheckoutWait): string => "build" in what ? what.build : "offer" in what ? what.offer : "docs";
 
 function checkoutName(s: Session): string {
 	const name = s.title?.replace(/[\p{Cc}\s]+/gu, " ").trim() || `${CLI_NAMES[s.cli]} · ${s.createdAt.slice(0, 10)}`;
@@ -656,8 +662,11 @@ export class Sessions {
 		const gone = (s: Session) => !this.#current(s) || !s.driver || s.driver.exitCode !== null || s.ended || s.status === "ended";
 		let changed = false;
 		if (lock.holder && !this.#inTurn(lock.holder)) {
+			const released = lock.holder;
 			lock.holder = undefined;
 			changed = true;
+			// M10c: after this call, so the next claim or Lokkit's own action can't wait on offers.ts.
+			queueMicrotask(() => this.#options.events.released?.(project, released.id));
 		}
 		for (const s of lock.waiting) if (gone(s)) {
 			lock.waiting.delete(s);
@@ -691,7 +700,7 @@ export class Sessions {
 	}
 
 	#take(project: string, lock: Checkout, key: string): () => void {
-		const action = { kind: key === "docs" ? "docs" as const : "merge" as const };
+		const action = { kind: key === "docs" ? "docs" as const : OFFER_KEY.test(key) ? "commit" as const : "merge" as const };
 		lock.action = action;
 		this.#changed(project);
 		return () => {
@@ -708,7 +717,7 @@ export class Sessions {
 	 * canceled: by the window, by its window closing, or because the same wait is already queued.
 	 */
 	waitForCheckout(project: string, what: CheckoutWait, owner: number): Promise<Release | undefined> {
-		const key = "build" in what ? what.build : "docs";
+		const key = waitKey(what);
 		const lock = this.#lock(project);
 		if (lock.actions.has(key)) return Promise.resolve(undefined);
 		return new Promise(resolve => {
@@ -719,7 +728,7 @@ export class Sessions {
 	}
 
 	cancelWait(project: string, what: CheckoutWait): boolean {
-		const key = "build" in what ? what.build : "docs";
+		const key = waitKey(what);
 		const lock = this.#locks.get(project);
 		const wait = lock?.actions.get(key);
 		if (!lock || !wait) return false;
@@ -732,12 +741,14 @@ export class Sessions {
 	checkout(project: string): CheckoutView {
 		this.#advance(project);
 		const lock = this.#locks.get(project);
+		const commits = [...(lock?.actions.keys() ?? [])].filter(k => OFFER_KEY.test(k));
 		const s = lock?.holder;
 		return {
 			...(s ? { holder: { thread: s.id, name: checkoutName(s) } } : lock?.action ? { holder: { lokkit: lock.action.kind } } : {}),
 			waiting: Array.from(lock?.waiting ?? [], w => w.id),
-			merges: [...(lock?.actions.keys() ?? [])].filter(k => k !== "docs"),
+			merges: [...(lock?.actions.keys() ?? [])].filter(k => k !== "docs" && !OFFER_KEY.test(k)),
 			...(lock?.actions.has("docs") ? { docs: true as const } : {}),
+			...(commits.length ? { commits } : {}),
 		};
 	}
 
@@ -748,7 +759,11 @@ export class Sessions {
 		if (this.#locks.get(project)?.holder === s) this.#changed(project);
 	}
 
-	claim(id: string): { ok: true; text: string } | { ok: false; error: string } {
+	/**
+	 * M10a: grants the checkout to a conversation in its turn, or refuses it as busy. M10c: `fresh` names
+	 * the project when this call took a free checkout, so offers.ts records it before the tool answers.
+	 */
+	claim(id: string): { ok: true; text: string; fresh?: { project: string } } | { ok: false; error: string } {
 		const s = this.#sessions.get(id);
 		if (!s || s.mode !== "home" || !this.#inTurn(s)) return { ok: false, error: "Only a running conversation can claim the checkout during its turn." };
 		const project = s.project;
@@ -759,10 +774,11 @@ export class Sessions {
 			lock.holder = s;
 			lock.waiting.delete(s);
 			if (lock.told === s) lock.told = undefined;
-			if (!holder) this.#changed(project);
-			return { ok: true, text: CHECKOUT_GRANTED };
+			if (holder) return { ok: true, text: CHECKOUT_GRANTED };
+			this.#changed(project);
+			return { ok: true, text: CHECKOUT_GRANTED, fresh: { project } };
 		}
-		const busy = holder ? `Busy: ${checkoutName(holder)} is editing.` : lock.action?.kind === "docs" ? CHECKOUT_DOCS : CHECKOUT_MERGE;
+		const busy = holder ? `Busy: ${checkoutName(holder)} is editing.` : lock.action?.kind === "docs" ? CHECKOUT_DOCS : lock.action?.kind === "commit" ? CHECKOUT_COMMIT : CHECKOUT_MERGE;
 		if (!lock.waiting.has(s)) {
 			lock.waiting.add(s);
 			const waiting = `${checkoutName(s)} is waiting for the checkout.`;
@@ -773,6 +789,20 @@ export class Sessions {
 			this.#changed(project);
 		}
 		return { ok: false, error: busy + CHECKOUT_REFUSED };
+	}
+
+	/** M10c: whether this conversation holds the checkout claim now, in its turn. */
+	holds(id: string): boolean {
+		const s = this.#sessions.get(id);
+		if (!s || !this.#inTurn(s)) return false;
+		return this.#locks.get(s.project)?.holder === s;
+	}
+
+	/** M10c: Lokkit's info notice in a current conversation, logged and shown; nothing for an ended one. */
+	notice(id: string, text: string): void {
+		const s = this.#sessions.get(id);
+		if (!s || !this.#current(s)) return;
+		this.#deliver(s, { type: "notice", id: `offer-${randomUUID()}`, level: "info", text });
 	}
 
 	/** Why a model and effort aren't in the agent's saved list (store.models), or undefined when they are. */
