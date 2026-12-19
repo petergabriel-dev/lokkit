@@ -2763,3 +2763,43 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 | CV3 | Start a planner from each of two conversations. Ask each conversation what's running. | Each conversation shows only its own planner's row, and `get_work` returns only its own. In the list each planner sits under its own conversation. | |
 | CV7 | Type "plan this with Codex" in a conversation. | A Codex planner starts at once, with no card or question. The conversation reads "Planning started with Codex · <model>. It shows as a row here.", and the planner's row shows in that conversation only. | |
 | CV8 | With two conversations, go away past the away time while a worker asks. Return to one of them. | The rows gather under "What now?" in the conversation you land on, and Lokkit's message goes only to that one. | |
+
+## 22. M10b: The window
+
+- **Purpose:** to check live what M10b's tests check with pure functions, static renders and source assertions. Covered: the Conversations list with needs-you counts; worker rows with Reply; the "needs you ↓" marker; the WorkerModal with its tabs, header actions and others bubble; Plans and notes as a read-only library that hides below 1,200 px; sign-in with a switch; and the two worker colours.
+- **When:** after M10d, with §21, §23 and §24, by your decision of 2026-12-19. Not run yet.
+- **Written:** 2026-12-20, M10b task 15. WN1–WN12 come from the [workflow redesign](../research/workflow-redesign/README.md); WN13–WN15 were added by the M10b plan.
+- **Rules:** §14's, unchanged. Record no account, organisation, token or key in a Result. No headless agent run stands in for a row. Record a failed row with its finding.
+- **Viewports:** the design README's 900×600, 1200×800, 1280×800 and 1680×1050, in light and dark.
+- **Apps:** the dev build (`npm start` on `m10b-window`), run from Terminal.app.
+- **Known before running:** WN11's "Switch to Claude Code" is wired only in the bare composer. In a started conversation main refuses to switch a session that isn't running (M10b task 13's note).
+
+### 22.1 The list, rows and Reply
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| WN1 | Have workers ask in two conversations. | The list is ordered by last activity. Each count is the rows that need you, and no row moves when a worker asks. | |
+| WN2 | Reply to a planner from its row. | The box names the planner and the answer reaches the planner's session. The conversation's agent gets nothing, and the row reads "answered". | |
+| WN3 | Scroll up while a worker starts asking. | The view stays put and "needs you ↓" appears; choosing it scrolls to the row. | |
+| WN12 | Look at every kind of row in both themes. | Planners are violet, Builds green and conversations uncoloured, and every state is also in words. | |
+| WN13 | Select an ended conversation that started a planner and a Build that are still running. | Its header, then its saved transcript read-only with the workers' live rows in it, then "This conversation has ended." with Resume. | |
+| WN14 | Close a planner, then Reply to its row. Pause a Build and Reply to it. Then Reply to a worker whose agent can't start. | The planner resumes with your text as its first message, and the Build with your text in place of "Continue the Build". Each row reads "answered". On failure the box keeps your text and shows the reason. | |
+
+### 22.2 The WorkerModal
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| WN4 | Open a planner's row, then press Esc. | A modal opens with Chat, Plan and Notes. Esc returns to the conversation where it was. | |
+| WN5 | Choose Open review on a ready Build, then Merge. | The modal opens on Review. Merge's confirmation is the only dialog above it. | |
+| WN6 | In a modal, choose "N others need you". | A bubble lists them; choosing one switches no worker. | |
+| WN7 | Approve one Build from its row's card and another from its Plan tab. | The same native confirmation both times. Plans and notes has no Approve. | |
+| WN10 | Have a Build propose a plan change. | Its row shows the revision. Approve revision… lists kept, added and removed tasks in words. | |
+| WN15 | With the modal open, press F6 and ⇧F6. Close it, hide Plans and notes, and press ⇧F6. | Nothing happens while the modal is open; focus stays in it. After closing, ⇧F6 shows Plans and notes, then focuses it. | |
+
+### 22.3 Plans and notes, and sign-in
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| WN8 | Clear a draft in its Plan tab, show the cleared list, open the plan and Restore it. | It leaves the library, shows read-only under "Show cleared", and comes back on Restore. | |
+| WN9 | Hide and show Plans and notes with the button and the View menu. Narrow the window below 1,200 px and open it, then try 900 × 600. | It hides by itself below 1,200 px and opens over the conversation. At 900 × 600 the conversation keeps about 610 px. | |
+| WN11 | Sign Codex out, then write to a Codex conversation. | The conversation shows Sign in… and Switch to Claude Code. | |

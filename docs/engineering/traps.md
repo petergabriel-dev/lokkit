@@ -824,6 +824,18 @@
 - **What to do:** send `cli` only when the user changed the Agent select, or when there's no request or planner agent to fall back on (`approveChoice` in `PlansPane.tsx`).
 - **Source:** `src/app/renderer/PlansPane.tsx`; `App.test.ts` ("M9b T6: approveChoice: a new agent resets the model to its default; the click sends the agent only once picked"); `actions.test.ts` ("M9b T2: without an agent, a request_build for another agent while the dialog is open is refused as changed").
 
+### Since M10b a replied or paused worker doesn't move, and rows wait for the conversation's turn
+
+- **What goes wrong:** M9b moved a row on any new attention, replied and paused included. In M10b only what needs the user moves a row (`needsYou`). While the conversation's own turn runs, a new row waits and a needing row is held in place (`placeWork`'s `busy`), so a row can appear late or stay above where it "should" be until the turn ends. Reading that as a bug, or passing `busy` false to make rows show at once, puts rows into the middle of the agent's reply.
+- **What to do:** keep `busy = host?.status === "working"`. The "needs you ↓" marker and the list's count tell the user meanwhile. A test that expects a replied or paused row to move is out of date.
+- **Source:** `src/app/renderer/work.ts` (`needsYou`, `placeWork`), `App.tsx`; `work.test.ts` ("M10b T4: during the conversation's turn a new row waits and a row that turns to need the user is held in place; both go after the turn's last row when it ends").
+
+### F6 and ⇧F6 do nothing while the WorkerModal is open
+
+- **What goes wrong:** the modal traps focus (native `showModal`). An F6 that moved focus to the list behind it would land on an inert element, and ⇧F6 would open Plans and notes under the modal.
+- **What to do:** keep the early returns on `current.current.modal` in the `focus-threads` and `focus-plans` commands. Focus goes back to the opener on Esc or Close.
+- **Source:** `src/app/renderer/App.tsx`, `WorkerModal.tsx`; `App.test.ts` ("M10b T11: F6 and ⇧F6 do nothing while the WorkerModal is open").
+
 ### Hooks in `App` go above its early return
 
 - **What goes wrong:** `App` returns `OpenProject` early when no project is open. A hook placed below that return runs on some renders and not others, and React fails.

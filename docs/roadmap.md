@@ -353,7 +353,8 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 ### M10 — Conversations and Clear Glass
 
 - **Goal:** several conversations, each coordinating its own planners and Builds, replace Home, Discuss and Code. Workers open in a modal, a conversation offers to commit its own edits, and Clear Glass replaces Signal. Approve Build, Merge and accepting a commit stay the user's clicks.
-- **Decided by you on 2026-12-19:** four plans, in order, each planned in the pinned copy after the previous one merges. M10a: conversations. M10b: the window. M10c: commits. M10d: Clear Glass. Design and handoff: [workflow redesign](research/workflow-redesign/README.md). Invariants 1, 2, 4 and 5 reworded with the M10a plan ([ADR-0031][adr31]).
+- **Decided by you on 2026-12-19:** four plans, in order, each planned after the previous one merges. M10a: conversations. M10b: the window. M10c: commits. M10d: Clear Glass. Design and handoff: [workflow redesign](research/workflow-redesign/README.md). Invariants 1, 2, 4 and 5 reworded with the M10a plan ([ADR-0031][adr31]).
+- **Decided by you on 2026-12-19, for M10b on:** M10b was planned and built in Claude Code with Pi, not in the pinned copy. The live checks §21–§24 run once, after M10d.
 
 #### M10a — Conversations
 
@@ -371,6 +372,22 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - What M9c left.
   - On 2026-12-19, after you approved a plan change, the Codex Build `b-85ff724f587c` was sent "Continue the Build" twice and never answered; it stopped at task 7 of 18. The cause is not known.
   - A conversation's uncommitted edits to tracked files still refuse a Build's merge until you commit or stash them; M10c brings commits.
+
+#### M10b — The window
+
+- **State: built on branch `m10b-window`, 2026-12-20, not merged and not pushed.** 15 tasks of plan `m10b-window`, built in Claude Code with Pi's Build lease. `npm test` 658/658, typecheck and `lokkit docs check` clean. No app run by the agent: every frontend task is unverified in the app.
+- **Built:**
+  - The Conversations list holds conversations only, newest activity first, each with a needs-you count chip. Workers are rows in their conversation.
+  - Worker rows have Open and Reply. Reply goes to the worker's own session, or resumes a closed planner or paused Build with the text as its first message. A row reads "answered" once answered. Rows move only for what needs you and wait while the conversation's turn runs. "needs you ↓" shows when one is out of view.
+  - The WorkerModal: a planner's Chat, Plan and Notes; a Build's Chat, Plan & tasks and Review, with Stop, Resume and Discard. "N others need you" is info only. A worker that isn't running shows its saved log through the read-only `thread:log`. F6 and ⇧F6 do nothing while it is open.
+  - An ended conversation shows its saved transcript with its workers' live rows, and Resume.
+  - Plans and notes is a read-only library, hidden below 1,200 px unless shown, and laid over the conversation there. The header toggle and View → Show or Hide Plans and Notes (⌥⌘2) switch it. Approve Build moved to the row's card and the modal's Plan tab.
+  - Signed out reads "Not signed in to <agent>." with Switch to <other agent> when that agent is signed in.
+  - The Discuss, Code and Home colours are retired: planners are violet, Builds green, and conversations have no colour ([ADR-0029][adr29], amended 2026-12-20).
+- **Live check:** §22 of the [live-session checklist][live], WN1–WN15. It runs after M10d, with §21, §23 and §24.
+- **Still open:**
+  - "Switch to <other agent>" works only in the bare composer. In a started, signed-out conversation it isn't offered, because main refuses to switch a session that isn't running.
+  - An ended conversation with no saved log places no rows.
 
 ## Deferred to verify
 
