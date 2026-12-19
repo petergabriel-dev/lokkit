@@ -22,7 +22,7 @@ import { chatEvent, EFFORT, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOW
  * model choices; version 3 had no Home threads and no defaults (M9a). Each is read as version 4
  * and written back as 4. An app before M9a refuses version 4 whole, so it never drops what it can't read.
  */
-export const STATE_VERSION = 4;
+export const STATE_VERSION = 5;
 /** models.json's version. */
 const MODELS_VERSION = 1;
 /** A conversation's log stops growing here (Section 1 of the M8b plan). */
@@ -76,6 +76,7 @@ export interface PlanRecord {
 }
 
 export interface ThreadRecord {
+	startedBy?: string;
 	id: string;
 	cli: Cli;
 	mode: "discuss" | "plan" | "build" | "code" | "home";
@@ -732,7 +733,16 @@ export class Store {
 		// The agent's own fields come whole from the record, which Sessions always sends complete: a switch
 		// to the other agent (M8b) leaves none of the old agent's session id, model or effort behind.
 		const merged = index === -1 ? record : { ...withoutAgentFields(state.threads[index]!), ...record };
-		if (index === -1) state.threads.push(merged);
+		if (before?.title) merged.title = before.title;
+		if (before?.startedBy) merged.startedBy = before.startedBy;
+		if (merged.startedBy !== undefined && (merged.mode !== "plan" || !state.threads.some(t => t.mode === "home" && t.id === merged.startedBy))) {
+			throw new StoreError("Invalid planner conversation.");
+		}
+		if (before?.mode === "home" && merged.mode !== "home" && state.threads.some(t => t.startedBy === before.id)) throw new StoreError("A planner needs its conversation.");
+		if (index === -1) {
+			if (merged.mode === "home" && !state.threads.some(t => t.mode === "home")) adoptOpenWork(state, merged.id);
+			state.threads.push(merged);
+		}
 		else state.threads[index] = merged;
 		this.#write(project, state);
 		return merged;
@@ -1027,11 +1037,11 @@ function parseState(text: string): ProjectState {
 	const data = JSON.parse(text) as (Omit<Partial<ProjectState>, "version"> & { version?: unknown }) | null;
 	// Version 1 (M3) had no Builds and no setup command, and carries neither.
 	const old = data?.version === 1 && data.builds === undefined && data.setupCommand === undefined && data.mcpAllowlist === undefined;
-	if (!data || !(old || data.version === 2 || data.version === 3 || data.version === STATE_VERSION) || !Array.isArray(data.threads) || !Array.isArray(data.plans) || !Array.isArray(data.notes)) {
+	if (!data || !(old || data.version === 2 || data.version === 3 || data.version === 4 || data.version === STATE_VERSION) || !Array.isArray(data.threads) || !Array.isArray(data.plans) || !Array.isArray(data.notes)) {
 		throw new Error("unknown state.json");
 	}
 	// Home threads and defaults came with version 4 (M9a): an older file holding them isn't one Lokkit wrote.
-	if (data.version !== STATE_VERSION && (data.defaults !== undefined || data.threads.some((t) => isObject(t) && t.mode === "home"))) throw new Error("unknown state.json");
+	if (data.version !== 4 && data.version !== STATE_VERSION && (data.defaults !== undefined || data.threads.some((t) => isObject(t) && t.mode === "home"))) throw new Error("unknown state.json");
 	const builds = old ? [] : data.builds;
 	if (!Array.isArray(builds) || !data.threads.every(isThread) || !data.plans.every(isPlan) || !data.notes.every(isNote) || !builds.every(isBuild)
 		|| !optional(data.setupCommand, isSetupCommand) || !optional(data.mcpAllowlist, isMcpAllowlist) || !optional(data.defaults, isDefaults)) throw new Error("bad record in state.json");
@@ -1040,7 +1050,29 @@ function parseState(text: string): ProjectState {
 	if (ids.size !== builds.length || !data.threads.every((t) => t.mode !== "build" || builds.some((b) => b.id === t.build && b.thread === t.id))) {
 		throw new Error("bad Build in state.json");
 	}
-	return { ...data, version: STATE_VERSION, builds } as ProjectState;
+	const state = { ...data, version: STATE_VERSION, builds } as ProjectState;
+	const homes = state.threads.filter(t => t.mode === "home");
+	const owners = new Set(homes.map(t => t.id));
+	for (const t of state.threads) {
+		if (t.startedBy !== undefined && (data.version !== STATE_VERSION || t.mode !== "plan" || !owners.has(t.startedBy))) throw new Error("bad planner owner in state.json");
+	}
+	if (data.version !== STATE_VERSION && homes.length) {
+		adoptOpenWork(state, homes.reduce((a, b) => a.lastActiveAt >= b.lastActiveAt ? a : b).id);
+	}
+	return state;
+}
+
+function adoptOpenWork(state: ProjectState, owner: string): void {
+	const active = new Set(state.builds.filter(b => b.status === "active").map(b => b.plan));
+	const planners = new Set(state.plans.filter(p => active.has(p.id) || (p.status === "draft" && p.buildRequest)).map(p => p.thread));
+	for (const t of state.threads) {
+		if (t.mode === "plan" && planners.has(t.id)) t.startedBy ??= owner;
+	}
+}
+
+export function conversationOf(state: ProjectState, planId: string): string | undefined {
+	const thread = state.plans.find(p => p.id === planId)?.thread;
+	return state.threads.find(t => t.id === thread)?.startedBy;
 }
 
 type Fields = Record<string, unknown>;
@@ -1135,7 +1167,9 @@ export function buildViews(state: ProjectState): BuildView[] {
 	return state.builds.map((build) => {
 		const total = state.plans.find((p) => p.id === build.plan)?.taskCount ?? 0;
 		const done = build.ticks.length;
+		const conversation = conversationOf(state, build.plan);
 		return {
+			...(conversation ? { conversation } : {}),
 			id: build.id, plan: build.plan, thread: build.thread, cli: build.cli, status: build.status, baseBranch: build.baseBranch, branch: build.branch,
 			done, total, ticks: build.ticks.map(({ task, commit }) => ({ task, commit })), ready: build.status === "active" && done >= total && !build.pendingChange && !build.planChange,
 			...(build.needsUser ? { needsUser: build.needsUser } : {}), ...(build.pendingChange ? { pendingChange: build.pendingChange } : {}),

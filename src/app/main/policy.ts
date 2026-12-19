@@ -590,7 +590,7 @@ export type MenuCommand =
 export interface ProjectStateView {
 	/** `logged`: no agent session id, but a conversation log, so the thread resumes from it (M8b). */
 	threads: (ThreadRecord & { logged?: true })[];
-	plans: PlanRecord[];
+	plans: (PlanRecord & { conversation?: string })[];
 	notes: NoteRecord[];
 	builds: BuildView[];
 	/** Each agent's last reported model list (M8b), for the selects beside Approve Build. Agent-written: plain text. */
@@ -617,6 +617,7 @@ export function buildCap(builds: readonly { status: string }[], starting = 0): s
 
 /** What a window sees of a Build. Its worktree path and git directory stay in the main process. */
 export interface BuildView {
+	conversation?: string;
 	id: string;
 	plan: string;
 	thread: string;

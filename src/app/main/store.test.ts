@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { AWAY_MINUTES } from "../renderer/labels.ts";
-import { buildViews, DEFAULT_ROLES, MAX_CONVERSATION_BYTES, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_PLAN_CHANGE_PROPOSAL, MAX_SETUP_COMMAND, PLAN_CHANGE_WAITING, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
+import { buildViews, conversationOf, DEFAULT_ROLES, MAX_CONVERSATION_BYTES, MAX_CHANGE_NOTE, MAX_NEEDS_USER, MAX_NOTE_CHARS, MAX_NOTES_PER_CALL, MAX_PLAN_CHANGE_PROPOSAL, MAX_SETUP_COMMAND, PLAN_CHANGE_WAITING, projectKey, Store, StoreError, type ThreadRecord } from "./store.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -29,7 +29,7 @@ const thread = (id: string, extra: Partial<ThreadRecord> = {}): ThreadRecord =>
 
 test("a project with no saved state reads as empty and creates nothing", (t) => {
 	const { root, project, store } = setup(t);
-	assert.deepEqual(store.snapshot(project), { version: 4, threads: [], plans: [], notes: [], builds: [] });
+	assert.deepEqual(store.snapshot(project), { version: 5, threads: [], plans: [], notes: [], builds: [] });
 	assert.equal(existsSync(root), false);
 });
 
@@ -212,7 +212,7 @@ test("a corrupt or unknown state.json is never overwritten", (t) => {
 	const { project, store, dir } = setup(t);
 	store.savePlan(project, A, plan());
 	const path = join(dir, "state.json");
-	for (const bad of ["{not json", JSON.stringify({ version: 5, threads: [], plans: [], notes: [], builds: [] }), JSON.stringify({ version: 2, threads: [], plans: [], notes: [] })]) {
+	for (const bad of ["{not json", JSON.stringify({ version: 6, threads: [], plans: [], notes: [], builds: [] }), JSON.stringify({ version: 2, threads: [], plans: [], notes: [] })]) {
 		writeFileSync(path, bad);
 		assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/);
 		assert.throws(() => store.savePlan(project, A, plan("new")), StoreError);
@@ -328,14 +328,14 @@ test("version 1 → 4 round trip without loss", (t) => {
 	const v1 = `${JSON.stringify({ version: 1, threads, plans, notes })}\n`;
 	writeFileSync(path, v1);
 
-	assert.deepEqual(store.snapshot(project), { version: 4, threads, plans, notes, builds: [] });
+	assert.deepEqual(store.snapshot(project), { version: 5, threads, plans, notes, builds: [] });
 	assert.equal(store.getPlan(project, saved.id).text, plan());
 	assert.equal(readFileSync(path, "utf8"), v1, "reading rewrites nothing");
 
 	// The next write saves version 4, with every old record as it was.
 	store.addNotes(project, A, [{ type: "lesson", text: "added under version 4" }]);
 	const written = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(written.version, 4);
+	assert.equal(written.version, 5);
 	assert.deepEqual(written.builds, []);
 	assert.deepEqual(written.threads, threads);
 	assert.deepEqual(written.plans, plans);
@@ -904,11 +904,11 @@ test("version 2 → 4: a version 2 file reads as 4, keeps every record, and the 
 	const v2 = `${JSON.stringify({ ...now, version: 2 })}\n`;
 	writeFileSync(path, v2);
 
-	assert.deepEqual(store.snapshot(project), { ...now, version: 4 });
+	assert.deepEqual(store.snapshot(project), { ...now, version: 5 });
 	assert.equal(readFileSync(path, "utf8"), v2, "reading rewrites nothing");
 	store.upsertThread(project, thread(B, { mode: "code", cli: "codex", model: "gpt-6.2-sol", effort: "medium" }));
 	const written = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(written.version, 4);
+	assert.equal(written.version, 5);
 	assert.deepEqual(written.threads[0], now.threads[0]);
 	assert.deepEqual(written.threads[1], thread(B, { mode: "code", cli: "codex", model: "gpt-6.2-sol", effort: "medium" }));
 
@@ -1096,7 +1096,7 @@ test("M9a T3: version 3 → 4 without loss; Home threads and defaults come only 
 	store.addNotes(project, A, [{ type: "decision", text: "kept" }]);
 	const path = join(dir, "state.json");
 	const now = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(now.version, 4);
+	assert.equal(now.version, 5);
 	const v3 = `${JSON.stringify({ ...now, version: 3 })}\n`;
 	writeFileSync(path, v3);
 	assert.deepEqual(store.snapshot(project), now);
@@ -1104,7 +1104,7 @@ test("M9a T3: version 3 → 4 without loss; Home threads and defaults come only 
 	// The next write saves version 4, with a Home thread beside the old records.
 	store.upsertThread(project, thread(B, { mode: "home", cli: "codex" }));
 	const written = JSON.parse(readFileSync(path, "utf8"));
-	assert.equal(written.version, 4);
+	assert.equal(written.version, 5);
 	assert.deepEqual(written.threads, [now.threads[0], thread(B, { mode: "home", cli: "codex" })]);
 	assert.deepEqual(written.notes, now.notes);
 	// An older file holding a Home thread or defaults isn't one Lokkit wrote: refused whole, never rewritten.
@@ -1232,7 +1232,7 @@ test("M9c T2: the away time saves a whole number from 1 to 240, removes 5 or a l
 	assert.deepEqual(store.setDefault(project, "home", { cli: "claude" }), { home: { cli: "claude" }, planner: { cli: "codex" }, awayMinutes: 30 });
 	store.setDefault(project, "home", undefined);
 	assert.deepEqual(store.setDefault(project, "planner", undefined), { awayMinutes: 30 });
-	assert.equal(JSON.parse(readFileSync(path, "utf8")).version, 4);
+	assert.equal(JSON.parse(readFileSync(path, "utf8")).version, 5);
 });
 
 test("M9c T2: the away time in the file is checked, and a version 4 file without it round-trips unchanged", (t) => {
@@ -1267,4 +1267,84 @@ test("M9c T2: the away time in the file is checked, and a version 4 file without
 	const old = JSON.stringify({ ...now, version: 3, defaults: { awayMinutes: 10 } });
 	writeFileSync(path, old);
 	assert.throws(() => store.snapshot(project), /isn't in a form Lokkit knows/);
+});
+
+test("M10a T3: versions 1 to 4 read as 5 without loss; startedBy comes only with version 5", t => {
+	const { store, project, dir } = setup(t);
+	store.upsertThread(project, thread(A, { mode: "plan" }));
+	const state = store.snapshot(project);
+	const path = join(dir, "state.json");
+	for (const version of [1, 2, 3, 4]) {
+		const old = { ...state, version, builds: version === 1 ? undefined : [] };
+		writeFileSync(path, JSON.stringify(old));
+		assert.deepEqual(store.snapshot(project), state);
+		writeFileSync(path, JSON.stringify({ ...old, threads: [{ ...thread(A, { mode: "plan" }), startedBy: B }] }));
+		assert.throws(() => store.snapshot(project));
+	}
+});
+
+test("M10a T3: the latest Home adopts open Builds, requested drafts and their planners, and nothing else", t => {
+	const { store, project, path } = built(t);
+	const requested = crypto.randomUUID();
+	const other = crypto.randomUUID();
+	const state = store.snapshot(project);
+	state.threads.push(thread(B, { mode: "home" }), thread(crypto.randomUUID(), { mode: "home", lastActiveAt: "2020" }),
+		thread(requested, { mode: "plan" }), thread(other, { mode: "plan" }));
+	state.plans.push({ ...state.plans[0]!, id: "p-000000000001", thread: requested, status: "draft", buildRequest: { cli: "claude", at: "now" } },
+		{ ...state.plans[0]!, id: "p-000000000002", thread: other, status: "draft" });
+	writeFileSync(path, JSON.stringify({ ...state, version: 4 }));
+	const next = store.snapshot(project);
+	assert.deepEqual(next.plans.map(p => conversationOf(next, p.id)), [B, B, undefined]);
+	assert.deepEqual(next.plans, state.plans);
+	assert.deepEqual(next.builds, state.builds);
+});
+
+test("M10a T3: a project's first conversation adopts its open work; a second adopts nothing", t => {
+	const { store, project } = built(t);
+	store.upsertThread(project, thread(B, { mode: "home" }));
+	store.upsertThread(project, thread(crypto.randomUUID(), { mode: "home" }));
+	assert.equal(buildViews(store.snapshot(project))[0]!.conversation, B);
+});
+
+test("M10a T3: startedBy is checked: a plan thread only, naming a home thread, and never changed once set", t => {
+	const { store, project, dir } = setup(t);
+	const planner = thread(A, { mode: "plan", startedBy: B });
+	assert.throws(() => store.upsertThread(project, planner));
+	store.upsertThread(project, thread(B, { mode: "home" }));
+	assert.throws(() => store.upsertThread(project, { ...planner, mode: "code" }));
+	store.upsertThread(project, { ...planner, title: "kept" });
+	const before = store.snapshot(project);
+	store.upsertThread(project, { ...planner, title: "changed", startedBy: A });
+	assert.deepEqual(store.snapshot(project), before);
+	for (const bad of [{ ...planner, startedBy: A }, { ...planner, mode: "code" }]) {
+		writeFileSync(join(dir, "state.json"), JSON.stringify({ ...before, threads: [before.threads[0], bad] }));
+		assert.throws(() => store.snapshot(project));
+	}
+});
+
+test("M10a T3: conversationOf follows a Build through its plan, a revision included", t => {
+	const { store, project, saved } = built(t);
+	store.upsertThread(project, thread(B, { mode: "home" }));
+	const state = store.snapshot(project);
+	const revision = { ...saved, id: "p-000000000003", basedOn: saved.id };
+	state.plans.push(revision);
+	state.builds[0]!.plan = revision.id;
+	assert.equal(conversationOf(state, revision.id), B);
+	assert.equal(buildViews(state)[0]!.conversation, B);
+});
+
+test("M10a T3: NFR a 500-thread version 4 file reads as 5 in under 50 ms", t => {
+	const { store, project, path, saved, build } = built(t);
+	const threads = Array.from({ length: 500 }, (_, i) => thread(crypto.randomUUID(), { mode: i ? "plan" : "home" }));
+	const plans = Array.from({ length: 200 }, (_, i) => ({ ...saved, id: "p-" + String(i).padStart(12, "0"), thread: threads[i+1]!.id }));
+	const builds = plans.slice(0, 50).map((p, i) => {
+		const id = "b-" + String(i).padStart(12, "0");
+		return { ...build, id, branch: "lokkit/" + id, plan: p.id, thread: crypto.randomUUID() };
+	});
+	writeFileSync(path, JSON.stringify({ version: 4, threads, plans, builds, notes: [] }));
+	const start = performance.now();
+	const next = store.snapshot(project);
+	const elapsed = performance.now() - start;
+	assert.equal(next.threads.filter(t => t.startedBy).length, 50);
+	assert.ok(elapsed < 50, String(elapsed));
 });
