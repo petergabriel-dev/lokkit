@@ -471,42 +471,42 @@ async function listFixture() {
 	return { state, tab, at };
 }
 
-test("M10a T13: the list shows conversations, live first then past, each followed by its own planners and Builds; nothing is pinned", async () => {
-	const { threadRows } = await import("./App.tsx");
+test("M10b T5: the list shows conversations only, live and past together, newest activity first; no worker rows", async () => {
+	const { threadRows } = await import("./rows.ts");
 	const { state, tab, at } = await listFixture();
-	const ids = (sessions: ReturnType<typeof tab>[]) => threadRows(sessions as never, state as never, new Map([["k-a", at(1)], ["k-new", at(2)]])).map((r) => `${r.child ? "  " : ""}${r.id}`);
-	// No sessions: past conversations newest first, each with its workers newest first.
-	assert.deepEqual(ids([]), ["conv-b", "  build-b", "  plan-b", "conv-a", "  build-a", "  plan-a"]);
-	// Live conversations first, in start order; a live planner (its startedBy from the session) stays under its conversation.
-	assert.deepEqual(ids([tab("k-a", "conv-a", "home", "idle"), tab("k-new", "conv-new", "home", "working"), tab("k-p", "plan-new", "plan", "idle", { startedBy: "conv-new" })]),
-		["k-a", "  build-a", "  plan-a", "k-new", "  k-p", "conv-b", "  build-b", "  plan-b"]);
-	// An ended live conversation keeps its place: nothing is pinned.
-	assert.deepEqual(ids([tab("k-a", "conv-a", "home", "exited"), tab("k-new", "conv-new", "home", "idle")]).filter((id) => !id.startsWith(" ")), ["k-a", "k-new", "conv-b"]);
-	// A worker's accessible name ends with its conversation's.
+	const ids = (sessions: ReturnType<typeof tab>[], started = new Map<string, string>()) => threadRows(sessions as never, state as never, started).map((r) => r.id);
+	// No sessions: past conversations, newest first; no planner, Build or old thread.
+	assert.deepEqual(ids([]), ["conv-b", "conv-a"]);
+	// A live conversation sorts by its own activity with the past ones; a new one by when it started; a live planner isn't listed.
+	assert.deepEqual(ids([tab("k-a", "conv-a", "home", "idle"), tab("k-new", "conv-new", "home", "working"), tab("k-p", "plan-new", "plan", "idle", { startedBy: "conv-new" })], new Map([["k-new", at(9)]])),
+		["k-new", "conv-b", "k-a"]);
 	const rows = threadRows([], state as never, new Map());
-	assert.deepEqual(rows.filter((r) => r.child).map((r) => r.of), ["Importer", "Importer", "Header work", "Header work"]);
-	assert.ok(rows.every((r) => r.mode === "home" ? !r.child : r.child));
+	assert.ok(rows.every((r) => r.mode === "home" && !r.child));
 });
 
-test("M10a T13: old Discuss, Code and unadopted Plan threads and their Builds aren't listed; an adopted Build is, under the first conversation", async () => {
-	const { threadRows } = await import("./App.tsx");
-	const { state } = await listFixture();
+test("M10b T5: each row carries its conversation's needs-you count; a worker asking changes the count, never the order", async () => {
+	const { threadRows } = await import("./rows.ts");
+	const { state, tab } = await listFixture();
+	const quiet = threadRows([tab("k-a", "conv-a", "home", "idle")] as never, state as never, new Map());
+	const asking = threadRows([tab("k-a", "conv-a", "home", "idle")] as never, state as never, new Map(), { "conv-a": 2, "conv-b": 1 });
+	assert.deepEqual(quiet.map((r) => r.id), asking.map((r) => r.id));
+	assert.deepEqual(asking.map((r) => [r.id, r.needs]), [["conv-b", 1], ["k-a", 2]]);
+	assert.deepEqual(quiet.map((r) => r.needs), [0, 0]);
+	// An ended conversation keeps its count.
+	assert.equal(threadRows([], state as never, new Map(), { "conv-a": 3 }).find((r) => r.id === "conv-a")!.needs, 3);
+	// The old Discuss, Code, unadopted Plan threads and their Builds stay out.
 	const listed = threadRows([], state as never, new Map()).map((r) => r.id);
-	for (const id of ["old-discuss", "old-code", "old-plan", "old-build"]) assert.ok(!listed.includes(id), id);
-	// The store adopts an old Build into the first conversation (state version 5): its view carries that conversation.
-	const adopted = { ...state, builds: state.builds.map((b) => (b.id === "b-old" ? { ...b, conversation: "conv-a" } : b)) };
-	const rows = threadRows([], adopted as never, new Map()).map((r) => r.id);
-	assert.deepEqual(rows.slice(rows.indexOf("conv-a")), ["conv-a", "old-build", "build-a", "plan-a"]);
+	for (const id of ["old-discuss", "old-code", "old-plan", "old-build", "plan-a", "build-a"]) assert.ok(!listed.includes(id), id);
 });
 
 test("M10a T13: a conversation that holds or waits for the checkout says so on its second line; + New conversation sits at the foot and the empty text names the first message", async () => {
-	const { threadRows } = await import("./App.tsx");
+	const { threadRows } = await import("./rows.ts");
 	const { render } = await import("./render.ts");
 	const { ThreadList, conversationLine } = await import("./ThreadList.tsx");
 	const { state, tab } = await listFixture();
 	const held = { ...state, checkout: { holder: { thread: "conv-a", name: "Header work" }, waiting: ["conv-b"], merges: [] } };
 	const rows = threadRows([tab("k-a", "conv-a", "home", "idle", { model: "gpt-6" }), tab("k-b", "conv-b", "home", "idle")] as never, held as never, new Map());
-	assert.deepEqual(rows.filter((r) => r.mode === "home").map((r) => [r.id, r.checkout, conversationLine(r)]), [["k-a", "holds", "Holds the checkout"], ["k-b", "waits", "Waiting for the checkout"]]);
+	assert.deepEqual(rows.filter((r) => r.mode === "home").map((r) => [r.id, r.checkout, conversationLine(r)]), [["k-b", "waits", "Waiting for the checkout"], ["k-a", "holds", "Holds the checkout"]]);
 	// Free: its agent and model; ended or past: "ended"; starting and failed as today.
 	const base = { id: "c", cli: "codex" as const, mode: "home" as const, lastActiveAt: "", planCount: 0, noteCount: 0, resumable: true };
 	assert.equal(conversationLine({ ...base, live: "idle", model: "gpt-6" }), "Codex · gpt-6");
@@ -520,8 +520,8 @@ test("M10a T13: a conversation that holds or waits for the checkout says so on i
 	assert.match(html, /^<nav class="threads" aria-label="Conversations"><h2 class="threads-title">Conversations<\/h2>/);
 	// A conversation: its name alone on line 1 (no mode chip), its checkout words on line 2.
 	assert.match(html, /<span class="thread-line"><span class="thread-label">Header work<\/span><\/span><span class="thread-sub"><span class="visually-hidden"> · <\/span><span class="thread-checkout">Holds the checkout<\/span><\/span>/);
-	// A worker: indented, keeps its chip, and its name ends "of <conversation>".
-	assert.match(html, /<li class="thread-item" data-mode="plan" data-past="true" data-child="true">[\s\S]*?<span class="mode-word">Plan<\/span>[\s\S]*?<span class="visually-hidden"> of Header work<\/span>/);
+	// M10b: no worker rows; workers are rows in their conversation.
+	assert.doesNotMatch(html, /data-child|data-mode="plan"|data-mode="build"/);
 	assert.ok(html.endsWith('<div class="threads-foot"><button type="button" class="button button-small threads-new">+ New conversation</button></div></nav>'));
 	const empty = render(ThreadList, { threads: [], onSelect: noop, onClose: noop, onRename: noop, onNew: noop });
 	assert.match(empty, /<p class="muted threads-empty">No conversations yet\. Your first message starts one\.<\/p>/);

@@ -12,6 +12,7 @@ import { checkoutWait, CLI_LABELS, conversationName, threadLabel } from "./label
 import { focusThreads, ThreadList, type ThreadRow } from "./ThreadList.tsx";
 import { gatherWork, NO_WORK, placeWork, returnAction, workAnnouncement, workItems, type WorkItem, type WorkPlacement } from "./work.ts";
 import { WorkRow } from "./Work.tsx";
+import { threadRows } from "./rows.ts";
 
 /** A Build's review in this window: open in place of its chat, with what was last loaded. */
 interface ReviewState {
@@ -58,72 +59,6 @@ function fromAgent(status: AgentStatus | undefined): SessionStatus | null {
 }
 
 const exitText = (exitCode: number | null) => (exitCode === null ? "Session ended." : `Session ended (exit ${exitCode})`);
-
-/**
- * M10a: the list is conversations: this window's live ones first, in the order they started, then the project's
- * past ones, newest first; nothing is pinned. Each is followed by its own workers, newest first: the planners it
- * started, and the Builds whose conversation it is. A thread with no conversation (an old Discuss, Code or
- * unadopted Plan thread, and its Build) isn't listed. A session and its saved thread share an id, so each shows once.
- */
-export function threadRows(sessions: SessionView[], state: ProjectStateView, started: Map<string, string>): ThreadRow[] {
-	const saved = new Map(state.threads.map((t) => [t.id, t]));
-	// One pass each over plans, notes and Builds, so a long list costs no per-row search (T13 NFR).
-	const plans = new Map<string, number>();
-	for (const p of state.plans) if (p.status !== "cleared") plans.set(p.thread, (plans.get(p.thread) ?? 0) + 1);
-	const notes = new Map<string, number>();
-	for (const n of state.notes) if (n.thread) notes.set(n.thread, (notes.get(n.thread) ?? 0) + 1);
-	const builds = new Map(state.builds.map((b) => [b.thread, b]));
-	const counts = (id: string | null) => ({ planCount: id ? plans.get(id) ?? 0 : 0, noteCount: id ? notes.get(id) ?? 0 : 0 });
-	// A thread with no agent session id resumes from its log (M8b).
-	const resumable = (t: ProjectStateView["threads"][number]) => (t.cli === "claude" ? t.claudeSessionId : t.codexThreadId) !== undefined || t.logged === true;
-	// A Build thread's row shows its Build's progress and state.
-	const build = (id: string | null) => {
-		const found = id ? builds.get(id) : undefined;
-		return found ? { build: found } : {};
-	};
-	const { holder, waiting = [] } = state.checkout ?? {};
-	const held = holder && "thread" in holder ? holder.thread : undefined;
-	const checkout = (id: string | null) => (id === null ? {} : id === held ? { checkout: "holds" as const } : waiting.includes(id) ? { checkout: "waits" as const } : {});
-	// Each row with its thread id and, for a worker, its conversation's.
-	type Entry = { row: ThreadRow; thread: string | null; owner?: string };
-	const ownerOf = (mode: Mode, thread: string | null, startedBy?: string) =>
-		mode === "plan" ? startedBy : mode === "build" && thread ? builds.get(thread)?.conversation : undefined;
-	const live = sessions.map((s): Entry => {
-		const thread = s.id ? saved.get(s.id) : undefined;
-		const model = s.model ?? thread?.model;
-		return {
-			thread: s.id, owner: ownerOf(s.mode, s.id, s.startedBy ?? thread?.startedBy),
-			row: {
-				id: s.key, cli: s.cli, mode: s.mode, title: thread?.title, live: s.status,
-				lastActiveAt: thread?.lastActiveAt ?? started.get(s.key) ?? new Date(0).toISOString(),
-				resumable: thread ? resumable(thread) : false,
-				...(model !== undefined ? { model } : {}), ...counts(s.id), ...build(s.id), ...(s.mode === "home" ? checkout(s.id) : {}),
-			},
-		};
-	});
-	const open = new Set(sessions.map((s) => s.id));
-	const past = state.threads.filter((t) => !open.has(t.id))
-		.sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))
-		.filter(t => t.mode !== "discuss" && t.mode !== "code")
-		.map((t): Entry => ({
-			thread: t.id, owner: ownerOf(t.mode as Mode, t.id, t.startedBy),
-			row: {
-				id: t.id, cli: t.cli, mode: t.mode as Mode, title: t.title, lastActiveAt: t.lastActiveAt, resumable: resumable(t),
-				...(t.model !== undefined ? { model: t.model } : {}), ...counts(t.id), ...build(t.id),
-			},
-		}));
-	const all = [...live, ...past];
-	const workers = new Map<string, ThreadRow[]>();
-	for (const entry of all) {
-		if (entry.row.mode === "home" || entry.owner === undefined) continue;
-		workers.set(entry.owner, [...(workers.get(entry.owner) ?? []), entry.row]);
-	}
-	return all.filter((e) => e.row.mode === "home").flatMap(({ row, thread }) => {
-		const own = (thread ? workers.get(thread) ?? [] : []).sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt));
-		const of = conversationName(row);
-		return [row, ...own.map((w) => ({ ...w, child: true, of }))];
-	});
-}
 
 /**
  * What's selected after the selected tab closes. A stopped Build stays selected, as its paused thread:

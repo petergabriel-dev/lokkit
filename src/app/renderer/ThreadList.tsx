@@ -24,6 +24,8 @@ export interface ThreadRow {
 	checkout?: "holds" | "waits";
 	/** M10a: the conversation's model id, on its second line. */
 	model?: string;
+	/** M10b: how many of the conversation's rows need the user; a count chip when above 0. */
+	needs?: number;
 }
 
 interface Props {
