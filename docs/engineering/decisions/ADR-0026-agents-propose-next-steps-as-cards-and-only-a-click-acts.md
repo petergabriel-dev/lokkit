@@ -8,7 +8,7 @@ readWhen: touching the propose tool, proposals.ts, the proposal chat event, Prop
 
 # ADR-0026: Agents propose next steps as cards, and only a click acts
 
-> 2026-12-19, approved by the user with the M10a plan ([ADR-0031](ADR-0031-conversations-and-the-checkout-claim.md)): Only PlanHandoff, SwitchAgent and SetModel remain. SwitchToPlan, SwitchToCode and NewThread are retired; old cards fall back to plain summaries. Evidence: added in task 5.
+> 2026-12-19, approved by the user with the M10a plan ([ADR-0031](ADR-0031-conversations-and-the-checkout-claim.md)): Only PlanHandoff, SwitchAgent and SetModel remain. SwitchToPlan, SwitchToCode and NewThread are retired; old cards fall back to plain summaries. Evidence: `proposals.test.ts` ("M10a T5: a conversation offers PlanHandoff, SwitchAgent and SetModel, a planner SwitchAgent and SetModel, a Build nothing; the three removed cards are refused") and `chat.test.ts` ("M10a T5: a logged card Lokkit no longer draws shows as its summary, with no button").
 
 ## Decision
 

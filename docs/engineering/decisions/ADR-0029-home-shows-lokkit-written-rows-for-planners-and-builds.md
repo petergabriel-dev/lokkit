@@ -8,7 +8,7 @@ readWhen: touching Home's work rows (work.ts, Work.tsx, the Transcript's work pr
 
 # ADR-0029: Home shows Lokkit-written rows for every planner and Build, from the window's own state
 
-> 2026-12-19, approved by the user with the M10a plan ([ADR-0031](ADR-0031-conversations-and-the-checkout-claim.md)): Rows show only the workers started by this conversation. Each conversation keeps its own placement across selections. Evidence: added in task 16.
+> 2026-12-19, approved by the user with the M10a plan ([ADR-0031](ADR-0031-conversations-and-the-checkout-claim.md)): Rows show only the workers started by this conversation. Each conversation keeps its own placement across selections. Evidence: `work.test.ts` ("M10a T16: workItems keeps only the conversation's own planners, Builds and Build requests"; "M10a T16: each conversation has its own placement: switching away and back moves no row"; "M10a T16: NFR under 5 ms for 10 planners of 2,000 rows and 3 Builds, for one conversation of two") and `App.test.ts` ("M10a T16: a return gathers and asks only the selected conversation, when it is running and idle"). Row 76's test now reads "M9b row 76, M10a T12: a closed conversation stays selected as its saved row; a Build stays selected; another tab hands over to its neighbour"; "M9b T8: Start Home lists open work…" was removed with Start Home, and the two "M9b T4" Switch to Plan tests with Discuss.
 
 ## Decision
 

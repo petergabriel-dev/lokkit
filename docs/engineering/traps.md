@@ -678,6 +678,8 @@
 
 ### Uncommitted Code edits block a Build's merge
 
+> Code mode was removed in M10a; see "A merge after a conversation's edit is refused for uncommitted changes until M10c".
+
 - **What goes wrong:** a Code session edits the project's checkout and Lokkit never commits them. A Build's merge refuses a checkout with uncommitted changes to tracked files, so it is refused until the user deals with them: "The project has uncommitted changes to tracked files, which a Code conversation may have made. Review them, commit or stash them, then merge." While a Code session is live, merge and docs setup are refused outright.
 - **What to do:** close the Code conversation, review its changes with git, commit or stash them, then merge.
 - **Source:** [ADR-0025](decisions/ADR-0025-code-mode-edits-the-users-checkout-without-a-build.md); `src/app/main/builds.ts` (merge), `src/app/main/actions.ts` (`CODE_LIVE_MERGE`, `CODE_LIVE_DOCS`).
@@ -742,17 +744,29 @@
 - **What to do:** move the pinned copy forward with M9a before using both on the same projects; `npm start` shares the packaged app's data folder ([dev-workflow](dev-workflow.md)).
 - **Source:** `STATE_VERSION` in `src/app/main/store.ts`; [ADR-0028](decisions/ADR-0028-home-is-a-coordinator-conversation.md).
 
-### Home counts as the checkout's writer
+### Every guard on the checkout goes through the claim
 
-- **What goes wrong:** Home edits the project's checkout like Code, so anything that guards the checkout against Code must also guard it against Home. A check written as "is Code live?" lets a Home edit the files under a merge or a second writer.
-- **What to do:** use `Sessions.checkoutBusy` (Code live, or Home starting, working or waiting) for actions on the checkout and `#writerRefusal` for starts, resumes and switches; take `holdCheckout` with no `await` after the last check and release it in `finally`. Merge and docs setup are refused with "Home is working in this project and may be changing its files. Wait for it to finish, then merge." (or "…then set up the docs.").
-- **Source:** [ADR-0028](decisions/ADR-0028-home-is-a-coordinator-conversation.md); `src/app/main/sessions.ts`, `src/app/main/actions.ts` (`HOME_BUSY_MERGE`, `HOME_BUSY_DOCS`, `MERGE_HOLD`, `DOCS_HOLD`).
+- **What goes wrong:** since M10a any number of conversations run in one checkout, all in mode `home`. A guard written as a mode or status check ("is a conversation in a turn?") either blocks every merge while anyone talks, or lets a merge run under a conversation's edit.
+- **What to do:** use `Sessions.claim` for an agent's edit, `Sessions.checkout` to show who holds or waits, and `waitForCheckout` for a Lokkit action on the checkout, which resolves with Lokkit's hold already taken; release it in `finally`. Never a mode check.
+- **Source:** [ADR-0031](decisions/ADR-0031-conversations-and-the-checkout-claim.md); `src/app/main/sessions.ts` (`claim`, `checkout`, `waitForCheckout`, `#advance`), `src/app/main/actions.ts`; `sessions.test.ts` ("M10a T7: on release a waiting merge goes before a waiting conversation, and waiters are told in order, one at a time"), `actions.test.ts` ("M10a T10: with no claim held, merge and docs setup run at once; a conversation in a turn without a claim doesn't delay them").
 
-### `proposals.ts` has its own start-mode list, which must not gain `home`
+### The conversation mode's id is still `home`
 
-- **What goes wrong:** `proposals.ts` keeps a local `START_MODES` (discuss, plan, code) for `NewThread`, separate from `policy.ts`'s, which since M9a includes `home`. Importing `policy.ts`'s list, or adding `home` to the local one, would let a card offer a new Home, which only a window may start.
-- **What to do:** leave the local list as it is; a new mode a card may start is a decision, not a refactor.
-- **Source:** `src/app/main/proposals.ts` (`START_MODES`, `NewThread`); [ADR-0026](decisions/ADR-0026-agents-propose-next-steps-as-cards-and-only-a-click-acts.md) (M9a amendment).
+- **What goes wrong:** the window says "Conversation" and the docs say conversations, but the mode, the prompt (`home.md`), `Prompts.home`, `defaults.home` and saved threads all use `home`. Renaming the id breaks every saved thread and default, and the state migration.
+- **What to do:** keep `home` in code and state; change only the words the user reads (`MODE_LABELS.home` in `labels.ts`).
+- **Source:** [ADR-0031](decisions/ADR-0031-conversations-and-the-checkout-claim.md); `src/app/main/policy.ts` (`START_MODES`), `src/app/renderer/labels.ts`.
+
+### A claim call must answer at once: the relay ends a call after 60 s
+
+- **What goes wrong:** the relay gives each tool call 60 seconds (`REPLY_MS` in `src/mcp/server.ts`). A `claim_checkout` that waited for the checkout would time out mid-turn and leave the agent unsure whether it holds it.
+- **What to do:** answer from memory, granted or Busy, and let a refused conversation end its turn; Lokkit messages it once when the checkout is free (`CHECKOUT_FREE`).
+- **Source:** [ADR-0031](decisions/ADR-0031-conversations-and-the-checkout-claim.md); `sessions.test.ts` ("M10a T7: NFR a claim answers in under 50 ms and a waiting merge starts within 1 s of the release").
+
+### A merge after a conversation's edit is refused for uncommitted changes until M10c
+
+- **What goes wrong:** a conversation edits the checkout and Lokkit never commits its changes. A Build's merge waits for the claim, then still refuses a checkout with uncommitted changes to tracked files: "The project has uncommitted changes to tracked files, which a Code conversation may have made. Review them, commit or stash them, then merge." (the wording predates M10a). A new, untracked file doesn't block it.
+- **What to do:** review the conversation's changes with git, commit or stash them, then merge. M10c is planned to bring commits.
+- **Source:** `src/app/main/builds.ts` (merge); `actions.test.ts` ("M10a T10: after the wait a moved branch or uncommitted tracked changes still refuse the merge").
 
 ### No call in `tools.ts` may look like a Build's `.start(`
 
@@ -762,11 +776,13 @@
 
 ### `start_plan` is exempt from the tool-name check
 
-- **What goes wrong:** the tool-list test ("invariant 1: agents get exactly these twenty tools, each with a handler, and none that approves, merges, discards, switches or commits", "nineteen" before M9c added `get_work`) refuses any tool name matching `start`, among others, to keep tools that start or approve things out. `start_plan` matches.
+- **What goes wrong:** the tool-list test ("invariant 1: agents get exactly these twenty-one tools, each with a handler, and none that approves, merges, discards, switches or commits", "nineteen" before M9c added `get_work` and "twenty" before M10a added `claim_checkout`) refuses any tool name matching `start`, among others, to keep tools that start or approve things out. `start_plan` matches.
 - **What to do:** keep the exemption to `start_plan` alone. It is tested separately: refused outside Home, and the only tool that starts a session ("M9a T6: no tool but start_plan starts a session, and it starts only Plan from its own Home").
 - **Source:** `src/app/main/tools.test.ts`.
 
 ### A fresh start with a model is Home's only
+
+> Since M10a `parseStartRequest` takes no mode: a window starts only a conversation, with a model and effort in their checked forms ("M10a T12: session:start takes exactly an agent and a message, with a model and an effort in their checked forms"). The M9a record follows.
 
 - **What goes wrong:** `parseStartRequest` accepts `model` and `effort` without `from` only for `mode: "home"`, so Home can start on its default. A Discuss, Plan or Code start with a model and no `from` is refused (`null`).
 - **What to do:** start other modes on the agent's default model and let the user pick one in the header, or start from another conversation with `from`. Changing this widens what a window may start and needs a policy test.
@@ -786,6 +802,8 @@
 
 ### Lokkit's own Home turn blocks Merge while it runs
 
+> Since M10a a merge waits only for a claim, and a conversation in a turn without one doesn't delay it ("M10a T10: with no claim held, merge and docs setup run at once; a conversation in a turn without a claim doesn't delay them"). Lokkit's "What now?" message tells the conversation not to change files, so it doesn't claim. The ready-Build skip stays. The M9c record follows.
+
 - **What goes wrong:** Lokkit's message to Home on a return makes Home "working" like any turn. Merge and docs setup are refused while Home is in a turn (invariant 4), so a Build that becomes ready while that turn runs can't be merged until it ends.
 - **What to do:** keep the guard that skips the message while any Build of the project is ready to review (`session:what-now` in `api.ts`). Keep the message asking for a few lines. Don't send it while Home is working, waiting or held. If the refusal shows, Stop ends Home's turn. Don't relax Merge's check for Lokkit's turn: the checkout rule is the same whoever started the turn.
 - **Source:** `src/app/main/api.ts`, `sessions.ts` (`whatNow`); `api.test.ts` ("M9c T4: session:what-now asks the window's own Home, takes exactly { id }, and is skipped while a Build of the project is ready to review"); `sessions.test.ts` ("M9c T4: skipped, with nothing sent, shown or logged: Home working, waiting, ended or held; a Plan or Code session; another window's Home"); live, §20 N5.
@@ -799,18 +817,6 @@
 
   A driver that emitted the `user` event later than inside `send` would break the mute. The test runs fakes of both agents that emit it inside `send`, as `claude.ts` and `codex.ts` do. Live, §20 N4 and N10 showed no user row for the message.
 - **Source:** `src/app/main/sessions.ts` (`whatNow`, `muteUser`, `whatNowTurn`), `policy.ts` (`HOME_WHAT_NOW`, `WHAT_NOW_NOTICE`, `WHAT_NOW_NO_PLAN`); `sessions.test.ts` ("M9c T4: Lokkit's message to an idle Home: the fixed text to the agent, its notice shown and logged, no user row, no user message counted, and start_plan waits for the user").
-
-### Start Home keeps Open work
-
-- **What goes wrong:** the "What now?" heading belongs to Home's transcript. With no Home running, the centre shows Start Home, whose open work keeps M9b's "Open work" heading. A return then gathers nothing visible and asks no one, because there is no Home to ask.
-- **What to do:** leave Start Home's list as it is. Starting Home places the open work under "What now?" as a new host. Don't add a second heading to Start Home.
-- **Source:** `src/app/renderer/SessionPanel.tsx` (`StartHome`), `work.ts` (`returnAction`); `App.test.ts` ("M9b T8: Start Home lists open work under an Open work heading; none, no heading"; "M9c T7: a return gathers Home's open rows after the away time (5 minutes unset), and asks only a running, idle Home").
-
-### The app menu is shared by every window
-
-- **What goes wrong:** macOS has one application menu for all of Lokkit's windows, built once in `setAppMenu`. Setting an item's `enabled` from one window's message changes it for every window.
-- **What to do:** keep per-window state in `WindowState` (`switchToPlan`) and apply only the focused window's value (`applyMenuContext`), again on focus, blur and a window closing. With no Lokkit window focused, Switch to Plan is disabled.
-- **Source:** `src/app/main/main.ts` (`applyMenuContext`, `menu:context`); `policy.test.ts` ("M9b T4: menu:context takes exactly { switchToPlan } as a boolean; main keeps it per window and enables only that item").
 
 ### The approve item's agent goes to main only once the user picks it
 

@@ -8,7 +8,7 @@ readWhen: touching the "What now?" heading or gatherWork, the Notifier's away tr
 
 # ADR-0030: Home regathers open work under "What now?", and Lokkit asks an idle Home what's next on return
 
-> 2026-12-19, approved by the user with the M10a plan ([ADR-0031](ADR-0031-conversations-and-the-checkout-claim.md)): On return ask only the conversation the user lands on, if idle and eligible. Both get_work and the thread argument of read_conversation cover only its own workers. Evidence: added in task 9 and added in task 16.
+> 2026-12-19, approved by the user with the M10a plan ([ADR-0031](ADR-0031-conversations-and-the-checkout-claim.md)): On return ask only the conversation the user lands on, if idle and eligible. Both get_work and the thread argument of read_conversation cover only its own workers. Evidence: `tools.test.ts` ("M10a T9: get_work lists only the calling conversation's Builds, planners and Build requests"; "M10a T9: read_conversation reads a planner or a Build of its own conversation under the fixed record line, and refuses another conversation's"), `App.test.ts` ("M10a T16: a return gathers and asks only the selected conversation, when it is running and idle") and `api.test.ts` ("M10a T16: session:what-now asks any conversation of the window's own, and no other window's"). Its skips now say "that isn't one of this window's conversations" and "the conversation isn't running" or "isn't idle".
 
 ## Decision
 
@@ -56,7 +56,7 @@ readWhen: touching the "What now?" heading or gatherWork, the Notifier's away tr
     - "M9c T5: liveSessions lists the project's running sessions with their agent, mode and status, and no ended or closed one"
   - `api.test.ts`: "M9c T4: session:what-now asks the window's own Home, takes exactly { id }, and is skipped while a Build of the project is ready to review".
   - `tools.test.ts`:
-    - "M9c T5: get_work lists open Builds in the window's words, the other live conversations and the Build requests, newest first, with its line on agent-written text"
+    - "M9c T5: get_work lists open Builds in the window's words, its own running planners and the Build requests, newest first, with its line on agent-written text" (renamed in M10a)
     - "M9c T5: get_work lists at most 50 of each kind, newest first, and says so"
     - "M9c T5: get_work with a plan gives its Build in detail: tasks and whether each is committed, the current task, and why it waits"
     - "M9c T5: get_work, and read_conversation with thread, are refused outside Home and reach nothing; without thread read_conversation is unchanged"

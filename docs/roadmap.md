@@ -350,6 +350,28 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - What M9b left.
   - The packaged copy wasn't run for M9c.
 
+### M10 — Conversations and Clear Glass
+
+- **Goal:** several conversations, each coordinating its own planners and Builds, replace Home, Discuss and Code. Workers open in a modal, a conversation offers to commit its own edits, and Clear Glass replaces Signal. Approve Build, Merge and accepting a commit stay the user's clicks.
+- **Decided by you on 2026-12-19:** four plans, in order, each planned in the pinned copy after the previous one merges. M10a: conversations. M10b: the window. M10c: commits. M10d: Clear Glass. Design and handoff: [workflow redesign](research/workflow-redesign/README.md). Invariants 1, 2, 4 and 5 reworded with the M10a plan ([ADR-0031][adr31]).
+
+#### M10a — Conversations
+
+- **State: built; the live check and the merge are yours.** Branch `m10a-conversations` (18 tasks). `npm test`, typecheck and `lokkit docs check` pass on the branch.
+- **Built:**
+  - How: tasks 1 to 7 by Lokkit Build `b-85ff724f587c` (Codex); tasks 8 to 18 outside Lokkit, on `m10a-conversations` made from that Build's branch, from Claude Code with Pi's Build lease (plan `m10a-conversations-t8-18`).
+  - Any number of conversations per project. Opening a project starts nothing; the first message starts a conversation and names it. File → New Session and "+ New conversation" show the bare composer, whose picker chooses the agent, model and effort ([ADR-0031][adr31]).
+  - Discuss, Code, Switch to Plan, Switch to Code and the NewThread, SwitchToPlan and SwitchToCode cards are gone. Their old threads stay saved and unlisted.
+  - The thread list shows each conversation followed by its own planners and Builds. A conversation's rows, `get_work`, `read_conversation`'s `thread` and the "What now?" return cover only its own workers, and the return asks only the conversation you land on. "Plan this" is the yes.
+  - The checkout claim: a conversation calls `claim_checkout` (the twenty-first tool) before editing and holds the checkout for the rest of its turn. Another is told "Busy: <name> is editing." and is told once when the checkout is free. A merge or docs setup waits for the claim, with Cancel merge or Cancel setup, and goes before a waiting conversation.
+  - State version 5: a planner records its conversation (`startedBy`). On the first read, today's Home adopts the open Builds, requested drafts and their planners.
+- **Live check:** §21 of the [live-session checklist][live], not run yet.
+- **Before you run it day to day:** M10a writes `state.json` as version 5, which M9a to M9c refuse, and the dev build shares its data folder. Back up the data folder as `Lokkit-before-m10a` first, and move the pinned copy forward after the merge (dev-workflow, "Moving it forward").
+- **Still open:**
+  - What M9c left.
+  - On 2026-12-19, after you approved a plan change, the Codex Build `b-85ff724f587c` was sent "Continue the Build" twice and never answered; it stopped at task 7 of 18. The cause is not known.
+  - A conversation's uncommitted edits to tracked files still refuse a Build's merge until you commit or stash them; M10c brings commits.
+
 ## Deferred to verify
 
 Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed; nothing to decide) or Dropped (no longer needed). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day. M3 settled rows 15, 16 and 34, and added rows 40–46, on 2026-12-10; its step names point into §9 of the live-session checklist. M3's findings added row 47 the same day. M4's discussion and the M4a plan (2026-12-10) split M4 into M4a and M4b, reworded rows 17, 20, 31, 35, 39 and 42, moved row 23 to M4a, dropped row 46 and added rows 48–50. M4a settled rows 17, 23, 31, 35, 39 and 48–50 on 2026-12-11, some in part, and added rows 51–56; its step names point into §10 of the live-session checklist. The M4b plan (2026-12-11) added rows 57–60, the launch questions it probes before building scratch worktrees, and moved row 56 from design to M4b. M4b settled rows 42, 47, 52 and 54–60, and row 51 in part, on 2026-12-12, and added rows 61–69 from its live check's findings; its step names point into §11 of the live-session checklist. On 2026-12-12 you moved row 61 and row 51's remainder to M5, assigned rows 62–64 and 66–69 to M5 and row 65 to M6. M5's plan A settled rows 18 and 19 the same day, from §12.1 and §12.1b of the live-session checklist, and fixed rows 43, 62, 63 and 67–69 in code. On 2026-12-12 row 21 was closed against row 56, which M4b verified, and M6 took rows 44 and 51's remainder (M5F1); M6's step names point into §13 of the live-session checklist.
@@ -481,5 +503,6 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 [adr27]: engineering/decisions/ADR-0027-lokkit-draws-agent-proposals-with-openui.md
 [adr28]: engineering/decisions/ADR-0028-home-is-a-coordinator-conversation.md
 [adr29]: engineering/decisions/ADR-0029-home-shows-lokkit-written-rows-for-planners-and-builds.md
+[adr31]: engineering/decisions/ADR-0031-conversations-and-the-checkout-claim.md
 [live]: checklists/live-sessions.md
 [m0]: ../spike/m0/CHECKLIST.md
