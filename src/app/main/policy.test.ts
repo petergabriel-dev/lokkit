@@ -1096,14 +1096,14 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 });
 
 test("M8a: refused(method) is each window request's refusal from before the server process, for every method main forwards", () => {
-	// M10a: no mode switch (T6), and checkout:cancel-wait (T10).
-	assert.equal(WINDOW_METHODS.length, 34);
-	assert.equal(new Set(WINDOW_METHODS).size, 34);
+	// M10a: no mode switch (T6), and checkout:cancel-wait (T10). M10b: thread:log (T3).
+	assert.equal(WINDOW_METHODS.length, 35);
+	assert.equal(new Set(WINDOW_METHODS).size, 35);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
 	const special: Record<string, unknown> = {
-		"session:close": false, "session:send": false, "session:answer": false, "session:history": null, "checkout:cancel-wait": false,
+		"session:close": false, "session:send": false, "session:answer": false, "session:history": null, "thread:log": null, "checkout:cancel-wait": false,
 		"auth:status": { signedIn: false }, "auth:login": { signedIn: false, error: REFUSED }, "state:get": { ...EMPTY_PROJECT_STATE, error: REFUSED },
 	};
 	for (const method of WINDOW_METHODS) assert.deepEqual(refused(method), method in special ? special[method] : { ok: false, error: REFUSED }, method);
@@ -1321,7 +1321,8 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	}
 	assert.deepEqual(Object.keys(ALLOWED).sort(), ["build", "home", "plan"]);
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
-	assert.equal(WINDOW_METHODS.length, 34);
+	// M10b T3 adds thread:log, a read; still no mode switch.
+	assert.equal(WINDOW_METHODS.length, 35);
 });
 
 test("M10a T10: checkout:cancel-wait takes exactly { build } with a Build id, or { docs: true }; its refusal is false", () => {

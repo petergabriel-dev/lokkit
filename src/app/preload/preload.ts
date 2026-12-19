@@ -46,6 +46,8 @@ const api = {
 	whatNow: (id: string): Promise<WhatNowResult> => ipcRenderer.invoke("session:what-now", { id }),
 	/** A running session's earlier messages, as chat events; null when it isn't running here. */
 	history: (id: string): Promise<ChatEvent[] | null> => ipcRenderer.invoke("session:history", { id }),
+	// M10b: a saved thread's log, read-only (an ended conversation or worker); null when it isn't this project's.
+	threadLog: (id: string): Promise<ChatEvent[] | null> => ipcRenderer.invoke("thread:log", { id }),
 	close: (id: string): Promise<boolean> => ipcRenderer.invoke("session:close", { id }),
 	/** Whether the CLI is signed in, as its own status command says. */
 	authStatus: (cli: Cli): Promise<AuthStatus> => ipcRenderer.invoke("auth:status", { cli }),

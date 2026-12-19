@@ -670,3 +670,22 @@ test("M10a T16: session:what-now asks any conversation of the window's own, and 
 	assert.deepEqual(await call("session:what-now", 1, { id: elsewhere.session.id }), { ok: false, error: "Skipped: that isn't one of this window's conversations." });
 	assert.deepEqual(launches[2]!.sent, ["three"]);
 });
+
+test("M10b T3: thread:log reads a saved thread's log for its own project only, and nothing else", async (t) => {
+	const { userData, electron, call, until, events } = setup(t);
+	assert.equal(await call("thread:log", 1, { id: randomUUID() }), null, "before init");
+	await electron.request("init", { userData });
+	const started = await call("session:start", 1, { cli: "claude", message: "Plan the importer" }) as { ok: true; session: { id: string } };
+	assert.ok(started.ok, JSON.stringify(started));
+	const { id } = started.session;
+	await until(() => events.some((e) => e.event === "state:changed" && e.payload.project === PROJECT), "the thread saved");
+	assert.equal(await call("session:close", 1, { id }), true);
+	// The ended thread's log, from any window of the project: history reads only a running session.
+	assert.equal(await call("session:history", 1, { id }), null);
+	assert.deepEqual(await call("thread:log", 2, { id }), [{ type: "user", id: "user-1", text: "Plan the importer" }]);
+	// Refused: a bad payload, an unknown thread, no project, another project.
+	for (const payload of [{ id: "../x" }, { id, more: 1 }, { bogus: 1 }, null]) assert.equal(await call("thread:log", 1, payload), null, JSON.stringify(payload));
+	assert.equal(await call("thread:log", 1, { id: randomUUID() }), null, "unknown thread");
+	assert.equal(await call("thread:log", 1, { id }, null), null, "no project");
+	assert.equal(await call("thread:log", 1, { id }, join(userData, "elsewhere")), null, "another project");
+});

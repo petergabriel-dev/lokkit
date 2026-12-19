@@ -363,6 +363,18 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return id ? sessions.history(owner, id) : null;
 	}));
 
+	// M10b: a saved thread's log, read-only, for an ended conversation or worker shown in the window. Only a thread
+	// saved in the window's own project; anything else is null. A log that can't be read is empty.
+	window("thread:log", ({ store }, { project, payload }) => guard(() => null, () => {
+		const id = parseSessionId(payload);
+		if (!id || project === undefined || !store.snapshot(project).threads.some((t) => t.id === id)) return null;
+		try {
+			return store.readConversation(project, id);
+		} catch {
+			return [];
+		}
+	}));
+
 	// Sign-in (ADR-0021): the CLI's own status and login. A window gets only yes or no and cleaned
 	// text lines, never a token, an email or an organisation (invariant 6).
 	window("auth:status", ({ sessions }, { payload }) => guard(() => ({ signedIn: false }), () => {
