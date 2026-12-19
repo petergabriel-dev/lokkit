@@ -25,7 +25,7 @@ export interface ActionsOptions {
 	store: Store;
 	builds: Pick<Builds, "preflight" | "start" | "review" | "requestChanges" | "mergePreflight" | "merge" | "discard"
 		| "revisionPreflight" | "switchPlan" | "dismissPlanChange" | "planChangeDelivered">;
-	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "checkoutBusy" | "holdCheckout">;
+	sessions: Pick<Sessions, "startBuild" | "resumeBuild" | "requestChanges" | "endBuild" | "openPlanner" | "userMcpServers" | "waitForCheckout">;
 	/** Docs setup's reads, and its one commit. */
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
@@ -33,15 +33,6 @@ export interface ActionsOptions {
 }
 
 const CANCELED = { ok: false, error: "Canceled.", canceled: true } as const;
-// M8b: a live Code session may be changing the checkout, so nothing else writes it meanwhile (ADR-0025).
-// M9a: Home edits the checkout too, during its turns (ADR-0025 as amended).
-const HOME_BUSY_MERGE = "Home is working in this project and may be changing its files. Wait for it to finish, then merge.";
-const HOME_BUSY_DOCS = "Home is working in this project and may be changing its files. Wait for it to finish, then set up the docs.";
-/** What a message to Home or Code gets while Lokkit holds the checkout. */
-export const MERGE_HOLD = "Lokkit is merging into this checkout. Send again in a moment.";
-export const DOCS_HOLD = "Lokkit is setting up the docs in this checkout. Send again in a moment.";
-const busyMerge = (busy: "home" | undefined) => busy && { ok: false as const, error: HOME_BUSY_MERGE };
-const busyDocs = (busy: "home" | undefined) => busy && { ok: false as const, error: HOME_BUSY_DOCS };
 const CHANGED = "The project changed while the confirmation was open, so nothing was started. Approve the plan again.";
 const DOCS_CHANGED = "The project's files changed while the confirmation was open, so Lokkit wrote nothing. Set up the docs again.";
 const REVISION_CHANGED = "The revision or the Build changed while the confirmation was open, so nothing was switched. Read the revision again.";
@@ -109,16 +100,13 @@ export class BuildActions {
 	merge(owner: number, project: string, { buildId, head }: { buildId: string; head: string }): Promise<MergeResult> {
 		return answer<MergeResult>(async () => {
 			const { builds, sessions, confirm } = this.#o;
-			const before = busyMerge(sessions.checkoutBusy(project));
-			if (before) return before;
 			const shown = await builds.mergePreflight(project, buildId, head);
 			if (!shown.ok) return shown;
 			if (!await confirm(owner, mergeConfirmation(shown.preflight))) return CANCELED;
-			// Checked again: a Code session may have started, or Home a turn, while the dialog was open.
-			const after = busyMerge(sessions.checkoutBusy(project));
-			if (after) return after;
-			// No await since the check: from here Home and Code wait until the merge ends (M9a).
-			const release = sessions.holdCheckout(project, MERGE_HOLD);
+			// M10a: wait for the claim. The hold comes back already taken, so no conversation claims in between;
+			// nothing back means the user canceled the wait or closed the window.
+			const release = await sessions.waitForCheckout(project, { build: buildId }, owner);
+			if (!release) return CANCELED;
 			try {
 				// One writer per worktree (invariant 5): the agent is gone before Lokkit merges and removes it.
 				await sessions.endBuild(this.#build(project, buildId).thread);
@@ -221,8 +209,6 @@ export class BuildActions {
 	initDocs(owner: number, project: string): Promise<DocsInitResult> {
 		return answer<DocsInitResult>(async () => {
 			const { git, sessions, confirm } = this.#o;
-			const before = busyDocs(sessions.checkoutBusy(project));
-			if (before) return before;
 			const shown = await planInit(project);
 			if (!shown.create.length && !shown.pointerBlocks.length) return { ok: false, error: "This project's engineering docs are already set up." };
 			// Whether Lokkit can commit, and the pointer-block files with the user's own uncommitted changes, which stay theirs to commit.
@@ -233,10 +219,9 @@ export class BuildActions {
 			};
 			const { commits, left } = await read(shown);
 			if (!await confirm(owner, docsInitConfirmation(shown, left, commits))) return CANCELED;
-			const after = busyDocs(sessions.checkoutBusy(project));
-			if (after) return after;
-			// No await since the check: from here Home and Code wait until the setup ends (M9a).
-			const release = sessions.holdCheckout(project, DOCS_HOLD);
+			// M10a: wait for the claim, as a merge does; the plan is read again under the hold.
+			const release = await sessions.waitForCheckout(project, { docs: true }, owner);
+			if (!release) return CANCELED;
 			try {
 				const now = await planInit(project);
 				const again = await read(now);

@@ -9,7 +9,7 @@ import {
 	HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, type PlannerKick, type MenuCommand,
 	checkProject, childEnv, NO_TELEMETRY, withoutTelemetry, CLIS, CODEX_DISABLED_FEATURES,
 	CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, START_MODES, parseCodexServers,
-	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, MAX_THREAD_TITLE, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
+	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, MAX_THREAD_TITLE, parseCancelWait, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
 	tomlKey, windowOptions, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseRevisionApprove,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
@@ -833,6 +833,8 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		'initDocs: (): Promise<DocsInitResult> => ipcRenderer.invoke("docs:init")',
 		'getMcpServers: (): Promise<McpServersResult> => ipcRenderer.invoke("mcp-servers:get")',
 		'setMcpAllowlist: (names: string[]): Promise<McpAllowlistResult> => ipcRenderer.invoke("mcp-servers:set", { names })',
+		'cancelMergeWait: (buildId: string): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { build: buildId })',
+		'cancelDocsWait: (): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { docs: true })',
 	]) assert.ok(preload.includes(call), call);
 	// Row 43: the window gets the user's servers as mcpServerViews only, never their env, args or headers.
 	const get = api.slice(api.indexOf('window("mcp-servers:get"'), api.indexOf("\n\t}));", api.indexOf('window("mcp-servers:get"')));
@@ -1090,14 +1092,14 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 });
 
 test("M8a: refused(method) is each window request's refusal from before the server process, for every method main forwards", () => {
-	// M10a: no mode switch.
-	assert.equal(WINDOW_METHODS.length, 33);
-	assert.equal(new Set(WINDOW_METHODS).size, 33);
+	// M10a: no mode switch (T6), and checkout:cancel-wait (T10).
+	assert.equal(WINDOW_METHODS.length, 34);
+	assert.equal(new Set(WINDOW_METHODS).size, 34);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
 	const special: Record<string, unknown> = {
-		"session:close": false, "session:send": false, "session:answer": false, "session:history": null,
+		"session:close": false, "session:send": false, "session:answer": false, "session:history": null, "checkout:cancel-wait": false,
 		"auth:status": { signedIn: false }, "auth:login": { signedIn: false, error: REFUSED }, "state:get": { ...EMPTY_PROJECT_STATE, error: REFUSED },
 	};
 	for (const method of WINDOW_METHODS) assert.deepEqual(refused(method), method in special ? special[method] : { ok: false, error: REFUSED }, method);
@@ -1313,5 +1315,16 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	}
 	assert.deepEqual(Object.keys(ALLOWED).sort(), ["build", "home", "plan"]);
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
-	assert.equal(WINDOW_METHODS.length, 33);
+	assert.equal(WINDOW_METHODS.length, 34);
+});
+
+test("M10a T10: checkout:cancel-wait takes exactly { build } with a Build id, or { docs: true }; its refusal is false", () => {
+	assert.ok(WINDOW_METHODS.includes("checkout:cancel-wait"));
+	assert.equal(refused("checkout:cancel-wait"), false);
+	assert.deepEqual(parseCancelWait({ build: "b-0123456789ab" }), { build: "b-0123456789ab" });
+	assert.deepEqual(parseCancelWait({ docs: true }), { docs: true });
+	for (const bad of [undefined, null, "docs", {}, { docs: false }, { docs: "true" }, { build: "b-xyz" }, { build: "B-0123456789AB" }, { build: "b-0123456789ab", docs: true },
+		{ build: "b-0123456789ab", extra: 1 }, { docs: true, project: "/tmp" }, ["b-0123456789ab"], Object.assign(Object.create({ build: "b-0123456789ab" }), {})]) {
+		assert.equal(parseCancelWait(bad), null, JSON.stringify(bad));
+	}
 });

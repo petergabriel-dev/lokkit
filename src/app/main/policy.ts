@@ -628,7 +628,7 @@ export const WINDOW_METHODS = [
 	"plan:get", "plan:diff", "plan:clear", "plan:restore", "thread:rename", "thread:resume",
 	"build:approve", "build:resume", "build:review", "build:request-changes", "build:merge", "build:discard",
 	"build:deliver-plan-change", "build:approve-revision", "build:dismiss-plan-change",
-	"docs:init", "setup-command:set", "mcp-servers:get", "mcp-servers:set", "defaults:set",
+	"docs:init", "setup-command:set", "mcp-servers:get", "mcp-servers:set", "defaults:set", "checkout:cancel-wait",
 ] as const;
 export type WindowMethod = (typeof WINDOW_METHODS)[number];
 
@@ -638,6 +638,7 @@ export function refused(method: WindowMethod): unknown {
 		case "session:close":
 		case "session:send":
 		case "session:answer":
+		case "checkout:cancel-wait":
 			return false;
 		case "session:history":
 			return null;
@@ -861,6 +862,14 @@ export function parseRename(value: unknown): { id: string; title: string } | nul
 }
 
 const isBuildId = (value: unknown): value is string => typeof value === "string" && BUILD_ID.test(value);
+
+/** M10a: the window's Cancel merge or Cancel setup while it waits for the checkout: exactly `{ build }` or `{ docs: true }`. */
+export function parseCancelWait(value: unknown): CheckoutWait | null {
+	const build = record(value, ["build"]);
+	if (build && isBuildId(build.build)) return { build: build.build };
+	const docs = record(value, ["docs"]);
+	return docs?.docs === true ? { docs: true } : null;
+}
 const isText = (value: unknown): value is string => typeof value === "string" && Buffer.byteLength(value, "utf8") <= MAX_INPUT_BYTES;
 
 /** `build:approve`. The window names a plan only: the Build's id, branch and folder are Lokkit's to choose. */

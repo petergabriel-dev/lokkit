@@ -225,7 +225,8 @@ interface Checkout {
 	action?: { kind: "merge" | "docs" };
 	waiting: Set<Session>;
 	told?: Session;
-	actions: Map<string, (release: Release | undefined) => void>;
+	/** M10a: a merge (by Build id) or docs setup ("docs") waiting for the checkout, with the window that asked. */
+	actions: Map<string, { owner: number; resolve: (release: Release | undefined) => void }>;
 }
 
 function checkoutName(s: Session): string {
@@ -652,9 +653,9 @@ export class Sessions {
 		if (!lock.holder && !lock.action) {
 			const first = lock.actions.entries().next().value;
 			if (first) {
-				const [key, resolve] = first;
+				const [key, wait] = first;
 				lock.actions.delete(key);
-				resolve(this.#take(project, lock, key));
+				wait.resolve(this.#take(project, lock, key));
 				return;
 			}
 			if (!lock.told) for (const s of lock.waiting) {
@@ -687,12 +688,17 @@ export class Sessions {
 		};
 	}
 
-	waitForCheckout(project: string, what: CheckoutWait, _notice: string): Promise<Release | undefined> {
+	/**
+	 * M10a: a confirmed merge or docs setup waits here for the checkout. It resolves with Lokkit's hold,
+	 * already taken (so no conversation can claim between the release and the action), or undefined when
+	 * canceled: by the window, by its window closing, or because the same wait is already queued.
+	 */
+	waitForCheckout(project: string, what: CheckoutWait, owner: number): Promise<Release | undefined> {
 		const key = "build" in what ? what.build : "docs";
 		const lock = this.#lock(project);
 		if (lock.actions.has(key)) return Promise.resolve(undefined);
 		return new Promise(resolve => {
-			lock.actions.set(key, resolve);
+			lock.actions.set(key, { owner, resolve });
 			this.#advance(project);
 			if (lock.actions.has(key)) this.#changed(project);
 		});
@@ -701,10 +707,10 @@ export class Sessions {
 	cancelWait(project: string, what: CheckoutWait): boolean {
 		const key = "build" in what ? what.build : "docs";
 		const lock = this.#locks.get(project);
-		const resolve = lock?.actions.get(key);
-		if (!lock || !resolve) return false;
+		const wait = lock?.actions.get(key);
+		if (!lock || !wait) return false;
 		lock.actions.delete(key);
-		resolve(undefined);
+		wait.resolve(undefined);
 		this.#changed(project);
 		return true;
 	}
@@ -753,17 +759,6 @@ export class Sessions {
 			this.#changed(project);
 		}
 		return { ok: false, error: busy + CHECKOUT_REFUSED };
-	}
-
-	checkoutBusy(project: string): "home" | undefined {
-		const holder = this.checkout(project).holder;
-		return holder && "thread" in holder ? "home" : undefined;
-	}
-
-	holdCheckout(project: string, notice: string): Release {
-		const lock = this.#lock(project);
-		if (lock.holder || lock.action) throw new Error("The checkout is busy.");
-		return this.#take(project, lock, notice.includes("docs") ? "docs" : "merge");
 	}
 
 	/** Why a model and effort aren't in the agent's saved list (store.models), or undefined when they are. */
@@ -906,6 +901,10 @@ export class Sessions {
 	async closeOwner(owner: number, { final }: { final: boolean }): Promise<void> {
 		if (final) this.#closedOwners.add(owner);
 		this.#generations.set(owner, this.#generation(owner) + 1);
+		// M10a: a closed window's merges and docs setup stop waiting, and change nothing.
+		for (const [project, lock] of this.#locks) {
+			for (const [key, wait] of lock.actions) if (wait.owner === owner) this.cancelWait(project, key === "docs" ? { docs: true } : { build: key });
+		}
 		await Promise.all([...this.#sessions.values()].filter((s) => s.owner === owner).map((s) => this.close(owner, s.id)));
 	}
 

@@ -72,9 +72,35 @@ async function fixture(t: TestContext) {
 		session: SESSION as SessionResult, answers: [] as (boolean | Error)[], during: undefined as (() => unknown) | undefined,
 		// The user's own MCP servers, as Sessions.userMcpServers reads them (row 43).
 		mcp: { claude: {} as Record<string, ClaudeServer>, codex: [] as CodexServer[] },
-		// M9a: whether Home is in a turn; and how many checkout holds are open now.
-		homeBusy: false,
+		// M10a: whether a conversation holds the checkout claim; how many of Lokkit's holds are open now;
+		// and the confirmed merges and docs setups waiting for the claim, as Sessions.waitForCheckout queues them.
+		claimed: false,
 		held: 0,
+		waits: [] as { key: string; owner: number; resolve: (release: (() => void) | undefined) => void }[],
+	};
+	/** Lokkit's hold, as Sessions takes it for a wait: released once. */
+	const hold = () => {
+		log.push("sessions.hold");
+		state.held += 1;
+		let once = false;
+		return () => void (once || (once = true, state.held -= 1, log.push("sessions.release")));
+	};
+	/** The conversation's turn ends: its claim is released, and the first wait takes the checkout. */
+	const releaseClaim = () => {
+		state.claimed = false;
+		state.waits.shift()?.resolve(hold());
+	};
+	/** Cancel merge or Cancel setup, or the window closing: the wait ends with nothing. */
+	const cancelWait = (match: (w: { key: string; owner: number }) => boolean) => {
+		for (const w of state.waits.filter(match)) {
+			state.waits.splice(state.waits.indexOf(w), 1);
+			w.resolve(undefined);
+		}
+	};
+	/** Resolves once a wait is queued, so a test can act while the action waits. */
+	const waiting = async () => {
+		for (let i = 0; i < 200 && !state.waits.length; i++) await new Promise((r) => setTimeout(r, 5));
+		assert.equal(state.waits.length, 1, "one wait queued");
 	};
 	const session = (name: string) => async (...args: unknown[]) => {
 		log.push(`sessions.${name}`);
@@ -91,12 +117,11 @@ async function fixture(t: TestContext) {
 	const actions = new BuildActions({
 		store, builds, git,
 		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp),
-			checkoutBusy: () => (state.homeBusy ? "home" : undefined),
-			holdCheckout: () => {
-				log.push("sessions.holdCheckout");
-				state.held += 1;
-				let once = false;
-				return () => void (once || (once = true, state.held -= 1, log.push("sessions.release")));
+			waitForCheckout: (_project, what, owner) => {
+				log.push("sessions.waitForCheckout");
+				const key = "build" in what ? what.build : "docs";
+				if (!state.claimed && !state.waits.length) return Promise.resolve(hold());
+				return new Promise((resolve) => state.waits.push({ key, owner, resolve }));
 			},
 			endBuild: async (thread) => void (log.push("sessions.endBuild"), calls.push({ name: "endBuild", args: [thread] })) },
 		confirm: async (owner, confirmation) => {
@@ -128,7 +153,7 @@ async function fixture(t: TestContext) {
 		return raw(project, "rev-parse", build.branch);
 	};
 	const count = (name: string) => log.filter((entry) => entry === name).length;
-	return { base, home, project, root, store, real, actions, saved, log, calls, shown, state, raw, start, finish, count };
+	return { base, home, project, root, store, real, actions, saved, log, calls, shown, state, raw, start, finish, count, releaseClaim, cancelWait, waiting };
 }
 
 test("invariant 1: without the confirm button nothing starts, merges, discards or saves the setup command", async (t) => {
@@ -160,8 +185,8 @@ test("invariant 1: without the confirm button nothing starts, merges, discards o
 	state.answers.push(true);
 	const merged = await actions.merge(7, project, { buildId: build.id, head });
 	assert.deepEqual(merged, { ok: true, kind: "ff", commit: head, warnings: [] });
-	// M9a: the checkout is held from after the dialog until the merge ends.
-	assert.deepEqual(log, ["builds.mergePreflight", "confirm", "sessions.holdCheckout", "sessions.endBuild", "builds.merge", "sessions.release"]);
+	// M10a: after the dialog the merge waits for the checkout (free here), and holds it until the merge ends.
+	assert.deepEqual(log, ["builds.mergePreflight", "confirm", "sessions.waitForCheckout", "sessions.hold", "sessions.endBuild", "builds.merge", "sessions.release"]);
 	assert.deepEqual(calls, [{ name: "endBuild", args: [build.thread] }]);
 	assert.equal(await raw(project, "rev-parse", "main"), head);
 
@@ -729,54 +754,135 @@ test("M8b: the second read stops when the saved list changed while the dialog wa
 
 // ── M8b T12: Code mode ──
 
-test("M9a T5: merge and docs setup are refused while Home is in a turn, before and after the dialog; allowed when Home is idle, under a hold released in finally", async (t) => {
+test("M10a T10: a merge confirmed while a conversation holds the claim waits, then merges the shown commit under Lokkit's hold, released in finally", async (t) => {
 	const fx = await fixture(t);
-	const { project, actions, state, start, finish, raw, log } = fx;
+	const { project, actions, state, start, finish, raw, log, releaseClaim, waiting } = fx;
 	const build = await start();
 	const head = await finish(build.id);
-	const MERGE = "Home is working in this project and may be changing its files. Wait for it to finish, then merge.";
-	state.homeBusy = true;
+	const base = await raw(project, "rev-parse", "main");
+	state.claimed = true;
 	log.length = 0;
-	assert.deepEqual(await actions.merge(7, project, { buildId: build.id, head }), { ok: false, error: MERGE });
-	assert.deepEqual(log, [], "no preflight, no dialog, no hold");
-	// Home starting a turn while the dialog is open stops the merge too, before any hold.
-	state.homeBusy = false;
 	state.answers.push(true);
-	state.during = () => void (state.homeBusy = true);
-	assert.deepEqual(await actions.merge(7, project, { buildId: build.id, head }), { ok: false, error: MERGE });
-	assert.equal(fx.count("builds.merge") + fx.count("sessions.endBuild") + fx.count("sessions.holdCheckout"), 0);
-	// A merge that fails inside still releases its hold.
-	state.homeBusy = false;
+	const merging = actions.merge(7, project, { buildId: build.id, head });
+	await waiting();
+	// Waiting: confirmed, but nothing has changed yet: no hold, the session still running, main where it was.
+	assert.deepEqual(log, ["builds.mergePreflight", "confirm", "sessions.waitForCheckout"]);
+	assert.deepEqual(state.waits.map((w) => [w.key, w.owner]), [[build.id, 7]]);
+	assert.equal(await raw(project, "rev-parse", "main"), base);
+	releaseClaim();
+	assert.deepEqual(await merging, { ok: true, kind: "ff", commit: head, warnings: [] });
+	assert.equal(await raw(project, "rev-parse", "main"), head);
+	assert.deepEqual(log.slice(3), ["sessions.hold", "sessions.endBuild", "builds.merge", "sessions.release"]);
+	assert.equal(state.held, 0);
+	// A merge that fails under the hold still releases it.
+	const other = await start(fx.store.savePlan(project, B, plan("Second plan")).plan.id);
+	await finish(other.id);
 	state.answers.push(true);
-	const stale = await actions.merge(7, project, { buildId: build.id, head: "0".repeat(40) });
+	const stale = await actions.merge(7, project, { buildId: other.id, head: "0".repeat(40) });
 	assert.equal(stale.ok, false);
 	assert.equal(state.held, 0);
-	// Home idle: the merge runs, the hold taken after the dialog and released after the merge.
+});
+
+test("M10a T10: Cancel merge while waiting changes nothing and leaves the Build ready; a closed window cancels its waits", async (t) => {
+	const fx = await fixture(t);
+	const { project, store, actions, state, start, finish, raw, cancelWait, waiting, calls } = fx;
+	const build = await start();
+	const head = await finish(build.id);
+	const base = await raw(project, "rev-parse", "main");
+	for (const how of ["Cancel merge", "window closed"] as const) {
+		state.claimed = true;
+		calls.length = 0;
+		state.answers.push(true);
+		const merging = actions.merge(7, project, { buildId: build.id, head });
+		await waiting();
+		if (how === "Cancel merge") cancelWait((w) => w.key === build.id);
+		else cancelWait((w) => w.owner === 7);
+		assert.deepEqual(await merging, { ok: false, error: "Canceled.", canceled: true }, how);
+		assert.deepEqual([fx.count("builds.merge"), fx.count("sessions.hold"), calls, state.held], [0, 0, [], 0], how);
+		assert.equal(await raw(project, "rev-parse", "main"), base, how);
+		const record = store.snapshot(project).builds.find((b) => b.id === build.id)!;
+		assert.deepEqual([record.status, existsSync(build.worktree)], ["active", true], how);
+	}
+	// Still ready: once the claim is free, the same review's merge runs.
+	state.claimed = false;
+	state.answers.push(true);
+	assert.deepEqual(await actions.merge(7, project, { buildId: build.id, head }), { ok: true, kind: "ff", commit: head, warnings: [] });
+});
+
+test("M10a T10: docs setup waits and cancels the same way", async (t) => {
+	const fx = await fixture(t);
+	const { actions, state, log, releaseClaim, cancelWait, waiting } = fx;
+	const { dir, files } = await plainProject(fx, {});
+	const before = files();
+	state.claimed = true;
+	state.answers.push(true);
+	const canceled = actions.initDocs(7, dir);
+	await waiting();
+	assert.deepEqual(state.waits.map((w) => w.key), ["docs"]);
+	cancelWait((w) => w.key === "docs");
+	assert.deepEqual(await canceled, { ok: false, error: "Canceled.", canceled: true });
+	assert.deepEqual([files(), fx.count("git.commitPaths"), state.held], [before, 0, 0]);
+	// Waiting, then the claim is released: the setup runs under Lokkit's hold, committed before the release.
+	state.answers.push(true);
+	log.length = 0;
+	const setting = actions.initDocs(7, dir);
+	await waiting();
+	releaseClaim();
+	const done = await setting;
+	assert.ok(done.ok && done.commit, JSON.stringify(done));
+	const entries: string[] = log;
+	assert.deepEqual(entries.filter((e) => e.startsWith("sessions.")), ["sessions.waitForCheckout", "sessions.hold", "sessions.release"]);
+	assert.ok(entries.indexOf("sessions.hold") < entries.indexOf("git.commitPaths") && entries.indexOf("git.commitPaths") < entries.indexOf("sessions.release"));
+	assert.equal(state.held, 0);
+});
+
+test("M10a T10: with no claim held, merge and docs setup run at once; a conversation in a turn without a claim doesn't delay them", async (t) => {
+	const fx = await fixture(t);
+	const { project, actions, state, start, finish, log } = fx;
+	// The fake's claim is the only thing that queues a wait: a turn without a claim never sets it (sessions.test covers Sessions itself).
+	const build = await start();
+	const head = await finish(build.id);
 	log.length = 0;
 	state.answers.push(true);
 	assert.deepEqual(await actions.merge(7, project, { buildId: build.id, head }), { ok: true, kind: "ff", commit: head, warnings: [] });
-	assert.equal(await raw(project, "rev-parse", "main"), head);
-	const order = log.filter((e) => ["confirm", "sessions.holdCheckout", "sessions.endBuild", "builds.merge", "sessions.release"].includes(e));
-	assert.deepEqual(order, ["confirm", "sessions.holdCheckout", "sessions.endBuild", "builds.merge", "sessions.release"]);
-	assert.equal(state.held, 0);
-
+	assert.deepEqual(log.filter((e) => e.startsWith("sessions.")), ["sessions.waitForCheckout", "sessions.hold", "sessions.endBuild", "sessions.release"]);
+	assert.equal(state.waits.length, 0);
 	const { dir } = await plainProject(fx, {});
-	const DOCS = "Home is working in this project and may be changing its files. Wait for it to finish, then set up the docs.";
-	state.homeBusy = true;
-	assert.deepEqual(await actions.initDocs(7, dir), { ok: false, error: DOCS });
-	state.homeBusy = false;
 	state.answers.push(true);
-	state.during = () => void (state.homeBusy = true);
-	assert.deepEqual(await actions.initDocs(7, dir), { ok: false, error: DOCS });
-	assert.equal(fx.count("git.commitPaths"), 0);
-	state.homeBusy = false;
-	state.answers.push(true);
-	log.length = 0;
 	const done = await actions.initDocs(7, dir);
 	assert.ok(done.ok, JSON.stringify(done));
-	// The earlier deepEqual(log, []) narrows log's type; read it as the string list it is.
-	const entries: string[] = log;
-	assert.deepEqual(entries.filter((e) => e.startsWith("sessions.")), ["sessions.holdCheckout", "sessions.release"]);
-	assert.ok(entries.indexOf("git.commitPaths") < entries.indexOf("sessions.release"));
+	assert.deepEqual([state.waits.length, state.held], [0, 0]);
+});
+
+test("M10a T10: after the wait a moved branch or uncommitted tracked changes still refuse the merge", async (t) => {
+	const fx = await fixture(t);
+	const { project, store, actions, state, start, finish, raw, releaseClaim, waiting } = fx;
+	const build = await start();
+	const head = await finish(build.id);
+	// The Build's branch moves while the merge waits: refused, nothing merged, the hold released.
+	state.claimed = true;
+	state.answers.push(true);
+	const moved = actions.merge(7, project, { buildId: build.id, head });
+	await waiting();
+	writeFileSync(join(build.worktree, "late.txt"), "x\n");
+	await raw(build.worktree, "add", "late.txt");
+	await raw(build.worktree, "commit", "-q", "-m", "late");
+	releaseClaim();
+	const first = await moved;
+	assert.equal(first.ok, false, JSON.stringify(first));
 	assert.equal(state.held, 0);
+	assert.equal(store.snapshot(project).builds.find((b) => b.id === build.id)!.status, "active");
+	// Another ready Build, and a conversation's edit to a tracked file of the checkout while its merge waits: refused for uncommitted changes.
+	const other = await start(store.savePlan(project, B, plan("Second plan")).plan.id);
+	const newHead = await finish(other.id);
+	state.claimed = true;
+	state.answers.push(true);
+	const dirty = actions.merge(7, project, { buildId: other.id, head: newHead });
+	await waiting();
+	writeFileSync(join(project, "tracked.txt"), "edited by a conversation\n");
+	releaseClaim();
+	const second = await dirty;
+	assert.equal(second.ok, false, JSON.stringify(second));
+	assert.equal(state.held, 0);
+	assert.notEqual(await raw(project, "rev-parse", "main"), newHead);
 });

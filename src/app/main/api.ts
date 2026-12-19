@@ -15,7 +15,7 @@ import { notificationBody, plannerBody, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
 	buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume,
-	parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
+	parseCancelWait, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type McpAllowlistResult, type McpServersResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type DefaultsResult, type RevisionResult, type SessionResult, type SetupCommandResult, type Skills, type StoreResult, type ThreadResult, type WhatNowResult, type WindowMethod,
@@ -515,6 +515,13 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		if (project !== undefined) pushState(project);
 		return result;
 	});
+
+	// M10a: Cancel merge or Cancel setup while it waits for the checkout. Only this window's own project;
+	// a wait that already started acting is no longer waiting, so this changes nothing then.
+	window("checkout:cancel-wait", ({ sessions }, { project, payload }) => guard(() => false, () => {
+		const what = parseCancelWait(payload);
+		return what !== null && project !== undefined && sessions.cancelWait(project, what);
+	}));
 
 	window("setup-command:set", ({ actions }, { owner, project, payload }): Promise<SetupCommandResult> => {
 		const command = parseSetupCommand(payload);

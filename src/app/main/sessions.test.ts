@@ -1678,7 +1678,7 @@ test("M9c T4: skipped, with nothing sent, shown or logged: Home working, waiting
 	launch.emit({ type: "status", status: "idle" });
 	const marker = quiet(id);
 	assert.equal(start[0], marker[0]);
-	const release = sessions.holdCheckout(PROJECT, "Lokkit is merging into this checkout. Send again in a moment.");
+	const release = (await sessions.waitForCheckout(PROJECT, { build: "b-000000000001" }, 1))!;
 	assert.deepEqual(sessions.whatNow(1, id), { ok: false, error: "Skipped: Lokkit holds the checkout." });
 	release();
 	assert.deepEqual(sessions.whatNow(2, id), { ok: false, error: "Skipped: that isn't this window's Home." });
@@ -1846,8 +1846,8 @@ test("M10a T7: on release a waiting merge goes before a waiting conversation, an
 		assert.equal(sessions.claim(id).ok, false);
 		status(id, "idle");
 	}
-	const merge = sessions.waitForCheckout(PROJECT, { build: "b-1" }, CHECKOUT_MERGE);
-	const docs = sessions.waitForCheckout(PROJECT, { docs: true }, CHECKOUT_DOCS);
+	const merge = sessions.waitForCheckout(PROJECT, { build: "b-1" }, 1);
+	const docs = sessions.waitForCheckout(PROJECT, { docs: true }, 1);
 	assert.deepEqual(checkout().merges, ["b-1"]);
 	assert.equal(checkout().docs, true);
 	status(a, "idle");
@@ -1903,9 +1903,9 @@ test("M10a T7: a waiter in a turn is told when its turn ends; one that ended is 
 
 test("M10a T7: while Lokkit holds the checkout a claim is refused in Lokkit's words, and a message is still delivered", async t => {
 	const { sessions, a, last } = await checkoutFixture(t, 1);
-	const release = await sessions.waitForCheckout(PROJECT, { docs: true }, CHECKOUT_DOCS);
+	const release = await sessions.waitForCheckout(PROJECT, { docs: true }, 1);
 	assert.deepEqual(sessions.claim(a), { ok: false, error: CHECKOUT_DOCS + CHECKOUT_REFUSED });
-	const merge = sessions.waitForCheckout(PROJECT, { build: "b" }, CHECKOUT_MERGE);
+	const merge = sessions.waitForCheckout(PROJECT, { build: "b" }, 1);
 	assert.equal(sessions.cancelWait(PROJECT, { build: "b" }), true);
 	assert.equal(await merge, undefined);
 	assert.ok(sessions.send(1, a, "keep talking"));
@@ -1919,10 +1919,45 @@ test("M10a T7: NFR a claim answers in under 50 ms and a waiting merge starts wit
 	assert.ok(sessions.claim(a).ok);
 	assert.equal(sessions.claim(b).ok, false);
 	assert.ok(performance.now() - start < 50);
-	const merge = sessions.waitForCheckout(PROJECT, { build: "b" }, CHECKOUT_MERGE);
+	const merge = sessions.waitForCheckout(PROJECT, { build: "b" }, 1);
 	const end = performance.now();
 	status(a, "idle");
 	const release = await merge;
 	assert.ok(performance.now() - end < 1000);
 	release!();
+});
+
+test("M10a T10: a closed window's merges and docs setup stop waiting and change nothing; another window's wait stays", async t => {
+	const { sessions, a, checkout } = await checkoutFixture(t, 1);
+	assert.ok(sessions.claim(a).ok);
+	const mine = sessions.waitForCheckout(PROJECT, { build: "b-000000000001" }, 1);
+	const docs = sessions.waitForCheckout(PROJECT, { docs: true }, 1);
+	const theirs = sessions.waitForCheckout(PROJECT, { build: "b-000000000002" }, 2);
+	assert.deepEqual([checkout().merges, checkout().docs], [["b-000000000001", "b-000000000002"], true]);
+	await sessions.closeOwner(1, { final: true });
+	assert.equal(await mine, undefined);
+	assert.equal(await docs, undefined);
+	// Window 1's conversation closed with it, so the checkout is free and window 2's merge takes it.
+	const release = await theirs;
+	assert.ok(release);
+	assert.deepEqual(checkout().holder, { lokkit: "merge" });
+	release();
+	assert.deepEqual(checkout(), { waiting: [], merges: [] });
+});
+
+test("M10a T10: a conversation in a turn without a claim doesn't delay a wait; a second wait for the same Build is refused", async t => {
+	const { sessions, a, checkout } = await checkoutFixture(t, 1);
+	// a is working (in a turn) but never claimed: the merge takes the checkout at once.
+	const release = await sessions.waitForCheckout(PROJECT, { build: "b-000000000001" }, 1);
+	assert.ok(release);
+	assert.deepEqual(checkout().holder, { lokkit: "merge" });
+	assert.equal(sessions.claim(a).ok, false);
+	// The docs setup queues behind it; the same docs wait again is refused at once, not queued twice.
+	const docs = sessions.waitForCheckout(PROJECT, { docs: true }, 1);
+	assert.equal(await sessions.waitForCheckout(PROJECT, { docs: true }, 1), undefined);
+	release();
+	const next = await docs;
+	assert.ok(next);
+	assert.deepEqual(checkout().holder, { lokkit: "docs" });
+	next();
 });

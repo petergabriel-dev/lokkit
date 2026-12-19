@@ -624,3 +624,15 @@ test("M9c T4: session:what-now asks the window's own Home, takes exactly { id },
 	assert.ok(shown.some((e) => e.type === "notice" && e.text === WHAT_NOW_NOTICE));
 	assert.ok(!shown.some((e) => e.type === "user"));
 });
+
+test("M10a T10: checkout:cancel-wait cancels only the window's own project's wait, takes exact keys, and is false when nothing waits", async (t) => {
+	const { userData, electron, call } = setup(t);
+	await electron.request("init", { userData });
+	for (const bad of [undefined, {}, { build: "b-0123456789ab", docs: true }, { docs: false }, { build: "nope" }, "x"]) {
+		assert.equal(await call("checkout:cancel-wait", 1, bad), false, JSON.stringify(bad));
+	}
+	// Nothing waits, and a window with no project cancels nothing.
+	assert.equal(await call("checkout:cancel-wait", 1, { build: "b-0123456789ab" }), false);
+	assert.equal(await call("checkout:cancel-wait", 1, { docs: true }), false);
+	assert.equal(await call("checkout:cancel-wait", 1, { docs: true }, null), false);
+});

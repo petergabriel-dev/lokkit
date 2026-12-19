@@ -105,6 +105,9 @@ const api = {
 	setMcpAllowlist: (names: string[]): Promise<McpAllowlistResult> => ipcRenderer.invoke("mcp-servers:set", { names }),
 	/** M9a: saves the project's Home and planner defaults; a role left out is removed. The server checks each against the saved lists. */
 	setDefaults: (defaults: Defaults): Promise<DefaultsResult> => ipcRenderer.invoke("defaults:set", defaults),
+	/** M10a: stops a confirmed merge, or the docs setup, from waiting for the checkout. Nothing has changed yet; true if a wait was canceled. */
+	cancelMergeWait: (buildId: string): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { build: buildId }),
+	cancelDocsWait: (): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { docs: true }),
 };
 
 export type LokkitApi = typeof api;
