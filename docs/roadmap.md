@@ -357,7 +357,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M10a — Conversations
 
-- **State: built; the live check and the merge are yours.** Branch `m10a-conversations` (18 tasks). `npm test`, typecheck and `lokkit docs check` pass on the branch.
+- **State: built and merged into `main` on 2026-12-19, at your request, without the live check,** as a fast-forward `8ee21ea..b58f136` (18 commits). Not pushed. Branch `m10a-conversations` (18 tasks). `npm test` 629/629, typecheck and `lokkit docs check` clean before the merge. The pinned copy was moved forward to `b58f136` and packaged the same day; the pre-M10a data is backed up in `Lokkit-before-m10a`.
 - **Built:**
   - How: tasks 1 to 7 by Lokkit Build `b-85ff724f587c` (Codex); tasks 8 to 18 outside Lokkit, on `m10a-conversations` made from that Build's branch, from Claude Code with Pi's Build lease (plan `m10a-conversations-t8-18`).
   - Any number of conversations per project. Opening a project starts nothing; the first message starts a conversation and names it. File → New Session and "+ New conversation" show the bare composer, whose picker chooses the agent, model and effort ([ADR-0031][adr31]).
@@ -365,7 +365,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - The thread list shows each conversation followed by its own planners and Builds. A conversation's rows, `get_work`, `read_conversation`'s `thread` and the "What now?" return cover only its own workers, and the return asks only the conversation you land on. "Plan this" is the yes.
   - The checkout claim: a conversation calls `claim_checkout` (the twenty-first tool) before editing and holds the checkout for the rest of its turn. Another is told "Busy: <name> is editing." and is told once when the checkout is free. A merge or docs setup waits for the claim, with Cancel merge or Cancel setup, and goes before a waiting conversation.
   - State version 5: a planner records its conversation (`startedBy`). On the first read, today's Home adopts the open Builds, requested drafts and their planners.
-- **Live check:** §21 of the [live-session checklist][live], not run yet.
+- **Live check:** §21 of the [live-session checklist][live], not run yet: you chose to merge without it.
 - **Before you run it day to day:** M10a writes `state.json` as version 5, which M9a to M9c refuse, and the dev build shares its data folder. Back up the data folder as `Lokkit-before-m10a` first, and move the pinned copy forward after the merge (dev-workflow, "Moving it forward").
 - **Still open:**
   - What M9c left.
