@@ -195,10 +195,7 @@ function PlanHandoff({ props }: Rendered) {
 const LIBRARY = proposalLibrary({
 	ProposalCard: Root,
 	SwitchAgent: action("SwitchAgent"),
-	SwitchToPlan: action("SwitchToPlan"),
-	SwitchToCode: action("SwitchToCode"),
 	SetModel: action("SetModel"),
-	NewThread: action("NewThread"),
 	PlanHandoff,
 });
 

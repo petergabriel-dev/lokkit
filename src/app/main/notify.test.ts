@@ -97,10 +97,9 @@ test("notify.ts imports no Electron, and main posts no notification at start", (
 	// main posts only on the server's notify event, and only for a project open in a window.
 	assert.equal(main.match(/notifier\.post\(/g)?.length, 1);
 	assert.ok(main.includes('peer.on("notify", (payload) => {') && main.includes("if (![...windows.values()].some((w) => w.project?.path === project)) return;"));
-	// M9b: focus also re-applies the Session menu's context; the badge still clears first.
 	// M9c: focus hands the window its project's return, and blur marks Lokkit away.
-	assert.ok(main.includes('const awayMs = notifier.focus(state?.project?.path);\n\t\tif (state && awayMs !== undefined) send(state.id, "menu:command", { type: "returned", awayMs } satisfies MenuCommand);\n\t\tapplyMenuContext();'));
-	assert.ok(main.includes('app.on("browser-window-blur", () => {\n\t\tnotifier.blur();\n\t\tapplyMenuContext();\n\t});'));
+	assert.ok(main.includes('const awayMs = notifier.focus(state?.project?.path);\n\t\tif (state && awayMs !== undefined) send(state.id, "menu:command", { type: "returned", awayMs } satisfies MenuCommand);'));
+	assert.ok(main.includes('app.on("browser-window-blur", () => {\n\t\tnotifier.blur();\n\t});'));
 	assert.ok(main.includes("notifier.post(body, () => showProject(project), project);"));
 	assert.ok(main.includes("if (path !== undefined && ![...windows.values()].some((w) => w.project?.path === path)) notifier.forget(path);"));
 	assert.ok(main.includes("if (!Notification.isSupported()) return;"));

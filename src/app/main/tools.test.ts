@@ -235,7 +235,7 @@ test("invariant 1: the Build tools are refused outside a Build session, for each
 	const { store, session } = setup(t);
 	const signals = { taskDone: () => assert.fail("reached"), changesDone: () => assert.fail("reached"), needsUser: () => assert.fail("reached"), proposePlanChange: () => assert.fail("reached") } as never;
 	const calls: [string, unknown][] = [["get_build", {}], ["task_done", { task: "task-0123456789abcdef" }], ["changes_done", {}], ["needs_user", { reason: "stuck" }], ["propose_plan_change", { reason: "wrong", proposal: "fix it" }]];
-	for (const mode of ["discuss", "plan"] as const) {
+	for (const mode of ["home", "plan"] as const) {
 		for (const [name, args] of calls) {
 			assert.match(error(await callTool(store, session(A, mode), name, args, signals)), new RegExp(`${name} is for Build sessions only\\. This is a ${mode} session`));
 			// Naming a Build in a session that isn't one changes nothing.
@@ -519,7 +519,7 @@ test("invariant 1 (M8b): no tool handler changes a session's mode, agent or Buil
 	const source = readFileSync(fileURLToPath(new URL("./tools.ts", import.meta.url)), "utf8");
 	assert.doesNotMatch(source, /sessions\.ts|switchSession|switchToPlan|\.mode\s*=[^=]|\.cli\s*=[^=]|\.build\s*=[^=]/);
 	// Every tool, called with a frozen session: none tries to change it.
-	for (const mode of ["discuss", "plan", "code", "home", "build"] as const) {
+	for (const mode of ["plan", "home", "build"] as const) {
 		const session = Object.freeze({ id: A, project, mode, cwd: project });
 		for (const name of TOOL_NAMES) {
 			const result = await callTool(store, session, name, {});
@@ -550,7 +550,7 @@ test("M8c: propose shows a checked card through its sink, refuses everything els
 		return callTool(store, session(A, mode), "propose", args, undefined, sink);
 	};
 	// Without arguments: the options for this session's mode.
-	for (const [mode, allowed] of [["discuss", /SwitchAgent.*SwitchToPlan.*SwitchToCode.*SetModel.*NewThread/s], ["plan", /"SwitchAgent",\s*"SetModel"\s*\]/], ["code", /"SwitchAgent",\s*"SetModel",\s*"NewThread"\s*\]/]] as const) {
+	for (const [mode, allowed] of [["plan", /SwitchAgent.*SetModel/s], ["home", /PlanHandoff/]] as const) {
 		const options = await propose(mode);
 		assert.equal(options.isError, undefined, options.content[0]!.text);
 		assert.match(options.content[0]!.text, allowed, mode);
@@ -559,11 +559,10 @@ test("M8c: propose shows a checked card through its sink, refuses everything els
 
 	// A valid card is posted once, with Lokkit's summary; the reply says nothing has changed.
 	const card = 'root = ProposalCard("Codex fits", [a])\na = SwitchAgent("codex", "gpt", "high")';
-	const shown = await propose("discuss", { ui: card });
+	const shown = await propose("plan", { ui: card });
 	assert.deepEqual(json(shown), { shown: true, summary: "Suggestion: Switch to Codex on GPT · high. Codex fits" });
 	assert.match(shown.content[1]!.text, /Nothing has changed/);
 	assert.deepEqual(posted, [{ id: A, card: { ui: card, summary: "Suggestion: Switch to Codex on GPT · high. Codex fits" } }]);
-	assert.ok((await propose("code", { ui: 'root = ProposalCard("Too big", [NewThread("claude", "plan")])' })).isError === undefined);
 	assert.ok((await propose("plan", { ui: 'root = ProposalCard("Cheaper", [SetModel("opus", "low")])' })).isError === undefined);
 	posted.length = 0;
 
@@ -571,27 +570,25 @@ test("M8c: propose shows a checked card through its sink, refuses everything els
 	for (const [mode, args, message] of [
 		["build", {}, /^propose isn't available in a Build session\.$/],
 		["build", { ui: card }, /^propose isn't available in a Build session\.$/],
-		["discuss", { ui: 5 }, /must be the card's OpenUI Lang/],
-		["discuss", { ui: "x".repeat(4097) }, /over 4096 bytes/],
-		["discuss", { ui: 'root = SwitchAgent("codex")' }, /root = ProposalCard/],
-		["discuss", { ui: 'root = ProposalCard("r", [Delete()])' }, /doesn't parse/],
-		["discuss", { ui: 'root = ProposalCard("r", [SwitchToPlan(), SwitchToCode(), SwitchToPlan(), SwitchToCode()])' }, /1 to 3 actions/],
-		["discuss", { ui: `root = ProposalCard("${"r".repeat(201)}", [SwitchToPlan()])` }, /1 to 200 characters/],
-		["plan", { ui: 'root = ProposalCard("r", [SwitchToCode()])' }, /isn't available in Plan/],
-		["code", { ui: 'root = ProposalCard("r", [NewThread("codex", "code")])' }, /only start a Plan/],
-		["discuss", { ui: 'root = ProposalCard("r", [SwitchAgent("claude")])' }, /other agent/],
-		["discuss", { ui: 'root = ProposalCard("r", [SetModel("gpt")])' }, /isn't in Claude Code's model list/],
-		["discuss", { ui: 'root = ProposalCard("r", [SwitchAgent("codex", "gpt", "low")])' }, /doesn't offer effort/],
-		["discuss", { ui: card, thread: B }, /Unknown argument: thread/],
+		["plan", { ui: 5 }, /must be the card's OpenUI Lang/],
+		["plan", { ui: "x".repeat(4097) }, /over 4096 bytes/],
+		["plan", { ui: 'root = SwitchAgent("codex")' }, /root = ProposalCard/],
+		["plan", { ui: 'root = ProposalCard("r", [Delete()])' }, /doesn't parse/],
+		["plan", { ui: 'root = ProposalCard("r", [SetModel("opus"), SetModel("opus"), SetModel("opus"), SetModel("opus")])' }, /1 to 3 actions/],
+		["plan", { ui: `root = ProposalCard("${"r".repeat(201)}", [SetModel("opus")])` }, /1 to 200 characters/],
+		["plan", { ui: 'root = ProposalCard("r", [SwitchAgent("claude")])' }, /other agent/],
+		["plan", { ui: 'root = ProposalCard("r", [SetModel("gpt")])' }, /isn't in Claude Code's model list/],
+		["plan", { ui: 'root = ProposalCard("r", [SwitchAgent("codex", "gpt", "low")])' }, /doesn't offer effort/],
+		["plan", { ui: card, thread: B }, /Unknown argument: thread/],
 	] as const) assert.match(error(await propose(mode, args)), message, `${mode} ${JSON.stringify(args).slice(0, 80)}`);
 	assert.equal(posted.length, 0);
 	// The sink's own refusal, an ended session, and no sink at all.
 	refuse = "This session has ended, so Lokkit can't show its card.";
-	assert.equal(error(await propose("discuss", { ui: card })), refuse);
+	assert.equal(error(await propose("plan", { ui: card })), refuse);
 	refuse = undefined;
 	contexts.clear();
-	assert.match(error(await callTool(store, session(A, "discuss"), "propose", { ui: card }, undefined, sink)), /isn't running/);
-	assert.match(error(await callTool(store, session(A, "discuss"), "propose", {})), /isn't running/);
+	assert.match(error(await callTool(store, session(A, "plan"), "propose", { ui: card }, undefined, sink)), /isn't running/);
+	assert.match(error(await callTool(store, session(A, "plan"), "propose", {})), /isn't running/);
 	assert.equal(posted.length, 0);
 });
 
@@ -612,7 +609,7 @@ function plannerSink(answer?: (id: string, choice: object) => SessionResult) {
 test("M9a T6: start_plan is refused in Discuss, Plan, Code and Build, and reaches nothing there", async (t) => {
 	const { store, project } = setup(t);
 	const { sink, calls } = plannerSink();
-	for (const mode of ["discuss", "plan", "code", "build"] as const) {
+	for (const mode of ["plan", "build"] as const) {
 		const result = await callTool(store, { id: A, project, mode, cwd: project }, "start_plan", {}, undefined, undefined, sink);
 		assert.equal(error(result), `start_plan is for Home only. This is a ${mode} session.`);
 	}
@@ -775,7 +772,7 @@ test("M9c T5: get_work, and read_conversation with thread, are refused outside H
 	store.upsertThread(project, { id: B, cli: "codex", mode: "plan", createdAt: "2026-12-17T00:00:00.000Z", lastActiveAt: "x" });
 	let asked = 0;
 	const sink: WorkSink = { live: () => (asked++, []) };
-	for (const mode of ["discuss", "plan", "code", "build"] as const) {
+	for (const mode of ["plan", "build"] as const) {
 		const s = session(A, mode);
 		assert.equal(error(await callTool(store, s, "get_work", {}, undefined, undefined, undefined, sink)), `get_work is for Home only. This is a ${mode} session.`);
 		assert.match(error(await callTool(store, s, "read_conversation", { thread: B }, undefined, undefined, undefined, sink)), new RegExp(`^read_conversation with thread is for Home only\\. This is a ${mode} session`));

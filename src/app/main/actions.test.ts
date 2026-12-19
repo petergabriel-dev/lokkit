@@ -72,8 +72,6 @@ async function fixture(t: TestContext) {
 		session: SESSION as SessionResult, answers: [] as (boolean | Error)[], during: undefined as (() => unknown) | undefined,
 		// The user's own MCP servers, as Sessions.userMcpServers reads them (row 43).
 		mcp: { claude: {} as Record<string, ClaudeServer>, codex: [] as CodexServer[] },
-		// M8b: whether a Code session is live in the project, as Sessions.codeLive answers.
-		codeLive: false,
 		// M9a: whether Home is in a turn; and how many checkout holds are open now.
 		homeBusy: false,
 		held: 0,
@@ -93,7 +91,7 @@ async function fixture(t: TestContext) {
 	const actions = new BuildActions({
 		store, builds, git,
 		sessions: { startBuild: session("startBuild"), resumeBuild: session("resumeBuild"), requestChanges: session("requestChanges"), openPlanner: session("openPlanner"), userMcpServers: async () => structuredClone(state.mcp),
-			checkoutBusy: () => (state.codeLive ? "code" : state.homeBusy ? "home" : undefined),
+			checkoutBusy: () => (state.homeBusy ? "home" : undefined),
 			holdCheckout: () => {
 				log.push("sessions.holdCheckout");
 				state.held += 1;
@@ -586,7 +584,7 @@ test("invariants 1 and 10, row 43: the allowlist is saved only after the main-pr
 	assert.equal(store.snapshot(project).mcpAllowlist, undefined);
 	assert.deepEqual(shown.at(-1), {
 		message: "Let these MCP servers run in this project's sessions?",
-		detail: "github (Claude Code, Codex): /usr/local/bin/gh-mcp, /opt/gh-mcp\n\nThey run outside the agent's sandbox with your permissions, in Discuss, Plan and Build, can write wherever you can, and Lokkit approves their tool calls without asking.",
+		detail: "github (Claude Code, Codex): /usr/local/bin/gh-mcp, /opt/gh-mcp\n\nThey run outside the agent's sandbox with your permissions, in conversations, Plan and Build, can write wherever you can, and Lokkit approves their tool calls without asking.",
 		confirm: "Allow",
 	});
 	for (const secret of ["ENV-SECRET", "HEADER-SECRET", "ARG-SECRET"]) assert.ok(!JSON.stringify(shown).includes(secret), secret);
@@ -730,42 +728,6 @@ test("M8b: the second read stops when the saved list changed while the dialog wa
 });
 
 // ── M8b T12: Code mode ──
-
-test("M8b: merge and docs setup are refused while a Code session is live in the project, before and after the dialog, and allowed once it closes", async (t) => {
-	const fx = await fixture(t);
-	const { project, actions, state, start, finish, raw, log } = fx;
-	const build = await start();
-	const head = await finish(build.id);
-	const MERGE = "A Code conversation is running in this project and may be changing its files. Close it, then merge.";
-	state.codeLive = true;
-	log.length = 0;
-	assert.deepEqual(await actions.merge(7, project, { buildId: build.id, head }), { ok: false, error: MERGE });
-	assert.deepEqual(log, [], "no preflight, no dialog");
-	// A Code session that starts while the dialog is open stops the merge too.
-	state.codeLive = false;
-	state.answers.push(true);
-	state.during = () => void (state.codeLive = true);
-	assert.deepEqual(await actions.merge(7, project, { buildId: build.id, head }), { ok: false, error: MERGE });
-	assert.equal(fx.count("builds.merge") + fx.count("sessions.endBuild"), 0);
-	assert.notEqual(await raw(project, "rev-parse", "main"), head);
-	state.codeLive = false;
-	state.answers.push(true);
-	assert.deepEqual(await actions.merge(7, project, { buildId: build.id, head }), { ok: true, kind: "ff", commit: head, warnings: [] });
-
-	const { dir } = await plainProject(fx, {});
-	const DOCS = "A Code conversation is running in this project and may be changing its files. Close it, then set up the docs.";
-	state.codeLive = true;
-	assert.deepEqual(await actions.initDocs(7, dir), { ok: false, error: DOCS });
-	state.codeLive = false;
-	state.answers.push(true);
-	state.during = () => void (state.codeLive = true);
-	assert.deepEqual(await actions.initDocs(7, dir), { ok: false, error: DOCS });
-	assert.equal(fx.count("git.commitPaths"), 0);
-	state.codeLive = false;
-	state.answers.push(true);
-	const done = await actions.initDocs(7, dir);
-	assert.ok(done.ok, JSON.stringify(done));
-});
 
 test("M9a T5: merge and docs setup are refused while Home is in a turn, before and after the dialog; allowed when Home is idle, under a hold released in finally", async (t) => {
 	const fx = await fixture(t);

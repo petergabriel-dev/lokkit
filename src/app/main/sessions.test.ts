@@ -51,7 +51,7 @@ exec cat
 `;
 
 const PROJECT = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)));
-const PROMPTS = { discuss: "DISCUSS-PROMPT", plan: "PLAN-PROMPT", combined: "COMBINED-PROMPT", build: "BUILD-PROMPT", code: "CODE-PROMPT", home: "HOME-PROMPT" };
+const PROMPTS = { plan: "PLAN-PROMPT", build: "BUILD-PROMPT", home: "HOME-PROMPT" };
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** One agent process a fake driver started: what Sessions gave it, and what it was told since. */
@@ -274,15 +274,15 @@ const alive = (pid: number) => {
 
 // ── Discuss and Plan ──
 
-test("a Claude Discuss session: its driver gets the checked input, its events reach its window, and close leaves no process", async (t) => {
+test("a Claude Home session: its driver gets the checked input, its events reach its window, and close leaves no process", async (t) => {
 	const { dir, data, sessions, events, last, exits, waitFor, store } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
 	assert.equal(result.session.version, "9.9.9");
 	const launch = last(id);
 	const { input } = launch;
-	assert.deepEqual([input.mode, input.form, input.cwd, input.prompt, input.session, input.dataDir, input.pluginDir], ["discuss", "start", PROJECT, "COMBINED-PROMPT", id, data, join(dir, "plugin")]);
+	assert.deepEqual([input.mode, input.form, input.cwd, input.prompt, input.session, input.dataDir, input.pluginDir], ["home", "start", PROJECT, "HOME-PROMPT", id, data, join(dir, "plugin")]);
 	assert.match(input.conversation!, UUID_RE);
 	// The driver's first events, sent while start was still running, reached the window.
 	assert.deepEqual(events.get(id), [{ type: "conversation", id: input.conversation }, { type: "status", status: "idle" }]);
@@ -311,11 +311,11 @@ test("a Claude Discuss session: its driver gets the checked input, its events re
 
 test("send, stop, answer and history reach only the owner window's running session", async (t) => {
 	const { sessions, last } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan" });
+	const result = await sessions.start(1, PROJECT, { cli: "codex", mode: "home" });
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
 	const launch = last(id);
-	assert.equal(launch.input.prompt, "PLAN-PROMPT");
+	assert.equal(launch.input.prompt, "HOME-PROMPT");
 
 	assert.equal(sessions.stop(1, id), true);
 	assert.equal(sessions.stop(2, id), false);
@@ -337,21 +337,21 @@ test("send, stop, answer and history reach only the owner window's running sessi
 
 test("a session that ends on its own is sent once, with its exit code, and saved if it had a message", async (t) => {
 	const { sessions, last, exits, threads } = setup(t);
-	const quiet = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const quiet = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(quiet.ok);
 	last(quiet.session.id).end();
 	await until(() => exits.length === 1);
 	assert.deepEqual(exits, [{ owner: 1, id: quiet.session.id, exitCode: 0 }]);
 	assert.equal(threads.length, 0, "nothing to resume: no message was sent");
 
-	const talked = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	const talked = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(talked.ok);
 	const { id } = talked.session;
 	assert.equal(sessions.send(1, id, "first"), true);
 	assert.equal(sessions.send(1, id, "second"), true);
 	assert.equal(threads.length, 1, "saved at the first message only");
 	const { lastActiveAt, ...saved } = threads[0]!.thread;
-	assert.deepEqual(saved, { id, cli: "claude", mode: "plan", createdAt: saved.createdAt, claudeSessionId: last(id).input.conversation });
+	assert.deepEqual(saved, { id, cli: "claude", mode: "home", createdAt: saved.createdAt, claudeSessionId: last(id).input.conversation });
 	assert.ok(lastActiveAt >= saved.createdAt);
 	last(id).end();
 	await until(() => exits.length === 2);
@@ -359,63 +359,21 @@ test("a session that ends on its own is sent once, with its exit code, and saved
 	assert.equal(threads[1]!.thread.claudeSessionId, saved.claudeSessionId);
 });
 
-test("Switch to Plan, for both agents: a fixed message into the running session, no restart; refused before the first message and after the switch", async (t) => {
-	const { sessions, launches, last, threads } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
-	assert.ok(result.ok);
-	const { id } = result.session;
-	assert.equal(last(id).input.prompt, "COMBINED-PROMPT", "Plan's rules are there from the start");
-	assert.deepEqual(await sessions.switchToPlan(1, id), { ok: false, error: "Send your first message, then switch to Plan.", running: true });
-	assert.deepEqual(await sessions.switchToPlan(2, id), { ok: false, error: "That session isn't open in this window." });
-	sessions.send(1, id, "hello");
-	const switched = await sessions.switchToPlan(1, id);
-	assert.ok(switched.ok, JSON.stringify(switched));
-	assert.equal(switched.session.mode, "plan");
-	assert.equal(launches.length, 1, "no restart");
-	assert.deepEqual(last(id).sent, ["hello", PLANNER_FIRST_MESSAGES.switched]);
-	assert.deepEqual(last(id).instructed, ["PLAN-PROMPT"], "the switch carries Plan's prompt (MF-M7-2)");
-	assert.deepEqual([threads.at(-1)!.thread.mode, threads.at(-1)!.thread.claudeSessionId], ["plan", last(id).input.conversation]);
-	assert.deepEqual(await sessions.switchToPlan(1, id), { ok: false, error: "Only a Discuss session can switch to Plan.", running: true });
-	// The relay acts for the session as Plan from now on.
-	assert.equal(sessions.byToken(last(id).token)!.mode, "plan");
-
-	const codex = await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss" });
-	assert.ok(codex.ok);
-	const other = codex.session.id;
-	assert.equal(last(other).input.prompt, "COMBINED-PROMPT");
-	assert.deepEqual(await sessions.switchToPlan(1, other), { ok: false, error: "Send your first message, then switch to Plan.", running: true });
-	sessions.send(1, other, "hello");
-	const codexSwitched = await sessions.switchToPlan(1, other);
-	assert.ok(codexSwitched.ok && codexSwitched.session.mode === "plan", JSON.stringify(codexSwitched));
-	assert.equal(launches.length, 2, "no restart");
-	assert.deepEqual(last(other).sent, ["hello", PLANNER_FIRST_MESSAGES.switched]);
-	assert.deepEqual(last(other).instructed, ["PLAN-PROMPT"]);
-	const saved = threads.at(-1)!.thread;
-	assert.deepEqual([saved.id, saved.mode, saved.codexThreadId], [other, "plan", saved.codexThreadId]);
-	assert.match(saved.codexThreadId!, UUID_RE);
-	assert.deepEqual(await sessions.switchToPlan(1, other), { ok: false, error: "Only a Discuss session can switch to Plan.", running: true });
-	// A Plan session can't switch.
-	const plan = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan" });
-	assert.ok(plan.ok);
-	sessions.send(1, plan.session.id, "hello");
-	assert.deepEqual(await sessions.switchToPlan(1, plan.session.id), { ok: false, error: "Only a Discuss session can switch to Plan.", running: true });
-});
-
 test("Codex: listed MCP servers are passed to its driver, its thread id is saved, and Resume continues that thread", async (t) => {
 	const { dir, sessions, last, launches, threads } = setup(t);
 	rmSync(join(dir, "servers.json"));
-	const missing = await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss" });
+	const missing = await sessions.start(1, PROJECT, { cli: "codex", mode: "home" });
 	assert.deepEqual(missing, { ok: false, error: "`codex mcp list --json` failed, so Lokkit can't turn off your Codex MCP servers. Not launching." });
 	writeFileSync(join(dir, "servers.json"), '[{"name":"bad.name"}]');
-	const bad = await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss" });
+	const bad = await sessions.start(1, PROJECT, { cli: "codex", mode: "home" });
 	assert.ok(!bad.ok && /unsupported name; not launching/.test(bad.error), JSON.stringify(bad));
 	writeFileSync(join(dir, "servers.json"), '[{"name":"lokkit"}]');
-	const clash = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan" });
+	const clash = await sessions.resume(1, PROJECT, savedThread({ cli: "codex", mode: "plan", codexThreadId: randomUUID() }));
 	assert.ok(!clash.ok && /already has an MCP server named "lokkit"/.test(clash.error), JSON.stringify(clash));
 	assert.deepEqual([sessions.size, launches.length], [0, 0], "nothing launched");
 
 	writeFileSync(join(dir, "servers.json"), '[{"name":"github","env":{"TOKEN":"x"}},{"name":"docs"}]');
-	const result = await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss" });
+	const result = await sessions.start(1, PROJECT, { cli: "codex", mode: "home" });
 	assert.ok(result.ok, JSON.stringify(result));
 	assert.equal(result.session.version, "0.175.0");
 	const { id } = result.session;
@@ -430,7 +388,7 @@ test("Codex: listed MCP servers are passed to its driver, its thread id is saved
 	await sessions.close(1, id);
 	const resumed = await sessions.resume(1, PROJECT, saved);
 	assert.ok(resumed.ok, JSON.stringify(resumed));
-	assert.deepEqual([resumed.session.id, resumed.session.mode], [id, "discuss"]);
+	assert.deepEqual([resumed.session.id, resumed.session.mode], [id, "home"]);
 	assert.deepEqual([last(id).input.form, last(id).input.conversation], ["resume", saved.codexThreadId]);
 	assert.equal(last(id).overlapped, false);
 	const unknown = await sessions.resume(1, PROJECT, { ...saved, id: randomUUID(), codexThreadId: undefined });
@@ -439,7 +397,7 @@ test("Codex: listed MCP servers are passed to its driver, its thread id is saved
 
 test("resume continues a saved Claude thread with its ids, and right after close it waits for the old process", async (t) => {
 	const { sessions, last, threads, events } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(result.ok);
 	const { id } = result.session;
 	sessions.send(1, id, "hello");
@@ -450,7 +408,7 @@ test("resume continues a saved Claude thread with its ids, and right after close
 	const resumed = await sessions.resume(1, PROJECT, saved);
 	await closing;
 	assert.ok(resumed.ok, JSON.stringify(resumed));
-	assert.deepEqual([resumed.session.id, resumed.session.mode], [id, "plan"]);
+	assert.deepEqual([resumed.session.id, resumed.session.mode], [id, "home"]);
 	const next = last(id);
 	assert.notEqual(next, old);
 	assert.deepEqual([next.input.form, next.input.conversation, next.overlapped], ["resume", saved.claudeSessionId, false]);
@@ -474,13 +432,13 @@ test("row 43: allowlisted servers reach the drivers as the user defined them; th
 	mkdirSync(join(dir, "claude-config"));
 	const github = { command: "/usr/local/bin/gh-mcp", env: { TOKEN: "ENV-SECRET" } };
 	writeFileSync(join(dir, "claude-config", ".claude.json"), JSON.stringify({ mcpServers: { github, other: { command: "/x" } } }));
-	const claude = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const claude = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(claude.ok, JSON.stringify(claude));
 	assert.deepEqual(last(claude.session.id).input.claudeServers, { github }, "only the allowlisted names Claude defines");
 
 	const servers = [{ name: "github", transport: { type: "stdio", command: "/opt/gh-mcp" } }, { name: "docs", transport: { type: "stdio", command: "/opt/docs" } }];
 	writeFileSync(join(dir, "servers.json"), JSON.stringify(servers));
-	const codex = await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss" });
+	const codex = await sessions.resume(1, PROJECT, savedThread({ cli: "codex", mode: "plan", codexThreadId: randomUUID() }));
 	assert.ok(codex.ok, JSON.stringify(codex));
 	const { input } = last(codex.session.id);
 	assert.deepEqual([input.codexServers, input.codexAllowed], [["github", "docs"], ["github"]]);
@@ -490,20 +448,20 @@ test("row 43: allowlisted servers reach the drivers as the user defined them; th
 
 test("a missing CLI, a temp project or a driver that fails to start fails with a message and leaves nothing running", async (t) => {
 	const { sessions, launches } = setup(t, { LOKKIT_CLAUDE_BIN: "/no/such/claude" });
-	const missing = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const missing = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.deepEqual(missing, { ok: false, error: "LOKKIT_CLAUDE_BIN points to /no/such/claude, which isn't an executable file." });
-	const temp = await sessions.start(1, realpathSync(tmpdir()), { cli: "codex", mode: "discuss" });
+	const temp = await sessions.start(1, realpathSync(tmpdir()), { cli: "codex", mode: "home" });
 	assert.ok(!temp.ok && /temporary folder/.test(temp.error), JSON.stringify(temp));
 	assert.deepEqual([sessions.size, launches.length], [0, 0]);
 
 	const failing = setup(t, {}, { failStart: true });
-	assert.deepEqual(await failing.sessions.start(1, PROJECT, { cli: "codex", mode: "plan" }), { ok: false, error: "the agent didn't start" });
+	assert.deepEqual(await failing.sessions.resume(1, PROJECT, savedThread({ cli: "codex", mode: "plan", codexThreadId: randomUUID() })), { ok: false, error: "the agent didn't start" });
 	assert.equal(failing.sessions.size, 0);
 	// A window can't start a Build through start, nor resume one through resume (invariant 1).
 	const viaStart = await failing.sessions.start(1, PROJECT, { cli: "claude", mode: "build" as never });
-	assert.ok(!viaStart.ok && /Discuss, Plan, Code and Home only/.test(viaStart.error), JSON.stringify(viaStart));
+	assert.ok(!viaStart.ok && /Only a conversation can start here/.test(viaStart.error), JSON.stringify(viaStart));
 	const viaResume = await failing.sessions.resume(1, PROJECT, { id: randomUUID(), cli: "claude", mode: "build", createdAt: "", lastActiveAt: "", claudeSessionId: randomUUID() });
-	assert.ok(!viaResume.ok && /Discuss, Plan, Code and Home only/.test(viaResume.error), JSON.stringify(viaResume));
+	assert.ok(!viaResume.ok && /Only a conversation can start here/.test(viaResume.error), JSON.stringify(viaResume));
 });
 
 test("M7 task 14: the user's sandbox settings and Codex rules no longer refuse a launch (full access, ADR-0022)", async (t) => {
@@ -513,27 +471,27 @@ test("M7 task 14: the user's sandbox settings and Codex rules no longer refuse a
 	const rules = join(dir, "codex-home", "rules");
 	mkdirSync(rules, { recursive: true });
 	writeFileSync(join(rules, "default.rules"), 'prefix_rule(pattern=["touch"])\n');
-	assert.equal((await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" })).ok, true);
-	assert.equal((await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss" })).ok, true);
+	assert.equal((await sessions.start(1, PROJECT, { cli: "claude", mode: "home" })).ok, true);
+	assert.equal((await sessions.resume(1, PROJECT, savedThread({ cli: "codex", mode: "plan", codexThreadId: randomUUID() }))).ok, true);
 	assert.equal(launches.length, 2);
 });
 
 test("a start in flight when its window reloads is refused and launches nothing", async (t) => {
 	const { dir, sessions, launches } = setup(t);
 	writeFileSync(join(dir, "slow"), "");
-	const starting = sessions.start(1, PROJECT, { cli: "codex", mode: "discuss" });
+	const starting = sessions.start(1, PROJECT, { cli: "codex", mode: "home" });
 	await pause(300);
 	await sessions.closeOwner(1, { final: false });
 	assert.deepEqual(await starting, { ok: false, error: "The window was reloaded." });
 	assert.deepEqual([sessions.size, launches.length], [0, 0]);
 	// The reloaded page can start sessions again.
 	rmSync(join(dir, "slow"));
-	assert.equal((await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss" })).ok, true);
+	assert.equal((await sessions.start(1, PROJECT, { cli: "codex", mode: "home" })).ok, true);
 });
 
 test("invariant 1: each agent process gets its own relay token, found by byToken until that process exits", async (t) => {
 	const { dir, sessions, last } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
 	const relay = last(id).input.mcp;
@@ -544,14 +502,14 @@ test("invariant 1: each agent process gets its own relay token, found by byToken
 	assert.equal(relay.env.LOKKIT_SOCKET, join(dir, "run", "mcp.sock"));
 	const first = last(id).token;
 	assert.match(first, /^[0-9a-f]{64}$/);
-	assert.deepEqual(sessions.byToken(first), { id, project: PROJECT, cli: "claude", mode: "discuss", cwd: PROJECT });
+	assert.deepEqual(sessions.byToken(first), { id, project: PROJECT, cli: "claude", mode: "home", cwd: PROJECT });
 	assert.equal(sessions.byToken("0".repeat(64)), undefined);
 
 	// A resumed thread's new process gets a new token; the old one ended with its process.
 	sessions.send(1, id, "hello");
 	await sessions.close(1, id);
 	assert.equal(sessions.byToken(first), undefined);
-	const resumed = await sessions.resume(1, PROJECT, { id, cli: "claude", mode: "discuss", createdAt: "", lastActiveAt: "", claudeSessionId: last(id).input.conversation });
+	const resumed = await sessions.resume(1, PROJECT, { id, cli: "claude", mode: "home", createdAt: "", lastActiveAt: "", claudeSessionId: last(id).input.conversation });
 	assert.ok(resumed.ok, JSON.stringify(resumed));
 	const second = last(id).token;
 	assert.notEqual(second, first);
@@ -579,7 +537,7 @@ test("killGroup never signals group 0, group 1 or every process", () => {
 test("closing a session also ends a descendant that left its process group", async (t) => {
 	const { dir, sessions, waitFor } = setup(t);
 	writeFileSync(join(dir, "detach"), "");
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(result.ok);
 	const { id } = result.session;
 	const pid = Number((await waitFor(id, /PID (\d+)/))[1]);
@@ -596,7 +554,7 @@ test("closing a session also ends a descendant that left its process group", asy
 test("closing a session ends its tagged processes, even one that lost its parent", async (t) => {
 	const { dir, sessions, waitFor } = setup(t);
 	writeFileSync(join(dir, "orphan"), "");
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(result.ok);
 	const { id } = result.session;
 	const orphan = Number((await waitFor(id, /ORPHAN (\d+)/))[1]);
@@ -609,7 +567,7 @@ test("closing a session ends its tagged processes, even one that lost its parent
 
 test("closing a session spares processes that only mention its tag", async (t) => {
 	const { sessions } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(result.ok);
 	const tag = `LOKKIT_SESSION=${result.session.id}`;
 	// Started by the test, so none carries the tag in its environment.
@@ -632,24 +590,24 @@ test("closing a window or quitting ends its sessions and refuses new ones", asyn
 	const { sessions, waitFor } = setup(t);
 	const pids: number[] = [];
 	for (const owner of [1, 1, 2]) {
-		const result = await sessions.start(owner, PROJECT, { cli: "claude", mode: "discuss" });
+		const result = await sessions.resume(owner, PROJECT, savedThread({ mode: "plan", claudeSessionId: randomUUID() }));
 		assert.ok(result.ok);
 		pids.push(Number((await waitFor(result.session.id, /PID (\d+)/))[1]));
 	}
 	await sessions.closeOwner(1, { final: true });
 	assert.deepEqual(pids.map(alive), [false, false, true]);
-	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" }), { ok: false, error: "The window was closed." });
+	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "claude", mode: "home" }), { ok: false, error: "The window was closed." });
 
 	await sessions.closeAll();
 	assert.deepEqual(pids.map(alive), [false, false, false]);
 	assert.equal(sessions.size, 0);
-	assert.deepEqual(await sessions.start(3, PROJECT, { cli: "claude", mode: "discuss" }), { ok: false, error: "The window was closed." });
+	assert.deepEqual(await sessions.start(3, PROJECT, { cli: "claude", mode: "home" }), { ok: false, error: "The window was closed." });
 });
 
 test("a session that ignores SIGHUP is killed after the grace period", async (t) => {
 	const { dir, sessions, waitFor } = setup(t);
 	writeFileSync(join(dir, "claude"), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo 2.1.346; exit 0; fi\ntrap '' HUP\necho "PID $$"\nwhile :; do sleep 1; done\n`);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(result.ok);
 	const pid = Number((await waitFor(result.session.id, /PID (\d+)/))[1]);
 	const started = Date.now();
@@ -843,7 +801,7 @@ test("a Build session's tagged daemon ends on close, and the app hears that the 
 	assert.deepEqual(ended.at(-1), { owner: 2, project: PROJECT, build: other.id });
 	await sessions.endBuild(other.thread);
 	// It ends Builds only: a Discuss session carries on.
-	const discuss = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const discuss = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(discuss.ok);
 	await sessions.endBuild(discuss.session.id);
 	assert.equal(sessions.size, 1);
@@ -886,7 +844,7 @@ test("notify: only a Build session whose process exits on its own is stopped; cl
 
 	// Discuss and Plan never notify.
 	const plain = setup(t);
-	const discuss = await plain.sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const discuss = await plain.sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(discuss.ok);
 	plain.last(discuss.session.id).end();
 	await until(() => plain.exits.length === 1);
@@ -907,7 +865,7 @@ test("row 64: startBuild and resumeBuild each tell the app once, with the sessio
 	assert.ok((await sessions.requestChanges(1, PROJECT, build)).ok);
 	assert.equal(started.length, 2, "a change request into the running session starts nothing");
 	// A Discuss session isn't a Build: nothing is sent.
-	assert.ok((await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" })).ok);
+	assert.ok((await sessions.start(1, PROJECT, { cli: "claude", mode: "home" })).ok);
 	assert.equal(started.length, 2);
 });
 
@@ -915,9 +873,9 @@ test("row 64: startBuild and resumeBuild each tell the app once, with the sessio
 
 const PLANNER = PLANNER_FIRST_MESSAGES.planChange;
 const savedThread = (extra: Partial<ThreadInfo>): ThreadInfo =>
-	({ id: randomUUID(), cli: "claude", mode: "discuss", createdAt: "2026-12-01T10:00:00.000Z", lastActiveAt: "2026-12-01T11:00:00.000Z", ...extra });
+	({ id: randomUUID(), cli: "claude", mode: "plan", createdAt: "2026-12-01T10:00:00.000Z", lastActiveAt: "2026-12-01T11:00:00.000Z", ...extra });
 
-test("openPlanner: a closed thread resumes with the planChange message; Claude in Plan, Codex in its saved mode", async (t) => {
+test("openPlanner: a closed thread resumes with the planChange message; Claude in Plan, Codex in Plan", async (t) => {
 	const { sessions, last, threads } = setup(t);
 	const claude = savedThread({ claudeSessionId: randomUUID() });
 	const opened = await sessions.openPlanner(1, PROJECT, claude);
@@ -930,7 +888,7 @@ test("openPlanner: a closed thread resumes with the planChange message; Claude i
 	const codex = savedThread({ cli: "codex", codexThreadId: randomUUID() });
 	const reopened = await sessions.openPlanner(1, PROJECT, codex);
 	assert.ok(reopened.ok, JSON.stringify(reopened));
-	assert.equal(reopened.session.mode, "discuss");
+	assert.equal(reopened.session.mode, "plan");
 	assert.deepEqual([last(codex.id).input.form, last(codex.id).input.conversation, last(codex.id).sent], ["resume", codex.codexThreadId, [PLANNER]]);
 	assert.deepEqual(await sessions.openPlanner(2, PROJECT, codex), { ok: false, error: "The planner is open in another window. Close it there first.", running: true });
 	await sessions.close(1, claude.id);
@@ -939,7 +897,7 @@ test("openPlanner: a closed thread resumes with the planChange message; Claude i
 
 test("openPlanner: a live planner in this window gets the message, with no restart", async (t) => {
 	const { sessions, launches, last, exits } = setup(t);
-	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	const started = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
 	assert.ok(started.ok);
 	const { id } = started.session;
 	sessions.send(1, id, "hello");
@@ -953,13 +911,13 @@ test("openPlanner: a live planner in this window gets the message, with no resta
 
 test("openPlanner: a thread with no conversation to resume starts a new one under the same thread id, in Plan", async (t) => {
 	const { sessions, last } = setup(t);
-	const claude = savedThread({ mode: "discuss" });
+	const claude = savedThread({ mode: "plan" });
 	const opened = await sessions.openPlanner(1, PROJECT, claude);
 	assert.ok(opened.ok, JSON.stringify(opened));
 	assert.deepEqual([opened.session.id, opened.session.mode], [claude.id, "plan"]);
 	assert.deepEqual([last(claude.id).input.form, last(claude.id).sent], ["start", [PLANNER]]);
 
-	const codex = savedThread({ cli: "codex", mode: "discuss" });
+	const codex = savedThread({ cli: "codex", mode: "plan" });
 	const fresh = await sessions.openPlanner(1, PROJECT, codex);
 	assert.ok(fresh.ok, JSON.stringify(fresh));
 	assert.equal(fresh.session.mode, "plan", "a new Codex conversation plans");
@@ -981,7 +939,7 @@ test("a signed-out CLI starts nothing, and the result says so; a signed-in one s
 	const { dir, sessions, launches } = setup(t);
 	writeFileSync(join(dir, "signedout"), "");
 	for (const cli of ["claude", "codex"] as const) {
-		assert.deepEqual(await sessions.start(1, PROJECT, { cli, mode: "discuss" }), { ok: false, error: `Not signed in to ${cli === "claude" ? "Claude Code" : "Codex"}.`, signedOut: true });
+		assert.deepEqual(await sessions.start(1, PROJECT, { cli, mode: "home" }), { ok: false, error: `Not signed in to ${cli === "claude" ? "Claude Code" : "Codex"}.`, signedOut: true });
 		assert.deepEqual(await sessions.authStatus(cli), { signedIn: false });
 	}
 	const build = await sessions.startBuild(1, PROJECT, target(dir), "start");
@@ -989,7 +947,7 @@ test("a signed-out CLI starts nothing, and the result says so; a signed-in one s
 	assert.deepEqual([sessions.size, launches.length], [0, 0], "nothing started");
 	rmSync(join(dir, "signedout"));
 	assert.deepEqual(await sessions.authStatus("claude"), { signedIn: true });
-	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(started.ok, JSON.stringify(started));
 });
 
@@ -1145,7 +1103,7 @@ test("MF-M7-1: Stop's processes are those below the app-server, sparing the CLI'
 
 test("every kept event is logged before the window gets it; deltas, status and conversation ids aren't; a start, close and resume gives the same events in order", async (t) => {
 	const { sessions, last, events, store, history } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
 	const launch = last(id);
@@ -1173,7 +1131,7 @@ test("every kept event is logged before the window gets it; deltas, status and c
 	assert.deepEqual(await sessions.history(1, id), kept);
 
 	await sessions.close(1, id);
-	const saved: ThreadInfo = { id, cli: "claude", mode: "discuss", createdAt: "2026-12-15T00:00:00.000Z", lastActiveAt: "2026-12-15T00:00:00.000Z", claudeSessionId: launch.input.conversation! };
+	const saved: ThreadInfo = { id, cli: "claude", mode: "home", createdAt: "2026-12-15T00:00:00.000Z", lastActiveAt: "2026-12-15T00:00:00.000Z", claudeSessionId: launch.input.conversation! };
 	const resumed = await sessions.resume(1, PROJECT, saved);
 	assert.ok(resumed.ok, JSON.stringify(resumed));
 	assert.deepEqual(history.asked, [], "a thread with a log isn't imported");
@@ -1186,7 +1144,7 @@ test("every kept event is logged before the window gets it; deltas, status and c
 test("a resumed thread with no log imports its agent's history once, before anything else is logged; then never again", async (t) => {
 	const { sessions, last, events, store, history } = setup(t);
 	const id = randomUUID();
-	const saved: ThreadInfo = { id, cli: "codex", mode: "discuss", createdAt: "2026-12-14T00:00:00.000Z", lastActiveAt: "2026-12-14T00:00:00.000Z", codexThreadId: randomUUID() };
+	const saved: ThreadInfo = { id, cli: "codex", mode: "home", createdAt: "2026-12-14T00:00:00.000Z", lastActiveAt: "2026-12-14T00:00:00.000Z", codexThreadId: randomUUID() };
 	history.events = [{ type: "user", id: "item-1", text: "an old question" }, { type: "text", id: "item-2", text: "an old answer" }];
 	const resumed = await sessions.resume(1, PROJECT, saved);
 	assert.ok(resumed.ok, JSON.stringify(resumed));
@@ -1240,7 +1198,7 @@ test("a Build's resume imports its history before its first message", async (t) 
 
 test("a full log shows one notice and the session carries on; nothing more is logged", async (t) => {
 	const { dir, sessions, last, events } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
 	sessions.send(1, id, "one");
@@ -1261,7 +1219,7 @@ const LIST = [{ id: "opus", label: "Opus 5.5", efforts: ["low", "high"] }, { id:
 
 test("set-model: refused until the agent lists its models, for a model or effort not in the list, and in another window; applied and saved otherwise; a resume keeps it", async (t) => {
 	const { sessions, last, events, store, threads } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
 	const launch = last(id);
@@ -1291,7 +1249,7 @@ test("set-model: refused until the agent lists its models, for a model or effort
 	assert.ok(resumed.ok && resumed.session.model === "opus", JSON.stringify(resumed));
 	assert.deepEqual([last(id).input.model, last(id).input.effort], ["opus", "high"], "a resume launches with the saved choice");
 	// A launch with no choice carries none.
-	const plain = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan" });
+	const plain = await sessions.resume(1, PROJECT, savedThread({ cli: "codex", mode: "plan", codexThreadId: randomUUID() }));
 	assert.ok(plain.ok);
 	assert.ok(!("model" in last(plain.session.id).input) && !("effort" in last(plain.session.id).input));
 });
@@ -1310,7 +1268,7 @@ test("set-model is refused for a Build session; a Build launches with its approv
 
 test("M8b: a switch and a switch back: each a fresh session in the same thread, the old agent gone first, the first message carrying the record", async (t) => {
 	const { sessions, last, threads, events, store } = setup(t);
-	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(started.ok);
 	const { id } = started.session;
 	sessions.send(1, id, "first ask");
@@ -1321,7 +1279,7 @@ test("M8b: a switch and a switch back: each a fresh session in the same thread, 
 
 	const switched = await sessions.switchSession(1, id, { cli: "codex" });
 	assert.ok(switched.ok, JSON.stringify(switched));
-	assert.deepEqual([switched.session.id, switched.session.cli, switched.session.mode, switched.session.model], [id, "codex", "plan", undefined]);
+	assert.deepEqual([switched.session.id, switched.session.cli, switched.session.mode, switched.session.model], [id, "codex", "home", undefined]);
 	assert.equal(alive(first.pid), false, "the old agent has exited");
 	const codex = last(id);
 	assert.deepEqual([codex.cli, codex.input.form, codex.input.conversation, codex.input.model, codex.overlapped], ["codex", "start", undefined, undefined, false]);
@@ -1361,7 +1319,7 @@ test("M8b: a switch and a switch back: each a fresh session in the same thread, 
 
 test("M8b: each refused switch leaves the session and its agent as they were", async (t) => {
 	const { dir, sessions, last, launches } = setup(t);
-	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(started.ok);
 	const { id } = started.session;
 	sessions.send(1, id, "hello");
@@ -1399,7 +1357,7 @@ test("M8b: each refused switch leaves the session and its agent as they were", a
 
 test("M8b: a thread with a log and no agent session id resumes as a fresh session from its log", async (t) => {
 	const { sessions, last, threads } = setup(t);
-	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(started.ok);
 	const { id } = started.session;
 	sessions.send(1, id, "hi there");
@@ -1422,101 +1380,20 @@ test("M8b: a thread with a log and no agent session id resumes as a fresh sessio
 
 const CODE_RUNNING = "A Code conversation is already running in this project. Close it first.";
 
-test("M8b: a Code session runs in the project's checkout with the Code prompt; one per checkout, even when two start at once", async (t) => {
-	const { sessions, last, launches } = setup(t);
-	const [a, b] = await Promise.all([sessions.start(1, PROJECT, { cli: "claude", mode: "code" }), sessions.start(1, PROJECT, { cli: "codex", mode: "code" })]);
-	const results = [a, b];
-	assert.equal(results.filter((r) => r.ok).length, 1, JSON.stringify(results));
-	assert.deepEqual(results.find((r) => !r.ok), { ok: false, error: CODE_RUNNING });
-	const started = results.find((r) => r.ok)!;
-	assert.ok(started.ok);
-	const launch = last(started.session.id);
-	assert.deepEqual([launch.input.mode, launch.input.prompt, launch.input.cwd, launches.length], ["code", "CODE-PROMPT", PROJECT, 1]);
-	assert.equal(sessions.codeLive(PROJECT), true);
-	// Discuss and Plan aren't limited; a Code session elsewhere isn't this one.
-	assert.ok((await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" })).ok);
-	// A Code session whose agent exited changes nothing, so it no longer counts.
-	launch.end();
-	await until(() => !sessions.codeLive(PROJECT), "the exit");
-	const second = await sessions.start(1, PROJECT, { cli: "codex", mode: "code" });
-	assert.ok(second.ok, JSON.stringify(second));
-	await sessions.close(1, second.ok ? second.session.id : "");
-	assert.equal(sessions.codeLive(PROJECT), false);
-});
-
-test("M8b: a Code resume is refused while another Code session is live, and allowed after it closes; Code never switches to Plan", async (t) => {
-	const { sessions, threads } = setup(t);
-	const first = await sessions.start(1, PROJECT, { cli: "claude", mode: "code" });
-	assert.ok(first.ok);
-	sessions.send(1, first.session.id, "rename the helper");
-	assert.deepEqual(await sessions.switchToPlan(1, first.session.id), { ok: false, error: "Only a Discuss session can switch to Plan.", running: true });
-	await sessions.close(1, first.session.id);
-	const saved = threads.at(-1)!.thread;
-	assert.equal(saved.mode, "code");
-	const other = await sessions.start(1, PROJECT, { cli: "codex", mode: "code" });
-	assert.ok(other.ok);
-	assert.deepEqual(await sessions.resume(1, PROJECT, saved), { ok: false, error: CODE_RUNNING });
-	await sessions.close(1, other.session.id);
-	const resumed = await sessions.resume(1, PROJECT, saved);
-	assert.ok(resumed.ok, JSON.stringify(resumed));
-	assert.equal(resumed.session.mode, "code");
-});
-
-test("M8b: Switch to Code is a fresh session with the handoff, with the same agent and model; refused from Code, from a Build, and while another Code session is live", async (t) => {
-	const { dir, sessions, last, threads, events } = setup(t);
-	const plan = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
-	assert.ok(plan.ok);
-	const { id } = plan.session;
-	sessions.send(1, id, "make the button blue");
-	const old = last(id);
-	old.emit({ type: "models", models: [{ id: "m1", label: "M1", efforts: ["low"] }] });
-	assert.ok((await sessions.setModel(1, id, "m1", "low")).ok);
-
-	// Another Code session in the project: refused, and the Plan session is untouched.
-	const blocker = await sessions.start(1, PROJECT, { cli: "codex", mode: "code" });
-	assert.ok(blocker.ok);
-	assert.deepEqual(await sessions.switchSession(1, id, { mode: "code" }), { ok: false, error: CODE_RUNNING, running: true });
-	assert.ok(alive(old.pid));
-	await sessions.close(1, blocker.session.id);
-
-	const switched = await sessions.switchSession(1, id, { mode: "code" });
-	assert.ok(switched.ok, JSON.stringify(switched));
-	assert.deepEqual([switched.session.id, switched.session.cli, switched.session.mode, switched.session.model, switched.session.effort], [id, "claude", "code", "m1", "low"]);
-	assert.equal(alive(old.pid), false);
-	const code = last(id);
-	assert.deepEqual([code.input.mode, code.input.prompt, code.input.form, code.input.model], ["code", "CODE-PROMPT", "start", "m1"]);
-	assert.notEqual(code.input.conversation, old.input.conversation);
-	assert.match(code.input.handoff!, /^Lokkit: this conversation was with Claude Code in Plan until now\./);
-	assert.match(code.input.handoff!, /make the button blue/);
-	assert.deepEqual([threads.at(-1)!.thread.mode, threads.at(-1)!.thread.claudeSessionId], ["code", undefined]);
-	assert.ok(events.get(id)!.some((e) => e.type === "notice" && /^Switched to Code\./.test(e.text)));
-	assert.equal(sessions.codeLive(PROJECT), true);
-
-	assert.deepEqual(await sessions.switchSession(1, id, { mode: "code" }), { ok: false, error: "This conversation is already in Code.", running: true });
-	// A Code session may change agent, and stays Code.
-	const agent = await sessions.switchSession(1, id, { cli: "codex" });
-	assert.ok(agent.ok, JSON.stringify(agent));
-	assert.deepEqual([agent.session.mode, agent.session.cli, sessions.codeLive(PROJECT)], ["code", "codex", true]);
-
-	const build = await sessions.startBuild(1, PROJECT, target(dir), "start");
-	assert.ok(build.ok, JSON.stringify(build));
-	assert.deepEqual(await sessions.switchSession(1, build.session.id, { mode: "code" }), { ok: false, error: "A Build keeps the agent and mode it was approved with.", running: true });
-});
-
-test("invariant 4 (M8b): Lokkit never commits what a Code session changed: Sessions runs no git, and the Code prompt leaves commits to the user", () => {
+test("invariant 4 (M8b): Lokkit never commits what a conversation changed: Sessions runs no git, and the conversation prompt leaves commits to the user", () => {
 	const source = readFileSync(fileURLToPath(new URL("./sessions.ts", import.meta.url)), "utf8");
 	assert.doesNotMatch(source, /from "\.\/git\.ts"|from "\.\/builds\.ts"|["'`]git["'`]|commitPaths|commitAll/);
-	const prompt = readFileSync(fileURLToPath(new URL("../prompts/code.md", import.meta.url)), "utf8");
-	assert.match(prompt, /Don't commit, push, switch branches or rewrite history: the user reviews your changes and commits them with git\. Lokkit never commits them either\./);
+	const prompt = readFileSync(fileURLToPath(new URL("../prompts/home.md", import.meta.url)), "utf8");
+	assert.match(prompt, /Don't commit, push, switch branches or rewrite history: the user reviews your changes and commits them with git/);
 });
 
 test("M8c: a proposal card is logged before the window gets it, changes nothing of the session or its thread, and is refused once the session has ended", async (t) => {
 	const { sessions, last, events, store, threads, loggedFirst } = setup(t);
-	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const result = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(result.ok, JSON.stringify(result));
 	const { id } = result.session;
 	const launch = last(id);
-	assert.deepEqual(sessions.proposalContext(id), { cli: "claude", mode: "discuss", saved: { claude: undefined, codex: undefined } });
+	assert.deepEqual(sessions.proposalContext(id), { cli: "claude", mode: "home", saved: { claude: undefined, codex: undefined } });
 	launch.emit({ type: "models", models: LIST });
 	sessions.send(1, id, "which agent?");
 	const before = { token: sessions.byToken(launch.token), context: sessions.proposalContext(id), threads: threads.length, thread: threads.at(-1) };
@@ -1540,7 +1417,7 @@ test("M8c: a proposal card is logged before the window gets it, changes nothing 
 	await sessions.close(1, id);
 	assert.equal(sessions.proposalContext(id), undefined);
 	assert.deepEqual(sessions.postProposal(id, card), { ok: false, error: "This session has ended, so Lokkit can't show its card." });
-	const other = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan" });
+	const other = await sessions.resume(1, PROJECT, savedThread({ cli: "codex", mode: "plan", codexThreadId: randomUUID() }));
 	assert.ok(other.ok);
 	last(other.session.id).end();
 	await until(() => sessions.proposalContext(other.session.id) === undefined, "the session never ended");
@@ -1550,7 +1427,7 @@ test("M8c: a proposal card is logged before the window gets it, changes nothing 
 
 test("M8c: a switch may carry the new agent's model from its saved list, checked before the old agent ends", async (t) => {
 	const { sessions, last, threads, store } = setup(t);
-	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
+	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(started.ok);
 	const { id } = started.session;
 	sessions.send(1, id, "first ask");
@@ -1570,72 +1447,7 @@ test("M8c: a switch may carry the new agent's model from its saved list, checked
 	assert.deepEqual([last(id).cli, last(id).input.model, last(id).input.effort], ["codex", "gpt-6", "high"]);
 	assert.deepEqual([threads.at(-1)!.thread.model, threads.at(-1)!.thread.effort], ["gpt-6", "high"], "the thread saves them");
 });
-
-test("M8c: a new conversation may start from another's record: open in this window, not a Build, with a message; the source is left as it was", async (t) => {
-	const { sessions, last, threads, events, store } = setup(t);
-	const source = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
-	assert.ok(source.ok);
-	const from = source.session.id;
-	// Not yet messaged: nothing to start from.
-	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", from }), { ok: false, error: "That conversation has no messages yet, so there's nothing to start from." });
-	sessions.send(1, from, "shape the importer");
-	last(from).emit({ type: "text", id: "a1", text: "Shaped: three steps." });
-	const sourceLaunch = last(from);
-	const before = { log: store.readConversation(PROJECT, from), token: sessions.byToken(sourceLaunch.token), events: events.get(from)!.length, threads: threads.filter((s) => s.thread.id === from) };
-
-	// Another window, another project, an unknown id: refused.
-	assert.deepEqual(await sessions.start(2, PROJECT, { cli: "codex", mode: "plan", from }), { ok: false, error: "That conversation isn't open in this window." });
-	assert.deepEqual(await sessions.start(1, "/elsewhere", { cli: "codex", mode: "plan", from }), { ok: false, error: "That conversation isn't open in this window." });
-	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", from: randomUUID() }), { ok: false, error: "That conversation isn't open in this window." });
-	// A model the target agent's saved list doesn't have.
-	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", from, model: "gpt-6" }), { ok: false, error: "Lokkit has no model list for Codex yet. Start a Codex session once to list its models." });
-	store.setModels("codex", [{ id: "gpt-6", label: "GPT-6", efforts: ["high"] }]);
-
-	const started = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", from, model: "gpt-6", effort: "high" });
-	assert.ok(started.ok, JSON.stringify(started));
-	const id = started.session.id;
-	assert.notEqual(id, from);
-	const launch = last(id);
-	assert.deepEqual([launch.cli, launch.input.mode, launch.input.form, launch.input.model, launch.input.effort], ["codex", "plan", "start", "gpt-6", "high"]);
-	assert.match(launch.input.handoff!, /^Lokkit: this conversation was with Claude Code in Discuss until now\./);
-	assert.match(launch.input.handoff!, /^\[1\] user: shape the importer$/m);
-	assert.match(launch.input.handoff!, /^\[2\] agent: Shaped: three steps\.$/m);
-	// Nothing saved or logged for the new thread before its first message.
-	assert.ok(!threads.some((s) => s.thread.id === id));
-	assert.deepEqual(store.readConversation(PROJECT, id), []);
-	sessions.send(1, id, "plan it");
-	assert.deepEqual(launch.sent, [`${launch.input.handoff}\n\nplan it`], "the record goes with the first message");
-	sessions.send(1, id, "and again");
-	assert.equal(launch.sent[1], "and again", "and only the first");
-	const notice = "Started from a record of another conversation (Claude Code in Discuss). That conversation is unchanged.";
-	const log = store.readConversation(PROJECT, id);
-	assert.equal(log.filter((e) => e.type === "notice" && e.text === notice).length, 1, "the notice is logged once");
-	assert.ok(threads.some((s) => s.thread.id === id && s.thread.model === "gpt-6" && s.thread.claudeSessionId === undefined));
-	// The source is exactly as it was.
-	assert.deepEqual({ log: store.readConversation(PROJECT, from), token: sessions.byToken(sourceLaunch.token), events: events.get(from)!.length, threads: threads.filter((s) => s.thread.id === from) }, before);
-	assert.equal(last(from), sourceLaunch);
-	assert.equal(alive(sourceLaunch.pid), true);
-
-	// Code: one per checkout, as today; a second is refused.
-	const code = await sessions.start(1, PROJECT, { cli: "claude", mode: "code", from });
-	assert.ok(code.ok, JSON.stringify(code));
-	sessions.send(1, code.session.id, "build the first step");
-	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "code", from }), { ok: false, error: "A Code conversation is already running in this project. Close it first." });
-	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", from: code.session.id }).then((r) => r.ok), true, "a Code conversation may be a source");
-});
-
-test("M8c: a Build is never a source for a new conversation", async (t) => {
-	const { sessions, dir } = setup(t);
-	const started = await sessions.startBuild(1, PROJECT, target(dir), "start");
-	assert.ok(started.ok, JSON.stringify(started));
-	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "plan", from: started.session.id }), { ok: false, error: "A new conversation can't start from a Build." });
-});
-
-// --- M9a: Home ---------------------------------------------------------------------------------------
-
 const HOME_OPEN = "Home is already open in this project.";
-const HOME_EDITS = "Home already edits this checkout. Ask it there, or close Home first.";
-
 test("M9a T4: Home runs in the project's checkout with the Home prompt; one per project, even when two start at once", async (t) => {
 	const { sessions, last, launches } = setup(t);
 	const results = await Promise.all([sessions.start(1, PROJECT, { cli: "claude", mode: "home" }), sessions.start(1, PROJECT, { cli: "codex", mode: "home" })]);
@@ -1645,9 +1457,9 @@ test("M9a T4: Home runs in the project's checkout with the Home prompt; one per 
 	assert.ok(started.ok);
 	const launch = last(started.session.id);
 	assert.deepEqual([launch.input.mode, launch.input.prompt, launch.input.cwd, launches.length], ["home", "HOME-PROMPT", PROJECT, 1]);
-	assert.deepEqual([sessions.homeLive(PROJECT), sessions.codeLive(PROJECT)], [true, false]);
+	assert.deepEqual(sessions.homeLive(PROJECT), true);
 	// Discuss and Plan aren't limited by Home.
-	assert.ok((await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" })).ok);
+	assert.ok((await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }))).ok);
 	// A Home whose agent exited no longer counts.
 	launch.end();
 	await until(() => !sessions.homeLive(PROJECT), "the exit");
@@ -1657,56 +1469,12 @@ test("M9a T4: Home runs in the project's checkout with the Home prompt; one per 
 	assert.equal(sessions.homeLive(PROJECT), false);
 });
 
-test("M9a T4: Home and Code are the checkout's one writer, in both orders, for start, resume and Switch to Code", async (t) => {
-	const { sessions, threads } = setup(t);
-	// Code first: Home is refused.
-	const code = await sessions.start(1, PROJECT, { cli: "claude", mode: "code" });
-	assert.ok(code.ok);
-	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "home" }), { ok: false, error: CODE_RUNNING });
-	sessions.send(1, code.session.id, "rename the helper");
-	await sessions.close(1, code.session.id);
-	const savedCode = threads.at(-1)!.thread;
-	assert.equal(savedCode.mode, "code");
-
-	// Home first: Code's start, resume and Switch to Code are refused.
-	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
-	assert.ok(home.ok, JSON.stringify(home));
-	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "codex", mode: "code" }), { ok: false, error: HOME_EDITS });
-	assert.deepEqual(await sessions.resume(1, PROJECT, savedCode), { ok: false, error: HOME_EDITS });
-	const plan = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
-	assert.ok(plan.ok);
-	assert.deepEqual(await sessions.switchSession(1, plan.session.id, { mode: "code" }), { ok: false, error: HOME_EDITS, running: true });
-	assert.equal(sessions.codeLive(PROJECT), false);
-	// A saved Home resumes only when no Home is live.
-	sessions.send(1, home.session.id, "what's next?");
-	await sessions.close(1, home.session.id);
-	const savedHome = threads.at(-1)!.thread;
-	assert.equal(savedHome.mode, "home");
-	const other = await sessions.start(1, PROJECT, { cli: "codex", mode: "home" });
-	assert.ok(other.ok);
-	assert.deepEqual(await sessions.resume(1, PROJECT, savedHome), { ok: false, error: HOME_OPEN });
-	await sessions.close(1, other.session.id);
-	const resumed = await sessions.resume(1, PROJECT, savedHome);
-	assert.ok(resumed.ok, JSON.stringify(resumed));
-	assert.deepEqual([resumed.session.mode, resumed.session.id, sessions.homeLive(PROJECT)], ["home", savedHome.id, true]);
-	// Code is still refused while the resumed Home is live, and allowed once it closes.
-	assert.deepEqual(await sessions.resume(1, PROJECT, savedCode), { ok: false, error: HOME_EDITS });
-	await sessions.close(1, resumed.session.id);
-	const codeAgain = await sessions.resume(1, PROJECT, savedCode);
-	assert.ok(codeAgain.ok, JSON.stringify(codeAgain));
-});
-
 test("M9a T4: Home changes agent and stays Home; it never becomes Discuss, Plan or Code, and nothing starts from it", async (t) => {
 	const { sessions, last, events } = setup(t);
 	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
 	assert.ok(home.ok);
 	const { id } = home.session;
 	sessions.send(1, id, "tidy the README");
-	assert.deepEqual(await sessions.switchSession(1, id, { mode: "code" }), { ok: false, error: "Home already changes the checkout itself, so it stays Home.", running: true });
-	assert.deepEqual(await sessions.switchToPlan(1, id), { ok: false, error: "Only a Discuss session can switch to Plan.", running: true });
-	// A new conversation never starts from Home through the window's start: only Home's own handoff (task 6).
-	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "claude", mode: "plan", from: id }),
-		{ ok: false, error: "Home hands its discussion to Plan itself: confirm on its card, or tell it to plan." });
 	const switched = await sessions.switchSession(1, id, { cli: "codex" });
 	assert.ok(switched.ok, JSON.stringify(switched));
 	assert.deepEqual([switched.session.id, switched.session.cli, switched.session.mode, sessions.homeLive(PROJECT)], [id, "codex", "home", true]);
@@ -1732,7 +1500,7 @@ test("M9a T5: checkoutBusy names a live Code session or Home in a turn; a hold r
 	launch.emit({ type: "status", status: "idle" });
 	assert.equal(sessions.checkoutBusy(PROJECT), undefined, "an idle Home doesn't stop a merge");
 	// A Plan session in a turn never holds up the checkout.
-	const plan = await sessions.start(1, PROJECT, { cli: "codex", mode: "plan" });
+	const plan = await sessions.resume(1, PROJECT, savedThread({ cli: "codex", mode: "plan", codexThreadId: randomUUID() }));
 	assert.ok(plan.ok);
 	last(plan.session.id).emit({ type: "status", status: "working" });
 	assert.equal(sessions.checkoutBusy(PROJECT), undefined);
@@ -1748,7 +1516,6 @@ test("M9a T5: checkoutBusy names a live Code session or Home in a turn; a hold r
 	assert.equal(sessions.send(1, plan.session.id, "go on"), true);
 	await sessions.close(1, id);
 	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "claude", mode: "home" }), { ok: false, error: NOTICE });
-	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "claude", mode: "code" }), { ok: false, error: NOTICE });
 	// Released (twice is harmless): the next start and message pass.
 	release();
 	release();
@@ -1764,11 +1531,6 @@ test("M9a T5: checkoutBusy names a live Code session or Home in a turn; a hold r
 	assert.equal(sessions.send(1, again.session.id, "x"), false);
 	b();
 	assert.equal(sessions.send(1, again.session.id, "x"), true);
-	// A Code session is busy as long as it's live, idle or not.
-	await sessions.close(1, again.session.id);
-	const code = await sessions.start(1, PROJECT, { cli: "claude", mode: "code" });
-	assert.ok(code.ok);
-	assert.equal(sessions.checkoutBusy(PROJECT), "code");
 });
 
 test("M9a T6: the window's handoff starts a Plan conversation from Home's record with the fixed message; the window is told, Home gets a notice and stays as it was", async (t) => {
@@ -1832,7 +1594,7 @@ test("M9a T6: start_plan's path is once per user message, counted with the windo
 	assert.equal(events.get(id)!.filter((e) => e.type === "notice" && /^Planning started with/.test(e.text)).length, 3);
 
 	// Refusals start nothing.
-	const plan = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	const plan = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
 	assert.ok(plan.ok);
 	sessions.send(1, plan.session.id, "x");
 	assert.deepEqual(await sessions.planHandoff(1, plan.session.id, { cli: "claude" }), { ok: false, error: "Only Home hands a discussion to Plan." });
@@ -1873,7 +1635,7 @@ test("M9a T6: a failed planner launch starts nothing and saves nothing, and leav
 
 test("M9b T3: a Plan session reports asks on waiting and replied when a turn ends; never at launch, twice for one wait, or after it closed", async (t) => {
 	const { sessions, last, planner } = setup(t);
-	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	const started = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
 	assert.ok(started.ok, JSON.stringify(started));
 	const agent = last(started.session.id);
 	assert.deepEqual(planner, [], "starting to idle is the launch, not a reply");
@@ -1894,7 +1656,7 @@ test("M9b T3: a Plan session reports asks on waiting and replied when a turn end
 
 test("M9b row 75: a turn the user stopped ends without a reply; the next turn's end is one, and a Stop while idle changes nothing", async (t) => {
 	const { sessions, last, planner } = setup(t);
-	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	const started = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
 	assert.ok(started.ok, JSON.stringify(started));
 	const agent = last(started.session.id);
 	agent.emit({ type: "status", status: "working" });
@@ -1912,36 +1674,9 @@ test("M9b row 75: a turn the user stopped ends without a reply; the next turn's 
 	assert.deepEqual(planner, [`1 ${PROJECT} asks`, `1 ${PROJECT} replied`], "a Stop while idle leaves the next reply alone");
 });
 
-test("M9b T3: Discuss, Code, Home and Build sessions never report; a Discuss session switched to Plan does from then on", async (t) => {
-	const { dir, sessions, last, planner } = setup(t);
-	const turn = (id: string) => {
-		const agent = last(id);
-		for (const status of ["working", "waiting", "idle"] as const) agent.emit({ type: "status", status });
-	};
-	const discuss = await sessions.start(1, PROJECT, { cli: "claude", mode: "discuss" });
-	assert.ok(discuss.ok);
-	turn(discuss.session.id);
-	const code = await sessions.start(1, PROJECT, { cli: "codex", mode: "code" });
-	assert.ok(code.ok, JSON.stringify(code));
-	turn(code.session.id);
-	await sessions.close(1, code.session.id);
-	const home = await sessions.start(1, PROJECT, { cli: "codex", mode: "home" });
-	assert.ok(home.ok, JSON.stringify(home));
-	turn(home.session.id);
-	const build = await sessions.startBuild(1, PROJECT, target(dir), "start");
-	assert.ok(build.ok, JSON.stringify(build));
-	turn(build.session.id);
-	assert.deepEqual(planner, []);
-
-	sessions.send(1, discuss.session.id, "hello");
-	assert.ok((await sessions.switchToPlan(1, discuss.session.id)).ok);
-	turn(discuss.session.id);
-	assert.deepEqual(planner, [`1 ${PROJECT} asks`, `1 ${PROJECT} replied`]);
-});
-
 test("M9b T3: a throw in the report reaches neither the driver nor the session", async (t) => {
 	const { sessions, last, events, planner, plannerThrows } = setup(t);
-	const started = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	const started = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
 	assert.ok(started.ok);
 	const { id } = started.session;
 	const agent = last(id);
@@ -2018,7 +1753,7 @@ test("M9c T4: skipped, with nothing sent, shown or logged: Home working, waiting
 	release();
 	assert.deepEqual(sessions.whatNow(2, id), { ok: false, error: "Skipped: that isn't this window's Home." });
 	assert.deepEqual(quiet(id), marker, "nothing sent, shown or logged");
-	const plan = await sessions.start(1, PROJECT, { cli: "claude", mode: "plan" });
+	const plan = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
 	assert.ok(plan.ok);
 	assert.deepEqual(sessions.whatNow(1, plan.session.id), { ok: false, error: "Skipped: that isn't this window's Home." });
 	assert.deepEqual(last(plan.session.id).sent, []);
@@ -2029,17 +1764,13 @@ test("M9c T4: skipped, with nothing sent, shown or logged: Home working, waiting
 	assert.deepEqual(sessions.whatNow(1, id), { ok: false, error: "Skipped: Home isn't running." });
 	assert.deepEqual(quiet(id), marker);
 	await sessions.close(1, id);
-	const code = await sessions.start(1, PROJECT, { cli: "codex", mode: "code" });
-	assert.ok(code.ok, JSON.stringify(code));
-	assert.deepEqual(sessions.whatNow(1, code.session.id), { ok: false, error: "Skipped: that isn't this window's Home." });
-	assert.deepEqual(last(code.session.id).sent, []);
 });
 
 test("M9c T5: liveSessions lists the project's running sessions with their agent, mode and status, and no ended or closed one", async (t) => {
 	const { sessions, last, exits } = setup(t);
 	const home = await sessions.start(1, PROJECT, { cli: "claude", mode: "home" });
-	const plan = await sessions.start(2, PROJECT, { cli: "codex", mode: "plan" });
-	const gone = await sessions.start(1, PROJECT, { cli: "codex", mode: "discuss" });
+	const plan = await sessions.resume(2, PROJECT, savedThread({ cli: "codex", mode: "plan", codexThreadId: randomUUID() }));
+	const gone = await sessions.resume(1, PROJECT, savedThread({ cli: "codex", mode: "plan", codexThreadId: randomUUID() }));
 	assert.ok(home.ok && plan.ok && gone.ok);
 	last(plan.session.id).emit({ type: "status", status: "working" });
 	await sessions.close(1, gone.session.id);
@@ -2051,4 +1782,16 @@ test("M9c T5: liveSessions lists the project's running sessions with their agent
 	last(plan.session.id).end();
 	for (const deadline = Date.now() + 5000; !exits.some((e) => e.id === plan.session.id) && Date.now() < deadline;) await pause(20);
 	assert.deepEqual(sessions.liveSessions(PROJECT).map((s) => s.thread), [home.session.id]);
+});
+
+test("M10a T4: a saved Discuss or Code thread is refused on resume; a plan change still opens its planner", async t => {
+	const { sessions, last } = setup(t);
+	for (const mode of ["discuss", "code"] as const) {
+		const thread = savedThread({ mode, cli: "codex", codexThreadId: randomUUID() });
+		assert.deepEqual(await sessions.resume(1, PROJECT, thread), { ok: false, error: "This thread is from before conversations and can't be resumed." });
+		const opened = await sessions.openPlanner(1, PROJECT, thread);
+		assert.ok(opened.ok);
+		assert.equal(opened.session.mode, "plan");
+		assert.deepEqual(last(thread.id).sent, [PLANNER]);
+	}
 });

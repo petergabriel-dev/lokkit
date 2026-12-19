@@ -34,7 +34,7 @@ function OpenProject({ busy, error, onOpen }: OpenProjectProps) {
 	return (
 		<main className="open-project">
 			<h1>Open a project</h1>
-			<p className="muted">Lokkit runs Claude Code and Codex with full access, and tells them not to change the project in Discuss and Plan.</p>
+			<p className="muted">Lokkit runs Claude Code and Codex with full access, and tells them not to change the project when planning.</p>
 			<div>
 				<button type="button" className="button" disabled={busy} aria-busy={busy} aria-keyshortcuts="Meta+O" onClick={onOpen}>
 					Open Project… <span className="hint" aria-hidden="true">⌘O</span>
@@ -88,18 +88,11 @@ export function threadRows(sessions: SessionView[], state: ProjectStateView, sta
 	const open = new Set(sessions.map((s) => s.id));
 	const past = state.threads.filter((t) => !open.has(t.id))
 		.sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))
-		.map((t): ThreadRow => ({ id: t.id, cli: t.cli, mode: t.mode, title: t.title, lastActiveAt: t.lastActiveAt, resumable: resumable(t), ...counts(t.id), ...build(t.id) }));
+		.filter(t => t.mode !== "discuss" && t.mode !== "code")
+		.map((t): ThreadRow => ({ id: t.id, cli: t.cli, mode: t.mode as Mode, title: t.title, lastActiveAt: t.lastActiveAt, resumable: resumable(t), ...counts(t.id), ...build(t.id) }));
 	// M9a: the live Home is always first; every other row keeps its order. A past Home is an ordinary row.
 	const pinned = (row: ThreadRow) => row.mode === "home" && row.live !== undefined && row.live !== "exited" && row.live !== "error";
 	return [...live.filter(pinned), ...live.filter((row) => !pinned(row)), ...past];
-}
-
-/**
- * M9b: whether Session → Switch to Plan applies to the selected session: a running Discuss session with
- * an id, as switchToPlan below and canSwitchToPlan in policy.ts. Anything else, or nothing selected, is false.
- */
-export function menuSwitchToPlan(session: Pick<SessionView, "id" | "mode" | "status"> | undefined): boolean {
-	return session !== undefined && session.id !== null && session.mode === "discuss" && isRunning(session.status);
 }
 
 /**
@@ -251,22 +244,7 @@ export function App() {
 		}
 	}
 
-	/** A new tab; with `from` (M8c), a conversation that starts from a record of that one. Returns what main answered. */
-	async function startSession(cli: Cli, mode: Mode, from?: { from?: string; model?: string; effort?: string }): Promise<SessionResult | undefined> {
-		if (!current.current.project) {
-			setError("Open a project first, then start a session.");
-			return undefined;
-		}
-		setError(undefined);
-		const key = `session-${++nextKey}`;
-		started.current.set(key, new Date().toISOString());
-		setSessions((list) => [...list, { key, id: null, cli, mode, status: "starting" }]);
-		setActiveKey(key);
-		return launchInto(key, cli, mode, from);
-	}
-
-	/** Starts a Discuss or Plan session in the tab `key`: a new tab, or one whose CLI wasn't signed in. */
-	async function launchInto(key: string, cli: Cli, mode: Mode, from?: { from?: string; model?: string; effort?: string }): Promise<SessionResult> {
+	async function launchInto(key: string, cli: Cli, mode: Mode, from?: { model?: string; effort?: string }): Promise<SessionResult> {
 		const result = await window.lokkit.startSession(cli, mode, from);
 		if (closed.current.has(key)) {
 			closed.current.delete(key);
@@ -323,18 +301,8 @@ export function App() {
 			case "switch-agent":
 				result = await switchSession(key, { cli: action.cli, ...(action.model !== undefined ? { model: action.model } : {}), ...(action.effort !== undefined ? { effort: action.effort } : {}) });
 				break;
-			case "switch-to-plan":
-				result = await switchToPlan(key);
-				break;
-			case "switch-to-code":
-				result = await switchSession(key, { mode: "code" });
-				break;
 			case "set-model":
 				result = await setModel(key, action.model, action.effort);
-				break;
-			case "new-thread":
-				result = await startSession(action.cli, action.mode, { from: id, ...(action.model !== undefined ? { model: action.model } : {}), ...(action.effort !== undefined ? { effort: action.effort } : {}) });
-				if (result?.ok) settleCards(id);
 				break;
 			case "plan-handoff":
 				// M9a: the card's selects always name the agent; Home stays live and focused.
@@ -390,45 +358,18 @@ export function App() {
 		}
 	}
 
-	async function switchToPlan(key: string): Promise<SessionResult | undefined> {
-		const session = current.current.sessions.find((s) => s.key === key);
-		// canSwitchToPlan in policy.ts: Discuss, either agent. Main refuses the rest too.
-		if (!session?.id || session.mode !== "discuss" || !isRunning(session.status)) return undefined;
-		if (switching.current.has(key)) return undefined;
-		switching.current.add(key);
-		patch(key, { status: "switching", error: undefined, notice: undefined });
-		const id = session.id;
-		try {
-			// A fixed message into the running session: no restart (ADR-0021).
-			const result = await window.lokkit.switchToPlan(id);
-			patch(key, result.ok
-				? { mode: "plan", status: runningStatus(id), version: result.session.version, expectedVersion: result.session.expectedVersion }
-				// Refused: Discuss carries on (SessionPanel spec: refused switch).
-				: result.running ? { status: runningStatus(id), notice: result.error, noticeAt: Date.now() }
-				: { status: "exited", exitCode: undefined, error: result.error });
-			if (result.ok) settleCards(id);
-			return result;
-		} finally {
-			switching.current.delete(key);
-		}
-	}
-
-	/**
-	 * Continues the session's conversation with the other agent, or in Code (M8b): a fresh session in
-	 * the same tab and thread. The server checks it again; a refusal shows in the header and the session carries on.
-	 */
-	async function switchSession(key: string, target: { cli: Cli; model?: string; effort?: string } | { mode: "code" }): Promise<SessionResult | undefined> {
+	async function switchSession(key: string, target: { cli: Cli; model?: string; effort?: string }): Promise<SessionResult | undefined> {
 		const session = current.current.sessions.find((s) => s.key === key);
 		if (!session?.id || session.mode === "build" || session.status !== "idle") return undefined;
 		// Where it doesn't apply, the Session menu's item does nothing.
-		if ("cli" in target ? target.cli === session.cli : session.mode === "code") return undefined;
+		if (target.cli === session.cli) return undefined;
 		if (switching.current.has(key)) return undefined;
 		switching.current.add(key);
 		const id = session.id;
-		const to = "cli" in target ? CLI_LABELS[target.cli] : "Code";
+		const to = CLI_LABELS[target.cli];
 		// Another agent reports its own models; until it does, the selects wait.
-		if ("cli" in target) reported.current.delete(id);
-		patch(key, { status: "switching", switchingTo: to, error: undefined, notice: undefined, ...("cli" in target ? { models: undefined } : {}) });
+		reported.current.delete(id);
+		patch(key, { status: "switching", switchingTo: to, error: undefined, notice: undefined, models: undefined });
 		try {
 			const result = await window.lokkit.switchSession(id, target);
 			patch(key, result.ok
@@ -850,9 +791,8 @@ export function App() {
 		const active = current.current.activeKey;
 		switch (command.type) {
 			case "open-project": return void openProject();
-			case "new-session": return void startSession(command.cli, command.mode);
-			case "switch-to-plan": return void (active && switchToPlan(active));
-			case "switch": return void (active && switchSession(active, command.cli ? { cli: command.cli } : { mode: "code" }));
+			case "new-conversation": return setActiveKey(undefined);
+			case "switch": return void (active && switchSession(active, { cli: command.cli }));
 			case "stop": {
 				const session = current.current.sessions.find((s) => s.key === active);
 				return void (session?.id && isRunning(session.status) && window.lokkit.stop(session.id));
@@ -942,9 +882,6 @@ export function App() {
 		return off;
 	}, [project]);
 
-	// M9b: Session → Switch to Plan follows the selected session; main applies it to the focused window's menu.
-	const canSwitch = menuSwitchToPlan(sessions.find((s) => s.key === activeKey));
-	useEffect(() => window.lokkit.setMenuContext(canSwitch), [canSwitch]);
 
 	// M9b: Home's work rows (ADR-0029): the items from the window's own state, and where they sit in the Home
 	// tab's transcript. UI only: nothing here is logged or sent to Home's agent. The same items and placement
@@ -1026,8 +963,8 @@ export function App() {
 			)}
 			<div className="centre">
 				{error && <p className="error app-alert" role="alert">{error}</p>}
-				{/* M9a: with nothing selected and no Home, the way in is Home. */}
-				{!activeRow && !sessions.some(homeAlive) && <StartHome starting={homeStart.starting} error={homeStart.error} onStart={(cli) => void startHome(cli, true)}
+				{/* M9a: with nothing selected, the way in is Home. */}
+				{!activeRow && <StartHome starting={homeStart.starting} error={homeStart.error} onStart={(cli) => void startHome(cli, true)}
 					{...(work.placement.placed.length ? { work: work.placement.placed.map((p) => <li key={p.item.key}>{renderWork(p.item)}</li>) } : {})} />}
 				<p className="visually-hidden" role="status">{said}</p>
 				{activeBuild && review && (
@@ -1053,7 +990,7 @@ export function App() {
 							sendError={session.id ? sendErrors[session.id] : undefined}
 							onSend={(id, text) => void sendMessage(id, text)} onStop={(id) => window.lokkit.stop(id)}
 							onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
-							onSwitchToPlan={(key) => void switchToPlan(key)} onSwitchMenu={showSwitchMenu} onSetModel={(key, model, effort) => void setModel(key, model, effort)}
+							onSwitchMenu={showSwitchMenu} onSetModel={(key, model, effort) => void setModel(key, model, effort)}
 							savedModels={state.models} connected={connected} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
 							proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal}
 							onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}

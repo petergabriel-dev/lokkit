@@ -4,15 +4,12 @@
 // too (task 8), and only types from policy.ts. Cards are agent-written: untrusted (invariant 10).
 import { createLibrary, createParser, defineComponent, type ElementNode } from "@openuidev/lang-core";
 import { z } from "zod/v4";
-import type { Cli, Mode, ModelOption, StartMode } from "./policy.ts";
+import type { Cli, Mode, ModelOption } from "./policy.ts";
 
 /** What a click on a card may ask for: each maps to a window request the server checks in full. */
 export type ProposalAction =
 	| { kind: "switch-agent"; cli: Cli; model?: string; effort?: string }
-	| { kind: "switch-to-plan" }
-	| { kind: "switch-to-code" }
 	| { kind: "set-model"; model: string; effort?: string }
-	| { kind: "new-thread"; cli: Cli; mode: StartMode; model?: string; effort?: string }
 	// M9a: Home hands its discussion to a Plan conversation. The click always names the agent; the card may not.
 	| { kind: "plan-handoff"; cli?: Cli; model?: string; effort?: string };
 
@@ -39,16 +36,12 @@ export const PROPOSAL_LIMITS = { ui: 4096, actions: 3, reason: 200, options: 16 
 const MODEL_ID = /^[\w.:-]{1,128}$/;
 const EFFORT = /^[\w-]{1,32}$/;
 const CLIS: readonly Cli[] = ["claude", "codex"];
-// The modes a NewThread card may start: never Home (M9a), which only a window starts.
-const START_MODES: readonly StartMode[] = ["discuss", "plan", "code"];
 const AGENT: Readonly<Record<Cli, string>> = { claude: "Claude Code", codex: "Codex" };
-const MODE: Readonly<Record<StartMode, string>> = { discuss: "Discuss", plan: "Plan", code: "Code", home: "Home" };
 
 /** The actions each mode may propose. A Build proposes nothing (it keeps the agent and mode it was approved with). */
+const MODE = { home: "Home", plan: "Plan", build: "Build" };
 export const ALLOWED: Readonly<Record<Mode, readonly ProposalKind[]>> = {
-	discuss: ["switch-agent", "switch-to-plan", "switch-to-code", "set-model", "new-thread"],
 	plan: ["switch-agent", "set-model"],
-	code: ["switch-agent", "set-model", "new-thread"],
 	build: [],
 	// M9a: Home hands off to Plan, and may change its own agent or model; only Home hands off.
 	home: ["plan-handoff", "switch-agent", "set-model"],
@@ -63,10 +56,7 @@ const effort = z.string().describe("An effort level that model offers, from the 
 /** Each component's name, its OpenUI Lang signature (prop order is argument order) and the action kind it asks for. */
 export const COMPONENTS = {
 	SwitchAgent: { kind: "switch-agent", description: "Continue this conversation with the other agent, in a fresh session that starts from its record.", props: z.object({ cli, model: model.optional(), effort: effort.optional() }) },
-	SwitchToPlan: { kind: "switch-to-plan", description: "Switch this Discuss conversation to Plan.", props: z.object({}) },
-	SwitchToCode: { kind: "switch-to-code", description: "Continue this conversation in Code mode, with the same agent.", props: z.object({}) },
 	SetModel: { kind: "set-model", description: "Change this conversation's model and effort, from its next turn.", props: z.object({ model, effort: effort.optional() }) },
-	NewThread: { kind: "new-thread", description: "Start a new conversation from this one's record. This one stays as it is.", props: z.object({ cli, mode: z.enum(START_MODES as [StartMode, StartMode, StartMode]), model: model.optional(), effort: effort.optional() }) },
 	PlanHandoff: { kind: "plan-handoff", description: "Hand this discussion to a new Plan conversation, which plans from its record. The user picks the agent, model and effort on the card; leave them out to offer the planner default.", props: z.object({ cli: cli.optional(), model: model.optional(), effort: effort.optional() }) },
 } as const satisfies Record<string, { kind: ProposalKind; description: string; props: z.ZodObject }>;
 
@@ -96,7 +86,7 @@ export function proposalLibrary<C>(render: Record<typeof ROOT | ActionComponent,
 let server: { library: ReturnType<typeof proposalLibrary<null>>; parser: ReturnType<typeof createParser> } | undefined;
 function serverLibrary() {
 	if (!server) {
-		const library = proposalLibrary<null>({ ProposalCard: null, SwitchAgent: null, SwitchToPlan: null, SwitchToCode: null, SetModel: null, NewThread: null, PlanHandoff: null });
+		const library = proposalLibrary<null>({ ProposalCard: null, SwitchAgent: null, SetModel: null, PlanHandoff: null });
 		server = { library, parser: createParser(library.toJSONSchema(), library.root) };
 	}
 	return server;
@@ -112,7 +102,6 @@ export function proposalOptions(ctx: ProposalContext): string {
 		`The root statement is root = ProposalCard(reason, [actions]), with 1 to ${PROPOSAL_LIMITS.actions} actions and a reason of at most ${PROPOSAL_LIMITS.reason} characters on one line.`,
 		"A model and effort must come from the lists below, for the agent the action names; SetModel uses this conversation's own list. An effort needs a model.",
 		`SwitchAgent names the other agent, ${AGENT[ctx.cli === "claude" ? "codex" : "claude"]}.`,
-		...(ctx.mode === "code" ? ["From Code, NewThread may only start a Plan conversation."] : []),
 		...(ctx.mode === "home" ? ["At most one PlanHandoff per card, only once you and the user agree on the work. A model needs its agent (cli). The user can change all three on the card before clicking Plan."] : []),
 		"Pass the whole program as propose's ui argument. The card changes nothing: never say a switch or a new conversation has happened.",
 	];
@@ -206,7 +195,7 @@ function cardAction(node: unknown, ctx: ProposalContext): ProposalAction | strin
 	if (node.hasDynamicProps) return `${node.typeName} must use plain values, not variables or functions.`;
 	const name = node.typeName as ActionComponent;
 	const kind = COMPONENTS[name].kind;
-	if (!ALLOWED[ctx.mode].includes(kind)) return `${name} isn't available in ${MODE[ctx.mode as StartMode]}. Use only: ${ALLOWED[ctx.mode].map((k) => BY_KIND[k]).join(", ")}.`;
+	if (!ALLOWED[ctx.mode].includes(kind)) return `${name} isn't available in ${MODE[ctx.mode]}. Use only: ${ALLOWED[ctx.mode].map((k) => BY_KIND[k]).join(", ")}.`;
 	const p = node.props;
 	const action = proposalAction({ kind, ...Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined && v !== null)) });
 	if (!action) return `${name}'s values aren't valid.`;
@@ -215,17 +204,9 @@ function cardAction(node: unknown, ctx: ProposalContext): ProposalAction | strin
 		case "switch-agent":
 			if (action.cli !== other) return `SwitchAgent must name the other agent, "${other}".`;
 			return modelCheck(name, action, ctx.saved[action.cli], action.cli) ?? action;
-		case "switch-to-plan":
-			// canSwitchToPlan (policy.ts) allows Discuss only, for both agents; the server checks the click with it again.
-			return ctx.mode === "discuss" ? action : "Only a Discuss conversation can switch to Plan.";
-		case "switch-to-code":
-			return ctx.mode === "discuss" || ctx.mode === "plan" ? action : "Only Discuss and Plan can switch to Code.";
 		case "set-model":
 			if (!ctx.models) return "This conversation hasn't listed its models yet.";
 			return modelCheck(name, action, ctx.models, ctx.cli) ?? action;
-		case "new-thread":
-			if (ctx.mode === "code" && action.mode !== "plan") return "From Code, NewThread may only start a Plan conversation.";
-			return modelCheck(name, action, ctx.saved[action.cli], action.cli) ?? action;
 		case "plan-handoff":
 			if (action.cli === undefined) return action.model === undefined && action.effort === undefined ? action : "PlanHandoff: a model needs its agent (cli).";
 			return modelCheck(name, action, ctx.saved[action.cli], action.cli) ?? action;
@@ -261,10 +242,7 @@ function modelCheck(name: string, action: { model?: string; effort?: string }, l
 
 const KEYS: Readonly<Record<ProposalKind, { required: readonly string[]; optional: readonly string[] }>> = {
 	"switch-agent": { required: ["cli"], optional: ["model", "effort"] },
-	"switch-to-plan": { required: [], optional: [] },
-	"switch-to-code": { required: [], optional: [] },
 	"set-model": { required: ["model"], optional: ["effort"] },
-	"new-thread": { required: ["cli", "mode"], optional: ["model", "effort"] },
 	"plan-handoff": { required: [], optional: ["cli", "model", "effort"] },
 };
 
@@ -280,7 +258,6 @@ export function proposalAction(value: unknown): ProposalAction | null {
 	for (const key of Object.keys(v)) if (key !== "kind" && !keys.required.includes(key) && !keys.optional.includes(key)) return null;
 	for (const key of keys.required) if (!(key in v)) return null;
 	if ("cli" in v && !CLIS.includes(v.cli as Cli)) return null;
-	if ("mode" in v && !START_MODES.includes(v.mode as StartMode)) return null;
 	if ("model" in v && !(str(v.model) && MODEL_ID.test(v.model))) return null;
 	if ("effort" in v && !(str(v.effort) && EFFORT.test(v.effort))) return null;
 	if ("effort" in v && !("model" in v)) return null;
@@ -297,14 +274,8 @@ export function actionLabel(action: ProposalAction, cli: Cli, lists: ModelLists)
 	switch (action.kind) {
 		case "switch-agent":
 			return `Switch to ${AGENT[action.cli]}${on(action.cli, action)}`;
-		case "switch-to-plan":
-			return "Switch to Plan";
-		case "switch-to-code":
-			return "Switch to Code";
 		case "set-model":
 			return `Use ${named(cli, action)}`;
-		case "new-thread":
-			return `New ${MODE[action.mode]} conversation with ${AGENT[action.cli]}${on(action.cli, action)}`;
 		case "plan-handoff":
 			// The agent, model and effort are the card's selects; the button is the one verb.
 			return "Plan";

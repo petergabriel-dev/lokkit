@@ -7,15 +7,15 @@ import { fileURLToPath } from "node:url";
 import {
 	BUILD_CAP_REASON, BUILD_ID, buildCap, checkWorktree, FIRST_MESSAGES, MAX_OPEN_BUILDS, worktreesRoot, type Kick,
 	HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, type PlannerKick, type MenuCommand,
-	canSwitchToPlan, checkProject, childEnv, NO_TELEMETRY, withoutTelemetry, CLIS, CODEX_DISABLED_FEATURES,
-	combinedPrompt, CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, MODES, parseCodexServers,
+	checkProject, childEnv, NO_TELEMETRY, withoutTelemetry, CLIS, CODEX_DISABLED_FEATURES,
+	CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, START_MODES, parseCodexServers,
 	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, MAX_THREAD_TITLE, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
 	tomlKey, windowOptions, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseRevisionApprove,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
 	EMPTY_PROJECT_STATE, REFUSED, refused, WINDOW_METHODS,
-	START_MODES, parseMenuContext, parseSwitchMenu, switchMenuItems,
+	parseSwitchMenu, switchMenuItems,
 	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 } from "./policy.ts";
 import { validatePlanDocsTags } from "./plans.ts";
@@ -24,9 +24,8 @@ import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
 const REPO = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)));
 const PROMPTS = fileURLToPath(new URL("../prompts/", import.meta.url));
 const readPrompt = (name: string) => readFileSync(join(PROMPTS, name), "utf8");
-const DISCUSS = readPrompt("discuss.md");
+const HOME = readPrompt("home.md");
 const PLAN = planPrompt(readPrompt("plan.md"), readPrompt("plan-template.md"));
-const COMBINED = combinedPrompt(DISCUSS, PLAN);
 const BUILD = readPrompt("build.md");
 const UUID = "123e4567-e89b-42d3-a456-426614174000";
 const FORMS: Form[] = ["start", "resume"];
@@ -48,7 +47,7 @@ const KICKS: Kick[] = ["start", "resume", "changes", "dismissed"];
 test("invariants 1 and 6: every first message Lokkit sends an agent is fixed text, one per kick", () => {
 	assert.deepEqual(Object.keys(FIRST_MESSAGES), KICKS);
 	// M9a adds Home's handoff.
-	const planner: PlannerKick[] = ["planChange", "switched", "handoff"];
+	const planner: PlannerKick[] = ["planChange", "handoff"];
 	assert.deepEqual(Object.keys(PLANNER_FIRST_MESSAGES), planner);
 	for (const text of [...Object.values(FIRST_MESSAGES), ...Object.values(PLANNER_FIRST_MESSAGES)]) {
 		assert.ok(text.length > 0 && text.length < 400 && !/[\u0000-\u001f]/.test(text), text);
@@ -68,7 +67,7 @@ test("row 43: claudeAllowed keeps only the user's own definitions, and never lok
 });
 
 test("invariant 1: parseStartRequest refuses build, so a window can't start a Build", () => {
-	assert.ok(!(MODES as readonly string[]).includes("build"));
+	assert.ok(!(START_MODES as readonly string[]).includes("build"));
 	for (const cli of CLIS) {
 		assert.equal(parseStartRequest({ cli, mode: "build" }), null);
 		assert.equal(parseStartRequest({ cli, mode: "build", worktree: WORKTREE, kick: "start" }), null);
@@ -117,7 +116,7 @@ test("Codex server names that aren't bare TOML keys fail closed", () => {
 	assert.equal(tomlKey("ok_name-1"), "ok_name-1");
 	for (const bad of ["a.b", "a b", "a=b", 'a"b', "", "ünï"]) {
 		assert.throws(() => tomlKey(bad), /unsupported name/);
-		assert.throws(() => codexLaunch(codexAgent("discuss", "start", { codexServers: [bad] })), /unsupported name/);
+		assert.throws(() => codexLaunch(codexAgent("home", "start", { codexServers: [bad] })), /unsupported name/);
 	}
 });
 
@@ -125,14 +124,14 @@ test("Codex server names that aren't bare TOML keys fail closed", () => {
 
 test("ADR-0007: Claude and Codex prompts carry their skill section in every mode", () => {
 	const skills = readSkills(PLUGIN_DIR);
-	const prompts = { discuss: DISCUSS, plan: PLAN, combined: COMBINED, build: BUILD };
-	for (const cli of CLIS) for (const mode of [...MODES, "build"] as Mode[]) {
+	const prompts = { home: HOME, plan: PLAN, build: BUILD };
+	for (const cli of CLIS) for (const mode of [...START_MODES, "build"] as Mode[]) {
 		const prompt = launchPrompt(prompts, cli, mode, PLUGIN_DIR, skills);
 		assert.ok(prompt.endsWith(skillsSection(cli, PLUGIN_DIR, skills)), `${cli} ${mode}`);
 		assert.ok(prompt.includes("## Lokkit's skills") && prompt.includes("not same-named skills from elsewhere"), `${cli} ${mode}`);
 		assert.ok(prompt.includes("bare name"), `${cli} ${mode}: plan tags use bare names`);
 	}
-	const claude = launchPrompt(prompts, "claude", "discuss", PLUGIN_DIR, skills);
+	const claude = launchPrompt(prompts, "claude", "home", PLUGIN_DIR, skills);
 	assert.ok(claude.includes("`lokkit:<name>`") && claude.includes(join(PLUGIN_DIR, "skills", "<name>", "SKILL.md")));
 });
 
@@ -175,37 +174,10 @@ test("ADR-0007: a bad SKILL.md throws with its path, and a read failure refuses 
 	mkdirSync(join(dir, "skills"));
 	assert.throws(() => readSkills(dir), /no skills/);
 	assert.throws(() => readSkills(join(dir, "missing")), /missing/);
-	const prompts = { discuss: "d", plan: "p", combined: "c", build: "b" };
-	for (const cli of CLIS) for (const mode of [...MODES, "build"] as Mode[]) {
+	const prompts = { home: "h", plan: "p", build: "b" };
+	for (const cli of CLIS) for (const mode of [...START_MODES, "build"] as Mode[]) {
 		assert.throws(() => launchPrompt(prompts, cli, mode, dir, new Error(`${file}: bad`)), (e: Error) => e.message.includes(file), `${cli} ${mode}`);
 	}
-});
-
-test("M7: every Discuss session carries Discuss then Plan, and both agents can switch to Plan by Lokkit's message", () => {
-	const prompts = { discuss: DISCUSS, plan: PLAN, combined: COMBINED };
-	for (const cli of CLIS) {
-		assert.equal(launchPrompt(prompts, cli, "discuss", PLUGIN_DIR, []), COMBINED, cli);
-		assert.equal(launchPrompt(prompts, cli, "plan", PLUGIN_DIR, []), PLAN, cli);
-	}
-	assert.ok(COMBINED.startsWith(DISCUSS.trimEnd()), "Discuss comes first");
-	// The whole Plan prompt follows, but for the propose section Discuss already carries (M8c: once).
-	const shared = DISCUSS.split("\n\n").find((p) => p.startsWith("Proposing the next step: "))!;
-	assert.ok(COMBINED.trimEnd().endsWith(PLAN.replace(`\n\n${shared}`, "").trimEnd()), "the whole Plan prompt follows");
-	assert.ok(COMBINED.indexOf("asks you to move to Plan") < COMBINED.indexOf("You are in Lokkit's Plan mode."), "Plan applies only on request");
-	assert.ok(COMBINED.includes("You move to Plan only when a message from Lokkit says this conversation has switched to Plan, or the user asks you to plan or to move to Plan."));
-	assert.ok(COMBINED.includes("Neither mode changes the project.") && !COMBINED.includes("isn't available") && !COMBINED.includes("equally read-only"));
-	// The switch message says what the combined prompt waits for.
-	assert.match(PLANNER_FIRST_MESSAGES.switched, /switched this conversation from Discuss to Plan/);
-	assert.deepEqual(CLIS.flatMap((cli) => MODES.filter((mode) => canSwitchToPlan(cli, mode)).map((mode) => `${cli} ${mode}`)), ["claude discuss", "codex discuss"]);
-	// M7 task 13: each prompt states its rule as the agent's to keep, since nothing enforces it (ADR-0022).
-	assert.ok(DISCUSS.includes("Discuss is for thinking before anything changes. Nothing stops a write here, so the rule is yours to keep: don't change the project's files and don't commit."));
-	assert.ok(PLAN.includes("Plan is for planning before anything changes. Nothing stops a write here, so the rule is yours to keep: don't change the project's files and don't commit."));
-	assert.ok(PLAN.includes("a command that only writes caches or build output may run in the project."));
-	assert.ok(BUILD.includes("Work only in this worktree and temp folders. Nothing stops a write elsewhere, so the rule is yours to keep:"));
-	assert.ok(BUILD.includes("A browser may not start inside Lokkit's sandbox. When the check can't run here, call"));
-	for (const text of [DISCUSS, PLAN, BUILD]) assert.ok(!/scratch worktree|`scratch`|fail by design|can't change it/.test(text));
-	// The combined prompt is still a Discuss launch, and the app-server gets it whole.
-	assert.equal(codexLaunch(codexAgent("discuss", "start", { prompt: COMBINED })).params.developerInstructions, COMBINED);
 });
 
 test("childEnv drops Electron's variables and NODE_OPTIONS, and says there's no terminal", () => {
@@ -309,22 +281,19 @@ test("the ported prompts carry no Pi tools or paths", () => {
 	// Lokkit's own skills (impeccable, SKILL.md files) are allowed since M5 plan A (ADR-0007).
 	const banned = ["ccc_search", "discussion_notes", "recall_memory", "spawn_explorer", "capture_note", "explorer",
 		"/mode", "workflow_plan", "pi-extensions", ".pi/", "IMPECCABLE"];
-	for (const name of ["discuss.md", "plan.md", "plan-template.md", "build.md"]) {
+	for (const name of ["home.md", "plan.md", "plan-template.md", "build.md"]) {
 		const text = readPrompt(name);
 		for (const word of banned) assert.ok(!text.includes(word), `${name} mentions ${word}`);
 		assert.ok(!/\bPi\b/.test(text), `${name} mentions Pi`);
 	}
 	assert.ok(PLAN.includes("# Structured Plan Template"), "the Plan prompt carries the template");
 	assert.ok(PLAN.includes("starting with a `# <title>` line"), "the Plan prompt asks for a title line (F4)");
-	assert.ok(DISCUSS.startsWith("You are in Lokkit's Discuss mode."));
 	assert.ok(PLAN.startsWith("You are in Lokkit's Plan mode."));
-	// Live finding R1: a resumed agent sees only the Plan prompt and took its Discuss turns for mistakes.
-	assert.ok(PLAN.includes("Lokkit has switched it to Plan"), "the Plan prompt tells a resumed agent about Switch to Plan");
 });
 
 test("ADR-0007: every skill the prompts name is one of Lokkit's, in src/app/plugin/skills/", () => {
 	const names = new Set<string>();
-	for (const name of ["discuss.md", "plan.md", "plan-template.md", "build.md"]) {
+	for (const name of ["home.md", "plan.md", "plan-template.md", "build.md"]) {
 		const text = readPrompt(name);
 		// "the `x` skill", "`x` skill" and "skill …, such as `x`".
 		for (const m of text.matchAll(/`([a-z0-9-]+)` skill|skills?\b[^.`]*?such as `([a-z0-9-]+)`/g)) names.add((m[1] ?? m[2])!);
@@ -357,23 +326,22 @@ test("the Plan prompt carries the frontend, design-direction and reference rules
 	for (const text of ["Frontend Component Spec", "contract-only (no code skeletons)", "Direction playbook", "`references/direction.md`", "When `docs/design/reference/` exists", "`[DOCS:design]`"]) {
 		assert.ok(PLAN.includes(text), `Plan lacks ${text}`);
 	}
-	assert.ok(DISCUSS.includes("Critique shared designs with the `impeccable` skill."));
+
 	// The rule list names the template's Frontend Component Spec fields.
 	for (const field of ["file path", "base component", "design delta", "props/types", "variants", "states", "tokens by name", "layout per breakpoint", "motion", "accessibility", "verification viewports"]) {
 		assert.ok(PLAN.toLowerCase().includes(field), field);
 	}
 });
 
-test("Plan saves and records through Lokkit's tools; Discuss records notes", () => {
+test("Plan saves and records through Lokkit's tools", () => {
 	for (const tool of ["check_plan", "save_plan", "get_notes", "add_notes"]) assert.ok(PLAN.includes(`\`${tool}\``), `Plan names ${tool}`);
-	assert.ok(DISCUSS.includes("`add_notes`"), "Discuss names add_notes");
-	for (const [name, text] of [["discuss", DISCUSS], ["plan", PLAN], ["combined", COMBINED]] as const) {
+	for (const [name, text] of [["home", HOME], ["plan", PLAN]] as const) {
 		assert.ok(!text.includes("can't save plans yet"), `${name} still says plans can't be saved`);
 	}
 });
 
 test("the Build prompt is what a Build launch carries, and the planner knows request_build", () => {
-	const prompts = { discuss: DISCUSS, plan: PLAN, combined: COMBINED, build: BUILD };
+	const prompts = { home: HOME, plan: PLAN, build: BUILD };
 	for (const cli of CLIS) {
 		assert.equal(launchPrompt(prompts, cli, "build", PLUGIN_DIR, []), BUILD);
 	}
@@ -391,45 +359,22 @@ test("the Build prompt is what a Build launch carries, and the planner knows req
 	const server = readFileSync(fileURLToPath(new URL("./server.ts", import.meta.url)), "utf8");
 	assert.match(server, /import buildPrompt from "\.\.\/prompts\/build\.md\?raw";/);
 	assert.match(server, /prompts: \{[^}]*build: buildPrompt[^}]*\}/);
-	for (const text of [PLAN, COMBINED]) {
+	for (const text of [PLAN]) {
 		assert.ok(text.includes("call Lokkit's `request_build` tool with the plan's id"));
 		assert.ok(text.includes("The tool starts nothing: the user approves the Build in Lokkit's Plans pane. Never say a Build has started."));
 	}
-	assert.ok(!DISCUSS.includes("request_build"));
-});
-
-test("M8c T9: Discuss, Plan and Code say when and how to propose; the Build prompt doesn't; the combined prompt says it once", () => {
-	const CODE = readPrompt("code.md");
-	const section = DISCUSS.split("\n\n").find((p) => p.startsWith("Proposing the next step: "));
-	assert.ok(section, "Discuss has the section");
-	for (const [name, text] of [["discuss", DISCUSS], ["plan", PLAN], ["code", CODE]] as const) {
-		assert.equal(text.split(section!).length - 1, 1, `${name} carries the same section once`);
-		assert.ok(text.includes("`propose`"), name);
-	}
-	assert.equal(COMBINED.split(section!).length - 1, 1, "the combined prompt carries it once");
-	assert.ok(!BUILD.includes("`propose`") && !BUILD.includes("Proposing the next step"), "a Build never proposes");
-	for (const part of [
-		"only when the user asks which agent, model or mode to use, or at a step change",
-		"the discussion is shaped and ready to plan, a plan is saved and the user wants it built, or a Code task has grown too large",
-		"Call `propose` without arguments first, and use only the actions, model ids and syntax it returns",
-		"One card, with one reason line",
-		"never say that a switch or a new conversation has happened",
-		"If `propose` refuses the card, fix it, or make the suggestion in words",
-	]) assert.ok(section!.includes(part), part);
-	// Removing the Plan copy changes nothing else: the combined prompt is the old one minus that paragraph.
-	assert.equal(COMBINED.replace(`\n\n${section}`, ""), `${DISCUSS.replace(`\n\n${section}`, "").trimEnd()}\n\n${COMBINED.split(DISCUSS.trimEnd())[1]!.trimStart().split("\n\n")[0]}\n\n${PLAN.replace(`\n\n${section}`, "").trimEnd()}\n`);
 });
 
 test("each M4b tool appears in the prompt of each mode that can call it, and in no other", () => {
-	const calls: [string, Record<"discuss" | "plan" | "combined" | "build", boolean>][] = [
-		["propose_plan_change", { discuss: false, plan: false, combined: false, build: true }],
+	const calls: [string, Record<"home" | "plan" | "build", boolean>][] = [
+		["propose_plan_change", { home: false, plan: false, build: true }],
 	];
-	const prompts = { discuss: DISCUSS, plan: PLAN, combined: COMBINED, build: BUILD };
+	const prompts = { home: HOME, plan: PLAN, build: BUILD };
 	for (const [tool, modes] of calls) {
 		for (const [mode, text] of Object.entries(prompts)) assert.equal(text.includes(`\`${tool}\``), modes[mode as keyof typeof modes], `${tool} in ${mode}`);
 	}
 	// The planner's part in a plan change: the first message it is opened with, get_plan, the finished tasks kept, basedOn, the user's approval.
-	for (const text of [PLAN, COMBINED]) {
+	for (const text of [PLAN]) {
 		for (const part of ["A Build proposes a change to your plan.", "Call `get_plan` with no id", "copied word for word", "passing the Build's plan id as `basedOn`", "waits for their approval in Lokkit"]) {
 			assert.ok(text.includes(part), part);
 		}
@@ -532,19 +477,19 @@ test("invariant 10: src/app and src/mcp never render raw HTML", () => {
 });
 
 test("invariant 10: IPC start requests accept only the known CLIs and modes, with exact keys", () => {
-	assert.deepEqual(parseStartRequest({ cli: "claude", mode: "discuss" }), { cli: "claude", mode: "discuss" });
-	assert.deepEqual(parseStartRequest({ cli: "codex", mode: "plan" }), { cli: "codex", mode: "plan" });
+	assert.deepEqual(parseStartRequest({ cli: "claude", mode: "home" }), { cli: "claude", mode: "home" });
+	assert.equal(parseStartRequest({ cli: "codex", mode: "plan" }), null);
 	const bad: unknown[] = [
 		null, undefined, "claude", [], 1,
 		{ cli: "claude", mode: "build" },
-		{ cli: "gemini", mode: "discuss" },
+		{ cli: "gemini", mode: "home" },
 		{ cli: "claude" },
 		// The terminal's sizes are gone with it: an old payload is refused, not trimmed.
-		{ cli: "claude", mode: "discuss", cols: 80, rows: 24 },
+		{ cli: "claude", mode: "home", cols: 80, rows: 24 },
 		// Nothing may ride along: no project, args or env from the renderer.
-		{ cli: "claude", mode: "discuss", project: "/" },
-		{ cli: "claude", mode: "discuss", args: ["--dangerously-skip-permissions"] },
-		Object.assign(Object.create({ inherited: 1 }), { cli: "claude", mode: "discuss" }),
+		{ cli: "claude", mode: "home", project: "/" },
+		{ cli: "claude", mode: "home", args: ["--dangerously-skip-permissions"] },
+		Object.assign(Object.create({ inherited: 1 }), { cli: "claude", mode: "home" }),
 	];
 	for (const value of bad) assert.equal(parseStartRequest(value), null, JSON.stringify(value));
 });
@@ -660,7 +605,7 @@ test("invariants 1 and 10, row 43: the allowlist's IPC payload is { names } exac
 	assert.equal(allow.confirm, "Allow");
 	assert.deepEqual(allow.detail.split("\n\n"), [
 		`github (Claude Code, Codex): /usr/local/bin/gh-mcp\ndocs (Codex): ${"u".repeat(199)}…`,
-		"They run outside the agent's sandbox with your permissions, in Discuss, Plan and Build, can write wherever you can, and Lokkit approves their tool calls without asking.",
+		"They run outside the agent's sandbox with your permissions, in conversations, Plan and Build, can write wherever you can, and Lokkit approves their tool calls without asking.",
 		"Stopped: old.",
 	]);
 	assert.deepEqual(mcpConfirmation([], ["a", "b"]), { message: "Stop these MCP servers in this project's sessions?", detail: "a\nb\n\nNew sessions of this project start without them.", confirm: "Stop" });
@@ -932,11 +877,11 @@ test("M6: the login shell's PATH: the last marked line, never an empty or contro
 
 const DATA = "/Users/someone/Library/Application Support/Lokkit";
 const SESSION = "6f1e2d3c-4b5a-4968-8776-655443322110";
-const LAUNCH_MODES: Mode[] = ["discuss", "plan", "build"];
+const LAUNCH_MODES: Mode[] = ["home", "plan", "build"];
 
 function agent(mode: Mode, form: Form, extra: Partial<AgentInput> = {}): AgentInput {
 	return {
-		mode, form, cwd: REPO, bin: "/usr/local/bin/agent", prompt: mode === "build" ? BUILD : DISCUSS,
+		mode, form, cwd: REPO, bin: "/usr/local/bin/agent", prompt: mode === "build" ? BUILD : HOME,
 		env: { PATH: "/usr/bin", HOME: "/Users/someone", ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "--inspect", ANTHROPIC_API_KEY: "sk-user-own" },
 		session: SESSION, mcp: MCP, dataDir: DATA,
 		...extra,
@@ -976,7 +921,7 @@ test("invariant 2: every Claude session, in every mode and form, runs under the 
 			assert.deepEqual(options.plugins, [{ type: "local", path: PLUGIN_DIR }]);
 			assert.equal(options.pathToClaudeCodeExecutable, "/usr/local/bin/agent");
 			assert.equal(options.cwd, REPO);
-			assert.deepEqual(options.systemPrompt, { type: "preset", preset: "claude_code", append: mode === "build" ? BUILD : DISCUSS });
+			assert.deepEqual(options.systemPrompt, { type: "preset", preset: "claude_code", append: mode === "build" ? BUILD : HOME });
 			assert.equal(form === "start" ? options.sessionId : options.resume, UUID);
 			assert.equal(form === "start" ? options.resume : options.sessionId, undefined);
 		}
@@ -984,9 +929,9 @@ test("invariant 2: every Claude session, in every mode and form, runs under the 
 });
 
 test("invariant 6: an agent's environment is the user's, passed through with the session tag; Lokkit adds and reads no credential", () => {
-	const parent = agent("discuss", "start").env;
-	const claude = claudeOptions(claudeAgent("discuss", "start")).options;
-	const codex = codexLaunch(codexAgent("discuss", "start"));
+	const parent = agent("home", "start").env;
+	const claude = claudeOptions(claudeAgent("home", "start")).options;
+	const codex = codexLaunch(codexAgent("home", "start"));
 	for (const env of [claude.env, codex.env]) assert.deepEqual(env, { ...childEnv(parent), LOKKIT_SESSION: SESSION });
 	// The user's own variables pass through untouched, as in today's terminal sessions; nothing sign-in shaped is added.
 	const keys = [...Object.keys(claude), ...Object.keys(codex.params)].join(" ");
@@ -995,13 +940,13 @@ test("invariant 6: an agent's environment is the user's, passed through with the
 
 test("invariant 2: a Claude session refuses a data folder it can't protect, and running inside it", () => {
 	for (const dataDir of ["data", "/a/*", "/a/{b}", '/a"b']) assert.throws(() => claudeOptions(claudeAgent("build", "start", { dataDir })), Error, dataDir);
-	assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { cwd: `${DATA}/projects` })), /app data folder/);
-	assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { cwd: DATA })), /app data folder/);
-	assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { pluginDir: undefined })), /plugin folder/);
-	assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { conversation: "not-a-uuid" })), /UUID/);
-	assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { session: "x" })), /session/);
-	assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { prompt: "bad\u0007" })), /prompt/);
-	assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { codexServers: [] })), /Codex/);
+	assert.throws(() => claudeOptions(claudeAgent("home", "start", { cwd: `${DATA}/projects` })), /app data folder/);
+	assert.throws(() => claudeOptions(claudeAgent("home", "start", { cwd: DATA })), /app data folder/);
+	assert.throws(() => claudeOptions(claudeAgent("home", "start", { pluginDir: undefined })), /plugin folder/);
+	assert.throws(() => claudeOptions(claudeAgent("home", "start", { conversation: "not-a-uuid" })), /UUID/);
+	assert.throws(() => claudeOptions(claudeAgent("home", "start", { session: "x" })), /session/);
+	assert.throws(() => claudeOptions(claudeAgent("home", "start", { prompt: "bad\u0007" })), /prompt/);
+	assert.throws(() => claudeOptions(claudeAgent("home", "start", { codexServers: [] })), /Codex/);
 });
 
 test("invariant 2, row 43: Claude's allowlisted servers ride beside the relay, never as lokkit", () => {
@@ -1029,7 +974,7 @@ test("invariant 2: every Codex app-server starts under the rule, with full acces
 			} });
 			if (form === "start") {
 				assert.equal(launch.method, "thread/start");
-				assert.equal(launch.params.developerInstructions, mode === "build" ? BUILD : DISCUSS);
+				assert.equal(launch.params.developerInstructions, mode === "build" ? BUILD : HOME);
 				assert.equal(launch.params.threadId, undefined);
 			} else {
 				assert.equal(launch.method, "thread/resume");
@@ -1050,10 +995,10 @@ test("invariant 2, row 43: Codex's allowlisted servers stay on with their calls 
 	assert.throws(() => codexLaunch(codexAgent("build", "start", { codexServers: ["lokkit"] })), /already has an MCP server named "lokkit"/);
 	assert.throws(() => codexLaunch(codexAgent("build", "start", { codexServers: ["bad name"] })), /unsupported name/);
 	assert.throws(() => codexLaunch(codexAgent("build", "start", { codexServers: undefined })), /codexServers/);
-	assert.throws(() => codexLaunch(codexAgent("discuss", "start", { conversation: CODEX_THREAD })), /gets its id from Codex/);
-	assert.throws(() => codexLaunch(codexAgent("discuss", "resume", { conversation: undefined })), /thread's id/);
-	assert.throws(() => codexLaunch(codexAgent("discuss", "start", { pluginDir: PLUGIN_DIR })), /plugin folder/);
-	assert.throws(() => codexLaunch(codexAgent("discuss", "start", { dataDir: "/a/../b" })), /can't protect/);
+	assert.throws(() => codexLaunch(codexAgent("home", "start", { conversation: CODEX_THREAD })), /gets its id from Codex/);
+	assert.throws(() => codexLaunch(codexAgent("home", "resume", { conversation: undefined })), /thread's id/);
+	assert.throws(() => codexLaunch(codexAgent("home", "start", { pluginDir: PLUGIN_DIR })), /plugin folder/);
+	assert.throws(() => codexLaunch(codexAgent("home", "start", { dataDir: "/a/../b" })), /can't protect/);
 });
 
 test("invariant 10: chat events are capped and cleaned before IPC, and anything malformed is dropped", () => {
@@ -1143,9 +1088,9 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 });
 
 test("M8a: refused(method) is each window request's refusal from before the server process, for every method main forwards", () => {
-	// M9c: 34 with session:what-now.
-	assert.equal(WINDOW_METHODS.length, 34);
-	assert.equal(new Set(WINDOW_METHODS).size, 34);
+	// M10a: no mode switch.
+	assert.equal(WINDOW_METHODS.length, 33);
+	assert.equal(new Set(WINDOW_METHODS).size, 33);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1196,9 +1141,9 @@ test("M8b: an agent's model list is cleaned and capped before it leaves the serv
 });
 
 test("M8b: the launch options carry the conversation's model and effort, and nothing without a choice", () => {
-	const claude = claudeOptions(claudeAgent("discuss", "start", { model: "fable", effort: "low" })).options;
+	const claude = claudeOptions(claudeAgent("home", "start", { model: "fable", effort: "low" })).options;
 	assert.deepEqual([claude.model, claude.effort], ["fable", "low"]);
-	const plain = claudeOptions(claudeAgent("discuss", "resume")).options;
+	const plain = claudeOptions(claudeAgent("home", "resume")).options;
 	assert.ok(!("model" in plain) && !("effort" in plain));
 
 	const start = codexLaunch(codexAgent("plan", "start", { model: "gpt-6.2-sol", effort: "medium" }));
@@ -1211,8 +1156,8 @@ test("M8b: the launch options carry the conversation's model and effort, and not
 	const none = codexLaunch(codexAgent("plan", "start"));
 	assert.ok(!("model" in none.params) && !("model_reasoning_effort" in (none.params.config as Record<string, unknown>)));
 	for (const bad of [{ model: "a b" }, { effort: "x/y" }, { model: 3 }]) {
-		assert.throws(() => claudeOptions(claudeAgent("discuss", "start", bad as never)), /model|effort/);
-		assert.throws(() => codexLaunch(codexAgent("discuss", "start", bad as never)), /model|effort/);
+		assert.throws(() => claudeOptions(claudeAgent("home", "start", bad as never)), /model|effort/);
+		assert.throws(() => codexLaunch(codexAgent("home", "start", bad as never)), /model|effort/);
 	}
 });
 
@@ -1247,67 +1192,38 @@ test("M8c: a switch may carry a model, and a start may name the conversation it 
 		{ id: UUID, cli: "codex", effort: "high" }, { id: UUID, cli: "codex", model: "a b" }, { id: UUID, cli: "codex", model: "" }, { id: UUID, cli: "codex", model: "m", effort: "x".repeat(33) },
 		{ id: UUID, cli: "codex", model: 5 }, { id: UUID, mode: "code", model: "m" }, { id: UUID, cli: "codex", model: "m", effort: "e", extra: 1 },
 	]) assert.equal(parseSwitch(bad), null, JSON.stringify(bad));
-	assert.deepEqual(parseStartRequest({ cli: "codex", mode: "plan", from: UUID }), { cli: "codex", mode: "plan", from: UUID });
-	assert.deepEqual(parseStartRequest({ cli: "codex", mode: "code", from: UUID, model: "gpt-6" }), { cli: "codex", mode: "code", from: UUID, model: "gpt-6" });
-	assert.deepEqual(parseStartRequest({ cli: "claude", mode: "discuss", from: UUID, model: "opus", effort: "low" }), { cli: "claude", mode: "discuss", from: UUID, model: "opus", effort: "low" });
 	for (const bad of [
-		{ cli: "claude", mode: "discuss", model: "opus" }, { cli: "claude", mode: "discuss", from: UUID, effort: "low" }, { cli: "claude", mode: "discuss", from: "not-a-session" },
-		{ cli: "claude", mode: "build", from: UUID }, { cli: "claude", mode: "discuss", from: UUID, model: "a b" }, { cli: "claude", mode: "discuss", from: UUID, model: "m", effort: "e", x: 1 },
-		{ cli: "claude", mode: "discuss", from: null }, { cli: "claude", mode: "discuss", from: UUID, model: undefined },
+		{ cli: "claude", mode: "discuss", model: "opus" }, { cli: "claude", mode: "home", from: UUID, effort: "low" }, { cli: "claude", mode: "home", from: "not-a-session" },
+		{ cli: "claude", mode: "build", from: UUID }, { cli: "claude", mode: "home", from: UUID, model: "a b" }, { cli: "claude", mode: "home", from: UUID, model: "m", effort: "e", x: 1 },
+		{ cli: "claude", mode: "home", from: null }, { cli: "claude", mode: "home", from: UUID, model: undefined },
 	]) assert.equal(parseStartRequest(bad), null, JSON.stringify(bad));
 });
 
 test("M8b: parseSwitch has exact keys, a session id and an agent; an agent's handoff is at most 64 KiB of text", () => {
 	const UUID = "123e4567-e89b-42d3-a456-426614174000";
 	assert.deepEqual(parseSwitch({ id: UUID, cli: "codex" }), { id: UUID, target: { cli: "codex" } });
-	// M8b T12: Switch to Code, the one mode a switch can name. Never Discuss, Plan or Build.
-	assert.deepEqual(parseSwitch({ id: UUID, mode: "code" }), { id: UUID, target: { mode: "code" } });
 	for (const bad of [null, { id: UUID }, { id: UUID, cli: "gemini" }, { id: "x", cli: "claude" }, { id: UUID, cli: "claude", extra: 1 },
-		{ id: UUID, mode: "plan" }, { id: UUID, mode: "discuss" }, { id: UUID, mode: "build" }, { id: UUID, cli: "claude", mode: "code" }]) assert.equal(parseSwitch(bad), null, JSON.stringify(bad));
-	assert.ok(claudeOptions(claudeAgent("discuss", "start", { handoff: "x".repeat(MAX_HANDOFF_BYTES) })));
-	assert.ok(codexLaunch(codexAgent("discuss", "start", { handoff: "é".repeat(MAX_HANDOFF_BYTES / 2) })));
+		{ id: UUID, mode: "plan" }, { id: UUID, mode: "home" }, { id: UUID, mode: "build" }, { id: UUID, cli: "claude", mode: "code" }]) assert.equal(parseSwitch(bad), null, JSON.stringify(bad));
+	assert.ok(claudeOptions(claudeAgent("home", "start", { handoff: "x".repeat(MAX_HANDOFF_BYTES) })));
+	assert.ok(codexLaunch(codexAgent("home", "start", { handoff: "é".repeat(MAX_HANDOFF_BYTES / 2) })));
 	for (const handoff of ["", "x".repeat(MAX_HANDOFF_BYTES + 1), "é".repeat(MAX_HANDOFF_BYTES / 2 + 1), 3]) {
-		assert.throws(() => claudeOptions(claudeAgent("discuss", "start", { handoff } as Partial<AgentInput>)), /handoff must be at most 64 KiB/);
-		assert.throws(() => codexLaunch(codexAgent("discuss", "start", { handoff } as Partial<AgentInput>)), /handoff must be at most 64 KiB/);
+		assert.throws(() => claudeOptions(claudeAgent("home", "start", { handoff } as Partial<AgentInput>)), /handoff must be at most 64 KiB/);
+		assert.throws(() => codexLaunch(codexAgent("home", "start", { handoff } as Partial<AgentInput>)), /handoff must be at most 64 KiB/);
 	}
 });
-
-test("M8b T12: a window may start Code, never Build; Code launches with its own prompt; Code isn't a planner mode", () => {
-	for (const cli of CLIS) assert.deepEqual(parseStartRequest({ cli, mode: "code" }), { cli, mode: "code" });
-	assert.ok(!(MODES as readonly string[]).includes("code"), "a Build's plan change never goes to a Code thread");
-	const prompts = { discuss: "D", plan: "P", combined: "C", build: "B", code: "CODE" };
-	for (const cli of CLIS) assert.equal(launchPrompt(prompts, cli, "code", PLUGIN_DIR, []), "CODE");
-	assert.throws(() => launchPrompt({ ...prompts, code: undefined }, "claude", "code", PLUGIN_DIR, []), /no code prompt/);
-	assert.equal(claudeOptions(claudeAgent("code", "start")).options.systemPrompt !== undefined, true);
-	assert.ok(codexLaunch(codexAgent("code", "start")));
-	// The shipped prompt: changes the checkout, never commits, and sends large work to Plan.
-	const code = readFileSync(fileURLToPath(new URL("../prompts/code.md", import.meta.url)), "utf8");
-	assert.match(code, /Lokkit's Code mode/);
-	assert.match(code, /Don't commit, push, switch branches/);
-	assert.match(code, /Lokkit never commits them either/);
-	assert.match(code, /suggest planning it in Lokkit's Plan mode/);
-});
-
-// --- M9a: Home -------------------------------------------------------------------------------------
 
 test("M9a T2: a window may start Home; no menu, card or switch does", () => {
 	for (const cli of CLIS) assert.deepEqual(parseStartRequest({ cli, mode: "home" }), { cli, mode: "home" });
 	assert.ok(START_MODES.includes("home"), "a window may start or resume Home");
-	assert.ok(!(MODES as readonly string[]).includes("home"), "Home isn't a planner mode: a Build's plan change never goes to it");
 	// No switch makes or leaves Home: Switch… from Home lists only the other agent, and no menu names Home.
 	for (const cli of CLIS) {
 		assert.deepEqual(switchMenuItems(cli, "home").map((i) => i.command), [{ type: "switch", cli: cli === "claude" ? "codex" : "claude" }]);
-		for (const mode of ["discuss", "plan", "code", "home", "build"] as const) {
+		for (const mode of ["plan", "home", "build"] as const) {
 			for (const item of switchMenuItems(cli, mode)) assert.notEqual((item.command as { mode?: string }).mode, "home", `${cli} ${mode}`);
 		}
-		assert.equal(canSwitchToPlan(cli, "home"), false);
 		assert.deepEqual(parseSwitchMenu({ cli, mode: "home" }), { cli, mode: "home" });
 	}
 	for (const bad of [{ id: UUID, mode: "home" }, { id: UUID, cli: "claude", mode: "home" }]) assert.equal(parseSwitch(bad), null, JSON.stringify(bad));
-	// File → New Session lists Discuss, Plan and Code only.
-	const main = readFileSync(fileURLToPath(new URL("./main.ts", import.meta.url)), "utf8");
-	const items = main.slice(main.indexOf("const NEW_SESSION_ITEMS"), main.indexOf("];", main.indexOf("const NEW_SESSION_ITEMS")));
-	assert.ok(items.includes('mode: "code"') && !items.includes('"home"'), "no New Session item starts Home");
 	// Home launches with its own prompt, in either agent.
 	const prompts = { discuss: "D", plan: "P", combined: "C", build: "B", code: "CODE", home: "HOME" };
 	for (const cli of CLIS) assert.equal(launchPrompt(prompts, cli, "home", PLUGIN_DIR, []), "HOME");
@@ -1369,26 +1285,9 @@ test("M9a T9: a fresh Home may start on a model and effort; no other fresh start
 	assert.deepEqual(parseStartRequest({ cli: "claude", mode: "home", model: "opus", effort: "high" }), { cli: "claude", mode: "home", model: "opus", effort: "high" });
 	assert.deepEqual(parseStartRequest({ cli: "claude", mode: "home" }), { cli: "claude", mode: "home" });
 	for (const bad of [
-		{ cli: "claude", mode: "discuss", model: "opus" }, { cli: "claude", mode: "plan", model: "opus", effort: "low" }, { cli: "claude", mode: "code", model: "opus" },
+		{ cli: "claude", mode: "discuss", model: "opus" }, { cli: "claude", mode: "plan", model: "opus" }, { cli: "claude", mode: "code", model: "opus" },
 		{ cli: "claude", mode: "home", effort: "low" }, { cli: "claude", mode: "home", model: "a b" }, { cli: "claude", mode: "home", model: undefined }, { cli: "claude", mode: "home", model: "m", effort: "e", x: 1 },
 	]) assert.equal(parseStartRequest(bad), null, JSON.stringify(bad));
-});
-
-test("M9b T4: menu:context takes exactly { switchToPlan } as a boolean; main keeps it per window and enables only that item", () => {
-	assert.deepEqual(parseMenuContext({ switchToPlan: true }), { switchToPlan: true });
-	assert.deepEqual(parseMenuContext({ switchToPlan: false }), { switchToPlan: false });
-	for (const bad of [undefined, null, {}, { switchToPlan: "true" }, { switchToPlan: 1 }, { switchToPlan: true, mode: "plan" }, [true]]) {
-		assert.equal(parseMenuContext(bad), null, JSON.stringify(bad));
-	}
-	const main = readFileSync(fileURLToPath(new URL("./main.ts", import.meta.url)), "utf8");
-	const handler = main.slice(main.indexOf('ipcMain.on("menu:context"'), main.indexOf('ipcMain.on("menu:switch"'));
-	assert.ok(handler.includes("const state = senderWindow(event);") && handler.includes("const context = parseMenuContext(payload);") && handler.includes("if (!state || !context) return;"), handler);
-	assert.ok(!/forward\(|server\.request|peer\./.test(handler), "the message reaches no server request");
-	assert.ok(main.includes('{ id: "switch-to-plan", label: "Switch to Plan", accelerator: "Shift+CmdOrCtrl+P", enabled: false,'), "disabled until a window says otherwise");
-	const apply = main.slice(main.indexOf("function applyMenuContext"), main.indexOf("\n}\n", main.indexOf("function applyMenuContext")));
-	assert.ok(apply.includes('getMenuItemById("switch-to-plan")') && apply.includes("BrowserWindow.getFocusedWindow()") && apply.includes(": false;"), apply);
-	// M9c: blur also marks Lokkit away (notify.test.ts); both focus and blur still re-apply the menu's context.
-	for (const hook of ['app.on("browser-window-blur", () => {\n\t\tnotifier.blur();\n\t\tapplyMenuContext();\n\t});', "applyMenuContext();\n\t});"]) assert.ok(main.includes(hook), hook);
 });
 
 test("M9c T3: MenuCommand carries the user's return with the time away in milliseconds", () => {
@@ -1397,4 +1296,20 @@ test("M9c T3: MenuCommand carries the user's return with the time away in millis
 	// @ts-expect-error the time away is a number
 	const wrong: MenuCommand = { type: "returned", awayMs: "5" };
 	assert.ok(wrong);
+});
+
+test("M10a T4: a window starts only a conversation; no request, menu or card names Discuss, Code or a mode switch", async () => {
+	const { ALLOWED } = await import("./proposals.ts");
+	for (const cli of CLIS) {
+		assert.deepEqual(parseStartRequest({ cli, mode: "home" }), { cli, mode: "home" });
+		assert.equal(parseStartRequest({ cli, mode: "home", from: UUID }), null);
+		for (const mode of ["discuss", "code", "plan", "build"]) {
+			assert.equal(parseStartRequest({ cli, mode }), null);
+			assert.equal(parseSwitch({ id: UUID, mode }), null);
+		}
+		for (const mode of START_MODES) assert.deepEqual(switchMenuItems(cli, mode).map(i => i.command), [{ type: "switch", cli: cli === "claude" ? "codex" : "claude" }]);
+	}
+	assert.deepEqual(Object.keys(ALLOWED).sort(), ["build", "home", "plan"]);
+	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
+	assert.equal(WINDOW_METHODS.length, 33);
 });

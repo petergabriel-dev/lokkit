@@ -6,13 +6,11 @@
 import inspector from "node:inspector";
 import { join } from "node:path";
 import buildPrompt from "../prompts/build.md?raw";
-import codePrompt from "../prompts/code.md?raw";
-import discussPrompt from "../prompts/discuss.md?raw";
 import homePrompt from "../prompts/home.md?raw";
 import planTemplate from "../prompts/plan-template.md?raw";
 import planBase from "../prompts/plan.md?raw";
 import { serve } from "./api.ts";
-import { combinedPrompt, planPrompt, readSkills, type Skills } from "./policy.ts";
+import { planPrompt, readSkills, type Skills } from "./policy.ts";
 import { processPort } from "./rpc.ts";
 
 // The MCP relay each session's CLI starts, on this same binary as Node.
@@ -32,7 +30,7 @@ function start(): void {
 	const PLAN_PROMPT = planPrompt(planBase, planTemplate);
 	const { shutdown } = serve({
 		port: processPort(process),
-		prompts: { discuss: discussPrompt, plan: PLAN_PROMPT, combined: combinedPrompt(discussPrompt, PLAN_PROMPT), build: buildPrompt, code: codePrompt, home: homePrompt },
+		prompts: { plan: PLAN_PROMPT, build: buildPrompt, home: homePrompt },
 		env: process.env,
 		execPath: process.execPath,
 		relay: RELAY,

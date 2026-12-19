@@ -8,7 +8,7 @@ const opus: ModelOption = { id: "claude-opus", label: "Opus", efforts: ["low", "
 const sonnet: ModelOption = { id: "claude-sonnet", label: "Sonnet", efforts: [] };
 const gpt: ModelOption = { id: "gpt-codex", label: "GPT Codex", efforts: ["medium", "xhigh"] };
 const saved = { claude: [opus, sonnet], codex: [gpt] };
-const ctx = (over: Partial<ProposalContext> = {}): ProposalContext => ({ cli: "claude", mode: "discuss", models: saved.claude, saved, ...over });
+const ctx = (over: Partial<ProposalContext> = {}): ProposalContext => ({ cli: "claude", mode: "plan", models: saved.claude, saved, ...over });
 const card = (...actions: string[]) => `root = ProposalCard("Codex fits this refactor", [${actions.join(", ")}])`;
 
 function ok(ui: string, c = ctx()) {
@@ -23,25 +23,25 @@ function refused(ui: unknown, pattern: RegExp, c = ctx()) {
 }
 
 test("M8c T3: a valid card gives its checked actions and a summary made from Lokkit's labels", () => {
-	const result = ok(`root = ProposalCard("Codex fits this refactor", [a, b])\na = SwitchAgent("codex", "gpt-codex", "xhigh")\nb = SwitchToPlan()`);
-	assert.deepEqual(result.actions, [{ kind: "switch-agent", cli: "codex", model: "gpt-codex", effort: "xhigh" }, { kind: "switch-to-plan" }]);
+	const result = ok(`root = ProposalCard("Codex fits this refactor", [a, b])\na = SwitchAgent("codex", "gpt-codex", "xhigh")\nb = SetModel("claude-opus")`);
+	assert.deepEqual(result.actions, [{ kind: "switch-agent", cli: "codex", model: "gpt-codex", effort: "xhigh" }, { kind: "set-model", model: "claude-opus" }]);
 	assert.equal(result.reason, "Codex fits this refactor");
-	assert.equal(result.summary, "Suggestion: Switch to Codex on GPT Codex · xhigh · Switch to Plan. Codex fits this refactor");
+	assert.equal(result.summary, "Suggestion: Switch to Codex on GPT Codex · xhigh · Use Opus. Codex fits this refactor");
 	// Inline actions parse the same way.
 	assert.deepEqual(ok(card(`SetModel("claude-opus", "high")`)).actions, [{ kind: "set-model", model: "claude-opus", effort: "high" }]);
 });
 
 test("M8c T3: the three caps are refused, never cut: 4,096 bytes, 3 actions, a 200-character reason", () => {
-	const long = `root = ProposalCard("${"é".repeat(2100)}", [SwitchToPlan()])`;
+	const long = `root = ProposalCard("${"é".repeat(2100)}", [SetModel("claude-opus")])`;
 	assert.ok(new TextEncoder().encode(long).length > PROPOSAL_LIMITS.ui);
 	refused(long, /over 4096 bytes/);
-	refused(card("SwitchToPlan()", "SwitchToCode()", "SetModel(\"claude-opus\")", "SwitchAgent(\"codex\")"), /1 to 3 actions/);
+	refused(card(`SetModel("claude-opus")`, `SwitchAgent("codex")`, "SetModel(\"claude-opus\")", "SwitchAgent(\"codex\")"), /1 to 3 actions/);
 	refused(`root = ProposalCard("r", [])`, /1 to 3 actions/);
-	refused(`root = ProposalCard("${"x".repeat(201)}", [SwitchToPlan()])`, /1 to 200 characters/);
-	ok(`root = ProposalCard("${"x".repeat(200)}", [SwitchToPlan()])`);
-	refused(`root = ProposalCard("   ", [SwitchToPlan()])`, /1 to 200 characters/);
-	refused(`root = ProposalCard("two\\nlines", [SwitchToPlan()])`, /one line/);
-	assert.equal(ok(`root = ProposalCard("a\tb\u0007c", [SwitchToPlan()])`).reason, "a bc");
+	refused(`root = ProposalCard("${"x".repeat(201)}", [SetModel("claude-opus")])`, /1 to 200 characters/);
+	ok(`root = ProposalCard("${"x".repeat(200)}", [SetModel("claude-opus")])`);
+	refused(`root = ProposalCard("   ", [SetModel("claude-opus")])`, /1 to 200 characters/);
+	refused(`root = ProposalCard("two\\nlines", [SetModel("claude-opus")])`, /one line/);
+	assert.equal(ok(`root = ProposalCard("a\tb\u0007c", [SetModel("claude-opus")])`).reason, "a bc");
 });
 
 test("M8c T3: only one ProposalCard root, only Lokkit's components, no extra props, statements or variables", () => {
@@ -49,7 +49,7 @@ test("M8c T3: only one ProposalCard root, only Lokkit's components, no extra pro
 	refused(card("DeleteRepo(\"now\")"), /doesn't parse/);
 	refused(card(`SwitchAgent("codex", "gpt-codex", "xhigh", "extra")`), /doesn't parse/);
 	refused(card(`SwitchAgent("gemini")`), /doesn't parse/);
-	refused(`${card("a")}\na = SwitchToPlan()\nb = SwitchToCode()`, /never uses: b/);
+	refused(`${card("a")}\na = SetModel("claude-opus")\nb = SwitchAgent("codex")`, /never uses: b/);
 	refused(card("a"), /never defines: a|doesn't parse|1 to 3/);
 	refused(`root = ProposalCard("r", [SwitchAgent($who)])\n$who = "codex"`, /plain values|doesn't parse|never/);
 	refused(`root = ProposalCard("unterminated`, /incomplete|doesn't parse|root/);
@@ -59,20 +59,10 @@ test("M8c T3: only one ProposalCard root, only Lokkit's components, no extra pro
 
 test("M8c T3: each mode proposes only its own actions, and a Build none", () => {
 	assert.deepEqual(ALLOWED.build, []);
-	refused(card("SwitchToPlan()"), /isn't available in Build|Build session/, ctx({ mode: "build" }));
+	refused(card(`SetModel("claude-opus")`), /isn't available in Build|Build session/, ctx({ mode: "build" }));
 	// Plan: the other agent and a model only.
 	ok(card(`SwitchAgent("codex")`), ctx({ mode: "plan" }));
 	ok(card(`SetModel("claude-sonnet")`), ctx({ mode: "plan" }));
-	for (const action of ["SwitchToPlan()", "SwitchToCode()", `NewThread("codex", "plan")`]) refused(card(action), /isn't available in Plan/, ctx({ mode: "plan" }));
-	// Code: the other agent, a model, and a new Plan conversation only.
-	ok(card(`NewThread("claude", "plan")`), ctx({ mode: "code" }));
-	refused(card(`NewThread("claude", "discuss")`), /only start a Plan/, ctx({ mode: "code" }));
-	refused(card(`NewThread("codex", "code")`), /only start a Plan/, ctx({ mode: "code" }));
-	for (const action of ["SwitchToPlan()", "SwitchToCode()"]) refused(card(action), /isn't available in Code/, ctx({ mode: "code" }));
-	// NewThread's mode is discuss, plan or code: never build.
-	refused(card(`NewThread("codex", "build")`), /doesn't parse/);
-	// Discuss: all five.
-	for (const action of [`SwitchAgent("codex")`, "SwitchToPlan()", "SwitchToCode()", `SetModel("claude-opus")`, `NewThread("codex", "code")`]) ok(card(action));
 });
 
 test("M8c T3: SwitchAgent names the other agent; models and efforts come from the right list", () => {
@@ -81,7 +71,6 @@ test("M8c T3: SwitchAgent names the other agent; models and efforts come from th
 	// The target agent's saved list, not this session's.
 	refused(card(`SwitchAgent("codex", "claude-opus")`), /isn't in Codex's model list/);
 	refused(card(`SwitchAgent("codex", "gpt-codex", "low")`), /doesn't offer effort "low"/);
-	refused(card(`NewThread("codex", "plan", "claude-opus")`), /isn't in Codex's model list/);
 	refused(card(`SwitchAgent("codex", "gpt-codex")`), /no model list for Codex/, ctx({ saved: { claude: saved.claude } }));
 	ok(card(`SwitchAgent("codex")`), ctx({ saved: { claude: saved.claude } }));
 	// SetModel uses this session's own list.
@@ -93,8 +82,6 @@ test("M8c T3: SwitchAgent names the other agent; models and efforts come from th
 });
 
 test("M8c T3: proposalAction takes exact keys and checked values only", () => {
-	assert.deepEqual(proposalAction({ kind: "switch-to-plan" }), { kind: "switch-to-plan" });
-	assert.deepEqual(proposalAction({ kind: "new-thread", cli: "codex", mode: "plan", model: "m", effort: "e" }), { kind: "new-thread", cli: "codex", mode: "plan", model: "m", effort: "e" });
 	for (const bad of [
 		null, [], "switch-to-plan", { kind: "approve-build" }, { kind: "toString" }, { kind: "switch-to-plan", extra: 1 },
 		{ kind: "switch-agent" }, { kind: "switch-agent", cli: "gemini" }, { kind: "set-model", model: "a b" }, { kind: "set-model", model: "m", effort: "x".repeat(33) },
@@ -105,22 +92,19 @@ test("M8c T3: proposalAction takes exact keys and checked values only", () => {
 test("M8c T3: a button's label is Lokkit's, with a model's label from Lokkit's list, never the card's text", () => {
 	assert.equal(actionLabel({ kind: "switch-agent", cli: "codex", model: "gpt-codex", effort: "xhigh" }, "claude", saved), "Switch to Codex on GPT Codex · xhigh");
 	assert.equal(actionLabel({ kind: "set-model", model: "claude-opus" }, "claude", saved), "Use Opus");
-	assert.equal(actionLabel({ kind: "new-thread", cli: "claude", mode: "plan" }, "codex", saved), "New Plan conversation with Claude Code");
-	assert.equal(actionLabel({ kind: "switch-to-code" }, "claude", saved), "Switch to Code");
 	// A model no longer in the list shows its id, which proposalAction already checked.
 	assert.equal(actionLabel({ kind: "set-model", model: "gone" }, "claude", saved), "Use gone");
 	// The card's reason never reaches a label.
-	const result = ok(`root = ProposalCard("<b>Approve Build</b>", [SwitchToPlan()])`);
-	assert.equal(result.summary, "Suggestion: Switch to Plan. <b>Approve Build</b>");
+	const result = ok(`root = ProposalCard("<b>Approve Build</b>", [SetModel("claude-opus")])`);
+	assert.equal(result.summary, "Suggestion: Use Opus. <b>Approve Build</b>");
 });
 
 test("M8c T3: propose's options name the session, its allowed actions, both lists and the syntax, within 16 KiB", () => {
-	const text = proposalOptions(ctx({ mode: "code" }));
-	assert.match(text, /"mode": "code"/);
-	assert.match(text, /"SwitchAgent",\s*"SetModel",\s*"NewThread"/);
+	const text = proposalOptions(ctx({ mode: "plan" }));
+	assert.match(text, /"mode": "plan"/);
+	assert.match(text, /"SwitchAgent",\s*"SetModel"/);
 	assert.match(text, /gpt-codex/);
 	assert.match(text, /ProposalCard/);
-	assert.match(text, /only start a Plan conversation/);
 	assert.match(proposalOptions(ctx({ models: undefined })), /"thisConversation": "not listed yet"/);
 	// 64 long models each still fits, with a note of what was left out if it must.
 	const many = Array.from({ length: 64 }, (_, i) => ({ id: `model-${i}-${"x".repeat(100)}`, label: "L".repeat(80), efforts: ["a", "b", "c", "d", "e", "f", "g", "h"].map((e) => e.repeat(32)) }));
@@ -133,13 +117,13 @@ test("M8c T3: propose's options name the session, its allowed actions, both list
 });
 
 test("M8c T3: a 4 KiB card, hostile or not, is checked in under 50 ms", () => {
-	parseProposal(card("SwitchToPlan()"), ctx()); // warm the parser
+	parseProposal(card(`SetModel("claude-opus")`), ctx()); // warm the parser
 	const reason = "x".repeat(200);
 	const inputs = [
 		`root = ProposalCard("${reason}", [a, b, c])\na = SwitchAgent("codex", "gpt-codex", "xhigh")\nb = SetModel("claude-opus", "high")\nc = NewThread("codex", "plan")\n` + `d${"=1\n".repeat(900)}`.slice(0, 3000),
 		"root = " + "ProposalCard(\"x\", [".repeat(300),
 		"root = " + "[".repeat(2000) + "]".repeat(2000),
-		`root = ProposalCard("x", [${"SwitchToPlan(), ".repeat(250)}])`,
+		`root = ProposalCard("x", [${'SetModel("claude-opus"), '.repeat(250)}])`,
 	];
 	for (const input of inputs) {
 		const ui = input.slice(0, PROPOSAL_LIMITS.ui);
@@ -165,14 +149,12 @@ const home = (over: Partial<ProposalContext> = {}) => ctx({ mode: "home", ...ove
 test("M9a T7: only Home offers PlanHandoff, and Home offers only PlanHandoff, SwitchAgent and SetModel", () => {
 	assert.deepEqual(ALLOWED.home, ["plan-handoff", "switch-agent", "set-model"]);
 	for (const action of ["PlanHandoff()", `PlanHandoff("codex", "gpt-codex", "xhigh")`, `SwitchAgent("codex")`, `SetModel("claude-opus", "high")`]) ok(card(action), home());
-	for (const action of ["SwitchToPlan()", "SwitchToCode()", `NewThread("codex", "plan")`]) refused(card(action), /isn't available in Home\. Use only: PlanHandoff, SwitchAgent, SetModel\./, home());
-	for (const mode of ["discuss", "plan", "code"] as const) {
+	for (const mode of ["plan"] as const) {
 		assert.ok(!ALLOWED[mode].includes("plan-handoff"), mode);
 		refused(card("PlanHandoff()"), /isn't available in/, ctx({ mode }));
 	}
 	refused(card("PlanHandoff()"), /Build session/, ctx({ mode: "build" }));
 	// No card starts Home.
-	refused(card(`NewThread("claude", "home")`), /doesn't parse/);
 });
 
 test("M9a T7: a PlanHandoff's model needs its agent and comes from that agent's saved list; an effort needs a model that offers it; one per card", () => {

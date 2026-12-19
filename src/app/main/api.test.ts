@@ -182,7 +182,7 @@ test("api: bad payloads and bad params are refused with each method's refusal, a
 	const { userData, electron, call, launches } = setup(t);
 	await electron.request("init", { userData });
 	const bad = { bogus: 1 };
-	for (const method of ["session:start", "session:switch-to-plan", "session:close", "session:send", "session:answer", "session:history", "auth:status", "auth:login"] as const) {
+	for (const method of ["session:start", "session:close", "session:send", "session:answer", "session:history", "auth:status", "auth:login"] as const) {
 		assert.deepEqual(await call(method, 1, bad), refused(method), method);
 	}
 	assert.equal(await call("session:stop", 1, bad), undefined);
@@ -190,7 +190,7 @@ test("api: bad payloads and bad params are refused with each method's refusal, a
 	for (const params of [undefined, null, "x", { owner: "1", payload: {} }, { owner: -1, payload: {} }, { owner: 1.5, payload: {} }, { owner: 1, project: 3, payload: {} }]) {
 		assert.deepEqual(await electron.request("session:start", params), refused("session:start"), JSON.stringify(params));
 	}
-	assert.deepEqual(await call("session:start", 1, { cli: "claude", mode: "discuss" }, null), { ok: false, error: "Open a project first." });
+	assert.deepEqual(await call("session:start", 1, { cli: "claude", mode: "home" }, null), { ok: false, error: "Open a project first." });
 	assert.deepEqual(await call("state:get", 1, undefined, null), EMPTY_PROJECT_STATE);
 	assert.equal(launches.length, 0);
 });
@@ -198,7 +198,7 @@ test("api: bad payloads and bad params are refused with each method's refusal, a
 test("api: a session's methods reach its owner's session, and its events carry the owner", async (t) => {
 	const { userData, electron, call, launches, events, until } = setup(t);
 	await electron.request("init", { userData });
-	const started = await call("session:start", 7, { cli: "claude", mode: "discuss" }) as { ok: true; session: { id: string } };
+	const started = await call("session:start", 7, { cli: "claude", mode: "home" }) as { ok: true; session: { id: string } };
 	assert.equal(started.ok, true, JSON.stringify(started));
 	const { id } = started.session;
 	await until(() => events.some((e) => e.event === "session:event" && e.payload.id === id), "the session's first event");
@@ -222,29 +222,22 @@ test("api: a session's methods reach its owner's session, and its events carry t
 	assert.equal(alive(launches[0]!.pid), false);
 
 	// An agent that ends on its own: its exit goes to its owner (a closed one's doesn't, as before M8a).
-	const other = await call("session:start", 7, { cli: "codex", mode: "discuss" }) as { ok: true; session: { id: string } };
+	const other = await call("session:start", 7, { cli: "codex", mode: "home" }) as { ok: true; session: { id: string } };
 	launches[1]!.end();
 	await until(() => events.some((e) => e.event === "session:exit" && e.payload.id === other.session.id), "the exit");
 	assert.deepEqual(events.filter((e) => e.event === "session:exit").map((e) => e.payload), [{ owner: 7, id: other.session.id, exitCode: 0 }]);
 });
 
-test("M8c: session:start from another conversation, and session:switch with a model, through the server", async (t) => {
+test("M8c: refused session:start from another conversation, and session:switch with a model, through the server", async (t) => {
 	const { userData, electron, call, launches } = setup(t);
 	await electron.request("init", { userData });
-	const source = await call("session:start", 7, { cli: "claude", mode: "discuss" }) as { ok: true; session: { id: string } };
+	const source = await call("session:start", 7, { cli: "claude", mode: "home" }) as { ok: true; session: { id: string } };
 	assert.equal(source.ok, true, JSON.stringify(source));
 	const from = source.session.id;
-	assert.deepEqual(await call("session:start", 7, { cli: "codex", mode: "plan", from }), { ok: false, error: "That conversation has no messages yet, so there's nothing to start from." });
 	assert.equal(await call("session:send", 7, { id: from, text: "shape it" }), true);
-	// Another window can't start from it; malformed requests never reach Sessions.
-	assert.deepEqual(await call("session:start", 8, { cli: "codex", mode: "plan", from }), { ok: false, error: "That conversation isn't open in this window." });
 	for (const bad of [{ cli: "codex", mode: "plan", from, effort: "high" }, { cli: "codex", mode: "plan", model: "m" }, { cli: "codex", mode: "build", from }]) {
 		assert.deepEqual(await call("session:start", 7, bad), refused("session:start"), JSON.stringify(bad));
 	}
-	const started = await call("session:start", 7, { cli: "codex", mode: "plan", from }) as { ok: true; session: { id: string; cli: string; mode: string } };
-	assert.ok(started.ok && started.session.cli === "codex" && started.session.mode === "plan" && started.session.id !== from, JSON.stringify(started));
-	assert.match(launches.at(-1)!.input.handoff!, /^\[1\] user: shape it$/m);
-
 	// A switch naming a model the agent has no saved list for is refused, and the session runs on.
 	assert.deepEqual(await call("session:switch", 7, { id: from, cli: "codex", model: "gpt-6" }),
 		{ ok: false, error: "Lokkit has no model list for Codex yet. Start a Codex session once to list its models.", running: true });
@@ -263,8 +256,8 @@ test("api: sign-in status and login, whose lines carry the owner", async (t) => 
 test("api: owner:closed ends that window's sessions only", async (t) => {
 	const { userData, electron, call, launches, until } = setup(t);
 	await electron.request("init", { userData });
-	await call("session:start", 1, { cli: "claude", mode: "discuss" });
-	await call("session:start", 2, { cli: "codex", mode: "plan" });
+	await call("session:start", 1, { cli: "claude", mode: "home" });
+	await call("session:start", 2, { cli: "codex", mode: "home" }, join(PROJECT, "src"));
 	assert.equal(launches.length, 2);
 	assert.equal(await electron.request("owner:closed", { owner: 1, final: true }), true);
 	await until(() => !alive(launches[0]!.pid), "window 1's agent to end");
@@ -275,7 +268,7 @@ test("api: owner:closed ends that window's sessions only", async (t) => {
 test("api: the port closing ends every session and removes the socket; shutdown runs once", async (t) => {
 	const { userData, electron, call, launches, server, close } = setup(t);
 	await electron.request("init", { userData });
-	await call("session:start", 1, { cli: "claude", mode: "discuss" });
+	await call("session:start", 1, { cli: "claude", mode: "home" });
 	const socket = join(userData, "run", "mcp.sock");
 	assert.ok(existsSync(socket));
 	close();
@@ -291,10 +284,10 @@ test("api: the port closing ends every session and removes the socket; shutdown 
 test("api: a shutdown request ends sessions and refuses window methods after it", async (t) => {
 	const { userData, electron, call, launches } = setup(t);
 	await electron.request("init", { userData });
-	await call("session:start", 1, { cli: "claude", mode: "discuss" });
+	await call("session:start", 1, { cli: "claude", mode: "home" });
 	await electron.request("shutdown");
 	assert.equal(alive(launches[0]!.pid), false);
-	assert.deepEqual(await call("session:start", 1, { cli: "claude", mode: "discuss" }), refused("session:start"));
+	assert.deepEqual(await call("session:start", 1, { cli: "claude", mode: "home" }), refused("session:start"));
 	assert.equal(launches.length, 1);
 });
 
@@ -454,7 +447,7 @@ test("api: re-link lists saved state whose folder is gone and moves it into a pr
 test("M8b: session:set-model reaches the owner's session, and a bad payload gets refused('session:set-model')", async (t) => {
 	const { userData, electron, call, until, events } = setup(t);
 	await electron.request("init", { userData });
-	const started = await call("session:start", 7, { cli: "claude", mode: "discuss" }) as { ok: true; session: { id: string } };
+	const started = await call("session:start", 7, { cli: "claude", mode: "home" }) as { ok: true; session: { id: string } };
 	assert.equal(started.ok, true, JSON.stringify(started));
 	const { id } = started.session;
 	await until(() => events.some((e) => e.event === "session:event" && e.payload.id === id), "the session's first event");
@@ -470,7 +463,7 @@ test("M8b: session:set-model reaches the owner's session, and a bad payload gets
 test("M8b: a session's reported model list is saved once and reaches its project's state, for the selects beside Approve Build", async (t) => {
 	const { userData, electron, call, launches, events, until } = setup(t);
 	await electron.request("init", { userData });
-	const started = await call("session:start", 7, { cli: "codex", mode: "plan" }) as { ok: true; session: { id: string } };
+	const started = await call("session:start", 7, { cli: "codex", mode: "home" }) as { ok: true; session: { id: string } };
 	assert.equal(started.ok, true, JSON.stringify(started));
 	assert.equal((await call("state:get", 7) as { models?: unknown }).models, undefined, "no list yet");
 	const models = [{ id: "gpt-b", label: "GPT B", efforts: ["medium"] }];
@@ -491,10 +484,11 @@ test("M9b T3: a planner's question and turn end reach Electron as notify events 
 	const { userData, electron, call, launches, events, until } = setup(t);
 	await electron.request("init", { userData });
 	const notes = () => events.filter((e) => e.event === "notify").map((e) => e.payload);
-	const discuss = await call("session:start", 7, { cli: "codex", mode: "discuss" }) as { ok: true; session: { id: string } };
+	const discuss = await call("session:start", 7, { cli: "codex", mode: "home" }) as { ok: true; session: { id: string } };
 	assert.equal(discuss.ok, true, JSON.stringify(discuss));
 	for (const status of ["working", "waiting", "idle"] as const) launches[0]!.emit({ type: "status", status });
-	const plan = await call("session:start", 7, { cli: "codex", mode: "plan" }) as { ok: true; session: { id: string } };
+	await call("session:send", 7, { id: discuss.session.id, text: "plan it" });
+	const plan = await call("session:plan-handoff", 7, { id: discuss.session.id, cli: "codex" }) as { ok: true; session: { id: string } };
 	assert.equal(plan.ok, true, JSON.stringify(plan));
 	launches[1]!.emit({ type: "status", status: "working" });
 	launches[1]!.emit({ type: "status", status: "waiting" });
@@ -511,7 +505,7 @@ test("M9b T3: a planner's question and turn end reach Electron as notify events 
 test("M8b: session:switch continues the conversation with the other agent; a bad payload is refused before Sessions", async (t) => {
 	const { userData, electron, call, launches, until } = setup(t);
 	await electron.request("init", { userData });
-	const started = await call("session:start", 7, { cli: "codex", mode: "discuss" }) as { ok: true; session: { id: string } };
+	const started = await call("session:start", 7, { cli: "codex", mode: "home" }) as { ok: true; session: { id: string } };
 	assert.equal(started.ok, true, JSON.stringify(started));
 	const { id } = started.session;
 	for (const bad of [{ id }, { id, cli: "gemini" }, { id, cli: "claude", mode: "code" }, { id, mode: "plan" }]) {
@@ -529,7 +523,7 @@ test("M8b: session:switch continues the conversation with the other agent; a bad
 test("M8b T13: a thread switched to another agent and closed before its first message comes back as logged, so the window can resume it", async (t) => {
 	const { userData, electron, call, launches, until } = setup(t);
 	await electron.request("init", { userData });
-	const started = await call("session:start", 7, { cli: "codex", mode: "plan" }) as { ok: true; session: { id: string } };
+	const started = await call("session:start", 7, { cli: "codex", mode: "home" }) as { ok: true; session: { id: string } };
 	assert.equal(started.ok, true, JSON.stringify(started));
 	const { id } = started.session;
 	assert.equal(await call("session:send", 7, { id, text: "hello" }), true);

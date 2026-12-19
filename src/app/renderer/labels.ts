@@ -1,13 +1,12 @@
 import type { Cli, Mode } from "../main/policy.ts";
 
 export const CLI_LABELS: Record<Cli, string> = { claude: "Claude Code", codex: "Codex" };
-export const MODE_LABELS: Record<Mode, string> = { discuss: "Discuss", plan: "Plan", build: "Build", code: "Code", home: "Home" };
+export const MODE_LABELS: Record<Mode, string> = { plan: "Plan", build: "Build", home: "Home" };
+const storedLabels = { ...MODE_LABELS, discuss: "Discuss", code: "Code" };
 /** What a session in each mode may change, as its panel header says it: Lokkit tells it, the sandbox doesn't enforce it (ADR-0022). */
 export const MODE_LIMITS: Record<Mode, string> = {
-	discuss: "full access: told not to change the project",
 	plan: "full access: told not to change the project",
 	build: "full access: told to stay in its worktree",
-	code: "full access: changes your checkout; you commit",
 	home: "full access: changes your checkout; you commit",
 };
 
@@ -139,7 +138,7 @@ export function when(iso: string, format: Intl.DateTimeFormat = WHEN): string {
 
 interface ThreadNaming {
 	cli: Cli;
-	mode: Mode;
+	mode: Mode | "discuss" | "code";
 	title?: string;
 	lastActiveAt: string;
 	build?: Pick<BuildProgress, "done" | "total">;
@@ -151,12 +150,12 @@ interface ThreadNaming {
  * "Claude Code · Build · 2/7".
  */
 export function threadLabel(thread: ThreadNaming): string {
-	if (thread.build) return `${thread.title ?? `${CLI_LABELS[thread.cli]} · ${MODE_LABELS[thread.mode]}`} · ${thread.build.done}/${thread.build.total}`;
-	return thread.title ?? `${CLI_LABELS[thread.cli]} · ${MODE_LABELS[thread.mode]} · ${when(thread.lastActiveAt)}`;
+	if (thread.build) return `${thread.title ?? `${CLI_LABELS[thread.cli]} · ${storedLabels[thread.mode]}`} · ${thread.build.done}/${thread.build.total}`;
+	return thread.title ?? `${CLI_LABELS[thread.cli]} · ${storedLabels[thread.mode]} · ${when(thread.lastActiveAt)}`;
 }
 
 /** A plan's thread, without its date: the plan shows only its saved date (F7). */
 export function planThreadName(thread: Pick<ThreadNaming, "cli" | "mode" | "title"> | undefined): string {
 	if (!thread) return "an unsaved thread";
-	return thread.title ?? `${CLI_LABELS[thread.cli]} · ${MODE_LABELS[thread.mode]}`;
+	return thread.title ?? `${CLI_LABELS[thread.cli]} · ${storedLabels[thread.mode]}`;
 }

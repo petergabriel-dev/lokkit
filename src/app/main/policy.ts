@@ -14,24 +14,16 @@ import type { PlanTask, SectionDiff } from "./plans.ts";
 import type { Defaults, NoteRecord, PlanRecord, ThreadRecord } from "./store.ts";
 
 export type Cli = "claude" | "codex";
-/** The modes a window may start itself. Build starts only from the main process, after the user's approval. Home is M9a's Coordinator. */
-export type StartMode = "discuss" | "plan" | "code" | "home";
+/** Live non-Build modes. Only home starts through a window request. Build starts only from the main process, after the user's approval. Home is M9a's Coordinator. */
+export type StartMode = "plan" | "home";
 export type Mode = StartMode | "build";
 export type Form = "start" | "resume";
 /** Why a Build session is being launched; picks its first message. */
 export type Kick = "start" | "resume" | "changes" | "dismissed";
-/**
- * Why a Discuss or Plan session is being launched with a first message: a Build proposed a plan
- * change (ADR-0018), the user switched a Claude Discuss session to Plan (row 62; Claude Plan only), or
- * (M9a) Home handed its discussion off to a new Plan conversation.
- */
-export type PlannerKick = "planChange" | "switched" | "handoff";
+export type PlannerKick = "planChange" | "handoff";
 
 export const CLIS: readonly Cli[] = ["claude", "codex"];
-/** The planner modes: Discuss and Plan. A Build's plan change goes back to a thread in one of them. */
-export const MODES: readonly StartMode[] = ["discuss", "plan"];
-/** What a window may start or resume (M8b adds Code, M9a Home). Never Build (invariant 1). */
-export const START_MODES: readonly StartMode[] = [...MODES, "code", "home"];
+export const START_MODES: readonly StartMode[] = ["plan", "home"];
 const LAUNCH_MODES: readonly Mode[] = [...START_MODES, "build"];
 // A Build's first message, passed as the CLI's prompt argument so the Build starts without typing
 // (ADR-0002, ADR-0016). Fixed text only: the plan and any change note reach the agent through get_build.
@@ -46,8 +38,6 @@ export const FIRST_MESSAGES: Readonly<Record<Kick, string>> = {
 // proposal, which the Build agent wrote, reaches the planner through get_plan.
 export const PLANNER_FIRST_MESSAGES: Readonly<Record<PlannerKick, string>> = {
 	planChange: "A Build proposes a change to your plan. Call Lokkit's get_plan tool to read it.",
-	// Row 62 (live finding R1): a resumed agent took its Discuss turns for mistakes.
-	switched: "Lokkit switched this conversation from Discuss to Plan here. Your earlier turns followed Discuss's rules and were right then; Plan's rules apply from now. Say in one line that you're in Plan, then wait for the user.",
 	// M9a: Home's handoff. The record of Home's conversation comes before this message, as for any handoff.
 	handoff: "Lokkit started this Plan conversation from the record above: the user's Home conversation, which reached a shared understanding of the work and handed it to you. Plan that work. Check the project where you need to, ask the user about anything still open, then save the plan.",
 };
@@ -119,51 +109,20 @@ export function planPrompt(plan: string, template: string): string {
 	return `${plan.trimEnd()}\n\n${template.trimEnd()}\n`;
 }
 
-const PLAN_ON_REQUEST = "The rest of this prompt is Lokkit's Plan mode. You move to Plan only when a message from Lokkit says this conversation has switched to Plan, or the user asks you to plan or to move to Plan. From then on, for the rest of this conversation, the Plan instructions below replace the Discuss instructions above, and their opening paragraph describes that moment. Until then you're in Discuss mode, and the Plan instructions don't apply. Neither mode changes the project.";
-
-/**
- * Every Discuss prompt: Discuss, then Plan for when Lokkit's Switch to Plan message arrives or the
- * user asks. A new system prompt on resume isn't seen on the next turn (live check, row B), so the
- * switch is a fixed message into the running session and Plan's rules are there from the start.
- */
-export function combinedPrompt(discuss: string, plan: string): string {
-	return `${discuss.trimEnd()}\n\n${PLAN_ON_REQUEST}\n\n${withoutShared(plan, discuss).trimEnd()}\n`;
-}
-
-/**
- * The Plan prompt without the paragraphs Discuss already gave that the combined prompt must carry
- * once (M8c): the propose section, identical in every planner and Code prompt.
- */
-function withoutShared(plan: string, discuss: string): string {
-	let out = plan;
-	// Only the exact paragraph: everything else in the Plan prompt and its template stays byte for byte.
-	for (const paragraph of discuss.split(/\n{2,}/).map((p) => p.trim()).filter((p) => p.startsWith(SHARED_PREFIX))) {
-		out = out.replace(`\n\n${paragraph}`, "");
-	}
-	return out;
-}
-const SHARED_PREFIX = "Proposing the next step: ";
-
 export interface Prompts {
-	discuss: string;
 	plan: string;
-	/** combinedPrompt(discuss, plan), for Discuss with either agent. */
-	combined: string;
 	/** The Build prompt. */
 	build?: string;
-	/** The Code prompt (M8b). */
-	code?: string;
 	/** The Home prompt (M9a). */
 	home?: string;
 }
 
 /**
- * The prompt a launch carries, with Lokkit's skill index appended (ADR-0007). Discuss and Plan
- * differ only in this text, and neither changes the project. `skills` is what readSkills returned at app
+ * The prompt a launch carries, with Lokkit's skill index appended (ADR-0007). `skills` is what readSkills returned at app
  * start, or its error, which refuses every launch.
  */
 export function launchPrompt(prompts: Readonly<Prompts>, cli: Cli, mode: Mode, pluginDir: string, skills: Skills): string {
-	const prompt = mode === "discuss" ? prompts.combined : prompts[mode];
+	const prompt = prompts[mode];
 	if (prompt === undefined) throw new Error(`Lokkit has no ${mode} prompt`);
 	if (skills instanceof Error) throw new Error(`Lokkit couldn't read its skills, so it won't start a session: ${skills.message}`);
 	// No skills, no section: readSkills never returns an empty list, so only tests pass one.
@@ -231,10 +190,6 @@ export function skillsSection(cli: Cli, pluginDir: string, skills: readonly Skil
 	].join("\n");
 }
 
-/** Switch to Plan is a fixed message into a running Discuss session, for either agent: its combined prompt already holds Plan's rules. */
-export function canSwitchToPlan(_cli: Cli, mode: Mode): boolean {
-	return mode === "discuss";
-}
 
 /**
  * A Claude Code session's own markers, set for the processes it runs. A Lokkit started from inside one
@@ -342,7 +297,7 @@ export function parseLoginPath(output: string): { path: string } | { error: stri
 
 // --- project guard ------------------------------------------------------------------------------
 
-// Discuss and Plan can write to temp, so a project inside temp, or one that contains a temp folder,
+// Agents can write to temp, so a project inside temp, or one that contains a temp folder,
 // would be writable (invariant 2).
 export function tempRoots(): string[] {
 	const roots = new Set(["/tmp", "/private/tmp", "/var/folders", "/private/var/folders", tmpdir()]);
@@ -383,10 +338,10 @@ export function checkProject(path: string): ProjectCheck {
 	}
 	for (const root of tempRoots()) {
 		if (isInside(real, root)) {
-			return { ok: false, message: `Lokkit can't open a project inside a temporary folder (${root}): Discuss and Plan sessions can write there. Choose another folder.` };
+			return { ok: false, message: `Lokkit can't open a project inside a temporary folder (${root}): Agents can write there. Choose another folder.` };
 		}
 		if (isInside(root, real)) {
-			return { ok: false, message: `Lokkit can't open ${real}: it contains a temporary folder (${root}) that Discuss and Plan sessions can write to. Choose another folder.` };
+			return { ok: false, message: `Lokkit can't open ${real}: it contains a temporary folder (${root}) that Agents can write to. Choose another folder.` };
 		}
 	}
 	return { ok: true, path: real };
@@ -399,7 +354,7 @@ export function worktreesRoot(home: string): string {
 
 /**
  * Resolves a Build's worktree to its realpath, or explains why Lokkit won't use it. It must be the
- * folder `<root>/<32 hex>/b-<12 hex>` itself, outside every temp folder (a Discuss or Plan session
+ * folder `<root>/<32 hex>/b-<12 hex>` itself, outside every temp folder (a planner session
  * could write it there), with no pattern characters. `temps` is a parameter for tests only.
  */
 export function checkWorktree(path: string, root: string, temps: readonly string[] = tempRoots()): ProjectCheck {
@@ -426,7 +381,7 @@ export function checkWorktree(path: string, root: string, temps: readonly string
 	}
 	for (const temp of temps) {
 		if (isInside(real, temp) || isInside(temp, real)) {
-			return { ok: false, message: `Lokkit can't use the Build worktree ${real}: it is inside, or contains, a temporary folder (${temp}) that Discuss and Plan sessions can write to.` };
+			return { ok: false, message: `Lokkit can't use the Build worktree ${real}: it is inside, or contains, a temporary folder (${temp}) that Agents can write to.` };
 		}
 	}
 	return { ok: true, path: real };
@@ -563,10 +518,8 @@ export function loginLine(raw: string): string | null {
 
 export type MenuCommand =
 	| { type: "open-project" }
-	| { type: "new-session"; cli: Cli; mode: Mode }
-	| { type: "switch-to-plan" }
-	/** M8b: the Switch… menu's and the Session menu's targets: the other agent, or Code. The server decides. */
-	| { type: "switch"; cli?: Cli; mode?: "code" }
+	| { type: "new-conversation" }
+	| { type: "switch"; cli: Cli }
 	| { type: "stop" }
 	| { type: "close-session" }
 	| { type: "next-session" }
@@ -655,7 +608,7 @@ export const REFUSED = "Lokkit refused that request.";
  * channels. The Electron process checks the sender; the server checks the payload (`api.ts`).
  */
 export const WINDOW_METHODS = [
-	"session:start", "session:switch-to-plan", "session:close", "session:send", "session:stop", "session:answer", "session:history", "session:set-model", "session:switch", "session:plan-handoff", "session:what-now",
+	"session:start", "session:close", "session:send", "session:stop", "session:answer", "session:history", "session:set-model", "session:switch", "session:plan-handoff", "session:what-now",
 	"auth:status", "auth:login", "state:get",
 	"plan:get", "plan:diff", "plan:clear", "plan:restore", "thread:rename", "thread:resume",
 	"build:approve", "build:resume", "build:review", "build:request-changes", "build:merge", "build:discard",
@@ -853,22 +806,14 @@ function record(value: unknown, keys: readonly string[]): Record<string, unknown
 	return value as Record<string, unknown>;
 }
 
-/** A window's start request: a fresh conversation, or (M8c) one that starts from another's record, optionally on a model from the target agent's saved list. */
-export type StartRequest = { cli: Cli; mode: StartMode; from?: string; model?: string; effort?: string };
+/** A window's start request: a fresh conversation, optionally on a saved model. */
+export type StartRequest = { cli: Cli; mode: "home"; model?: string; effort?: string };
 
 // START_MODES only: a window can't start a Build. That takes the main process's approve handler (invariant 1).
-// `{ cli, mode }`, or (M8c) `{ cli, mode, from }` with an optional model, and an effort only with a model.
 export function parseStartRequest(value: unknown): StartRequest | null {
-	const r = record(value, ["cli", "mode"]) ?? record(value, ["cli", "mode", "from"]) ?? record(value, ["cli", "mode", "from", "model"]) ?? record(value, ["cli", "mode", "from", "model", "effort"])
-		?? record(value, ["cli", "mode", "model"]) ?? record(value, ["cli", "mode", "model", "effort"]);
-	if (!r || !CLIS.includes(r.cli as Cli) || !START_MODES.includes(r.mode as StartMode)) return null;
-	// M9a: a fresh Home may start on its default's model; every other fresh start takes the agent's default.
-	if (!Object.hasOwn(r, "from")) {
-		if (!Object.hasOwn(r, "model")) return { cli: r.cli as Cli, mode: r.mode as StartMode };
-		return r.mode === "home" && modelChoice(r) ? { cli: r.cli as Cli, mode: "home", ...modelFields(r) } : null;
-	}
-	if (!isSessionId(r.from) || !modelChoice(r)) return null;
-	return { cli: r.cli as Cli, mode: r.mode as StartMode, from: r.from, ...modelFields(r) };
+	const r = record(value, ["cli", "mode"]) ?? record(value, ["cli", "mode", "model"]) ?? record(value, ["cli", "mode", "model", "effort"]);
+	if (!r || !CLIS.includes(r.cli as Cli) || r.mode !== "home" || !modelChoice(r)) return null;
+	return { cli: r.cli as Cli, mode: "home", ...modelFields(r) };
 }
 
 /** A model, if given, is a model id; an effort, if given, is an effort level. Sessions checks both against a list. */
@@ -1128,7 +1073,7 @@ export function mcpConfirmation(added: readonly McpServerView[], removed: readon
 		message: "Let these MCP servers run in this project's sessions?",
 		detail: [
 			lines.join("\n"),
-			"They run outside the agent's sandbox with your permissions, in Discuss, Plan and Build, can write wherever you can, and Lokkit approves their tool calls without asking.",
+			"They run outside the agent's sandbox with your permissions, in conversations, Plan and Build, can write wherever you can, and Lokkit approves their tool calls without asking.",
 			...(removed.length ? [`Stopped: ${removed.join(", ")}.`] : []),
 		].join("\n\n"),
 		confirm: "Allow",
@@ -1508,28 +1453,14 @@ export function parseSetModel(value: unknown): { id: string; model: string; effo
 	return { id: r.id, model: r.model, ...(r.effort !== undefined ? { effort: r.effort as string } : {}) };
 }
 
-/**
- * The Switch… menu for a session (M8b): its valid targets, "Code" from Discuss and Plan and the other
- * agent from Discuss, Plan, Code and (M9a) Home, each with the command it sends. No item makes or
- * leaves Home. Only labels; the server decides again.
- */
 export function switchMenuItems(cli: Cli, mode: Mode): { label: string; command: MenuCommand }[] {
 	if (mode === "build") return [];
 	const other: Cli = cli === "claude" ? "codex" : "claude";
 	return [
-		...(mode === "discuss" || mode === "plan" ? [{ label: "Code", command: { type: "switch", mode: "code" } as MenuCommand }] : []),
 		{ label: CLI_NAMES[other], command: { type: "switch", cli: other } },
 	];
 }
 
-/**
- * M9b `menu:context`: `{ switchToPlan }`, whether the window's selected session may switch to Plan now.
- * It only enables or disables Session → Switch to Plan; the server still decides every switch.
- */
-export function parseMenuContext(value: unknown): { switchToPlan: boolean } | null {
-	const r = record(value, ["switchToPlan"]);
-	return r && typeof r.switchToPlan === "boolean" ? { switchToPlan: r.switchToPlan } : null;
-}
 
 /** `menu:switch`: `{ cli, mode }`, the session's own agent and mode, which pick the menu's items. */
 export function parseSwitchMenu(value: unknown): { cli: Cli; mode: StartMode } | null {
@@ -1538,18 +1469,16 @@ export function parseSwitchMenu(value: unknown): { cli: Cli; mode: StartMode } |
 	return { cli: r.cli as Cli, mode: r.mode as StartMode };
 }
 
-/** Where a switch goes (M8b): the other agent, optionally (M8c) on a model from its saved list, or Code mode with the same agent. */
-export type SwitchTarget = { cli: Cli; model?: string; effort?: string } | { mode: "code" };
+/** Where a switch goes (M8b): the other agent, optionally (M8c) on a model from its saved list. */
+export type SwitchTarget = { cli: Cli; model?: string; effort?: string };
 
-/** `session:switch`: `{ id, cli }`, `{ id, cli, model, effort? }` (M8c) or `{ id, mode: "code" }`, a fresh session of the conversation (M8b). */
+/** `session:switch`: `{ id, cli }`, `{ id, cli, model, effort? }` (M8c), a fresh session of the conversation (M8b). */
 export function parseSwitch(value: unknown): { id: string; target: SwitchTarget } | null {
 	const agent = record(value, ["id", "cli"]) ?? record(value, ["id", "cli", "model"]) ?? record(value, ["id", "cli", "model", "effort"]);
 	if (agent && isSessionId(agent.id) && (agent.cli === "claude" || agent.cli === "codex")) {
 		if (!modelChoice(agent)) return null;
 		return { id: agent.id, target: { cli: agent.cli, ...modelFields(agent) } };
 	}
-	const mode = record(value, ["id", "mode"]);
-	if (mode && isSessionId(mode.id) && mode.mode === "code") return { id: mode.id, target: { mode: "code" } };
 	return null;
 }
 

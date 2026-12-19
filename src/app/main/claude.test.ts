@@ -10,7 +10,7 @@ import { SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from ".
 const CONVERSATION = "123e4567-e89b-42d3-a456-426614174000";
 const DATA = "/Users/someone/Library/Application Support/Lokkit";
 const INPUT: AgentInput = {
-	mode: "discuss", form: "start", cwd: "/Users/someone/project", bin: "/usr/local/bin/claude", prompt: "Discuss.",
+	mode: "home", form: "start", cwd: "/Users/someone/project", bin: "/usr/local/bin/claude", prompt: "Discuss.",
 	env: { PATH: "/usr/bin", HOME: "/Users/someone" }, session: "6f1e2d3c-4b5a-4968-8776-655443322110",
 	mcp: { command: "/Applications/Lokkit.app/Contents/MacOS/Lokkit", args: ["/x/mcp.js"], env: { LOKKIT_TOKEN: "t" } },
 	dataDir: DATA, conversation: CONVERSATION, pluginDir: "/Applications/Lokkit.app/plugin",

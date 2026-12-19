@@ -50,7 +50,6 @@ export interface SessionView {
 	status: SessionStatus;
 	exitCode?: number | null;
 	error?: string;
-	/** Why Switch to Plan was refused, or "Plan saved: <title>"; shown while the session runs. */
 	notice?: string;
 	/** When the notice was set, so the same text set again shows again. */
 	noticeAt?: number;
@@ -63,7 +62,6 @@ export interface SessionView {
 	/** The conversation's saved model and effort, as the server last answered; none is the agent's default. */
 	model?: string;
 	effort?: string;
-	/** While a Switch… choice runs (M8b): what it switches to, "Codex" or "Code". Switch to Plan leaves it unset. */
 	switchingTo?: string;
 }
 
@@ -262,7 +260,6 @@ interface Props extends PlanChangeActions {
 	/** Stops the agent's current turn. */
 	onStop(id: string): void;
 	onAnswer(id: string, questionId: string, answers: Record<string, string>): void;
-	onSwitchToPlan(key: string): void;
 	/** Opens the Switch… native menu for this session (M8b). */
 	onSwitchMenu?(key: string): void;
 	/** Changes the session's model and effort from its next turn (M8b). */
@@ -291,7 +288,7 @@ interface Props extends PlanChangeActions {
 }
 
 export function SessionPanel({
-	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchToPlan, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
+	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
 	savedModels, connected, plannerDefault, proposalErrors, onProposal, onDismissProposal,
 	login, onSignIn, onCheckSignIn, work, ...planActions
 }: Props) {
@@ -319,7 +316,7 @@ export function SessionPanel({
 				idle: build.status === "active" && build.planChange ? "plan change" : build.ready ? "Ready to review" : "",
 				working: "working…", waiting: "waiting for you", exited: "paused", switching: "restarting…", error: "failed",
 			}[session.status]
-			: { starting: "starting…", idle: "", working: "working…", waiting: "waiting for you", exited: "ended", switching: `switching to ${session.switchingTo ?? "Plan"}…`, error: "failed" }[session.status];
+			: { starting: "starting…", idle: "", working: "working…", waiting: "waiting for you", exited: "ended", switching: `switching to ${session.switchingTo ?? "another agent"}…`, error: "failed" }[session.status];
 	const starting = !session.id || session.status === "starting" || switching;
 	const warn = session.expectedVersion !== undefined && session.version !== session.expectedVersion;
 	const chatStatus = agentStatus(session.status);
@@ -352,12 +349,6 @@ export function SessionPanel({
 						<SessionPicker models={session.models} model={session.model} effort={session.effort}
 							disabled={session.status !== "idle"} reason={session.status === "working" || session.status === "waiting" ? "Wait for the turn to end." : "Wait for the session to start."}
 							onChange={(model, effort) => model !== undefined && onSetModel(session.key, model, effort)} />
-					)}
-					{session.mode === "discuss" && (
-						<button type="button" className="button button-small" aria-keyshortcuts="Meta+Shift+P"
-							disabled={!running} aria-busy={switching && !session.switchingTo} onClick={() => onSwitchToPlan(session.key)}>
-							{switching && !session.switchingTo ? "Switching…" : "Switch to Plan"}
-						</button>
 					)}
 					{/* M8b: last in the group. A native menu of the valid targets; enabled only while the session is idle. */}
 					{!build && session.mode !== "build" && onSwitchMenu && session.status !== "error" && session.status !== "exited" && (

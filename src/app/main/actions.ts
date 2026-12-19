@@ -34,16 +34,14 @@ export interface ActionsOptions {
 
 const CANCELED = { ok: false, error: "Canceled.", canceled: true } as const;
 // M8b: a live Code session may be changing the checkout, so nothing else writes it meanwhile (ADR-0025).
-const CODE_LIVE_MERGE = "A Code conversation is running in this project and may be changing its files. Close it, then merge.";
-const CODE_LIVE_DOCS = "A Code conversation is running in this project and may be changing its files. Close it, then set up the docs.";
 // M9a: Home edits the checkout too, during its turns (ADR-0025 as amended).
 const HOME_BUSY_MERGE = "Home is working in this project and may be changing its files. Wait for it to finish, then merge.";
 const HOME_BUSY_DOCS = "Home is working in this project and may be changing its files. Wait for it to finish, then set up the docs.";
 /** What a message to Home or Code gets while Lokkit holds the checkout. */
 export const MERGE_HOLD = "Lokkit is merging into this checkout. Send again in a moment.";
 export const DOCS_HOLD = "Lokkit is setting up the docs in this checkout. Send again in a moment.";
-const busyMerge = (busy: "code" | "home" | undefined) => busy && { ok: false as const, error: busy === "code" ? CODE_LIVE_MERGE : HOME_BUSY_MERGE };
-const busyDocs = (busy: "code" | "home" | undefined) => busy && { ok: false as const, error: busy === "code" ? CODE_LIVE_DOCS : HOME_BUSY_DOCS };
+const busyMerge = (busy: "home" | undefined) => busy && { ok: false as const, error: HOME_BUSY_MERGE };
+const busyDocs = (busy: "home" | undefined) => busy && { ok: false as const, error: HOME_BUSY_DOCS };
 const CHANGED = "The project changed while the confirmation was open, so nothing was started. Approve the plan again.";
 const DOCS_CHANGED = "The project's files changed while the confirmation was open, so Lokkit wrote nothing. Set up the docs again.";
 const REVISION_CHANGED = "The revision or the Build changed while the confirmation was open, so nothing was switched. Read the revision again.";

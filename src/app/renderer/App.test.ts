@@ -46,27 +46,6 @@ test("M7: each panel is a Transcript over a Composer, fed by its session's own e
 	assert.ok(main.includes('{ label: "Stop", accelerator: "CmdOrCtrl+.", click: toFocused({ type: "stop" }) }'));
 });
 
-test("M7 task 13: Switch to Plan shows in Discuss for both agents, and the page asks only for a running Discuss session", () => {
-	assert.ok(panel.includes('{session.mode === "discuss" && ('));
-	assert.ok(!/session\.cli === "claude"/.test(panel + app), "no agent is singled out");
-	assert.ok(app.includes('if (!session?.id || session.mode !== "discuss" || !isRunning(session.status)) return undefined;'));
-	assert.ok(app.includes("if (switching.current.has(key)) return undefined;"), "refused while a switch is under way");
-});
-
-test("M9b T4: Session → Switch to Plan is enabled only for a running Discuss session with an id; the page sends it when it changes", async () => {
-	await import("./render.ts");
-	const { menuSwitchToPlan } = await import("./App.tsx");
-	const statuses = ["starting", "idle", "working", "waiting", "exited", "switching", "error"] as const;
-	for (const mode of ["discuss", "plan", "code", "home", "build"] as const) {
-		for (const status of statuses) {
-			const running = status === "idle" || status === "working" || status === "waiting";
-			assert.equal(menuSwitchToPlan({ id: "s-1", mode, status }), mode === "discuss" && running, `${mode} ${status}`);
-		}
-	}
-	assert.equal(menuSwitchToPlan({ id: null, mode: "discuss", status: "idle" }), false, "not started yet");
-	assert.equal(menuSwitchToPlan(undefined), false, "nothing selected, or a past thread");
-	assert.ok(app.includes("useEffect(() => window.lokkit.setMenuContext(canSwitch), [canSwitch]);"));
-});
 
 /** The body of the first app.css rule whose selector list is exactly `selector`. */
 function rule(selector: string): string {
@@ -158,8 +137,8 @@ test("M7 task 12: the signed-out panel offers Sign in…, shows the login's line
 	const { render } = await import("./render.ts");
 	const { SessionPanel } = await import("./SessionPanel.tsx");
 	const noop = () => {};
-	const session = { key: "s1", id: null, cli: "claude" as const, mode: "discuss" as const, status: "error" as const, error: "Not signed in to Claude Code.", signedOut: true };
-	const props = { session, label: "Claude Code · Discuss", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSwitchToPlan: noop, onSignIn: noop, onCheckSignIn: noop };
+	const session = { key: "s1", id: null, cli: "claude" as const, mode: "home" as const, status: "error" as const, error: "Not signed in to Claude Code.", signedOut: true };
+	const props = { session, label: "Claude Code · Discuss", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSignIn: noop, onCheckSignIn: noop };
 
 	const fresh = render(SessionPanel, props);
 	assert.match(fresh, /<p class="panel-error" role="alert">Not signed in to Claude Code\.<\/p>/);
@@ -207,9 +186,9 @@ test("invariant 10, M7 task 17: hostile agent text stays text in every chat comp
 	const rows = answerQuestion(live, "q2", { [bad]: bad }).rows;
 	const session = { key: "s1", id: "123e4567-e89b-42d3-a456-426614174000", cli: "claude" as const, mode: "build" as const, status: "waiting" as const, error: bad };
 	const html = [
-		render(SessionPanel, { session, label: bad, active: true, rows, hidden: 2, sendError: bad, questionErrors: { q1: bad }, onSend: noop, onStop: noop, onAnswer: noop, onSwitchToPlan: noop, onSignIn: noop, onCheckSignIn: noop }),
+		render(SessionPanel, { session, label: bad, active: true, rows, hidden: 2, sendError: bad, questionErrors: { q1: bad }, onSend: noop, onStop: noop, onAnswer: noop, onSignIn: noop, onCheckSignIn: noop }),
 		render(SessionPanel, { session: { ...session, id: null, status: "error" as const, signedOut: true }, label: bad, active: true, rows: [], login: { busy: true, lines: [bad] },
-			onSend: noop, onStop: noop, onAnswer: noop, onSwitchToPlan: noop, onSignIn: noop, onCheckSignIn: noop }),
+			onSend: noop, onStop: noop, onAnswer: noop, onSignIn: noop, onCheckSignIn: noop }),
 	].join("\n");
 	assert.doesNotMatch(html, /<(a|img|script|iframe|b)\b/i, "no element from agent text");
 	assert.doesNotMatch(html, /\s(href|src|onerror)="/, "no link, image or handler attribute");
@@ -246,11 +225,11 @@ test("M8b T6: SessionPicker shows the saved model and effort, its loading, empty
 	assert.match(hostile, /&lt;img src=x onerror=alert\(1\)&gt;/);
 	assert.doesNotMatch(hostile, /<img/);
 
-	// In the panel: before Switch to Plan while running; none once the session has ended; a Build shows text.
-	const session = { key: "s1", id: "123e4567-e89b-42d3-a456-426614174000", cli: "claude" as const, mode: "discuss" as const, status: "idle" as const, models, model: "opus", effort: "high" };
-	const props = { session, label: "Claude Code · Discuss", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSwitchToPlan: noop, onSetModel: noop, onSignIn: noop, onCheckSignIn: noop };
+	// In the panel: while running; none once the session has ended; a Build shows text.
+	const session = { key: "s1", id: "123e4567-e89b-42d3-a456-426614174000", cli: "claude" as const, mode: "home" as const, status: "idle" as const, models, model: "opus", effort: "high" };
+	const props = { session, label: "Claude Code · Discuss", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSetModel: noop, onSignIn: noop, onCheckSignIn: noop };
 	const live = render(SessionPanel, props);
-	assert.ok(live.indexOf("picker-select") < live.indexOf("Switch to Plan"));
+	assert.match(live, /picker-select/);
 	assert.match(render(SessionPanel, { ...props, session: { ...session, status: "working" as const } }), /<select class="picker-select" disabled="" title="Wait for the turn to end\.">/);
 	assert.doesNotMatch(render(SessionPanel, { ...props, session: { ...session, status: "exited" as const } }), /picker/);
 	const build = { id: "b-000000000001", done: 1, total: 3, ready: false, status: "active" as const };
@@ -415,72 +394,6 @@ test("M9b T6: approveChoice: a new agent resets the model to its default; the cl
 	assert.deepEqual(approveChoice({ ...base, plan: { ...plan, buildRequest: undefined }, agent: undefined, connected: ["codex"] }).send, { cli: "codex" });
 });
 
-test("M8b T13: Switch… is last in the header: with Switch to Plan in Discuss, alone in Plan and Code, and absent in a Build; Code draws as the other modes", async () => {
-	const { render } = await import("./render.ts");
-	const { SessionPanel } = await import("./SessionPanel.tsx");
-	const noop = () => {};
-	const base = { key: "s1", id: "11111111-1111-4111-8111-111111111111", cli: "claude" as const, status: "idle" as const, models: [] };
-	const props = (session: object, extra: object = {}) => ({ session: { ...base, mode: "discuss" as const, ...session }, label: "x", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop,
-		onSwitchToPlan: noop, onSwitchMenu: noop, onSetModel: noop, onSignIn: noop, onCheckSignIn: noop, ...extra });
-	const SWITCH = '<button type="button" class="button button-small" aria-haspopup="menu" aria-busy="false">Switch…</button>';
-
-	const discuss = render(SessionPanel, props({}));
-	assert.ok(discuss.includes(">Switch to Plan</button>") && discuss.includes(SWITCH));
-	assert.ok(discuss.indexOf("Switch to Plan") < discuss.indexOf("Switch…"), "Switch… is last");
-	assert.ok(discuss.indexOf(SWITCH) + SWITCH.length === discuss.indexOf("</span></div>"), "last in the button group");
-	for (const mode of ["plan", "code"] as const) {
-		const html = render(SessionPanel, props({ mode }));
-		assert.ok(html.includes(SWITCH) && !html.includes("Switch to Plan"), mode);
-	}
-	const code = render(SessionPanel, props({ mode: "code" }));
-	assert.match(code, /<main class="panel" data-mode="code"/);
-	assert.match(code, /<span class="mode-word">Code<\/span><\/span><span class="panel-limits"> · full access: changes your checkout; you commit<\/span>/);
-	assert.match(code, /chat-transcript chat-mode-code/);
-	// Disabled unless idle; while switching it reads Switching… with aria-busy, and the status names the target.
-	for (const status of ["starting", "working", "waiting"] as const) assert.match(render(SessionPanel, props({ status })), /aria-haspopup="menu" disabled="" aria-busy="false">Switch…/, status);
-	const switching = render(SessionPanel, props({ status: "switching", switchingTo: "Codex" }));
-	assert.match(switching, /aria-haspopup="menu" disabled="" aria-busy="true">Switching…<\/button>/);
-	assert.match(switching, /<span class="panel-status" aria-live="polite"> · switching to Codex…<\/span>/);
-	assert.match(switching, />Switch to Plan<\/button>/, "Switch to Plan isn't the one switching");
-	// A refusal shows in the header status, and the session carries on.
-	assert.ok(app.includes(": result.running ? { status: runningStatus(id), switchingTo: undefined, notice: result.error, noticeAt: Date.now() }"));
-	// A Build has neither; nor has an ended or failed session.
-	const build = { id: "b-0123456789ab", status: "active", done: 0, total: 2, ready: false };
-	assert.doesNotMatch(render(SessionPanel, props({ mode: "build" }, { build })), /Switch/);
-	for (const status of ["exited", "error"] as const) assert.doesNotMatch(render(SessionPanel, props({ status })), /Switch…/);
-
-	// The wiring: the button asks main for the native menu; a choice comes back as a menu command and goes to switchSession.
-	assert.ok(app.includes("window.lokkit.showSwitchMenu(session.cli, session.mode);"));
-	assert.ok(app.includes('case "switch": return void (active && switchSession(active, command.cli ? { cli: command.cli } : { mode: "code" }));'));
-	assert.ok(app.includes("const result = await window.lokkit.switchSession(id, target);"));
-	assert.ok(app.includes('if ("cli" in target ? target.cli === session.cli : session.mode === "code") return undefined;'), "does nothing where it doesn't apply");
-	assert.ok(app.includes("|| t.logged === true;"), "a thread with a log and no session id is resumable");
-	for (const selector of ['.panel[data-mode="code"]', '.thread-item[data-mode="code"]']) {
-		assert.match(rule(selector), /--mode-color: var\(--color-mode-code\);\s*--mode-tint: var\(--color-mode-code-tint\);/, selector);
-	}
-	assert.match(rule(".chat-mode-code .chat-user"), /border-left-color: var\(--color-mode-code\);/);
-	// A Code row in the thread list: the row's mode attribute picks the colours, and its chip says Code.
-	const { ThreadList } = await import("./ThreadList.tsx");
-	const list = render(ThreadList, { threads: [{ id: "t1", cli: "codex", mode: "code", lastActiveAt: "2026-12-15T00:00:00.000Z", resumable: true, planCount: 0, noteCount: 0, live: "idle" }], onSelect: noop, onClose: noop, onRename: noop });
-	assert.match(list, /data-mode="code"/);
-	assert.match(list, /<span class="mode-word">Code<\/span>/);
-});
-
-test("M8b T13: the menus: File → New Session offers Code for each agent with no shortcut; the Session menu and the Switch… menu name the targets", async () => {
-	const main = read("../main/main.ts");
-	assert.ok(main.includes('{ label: "Claude Code · Code", cli: "claude", mode: "code" },') && main.includes('{ label: "Codex · Code", cli: "codex", mode: "code" },'));
-	for (const item of ['{ label: "Switch to Code", click: toFocused({ type: "switch", mode: "code" }) },', '{ label: "Switch to Claude Code", click: toFocused({ type: "switch", cli: "claude" }) },', '{ label: "Switch to Codex", click: toFocused({ type: "switch", cli: "codex" }) },']) {
-		assert.ok(main.includes(item), item);
-	}
-	assert.ok(main.includes('ipcMain.on("menu:switch", (event, payload: unknown) => {') && main.includes("const session = parseSwitchMenu(payload);"));
-	const { switchMenuItems, parseSwitchMenu } = await import("../main/policy.ts");
-	const labels = (cli: "claude" | "codex", mode: "discuss" | "plan" | "code" | "build") => switchMenuItems(cli, mode).map((i) => i.label);
-	assert.deepEqual([labels("claude", "discuss"), labels("codex", "plan"), labels("claude", "code"), labels("codex", "build")], [["Code", "Codex"], ["Code", "Claude Code"], ["Codex"], []]);
-	assert.deepEqual(switchMenuItems("claude", "plan").map((i) => i.command), [{ type: "switch", mode: "code" }, { type: "switch", cli: "codex" }]);
-	assert.deepEqual(parseSwitchMenu({ cli: "codex", mode: "code" }), { cli: "codex", mode: "code" });
-	for (const bad of [{ cli: "codex", mode: "build" }, { cli: "x", mode: "plan" }, { cli: "codex", mode: "plan", label: "Delete" }, null]) assert.equal(parseSwitchMenu(bad), null, JSON.stringify(bad));
-});
-
 test("a refused merge stays shown: the review reloads with the refusal, not over it (M8b live check, F1)", () => {
 	assert.ok(app.includes("async function loadReview(buildId: string, refused?: string) {"));
 	assert.ok(app.includes("patchReview(buildId, { open: true, loading: true, error: refused });"));
@@ -489,19 +402,18 @@ test("a refused merge stays shown: the review reloads with the refusal, not over
 	assert.ok(!app.includes("void loadReview(buildId);"), "no reload that clears a refusal");
 });
 
-test("M8c T8: a card's click is checked, then goes to the window's own handlers; success settles the cards; NewThread starts from this session", () => {
+test("M8c T8: a card's click is checked, then goes to the window's own handlers; success settles the cards", () => {
 	const proposal = read("./Proposal.tsx");
 	// The page checks every action twice before anything is sent: in the card, and in App.
 	assert.ok(proposal.includes("const checked = proposalAction(event.params);\n\t\tif (!checked) return;"));
 	assert.ok(app.includes("const action = proposalAction(raw);"));
 	assert.ok(app.includes('if (!action || !session?.id || session.mode === "build") return;'));
 	for (const call of [
-		"result = await switchSession(key, { cli: action.cli,", "result = await switchToPlan(key);", 'result = await switchSession(key, { mode: "code" });',
-		"result = await setModel(key, action.model, action.effort);", "result = await startSession(action.cli, action.mode, { from: id,",
+		"result = await switchSession(key, { cli: action.cli,",
+		"result = await setModel(key, action.model, action.effort);",
 	]) assert.ok(app.includes(call), call);
 	// Each handler settles the session's cards only once the server said yes; Dismiss settles them locally, unlogged.
-	assert.equal(app.match(/if \(result\.ok\) settleCards\(id\);/g)?.length, 3, "switchToPlan, switchSession and (M9a) the Plan handoff");
-	assert.ok(app.includes("if (result?.ok) settleCards(id);"), "a card-started thread");
+	assert.equal(app.match(/if \(result\.ok\) settleCards\(id\);/g)?.length, 2, "switchSession and (M9a) the Plan handoff");
 	assert.ok(app.includes("patch(key, { model: result.session.model, effort: result.session.effort, notice: said, noticeAt: Date.now() });\n\t\t\tsettleCards(id);"));
 	assert.ok(app.includes("onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}"));
 	assert.doesNotMatch(proposal, /window\.lokkit/, "the card sends nothing itself");
@@ -543,7 +455,7 @@ test("M9a T9: the live Home row is always first; every other row keeps its order
 	const { threadRows } = await import("./App.tsx");
 	const { EMPTY_PROJECT_STATE } = await import("../main/policy.ts");
 	const at = (n: number) => `2026-12-1${n}T00:00:00.000Z`;
-	const tab = (key: string, mode: "home" | "plan" | "discuss", status: SessionStatusT) => ({ key, id: `id-${key}`, cli: "claude" as const, mode, status });
+	const tab = (key: string, mode: "home" | "plan", status: SessionStatusT) => ({ key, id: `id-${key}`, cli: "claude" as const, mode, status });
 	const started = new Map([["a", at(1)], ["h", at(2)], ["b", at(3)]]);
 	const state = {
 		...EMPTY_PROJECT_STATE,
@@ -553,7 +465,7 @@ test("M9a T9: the live Home row is always first; every other row keeps its order
 		],
 	};
 	const ids = (sessions: ReturnType<typeof tab>[]) => threadRows(sessions, state as never, started).map((r) => r.id);
-	assert.deepEqual(ids([tab("a", "plan", "idle"), tab("h", "home", "working"), tab("b", "discuss", "idle")]), ["h", "a", "b", "past-plan", "past-home"]);
+	assert.deepEqual(ids([tab("a", "plan", "idle"), tab("h", "home", "working"), tab("b", "plan", "idle")]), ["h", "a", "b", "past-plan", "past-home"]);
 	assert.deepEqual(ids([tab("a", "plan", "idle"), tab("h", "home", "starting")]), ["h", "a", "past-plan", "past-home"], "a starting Home too");
 	// An ended Home tab isn't pinned: it keeps its place.
 	assert.deepEqual(ids([tab("a", "plan", "idle"), tab("h", "home", "exited")]), ["a", "h", "past-plan", "past-home"]);
@@ -582,8 +494,8 @@ test("M9a T9: the window starts a fresh Home on open with the Home default when 
 	// Once per project open, from the state's Home default, after its agent's own status says signed in; never awaited by a render.
 	assert.ok(app.includes("if (opened && homeTried.current !== opened) {"));
 	assert.ok(app.includes("if (home) void window.lokkit.authStatus(home.cli).then((status) => status.signedIn && void startHome(home.cli), () => {});"));
-	// StartHome shows with nothing selected and no Home alive, where the old empty line was.
-	assert.ok(app.includes("{!activeRow && !sessions.some(homeAlive) && <StartHome starting={homeStart.starting} error={homeStart.error} onStart={(cli) => void startHome(cli, true)}\n"));
+	// StartHome shows with nothing selected alive, where the old empty line was.
+	assert.ok(app.includes("{!activeRow && <StartHome starting={homeStart.starting} error={homeStart.error} onStart={(cli) => void startHome(cli, true)}\n"));
 	assert.doesNotMatch(app, /Start a session: File → New Session/);
 	// One Home at a time from this window; the default's model only for the default's agent; signed out keeps the tab for its sign-in panel.
 	assert.ok(app.includes("if (!current.current.project || homeStarting.current || current.current.sessions.some(homeAlive)) return;"));
@@ -681,12 +593,12 @@ test("M9b row 76: closing Home selects nothing, so Start Home shows; a Build sta
 	const rest = [{ key: "plan" }, { key: "code" }];
 	assert.equal(selectionAfterClose({ id: "h", mode: "home" }, rest, 0), undefined, "Start Home, with a planner still open");
 	assert.equal(selectionAfterClose({ id: "b", mode: "build" }, rest, 0), "b");
-	assert.equal(selectionAfterClose({ id: "d", mode: "discuss" }, rest, 0), "plan");
-	assert.equal(selectionAfterClose({ id: "d", mode: "discuss" }, rest, 5), "code");
-	assert.equal(selectionAfterClose({ id: "d", mode: "discuss" }, [], 0), undefined);
-	// Start Home shows with nothing selected and no Home, and lists the open work.
+	assert.equal(selectionAfterClose({ id: "d", mode: "plan" }, rest, 0), "plan");
+	assert.equal(selectionAfterClose({ id: "d", mode: "plan" }, rest, 5), "code");
+	assert.equal(selectionAfterClose({ id: "d", mode: "plan" }, [], 0), undefined);
+	// Start Home shows with nothing selected, and lists the open work.
 	assert.ok(app.includes("if (active === key) setActiveKey(selectionAfterClose(session, rest, index));"));
-	assert.ok(app.includes("{!activeRow && !sessions.some(homeAlive) && <StartHome"));
+	assert.ok(app.includes("{!activeRow && <StartHome"));
 });
 
 test("M9b T8: Start Home lists open work under an Open work heading; none, no heading", async () => {

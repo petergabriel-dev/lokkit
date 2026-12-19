@@ -83,7 +83,7 @@ test("M9b T5: a planner's states: planning, asking with its questions, replied w
 	const sessions = [
 		planner("start", "starting", null), planner("work", "working"), planner("ask", "waiting"), planner("withdrawn", "working"),
 		planner("replied", "idle"), planner("fresh", "idle"), planner("gone", "exited"), planner("err", "error"),
-		{ ...planner("discuss", "idle"), mode: "discuss" as const },
+		{ ...planner("home", "idle"), mode: "home" as const },
 	];
 	const threads = [{ id: "replied", cli: "codex" as const, mode: "plan" as const, title: "Shape the cap", createdAt: "x", lastActiveAt: "2026-12-16T00:00:00.000Z" }];
 	const items = workItems(sessions, chats, project([], [], threads));

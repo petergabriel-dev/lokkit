@@ -88,9 +88,9 @@ test("invariant 10: HTML, links and images in agent text come out as text, with 
 });
 
 test("the Transcript's states: empty, starting, working, hidden rows, tool rows, notices and the user's plain text", () => {
-	const base = { rows: [], mode: "discuss" as const, status: "idle" as const, onAnswer: noop };
+	const base = { rows: [], mode: "home" as const, status: "idle" as const, onAnswer: noop };
 	const empty = render(Transcript, base);
-	assert.match(empty, /class="chat-transcript chat-mode-discuss"[^>]*tabindex="0"[^>]*aria-label="Conversation"/);
+	assert.match(empty, /class="chat-transcript chat-mode-home"[^>]*tabindex="0"[^>]*aria-label="Conversation"/);
 	assert.match(empty, /Send a message to start\./);
 	assert.match(empty, /role="status"/);
 	assert.match(render(Transcript, { ...base, status: "starting" }), /starting…/);
@@ -234,7 +234,7 @@ test("row 77: a withdrawn QuestionCard is greyed with Not answered: stopped and 
 
 // ── M8c: proposal cards ──
 
-const CARD = 'root = ProposalCard("Codex fits this <b>refactor</b>", [a, b])\na = SwitchAgent("codex", "gpt-b", "high")\nb = SwitchToPlan()';
+const CARD = 'root = ProposalCard("Codex fits this <b>refactor</b>", [a, b])\na = SwitchAgent("codex", "gpt-b", "high")\nb = SetModel("opus")';
 const card = (id: string, ui = CARD): ChatEvent => ({ type: "proposal", id, ui, summary: `Suggestion ${id}` });
 
 test("M8c: a proposal appends a row and settles every earlier one; settleProposals settles all; history is settled; the cap is unchanged", () => {
@@ -259,12 +259,12 @@ test("M8c: a proposal appends a row and settles every earlier one; settleProposa
 test("M8c: a proposal card renders live, disabled, as a record, with an error, and as its summary when it can't be drawn; Lokkit's labels, plain text, no raw HTML", async () => {
 	const { ProposalCard } = await import("./Proposal.tsx");
 	const lists = { codex: [{ id: "gpt-b", label: "GPT B", efforts: ["high"] }] };
-	const base = { id: "p1", ui: CARD, summary: "Suggestion: Switch to Codex on GPT B · high · Switch to Plan. Codex fits", cli: "claude" as const, lists, onAction: noop, onDismiss: noop };
+	const base = { id: "p1", ui: CARD, summary: "Suggestion: Switch to Codex on GPT B · high · Use opus. Codex fits", cli: "claude" as const, lists, onAction: noop, onDismiss: noop };
 
 	const live = render(ProposalCard, { ...base, live: true, enabled: true });
 	assert.match(live, /^<div class="chat-proposal" role="group" aria-labelledby="([^"]+)">.*<span class="chat-proposal-label" id="\1">Suggestion<\/span>/);
 	assert.match(live, /<p class="chat-proposal-reason">Codex fits this &lt;b&gt;refactor&lt;\/b&gt;<\/p>/, "the reason is plain text");
-	assert.match(live, /<div class="chat-proposal-actions"><button type="button" class="button button-small">Switch to Codex on GPT B · high<\/button><button type="button" class="button button-small">Switch to Plan<\/button><button type="button" class="button button-small">Dismiss<\/button><\/div>/);
+	assert.match(live, /<div class="chat-proposal-actions"><button type="button" class="button button-small">Switch to Codex on GPT B · high<\/button><button type="button" class="button button-small">Use opus<\/button><button type="button" class="button button-small">Dismiss<\/button><\/div>/);
 	assert.doesNotMatch(live, /<b>|<script|<a |<img/);
 
 	// Working or waiting: disabled, with the line the buttons point to.
@@ -276,7 +276,7 @@ test("M8c: a proposal card renders live, disabled, as a record, with an error, a
 	// A record: the labels as text, no buttons, no line.
 	const record = render(ProposalCard, { ...base, live: false, enabled: true });
 	assert.doesNotMatch(record, /<button|Available when/);
-	assert.match(record, /<span class="chat-proposal-action">Switch to Codex on GPT B · high<\/span><span class="chat-proposal-action">Switch to Plan<\/span>/);
+	assert.match(record, /<span class="chat-proposal-action">Switch to Codex on GPT B · high<\/span><span class="chat-proposal-action">Use opus<\/span>/);
 
 	// The server's refusal shows under the card.
 	assert.match(render(ProposalCard, { ...base, live: true, enabled: true, error: "That model isn't in Codex's list." }), /<p class="chat-proposal-error" role="alert">That model isn&#x27;t in Codex&#x27;s list\.<\/p><\/div>$/);
@@ -284,7 +284,7 @@ test("M8c: a proposal card renders live, disabled, as a record, with an error, a
 	// A card that can't be drawn: its summary, as plain text, and nothing to click.
 	for (const ui of ["root = SwitchAgent(\"codex\")", "not a card((", "root = ProposalCard(\"r\", [x])"]) {
 		const fallback = render(ProposalCard, { ...base, ui, live: true, enabled: true });
-		assert.match(fallback, /<p class="chat-proposal-reason">Suggestion: Switch to Codex on GPT B · high · Switch to Plan\. Codex fits<\/p>/, ui);
+		assert.match(fallback, /<p class="chat-proposal-reason">Suggestion: Switch to Codex on GPT B · high · Use opus\. Codex fits<\/p>/, ui);
 		assert.doesNotMatch(fallback, /<button/, ui);
 	}
 	// An action whose values aren't Lokkit's draws nothing: a model id with a space can't reach a label.
@@ -295,14 +295,14 @@ test("M8c: the Transcript draws a proposal row as a card, clickable only with ha
 	const lists = { codex: [{ id: "gpt-b", label: "GPT B", efforts: ["high"] }] };
 	const cards = { cli: "claude" as const, lists, onAction: noop, onDismiss: noop };
 	const rows = chatFrom([card("p1")]).rows;
-	const live = render(Transcript, { rows, mode: "discuss", status: "idle", onAnswer: noop, cards });
+	const live = render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, cards });
 	assert.match(live, /<div class="chat-row"><div class="chat-proposal" role="group"/);
 	assert.match(live, />Dismiss<\/button>/);
-	assert.match(render(Transcript, { rows, mode: "discuss", status: "working", onAnswer: noop, cards }), /Available when the agent finishes its turn\./);
-	assert.doesNotMatch(render(Transcript, { rows, mode: "discuss", status: "ended", onAnswer: noop, cards }), /<button/);
-	assert.doesNotMatch(render(Transcript, { rows, mode: "discuss", status: "idle", onAnswer: noop }), /<button/, "no handlers: a record");
-	assert.doesNotMatch(render(Transcript, { rows: settleProposals({ rows, hidden: 0 }).rows, mode: "discuss", status: "idle", onAnswer: noop, cards }), /<button/);
-	assert.match(render(Transcript, { rows, mode: "discuss", status: "idle", onAnswer: noop, cards: { ...cards, errors: { p1: "Refused." } } }), /role="alert">Refused\.<\/p>/);
+	assert.match(render(Transcript, { rows, mode: "home", status: "working", onAnswer: noop, cards }), /Available when the agent finishes its turn\./);
+	assert.doesNotMatch(render(Transcript, { rows, mode: "home", status: "ended", onAnswer: noop, cards }), /<button/);
+	assert.doesNotMatch(render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop }), /<button/, "no handlers: a record");
+	assert.doesNotMatch(render(Transcript, { rows: settleProposals({ rows, hidden: 0 }).rows, mode: "home", status: "idle", onAnswer: noop, cards }), /<button/);
+	assert.match(render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, cards: { ...cards, errors: { p1: "Refused." } } }), /role="alert">Refused\.<\/p>/);
 });
 
 test("M9a T8: Home's PlanHandoff card: Agent, Model and Effort selects with Lokkit's labels, its prefill order, and its disabled, record, empty and error states", async () => {
@@ -492,12 +492,12 @@ test("M9b T8: the transcript follows a new or moved work row only while at the b
 test("M9b T8: SessionPanel draws work rows only in a Home session's transcript", async () => {
 	const { SessionPanel } = await import("./SessionPanel.tsx");
 	const work = { placed: [{ item: { kind: "approve" as const, key: "w", plan: "w", title: "T", request: { cli: "codex" as const, at: "t" }, record: plainPlan, attention: "" }, at: 0 }], render: () => createElement("p", { className: "w" }, "work row") };
-	const panel = (mode: "home" | "discuss") => render(SessionPanel, {
+	const panel = (mode: "home" | "plan") => render(SessionPanel, {
 		session: { key: "k", id: "s", cli: "codex", mode, status: "idle" }, label: "Codex", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop,
-		onSwitchToPlan: noop, onSignIn: noop, onCheckSignIn: noop, work,
+		onSignIn: noop, onCheckSignIn: noop, work,
 	} as never);
 	assert.match(panel("home"), /<p class="w">work row<\/p>/);
-	assert.doesNotMatch(panel("discuss"), /work row/);
+	assert.doesNotMatch(panel("plan"), /work row/);
 });
 
 // ── M9c T7: "What now?" ──

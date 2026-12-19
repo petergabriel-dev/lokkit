@@ -118,7 +118,7 @@ writeFileSync(script, SERVER);
 
 function input(extra: Partial<AgentInput> = {}): AgentInput {
 	return {
-		mode: "discuss", form: "start", cwd: dir, bin: "/usr/local/bin/codex", prompt: "Discuss.",
+		mode: "home", form: "start", cwd: dir, bin: "/usr/local/bin/codex", prompt: "Discuss.",
 		env: { PATH: "/usr/bin", HOME: "/Users/someone" }, session: "6f1e2d3c-4b5a-4968-8776-655443322110",
 		mcp: { command: "/Applications/Lokkit.app/Contents/MacOS/Lokkit", args: ["/x/mcp.js"], env: { LOKKIT_TOKEN: "t" } },
 		dataDir: DATA, codexServers: [], ...extra,

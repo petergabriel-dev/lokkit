@@ -295,18 +295,13 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return sessions.start(owner, project, request);
 	}));
 
-	window("session:switch-to-plan", ({ sessions }, { owner, payload }) => guard((error) => ({ ok: false, error }), () => {
-		const id = parseSessionId(payload);
-		return id ? sessions.switchToPlan(owner, id) : refused("session:switch-to-plan");
-	}));
-
 	// M8b: a model and effort from the list the session's agent reported; Sessions checks them against it.
 	window("session:set-model", ({ sessions }, { owner, payload }) => guard((error) => ({ ok: false, error }), () => {
 		const request = parseSetModel(payload);
 		return request ? sessions.setModel(owner, request.id, request.model, request.effort) : refused("session:set-model");
 	}));
 
-	// M8b: the other agent, or Code mode, continues the conversation in a fresh session; Sessions decides whether it may.
+	// M8b: the other agent continues the conversation in a fresh session; Sessions decides whether it may.
 	window("session:switch", ({ sessions }, { owner, payload }) => guard((error) => ({ ok: false, error }), () => {
 		const request = parseSwitch(payload);
 		return request ? sessions.switchSession(owner, request.id, request.target) : refused("session:switch");
