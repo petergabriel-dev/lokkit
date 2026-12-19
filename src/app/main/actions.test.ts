@@ -279,6 +279,11 @@ test("resume, review and request changes reach only this project's active Builds
 	assert.deepEqual(await actions.resume(7, project, { buildId: build.id }), SESSION);
 	const target: BuildTarget = { id: build.id, thread: build.thread, cli: "codex", worktree: build.worktree, otherWorktrees: [second.worktree], createdAt: thread.createdAt, codexThreadId: conversation };
 	assert.deepEqual(calls, [{ name: "resumeBuild", args: [7, project, target, "resume"] }]);
+	// M10b: the user's Reply rides along as the resumed session's first message.
+	calls.length = 0;
+	assert.deepEqual(await actions.resume(7, project, { buildId: build.id, message: "Use staging." }), SESSION);
+	assert.deepEqual(calls, [{ name: "resumeBuild", args: [7, project, target, "resume", "Use staging."] }]);
+	calls.length = 0;
 
 	// Request changes needs a ready Build and a note; then the session is relaunched, and a later Resume carries the changes message.
 	const unready = await actions.requestChanges(7, project, { buildId: build.id, note: "Rename it." });

@@ -1995,3 +1995,32 @@ test("M10a T12: the first message starts the agent and is the first user turn; a
 	assert.deepEqual([failing.threads.length, failing.sessions.size], [0, 0]);
 	assert.deepEqual(files(join(failing.dir, "store")).filter((f) => !f.endsWith(".lock")), []);
 });
+
+test("M10b T2: a Reply resumes a closed thread or a paused Build with the user's text as its one first message", async (t) => {
+	const { dir, sessions, last, threads } = setup(t);
+	const started = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	sessions.send(1, id, "hello");
+	const saved = threads.at(-1)!.thread;
+	await sessions.close(1, id);
+	// A thread: the history import first, then the reply, sent once.
+	const resumed = await sessions.resume(1, PROJECT, saved, "Refresh silently.");
+	assert.ok(resumed.ok, JSON.stringify(resumed));
+	assert.deepEqual([last(id).input.form, last(id).sent], ["resume", ["Refresh silently."]]);
+	await sessions.close(1, id);
+	// No message: nothing is sent, as before.
+	assert.ok((await sessions.resume(1, PROJECT, saved)).ok);
+	assert.deepEqual(last(id).sent, []);
+	await sessions.close(1, id);
+	// A Build: the reply replaces the fixed kick, whatever the kick.
+	const build = target(dir, "claude", { claudeSessionId: randomUUID() });
+	for (const kick of ["resume", "changes"] as const) {
+		assert.ok((await sessions.resumeBuild(1, PROJECT, build, kick, "Use the staging bucket.")).ok);
+		assert.deepEqual(last(build.thread).sent, ["Use the staging bucket."], kick);
+		await sessions.close(1, build.thread);
+	}
+	// No message: the kick, as before.
+	assert.ok((await sessions.resumeBuild(1, PROJECT, build, "resume")).ok);
+	assert.deepEqual(last(build.thread).sent, [FIRST_MESSAGES.resume]);
+});

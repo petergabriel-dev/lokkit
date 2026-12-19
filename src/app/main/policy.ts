@@ -902,6 +902,23 @@ export function parseBuildResume(value: unknown): { buildId: string } | null {
 	return { buildId: r.buildId };
 }
 
+/**
+ * M10b: `build:resume`: `{ buildId }`, or `{ buildId, message }` when the user's Reply resumes a paused Build.
+ * The message is the user's own text, checked as `session:send` checks it; it replaces the fixed first message.
+ */
+export function parseBuildResumeReply(value: unknown): { buildId: string; message?: string } | null {
+	const r = record(value, ["buildId"]) ?? record(value, ["buildId", "message"]);
+	if (!r || !isBuildId(r.buildId) || (Object.hasOwn(r, "message") && !isUserText(r.message))) return null;
+	return r.message === undefined ? { buildId: r.buildId } : { buildId: r.buildId, message: r.message as string };
+}
+
+/** M10b: `thread:resume`: `{ id }`, or `{ id, message }` when the user's Reply resumes a closed thread with it as its first message. */
+export function parseThreadResume(value: unknown): { id: string; message?: string } | null {
+	const r = record(value, ["id"]) ?? record(value, ["id", "message"]);
+	if (!r || !isSessionId(r.id) || (Object.hasOwn(r, "message") && !isUserText(r.message))) return null;
+	return r.message === undefined ? { id: r.id } : { id: r.id, message: r.message as string };
+}
+
 /** `{ buildId }`: `build:review` and `build:discard`. */
 export function parseBuildId(value: unknown): string | null {
 	const r = record(value, ["buildId"]);
@@ -1526,8 +1543,13 @@ const USER_TEXT = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 /** `session:send`: `{ id, text }`, 1 byte to 64 KiB of text that isn't only white space. */
 export function parseSend(value: unknown): { id: string; text: string } | null {
 	const r = record(value, ["id", "text"]);
-	if (!r || !isSessionId(r.id) || !isText(r.text) || !r.text.trim() || USER_TEXT.test(r.text) || !r.text.isWellFormed()) return null;
+	if (!r || !isSessionId(r.id) || !isUserText(r.text)) return null;
 	return { id: r.id, text: r.text };
+}
+
+/** The user's own text from a window: 1 byte to 64 KiB, not only white space, with no control characters but line breaks and tabs. */
+function isUserText(value: unknown): value is string {
+	return isText(value) && value.trim() !== "" && !USER_TEXT.test(value) && value.isWellFormed();
 }
 
 /** `session:answer`: `{ id, questionId, answers }`, at most 4 answers keyed by question text. */

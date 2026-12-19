@@ -75,13 +75,14 @@ const api = {
 	restorePlan: (id: string): Promise<PlanChangeResult> => ipcRenderer.invoke("plan:restore", { id }),
 	renameThread: (id: string, title: string): Promise<ThreadResult> => ipcRenderer.invoke("thread:rename", { id, title }),
 	/** Resumes a saved thread of this project. A Build's thread resumes its Build. */
-	resumeThread: (id: string): Promise<SessionResult> => ipcRenderer.invoke("thread:resume", { id }),
+	// M10b: `message` is the user's Reply, sent as the resumed session's first message.
+	resumeThread: (id: string, message?: string): Promise<SessionResult> => ipcRenderer.invoke("thread:resume", message === undefined ? { id } : { id, message }),
 	/** Asks to build a saved plan. Main shows what will start in a native dialog; nothing starts unless the user confirms there. */
 	/** Asks main to start a Build, on a model and effort from the agent's saved list (M8b) or the agent's default; since M9b by the agent chosen, else the planner's. */
 	approveBuild: (planId: string, choice: { cli?: Cli; model?: string; effort?: string } = {}): Promise<ApproveResult> =>
 		ipcRenderer.invoke("build:approve", { planId, ...(choice.cli !== undefined ? { cli: choice.cli } : {}), ...(choice.model !== undefined ? { model: choice.model } : {}), ...(choice.model !== undefined && choice.effort !== undefined ? { effort: choice.effort } : {}) }),
 	/** Opens a paused Build's session again, in its worktree. */
-	resumeBuild: (buildId: string): Promise<SessionResult> => ipcRenderer.invoke("build:resume", { buildId }),
+	resumeBuild: (buildId: string, message?: string): Promise<SessionResult> => ipcRenderer.invoke("build:resume", message === undefined ? { buildId } : { buildId, message }),
 	/** The Build's branch as it is now: commits, diffs, warnings, and whether it can merge. */
 	reviewBuild: (buildId: string): Promise<ReviewResult> => ipcRenderer.invoke("build:review", { buildId }),
 	/** Sends the Build back to its agent with a note: a running session gets the fixed changes message, a closed one opens with it. */

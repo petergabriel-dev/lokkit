@@ -296,7 +296,7 @@ export class Sessions {
 	 * Continues a saved thread in its saved mode, keeping its id. `project` must be the owner window's
 	 * checked project, and `thread` one saved for it. A thread that's already running is refused.
 	 */
-	async resume(owner: number, project: string, thread: ThreadInfo): Promise<SessionResult> {
+	async resume(owner: number, project: string, thread: ThreadInfo, message?: string): Promise<SessionResult> {
 		const { id, cli, mode } = thread;
 		if (typeof id !== "string" || !UUID.test(id) || (cli !== "claude" && cli !== "codex")) return { ok: false, error: "Lokkit can't resume that thread." };
 		// A Build's thread opens through resumeBuild only, in its worktree.
@@ -339,6 +339,8 @@ export class Sessions {
 			await this.#prepare(session);
 			await this.#launch(session, mode, known ? "resume" : "start", generation);
 			await this.#importHistory(session);
+			// M10b: the user's Reply, after the imported history, as the resumed session's one first message.
+			if (message !== undefined) this.#userMessage(session, message);
 			return { ok: true, session: info(session) };
 		} catch (error) {
 			if (this.#sessions.get(id) === session && !session.driver) this.#sessions.delete(id);
@@ -360,11 +362,12 @@ export class Sessions {
 	 * conversation, or starts a new one when there is none to continue. The agent reads where the
 	 * Build stands from get_build either way.
 	 */
-	resumeBuild(owner: number, project: string, build: BuildTarget, kick: Kick): Promise<SessionResult> {
-		return this.#openBuild(owner, project, build, kick);
+	/** M10b: a `message` is the user's Reply, sent in place of the kick's fixed message; the Build's prompt has it call get_build first. */
+	resumeBuild(owner: number, project: string, build: BuildTarget, kick: Kick, message?: string): Promise<SessionResult> {
+		return this.#openBuild(owner, project, build, kick, message);
 	}
 
-	async #openBuild(owner: number, project: string, build: BuildTarget, kick: Kick): Promise<SessionResult> {
+	async #openBuild(owner: number, project: string, build: BuildTarget, kick: Kick, message?: string): Promise<SessionResult> {
 		const { id: buildId, thread: id, cli } = build;
 		if (typeof buildId !== "string" || !BUILD_ID.test(buildId) || typeof id !== "string" || !UUID.test(id) || (cli !== "claude" && cli !== "codex")
 			|| typeof build.worktree !== "string" || !Array.isArray(build.otherWorktrees) || !Object.hasOwn(FIRST_MESSAGES, kick)) {
@@ -394,7 +397,8 @@ export class Sessions {
 			await this.#launch(session, "build", resume ? "resume" : "start", generation);
 			// Before the first message, so the imported history comes first in the log.
 			await this.#importHistory(session);
-			this.#message(session, FIRST_MESSAGES[kick]);
+			if (message !== undefined) this.#userMessage(session, message);
+			else this.#message(session, FIRST_MESSAGES[kick]);
 			return { ok: true, session: info(session) };
 		} catch (error) {
 			if (this.#sessions.get(id) === session && !session.driver) this.#sessions.delete(id);
@@ -822,6 +826,12 @@ export class Sessions {
 	send(owner: number, id: string, text: string): boolean {
 		const session = this.#own(owner, id);
 		if (!session?.driver) return false;
+		this.#userMessage(session, text);
+		return true;
+	}
+
+	/** The user's own message to a running session: names a new conversation, counts the turn and clears a Build's "needs you". */
+	#userMessage(session: Session, text: string): void {
 		if (session.mode === "home" && !session.messaged) {
 			const line = text.trimStart().split(/[\r\n\u2028\u2029]/, 1)[0]!.replace(/[\p{Cc}\s]+/gu, " ").trim();
 			session.title = shortTitle(line);
@@ -835,7 +845,6 @@ export class Sessions {
 			}
 		}
 		this.#message(session, text);
-		return true;
 	}
 
 	/** Stops the session's current turn. False when it isn't running. */

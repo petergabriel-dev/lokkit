@@ -11,7 +11,7 @@ import {
 	CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, START_MODES, parseCodexServers,
 	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, MAX_THREAD_TITLE, parseCancelWait, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
 	tomlKey, windowOptions, type Form, type Mode,
-	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseRevisionApprove,
+	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
 	EMPTY_PROJECT_STATE, REFUSED, refused, WINDOW_METHODS,
@@ -736,7 +736,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	// Every Build handler checks its payload, and only calls an action for the window's own project.
 	const handlers: [string, string, string][] = [
 		["build:approve", "parseBuildApprove", "actions.approve(owner, project, request!)"],
-		["build:resume", "parseBuildResume", "actions.resume(owner, project, request!)"],
+		["build:resume", "parseBuildResumeReply", "actions.resume(owner, project, request!)"],
 		["build:review", "parseBuildId", "actions.review(project, id!)"],
 		["build:request-changes", "parseBuildChanges", "actions.requestChanges(owner, project, request!)"],
 		["build:merge", "parseBuildMerge", "actions.merge(owner, project, request!)"],
@@ -824,7 +824,8 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	const preload = read("preload/preload.ts");
 	for (const call of [
 		'ipcRenderer.invoke("build:approve", { planId, ...(choice.cli !== undefined ? { cli: choice.cli } : {}), ...(choice.model !== undefined ? { model: choice.model } : {}), ...(choice.model !== undefined && choice.effort !== undefined ? { effort: choice.effort } : {}) })',
-		'resumeBuild: (buildId: string): Promise<SessionResult> => ipcRenderer.invoke("build:resume", { buildId })',
+		'resumeBuild: (buildId: string, message?: string): Promise<SessionResult> => ipcRenderer.invoke("build:resume", message === undefined ? { buildId } : { buildId, message })',
+		'resumeThread: (id: string, message?: string): Promise<SessionResult> => ipcRenderer.invoke("thread:resume", message === undefined ? { id } : { id, message })',
 		'reviewBuild: (buildId: string): Promise<ReviewResult> => ipcRenderer.invoke("build:review", { buildId })',
 		'ipcRenderer.invoke("build:request-changes", { buildId, note })',
 		'mergeBuild: (buildId: string, head: string): Promise<MergeResult> => ipcRenderer.invoke("build:merge", { buildId, head })',
@@ -1371,4 +1372,25 @@ test("M10a T12: session:start takes exactly an agent and a message, with a model
 	]) assert.equal(parseStartRequest(bad), null, JSON.stringify(bad));
 	assert.ok(WINDOW_METHODS.includes("session:start"));
 	assert.deepEqual(refused("session:start"), { ok: false, error: REFUSED });
+});
+
+test("M10b T2: thread:resume and build:resume take an optional message, checked as session:send checks text", () => {
+	const UUID = "6f1c2a7e-4b3d-4e5f-8a9b-0c1d2e3f4a5b";
+	const buildId = "b-0123456789ab";
+	assert.deepEqual(parseThreadResume({ id: UUID }), { id: UUID });
+	assert.deepEqual(parseThreadResume({ id: UUID, message: "Refresh silently.\nThanks" }), { id: UUID, message: "Refresh silently.\nThanks" });
+	assert.deepEqual(parseBuildResumeReply({ buildId }), { buildId });
+	assert.deepEqual(parseBuildResumeReply({ buildId, message: "Go on." }), { buildId, message: "Go on." });
+	const bad = ["", "   \n\t", "x".repeat(64 * 1024 + 1), 42, null, undefined, "bell\u0007", "\ud800"];
+	for (const message of bad) {
+		assert.equal(parseThreadResume({ id: UUID, message }), null, JSON.stringify(message));
+		assert.equal(parseBuildResumeReply({ buildId, message }), null, JSON.stringify(message));
+	}
+	assert.equal(parseThreadResume({ id: UUID, message: "ok", more: 1 }), null);
+	assert.equal(parseThreadResume({ id: "../x", message: "ok" }), null);
+	assert.equal(parseBuildResumeReply({ buildId, kick: "start" }), null);
+	assert.equal(parseBuildResumeReply({ buildId: "../x", message: "ok" }), null);
+	// The plan-change handlers keep the message-free parser.
+	assert.equal(parseBuildResume({ buildId, message: "ok" }), null);
+	assert.ok("x".repeat(64 * 1024) === parseThreadResume({ id: UUID, message: "x".repeat(64 * 1024) })?.message);
 });

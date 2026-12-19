@@ -14,7 +14,7 @@ import { Git } from "./git.ts";
 import { notificationBody, plannerBody, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
-	buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume,
+	buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCancelWait, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type McpAllowlistResult, type McpServersResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
@@ -431,8 +431,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	});
 
 	window("thread:resume", ({ store, sessions, actions }, { owner, project, payload }) => guard<SessionResult>((error) => ({ ok: false, error }), () => {
-		const id = parseSessionId(payload);
-		const request = id === null ? null : { id };
+		// M10b: an optional `message` is the user's Reply, sent as the resumed session's first message.
+		const request = parseThreadResume(payload);
 		if (!request) return { ok: false, error: REFUSED };
 		if (project === undefined) return { ok: false, error: "Open a project first." };
 		let thread;
@@ -445,9 +445,9 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		// A Build's thread opens through its Build, in its worktree, never as a Discuss or Plan session.
 		if (thread.mode === "build") {
 			if (thread.build === undefined) return { ok: false, error: "That thread has no Build." };
-			return actions.resume(owner, project, { buildId: thread.build });
+			return actions.resume(owner, project, { buildId: thread.build, message: request.message });
 		}
-		return sessions.resume(owner, project, thread);
+		return sessions.resume(owner, project, thread, request.message);
 	}));
 
 	// Builds: always the window's own project, and only its Builds. `actions` asks the user in a native
@@ -469,7 +469,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	});
 
 	window("build:resume", ({ actions }, { owner, project, payload }): Promise<SessionResult> => {
-		const request = parseBuildResume(payload);
+		const request = parseBuildResumeReply(payload);
 		return build(owner, project, request !== null, (owner, project) => actions.resume(owner, project, request!));
 	});
 

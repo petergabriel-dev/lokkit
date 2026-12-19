@@ -75,11 +75,15 @@ export class BuildActions {
 		});
 	}
 
-	/** Opens a paused Build's session again. No confirmation: the user approved this Build, and it gets nothing more. */
-	resume(owner: number, project: string, { buildId }: { buildId: string }): Promise<SessionResult> {
+	/**
+	 * Opens a paused Build's session again. No confirmation: the user approved this Build, and it gets nothing more.
+	 * M10b: a `message` is the user's Reply, sent in place of the fixed first message.
+	 */
+	resume(owner: number, project: string, { buildId, message }: { buildId: string; message?: string }): Promise<SessionResult> {
 		return answer<SessionResult>(() => {
 			const { build, target } = this.#target(project, buildId);
-			return this.#o.sessions.resumeBuild(owner, project, target, build.pendingChange ? "changes" : "resume");
+			const kick = build.pendingChange ? "changes" : "resume";
+			return message === undefined ? this.#o.sessions.resumeBuild(owner, project, target, kick) : this.#o.sessions.resumeBuild(owner, project, target, kick, message);
 		});
 	}
 
