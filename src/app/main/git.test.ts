@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { DIFF_CAP, Git, GitError, isAgentSettings, type BuildTree } from "./git.ts";
+import { DIFF_CAP, Git, GitError, isAgentSettings, MAX_FINGERPRINT, type BuildTree } from "./git.ts";
 
 const run = promisify(execFile);
 
@@ -436,4 +436,91 @@ test("git.ts is the app's only way to run git: no shell, no synchronous call, no
 			assert.ok(!/["'`]git["'`]/.test(readFileSync(join(dir, file), "utf8")), `${file} runs git`);
 		}
 	}
+});
+
+// ── M10c: commit offers (ADR-0032) ──
+
+test("M10c T4: fingerprint covers modified, staged, untracked and deleted files, changes when content changes under the same status letters, and leaves ignored files out", async (t) => {
+	const fx = await ready(t);
+	fx.write(fx.project, "b.txt", "bee\n");
+	fx.write(fx.project, ".gitignore", "ignored.log\n");
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "-m", "more");
+	assert.deepEqual([...await fx.git.fingerprint(fx.project)], [], "a clean checkout has none");
+
+	fx.write(fx.project, "a.txt", "two\n");
+	fx.write(fx.project, "staged.txt", "staged\n");
+	await fx.raw(fx.project, "add", "staged.txt");
+	fx.write(fx.project, "new/deep.txt", "new\n");
+	fx.write(fx.project, "ignored.log", "noise\n");
+	rmSync(join(fx.project, "b.txt"));
+	symlinkSync("nowhere", join(fx.project, "broken-link"));
+	const first = await fx.git.fingerprint(fx.project);
+	assert.deepEqual([...first.keys()].sort(), ["a.txt", "b.txt", "broken-link", "new/deep.txt", "staged.txt"]);
+	assert.match(first.get("a.txt")!, /^ M:f:[0-9a-f]{40}$/);
+	assert.match(first.get("staged.txt")!, /^A :f:[0-9a-f]{40}$/);
+	assert.match(first.get("new/deep.txt")!, /^\?\?:f:[0-9a-f]{40}$/);
+	assert.equal(first.get("b.txt"), " D:-");
+	assert.equal(first.get("broken-link"), "??:l:nowhere");
+
+	// The same letters, new content: a different fingerprint. Nothing else changes.
+	fx.write(fx.project, "a.txt", "three\n");
+	const second = await fx.git.fingerprint(fx.project);
+	assert.notEqual(second.get("a.txt"), first.get("a.txt"));
+	for (const path of ["b.txt", "broken-link", "new/deep.txt", "staged.txt"]) assert.equal(second.get(path), first.get(path), path);
+	assert.equal(MAX_FINGERPRINT, 5000);
+});
+
+test("M10c T4: a path with spaces, unicode or a newline fingerprints", async (t) => {
+	const fx = await ready(t);
+	for (const name of ["with space.txt", "ünï cödé.md", "line\nbreak.txt"]) fx.write(fx.project, name, name);
+	const prints = await fx.git.fingerprint(fx.project);
+	for (const name of ["with space.txt", "ünï cödé.md", "line\nbreak.txt"]) assert.match(prints.get(name) ?? "", /^\?\?:f:[0-9a-f]{40}$/, JSON.stringify(name));
+});
+
+test("M10c T4: fingerprint of 1,000 files under 500 ms", async (t) => {
+	const fx = await ready(t);
+	for (let i = 0; i < 1000; i++) fx.write(fx.project, `many/f${i}.txt`, `file ${i}\n`.repeat(20));
+	await fx.git.fingerprint(fx.project); // warm the file cache, as a real checkout's would be
+	const start = performance.now();
+	const prints = await fx.git.fingerprint(fx.project);
+	const ms = performance.now() - start;
+	assert.equal(prints.size, 1000);
+	assert.ok(ms < 500, `took ${ms.toFixed(0)} ms`);
+});
+
+test("M10c T4: commitOffer commits only the paths given and still changed, leaves other staged and unstaged files alone, and refuses detached HEAD and no identity with nothing written", async (t) => {
+	const fx = await ready(t);
+	fx.write(fx.project, "a.txt", "changed by the conversation\n");
+	fx.write(fx.project, "new.txt", "new from the conversation\n");
+	fx.write(fx.project, "other.txt", "the user's staged work\n");
+	await fx.raw(fx.project, "add", "other.txt");
+	fx.write(fx.project, "hand.txt", "the user's unstaged work\n");
+	fx.write(fx.project, ".claude/settings.json", "{}\n");
+	const done = await fx.git.commitOffer(fx.project, ["a.txt", "new.txt", "gone.txt", ".claude/settings.json"], "Fix a\n\nLokkit-Conversation: c\n");
+	assert.ok(done && "sha" in done);
+	assert.equal(done.branch, "main");
+	assert.deepEqual(done.files.sort(), ["a.txt", "new.txt"]);
+	assert.equal(done.sha, await fx.raw(fx.project, "rev-parse", "HEAD"));
+	assert.deepEqual((await fx.raw(fx.project, "show", "--name-only", "--format=%B", "HEAD")).split("\n").filter(Boolean), ["Fix a", "Lokkit-Conversation: c", "a.txt", "new.txt"]);
+	assert.deepEqual((await fx.raw(fx.project, "status", "--porcelain")).split("\n").sort(), ["?? .claude/", "?? hand.txt", "A  other.txt"]);
+	assert.equal(await fx.git.commitOffer(fx.project, ["a.txt", "new.txt"], "Again\n"), null, "nothing left");
+	assert.equal(await fx.git.commitOffer(fx.project, [], "None\n"), null);
+
+	// Refusals write nothing.
+	fx.write(fx.project, "a.txt", "again\n");
+	await fx.raw(fx.project, "checkout", "-q", "--detach");
+	const state = async () => [await fx.raw(fx.project, "rev-parse", "HEAD"), await fx.raw(fx.project, "status", "--porcelain")];
+	const detached = await state();
+	assert.deepEqual(await fx.git.commitOffer(fx.project, ["a.txt"], "Nope\n"), { refused: "The project isn't on a branch, so Lokkit won't commit. Check out a branch, then Commit again." });
+	assert.deepEqual(await state(), detached);
+	await fx.raw(fx.project, "checkout", "-q", "main");
+	const nobody = new Git({ PATH: process.env.PATH, HOME: join(fx.root, "nobody") });
+	mkdirSync(join(fx.root, "nobody"));
+	const head = await fx.raw(fx.project, "rev-parse", "HEAD");
+	assert.deepEqual(await nobody.commitOffer(fx.project, ["a.txt"], "Nope\n"), { refused: "Git has no user.name and user.email here, so Lokkit can't commit. Set them, then Commit again." });
+	assert.equal(await fx.raw(fx.project, "rev-parse", "HEAD"), head);
+	mkdirSync(join(fx.project, "sub"));
+	assert.deepEqual(await fx.git.commitOffer(join(fx.project, "sub"), ["a.txt"], "Nope\n"), { refused: "The project folder is no longer a git repository's top folder, so Lokkit won't commit." });
+	assert.equal(await fx.raw(fx.project, "rev-parse", "HEAD"), head);
 });

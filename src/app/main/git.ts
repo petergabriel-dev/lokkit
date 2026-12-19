@@ -10,8 +10,10 @@
 //   no terminal prompt, a time limit and an output cap;
 // - a commit goes only to the branch the caller names, and a merge that would conflict changes nothing.
 import { execFile, type ExecFileException } from "node:child_process";
-import { access } from "node:fs/promises";
-import { isAbsolute, sep } from "node:path";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { access, lstat, readlink } from "node:fs/promises";
+import { isAbsolute, join, sep } from "node:path";
 
 /** A Build's worktree with the git directory Lokkit recorded when it made it, before any agent ran. */
 export interface BuildTree {
@@ -90,6 +92,8 @@ export const GIT_TIMEOUT_MS = 120_000;
 export const GIT_OUTPUT_CAP = 4 * 1024 * 1024;
 /** The most diff text kept for one commit; a longer diff is cut and marked truncated. */
 export const DIFF_CAP = 256 * 1024;
+/** M10c: the most uncommitted files fingerprint reads; more is refused, never cut. */
+export const MAX_FINGERPRINT = 5000;
 
 // Passed before the subcommand on every call. `-c` values also reach any git process git starts itself.
 const SAFE: readonly string[] = [
@@ -181,6 +185,27 @@ export class Git {
 	/** Uncommitted changes in a Build's worktree, untracked files included. */
 	status(tree: BuildTree): Promise<StatusEntry[]> {
 		return this.#statusEntries(tree, ["--untracked-files=all"]);
+	}
+
+	/**
+	 * M10c (ADR-0032): each uncommitted file of the main checkout, untracked ones included and ignored
+	 * ones left out, with its status letters and what it holds now: a file's SHA-1, a link's target, or
+	 * "-" when nothing is there. Two fingerprints of one path differ when either changed. Hashed in Node,
+	 * not with `git hash-object`, so a broken link, a nested repository or a deleted file can't fail the batch.
+	 */
+	async fingerprint(project: string): Promise<Map<string, string>> {
+		const entries = await this.#statusEntries(project, ["--untracked-files=all"]);
+		if (entries.length > MAX_FINGERPRINT) throw new GitError(`The checkout has more than ${MAX_FINGERPRINT} uncommitted files, so Lokkit can't tell which ones a conversation changes.`, null, "");
+		const prints = new Map<string, string>();
+		let next = 0;
+		const worker = async () => {
+			while (next < entries.length) {
+				const { xy, path } = entries[next++];
+				prints.set(path, `${xy}:${await contentOf(join(project, path))}`);
+			}
+		};
+		await Promise.all(Array.from({ length: Math.min(16, entries.length) }, worker));
+		return prints;
 	}
 
 	/** The Build's commits after `baseSha`, oldest first, each with its files and its diff. */
@@ -300,6 +325,24 @@ export class Git {
 		await this.#run(project, ["add", "--", ...specs]);
 		await this.#run(project, ["commit", "--no-verify", "--no-gpg-sign", "--cleanup=whitespace", "--only", "-F", "-", "--", ...specs], { stdin: message });
 		return this.head(project);
+	}
+
+	/**
+	 * M10c (ADR-0032): the user's Commit on a conversation's offer. Commits only `paths` that are still
+	 * uncommitted (never an agent settings file, never another staged file) on the branch checked out,
+	 * or returns null when none is. Refuses, writing nothing, when the folder isn't the repository's top,
+	 * HEAD is detached or git has no identity to commit with.
+	 */
+	async commitOffer(project: string, paths: readonly string[], message: string): Promise<{ refused: string } | { sha: string; branch: string; files: string[] } | null> {
+		const repo = await this.repoState(project);
+		if (!repo.ok) return { refused: "The project folder is no longer a git repository's top folder, so Lokkit won't commit." };
+		if (repo.branch === null) return { refused: "The project isn't on a branch, so Lokkit won't commit. Check out a branch, then Commit again." };
+		if (!repo.identity) return { refused: "Git has no user.name and user.email here, so Lokkit can't commit. Set them, then Commit again." };
+		if (!paths.length) return null;
+		const changed = (await this.#statusEntries(project, ["--untracked-files=all", "--", ...paths.map(literal)])).filter((entry) => !entry.agentSettings).map((entry) => entry.path);
+		if (!changed.length) return null;
+		const sha = await this.commitPaths(project, changed, message);
+		return sha === null ? null : { sha, branch: repo.branch, files: changed };
 	}
 
 	/**
@@ -429,6 +472,20 @@ function checkSha(sha: string): void {
 function plain(name: string): string {
 	if (typeof name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(name) || name.includes("..")) throw new GitError(`git: unsupported branch name ${JSON.stringify(name)}`, null, "");
 	return name;
+}
+
+/** What a path in the checkout holds now: "f" and a file's SHA-1, "l" and a link's target, "d" for a folder (a nested repository), or "-". */
+async function contentOf(path: string): Promise<string> {
+	try {
+		const stat = await lstat(path);
+		if (stat.isSymbolicLink()) return `l:${await readlink(path)}`;
+		if (!stat.isFile()) return stat.isDirectory() ? "d" : "-";
+		const hash = createHash("sha1");
+		for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+		return `f:${hash.digest("hex")}`;
+	} catch {
+		return "-";
+	}
 }
 
 /** A path as a pathspec that matches that exact path: no glob, no pathspec magic. */
