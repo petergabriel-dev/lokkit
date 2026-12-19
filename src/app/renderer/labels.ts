@@ -8,7 +8,7 @@ export const MODE_LABELS: Record<Mode, string> = { plan: "Plan", build: "Build",
  * name as plain text, or "Lokkit") and the block's line. Undefined when it doesn't wait. The window only shows it:
  * the main process decides when the action runs.
  */
-export function checkoutWait(checkout: CheckoutView | undefined, wait: CheckoutWait): { name: string; line: string } | undefined {
+export function checkoutWait(checkout: CheckoutView | undefined, wait: Exclude<CheckoutWait, { offer: string }>): { name: string; line: string } | undefined {
 	const merge = "build" in wait;
 	if (!checkout || !(merge ? checkout.merges.includes(wait.build) : checkout.docs === true)) return undefined;
 	const it = merge ? "merge" : "setup";
@@ -18,10 +18,25 @@ export function checkoutWait(checkout: CheckoutView | undefined, wait: CheckoutW
 		return { name, line: `${name} is editing. This ${it} starts when the checkout is free; nothing has changed yet.` };
 	}
 	if (holder) {
-		const doing = holder.lokkit === "docs" ? "setting up the docs" : merge ? "merging another Build" : "merging a Build";
+		const doing = holder.lokkit === "docs" ? "setting up the docs" : holder.lokkit === "commit" ? "committing" : merge ? "merging another Build" : "merging a Build";
 		return { name: "Lokkit", line: `Lokkit is ${doing}. This ${it} starts when it ends; nothing has changed yet.` };
 	}
 	return { name: "", line: `This ${it} starts when the checkout is free; nothing has changed yet.` };
+}
+
+/**
+ * M10c: a commit that waits for the checkout (Chat.md, "M10c: CommitOfferCard", Waiting): the block's line,
+ * or undefined when it doesn't wait. A conversation's name is plain text.
+ */
+export function offerWait(checkout: CheckoutView | undefined, id: string): { line: string } | undefined {
+	if (!checkout?.commits?.includes(id)) return undefined;
+	const holder = checkout.holder;
+	if (holder && "thread" in holder) return { line: `${plain(holder.name)} is editing the checkout. The commit goes in when its turn ends; nothing has changed yet.` };
+	if (holder) {
+		const doing = holder.lokkit === "docs" ? "setting up the docs" : holder.lokkit === "commit" ? "committing another offer" : "merging a Build";
+		return { line: `Lokkit is ${doing}. The commit goes in when it ends; nothing has changed yet.` };
+	}
+	return { line: "The commit goes in when the checkout is free; nothing has changed yet." };
 }
 
 /** M10a: a conversation's name: its title, or its agent and the day it was last active. */

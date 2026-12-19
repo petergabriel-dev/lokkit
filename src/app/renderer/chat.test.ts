@@ -634,3 +634,89 @@ test("M10b T8: the transcript keeps the view put and shows \"needs you ↓\" whi
 	assert.match(rule(".work-marker:focus-visible"), /outline: 2px solid var\(--color-focus\);/);
 	assert.doesNotMatch(marker, /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i);
 });
+
+// ── M10c T7: the CommitOfferCard ──
+
+const OFFER_ID = "o-0123456789ab";
+const OFFER = {
+	id: OFFER_ID, conversation: "11111111-1111-4111-8111-111111111111", name: "Fix <b>login</b>", files: ["src/a.ts", "README.md"],
+	message: "Fix the <i>login</i> check", state: "offered" as const, taken: [],
+};
+const offerCard = (over: Record<string, unknown> = {}) => ({ offer: OFFER, conversation: OFFER.name, onCommit: noop, onDecline: noop, onCancelWait: noop, ...over });
+
+test("M10c T7: the CommitOfferCard's variants: offered, declined, waiting, committing, committed, empty, taken, an error, and gone; Lokkit's labels, agent text plain", async () => {
+	const { CommitOfferCard, OFFER_GONE, OfferSlot } = await import("./Offer.tsx");
+	const offered = render(CommitOfferCard, offerCard());
+	assert.match(offered, /role="group" aria-label="Commit offer: 2 files, not committed"/);
+	assert.match(offered, /<span class="offer-chip">Commit<\/span><span class="offer-count">2 changed files<\/span><span class="offer-state offer-muted">Not committed<\/span>/);
+	assert.match(offered, /<li>src\/a\.ts<\/li><li>README\.md<\/li>/);
+	assert.match(offered, /<label class="offer-label" for="[^"]+">Commit message, written by the conversation<\/label><textarea id="[^"]+" class="offer-field" rows="1">Fix the &lt;i&gt;login&lt;\/i&gt; check<\/textarea>/);
+	assert.match(offered, />Commit<\/button><button type="button" class="button button-small">Not now<\/button>/);
+	assert.doesNotMatch(offered, /<i>|<b>|on main/);
+	assert.match(render(CommitOfferCard, offerCard({ offer: { ...OFFER, message: "a\nb\nc\nd\ne\nf" } })), /rows="4"/);
+
+	const declined = render(CommitOfferCard, offerCard({ offer: { ...OFFER, state: "declined" } }));
+	assert.match(declined, /<p class="offer-message offer-text">Fix the &lt;i&gt;login&lt;\/i&gt; check<\/p>/);
+	assert.doesNotMatch(declined, /textarea|Not now/);
+	assert.equal(declined.match(/<button/g)?.length, 1);
+
+	const line = "Fix &lt;b&gt;login&lt;/b&gt; is editing the checkout. The commit goes in when its turn ends; nothing has changed yet.";
+	const waiting = render(CommitOfferCard, offerCard({ busy: true, waiting: { line: "Fix <b>login</b> is editing the checkout. The commit goes in when its turn ends; nothing has changed yet." } }));
+	assert.match(waiting, new RegExp(`<div class="checkout-wait" role="status"><p class="checkout-wait-title">Commit waits for the checkout</p><p class="checkout-wait-line">${line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</p><button type="button" class="button button-small">Cancel</button></div>`));
+	assert.match(waiting, /disabled="">Commit<\/button>/);
+	assert.match(waiting, /disabled="">Not now<\/button>/);
+
+	const committing = render(CommitOfferCard, offerCard({ busy: true }));
+	assert.match(committing, /disabled="" aria-busy="true">Committing…<\/button>/);
+	assert.match(render(CommitOfferCard, offerCard({ offer: { ...OFFER, message: " " } })), /disabled="">Commit<\/button>/);
+
+	const committed = render(CommitOfferCard, offerCard({ offer: { ...OFFER, state: "committed", commit: { sha: "abcdef0123456789abcdef0123456789abcdef01", branch: "main", files: ["src/a.ts"] } } }));
+	assert.match(committed, /aria-label="Commit offer: 1 file, committed"/);
+	assert.match(committed, /<span class="offer-count">1 changed file<\/span><span class="offer-state">Committed abcdef0 · on main<\/span>/);
+	assert.doesNotMatch(committed, /<button|README/);
+
+	const empty = render(CommitOfferCard, offerCard({ offer: { ...OFFER, state: "empty" } }));
+	assert.match(empty, /Nothing left to commit/);
+	assert.doesNotMatch(empty, /<button/);
+
+	const taken = render(CommitOfferCard, offerCard({ offer: { ...OFFER, taken: [{ path: "README.md", conversation: "Docs <pass>", sha: "1234567890abcdef1234567890abcdef12345678" }] } }));
+	assert.match(taken, /<li class="offer-taken">README\.md<\/li>/);
+	assert.match(taken, /<p class="offer-taken-line">README\.md already went in with Docs &lt;pass&gt;&#x27;s commit 1234567\.<\/p>/);
+
+	const refused = render(CommitOfferCard, offerCard({ error: "The project isn't on a branch, so Lokkit won't commit. Check out a branch, then Commit again." }));
+	assert.match(refused, /<p class="offer-error" role="alert">The project isn&#x27;t on a branch/);
+	assert.match(refused, /Fix the &lt;i&gt;login&lt;\/i&gt; check<\/textarea>/, "the message is kept");
+
+	const props = { offers: [OFFER], busy: {}, errors: {}, onCommit: noop, onDecline: noop, onCancelWait: noop };
+	assert.match(render(OfferSlot, { id: OFFER_ID, summary: "Commit offer: 2 files.", offers: props }), /offer-card/);
+	assert.equal(render(OfferSlot, { id: "o-ffffffffffff", summary: "s", offers: props }), `<p class="chat-notice chat-muted">${OFFER_GONE}</p>`);
+	assert.equal(OFFER_GONE, "This commit offer is no longer kept.");
+	assert.equal(render(OfferSlot, { id: OFFER_ID, summary: "Commit offer: 2 files.", offers: undefined }), '<p class="chat-notice chat-muted">Commit offer: 2 files.</p>');
+});
+
+test("M10c T7: a proposal row that names an offer is drawn from the offers in live and saved transcripts, and settleProposals never settles it", async () => {
+	const offerEvent: ChatEvent = { type: "proposal", id: "p-offer", ui: 'root = ProposalCard("r", [CommitOffer(["src/a.ts"], "m")])', summary: "Commit offer: 2 files. m", offer: OFFER_ID };
+	const chat = applyChatEvent(chatFrom([offerEvent]), card("p2"));
+	assert.deepEqual(chat.rows[0], { kind: "proposal", id: "p-offer", ui: offerEvent.type === "proposal" ? offerEvent.ui : "", summary: "Commit offer: 2 files. m", offer: OFFER_ID });
+	const first = settleProposals(chat).rows[0]!;
+	assert.equal(first.kind === "proposal" ? first.settled : "not a card", undefined);
+	const offers = { offers: [OFFER], busy: {}, errors: {}, onCommit: noop, onDecline: noop, onCancelWait: noop };
+	for (const status of ["idle", "ended"] as const) {
+		const html = render(Transcript, { rows: chat.rows, mode: "home", status, onAnswer: noop, offers });
+		assert.match(html, /<div class="chat-row"><div class="offer-card" role="group"/, status);
+		assert.match(html, />Commit<\/button>/, `${status}: an ended conversation's offer is still committed from its card`);
+	}
+});
+
+test("M10c T7: offerWait: the commit's waiting line by who holds the checkout; none when it doesn't wait; checkoutWait names a commit hold", async () => {
+	const { checkoutWait, offerWait } = await import("./labels.ts");
+	const base = { waiting: [], merges: [], commits: [OFFER_ID] };
+	assert.equal(offerWait({ ...base, commits: [] }, OFFER_ID), undefined);
+	assert.equal(offerWait(undefined, OFFER_ID), undefined);
+	assert.deepEqual(offerWait({ ...base, holder: { thread: "t", name: "Fix\nlogin" } }, OFFER_ID), { line: "Fix login is editing the checkout. The commit goes in when its turn ends; nothing has changed yet." });
+	assert.deepEqual(offerWait({ ...base, holder: { lokkit: "merge" } }, OFFER_ID), { line: "Lokkit is merging a Build. The commit goes in when it ends; nothing has changed yet." });
+	assert.deepEqual(offerWait({ ...base, holder: { lokkit: "docs" } }, OFFER_ID), { line: "Lokkit is setting up the docs. The commit goes in when it ends; nothing has changed yet." });
+	assert.deepEqual(offerWait({ ...base, holder: { lokkit: "commit" } }, OFFER_ID), { line: "Lokkit is committing another offer. The commit goes in when it ends; nothing has changed yet." });
+	assert.deepEqual(checkoutWait({ waiting: [], merges: ["b-0123456789ab"], holder: { lokkit: "commit" } }, { build: "b-0123456789ab" }),
+		{ name: "Lokkit", line: "Lokkit is committing. This merge starts when it ends; nothing has changed yet." });
+});

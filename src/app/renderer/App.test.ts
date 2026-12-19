@@ -1054,3 +1054,18 @@ test("M10b T13: signed out reads Not signed in to <agent>. with Sign in… and, 
 	const source = read("./SessionPanel.tsx");
 	assert.doesNotMatch(source.slice(source.indexOf("export function SignIn("), source.indexOf("/** What the Transcript and Composer show")), /password|token|apiKey|credential/i);
 });
+
+test("M10c T7: App gives every conversation's transcript, live or ended, the offers with Commit, Not now and Cancel, each one request", () => {
+	const preload = read("../preload/preload.ts");
+	const panel = read("./SessionPanel.tsx");
+	assert.ok(app.includes("proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps}"));
+	assert.ok(app.includes("log={pastLog} {...(homeWork ? { work: homeWork } : {})} offers={offerProps}"));
+	assert.ok(app.includes("result = await window.lokkit.commitOffer(id, message);"));
+	assert.ok(app.includes("result = await window.lokkit.declineOffer(id);"));
+	assert.ok(app.includes("onCancelWait: (id) => void window.lokkit.cancelOfferWait(id),"));
+	assert.ok(app.includes("if (!result.ok && !result.canceled) setOfferErrors((all) => ({ ...all, [id]: result.error }));"), "a canceled wait isn't an error");
+	assert.ok(preload.includes('commitOffer: (id: string, message: string): Promise<OfferResult> => ipcRenderer.invoke("offer:commit", { id, message }),'));
+	assert.ok(preload.includes('declineOffer: (id: string): Promise<OfferResult> => ipcRenderer.invoke("offer:decline", { id }),'));
+	assert.ok(preload.includes('cancelOfferWait: (id: string): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { offer: id }),'));
+	assert.equal(panel.match(/offers \? \{ offers \} : \{\}/g)?.length, 2, "the live and the ended transcript");
+});

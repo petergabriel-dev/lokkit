@@ -2072,3 +2072,110 @@ body {
 .defaults-away:focus-visible {
 	outline-offset: 2px;
 }
+
+/* M10c: a conversation's commit offer (docs/design/components/Chat.md, "M10c: CommitOfferCard"): the WorkRow
+   card frame, a full-width transcript row of at most 88ch. Agent-written files and message are plain text. */
+.offer-card {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: var(--space-2);
+	max-width: 88ch;
+	padding: var(--space-3);
+	color: var(--color-text);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-2);
+	overflow-wrap: anywhere;
+}
+
+.offer-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	font-size: var(--text-sm);
+}
+
+.offer-chip {
+	padding: 0 var(--space-2);
+	font-size: var(--text-xs);
+	color: var(--color-text-muted);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-2);
+}
+
+.offer-muted {
+	color: var(--color-text-muted);
+}
+
+.offer-files {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	font-family: var(--font-mono);
+	font-size: var(--text-xs);
+}
+
+.offer-taken {
+	color: var(--color-text-muted);
+	text-decoration: line-through;
+}
+
+.offer-message {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	margin: 0;
+}
+
+.offer-text {
+	font-size: var(--text-sm);
+	white-space: pre-wrap;
+}
+
+.offer-label {
+	font-size: var(--text-xs);
+	color: var(--color-text-muted);
+}
+
+.offer-field {
+	box-sizing: border-box;
+	width: 100%;
+	padding: var(--space-2);
+	font: inherit;
+	font-size: var(--text-sm);
+	color: var(--color-text);
+	background: var(--color-surface);
+	border: 1px solid var(--color-control-border);
+	border-radius: var(--radius-2);
+	resize: none;
+}
+
+.offer-field:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: 2px;
+}
+
+.offer-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+.offer-actions .button {
+	min-width: 24px;
+	min-height: 24px;
+}
+
+.offer-taken-line {
+	margin: 0;
+	font-size: var(--text-xs);
+	color: var(--color-text-muted);
+}
+
+.offer-error {
+	margin: 0;
+	font-size: var(--text-sm);
+	color: var(--color-danger-text);
+}

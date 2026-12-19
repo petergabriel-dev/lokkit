@@ -3,6 +3,7 @@ import type { AgentStatus, BuildView, ChatEvent, ChatRow, Cli, Mode, ModelOption
 import { chatFrom } from "./chat.ts";
 import type { ProposalAction } from "../main/proposals.ts";
 import { Composer, Transcript, type TranscriptWork } from "./Chat.tsx";
+import type { OfferProps } from "./Offer.tsx";
 import { CHECKOUT_LABELS, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
 
 /** A tab's state: the agent's own (idle, working, waiting) while it runs, else Lokkit's. */
@@ -327,6 +328,8 @@ interface Props extends PlanChangeActions {
 	plannerDefault?: { cli: Cli; model?: string; effort?: string };
 	/** The server's refusal of a card's last click, by card id. */
 	proposalErrors?: Readonly<Record<string, string>>;
+	/** M10c: the project's commit offers and App's handlers, for a conversation's offer cards. */
+	offers?: OfferProps;
 	/** A click on a proposal card's action, already checked by proposalAction. Without it, cards are records. */
 	onProposal?(key: string, cardId: string, action: ProposalAction): Promise<void>;
 	onDismissProposal?(key: string, cardId: string): void;
@@ -357,7 +360,7 @@ export function headerName(name: string): string {
 
 export function SessionPanel({
 	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
-	savedModels, connected, plannerDefault, proposalErrors, onProposal, onDismissProposal,
+	savedModels, connected, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers,
 	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, ...planActions
 }: Props) {
 	const composer = useRef<HTMLTextAreaElement>(null);
@@ -456,7 +459,7 @@ export function SessionPanel({
 							...(connected ? { connected } : {}), ...(plannerDefault ? { plannerDefault } : {}),
 							...(proposalErrors ? { errors: proposalErrors } : {}),
 							onAction: (cardId, action) => onProposal(session.key, cardId, action), onDismiss: (cardId) => onDismissProposal(session.key, cardId),
-						} : undefined} {...(session.mode === "home" && work ? { work } : {})} />
+						} : undefined} {...(session.mode === "home" && work ? { work } : {})} {...(session.mode === "home" && offers ? { offers } : {})} />
 					<Composer agent={label} status={chatStatus} error={sendError} textareaRef={composer}
 						{...(conversation ? {
 							placeholder: "Write to this conversation, or say “plan …”",
@@ -507,13 +510,15 @@ interface PastProps {
 	work?: TranscriptWork;
 	plansShown?: boolean;
 	onTogglePlans?(): void;
+	/** M10c: the project's commit offers: an ended conversation's offer is still committed from its card. */
+	offers?: OfferProps;
 }
 
 /**
  * M10b: the centre for an ended conversation (workers open in the WorkerModal): its header, its saved transcript read-only with its workers' live rows,
  * and a bar at the end: "This conversation has ended." with Resume.
  */
-export function PastThreadPanel({ thread, label: name, busy, error, onResume, log, work, plansShown, onTogglePlans }: PastProps) {
+export function PastThreadPanel({ thread, label: name, busy, error, onResume, log, work, plansShown, onTogglePlans, offers }: PastProps) {
 	const chat = useMemo(() => (log ? chatFrom(log as ChatEvent[]) : undefined), [log]);
 	return (
 		<main className="panel" data-mode="home" aria-label={name}>
@@ -525,7 +530,7 @@ export function PastThreadPanel({ thread, label: name, busy, error, onResume, lo
 				</span>
 			</div>
 			{chat ? (
-				<Transcript rows={chat.rows} hidden={chat.hidden} mode="home" status="ended" onAnswer={() => {}} {...(work ? { work } : {})} />
+				<Transcript rows={chat.rows} hidden={chat.hidden} mode="home" status="ended" onAnswer={() => {}} {...(work ? { work } : {})} {...(offers ? { offers } : {})} />
 			) : (
 				<p className="muted past-message">{log === null ? "Lokkit has no saved record of this conversation." : "Loading the conversation…"}</p>
 			)}

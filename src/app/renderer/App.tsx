@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, ModelOption, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
+import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, ModelOption, OfferResult, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
+import type { OfferProps } from "./Offer.tsx";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, settleProposals, withHistory, type ChatState } from "./chat.ts";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
@@ -87,6 +88,9 @@ export function App() {
 	const [questionErrors, setQuestionErrors] = useState<Record<string, Record<string, string>>>({});
 	// M8c: the server's refusal of a proposal card's last click, by session id, then card id.
 	const [proposalErrors, setProposalErrors] = useState<Record<string, Record<string, string>>>({});
+	// M10c: a Commit sent and not yet answered, and the server's refusal of an offer's last click, by offer id.
+	const [offerBusy, setOfferBusy] = useState<Record<string, boolean>>({});
+	const [offerErrors, setOfferErrors] = useState<Record<string, string>>({});
 	const [sendErrors, setSendErrors] = useState<Record<string, string>>({});
 	// M10b: the worker open in the WorkerModal (one at a time) and its tab; the rows the user answered, by item key
 	// with the attention each had (work.ts Answered); saved logs read with thread:log, by thread id (undefined: loading,
@@ -264,6 +268,41 @@ export function App() {
 
 	/** Every proposal card of this session becomes a record (M8c). */
 	const settleCards = (id: string) => setChats((all) => (all[id] ? { ...all, [id]: settleProposals(all[id]) } : all));
+
+	/**
+	 * M10c: Commit on an offer, with the message the card shows. The server waits for the checkout and pushes
+	 * the state; a refusal stays on the card with the message kept. Cancel on the wait answers "canceled", said by nothing.
+	 */
+	async function commitOffer(id: string, message: string): Promise<void> {
+		setOfferBusy((all) => ({ ...all, [id]: true }));
+		setOfferErrors(({ [id]: _, ...rest }) => rest);
+		let result: OfferResult;
+		try {
+			result = await window.lokkit.commitOffer(id, message);
+		} catch {
+			result = { ok: false, error: "Lokkit couldn't reach its server. Try again." };
+		}
+		setOfferBusy(({ [id]: _, ...rest }) => rest);
+		if (!result.ok && !result.canceled) setOfferErrors((all) => ({ ...all, [id]: result.error }));
+	}
+
+	/** M10c: Not now. The offer stays, with a single Commit. */
+	async function declineOffer(id: string): Promise<void> {
+		setOfferErrors(({ [id]: _, ...rest }) => rest);
+		let result: OfferResult;
+		try {
+			result = await window.lokkit.declineOffer(id);
+		} catch {
+			result = { ok: false, error: "Lokkit couldn't reach its server. Try again." };
+		}
+		if (!result.ok) setOfferErrors((all) => ({ ...all, [id]: result.error }));
+	}
+
+	const offerProps = useMemo((): OfferProps => ({
+		offers: state.offers ?? [], ...(state.checkout ? { checkout: state.checkout } : {}), busy: offerBusy, errors: offerErrors,
+		onCommit: (id, message) => void commitOffer(id, message), onDecline: (id) => void declineOffer(id),
+		onCancelWait: (id) => void window.lokkit.cancelOfferWait(id),
+	}), [state.offers, state.checkout, offerBusy, offerErrors]);
 
 	/**
 	 * A click on a proposal card (M8c): checked again by proposalAction, then the same handler as the
@@ -1065,7 +1104,7 @@ export function App() {
 				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
 				onSwitchMenu={showSwitchMenu} onSetModel={(key, model, effort) => void setModel(key, model, effort)}
 				savedModels={state.models} connected={connected} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
-				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal}
+				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps}
 				onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}
 				build={build} onStopBuild={(key) => void closeSession(key)} onReview={(id) => openWorker({ kind: "build", build: id }, "review")}
 				login={logins[session.cli]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
@@ -1179,7 +1218,7 @@ export function App() {
 				{/* M10b: the centre shows conversations only, live or ended; a worker's panel is the WorkerModal's Chat tab. */}
 				{past && (
 					<PastThreadPanel key={past.id} thread={past} label={conversationName(past)} busy={resuming[past.id]?.busy ?? false}
-						log={pastLog} {...(homeWork ? { work: homeWork } : {})}
+						log={pastLog} {...(homeWork ? { work: homeWork } : {})} offers={offerProps}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
 						error={resuming[past.id]?.error} onResume={(id) => void resumeThread(id)} />
 				)}

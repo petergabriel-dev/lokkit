@@ -7,6 +7,7 @@ import remarkGfm from "remark-gfm";
 import type { AgentStatus, ChatQuestion, ChatRow, Cli, Mode } from "../main/policy.ts";
 import type { ModelLists, ProposalAction } from "../main/proposals.ts";
 import { endsStopped } from "./chat.ts";
+import { OfferSlot, offerAnnouncement, type OfferProps } from "./Offer.tsx";
 import { ProposalCard } from "./Proposal.tsx";
 import { interleave, newlyNeedingYou, type PlacedWork, type WorkItem } from "./work.ts";
 
@@ -45,6 +46,8 @@ export interface TranscriptProps {
 	cards?: ProposalProps;
 	/** M9b: Home's work rows, each after the row count it was placed at; never logged or sent to the agent. */
 	work?: TranscriptWork;
+	/** M10c: the project's commit offers, for a proposal row that names one, live or saved. */
+	offers?: OfferProps;
 }
 
 /** Home's work rows (M9b): where they sit, how App draws one, and what the status region says once. */
@@ -75,7 +78,7 @@ export interface ProposalProps {
 	onDismiss(cardId: string): void;
 }
 
-export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionErrors = {}, cards, work }: TranscriptProps) {
+export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionErrors = {}, cards, work, offers }: TranscriptProps) {
 	const scroller = useRef<HTMLDivElement>(null);
 	const atBottom = useRef(true);
 	const [announcement, setAnnouncement] = useState("");
@@ -99,6 +102,21 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 		announcedCard.current = lastCard.id;
 		setAnnouncement(lastCard.summary);
 	}, [lastCard]);
+
+	// M10c: an offer of this transcript that settles (committed, or nothing left) is said once.
+	const offerStates = useRef<Map<string, string> | undefined>(undefined);
+	const shownOffers = offers?.offers;
+	useEffect(() => {
+		if (!shownOffers) return;
+		const ids = new Set(rows.flatMap((r) => (r.kind === "proposal" && r.offer ? [r.offer] : [])));
+		const before = offerStates.current;
+		offerStates.current = new Map(shownOffers.filter((o) => ids.has(o.id)).map((o) => [o.id, o.state]));
+		if (!before) return;
+		for (const offer of shownOffers) {
+			const said = ids.has(offer.id) && before.has(offer.id) && before.get(offer.id) !== offer.state ? offerAnnouncement(offer) : undefined;
+			if (said) setAnnouncement(said);
+		}
+	}, [shownOffers]);
 
 	// M9b: a work row's change, said once in Lokkit's words.
 	const announce = work?.announce;
@@ -172,7 +190,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 					// draws no box (display: contents); the marker finds the row by it.
 					<div key={`work:${entry.item.key}`} className="chat-work" data-work={entry.item.key}>{drawn.get(entry.item.key)}</div>
 				) : (
-					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} onAnswer={onAnswer} error={entry.row.kind === "question" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} />
+					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} onAnswer={onAnswer} error={entry.row.kind === "question" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} offers={offers} />
 				))}
 				{status === "working" && <p className="chat-row chat-muted">working…</p>}
 				{marker !== undefined && <button type="button" className="work-marker" onClick={toMarked}>needs you ↓</button>}
@@ -184,7 +202,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 	);
 }
 
-function Row({ row, onAnswer, error, status, cards }: { row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; error?: string; status: AgentStatus; cards?: ProposalProps }) {
+function Row({ row, onAnswer, error, status, cards, offers }: { row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps }) {
 	switch (row.kind) {
 		case "user":
 			return <div className="chat-row chat-user">{row.text}</div>;
@@ -203,6 +221,8 @@ function Row({ row, onAnswer, error, status, cards }: { row: ChatRow; onAnswer: 
 				</div>
 			);
 		case "proposal":
+			// M10c: a commit offer's card reads the offer's saved state, in live and saved transcripts alike.
+			if (row.offer) return <div className="chat-row"><OfferSlot id={row.offer} summary={row.summary} offers={offers} /></div>;
 			return (
 				<div className="chat-row">
 					<ProposalCard id={row.id} ui={row.ui} summary={row.summary} live={!row.settled && cards !== undefined && status !== "ended" && status !== "error"}

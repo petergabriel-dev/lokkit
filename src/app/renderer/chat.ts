@@ -86,8 +86,10 @@ export function withHistory(past: ChatState, now: ChatState): ChatState {
  * change, a card-started thread, or Dismiss. The same state when there's nothing to settle.
  */
 export function settleProposals(state: ChatState): ChatState {
-	if (!state.rows.some((r) => r.kind === "proposal" && !r.settled)) return state;
-	return { rows: state.rows.map((r) => (r.kind === "proposal" && !r.settled ? { ...r, settled: true } : r)), hidden: state.hidden };
+	// M10c: a commit offer's card is never a record: it reads its offer's saved state.
+	const open = (r: ChatState["rows"][number]) => r.kind === "proposal" && !r.settled && r.offer === undefined;
+	if (!state.rows.some(open)) return state;
+	return { rows: state.rows.map((r) => (open(r) ? { ...r, settled: true as const } : r)), hidden: state.hidden };
 }
 
 /** Every unanswered question row marked withdrawn. The same state when there's none. */
