@@ -1,13 +1,15 @@
-// Home's work rows (M9b, Chat.md "WorkRow" and "ApproveBuildCard"): a Build's or a planner's state in
-// Lokkit's words, with buttons that only open things, a planner's pending question as the same
-// QuestionCard its thread shows, and the Approve Build card. Merge, Discard, Resume and Approve revision
-// stay in the Build's own panel, its review and the Plans pane (invariants 1 and 4).
+// A conversation's work rows (M9b; M10b, Chat.md "WorkRow with Open, Reply and answered"): a Build's or a planner's
+// state in Lokkit's words, Open (the WorkerModal), Reply in place, a planner's pending question as the same
+// QuestionCard its thread shows, the Approve Build card, and a waiting revision's Approve revision…, Show changes
+// and Dismiss. Merge and Discard never appear on a row (invariants 1 and 4); Approve revision… asks in main's
+// native confirmation (invariant 10). The conversation's agent gets nothing from a row.
 // Agent text (titles, labels, questions, previews) is plain React text: never markup, never a link (invariant 10).
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { Cli, ProjectStateView } from "../main/policy.ts";
-import { QuestionCard } from "./Chat.tsx";
+import { MAX_MESSAGE_BYTES, QuestionCard } from "./Chat.tsx";
 import { BUILD_STATE_WORDS } from "./labels.ts";
 import { ApproveBuild, type BuildChoice } from "./PlansPane.tsx";
-import type { PlannerState, WorkItem } from "./work.ts";
+import { canOpen, canReply, needsYou, type PlannerState, type WorkerTab, type WorkItem } from "./work.ts";
 
 export const PLANNER_STATE_WORDS: Readonly<Record<PlannerState, string>> = {
 	planning: "Planning…", asking: "Asking you", replied: "Replied", idle: "Idle", ended: "Ended", closed: "Closed",
@@ -15,6 +17,8 @@ export const PLANNER_STATE_WORDS: Readonly<Record<PlannerState, string>> = {
 
 export interface WorkRowProps {
 	item: WorkItem;
+	/** M10b: the user answered this row (a QuestionCard or a Reply) and it hasn't asked again. */
+	answered?: boolean;
 	connected: readonly Cli[];
 	models?: ProjectStateView["models"];
 	/** The plan whose Build is starting, if any. */
@@ -24,9 +28,14 @@ export interface WorkRowProps {
 	buildCap?: string;
 	/** Refused answers, by question id. */
 	questionErrors?: Readonly<Record<string, string>>;
-	onOpenThread(thread: string): void;
-	onOpenReview(buildId: string): void;
-	onOpenPlan(planId: string): void;
+	/** M10b: opens the row's worker in the WorkerModal, on Chat unless a tab is given. */
+	onOpen(item: WorkItem, tab?: WorkerTab): void;
+	/** M10b: the user's reply to the row's worker; resolves to the refusal in words, or nothing once sent. */
+	onReply(item: WorkItem, text: string): Promise<string | undefined>;
+	/** M10b: a waiting revision's Approve revision…: main asks in its native confirmation. */
+	onApproveRevision(buildId: string, planId: string): void | Promise<unknown>;
+	/** M10b: dismisses the Build's plan change. */
+	onDismiss(buildId: string): void | Promise<unknown>;
 	/** A planner's question, answered here: its own answer, through the window's session:answer. */
 	onAnswer(session: string, questionId: string, answers: Record<string, string>): void;
 	onApprove(planId: string, choice: BuildChoice): void;
@@ -44,41 +53,131 @@ export function workStateWords(item: WorkItem): string {
 	}
 }
 
-const button = (label: string, onClick: () => void) => <button type="button" className="button button-small" onClick={onClick}>{label}</button>;
+const encoder = new TextEncoder();
+
+interface ReplyBoxProps {
+	/** "Planner" or "Build". */
+	kind: "Planner" | "Build";
+	title: string;
+	onSend(text: string): Promise<string | undefined>;
+	onClose(): void;
+}
+
+/**
+ * M10b: the Reply box, inside the row under its line. The text stays on failure with the reason under it; on
+ * success the box closes. Esc is Cancel.
+ */
+export function ReplyBox({ kind, title, onSend, onClose }: ReplyBoxProps) {
+	const id = useId();
+	const field = useRef<HTMLTextAreaElement>(null);
+	const [text, setText] = useState("");
+	const [sending, setSending] = useState(false);
+	const [error, setError] = useState<string>();
+	useEffect(() => field.current?.focus(), []);
+	const tooLong = encoder.encode(text).length > MAX_MESSAGE_BYTES;
+	const canSend = !sending && text.trim() !== "" && !tooLong;
+	const send = async () => {
+		if (!canSend) return;
+		setSending(true);
+		setError(undefined);
+		const refused = await onSend(text);
+		setSending(false);
+		if (refused === undefined) onClose();
+		else setError(refused);
+	};
+	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+		if (event.key !== "Escape" || sending) return;
+		event.preventDefault();
+		event.stopPropagation();
+		onClose();
+	};
+	const problem = tooLong ? "This reply is too long." : error;
+	return (
+		<div className="work-reply" onKeyDown={onKeyDown}>
+			<label className="work-reply-label" htmlFor={id}>{`Reply to ${kind} · ${title}`}</label>
+			<textarea ref={field} id={id} className="work-reply-field" rows={3} value={text} disabled={sending}
+				aria-invalid={problem ? true : undefined} aria-describedby={problem ? `${id}-error` : undefined}
+				onChange={(event) => setText(event.target.value)} />
+			{problem && <p id={`${id}-error`} className="error" role="alert">{problem}</p>}
+			<div className="work-reply-actions">
+				<button type="button" className="button button-small" disabled={!canSend} aria-busy={sending || undefined} onClick={() => void send()}>
+					{sending ? "Sending…" : kind === "Planner" ? "Send to planner" : "Send to Build"}
+				</button>
+				<button type="button" className="button button-small" disabled={sending} onClick={onClose}>Cancel</button>
+			</div>
+		</div>
+	);
+}
+
+const button = (label: string, onClick: () => void, disabled = false) => (
+	<button type="button" className="button button-small" disabled={disabled} onClick={onClick}>{label}</button>
+);
 
 export function WorkRow(props: WorkRowProps) {
 	const { item } = props;
-	const words = workStateWords(item);
+	const [replying, setReplying] = useState(false);
+	const [changing, setChanging] = useState(false);
+	const replyButton = useRef<HTMLButtonElement>(null);
+	const answered = props.answered === true && item.kind !== "approve";
+	const needs = needsYou(item) && !answered;
+	const words = answered ? "answered" : workStateWords(item);
+	const kind = item.kind === "build" ? "Build" : "Planner";
+	const title = item.kind === "planner" ? item.label : item.title;
+	const closeReply = () => {
+		setReplying(false);
+		requestAnimationFrame(() => replyButton.current?.focus());
+	};
+	// The plan-change buttons wait for the one that's sending.
+	const change = (run: () => void | Promise<unknown>) => () => {
+		const result = run();
+		if (!(result instanceof Promise)) return;
+		setChanging(true);
+		void result.finally(() => setChanging(false));
+	};
+	const reply = canReply(item) && (
+		<button ref={replyButton} type="button" className="button button-small" aria-expanded={replying} onClick={() => setReplying(true)}>Reply</button>
+	);
+	const replyBox = replying && <ReplyBox kind={kind} title={title} onSend={(text) => props.onReply(item, text)} onClose={closeReply} />;
+	const state = <span className="work-state" data-answered={answered || undefined}>{words}</span>;
+
 	switch (item.kind) {
 		case "build":
 			return (
 				<div className="chat-row">
-					<div className="work-card" data-mode="build" role="group" aria-label={`Build: ${item.title}, ${words}`}>
+					<div className="work-card" data-mode="build" data-needs={needs || undefined} role="group" aria-label={`Build: ${item.title}, ${words}`}>
 						<div className="work-line">
 							<span className="mode-word">Build</span>
 							<span className="work-title">{item.title}</span>
-							<span className="work-state">{words}</span>
+							{state}
 							<span className="work-actions">
-								{button("Open thread", () => props.onOpenThread(item.thread))}
-								{item.state === "ready to review" && button("Open review", () => props.onOpenReview(item.build))}
-								{item.revision !== undefined && button("Open plan", () => props.onOpenPlan(item.revision!))}
+								{button("Open", () => props.onOpen(item))}
+								{item.state === "ready to review" && button("Open review", () => props.onOpen(item, "review"))}
+								{item.revision !== undefined && button("Approve revision…", change(() => props.onApproveRevision(item.build, item.revision!)), changing)}
+								{item.revision !== undefined && button("Show changes", () => props.onOpen(item, "tasks"))}
+								{item.state === "plan change" && button("Dismiss", change(() => props.onDismiss(item.build)), changing)}
+								{reply}
 							</span>
 						</div>
+						{replyBox}
 					</div>
 				</div>
 			);
 		case "planner": {
 			const session = item.session;
-			// A planner still starting has no thread yet; a closed one only if it was saved.
-			const open = session !== null && (item.state !== "closed" || item.saved);
 			return (
 				<div className="chat-row">
-					<div className="work-card" data-mode="plan" role="group" aria-label={`Planner: ${item.label}, ${words}`}>
+					<div className="work-card" data-mode="plan" data-needs={needs || undefined} role="group" aria-label={`Planner: ${item.label}, ${words}`}>
 						<div className="work-line">
-							<span className="mode-word">Plan</span>
+							<span className="mode-word">Planner</span>
 							<span className="work-title">{item.label}</span>
-							<span className="work-state">{words}</span>
-							{open && <span className="work-actions">{button("Open thread", () => props.onOpenThread(session))}</span>}
+							{state}
+							{(canOpen(item) || reply) && (
+								<span className="work-actions">
+									{canOpen(item) && button("Open", () => props.onOpen(item))}
+									{/* An asking row's Reply sits under its questions. */}
+									{item.state !== "asking" && reply}
+								</span>
+							)}
 						</div>
 						{item.state === "asking" && session !== null && (
 							<div className="work-body">
@@ -87,9 +186,11 @@ export function WorkRow(props: WorkRowProps) {
 									<QuestionCard key={q.id} id={q.id} questions={q.questions} answers={q.answers} error={props.questionErrors?.[q.id]}
 										onAnswer={(id, answers) => props.onAnswer(session, id, answers)} />
 								))}
+								{reply}
 							</div>
 						)}
 						{item.state === "replied" && item.preview !== undefined && <p className="work-preview">{item.preview}</p>}
+						{replyBox}
 					</div>
 				</div>
 			);
@@ -97,12 +198,15 @@ export function WorkRow(props: WorkRowProps) {
 		case "approve":
 			return (
 				<div className="chat-row">
-					<div className="work-card" data-mode="build" role="group" aria-label={`Build requested: ${item.title}`}>
+					<div className="work-card" data-mode="build" data-needs={needs || undefined} role="group" aria-label={`Build requested: ${item.title}`}>
 						<div className="work-line">
 							<span className="work-label">Build requested</span>
 							<span className="work-title">{item.title}</span>
-							<span className="work-state">{words}</span>
-							<span className="work-actions">{button("Read plan", () => props.onOpenPlan(item.plan))}</span>
+							{state}
+							<span className="work-actions">
+								{button("Read the plan", () => props.onOpen(item, "plan"))}
+								{button("Open", () => props.onOpen(item))}
+							</span>
 						</div>
 						<div className="work-body">
 							<ApproveBuild plan={item.record} agent={item.request.cli} models={props.models} connected={props.connected} approving={props.approving}

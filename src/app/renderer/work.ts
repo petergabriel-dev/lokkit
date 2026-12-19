@@ -45,6 +45,29 @@ export type WorkItem =
 		attention: string;
 	};
 
+/** M10b: the WorkerModal's tabs: a planner's Chat, Plan and Notes; a Build's Chat, Plan & tasks and Review. */
+export type WorkerTab = "chat" | "plan" | "notes" | "tasks" | "review";
+
+/**
+ * M10b: a row's worker can be opened: a Build always (merged and discarded read-only), a planner once it has a
+ * thread, and a closed one only if it was saved. A Build request opens its planner.
+ */
+export function canOpen(item: WorkItem): boolean {
+	if (item.kind !== "planner") return true;
+	return item.session !== null && (item.state !== "closed" || item.saved);
+}
+
+/**
+ * M10b: Reply shows on every row whose worker hasn't ended: not a merged or discarded Build, not a planner still
+ * starting, and an ended or closed planner only when it was saved (Reply resumes it). Not a Build request.
+ */
+export function canReply(item: WorkItem): boolean {
+	if (item.kind === "approve") return false;
+	if (item.kind === "build") return item.state !== "merged" && item.state !== "discarded";
+	if (item.session === null) return false;
+	return item.state === "ended" || item.state === "closed" ? item.saved : true;
+}
+
 /** A work row's place in Home's transcript: after `at` of its rows (hidden ones counted). */
 export interface PlacedWork {
 	item: WorkItem;

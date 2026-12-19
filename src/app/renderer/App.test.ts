@@ -707,9 +707,10 @@ test("M9b T8: Home's rows: answers reach the planner's own session, approve from
 	assert.ok(app.includes("approveError={item.kind === \"approve\" && approveError?.plan === item.plan ? approveError.text : undefined}"), "a refusal shows under its own card");
 	// Open thread selects the thread's row, live or past; Open review also loads the review; Open plan and Read plan open the Plans pane.
 	assert.ok(app.includes("const openThread = (thread: string) => setActiveKey(current.current.sessions.find((s) => s.id === thread)?.key ?? thread);"));
-	const review = app.slice(app.indexOf("const openReview = (buildId: string) => {"), app.indexOf("// Drawn once per change"));
+	const review = app.slice(app.indexOf("const openReview = (buildId: string) => {"), app.indexOf("// M10b (interim"));
 	assert.ok(review.includes("openThread(build.thread);") && review.includes("void loadReview(build.id);"), review);
-	assert.ok(app.includes("onOpenThread={openThread} onOpenReview={openReview} onOpenPlan={readRevision}"));
+	// M10b T7: Open and Reply (interim routes until T11's modal); the review slice ends before them.
+	assert.ok(app.includes("onOpen={openWork} onReply={replyTo}"));
 	// The render callback changes only with what a row shows, so a Home delta re-renders none.
 	assert.ok(app.includes("), [connected, state.models, state.buildCap, approving, approveError, questionErrors]);"));
 	// Hooks before the window's early return.

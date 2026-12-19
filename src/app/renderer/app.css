@@ -1681,6 +1681,64 @@ body {
 	color: var(--color-text-muted);
 }
 
+/* M10b: a row that needs the user: a warning border, and its state word in the warning colours (also in words). */
+.work-card[data-needs] {
+	border-color: var(--color-warning-text);
+}
+
+.work-card[data-needs] .work-state {
+	padding: 0 var(--space-1);
+	color: var(--color-warning-text);
+	background: var(--color-warning-bg);
+	border-radius: var(--radius-2);
+}
+
+/* M10b: an answered row's state, muted; its border is the plain one. */
+.work-state[data-answered] {
+	color: var(--color-text-muted);
+}
+
+/* M10b: the Reply box, full row width under the line. */
+.work-reply {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+	margin-top: var(--space-2);
+}
+
+.work-reply-label {
+	font-size: var(--text-xs);
+	color: var(--color-text-muted);
+}
+
+.work-reply-field {
+	width: 100%;
+	min-height: calc(var(--size-row) * 2);
+	padding: var(--space-1) var(--space-2);
+	font: inherit;
+	font-size: var(--text-sm);
+	color: var(--color-text);
+	background: var(--color-bg);
+	border: 1px solid var(--color-control-border);
+	border-radius: var(--radius-1);
+	resize: vertical;
+}
+
+.work-reply-field:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: 1px;
+}
+
+.work-reply .error {
+	margin: 0;
+	color: var(--color-danger-text);
+}
+
+.work-reply-actions {
+	display: flex;
+	gap: var(--space-2);
+}
+
 .work-preview {
 	margin: var(--space-2) 0 0;
 	font-size: var(--text-sm);

@@ -10,7 +10,7 @@ import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
 import { checkoutWait, CLI_LABELS, conversationName, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList, type ThreadRow } from "./ThreadList.tsx";
-import { gatherWork, NO_WORK, placeWork, returnAction, workAnnouncement, workItems, type WorkItem, type WorkPlacement } from "./work.ts";
+import { gatherWork, NO_WORK, placeWork, returnAction, workAnnouncement, workItems, type WorkerTab, type WorkItem, type WorkPlacement } from "./work.ts";
 import { WorkRow } from "./Work.tsx";
 import { threadRows } from "./rows.ts";
 
@@ -884,12 +884,38 @@ export function App() {
 		// A fresh open, as the Build panel's Review: no refusal to keep.
 		void loadReview(build.id);
 	};
+	// M10b (interim until the WorkerModal is wired): Open goes where M9b's buttons went.
+	const openWork = (item: WorkItem, tab?: WorkerTab) => {
+		if (item.kind === "build") {
+			if (tab === "review") openReview(item.build);
+			else if (tab === "tasks" && item.revision) readRevision(item.revision);
+			else openThread(item.thread);
+		} else if (item.kind === "planner") {
+			if (item.session) openThread(item.session);
+		} else if (tab === "plan") readRevision(item.plan);
+		else openThread(item.record.thread);
+	};
+	// M10b: a Reply to a running worker goes to its own session; the conversation's agent gets nothing.
+	const replyTo = async (item: WorkItem, text: string): Promise<string | undefined> => {
+		const id = item.kind === "planner" ? item.session : item.kind === "build" ? item.thread : null;
+		const running = id !== null && current.current.sessions.some((s) => s.id === id && isRunning(s.status));
+		if (!running) return "Lokkit couldn't send your reply: the worker isn't running.";
+		return (await window.lokkit.send(id, text)) ? undefined : "Lokkit couldn't send your reply: the session isn't running.";
+	};
 	// Drawn once per change of what a row shows; its handlers read the latest state through refs and setters.
 	const renderWork = useCallback((item: WorkItem) => (
 		<WorkRow item={item} connected={connected} models={state.models} approving={approving} buildCap={state.buildCap}
 			approveError={item.kind === "approve" && approveError?.plan === item.plan ? approveError.text : undefined}
 			questionErrors={item.kind === "planner" && item.session ? questionErrors[item.session] : undefined}
-			onOpenThread={openThread} onOpenReview={openReview} onOpenPlan={readRevision}
+			onOpen={openWork} onReply={replyTo}
+			onApproveRevision={(buildId, planId) => {
+				const build = current.current.state.builds.find((b) => b.id === buildId);
+				return build ? approveRevision(build, planId) : undefined;
+			}}
+			onDismiss={(buildId) => {
+				const build = current.current.state.builds.find((b) => b.id === buildId);
+				return build ? dismissPlanChange(build) : undefined;
+			}}
 			onAnswer={(session, questionId, answers) => void answer(session, questionId, answers)}
 			onApprove={(planId, choice) => void approveBuild(planId, choice, false)} />
 	), [connected, state.models, state.buildCap, approving, approveError, questionErrors]);
