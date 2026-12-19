@@ -55,7 +55,6 @@ const NOTE_HEADINGS: Record<NoteRecord["type"], string> = {
 	requirement: "Requirements", decision: "Decisions", constraint: "Constraints", question: "Questions",
 	preference: "Preferences", implementation: "Implementation", lesson: "Lessons",
 };
-const BACK = "\u0000back";
 const CHANGE: Record<SectionDiff["change"], string> = { same: "same", changed: "changed", added: "added", removed: "removed" };
 
 /** A plan's Build: the one that's running or merged; a discarded Build left its plan a draft. */

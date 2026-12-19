@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, Mode, ModelOption, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
+import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, ModelOption, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, settleProposals, withHistory, type ChatState } from "./chat.ts";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
-import { homeAlive, isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
+import { isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
 import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type PlansChoice } from "./PlansPane.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
 import { checkoutWait, CLI_LABELS, conversationName, planThreadName, threadLabel } from "./labels.ts";
-import { focusThreads, ThreadList, type ThreadRow } from "./ThreadList.tsx";
+import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import {
 	gatherWork, needsCount, NO_WORK, othersNeedingYou, placeWork, pruneAnswered, returnAction, workAnnouncement, workByConversation, workItems,
 	isAnswered as isAnsweredIn, type Answered, type WorkerTab, type WorkItem, type WorkPlacement,
@@ -18,9 +18,8 @@ import { WorkRow, workStateWords } from "./Work.tsx";
 import { BuildActions, buildEndedLine, BuildTasksTab, latestPlan, PlannerNotes, PlannerPlan, SavedLog, WorkerModal, workerTab, type WaitingItem } from "./WorkerModal.tsx";
 import { threadRows } from "./rows.ts";
 
-/** A Build's review in this window: open in place of its chat, with what was last loaded. */
+/** A Build's review in this window, for its WorkerModal's Review tab: what was last loaded. */
 interface ReviewState {
-	open: boolean;
 	loading: boolean;
 	review?: ReviewData;
 	error?: string;
@@ -158,7 +157,6 @@ export function App() {
 	const busyBuilds = useRef(new Set<string>());
 	// Plan changes: each proposal delivered once, by Build and time; the plan Read revision opens; docs setup.
 	const deliveries = useRef(new Set<string>());
-	const [showPlan, setShowPlan] = useState<{ plan: string; at: number }>();
 	const [docs, setDocs] = useState<{ busy: boolean; error?: string; notice?: string }>({ busy: false });
 	// Events for a session the page has dropped are discarded, not kept forever (review F10). Events
 	// for one it hasn't added yet are kept: a session's first events come before its start resolves.
@@ -477,7 +475,7 @@ export function App() {
 	}
 
 	const patchReview = (buildId: string, change: Partial<ReviewState>) =>
-		setReviews((all) => ({ ...all, [buildId]: { ...(all[buildId] ?? { open: false, loading: false }), ...change } }));
+		setReviews((all) => ({ ...all, [buildId]: { ...(all[buildId] ?? { loading: false }), ...change } }));
 
 	// Approve only sends the request: the main process shows what will start and asks the user there.
 	// From Home's card (M9b) the new Build isn't selected: Home stays, and the Build's row appears there.
@@ -502,7 +500,7 @@ export function App() {
 
 	/** Loads the review. `refused` is a refused merge's message, which stays shown over the reload. */
 	async function loadReview(buildId: string, refused?: string) {
-		patchReview(buildId, { open: true, loading: true, error: refused });
+		patchReview(buildId, { loading: true, error: refused });
 		const result = await window.lokkit.reviewBuild(buildId);
 		patchReview(buildId, result.ok ? { loading: false, review: result.review, error: refused } : { loading: false, error: result.error });
 	}
@@ -552,7 +550,9 @@ export function App() {
 				return patchReview(build.id, { busy: undefined, error: `Your request is saved, but the Build's session didn't get it: ${result.session.error}` });
 			}
 			if (!held) addSession(result.session.session, false, true);
-			patchReview(build.id, { busy: undefined, open: false });
+			patchReview(build.id, { busy: undefined });
+			// M10b: the request went to the Build's agent; its Chat shows it working on it.
+			setModal((open) => (open?.worker.kind === "build" && open.worker.build === build.id ? { ...open, tab: "chat" } : open));
 		} finally {
 			busyBuilds.current.delete(build.id);
 		}
@@ -650,12 +650,6 @@ export function App() {
 		} finally {
 			busyBuilds.current.delete(build.id);
 		}
-	}
-
-	// Read revision: the Plans pane opens on the planner's revision.
-	function readRevision(planId: string) {
-		setPlansOpen(true);
-		setShowPlan({ plan: planId, at: Date.now() });
 	}
 
 	// Set up docs… and File → Set Up Engineering Docs…: main lists the files in its confirmation.
@@ -1027,13 +1021,8 @@ export function App() {
 	const rows = threadRows(sessions, state, started.current, needs);
 	const activeRow = rows.find((row) => row.id === activeKey);
 	const past = activeRow && !activeRow.live ? activeRow : undefined;
-	// The selected thread's saved id: a session's id, or a past thread's.
-	const activeThreadId = past?.id ?? sessions.find((s) => s.key === activeKey)?.id ?? undefined;
-	// The selected thread's Build, and its review when that's open in place of the terminal.
+	// A session's Build: a Build's own panel, in the WorkerModal.
 	const buildOf = (thread: string | null | undefined) => (thread ? state.builds.find((b) => b.thread === thread) : undefined);
-	const activeBuild = buildOf(activeThreadId);
-	const review = activeBuild && reviews[activeBuild.id]?.open ? reviews[activeBuild.id] : undefined;
-	const closeReview = (buildId: string) => patchReview(buildId, { open: false });
 	// A Build panel's plan-change buttons; each resolves with the refusal its line shows.
 	const planActions = (build: BuildView) => ({
 		// M10b: in the WorkerModal, the revision is on Plan & tasks.
@@ -1151,7 +1140,7 @@ export function App() {
 				onApproveRevision={(_id, planId) => void working(build.id, "approve", () => approveRevision(build, planId))}
 				onDismiss={() => void working(build.id, "dismiss", () => dismissPlanChange(build))} />
 		) : tab === "review" ? (
-			<BuildReview key={build.id} inModal build={build} title={title} review={r?.review} loading={r?.loading ?? true} error={r?.error} notice={r?.notice} busy={r?.busy}
+			<BuildReview key={build.id} build={build} title={title} review={r?.review} loading={r?.loading ?? true} error={r?.error} notice={r?.notice} busy={r?.busy}
 				onRefresh={() => void loadReview(build.id)} onMerge={(head) => void mergeBuild(build.id, head)} onRequestChanges={(note) => void requestChanges(build, note)}
 				waiting={checkoutWait(state.checkout, { build: build.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} />
 		) : running ? panelFor(session, true) : <SavedLog events={logs[build.thread]} ended={buildEndedLine(build.status)} />;
@@ -1187,23 +1176,14 @@ export function App() {
 							{...otherAgent(start.signIn)} onSwitchAgent={switchStartAgent} /> } : {})} />
 				)}
 				<p className="visually-hidden" role="status">{said}</p>
-				{activeBuild && review && (
-					<BuildReview key={activeBuild.id} build={activeBuild} title={state.plans.find((p) => p.id === activeBuild.plan)?.title ?? "Build"}
-						review={review.review} loading={review.loading} error={review.error} notice={review.notice} busy={review.busy}
-						onBack={() => closeReview(activeBuild.id)} onRefresh={() => void loadReview(activeBuild.id)}
-						onMerge={(head) => void mergeBuild(activeBuild.id, head)} onRequestChanges={(note) => void requestChanges(activeBuild, note)}
-						waiting={checkoutWait(state.checkout, { build: activeBuild.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(activeBuild.id)} />
-				)}
-				{past && !review && (
-					<PastThreadPanel key={past.id} thread={past} label={past.mode === "home" ? conversationName(past) : threadLabel(past)} busy={resuming[past.id]?.busy ?? false}
-						log={pastLog} {...(homeWork && past.mode === "home" ? { work: homeWork } : {})}
+				{/* M10b: the centre shows conversations only, live or ended; a worker's panel is the WorkerModal's Chat tab. */}
+				{past && (
+					<PastThreadPanel key={past.id} thread={past} label={conversationName(past)} busy={resuming[past.id]?.busy ?? false}
+						log={pastLog} {...(homeWork ? { work: homeWork } : {})}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
-						error={resuming[past.id]?.error} onResume={(id) => void resumeThread(id)}
-						build={activeBuild} onReview={(id) => void loadReview(id)} onDiscard={() => activeBuild && void discardBuild(activeBuild)}
-						{...(activeBuild ? planActions(activeBuild) : {})} />
+						error={resuming[past.id]?.error} onResume={(id) => void resumeThread(id)} />
 				)}
-				{/* M10b: the centre shows conversations only; a worker's panel is the WorkerModal's Chat tab. */}
-				{sessions.filter((session) => session.mode === "home").map((session) => panelFor(session, session.key === activeKey && !review))}
+				{sessions.filter((session) => session.mode === "home").map((session) => panelFor(session, session.key === activeKey))}
 			</div>
 			<WorkerModal open={workerModal !== undefined} kind={workerModal?.kind ?? "planner"} state={workerModal?.state ?? ""} title={workerModal?.title ?? ""}
 				{...(workerModal?.conversation !== undefined ? { conversation: workerModal.conversation } : {})} tab={modal?.tab ?? "chat"} others={others}
@@ -1216,7 +1196,7 @@ export function App() {
 			<McpServersDialog open={mcp.open} servers={mcp.servers} allowed={mcp.allowed} error={mcp.error} onSave={saveMcpAllowlist} onClose={() => setMcp({ open: false, allowed: [] })} />
 			{plansOpen && (
 				// M10b: the read-only library. A plan opens its planner's Plan tab; "Open its Build" opens the Build; no Approve here.
-				<PlansPane state={state} show={showPlan} overlay={plansOverlay} onClose={() => setPlansOpen(false)}
+				<PlansPane state={state} overlay={plansOverlay} onClose={() => setPlansOpen(false)}
 					onOpenPlan={(planId) => {
 						const plan = state.plans.find((p) => p.id === planId);
 						if (plan) openWorker({ kind: "planner", thread: plan.thread, plan: plan.id }, "plan");

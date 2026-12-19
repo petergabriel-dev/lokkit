@@ -145,7 +145,7 @@ test("M10b T10: Review in the modal: a section with the intro line, Merge only w
 	const { BuildReview } = await import("./BuildReview.tsx");
 	const view = { id: "b1", status: "active" as const, baseBranch: "main", branch: "lokkit/b1", ready: true };
 	const review = { head: "a".repeat(40), title: "Plan", baseBranch: "main", branch: "lokkit/b1", baseMoved: false, commits: [], uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] }, merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } } as never;
-	const props = { build: view, title: "Plan", review, loading: false, onRefresh: noop, onMerge: noop, onRequestChanges: noop, inModal: true };
+	const props = { build: view, title: "Plan", review, loading: false, onRefresh: noop, onMerge: noop, onRequestChanges: noop };
 	const html = render(BuildReview, props);
 	assert.match(html, /^<section class="review review-modal" data-mode="build" aria-label="Review: Plan"><p class="review-intro">Task by task, oldest first\. Merging takes the reviewed commits into main\.<\/p>/);
 	assert.deepEqual(buttons(html), ["Request changes", "Merge", "Refresh"]);

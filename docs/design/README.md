@@ -16,7 +16,7 @@
 - **Type:**
   - Chrome: `--font-ui` (the macOS system font). `--text-xs` (12 px) semibold for mode chips and meta (counts, dates, status), `--text-sm` (13 px) for body, `--text-md` (15 px) semibold for titles (plan, review, dialog), and `--text-lg` (20 px) semibold for the empty-state title.
   - Code, tool lines and tool output: `--font-mono` (SF Mono). It set the terminal at 13 px until M7.
-- **Colour:** cool slate neutrals that follow the OS light or dark theme, plus one colour per worker (M10b, 2026-12-19): violet for planners (`--color-mode-plan`) and green for Builds (`--color-mode-build`). Conversations carry no colour. Home's teal, Discuss's blue and Code's orange go: their tokens are retired in M10b's cleanup task. Anything that needs the user uses `--color-warning-bg` and `--color-warning-text`, always with words. Each worker colour also has a tint (`--color-mode-<mode>-tint`) for its chip and the header band. Mode is always also shown in words.
+- **Colour:** cool slate neutrals that follow the OS light or dark theme, plus one colour per worker (M10b, 2026-12-19): violet for planners (`--color-mode-plan`) and green for Builds (`--color-mode-build`). Conversations carry no colour. Home's teal, Discuss's blue and Code's orange went with their tokens and their unused primitives (`--blue-50`, `--blue-900`, `--orange-*`, `--teal-*`) in M10b's cleanup (2026-12-20); a conversation's header band is `--color-surface` and its turns' rule `--color-border`. Anything that needs the user uses `--color-warning-bg` and `--color-warning-text`, always with words. Each worker colour also has a tint (`--color-mode-<mode>-tint`) for its chip and the header band. Mode is always also shown in words.
 - **Lines and chips:**
   - 1 px `--color-border` between columns.
   - The centre header is a band filled with the active mode's tint, with a bottom border and no left rule.
@@ -63,39 +63,24 @@ The centre column's chat view, from M7 (2026-12-14). It replaces the terminal an
 
 ## Contrast
 
-WCAG 2.2 AA: 4.5:1 for text and the mode colours; 3:1 for the focus ring and control borders. `tokens.test.ts` computes every pair below from the base tokens with the WCAG relative-luminance formula and fails if one drops under its minimum; this table is copied from its output (2026-12-12; the `--color-code-bg` rows added and the terminal's rows removed 2026-12-14; the Code mode rows added 2026-12-15; the Home mode rows added 2026-12-16).
+WCAG 2.2 AA: 4.5:1 for text and the mode colours; 3:1 for the focus ring and control borders. `tokens.test.ts` computes every pair below from the base tokens with the WCAG relative-luminance formula and fails if one drops under its minimum; this table is copied from its output (2026-12-12; the `--color-code-bg` rows added and the terminal's rows removed 2026-12-14; the Code mode rows added 2026-12-15; the Home mode rows added 2026-12-16; the Discuss, Code and Home rows removed with their tokens in M10b, 2026-12-20).
 
 | Pair | Light | Dark |
 |---|---|---|
 | `--color-text` on `--color-bg` | 16.25 | 16.44 |
 | `--color-text` on `--color-surface` | 17.75 | 15.07 |
-| `--color-text` on `--color-mode-discuss-tint` | 15.21 | 13.51 |
 | `--color-text` on `--color-mode-plan-tint` | 15.01 | 13.71 |
 | `--color-text` on `--color-mode-build-tint` | 15.54 | 12.65 |
-| `--color-text` on `--color-mode-code-tint` | 15.50 | 13.30 |
-| `--color-text` on `--color-mode-home-tint` | 15.39 | 12.75 |
 | `--color-text-muted` on `--color-bg` | 5.68 | 7.56 |
 | `--color-text-muted` on `--color-surface` | 6.20 | 6.94 |
-| `--color-text-muted` on `--color-mode-discuss-tint` | 5.32 | 6.21 |
 | `--color-text-muted` on `--color-mode-plan-tint` | 5.25 | 6.31 |
 | `--color-text-muted` on `--color-mode-build-tint` | 5.43 | 5.82 |
-| `--color-text-muted` on `--color-mode-code-tint` | 5.42 | 6.12 |
-| `--color-text-muted` on `--color-mode-home-tint` | 5.38 | 5.87 |
-| `--color-mode-discuss` on `--color-bg` | 5.33 | 7.55 |
-| `--color-mode-discuss` on `--color-surface` | 5.82 | 6.92 |
-| `--color-mode-discuss` on `--color-mode-discuss-tint` | 4.99 | 6.20 |
 | `--color-mode-plan` on `--color-bg` | 5.85 | 7.65 |
 | `--color-mode-plan` on `--color-surface` | 6.39 | 7.02 |
 | `--color-mode-plan` on `--color-mode-plan-tint` | 5.41 | 6.38 |
 | `--color-mode-build` on `--color-bg` | 5.64 | 9.56 |
 | `--color-mode-build` on `--color-surface` | 6.16 | 8.77 |
 | `--color-mode-build` on `--color-mode-build-tint` | 5.39 | 7.36 |
-| `--color-mode-code` on `--color-bg` | 5.38 | 9.00 |
-| `--color-mode-code` on `--color-surface` | 5.88 | 8.26 |
-| `--color-mode-code` on `--color-mode-code-tint` | 5.14 | 7.28 |
-| `--color-mode-home` on `--color-bg` | 5.74 | 9.64 |
-| `--color-mode-home` on `--color-surface` | 6.27 | 8.84 |
-| `--color-mode-home` on `--color-mode-home-tint` | 5.44 | 7.48 |
 | `--color-danger-text` on `--color-bg` | 5.33 | 7.28 |
 | `--color-danger-text` on `--color-surface` | 5.83 | 6.67 |
 | `--color-warning-text` on `--color-warning-bg` | 7.08 | 9.55 |

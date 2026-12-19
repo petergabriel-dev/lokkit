@@ -15,10 +15,6 @@ interface Props {
 	/** What the last Merge did, announced to screen readers. */
 	notice?: string;
 	busy?: "merge" | "changes";
-	/** M10b: the centre column's way back; the WorkerModal's Review tab has none (its Close and Esc). */
-	onBack?(): void;
-	/** M10b: drawn as the WorkerModal's Review tab: a section with the intro line, no Back to conversation. */
-	inModal?: boolean;
 	onRefresh(): void;
 	/** Sends the request with the commit this review shows. The main process confirms with the user (invariant 10). */
 	onMerge(head: string): void;
@@ -49,7 +45,8 @@ const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 // A Build's commits, task by task, with Merge and Request changes. Commit titles, file names, diffs,
 // the setup command's output and the agent's findings are agent-written: they render only as React
 // text, never as markup or links (invariant 10).
-export function BuildReview({ build, title, review, loading, error, notice, busy, onBack, onRefresh, onMerge, onRequestChanges, waiting, onCancelMerge, inModal = false }: Props) {
+// M10b: the WorkerModal's Review tab; its Close and Esc take the user back (no Back to conversation).
+export function BuildReview({ build, title, review, loading, error, notice, busy, onRefresh, onMerge, onRequestChanges, waiting, onCancelMerge }: Props) {
 	const [note, setNote] = useState("");
 	// Cancel merge takes focus when the wait starts only if Merge had it (the click that started it).
 	const cancel = useRef<HTMLButtonElement>(null);
@@ -66,16 +63,10 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 	const canMerge = active && review !== undefined && !refused && !loading && !busy;
 	const canRequest = active && build.ready && !busy && note.trim().length > 0;
 
-	const Container = inModal ? "section" : "main";
 	return (
-		<Container className={inModal ? "review review-modal" : "panel review"} data-mode="build" aria-label={`Review: ${title}`}>
-			{/* The plan's title alone, so it isn't cut off; how the Build would merge wraps under it (row 54). In the
-			    modal, its header carries the title, and the intro line says what Merge does. */}
-			{inModal ? <p className="review-intro">Task by task, oldest first. Merging takes the reviewed commits into main.</p> : (
-				<div className="panel-header">
-					<span className="panel-title"><span className="panel-what">{title}</span></span>
-				</div>
-			)}
+		<section className="review review-modal" data-mode="build" aria-label={`Review: ${title}`}>
+			{/* The modal's header carries the title; the intro line says what Merge does. How the Build would merge wraps under it (row 54). */}
+			<p className="review-intro">Task by task, oldest first. Merging takes the reviewed commits into main.</p>
 			<p className="review-summary">
 				{review ? reviewSummary(review) : `${build.baseBranch} ← ${build.branch}`}
 			</p>
@@ -162,9 +153,8 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 							<button type="button" className="button button-small" disabled={loading || busy !== undefined} onClick={onRefresh}>Refresh</button>
 						</>
 					)}
-					{!inModal && onBack && <button type="button" className="button button-small" onClick={onBack}>Back to conversation</button>}
 				</div>
 			</div>
-		</Container>
+		</section>
 	);
 }

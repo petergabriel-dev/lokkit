@@ -3,7 +3,7 @@ import type { AgentStatus, BuildView, ChatEvent, ChatRow, Cli, Mode, ModelOption
 import { chatFrom } from "./chat.ts";
 import type { ProposalAction } from "../main/proposals.ts";
 import { Composer, Transcript, type TranscriptWork } from "./Chat.tsx";
-import { buildState, CHECKOUT_LABELS, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
+import { CHECKOUT_LABELS, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
 
 /** A tab's state: the agent's own (idle, working, waiting) while it runs, else Lokkit's. */
 export type SessionStatus = "starting" | "idle" | "working" | "waiting" | "exited" | "switching" | "error";
@@ -494,17 +494,13 @@ export interface PastThread {
 	noteCount: number;
 }
 
-interface PastProps extends PlanChangeActions {
+interface PastProps {
 	thread: PastThread;
-	/** The thread's title or default label. */
+	/** The conversation's name. */
 	label: string;
 	busy: boolean;
 	error?: string;
 	onResume(id: string): void;
-	/** A Build thread's Build: paused while it's active, else merged or discarded. */
-	build?: PanelBuild;
-	onReview?(buildId: string): void;
-	onDiscard?(buildId: string): void;
 	/** M10b: an ended conversation's saved log (thread:log): undefined while it loads, null when Lokkit has none. */
 	log?: readonly ChatEvent[] | null;
 	/** M10b: its workers' live rows, placed in its transcript as in a live conversation. */
@@ -514,10 +510,10 @@ interface PastProps extends PlanChangeActions {
 }
 
 /**
- * M10b: an ended conversation in the centre: its header, its saved transcript read-only with its workers' live rows,
+ * M10b: the centre for an ended conversation (workers open in the WorkerModal): its header, its saved transcript read-only with its workers' live rows,
  * and a bar at the end: "This conversation has ended." with Resume.
  */
-function PastConversation({ thread, label: name, busy, error, onResume, log, work, plansShown, onTogglePlans }: PastProps) {
+export function PastThreadPanel({ thread, label: name, busy, error, onResume, log, work, plansShown, onTogglePlans }: PastProps) {
 	const chat = useMemo(() => (log ? chatFrom(log as ChatEvent[]) : undefined), [log]);
 	return (
 		<main className="panel" data-mode="home" aria-label={name}>
@@ -539,63 +535,6 @@ function PastConversation({ thread, label: name, busy, error, onResume, log, wor
 					<button type="button" className="button button-small" disabled={busy} aria-busy={busy} onClick={() => onResume(thread.id)}>
 						{busy ? "Resuming…" : "Resume"}
 					</button>
-				)}
-				{error && <p className="error" role="alert"><PathText text={error} /></p>}
-			</div>
-		</main>
-	);
-}
-
-/** The centre for a selected thread that isn't running: what it was, and Resume. A paused Build also offers Review and Discard. */
-export function PastThreadPanel(props: PastProps) {
-	if (props.thread.mode === "home") return <PastConversation {...props} />;
-	const { thread, label: name, busy, error, onResume, build, onReview, onDiscard, log: _log, work: _work, plansShown: _shown, onTogglePlans: _toggle, ...planActions } = props;
-	const counts = [thread.planCount && `${thread.planCount} plan${thread.planCount === 1 ? "" : "s"}`, thread.noteCount && `${thread.noteCount} note${thread.noteCount === 1 ? "" : "s"}`]
-		.filter(Boolean).join(" · ");
-	return (
-		<main className="panel" data-mode={thread.mode} aria-label={name}>
-			<div className="panel-header">
-				<span className="panel-what">
-					<span className="panel-who">{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span></span>
-					<span className="panel-limits">{` · ${MODE_LIMITS[thread.mode]}`}</span>
-				</span>
-				<span className="panel-state">
-					{build && <span className="panel-progress">{` · ${build.done}/${build.total}`}</span>}
-					<span className="panel-status" aria-live="polite"> · {busy ? "resuming…" : build ? buildState(build, false) : "ended"}</span>
-				</span>
-			</div>
-			{build && <BuildLines build={build} actions={planActions} />}
-			<div className="past">
-				<p className="past-title">{name}</p>
-				{counts && <p className="muted">{counts}</p>}
-				{build ? (
-					build.status === "active" ? (
-						<>
-							{build.pendingChange && <p className="muted">You asked for changes. Resume the Build so its agent can make them.</p>}
-							<p className="past-actions">
-								{/* A Build resumes even with no conversation to continue: its agent reads where it stands. */}
-								<button type="button" className="button" disabled={busy} aria-busy={busy} onClick={() => onResume(thread.id)}>
-									{busy ? "Resuming…" : "Resume"}
-								</button>
-								{onReview && <button type="button" className="button" disabled={busy} onClick={() => onReview(build.id)}>Review</button>}
-								{onDiscard && <button type="button" className="button" disabled={busy} onClick={() => onDiscard(build.id)}>Discard Build</button>}
-							</p>
-						</>
-					) : (
-						<p className="muted">{build.status === "merged" ? "This Build was merged. Its plans and notes are still here." : "This Build was discarded. Its plans and notes are still here."}</p>
-					)
-				) : thread.resumable ? (
-					<p>
-						<button type="button" className="button" disabled={busy} aria-busy={busy} onClick={() => onResume(thread.id)}>
-							{busy ? "Resuming…" : "Resume"}
-						</button>
-					</p>
-				) : (
-					<p className="muted">
-						{thread.cli === "codex"
-							? "This Codex thread can't be resumed. Its plans and notes are still here."
-							: "This thread can't be resumed. Its plans and notes are still here."}
-					</p>
 				)}
 				{error && <p className="error" role="alert"><PathText text={error} /></p>}
 			</div>

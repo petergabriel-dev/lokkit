@@ -16,7 +16,7 @@ test("a waiting proposal is delivered once, with no click, and its planner's ses
 	assert.ok(app.includes("onRedeliver: () => deliverPlanChange(build, true)"), "Send to planner again is the only retry");
 });
 
-test("the plan-change buttons, Read revision, docs setup and MCP servers reach their actions", () => {
+test("the plan-change buttons, docs setup and MCP servers reach their actions", () => {
 	for (const call of [
 		"window.lokkit.approveRevision(build.id, planId)",
 		"window.lokkit.dismissPlanChange(build.id)",
@@ -25,7 +25,8 @@ test("the plan-change buttons, Read revision, docs setup and MCP servers reach t
 		'case "mcp-servers": return current.current.project ? void openMcpServers() : setError("Open a project first, then choose its MCP servers.");',
 		"window.lokkit.getMcpServers()",
 		"window.lokkit.setMcpAllowlist(names)",
-		"setShowPlan({ plan: planId, at: Date.now() });",
+		// M10b: Read revision opens the Build's WorkerModal on Plan & tasks.
+		'onReadRevision: () => openWorker({ kind: "build", build: build.id }, "tasks"),',
 	]) assert.ok(app.includes(call), call);
 });
 
@@ -55,34 +56,11 @@ function rule(selector: string): string {
 	return match[1]!;
 }
 
-test("every thread row shows its mode in words, titled rows too, outside the part that shortens", () => {
+test("M10b T14: every row is a conversation: no mode word, no worker rows, no Build progress in the list", () => {
 	const list = read("./ThreadList.tsx");
-	assert.ok(list.includes('<span className={thread.title === undefined ? "thread-label thread-cli" : "thread-label"}>{thread.title ?? CLI_LABELS[thread.cli]}</span>'), "the title or CLI name is the label; an untitled row's is marked as the CLI");
-	assert.ok(list.includes('<span className="thread-mode"> · <span className="mode-word">{MODE_LABELS[thread.mode]}</span></span>'), "the mode word sits in its own element");
-	assert.match(rule(".thread-mode,\n.thread-progress"), /flex: none;[\s\S]*white-space: pre;/, "which never shrinks, nor does a Build's progress and state on line 2");
-});
-
-test("M5F1: a Build row's progress and state sit on line 2, before the counts, and only the title is cut", () => {
-	const list = read("./ThreadList.tsx");
-	const line = list.slice(list.indexOf('<span className="thread-line">'), list.indexOf("</span>\n\t\t\t\t\t\t\t\t\t{thread.build ? ("));
-	assert.ok(line.length > 0 && !line.includes("thread-progress"), "line 1 holds no progress");
-	const sub = list.slice(list.indexOf('<span className="thread-sub">'));
-	assert.ok(sub.indexOf('className="thread-progress"') < sub.indexOf('className="thread-counts"'), "line 2: progress, then the counts");
-	assert.ok(sub.includes('<span className="visually-hidden"> · </span>{`${thread.build.done}/${thread.build.total}`}{state}'), "the name's words are as before");
-	assert.ok(sub.includes('<span aria-hidden="true">· </span>{counts}'), "the separator before the counts isn't in the name");
-	assert.match(rule(".thread-sub"), /flex-wrap: wrap;/, "line 2 wraps rather than cutting the state");
-	const label = rule(".thread-label");
-	assert.match(label, /flex: 0 1 auto;/);
-	const min = label.match(/min-width: ([^;]+);/)?.[1];
-	assert.ok(min && min !== "0", "the title keeps a minimum width beside the chip");
-});
-
-test("a thread row gives up width in order: date and state first, then a title, never the CLI name or the mode", () => {
-	// Flex shares a shortfall between shrinkable items by base size, so the order rests on these, not on weights.
-	assert.match(rule(".thread-rest"), /flex: 1 1 0;[\s\S]*width: 0;/, "the date and state count for nothing and take only the width left over");
-	assert.match(rule(".thread-label"), /^\s*flex: 0 1 auto;\s*min-width: 4em;\s*$/, "a title never grows, and shortens only by what the row lacks once the date and state are gone");
-	assert.match(rule(".thread-cli"), /^\s*flex: none;\s*$/, "an untitled row's CLI name never shortens");
-	assert.doesNotMatch(read("./app.css"), /flex-shrink/, "no shrink weights decide the order");
+	assert.doesNotMatch(list, /MODE_LABELS|thread-mode|thread-progress|data-child|thread\.build|thread\.of\b/);
+	assert.ok(list.includes("const label = conversationName(thread);"));
+	assert.match(rule(".thread-label"), /flex: 0 1 auto;/);
 });
 
 test("both panel errors break long paths after a slash, as React text", () => {
@@ -109,9 +87,8 @@ test("MF11: the page itself never scrolls, and the grid's narrowest columns fit 
 test("the panel header shows the CLI and mode in full: only the limits shorten, and the state wraps first", () => {
 	for (const who of [
 		'<span className="panel-who">{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span></span>',
-		'<span className="panel-who">{CLI_LABELS[thread.cli]} · <span className="mode-word">{MODE_LABELS[thread.mode]}</span></span>',
 	]) assert.ok(panel.includes(who), who);
-	assert.equal(panel.split('<span className="panel-limits">').length - 1, 2, "both headers put the limits in their own element");
+	assert.equal(panel.split('<span className="panel-limits">').length - 1, 1, "the header puts the limits in their own element");
 	const what = rule(".panel-header > .panel-what");
 	assert.match(what, /min-width: auto;/, "its narrowest is its content's narrowest");
 	assert.match(what, /overflow: visible;/, "clipping would let it shrink past the mode word");
@@ -398,7 +375,7 @@ test("M9b T6: approveChoice: a new agent resets the model to its default; the cl
 
 test("a refused merge stays shown: the review reloads with the refusal, not over it (M8b live check, F1)", () => {
 	assert.ok(app.includes("async function loadReview(buildId: string, refused?: string) {"));
-	assert.ok(app.includes("patchReview(buildId, { open: true, loading: true, error: refused });"));
+	assert.ok(app.includes("patchReview(buildId, { loading: true, error: refused });"));
 	assert.ok(app.includes("patchReview(buildId, result.ok ? { loading: false, review: result.review, error: refused } : { loading: false, error: result.error });"));
 	assert.ok(app.includes('void loadReview(buildId, [result.error, ...(result.files ?? [])].join("\\n"));'));
 	assert.ok(!app.includes("void loadReview(buildId);"), "no reload that clears a refusal");
@@ -483,7 +460,7 @@ test("M10b T5: the list shows conversations only, live and past together, newest
 	assert.deepEqual(ids([tab("k-a", "conv-a", "home", "idle"), tab("k-new", "conv-new", "home", "working"), tab("k-p", "plan-new", "plan", "idle", { startedBy: "conv-new" })], new Map([["k-new", at(9)]])),
 		["k-new", "conv-b", "k-a"]);
 	const rows = threadRows([], state as never, new Map());
-	assert.ok(rows.every((r) => r.mode === "home" && !r.child));
+	assert.ok(rows.every((r) => r.mode === "home"));
 });
 
 test("M10b T5: each row carries its conversation's needs-you count; a worker asking changes the count, never the order", async () => {
@@ -521,7 +498,7 @@ test("M10b T6: a conversation's row: a count chip only above 0, read last as \"<
 	assert.match(chip, /white-space: nowrap;/);
 	assert.match(chip, /font-weight: 600;/);
 	assert.match(rule(".thread-item"), /border-left: 3px solid transparent;/);
-	for (const selector of [".thread-count", '.thread-item[data-mode="home"] .thread', '.thread-item[data-mode="home"]']) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
+	for (const selector of [".thread-count", '.thread-item[data-mode="home"] .thread', ".thread-item"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
 });
 
 test("M10a T13: a conversation that holds or waits for the checkout says so on its second line; + New conversation sits at the foot and the empty text names the first message", async () => {
@@ -554,8 +531,7 @@ test("M10a T13: a conversation that holds or waits for the checkout says so on i
 	const list = read("./ThreadList.tsx");
 	assert.ok(list.includes('document.querySelector<HTMLElement>(".threads-new")'), "F6 lands on the button when the list is empty");
 	assert.ok(app.includes("onSelect={setActiveKey} onNew={newConversation}"));
-	for (const selector of [".threads-title", ".threads-foot", ".threads-new", ".thread-item[data-child]", ".thread-checkout"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
-	assert.match(rule(".thread-item[data-child]"), /padding-left: var\(--space-3\);/);
+	for (const selector of [".threads-title", ".threads-foot", ".threads-new", ".thread-checkout"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
 	assert.match(rule(".threads-new"), /min-height: var\(--space-6\);/);
 });
 type SessionStatusT = "starting" | "idle" | "working" | "waiting" | "switching" | "exited" | "error";
@@ -643,10 +619,11 @@ test("M9a T9: a planner Home opened joins the list without focus; a past convers
 	assert.ok(app.includes("window.lokkit.onOpened((session) => opened.current(session)),"));
 	assert.ok(app.includes("if (!current.current.sessions.some((s) => s.id === session.id)) addSession(session, false, true);"), "not selected; its first message loads from the log");
 	assert.doesNotMatch(app, /const fresh = current\.current\.sessions\.find/);
-	// Home's panel takes Home's colours, as the other modes; M10b: a conversation's row has none, its selected rule muted.
-	assert.match(rule('.panel[data-mode="home"]'), /--mode-color: var\(--color-mode-home\);\s*--mode-tint: var\(--color-mode-home-tint\);/);
-	assert.match(rule('.thread-item[data-mode="home"]'), /--mode-color: var\(--color-text-muted\);/);
-	assert.match(rule(".chat-mode-home .chat-user"), /border-left-color: var\(--color-mode-home\);/);
+	// M10b: a conversation has no colour: its panel and row are neutral, its turns ruled in the border colour.
+	assert.match(rule(".panel"), /--mode-color: var\(--color-text-muted\);\s*--mode-tint: var\(--color-surface\);/);
+	assert.match(rule(".thread-item"), /--mode-color: var\(--color-text-muted\);/);
+	assert.match(rule(".chat-user"), /border-left: 2px solid var\(--color-border\);/);
+	assert.doesNotMatch(read("./app.css") + read("./tokens.css"), /--color-mode-(discuss|code|home)/);
 });
 
 test("M9a T10: the Defaults dialog: two fieldsets of Agent, Model and Effort with Lokkit's labels; Not set; not signed in; Save until changed; no confirmation", async () => {
@@ -688,7 +665,7 @@ test("M10b T11: a worker never takes the centre: rows open the WorkerModal on th
 	assert.ok(open.includes('openWorker({ kind: "planner", thread: item.record.thread }, tab);'), "a Build request opens its planner (Read the plan: on Plan)");
 	assert.doesNotMatch(open, /setActiveKey/);
 	assert.ok(app.includes('if (session.mode === "home") setActiveKey((active) => (select || active === session.id ? key : active));'), "a new worker session never takes the selection");
-	assert.ok(app.includes('{sessions.filter((session) => session.mode === "home").map((session) => panelFor(session, session.key === activeKey && !review))}'));
+	assert.ok(app.includes('{sessions.filter((session) => session.mode === "home").map((session) => panelFor(session, session.key === activeKey))}'));
 	assert.ok(app.includes('const list = current.current.sessions.filter((s) => s.mode === "home");'), "next and previous cycle conversations only");
 	// The worker's own panel and its review buttons lead into the modal.
 	assert.ok(app.includes('onReview={(id) => openWorker({ kind: "build", build: id }, "review")}'));
@@ -724,7 +701,7 @@ test("M10b T11: counts come from every conversation into the list and the modal'
 	assert.ok(app.includes("void window.lokkit.threadLog(id).then((events) => {"));
 	assert.ok(app.includes("const conversation = host?.id ?? pastConversation;"));
 	assert.ok(app.includes("if (!host && !chat) return;"), "an ended conversation's rows wait for its log");
-	assert.ok(app.includes('log={pastLog} {...(homeWork && past.mode === "home" ? { work: homeWork } : {})}'));
+	assert.ok(app.includes("log={pastLog} {...(homeWork ? { work: homeWork } : {})}"));
 });
 
 test("M10b T11: an ended conversation in the centre: its header, the saved transcript read-only with its rows, and the Resume bar", async () => {
@@ -918,12 +895,12 @@ test("M10a T15: a waiting merge shows its title, who is editing and Cancel merge
 	assert.equal(checkoutWait(checkout, { build: "b-0000000000b2" }), undefined, "another Build's merge doesn't wait");
 	assert.equal(checkoutWait({ waiting: [], merges: [] }, { build: build.id }), undefined);
 	assert.deepEqual(checkoutWait({ holder: { lokkit: "merge" }, waiting: [], merges: [build.id] }, { build: build.id })?.line, "Lokkit is merging another Build. This merge starts when it ends; nothing has changed yet.");
-	const html = render(BuildReview, { build, title: "Plan", review, loading: false, busy: "merge", waiting, onBack: noop, onRefresh: noop, onMerge: noop, onRequestChanges: noop, onCancelMerge: noop });
+	const html = render(BuildReview, { build, title: "Plan", review, loading: false, busy: "merge", waiting, onRefresh: noop, onMerge: noop, onRequestChanges: noop, onCancelMerge: noop });
 	assert.match(html, /<div class="checkout-wait" role="status"><p class="checkout-wait-title">Merge waits for the checkout<\/p><p class="checkout-wait-line">Header work is editing\. This merge starts when the checkout is free; nothing has changed yet\.<\/p><button type="button" class="button button-small">Cancel merge<\/button><\/div><div class="review-buttons">/);
 	assert.match(html, /<button type="button" class="button button-small" disabled="" aria-busy="false">Request changes<\/button><button type="button" class="button button-small" disabled="" aria-busy="false">Merge<\/button>/);
 	assert.doesNotMatch(html, /Merging…/);
 	// Cancel sends checkout:cancel-wait for this Build only; the window never decides the merge may run.
-	assert.ok(app.includes("waiting={checkoutWait(state.checkout, { build: activeBuild.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(activeBuild.id)} />"));
+	assert.ok(app.includes("waiting={checkoutWait(state.checkout, { build: build.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} />"));
 	const preload = read("../preload/preload.ts");
 	assert.ok(preload.includes('cancelMergeWait: (buildId: string): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { build: buildId })'));
 	for (const selector of [".checkout-wait", ".checkout-wait-title", ".checkout-wait-line", ".checkout-wait .button"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
@@ -957,7 +934,7 @@ test("M10a T15: when the wait ends the review shows the merge's own result or re
 	const noop = () => {};
 	const build = { id: "b-0000000000a1", status: "active" as const, baseBranch: "main", branch: "lokkit/b-0000000000a1", ready: true };
 	const review = { head: "a".repeat(40), title: "Plan", baseBranch: "main", branch: "lokkit/b-0000000000a1", baseMoved: false, commits: [], uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] }, merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } } as never;
-	const props = { build, title: "Plan", review, loading: false, onBack: noop, onRefresh: noop, onMerge: noop, onRequestChanges: noop, onCancelMerge: noop };
+	const props = { build, title: "Plan", review, loading: false, onRefresh: noop, onMerge: noop, onRequestChanges: noop, onCancelMerge: noop };
 	// No longer waiting, still merging: "Merging…" as today, and no block.
 	const merging = render(BuildReview, { ...props, busy: "merge" });
 	assert.match(merging, /aria-busy="true">Merging…<\/button>/);

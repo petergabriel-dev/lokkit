@@ -220,11 +220,6 @@ body {
 	min-height: var(--space-6);
 }
 
-/* M10a: a conversation's planners and Builds sit under it, indented. */
-.thread-item[data-child] {
-	padding-left: var(--space-3);
-}
-
 /* M10a: a conversation's checkout words, as the Build rows' words that need the user. */
 .thread-checkout {
 	padding: 0 var(--space-1);
@@ -242,32 +237,12 @@ body {
 	list-style: none;
 }
 
+/* M10b: every row is a conversation, which has no colour; its selected rule is muted. */
 .thread-item {
-	--mode-color: var(--color-mode-discuss);
-	--mode-tint: var(--color-mode-discuss-tint);
+	--mode-color: var(--color-text-muted);
 	display: flex;
 	align-items: center;
 	border-left: 3px solid transparent;
-}
-
-.thread-item[data-mode="plan"] {
-	--mode-color: var(--color-mode-plan);
-	--mode-tint: var(--color-mode-plan-tint);
-}
-
-.thread-item[data-mode="build"] {
-	--mode-color: var(--color-mode-build);
-	--mode-tint: var(--color-mode-build-tint);
-}
-
-.thread-item[data-mode="code"] {
-	--mode-color: var(--color-mode-code);
-	--mode-tint: var(--color-mode-code-tint);
-}
-
-/* M10b: a conversation has no colour; its selected rule is muted. */
-.thread-item[data-mode="home"] {
-	--mode-color: var(--color-text-muted);
 }
 
 /* M10b: a conversation's title and line 2 on the left, its needs-you chip centred on line 1 at the right. */
@@ -327,14 +302,7 @@ body {
 	min-width: 0;
 }
 
-/* The mode word on line 1, and a Build's progress and state on line 2: never cut off, whatever the title's length (M5F1). */
-.thread-mode,
-.thread-progress {
-	flex: none;
-	white-space: pre;
-}
-
-/* A Build row's line 2: its progress and state, then the counts, which wrap to a line of their own rather than cut the state. */
+/* A conversation's line 2: its agent and model, its checkout words or "Ended". */
 .thread-sub {
 	display: flex;
 	flex-wrap: wrap;
@@ -344,7 +312,6 @@ body {
 }
 
 .thread-label,
-.thread-rest,
 .thread-counts {
 	min-width: 0;
 	max-width: 100%;
@@ -353,41 +320,15 @@ body {
 	white-space: nowrap;
 }
 
-/* The order a row gives up width in doesn't rest on shrink weights, which share a cut by base size:
-   - a title keeps its full width and shortens only by what the row lacks, never below 4em beside the chip;
-   - an untitled row's CLI name never shortens;
-   - the date and state take only the width left over (basis 0), so they're gone before a title gives any. */
+/* A title shortens only by what the row lacks, never below 4em beside the needs-you chip. */
 .thread-label {
 	flex: 0 1 auto;
 	min-width: 4em;
 }
 
-/* Safe beside a Build's progress, which never shrinks either: a Build's thread always takes its plan's title (store.ts createBuild). */
-.thread-cli {
-	flex: none;
-}
-
-.thread-rest {
-	flex: 1 1 0;
-	width: 0;
-	white-space: pre;
-}
-
-.thread-status,
-.thread-counts {
-	color: var(--color-text-muted);
-}
-
 .thread-counts {
 	font-size: var(--text-xs);
-}
-
-/* A Build waiting for the user: the words "needs you", in the warning colours. */
-.thread-needs {
-	padding: 0 var(--space-1);
-	color: var(--color-warning-text);
-	background: var(--color-warning-bg);
-	border-radius: var(--radius-2);
+	color: var(--color-text-muted);
 }
 
 /* Exactly 24 px: the WCAG 2.2 minimum target size. */
@@ -932,9 +873,10 @@ body {
 
 /* --- SessionPanel --- */
 
+/* M10b: a conversation has no colour: its header band is the surface and its mode chip muted. */
 .panel {
-	--mode-color: var(--color-mode-discuss);
-	--mode-tint: var(--color-mode-discuss-tint);
+	--mode-color: var(--color-text-muted);
+	--mode-tint: var(--color-surface);
 	display: flex;
 	flex: 1;
 	flex-direction: column;
@@ -949,17 +891,6 @@ body {
 .panel[data-mode="build"] {
 	--mode-color: var(--color-mode-build);
 	--mode-tint: var(--color-mode-build-tint);
-}
-
-/* M8b: Code, the fourth mode, drawn as the other three. */
-.panel[data-mode="code"] {
-	--mode-color: var(--color-mode-code);
-	--mode-tint: var(--color-mode-code-tint);
-}
-
-.panel[data-mode="home"] {
-	--mode-color: var(--color-mode-home);
-	--mode-tint: var(--color-mode-home-tint);
 }
 
 /* A band in the mode's tint. Two groups: what runs (shrinks, with an ellipsis), then its state and buttons,
@@ -1618,7 +1549,7 @@ body {
 	white-space: pre-wrap;
 	overflow-wrap: break-word;
 	max-width: 88ch;
-	border-left: 2px solid var(--color-mode-discuss);
+	border-left: 2px solid var(--color-border);
 }
 
 .chat-row ~ .chat-user {
@@ -1631,14 +1562,6 @@ body {
 
 .chat-mode-build .chat-user {
 	border-left-color: var(--color-mode-build);
-}
-
-.chat-mode-code .chat-user {
-	border-left-color: var(--color-mode-code);
-}
-
-.chat-mode-home .chat-user {
-	border-left-color: var(--color-mode-home);
 }
 
 .chat-prose {

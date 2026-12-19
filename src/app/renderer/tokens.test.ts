@@ -51,7 +51,8 @@ function ratio(tokens: Record<string, string>, fg: string, bg: string): number {
 	return (a! + 0.05) / (b! + 0.05);
 }
 
-const MODES = ["discuss", "plan", "build", "code", "home"] as const;
+// M10b: the two worker colours; Discuss, Code and Home were retired with their tokens.
+const MODES = ["plan", "build"] as const;
 const TINTS = MODES.map((mode) => `--color-mode-${mode}-tint`);
 
 /** Every pair the README's contrast table lists: [foreground, background, minimum]. */

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Cli, Mode } from "../main/policy.ts";
-import { buildState, CHECKOUT_LABELS, CLI_LABELS, conversationName, MODE_LABELS, threadLabel, when, type BuildProgress } from "./labels.ts";
+import { CHECKOUT_LABELS, CLI_LABELS, conversationName } from "./labels.ts";
 import type { SessionStatus } from "./SessionPanel.tsx";
 
 export interface ThreadRow {
@@ -15,11 +15,6 @@ export interface ThreadRow {
 	planCount: number;
 	noteCount: number;
 	resumable: boolean;
-	/** A Build thread's progress and state. The row shows them in words. */
-	build?: BuildProgress;
-	/** M10a: a worker row, under its conversation; `of` is that conversation's name, ending the row's accessible name. */
-	child?: boolean;
-	of?: string;
 	/** M10a: a conversation that holds or waits for the project's checkout. */
 	checkout?: "holds" | "waits";
 	/** M10a: the conversation's model id, on its second line. */
@@ -41,17 +36,9 @@ interface Props {
 }
 
 const SUFFIX: Record<SessionStatus, string> = { starting: "starting…", idle: "", working: "", waiting: "", switching: "", exited: "ended", error: "failed" };
-const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** M10b: the count chip's words: "1 needs you", "<n> need you"; none at 0. */
 export const needsWords = (n: number | undefined): string => (n ? `${n} ${n === 1 ? "needs" : "need"} you` : "");
-
-/** The words after a row's label. A Build row says what it waits for; one with no running session is paused. */
-function statusOf(thread: ThreadRow): string {
-	if (!thread.build) return thread.live ? SUFFIX[thread.live] : "ended";
-	const running = thread.live !== undefined && thread.live !== "exited" && thread.live !== "error";
-	return buildState(thread.build, running) || (thread.live ? SUFFIX[thread.live] : "");
-}
 
 /**
  * M10a: a conversation's second line: its checkout words, else "starting…" or "failed", else "Ended" when it isn't
@@ -79,7 +66,7 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 	const ids = threads.map((t) => t.id);
 	const current = [focusId, activeId].find((id) => id !== undefined && ids.includes(id)) ?? ids[0];
 
-	const labels = threads.map((t) => `${t.id}:${t.title ?? ""}:${t.live ?? ""}:${statusOf(t)}:${t.checkout ?? ""}`).join();
+	const labels = threads.map((t) => `${t.id}:${t.title ?? ""}:${t.live ?? ""}:${conversationLine(t)}`).join();
 	useEffect(() => {
 		list.current?.querySelector(`#thread-${CSS.escape(activeId ?? "")}`)?.scrollIntoView({ block: "nearest" });
 	}, [activeId, labels]);
@@ -116,57 +103,23 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 			<ul className="thread-list" ref={list} onKeyDown={onKeyDown} hidden={threads.length === 0}>
 				{threads.map((thread) => {
 					const selected = thread.id === activeId;
-					const label = thread.mode === "home" ? conversationName(thread) : threadLabel(thread);
-					const suffix = statusOf(thread);
-					const active = thread.build?.status === "active" ? thread.build : undefined;
-					const needsYou = active?.planChange ? undefined : active?.needsUser;
-					// The words that need the user stand out: a plan change waiting, or the agent's question.
-					const flagged = Boolean(active?.planChange || needsYou);
-					const full = suffix ? `${label} · ${suffix}${needsYou ? `: ${needsYou.reason}` : active?.planChange ? `: ${active.planChange.reason}` : ""}` : label;
-					const state = suffix && <span className="thread-status"> · {flagged ? <span className="thread-needs">{suffix}</span> : suffix}</span>;
-					const counts = [thread.planCount && count(thread.planCount, "plan"), thread.noteCount && count(thread.noteCount, "note")].filter(Boolean).join(" · ");
-					const conversation = thread.mode === "home";
-					const line2 = conversation ? conversationLine(thread) : "";
-					const needs = conversation ? needsWords(thread.needs) : "";
+					// M10b: every row is a conversation; its workers are rows in its transcript.
+					const label = conversationName(thread);
+					const line2 = conversationLine(thread);
+					const needs = needsWords(thread.needs);
 					return (
-						<li key={thread.id} className="thread-item" data-mode={thread.mode} data-selected={selected || undefined} data-past={!thread.live || undefined}
-							data-child={thread.child || undefined}>
+						<li key={thread.id} className="thread-item" data-mode={thread.mode} data-selected={selected || undefined} data-past={!thread.live || undefined}>
 							{renaming === thread.id ? (
 								<RenameField initial={thread.title ?? ""} label={label} onDone={(title) => finishRename(thread.id, title)} />
 							) : (
 								<button type="button" id={`thread-${thread.id}`} className="thread" aria-current={selected ? "true" : undefined}
-									aria-keyshortcuts="F2" tabIndex={thread.id === current ? 0 : -1} title={conversation ? [label, line2, needs].filter(Boolean).join(", ") : full}
+									aria-keyshortcuts="F2" tabIndex={thread.id === current ? 0 : -1} title={[label, line2, needs].filter(Boolean).join(", ")}
 									onFocus={() => setFocusId(thread.id)} onClick={() => onSelect(thread.id)}>
-									{conversation ? (
-										// M10b: a conversation: its name on line 1 with its needs-you chip at the right; line 2 its agent and
-										// model, its checkout words or "Ended". Read as "<title>, <line 2>, <n> need(s) you": the chip comes last.
-										<>
-											<span className="thread-line"><span className="thread-label">{label}</span></span>
-											<span className="thread-sub"><span className="visually-hidden">, </span><span className={thread.checkout ? "thread-checkout" : "thread-counts"}>{line2}</span></span>
-											{needs && <span className="thread-count"><span className="visually-hidden">, </span>{needs}</span>}
-										</>
-									) : (<>
-									{/* Line 1 is the title and the chip; a Build's progress and state get line 2, so only the title is ever cut (M5F1).
-									    The text is in the same order as before, so the name is too: the " · " before the progress is for screen readers only. */}
-									<span className="thread-line">
-										{/* Every row shows its mode in words, titled rows too, outside the part that shortens (plan B). */}
-										<span className={thread.title === undefined ? "thread-label thread-cli" : "thread-label"}>{thread.title ?? CLI_LABELS[thread.cli]}</span>
-										<span className="thread-mode"> · <span className="mode-word">{MODE_LABELS[thread.mode]}</span></span>
-										{!thread.build && (
-											<span className="thread-rest">
-												{thread.title === undefined && ` · ${when(thread.lastActiveAt)}`}
-												{state}
-											</span>
-										)}
-									</span>
-									{thread.build ? (
-										<span className="thread-sub">
-											<span className="thread-progress"><span className="visually-hidden"> · </span>{`${thread.build.done}/${thread.build.total}`}{state}</span>
-											{counts && <span className="thread-counts"><span aria-hidden="true">· </span>{counts}</span>}
-										</span>
-									) : counts && <span className="thread-counts">{counts}</span>}
-									{thread.of !== undefined && <span className="visually-hidden">{` of ${thread.of}`}</span>}
-									</>)}
+									{/* M10b: a conversation: its name on line 1 with its needs-you chip at the right; line 2 its agent and
+									    model, its checkout words or "Ended". Read as "<title>, <line 2>, <n> need(s) you": the chip comes last. */}
+									<span className="thread-line"><span className="thread-label">{label}</span></span>
+									<span className="thread-sub"><span className="visually-hidden">, </span><span className={thread.checkout ? "thread-checkout" : "thread-counts"}>{line2}</span></span>
+									{needs && <span className="thread-count"><span className="visually-hidden">, </span>{needs}</span>}
 								</button>
 							)}
 							{thread.live && (
