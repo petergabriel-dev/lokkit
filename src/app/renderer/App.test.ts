@@ -681,7 +681,8 @@ test("M9a T10: the Defaults dialog: two fieldsets of Agent, Model and Effort wit
 test("M9b T8: Home's rows: answers reach the planner's own session, approve from Home keeps Home selected, Open review selects and loads", async () => {
 	// The placement follows the window's own state, with the selected conversation as host (M10a); nothing goes to its agent or log.
 	assert.ok(app.includes("const next = workItems(sessions, chats, state, conversation, items.current[conversation]);"));
-	assert.ok(app.includes("const placement = placeWork(prev.placement, conversation, next, count);"));
+	assert.ok(app.includes("const placement = placeWork(prev.placement, conversation, next, count, busy);"));
+	assert.ok(app.includes('const busy = host?.status === "working";'), "M10b: rows wait for the conversation's turn to end");
 	assert.ok(app.includes("{...(homeWork && session.key === host?.key ? { work: homeWork } : {})}"), "only the selected conversation's transcript");
 	const effect = app.slice(app.indexOf("const items = useRef<Record<string, readonly WorkItem[]>>({});"), app.indexOf("// A waiting proposal goes to its planner"));
 	assert.doesNotMatch(effect, /window\.lokkit|send\(|addEvent|appendConversation/, "UI only");

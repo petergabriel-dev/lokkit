@@ -504,7 +504,7 @@ test("M9b T8: Home's transcript draws each work row after the row count it was p
 test("M9b T8: the transcript follows a new or moved work row only while at the bottom, keys a row by its item, and announces once", () => {
 	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
 	assert.ok(source.includes("if (el && atBottom.current) el.scrollTop = el.scrollHeight;\n\t}, [rows, status, placed]);"), "the follow rule depends on the placement");
-	assert.ok(source.includes("<Fragment key={`work:${entry.item.key}`}>{drawn.get(entry.item.key)}</Fragment>"), "a moved row keeps its key, so its focus and picks go with it");
+	assert.ok(source.includes('<div key={`work:${entry.item.key}`} className="chat-work" data-work={entry.item.key}>{drawn.get(entry.item.key)}</div>'), "a moved row keeps its key, so its focus and picks go with it");
 	assert.ok(source.includes("const drawn = useMemo(() => new Map((placed ?? []).map((p) => [p.item.key, draw!(p.item)])), [placed, draw]);"), "a Home delta re-renders no work row");
 	assert.ok(source.includes("if (announce) setAnnouncement(announce);\n\t}, [announce]);"));
 	// What's said: the newest row that turned to something that wants the user, in Lokkit's words.
@@ -599,4 +599,38 @@ test("M10a T14: the Busy, waiting and free notices draw as Lokkit's notices, as 
 	assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt; is waiting for the checkout."));
 	assert.ok(html.includes("The checkout is free."));
 	assert.doesNotMatch(html, /<b>|<img/);
+});
+
+// ── M10b T8: rows after the turn, "needs you ↓" ──
+
+test("M10b T8: newlyNeedingYou points to the newest new or moved row that needs the user; an update in place or a quiet row points to nothing", async () => {
+	const { newlyNeedingYou } = await import("./work.ts");
+	const build = (key: string, state: string) => ({ kind: "build" as const, key, build: key, thread: key, title: key, state, done: 0, total: 1, attention: state }) as never;
+	const before = [{ item: build("a", ""), at: 2 }, { item: build("b", ""), at: 3 }];
+	assert.equal(newlyNeedingYou(before, before), undefined);
+	assert.equal(newlyNeedingYou(before, [{ item: build("a", "needs you"), at: 2 }, before[1]!]), undefined, "held in place: no marker");
+	assert.equal(newlyNeedingYou(before, [before[1]!, { item: build("a", "needs you"), at: 9 }]), "a", "moved to the bottom");
+	assert.equal(newlyNeedingYou(before, [...before, { item: build("c", "ready to review"), at: 9 }, { item: build("d", "paused"), at: 9 }]), "c", "a paused row is no reason");
+	assert.equal(newlyNeedingYou(before, [...before, { item: build("c", ""), at: 9 }]), undefined);
+});
+
+test("M10b T8: the transcript keeps the view put and shows \"needs you ↓\" while scrolled up; choosing it scrolls to the row; reaching the bottom hides it", () => {
+	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
+	assert.ok(source.includes("if (key !== undefined && !atBottom.current) setMarker(key);"));
+	assert.ok(source.includes("if (atBottom.current) setMarker(undefined);"));
+	assert.ok(source.includes('row?.firstElementChild?.scrollIntoView({ block: "nearest" });\n\t\tsetMarker(undefined);'));
+	assert.ok(source.includes('{marker !== undefined && <button type="button" className="work-marker" onClick={toMarked}>needs you ↓</button>}'));
+	// The marker check runs before the follow, which still scrolls only at the bottom.
+	assert.ok(source.indexOf("setMarker(key);") < source.indexOf("if (el && atBottom.current) el.scrollTop = el.scrollHeight;"));
+	// A static render has no marker (none until a row moves while scrolled up), and each work row has its wrapper.
+	const item = { kind: "approve" as const, key: "w1", plan: "w1", title: "T", request: { cli: "codex" as const, at: "t" }, record: plainPlan, attention: "" };
+	const html = render(Transcript, { rows: [{ kind: "user" as const, id: "u", text: "hi" }], mode: "home", status: "idle", onAnswer: noop, work: { placed: [{ item, at: 1 }], render: () => createElement("p", null, "row") } } as never);
+	assert.match(html, /<div class="chat-work" data-work="w1"><p>row<\/p><\/div>/);
+	assert.doesNotMatch(html, /work-marker/);
+	assert.match(rule(".chat-work"), /display: contents;/);
+	const marker = rule(".work-marker");
+	assert.match(marker, /position: sticky;/);
+	for (const token of ["--color-warning-bg", "--color-warning-text", "--radius-2", "--text-xs", "--space-6"]) assert.ok(marker.includes(`var(${token})`), token);
+	assert.match(rule(".work-marker:focus-visible"), /outline: 2px solid var\(--color-focus\);/);
+	assert.doesNotMatch(marker, /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i);
 });

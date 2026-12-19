@@ -372,6 +372,18 @@ export function returnAction(awayMs: number, awayMinutes: number | undefined, ho
 	return home?.id && home.status === "idle" ? { gather: true, ask: home.id } : { gather: true };
 }
 
+/**
+ * M10b: the row the "needs you ↓" marker points to: the newest row in `next` that is new or moved since
+ * `previous` (a row moves only to the bottom) and needs the user. An update in place points to nothing.
+ */
+export function newlyNeedingYou(previous: readonly PlacedWork[], next: readonly PlacedWork[]): string | undefined {
+	if (previous === next) return undefined;
+	const before = new Map(previous.map((p) => [p.item.key, p.at]));
+	let key: string | undefined;
+	for (const p of next) if (needsYou(p.item) && before.get(p.item.key) !== p.at) key = p.item.key;
+	return key;
+}
+
 export type TranscriptEntry = { kind: "row"; row: ChatRow } | { kind: "work"; item: WorkItem } | { kind: "heading" };
 
 /**

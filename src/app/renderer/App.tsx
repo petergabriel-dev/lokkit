@@ -858,15 +858,18 @@ export function App() {
 		const chat = chats[conversation];
 		// After the conversation's first row at the earliest: its open work goes under its first message.
 		const count = Math.max(1, (chat?.hidden ?? 0) + (chat?.rows.length ?? 0));
+		// M10b: no row lands inside the conversation's running reply; they wait for its turn to end.
+		const busy = host?.status === "working";
 		setWork((all) => {
 			const prev = all[conversation] ?? { placement: NO_WORK };
-			const placement = placeWork(prev.placement, conversation, next, count);
+			const placement = placeWork(prev.placement, conversation, next, count, busy);
 			if (placement === prev.placement) return all;
-			// M9c: a conversation's first open rows come gathered under "What now?", announced once.
-			const fresh = placement.heading !== undefined && placement.host !== prev.placement.host;
+			// M9c: a conversation's first open rows come gathered under "What now?", announced once (M10b: also once a
+			// first gather that waited for the turn lands).
+			const fresh = placement.heading !== undefined && (placement.host !== prev.placement.host || prev.placement.waiting === true);
 			return { ...all, [conversation]: { placement, announce: workAnnouncement(prev.placement, placement) ?? prev.announce, gathered: fresh ? (prev.gathered ?? 0) + 1 : prev.gathered } };
 		});
-	}, [sessions, chats, state, host?.id]);
+	}, [sessions, chats, state, host?.id, host?.status]);
 
 	// A waiting proposal goes to its planner with no click, once (ADR-0018).
 	useEffect(() => {

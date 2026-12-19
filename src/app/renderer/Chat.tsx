@@ -1,14 +1,14 @@
 // The chat view in the Worklog style (docs/design/components/Chat.md): the Transcript of a live
 // session. Agent text is Markdown rendered to React elements with links and images as plain text and
 // no raw HTML (invariant 10); the user's text is plain.
-import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AgentStatus, ChatQuestion, ChatRow, Cli, Mode } from "../main/policy.ts";
 import type { ModelLists, ProposalAction } from "../main/proposals.ts";
 import { endsStopped } from "./chat.ts";
 import { ProposalCard } from "./Proposal.tsx";
-import { interleave, type PlacedWork, type WorkItem } from "./work.ts";
+import { interleave, newlyNeedingYou, type PlacedWork, type WorkItem } from "./work.ts";
 
 // Links show their text and images their alt text: nothing in agent text can navigate or load.
 const MARKDOWN: Components = {
@@ -127,6 +127,22 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 		atBottom.current = true;
 	}, [gathered]);
 
+	// M10b: a row that turns to need the user while the view is scrolled up: the view stays put and "needs you ↓"
+	// points to it. Checked before the follow below, which only scrolls when the view is already at the bottom.
+	const [marker, setMarker] = useState<string>();
+	const lastPlaced = useRef(placed);
+	useLayoutEffect(() => {
+		const before = lastPlaced.current;
+		lastPlaced.current = placed;
+		const key = before && placed ? newlyNeedingYou(before, placed) : undefined;
+		if (key !== undefined && !atBottom.current) setMarker(key);
+	}, [placed]);
+	const toMarked = () => {
+		const row = marker === undefined ? null : scroller.current?.querySelector(`[data-work="${CSS.escape(marker)}"]`);
+		row?.firstElementChild?.scrollIntoView({ block: "nearest" });
+		setMarker(undefined);
+	};
+
 	// Follow new rows, and a new or moved work row, only while the view is already at the bottom.
 	useLayoutEffect(() => {
 		const el = scroller.current;
@@ -134,7 +150,9 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 	}, [rows, status, placed]);
 	const onScroll = () => {
 		const el = scroller.current;
-		if (el) atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+		if (!el) return;
+		atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+		if (atBottom.current) setMarker(undefined);
 	};
 
 	const empty = rows.length === 0 && hidden === 0;
@@ -150,12 +168,14 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 				{entries.map((entry) => entry.kind === "heading" ? (
 					<h3 key="what-now" className="work-heading">{WHAT_NOW}</h3>
 				) : entry.kind === "work" ? (
-					// The same key wherever the row moves, so its focus and a QuestionCard's picks go with it.
-					<Fragment key={`work:${entry.item.key}`}>{drawn.get(entry.item.key)}</Fragment>
+					// The same key wherever the row moves, so its focus and a QuestionCard's picks go with it. The wrapper
+					// draws no box (display: contents); the marker finds the row by it.
+					<div key={`work:${entry.item.key}`} className="chat-work" data-work={entry.item.key}>{drawn.get(entry.item.key)}</div>
 				) : (
 					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} onAnswer={onAnswer} error={entry.row.kind === "question" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} />
 				))}
 				{status === "working" && <p className="chat-row chat-muted">working…</p>}
+				{marker !== undefined && <button type="button" className="work-marker" onClick={toMarked}>needs you ↓</button>}
 			</div>
 			<div className="visually-hidden" role="status">
 				{announcement}

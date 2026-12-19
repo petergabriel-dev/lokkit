@@ -1302,6 +1302,33 @@ body {
 	background: var(--color-bg);
 }
 
+/* M10b: a work row's wrapper draws no box; the "needs you ↓" marker finds the row by it. */
+.chat-work {
+	display: contents;
+}
+
+/* M10b: "needs you ↓", at the transcript's bottom edge, centred above the composer, while the view is scrolled up. */
+.work-marker {
+	position: sticky;
+	bottom: var(--space-2);
+	display: block;
+	min-height: var(--space-6);
+	margin: 0 auto;
+	padding: 0 var(--space-2);
+	font: inherit;
+	font-size: var(--text-xs);
+	font-weight: 600;
+	color: var(--color-warning-text);
+	background: var(--color-warning-bg);
+	border: 1px solid var(--color-warning-text);
+	border-radius: var(--radius-2);
+}
+
+.work-marker:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: 2px;
+}
+
 .chat-transcript:focus-visible {
 	outline: 2px solid var(--color-focus);
 	outline-offset: -2px;
