@@ -12,13 +12,14 @@ const user = (id: string): ChatRow => ({ kind: "user", id, text: id });
 const agent = (id: string, text: string): ChatRow => ({ kind: "agent", id, text });
 const question = (id: string, answers?: Record<string, string>): ChatRow => ({ kind: "question", id, questions: [{ question: "Which?", header: "Pick", options: [{ label: "A", description: "" }], multiSelect: false }], ...(answers ? { answers } : {}) }) as ChatRow;
 
-const planner = (key: string, status: SessionView["status"], id: string | null = key): SessionView => ({ key, id, cli: "codex", mode: "plan", status });
+// M10a: every fixture is conversation C's own worker unless a test says otherwise.
+const planner = (key: string, status: SessionView["status"], id: string | null = key): SessionView => ({ key, id, cli: "codex", mode: "plan", status, startedBy: "C" });
 const plan = (id: string, extra: Partial<PlanRecord> = {}): PlanRecord => ({ id, thread: "t", title: `Plan ${id}`, status: "active", sha256: "x", bytes: 1, taskCount: 3, createdAt: "2026-12-16T00:00:00.000Z", ...extra });
 const build = (id: string, extra: Partial<BuildView> = {}): BuildView => ({
-	id, plan: `p-${id}`, thread: `th-${id}`, cli: "claude", status: "active", baseBranch: "main", branch: `b-${id}`, done: 0, total: 3, ticks: [], ready: false, live: true, ...extra,
+	id, plan: `p-${id}`, thread: `th-${id}`, cli: "claude", status: "active", baseBranch: "main", branch: `b-${id}`, done: 0, total: 3, ticks: [], ready: false, live: true, conversation: "C", ...extra,
 });
 const project = (builds: BuildView[] = [], plans: PlanRecord[] = [], threads: ProjectStateView["threads"] = []) =>
-	({ builds, plans: [...builds.map((b) => plan(b.plan)), ...plans], threads });
+	({ builds, plans: [...builds.map((b) => plan(b.plan)), ...plans].map((p) => ({ conversation: "C", ...p })), threads });
 
 const only = (items: readonly WorkItem[], key: string) => {
 	const item = items.find((i) => i.key === key);
@@ -58,7 +59,7 @@ test("M9b T5: a Build's item has buildState's state, its tasks, its plan's title
 			build("done", { status: "merged", done: 3 }),
 		],
 		[plan("p-revdraft", { status: "draft", buildRequest: { cli: "codex", at: "t9" } })],
-	));
+	), "C");
 	const b = (id: string) => only(items, `build:${id}`) as Extract<WorkItem, { kind: "build" }>;
 	assert.deepEqual([b("run").state, b("run").done, b("run").total, b("run").title, b("run").attention, b("run").thread], ["", 1, 3, "Plan p-run", "", "th-run"]);
 	assert.deepEqual([b("off").state, b("off").attention], ["paused", "paused"]);
@@ -86,7 +87,7 @@ test("M9b T5: a planner's states: planning, asking with its questions, replied w
 		{ ...planner("home", "idle"), mode: "home" as const },
 	];
 	const threads = [{ id: "replied", cli: "codex" as const, mode: "plan" as const, title: "Shape the cap", createdAt: "x", lastActiveAt: "2026-12-16T00:00:00.000Z" }];
-	const items = workItems(sessions, chats, project([], [], threads));
+	const items = workItems(sessions, chats, project([], [], threads), "C");
 	const p = (key: string) => only(items, `planner:${key}`) as Extract<WorkItem, { kind: "planner" }>;
 	assert.equal(items.some((i) => i.key === "planner:discuss"), false, "only Plan sessions");
 	assert.deepEqual([p("start").state, p("start").session, p("start").label], ["planning", null, "Codex · Plan"]);
@@ -101,11 +102,11 @@ test("M9b T5: a planner's states: planning, asking with its questions, replied w
 
 test("M9b row 75: a planner whose turn the user stopped is idle with no attention, not replied; its next answer is a reply", () => {
 	const stopped = chat(user("u"), agent("a", "What single line?"), { kind: "notice", id: "n", level: "info", text: "Stopped." });
-	const items = workItems([planner("p", "idle")], { p: stopped }, project());
+	const items = workItems([planner("p", "idle")], { p: stopped }, project(), "C");
 	const item = only(items, "planner:p") as Extract<WorkItem, { kind: "planner" }>;
 	assert.deepEqual([item.state, item.attention, "preview" in item], ["idle", "", false]);
 	// The next turn's answer is a reply again.
-	const next = workItems([planner("p", "idle")], { p: chat(...stopped.rows, user("v"), agent("b", "Done.")) }, project(), items);
+	const next = workItems([planner("p", "idle")], { p: chat(...stopped.rows, user("v"), agent("b", "Done.")) }, project(), "C", items);
 	assert.equal((only(next, "planner:p") as Extract<WorkItem, { kind: "planner" }>).state, "replied");
 });
 
@@ -115,20 +116,20 @@ test("M9b T5: one approve item per draft plan with a build request that isn't a 
 		plan("p-rev", { status: "draft", buildRequest: { cli: "claude", at: "t2" } }),
 		plan("p-plain", { status: "draft" }),
 		plan("p-built", { status: "active", buildRequest: { cli: "claude", at: "t3" } }),
-	]));
+	]), "C");
 	const approves = items.filter((i) => i.kind === "approve");
 	const ask = plan("p-ask", { status: "draft", buildRequest: { cli: "claude", at: "t1", model: "opus" } });
-	assert.deepEqual(approves, [{ kind: "approve", key: "approve:p-ask", plan: "p-ask", title: "Plan p-ask", request: { cli: "claude", at: "t1", model: "opus" }, record: ask, attention: "request:t1" }]);
+	assert.deepEqual(approves, [{ kind: "approve", key: "approve:p-ask", plan: "p-ask", title: "Plan p-ask", request: { cli: "claude", at: "t1", model: "opus" }, record: { conversation: "C", ...ask }, attention: "request:t1" }]);
 });
 
 test("M9b T5: NFR the same input returns the same object, and an unchanged item keeps its object", () => {
 	const chats = { a: chat(user("u"), agent("r", "done")), b: chat(user("u")) };
 	const sessions = [planner("a", "idle"), planner("b", "working")];
 	const state = project([build("x")]);
-	const first = workItems(sessions, chats, state);
-	assert.equal(workItems(sessions, chats, state, first), first);
-	assert.equal(workItems([...sessions], { ...chats }, { ...state, builds: [...state.builds] }, first), first, "equal values, new containers");
-	const next = workItems([planner("a", "idle"), planner("b", "waiting")], { ...chats, b: chat(user("u"), question("q")) }, state, first);
+	const first = workItems(sessions, chats, state, "C");
+	assert.equal(workItems(sessions, chats, state, "C", first), first);
+	assert.equal(workItems([...sessions], { ...chats }, { ...state, builds: [...state.builds] }, "C", first), first, "equal values, new containers");
+	const next = workItems([planner("a", "idle"), planner("b", "waiting")], { ...chats, b: chat(user("u"), question("q")) }, state, "C", first);
 	assert.notEqual(next, first);
 	assert.equal(only(next, "planner:a"), only(first, "planner:a"));
 	assert.equal(only(next, "build:x"), only(first, "build:x"));
@@ -143,12 +144,12 @@ const at = (placement: WorkPlacement) => placement.placed.map((p) => `${p.item.k
 
 test("M9b T5: placeWork adds open work only, updates in place on a task tick, and moves a row only to a new attention", () => {
 	const state = (b: BuildView, ...more: BuildView[]) => project([b, ...more]);
-	let items = workItems([], {}, state(build("x"), build("old", { status: "merged" }), build("gone", { status: "discarded" })));
+	let items = workItems([], {}, state(build("x"), build("old", { status: "merged" }), build("gone", { status: "discarded" })), "C");
 	let placed = placeWork(NO_WORK, "home", items, 1);
 	assert.deepEqual(at(placed), ["build:x@1"], "merged and discarded Builds aren't added");
 
 	// A task tick updates in place.
-	items = workItems([], {}, state(build("x", { done: 1 })), items);
+	items = workItems([], {}, state(build("x", { done: 1 })), "C", items);
 	placed = placeWork(placed, "home", items, 5);
 	assert.deepEqual(at(placed), ["build:x@1"]);
 	assert.equal((placed.placed[0]!.item as Extract<WorkItem, { kind: "build" }>).done, 1);
@@ -167,13 +168,13 @@ test("M9b T5: placeWork adds open work only, updates in place on a task tick, an
 	const expected = [7, 7, 7, 10, 11, 12, 13, 13];
 	moves.forEach(([extra, count], i) => {
 		const plans = extra.planChange?.revision ? [plan("p-rev", { status: "draft" })] : [];
-		items = workItems([], {}, project([build("x", extra)], plans), items);
+		items = workItems([], {}, project([build("x", extra)], plans), "C", items);
 		placed = placeWork(placed, "home", items, count);
 		assert.deepEqual(at(placed), [`build:x@${expected[i]}`], JSON.stringify(extra));
 	});
 
 	// Merged: it stays where it is with its final state.
-	items = workItems([], {}, state(build("x", { status: "merged", done: 3 })), items);
+	items = workItems([], {}, state(build("x", { status: "merged", done: 3 })), "C", items);
 	placed = placeWork(placed, "home", items, 20);
 	assert.deepEqual(at(placed), ["build:x@13"]);
 	assert.equal((placed.placed[0]!.item as Extract<WorkItem, { kind: "build" }>).state, "merged");
@@ -182,35 +183,35 @@ test("M9b T5: placeWork adds open work only, updates in place on a task tick, an
 test("M9b T5: a planner moves on asking and on replied; a gone planner reads closed and stays; a gone approve item goes", () => {
 	let chats: Record<string, ChatState> = { a: chat(user("u")) };
 	const approve = plan("p-1", { status: "draft", buildRequest: { cli: "codex", at: "r1" } });
-	let items = workItems([planner("a", "working")], chats, project([], [approve]));
+	let items = workItems([planner("a", "working")], chats, project([], [approve]), "C");
 	// M9c: a Home that already had a placement, so its rows come in arrival order (a new Home's are gathered).
 	let placed = placeWork({ host: "home", placed: [] }, "home", items, 2);
 	assert.deepEqual(at(placed), ["planner:a@2", "approve:p-1@2"]);
 
 	chats = { a: chat(user("u"), question("q1")) };
-	items = workItems([planner("a", "waiting")], chats, project([], [approve]), items);
+	items = workItems([planner("a", "waiting")], chats, project([], [approve]), "C", items);
 	placed = placeWork(placed, "home", items, 4);
 	assert.deepEqual(at(placed), ["approve:p-1@2", "planner:a@4"], "asking moves it to the bottom, after the others");
 
 	// Answered: working again, no move.
 	chats = { a: chat(user("u"), question("q1", { Pick: "A" })) };
-	items = workItems([planner("a", "working")], chats, project([], [approve]), items);
+	items = workItems([planner("a", "working")], chats, project([], [approve]), "C", items);
 	placed = placeWork(placed, "home", items, 6);
 	assert.deepEqual(at(placed), ["approve:p-1@2", "planner:a@4"]);
 
 	chats = { a: chat(user("u"), question("q1", { Pick: "A" }), agent("r", "Saved.")) };
-	items = workItems([planner("a", "idle")], chats, project([], [approve]), items);
+	items = workItems([planner("a", "idle")], chats, project([], [approve]), "C", items);
 	placed = placeWork(placed, "home", items, 7);
 	assert.deepEqual(at(placed), ["approve:p-1@2", "planner:a@7"], "replied moves it");
 
 	// The planner asks to build again: a new request time moves the approve item.
 	const again = { ...approve, buildRequest: { cli: "codex" as const, at: "r2" } };
-	items = workItems([planner("a", "idle")], chats, project([], [again]), items);
+	items = workItems([planner("a", "idle")], chats, project([], [again]), "C", items);
 	placed = placeWork(placed, "home", items, 8);
 	assert.deepEqual(at(placed), ["planner:a@7", "approve:p-1@8"]);
 
 	// Approved (the plan is active) and the tab closed: the approve item goes, the planner reads closed and stays.
-	items = workItems([], chats, project([], [{ ...again, status: "active" }]), items);
+	items = workItems([], chats, project([], [{ ...again, status: "active" }]), "C", items);
 	placed = placeWork(placed, "home", items, 9);
 	assert.deepEqual(at(placed), ["planner:a@7"]);
 	const closed = placed.placed[0]!.item as Extract<WorkItem, { kind: "planner" }>;
@@ -218,11 +219,11 @@ test("M9b T5: a planner moves on asking and on replied; a gone planner reads clo
 	assert.equal(placeWork(placed, "home", items, 10), placed, "closed stays closed, unchanged");
 
 	// An ended planner isn't added, but one already placed shows it ended.
-	assert.deepEqual(at(placeWork(NO_WORK, "home", workItems([planner("z", "exited")], {}, project()), 1)), []);
+	assert.deepEqual(at(placeWork(NO_WORK, "home", workItems([planner("z", "exited")], {}, project(), "C"), 1)), []);
 });
 
 test("M9b T5: a host change starts empty: a new Home lists only open work, after the row count it's given", () => {
-	const items = workItems([planner("a", "working")], {}, project([build("x"), build("y", { status: "merged" })]));
+	const items = workItems([planner("a", "working")], {}, project([build("x"), build("y", { status: "merged" })]), "C");
 	const placed = placeWork(NO_WORK, "home-1", items, 5);
 	const fresh = placeWork(placed, "home-2", items, 1);
 	assert.equal(fresh.host, "home-2");
@@ -257,7 +258,7 @@ test("M9b T5: NFR under 5 ms for 10 planners of 2,000 rows and 3 Builds", () => 
 	}
 	const state = project([build("a"), build("b", { needsUser: { reason: "r", at: "t" } }), build("c", { ready: true })]);
 	const run = (previous: readonly WorkItem[] = []) => {
-		const items = workItems(sessions, chats, state, previous);
+		const items = workItems(sessions, chats, state, "C", previous);
 		return { items, placed: placeWork(NO_WORK, "home", items, 2000) };
 	};
 	for (let i = 0; i < 20; i++) run();
@@ -296,7 +297,7 @@ function everyState() {
 		],
 		[plan("p-asked", { status: "draft", buildRequest: { cli: "codex", at: "t" } })],
 	);
-	return workItems(sessions, chats, state);
+	return workItems(sessions, chats, state, "C");
 }
 const ORDER = ["planner:asking", "build:needs", "build:change", "build:ready", "approve:p-asked", "build:paused", "planner:replied", "build:building", "planner:planning", "planner:idle"];
 const keysAt = (placement: WorkPlacement) => placement.placed.map((p) => `${p.item.key}@${p.at}`);
@@ -334,7 +335,7 @@ test("M9c T6: a new Home places its first open rows in that order with the headi
 	// The same Home afterwards: an unchanged input is the same object, and the heading stays.
 	assert.equal(placeWork(fresh, "home-1", items, 9), fresh);
 	// A row with new attention moves to the bottom, after the heading's rows, as in M9b; the heading keeps its count.
-	const asking = workItems([planner("idle", "waiting")], { idle: chat(user("u"), question("q9")) }, project());
+	const asking = workItems([planner("idle", "waiting")], { idle: chat(user("u"), question("q9")) }, project(), "C");
 	const moved = placeWork(fresh, "home-1", [...items.filter((i) => i.key !== "planner:idle"), asking[0]!], 9);
 	assert.equal(moved.heading, 1);
 	assert.deepEqual(keysAt(moved).at(-1), "planner:idle@9");
@@ -369,7 +370,7 @@ test("M9c T6: NFR a gather and its transcript entries take under 5 ms for 10 pla
 	const state = project([build("a"), build("b", { needsUser: { reason: "r", at: "t" } }), build("c", { ready: true })]);
 	const homeRows = chats.s0!.rows;
 	const run = () => {
-		const items = workItems(sessions, chats, state);
+		const items = workItems(sessions, chats, state, "C");
 		const gathered = gatherWork(placeWork(NO_WORK, undefined, items, 10), 2000);
 		return interleave(homeRows, 0, gathered.placed, gathered.heading);
 	};
@@ -383,4 +384,65 @@ test("M9c T6: NFR a gather and its transcript entries take under 5 ms for 10 pla
 	times.sort((a, b) => a - b);
 	assert.ok(times[25]! < 5, `median ${times[25]!.toFixed(2)} ms`);
 	assert.equal(run().filter((e) => e.kind === "heading").length, 1);
+});
+
+test("M10a T16: workItems keeps only the conversation's own planners, Builds and Build requests", () => {
+	const sessions = [planner("pa", "idle"), { ...planner("pb", "idle"), startedBy: "D" }, { ...planner("saved", "idle"), startedBy: undefined }, { ...planner("conv", "idle"), mode: "home" as const }];
+	// A planner whose session doesn't carry startedBy is found by its saved thread's.
+	const threads = [{ id: "saved", cli: "codex" as const, mode: "plan" as const, startedBy: "C", createdAt: "x", lastActiveAt: "x" }];
+	const state = project([build("own"), build("other", { conversation: "D" }), build("none", { conversation: undefined })], [
+		plan("p-mine", { status: "draft", buildRequest: { cli: "codex", at: "t1" } }),
+	], threads);
+	state.plans.push({ ...plan("p-theirs", { status: "draft", buildRequest: { cli: "codex", at: "t2" } }), conversation: "D" });
+	const keys = (conversation: string | undefined) => workItems(sessions, {}, state, conversation).map((i) => i.key);
+	assert.deepEqual(keys("C"), ["build:own", "planner:pa", "planner:saved", "approve:p-mine"]);
+	assert.deepEqual(keys("D"), ["build:other", "planner:pb", "approve:p-theirs"]);
+	assert.deepEqual(keys("E"), [], "a conversation with no workers: no rows");
+	assert.deepEqual(keys(undefined), []);
+});
+
+test("M10a T16: each conversation has its own placement: switching away and back moves no row", () => {
+	const sessions = [planner("pa", "idle"), { ...planner("pb", "idle"), startedBy: "D" }];
+	const state = project([build("own"), build("other", { conversation: "D" })]);
+	// As App does: one placement and one item list per conversation, keyed by its id, each placed with its own id as host.
+	const placements: Record<string, WorkPlacement> = {};
+	const items: Record<string, readonly WorkItem[]> = {};
+	const place = (conversation: string, count: number) => {
+		items[conversation] = workItems(sessions, {}, state, conversation, items[conversation]);
+		placements[conversation] = placeWork(placements[conversation] ?? NO_WORK, conversation, items[conversation], count);
+		return placements[conversation];
+	};
+	const first = place("C", 3);
+	assert.deepEqual(first.placed.map((p) => `${p.item.key}@${p.at}`), ["build:own@3", "planner:pa@3"]);
+	assert.equal(first.heading, 3, "a conversation's first placement gathers under What now?");
+	const other = place("D", 7);
+	assert.deepEqual(other.placed.map((p) => p.item.key), ["build:other", "planner:pb"]);
+	// Back to C, its transcript grown meanwhile: the same placement, nothing moved.
+	assert.equal(place("C", 12), first);
+	assert.equal(place("D", 20), other);
+});
+
+test("M10a T16: NFR under 5 ms for 10 planners of 2,000 rows and 3 Builds, for one conversation of two", () => {
+	const chats: Record<string, ChatState> = {};
+	const sessions: SessionView[] = [];
+	for (let n = 0; n < 10; n++) {
+		const events = [];
+		for (let i = 0; i < 1999; i++) events.push(i % 2 ? { type: "text" as const, id: `a${i}`, text: `reply ${i}\nline two` } : { type: "user" as const, id: `u${i}`, text: `ask ${i}` });
+		events.push({ type: "question" as const, id: "q", questions: [{ question: "Which?", header: "Pick", options: [{ label: "A", description: "" }], multiSelect: false }] });
+		chats[`s${n}`] = chatFrom(events);
+		// Half the planners are the other conversation's.
+		sessions.push({ ...planner(`s${n}`, n % 2 ? "waiting" : "idle"), startedBy: n % 2 ? "C" : "D" });
+	}
+	const state = project([build("a"), build("b", { needsUser: { reason: "r", at: "t" }, conversation: "D" }), build("c", { ready: true })]);
+	const run = () => placeWork(NO_WORK, "C", workItems(sessions, chats, state, "C"), 2000);
+	assert.equal(run().placed.length, 7, "C's 5 planners and 2 Builds");
+	for (let i = 0; i < 20; i++) run();
+	const times: number[] = [];
+	for (let i = 0; i < 50; i++) {
+		const start = performance.now();
+		run();
+		times.push(performance.now() - start);
+	}
+	times.sort((a, b) => a - b);
+	assert.ok(times[25]! < 5, `median ${times[25]!.toFixed(2)} ms`);
 });

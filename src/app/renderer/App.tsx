@@ -832,16 +832,20 @@ export function App() {
 	 * Home's open rows gather under "What now?" after its last row, and a running, idle Home is asked what's
 	 * next. The gather is UI only; a skipped or refused request shows nothing.
 	 */
+	// M10a: a return gathers and asks only the conversation the user lands on: the selected one, when it's live.
 	function onReturned(awayMs: number) {
-		const { sessions: all, state: now, chats: logs } = current.current;
-		const home = all.find(homeAlive) ?? all.find((s) => s.mode === "home");
-		const action = returnAction(awayMs, now.defaults?.awayMinutes, home);
-		if (!action.gather) return;
-		const chat = home?.id ? logs[home.id] : undefined;
+		const { sessions: all, state: now, chats: logs, activeKey: active } = current.current;
+		const selected = all.find((s) => s.key === active && s.mode === "home");
+		const action = returnAction(awayMs, now.defaults?.awayMinutes, selected);
+		if (!action.gather || !selected?.id) return;
+		const conversation = selected.id;
+		const chat = logs[conversation];
 		const count = Math.max(1, (chat?.hidden ?? 0) + (chat?.rows.length ?? 0));
-		setWork((prev) => {
+		setWork((all) => {
+			const prev = all[conversation];
+			if (!prev) return all;
 			const placement = gatherWork(prev.placement, count);
-			return placement === prev.placement ? prev : { placement, announce: prev.announce, gathered: (prev.gathered ?? 0) + 1 };
+			return placement === prev.placement ? all : { ...all, [conversation]: { placement, announce: prev.announce, gathered: (prev.gathered ?? 0) + 1 } };
 		});
 		if (action.ask) void window.lokkit.whatNow(action.ask).catch(() => undefined);
 	}
@@ -906,23 +910,28 @@ export function App() {
 	// M9b: Home's work rows (ADR-0029): the items from the window's own state, and where they sit in the Home
 	// tab's transcript. UI only: nothing here is logged or sent to Home's agent. The same items and placement
 	// come back while nothing changed, so a Home delta re-renders no row.
-	const items = useRef<readonly WorkItem[]>([]);
-	const [work, setWork] = useState<{ placement: WorkPlacement; announce?: string; gathered?: number }>({ placement: NO_WORK });
-	const home = sessions.find(homeAlive) ?? sessions.find((s) => s.mode === "home");
+	// M10a: one placement per conversation, keyed by its id, so selecting another and coming back moves nothing. Only
+	// the selected live conversation's rows are placed, from its own workers.
+	const items = useRef<Record<string, readonly WorkItem[]>>({});
+	const [work, setWork] = useState<Record<string, { placement: WorkPlacement; announce?: string; gathered?: number }>>({});
+	const host = sessions.find((s) => s.key === activeKey && s.mode === "home" && s.id !== null);
 	useEffect(() => {
-		const next = workItems(sessions, chats, state, items.current);
-		items.current = next;
-		const chat = home?.id ? chats[home.id] : undefined;
-		// After Home's first row at the earliest: a new Home lists its open work under its first message.
+		const conversation = host?.id ?? undefined;
+		if (conversation === undefined) return;
+		const next = workItems(sessions, chats, state, conversation, items.current[conversation]);
+		items.current[conversation] = next;
+		const chat = chats[conversation];
+		// After the conversation's first row at the earliest: its open work goes under its first message.
 		const count = Math.max(1, (chat?.hidden ?? 0) + (chat?.rows.length ?? 0));
-		setWork((prev) => {
-			const placement = placeWork(prev.placement, home?.key, next, count);
-			if (placement === prev.placement) return prev;
-			// M9c: a new Home's first open rows come gathered under "What now?", announced once.
+		setWork((all) => {
+			const prev = all[conversation] ?? { placement: NO_WORK };
+			const placement = placeWork(prev.placement, conversation, next, count);
+			if (placement === prev.placement) return all;
+			// M9c: a conversation's first open rows come gathered under "What now?", announced once.
 			const fresh = placement.heading !== undefined && placement.host !== prev.placement.host;
-			return { placement, announce: workAnnouncement(prev.placement, placement) ?? prev.announce, gathered: fresh ? (prev.gathered ?? 0) + 1 : prev.gathered };
+			return { ...all, [conversation]: { placement, announce: workAnnouncement(prev.placement, placement) ?? prev.announce, gathered: fresh ? (prev.gathered ?? 0) + 1 : prev.gathered } };
 		});
-	}, [sessions, chats, state, home?.key, home?.id]);
+	}, [sessions, chats, state, host?.id]);
 
 	// A waiting proposal goes to its planner with no click, once (ADR-0018).
 	useEffect(() => {
@@ -970,9 +979,10 @@ export function App() {
 		onRedeliver: () => deliverPlanChange(build, true),
 	});
 
-	const homeWork = {
-		placed: work.placement.placed, render: renderWork, ...(work.announce ? { announce: work.announce } : {}),
-		...(work.placement.heading !== undefined ? { heading: work.placement.heading } : {}), ...(work.gathered !== undefined ? { gathered: work.gathered } : {}),
+	const hosted = host?.id ? work[host.id] : undefined;
+	const homeWork = hosted && {
+		placed: hosted.placement.placed, render: renderWork, ...(hosted.announce ? { announce: hosted.announce } : {}),
+		...(hosted.placement.heading !== undefined ? { heading: hosted.placement.heading } : {}), ...(hosted.gathered !== undefined ? { gathered: hosted.gathered } : {}),
 	};
 
 	return (
@@ -1022,7 +1032,7 @@ export function App() {
 							onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}
 							build={build} onStopBuild={(key) => void closeSession(key)} onReview={(id) => void loadReview(id)}
 							login={logins[session.cli]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
-							{...(build ? planActions(build) : {})} {...(session.key === home?.key ? { work: homeWork } : {})} />
+							{...(build ? planActions(build) : {})} {...(homeWork && session.key === host?.key ? { work: homeWork } : {})} />
 					);
 				})}
 			</div>

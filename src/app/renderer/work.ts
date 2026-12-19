@@ -141,20 +141,25 @@ const signature = (item: WorkItem): string => {
 };
 
 /**
- * Every Build, every planner in the window and every approve item, in that order. An item equal to
- * one in `previous` is that object, and with nothing changed `previous` itself comes back.
+ * The conversation's own Builds, its planners in the window and its Build requests, in that order (M10a: none for
+ * no conversation). An item equal to one in `previous` is that object, and with nothing changed `previous` itself comes back.
  */
 export function workItems(
 	sessions: readonly SessionView[],
 	chats: Readonly<Record<string, ChatState>>,
 	state: Pick<ProjectStateView, "builds" | "plans" | "threads">,
+	conversation: string | undefined,
 	previous: readonly WorkItem[] = [],
 ): readonly WorkItem[] {
+	// M10a: only this conversation's own workers: the planners it started, and the Builds and Build requests of its plans.
+	if (conversation === undefined) return previous.length ? [] : previous;
+	const startedBy = new Map(state.threads.map((t) => [t.id, t.startedBy]));
 	const fresh: WorkItem[] = [
-		...state.builds.map((b) => buildItem(b, state.plans)),
-		...sessions.filter((s) => s.mode === "plan").map((s) => plannerItem(s, s.id === null ? undefined : chats[s.id], state.threads)),
+		...state.builds.filter((b) => b.conversation === conversation).map((b) => buildItem(b, state.plans)),
+		...sessions.filter((s) => s.mode === "plan" && (s.startedBy ?? (s.id === null ? undefined : startedBy.get(s.id))) === conversation)
+			.map((s) => plannerItem(s, s.id === null ? undefined : chats[s.id], state.threads)),
 		...state.plans
-			.filter((p) => p.status === "draft" && p.buildRequest && !revisionOf(state.builds, p))
+			.filter((p) => p.conversation === conversation && p.status === "draft" && p.buildRequest && !revisionOf(state.builds, p))
 			.map((p): WorkItem => ({ kind: "approve", key: `approve:${p.id}`, plan: p.id, title: p.title, request: p.buildRequest!, record: p, attention: `request:${p.buildRequest!.at}` })),
 	];
 	const before = new Map(previous.map((i) => [i.key, i]));

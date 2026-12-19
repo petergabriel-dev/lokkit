@@ -608,7 +608,7 @@ test("M9c T4: session:what-now asks the window's own Home, takes exactly { id },
 		assert.deepEqual(await call("session:what-now", 1, bad), refused("session:what-now"), JSON.stringify(bad));
 	}
 	assert.deepEqual(await call("session:what-now", 1, { id }, null), refused("session:what-now"));
-	assert.deepEqual(await call("session:what-now", 2, { id }), { ok: false, error: "Skipped: that isn't this window's Home." });
+	assert.deepEqual(await call("session:what-now", 2, { id }), { ok: false, error: "Skipped: that isn't one of this window's conversations." });
 	assert.deepEqual(launches[0]!.sent, ["hi"], "only the start's first message");
 	// A Build of this project ready to review: skipped, so Lokkit's own turn never holds up its Merge.
 	const store = new Store(join(userData, "projects"));
@@ -653,4 +653,20 @@ test("M10a T12: session:start through the server: the message is the first user 
 	// The window gets the message as a user row, and the log holds it: history reads it back.
 	await until(() => events.some((e) => e.event === "session:event" && e.payload.id === started.session.id && (e.payload.event as { type: string }).type === "user"), "the user row");
 	assert.deepEqual(await call("session:history", 1, { id: started.session.id }), [{ type: "user", id: "user-1", text: "Plan the importer" }]);
+});
+
+test("M10a T16: session:what-now asks any conversation of the window's own, and no other window's", async (t) => {
+	const { userData, electron, call, launches } = setup(t);
+	await electron.request("init", { userData });
+	const first = await call("session:start", 1, { cli: "claude", message: "one" }) as { ok: true; session: { id: string } };
+	const second = await call("session:start", 1, { cli: "codex", message: "two" }) as { ok: true; session: { id: string } };
+	const elsewhere = await call("session:start", 2, { cli: "codex", message: "three" }) as { ok: true; session: { id: string } };
+	assert.ok(first.ok && second.ok && elsewhere.ok);
+	// The second conversation, not only the first: whichever the user landed on.
+	assert.deepEqual(await call("session:what-now", 1, { id: second.session.id }), { ok: true, asked: true });
+	assert.deepEqual(launches[1]!.sent, ["two", HOME_WHAT_NOW]);
+	assert.deepEqual(launches[0]!.sent, ["one"], "the other conversation isn't asked");
+	// Another window's conversation is refused, and nothing is sent to it.
+	assert.deepEqual(await call("session:what-now", 1, { id: elsewhere.session.id }), { ok: false, error: "Skipped: that isn't one of this window's conversations." });
+	assert.deepEqual(launches[2]!.sent, ["three"]);
 });

@@ -1485,7 +1485,7 @@ test("M9a T6: the window's handoff starts a Plan conversation from Home's record
 	// The window learns of it; the planner's thread is saved as Plan; Home gets Lokkit's notice.
 	assert.deepEqual(opened, [{ owner: 1, session: planner }]);
 	assert.deepEqual(threads.filter((x) => x.thread.id === planner.id).at(-1)?.thread.mode, "plan");
-	assert.ok(events.get(id)!.some((e) => e.type === "notice" && e.level === "info" && e.text === "Planning started with Codex · Default model."));
+	assert.ok(events.get(id)!.some((e) => e.type === "notice" && e.level === "info" && e.text === "Planning started with Codex · Default model. It shows as a row here."));
 	assert.ok(events.get(planner.id)!.some((e) => e.type === "notice" && e.text === "Started from a record of your Home conversation, which is unchanged."));
 	// Home is untouched: the same process, still Home, still live; nothing was sent to it.
 	assert.deepEqual([last(id), homeLaunch.sent.length, sessions.live(id)], [homeLaunch, 1, true]);
@@ -1495,7 +1495,7 @@ test("M9a T6: the window's handoff starts a Plan conversation from Home's record
 	const named = await sessions.planHandoff(1, id, { cli: "claude", model: "m1", effort: "high" });
 	assert.ok(named.ok, JSON.stringify(named));
 	assert.deepEqual([named.session.model, named.session.effort, last(named.session.id).input.model, last(named.session.id).input.effort], ["m1", "high", "m1", "high"]);
-	assert.ok(events.get(id)!.some((e) => e.type === "notice" && e.text === "Planning started with Claude Code · Opus."));
+	assert.ok(events.get(id)!.some((e) => e.type === "notice" && e.text === "Planning started with Claude Code · Opus. It shows as a row here."));
 });
 
 test("M9a T6: start_plan's path is once per user message, counted with the window's click; only a live Home of its own hands off", async (t) => {
@@ -1670,26 +1670,26 @@ test("M9c T4: skipped, with nothing sent, shown or logged: Home working, waiting
 	const quiet = (sid: string) => [last(sid).sent.length, (events.get(sid) ?? []).length, store.readConversation(PROJECT, sid).length];
 	const start = quiet(id);
 	launch.emit({ type: "status", status: "working" });
-	assert.deepEqual(sessions.whatNow(1, id), { ok: false, error: "Skipped: Home isn't idle." });
+	assert.deepEqual(sessions.whatNow(1, id), { ok: false, error: "Skipped: the conversation isn't idle." });
 	launch.emit({ type: "status", status: "waiting" });
-	assert.deepEqual(sessions.whatNow(1, id), { ok: false, error: "Skipped: Home isn't idle." });
+	assert.deepEqual(sessions.whatNow(1, id), { ok: false, error: "Skipped: the conversation isn't idle." });
 	launch.emit({ type: "status", status: "idle" });
 	const marker = quiet(id);
 	assert.equal(start[0], marker[0]);
 	const release = (await sessions.waitForCheckout(PROJECT, { build: "b-000000000001" }, 1))!;
 	assert.deepEqual(sessions.whatNow(1, id), { ok: false, error: "Skipped: Lokkit holds the checkout." });
 	release();
-	assert.deepEqual(sessions.whatNow(2, id), { ok: false, error: "Skipped: that isn't this window's Home." });
+	assert.deepEqual(sessions.whatNow(2, id), { ok: false, error: "Skipped: that isn't one of this window's conversations." });
 	assert.deepEqual(quiet(id), marker, "nothing sent, shown or logged");
 	const plan = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
 	assert.ok(plan.ok);
-	assert.deepEqual(sessions.whatNow(1, plan.session.id), { ok: false, error: "Skipped: that isn't this window's Home." });
+	assert.deepEqual(sessions.whatNow(1, plan.session.id), { ok: false, error: "Skipped: that isn't one of this window's conversations." });
 	assert.deepEqual(last(plan.session.id).sent, []);
 	// An ended Home: its agent exited on its own, its tab still open.
 	launch.end();
 	for (const deadline = Date.now() + 5000; !exits.some((e) => e.id === id) && Date.now() < deadline;) await pause(20);
 	assert.ok(exits.some((e) => e.id === id), "Home's agent exited");
-	assert.deepEqual(sessions.whatNow(1, id), { ok: false, error: "Skipped: Home isn't running." });
+	assert.deepEqual(sessions.whatNow(1, id), { ok: false, error: "Skipped: the conversation isn't running." });
 	assert.deepEqual(quiet(id), marker);
 	await sessions.close(1, id);
 });

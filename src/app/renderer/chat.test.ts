@@ -463,11 +463,11 @@ test("M9b T8: the transcript follows a new or moved work row only while at the b
 	assert.ok(source.includes("const drawn = useMemo(() => new Map((placed ?? []).map((p) => [p.item.key, draw!(p.item)])), [placed, draw]);"), "a Home delta re-renders no work row");
 	assert.ok(source.includes("if (announce) setAnnouncement(announce);\n\t}, [announce]);"));
 	// What's said: the newest row that turned to something that wants the user, in Lokkit's words.
-	const plannerSession = (status: "working" | "waiting" | "idle") => ({ key: "k", id: "s", cli: "codex" as const, mode: "plan" as const, status });
+	const plannerSession = (status: "working" | "waiting" | "idle") => ({ key: "k", id: "s", cli: "codex" as const, mode: "plan" as const, status, startedBy: "C" });
 	const project = { builds: [], plans: [], threads: [] };
 	const q = { kind: "question" as const, id: "q", questions: [{ question: "?", header: "", options: [], multiSelect: false }] };
 	const step = (prev: ReturnType<typeof placeWork>, status: "working" | "waiting" | "idle", rows: object[]) => {
-		const next = placeWork(prev, "home", workItems([plannerSession(status)], { s: { rows: rows as never, hidden: 0 } }, project), 1);
+		const next = placeWork(prev, "home", workItems([plannerSession(status)], { s: { rows: rows as never, hidden: 0 } }, project, "C"), 1);
 		return { next, said: workAnnouncement(prev, next) };
 	};
 	const working = step(NO_WORK, "working", [{ kind: "user", id: "u", text: "x" }]);
@@ -477,15 +477,15 @@ test("M9b T8: the transcript follows a new or moved work row only while at the b
 	const replied = step(asking.next, "idle", [{ kind: "user", id: "u", text: "x" }, { kind: "agent", id: "a", text: "done" }]);
 	assert.equal(replied.said, "A planner replied");
 	assert.equal(workAnnouncement(replied.next, replied.next), undefined, "nothing changed, nothing said");
-	const build = (extra: object) => ({ id: "b", plan: "p", thread: "t", cli: "claude" as const, status: "active" as const, baseBranch: "main", branch: "x", done: 1, total: 2, ticks: [], ready: false, live: true, ...extra });
+	const build = (extra: object) => ({ id: "b", plan: "p", thread: "t", cli: "claude" as const, status: "active" as const, baseBranch: "main", branch: "x", done: 1, total: 2, ticks: [], ready: false, live: true, conversation: "C", ...extra });
 	const withBuild = (prev: ReturnType<typeof placeWork>, extra: object) => {
-		const next = placeWork(prev, "home", workItems([], {}, { builds: [build(extra)], plans: [{ ...plainPlan, id: "p", status: "active" as const }], threads: [] }), 1);
+		const next = placeWork(prev, "home", workItems([], {}, { builds: [build(extra)], plans: [{ ...plainPlan, id: "p", status: "active" as const }], threads: [] }, "C"), 1);
 		return { next, said: workAnnouncement(prev, next) };
 	};
 	const b1 = withBuild(NO_WORK, {});
 	assert.equal(withBuild(b1.next, { needsUser: { reason: "r", at: "t" } }).said, "Build needs you");
 	assert.equal(withBuild(b1.next, { ready: true, done: 2 }).said, "Build ready to review");
-	const requested = placeWork(NO_WORK, "home", workItems([], {}, { builds: [], plans: [{ ...plainPlan, buildRequest: { cli: "codex" as const, at: "t" } }], threads: [] }), 1);
+	const requested = placeWork(NO_WORK, "home", workItems([], {}, { builds: [], plans: [{ ...plainPlan, conversation: "C", buildRequest: { cli: "codex" as const, at: "t" } }], threads: [] }, "C"), 1);
 	assert.equal(workAnnouncement(NO_WORK, requested), "Build requested");
 });
 

@@ -657,11 +657,11 @@ test("M9a T10: the Defaults dialog: two fieldsets of Agent, Model and Effort wit
 });
 
 test("M9b T8: Home's rows: answers reach the planner's own session, approve from Home keeps Home selected, Open review selects and loads", async () => {
-	// The placement follows the window's own state, with the Home tab as host; nothing goes to Home's agent or log.
-	assert.ok(app.includes("const next = workItems(sessions, chats, state, items.current);"));
-	assert.ok(app.includes("const placement = placeWork(prev.placement, home?.key, next, count);"));
-	assert.ok(app.includes("{...(session.key === home?.key ? { work: homeWork } : {})}"), "only the Home tab's transcript");
-	const effect = app.slice(app.indexOf("const items = useRef<readonly WorkItem[]>([]);"), app.indexOf("// A waiting proposal goes to its planner"));
+	// The placement follows the window's own state, with the selected conversation as host (M10a); nothing goes to its agent or log.
+	assert.ok(app.includes("const next = workItems(sessions, chats, state, conversation, items.current[conversation]);"));
+	assert.ok(app.includes("const placement = placeWork(prev.placement, conversation, next, count);"));
+	assert.ok(app.includes("{...(homeWork && session.key === host?.key ? { work: homeWork } : {})}"), "only the selected conversation's transcript");
+	const effect = app.slice(app.indexOf("const items = useRef<Record<string, readonly WorkItem[]>>({});"), app.indexOf("// A waiting proposal goes to its planner"));
 	assert.doesNotMatch(effect, /window\.lokkit|send\(|addEvent|appendConversation/, "UI only");
 	// An answer from Home is the planner's own: the same answer() as its thread, by the planner's session id;
 	// a refusal shows under the mirror from the planner's own errors.
@@ -674,8 +674,8 @@ test("M9b T8: Home's rows: answers reach the planner's own session, approve from
 	const chat: import("./chat.ts").ChatState = { rows: [{ kind: "user", id: "u", text: "x" }, q], hidden: 0 };
 	const answered = answerQuestion(chat, "q1", { "Which?": "A" });
 	assert.deepEqual(answered.rows[1], { ...q, answers: { "Which?": "A" } });
-	const planner = { key: "k", id: "s", cli: "codex" as const, mode: "plan" as const, status: "waiting" as const };
-	const mirror = (c: typeof chat) => workItems([planner], { s: c }, { builds: [], plans: [], threads: [] })[0] as { state: string; questions: unknown[] };
+	const planner = { key: "k", id: "s", cli: "codex" as const, mode: "plan" as const, status: "waiting" as const, startedBy: "C" };
+	const mirror = (c: typeof chat) => workItems([planner], { s: c }, { builds: [], plans: [], threads: [] }, "C")[0] as { state: string; questions: unknown[] };
 	assert.deepEqual([mirror(chat).state, mirror(chat).questions.length], ["asking", 1]);
 	assert.deepEqual([mirror(answered).state, mirror(answered).questions.length], ["planning", 0]);
 	// Approve from Home's card: the chosen agent, model and effort, and the Build isn't selected.
@@ -722,7 +722,7 @@ test("M9c T7: a return gathers Home's open rows after the away time (5 minutes u
 	for (const h of [home("working"), home("waiting"), home("starting"), home("idle", null), undefined]) assert.deepEqual(returnAction(6 * MIN, undefined, h), { gather: true }, JSON.stringify(h));
 	// App: the command reaches the rule; the gather is UI only; a skip or refusal shows nothing.
 	assert.ok(app.includes('case "returned": return onReturned(command.awayMs);'));
-	assert.ok(app.includes("const action = returnAction(awayMs, now.defaults?.awayMinutes, home);"));
+	assert.ok(app.includes("const action = returnAction(awayMs, now.defaults?.awayMinutes, selected);"));
 	assert.ok(app.includes("const placement = gatherWork(prev.placement, count);"));
 	assert.ok(app.includes("if (action.ask) void window.lokkit.whatNow(action.ask).catch(() => undefined);"));
 	const handler = app.slice(app.indexOf("function onReturned("), app.indexOf("const commands = useRef(onCommand);"));
@@ -880,4 +880,23 @@ test("M10a T15: when the wait ends the review shows the merge's own result or re
 	assert.match(render(BuildReview, { ...props, error: "The base branch moved." }), /<p class="error review-error" role="alert">The base branch moved\.<\/p>/);
 	// A canceled wait returns to ready: the merge's canceled result just clears busy.
 	assert.ok(app.includes("} else if (result.canceled) {\n\t\t\t\tpatchReview(buildId, { busy: undefined });"));
+});
+
+test("M10a T16: a return gathers and asks only the selected conversation, when it is running and idle", async () => {
+	const { returnAction } = await import("./work.ts");
+	const handler = app.slice(app.indexOf("function onReturned("), app.indexOf("const commands = useRef(onCommand);"));
+	// The selected session, and only when it's a live conversation: no other conversation is gathered or asked.
+	assert.ok(handler.includes('const selected = all.find((s) => s.key === active && s.mode === "home");'));
+	assert.ok(handler.includes("if (!action.gather || !selected?.id) return;"));
+	assert.ok(handler.includes("const placement = gatherWork(prev.placement, count);\n\t\t\treturn placement === prev.placement ? all : { ...all, [conversation]:"));
+	assert.equal(handler.split("whatNow(").length, 2, "one request, for the selected conversation");
+	assert.doesNotMatch(handler, /homeAlive|\.find\(\(s\) => s\.mode === "home"\)/, "never the first conversation found");
+	// returnAction is unchanged: asked only when running and idle.
+	const MIN = 60_000;
+	assert.deepEqual(returnAction(6 * MIN, undefined, { id: "c", status: "idle" }), { gather: true, ask: "c" });
+	for (const status of ["working", "waiting", "starting", "exited"] as const) assert.deepEqual(returnAction(6 * MIN, undefined, { id: "c", status }), { gather: true }, status);
+	assert.deepEqual(returnAction(6 * MIN, undefined, undefined), { gather: true });
+	// The rows host is the selected live conversation; each keeps its own placement by its id.
+	assert.ok(app.includes('const host = sessions.find((s) => s.key === activeKey && s.mode === "home" && s.id !== null);'));
+	assert.ok(app.includes("const prev = all[conversation] ?? { placement: NO_WORK };"));
 });

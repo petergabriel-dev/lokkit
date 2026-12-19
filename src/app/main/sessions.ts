@@ -530,7 +530,7 @@ export class Sessions {
 			// Telling the window is main's job; the planner runs either way, and shows in the threads list.
 		}
 		this.#message(session, PLANNER_FIRST_MESSAGES.handoff);
-		const text = `Planning started with ${CLI_NAMES[cli]} · ${label ?? "Default model"}.`;
+		const text = `Planning started with ${CLI_NAMES[cli]} · ${label ?? "Default model"}. It shows as a row here.`;
 		if (this.#sessions.get(home.id) === home) this.#deliver(home, { type: "notice", id: `handoff-${randomUUID()}`, level: "info", text });
 		return { ok: true, session: info(session) };
 	}
@@ -856,9 +856,10 @@ export class Sessions {
 	 */
 	whatNow(owner: number, id: string): WhatNowResult {
 		const session = this.#own(owner, id);
-		if (!session || session.mode !== "home") return { ok: false, error: "Skipped: that isn't this window's Home." };
-		if (!session.driver || session.ended) return { ok: false, error: "Skipped: Home isn't running." };
-		if (session.status !== "idle") return { ok: false, error: "Skipped: Home isn't idle." };
+		// M10a: any of the window's own conversations: the one the user landed on.
+		if (!session || session.mode !== "home") return { ok: false, error: "Skipped: that isn't one of this window's conversations." };
+		if (!session.driver || session.ended) return { ok: false, error: "Skipped: the conversation isn't running." };
+		if (session.status !== "idle") return { ok: false, error: "Skipped: the conversation isn't idle." };
 		if (this.#locks.get(session.project)?.action) return { ok: false, error: "Skipped: Lokkit holds the checkout." };
 		this.#lokkitMessage(session, HOME_WHAT_NOW, WHAT_NOW_NOTICE);
 		return { ok: true, asked: true };
