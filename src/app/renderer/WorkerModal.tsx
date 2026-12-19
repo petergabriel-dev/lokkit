@@ -1,0 +1,197 @@
+// The worker modal (M10b, docs/design/components/WorkerModal.md): a planner or a Build opened in a large native
+// <dialog> over the window, so the conversation stays where it was underneath. showModal() keeps focus inside; Esc
+// closes the bubble first, else the modal; focus returns to the control that opened it. One layer: it never opens
+// another modal, and the "others need you" bubble only informs (no item is a button). The native confirmations
+// (Approve Build, Approve revision, Merge, Discard) stay main's (invariants 1, 4 and 10).
+// Agent text (titles, plan bodies, notes, the transcript) is plain React text; every label is Lokkit's.
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { ChatEvent } from "../main/policy.ts";
+import type { NoteRecord, PlanRecord } from "../main/store.ts";
+import { Transcript } from "./Chat.tsx";
+import { chatFrom } from "./chat.ts";
+import { NoteGroups, PlanDetail, type PlanDetailProps } from "./PlansPane.tsx";
+import type { WorkerTab } from "./work.ts";
+
+export type WorkerKind = "planner" | "build";
+
+/** One item that needs the user elsewhere, for the bubble: "<conversation> · <Planner|Build> · <title> · <state>". */
+export interface WaitingItem {
+	key: string;
+	conversation: string;
+	kind: "Planner" | "Build" | "Build requested";
+	title: string;
+	state: string;
+}
+
+export const WORKER_TABS: Readonly<Record<WorkerKind, readonly { id: WorkerTab; label: string }[]>> = {
+	planner: [{ id: "chat", label: "Chat" }, { id: "plan", label: "Plan" }, { id: "notes", label: "Notes" }],
+	build: [{ id: "chat", label: "Chat" }, { id: "tasks", label: "Plan & tasks" }, { id: "review", label: "Review" }],
+};
+
+/** The tab a worker opens on: the one asked for when that kind has it, else Chat. */
+export const workerTab = (kind: WorkerKind, tab: WorkerTab | undefined): WorkerTab =>
+	tab !== undefined && WORKER_TABS[kind].some((t) => t.id === tab) ? tab : "chat";
+
+/** "1 other needs you", "<n> others need you"; nothing at 0. */
+export const othersWords = (n: number): string => (n === 0 ? "" : n === 1 ? "1 other needs you" : `${n} others need you`);
+
+/** The bubble's items, grouped by conversation in the order each first appears. */
+export function groupWaiting(items: readonly WaitingItem[]): WaitingItem[] {
+	const order = new Map<string, number>();
+	for (const item of items) if (!order.has(item.conversation)) order.set(item.conversation, order.size);
+	return items.map((item, i) => ({ item, i })).sort((a, b) => order.get(a.item.conversation)! - order.get(b.item.conversation)! || a.i - b.i).map(({ item }) => item);
+}
+
+/** A planner's latest plan: the newest its thread saved, cleared ones too (they show Restore). */
+export function latestPlan(plans: readonly PlanRecord[], thread: string | undefined): PlanRecord | undefined {
+	if (thread === undefined) return undefined;
+	let latest: PlanRecord | undefined;
+	for (const p of plans) if (p.thread === thread && (!latest || p.createdAt > latest.createdAt)) latest = p;
+	return latest;
+}
+
+export interface WorkerModalProps {
+	open: boolean;
+	kind: WorkerKind;
+	/** The state in words: Planning…, Asking you, Building · 3/7, Paused… */
+	state: string;
+	/** The conversation that started it, for "· from <conversation>". */
+	conversation?: string;
+	title: string;
+	tab: WorkerTab;
+	/** The rows that need the user elsewhere: the count and the bubble. */
+	others: readonly WaitingItem[];
+	/** A Build's header actions (Stop, Resume, Discard), before the count. */
+	actions?: ReactNode;
+	/** A refusal, under the header. */
+	error?: string;
+	/** The selected tab's panel. */
+	children: ReactNode;
+	onTab(tab: WorkerTab): void;
+	onClose(): void;
+}
+
+export function WorkerModal({ open, kind, state, conversation, title, tab, others, actions, error, children, onTab, onClose }: WorkerModalProps) {
+	const dialog = useRef<HTMLDialogElement>(null);
+	const tabs = useRef<HTMLDivElement>(null);
+	const opener = useRef<Element | null>(null);
+	const [bubble, setBubble] = useState(false);
+	const ids = useId();
+	const list = WORKER_TABS[kind];
+	const selected = workerTab(kind, tab);
+
+	// Only `open` opens or closes it; on open, focus goes to the selected tab, and back to the opener on close.
+	useLayoutEffect(() => {
+		const element = dialog.current;
+		if (!element) return;
+		if (open && !element.open) {
+			opener.current = document.activeElement;
+			setBubble(false);
+			element.showModal();
+			tabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+		} else if (!open && element.open) {
+			element.close();
+			(opener.current as HTMLElement | null)?.focus?.();
+		}
+	}, [open]);
+	useEffect(() => () => (opener.current as HTMLElement | null)?.focus?.(), []);
+
+	const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
+		const index = list.findIndex((t) => t.id === selected);
+		const next = { ArrowRight: (index + 1) % list.length, ArrowLeft: (index - 1 + list.length) % list.length, Home: 0, End: list.length - 1 }[event.key];
+		if (next === undefined) return;
+		event.preventDefault();
+		onTab(list[next]!.id);
+		tabs.current?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
+	};
+
+	const count = othersWords(others.length);
+	return (
+		<dialog ref={dialog} className="dialog worker-modal" data-kind={kind} aria-labelledby={`${ids}-title`} onCancel={(event) => {
+			// Esc: the bubble first, then the modal; the parent closes it, so `open` stays the one source of truth.
+			event.preventDefault();
+			if (bubble) setBubble(false);
+			else onClose();
+		}}>
+			<header className="worker-header">
+				<div className="worker-heading">
+					<p className="worker-line">
+						<span className="mode-word">{kind === "planner" ? "Planner" : "Build"}</span>
+						<span className="worker-state">{state}</span>
+						{conversation !== undefined && <span className="worker-from">· from {conversation}</span>}
+					</p>
+					<h2 id={`${ids}-title`} className="worker-title">{title}</h2>
+				</div>
+				<div className="worker-actions">
+					{actions}
+					{count && (
+						<span className="worker-others">
+							<button type="button" className="worker-count" aria-expanded={bubble} aria-controls={`${ids}-bubble`} onClick={() => setBubble((v) => !v)}>{count}</button>
+							{bubble && (
+								<div id={`${ids}-bubble`} className="worker-bubble" role="region" aria-label={count}><WaitingList items={others} /></div>
+							)}
+						</span>
+					)}
+					<button type="button" className="button button-small" onClick={onClose}>Close</button>
+				</div>
+			</header>
+			{error && <p className="error worker-error" role="alert">{error}</p>}
+			<div className="worker-tabs" role="tablist" aria-label={kind === "planner" ? "Planner" : "Build"} ref={tabs} onKeyDown={onTabKey}>
+				{list.map((t) => (
+					<button key={t.id} type="button" role="tab" id={`${ids}-tab-${t.id}`} className="worker-tab" aria-selected={selected === t.id}
+						aria-controls={`${ids}-panel`} tabIndex={selected === t.id ? 0 : -1} onClick={() => onTab(t.id)}>
+						{t.label}
+					</button>
+				))}
+			</div>
+			<div className="worker-panel" role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-tab-${selected}`}>
+				{open && children}
+			</div>
+		</dialog>
+	);
+}
+
+/** The bubble's list: text only, grouped by conversation; no item is a button, and it switches nothing. */
+export function WaitingList({ items }: { items: readonly WaitingItem[] }) {
+	return (
+		<ul>
+			{groupWaiting(items).map((item) => <li key={item.key}>{`${item.conversation} · ${item.kind} · ${item.title} · ${item.state}`}</li>)}
+		</ul>
+	);
+}
+
+/**
+ * A closed or ended worker's saved transcript, read-only (the window's thread:log): no composer, the `ended` line
+ * in its place. `events` is undefined while it loads, null when Lokkit has no saved record.
+ */
+export function SavedLog({ events, ended }: { events: readonly ChatEvent[] | null | undefined; ended: string }) {
+	if (events === undefined) return <p className="muted worker-message" aria-live="polite">Loading…</p>;
+	if (events === null) return <p className="muted worker-message">Lokkit has no saved record of this worker.</p>;
+	const chat = chatFrom(events as ChatEvent[]);
+	return (
+		<div className="worker-log">
+			<Transcript rows={chat.rows} hidden={chat.hidden} mode="plan" status="ended" onAnswer={() => {}} />
+			<p className="muted worker-ended">{ended}</p>
+		</div>
+	);
+}
+
+/** The planner's Notes tab: its own notes, grouped by type. */
+export function PlannerNotes({ notes, thread }: { notes: readonly NoteRecord[]; thread: string | undefined }) {
+	const own = thread === undefined ? [] : notes.filter((n) => n.thread === thread);
+	return own.length ? <div className="worker-body"><NoteGroups notes={own} /></div> : <p className="muted worker-message">No notes yet.</p>;
+}
+
+/** The planner's Plan tab when it has none yet. */
+export const NO_PLAN_YET = "No plan yet. The planner saves one when it's ready.";
+
+/**
+ * The planner's Plan tab: its latest plan's detail (PlanDetail in the modal: no "← Plans", "Clear draft"), with
+ * ApproveBuild while a Build is requested and Restore when cleared; "Based on" and "Replaced by" switch the plan shown.
+ */
+export function PlannerPlan({ plans, thread, ...detail }: Omit<PlanDetailProps, "plan" | "plans" | "onOpen" | "inModal"> & { plans: PlanRecord[]; thread: string | undefined }) {
+	const [shown, setShown] = useState<string>();
+	const plan = plans.find((p) => p.id === shown) ?? latestPlan(plans, thread);
+	if (!plan) return <p className="muted worker-message">{NO_PLAN_YET}</p>;
+	return <div className="worker-body"><PlanDetail key={plan.id} {...detail} plan={plan} plans={plans} onOpen={setShown} inModal /></div>;
+}

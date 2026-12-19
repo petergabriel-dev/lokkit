@@ -314,7 +314,7 @@ export function ApproveBuild({ plan, agent, models, connected, approving, error,
 	);
 }
 
-interface DetailProps {
+export interface PlanDetailProps {
 	plan: PlanRecord;
 	plans: PlanRecord[];
 	builds: BuildView[];
@@ -335,9 +335,11 @@ interface DetailProps {
 	approveError?: string;
 	/** Why no Build can start: the project's open Builds are at the cap. Main counts them (M6). */
 	buildCap?: string;
+	/** M10b: in the WorkerModal's Plan tab: no "← Plans", and Clear reads "Clear draft". */
+	inModal?: boolean;
 }
 
-export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, onRestore, onApprove, onApproveRevision, approving, approveError, buildCap, agent, models, connected = [] }: DetailProps) {
+export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, onRestore, onApprove, onApproveRevision, approving, approveError, buildCap, agent, models, connected = [], inModal = false }: PlanDetailProps) {
 	const build = buildOf(builds, plan);
 	// A draft the planner saved as a Build's revision: approving it switches that Build, not starts one.
 	const revisionFor = revisionOf(builds, plan);
@@ -386,13 +388,13 @@ export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, o
 		// A plan that's being built, or was built, stays: its Build's history points at it.
 		<button type="button" className="button button-small" disabled={busy || plan.status !== "draft" || approving === plan.id} aria-busy={busy}
 			title={plan.status === "draft" ? undefined : "A plan that is being built, or was built, can't be cleared."} onClick={() => void change(onClear)}>
-			Clear
+			{inModal ? "Clear draft" : "Clear"}
 		</button>
 	);
 
 	return (
 		<div className="plan">
-			<button type="button" className="pane-link" data-back onClick={() => onOpen(undefined)}>← Plans</button>
+			{!inModal && <button type="button" className="pane-link" data-back onClick={() => onOpen(undefined)}>← Plans</button>}
 			<h2 className="plan-title">{plan.title}</h2>
 			<p className="muted plan-meta"><PlanStatus plan={plan} builds={builds} /> · saved {when(plan.createdAt)} · {threadName(plan.thread)}</p>
 			{build && <p className="plan-progress">{build.done} of {build.total} tasks done</p>}
@@ -507,8 +509,17 @@ function NoteList({ notes, activeThreadId }: { notes: NoteRecord[]; activeThread
 				</select>
 			</label>
 			{shown.length === 0 && <p className="muted pane-message">No notes yet.</p>}
+			<NoteGroups notes={shown} />
+		</>
+	);
+}
+
+/** M10b: notes grouped by type, as the library shows them; the WorkerModal's Notes tab uses it too. */
+export function NoteGroups({ notes }: { notes: readonly NoteRecord[] }) {
+	return (
+		<>
 			{NOTE_TYPES.map((type) => {
-				const group = shown.filter((n) => n.type === type);
+				const group = notes.filter((n) => n.type === type);
 				if (group.length === 0) return null;
 				return (
 					<section key={type} className="notes">

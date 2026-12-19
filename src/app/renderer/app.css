@@ -430,6 +430,184 @@ body {
 	outline-offset: -2px;
 }
 
+/* --- WorkerModal (M10b) --- */
+
+/* Inset --space-6 on every side at every size; header, tabs, then the panel filling the rest and scrolling on its own. */
+.worker-modal {
+	--mode-color: var(--color-mode-plan);
+	--mode-tint: var(--color-mode-plan-tint);
+	position: fixed;
+	inset: var(--space-6);
+	width: auto;
+	height: auto;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	padding: 0;
+	background: var(--color-bg);
+	border-radius: var(--radius-2);
+}
+
+.worker-modal[open] {
+	display: flex;
+	flex-direction: column;
+}
+
+.worker-modal[data-kind="build"] {
+	--mode-color: var(--color-mode-build);
+	--mode-tint: var(--color-mode-build-tint);
+}
+
+.worker-header {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-4);
+	background: var(--color-surface);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.worker-heading {
+	flex: 1;
+	min-width: 0;
+}
+
+.worker-line {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	margin: 0;
+	font-size: var(--text-sm);
+}
+
+.worker-from {
+	color: var(--color-text-muted);
+}
+
+.worker-title {
+	margin: var(--space-1) 0 0;
+	overflow: hidden;
+	font-size: var(--text-md);
+	font-weight: 600;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.worker-actions {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.worker-others {
+	position: relative;
+}
+
+/* A quiet chip; a button, so it opens the bubble. */
+.worker-count {
+	min-height: var(--space-6);
+	padding: 0 var(--space-2);
+	font: inherit;
+	font-size: var(--text-xs);
+	font-weight: 600;
+	color: var(--color-warning-text);
+	background: var(--color-warning-bg);
+	border: 0;
+	border-radius: var(--radius-2);
+}
+
+/* The bubble only informs: a list under the count, over the panel. */
+.worker-bubble {
+	position: absolute;
+	top: calc(100% + var(--space-1));
+	right: 0;
+	z-index: 1;
+	width: max-content;
+	max-width: 48ch;
+	padding: var(--space-2) var(--space-3);
+	font-size: var(--text-sm);
+	background: var(--color-surface);
+	border: 1px solid var(--color-control-border);
+	border-radius: var(--radius-2);
+}
+
+.worker-bubble ul {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.worker-error {
+	margin: 0;
+	padding: var(--space-2) var(--space-4);
+	color: var(--color-danger-text);
+}
+
+.worker-tabs {
+	display: flex;
+	flex: none;
+	gap: var(--space-1);
+	padding: 0 var(--space-4);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.worker-tab {
+	min-height: var(--size-row);
+	padding: 0 var(--space-3);
+	font: inherit;
+	font-size: var(--text-sm);
+	color: var(--color-text-muted);
+	background: none;
+	border: 0;
+}
+
+.worker-tab:hover,
+.worker-tab[aria-selected="true"] {
+	color: var(--color-text);
+}
+
+.worker-tab[aria-selected="true"] {
+	box-shadow: inset 0 -2px 0 var(--color-text);
+}
+
+.worker-panel {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+}
+
+.worker-message,
+.worker-ended {
+	margin: 0;
+	padding: var(--space-3) var(--space-4);
+}
+
+/* The Plan and Notes tabs: the library's plan detail and notes, padded as the panel. */
+.worker-body {
+	padding: var(--space-3) var(--space-4);
+}
+
+.worker-log {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+}
+
+.worker-tab:focus-visible,
+.worker-count:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: -2px;
+}
+
 /* --- PlansPane --- */
 
 .pane {
@@ -477,13 +655,16 @@ body {
 }
 
 .pane-body h2,
-.pane-body h3 {
+.pane-body h3,
+.worker-body h2,
+.worker-body h3 {
 	margin: var(--space-4) 0 var(--space-2);
 	font-size: var(--text-sm);
 	font-weight: 600;
 }
 
-.pane-body p {
+.pane-body p,
+.worker-body p {
 	margin: 0 0 var(--space-2);
 }
 
@@ -581,7 +762,8 @@ body {
 	margin-top: var(--space-1);
 }
 
-.pane-body .plan-title {
+.pane-body .plan-title,
+.worker-body .plan-title {
 	font-size: var(--text-md);
 }
 
