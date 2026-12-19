@@ -281,3 +281,24 @@ After limits: “Holds the checkout” or “Waiting for the checkout”, otherw
 - **Motion:** none new; the band's existing crossfade is unchanged and respects `prefers-reduced-motion`
 - **Accessibility:** the chip is text in the header's `aria-live` status, so a change is announced once; each select has an accessible name; the notices are plain text rows
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
+
+## M10b: the conversation in the window (2026-12-19)
+
+Frozen in the M10b plan (`m10b-window`), task 1, for tasks 11, 12 and 13. Matches the boards Main, PaneHidden, WhatNow and SignedOut. The centre shows only conversations; a planner's or a Build's panel moves into the [WorkerModal](WorkerModal.md)'s Chat tab.
+
+- **File path:** `src/app/renderer/SessionPanel.tsx` (`SessionPanel`, `PastThreadPanel`, `SignIn`), `src/app/renderer/App.tsx`, `src/app/renderer/app.css`
+- **Base component:** restyle `SessionPanel`'s conversation header, `PastThreadPanel` for a conversation, and `SignIn`
+- **Design delta (redesign):**
+  - conversation header: right side gains a quiet text button "Hide plans and notes" / "Show plans and notes" (`aria-pressed`), on live and past conversations and on the bare composer
+  - conversation band: `--color-mode-home-tint` → `--color-surface` (conversations carry no colour); the "Home" chip is already gone (M10a)
+  - a past conversation: a header, the counts and Resume → the same header and Resume, then its saved transcript, read-only (from the window's `thread:log`, the same Transcript with no composer), with its workers' live rows placed in it as in a live conversation. Resume keeps its place above the transcript's end, as a bar: "This conversation has ended." + "Resume". A conversation with no log shows "Lokkit has no saved record of this conversation." instead of the transcript.
+  - Signed out: "Not signed in to <agent>." + "Sign in…" (+ "Check again") → adds "Switch to <other agent>" when that agent is signed in. In a started conversation it switches the conversation's agent (the existing switch, a fresh session with a handoff); in the bare composer it sets the picker to the other agent. When the other agent is signed out too, the switch is not shown.
+  - a planner's and a Build's panels: centre → the WorkerModal's Chat tab, unchanged inside
+- **Props/types:** `SessionPanel` gains `plansShown: boolean`, `onTogglePlans(): void`; `PastThreadPanel` gains `log?: LoggedEvent[] | null`, `work?: TranscriptWork`, `plansShown`, `onTogglePlans`; `SignIn` gains `other?: { cli: Cli; label: string }` and `onSwitchAgent?(cli: Cli): void`
+- **Variants:** live conversation; past conversation (with log, without); bare composer; signed out (can switch, can't)
+- **States:** default; hover; focus-visible; active (`aria-pressed` on the toggle); disabled (Resume while resuming; Switch while signing in); loading ("resuming…", "Loading the conversation…"); empty (no log line above); error (the resume error, the sign-in error with `role="alert"`)
+- **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--text-sm`, `--space-1` to `--space-3`, `--radius-1`
+- **Layout per breakpoint:** header as M10a (wraps before cutting); the toggle sits at the header's right and wraps with the state line; the Resume bar is full width at the transcript's end
+- **Motion:** none new
+- **Accessibility:** the toggle is a native button with `aria-pressed` and visible text; the past transcript is native text; Switch is a native button with its full text
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark

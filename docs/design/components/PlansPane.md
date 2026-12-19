@@ -252,3 +252,26 @@ The agent that builds the plan, chosen with its model and effort, in one control
 - **Motion:** none
 - **Accessibility:** the block is `role="status"`, so the wait is announced once; Cancel is a button of at least 24 × 24 px and takes focus when the wait starts only if Merge had it
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
+
+## M10b: Plans and notes, the library (2026-12-19)
+
+Frozen in the M10b plan (`m10b-window`), task 1, for task 12. Matches the boards Main, PaneHidden, MinCollapse and Cleared. The right column becomes a read-only library of every plan and note in the project. It doesn't follow the selected conversation or worker. Every action on a plan moved to the planner's [WorkerModal](WorkerModal.md) Plan tab or the Build's row. Supersedes the sections above where they disagree.
+
+- **File path:** `src/app/renderer/PlansPane.tsx`, `src/app/renderer/App.tsx` (visibility), `src/app/renderer/app.css`, `src/app/main/main.ts` (the View menu item)
+- **Base component:** restyle `PlansPane`
+- **Design delta (redesign):**
+  - heading: tabs only → "Plans and notes", then the "Plans" and "Notes" tabs
+  - a plan row: "<Status> · saved <date> · <thread> · <done>/<total> tasks" → title, then "<state> · <conversation>", where state is the Build's words when the plan has a Build (Building · 3/7, Ready to review, Merged…), else the plan's ("Draft", "Build requested", "Asking you", "Planning…"); then "Open its Build" when the plan has a Build
+  - a plan's detail actions (Approve Build with its selects, Clear, Restore, Approve revision…, Dismiss) → removed; opening a plan row opens the planner's WorkerModal on Plan (its own planner, else a read-only detail in place as today with "← Plans")
+  - Notes: "This thread / All threads" select → removed; every note of the project, grouped by type as today, each with its conversation's name
+  - "Show cleared (n)": cleared plans mixed in → a separate read-only list under the toggle; each cleared plan links "Open" to its planner's Plan tab, where Restore lives
+  - narrow windows: a fixed column → hidden by default below 1,200 px; opened there it overlays the conversation's right side
+- **Visibility:** pure `plansVisible(width, choice)`: `choice` is the user's last show or hide (`undefined` until they choose). With no choice, shown at 1,200 px and wider, hidden below, re-evaluated on resize. A choice wins at any width until the window crosses 1,200 px again. "Hide plans and notes" / "Show plans and notes" in the conversation header, View → Show or Hide Plans and Notes (⌥⌘2) and ⇧F6 (show, then focus) set it.
+- **Props/types:** `{ state: ProjectStateView; show?: { plan: string; at: number }; onOpenPlan(planId: string): void; onOpenBuild(buildId: string): void; overlay?: boolean; onClose?(): void }`; `activeThreadId`, `onApprove`, `onClear`, `onRestore` and the plan-change callbacks go
+- **Variants:** column (≥ 1,200 px); overlay (< 1,200 px, opened); Plans tab; Notes tab; cleared list shown or hidden
+- **States:** default; hover; focus-visible 2 px ring; active (selected tab); disabled none; loading (a plan detail loading, as today); empty ("No plans yet." / "No notes yet."); error (as today)
+- **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-scrim` (no scrim on the overlay; the overlay has a 1 px `--color-border` left edge on `--color-bg`), `--size-pane`, `--text-xs`, `--text-sm`, `--text-md`, `--space-1` to `--space-4`, `--radius-2`
+- **Layout per breakpoint:** ≥ 1,200 px: the third grid column, `--size-pane`. < 1,200 px: hidden; opened, an `--size-pane` wide panel positioned over the right of the centre column, full height, above the conversation; at 900×600 with it hidden the conversation keeps about 610 px
+- **Motion:** none
+- **Accessibility:** `aside aria-label="Plans and notes"`; tabs as today; the overlay closes with Esc and returns focus to what opened it; links are buttons with text; no Approve anywhere in it (rule: the library and the counts carry no Approve)
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark

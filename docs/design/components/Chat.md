@@ -265,3 +265,30 @@ Keep placement separately per conversation. Gather only its own workers on first
 - **Motion:** none
 - **Accessibility:** unchanged: a new or moved row is announced once in the transcript's status region; a row keeps its React key wherever it moves
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
+
+## M10b: WorkRow with Open, Reply and answered (2026-12-19)
+
+Frozen in the M10b plan (`m10b-window`), task 1, for tasks 4, 7, 8 and 11. Matches the boards Main, Reply, PlanChange, BuildNeeds and Marker. A worker's row is how the conversation reaches it: Open opens the [WorkerModal](WorkerModal.md); Reply answers it in place. Supersedes the M9b WorkRow's buttons, its "Plan" chip and its move rule for replied and paused.
+
+- **File path:** `src/app/renderer/Work.tsx` (`WorkRow`, `ReplyBox`), `src/app/renderer/work.ts` (needs-you, answered, placement), `src/app/renderer/Chat.tsx` (the marker), `src/app/renderer/app.css`
+- **Base component:** restyle `WorkRow`; reuse `QuestionCard`, `ApproveBuild` and `.button.button-small`
+- **Design delta (redesign):**
+  - chip "Plan" → "Planner" (violet, `--color-mode-plan` on `--color-mode-plan-tint`); "Build" unchanged (green)
+  - "Open thread" → "Open" (opens the WorkerModal on Chat); "Open review" → opens the WorkerModal on Review; "Read plan" → "Read the plan" (opens the planner's WorkerModal on Plan); "Open plan" (a waiting revision) → the plan-change actions below
+  - Reply: none → a "Reply" button on every row whose worker hasn't ended (not merged, discarded, or a closed planner with no saved thread)
+  - a row that needs the user: plain border → a 1 px `--color-warning-text` border, and its state word in `--color-warning-text` on `--color-warning-bg` (always also in words)
+  - an answered row: → its state reads "answered" in `--color-text-muted`, and its border returns to `--color-border`
+  - a Build with a revision waiting: "Open plan" → "Approve revision…", "Show changes", "Dismiss" (moved from the session panel's plan-change lines); Approve revision… asks in the native confirmation as before
+- **Reply box:** opens inside the row, under its line: a label "Reply to Planner · <title>" or "Reply to Build · <title>", a textarea (same limits as the Composer: at most 64 KiB), then "Send to planner" or "Send to Build", and "Cancel". Sending to a running worker goes to its own session; to a paused Build or a closed saved planner it resumes the worker with the text as its first message. While sending, the button reads "Sending…" with `aria-busy`. On failure the text stays and the reason shows under it in `--color-danger-text` with `role="alert"` ("Lokkit couldn't resume the planner: …" or "Lokkit couldn't send your reply: …"). On success the box closes and the row reads "answered". The conversation's agent gets nothing.
+- **Asking:** the row keeps "From <label>" and each pending QuestionCard, and Reply under them. Answering either way makes the row "answered".
+- **Place in the transcript (supersedes M9b):** a row moves to after the last row only when it turns into something that needs the user: asking, Build needs you, plan change, a revision waiting, Build requested, ready to review. Replied and paused update in place and add nothing to the count. A row never lands inside the conversation's running reply: while the conversation's turn runs, new and moved rows wait, then appear after the turn's last row when it ends. An answered row stays where it is until its worker needs the user again.
+- **"needs you ↓":** when a row turns into needs-you while the transcript is scrolled up (not within 8 px of the bottom), the view stays put and a "needs you ↓" button floats at the transcript's bottom edge, centred above the composer. Choosing it scrolls the row into view and hides the button; reaching the bottom hides it too. `--color-warning-bg`/`--color-warning-text`, `--radius-2`, `--text-xs` semibold, at least 24 px high.
+- **Props/types:** `WorkRowProps` loses `onOpenThread`, `onOpenReview`, `onOpenPlan`; gains `onOpen(item: WorkItem, tab?: WorkerTab): void`, `onReply(item: WorkItem, text: string): Promise<string | undefined>` (the refusal, or nothing), `onApproveRevision(buildId: string, planId: string): void`, `onDismiss(buildId: string): void`. `WorkItem` gains `answered?: boolean`.
+- **Variants:** Build row (building, paused, needs you, plan change, revision waiting, ready to review, merged, discarded); planner row (planning, asking, replied, idle, ended, closed); Build requested card; each needs-you or not, answered or not, Reply open or closed
+- **States:** default; hover/active as `.button`; focus-visible 2 px ring on every button, select and the textarea; disabled (Send while blank or sending; the plan-change buttons while one is sending); loading "Sending…"; empty (no row); error (as above, and a refused answer as QuestionCard)
+- **Tokens (by name):** WorkRow's M9b tokens, plus `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`
+- **Layout per breakpoint:** as M9b; on a conversation 550 px or wider the chip, title, state and buttons sit on one line; narrower, the buttons wrap to a second line before the title shrinks below 12ch. The Reply box is full row width. At the 900×600 window (conversation about 610 px) rows stay on one line.
+- **Motion:** none
+- **Accessibility:** `role="group"` labelled "<Planner|Build>: <title>, <state>"; Reply moves focus into the textarea; Esc in the box is Cancel and returns focus to Reply; the status region announces once what a row turned to (M9b's words) and "Reply sent"; the marker is a native button with its text; Merge and Discard never appear on a row
+- **Agent text** (invariant 10): titles, labels, questions and previews stay plain React text; every label is Lokkit's
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark

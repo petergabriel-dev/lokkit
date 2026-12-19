@@ -159,3 +159,20 @@ Live conversations in start order, then past ones newest first. Each is followed
 - **Motion:** none
 - **Accessibility:** `nav` with `aria-label="Conversations"`; one list of buttons with roving `tabindex` and `aria-current`; a worker row's accessible name ends with "of <conversation>"; Up/Down, Home/End, Enter, Space and F2 as today; F6 focuses the list, or the button when the list is empty; the button is a 24 px high or taller target
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
+
+## M10b: the Conversations list (2026-12-19)
+
+Frozen in the M10b plan (`m10b-window`), task 1, for tasks 5 and 6. The left column lists conversations only, live and past together, ordered by each conversation's own last activity (its messages and its agent's turns; a worker's event never reorders it). Workers leave the list: they show as rows in their conversation and open in the [WorkerModal](WorkerModal.md). Each row carries a count of the rows in that conversation that need the user. "+ New conversation" stays at the foot. Supersedes the M10a section's worker rows, its order (live first, then past) and the conversation's `--color-mode-home` rule.
+
+- **File path:** `src/app/renderer/ThreadList.tsx`, the rows from `src/app/renderer/rows.ts` (`threadRows`, moved out of `App.tsx`), `src/app/renderer/app.css`
+- **Base component:** restyle `ThreadList`
+- **Design delta (redesign):** worker rows under a conversation → removed; order: live in start order then past newest first → one list by last activity, newest first; a conversation's colour (`--color-mode-home` selected rule) → none: the selected rule uses `--color-text-muted`; right side: nothing → a count chip "1 needs you" or "<n> need you" (no chip at 0); line 2: "<agent> · <model>", "Editing the checkout", "Waiting for the checkout" → unchanged, and "Ended" for a past conversation; the × on live rows, row height, type and heading "Conversations" → unchanged
+- **Props/types:** `ThreadRow` loses `child` and `of`, gains `needs: number`; `Props` unchanged (`threads`, `activeId`, `error`, `onSelect`, `onNew`, `onClose`, `onRename`)
+- **Variants:** live conversation; past (ended) conversation, muted; either with or without a count
+- **States:** default; hover (`--color-surface`); focus-visible 2 px `--color-focus` ring; active (selected: `--color-surface` fill and the 3 px left rule in `--color-text-muted`); disabled none; loading "starting…" on line 2; empty "No conversations yet. Your first message starts one." with the button; error (the "failed" suffix, and the list's error line in `--color-danger-text`); renaming (F2) as today
+- **Count chip:** `--color-warning-bg` fill, `--color-warning-text` text, `--text-xs` semibold, `--radius-2`, padding 0 `--space-1`, vertically centred on line 1, never cut; the title shortens first. It shows the same number as the conversation's needs-you rows: asking, Build needs you, plan change, revision waiting, Build requested, ready to review, not yet answered. Replied and paused add nothing.
+- **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--size-sidebar`, `--size-row`, `--font-ui`, `--text-xs`, `--text-sm`, `--space-1` to `--space-3`, `--radius-1`, `--radius-2`
+- **Layout per breakpoint:** the left column of `--size-sidebar` at every size; the list scrolls, the button stays at the foot; only the title is ever cut
+- **Motion:** none; a row never moves when a worker asks (only its count changes), and moves by last activity without animation
+- **Accessibility:** `nav aria-label="Conversations"`; one list of buttons with roving `tabindex` and `aria-current`; the row's accessible name is "<title>, <line 2>" followed by ", <n> need(s) you" when counted; Up/Down, Home/End, Enter, Space and F2 as today; F6 focuses the list, or the button when it is empty; targets at least 24 px
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark

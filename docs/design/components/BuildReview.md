@@ -112,3 +112,19 @@ The review now replaces a chat view, not a terminal (M7 plan `m7-chat-view`, tas
 - **Motion:** none
 - **Accessibility:** the block is `role="status"`, so the wait is announced once; Cancel is a button of at least 24 × 24 px and takes focus when the wait starts only if Merge had it
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
+
+## M10b: the review in the WorkerModal (2026-12-19)
+
+Frozen in the M10b plan (`m10b-window`), task 1, for task 10. Matches the board BuildReview. The review is the Build's [WorkerModal](WorkerModal.md) Review tab; it no longer replaces anything in the centre.
+
+- **File path:** `src/app/renderer/BuildReview.tsx`, `src/app/renderer/WorkerModal.tsx`, `src/app/renderer/app.css`
+- **Base component:** reuse `BuildReview`
+- **Design delta (redesign):** container: the centre column's `main.panel.review` → a `section` inside the modal's tab panel; "Back to conversation" → removed (the modal's Close and Esc); intro line → "Task by task, oldest first. Merging takes the reviewed commits into main."; commits, warnings, Request changes, Merge, Refresh, the M10a waiting block → unchanged
+- **Props/types:** `onBack` goes; everything else unchanged
+- **Variants:** ready (Merge enabled); not ready (Merge disabled, with its reason); waiting for the checkout (M10a); merged or discarded (read-only: no actions, the final state in words)
+- **States:** as today
+- **Tokens (by name):** as today
+- **Layout per breakpoint:** the modal's width; the commits list scrolls inside the tab panel; the actions stay at its foot
+- **Motion:** none
+- **Accessibility:** as today; Merge's confirmation is the native sheet, the only dialog above the modal
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
