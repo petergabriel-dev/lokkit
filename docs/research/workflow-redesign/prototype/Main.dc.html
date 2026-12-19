@@ -1,0 +1,754 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lokkit · several conversations</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/lokkitglass/tokens.css">
+<link rel="stylesheet" href="ds/lokkitglass/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div data-theme="{{theme}}" data-transparency="{{transparency}}" class="lk-ambient" style="position: relative; width: {{rootW}}px; height: {{rootH}}px; box-sizing: border-box; padding: var(--space-2); display: flex; gap: var(--space-2); font-family: var(--font-sans); font-size: 13px; line-height: 20px; color: var(--ink); overflow: hidden">
+
+<nav class="lk-glass" aria-label="Conversations" style="display: flex; flex-direction: column; min-height: 0; overflow: hidden; width: 248px; flex-shrink: 0; padding: var(--space-3) var(--space-2); gap: var(--space-2)">
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 0 var(--space-2)">
+<h2 class="lk-title">Conversations</h2>
+</div>
+<div style="display: flex; flex-direction: column; gap: 2px; overflow-y: auto; flex: 1; scrollbar-width: thin">
+<sc-for list="{{convRows}}" as="c" hint-placeholder-count="4">
+<button class="{{c.cls}}" aria-current="{{c.current}}" onClick="{{c.select}}">
+<span class="lk-conv__name">{{c.name}}</span>
+<span class="lk-conv__meta">{{c.meta}}</span>
+<sc-if value="{{c.hasCount}}" hint-placeholder-val="{{false}}"><span class="lk-conv__count"><span class="lk-badge lk-badge--attention">{{c.countText}}</span></span></sc-if>
+</button>
+</sc-for>
+</div>
+<a href="Start.dc.html" class="lk-btn" style="justify-content: center; text-decoration: none">+ New conversation</a>
+</nav>
+
+<main class="lk-glass" style="display: flex; flex-direction: column; min-height: 0; overflow: hidden; flex: 1; min-width: 0; position: relative">
+<header style="padding: var(--space-4) {{padX}} var(--space-3); border-bottom: 1px solid var(--glass-stroke); display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-1) var(--space-3)">
+<h1 class="lk-title">{{convTitle}}</h1>
+<span class="lk-caption lk-muted">{{convMeta}}</span>
+<sc-if value="{{hasClaimBadge}}" hint-placeholder-val="{{false}}"><span class="lk-badge lk-badge--quiet">{{claimBadge}}</span></sc-if>
+<button class="lk-btn lk-btn--quiet" style="margin-left: auto" aria-expanded="{{paneExpanded}}" aria-controls="lk-plans" onClick="{{onPaneToggle}}">{{paneToggleLabel}}</button>
+</header>
+<div id="lk-transcript" ref="{{setScroller}}" onScroll="{{onScroll}}" style="scrollbar-width: thin; flex: 1; overflow-y: auto; padding: var(--space-2) {{padX}} var(--space-4); display: flex; flex-direction: column; gap: var(--space-3)">
+<sc-for list="{{rows}}" as="row" hint-placeholder-count="6">
+<sc-if value="{{row.isUser}}" hint-placeholder-val="{{true}}"><div class="lk-turn lk-turn--user">{{row.text}}</div></sc-if>
+<sc-if value="{{row.isAgent}}" hint-placeholder-val="{{false}}"><div class="lk-turn">{{row.text}}</div></sc-if>
+<sc-if value="{{row.isNotice}}" hint-placeholder-val="{{false}}"><div class="lk-caption lk-muted" style="padding: var(--space-1) 0">{{row.text}}</div></sc-if>
+<sc-if value="{{row.isTool}}" hint-placeholder-val="{{false}}"><div class="lk-tool" style="align-self: flex-start">{{row.text}}</div></sc-if>
+<sc-if value="{{row.isHeading}}" hint-placeholder-val="{{false}}"><h3 class="lk-title" style="padding-top: var(--space-3)">{{row.text}}</h3></sc-if>
+<sc-if value="{{row.isAlert}}" hint-placeholder-val="{{false}}">
+<div class="{{row.alertCls}}" role="alert" style="max-width: 88ch">
+<span class="lk-alert__title">{{row.alertTitle}}</span>
+<span>{{row.text}}</span>
+<sc-if value="{{row.hasCode}}" hint-placeholder-val="{{false}}"><span class="lk-code lk-muted">{{row.code}}</span></sc-if>
+<div class="lk-alert__actions">
+<sc-for list="{{row.actions}}" as="a" hint-placeholder-count="2"><button class="{{a.cls}}" onClick="{{a.on}}">{{a.label}}</button></sc-for>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{row.isCommit}}" hint-placeholder-val="{{false}}">
+<article class="lk-glass lk-glass--inset lk-worker" aria-label="{{row.aria}}">
+<div class="lk-worker__head"><span class="lk-badge lk-badge--quiet">Commit</span><span class="lk-worker__title">{{row.title}}</span><span class="lk-worker__state">{{row.stateText}}</span></div>
+<sc-if value="{{row.showFiles}}" hint-placeholder-val="{{true}}">
+<ul style="margin: 0; padding-left: var(--space-4); font-family: var(--font-mono); font-size: 12px; line-height: 16px; color: var(--ink-muted)"><sc-for list="{{row.files}}" as="f" hint-placeholder-count="2"><li>{{f}}</li></sc-for></ul>
+</sc-if>
+<sc-if value="{{row.isOffered}}" hint-placeholder-val="{{true}}">
+<label class="lk-reply__label" for="{{row.msgId}}">Commit message, written by the conversation</label>
+<input id="{{row.msgId}}" class="lk-field" value="{{row.msg}}" onChange="{{row.onMsg}}">
+<div class="lk-worker__actions"><button class="lk-btn lk-btn--primary" onClick="{{row.onCommit}}">Commit</button><button class="lk-btn lk-btn--quiet" onClick="{{row.onDecline}}">Not now</button></div>
+</sc-if>
+<sc-if value="{{row.isDeclined}}" hint-placeholder-val="{{false}}">
+<div class="lk-worker__actions"><button class="lk-btn" onClick="{{row.onCommit}}">Commit</button></div>
+</sc-if>
+<sc-if value="{{row.isCommitted}}" hint-placeholder-val="{{false}}"><div class="lk-worker__body lk-muted">{{row.msg}}</div></sc-if>
+<sc-if value="{{row.hasTaken}}" hint-placeholder-val="{{false}}"><div class="lk-worker__body lk-muted">{{row.takenNote}}</div></sc-if>
+</article>
+</sc-if>
+<sc-if value="{{row.isWorker}}" hint-placeholder-val="{{false}}">
+<article class="{{row.cls}}" aria-label="{{row.aria}}">
+<div class="lk-worker__head"><span class="{{row.badgeCls}}">{{row.kindWord}}</span><span class="lk-worker__title">{{row.title}}</span><span class="lk-worker__state">{{row.stateText}}</span></div>
+<sc-if value="{{row.hasBody}}" hint-placeholder-val="{{false}}"><div class="lk-worker__body">{{row.body}}</div></sc-if>
+<sc-if value="{{row.replyOpen}}" hint-placeholder-val="{{false}}">
+<div class="lk-glass lk-glass--inset lk-reply">
+<label class="lk-reply__label" for="lk-reply-box">{{row.replyLabel}}</label>
+<textarea id="lk-reply-box" class="lk-field" rows="2" value="{{row.replyText}}" onChange="{{row.onReplyText}}" placeholder="Write your answer…"></textarea>
+<div class="lk-row"><button class="lk-btn lk-btn--primary" onClick="{{row.onSendReply}}">{{row.sendLabel}}</button><button class="lk-btn lk-btn--quiet" onClick="{{row.onCloseReply}}">Cancel</button></div>
+</div>
+</sc-if>
+<div class="lk-worker__actions">
+<sc-if value="{{row.showApprove}}" hint-placeholder-val="{{false}}"><button class="lk-picker">Codex · gpt-5 · medium ▾</button><button class="lk-btn lk-btn--primary" onClick="{{row.onApprove}}">Approve Build</button><button class="lk-btn lk-btn--quiet" onClick="{{row.onReadPlan}}">Read the plan</button></sc-if>
+<sc-if value="{{row.showRevision}}" hint-placeholder-val="{{false}}"><button class="lk-btn lk-btn--primary" onClick="{{row.onApproveRevision}}">Approve revision…</button><button class="lk-btn" onClick="{{row.onShowChanges}}">Show changes</button><button class="lk-btn lk-btn--quiet" onClick="{{row.onDismiss}}">Dismiss</button></sc-if>
+<sc-if value="{{row.showReviewBtn}}" hint-placeholder-val="{{false}}"><button class="lk-btn lk-btn--primary" onClick="{{row.onReview}}">Open review</button></sc-if>
+<sc-if value="{{row.showReplyBtn}}" hint-placeholder-val="{{false}}"><button class="lk-btn" onClick="{{row.onReply}}">Reply</button></sc-if>
+<button class="lk-btn lk-btn--quiet" onClick="{{row.onOpen}}">Open</button>
+</div>
+</article>
+</sc-if>
+</sc-for>
+</div>
+<sc-if value="{{showMarker}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; left: 50%; bottom: 132px; transform: translateX(-50%); z-index: 2">
+<button class="lk-btn lk-glass--float lk-marker" onClick="{{onMarker}}" style="border-color: var(--attention)"><span style="color: var(--attention)">needs you ↓</span></button>
+</div>
+</sc-if>
+<div style="padding: var(--space-3) {{padX}} var(--space-4)">
+<sc-if value="{{isPast}}" hint-placeholder-val="{{false}}">
+<div class="lk-glass lk-glass--strong lk-composer" style="display: flex; align-items: center; justify-content: space-between"><span class="lk-muted">This conversation has ended.</span><button class="lk-btn" onClick="{{onResume}}">Resume conversation</button></div>
+</sc-if>
+<sc-if value="{{isLive}}" hint-placeholder-val="{{true}}">
+<div class="lk-glass lk-glass--strong lk-composer">
+<textarea class="lk-composer__field" rows="2" aria-label="Message" placeholder="Write to this conversation, or say “plan …”" value="{{draft}}" onChange="{{onDraft}}" onKeyDown="{{onDraftKey}}"></textarea>
+<div class="lk-composer__bar"><button class="lk-picker">{{agentLabel}} ▾</button><button class="lk-btn lk-btn--primary" onClick="{{onSend}}">Send</button></div>
+</div>
+</sc-if>
+</div>
+</main>
+
+<aside id="lk-plans" class="{{paneCls}}" aria-label="Plans and notes" style="display: {{paneDisplay}}; flex-direction: column; min-height: 0; overflow: hidden; width: 340px; flex-shrink: 0; position: {{panePos}}; top: {{paneInset}}; right: {{paneInset}}; bottom: {{paneInset}}; z-index: {{paneZ}}">
+<div style="padding: var(--space-4) var(--space-4) 0; display: grid; gap: var(--space-2)">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: var(--space-2)"><h2 class="lk-title">Plans and notes</h2><sc-if value="{{paneOverlay}}" hint-placeholder-val="{{false}}"><button class="lk-btn lk-btn--quiet" onClick="{{onPaneToggle}}">Close</button></sc-if></div>
+<div class="lk-tabs" role="tablist" style="padding: 0">
+<sc-for list="{{paneTabs}}" as="pt" hint-placeholder-count="2"><button class="lk-tab" role="tab" aria-selected="{{pt.selected}}" onClick="{{pt.select}}">{{pt.label}}</button></sc-for>
+</div>
+</div>
+<div style="scrollbar-width: thin; flex: 1; overflow-y: auto; padding: var(--space-3) var(--space-4) var(--space-4); display: flex; flex-direction: column; gap: var(--space-2)">
+<sc-if value="{{paneIsPlans}}" hint-placeholder-val="{{true}}">
+<sc-for list="{{plans}}" as="p" hint-placeholder-count="5">
+<div style="padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: transparent; border: 1px solid var(--glass-stroke); display: grid; gap: 2px">
+<span class="lk-strong">{{p.title}}</span>
+<span class="lk-caption lk-muted">{{p.status}} · {{p.conv}}</span>
+<sc-if value="{{p.hasBuild}}" hint-placeholder-val="{{false}}"><button class="lk-link lk-caption" style="justify-self: start; margin-top: 2px" onClick="{{p.openBuild}}">Open its Build</button></sc-if>
+</div>
+</sc-for>
+<sc-if value="{{hasCleared}}" hint-placeholder-val="{{false}}"><button class="lk-link lk-caption" style="align-self: flex-start; margin-top: var(--space-1)" aria-expanded="{{clearedOpen}}" onClick="{{onToggleCleared}}">{{clearedLabel}}</button></sc-if>
+<sc-if value="{{showClearedList}}" hint-placeholder-val="{{false}}">
+<sc-for list="{{clearedPlans}}" as="cp" hint-placeholder-count="1">
+<div style="padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: transparent; border: 1px dashed var(--glass-stroke); display: grid; gap: 2px">
+<span class="lk-strong">{{cp.title}}</span>
+<span class="lk-caption lk-muted">Cleared · {{cp.conv}}</span>
+<button class="lk-link lk-caption" style="justify-self: start; margin-top: 2px" onClick="{{cp.open}}">Open its plan</button>
+</div>
+</sc-for>
+</sc-if>
+</sc-if>
+<sc-if value="{{paneIsNotes}}" hint-placeholder-val="{{false}}">
+<sc-for list="{{notes}}" as="n" hint-placeholder-count="2">
+<div style="padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: transparent; border: 1px solid var(--glass-stroke); display: grid; gap: 2px">
+<span class="lk-caption lk-muted">{{n.type}} · {{n.where}}</span>
+<span>{{n.text}}</span>
+</div>
+</sc-for>
+</sc-if>
+</div>
+</aside>
+
+<sc-if value="{{modalOpen}}" hint-placeholder-val="{{false}}">
+<div class="lk-scrim" style="position: absolute; inset: 0; z-index: 10; padding: {{scrimPad}}">
+<section class="lk-glass lk-glass--modal lk-modal" role="dialog" aria-modal="true" aria-label="{{m.aria}}" style="height: 100%; max-height: 780px; box-sizing: border-box">
+<div class="lk-modal__head">
+<div class="lk-modal__titlebox">
+<div class="lk-row"><span class="{{m.badgeCls}}">{{m.kindWord}}</span><span class="lk-caption lk-muted">{{m.stateText}}</span><span class="lk-caption lk-muted">· from {{m.convName}}</span></div>
+<h2 class="lk-heading">{{m.title}}</h2>
+</div>
+<div class="lk-modal__tools" style="position: relative">
+<sc-if value="{{m.hasOthers}}" hint-placeholder-val="{{true}}"><button class="lk-btn lk-btn--quiet" aria-expanded="{{m.bubbleOpen}}" onClick="{{m.toggleBubble}}"><span class="lk-badge lk-badge--attention">{{m.othersText}}</span></button></sc-if>
+<sc-if value="{{m.isBuildLive}}" hint-placeholder-val="{{false}}"><button class="lk-btn" onClick="{{m.onStop}}">{{m.stopLabel}}</button><button class="lk-btn lk-btn--danger" onClick="{{m.onDiscard}}">Discard</button></sc-if>
+<button class="lk-btn lk-btn--quiet" onClick="{{closeModal}}">Close</button>
+<sc-if value="{{m.bubbleShow}}" hint-placeholder-val="{{false}}">
+<div class="lk-glass lk-glass--float lk-bubble" style="position: absolute; top: 36px; right: 0; z-index: 3">
+<span class="lk-caption lk-muted">Waiting on you elsewhere</span>
+<sc-for list="{{m.others}}" as="o" hint-placeholder-count="2"><div class="lk-bubble__item"><span class="lk-strong">{{o.where}}</span><span class="lk-muted">{{o.what}}</span></div></sc-for>
+</div>
+</sc-if>
+</div>
+</div>
+<div class="lk-tabs" role="tablist">
+<sc-for list="{{m.tabs}}" as="t" hint-placeholder-count="3"><button class="lk-tab" role="tab" aria-selected="{{t.selected}}" onClick="{{t.select}}">{{t.label}}</button></sc-for>
+</div>
+<div class="lk-modal__body" style="scrollbar-width: thin; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-3); min-height: 0">
+<sc-if value="{{m.tabChat}}" hint-placeholder-val="{{true}}">
+<sc-for list="{{m.chat}}" as="mr" hint-placeholder-count="3">
+<sc-if value="{{mr.isNotice}}" hint-placeholder-val="{{false}}"><div class="lk-caption lk-muted">{{mr.text}}</div></sc-if>
+<sc-if value="{{mr.isAgent}}" hint-placeholder-val="{{true}}"><div class="lk-turn">{{mr.text}}</div></sc-if>
+<sc-if value="{{mr.isUser}}" hint-placeholder-val="{{false}}"><div class="lk-turn lk-turn--user">{{mr.text}}</div></sc-if>
+<sc-if value="{{mr.isTool}}" hint-placeholder-val="{{false}}"><div class="lk-tool" style="align-self: flex-start">{{mr.text}}</div></sc-if>
+</sc-for>
+<sc-if value="{{m.hasQuestion}}" hint-placeholder-val="{{false}}">
+<div class="lk-glass lk-glass--inset lk-worker lk-worker--needs"><div class="lk-worker__head"><span class="lk-worker__state">{{m.questionHead}}</span></div><div>{{m.question}}</div></div>
+</sc-if>
+<sc-if value="{{m.canWrite}}" hint-placeholder-val="{{true}}">
+<div class="lk-glass lk-glass--strong lk-composer" style="margin-top: auto">
+<textarea class="lk-composer__field" rows="2" aria-label="{{m.writeLabel}}" placeholder="{{m.writeLabel}}…" value="{{modalDraft}}" onChange="{{onModalDraft}}"></textarea>
+<div class="lk-composer__bar"><span class="lk-caption lk-muted">{{m.agentLabel}}</span><button class="lk-btn lk-btn--primary" onClick="{{m.onSendModal}}">Send</button></div>
+</div>
+</sc-if>
+</sc-if>
+<sc-if value="{{m.tabPlan}}" hint-placeholder-val="{{false}}">
+<div style="display: grid; gap: var(--space-1)"><span class="lk-title">{{m.planTitle}}</span><span class="lk-caption lk-muted">{{m.planStatus}}</span></div>
+<sc-if value="{{m.hasRevision}}" hint-placeholder-val="{{false}}">
+<div class="lk-alert lk-alert--attention" role="status">
+<span class="lk-alert__title">The Build proposed a change, and its planner revised the plan</span>
+<span>The Build's reason: {{m.revReason}}</span>
+</div>
+<ul style="list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2)">
+<sc-for list="{{m.revTasks}}" as="rt" hint-placeholder-count="6"><li style="display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: var(--space-3); align-items: baseline"><span class="lk-caption lk-muted">{{rt.mark}}</span><span style="text-decoration: {{rt.deco}}; color: {{rt.color}}">{{rt.text}}</span></li></sc-for>
+</ul>
+<div class="lk-row" style="margin-top: var(--space-2)"><button class="lk-btn lk-btn--primary" onClick="{{m.onApproveRevision}}">Approve revision…</button><button class="lk-btn" onClick="{{m.onDismissRevision}}">Dismiss proposal</button></div>
+</sc-if>
+<sc-if value="{{m.notRevision}}" hint-placeholder-val="{{true}}">
+<ol style="margin: 0; padding-left: var(--space-6); display: grid; gap: var(--space-2)">
+<sc-for list="{{m.tasks}}" as="tk" hint-placeholder-count="4"><li><span>{{tk.text}}</span> <span class="lk-caption lk-muted">{{tk.mark}}</span></li></sc-for>
+</ol>
+<sc-if value="{{m.canApprove}}" hint-placeholder-val="{{false}}">
+<div class="lk-row" style="margin-top: var(--space-2)"><button class="lk-picker">Codex · gpt-5 · medium ▾</button><button class="lk-btn lk-btn--primary" onClick="{{m.onApprove}}">Approve Build</button><button class="lk-btn lk-btn--quiet" onClick="{{m.onClear}}">Clear draft</button></div>
+</sc-if>
+<sc-if value="{{m.isCleared}}" hint-placeholder-val="{{false}}">
+<div class="lk-row" style="margin-top: var(--space-2)"><span class="lk-muted">This plan is cleared. Restore it to build it later.</span><button class="lk-btn" onClick="{{m.onRestore}}">Restore</button></div>
+</sc-if>
+</sc-if>
+</sc-if>
+<sc-if value="{{m.tabNotes}}" hint-placeholder-val="{{false}}">
+<sc-for list="{{m.notes}}" as="mn" hint-placeholder-count="1"><div class="lk-glass lk-glass--inset" style="padding: var(--space-3)">{{mn}}</div></sc-for>
+</sc-if>
+<sc-if value="{{m.tabReview}}" hint-placeholder-val="{{false}}">
+<sc-if value="{{m.mergeWaiting}}" hint-placeholder-val="{{false}}">
+<div class="lk-alert lk-alert--attention" role="status">
+<span class="lk-alert__title">Merge waits for the checkout</span>
+<span>{{m.waitText}}</span>
+<div class="lk-alert__actions"><button class="lk-btn lk-btn--quiet" onClick="{{m.onCancelMerge}}">Cancel merge</button></div>
+</div>
+</sc-if>
+<sc-if value="{{m.mergeRefused}}" hint-placeholder-val="{{false}}">
+<div class="lk-alert" role="alert">
+<span class="lk-alert__title">Merge refused. Nothing was changed.</span>
+<span>The checkout has changes that aren't committed. Commit them here or in each conversation, or with git, then merge again.</span>
+<sc-for list="{{m.offers}}" as="of" hint-placeholder-count="3">
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--space-3); align-items: center; padding-top: var(--space-2); margin-top: var(--space-1); border-top: 1px solid var(--glass-stroke)">
+<span><span class="lk-strong">{{of.conv}}</span> <span class="lk-code lk-muted" style="font-size: 12px">{{of.files}}</span></span>
+<button class="lk-btn" style="grid-column: 2; grid-row: 1 / span 2" onClick="{{of.onCommit}}">Commit</button>
+<span class="lk-muted">“{{of.msg}}”</span>
+</div>
+</sc-for>
+</div>
+</sc-if>
+<sc-if value="{{m.mergeReady}}" hint-placeholder-val="{{false}}"><span class="lk-muted">Everything is committed now. Merge again when you're ready.</span></sc-if>
+<sc-if value="{{m.reviewReady}}" hint-placeholder-val="{{true}}">
+<span class="lk-muted">Task by task, oldest first. Merging takes the reviewed commits into main.</span>
+<sc-for list="{{m.commits}}" as="cm" hint-placeholder-count="3">
+<div class="lk-glass lk-glass--inset" style="padding: var(--space-3) var(--space-4); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--space-4)">
+<span class="lk-strong">{{cm.task}}</span><span class="lk-code lk-muted">{{cm.hash}}</span>
+<span class="lk-code lk-muted">{{cm.files}}</span><span class="lk-code lk-muted">{{cm.stat}}</span>
+</div>
+</sc-for>
+<sc-if value="{{m.reviewActions}}" hint-placeholder-val="{{true}}">
+<div class="lk-row" style="margin-top: var(--space-2)"><button class="lk-btn lk-btn--primary" onClick="{{m.onMerge}}">Merge</button><button class="lk-btn" onClick="{{m.onRequestChanges}}">Request changes</button></div>
+</sc-if>
+</sc-if>
+<sc-if value="{{m.reviewMerged}}" hint-placeholder-val="{{false}}"><span>Merged into main. The worktree and branch were removed.</span></sc-if>
+<sc-if value="{{m.reviewWaiting}}" hint-placeholder-val="{{false}}"><span class="lk-muted">The review opens when every task is done ({{m.progress}}).</span></sc-if>
+</sc-if>
+</div>
+</section>
+</div>
+</sc-if>
+
+<sc-if value="{{dlgOpen}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; inset: 0; z-index: 20; display: flex; justify-content: center; align-items: flex-start; padding-top: var(--space-3)">
+<div role="alertdialog" aria-modal="true" aria-labelledby="lk-dlg-title" style="width: 300px; box-sizing: border-box; padding: var(--space-6) var(--space-4) var(--space-4); border-radius: var(--radius-lg); background: var(--surface-solid-raised); border: 1px solid var(--glass-stroke); box-shadow: var(--shadow-modal); display: flex; flex-direction: column; align-items: center; gap: var(--space-2); text-align: center; color: var(--ink)">
+<div aria-hidden="true" style="width: 52px; height: 52px; border-radius: 12px; background: var(--surface-solid); border: 1px solid var(--glass-stroke); display: grid; place-items: center; font-size: 22px; line-height: 1; font-weight: 600">L</div>
+<h2 id="lk-dlg-title" style="margin: var(--space-1) 0 0; font-size: 13px; line-height: 18px; font-weight: 700">{{dlg.title}}</h2>
+<div style="display: grid; gap: 2px; font-size: 12px; line-height: 16px">
+<sc-for list="{{dlg.lines}}" as="dl" hint-placeholder-count="4"><span>{{dl}}</span></sc-for>
+</div>
+<div style="display: grid; gap: var(--space-2); width: 100%; margin-top: var(--space-2)">
+<button class="{{dlg.confirmCls}}" style="justify-content: center; width: 100%" onClick="{{dlg.onConfirm}}">{{dlg.confirmLabel}}</button>
+<button class="lk-btn" style="justify-content: center; width: 100%" onClick="{{dlg.onCancel}}">Cancel</button>
+</div>
+</div>
+</div>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"scene":{"editor":"enum","options":["default","reply","marker","plan","review","bubble","planchange","revision","claimholder","claimwait","commitoffer","sharedfile","cleared","whatnow","buildneeds","signedout","mergerefused","confirm","panehidden"],"default":"default"},"size":{"editor":"enum","options":["full","min-collapse"],"default":"full"},"transparency":{"editor":"enum","options":["normal","reduced"],"default":"normal"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.timers = [];
+    this.state = {
+      sel: "auth",
+      convs: [
+        { id: "auth", name: "Auth refactor", agent: "Claude Code · Opus" },
+        { id: "docs", name: "Docs cleanup", agent: "Claude Code · Opus" },
+        { id: "rel", name: "Release notes", agent: "Codex · gpt-5" },
+        { id: "onb", name: "Onboarding copy", agent: "Claude Code · Opus", past: true }
+      ],
+      workers: {
+        w1: { conv: "auth", kind: "planner", title: "Session tokens", state: "asking", q: "Should an expired token refresh silently, or send the person back to sign in?" },
+        w2: { conv: "auth", kind: "build", title: "Rate limiter", state: "building", done: 3, total: 7 },
+        w3: { conv: "auth", kind: "planner", title: "Failed sign-in log", state: "requested" },
+        w4: { conv: "docs", kind: "build", title: "API reference pages", state: "review", done: 6, total: 6 },
+        w5: { conv: "rel", kind: "planner", title: "Changelog format", state: "planning" },
+        w6: { conv: "onb", kind: "build", title: "Welcome screen copy", state: "merged", done: 3, total: 3 }
+      },
+      trans: {
+        auth: [
+          { k: "user", t: "Sessions expire every hour, and the sign-in endpoint has no rate limit. Plan both." },
+          { k: "agent", t: "That's two pieces of work, so I started two planners. Their questions will show up here." },
+          { k: "worker", id: "w2" },
+          { k: "user", t: "Also log failed sign-ins. Plan this." },
+          { k: "notice", t: "Planning started with Claude Code · Opus." },
+          { k: "agent", t: "While those run, I fixed the typo in the sign-in error message myself." },
+          { k: "tool", t: "edit src/auth/errors.ts · ok" },
+          { k: "commit", id: "c-auth" },
+          { k: "worker", id: "w3" },
+          { k: "worker", id: "w1" }
+        ],
+        docs: [
+          { k: "user", t: "Rewrite the docs index so it matches the new folders." },
+          { k: "agent", t: "Editing the index now. A Build is regenerating the API pages in its own worktree." },
+          { k: "tool", t: "edit docs/index.md · ok" },
+          { k: "tool", t: "edit docs/guides/README.md · ok" },
+          { k: "worker", id: "w4" },
+          { k: "notice", t: "Release notes is waiting for the checkout." }
+        ],
+        rel: [
+          { k: "user", t: "What changed since 0.3?" },
+          { k: "agent", t: "Eleven Builds merged since 0.3: four in auth, three in docs, two in limits and two in onboarding." },
+          { k: "user", t: "List the auth ones." },
+          { k: "agent", t: "Rate limiting on sign-in, the sign-in error copy, the session groundwork and the audit table." },
+          { k: "tool", t: "read docs/releases/0.3.md · ok" },
+          { k: "agent", t: "The 0.3 notes grouped changes by area, with one line per change." },
+          { k: "user", t: "Which of those changed what people see?" },
+          { k: "agent", t: "Three: the sign-in rate limit, the shorter error copy and the new welcome screen." },
+          { k: "user", t: "And the docs ones?" },
+          { k: "agent", t: "All three are internal: folder moves, the API index and link fixes." },
+          { k: "tool", t: "read docs/releases/0.2.md · ok" },
+          { k: "agent", t: "0.2 used the same grouping by area, so that's the house style so far." },
+          { k: "user", t: "Draft the release notes for 0.4." },
+          { k: "agent", t: "A planner will settle the changelog format first, so the notes follow it." },
+          { k: "worker", id: "w5" },
+          { k: "user", t: "Fix the date format in the footer while you're at it." },
+          { k: "notice", t: "Busy: Docs cleanup is editing. This conversation makes the change when the checkout is free." }
+        ],
+        onb: [
+          { k: "user", t: "Tighten the welcome screen copy." },
+          { k: "worker", id: "w6" },
+          { k: "notice", t: "This conversation ended." }
+        ]
+      },
+      claim: "docs", waiting: ["rel"],
+      commits: { "c-auth": { conv: "auth", files: ["src/auth/errors.ts"], msg: "Fix the typo in the sign-in error message", state: "offered" } },
+      signedOut: null, signin: false, dialog: null, paneShown: (props.size ?? "full") !== "min-collapse",
+      replyFor: null, replyText: "", draft: "", modalDraft: "",
+      modal: null, tab: "chat", bubble: false, pane: "plans",
+      atBottom: true, marker: false, seq: 10
+    };
+    this.applyScene(props.scene || "default");
+    this.setScroller = (el) => { this.tEl = el; };
+    this.onScroll = () => {
+      const el = this.scroller(); if (!el) return;
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+      if (atBottom !== this.state.atBottom || (atBottom && this.state.marker)) this.setState({ atBottom, marker: atBottom ? false : this.state.marker });
+    };
+  }
+  endWith(list, id) { return list.filter((r) => !(r.k === "worker" && r.id === id)).concat([{ k: "worker", id }]); }
+  applyScene(scene) {
+    const s = this.state; this.scene = scene;
+    const W = s.workers;
+    if (scene === "reply") { s.replyFor = "w1"; s.replyText = "Refresh silently, and sign people out after 30 days without use."; }
+    if (scene === "marker") {
+      s.sel = "rel"; s.marker = true; s.atBottom = false;
+      W.w5 = Object.assign({}, W.w5, { state: "asking", q: "Group the changes by area, or by type (added, changed, fixed)?" });
+      s.trans.rel = this.endWith(s.trans.rel, "w5");
+    }
+    if (scene === "plan") { s.modal = "w3"; s.tab = "plan"; }
+    if (scene === "review") { s.sel = "docs"; s.modal = "w4"; s.tab = "review"; }
+    if (scene === "bubble") { s.modal = "w2"; s.tab = "chat"; s.bubble = true; }
+    if (scene === "planchange" || scene === "revision") {
+      W.w2 = Object.assign({}, W.w2, { state: "revision", reason: "Most sign-ins come through one office proxy, so a per-IP limit would lock out the whole office." });
+      s.trans.auth = this.endWith(s.trans.auth, "w2");
+      if (scene === "revision") { s.modal = "w2"; s.tab = "plan"; }
+    }
+    if (scene === "claimholder") s.sel = "docs";
+    if (scene === "claimwait") s.sel = "rel";
+    if (scene === "commitoffer") { Object.assign(s, this.claimStep(s, "docs")); s.sel = "docs"; }
+    if (scene === "panehidden") s.paneShown = false;
+    if (scene === "cleared") { W.w3 = Object.assign({}, W.w3, { state: "cleared", prevState: "requested" }); s.showCleared = true; }
+    if (scene === "sharedfile") {
+      Object.assign(s, this.claimStep(s, "docs")); Object.assign(s, this.claimStep(s, "rel"));
+      s.commits["c-docs"] = Object.assign({}, s.commits["c-docs"], { state: "committed", hash: "3f2a91c", taken: s.commits["c-docs"].files.slice() });
+      s.sel = "rel";
+    }
+    if (scene === "whatnow") {
+      W.w2 = Object.assign({}, W.w2, { done: 5 });
+      W.w5 = Object.assign({}, W.w5, { state: "asking", q: "Group the changes by area, or by type (added, changed, fixed)?" });
+      s.trans.rel = this.endWith(s.trans.rel, "w5");
+      s.trans.auth = s.trans.auth.filter((r) => !(r.k === "worker" && (r.id === "w1" || r.id === "w3"))).concat([
+        { k: "heading", t: "What now?" },
+        { k: "notice", t: "You were away for 2 hours. Lokkit asked this conversation what's next." },
+        { k: "agent", t: "Two things need you, and one is moving. Answer the Session tokens question first: it decides how the refresh works. Then approve the Failed sign-in log Build; it doesn't touch the limiter, so the two can run side by side. Rate limiter is at 5 of 7 and needs nothing." },
+        { k: "worker", id: "w1" },
+        { k: "worker", id: "w3" }
+      ]);
+    }
+    if (scene === "buildneeds") {
+      W.w2 = Object.assign({}, W.w2, { state: "needsyou", done: 5, reason: "a staging URL for the load test", q: "Task 6 is the load test. Which staging URL should it hit? .env.example has no STAGING_URL." });
+      s.trans.auth = this.endWith(s.trans.auth, "w2");
+    }
+    if (scene === "signedout") {
+      s.sel = "rel"; s.signedOut = "rel"; s.waiting = [];
+      delete W.w5;
+      const cut = s.trans.rel.findIndex((r) => r.k === "user" && r.t.indexOf("Draft the release notes") === 0);
+      s.trans.rel = s.trans.rel.slice(0, cut + 1);
+      s.trans.docs = s.trans.docs.filter((r) => !(r.k === "notice" && r.t.indexOf("waiting for the checkout") > 0));
+    }
+    if (scene === "mergerefused") {
+      Object.assign(s, this.claimStep(s, "docs"));
+      Object.assign(s, this.claimStep(s, "rel"));
+      s.sel = "docs"; s.modal = "w4"; s.tab = "review";
+      s.workers.w4 = Object.assign({}, s.workers.w4, { mergeNote: "refused" });
+    }
+    if (scene === "confirm") { s.modal = "w3"; s.tab = "plan"; s.dialog = { kind: "approveBuild", id: "w3" }; }
+  }
+  scroller() { return this.tEl || document.getElementById("lk-transcript"); }
+  toBottom() { const el = this.scroller(); if (el) el.scrollTop = el.scrollHeight; }
+  later(ms, fn) { this.timers.push(setTimeout(fn, ms)); }
+  componentDidMount() {
+    if (this.scene === "marker") { const el = this.scroller(); if (el) el.scrollTop = 0; return; }
+    this.toBottom();
+    if (this.scene === "default") this.later(9000, () => this.plannerAsks());
+    if (this.scene === "claimwait") this.later(8000, () => this.release("docs"));
+    if (this.scene === "commitoffer") this.later(3000, () => this.release("rel"));
+  }
+  componentWillUnmount() { this.timers.forEach((t) => clearTimeout(t)); }
+  componentDidUpdate() { if (this.pendingScroll) { this.pendingScroll = false; this.toBottom(); } }
+
+  needs(w) { return ["asking", "requested", "review", "needsyou", "revision"].indexOf(w.state) >= 0; }
+  stateText(w) {
+    const map = { asking: "Asking you", requested: "Build requested", review: "Ready to review", planning: "Planning…", answered: "Answered · planning", approved: "Build approved", merged: "Merged", stopped: "Paused", discarded: "Discarded", cleared: "Plan cleared", revision: "Needs you: a revised plan to approve" };
+    if (w.state === "building") return "Building · " + w.done + "/" + w.total;
+    if (w.state === "needsyou") return "Needs you: " + w.reason;
+    return map[w.state] || w.state;
+  }
+  slug(t) { return t.toLowerCase().replace(/[^a-z0-9]+/g, "-"); }
+  setWorker(id, patch) { this.setState({ workers: Object.assign({}, this.state.workers, { [id]: Object.assign({}, this.state.workers[id], patch) }) }); }
+  addTo(conv, rows) {
+    if (this.state.sel === conv) this.pendingScroll = true;
+    this.setState({ trans: Object.assign({}, this.state.trans, { [conv]: this.state.trans[conv].concat(rows) }) });
+  }
+  plannerAsks() {
+    const w = this.state.workers.w5; if (!w || w.state !== "planning") return;
+    const workers = Object.assign({}, this.state.workers, { w5: Object.assign({}, w, { state: "asking", q: "Group the changes by area, or by type (added, changed, fixed)?" }) });
+    const trans = Object.assign({}, this.state.trans, { rel: this.endWith(this.state.trans.rel, "w5") });
+    let marker = this.state.marker;
+    if (this.state.sel === "rel") { if (this.state.atBottom) this.pendingScroll = true; else marker = true; }
+    this.setState({ workers, trans, marker });
+  }
+
+  // The checkout: one conversation edits it at a time. claimStep lets the holder go and hands it to the next one waiting.
+  claimStep(s, conv) {
+    if (s.claim !== conv) return null;
+    const trans = Object.assign({}, s.trans), commits = Object.assign({}, s.commits);
+    const add = (c, rows) => { trans[c] = trans[c].concat(rows); };
+    // After a turn that changed files, the conversation offers to commit them; nothing is committed until you accept.
+    const offer = (id, c, files, msg) => { commits[id] = { conv: c, files, msg, state: "offered" }; add(c, [{ k: "commit", id }]); };
+    if (conv === "docs") { add("docs", [{ k: "agent", t: "Done: the index matches the new folders." }]); offer("c-docs", "docs", ["docs/index.md", "docs/guides/README.md"], "Match the docs index to the new folders"); }
+    if (conv === "rel") { add("rel", [{ k: "agent", t: "Fixed the footer dates and linked the 0.4 notes from the docs index." }]); offer("c-rel", "rel", ["src/components/Footer.tsx", "docs/index.md"], "Fix footer dates and link the 0.4 notes"); }
+    const next = s.waiting[0] || null;
+    if (next === "rel") add("rel", [{ k: "notice", t: "The checkout is free. Release notes is editing." }, { k: "tool", t: "edit src/components/Footer.tsx · ok" }, { k: "tool", t: "edit docs/index.md · ok" }]);
+    return { claim: next, waiting: s.waiting.slice(1), trans, commits };
+  }
+  // A file two conversations changed goes in with whichever commit comes first; the other offer drops it.
+  takenBy(s, id, f) {
+    const k = Object.keys(s.commits).find((x) => x !== id && s.commits[x].state === "committed" && (s.commits[x].taken || []).indexOf(f) >= 0);
+    return k ? { conv: s.convs.find((c) => c.id === s.commits[k].conv).name, hash: s.commits[k].hash } : null;
+  }
+  remaining(s, id) { const o = s.commits[id]; return o.state === "committed" ? (o.taken || o.files) : o.files.filter((f) => !this.takenBy(s, id, f)); }
+  // Files that conversations changed and nobody has committed yet, grouped by conversation.
+  uncommitted(s) {
+    return s.convs.map((c) => ({ conv: c.name, files: Object.keys(s.commits).filter((k) => s.commits[k].conv === c.id && s.commits[k].state !== "committed").reduce((a, k) => a.concat(this.remaining(s, k)), []) }))
+      .filter((g) => g.files.length).map((g) => ({ conv: g.conv, files: g.files.join(", ") }));
+  }
+  setCommit(id, patch) { this.setState({ commits: Object.assign({}, this.state.commits, { [id]: Object.assign({}, this.state.commits[id], patch) }) }); }
+  commit(id) {
+    const n = Object.keys(this.state.commits).filter((k) => this.state.commits[k].state === "committed").length;
+    this.setCommit(id, { state: "committed", hash: ["3f2a91c", "8d04e6b", "c71b5a2", "e2a9f40"][n % 4], taken: this.remaining(this.state, id) });
+  }
+  release(conv) {
+    const patch = this.claimStep(this.state, conv); if (!patch) return;
+    if (this.state.sel === conv || this.state.sel === patch.claim) this.pendingScroll = true;
+    this.setState(patch);
+    if (patch.claim) { const next = patch.claim; this.later(3000, () => this.release(next)); }
+    else this.later(700, () => { const W = this.state.workers; Object.keys(W).forEach((k) => { if (W[k].mergeNote === "waiting") this.runMerge(k); }); });
+  }
+  runMerge(id) {
+    const s = this.state, w = s.workers[id];
+    if (s.claim) {
+      this.setWorker(id, { mergeNote: "waiting" });
+      const holder = s.claim;
+      if (!this.releaseSoon) { this.releaseSoon = true; this.later(5000, () => { this.releaseSoon = false; this.release(holder); }); }
+      return;
+    }
+    if (this.uncommitted(s).length) { this.setWorker(id, { mergeNote: "refused" }); return; }
+    this.setWorker(id, { state: "merged", mergeNote: null });
+  }
+
+  select(id) { this.pendingScroll = true; this.setState({ sel: id, replyFor: null, replyText: "", marker: false, atBottom: true }); }
+  sendReply(id) {
+    const w = this.state.workers[id];
+    this.setState({ replyFor: null, replyText: "", workers: Object.assign({}, this.state.workers, { [id]: Object.assign({}, w, { state: w.kind === "planner" ? "answered" : "building", q: null, reason: null }) }) });
+  }
+  approve(id) {
+    const w = this.state.workers[id];
+    const nid = "w" + (this.state.seq + 1);
+    const workers = Object.assign({}, this.state.workers, { [id]: Object.assign({}, w, { state: "approved" }), [nid]: { conv: w.conv, kind: "build", title: w.title, state: "building", done: 0, total: this.details(id, w).tasks.length } });
+    const trans = Object.assign({}, this.state.trans, { [w.conv]: this.state.trans[w.conv].concat([{ k: "notice", t: "Build started with Codex · gpt-5." }, { k: "worker", id: nid }]) });
+    this.pendingScroll = true;
+    this.setState({ workers, trans, seq: this.state.seq + 1, modal: null, dialog: null });
+  }
+  approveRevision(id) {
+    const w = this.state.workers[id];
+    this.setWorker(id, { state: "building", total: 8, revised: true, reason: null });
+    this.addTo(w.conv, [{ k: "notice", t: w.title + " now follows the revised plan, from task 4." }]);
+  }
+  dismissRevision(id) {
+    const w = this.state.workers[id];
+    this.setWorker(id, { state: "building", reason: null });
+    this.addTo(w.conv, [{ k: "notice", t: "Plan change dismissed. " + w.title + " goes on with its plan." }]);
+  }
+  signIn() {
+    this.setState({ signin: true });
+    this.signinTimer = setTimeout(() => {
+      this.setState({ signedOut: null, signin: false });
+      this.addTo("rel", [{ k: "notice", t: "Codex is signed in." }]);
+      this.later(900, () => this.relGoesOn());
+    }, 3500);
+    this.timers.push(this.signinTimer);
+  }
+  cancelSignIn() { clearTimeout(this.signinTimer); this.setState({ signin: false }); }
+  switchAgent() {
+    clearTimeout(this.signinTimer);
+    this.setState({ signedOut: null, signin: false, convs: this.state.convs.map((c) => c.id === "rel" ? Object.assign({}, c, { agent: "Claude Code · Opus" }) : c) });
+    this.addTo("rel", [{ k: "notice", t: "Switched to Claude Code · Opus." }]);
+    this.later(900, () => this.relGoesOn());
+  }
+  relGoesOn() {
+    this.setState({ workers: Object.assign({}, this.state.workers, { w5: { conv: "rel", kind: "planner", title: "Changelog format", state: "planning" } }) });
+    this.addTo("rel", [{ k: "agent", t: "A planner will settle the changelog format first, so the notes follow it." }, { k: "worker", id: "w5" }]);
+  }
+  send() {
+    const text = this.state.draft.trim(); if (!text) return;
+    const conv = this.state.sel; let add = [{ k: "user", t: text }];
+    const workers = Object.assign({}, this.state.workers); let seq = this.state.seq;
+    if (/^plan\b/i.test(text) || /\bplan this\b/i.test(text)) {
+      seq += 1; const nid = "w" + seq;
+      const title = text.replace(/^plan\s*/i, "").replace(/plan this\.?/i, "").trim() || "New plan";
+      workers[nid] = { conv, kind: "planner", title: title.charAt(0).toUpperCase() + title.slice(1, 40), state: "planning" };
+      add = add.concat([{ k: "notice", t: "Planning started with Claude Code · Opus." }, { k: "worker", id: nid }]);
+    } else if (this.state.signedOut !== conv) {
+      this.later(900, () => this.addTo(conv, [{ k: "agent", t: "Got it. I'll look into that and report back here." }]));
+    }
+    this.pendingScroll = true;
+    this.setState({ draft: "", workers, seq, trans: Object.assign({}, this.state.trans, { [conv]: this.state.trans[conv].concat(add) }) });
+  }
+
+  details(id, w) {
+    const D = {
+      w1: { chat: [["notice", "Planning started from Auth refactor."], ["agent", "I read src/auth/session.ts. Tokens last 60 minutes and nothing refreshes them."]], tasks: ["Add a refresh endpoint", "Refresh 5 minutes before expiry", "Keep the refresh token in the keychain", "Tests for expiry and refresh"], notes: ["Decision: tokens stay at 60 minutes; only the refresh changes."] },
+      w3: { chat: [["notice", "Planning started from Auth refactor."], ["agent", "The plan is saved. I asked to build it with Codex · gpt-5."]], tasks: ["Add a failed_sign_ins table", "Write one row per failed attempt", "Keep rows for 30 days", "Show the count on the admin page", "Tests"], notes: ["Rows hold no passwords, only the email and time."] },
+      w5: { chat: [["notice", "Planning started from Release notes."], ["agent", "Reading the last three releases to match their style."]], tasks: ["Pick the grouping", "Write the template", "Fill 0.4 from merged Builds"], notes: [] },
+      w2: { chat: [["agent", "Task 3 of 7: the limiter now reads its window from config."], ["tool", "edit src/limits.ts · ok"]], tasks: ["Add the limiter middleware", "Read limits from config", "Return 429 with Retry-After", "Exempt health checks", "Log limited requests", "Load test", "Docs"], notes: [] },
+      w4: { chat: [["agent", "All six tasks are done and committed. Ready for your review."]], tasks: ["Regenerate the API pages", "Fix broken anchors", "Add the new endpoints", "Remove retired pages", "Update the index links", "Check every link"], commits: [["Regenerate the API pages", "a41c9e2", "docs/api/*.md", "+412 −380"], ["Fix broken anchors", "7bd03f1", "docs/api/auth.md", "+18 −18"], ["Add the new endpoints", "c2e7a90", "docs/api/limits.md", "+96 −0"], ["Remove retired pages", "e90b2d4", "docs/api/legacy/*", "+0 −214"], ["Update the index links", "1f6d8ab", "docs/index.md", "+22 −9"], ["Check every link", "5c3e771", "docs/links.json", "+4 −4"]], notes: [] },
+      w6: { chat: [["agent", "All three tasks are done."], ["notice", "Merged into main."]], tasks: ["Shorten the headline", "Cut the second paragraph", "Match the button label"], notes: [] }
+    };
+    const d = D[id] || { chat: [["notice", "Started from this conversation."]], tasks: ["Waiting for the plan"], notes: [] };
+    if (id === "w2") {
+      d.rev = [["Kept · committed", "Add the limiter middleware"], ["Kept · committed", "Read limits from config"], ["Kept · committed", "Return 429 with Retry-After"], ["Added", "Key limits by account; use the IP only before sign-in"], ["Kept", "Exempt health checks"], ["Removed", "Log limited requests"], ["Added", "Log limited requests with the account id"], ["Kept", "Load test"], ["Kept", "Docs"]];
+      if (w.revised) d.tasks = d.rev.filter((r) => r[0] !== "Removed").map((r) => r[1]);
+      if (w.state === "revision") d.chat = d.chat.concat([["agent", "Task 4 keys the limit by IP, but most sign-ins come through one office proxy. I proposed a plan change and stopped."], ["notice", "Lokkit reopened the planner with the proposal."], ["notice", "The planner saved a revision. It waits for your approval."]]);
+      if (w.state === "needsyou") d.chat = d.chat.concat([["agent", "Tasks 4 and 5 are done."], ["tool", "edit src/limits/log.ts · ok"]]);
+    }
+    return d;
+  }
+  dialogVals(d, W) {
+    const w = W[d.id] || { title: "" };
+    const close = () => this.setState({ dialog: null });
+    const then = (fn) => () => { this.setState({ dialog: null }); fn(); };
+    const base = { confirmCls: "lk-btn lk-btn--primary", onCancel: close };
+    if (d.kind === "approveBuild") return Object.assign(base, { title: "Build “" + w.title + "”?", lines: ["Plan: " + w.title + ", " + this.details(d.id, w).tasks.length + " tasks", "Agent: Codex · gpt-5 · medium", "Base branch: main", "Worktree: ~/.lokkit/worktrees/lokkit-3f9a/build-" + (this.state.seq + 1), "Setup command: npm ci"], confirmLabel: "Approve Build", onConfirm: then(() => this.approve(d.id)) });
+    if (d.kind === "merge") {
+      // Committing a conversation's changes moves main, so the merge stops being a fast-forward.
+      const moved = Object.keys(this.state.commits).filter((k) => this.state.commits[k].state === "committed").length;
+      const how = moved ? "Merge commit “Merge Build: " + w.title + "”: main has " + moved + (moved === 1 ? " new commit" : " new commits") + " since this Build started." : "Fast-forward: main hasn't moved since this Build started.";
+      return Object.assign(base, { title: "Merge “" + w.title + "” into main?", lines: [how, "Then Lokkit removes the worktree and the branch lokkit/" + this.slug(w.title) + "."], confirmLabel: "Merge", onConfirm: then(() => this.runMerge(d.id)) });
+    }
+    if (d.kind === "revision") return Object.assign(base, { title: "Switch “" + w.title + "” to the revised plan?", lines: ["From: " + w.title, "To: " + w.title + ", revision 1", "Kept: 6 tasks, 3 of them committed", "Added: Key limits by account; use the IP only before sign-in", "Added: Log limited requests with the account id", "Removed: Log limited requests", "The Build restarts at the first unfinished task."], confirmLabel: "Approve revision", onConfirm: then(() => this.approveRevision(d.id)) });
+    return Object.assign(base, { title: "Discard the Build “" + w.title + "”?", lines: ["Lokkit ends its session, removes the worktree and deletes the branch lokkit/" + this.slug(w.title) + ".", "The plan becomes a draft again."], confirmLabel: "Discard", confirmCls: "lk-btn lk-btn--danger", onConfirm: then(() => this.setWorker(d.id, { state: "discarded" })) });
+  }
+  signinAlert(c) {
+    const cli = c.agent.split(" · ")[0], cmd = cli === "Codex" ? "codex login" : "claude auth login";
+    const base = { isUser: false, isAgent: false, isNotice: false, isTool: false, isWorker: false, isHeading: false, isCommit: false, isAlert: true, alertCls: "lk-alert lk-alert--attention" };
+    if (this.state.signin) return Object.assign(base, { alertTitle: "Signing in to " + cli + "…", text: "Finish in the browser window " + cli + " opened. This conversation goes on by itself once you're signed in.", hasCode: true, code: cmd + " · Opening the browser to sign in…", actions: [{ label: "Cancel", cls: "lk-btn lk-btn--quiet", on: () => this.cancelSignIn() }] });
+    return Object.assign(base, { alertTitle: cli + " isn't signed in", text: c.name + " can't reply until it is. Sign in… runs " + cmd + " and opens your browser.", hasCode: false, code: "", actions: [{ label: "Sign in…", cls: "lk-btn lk-btn--primary", on: () => this.signIn() }, { label: "Switch to Claude Code", cls: "lk-btn lk-btn--quiet", on: () => this.switchAgent() }] });
+  }
+
+  renderVals() {
+    const s = this.state, W = s.workers;
+    const collapse = (this.props.size ?? "full") === "min-collapse", min = collapse;
+    const convById = {}; s.convs.forEach((c) => { convById[c.id] = c; });
+    const convNeeds = (c) => Object.keys(W).filter((k) => W[k].conv === c.id && this.needs(W[k])).length + (s.signedOut === c.id ? 1 : 0);
+    const convMeta = (c) => {
+      if (c.past) return "Ended";
+      if (s.claim === c.id) return "Editing the checkout";
+      if (s.waiting.indexOf(c.id) >= 0) return "Waiting for the checkout";
+      if (s.signedOut === c.id) return c.agent.split(" · ")[0] + " · signed out";
+      return c.agent;
+    };
+    const convRows = s.convs.map((c) => {
+      const n = convNeeds(c), countText = n === 1 ? "1 needs you" : n + " need you";
+      return {
+        name: c.name, countText, hasCount: n > 0, meta: convMeta(c),
+        current: c.id === s.sel ? "true" : "false", cls: "lk-conv" + (c.past ? " lk-conv--past" : ""), select: () => this.select(c.id)
+      };
+    });
+    const cur = convById[s.sel];
+    const flags = { isUser: false, isAgent: false, isNotice: false, isTool: false, isWorker: false, isHeading: false, isAlert: false, isCommit: false };
+    const rows = s.trans[s.sel].filter((r) => (r.k !== "worker" || W[r.id]) && (r.k !== "commit" || s.commits[r.id])).map((r) => {
+      const base = Object.assign({}, flags, { isUser: r.k === "user", isAgent: r.k === "agent", isNotice: r.k === "notice", isTool: r.k === "tool", isWorker: r.k === "worker", isHeading: r.k === "heading", text: r.t || "" });
+      if (r.k === "commit") {
+        const o = s.commits[r.id], files = this.remaining(s, r.id), n = files.length, empty = n === 0 && o.state !== "committed";
+        const title = empty ? "No files left" : (n === 1 ? "1 changed file" : n + " changed files");
+        const stateText = o.state === "committed" ? "Committed " + o.hash + " · on main" : (empty ? "Nothing left to commit" : "Not committed · on main");
+        const gone = o.files.filter((f) => files.indexOf(f) < 0).map((f) => ({ f, by: this.takenBy(s, r.id, f) })).filter((g) => g.by);
+        const takenNote = gone.map((g) => g.f + " already went in with " + g.by.conv + "’s commit " + g.by.hash + ".").join(" ");
+        return Object.assign(base, {
+          isCommit: true, aria: "Commit offer: " + title + ", " + stateText, title, stateText, files, msg: o.msg, msgId: "lk-msg-" + r.id,
+          hasTaken: gone.length > 0, takenNote,
+          showFiles: o.state !== "committed" && !empty, isOffered: o.state === "offered" && !empty, isDeclined: o.state === "declined" && !empty, isCommitted: o.state === "committed",
+          onMsg: (e) => this.setCommit(r.id, { msg: e.target.value }), onCommit: () => this.commit(r.id), onDecline: () => this.setCommit(r.id, { state: "declined" })
+        });
+      }
+      if (r.k !== "worker") return base;
+      const w = W[r.id], needs = this.needs(w), kindWord = w.kind === "planner" ? "Planner" : "Build";
+      const body = w.state === "revision" ? "The Build's reason: " + w.reason + " Its planner revised the plan: 2 tasks added, 1 removed, 6 kept." : (w.q || "");
+      return Object.assign(base, {
+        cls: "lk-glass lk-glass--inset lk-worker" + (needs ? " lk-worker--needs" : "") + (w.state === "answered" ? " lk-worker--answered" : ""),
+        aria: kindWord + ": " + w.title + ", " + this.stateText(w),
+        badgeCls: "lk-badge lk-badge--" + w.kind, kindWord, title: w.title, stateText: this.stateText(w),
+        hasBody: (w.state === "asking" || w.state === "needsyou" || w.state === "revision") && !!body, body,
+        replyOpen: s.replyFor === r.id, replyLabel: "Reply to " + kindWord + " · " + w.title, replyText: s.replyText, sendLabel: "Send to " + kindWord.toLowerCase(),
+        onReplyText: (e) => this.setState({ replyText: e.target.value }),
+        onSendReply: () => this.sendReply(r.id), onCloseReply: () => this.setState({ replyFor: null, replyText: "" }),
+        showReplyBtn: (w.state === "asking" || w.state === "needsyou") && s.replyFor !== r.id, onReply: () => this.setState({ replyFor: r.id, replyText: "" }),
+        showApprove: w.state === "requested", onApprove: () => this.setState({ dialog: { kind: "approveBuild", id: r.id } }), onReadPlan: () => this.setState({ modal: r.id, tab: "plan", bubble: false }),
+        showRevision: w.state === "revision", onApproveRevision: () => this.setState({ dialog: { kind: "revision", id: r.id } }), onShowChanges: () => this.setState({ modal: r.id, tab: "plan", bubble: false }), onDismiss: () => this.dismissRevision(r.id),
+        showReviewBtn: w.state === "review", onReview: () => this.setState({ modal: r.id, tab: "review", bubble: false }),
+        onOpen: () => this.setState({ modal: r.id, tab: "chat", bubble: false, modalDraft: "" })
+      });
+    });
+    if (s.signedOut === s.sel) rows.push(this.signinAlert(cur));
+
+    const clearedPlans = Object.keys(W).filter((k) => W[k].state === "cleared").map((k) => ({ title: W[k].title, conv: convById[W[k].conv].name, open: () => this.setState({ modal: k, tab: "plan", bubble: false }) }));
+    const plans = Object.keys(W).filter((k) => W[k].state !== "cleared" && (["w1", "w2", "w3", "w4", "w5", "w6"].indexOf(k) >= 0 || W[k].kind === "planner")).map((k) => ({
+      title: W[k].title, status: this.stateText(W[k]), conv: convById[W[k].conv].name,
+      hasBuild: W[k].kind === "build", openBuild: () => this.setState({ modal: k, tab: "chat", bubble: false })
+    }));
+    const notes = [
+      { type: "Decision", where: "Auth refactor", text: "Session tokens stay at 60 minutes; only the refresh changes." },
+      { type: "Open question", where: "Release notes", text: "Should each entry link to its Build?" }
+    ];
+
+    let m = {}, modalOpen = false;
+    if (s.modal && W[s.modal]) {
+      modalOpen = true;
+      const w = W[s.modal], d = this.details(s.modal, w), isBuild = w.kind === "build", kindWord = isBuild ? "Build" : "Planner";
+      const others = Object.keys(W).filter((k) => k !== s.modal && this.needs(W[k])).map((k) => ({ where: convById[W[k].conv].name + " · " + (W[k].kind === "build" ? "Build" : "Planner"), what: W[k].title + ": " + this.stateText(W[k]) }));
+      if (s.signedOut) others.push({ where: convById[s.signedOut].name, what: "Codex isn't signed in" });
+      const tabDefs = isBuild ? [["chat", "Chat"], ["plan", "Plan & tasks"], ["review", "Review"]] : [["chat", "Chat"], ["plan", "Plan"], ["notes", "Notes"]];
+      const done = w.done || 0, revising = isBuild && w.state === "revision";
+      const reviewReady = isBuild && w.state === "review";
+      m = {
+        aria: kindWord + ": " + w.title, badgeCls: "lk-badge lk-badge--" + w.kind, kindWord, title: w.title, stateText: this.stateText(w), convName: convById[w.conv].name,
+        hasOthers: others.length > 0, othersText: others.length === 1 ? "1 other needs you" : others.length + " others need you", others, bubbleOpen: s.bubble ? "true" : "false", bubbleShow: !!s.bubble,
+        toggleBubble: () => this.setState({ bubble: !s.bubble }),
+        isBuildLive: isBuild && ["building", "stopped", "needsyou", "revision"].indexOf(w.state) >= 0, stopLabel: w.state === "stopped" ? "Resume" : "Stop",
+        onStop: () => this.setWorker(s.modal, { state: w.state === "stopped" ? "building" : "stopped" }),
+        onDiscard: () => this.setState({ dialog: { kind: "discard", id: s.modal } }),
+        tabs: tabDefs.map((t) => ({ label: t[1], selected: s.tab === t[0] ? "true" : "false", select: () => this.setState({ tab: t[0] }) })),
+        tabChat: s.tab === "chat", tabPlan: s.tab === "plan", tabNotes: s.tab === "notes", tabReview: s.tab === "review",
+        chat: d.chat.map((c) => ({ isNotice: c[0] === "notice", isAgent: c[0] === "agent", isUser: c[0] === "user", isTool: c[0] === "tool", text: c[1] })).concat((s.modalSent && s.modalSent[s.modal]) || []),
+        hasQuestion: (w.state === "asking" || w.state === "needsyou") && !!w.q, questionHead: w.state === "needsyou" ? "Needs you" : "Asking you", question: w.q || "",
+        canWrite: w.state !== "merged" && w.state !== "discarded", writeLabel: "Write to this " + kindWord.toLowerCase(), agentLabel: isBuild ? "Codex · gpt-5" : "Claude Code · Opus",
+        onSendModal: () => {
+          const t = s.modalDraft.trim(); if (!t) return;
+          const sent = Object.assign({}, s.modalSent || {}); sent[s.modal] = (sent[s.modal] || []).concat([{ isUser: true, text: t }]);
+          const patch = w.state === "asking" ? { state: "answered", q: null } : (w.state === "needsyou" ? { state: "building", q: null, reason: null } : {});
+          this.setState({ modalSent: sent, modalDraft: "", workers: Object.assign({}, W, { [s.modal]: Object.assign({}, w, patch) }) });
+        },
+        planTitle: revising ? w.title + ", revision 1" : w.title,
+        planStatus: revising ? "Draft · waiting for your approval" : (isBuild ? this.stateText(w) : (w.state === "requested" ? "Draft · Build requested" : (w.state === "cleared" ? "Cleared" : "Draft"))),
+        hasRevision: revising, notRevision: !revising, revReason: w.reason || "",
+        revTasks: (d.rev || []).map((r) => ({ mark: r[0], text: r[1], deco: r[0] === "Removed" ? "line-through" : "none", color: r[0] === "Removed" ? "var(--ink-muted)" : "var(--ink)" })),
+        onApproveRevision: () => this.setState({ dialog: { kind: "revision", id: s.modal } }), onDismissRevision: () => this.dismissRevision(s.modal),
+        tasks: d.tasks.map((t, i) => ({ text: t, mark: isBuild && i < done ? "✓ committed" : (isBuild && i === done && w.state === "building" ? "in progress" : "") })),
+        canApprove: w.state === "requested", onApprove: () => this.setState({ dialog: { kind: "approveBuild", id: s.modal } }),
+        onClear: () => this.setWorker(s.modal, { state: "cleared", prevState: w.state }), isCleared: w.state === "cleared", onRestore: () => this.setWorker(s.modal, { state: w.prevState || "requested", prevState: null }),
+        notes: d.notes.length ? d.notes : ["No notes yet."],
+        reviewReady, reviewMerged: isBuild && w.state === "merged", reviewWaiting: isBuild && ["review", "merged", "discarded"].indexOf(w.state) < 0,
+        mergeWaiting: reviewReady && w.mergeNote === "waiting", mergeRefused: reviewReady && w.mergeNote === "refused" && this.uncommitted(s).length > 0, reviewActions: w.mergeNote !== "waiting",
+        waitText: (s.claim ? convById[s.claim].name : "A conversation") + " is editing the checkout. The merge starts when its turn ends; nothing has changed yet.",
+        onCancelMerge: () => this.setWorker(s.modal, { mergeNote: null }),
+        dirty: this.uncommitted(s),
+        offers: Object.keys(s.commits).filter((k) => s.commits[k].state !== "committed" && this.remaining(s, k).length).map((k) => ({ conv: convById[s.commits[k].conv].name, files: this.remaining(s, k).join(", "), msg: s.commits[k].msg, onCommit: () => this.commit(k) })),
+        mergeReady: reviewReady && w.mergeNote === "refused" && this.uncommitted(s).length === 0,
+        progress: done + " of " + (w.total || 0) + " done",
+        commits: (d.commits || []).map((c) => ({ task: c[0], hash: c[1], files: c[2], stat: c[3] })),
+        onMerge: () => this.setState({ dialog: { kind: "merge", id: s.modal } }),
+        onRequestChanges: () => { this.setWorker(s.modal, { state: "building", done: 5, mergeNote: null }); this.setState({ tab: "chat" }); }
+      };
+    }
+    const dlgOpen = !!s.dialog;
+    const dlg = dlgOpen ? this.dialogVals(s.dialog, W) : { title: "", lines: [], confirmLabel: "", confirmCls: "lk-btn", onConfirm: () => {}, onCancel: () => {} };
+    const paneOverlay = min && s.paneShown;
+    const claimBadge = s.claim === cur.id ? "Holds the checkout" : (s.waiting.indexOf(cur.id) >= 0 ? "Waiting for the checkout" : "");
+
+    return {
+      theme: this.props.theme ?? "dark", transparency: this.props.transparency ?? "normal",
+      rootW: min ? 900 : 1440, rootH: min ? 600 : 900, padX: min ? "var(--space-4)" : "var(--space-6)",
+      paneDisplay: s.paneShown ? "flex" : "none", paneOverlay,
+      paneCls: paneOverlay ? "lk-glass lk-glass--float" : "lk-glass", panePos: paneOverlay ? "absolute" : "relative", paneInset: paneOverlay ? "8px" : "auto", paneZ: paneOverlay ? "5" : "auto",
+      paneExpanded: s.paneShown ? "true" : "false", paneToggleLabel: s.paneShown ? "Hide plans and notes" : "Show plans and notes", onPaneToggle: () => this.setState({ paneShown: !s.paneShown }),
+      scrimPad: min ? "24px" : "48px",
+      convRows, convTitle: cur.name, convMeta: cur.past ? "Ended" : (s.signedOut === cur.id ? cur.agent + " · signed out" : cur.agent),
+      hasClaimBadge: !!claimBadge, claimBadge, rows,
+      setScroller: this.setScroller, onScroll: this.onScroll,
+      showMarker: s.marker, onMarker: () => { this.toBottom(); this.setState({ marker: false, atBottom: true }); },
+      isPast: !!cur.past, isLive: !cur.past,
+      onResume: () => this.setState({ convs: s.convs.map((c) => c.id === cur.id ? Object.assign({}, c, { past: false }) : c) }),
+      draft: s.draft, onDraft: (e) => this.setState({ draft: e.target.value }),
+      onDraftKey: (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); this.send(); } },
+      onSend: () => this.send(), agentLabel: cur.agent,
+      paneTabs: [["plans", "Plans"], ["notes", "Notes"]].map((t) => ({ label: t[1], selected: s.pane === t[0] ? "true" : "false", select: () => this.setState({ pane: t[0] }) })),
+      paneIsPlans: s.pane === "plans", paneIsNotes: s.pane === "notes", plans, notes,
+      clearedPlans, hasCleared: clearedPlans.length > 0, showClearedList: clearedPlans.length > 0 && !!s.showCleared, clearedOpen: s.showCleared ? "true" : "false",
+      clearedLabel: (s.showCleared ? "Hide cleared (" : "Show cleared (") + clearedPlans.length + ")", onToggleCleared: () => this.setState({ showCleared: !s.showCleared }),
+      modalOpen, m, closeModal: () => this.setState({ modal: null, bubble: false }),
+      modalDraft: s.modalDraft, onModalDraft: (e) => this.setState({ modalDraft: e.target.value }),
+      dlgOpen, dlg
+    };
+  }
+}
+</script>
+</body>
+</html>

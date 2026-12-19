@@ -1,0 +1,701 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-17T08:50:00Z"
+ },
+ "title": "Lokkit workflow prototype",
+ "launch": {
+  "view": "canvas",
+  "page": "dark"
+ },
+ "pages": [
+  {
+   "id": "dark",
+   "name": "Dark"
+  },
+  {
+   "id": "dark-more",
+   "name": "Dark \u00b7 more states"
+  },
+  {
+   "id": "light",
+   "name": "Light"
+  },
+  {
+   "id": "light-more",
+   "name": "Light \u00b7 more states"
+  }
+ ],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Conversations \u00b7 live",
+   "is_interactive": true,
+   "page": "dark"
+  },
+  "Reply.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Reply from the worker's row",
+   "is_interactive": true,
+   "page": "dark"
+  },
+  "Marker.dc.html": {
+   "x": 3040,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Needs you \u2193 while scrolled up",
+   "is_interactive": true,
+   "page": "dark"
+  },
+  "PlannerPlan.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1440,
+   "h": 900,
+   "title": "Planner modal \u00b7 Plan and Approve Build",
+   "is_interactive": true,
+   "page": "dark"
+  },
+  "BuildReview.dc.html": {
+   "x": 1520,
+   "y": 1400,
+   "w": 1440,
+   "h": 900,
+   "title": "Build modal \u00b7 Review and Merge",
+   "is_interactive": true,
+   "page": "dark"
+  },
+  "Bubble.dc.html": {
+   "x": 3040,
+   "y": 1400,
+   "w": 1440,
+   "h": 900,
+   "title": "Others need you \u00b7 bubble",
+   "is_interactive": true,
+   "page": "dark"
+  },
+  "Start.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1440,
+   "h": 900,
+   "title": "Empty project \u00b7 bare composer",
+   "is_interactive": true,
+   "page": "dark"
+  },
+  "StartSent.dc.html": {
+   "x": 1520,
+   "y": 2800,
+   "w": 1440,
+   "h": 900,
+   "title": "Empty project \u00b7 first message sent",
+   "is_interactive": true,
+   "page": "dark"
+  },
+  "Light-Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Conversations \u00b7 live \u00b7 light",
+   "is_interactive": true,
+   "page": "light"
+  },
+  "Light-Reply.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Reply from the worker's row \u00b7 light",
+   "is_interactive": true,
+   "page": "light"
+  },
+  "Light-Marker.dc.html": {
+   "x": 3040,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Needs you \u2193 while scrolled up \u00b7 light",
+   "is_interactive": true,
+   "page": "light"
+  },
+  "Light-PlannerPlan.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1440,
+   "h": 900,
+   "title": "Planner modal \u00b7 Plan and Approve Build \u00b7 light",
+   "is_interactive": true,
+   "page": "light"
+  },
+  "Light-BuildReview.dc.html": {
+   "x": 1520,
+   "y": 1400,
+   "w": 1440,
+   "h": 900,
+   "title": "Build modal \u00b7 Review and Merge \u00b7 light",
+   "is_interactive": true,
+   "page": "light"
+  },
+  "Light-Bubble.dc.html": {
+   "x": 3040,
+   "y": 1400,
+   "w": 1440,
+   "h": 900,
+   "title": "Others need you \u00b7 bubble \u00b7 light",
+   "is_interactive": true,
+   "page": "light"
+  },
+  "Light-Start.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1440,
+   "h": 900,
+   "title": "Empty project \u00b7 bare composer \u00b7 light",
+   "is_interactive": true,
+   "page": "light"
+  },
+  "Light-StartSent.dc.html": {
+   "x": 1520,
+   "y": 2800,
+   "w": 1440,
+   "h": 900,
+   "title": "Empty project \u00b7 first message sent \u00b7 light",
+   "is_interactive": true,
+   "page": "light"
+  },
+  "PlanChange.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Plan change \u00b7 revision waiting on the Build",
+   "is_interactive": true,
+   "page": "dark-more"
+  },
+  "Revision.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Plan change \u00b7 the revised plan",
+   "is_interactive": true,
+   "page": "dark-more"
+  },
+  "ClaimHolder.dc.html": {
+   "x": 3040,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Checkout \u00b7 held by Docs cleanup",
+   "is_interactive": true,
+   "page": "dark-more"
+  },
+  "ClaimWait.dc.html": {
+   "x": 4560,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Checkout \u00b7 Release notes waits",
+   "is_interactive": true,
+   "page": "dark-more"
+  },
+  "CommitOffer.dc.html": {
+   "x": 6080,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Commit offer after a conversation's edits",
+   "is_interactive": true,
+   "page": "dark-more"
+  },
+  "WhatNow.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1440,
+   "h": 900,
+   "title": "Coming back \u00b7 What now?",
+   "is_interactive": true,
+   "page": "dark-more"
+  },
+  "BuildNeeds.dc.html": {
+   "x": 1520,
+   "y": 1400,
+   "w": 1440,
+   "h": 900,
+   "title": "A Build needs you",
+   "is_interactive": true,
+   "page": "dark-more"
+  },
+  "SignedOut.dc.html": {
+   "x": 3040,
+   "y": 1400,
+   "w": 1440,
+   "h": 900,
+   "title": "Agent signed out",
+   "is_interactive": true,
+   "page": "dark-more"
+  },
+  "MergeRefused.dc.html": {
+   "x": 4560,
+   "y": 1400,
+   "w": 1440,
+   "h": 900,
+   "title": "Merge refused",
+   "is_interactive": true,
+   "page": "dark-more"
+  },
+  "Confirm.dc.html": {
+   "x": 6080,
+   "y": 1400,
+   "w": 1440,
+   "h": 900,
+   "title": "Approve Build \u00b7 macOS confirmation",
+   "is_interactive": true,
+   "page": "dark-more"
+  },
+  "Reduced.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1440,
+   "h": 900,
+   "title": "Reduce transparency",
+   "is_interactive": true,
+   "page": "dark-more"
+  },
+  "PaneHidden.dc.html": {
+   "x": 1520,
+   "y": 2800,
+   "w": 1440,
+   "h": 900,
+   "title": "Plans and notes hidden \u00b7 full size",
+   "is_interactive": true,
+   "page": "dark-more"
+  },
+  "MinCollapse.dc.html": {
+   "x": 3040,
+   "y": 2800,
+   "w": 900,
+   "h": 600,
+   "title": "900 \u00d7 600 \u00b7 Plans and notes hidden",
+   "is_interactive": true,
+   "page": "dark-more"
+  },
+  "Light-PlanChange.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Plan change \u00b7 revision waiting on the Build \u00b7 light",
+   "is_interactive": true,
+   "page": "light-more"
+  },
+  "Light-Revision.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Plan change \u00b7 the revised plan \u00b7 light",
+   "is_interactive": true,
+   "page": "light-more"
+  },
+  "Light-ClaimHolder.dc.html": {
+   "x": 3040,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Checkout \u00b7 held by Docs cleanup \u00b7 light",
+   "is_interactive": true,
+   "page": "light-more"
+  },
+  "Light-ClaimWait.dc.html": {
+   "x": 4560,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Checkout \u00b7 Release notes waits \u00b7 light",
+   "is_interactive": true,
+   "page": "light-more"
+  },
+  "Light-CommitOffer.dc.html": {
+   "x": 6080,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Commit offer after a conversation's edits \u00b7 light",
+   "is_interactive": true,
+   "page": "light-more"
+  },
+  "Light-WhatNow.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1440,
+   "h": 900,
+   "title": "Coming back \u00b7 What now? \u00b7 light",
+   "is_interactive": true,
+   "page": "light-more"
+  },
+  "Light-BuildNeeds.dc.html": {
+   "x": 1520,
+   "y": 1400,
+   "w": 1440,
+   "h": 900,
+   "title": "A Build needs you \u00b7 light",
+   "is_interactive": true,
+   "page": "light-more"
+  },
+  "Light-SignedOut.dc.html": {
+   "x": 3040,
+   "y": 1400,
+   "w": 1440,
+   "h": 900,
+   "title": "Agent signed out \u00b7 light",
+   "is_interactive": true,
+   "page": "light-more"
+  },
+  "Light-MergeRefused.dc.html": {
+   "x": 4560,
+   "y": 1400,
+   "w": 1440,
+   "h": 900,
+   "title": "Merge refused \u00b7 light",
+   "is_interactive": true,
+   "page": "light-more"
+  },
+  "Light-Confirm.dc.html": {
+   "x": 6080,
+   "y": 1400,
+   "w": 1440,
+   "h": 900,
+   "title": "Approve Build \u00b7 macOS confirmation \u00b7 light",
+   "is_interactive": true,
+   "page": "light-more"
+  },
+  "Light-Reduced.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1440,
+   "h": 900,
+   "title": "Reduce transparency \u00b7 light",
+   "is_interactive": true,
+   "page": "light-more"
+  },
+  "Light-PaneHidden.dc.html": {
+   "x": 1520,
+   "y": 2800,
+   "w": 1440,
+   "h": 900,
+   "title": "Plans and notes hidden \u00b7 full size \u00b7 light",
+   "is_interactive": true,
+   "page": "light-more"
+  },
+  "Light-MinCollapse.dc.html": {
+   "x": 3040,
+   "y": 2800,
+   "w": 900,
+   "h": 600,
+   "title": "900 \u00d7 600 \u00b7 Plans and notes hidden \u00b7 light",
+   "is_interactive": true,
+   "page": "light-more"
+  },
+  "SharedFile.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1440,
+   "h": 900,
+   "title": "Shared file: the first commit takes it",
+   "is_interactive": true,
+   "page": "dark-more"
+  },
+  "Light-SharedFile.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1440,
+   "h": 900,
+   "title": "Shared file: the first commit takes it",
+   "is_interactive": true,
+   "page": "light-more"
+  },
+  "Cleared.dc.html": {
+   "x": 1520,
+   "y": 4200,
+   "w": 1440,
+   "h": 900,
+   "title": "Cleared plan, and Restore in the Plan tab",
+   "is_interactive": true,
+   "page": "dark-more"
+  },
+  "Light-Cleared.dc.html": {
+   "x": 1520,
+   "y": 4200,
+   "w": 1440,
+   "h": 900,
+   "title": "Cleared plan, and Restore in the Plan tab",
+   "is_interactive": true,
+   "page": "light-more"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Reply.dc.html",
+  "Marker.dc.html",
+  "PlannerPlan.dc.html",
+  "BuildReview.dc.html",
+  "Bubble.dc.html",
+  "Start.dc.html",
+  "StartSent.dc.html",
+  "Light-Main.dc.html",
+  "Light-Reply.dc.html",
+  "Light-Marker.dc.html",
+  "Light-PlannerPlan.dc.html",
+  "Light-BuildReview.dc.html",
+  "Light-Bubble.dc.html",
+  "Light-Start.dc.html",
+  "Light-StartSent.dc.html",
+  "PlanChange.dc.html",
+  "Revision.dc.html",
+  "ClaimHolder.dc.html",
+  "ClaimWait.dc.html",
+  "CommitOffer.dc.html",
+  "WhatNow.dc.html",
+  "BuildNeeds.dc.html",
+  "SignedOut.dc.html",
+  "MergeRefused.dc.html",
+  "Confirm.dc.html",
+  "Reduced.dc.html",
+  "PaneHidden.dc.html",
+  "MinCollapse.dc.html",
+  "Light-PlanChange.dc.html",
+  "Light-Revision.dc.html",
+  "Light-ClaimHolder.dc.html",
+  "Light-ClaimWait.dc.html",
+  "Light-CommitOffer.dc.html",
+  "Light-WhatNow.dc.html",
+  "Light-BuildNeeds.dc.html",
+  "Light-SignedOut.dc.html",
+  "Light-MergeRefused.dc.html",
+  "Light-Confirm.dc.html",
+  "Light-Reduced.dc.html",
+  "Light-PaneHidden.dc.html",
+  "Light-MinCollapse.dc.html",
+  "SharedFile.dc.html",
+  "Light-SharedFile.dc.html",
+  "Cleared.dc.html",
+  "Light-Cleared.dc.html"
+ ],
+ "notes": {
+  "flows-title": {
+   "x": 0,
+   "y": -300,
+   "text": "Conversations",
+   "kind": "title1",
+   "maxW": 4480,
+   "page": "dark"
+  },
+  "how-main": {
+   "x": 3040,
+   "y": 2800,
+   "w": 460,
+   "text": "Conversations \u00b7 live: press Play, then:\n\u2022 Click a conversation: each shows only its own workers.\n\u2022 Auth refactor: Reply to the planner, Approve Build, or Open a worker.\n\u2022 Auth refactor: Commit the typo fix from its offer, or Not now.\n\u2022 Docs cleanup: Open review, then Merge. It waits for the checkout, then is refused for uncommitted changes. Commit each conversation's changes right there, then Merge again.\n\u2022 Hide plans and notes, at the top right, gives the conversation the whole width.\n\u2022 About 9 seconds in, Release notes' planner asks you something: its row jumps to the end, or a \"needs you \u2193\" marker shows if you've scrolled up.\n\u2022 Release notes shows \"Busy: Docs cleanup is editing\".\n\u2022 In a conversation, type \"plan \u2026\" to start a planner.",
+   "page": "dark"
+  },
+  "how-modal": {
+   "x": 3540,
+   "y": 2800,
+   "w": 460,
+   "text": "Worker modal: Planner tabs Chat \u00b7 Plan \u00b7 Notes; Build tabs Chat \u00b7 Plan & tasks \u00b7 Review. \"N others need you\" opens an information-only bubble. Close returns you to the conversation. Approve Build, Merge and Discard first open a confirmation like the one macOS draws (approximate).",
+   "page": "dark"
+  },
+  "how-start": {
+   "x": 4040,
+   "y": 2800,
+   "w": 460,
+   "text": "Empty project: just a composer with an agent and model picker. The conversation is created, and shows in the left list, only when you send the first message.",
+   "page": "dark"
+  },
+  "theme": {
+   "x": 4540,
+   "y": 2800,
+   "w": 460,
+   "text": "Every screen opens in one state and still works when you press Play. The Light page has the same eight screens in the light theme, and the two \"more states\" pages add fifteen more in each theme. Main has Theme, Scene, Size and Transparency tweaks; Start has Theme and Scene.",
+   "page": "dark"
+  },
+  "row2-title": {
+   "x": 0,
+   "y": 1100,
+   "text": "Worker modal",
+   "kind": "title1",
+   "maxW": 4480,
+   "page": "dark"
+  },
+  "row3-title": {
+   "x": 0,
+   "y": 2500,
+   "text": "Empty project",
+   "kind": "title1",
+   "maxW": 2960,
+   "page": "dark"
+  },
+  "l-row1-title": {
+   "x": 0,
+   "y": -300,
+   "text": "Conversations \u00b7 light",
+   "kind": "title1",
+   "maxW": 4480,
+   "page": "light"
+  },
+  "l-row2-title": {
+   "x": 0,
+   "y": 1100,
+   "text": "Worker modal \u00b7 light",
+   "kind": "title1",
+   "maxW": 4480,
+   "page": "light"
+  },
+  "l-row3-title": {
+   "x": 0,
+   "y": 2500,
+   "text": "Empty project \u00b7 light",
+   "kind": "title1",
+   "maxW": 2960,
+   "page": "light"
+  },
+  "light-how": {
+   "x": 3040,
+   "y": 2800,
+   "w": 460,
+   "text": "The same eight screens in the Light theme of Lokkit Clear Glass. Each opens in one state and still works when you press Play.",
+   "page": "light"
+  },
+  "more-t1": {
+   "x": 0,
+   "y": -300,
+   "text": "Plan change and the checkout",
+   "kind": "title1",
+   "maxW": 7520,
+   "page": "dark-more"
+  },
+  "more-t2": {
+   "x": 0,
+   "y": 1100,
+   "text": "Needs you, and when things go wrong",
+   "kind": "title1",
+   "maxW": 7520,
+   "page": "dark-more"
+  },
+  "more-t3": {
+   "x": 0,
+   "y": 2500,
+   "text": "Reduce transparency, and Plans and notes hidden",
+   "kind": "title1",
+   "maxW": 3940,
+   "page": "dark-more"
+  },
+  "more-how-plan": {
+   "x": 4020,
+   "y": 2800,
+   "w": 460,
+   "text": "Plan change: the Build proposed a change and stopped, Lokkit reopened its planner by itself, and the planner's revision now waits on the Build's row. Approve revision\u2026 opens the confirmation. Show changes opens Plan & tasks, where Kept, Added and Removed are words, not colours. Dismiss keeps the plan as it is.",
+   "page": "dark-more"
+  },
+  "more-how-checkout": {
+   "x": 4520,
+   "y": 2800,
+   "w": 460,
+   "text": "The checkout: one conversation edits it at a time. Docs cleanup holds it and Release notes waits; both say so in the header and the left list. Press Play on \"Checkout \u00b7 Release notes waits\": about 8 seconds in, Docs cleanup finishes, then Release notes takes the checkout, makes its edit and lets go.",
+   "page": "dark-more"
+  },
+  "more-how-merge": {
+   "x": 5020,
+   "y": 2800,
+   "w": 460,
+   "text": "Commits: after a turn that changed files, the conversation offers to commit them, as a card with the files and a message it wrote, plus Commit and Not now. A refused merge lists each uncommitted offer with its own Commit button. It's the same offer as the card, so committing in either place updates both. Committing moves main, so the merge then becomes a merge commit. The offer comes after every turn that changed files.",
+   "page": "dark-more"
+  },
+  "more-how-native": {
+   "x": 5520,
+   "y": 2800,
+   "w": 460,
+   "text": "Approve Build, Approve revision, Merge and Discard each open a confirmation that macOS draws as a sheet on the window; these are approximate. Every conversation's header has Hide or Show plans and notes. Below about 1,200 px the column starts hidden and opens over the conversation. The matching View menu commands sit in the macOS menu bar, which these screens don't draw.",
+   "page": "dark-more"
+  },
+  "lmore-t1": {
+   "x": 0,
+   "y": -300,
+   "text": "Plan change and the checkout \u00b7 light",
+   "kind": "title1",
+   "maxW": 7520,
+   "page": "light-more"
+  },
+  "lmore-t2": {
+   "x": 0,
+   "y": 1100,
+   "text": "Needs you, and when things go wrong \u00b7 light",
+   "kind": "title1",
+   "maxW": 7520,
+   "page": "light-more"
+  },
+  "lmore-t3": {
+   "x": 0,
+   "y": 2500,
+   "text": "Reduce transparency, and Plans and notes hidden \u00b7 light",
+   "kind": "title1",
+   "maxW": 3940,
+   "page": "light-more"
+  },
+  "lmore-how": {
+   "x": 4020,
+   "y": 2800,
+   "w": 460,
+   "text": "The same fifteen screens in the Light theme. Each opens in one state and still works when you press Play.",
+   "page": "light-more"
+  },
+  "more-t4": {
+   "x": 0,
+   "y": 3900,
+   "text": "Shared files and cleared plans",
+   "kind": "title1",
+   "maxW": 4520,
+   "page": "dark-more"
+  },
+  "lmore-t4": {
+   "x": 0,
+   "y": 3900,
+   "text": "Shared files and cleared plans \u00b7 light",
+   "kind": "title1",
+   "maxW": 4520,
+   "page": "light-more"
+  },
+  "more-how-shared": {
+   "x": 3040,
+   "y": 4200,
+   "w": 460,
+   "page": "dark-more",
+   "text": "Shared file: Docs cleanup and Release notes both changed docs/index.md. Docs cleanup committed first, so the file went in with its commit. Release notes' card now lists only Footer.tsx and says where docs/index.md went. Whichever commit comes first takes a shared file, in the card and in a refused merge alike."
+  },
+  "more-how-cleared": {
+   "x": 3540,
+   "y": 4200,
+   "w": 460,
+   "page": "dark-more",
+   "text": "Cleared plan: Clear draft and Restore live in the planner's Plan tab, next to Approve Build. Clearing Failed sign-in log takes it out of Plans and notes; Show cleared lists it there, read-only, with a link back to its plan. Open it and press Restore to bring the draft back."
+  }
+ },
+ "designSystems": [
+  {
+   "title": "Lokkit Clear Glass",
+   "namespace": "lokkitglass",
+   "artifact": "https://claude.ai/artifact/5N6jFcdJa6by6PvUupqYri",
+   "version": "1797517864-4253",
+   "copiedAt": "2026-12-17T14:31:11Z"
+  }
+ ]
+}

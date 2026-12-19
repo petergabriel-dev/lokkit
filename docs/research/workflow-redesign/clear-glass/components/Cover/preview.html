@@ -1,0 +1,56 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="en">
+<head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css">
+<meta charset="utf-8">
+<title>Lokkit Clear Glass</title>
+<style>
+  html, body { margin:0; height:100%; }
+  body { background:var(--ambient-base); color:var(--ink); font-family:var(--font-sans); overflow:hidden; }
+  .cover { position:relative; height:288px; overflow:hidden; }
+  .art { position:absolute; top:0; left:480px; width:480px; height:288px; overflow:hidden; }
+  .art svg { display:block; width:480px; height:288px; }
+  .ink { fill:var(--ink); }
+  .planner { fill:var(--planner); }
+  .build { fill:var(--build); }
+  .attention { fill:var(--attention); }
+  .blk { rx:var(--radius-lg); }
+  .sq { rx:var(--radius-md); }
+  .cut { fill:none; stroke:var(--ambient-base); stroke-width:3; rx:var(--radius-xl); }
+  .pane { fill:var(--glass-fill); stroke:var(--glass-edge); stroke-width:1; rx:var(--radius-xl); }
+  .words { position:absolute; left:var(--space-6); bottom:var(--space-6); max-width:440px; }
+  .name { margin:0; font-size:64px; line-height:.95; font-weight:600; letter-spacing:-.02em; color:var(--ink); }
+  .tag { margin:var(--space-2) 0 0 2px; font-size:14px; line-height:20px; color:var(--ink-muted); }
+</style>
+</head>
+<body>
+<div class="cover">
+<div class="art" aria-hidden="true">
+<svg viewBox="0 0 480 288" width="480" height="288">
+<!--
+  blocks      ink 176×224 bled off the top (the slab: text is the brand) · planner 144×160 · build 112×120 bled off the right · attention 48×48 once (it only means "needs you") — about 28% of 960×288
+  arrangement one tall ink slab with three satellites; planner and attention bottoms sit space-6 above the edge; space-2 and space-4 gutters
+  pattern     clear glass panes, from "transparent panes floating on a quiet field, seen by their lit edges": four radius-xl panes in glass-fill, each edged in glass-edge and cut into the blocks by an ambient-base line
+  scales      sides in space-2 multiples; gutters space-2 and space-4; corners radius-lg (blocks), radius-md (attention), radius-xl (panes)
+-->
+<rect class="ink blk" x="32" y="-24" width="176" height="224" rx="14"/>
+<rect class="planner blk" x="224" y="104" width="144" height="160" rx="14"/>
+<rect class="build blk" x="384" y="40" width="112" height="120" rx="14"/>
+<rect class="attention sq" x="384" y="176" width="48" height="48" rx="10"/>
+<rect class="cut" x="144" y="48" width="160" height="120" rx="20"/>
+<rect class="pane" x="144" y="48" width="160" height="120" rx="20"/>
+<rect class="cut" x="304" y="144" width="144" height="112" rx="20"/>
+<rect class="pane" x="304" y="144" width="144" height="112" rx="20"/>
+<rect class="cut" x="16" y="160" width="104" height="104" rx="20"/>
+<rect class="pane" x="16" y="160" width="104" height="104" rx="20"/>
+<rect class="cut" x="408" y="16" width="64" height="64" rx="20"/>
+<rect class="pane" x="408" y="16" width="64" height="64" rx="20"/>
+</svg>
+</div>
+<div class="words">
+<h1 class="name">Lokkit<br>Clear Glass</h1>
+<p class="tag">Clear panes on a quiet field, seen by their edges.</p>
+</div>
+</div>
+</body>
+</html>

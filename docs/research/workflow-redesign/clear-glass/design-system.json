@@ -1,0 +1,25 @@
+{
+  "v": 3,
+  "layout": "files",
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-17T08:55:00Z"
+  },
+  "title": "Lokkit Clear Glass",
+  "namespace": "LokkitGlass",
+  "libraries": [],
+  "sections": {},
+  "groups": [],
+  "assetGroups": {},
+  "blobs": {},
+  "docs": {
+    "readme": "project/README.md",
+    "sections": []
+  },
+  "lastChange": {
+    "by": "Peter",
+    "at": "2026-12-17T11:10:00Z",
+    "via": "Claude (chat)",
+    "note": "Alert component; surface-solid-raised; Reduce transparency keeps primary and quiet buttons, and can be forced with data-transparency"
+  }
+}

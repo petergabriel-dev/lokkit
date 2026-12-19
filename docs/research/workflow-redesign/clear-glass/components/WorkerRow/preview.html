@@ -1,0 +1,22 @@
+<!-- @dsCard group="Conversation" height=500 subtitle="Asking you with Reply open, building, and Build requested" -->
+<!doctype html>
+<html>
+<head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><meta charset="utf-8"><title>WorkerRow — preview</title></head>
+<body>
+<div class="lk-ambient lk-pad"><div class="lk-glass lk-pad lk-stack" style="gap:var(--space-3);max-width:620px">
+  <article class="lk-glass lk-glass--inset lk-worker lk-worker--needs" aria-label="Planner: Session tokens, asking you">
+    <div class="lk-worker__head"><span class="lk-badge lk-badge--planner">Planner</span><span class="lk-worker__title">Session tokens</span><span class="lk-worker__state">Asking you</span></div>
+    <div class="lk-worker__body">Should expired tokens refresh silently, or send the user to sign in again?</div>
+    <div class="lk-glass lk-glass--inset lk-reply"><label class="lk-reply__label" for="r1">Reply to Planner · Session tokens</label><textarea id="r1" class="lk-field" rows="1" placeholder="Write to the planner…"></textarea><div class="lk-row"><button class="lk-btn lk-btn--primary">Send to planner</button><button class="lk-btn lk-btn--quiet">Cancel</button></div></div>
+  </article>
+  <article class="lk-glass lk-glass--inset lk-worker" aria-label="Build: Rate limiter, building 3 of 7">
+    <div class="lk-worker__head"><span class="lk-badge lk-badge--build">Build</span><span class="lk-worker__title">Rate limiter</span><span class="lk-worker__state">Building · 3/7</span></div>
+    <div class="lk-worker__actions"><button class="lk-btn lk-btn--quiet">Open</button></div>
+  </article>
+  <article class="lk-glass lk-glass--inset lk-worker lk-worker--needs" aria-label="Planner: Audit log, Build requested">
+    <div class="lk-worker__head"><span class="lk-badge lk-badge--planner">Planner</span><span class="lk-worker__title">Audit log</span><span class="lk-worker__state">Build requested</span></div>
+    <div class="lk-worker__actions"><button class="lk-picker">Codex · gpt-5 · medium ▾</button><button class="lk-btn lk-btn--primary">Approve Build</button><button class="lk-btn lk-btn--quiet">Read the plan</button></div>
+  </article>
+</div></div>
+</body>
+</html>

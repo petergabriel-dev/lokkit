@@ -1,0 +1,27 @@
+<!-- @dsCard group="Conversation" height=460 subtitle="A Build's modal with the needs-you bubble open" -->
+<!doctype html>
+<html>
+<head><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../bundle.css"><meta charset="utf-8"><title>WorkerModal — preview</title></head>
+<body>
+<div class="lk-ambient" style="position:relative">
+  <div class="lk-pad lk-muted" aria-hidden="true" style="min-height:420px;box-sizing:border-box">The conversation behind the modal keeps its place. Its words stay here, dimmed by the scrim so they never compete with the modal's own text.</div>
+  <div class="lk-scrim" style="position:absolute;inset:0;padding:24px">
+    <section class="lk-glass lk-glass--modal lk-modal" role="dialog" aria-modal="true" aria-label="Build: Rate limiter">
+      <div class="lk-modal__head">
+        <div class="lk-modal__titlebox"><div class="lk-row"><span class="lk-badge lk-badge--build">Build</span><span class="lk-caption lk-muted">Building · 3/7</span></div><h2 class="lk-heading">Rate limiter</h2></div>
+        <div class="lk-modal__tools" style="position:relative">
+          <button class="lk-btn lk-btn--quiet" aria-expanded="true"><span class="lk-badge lk-badge--attention">2 others need you</span></button>
+          <button class="lk-btn">Stop</button><button class="lk-btn lk-btn--danger">Discard</button><button class="lk-btn lk-btn--quiet" aria-label="Close">Close</button>
+          <div class="lk-glass lk-glass--float lk-bubble" style="position:absolute;top:36px;left:0;z-index:2">
+            <div class="lk-bubble__item"><span class="lk-strong">Auth refactor · Planner</span><span class="lk-muted">Asking you something</span></div>
+            <div class="lk-bubble__item"><span class="lk-strong">Docs cleanup · Build</span><span class="lk-muted">Ready to review</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="lk-tabs" role="tablist"><button class="lk-tab" role="tab" aria-selected="true">Chat</button><button class="lk-tab" role="tab" aria-selected="false">Plan &amp; tasks</button><button class="lk-tab" role="tab" aria-selected="false">Review</button></div>
+      <div class="lk-modal__body"><div class="lk-turn">Task 3 of 7: the limiter now reads its window from config.</div><div class="lk-tool">edit src/limits.ts · ok</div></div>
+    </section>
+  </div>
+</div>
+</body>
+</html>
