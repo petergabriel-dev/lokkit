@@ -322,7 +322,7 @@ export function ApproveBuild({ plan, agent, models, connected, approving, error,
 			<p className="plan-actions">
 				{/* Starting covers the setup command too, which can take minutes. At the cap, the reason is visible
 				    text under the actions and the button's description, not a tooltip. */}
-				<button type="button" className="button button-small" disabled={off || plan.taskCount === 0 || cli === undefined} aria-busy={approving === plan.id}
+				<button type="button" className="button button-small button-primary" disabled={off || plan.taskCount === 0 || cli === undefined} aria-busy={approving === plan.id}
 					aria-describedby={capped ? `${ids}-cap` : undefined}
 					title={plan.taskCount === 0 ? "This plan has no tasks to build." : undefined} onClick={() => onApprove(plan.id, send)}>
 					{approving === plan.id ? "Starting…" : "Approve Build"}

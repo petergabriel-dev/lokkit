@@ -264,14 +264,14 @@ test("M8c: a proposal card renders live, disabled, as a record, with an error, a
 	const live = render(ProposalCard, { ...base, live: true, enabled: true });
 	assert.match(live, /^<div class="chat-proposal" role="group" aria-labelledby="([^"]+)">.*<span class="chat-proposal-label" id="\1">Suggestion<\/span>/);
 	assert.match(live, /<p class="chat-proposal-reason">Codex fits this &lt;b&gt;refactor&lt;\/b&gt;<\/p>/, "the reason is plain text");
-	assert.match(live, /<div class="chat-proposal-actions"><button type="button" class="button button-small">Switch to Codex on GPT B · high<\/button><button type="button" class="button button-small">Use opus<\/button><button type="button" class="button button-small">Dismiss<\/button><\/div>/);
+	assert.match(live, /<div class="chat-proposal-actions"><button type="button" class="button button-small">Switch to Codex on GPT B · high<\/button><button type="button" class="button button-small">Use opus<\/button><button type="button" class="button button-small button-quiet">Dismiss<\/button><\/div>/);
 	assert.doesNotMatch(live, /<b>|<script|<a |<img/);
 
 	// Working or waiting: disabled, with the line the buttons point to.
 	const disabled = render(ProposalCard, { ...base, live: true, enabled: false });
 	const line = /<p class="chat-proposal-note" id="([^"]+)">Available when the agent finishes its turn\.<\/p>/.exec(disabled);
 	assert.ok(line, disabled);
-	assert.equal([...disabled.matchAll(new RegExp(`<button type="button" class="button button-small" disabled="" aria-describedby="${line[1]}">`, "g"))].length, 3);
+	assert.equal([...disabled.matchAll(new RegExp(`<button type="button" class="button button-small(?: button-quiet)?" disabled="" aria-describedby="${line[1]}">`, "g"))].length, 3);
 
 	// A record: the labels as text, no buttons, no line.
 	const record = render(ProposalCard, { ...base, live: false, enabled: true });
@@ -321,7 +321,7 @@ test("M9a T8: Home's PlanHandoff card: Agent, Model and Effort selects with Lokk
 	assert.match(live, /<option value="claude">Claude Code<\/option><option value="codex" selected="">Codex<\/option>/);
 	assert.match(live, /<option value="">Default model<\/option><option value="gpt-b" selected="">GPT B<\/option>/);
 	assert.match(live, /<option value="">Default effort<\/option><option value="low">low<\/option><option value="high" selected="">high<\/option>/);
-	assert.match(live, /<\/div><\/div><button type="button" class="button button-small">Plan<\/button><button type="button" class="button button-small">Dismiss<\/button>/);
+	assert.match(live, /<\/div><\/div><button type="button" class="button button-small">Plan<\/button><button type="button" class="button button-small button-quiet">Dismiss<\/button>/);
 	assert.doesNotMatch(live, /<b>|<script|dangerously/);
 
 	// Prefill: the card's own, else the planner default, else Home's own agent on its default model.
@@ -345,7 +345,7 @@ test("M9a T8: Home's PlanHandoff card: Agent, Model and Effort selects with Lokk
 	const line = /<p class="chat-proposal-note" id="([^"]+)">Available when the agent finishes its turn\.<\/p>/.exec(busy);
 	assert.ok(line, busy);
 	assert.equal([...busy.matchAll(new RegExp(`<select id="[^"]+" class="picker-select" disabled="" aria-describedby="${line[1]}">`, "g"))].length, 3);
-	assert.equal([...busy.matchAll(new RegExp(`<button type="button" class="button button-small" disabled="" aria-describedby="${line[1]}">`, "g"))].length, 2);
+	assert.equal([...busy.matchAll(new RegExp(`<button type="button" class="button button-small(?: button-quiet)?" disabled="" aria-describedby="${line[1]}">`, "g"))].length, 2);
 
 	// A record: one line from Lokkit's labels, leaving out a part not chosen; no controls.
 	const record = render(ProposalCard, { ...base, live: false, enabled: true });
@@ -405,9 +405,10 @@ test("M10b T7: a row that needs the user has the warning border and its state ch
 	assert.ok(!flagged(answered));
 	assert.match(answered, /aria-label="Planner: Shape \*\*the\*\* cap, answered"/);
 	assert.match(answered, /<span class="work-state" data-answered="true">answered<\/span>/);
-	assert.match(rule(".work-card[data-needs]"), /border-color: var\(--color-warning-text\);/);
-	assert.match(rule(".work-card[data-needs] .work-state"), /color: var\(--color-warning-text\);\s*background: var\(--color-warning-bg\);/);
-	assert.match(rule('.work-state[data-answered]'), /color: var\(--color-text-muted\);/);
+	// M10d: an --attention border and the state word in --attention, with no tint behind it.
+	assert.match(rule(".work-card[data-needs]"), /border-color: var\(--attention\);/);
+	assert.match(rule(".work-card[data-needs] .work-state"), /^\s*color: var\(--attention\);\s*$/);
+	assert.match(rule('.work-state[data-answered]'), /color: var\(--ink-muted\);/);
 });
 
 test("M10b T7: a planner row: Planner chip, each state in words; asking keeps From <label> and its QuestionCard, then Reply under them; replied shows the preview as plain text", () => {
@@ -450,8 +451,9 @@ test("M10b T7: the Reply box: its label, a textarea, Send to planner or Send to 
 	assert.ok(source.includes('if (event.key !== "Escape" || sending) return;'), "Esc is Cancel");
 	assert.ok(source.includes("requestAnimationFrame(() => replyButton.current?.focus());"), "focus returns to Reply");
 	assert.ok(source.includes("useEffect(() => field.current?.focus(), []);"), "Reply moves focus into the textarea");
-	assert.match(rule(".work-reply .error"), /color: var\(--color-danger-text\);/);
-	assert.match(rule(".work-reply-field:focus-visible"), /outline: 2px solid var\(--color-focus\);/);
+	assert.match(rule(".work-reply .error"), /color: var\(--danger\);/);
+	assert.match(rule(".work-reply-field:focus-visible,\n.offer-field:focus-visible"), /outline: 2px solid var\(--focus\);/);
+	assert.match(rule(".work-reply-field,\n.offer-field"), /background: var\(--glass-fill-strong\);\s*border: 1px solid var\(--control-stroke\);/);
 	for (const selector of [".work-reply", ".work-reply-field", ".work-reply-label", ".work-card[data-needs]"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
 });
 
@@ -460,7 +462,7 @@ test("M10b T7: the Build requested card: Build requested, the title, its tasks, 
 	const item = { kind: "approve" as const, key: "approve:p", plan: record.id, title: record.title, request: record.buildRequest, record, attention: "request:t" };
 	const models = { codex: [{ id: "gpt-b", label: "GPT B", efforts: [] }] };
 	const card = render(work.WorkRow, { ...rowProps, item, models });
-	assert.match(card, /<div class="work-card" data-mode="build" data-needs="true" role="group" aria-label="Build requested: Add the &lt;cap&gt;"><div class="work-line"><span class="work-label">Build requested<\/span><span class="work-title">Add the &lt;cap&gt;<\/span><span class="work-state">3 tasks<\/span><span class="work-actions"><button type="button" class="button button-small">Read the plan<\/button><button type="button" class="button button-small">Open<\/button><\/span><\/div><div class="work-body"><div class="plan-choice">/);
+	assert.match(card, /<div class="work-card" data-mode="build" data-needs="true" role="group" aria-label="Build requested: Add the &lt;cap&gt;"><div class="work-line"><span class="work-label">Build requested<\/span><span class="work-title">Add the &lt;cap&gt;<\/span><span class="work-state">3 tasks<\/span><span class="work-actions"><button type="button" class="button button-small button-quiet">Read the plan<\/button><button type="button" class="button button-small button-quiet">Open<\/button><\/span><\/div><div class="work-body"><div class="plan-choice">/);
 	assert.match(card, /<option value="codex" selected="">Codex<\/option>/);
 	assert.match(card, /<option value="gpt-b" selected="">GPT B<\/option>/);
 	assert.deepEqual(buttons(card), ["Read the plan", "Open", "Approve Build"]);
@@ -568,7 +570,7 @@ test("M9c T7: Home's transcript draws one h3 \"What now?\" above the rows gather
 	assert.ok(source.includes("el.scrollTop = el.scrollHeight;\n\t\tatBottom.current = true;\n\t}, [gathered]);"));
 	const css = readFileSync(new URL("./app.css", import.meta.url), "utf8");
 	const rule = css.slice(css.indexOf(".work-heading {"), css.indexOf("}", css.indexOf(".work-heading {")));
-	for (const token of ["var(--font-ui)", "var(--text-sm)", "var(--color-text)", "margin: var(--space-3) 0 0;", "padding: 0 var(--space-3);", "max-width: 88ch", "font-weight: 600"]) assert.ok(rule.includes(token), token);
+	for (const token of ["var(--type-body-strong)", "var(--ink)", "margin: var(--space-3) 0 0;", "padding: 0 var(--space-3);", "max-width: 88ch"]) assert.ok(rule.includes(token), token);
 	// The --space-2 below it is the next transcript row's own top padding.
 	assert.ok(css.includes(".chat-row {\n\tmargin: 0;\n\tpadding: var(--space-2) var(--space-3);\n}"));
 	assert.doesNotMatch(rule, /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i);
@@ -652,7 +654,7 @@ test("M10c T7: the CommitOfferCard's variants: offered, declined, waiting, commi
 	assert.match(offered, /<span class="offer-chip">Commit<\/span><span class="offer-count">2 changed files<\/span><span class="offer-state offer-muted">Not committed<\/span>/);
 	assert.match(offered, /<li>src\/a\.ts<\/li><li>README\.md<\/li>/);
 	assert.match(offered, /<label class="offer-label" for="[^"]+">Commit message, written by the conversation<\/label><textarea id="[^"]+" class="offer-field" rows="1">Fix the &lt;i&gt;login&lt;\/i&gt; check<\/textarea>/);
-	assert.match(offered, />Commit<\/button><button type="button" class="button button-small">Not now<\/button>/);
+	assert.match(offered, />Commit<\/button><button type="button" class="button button-small button-quiet">Not now<\/button>/);
 	assert.doesNotMatch(offered, /<i>|<b>|on main/);
 	assert.match(render(CommitOfferCard, offerCard({ offer: { ...OFFER, message: "a\nb\nc\nd\ne\nf" } })), /rows="4"/);
 

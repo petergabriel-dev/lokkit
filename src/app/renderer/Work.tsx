@@ -109,8 +109,9 @@ export function ReplyBox({ kind, title, onSend, onClose }: ReplyBoxProps) {
 	);
 }
 
+// A row's actions are quiet Buttons (M10d); Reply is a Button.
 const button = (label: string, onClick: () => void, disabled = false) => (
-	<button type="button" className="button button-small" disabled={disabled} onClick={onClick}>{label}</button>
+	<button type="button" className="button button-small button-quiet" disabled={disabled} onClick={onClick}>{label}</button>
 );
 
 export function WorkRow(props: WorkRowProps) {

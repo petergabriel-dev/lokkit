@@ -67,7 +67,7 @@ function Root({ props, renderNode }: Rendered) {
 			<div className="chat-proposal-actions">
 				{renderNode?.(props.actions)}
 				{card.live && (
-					<button type="button" className="button button-small" disabled={!card.pressable} aria-describedby={card.describedBy} onClick={card.onDismiss}>
+					<button type="button" className="button button-small button-quiet" disabled={!card.pressable} aria-describedby={card.describedBy} onClick={card.onDismiss}>
 						Dismiss
 					</button>
 				)}

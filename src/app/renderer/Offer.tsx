@@ -107,12 +107,12 @@ export function CommitOfferCard({ offer, waiting, busy = false, error, onCommit,
 			{offer.state === "declined" && <p className="offer-message offer-text">{offer.message}</p>}
 			{open && (
 				<div className="offer-actions">
-					<button type="button" className="button button-small" ref={commitRef} disabled={!valid || busy || waiting !== undefined}
+					<button type="button" className="button button-small button-primary" ref={commitRef} disabled={!valid || busy || waiting !== undefined}
 						aria-busy={busy && !waiting ? true : undefined} onClick={() => onCommit(offer.id, text)}>
 						{busy && !waiting ? "Committing…" : "Commit"}
 					</button>
 					{offer.state === "offered" && (
-						<button type="button" className="button button-small" disabled={busy || waiting !== undefined} onClick={() => {
+						<button type="button" className="button button-small button-quiet" disabled={busy || waiting !== undefined} onClick={() => {
 							declined.current = true;
 							onDecline(offer.id);
 						}}>Not now</button>

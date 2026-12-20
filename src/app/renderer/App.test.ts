@@ -349,26 +349,26 @@ test("M9b T6: ApproveBuild's Agent select: signed-in agents plus the requested o
 	assert.equal(agentSelect(shown), '<span class="picker-label">Agent</span><select class="picker-select"><option value="claude">Claude Code</option><option value="codex" selected="">Codex</option></select>');
 	assert.match(shown, /<option value="gpt-b" selected="">GPT B<\/option>/);
 	assert.match(shown, /Suggested by the planner: GPT B · high/);
-	assert.match(shown, /<button type="button" class="button button-small" aria-busy="false">Approve Build<\/button>/);
+	assert.match(shown, /<button type="button" class="button button-small button-primary" aria-busy="false">Approve Build<\/button>/);
 	// No request: the planner's own agent; none of either: the first signed in.
 	assert.match(agentSelect(render(ApproveBuild, { ...props, plan, agent: "claude" as const, connected: [] })), /<option value="claude" selected="">Claude Code<\/option><\/select>$/);
 	assert.match(agentSelect(render(ApproveBuild, { ...props, plan, agent: undefined, connected: ["codex"] as const })), /<option value="codex" selected="">Codex<\/option><\/select>$/);
 	// Empty: no agent at all: a disabled select saying so, and Approve Build off.
 	const nobody = render(ApproveBuild, { ...props, plan, agent: undefined, connected: [] });
 	assert.match(nobody, /<select class="picker-select" disabled=""><option value="" disabled="" selected="">No agent signed in<\/option><\/select>/);
-	assert.match(nobody, /<button type="button" class="button button-small" disabled="" aria-busy="false">Approve Build<\/button>/);
+	assert.match(nobody, /<button type="button" class="button button-small button-primary" disabled="" aria-busy="false">Approve Build<\/button>/);
 	// Empty list for the agent: Agent default alone and the note.
 	assert.match(render(ApproveBuild, { ...props, models: {} }), /Start a Codex session once to list its models\./);
 	// Loading: Starting… and aria-busy; every select off.
 	const starting = render(ApproveBuild, { ...props, approving: plan.id });
-	assert.match(starting, /<button type="button" class="button button-small" disabled="" aria-busy="true">Starting…<\/button>/);
+	assert.match(starting, /<button type="button" class="button button-small button-primary" disabled="" aria-busy="true">Starting…<\/button>/);
 	assert.equal((starting.match(/<select class="picker-select" disabled="">/g) ?? []).length, 3);
 	// Capped: the reason as visible text, the button's description, with an id of its own.
 	const capped = render(ApproveBuild, { ...props, buildCap: "Three Builds are open." });
 	const described = capped.match(/aria-describedby="([^"]+)"/)![1]!;
 	assert.match(capped, new RegExp(`<p id="${described.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}" class="muted plan-cap">Three Builds are open\\.</p>`));
 	// No tasks: off, with its title.
-	assert.match(render(ApproveBuild, { ...props, plan: { ...props.plan, taskCount: 0 } }), /<button type="button" class="button button-small" disabled="" aria-busy="false" title="This plan has no tasks to build\.">Approve Build/);
+	assert.match(render(ApproveBuild, { ...props, plan: { ...props.plan, taskCount: 0 } }), /<button type="button" class="button button-small button-primary" disabled="" aria-busy="false" title="This plan has no tasks to build\.">Approve Build/);
 	// Error: the refusal as an alert.
 	assert.match(render(ApproveBuild, { ...props, error: "That model isn't in Codex's list." }), /<p class="error" role="alert">That model isn&#x27;t in Codex&#x27;s list\.<\/p>/);
 	// The Plans pane draws it with Clear on its line, and passes the signed-in agents.
@@ -427,9 +427,12 @@ test("M8c T8: a card's click is checked, then goes to the window's own handlers;
 	assert.doesNotMatch(proposal, /window\.lokkit/, "the card sends nothing itself");
 	// No style attribute, no raw HTML, no colour outside tokens.css; zod's eval test is off before anything loads.
 	assert.doesNotMatch(proposal, /style=|style:/);
-	const css = [".chat-proposal", ".chat-proposal-label", ".chat-proposal-reason", ".chat-proposal-actions", ".chat-proposal-note", ".chat-proposal-error"].map(rule).join("\n");
+	const css = [".chat-proposal", ".chat-question-header,\n.chat-proposal-label,\n.offer-chip", ".chat-proposal-reason", ".chat-proposal-actions", ".chat-proposal-note", ".chat-proposal-error"].map(rule).join("\n");
 	assert.doesNotMatch(css, /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i);
-	assert.match(rule(".chat-proposal"), /max-width: 88ch;/);
+	// M10d: every transcript card is inset glass, still at most 88ch.
+	const card = rule(".chat-question,\n.work-card,\n.chat-proposal,\n.offer-card");
+	assert.match(card, /max-width: 88ch;/);
+	assert.match(card, /background: none;\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);/);
 	assert.match(rule(".chat-proposal-actions"), /flex-wrap: wrap;/);
 	const entry = read("./main.tsx");
 	assert.ok(entry.indexOf('import "./jitless.ts";') > 0 && entry.indexOf('import "./jitless.ts";') < entry.indexOf("import ", entry.indexOf('import "./jitless.ts";') + 1));
@@ -942,7 +945,8 @@ test("M10a T15: a waiting merge shows its title, who is editing and Cancel merge
 	const preload = read("../preload/preload.ts");
 	assert.ok(preload.includes('cancelMergeWait: (buildId: string): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { build: buildId })'));
 	for (const selector of [".checkout-wait", ".checkout-wait-title", ".checkout-wait-line", ".checkout-wait .button"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
-	assert.match(rule(".checkout-wait .button"), /min-height: var\(--space-6\);/);
+	assert.match(rule(".checkout-wait .button"), /min-height: var\(--size-button\);/);
+	assert.match(rule(".checkout-wait"), /background: var\(--attention-tint\);\s*border: 1px solid var\(--attention\);/);
 	// Cancel takes focus only when Merge started the wait.
 	const source = read("./BuildReview.tsx");
 	assert.ok(source.includes("if (waits && fromMerge.current) cancel.current?.focus();"));
