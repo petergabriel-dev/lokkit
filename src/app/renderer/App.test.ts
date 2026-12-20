@@ -662,7 +662,8 @@ test("M9a T9: a planner Home opened joins the list without focus; a past convers
 	assert.match(rule(".panel-header"), /border-bottom: 1px solid var\(--glass-stroke\);/);
 	assert.doesNotMatch(rule(".panel-header"), /background|transition/);
 	assert.match(rule(".panel-name"), /font: var\(--type-title\);/);
-	assert.doesNotMatch(read("./app.css") + read("./tokens.css"), /--color-mode-(discuss|code|home)/);
+	// M10d: Signal is retired: none of its tokens is declared or used.
+	assert.doesNotMatch(read("./app.css") + read("./tokens.css"), /-{2}(color-|text-(xs|sm|md|lg)\b|radius-[12]\b|font-ui\b|space-inset\b|mode-(color|tint)\b|slate-|blue-)/);
 });
 
 test("M9a T10: the Defaults dialog: two fieldsets of Agent, Model and Effort with Lokkit's labels; Not set; not signed in; Save until changed; no confirmation", async () => {

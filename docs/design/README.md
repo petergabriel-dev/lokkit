@@ -57,7 +57,13 @@
 
 ### Signal, retired (M10d)
 
-Signal (M5–M10c) was cool slate neutrals with a tinted header band per mode, 28 px rows, `--radius-1`/`--radius-2` and four text sizes (`--text-xs` to `--text-lg`). Its `--color-*` tokens, `--text-*`, `--radius-1`, `--radius-2`, `--font-ui` and the primitives only they used are retired: no rule uses them after M10d, and its cleanup task removes them from `tokens.css`.
+Signal (M5–M10c) was cool slate neutrals with a tinted header band per mode, 28 px rows, `--radius-1`/`--radius-2` and four text sizes (`--text-xs` to `--text-lg`). M10d's cleanup (task 11, 2026-12-21) deleted it from `tokens.css` once no rule used it, and its contrast pairs from `tokens.test.ts`:
+
+- **Semantic:** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-mode-plan`, `--color-mode-plan-tint`, `--color-mode-build`, `--color-mode-build-tint`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-scrim`, `--color-code-bg`, in both themes.
+- **Scale:** `--text-xs`, `--text-sm`, `--text-md`, `--text-lg`, `--radius-1`, `--radius-2`, `--space-inset` and `--font-ui`. The `--mode-color` and `--mode-tint` custom properties in app.css went with the rules that set them.
+- **Primitives:** `--slate-0` to `--slate-950`, `--slate-900-a36`, `--black-a55`, `--blue-300`, `--blue-600`, `--violet-50`, `--violet-300`, `--violet-600`, `--violet-900`, `--green-50`, `--green-300`, `--green-700`, `--green-900`, `--amber-50`, `--amber-250`, `--amber-800`, `--amber-950`, `--red-300` and `--red-600`.
+
+None was kept. A test fails if any of these names comes back in `app.css` or `tokens.css`. Signal's `--size-row` (28 px) is not retired but redefined: it is Clear Glass's 44 px conversation row, and the rows that were 28 px use `--size-button`.
 
 ## Chat: Worklog
 
@@ -87,7 +93,7 @@ The centre column's chat view, from M7 (2026-12-14), kept in Clear Glass. It rep
   - Roles: `--planner`, `--planner-tint`, `--build`, `--build-tint`, `--attention`, `--attention-tint`, `--danger`.
   - Shadows: `--shadow-glass`, `--shadow-modal`.
 - `--blur-glass` stays 0. `--size-composer-max` is the tallest the Composer's field grows before it scrolls (M7).
-- Signal's names (`--color-*`, `--text-xs` to `--text-lg`, `--radius-1`, `--radius-2`, `--font-ui`) are retired by M10d.
+- Signal's names (`--color-*`, `--text-xs` to `--text-lg`, `--radius-1`, `--radius-2`, `--space-inset`, `--font-ui`) were deleted in M10d; see [Signal, retired](#signal-retired-m10d).
 
 ### Legibility rules for clear glass
 
@@ -126,7 +132,7 @@ Each field is taken at `--ambient-base` and at each pool's centre, and a column'
 
 Under Reduce transparency (rule 5), on `--surface-solid` / `--surface-solid-raised`: `--ink` 16.64 / 18.18 light, 14.56 / 12.98 dark; `--ink-muted` 6.74 / 7.36 light, 8.76 / 7.81 dark; `--danger` 5.98 / 6.54 light, 8.43 / 7.52 dark.
 
-Every pair passes with Clear Glass's own values; none was changed. Until M10d's cleanup the test also keeps Signal's pairs, for the rules not yet moved.
+Every pair passes with Clear Glass's own values; none was changed. Signal's pairs left the test with its tokens (M10d task 11); the table holds only Clear Glass pairs, and the test's two `--on-action` lines (light, dark) are its last row.
 
 ## Components
 

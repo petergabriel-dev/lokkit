@@ -28,64 +28,6 @@ const darkMedia = top.filter((b) => b.selector === "@media (prefers-color-scheme
 assert.equal(darkMedia.length, 1, "one base dark block");
 const dark = { ...light, ...declarations(darkMedia[0]!.body) };
 
-function resolve(tokens: Record<string, string>, name: string): string {
-	let value = tokens[name];
-	for (let hops = 0; value?.startsWith("var("); hops++) {
-		assert.ok(hops < 10, `${name}: var() chain too long`);
-		value = tokens[value.slice(4, -1).trim()];
-	}
-	assert.match(value ?? "", /^#[0-9A-Fa-f]{6}$/, `${name} resolves to a #RRGGBB colour`);
-	return value!;
-}
-
-function luminance(hex: string): number {
-	const [r, g, b] = [1, 3, 5].map((i) => {
-		const c = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
-		return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-	});
-	return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
-}
-
-function ratio(tokens: Record<string, string>, fg: string, bg: string): number {
-	const [a, b] = [luminance(resolve(tokens, fg)), luminance(resolve(tokens, bg))].sort((x, y) => y - x);
-	return (a! + 0.05) / (b! + 0.05);
-}
-
-// M10b: the two worker colours; Discuss, Code and Home were retired with their tokens.
-const MODES = ["plan", "build"] as const;
-const TINTS = MODES.map((mode) => `--color-mode-${mode}-tint`);
-
-/** Every pair the README's contrast table lists: [foreground, background, minimum]. */
-const PAIRS: [string, string, number][] = [
-	...["--color-text", "--color-text-muted"].flatMap((fg) => ["--color-bg", "--color-surface", ...TINTS].map((bg): [string, string, number] => [fg, bg, 4.5])),
-	...MODES.flatMap((mode) => ["--color-bg", "--color-surface", `--color-mode-${mode}-tint`].map((bg): [string, string, number] => [`--color-mode-${mode}`, bg, 4.5])),
-	["--color-danger-text", "--color-bg", 4.5],
-	["--color-danger-text", "--color-surface", 4.5],
-	["--color-warning-text", "--color-warning-bg", 4.5],
-	// Code blocks and tool output in the chat view (Worklog, M7).
-	...["--color-text", "--color-text-muted", "--color-danger-text"].map((fg): [string, string, number] => [fg, "--color-code-bg", 4.5]),
-	["--color-focus", "--color-bg", 3],
-	["--color-focus", "--color-surface", 3],
-	["--color-control-border", "--color-bg", 3],
-	["--color-control-border", "--color-surface", 3],
-];
-
-test("every token pair in the design README meets WCAG 2.2 AA, light and dark", (t) => {
-	for (const [fg, bg, min] of PAIRS) {
-		const [l, d] = [ratio(light, fg, bg), ratio(dark, fg, bg)];
-		// The README's table is copied from these lines.
-		t.diagnostic(`| \`${fg}\` on \`${bg}\`${min === 3 ? " (3:1)" : ""} | ${l.toFixed(2)} | ${d.toFixed(2)} |`);
-		assert.ok(l >= min, `light: ${fg} on ${bg} is ${l.toFixed(2)}, needs ${min}`);
-		assert.ok(d >= min, `dark: ${fg} on ${bg} is ${d.toFixed(2)}, needs ${min}`);
-	}
-});
-
-test("the contrast check itself: black on white is 21, a colour on itself is 1", () => {
-	const tokens = { "--a": "#000000", "--b": "var(--c)", "--c": "#FFFFFF" };
-	assert.equal(ratio(tokens, "--a", "--b"), 21);
-	assert.equal(ratio(tokens, "--c", "--b"), 1);
-});
-
 // --- Clear Glass (M10d; docs/design/README.md, Contrast and the legibility rules) ---
 // Glass is translucent, so a pair's ground is what the eye sees: each fill composited, source-over, on what lies
 // under it. The field is checked at `--ambient-base` and at each pool's centre, and the worst one counts.
@@ -208,7 +150,9 @@ test("M10d T3: legibility rule 5: under Reduce transparency every text token hol
 	}
 });
 
-test("M10d T3: compositing itself: half-white over black, and an opaque colour hides what's under it", () => {
+test("M10d T3: compositing itself: half-white over black, and an opaque colour hides what's under it; black on white is 21", () => {
+	assert.equal(contrast([0, 0, 0, 1], [255, 255, 255, 1]), 21);
+	assert.equal(contrast([255, 255, 255, 1], [255, 255, 255, 1]), 1);
 	assert.deepEqual(over([255, 255, 255, 0.5], [0, 0, 0, 1]), [127.5, 127.5, 127.5, 1]);
 	assert.deepEqual(over([10, 20, 30, 1], [200, 200, 200, 1]), [10, 20, 30, 1]);
 	assert.deepEqual(rgba({ "--a": "var(--b)", "--b": "rgb(1 2 3 / 0.5)" }, "--a"), [1, 2, 3, 0.5]);

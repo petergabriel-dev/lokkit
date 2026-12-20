@@ -1,42 +1,11 @@
 /* Lokkit design tokens: Clear Glass (M10d, 2026-12-20), translated from the Lokkit Clear Glass design system
-   (docs/research/workflow-redesign/clear-glass/tokens.css), with the M7 chat style Worklog. Signal's tokens (M5) stay
-   below until M10d's cleanup moves every rule off them. See docs/design/README.md.
+   (docs/research/workflow-redesign/clear-glass/tokens.css), with the M7 chat style Worklog. Signal (M5–M10c) is
+   retired. See docs/design/README.md.
    Dark values follow the OS through prefers-color-scheme. Never use a colour outside this file. */
 
 /* @primitive */
 :root {
-	--slate-0: #FFFFFF;
-	--slate-50: #F3F5F8;
-	--slate-100: #EEF2F7;
-	--slate-200: #D5DBE3;
-	--slate-400: #9AA7B8;
-	--slate-500: #7A8699;
-	--slate-550: #66748A;
-	--slate-600: #556274;
-	--slate-800: #2A3442;
-	--slate-850: #161D27;
-	--slate-900: #101828;
-	--slate-950: #0F141B;
-	--slate-900-a36: rgb(16 24 40 / 0.36);
-	--black-a55: rgb(0 0 0 / 0.55);
-	--blue-300: #6FA6FF;
-	--blue-600: #1D5FD1;
-	--violet-50: #F0E9FC;
-	--violet-300: #B794FF;
-	--violet-600: #7638D4;
-	--violet-900: #2A1E42;
-	--green-50: #E3F4EA;
-	--green-300: #5BD08F;
-	--green-700: #12703D;
-	--green-900: #143023;
-	--amber-50: #FFF3D1;
-	--amber-250: #F6CF6A;
-	--amber-800: #714A00;
-	--amber-950: #352905;
-	--red-300: #FF7A70;
-	--red-600: #C4231C;
-
-	/* Clear Glass (M10d). Opaque colours by hue and step; translucent ones carry their alpha. */
+	/* Opaque colours by hue and step; translucent ones carry their alpha. */
 	--white: #FFFFFF;
 	--steel-10: #F7F9FB;
 	--steel-30: #F3F5F8;
@@ -95,27 +64,18 @@
 	--space-3: 12px;
 	--space-4: 16px;
 	--space-6: 24px;
-	--space-inset: 12px;
-	--radius-1: 6px;
-	--radius-2: 4px;
 	--size-header: 32px;
 	--size-sidebar: 248px;
 	--size-pane: 340px;
 	--size-row: 44px;
 	--size-composer-max: 200px;
 
-	--font-ui: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
 	--font-mono: "SF Mono", ui-monospace, Menlo, monospace;
-	--text-xs: 12px;
-	--text-sm: 13px;
-	--text-md: 15px;
-	--text-lg: 20px;
 
 	--duration-fade: 150ms;
 	--ease-out: cubic-bezier(0.2, 0, 0, 1);
 
-	/* Clear Glass (M10d). --size-sidebar (248), --size-pane (340) and --size-row (44, a conversation row) took Clear
-	   Glass's values above; the rows that were Signal's 28 px use --size-button. */
+	/* --size-row is a conversation row (44); every other row is --size-button (28) or --size-control (24). */
 	--space-8: 32px;
 	--radius-sm: 6px;
 	--radius-md: 10px;
@@ -142,24 +102,8 @@
 /* @semantic */
 :root {
 	color-scheme: light dark;
-	--color-bg: var(--slate-50);
-	--color-surface: var(--slate-0);
-	--color-border: var(--slate-200);
-	--color-control-border: var(--slate-500);
-	--color-text: var(--slate-900);
-	--color-text-muted: var(--slate-600);
-	--color-focus: var(--blue-600);
-	--color-mode-plan: var(--violet-600);
-	--color-mode-build: var(--green-700);
-	--color-mode-plan-tint: var(--violet-50);
-	--color-mode-build-tint: var(--green-50);
-	--color-warning-bg: var(--amber-50);
-	--color-warning-text: var(--amber-800);
-	--color-danger-text: var(--red-600);
-	--color-scrim: var(--slate-900-a36);
-	--color-code-bg: var(--slate-100);
 
-	/* Clear Glass (M10d), light. */
+	/* Light. */
 	--ambient-base: var(--steel-100);
 	--ambient-pool-cool: var(--steel-150);
 	--ambient-pool-glow: var(--steel-10);
@@ -192,24 +136,7 @@
 
 @media (prefers-color-scheme: dark) {
 	:root {
-		--color-bg: var(--slate-950);
-		--color-surface: var(--slate-850);
-		--color-border: var(--slate-800);
-		--color-control-border: var(--slate-550);
-		--color-text: var(--slate-100);
-		--color-text-muted: var(--slate-400);
-		--color-focus: var(--blue-300);
-		--color-mode-plan: var(--violet-300);
-		--color-mode-build: var(--green-300);
-		--color-mode-plan-tint: var(--violet-900);
-		--color-mode-build-tint: var(--green-900);
-		--color-warning-bg: var(--amber-950);
-		--color-warning-text: var(--amber-250);
-		--color-danger-text: var(--red-300);
-		--color-scrim: var(--black-a55);
-		--color-code-bg: var(--slate-850);
-
-		/* Clear Glass (M10d), dark. */
+		/* Dark. */
 		--ambient-base: var(--steel-980);
 		--ambient-pool-cool: var(--steel-870);
 		--ambient-pool-glow: var(--umber-900);
