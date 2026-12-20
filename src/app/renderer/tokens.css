@@ -99,8 +99,8 @@
 	--radius-1: 6px;
 	--radius-2: 4px;
 	--size-header: 32px;
-	--size-sidebar: 220px;
-	--size-pane: 360px;
+	--size-sidebar: 248px;
+	--size-pane: 340px;
 	--size-row: 28px;
 	--size-composer-max: 200px;
 
@@ -114,8 +114,8 @@
 	--duration-fade: 150ms;
 	--ease-out: cubic-bezier(0.2, 0, 0, 1);
 
-	/* Clear Glass (M10d). --size-row, --size-sidebar and --size-pane keep Signal's values until the tasks that move
-	   their rules switch them (44, 248 and 340 px). */
+	/* Clear Glass (M10d). --size-sidebar (248) and --size-pane (340) switched with the columns (task 4); --size-row keeps
+	   Signal's 28 px until the conversation rows move to it (task 5, 44 px). */
 	--space-8: 32px;
 	--radius-sm: 6px;
 	--radius-md: 10px;

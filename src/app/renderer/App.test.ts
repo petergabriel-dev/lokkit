@@ -80,8 +80,35 @@ test("MF11: the page itself never scrolls, and the grid's narrowest columns fit 
 	assert.match(rule(".app[data-threads][data-plans]"), /grid-template-columns: var\(--size-sidebar\) minmax\(320px, 1fr\) var\(--size-pane\);/);
 	const tokens = read("./tokens.css");
 	const px = (name: string) => Number(tokens.match(new RegExp(`${name}: (\\d+)px;`))?.[1]);
-	const narrowest = px("--size-sidebar") + 320 + px("--size-pane");
-	assert.ok(narrowest > 0 && narrowest <= windowOptions("/lokkit/preload.js").minWidth!, `${narrowest} px of columns in a ${windowOptions("/lokkit/preload.js").minWidth} px window`);
+	// M10d: the columns sit in a --space-2 margin with --space-2 gutters. Below PLANS_WIDE Plans and notes lays over the
+	// conversation instead of taking a column (M10b), so two columns fit the minimum window and three fit PLANS_WIDE.
+	assert.match(rule(".app"), /gap: var\(--space-2\);[\s\S]*box-sizing: border-box;[\s\S]*padding: var\(--space-2\);/);
+	const minWidth = windowOptions("/lokkit/preload.js").minWidth!;
+	const wide = Number(read("./PlansPane.tsx").match(/export const PLANS_WIDE = (\d+);/)?.[1]);
+	const two = px("--size-sidebar") + 320 + 3 * px("--space-2");
+	const three = px("--size-sidebar") + 320 + px("--size-pane") + 4 * px("--space-2");
+	assert.ok(two > 0 && two <= minWidth, `${two} px of columns in a ${minWidth} px window`);
+	assert.ok(three > 0 && wide > minWidth && three <= wide, `${three} px of three columns from ${wide} px`);
+});
+
+test("M10d T4: the field, glass columns and Button, never frosted, with Reduce transparency and reduced motion", () => {
+	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
+	assert.match(rule("body"), /radial-gradient\([^;]*var\(--ambient-pool-cool\)[^;]*var\(--ambient-pool-glow\)[^;]*var\(--ambient-base\);/);
+	assert.match(rule(".threads,\n.centre,\n.pane"), /background: linear-gradient\(135deg, var\(--glass-sheen\), transparent 45%\), var\(--glass-fill\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);\s*box-shadow: var\(--shadow-glass\);/);
+	assert.match(rule(".button"), /min-height: var\(--size-button\);[\s\S]*font: var\(--type-body-strong\);[\s\S]*background: var\(--glass-fill\);[\s\S]*border-radius: var\(--radius-md\);/);
+	assert.match(rule(".button-small"), /min-height: var\(--size-control\);/, "24 px, the WCAG 2.2 minimum target");
+	assert.match(rule(".button:focus-visible"), /outline: 2px solid var\(--focus\);\s*outline-offset: 2px;/);
+	// Clear glass is never frosted, and no colour is written outside tokens.css.
+	for (const blur of css.matchAll(/backdrop-filter:\s*([^;]+);/g)) assert.match(blur[1]!, /^blur\(var\(--blur-glass\)\)$/);
+	assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i, "no colour literal in app.css");
+	// Every transition fades over the tokens, and reduced motion stops it.
+	for (const t of css.matchAll(/transition:\s*([^;]+);/g)) assert.match(t[1]!, /^(none|[a-z-]+ var\(--duration-(fade|modal)\) var\(--ease-out\)(, [a-z-]+ var\(--duration-(fade|modal)\) var\(--ease-out\))*)$/, t[1]);
+	assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.button \{\s*transition: none;/);
+	// Reduce transparency: columns and buttons turn solid; what you act on is one step raised.
+	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
+	assert.ok(reduced.length > 0, "a Reduce transparency block");
+	assert.match(reduced, /\.threads,\s*\.centre,\s*\.pane,\s*\.button \{\s*background: var\(--surface-solid\);/);
+	assert.match(reduced, /\.button:hover:not\(:disabled\),\s*\.button:active:not\(:disabled\) \{\s*background: var\(--surface-solid-raised\);/);
 });
 
 test("the panel header shows the CLI and mode in full: only the limits shorten, and the state wraps first", () => {
