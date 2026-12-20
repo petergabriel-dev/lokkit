@@ -391,7 +391,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M10c — Commits
 
-- **State: built on branch `m10c-commits`, not merged,** 11 tasks of plan `m10c-commits`, built in Claude Code with Pi's Build lease. `npm test` 682/682, typecheck and `lokkit docs check` clean at task 10. No app run by the agent: the card and the merge refusal were checked as static renders with the app's CSS in a browser (light and dark), not in Electron.
+- **State: built and merged into `main` on 2026-12-21, at your request, without the live check (it runs after M10d),** as a fast-forward from `3fcc871` (12 commits, this record included). Not pushed. Branch `m10c-commits`, 11 tasks of plan `m10c-commits`, built in Claude Code with Pi's Build lease. `npm test` 682/682, typecheck and `lokkit docs check` clean before the merge. No app run by the agent: the card and the merge refusal were checked as static renders with the app's CSS in a browser (light and dark), not in Electron.
 - **Built:**
   - A conversation offers to commit its own edits as a CommitOffer card through `propose`, alone on its card. Lokkit keeps only the listed files that changed while that conversation held the checkout, fingerprinted when the claim is granted and again when it ends. The tool's answer names each dropped file and why ([ADR-0032][adr32]).
   - Only the user's Commit commits: exactly the offer's files still uncommitted and not taken by another offer's commit, with the message as the card shows it (editable), on the branch checked out, with the trailer `Lokkit-Conversation: <id>`. No native confirmation. A commit waits for any claim like a merge, with Cancel. A detached HEAD or no git identity is refused with nothing written.
