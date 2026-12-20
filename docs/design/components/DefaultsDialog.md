@@ -15,13 +15,13 @@ M10a (2026-12-19). The project's defaults: the agent, model and effort a convers
 - **States:**
   - **Default:** the saved defaults selected; a row with no saved default shows "Not set" in its Agent select, and its other selects disabled.
   - **Hover and active:** as `.button` and the small controls.
-  - **Focus-visible:** the 2 px `--color-focus` ring on each select and button.
+  - **Focus-visible:** the 2 px `--color-focus` ring on each select and button. *Superseded by M10d (Clear Glass), below.*
   - **Disabled:** Save until something changed and while saving; Effort as above.
   - **Loading:** Save reads "Saving…" and the dialog has `aria-busy`.
   - **Empty:** "Default model" only, when an agent has no saved list.
-  - **Error:** the server's refusal under the rows in `--color-danger-text` with `role="alert"`; the dialog stays open.
+  - **Error:** the server's refusal under the rows in `--color-danger-text` with `role="alert"`; the dialog stays open. *Superseded by M10d (Clear Glass), below.*
 - **Behaviour:** Save sends the request; there is no native confirmation, because a default grants nothing and every start checks it again. Saved defaults reach the window in the project's state.
-- **Tokens:** those of SetupCommandDialog's M5 redesign: `--color-surface`, `--color-bg`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-danger-text`, `--color-scrim`, `--font-ui`, `--text-sm`, `--text-md`, `--text-xs`, `--size-row`, `--space-1` to `--space-3`, `--space-6`, `--space-inset`, `--radius-1` and `--radius-2`.
+- **Tokens:** those of SetupCommandDialog's M5 redesign: `--color-surface`, `--color-bg`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-danger-text`, `--color-scrim`, `--font-ui`, `--text-sm`, `--text-md`, `--text-xs`, `--size-row`, `--space-1` to `--space-3`, `--space-6`, `--space-inset`, `--radius-1` and `--radius-2`. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** `min(520px, 100vw − 2 × --space-6)` wide and inside the window at every viewport. Each row's label above its three selects, which wrap; each select at most 16ch.
 - **Motion:** none.
 - **Accessibility:** a native `<dialog>` opened with `showModal()` (focus trap, Escape cancels), `aria-labelledby` its title; each row is a `fieldset` with its `legend` ("Conversations", "Planner"); each select has a visible `label`; focus returns to where it was on close.
@@ -40,14 +40,41 @@ A third row: how long Lokkit must be in the background before a conversation gat
 - **States:**
   - **Default:** the saved value, or empty with the placeholder "5".
   - **Hover and active:** as `.dialog-input`.
-  - **Focus-visible:** the 2 px `--color-focus` ring with a 2 px offset.
+  - **Focus-visible:** the 2 px `--color-focus` ring with a 2 px offset. *Superseded by M10d (Clear Glass), below.*
   - **Disabled:** while saving.
   - **Loading:** Save reads "Saving…" and the dialog has `aria-busy`, as the other rows.
   - **Empty:** saves as unset: 5 minutes.
-  - **Error:** a value that isn't a whole number from 1 to 240 shows "Enter a whole number of minutes from 1 to 240." under the field in `--color-danger-text` with `role="alert"`; the input has `aria-invalid`; Save is disabled. The server checks again and refuses anything else.
+  - **Error:** a value that isn't a whole number from 1 to 240 shows "Enter a whole number of minutes from 1 to 240." under the field in `--color-danger-text` with `role="alert"`; the input has `aria-invalid`; Save is disabled. The server checks again and refuses anything else. *Superseded by M10d (Clear Glass), below.*
 - **Tokens:** those of DefaultsDialog; no new token.
 - **Layout per breakpoint:** the row under Planner; the label above the input; the input 8ch wide. The same at every viewport.
 - **Motion:** none.
 - **Accessibility:** a `fieldset` with its `legend`; a visible `label`; the help line and the error joined to the input by `aria-describedby`.
 - **Agent text** (invariant 10): none.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+## M10d: Clear Glass (2026-12-20)
+
+The dialog in Clear Glass. Frozen in the M10d plan (`m10d-clear-glass`), task 2 (2026-12-20). Look only: copy, labels, behaviour, keyboard, layout logic and structure are unchanged. A line above marked *Superseded by M10d (Clear Glass), below.* is superseded for its look only; its words and behaviour stand. See the [design README](../README.md#direction-clear-glass).
+
+- **File path:** `src/app/renderer/DefaultsDialog.tsx` and the `.dialog*`, `.defaults-row` and `.picker-select` rules in `src/app/renderer/app.css`.
+- **Base component:** restyle DefaultsDialog: the dialog pane as [SetupCommandDialog](SetupCommandDialog.md#m10d-clear-glass-2026-12-20), the three rows (Conversations, Planner, What now?), their selects, the Away time field, the help lines and the buttons.
+- **Derived (no board):** the pane takes the [WorkerModal](WorkerModal.md#m10d-clear-glass-2026-12-20)'s modal pane, the Away time field takes the [Composer](Chat.md#m10d-clear-glass-2026-12-20)'s strong field, the selects take the Composer's picker, and the buttons take [Button](OpenProject.md#m10d-clear-glass-2026-12-20).
+- **Design delta (Signal → Clear Glass):**
+  - **Pane, backdrop, title, buttons and motion:** as SetupCommandDialog's M10d section.
+  - **Legends and labels:** `--text-xs` muted → `--type-caption`, `--ink-muted`.
+  - **Selects** (`.picker-select`), closed: the small controls' `--color-control-border` and `--radius-2` → the Composer's picker: transparent, 1 px `--glass-stroke`, `--radius-md`, `--type-caption`, `--ink-muted`, `--size-button` high; hover `--glass-fill` with `--ink`. The open menu stays native.
+  - **Away time field:** `.dialog-input` → the strong field: `--glass-fill-strong`, 1 px `--control-stroke`, `--radius-sm`, at least 36 px high.
+  - **Help lines:** → `--type-body`, `--ink-muted`.
+  - **Errors:** `--color-danger-text` → `--danger`.
+- **Tokens:** SetupCommandDialog's M10d tokens, plus `--glass-fill`, `--radius-md` and `--size-button`.
+- **States:**
+  - **Default:** the saved defaults selected; "Not set" rows with their other selects disabled.
+  - **Hover and active:** buttons as Button; selects `--glass-fill` with `--ink` on hover.
+  - **Focus-visible:** the 2 px `--focus` ring, offset 2 px, on each select, the field and each button.
+  - **Disabled:** Save until something changed and while saving; Effort as before. A disabled select keeps `--ink-muted` with no fill.
+  - **Loading:** "Saving…" with `aria-busy`.
+  - **Empty:** "Default model" only; an empty Away time field with the placeholder "5" in `--ink-muted`.
+  - **Error:** the refusal, or the Away time message, in `--danger` with `role="alert"`.
+- **Reduce transparency:** the pane → `--surface-solid-raised`; the Away time field → `--surface-solid`; buttons as Button; the selects stay transparent.
+- **Boards:** derived (no board).
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.

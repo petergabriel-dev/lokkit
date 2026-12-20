@@ -10,14 +10,14 @@ One agent session: its limits header, the CLI-version warning and, from M7, the 
   - `{ session: { id; cli: "claude" | "codex"; mode: "discuss" | "plan"; status: "starting" | "running" | "exited" | "switching" | "error"; exitCode?: number; error?: string; notice?: string; version?: string; expectedVersion: string }; active: boolean; screenReader: boolean; onSwitchToPlan(id): void }`
   - `notice` is the reason for a refused switch, set only while the session is running.
   - M3: `notice` also carries "Plan saved: <title>" when a plan is saved for the active thread. Otherwise `SessionPanel` is unchanged.
-- **Header (28 px):**
+- **Header (28 px):** *Superseded by M10d (Clear Glass), below.*
   - Text: "Claude Code 2.1.340 · Discuss · read-only: can't change the project".
-  - The mode word is in its mode colour, with a 3 px left rule in the same colour.
+  - The mode word is in its mode colour, with a 3 px left rule in the same colour. *Superseded by M10d (Clear Glass), below.*
 - **Version warning** (shown when the version differs), one line below the header:
   - "Claude Code 2.1.341 differs from the last verified 2.1.340. Run the live-session checklist before relying on its limits."
-  - It uses `role="status"` and the warning tokens, and can't be dismissed.
+  - It uses `role="status"` and the warning tokens, and can't be dismissed. *Superseded by M10d (Clear Glass), below.*
 - **Terminal:**
-  - xterm uses `--font-mono` at 13 px. Its theme comes from the `--color-terminal-*` tokens through `getComputedStyle`, read at mount and again when `prefers-color-scheme` changes.
+  - xterm uses `--font-mono` at 13 px. Its theme comes from the `--color-terminal-*` tokens through `getComputedStyle`, read at mount and again when `prefers-color-scheme` changes. *Superseded by M10d (Clear Glass), below.*
   - The fit addon refits on resize and when the panel is shown.
   - `screenReaderMode` follows the `screenReader` prop.
   - OSC title changes are ignored, and there's no links addon.
@@ -30,12 +30,12 @@ One agent session: its limits header, the CLI-version warning and, from M7, the 
     - Lokkit writes the line "— session ended (exit N) —" through xterm.
     - The header shows "ended".
   - **Error:**
-    - No terminal. The message shows in `--color-danger-text` with `role="alert"`.
+    - No terminal. The message shows in `--color-danger-text` with `role="alert"`. *Superseded by M10d (Clear Glass), below.*
     - Example: "No real `codex` found on PATH (cmux shims skipped). Set LOKKIT_CODEX_BIN."
   - **Hover, active and focus-visible:** on the button, styled as in [OpenProject](OpenProject.md).
   - **Disabled:** the button, while starting or switching.
   - **Empty:** none; the App shows "Start a session: File → New Session (⌘T)."
-- **Tokens:** `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-mode-discuss`, `--color-mode-plan`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--color-terminal-bg`, `--color-terminal-fg`, `--color-terminal-selection`, `--size-header`, `--font-ui`, `--font-mono`, `--text-sm`, `--space-2`, `--space-3`, `--duration-fade` and `--ease-out`.
+- **Tokens:** `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-mode-discuss`, `--color-mode-plan`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--color-terminal-bg`, `--color-terminal-fg`, `--color-terminal-selection`, `--size-header`, `--font-ui`, `--font-mono`, `--text-sm`, `--space-2`, `--space-3`, `--duration-fade` and `--ease-out`. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** a column of header, optional warning, then the terminal taking the rest, the same at every viewport. Inactive panels are hidden but keep their xterm buffer. M3: the terminal still refits when a side column opens or closes.
 - **Motion:** the warning fades in with `--duration-fade` and `--ease-out` when it first appears, and not at all under `prefers-reduced-motion`.
 - **Accessibility:**
@@ -63,7 +63,7 @@ The centre of the window for a selected thread that isn't running. Frozen in the
   - **Loading:** "Resuming…" with `aria-busy`.
   - **Empty:** not applicable: it always has a thread.
   - **Error:** the refusal or failure with `role="alert"`.
-- **Tokens:** those of `SessionPanel`, plus `--color-danger-text`.
+- **Tokens:** those of `SessionPanel`, plus `--color-danger-text`. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** fills the centre column, content centred, the same at every viewport.
 - **Motion:** none.
 - **Accessibility:** `main` with an `aria-label` of the thread's title.
@@ -83,7 +83,7 @@ A Build session's header and actions, in `SessionPanel` and `PastThreadPanel`. F
   - Build merged or discarded (`PastThreadPanel`, no actions).
 - **States:**
   - **Default:** the header reads "Claude Code 2.1.341 · Build · can change only its worktree · 2/7". The limits text comes from `MODE_LIMITS` for all modes, so Discuss and Plan still read "read-only: can't change the project".
-  - **Needs you:** a line under the header, "Needs you: <reason>", in the warning tokens with `role="status"`.
+  - **Needs you:** a line under the header, "Needs you: <reason>", in the warning tokens with `role="status"`. *Superseded by M10d (Clear Glass), below.*
   - **Setup warning:** a line, "Setup command failed (exit 1). See Review."
   - **Ready:** "Ready to review".
   - **Hover, focus-visible and active:** as `.button`.
@@ -92,7 +92,7 @@ A Build session's header and actions, in `SessionPanel` and `PastThreadPanel`. F
   - **Error:** with `role="alert"`.
   - **Empty:** none.
 - **Buttons:** the live header has Review and Stop Build. A paused Build has Resume, Review and Discard Build. There's no Switch to Plan in Build.
-- **Tokens:** those of `SessionPanel`, plus `--color-mode-build`.
+- **Tokens:** those of `SessionPanel`, plus `--color-mode-build`. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** the column is unchanged. The needs-you and setup lines sit where the version warning does.
 - **Motion:** none beyond the existing warning fade.
 - **Accessibility:** status goes through the existing `aria-live="polite"` region. Lokkit still writes nothing into a running terminal.
@@ -117,7 +117,7 @@ A Build's header keeps its progress and state visible at every width, and the pa
   - **Plan change with the planner:** "Plan change proposed: <reason>. Waiting for the planner's revision; the planner may be asking you a question in its session." with Dismiss proposal (row 65, M6).
   - **Revision ready:** "The planner revised the plan." with Read revision, Approve revision… and Dismiss proposal.
   - **Delivery failed:** "Lokkit couldn't open the planner: <error>" with Send to planner again and Dismiss proposal.
-- **Tokens:** those the component uses now, with `--color-warning-bg` and `--color-warning-text` for the lines.
+- **Tokens:** those the component uses now, with `--color-warning-bg` and `--color-warning-text` for the lines. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** in the header the CLI, mode and limits shrink with an ellipsis, and the progress and state never do. The plan-change lines sit where "Needs you" does, and wrap. The same at every viewport.
 - **Motion:** none.
 - **Accessibility:** the lines use `role="status"`; buttons are native; Lokkit still writes nothing into a running terminal.
@@ -138,12 +138,12 @@ SessionPanel and PastThreadPanel in the Signal direction, with the Build header 
   - The session error and PastThreadPanel's error render through one helper that puts a `<wbr />` after each "/", as React children (invariant 10: no raw HTML).
 - **Design delta (redesign, before → Signal):**
   - **Header height:** a fixed `--size-header` → at least `--size-header`, wrapping to two lines when progress, state and buttons don't fit beside the identity.
-  - **Header fill and rule:** `--color-surface` fill, a 3 px mode rule and a bottom border → a band filled with the active mode's tint (`--color-mode-discuss-tint`, `--color-mode-plan-tint` or `--color-mode-build-tint`), no left rule, a 1 px `--color-border` bottom border.
-  - **Mode word:** mode-colour semibold → a chip (mode colour on its tint, `--radius-2`, padding 0 `--space-1`, `--text-xs` semibold).
+  - **Header fill and rule:** `--color-surface` fill, a 3 px mode rule and a bottom border → a band filled with the active mode's tint (`--color-mode-discuss-tint`, `--color-mode-plan-tint` or `--color-mode-build-tint`), no left rule, a 1 px `--color-border` bottom border. *Superseded by M10d (Clear Glass), below.*
+  - **Mode word:** mode-colour semibold → a chip (mode colour on its tint, `--radius-2`, padding 0 `--space-1`, `--text-xs` semibold). *Superseded by M10d (Clear Glass), below.*
   - **Version warning:** fades in → no fade.
-  - **Terminal colours:** bg and fg only → `--color-terminal-bg`, `--color-terminal-fg`, `--color-terminal-selection`, `--color-terminal-cursor` and the 16 ANSI tokens `--color-terminal-black` … `--color-terminal-bright-white`, read by `theme()` from the panel's own terminal element. Inside `.panel`, `--color-terminal-cursor` takes the mode colour. xterm's `minimumContrastRatio` is 4.5. The theme is read again on a colour-scheme change and on a mode change.
+  - **Terminal colours:** bg and fg only → `--color-terminal-bg`, `--color-terminal-fg`, `--color-terminal-selection`, `--color-terminal-cursor` and the 16 ANSI tokens `--color-terminal-black` … `--color-terminal-bright-white`, read by `theme()` from the panel's own terminal element. Inside `.panel`, `--color-terminal-cursor` takes the mode colour. xterm's `minimumContrastRatio` is 4.5. The theme is read again on a colour-scheme change and on a mode change. *Superseded by M10d (Clear Glass), below.*
   - **Error text:** breaks anywhere → breaks after "/" (`overflow-wrap: break-word` on `.panel-error`).
-  - **PastThreadPanel title:** `--text-sm` semibold → `--text-md` semibold.
+  - **PastThreadPanel title:** `--text-sm` semibold → `--text-md` semibold. *Superseded by M10d (Clear Glass), below.*
 - **Props/types:** unchanged.
 - **Variants:** Discuss, Plan and Build (live); past thread and paused Build; merged or discarded Build; plan-change lines.
 - **States:**
@@ -153,13 +153,13 @@ SessionPanel and PastThreadPanel in the Signal direction, with the Build header 
   - **Disabled:** buttons while starting or switching.
   - **Loading:** "starting…" and "Switching…" with `aria-busy`.
   - **Empty:** the App's "Start a session" text.
-  - **Error:** `role="alert"` in `--color-danger-text`, with path-aware wrapping.
-- **Tokens:** `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-mode-discuss`, `--color-mode-plan`, `--color-mode-build`, `--color-mode-discuss-tint`, `--color-mode-plan-tint`, `--color-mode-build-tint`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--color-terminal-bg`, `--color-terminal-fg`, `--color-terminal-selection`, `--color-terminal-cursor`, the 16 ANSI tokens above, `--size-header`, `--radius-2`, `--font-ui`, `--font-mono`, `--text-xs`, `--text-sm`, `--text-md`, `--space-1` to `--space-3`, `--duration-fade` and `--ease-out`.
+  - **Error:** `role="alert"` in `--color-danger-text`, with path-aware wrapping. *Superseded by M10d (Clear Glass), below.*
+- **Tokens:** `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-mode-discuss`, `--color-mode-plan`, `--color-mode-build`, `--color-mode-discuss-tint`, `--color-mode-plan-tint`, `--color-mode-build-tint`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--color-terminal-bg`, `--color-terminal-fg`, `--color-terminal-selection`, `--color-terminal-cursor`, the 16 ANSI tokens above, `--size-header`, `--radius-2`, `--font-ui`, `--font-mono`, `--text-xs`, `--text-sm`, `--text-md`, `--space-1` to `--space-3`, `--duration-fade` and `--ease-out`. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:**
   - A 320 px centre (900×600 with both side columns open): the header wraps to two lines, never cut off, with no sideways scroll (MF11).
   - A centre of about 480 px or more (1200 px and up): one line.
   - The terminal refits whenever the header's height changes (the existing ResizeObserver).
-- **Motion:** only the band's background colour crossfades over `--duration-fade` with `--ease-out` on a mode change. Nothing moves under `prefers-reduced-motion`.
+- **Motion:** only the band's background colour crossfades over `--duration-fade` with `--ease-out` on a mode change. Nothing moves under `prefers-reduced-motion`. *Superseded by M10d (Clear Glass), below.*
 - **Accessibility:** `main` named by the thread; the `aria-live="polite"` status unchanged; native buttons at least 24 px high; mode and limits in words; xterm's screen reader mode unchanged; F6 and ⇧F6 leave the terminal; Lokkit writes nothing into a running CLI's terminal.
 - **Verification viewports:** 900×600 (both side columns open, a live Build ready to review), 1200×800, 1280×800 and 1680×1050, light and dark.
 
@@ -170,11 +170,11 @@ SessionPanel's body moves from the terminal to the chat view, in the Worklog sty
 - **File path:** `src/app/renderer/SessionPanel.tsx`, rules in `app.css`.
 - **Base component:** restyle SessionPanel; reuse PastThreadPanel.
 - **Design delta (redesign):**
-  - **Body:** an xterm terminal on `--color-terminal-bg`, mono 13 px, mode-colour cursor → [Transcript](Chat.md#transcript) over [Composer](Chat.md#composer) on `--color-bg`.
+  - **Body:** an xterm terminal on `--color-terminal-bg`, mono 13 px, mode-colour cursor → [Transcript](Chat.md#transcript) over [Composer](Chat.md#composer) on `--color-bg`. *Superseded by M10d (Clear Glass), below.*
   - **Header status words:** "starting…", "ended", "switching to Plan…" → those plus "working…" and "waiting for you".
   - **Limits text:** "read-only: can't change the project" and "can change only its worktree" → "full access: told not to change the project" for Discuss and Plan, and "full access: told to stay in its worktree" for Build.
   - **Exited line:** written into the terminal → a notice row "Session ended (exit N)".
-  - **Unchanged (Signal):** the header band, mode chip, Build lines, plan-change lines and the version warning.
+  - **Unchanged (Signal):** the header band, mode chip, Build lines, plan-change lines and the version warning. *Superseded by M10d (Clear Glass), below.*
 - **Props/types:** removes `screenReader`; adds `rows: ChatRow[]`, `onSend(id, text)`, `onStop(id)` and `onAnswer(id, questionId, answers)`. `session.status` adds `"idle" | "working" | "waiting"` in place of `"running"`.
 - **Variants:**
   - Discuss, Plan and Build, live; unchanged otherwise.
@@ -185,12 +185,12 @@ SessionPanel's body moves from the terminal to the chat view, in the Worklog sty
   - **Loading:** "starting…", "working…".
   - **Empty:** the Transcript's empty line.
   - **Error:** `role="alert"` with path-aware wrapping, as before.
-- **Tokens:** those of the Signal section above without the `--color-terminal-*` tokens, plus `--color-bg` and `--color-code-bg`.
+- **Tokens:** those of the Signal section above without the `--color-terminal-*` tokens, plus `--color-bg` and `--color-code-bg`. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:**
   - A column of header, optional warning lines, the Transcript taking the rest, then the Composer.
   - At a 320 px centre the header still wraps to two lines (MF11).
   - Inactive panels stay mounted and keep their rows.
-- **Motion:** only the header band's existing crossfade on a mode change, `--duration-fade` with `--ease-out`; none under `prefers-reduced-motion`.
+- **Motion:** only the header band's existing crossfade on a mode change, `--duration-fade` with `--ease-out`; none under `prefers-reduced-motion`. *Superseded by M10d (Clear Glass), below.*
 - **Accessibility:**
   - `main` named by the thread.
   - The existing `aria-live="polite"` status carries the state words.
@@ -237,15 +237,15 @@ The panel's error state when the agent's CLI reports it isn't signed in. Frozen 
   - **Build session:** no selects. The Build's model and effort show as header text ("· <model label> · <effort>"), or nothing when the Build uses the agent's default.
 - **States:**
   - **Default:** the saved model and effort selected.
-  - **Hover, focus-visible and active:** as the existing small controls; focus-visible is the 2 px `--color-focus` ring with a 2 px offset.
+  - **Hover, focus-visible and active:** as the existing small controls; focus-visible is the 2 px `--color-focus` ring with a 2 px offset. *Superseded by M10d (Clear Glass), below.*
   - **Disabled:** while the session is starting, working, waiting for an answer or switching. `reason` is the select's `title` ("Wait for the turn to end.").
   - **Loading:** one disabled option, "Models…", until the session reports its list.
   - **Empty:** the list has no models: one option, "Agent default", and the select is disabled.
   - **Error:** the server refused the change. The refusal shows in the header's existing status, and the select returns to the saved value.
-- **Tokens:** `--color-control-border`, `--color-surface`, `--color-text`, `--color-text-muted`, `--color-focus`, `--font-ui`, `--text-xs`, `--radius-2`, `--space-1`, `--space-2`.
+- **Tokens:** `--color-control-border`, `--color-surface`, `--color-text`, `--color-text-muted`, `--color-focus`, `--font-ui`, `--text-xs`, `--radius-2`, `--space-1`, `--space-2`. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** in the header's button group. Each select is at most 16ch wide and ends its label in an ellipsis; the options carry the full label. At a narrow centre the group wraps to the header's second line with the buttons (MF11), and the mode chip is never cut.
 - **Motion:** none.
-- **Accessibility:** each `select` has a visible `label` ("Model", "Effort") at `--text-xs` muted; keyboard as native. A change is announced through the header's `aria-live="polite"` status ("Model: <label>", "Effort: <level>"). Model labels are agent-written and render as plain text.
+- **Accessibility:** each `select` has a visible `label` ("Model", "Effort") at `--text-xs` muted; keyboard as native. A change is announced through the header's `aria-live="polite"` status ("Model: <label>", "Effort: <level>"). Model labels are agent-written and render as plain text. *Superseded by M10d (Clear Glass), below.*
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark, and a 320 px centre.
 
 ## M10a: StartConversation (2026-12-19)
@@ -256,11 +256,11 @@ Removed: StartHome, Switch to Plan and the Code band. Opening selects the latest
 
 - **File path:** `src/app/renderer/SessionPanel.tsx` (`StartConversation`, `AgentPicker`), `src/app/renderer/Chat.tsx` (`Composer`), `src/app/renderer/App.tsx`, `src/app/renderer/app.css`
 - **Base component:** replace `StartHome` with `StartConversation`; reuse `Composer`; new `AgentPicker`, which reuses `SessionPicker` for Model and Effort
-- **Design delta (redesign):** the centre's empty view: a title and two agent buttons → a title, a composer and a help line; open work list under it → removed (open work shows in its own conversation); colour, type, radius and spacing → unchanged (Signal)
+- **Design delta (redesign):** the centre's empty view: a title and two agent buttons → a title, a composer and a help line; open work list under it → removed (open work shows in its own conversation); colour, type, radius and spacing → unchanged (Signal) *Superseded by M10d (Clear Glass), below.*
 - **Props/types:** `StartConversation { choice: { cli; model?; effort? }; models; connected; busy?: boolean; error?: string; draft: string; onDraft(text); onChoice(choice); onSend(text) }`. `AgentPicker { cli; model?; effort?; models; connected; disabled?: boolean; reason?: string; onChange(choice) }`. `Composer` gains `placeholder?: string`, `picker?: ReactNode`, `value?` and `onChange?` for a kept draft
 - **Variants:** bare (no conversation yet); a live conversation's composer uses the same `Composer` with its picker
-- **States:** default (field empty, Send disabled); hover and active as today's buttons and selects; focus-visible 2 px `--color-focus`; disabled (picker and field while starting); loading ("Starting…" on Send, `aria-busy`); empty (no signed-in agent: the picker lists both, each "(not signed in)", and Send still works and leads to sign-in); error (the refusal under the composer, `role="alert"`, the draft kept)
-- **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-danger-text`, `--font-ui`, `--text-sm`, `--space-1` to `--space-4`, `--radius-1`, `--size-row`, `--size-composer-max`
+- **States:** default (field empty, Send disabled); hover and active as today's buttons and selects; focus-visible 2 px `--color-focus`; disabled (picker and field while starting); loading ("Starting…" on Send, `aria-busy`); empty (no signed-in agent: the picker lists both, each "(not signed in)", and Send still works and leads to sign-in); error (the refusal under the composer, `role="alert"`, the draft kept) *Superseded by M10d (Clear Glass), below.*
+- **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-danger-text`, `--font-ui`, `--text-sm`, `--space-1` to `--space-4`, `--radius-1`, `--size-row`, `--size-composer-max` *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** one column, centred in the centre column, as wide as the column up to the transcript's own maximum; title above, the composer with the picker at its lower left and Send at its lower right, the help line below. The same at 900×600, 1200×800, 1280×800 and 1680×1050; below a 480 px centre column the picker wraps above Send
 - **Motion:** none; nothing to reduce
 - **Accessibility:** `section` with `aria-labelledby` its `h2`; the field's label is "Message to a new conversation"; Agent, Model and Effort selects each have an accessible name; Enter sends, Shift+Enter adds a line; ⌘T and "+ New conversation" move focus to the field; the start and its refusal are announced in the window's status region; targets at least 24 × 24 px
@@ -272,13 +272,13 @@ After limits: “Holds the checkout” or “Waiting for the checkout”, otherw
 
 - **File path:** `src/app/renderer/SessionPanel.tsx`, `src/app/renderer/Chat.tsx`, `src/app/renderer/App.tsx`, `src/app/renderer/app.css`
 - **Base component:** restyle `SessionPanel`'s header for a conversation; reuse `Composer` and `AgentPicker`
-- **Design delta (redesign):** header line: "<agent> <version> · Home · limits" → "<name> · <agent> <version> · limits"; header controls for a conversation: `SessionPicker` and Switch… → removed from the header, as `AgentPicker` in the composer; new: one checkout chip after the limits; composer placeholder: "Message <agent>…" → "Write to this conversation, or say “plan …”"; a planner's and a Build's header and composer → unchanged (their panel is M10b's); band colour, type and spacing → unchanged
+- **Design delta (redesign):** header line: "<agent> <version> · Home · limits" → "<name> · <agent> <version> · limits"; header controls for a conversation: `SessionPicker` and Switch… → removed from the header, as `AgentPicker` in the composer; new: one checkout chip after the limits; composer placeholder: "Message <agent>…" → "Write to this conversation, or say “plan …”"; a planner's and a Build's header and composer → unchanged (their panel is M10b's); band colour, type and spacing → unchanged *Superseded by M10d (Clear Glass), below.*
 - **Props/types:** `SessionPanel` gains `checkout?: "holds" | "waits"` and `name?: string`; it passes `picker` and `placeholder` to `Composer` for a conversation only
 - **Variants:** conversation (free, holds, waits); planner and Build as today
 - **States:** default; hover; focus-visible; active; disabled (the picker while the conversation is starting, working or waiting, with the reason as its title, as `SessionPicker` does today); loading ("starting…"); empty ("Send a message to start." can no longer show for a conversation); error (today's error line)
-- **Tokens (by name):** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-mode-home`, `--color-mode-home-tint`, `--color-warning-bg`, `--color-warning-text`, `--color-focus`, `--font-ui`, `--text-sm`, `--space-1` to `--space-3`, `--radius-1`
+- **Tokens (by name):** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-mode-home`, `--color-mode-home-tint`, `--color-warning-bg`, `--color-warning-text`, `--color-focus`, `--font-ui`, `--text-sm`, `--space-1` to `--space-3`, `--radius-1` *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** the header wraps to two lines when narrow, as MF11 set it: name, agent and limits above (may shorten), chip and state below (never cut); the picker sits at the composer's lower left and wraps above Send below a 480 px centre column
-- **Motion:** none new; the band's existing crossfade is unchanged and respects `prefers-reduced-motion`
+- **Motion:** none new; the band's existing crossfade is unchanged and respects `prefers-reduced-motion` *Superseded by M10d (Clear Glass), below.*
 - **Accessibility:** the chip is text in the header's `aria-live` status, so a change is announced once; each select has an accessible name; the notices are plain text rows
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
 
@@ -290,15 +290,50 @@ Frozen in the M10b plan (`m10b-window`), task 1, for tasks 11, 12 and 13. Matche
 - **Base component:** restyle `SessionPanel`'s conversation header, `PastThreadPanel` for a conversation, and `SignIn`
 - **Design delta (redesign):**
   - conversation header: right side gains a quiet text button "Hide plans and notes" / "Show plans and notes" (`aria-pressed`), on live and past conversations and on the bare composer
-  - conversation band: `--color-mode-home-tint` → `--color-surface` (conversations carry no colour); the "Home" chip is already gone (M10a)
+  - conversation band: `--color-mode-home-tint` → `--color-surface` (conversations carry no colour); the "Home" chip is already gone (M10a) *Superseded by M10d (Clear Glass), below.*
   - a past conversation: a header, the counts and Resume → the same header and Resume, then its saved transcript, read-only (from the window's `thread:log`, the same Transcript with no composer), with its workers' live rows placed in it as in a live conversation. Resume keeps its place above the transcript's end, as a bar: "This conversation has ended." + "Resume". A conversation with no log shows "Lokkit has no saved record of this conversation." instead of the transcript.
   - Signed out: "Not signed in to <agent>." + "Sign in…" (+ "Check again") → adds "Switch to <other agent>" when that agent is signed in. In a started conversation it switches the conversation's agent (the existing switch, a fresh session with a handoff); in the bare composer it sets the picker to the other agent. When the other agent is signed out too, the switch is not shown.
   - a planner's and a Build's panels: centre → the WorkerModal's Chat tab, unchanged inside
 - **Props/types:** `SessionPanel` gains `plansShown: boolean`, `onTogglePlans(): void`; `PastThreadPanel` gains `log?: LoggedEvent[] | null`, `work?: TranscriptWork`, `plansShown`, `onTogglePlans`; `SignIn` gains `other?: { cli: Cli; label: string }` and `onSwitchAgent?(cli: Cli): void`
 - **Variants:** live conversation; past conversation (with log, without); bare composer; signed out (can switch, can't)
 - **States:** default; hover; focus-visible; active (`aria-pressed` on the toggle); disabled (Resume while resuming; Switch while signing in); loading ("resuming…", "Loading the conversation…"); empty (no log line above); error (the resume error, the sign-in error with `role="alert"`)
-- **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--text-sm`, `--space-1` to `--space-3`, `--radius-1`
+- **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--text-sm`, `--space-1` to `--space-3`, `--radius-1` *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** header as M10a (wraps before cutting); the toggle sits at the header's right and wraps with the state line; the Resume bar is full width at the transcript's end
 - **Motion:** none new
 - **Accessibility:** the toggle is a native button with `aria-pressed` and visible text; the past transcript is native text; Switch is a native button with its full text
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
+
+## M10d: Clear Glass (2026-12-20)
+
+The conversation's panel in Clear Glass. Frozen in the M10d plan (`m10d-clear-glass`), task 2 (2026-12-20). Look only: copy, labels, behaviour, keyboard, layout logic and structure are unchanged. A line above marked *Superseded by M10d (Clear Glass), below.* is superseded for its look only; its words and behaviour stand. See the [design README](../README.md#direction-clear-glass).
+
+- **File path:** the panel rules in `src/app/renderer/app.css`; `src/app/renderer/SessionPanel.tsx` only if a class is needed.
+- **Base component:** restyle SessionPanel's header and its status, PastThreadPanel with its Resume bar, SignIn (signed out), SessionPicker and AgentPicker, and StartConversation. The chat view inside is [Chat](Chat.md#m10d-clear-glass-2026-12-20)'s.
+- **Design delta (Signal → Clear Glass):**
+  - **Centre column:** `--color-bg` → a glass pane, as the [App shell](OpenProject.md#m10d-clear-glass-2026-12-20).
+  - **Header fill and rule:** a tinted band (`--color-surface` for a conversation, a mode tint for a worker) with a 1 px `--color-border` bottom border → no fill, a 1 px `--glass-stroke` hairline under it. Still at least `--size-header` high, wrapping as MF11 set it.
+  - **Name:** `--text-sm` → `--type-title`.
+  - **Agent, model, version and limits:** → `--type-caption`, `--ink-muted`.
+  - **Chips** (the checkout chip; a worker's mode chip): mode colour or warning colours on a tint, `--radius-2`, `--text-xs` → a quiet Badge: `--ink-muted` on `--glass-fill`, `--radius-pill`, `--type-caption`.
+  - **Status words** ("starting…", "working…", "waiting for you", "ended"): → `--type-caption`, `--ink-muted`.
+  - **"Hide plans and notes" / "Show plans and notes":** a quiet Button.
+  - **PastThreadPanel:** the title `--text-md` semibold → `--type-title`; "This conversation has ended." `--ink-muted`; Resume a Button.
+  - **Signed out:** the error line with its buttons → the Alert in `--attention`: 1 px `--attention` border on `--attention-tint`, "Not signed in to <agent>." as its title in `--attention`; "Sign in…", "Check again" and "Switch to <other agent>" as Buttons. The login's output stays notice rows.
+  - **SessionPicker and AgentPicker selects:** the small controls' `--color-control-border`, `--color-surface`, `--radius-2` and `--text-xs` → the Composer's picker: transparent, 1 px `--glass-stroke`, `--radius-md`, `--type-caption`, `--ink-muted`, `--size-button` high; hover `--glass-fill` with `--ink`. The open menu stays native. Their labels `--type-caption`, `--ink-muted`.
+  - **StartConversation:** the title "What are we working on?" `--text-lg` → `--type-display`; the composer is the Chat's Composer; the help line `--ink-muted`.
+  - **Errors:** `--color-danger-text` → `--danger`, `role="alert"` and path-aware wrapping unchanged.
+  - **Motion:** the band's crossfade on a mode change → none (there is no band); button fills fade as Button.
+- **Tokens:** `--glass-fill`, `--glass-sheen`, `--glass-edge`, `--glass-stroke`, `--shadow-glass`, `--ink`, `--ink-muted`, `--attention`, `--attention-tint`, `--danger`, `--focus`, `--surface-solid`, `--surface-solid-raised`, `--type-display`, `--type-title`, `--type-body`, `--type-body-strong`, `--type-caption`, `--radius-pill`, `--radius-md`, `--radius-lg`, `--size-header`, `--size-button`, `--space-1` to `--space-3`, `--duration-fade` and `--ease-out`, plus Button's and the Composer's.
+- **States:**
+  - **Default:** as above.
+  - **Hover:** buttons as Button; a picker `--glass-fill` with `--ink`.
+  - **Focus-visible:** the 2 px `--focus` ring, offset 2 px, on buttons and selects.
+  - **Active:** the toggle's `aria-pressed`, as Button.
+  - **Disabled:** buttons as Button; a disabled picker keeps `--ink-muted` with no fill, its reason as its title.
+  - **Loading:** "starting…", "resuming…", "Loading the conversation…", "Waiting for sign-in…" in `--ink-muted`.
+  - **Empty:** "Lokkit has no saved record of this conversation." in `--ink-muted`; StartConversation for an empty project.
+  - **Error:** `--danger` with `role="alert"`; signed out is the `--attention` Alert.
+- **Reduce transparency:** the centre column → `--surface-solid`; the header has no fill; buttons as Button; the pickers stay transparent; the Alert keeps `--attention-tint`; the composer as Chat's.
+- **Boards:** Main, Start, StartSent, ClaimHolder, ClaimWait, WhatNow, SignedOut, PaneHidden, MinCollapse and Reduced, each with its `Light-*` twin.
+- **Warnings** (the version warning, and a worker panel's "Needs you: <reason>", setup and plan-change lines, `.panel-warning`): Decided in the build (2026-12-21), from the Clear Glass rule that `--attention` marks what needs the user: Signal's warning colours map one to one, `--color-warning-text` → `--attention` and `--color-warning-bg` → `--attention-tint`, drawn as the attention Alert (`--attention` border on `--attention-tint`, `--radius-md`). Their words stay.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.

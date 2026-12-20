@@ -24,15 +24,15 @@ Saved plans, their tasks and lineage, and discussion notes, in the window's righ
 - **Notes tab:** a "This thread / All threads" select; notes grouped under a heading per type with a count, each with its text and time.
 - **States:**
   - **Default.**
-  - **Hover:** `--color-text`.
-  - **Focus-visible:** a 2 px `--color-focus` outline.
-  - **Active (selected tab or row):** `--color-surface`.
+  - **Hover:** `--color-text`. *Superseded by M10d (Clear Glass), below.*
+  - **Focus-visible:** a 2 px `--color-focus` outline. *Superseded by M10d (Clear Glass), below.*
+  - **Active (selected tab or row):** `--color-surface`. *Superseded by M10d (Clear Glass), below.*
   - **Disabled:** Clear and Restore while a request runs, with `aria-busy`.
   - **Loading:** "Loading…" while the body loads.
   - **Empty:** "No plans yet. In Plan, ask the agent to save the plan." and "No notes yet."
   - **Error:** the store's or the request's message with `role="alert"`.
-- **Tokens:** `--color-bg`, `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--color-mode-plan`, `--size-pane`, `--size-tab`, `--size-row`, `--font-ui`, `--font-mono`, `--text-sm`, `--space-1` to `--space-4`, `--radius-1`.
-- **Layout per breakpoint:** a fixed 360 px column with its own vertical scroll, the same at every viewport; long lines wrap.
+- **Tokens:** `--color-bg`, `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--color-mode-plan`, `--size-pane`, `--size-tab`, `--size-row`, `--font-ui`, `--font-mono`, `--text-sm`, `--space-1` to `--space-4`, `--radius-1`. *Superseded by M10d (Clear Glass), below.*
+- **Layout per breakpoint:** a fixed 360 px column with its own vertical scroll, the same at every viewport; long lines wrap. *Superseded by M10d (Clear Glass), below.*
 - **Motion:** none.
 - **Accessibility:**
   - `aside` with `aria-label="Plans and notes"`.
@@ -65,7 +65,7 @@ Approve Build on a draft, and real task progress on every plan. Frozen in the M4
   - **Loading:** "Starting…" with `aria-busy`, which also covers the setup command.
   - **Empty:** as today.
   - **Error:** the refusal, with `role="alert"`.
-- **Tokens:** existing, plus `--color-mode-build` for the progress text.
+- **Tokens:** existing, plus `--color-mode-build` for the progress text. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** Approve Build is the first button in the plan's detail. The task list shows a check mark and the short commit for done tasks. Widths are unchanged. The plans list's "0/7 tasks" becomes the plan's real progress.
 - **Motion:** none.
 - **Accessibility:** native buttons; progress as text, "2 of 7 tasks done"; done tasks marked in words for screen readers.
@@ -103,29 +103,29 @@ Status words that match the Build, a revision waiting for approval, and the offe
 
 The pane in the Signal direction, and the Build agent's proposal shown only while its revision waits (row 66). Frozen in M5 plan B, task 3 (2026-12-12), for task 8. See the [design README](../README.md#direction-signal).
 
-- **Superseded:** `--size-tab` → `--size-header` (M5).
+- **Superseded:** `--size-tab` → `--size-header` (M5). *Superseded by M10d (Clear Glass), below.*
 - **File path:** `src/app/renderer/PlansPane.tsx` and its rules in `src/app/renderer/app.css`.
 - **Base component:** restyle PlansPane.
 - **Design delta (redesign, before → Signal):**
-  - **Tabs:** `--size-tab` high → `--size-header` high, with a 2 px `--color-mode-plan` underline on the active tab.
-  - **Rows:** `--size-row`, now Signal's value.
-  - **Plan title:** `--text-sm` semibold → `--text-md` semibold.
-  - **Meta and dates:** `--text-sm` muted → `--text-xs` muted.
-  - **Plan text `pre`:** `--color-surface` with `--radius-1`.
+  - **Tabs:** `--size-tab` high → `--size-header` high, with a 2 px `--color-mode-plan` underline on the active tab. *Superseded by M10d (Clear Glass), below.*
+  - **Rows:** `--size-row`, now Signal's value. *Superseded by M10d (Clear Glass), below.*
+  - **Plan title:** `--text-sm` semibold → `--text-md` semibold. *Superseded by M10d (Clear Glass), below.*
+  - **Meta and dates:** `--text-sm` muted → `--text-xs` muted. *Superseded by M10d (Clear Glass), below.*
+  - **Plan text `pre`:** `--color-surface` with `--radius-1`. *Superseded by M10d (Clear Glass), below.*
   - **Proposal section:** "The Build agent's proposal" shows only while its revision waits for approval (`revisionFor` is defined), not after the approval (row 66).
-  - **Notes headings:** `--text-sm` semibold → `--text-xs` semibold, `--color-text-muted`.
+  - **Notes headings:** `--text-sm` semibold → `--text-xs` semibold, `--color-text-muted`. *Superseded by M10d (Clear Glass), below.*
 - **Props/types:** unchanged.
 - **Variants:** Plans list, plan detail, revision detail, Notes tab and the docs offer.
 - **States:**
   - **Default:** as above.
-  - **Hover:** the text goes to `--color-text`.
-  - **Focus-visible:** the 2 px `--color-focus` ring.
+  - **Hover:** the text goes to `--color-text`. *Superseded by M10d (Clear Glass), below.*
+  - **Focus-visible:** the 2 px `--color-focus` ring. *Superseded by M10d (Clear Glass), below.*
   - **Active:** the selected tab.
   - **Disabled:** Clear and Approve as now.
   - **Loading:** "Loading…" (`aria-live`).
   - **Empty:** the "No plans" and "No notes" texts.
-  - **Error:** `role="alert"` in `--color-danger-text`.
-- **Tokens:** `--color-bg`, `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--color-mode-plan`, `--color-mode-build`, `--size-pane`, `--size-header`, `--size-row`, `--font-ui`, `--font-mono`, `--text-xs`, `--text-sm`, `--text-md`, `--space-1` to `--space-4` and `--radius-1`.
+  - **Error:** `role="alert"` in `--color-danger-text`. *Superseded by M10d (Clear Glass), below.*
+- **Tokens:** `--color-bg`, `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--color-mode-plan`, `--color-mode-build`, `--size-pane`, `--size-header`, `--size-row`, `--font-ui`, `--font-mono`, `--text-xs`, `--text-sm`, `--text-md`, `--space-1` to `--space-4` and `--radius-1`. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** a fixed `--size-pane` column with its own vertical scroll at every viewport; long lines wrap.
 - **Motion:** none.
 - **Accessibility:** unchanged: tab roles and ←/→ between tabs (F8), focus return (F9), and agent text as text only (invariant 10).
@@ -150,7 +150,7 @@ Approve Build is disabled while 3 Builds of the project are open, and says why i
   - **Empty:** not applicable.
   - **Error:** the approve error with `role="alert"`, unchanged. The cap reason is not an error and has no role.
 - **Lifting the cap:** when a Build is merged or discarded, the pushed state drops `buildCap` and the button is enabled again with no reload.
-- **Tokens:** `--color-text-muted`, `--text-sm`, `--space-1`, `--space-2`.
+- **Tokens:** `--color-text-muted`, `--text-sm`, `--space-1`, `--space-2`. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** the same at every width (a fixed `--size-pane` column); the reason wraps.
 - **Motion:** none; `prefers-reduced-motion` not applicable.
 - **Accessibility:** the button has `aria-describedby` pointing at the reason's `id`, so the reason is its accessible description. The disabled state is native `disabled`. The reason is visible text, not colour and not only a tooltip.
@@ -202,7 +202,7 @@ A model and effort the planner suggested with `request_build`, prefilled into th
   - **Changed by the user:** the selects show the user's choice; the line stays, so the suggestion is still visible.
   - **Hover, focus-visible, active, disabled and error:** as M8b.
   - **Loading and empty:** none; the suggestion comes with the project state.
-- **Tokens:** those `.plan-choice-note` already uses (`--text-xs`, and the muted colour of its parent).
+- **Tokens:** those `.plan-choice-note` already uses (`--text-xs`, and the muted colour of its parent). *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** the line sits under the selects, full width of the `--size-pane` column, at every width.
 - **Motion:** none.
 - **Accessibility:** plain text, read after the selects; the selects keep their visible labels.
@@ -230,7 +230,7 @@ The agent that builds the plan, chosen with its model and effort, in one control
   - **Loading:** "Starting…" with `aria-busy` on Approve Build.
   - **Empty:** the chosen agent has no saved list: "Agent default" alone and "Start a <agent> session once to list its models."
   - **Error:** the approve error with `role="alert"`.
-- **Tokens:** those of SessionPicker and `.plan-choice`, and `--color-control-border` for the selects.
+- **Tokens:** those of SessionPicker and `.plan-choice`, and `--color-control-border` for the selects. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** the three selects in one row that wraps, each with its label above, then the actions; in the `--size-pane` column they wrap under each other. The same at every width.
 - **Motion:** none.
 - **Accessibility:** visible labels "Agent", "Build model" and "Build effort"; native `select`s before the button in tab order.
@@ -247,7 +247,7 @@ The agent that builds the plan, chosen with its model and effort, in one control
 - **Props/types:** `BuildReview` gains `waiting?: { name: string }` and `onCancelMerge(): void`; the docs line gains `waiting?: { name: string }` and `onCancelSetup(): void`
 - **Variants:** waiting for a conversation; waiting for another of Lokkit's own actions ("Lokkit is merging another Build. This merge starts when it ends; nothing has changed yet.")
 - **States:** default (not waiting: as today); hover, focus-visible and active on the Cancel button as today's small buttons; disabled (Merge and Request changes while waiting); loading (after the wait: "Merging…" as today); empty none; error (a refusal after the wait shows as today's review error)
-- **Tokens (by name):** `--color-warning-bg`, `--color-warning-text`, `--color-border`, `--color-control-border`, `--color-text`, `--color-focus`, `--text-sm`, `--space-2`, `--space-3`, `--radius-1`
+- **Tokens (by name):** `--color-warning-bg`, `--color-warning-text`, `--color-border`, `--color-control-border`, `--color-text`, `--color-focus`, `--text-sm`, `--space-2`, `--space-3`, `--radius-1` *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** the block spans the action area's width; the title and line stack, with the button under them; no change per viewport
 - **Motion:** none
 - **Accessibility:** the block is `role="status"`, so the wait is announced once; Cancel is a button of at least 24 × 24 px and takes focus when the wait starts only if Merge had it
@@ -270,8 +270,45 @@ Frozen in the M10b plan (`m10b-window`), task 1, for task 12. Matches the boards
 - **Props/types:** `{ state: ProjectStateView; show?: { plan: string; at: number }; onOpenPlan(planId: string): void; onOpenBuild(buildId: string): void; overlay?: boolean; onClose?(): void }`; `activeThreadId`, `onApprove`, `onClear`, `onRestore` and the plan-change callbacks go
 - **Variants:** column (≥ 1,200 px); overlay (< 1,200 px, opened); Plans tab; Notes tab; cleared list shown or hidden
 - **States:** default; hover; focus-visible 2 px ring; active (selected tab); disabled none; loading (a plan detail loading, as today); empty ("No plans yet." / "No notes yet."); error (as today)
-- **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-scrim` (no scrim on the overlay; the overlay has a 1 px `--color-border` left edge on `--color-bg`), `--size-pane`, `--text-xs`, `--text-sm`, `--text-md`, `--space-1` to `--space-4`, `--radius-2`
+- **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-scrim` (no scrim on the overlay; the overlay has a 1 px `--color-border` left edge on `--color-bg`), `--size-pane`, `--text-xs`, `--text-sm`, `--text-md`, `--space-1` to `--space-4`, `--radius-2` *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** ≥ 1,200 px: the third grid column, `--size-pane`. < 1,200 px: hidden; opened, an `--size-pane` wide panel positioned over the right of the centre column, full height, above the conversation; at 900×600 with it hidden the conversation keeps about 610 px
 - **Motion:** none
 - **Accessibility:** `aside aria-label="Plans and notes"`; tabs as today; the overlay closes with Esc and returns focus to what opened it; links are buttons with text; no Approve anywhere in it (rule: the library and the counts carry no Approve)
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
+
+## M10d: Clear Glass (2026-12-20)
+
+Plans and notes in Clear Glass. Frozen in the M10d plan (`m10d-clear-glass`), task 2 (2026-12-20). Look only: copy, labels, behaviour, keyboard, layout logic and structure are unchanged. A line above marked *Superseded by M10d (Clear Glass), below.* is superseded for its look only; its words and behaviour stand. See the [design README](../README.md#direction-clear-glass).
+
+- **File path:** the PlansPane rules in `src/app/renderer/app.css`; `src/app/renderer/PlansPane.tsx` only if a class is needed.
+- **Base component:** restyle PlansPane: the column and its overlay, the heading, the tabs, the plan and note cards, "Open its Build", the cleared list, the read-only plan detail, and the M10a docs-setup wait.
+- **Design delta (Signal → Clear Glass):**
+  - **Column:** a 360 px column split from the centre by a `--color-border` line → a glass pane (as the [App shell](OpenProject.md#m10d-clear-glass-2026-12-20)), `--size-pane` 340 px.
+  - **Heading "Plans and notes":** → `--type-title`.
+  - **Tabs:** a 2 px `--color-mode-plan` underline → as the [WorkerModal](WorkerModal.md#m10d-clear-glass-2026-12-20)'s tabs: `--type-body-strong` in `--ink-muted`; the selected tab `--ink` with a 2 px `--ink` underline; a 1 px `--glass-stroke` hairline under the tablist. Height unchanged (`--size-header`).
+  - **Plan and note cards:** `--size-row` rows and `--color-border` boxes → inset glass cards: 1 px `--glass-stroke`, `--radius-lg`, no fill, no sheen, padded as the [Chat](Chat.md#m10d-clear-glass-2026-12-20) cards.
+  - **Card title:** `--text-md` semibold → `--type-body-strong`.
+  - **Meta and dates** ("<state> · <conversation>", a note's conversation and time): `--text-xs` muted → `--type-caption`, `--ink-muted`.
+  - **Notes headings:** `--text-xs` semibold muted → `--type-caption`, `--ink-muted`.
+  - **"Open its Build" and "Open":** → underlined `--ink` text links, at least `--size-control` high.
+  - **Progress and done marks:** `--color-mode-build` → `--build`, always with the words.
+  - **"← Plans" and "Show cleared (n)":** as Button.
+  - **Overlay below 1,200 px:** `--color-bg` with a 1 px `--color-border` left edge → a float pane: `--glass-fill-modal` over `--ambient-base` with the sheen, 1 px `--glass-stroke`, `--shadow-modal`, `--radius-lg`. Still no scrim.
+  - **Header toggle** ("Hide plans and notes" / "Show plans and notes", in the conversation header): a quiet Button.
+  - **Docs setup wait** (M10a): the warning block → the Alert in `--attention`: 1 px `--attention` border on `--attention-tint`, the title in `--attention`; Cancel setup a Button.
+  - **Errors:** `--color-danger-text` → `--danger`.
+  - **Motion:** none → card hover fills fade over `--duration-fade` with `--ease-out`; nothing moves under `prefers-reduced-motion`. The overlay opens without motion.
+- **Tokens:** `--glass-fill`, `--glass-fill-strong`, `--glass-fill-modal`, `--glass-sheen`, `--glass-edge`, `--glass-stroke`, `--shadow-glass`, `--shadow-modal`, `--ambient-base`, `--ink`, `--ink-muted`, `--build`, `--attention`, `--attention-tint`, `--danger`, `--focus`, `--surface-solid`, `--surface-solid-raised`, `--type-title`, `--type-body-strong`, `--type-caption`, `--radius-lg`, `--size-pane`, `--size-header`, `--size-control`, `--space-2` to `--space-4`, `--duration-fade` and `--ease-out`, plus Button's.
+- **States:**
+  - **Default:** as above.
+  - **Hover:** a card that opens something → `--glass-fill-strong`; a tab's text → `--ink`; buttons as Button.
+  - **Focus-visible:** the 2 px `--focus` ring, offset 2 px, on tabs, cards, links and buttons.
+  - **Active:** the selected tab.
+  - **Disabled:** none in the library.
+  - **Loading:** "Loading…" in `--ink-muted`.
+  - **Empty:** "No plans yet." / "No notes yet." in `--ink-muted`.
+  - **Error:** `--danger` with `role="alert"`.
+- **Reduce transparency:** the column → `--surface-solid`; the overlay (float) → `--surface-solid-raised`; a hovered card → `--surface-solid-raised`; the cards stay clear; buttons as Button.
+- **Boards:** Main, PaneHidden, MinCollapse, Cleared and Reduced, each with its `Light-*` twin. The overlay has no board of its own.
+- **The plan detail's body `pre`:** `--color-surface` with a `--color-border` box and `--radius-1` → no fill and no box: plan text on its pane, `--ink`, its font and wrapping unchanged (decided in the build, 2026-12-21: it is not code, and a box would add a fill layer, legibility rule 2).
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.

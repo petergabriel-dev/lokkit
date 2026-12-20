@@ -24,8 +24,8 @@ A Build's commits, task by task, with Merge and Request changes. It replaces the
   - A Request changes field, multi-line and at most 2,000 characters, with its button.
   - Merge.
   - Back to terminal.
-- **Tokens:** `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-mode-build`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--font-mono`, `--text-sm`, the spacing tokens and `--size-header`.
-- **Layout per breakpoint:** fills the centre column: a 28 px header, then one scrolling region. Diff blocks scroll sideways on their own. The same at every viewport.
+- **Tokens:** `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-mode-build`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--font-mono`, `--text-sm`, the spacing tokens and `--size-header`. *Superseded by M10d (Clear Glass), below.*
+- **Layout per breakpoint:** fills the centre column: a 28 px header, then one scrolling region. Diff blocks scroll sideways on their own. The same at every viewport. *Superseded by M10d (Clear Glass), below.*
 - **Motion:** none.
 - **Accessibility:**
   - `main` labelled "Review: <plan title>".
@@ -64,16 +64,16 @@ The header shows the title alone, with how the Build will merge on a line that w
 
 The review in the Signal direction. Frozen in M5 plan B, task 3 (2026-12-12), for task 9. See the [design README](../README.md#direction-signal).
 
-- **Superseded:** the note field's `--color-border` → `--color-control-border` (M5).
+- **Superseded:** the note field's `--color-border` → `--color-control-border` (M5). *Superseded by M10d (Clear Glass), below.*
 - **File path:** `src/app/renderer/BuildReview.tsx` and its rules in `src/app/renderer/app.css`.
 - **Base component:** restyle BuildReview.
 - **Design delta (redesign, before → Signal):**
-  - **Header:** inherits the SessionPanel header ([SessionPanel](SessionPanel.md#m5-redesign-signal-frozen-in-plan-b)): the Build band in `--color-mode-build-tint`.
-  - **Commit sections:** plain stacked text → a 1 px `--color-border` box with `--radius-1` corners and `--space-inset` padding.
-  - **Commit title:** `--text-sm` semibold → `--text-md` semibold.
-  - **Short SHA and meta:** `--text-sm` muted → `--text-xs` muted, `--font-mono` for the SHA.
-  - **Diff `pre`:** unchanged colours (plain text), `--radius-1` corners, scrolling sideways on its own as now.
-  - **Action area:** the top border kept, with `--space-inset` padding.
+  - **Header:** inherits the SessionPanel header ([SessionPanel](SessionPanel.md#m5-redesign-signal-frozen-in-plan-b)): the Build band in `--color-mode-build-tint`. *Superseded by M10d (Clear Glass), below.*
+  - **Commit sections:** plain stacked text → a 1 px `--color-border` box with `--radius-1` corners and `--space-inset` padding. *Superseded by M10d (Clear Glass), below.*
+  - **Commit title:** `--text-sm` semibold → `--text-md` semibold. *Superseded by M10d (Clear Glass), below.*
+  - **Short SHA and meta:** `--text-sm` muted → `--text-xs` muted, `--font-mono` for the SHA. *Superseded by M10d (Clear Glass), below.*
+  - **Diff `pre`:** unchanged colours (plain text), `--radius-1` corners, scrolling sideways on its own as now. *Superseded by M10d (Clear Glass), below.*
+  - **Action area:** the top border kept, with `--space-inset` padding. *Superseded by M10d (Clear Glass), below.*
 - **Props/types:** unchanged.
 - **Variants:** a review with commits, with no commits, with warnings (uncommitted, left out, shared ADRs, setup) and with a requested change.
 - **States:**
@@ -84,7 +84,7 @@ The review in the Signal direction. Frozen in M5 plan B, task 3 (2026-12-12), fo
   - **Loading:** "Loading review…".
   - **Empty:** "No commits yet.".
   - **Error:** `.review-error` as `role="alert"`.
-- **Tokens:** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-mode-build`, `--color-mode-build-tint`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--font-mono`, `--text-xs`, `--text-sm`, `--text-md`, `--space-1` to `--space-3`, `--space-inset`, `--radius-1` and `--size-header`.
+- **Tokens:** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-mode-build`, `--color-mode-build-tint`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--font-mono`, `--text-xs`, `--text-sm`, `--text-md`, `--space-1` to `--space-3`, `--space-inset`, `--radius-1` and `--size-header`. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** the centre column at every viewport. The action area takes at most 40% of the column and scrolls on its own (row 54); long lines wrap, and diffs scroll sideways inside themselves.
 - **Motion:** none.
 - **Accessibility:** unchanged: `main` labelled "Review: <title>", the `aria-live` notice, native buttons; agent text and diff lines stay text only (invariant 10).
@@ -107,7 +107,7 @@ The review now replaces a chat view, not a terminal (M7 plan `m7-chat-view`, tas
 - **Props/types:** `BuildReview` gains `waiting?: { name: string }` and `onCancelMerge(): void`; the docs line gains `waiting?: { name: string }` and `onCancelSetup(): void`
 - **Variants:** waiting for a conversation; waiting for another of Lokkit's own actions ("Lokkit is merging another Build. This merge starts when it ends; nothing has changed yet.")
 - **States:** default (not waiting: as today); hover, focus-visible and active on the Cancel button as today's small buttons; disabled (Merge and Request changes while waiting); loading (after the wait: "Merging…" as today); empty none; error (a refusal after the wait shows as today's review error)
-- **Tokens (by name):** `--color-warning-bg`, `--color-warning-text`, `--color-border`, `--color-control-border`, `--color-text`, `--color-focus`, `--text-sm`, `--space-2`, `--space-3`, `--radius-1`
+- **Tokens (by name):** `--color-warning-bg`, `--color-warning-text`, `--color-border`, `--color-control-border`, `--color-text`, `--color-focus`, `--text-sm`, `--space-2`, `--space-3`, `--radius-1` *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** the block spans the action area's width; the title and line stack, with the button under them; no change per viewport
 - **Motion:** none
 - **Accessibility:** the block is `role="status"`, so the wait is announced once; Cancel is a button of at least 24 × 24 px and takes focus when the wait starts only if Merge had it
@@ -135,16 +135,49 @@ Frozen in the M10c plan (`m10c-commits`), task 1, for task 8. Matches the board 
 
 - **File path:** `src/app/renderer/BuildReview.tsx`, `src/app/renderer/Offer.tsx` (`OfferRow`), `src/app/renderer/WorkerModal.tsx`, `src/app/renderer/app.css`
 - **Base component:** reuse `BuildReview`'s refusal block; `OfferRow` is new, sharing `CommitOfferCard`'s states ([Chat](Chat.md), "M10c: CommitOfferCard")
-- **Design delta (redesign):** the uncommitted refusal: one muted line and a file list → a block with a 1 px `--color-danger-text` border and `--radius-2` corners: the title "Merge refused. Nothing was changed." in `--color-danger-text` semibold, the line "The checkout has changes that aren't committed. Commit them here or in each conversation, or with git, then merge again.", then the offer rows; every other refusal → unchanged
+- **Design delta (redesign):** the uncommitted refusal: one muted line and a file list → a block with a 1 px `--color-danger-text` border and `--radius-2` corners: the title "Merge refused. Nothing was changed." in `--color-danger-text` semibold, the line "The checkout has changes that aren't committed. Commit them here or in each conversation, or with git, then merge again.", then the offer rows; every other refusal → unchanged *Superseded by M10d (Clear Glass), below.*
 - **Offer rows:** one `OfferRow` per open offer (offered or declined, with files left), newest first: the conversation's name (semibold), its files (monospace, comma-separated), the quoted message ("“<message>”", first line), and Commit on the right. Commit commits the stored message; editing stays on the card. A row shows the card's waiting, committing, committed ("Committed <sha7> · on <branch>"), empty and error states inline. Committing here or on the card updates both, from the pushed state.
 - **Files in no offer:** when a refused file is in no open offer: "Not in any offer, so commit them with git:" and the list (monospace).
 - **All committed:** when no open offer is left and every refused file went in with an offer: "Everything is committed now. Merge again when you're ready." in place of the rows.
 - **Props/types:** `BuildReview` gains `offers: OfferView[]` (the project's open and just-committed offers), `offerWaits?: Record<string, { line: string }>`, `offerBusy?: string`, `offerErrors?: Record<string, string>`, `onCommitOffer(id: string, message: string): void` and `onCancelOfferWait(id: string): void`; `MergeState`'s refusal gains `uncommitted?: true`
 - **Variants:** refused with offers; refused with only files in no offer; refused with both; everything committed
-- **States:** default; hover, focus-visible and active on each Commit as `.button`; disabled (a row's Commit while it waits or commits); loading ("Committing…"); empty (no offers: only the files line); error (the row's reason in `--color-danger-text`, `role="alert"`)
-- **Tokens (by name):** `--color-danger-text`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-warning-bg`, `--color-warning-text`, `--radius-2`, `--space-2`, `--space-3`, `--text-sm`, `--text-xs`, `--font-mono`
+- **States:** default; hover, focus-visible and active on each Commit as `.button`; disabled (a row's Commit while it waits or commits); loading ("Committing…"); empty (no offers: only the files line); error (the row's reason in `--color-danger-text`, `role="alert"`) *Superseded by M10d (Clear Glass), below.*
+- **Tokens (by name):** `--color-danger-text`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-warning-bg`, `--color-warning-text`, `--radius-2`, `--space-2`, `--space-3`, `--text-sm`, `--text-xs`, `--font-mono` *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** the block spans the review's width; each row's name, files and message stack on the left with Commit on the right; below a 550 px panel, Commit moves under the text
 - **Motion:** none
 - **Accessibility:** the block is `role="alert"` when it first shows; each row is `role="group"` labelled "<conversation>: <n> files"; each Commit is a native button of at least 24 × 24 px with the focus ring
 - **Agent text** (invariant 10): conversation names, files and messages are plain React text
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
+
+## M10d: Clear Glass (2026-12-20)
+
+The review in Clear Glass, inside the WorkerModal's Review tab. Frozen in the M10d plan (`m10d-clear-glass`), task 2 (2026-12-20). Look only: copy, labels, behaviour, keyboard, layout logic and structure are unchanged. A line above marked *Superseded by M10d (Clear Glass), below.* is superseded for its look only; its words and behaviour stand. See the [design README](../README.md#direction-clear-glass).
+
+- **File path:** the review rules in `src/app/renderer/app.css`; `src/app/renderer/BuildReview.tsx` and `src/app/renderer/Offer.tsx` only if a class is needed.
+- **Base component:** restyle BuildReview: the intro and summary lines, the commit boxes, the diff, the Request changes field, the action area, the merge-refused block with its OfferRows, and the M10a checkout wait.
+- **Design delta (Signal → Clear Glass):**
+  - **Header:** the SessionPanel's Build band (`--color-mode-build-tint`) → none of its own: since M10b the review sits under the [WorkerModal](WorkerModal.md#m10d-clear-glass-2026-12-20)'s header.
+  - **Commit boxes:** 1 px `--color-border`, `--radius-1`, `--space-inset` padding → inset glass: 1 px `--glass-stroke`, `--radius-lg`, no fill, no sheen, `--space-3` `--space-4` padding.
+  - **Commit title:** `--text-md` semibold → `--type-body-strong`.
+  - **Short SHA, files and counts:** `--text-xs` muted and `--font-mono` → `--font-mono`, `--ink-muted`.
+  - **Meta and the summary line:** `--text-xs` muted → `--type-caption`, `--ink-muted`.
+  - **Diff `pre`:** plain, `--radius-1` → `--code-ground`, `--radius-sm`, `--type-code`; it still scrolls sideways on its own.
+  - **Request changes field:** `--color-control-border` → the strong field: `--glass-fill-strong`, 1 px `--control-stroke`, `--radius-sm`, at least 36 px high.
+  - **Buttons:** Merge the primary Button; Request changes and Refresh Buttons.
+  - **Action area:** a `--color-border` top border → a 1 px `--glass-stroke` hairline; padding unchanged.
+  - **Merge refused** (M10c): a 1 px `--color-danger-text` box with `--radius-2` → the Alert: 1 px `--danger` border, transparent, `--radius-md`, `--space-3` `--space-4` padding; the title `--type-body-strong` in `--danger`; the line `--ink`. Offer rows split by `--glass-stroke` hairlines: the name `--type-body-strong`, the files `--font-mono` caption in `--ink-muted`, the message `--ink`, Commit a Button. "Not in any offer…" and its list: `--font-mono` caption in `--ink-muted`.
+  - **Checkout wait** (M10a): the warning block in `--color-warning-bg` and `--color-warning-text` → the Alert in `--attention`: 1 px `--attention` border on `--attention-tint`, the title in `--attention`; Cancel merge a Button.
+  - **Errors:** `--color-danger-text` → `--danger`.
+- **Tokens:** `--glass-fill-strong`, `--glass-stroke`, `--code-ground`, `--control-stroke`, `--ink`, `--ink-muted`, `--danger`, `--attention`, `--attention-tint`, `--focus`, `--surface-solid`, `--type-body`, `--type-body-strong`, `--type-caption`, `--type-code`, `--font-mono`, `--radius-sm`, `--radius-md`, `--radius-lg`, `--space-3` and `--space-4`, plus Button's.
+- **States:**
+  - **Default:** as above.
+  - **Hover and active:** on buttons, as Button.
+  - **Focus-visible:** the 2 px `--focus` ring, offset 2 px, on buttons, the field and the diff `pre` (`tabIndex=0`).
+  - **Disabled:** Merge while refused, not ready or waiting; a row's Commit while it waits or commits; as Button.
+  - **Loading:** "Loading review…", "Merging…" and "Committing…".
+  - **Empty:** "No commits yet." in `--ink-muted`.
+  - **Error:** `.review-error` and a row's reason in `--danger`, `role="alert"`.
+- **Reduce transparency:** the commit boxes and the Alerts stay as they are (inset and transparent; the attention Alert keeps `--attention-tint`); the field → `--surface-solid`; buttons as Button; the primary Merge stays `--action`; the modal around it is `--surface-solid-raised`.
+- **Boards:** BuildReview and MergeRefused, each with its `Light-*` twin.
+- **Warnings** (uncommitted files, docs check findings, shared ADRs, a failed setup command): Decided in the build (2026-12-21), from the Clear Glass rule that `--attention` marks what needs the user: Signal's warning colours map one to one, `--color-warning-text` → `--attention` and `--color-warning-bg` → `--attention-tint`, drawn as the attention Alert (`--attention` border on `--attention-tint`, `--radius-md`). Their words stay.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.

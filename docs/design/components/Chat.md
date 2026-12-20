@@ -1,6 +1,6 @@
 # Chat
 
-The chat view of a live session in the Worklog style, inside Signal: Transcript, Composer and QuestionCard. Frozen in the M7 plan (`m7-chat-view`), task 1 (2026-12-14), for tasks 8–10. See the [design README](../README.md#chat-worklog). [SessionPanel](SessionPanel.md#m7-chat-view) mounts them in place of the terminal.
+The chat view of a live session in the Worklog style, inside Signal: Transcript, Composer and QuestionCard. Frozen in the M7 plan (`m7-chat-view`), task 1 (2026-12-14), for tasks 8–10. See the [design README](../README.md#chat-worklog). [SessionPanel](SessionPanel.md#m7-chat-view) mounts them in place of the terminal. *Superseded by M10d (Clear Glass), below.*
 
 ## Transcript
 
@@ -9,31 +9,31 @@ The conversation: the user's messages, the agent's text, tool calls, questions a
 - **File path:** `src/app/renderer/Chat.tsx` (`Transcript`), `src/app/renderer/chat.ts` (`applyChatEvent`), rules in `app.css`.
 - **Base component:** new.
 - **Design delta (redesign):** new; replaces the xterm terminal area.
-  - Background: `--color-terminal-bg` → `--color-bg`.
-  - Type: all-mono 13 px → `--font-ui` `--text-sm` for prose, `--font-mono` for code and tool lines.
-  - Mode cue: the mode-colour cursor → a 2 px mode-colour left rule on the user's rows.
+  - Background: `--color-terminal-bg` → `--color-bg`. *Superseded by M10d (Clear Glass), below.*
+  - Type: all-mono 13 px → `--font-ui` `--text-sm` for prose, `--font-mono` for code and tool lines. *Superseded by M10d (Clear Glass), below.*
+  - Mode cue: the mode-colour cursor → a 2 px mode-colour left rule on the user's rows. *Superseded by M10d (Clear Glass), below.*
 - **Props/types:**
   - `{ rows: ChatRow[]; mode: Mode; status: "starting" | "idle" | "working" | "waiting" | "ended" | "error"; onAnswer(id, answers): void }`.
   - `ChatRow` is `user`, `agent`, `tool` (`name`, `summary`, `state: "running" | "ok" | "failed"`, `detail?`, `diff?`), `question` or `notice` (`level: "info" | "error"`).
 - **Reducer:** `applyChatEvent` appends deltas to the open agent row, updates a tool row by id, and keeps at most 2,000 rows; older rows are dropped behind one "Earlier rows hidden" line.
 - **Variants:**
-  - Discuss, Plan and Build: the colour of the user rows' rule.
+  - Discuss, Plan and Build: the colour of the user rows' rule. *Superseded by M10d (Clear Glass), below.*
   - Tool row collapsed or expanded.
 - **States:**
   - **Default.**
-  - **Hover:** a tool row's line fills `--color-surface`.
-  - **Focus-visible:** the 2 px `--color-focus` ring on the tool row's button.
+  - **Hover:** a tool row's line fills `--color-surface`. *Superseded by M10d (Clear Glass), below.*
+  - **Focus-visible:** the 2 px `--color-focus` ring on the tool row's button. *Superseded by M10d (Clear Glass), below.*
   - **Active:** the pressed tool row.
   - **Disabled:** none.
   - **Loading:** `starting` shows one muted line "starting…"; `working` adds a last muted line "working…".
   - **Empty:** "Send a message to start."
-  - **Error:** a notice row in `--color-danger-text` with `role="alert"`.
-- **Tokens:** `--color-bg`, `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-code-bg`, `--color-mode-discuss`, `--color-mode-plan`, `--color-mode-build`, `--color-focus`, `--font-ui`, `--font-mono`, `--text-xs`, `--text-sm`, `--space-1`, `--space-2`, `--space-3`, `--radius-2` and `--size-row`.
+  - **Error:** a notice row in `--color-danger-text` with `role="alert"`. *Superseded by M10d (Clear Glass), below.*
+- **Tokens:** `--color-bg`, `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-code-bg`, `--color-mode-discuss`, `--color-mode-plan`, `--color-mode-build`, `--color-focus`, `--font-ui`, `--font-mono`, `--text-xs`, `--text-sm`, `--space-1`, `--space-2`, `--space-3`, `--radius-2` and `--size-row`. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:**
   - Fills the centre column and scrolls on its own.
-  - Rows are full width with `--space-2` by `--space-3` padding, and a 1 px `--color-border` line between turns.
+  - Rows are full width with `--space-2` by `--space-3` padding, and a 1 px `--color-border` line between turns. *Superseded by M10d (Clear Glass), below.*
   - Prose is capped at 88ch, left-aligned.
-  - A tool row is one `--size-row` line: the name, the summary with an ellipsis, then "running", "ok" or "failed" in words. Its expanded detail is a `pre` on `--color-code-bg` that scrolls sideways.
+  - A tool row is one `--size-row` line: the name, the summary with an ellipsis, then "running", "ok" or "failed" in words. Its expanded detail is a `pre` on `--color-code-bg` that scrolls sideways. *Superseded by M10d (Clear Glass), below.*
   - The same at every viewport; at a 320 px centre only the summary shortens.
   - The view follows new rows only while it's already at the bottom.
 - **Motion:** none; no token. Nothing to reduce under `prefers-reduced-motion`.
@@ -64,8 +64,8 @@ The message field docked under the Transcript.
   - **Loading:** `working` shows Stop; the textarea stays usable.
   - **Empty:** Send is disabled while the text is blank.
   - **Error:** the `error` text under the field with `role="alert"`. A message over 64 KiB reads "This message is too long."
-- **Tokens:** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--text-sm`, `--space-2`, `--space-3`, `--radius-2` and `--size-composer-max`.
-- **Layout per breakpoint:** docked at the bottom of the centre column above a 1 px `--color-border` line. The textarea grows from one line to `--size-composer-max` (CSS `field-sizing: content`), then scrolls. Buttons sit on the right, 24 px high. The same at every viewport.
+- **Tokens:** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--text-sm`, `--space-2`, `--space-3`, `--radius-2` and `--size-composer-max`. *Superseded by M10d (Clear Glass), below.*
+- **Layout per breakpoint:** docked at the bottom of the centre column above a 1 px `--color-border` line. The textarea grows from one line to `--size-composer-max` (CSS `field-sizing: content`), then scrolls. Buttons sit on the right, 24 px high. The same at every viewport. *Superseded by M10d (Clear Glass), below.*
 - **Motion:** none; no token.
 - **Accessibility:**
   - A labelled `textarea` ("Message to <agent>").
@@ -88,7 +88,7 @@ An agent's question, answered in the chat. `Transcript` renders it for a `questi
   - Open or answered.
 - **States:**
   - **Default.**
-  - **Hover:** an option's line fills `--color-surface`.
+  - **Hover:** an option's line fills `--color-surface`. *Superseded by M10d (Clear Glass), below.*
   - **Focus-visible:** the ring on each input and on the button.
   - **Active:** as `.button`.
   - **Disabled:** once answered, the inputs are disabled and the chosen labels show as text. Submit is disabled until every question has an answer.
@@ -96,7 +96,7 @@ An agent's question, answered in the chat. `Transcript` renders it for a `questi
   - **Loading:** after Submit, "Sending…" with `aria-busy`.
   - **Empty:** not applicable; a question always has options.
   - **Error:** a refusal under the card with `role="alert"`.
-- **Tokens:** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--text-xs`, `--text-sm`, `--space-1`, `--space-2`, `--space-3` and `--radius-2`.
+- **Tokens:** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--text-xs`, `--text-sm`, `--space-1`, `--space-2`, `--space-3` and `--radius-2`. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** a full-width row in the transcript. Each question is a block with its header as a chip-sized label, then its options one per line with the description muted beneath, then Submit at the left. The same at every viewport.
 - **Motion:** none; no token.
 - **Accessibility:** one `fieldset` with a `legend` per question; native radios or checkboxes; arrow keys move within a radio group.
@@ -122,8 +122,8 @@ An agent's suggestion for the next step (PlanHandoff, SwitchAgent or SetModel on
   - **Loading:** after a click, every button is disabled and the card has `aria-busy` until the request answers.
   - **Empty:** a card that fails to render shows its `summary` as plain text.
   - **Error:** the server's refusal under the card with `role="alert"`.
-- **Tokens:** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--text-xs`, `--text-sm`, `--space-1`, `--space-2`, `--space-3` and `--radius-2`.
-- **Layout per breakpoint:** a full-width transcript row, at most 88ch, with a 1 px `--color-border` border, `--radius-2` corners and `--space-3` padding: the "Suggestion" label (chip-sized, as a question's header), the reason, then the buttons in one row that wraps, with Dismiss last. The same at every viewport.
+- **Tokens:** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--text-xs`, `--text-sm`, `--space-1`, `--space-2`, `--space-3` and `--radius-2`. *Superseded by M10d (Clear Glass), below.*
+- **Layout per breakpoint:** a full-width transcript row, at most 88ch, with a 1 px `--color-border` border, `--radius-2` corners and `--space-3` padding: the "Suggestion" label (chip-sized, as a question's header), the reason, then the buttons in one row that wraps, with Dismiss last. The same at every viewport. *Superseded by M10d (Clear Glass), below.*
 - **Motion:** none; no token. OpenUI's wrapper `div` declares an opacity transition that runs only while a `Query()` loads, and Lokkit's library has no queries, so nothing moves and there's nothing to reduce.
 - **Accessibility:** `role="group"` labelled by the "Suggestion" label; native `button` elements; Tab order follows the reading order; the disabled line is tied to the buttons with `aria-describedby`; the transcript's status region announces the card's summary once.
 - **Agent text** (invariant 10): only the reason is the agent's, shown as plain text. Every button label is Lokkit's (`actionLabel`), with a model's label from Lokkit's own list, never from the card.
@@ -148,14 +148,14 @@ Home's card for handing the discussion off to a Plan conversation: the agent, mo
 - **States:**
   - **Default:** the clickable variant while Home is idle.
   - **Hover and active:** as `.button` and the small controls.
-  - **Focus-visible:** the 2 px `--color-focus` ring with a 2 px offset on each select and button.
+  - **Focus-visible:** the 2 px `--color-focus` ring with a 2 px offset on each select and button. *Superseded by M10d (Clear Glass), below.*
   - **Disabled:** live, but Home is working or waiting on a question: every select and button is disabled, and the existing line "Available when the agent finishes its turn." is tied to them with `aria-describedby`.
   - **Loading:** after Plan is clicked, every control is disabled and the card has `aria-busy` until the request answers.
-  - **Empty:** an agent with no saved list shows only "Default model"; `connected` empty (no agent signed in) shows the reason and "Sign in to an agent to plan." in `--color-text-muted`, with Plan disabled.
-  - **Error:** the server's refusal under the card in `--color-danger-text` with `role="alert"`; the selects keep the user's choice.
+  - **Empty:** an agent with no saved list shows only "Default model"; `connected` empty (no agent signed in) shows the reason and "Sign in to an agent to plan." in `--color-text-muted`, with Plan disabled. *Superseded by M10d (Clear Glass), below.*
+  - **Error:** the server's refusal under the card in `--color-danger-text` with `role="alert"`; the selects keep the user's choice. *Superseded by M10d (Clear Glass), below.*
 - **After success:** the card settles into its record, and Home's transcript gets Lokkit's notice "Planning started with <agent> · <model>." (task 6).
-- **Tokens:** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--text-xs`, `--text-sm`, `--space-1`, `--space-2`, `--space-3` and `--radius-2`.
-- **Layout per breakpoint:** the card as ProposalCard (full-width row, at most 88ch). Each select has its label above it at `--text-xs` muted and is at most 16ch wide, ending its option label in an ellipsis; the three wrap as a group before the buttons. The same at every viewport.
+- **Tokens:** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--text-xs`, `--text-sm`, `--space-1`, `--space-2`, `--space-3` and `--radius-2`. *Superseded by M10d (Clear Glass), below.*
+- **Layout per breakpoint:** the card as ProposalCard (full-width row, at most 88ch). Each select has its label above it at `--text-xs` muted and is at most 16ch wide, ending its option label in an ellipsis; the three wrap as a group before the buttons. The same at every viewport. *Superseded by M10d (Clear Glass), below.*
 - **Motion:** none.
 - **Accessibility:** native `select` elements, each with a visible `label`; native `button`s; Tab order follows the reading order (Agent, Model, Effort, Plan, Dismiss); the card stays `role="group"` labelled by "Suggestion".
 - **Agent text** (invariant 10): only the reason is the agent's, as plain text. Every option label and the button label are Lokkit's; a model's label comes from Lokkit's saved list, never from the card.
@@ -166,26 +166,26 @@ Home's card for handing the discussion off to a Plan conversation: the agent, mo
 One live row in Home's transcript for each planner (a Plan session) and each Build in the project, written by Lokkit from the window's own state, never by an agent. A planner's pending question shows inside its row as the same QuestionCard. Frozen in the M9b plan (`m9b-home-work`), task 1 (2026-12-16), for tasks 7 and 8. Adds no token.
 
 - **File path:** `src/app/renderer/Work.tsx` (`WorkRow`), the items and their places in `src/app/renderer/work.ts`, mounted by `Transcript` for a Home session and by `StartHome`, rules in `app.css`.
-- **Base component:** new row. Reuses `.chat-row`, the `.mode-word` chip (the row sets `data-mode` to `plan` or `build`, so the chip takes that mode's colour and tint), `.button.button-small`, [QuestionCard](#questioncard) unchanged, and [ApproveBuildCard](#approvebuildcard-m9b) for an approve item.
+- **Base component:** new row. Reuses `.chat-row`, the `.mode-word` chip (the row sets `data-mode` to `plan` or `build`, so the chip takes that mode's colour and tint), `.button.button-small`, [QuestionCard](#questioncard) unchanged, and [ApproveBuildCard](#approvebuildcard-m9b) for an approve item. *Superseded by M10d (Clear Glass), below.*
 - **Design delta:** not a redesign; new row kinds in the existing transcript.
 - **Props/types:** `{ item: WorkItem; connected: readonly Cli[]; models?: ProjectStateView["models"]; approving?: string; approveError?: string; buildCap?: string; questionErrors?: Readonly<Record<string, string>>; onOpenThread(thread: string): void; onOpenReview(buildId: string): void; onOpenPlan(planId: string): void; onAnswer(session: string, questionId: string, answers: Record<string, string>): void; onApprove(planId: string, choice: { cli?: Cli; model?: string; effort?: string }): void }`.
 - **Variants:**
   - **Build row:** the "Build" chip, the plan's title, then "<state> · <done>/<total>" with the words of `buildState` (Building, Paused, Needs you, Plan change, Ready to review, Merged, Discarded). Buttons: Open thread, always; Open review while ready to review; Open plan while a revision waits for approval. Never Merge, Discard, Resume or Approve revision: those stay in the Build's own panel, its review and the Plans pane.
   - **Planner row:** the "Plan" chip, the thread's label (as the thread list shows it), then one state: "Planning…" (starting or working), "Asking you" (a pending question), "Replied" (a turn ended with no pending question), "Idle" (also a turn the user stopped), "Ended" (the session exited, its tab still open) or "Closed" (the tab is gone). Button: Open thread, except for a closed planner with no saved thread.
-    - **Asking:** under the line, "From <thread label>" in `--color-text-muted`, then each pending question as a QuestionCard. An answer here is the planner's own answer: the card in the planner's thread reads answered too.
-    - **Replied:** under the line, the first 3 lines of the planner's last reply, at most 240 characters, ending in "…" when cut, as plain text in `--color-text-muted`.
+    - **Asking:** under the line, "From <thread label>" in `--color-text-muted`, then each pending question as a QuestionCard. An answer here is the planner's own answer: the card in the planner's thread reads answered too. *Superseded by M10d (Clear Glass), below.*
+    - **Replied:** under the line, the first 3 lines of the planner's last reply, at most 240 characters, ending in "…" when cut, as plain text in `--color-text-muted`. *Superseded by M10d (Clear Glass), below.*
   - **Approve item:** drawn by [ApproveBuildCard](#approvebuildcard-m9b).
 - **States:**
   - **Default:** the line and its buttons.
   - **Hover and active:** as `.button`.
-  - **Focus-visible:** the 2 px `--color-focus` ring with a 2 px offset on each button and on the QuestionCard's inputs.
+  - **Focus-visible:** the 2 px `--color-focus` ring with a 2 px offset on each button and on the QuestionCard's inputs. *Superseded by M10d (Clear Glass), below.*
   - **Disabled:** the QuestionCard while its answer is sending, as QuestionCard.
   - **Loading:** the QuestionCard's "Sending…" with `aria-busy`.
   - **Empty:** with no item, no row is drawn.
-  - **Error:** a refused answer under its card in `--color-danger-text` with `role="alert"`, as QuestionCard ("Lokkit couldn't send your answer: the agent isn't waiting for it.").
+  - **Error:** a refused answer under its card in `--color-danger-text` with `role="alert"`, as QuestionCard ("Lokkit couldn't send your answer: the agent isn't waiting for it."). *Superseded by M10d (Clear Glass), below.*
 - **Place in the transcript:** a row is placed after the transcript's last row when it first appears. It stays there while it updates (a task done, Planning… and back), and moves to after the last row only when it turns to something that wants the user: needs you, plan change, a revision waiting, ready to review, paused, asking, replied. A row whose work ended (merged, discarded, closed) stays where it is with its final state. Nothing about a row is saved or sent to Home's agent: a new Home, or a reload, lists only open work, after its first row. **M9c:** a new Home places its open rows under a [WhatNowHeading](#whatnowheading-m9c), what wants the user first; and when the user returns to Lokkit after the project's away time with something changed (the [M9c section of SessionPanel](SessionPanel.md#m9c-what-now-on-open-and-on-return)), every open row moves under one new heading after the last row, in that order. A row that isn't open stays where it is. After a gather, a row again moves only when it turns to something new that wants the user.
-- **Tokens:** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--color-mode-plan`, `--color-mode-plan-tint`, `--color-mode-build`, `--color-mode-build-tint`, `--font-ui`, `--text-xs`, `--text-sm`, `--space-1`, `--space-2`, `--space-3`, `--radius-2` and `--size-row`.
-- **Layout per breakpoint:** a full-width transcript row, at most 88ch, with a 1 px `--color-border` border, `--radius-2` corners and `--space-2` `--space-3` padding. One line at least `--size-row` high: the chip, the title (one line, ending in an ellipsis), the state in `--color-text-muted`, then the buttons pushed right; when the column is narrow the buttons wrap to a second line before the title shrinks below 12ch. A question or preview sits under the line with `--space-2` above it. The same at every viewport.
+- **Tokens:** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-danger-text`, `--color-focus`, `--color-mode-plan`, `--color-mode-plan-tint`, `--color-mode-build`, `--color-mode-build-tint`, `--font-ui`, `--text-xs`, `--text-sm`, `--space-1`, `--space-2`, `--space-3`, `--radius-2` and `--size-row`. *Superseded by M10d (Clear Glass), below.*
+- **Layout per breakpoint:** a full-width transcript row, at most 88ch, with a 1 px `--color-border` border, `--radius-2` corners and `--space-2` `--space-3` padding. One line at least `--size-row` high: the chip, the title (one line, ending in an ellipsis), the state in `--color-text-muted`, then the buttons pushed right; when the column is narrow the buttons wrap to a second line before the title shrinks below 12ch. A question or preview sits under the line with `--space-2` above it. The same at every viewport. *Superseded by M10d (Clear Glass), below.*
 - **Motion:** none; a moved row is not animated, so there is nothing to reduce under `prefers-reduced-motion`.
 - **Accessibility:** each row is `role="group"` with `aria-label` "<Build|Planner>: <title>, <state>"; native buttons; the state is words, never colour alone; Tab order follows the reading order. The transcript's status region says once, in Lokkit's words, what a row turned to: "A planner is asking you something", "A planner replied", "Build needs you", "Build ready to review", "Build requested". A row that moves keeps its React key, so focus and a QuestionCard's picks stay with it.
 - **Agent text** (invariant 10): the plan's title, the thread's label, the questions and the preview are plain React text: no Markdown, no link, no raw HTML. Every state word and button label is Lokkit's.
@@ -225,7 +225,7 @@ The heading over Home's gathered open work. Written by Lokkit, never by an agent
   - **Hover, focus-visible, active, disabled and loading:** none; the heading isn't interactive.
   - **Empty:** with no row placed at `heading`, no heading is drawn. Only the newest gather has a heading; an earlier one's rows have moved under it.
   - **Error:** none.
-- **Tokens:** `--font-ui`, `--text-sm`, `--color-text`, `--space-2`, `--space-3`.
+- **Tokens:** `--font-ui`, `--text-sm`, `--color-text`, `--space-2`, `--space-3`. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** a full-width transcript row, at most 88ch, `--space-3` above and `--space-2` below, semibold. The same at every viewport.
 - **Motion:** none. A gather scrolls the transcript to the bottom once, without animation, so there is nothing to reduce under `prefers-reduced-motion`.
 - **Accessibility:** an `h3`. The gathered rows keep their `role="group"` labels. The transcript's status region says once per gather, in Lokkit's words: "What now? <n> open." Colour is never the only signal: the heading is text.
@@ -240,11 +240,11 @@ Plain notices: “Busy: <name> is editing. This conversation makes the change wh
 
 - **File path:** `src/app/renderer/SessionPanel.tsx` (`StartConversation`, `AgentPicker`), `src/app/renderer/Chat.tsx` (`Composer`), `src/app/renderer/App.tsx`, `src/app/renderer/app.css`
 - **Base component:** replace `StartHome` with `StartConversation`; reuse `Composer`; new `AgentPicker`, which reuses `SessionPicker` for Model and Effort
-- **Design delta (redesign):** the centre's empty view: a title and two agent buttons → a title, a composer and a help line; open work list under it → removed (open work shows in its own conversation); colour, type, radius and spacing → unchanged (Signal)
+- **Design delta (redesign):** the centre's empty view: a title and two agent buttons → a title, a composer and a help line; open work list under it → removed (open work shows in its own conversation); colour, type, radius and spacing → unchanged (Signal) *Superseded by M10d (Clear Glass), below.*
 - **Props/types:** `StartConversation { choice: { cli; model?; effort? }; models; connected; busy?: boolean; error?: string; draft: string; onDraft(text); onChoice(choice); onSend(text) }`. `AgentPicker { cli; model?; effort?; models; connected; disabled?: boolean; reason?: string; onChange(choice) }`. `Composer` gains `placeholder?: string`, `picker?: ReactNode`, `value?` and `onChange?` for a kept draft
 - **Variants:** bare (no conversation yet); a live conversation's composer uses the same `Composer` with its picker
-- **States:** default (field empty, Send disabled); hover and active as today's buttons and selects; focus-visible 2 px `--color-focus`; disabled (picker and field while starting); loading ("Starting…" on Send, `aria-busy`); empty (no signed-in agent: the picker lists both, each "(not signed in)", and Send still works and leads to sign-in); error (the refusal under the composer, `role="alert"`, the draft kept)
-- **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-danger-text`, `--font-ui`, `--text-sm`, `--space-1` to `--space-4`, `--radius-1`, `--size-row`, `--size-composer-max`
+- **States:** default (field empty, Send disabled); hover and active as today's buttons and selects; focus-visible 2 px `--color-focus`; disabled (picker and field while starting); loading ("Starting…" on Send, `aria-busy`); empty (no signed-in agent: the picker lists both, each "(not signed in)", and Send still works and leads to sign-in); error (the refusal under the composer, `role="alert"`, the draft kept) *Superseded by M10d (Clear Glass), below.*
+- **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-danger-text`, `--font-ui`, `--text-sm`, `--space-1` to `--space-4`, `--radius-1`, `--size-row`, `--size-composer-max` *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** one column, centred in the centre column, as wide as the column up to the transcript's own maximum; title above, the composer with the picker at its lower left and Send at its lower right, the help line below. The same at 900×600, 1200×800, 1280×800 and 1680×1050; below a 480 px centre column the picker wraps above Send
 - **Motion:** none; nothing to reduce
 - **Accessibility:** `section` with `aria-labelledby` its `h2`; the field's label is "Message to a new conversation"; Agent, Model and Effort selects each have an accessible name; Enter sends, Shift+Enter adds a line; ⌘T and "+ New conversation" move focus to the field; the start and its refusal are announced in the window's status region; targets at least 24 × 24 px
@@ -273,20 +273,20 @@ Frozen in the M10b plan (`m10b-window`), task 1, for tasks 4, 7, 8 and 11. Match
 - **File path:** `src/app/renderer/Work.tsx` (`WorkRow`, `ReplyBox`), `src/app/renderer/work.ts` (needs-you, answered, placement), `src/app/renderer/Chat.tsx` (the marker), `src/app/renderer/app.css`
 - **Base component:** restyle `WorkRow`; reuse `QuestionCard`, `ApproveBuild` and `.button.button-small`
 - **Design delta (redesign):**
-  - chip "Plan" → "Planner" (violet, `--color-mode-plan` on `--color-mode-plan-tint`); "Build" unchanged (green)
+  - chip "Plan" → "Planner" (violet, `--color-mode-plan` on `--color-mode-plan-tint`); "Build" unchanged (green) *Superseded by M10d (Clear Glass), below.*
   - "Open thread" → "Open" (opens the WorkerModal on Chat); "Open review" → opens the WorkerModal on Review; "Read plan" → "Read the plan" (opens the planner's WorkerModal on Plan); "Open plan" (a waiting revision) → the plan-change actions below
   - Reply: none → a "Reply" button on every row whose worker hasn't ended (not merged, discarded, or a closed planner with no saved thread)
-  - a row that needs the user: plain border → a 1 px `--color-warning-text` border, and its state word in `--color-warning-text` on `--color-warning-bg` (always also in words)
-  - an answered row: → its state reads "answered" in `--color-text-muted`, and its border returns to `--color-border`
+  - a row that needs the user: plain border → a 1 px `--color-warning-text` border, and its state word in `--color-warning-text` on `--color-warning-bg` (always also in words) *Superseded by M10d (Clear Glass), below.*
+  - an answered row: → its state reads "answered" in `--color-text-muted`, and its border returns to `--color-border` *Superseded by M10d (Clear Glass), below.*
   - a Build with a revision waiting: "Open plan" → "Approve revision…", "Show changes", "Dismiss" (moved from the session panel's plan-change lines); Approve revision… asks in the native confirmation as before
-- **Reply box:** opens inside the row, under its line: a label "Reply to Planner · <title>" or "Reply to Build · <title>", a textarea (same limits as the Composer: at most 64 KiB), then "Send to planner" or "Send to Build", and "Cancel". Sending to a running worker goes to its own session; to a paused Build or a closed saved planner it resumes the worker with the text as its first message. While sending, the button reads "Sending…" with `aria-busy`. On failure the text stays and the reason shows under it in `--color-danger-text` with `role="alert"` ("Lokkit couldn't resume the planner: …" or "Lokkit couldn't send your reply: …"). On success the box closes and the row reads "answered". The conversation's agent gets nothing.
+- **Reply box:** opens inside the row, under its line: a label "Reply to Planner · <title>" or "Reply to Build · <title>", a textarea (same limits as the Composer: at most 64 KiB), then "Send to planner" or "Send to Build", and "Cancel". Sending to a running worker goes to its own session; to a paused Build or a closed saved planner it resumes the worker with the text as its first message. While sending, the button reads "Sending…" with `aria-busy`. On failure the text stays and the reason shows under it in `--color-danger-text` with `role="alert"` ("Lokkit couldn't resume the planner: …" or "Lokkit couldn't send your reply: …"). On success the box closes and the row reads "answered". The conversation's agent gets nothing. *Superseded by M10d (Clear Glass), below.*
 - **Asking:** the row keeps "From <label>" and each pending QuestionCard, and Reply under them. Answering either way makes the row "answered".
 - **Place in the transcript (supersedes M9b):** a row moves to after the last row only when it turns into something that needs the user: asking, Build needs you, plan change, a revision waiting, Build requested, ready to review. Replied and paused update in place and add nothing to the count. A row never lands inside the conversation's running reply: while the conversation's turn runs, new and moved rows wait, then appear after the turn's last row when it ends. An answered row stays where it is until its worker needs the user again.
-- **"needs you ↓":** when a row turns into needs-you while the transcript is scrolled up (not within 8 px of the bottom), the view stays put and a "needs you ↓" button floats at the transcript's bottom edge, centred above the composer. Choosing it scrolls the row into view and hides the button; reaching the bottom hides it too. `--color-warning-bg`/`--color-warning-text`, `--radius-2`, `--text-xs` semibold, at least 24 px high.
+- **"needs you ↓":** when a row turns into needs-you while the transcript is scrolled up (not within 8 px of the bottom), the view stays put and a "needs you ↓" button floats at the transcript's bottom edge, centred above the composer. Choosing it scrolls the row into view and hides the button; reaching the bottom hides it too. `--color-warning-bg`/`--color-warning-text`, `--radius-2`, `--text-xs` semibold, at least 24 px high. *Superseded by M10d (Clear Glass), below.*
 - **Props/types:** `WorkRowProps` loses `onOpenThread`, `onOpenReview`, `onOpenPlan`; gains `onOpen(item: WorkItem, tab?: WorkerTab): void`, `onReply(item: WorkItem, text: string): Promise<string | undefined>` (the refusal, or nothing), `onApproveRevision(buildId: string, planId: string): void`, `onDismiss(buildId: string): void`. `WorkRowProps` gains `answered?: boolean`, from `work.ts`'s `Answered` map (item key → the attention it had when answered), so the counts need no placement (amended in task 7).
 - **Variants:** Build row (building, paused, needs you, plan change, revision waiting, ready to review, merged, discarded); planner row (planning, asking, replied, idle, ended, closed); Build requested card; each needs-you or not, answered or not, Reply open or closed
 - **States:** default; hover/active as `.button`; focus-visible 2 px ring on every button, select and the textarea; disabled (Send while blank or sending; the plan-change buttons while one is sending); loading "Sending…"; empty (no row); error (as above, and a refused answer as QuestionCard)
-- **Tokens (by name):** WorkRow's M9b tokens, plus `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`
+- **Tokens (by name):** WorkRow's M9b tokens, plus `--color-warning-bg`, `--color-warning-text`, `--color-danger-text` *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** as M9b; on a conversation 550 px or wider the chip, title, state and buttons sit on one line; narrower, the buttons wrap to a second line before the title shrinks below 12ch. The Reply box is full row width. At the 900×600 window (conversation about 610 px) rows stay on one line.
 - **Motion:** none
 - **Accessibility:** `role="group"` labelled "<Planner|Build>: <title>, <state>"; Reply moves focus into the textarea; Esc in the box is Cancel and returns focus to Reply; the status region announces once what a row turned to (M9b's words) and "Reply sent"; the marker is a native button with its text; Merge and Discard never appear on a row
@@ -302,18 +302,70 @@ Frozen in the M10c plan (`m10c-commits`), task 1, for tasks 7 and 8. Matches the
 - **Design delta (redesign):** the board's header state "Not committed · on main" → "Not committed": the branch can change before the click, so only the committed state names it ("Committed <sha7> · on <branch>"). Everything else as the boards.
 - **Props/types:** `{ offer: OfferView; conversation: string; waiting?: { line: string }; busy?: boolean; error?: string; onCommit(id: string, message: string): void; onDecline(id: string): void; onCancelWait(id: string): void }`, where `OfferView = { id; conversation; files: string[]; message; state: "offered" | "declined" | "committed" | "empty"; commit?: { sha; branch; files: string[] }; taken: { path; conversation; sha }[] }`
 - **Variants and text:**
-  - **Offered:** a chip "Commit", then "<n> changed file" or "<n> changed files", then "Not committed" in `--color-text-muted`; the files (monospace list); the label "Commit message, written by the conversation"; a text field holding the message (one line, growing to 4 lines for a multi-line message); Commit (primary) and Not now.
+  - **Offered:** a chip "Commit", then "<n> changed file" or "<n> changed files", then "Not committed" in `--color-text-muted`; the files (monospace list); the label "Commit message, written by the conversation"; a text field holding the message (one line, growing to 4 lines for a multi-line message); Commit (primary) and Not now. *Superseded by M10d (Clear Glass), below.*
   - **Declined (Not now):** the header and files, the message as plain text, and a single Commit, which commits that stored message.
   - **Waiting:** the M10a block, "Commit waits for the checkout" / "<name> is editing the checkout. The commit goes in when its turn ends; nothing has changed yet." / "Cancel"; while Lokkit merges or sets up docs: "Lokkit is merging a Build. The commit goes in when it ends; nothing has changed yet."
   - **Committing:** Commit reads "Committing…" with `aria-busy`.
   - **Committed:** the header reads "Committed <sha7> · on <branch>", then the files that went in; no buttons.
   - **Empty:** "Nothing left to commit"; no buttons.
-  - **Taken:** one line per file under the buttons, "<file> already went in with <conversation>'s commit <sha7>.", and that file struck from the list (`text-decoration: line-through`, `--color-text-muted`).
+  - **Taken:** one line per file under the buttons, "<file> already went in with <conversation>'s commit <sha7>.", and that file struck from the list (`text-decoration: line-through`, `--color-text-muted`). *Superseded by M10d (Clear Glass), below.*
   - **Gone:** an offer no longer kept (pruned past 500, or unknown) reads "This commit offer is no longer kept."
-- **States:** default (offered); hover, focus-visible and active as `.button`; disabled (Commit while the message is blank or over 2,000 characters, and while busy or waiting); loading ("Committing…"); empty ("Nothing left to commit"); error (the server's reason under the buttons in `--color-danger-text`, `role="alert"`, the typed message kept)
-- **Tokens (by name):** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--radius-2`, `--space-2`, `--space-3`, `--text-sm`, `--text-xs`, `--font-mono`
-- **Layout per breakpoint:** a full-width transcript row, at most 88ch, with a 1 px `--color-border` border, `--radius-2` corners and `--space-3` padding. From a 550 px conversation the chip, count and state sit on one line; narrower, they wrap. The field is full width. Buttons wrap before shrinking under 24 px.
+- **States:** default (offered); hover, focus-visible and active as `.button`; disabled (Commit while the message is blank or over 2,000 characters, and while busy or waiting); loading ("Committing…"); empty ("Nothing left to commit"); error (the server's reason under the buttons in `--color-danger-text`, `role="alert"`, the typed message kept) *Superseded by M10d (Clear Glass), below.*
+- **Tokens (by name):** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--radius-2`, `--space-2`, `--space-3`, `--text-sm`, `--text-xs`, `--font-mono` *Superseded by M10d (Clear Glass), below.*
+- **Layout per breakpoint:** a full-width transcript row, at most 88ch, with a 1 px `--color-border` border, `--radius-2` corners and `--space-3` padding. From a 550 px conversation the chip, count and state sit on one line; narrower, they wrap. The field is full width. Buttons wrap before shrinking under 24 px. *Superseded by M10d (Clear Glass), below.*
 - **Motion:** none
 - **Accessibility:** `role="group"` labelled "Commit offer: <n> files, <state>"; the field is a labelled `textarea` (`rows` 1 to 4); Commit and Not now are native buttons of at least 24 × 24 px with the focus ring; Not now moves focus to the remaining Commit; the waiting block is `role="status"`; the transcript's status region announces a state change once
 - **Agent text** (invariant 10): the files, the message and the conversation names are plain React text; every label and button text is Lokkit's
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
+
+## M10d: Clear Glass (2026-12-20)
+
+The chat view in Clear Glass, keeping the Worklog. Frozen in the M10d plan (`m10d-clear-glass`), task 2 (2026-12-20). Look only: copy, labels, behaviour, keyboard, layout logic and structure are unchanged. A line above marked *Superseded by M10d (Clear Glass), below.* is superseded for its look only; its words and behaviour stand. See the [design README](../README.md#chat-worklog).
+
+- **File path:** the chat, work, proposal and offer rules in `src/app/renderer/app.css`; `Chat.tsx`, `Work.tsx`, `Proposal.tsx` and `Offer.tsx` only if a class is needed.
+- **Base component:** restyle Transcript, the "needs you ↓" marker, Composer, QuestionCard, ProposalCard and PlanHandoff, WorkRow with its Reply box, ApproveBuildCard, WhatNowHeading and CommitOfferCard.
+- **Design delta (Signal → Clear Glass):**
+  - **Transcript:**
+    - **Ground:** `--color-bg` → none of its own: the transcript sits on the centre column's glass.
+    - **Hairlines between turns:** 1 px `--color-border` → 1 px `--glass-stroke`.
+    - **The user's rule:** 2 px in the mode colour → 2 px `--control-stroke`, the same for every conversation and worker.
+    - **Prose:** `--font-ui` `--text-sm` → `--type-body` in `--ink`, still capped at 88ch.
+    - **Tool line:** one `--size-row` (28 px) line → at least `--size-control` high, on `--code-ground` with `--radius-sm`, SF Mono 12/16 in `--ink-muted`.
+    - **Expanded output or diff:** a `pre` on `--color-code-bg` → on `--code-ground`, `--type-code`, `--radius-sm`; it still scrolls sideways.
+    - **Notices:** muted → `--ink-muted`; an error notice `--color-danger-text` → `--danger`.
+  - **"needs you ↓" marker:** `--color-warning-bg` and `--color-warning-text`, `--radius-2`, `--text-xs` → a float glass pill: `--glass-fill-modal` over `--ambient-base`, `--shadow-modal`, `--radius-pill`, `--type-caption` in `--attention`; at least `--size-control` high.
+  - **Composer:** a field docked above a 1 px `--color-border` line → a strong glass pane: `--glass-fill-strong` (no sheen), 1 px `--glass-stroke`, `--shadow-glass`, `--radius-xl`, `--space-3` padding. The textarea inside has no border or fill of its own; its placeholder `--ink-muted`. The focus ring goes on the pane (`:focus-within`). The picker: transparent, 1 px `--glass-stroke`, `--radius-md`, `--type-caption` in `--ink-muted`, `--size-button` high; hover `--glass-fill` with `--ink`. Send is the primary Button; Stop a Button; both `--size-button` high (were 24 px).
+  - **Cards** (QuestionCard, ProposalCard and PlanHandoff, WorkRow, ApproveBuildCard, CommitOfferCard): a 1 px `--color-border` box with `--radius-2` and `--space-2`/`--space-3` padding → inset glass: 1 px `--glass-stroke`, `--radius-lg`, no fill, no sheen, `--space-3` `--space-4` padding. One fill deep: inside a card only a strong field takes a fill.
+  - **Kind chips:** `.mode-word` in the mode colour on its tint, `--radius-2`, `--text-xs` → the Badge: "Planner" `--planner` on `--planner-tint`, "Build" `--build` on `--build-tint`, `--radius-pill`, `--type-caption`.
+  - **The "Commit" chip:** → a quiet Badge: `--ink-muted` on `--glass-fill`, `--radius-pill`, `--type-caption`.
+  - **Row and card titles:** → `--type-body-strong`. **States and meta** ("Planning…", "Not committed", "From <label>", the reply preview): `--color-text-muted` → `--type-caption` or `--type-body` in `--ink-muted`.
+  - **A row that needs the user:** a 1 px `--color-warning-text` border and the state on `--color-warning-bg` → a 1 px `--attention` border and the state word in `--attention`, with no tint behind it.
+  - **Answered:** `--color-text-muted`, border back to `--color-border` → the state in `--ink-muted`, the border back to `--glass-stroke`.
+  - **Reply box:** → inset glass with `--radius-md` and `--space-3` padding; its label `--type-caption` in `--ink-muted`; the textarea is the strong field (`--glass-fill-strong`, 1 px `--control-stroke`, `--radius-sm`, at least 36 px high); "Send to planner" / "Send to Build" and Cancel as Buttons.
+  - **Commit message field:** the strong field, as the Reply box's.
+  - **Files** (CommitOfferCard, a taken file): `--font-mono` in `--ink-muted`; a taken file stays struck through (`text-decoration: line-through`) in `--ink-muted`.
+  - **Selects** (PlanHandoff, ApproveBuild): the small controls → the Composer's picker, closed; the open menu stays native. Their labels `--type-caption` in `--ink-muted`.
+  - **Buttons:** Approve Build and Commit are the primary Button; Not now, Open, Read the plan, Dismiss and the other row actions quiet Buttons; Reply a Button.
+  - **Checkout wait** (CommitOfferCard "Commit waits for the checkout"): the M10a warning block → the Alert in `--attention`: 1 px `--attention` border on `--attention-tint`, the title in `--attention`; Cancel a Button.
+  - **WhatNowHeading:** `--font-ui` `--text-sm` semibold `--color-text` → `--type-body-strong` in `--ink`.
+  - **Radios and checkboxes:** native, unchanged.
+  - **Errors:** `--color-danger-text` → `--danger`, `role="alert"` unchanged.
+  - **Focus ring:** 2 px `--color-focus` → 2 px `--focus`, offset 2 px; the composer takes it as a whole.
+  - **Motion:** unchanged, none; buttons fade their fills as Button.
+- **Tokens:** `--glass-fill`, `--glass-fill-strong`, `--glass-fill-modal`, `--glass-stroke`, `--shadow-glass`, `--shadow-modal`, `--ambient-base`, `--code-ground`, `--control-stroke`, `--ink`, `--ink-muted`, `--planner`, `--planner-tint`, `--build`, `--build-tint`, `--attention`, `--attention-tint`, `--danger`, `--action`, `--on-action`, `--focus`, `--surface-solid`, `--surface-solid-raised`, `--type-body`, `--type-body-strong`, `--type-caption`, `--type-code`, `--font-mono`, `--radius-pill`, `--radius-sm`, `--radius-md`, `--radius-lg`, `--radius-xl`, `--size-control`, `--size-button`, `--size-composer-max`, `--space-1` to `--space-4`, plus Button's.
+- **States:**
+  - **Default:** as above.
+  - **Hover:** buttons as Button; the picker `--glass-fill` with `--ink`.
+  - **Focus-visible:** the 2 px `--focus` ring, offset 2 px, on every button, select, field, input and tool line; on the composer's pane through `:focus-within`.
+  - **Active:** a pressed tool line or button, as Button.
+  - **Disabled:** as Button (`--ink-muted`, no fill); disabled inputs native.
+  - **Loading:** "starting…", "working…", "Sending…", "Starting…", "Committing…" in `--ink-muted`, with `aria-busy` as before.
+  - **Empty:** "Send a message to start." and the other empty lines in `--ink-muted`.
+  - **Error:** `--danger` with `role="alert"`.
+- **Reduce transparency:** the centre column → `--surface-solid`; the composer (strong) → `--surface-solid-raised`; the marker (float) → `--surface-solid-raised`; fields and buttons → `--surface-solid`, a hovered button `--surface-solid-raised`; the primary button stays `--action`; quiet buttons stay transparent; the cards stay clear (inset); `--code-ground` unchanged.
+- **Boards:** Main, Reply, Marker, Start (the bare composer), StartSent, PlanChange, ClaimHolder, ClaimWait, CommitOffer, WhatNow, BuildNeeds, SignedOut, SharedFile and Reduced, each with its `Light-*` twin; the worker's chat in PlannerPlan, Bubble and Revision.
+- **Decided in the build (2026-12-21), where the plan was silent:**
+  - A tool line's hover and a question option's hover: `--color-surface` → `--glass-fill`, as a quiet button's hover.
+  - A question's header and "Suggestion": the quiet Badge (`--ink-muted` on `--glass-fill`, `--radius-pill`, `--type-caption`). "Build requested" is a state word on its row: `--type-caption` in `--attention`, as the Main board shows it.
+  - A WorkRow line's height: from its padding (`--space-3` `--space-4`) and its `--size-button` buttons, as the Clear Glass WorkerRow, not from `--size-row`.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
