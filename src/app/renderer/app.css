@@ -198,7 +198,7 @@ body {
 .app-alert {
 	margin: 0;
 	padding: var(--space-2) var(--space-3);
-	border-bottom: 1px solid var(--color-border);
+	border-bottom: 1px solid var(--glass-stroke);
 }
 
 .empty {
@@ -438,8 +438,9 @@ body {
 /* --- WorkerModal (M10b) --- */
 
 /* Inset --space-6 from the window at every size, at most --size-modal wide and centred; header, tabs, then the panel
-   filling the rest and scrolling on its own. M10d: modal glass, fading in and lifting --space-2 as it opens. */
-.worker-modal {
+   filling the rest and scrolling on its own. Its modal glass and its motion are .dialog's (below); this rule
+   out-ranks .dialog's width and padding. */
+.dialog.worker-modal {
 	position: fixed;
 	inset: var(--space-6);
 	width: min(100% - 2 * var(--space-6), var(--size-modal));
@@ -448,26 +449,11 @@ body {
 	max-height: none;
 	margin: 0 auto;
 	padding: 0;
-	color: var(--ink);
-	background: linear-gradient(135deg, var(--glass-sheen), transparent 45%), var(--glass-fill-modal);
-	border: 1px solid var(--glass-stroke);
-	border-radius: var(--radius-xl);
-	box-shadow: var(--shadow-modal);
 }
 
 .worker-modal[open] {
 	display: flex;
 	flex-direction: column;
-	opacity: 1;
-	translate: 0 0;
-	transition: opacity var(--duration-modal) var(--ease-out), translate var(--duration-modal) var(--ease-out);
-}
-
-@starting-style {
-	.worker-modal[open] {
-		opacity: 0;
-		translate: 0 var(--space-2);
-	}
 }
 
 .worker-modal .mode-word {
@@ -1237,15 +1223,31 @@ body {
 
 /* --- SetupCommandDialog --- */
 
+/* M10d: every dialog, the WorkerModal included, is modal glass over --scrim; it fades in and lifts --space-2 as it
+   opens (the close is instant). */
 .dialog {
 	box-sizing: border-box;
 	width: min(520px, calc(100vw - 2 * var(--space-6)));
-	padding: var(--space-inset);
-	font: inherit;
-	color: var(--color-text);
-	background: var(--color-surface);
-	border: 1px solid var(--color-border);
-	border-radius: var(--radius-1);
+	padding: var(--space-6);
+	font: var(--type-body);
+	color: var(--ink);
+	background: linear-gradient(135deg, var(--glass-sheen), transparent 45%), var(--glass-fill-modal);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-modal);
+}
+
+.dialog[open] {
+	opacity: 1;
+	translate: 0 0;
+	transition: opacity var(--duration-modal) var(--ease-out), translate var(--duration-modal) var(--ease-out);
+}
+
+@starting-style {
+	.dialog[open] {
+		opacity: 0;
+		translate: 0 var(--space-2);
+	}
 }
 
 /* Dims the window behind a modal dialog, in both themes. ::backdrop inherits custom properties from its <dialog>. */
@@ -1256,42 +1258,45 @@ body {
 .dialog-form {
 	display: flex;
 	flex-direction: column;
-	gap: var(--space-2);
+	gap: var(--space-3);
 }
 
 .dialog-title {
 	margin: 0;
-	font-size: var(--text-md);
-	font-weight: 600;
+	font: var(--type-title);
 }
 
+/* The label is caption; the field inside sets its own type. */
 .dialog-field {
 	display: flex;
 	flex-direction: column;
 	gap: var(--space-1);
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink-muted);
 }
 
+/* The strong field; a command stays in --font-mono. */
 .dialog-input {
 	box-sizing: border-box;
 	width: 100%;
-	height: var(--size-button);
+	min-height: 36px;
 	padding: 0 var(--space-2);
-	font-family: var(--font-mono);
-	font-size: var(--text-sm);
-	color: var(--color-text);
-	background: var(--color-bg);
-	border: 1px solid var(--color-control-border);
-	border-radius: var(--radius-1);
+	font: var(--type-code);
+	color: var(--ink);
+	background: var(--glass-fill-strong);
+	border: 1px solid var(--control-stroke);
+	border-radius: var(--radius-sm);
 }
 
 .dialog-input:focus-visible {
-	outline: 2px solid var(--color-focus);
-	outline-offset: -2px;
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
 }
 
 .dialog-help {
 	margin: 0;
-	font-size: var(--text-sm);
+	color: var(--ink-muted);
 }
 
 .dialog-actions {
@@ -1324,8 +1329,8 @@ body {
 .defaults-legend {
 	padding: 0;
 	margin-bottom: var(--space-1);
-	font-size: var(--text-sm);
-	font-weight: 600;
+	font: var(--type-caption);
+	color: var(--ink-muted);
 }
 
 .defaults-fields {
@@ -1342,21 +1347,22 @@ body {
 
 .defaults-error {
 	margin: 0;
-	font-size: var(--text-sm);
-	color: var(--color-danger-text);
+	color: var(--danger);
 }
 
 /* --- McpServersDialog --- */
 
+/* M10d: the attention Alert. */
 .dialog-warning {
 	margin: 0;
 	padding: var(--space-2) var(--space-3);
-	font-size: var(--text-sm);
-	color: var(--color-warning-text);
-	background: var(--color-warning-bg);
+	color: var(--attention);
+	background: var(--attention-tint);
+	border: 1px solid var(--attention);
+	border-radius: var(--radius-md);
 }
 
-/* One row per server; past 8 rows the list scrolls. */
+/* One row per server, split by hairlines; past 8 rows the list scrolls. No box of its own. */
 .mcp-list {
 	max-height: calc(8 * var(--size-button));
 	min-width: 0;
@@ -1364,7 +1370,7 @@ body {
 	padding: 0;
 	overflow-y: auto;
 	overscroll-behavior: contain;
-	border: 1px solid var(--color-control-border);
+	border: 0;
 }
 
 .mcp-row {
@@ -1372,9 +1378,9 @@ body {
 	align-items: center;
 	gap: var(--space-2);
 	min-height: var(--size-button);
-	padding: 0 var(--space-2);
-	font-size: var(--text-sm);
+	padding: 0 var(--space-1);
 	white-space: nowrap;
+	border-bottom: 1px solid var(--glass-stroke);
 }
 
 .mcp-row input {
@@ -1383,7 +1389,7 @@ body {
 }
 
 .mcp-row input:focus-visible {
-	outline: 2px solid var(--color-focus);
+	outline: 2px solid var(--focus);
 	outline-offset: 2px;
 }
 
@@ -1392,10 +1398,12 @@ body {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
+	font: var(--type-body-strong);
 }
 
 .mcp-clis {
 	flex: none;
+	color: var(--ink-muted);
 }
 
 .mcp-command {
@@ -1403,7 +1411,8 @@ body {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	font-family: var(--font-mono);
+	font: var(--type-code-caption);
+	color: var(--ink-muted);
 }
 
 /* --- BuildReview --- */
@@ -2351,11 +2360,12 @@ body {
 	.offer-field,
 	.chat-question-other,
 	.review-note,
+	.dialog-input,
 	.worker-bubble li {
 		background: var(--surface-solid);
 	}
 
-	.worker-modal,
+	.dialog,
 	.worker-bubble,
 	.pane[data-overlay],
 	.pane-list > li:has(> .pane-row:hover) {
@@ -2379,7 +2389,7 @@ body {
 	.thread-item,
 	.thread-close,
 	.chat-tool-line,
-	.worker-modal[open],
+	.dialog[open],
 	.worker-tab,
 	.pane-tab,
 	.pane-list > li,

@@ -64,19 +64,21 @@ test("M10b T9: one native modal: showModal, focus to the selected tab, back to t
 	// Only reads: the plans a tab shows. Every action is a callback the window confirms in main.
 	assert.deepEqual([...new Set(source.match(/window\.lokkit\.\w+/g))], ["window.lokkit.getPlan"]);
 	assert.doesNotMatch(source, /mergeBuild|discardBuild|approveBuild|dangerouslySetInnerHTML|style=/);
-	const dialog = rule(".worker-modal");
+	const dialog = rule(".dialog.worker-modal");
 	assert.match(dialog, /inset: var\(--space-6\);/);
 	// M10d: modal glass, at most --size-modal wide and centred, fading in and lifting as it opens; still while
 	// reduced motion asks.
 	assert.match(dialog, /width: min\(100% - 2 \* var\(--space-6\), var\(--size-modal\)\);/);
-	assert.match(dialog, /background: linear-gradient\(135deg, var\(--glass-sheen\), transparent 45%\), var\(--glass-fill-modal\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-xl\);\s*box-shadow: var\(--shadow-modal\);/);
+	// The glass and motion are .dialog's, shared with every dialog; the modal's own rule out-ranks .dialog's width.
+	assert.match(dialog, /padding: 0;/);
+	assert.match(rule(".dialog"), /background: linear-gradient\(135deg, var\(--glass-sheen\), transparent 45%\), var\(--glass-fill-modal\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-xl\);\s*box-shadow: var\(--shadow-modal\);/);
 	const css = readFileSync(new URL("./app.css", import.meta.url), "utf8");
-	assert.match(css, /@starting-style \{\s*\.worker-modal\[open\] \{\s*opacity: 0;\s*translate: 0 var\(--space-2\);/);
-	assert.match(rule(".worker-modal[open]"), /transition: opacity var\(--duration-modal\) var\(--ease-out\), translate var\(--duration-modal\) var\(--ease-out\);/);
-	assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[^}]*\.worker-modal\[open\],[^{]*\{\s*transition: none;/);
+	assert.match(css, /@starting-style \{\s*\.dialog\[open\] \{\s*opacity: 0;\s*translate: 0 var\(--space-2\);/);
+	assert.match(rule(".dialog[open]"), /transition: opacity var\(--duration-modal\) var\(--ease-out\), translate var\(--duration-modal\) var\(--ease-out\);/);
+	assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[^}]*\.dialog\[open\],[^{]*\{\s*transition: none;/);
 	assert.match(rule(".worker-tab[aria-selected=\"true\"]"), /box-shadow: inset 0 -2px 0 var\(--ink\);/);
 	for (const token of ["--attention", "--attention-tint", "--radius-pill", "--size-control"]) assert.ok(rule(".worker-count").includes(`var(${token})`), token);
-	for (const selector of [".worker-modal", ".worker-header", ".worker-count", ".worker-bubble", ".worker-tab", ".worker-panel", ".worker-title"]) {
+	for (const selector of [".dialog.worker-modal", ".worker-header", ".worker-count", ".worker-bubble", ".worker-tab", ".worker-panel", ".worker-title"]) {
 		assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb\(|hsl|animation/i, selector);
 	}
 });
