@@ -85,3 +85,131 @@ test("the contrast check itself: black on white is 21, a colour on itself is 1",
 	assert.equal(ratio(tokens, "--a", "--b"), 21);
 	assert.equal(ratio(tokens, "--c", "--b"), 1);
 });
+
+// --- Clear Glass (M10d; docs/design/README.md, Contrast and the legibility rules) ---
+// Glass is translucent, so a pair's ground is what the eye sees: each fill composited, source-over, on what lies
+// under it. The field is checked at `--ambient-base` and at each pool's centre, and the worst one counts.
+
+type Rgba = [number, number, number, number];
+
+/** A token as [r, g, b, alpha] (0–255 and 0–1), from `#RRGGBB` or `rgb(r g b / a)`, through var() chains. */
+function rgba(tokens: Record<string, string>, name: string): Rgba {
+	let value = tokens[name];
+	for (let hops = 0; value?.startsWith("var("); hops++) {
+		assert.ok(hops < 10, `${name}: var() chain too long`);
+		value = tokens[value.slice(4, -1).trim()];
+	}
+	const hex = /^#([0-9A-Fa-f]{6})$/.exec(value ?? "");
+	if (hex) return [0, 2, 4].map((i) => Number.parseInt(hex[1]!.slice(i, i + 2), 16)).concat(1) as Rgba;
+	const rgb = /^rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)$/.exec(value ?? "");
+	assert.ok(rgb, `${name} resolves to #RRGGBB or rgb(r g b / a), not ${value}`);
+	return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3]), Number(rgb[4])];
+}
+
+/** `top` laid over an opaque `under`. */
+const over = (top: Rgba, under: Rgba): Rgba => [0, 1, 2].map((i) => top[i]! * top[3] + under[i]! * (1 - top[3])).concat(1) as Rgba;
+
+function lum([r, g, b]: Rgba): number {
+	const [R, G, B] = [r, g, b].map((v) => {
+		const c = v / 255;
+		return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+	});
+	return 0.2126 * R! + 0.7152 * G! + 0.0722 * B!;
+}
+
+function contrast(a: Rgba, b: Rgba): number {
+	const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+	return (hi! + 0.05) / (lo! + 0.05);
+}
+
+/** Every opaque ground a text sits on in one theme, by name (the README's Contrast list). */
+function grounds(tokens: Record<string, string>): Record<string, Rgba> {
+	const t = (name: string) => rgba(tokens, name);
+	const out: Record<string, Rgba> = {};
+	for (const field of ["--ambient-base", "--ambient-pool-cool", "--ambient-pool-glow"]) {
+		const at = field.replace("--ambient-", "");
+		const column = over(t("--glass-fill"), t(field));
+		out[`a column on ${at}`] = column;
+		out[`a column's sheen on ${at}`] = over(t("--glass-sheen"), column);
+		out[`a strong fill on a column on ${at}`] = over(t("--glass-fill-strong"), column);
+		out[`a button on a column on ${at}`] = over(t("--glass-fill"), column);
+		out[`the modal over a column on ${at}`] = over(t("--glass-fill-modal"), over(t("--scrim"), column));
+	}
+	out["the modal over a primary button"] = over(t("--glass-fill-modal"), over(t("--scrim"), t("--action")));
+	out["a float pane (the bubble)"] = over(t("--glass-fill-modal"), t("--ambient-base"));
+	out["--surface-solid"] = t("--surface-solid");
+	out["--surface-solid-raised"] = t("--surface-solid-raised");
+	return out;
+}
+
+/** [foreground, minimum, its ground under it]; the tints and the code ground are laid on each ground first. */
+const GLASS_PAIRS: [string, number, string | undefined][] = [
+	["--ink", 4.5, undefined],
+	["--ink-muted", 4.5, undefined],
+	["--danger", 4.5, undefined],
+	["--ink", 4.5, "--code-ground"],
+	["--ink-muted", 4.5, "--code-ground"],
+	["--planner", 4.5, "--planner-tint"],
+	["--build", 4.5, "--build-tint"],
+	["--attention", 4.5, "--attention-tint"],
+	["--focus", 3, undefined],
+	["--control-stroke", 3, undefined],
+];
+
+/** The worst ratio of a pair over every ground, and where. */
+function worst(tokens: Record<string, string>, fg: string, layer: string | undefined): { ratio: number; ground: string } {
+	let found = { ratio: Infinity, ground: "" };
+	for (const [name, ground] of Object.entries(grounds(tokens))) {
+		const under = layer ? over(rgba(tokens, layer), ground) : ground;
+		const r = contrast(rgba(tokens, fg), under);
+		if (r < found.ratio) found = { ratio: r, ground: name };
+	}
+	return found;
+}
+
+test("M10d T3: every Clear Glass pair meets WCAG 2.2 AA on its worst composited ground, light and dark", (t) => {
+	for (const [fg, min, layer] of GLASS_PAIRS) {
+		const [l, d] = [worst(light, fg, layer), worst(dark, fg, layer)];
+		// The README's Contrast table is copied from these lines.
+		t.diagnostic(`| \`${fg}\`${layer ? ` on \`${layer}\`` : ""}${min === 3 ? " (3:1)" : ""} | ${l.ratio.toFixed(2)} (${l.ground}) | ${d.ratio.toFixed(2)} (${d.ground}) |`);
+		assert.ok(l.ratio >= min, `light: ${fg}${layer ? ` on ${layer}` : ""} is ${l.ratio.toFixed(2)} on ${l.ground}, needs ${min}`);
+		assert.ok(d.ratio >= min, `dark: ${fg}${layer ? ` on ${layer}` : ""} is ${d.ratio.toFixed(2)} on ${d.ground}, needs ${min}`);
+	}
+	// The one primary button: its label on it.
+	for (const [theme, tokens] of [["light", light], ["dark", dark]] as const) {
+		const r = contrast(rgba(tokens, "--on-action"), rgba(tokens, "--action"));
+		t.diagnostic(`| \`--on-action\` on \`--action\` (${theme}) | ${r.toFixed(2)} |`);
+		assert.ok(r >= 4.5, `${theme}: --on-action on --action is ${r.toFixed(2)}`);
+	}
+});
+
+test("M10d T3: legibility rule 4: a primary button behind the modal shows through under 1.3:1", (t) => {
+	for (const [theme, tokens] of [["light", light], ["dark", dark]] as const) {
+		const g = (name: string) => rgba(tokens, name);
+		for (const field of ["--ambient-base", "--ambient-pool-cool", "--ambient-pool-glow"]) {
+			const plain = over(g("--glass-fill-modal"), over(g("--scrim"), over(g("--glass-fill"), g(field))));
+			const button = over(g("--glass-fill-modal"), over(g("--scrim"), g("--action")));
+			const r = contrast(plain, button);
+			t.diagnostic(`${theme}, on ${field}: ${r.toFixed(2)}`);
+			assert.ok(r < 1.3, `${theme}: the primary button shows through the modal at ${r.toFixed(2)} on ${field}`);
+		}
+	}
+});
+
+test("M10d T3: legibility rule 5: under Reduce transparency every text token holds 4.5:1 on surface-solid and 6.4:1 on surface-solid-raised", (t) => {
+	for (const [theme, tokens] of [["light", light], ["dark", dark]] as const) {
+		for (const fg of ["--ink", "--ink-muted", "--danger"]) {
+			for (const [bg, min] of [["--surface-solid", 4.5], ["--surface-solid-raised", 6.4]] as const) {
+				const r = contrast(rgba(tokens, fg), rgba(tokens, bg));
+				t.diagnostic(`| \`${fg}\` on \`${bg}\` (${theme}) | ${r.toFixed(2)} |`);
+				assert.ok(r >= min, `${theme}: ${fg} on ${bg} is ${r.toFixed(2)}, needs ${min}`);
+			}
+		}
+	}
+});
+
+test("M10d T3: compositing itself: half-white over black, and an opaque colour hides what's under it", () => {
+	assert.deepEqual(over([255, 255, 255, 0.5], [0, 0, 0, 1]), [127.5, 127.5, 127.5, 1]);
+	assert.deepEqual(over([10, 20, 30, 1], [200, 200, 200, 1]), [10, 20, 30, 1]);
+	assert.deepEqual(rgba({ "--a": "var(--b)", "--b": "rgb(1 2 3 / 0.5)" }, "--a"), [1, 2, 3, 0.5]);
+});

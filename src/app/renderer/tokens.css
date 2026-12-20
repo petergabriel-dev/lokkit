@@ -1,5 +1,6 @@
-/* Lokkit design tokens: Signal, the M5 redesign (plan B, picked 2026-12-12), with the M7 chat style Worklog
-   (2026-12-14) M8b's Code mode colour (2026-12-15) and M9a's Home mode colour (2026-12-16). See docs/design/README.md.
+/* Lokkit design tokens: Clear Glass (M10d, 2026-12-20), translated from the Lokkit Clear Glass design system
+   (docs/research/workflow-redesign/clear-glass/tokens.css), with the M7 chat style Worklog. Signal's tokens (M5) stay
+   below until M10d's cleanup moves every rule off them. See docs/design/README.md.
    Dark values follow the OS through prefers-color-scheme. Never use a colour outside this file. */
 
 /* @primitive */
@@ -35,6 +36,60 @@
 	--red-300: #FF7A70;
 	--red-600: #C4231C;
 
+	/* Clear Glass (M10d). Opaque colours by hue and step; translucent ones carry their alpha. */
+	--white: #FFFFFF;
+	--steel-10: #F7F9FB;
+	--steel-30: #F3F5F8;
+	--steel-40: #F2F5F8;
+	--steel-100: #E4E9EF;
+	--steel-150: #D3DBE5;
+	--steel-300: #B8C1CD;
+	--steel-400: #98A3B3;
+	--steel-500: #687485;
+	--steel-600: #4A5768;
+	--steel-800: #232B3A;
+	--steel-850: #1B2230;
+	--steel-870: #1A2333;
+	--steel-950: #0E1621;
+	--steel-980: #0D1015;
+	--umber-900: #231F1A;
+	--azure-200: #9FD1FF;
+	--azure-700: #1558C9;
+	--violet-200: #D4C6FF;
+	--violet-700: #5A2DB5;
+	--green-250: #86E6B2;
+	--green-800: #0F5D34;
+	--amber-200: #F6D488;
+	--amber-850: #6D4600;
+	--red-200: #FFA59C;
+	--red-700: #B3261E;
+	--white-a04: rgb(255 255 255 / 0.04);
+	--white-a06: rgb(255 255 255 / 0.06);
+	--white-a08: rgb(255 255 255 / 0.08);
+	--white-a10: rgb(255 255 255 / 0.10);
+	--white-a22: rgb(255 255 255 / 0.22);
+	--white-a26: rgb(255 255 255 / 0.26);
+	--white-a30: rgb(255 255 255 / 0.30);
+	--white-a45: rgb(255 255 255 / 0.45);
+	--white-a50: rgb(255 255 255 / 0.50);
+	--white-a60: rgb(255 255 255 / 0.60);
+	--white-a84: rgb(255 255 255 / 0.84);
+	--white-a95: rgb(255 255 255 / 0.95);
+	--black-a28: rgb(0 0 0 / 0.28);
+	--black-a60: rgb(0 0 0 / 0.60);
+	--black-a75: rgb(0 0 0 / 0.75);
+	--steel-990-a92: rgb(4 6 10 / 0.92);
+	--steel-900-a28: rgb(31 45 61 / 0.28);
+	--steel-950-a10: rgb(14 22 33 / 0.10);
+	--steel-950-a30: rgb(14 22 33 / 0.30);
+	--steel-950-a35: rgb(14 22 33 / 0.35);
+	--violet-200-a08: rgb(212 198 255 / 0.08);
+	--violet-700-a12: rgb(90 45 181 / 0.12);
+	--green-250-a08: rgb(134 230 178 / 0.08);
+	--green-800-a12: rgb(15 93 52 / 0.12);
+	--amber-200-a08: rgb(246 212 136 / 0.08);
+	--amber-850-a12: rgb(109 70 0 / 0.12);
+
 	--space-1: 4px;
 	--space-2: 8px;
 	--space-3: 12px;
@@ -58,6 +113,30 @@
 
 	--duration-fade: 150ms;
 	--ease-out: cubic-bezier(0.2, 0, 0, 1);
+
+	/* Clear Glass (M10d). --size-row, --size-sidebar and --size-pane keep Signal's values until the tasks that move
+	   their rules switch them (44, 248 and 340 px). */
+	--space-8: 32px;
+	--radius-sm: 6px;
+	--radius-md: 10px;
+	--radius-lg: 14px;
+	--radius-xl: 20px;
+	--radius-pill: 999px;
+	--size-control: 24px;
+	--size-button: 28px;
+	--size-modal: 920px;
+	--blur-glass: 0px;
+	--font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+	--type-display: 600 28px/34px var(--font-sans);
+	--tracking-display: -0.01em;
+	--type-heading: 600 20px/26px var(--font-sans);
+	--type-title: 600 15px/20px var(--font-sans);
+	--type-body: 400 13px/20px var(--font-sans);
+	--type-body-strong: 600 13px/20px var(--font-sans);
+	--type-caption: 600 12px/16px var(--font-sans);
+	--type-code: 400 13px/20px var(--font-mono);
+	--type-code-caption: 400 12px/16px var(--font-mono);
+	--duration-modal: 200ms;
 }
 
 /* @semantic */
@@ -79,6 +158,36 @@
 	--color-danger-text: var(--red-600);
 	--color-scrim: var(--slate-900-a36);
 	--color-code-bg: var(--slate-100);
+
+	/* Clear Glass (M10d), light. */
+	--ambient-base: var(--steel-100);
+	--ambient-pool-cool: var(--steel-150);
+	--ambient-pool-glow: var(--steel-10);
+	--glass-fill: var(--white-a30);
+	--glass-fill-strong: var(--white-a50);
+	--glass-fill-modal: var(--white-a84);
+	--glass-sheen: var(--white-a45);
+	--glass-edge: var(--white-a95);
+	--glass-stroke: var(--steel-950-a10);
+	--scrim: var(--steel-950-a30);
+	--surface-solid: var(--steel-30);
+	--surface-solid-raised: var(--white);
+	--code-ground: var(--white-a60);
+	--ink: var(--steel-950);
+	--ink-muted: var(--steel-600);
+	--control-stroke: var(--steel-500);
+	--focus: var(--azure-700);
+	--action: var(--ink);
+	--on-action: var(--steel-10);
+	--planner: var(--violet-700);
+	--planner-tint: var(--violet-700-a12);
+	--build: var(--green-800);
+	--build-tint: var(--green-800-a12);
+	--attention: var(--amber-850);
+	--attention-tint: var(--amber-850-a12);
+	--danger: var(--red-700);
+	--shadow-glass: 0 1px 0 0 var(--glass-edge) inset, 0 12px 32px -16px var(--steel-900-a28);
+	--shadow-modal: 0 1px 0 0 var(--white) inset, 0 32px 80px -24px var(--steel-950-a35);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -99,5 +208,34 @@
 		--color-danger-text: var(--red-300);
 		--color-scrim: var(--black-a55);
 		--color-code-bg: var(--slate-850);
+
+		/* Clear Glass (M10d), dark. */
+		--ambient-base: var(--steel-980);
+		--ambient-pool-cool: var(--steel-870);
+		--ambient-pool-glow: var(--umber-900);
+		--glass-fill: var(--white-a06);
+		--glass-fill-strong: var(--white-a10);
+		--glass-fill-modal: var(--white-a08);
+		--glass-sheen: var(--white-a04);
+		--glass-edge: var(--white-a22);
+		--glass-stroke: var(--white-a10);
+		--scrim: var(--steel-990-a92);
+		--surface-solid: var(--steel-850);
+		--surface-solid-raised: var(--steel-800);
+		--code-ground: var(--black-a28);
+		--ink: var(--steel-40);
+		--ink-muted: var(--steel-300);
+		--control-stroke: var(--steel-400);
+		--focus: var(--azure-200);
+		--on-action: var(--steel-980);
+		--planner: var(--violet-200);
+		--planner-tint: var(--violet-200-a08);
+		--build: var(--green-250);
+		--build-tint: var(--green-250-a08);
+		--attention: var(--amber-200);
+		--attention-tint: var(--amber-200-a08);
+		--danger: var(--red-200);
+		--shadow-glass: 0 1px 0 0 var(--glass-edge) inset, 0 12px 32px -14px var(--black-a60);
+		--shadow-modal: 0 1px 0 0 var(--white-a26) inset, 0 32px 80px -20px var(--black-a75);
 	}
 }

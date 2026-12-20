@@ -108,7 +108,25 @@ WCAG 2.2 AA: 4.5:1 for text and the role colours; 3:1 for the focus ring and con
 - the bubble (`--glass-fill-modal` over `--ambient-base`);
 - `--surface-solid` and `--surface-solid-raised` (Reduce transparency).
 
-It also checks legibility rule 4 (show-through under 1.3:1) and rule 5's floors. The table comes from the test's output and is filled in when the tokens land (M10d task 3).
+Each field is taken at `--ambient-base` and at each pool's centre, and a column's sheen counts as a ground too. It also checks legibility rule 4 (show-through under 1.3:1) and rule 5's floors. This table is copied from its output (M10d task 3, 2026-12-21); each cell is the worst ratio and the ground it falls on.
+
+| Pair | Light | Dark |
+|---|---|---|
+| `--ink` | 12.95 (the modal over a primary button) | 8.84 (a strong fill on a column on pool-cool) |
+| `--ink-muted` | 5.24 (the modal over a primary button) | 5.32 (a strong fill on a column on pool-cool) |
+| `--danger` | 4.66 (the modal over a primary button) | 5.12 (a strong fill on a column on pool-cool) |
+| `--ink` on `--code-ground` | 15.95 (the modal over a primary button) | 11.84 (a strong fill on a column on pool-cool) |
+| `--ink-muted` on `--code-ground` | 6.46 (the modal over a primary button) | 7.12 (a strong fill on a column on pool-cool) |
+| `--planner` on `--planner-tint` | 5.03 (the modal over a primary button) | 5.16 (a strong fill on a column on pool-cool) |
+| `--build` on `--build-tint` | 4.78 (the modal over a primary button) | 5.40 (a strong fill on a column on pool-cool) |
+| `--attention` on `--attention-tint` | 4.98 (the modal over a primary button) | 5.65 (a strong fill on a column on pool-cool) |
+| `--focus` (3:1) | 4.57 (the modal over a primary button) | 6.00 (a strong fill on a column on pool-cool) |
+| `--control-stroke` (3:1) | 3.38 (the modal over a primary button) | 3.79 (a strong fill on a column on pool-cool) |
+| `--on-action` on `--action` | 17.22 | 17.41 |
+
+Under Reduce transparency (rule 5), on `--surface-solid` / `--surface-solid-raised`: `--ink` 16.64 / 18.18 light, 14.56 / 12.98 dark; `--ink-muted` 6.74 / 7.36 light, 8.76 / 7.81 dark; `--danger` 5.98 / 6.54 light, 8.43 / 7.52 dark.
+
+Every pair passes with Clear Glass's own values; none was changed. Until M10d's cleanup the test also keeps Signal's pairs, for the rules not yet moved.
 
 ## Components
 
