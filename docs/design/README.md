@@ -1,118 +1,135 @@
 # Lokkit design
 
-- **Status:** the M5 redesign: Signal, picked by the project owner on 2026-12-12 from plan B's prototype. It replaces Quiet Native, the M2 placeholder (2026-12-09). M7 adds the chat style Worklog inside Signal, picked by the project owner on 2026-12-14; it replaces the terminal in the centre column. M9a adds Home, a fifth mode, and the Defaults dialog (2026-12-16), with no redesign. M9b adds Home's work rows, the mirrored question, the Approve Build card and the Agent select beside Approve Build (2026-12-16), with no redesign and no token. M10a turns Home into conversations, with the bare composer and the checkout claim (2026-12-19). M10b lays out the prototype's window in Signal (2026-12-19): the Conversations list with needs-you counts, worker rows with Reply, the WorkerModal, and Plans and notes as a read-only library that hides below 1,200 px. Clear Glass replaces Signal in M10d.
-- **Source:** M5 plan B (`p-3a25b7cb78de`), Section 4, Redesign target and Directions (Signal); the M7 plan (`m7-chat-view`), Redesign target and Frontend Component Specs (Worklog); the M9a plan (`m9a-home`), tasks 1 and 8–10 (Home); the M9b plan (`m9b-home-work`), tasks 1 and 6–8 (Home's work rows); the M10a plan (`m10a-conversations`); the M10b plan (`m10b-window`), task 1, from the [workflow redesign](../research/workflow-redesign/README.md) boards.
+- **Status:** Clear Glass, from M10d (2026-12-20). It replaces Signal, the M5 redesign picked by the project owner on 2026-12-12 from plan B's prototype, which had replaced Quiet Native, the M2 placeholder (2026-12-09). The chat style Worklog (M7, 2026-12-14) stays, inside Clear Glass. M9a added Home and the Defaults dialog (2026-12-16) and M9b Home's work rows, the mirrored question, the Approve Build card and the Agent select (2026-12-16), with no redesign. M10a turned Home into conversations, with the bare composer and the checkout claim (2026-12-19). M10b laid out the prototype's window in Signal (2026-12-19): the Conversations list with needs-you counts, worker rows with Reply, the WorkerModal, and Plans and notes as a read-only library that hides below 1,200 px. M10c added the CommitOfferCard and the merge refusal's offers. M10d draws all of it in Clear Glass, in light, dark and Reduce transparency, with no change to copy or behaviour.
+- **Source:** the M10d plan (`m10d-clear-glass`), Redesign target and tasks 1–3, from the Lokkit Clear Glass design system and the prototype boards in the [workflow redesign](../research/workflow-redesign/README.md) (`clear-glass/`, `prototype/boards/`). Before it: M5 plan B (`p-3a25b7cb78de`, Signal); the M7 plan (`m7-chat-view`, Worklog); the M9a plan (`m9a-home`), tasks 1 and 8–10; the M9b plan (`m9b-home-work`), tasks 1 and 6–8; the M10a plan (`m10a-conversations`); the M10b plan (`m10b-window`), task 1.
 - **Tokens:** [`src/app/renderer/tokens.css`](../../src/app/renderer/tokens.css), declared in [`manifest.json`](manifest.json). Contrast is checked by [`tokens.test.ts`](../../src/app/renderer/tokens.test.ts).
 
 ## Surface
 
 - **Kind:** Operate. Lokkit is a tool you work in, not a page you read.
 - **Primary path (M10a, 2026-12-19):** open a project on its conversations → resume the latest past conversation or compose a first message. Nothing starts automatically. Sending creates and names a new conversation. Discuss, claim the checkout for a small edit, or hand off to a planner → save → approve Build → review → merge. Each conversation shows only its own workers.
-- **Impression:** the conversation is the product. The chrome only says which agent is running, in which mode, and with which limits, and shows the threads, plans and notes around it (M7, 2026-12-14; until M7 it read "the terminal is the product").
+- **Impression:** the conversation is the product. The chrome only says which agent is running and with which limits, and shows the conversations, workers, plans and notes around it (M7, 2026-12-14; until M7 it read "the terminal is the product").
 
-## Direction: Signal
+## Direction: Clear Glass
 
-- **Concept:** the mode leads. The chrome's one job is to say which agent is running, in which mode and with which limits, without crowding the conversation.
-- **Type:**
-  - Chrome: `--font-ui` (the macOS system font). `--text-xs` (12 px) semibold for mode chips and meta (counts, dates, status), `--text-sm` (13 px) for body, `--text-md` (15 px) semibold for titles (plan, review, dialog), and `--text-lg` (20 px) semibold for the empty-state title.
-  - Code, tool lines and tool output: `--font-mono` (SF Mono). It set the terminal at 13 px until M7.
-- **Colour:** cool slate neutrals that follow the OS light or dark theme, plus one colour per worker (M10b, 2026-12-19): violet for planners (`--color-mode-plan`) and green for Builds (`--color-mode-build`). Conversations carry no colour. Home's teal, Discuss's blue and Code's orange went with their tokens and their unused primitives (`--blue-50`, `--blue-900`, `--orange-*`, `--teal-*`) in M10b's cleanup (2026-12-20); a conversation's header band is `--color-surface` and its turns' rule `--color-border`. Anything that needs the user uses `--color-warning-bg` and `--color-warning-text`, always with words. Each worker colour also has a tint (`--color-mode-<mode>-tint`) for its chip and the header band. Mode is always also shown in words.
-- **Lines and chips:**
-  - 1 px `--color-border` between columns.
-  - The centre header is a band filled with the active mode's tint, with a bottom border and no left rule.
-  - Every `.mode-word`, in rows and in the header, is a chip: mode-colour text on the mode tint, `--radius-2`, padding 0 `--space-1`, `--text-xs` semibold.
-  - A selected row is filled with `--color-surface` and has a 2 px left rule in its mode colour.
-  - Inside a panel, the user's messages carry a 2 px left rule in the mode colour (Worklog, M7; until then the terminal cursor took it).
-- **Layout** (M3, 2026-12-10; kept in M5):
-  - One window per project, at least 900×600.
-  - Three columns, a CSS grid: the [ThreadList](components/ThreadList.md) on the left (`--size-sidebar`, 220 px), the selected thread's panel in the centre (`minmax(320px, 1fr)`), and the [PlansPane](components/PlansPane.md) on the right (`--size-pane`, 360 px).
-  - At window load both side columns are open when the window is 1100 px wide or wider; below that the plans pane starts closed. View → Toggle Threads (⌥⌘1) and Toggle Plans & Notes (⌥⌘2) open and close each. *Superseded by M10b, below.*
-  - **M10b (2026-12-19):** the columns are [Conversations](components/ThreadList.md#m10b-the-conversations-list-2026-12-19) (`--size-sidebar`) | the selected conversation (`minmax(320px, 1fr)`) | [Plans and notes](components/PlansPane.md#m10b-plans-and-notes-the-library-2026-12-19) (`--size-pane`). Plans and notes is hidden below a window width of 1,200 px, on load and on resize, unless the user showed it; opened there, it lies over the right side of the conversation instead of taking a column. The conversation header's "Hide plans and notes" / "Show plans and notes" button and View → Show or Hide Plans and Notes (⌥⌘2) toggle it at any size. At 900×600 the conversation keeps about 610 px and worker rows stay on one line. A worker (planner or Build) never takes the centre: it opens in the [WorkerModal](components/WorkerModal.md).
-  - The centre is a panel header at least `--size-header` (32 px) high, then the chat view fills the rest (the terminal until M7). The CLI and mode always show in full; only the limits shorten. When the centre is narrow, the progress, state and buttons wrap to a second line before the mode would be cut, so nothing else is cut off (MF11). The page itself never scrolls (`html` and `body` clip): each column scrolls on its own, and the narrowest columns add up to the 900 px minimum window width (review fix, 2026-12-12). A past thread shows [PastThreadPanel](components/SessionPanel.md#pastthreadpanel) instead.
-  - A Build's review view replaces its session panel in the centre column while it's open (M4a). The panel stays mounted, so its conversation and draft survive, and Back to conversation switches back to it (M7). *Superseded by M10b: the review is the WorkerModal's Review tab.*
-  - Lists use 28 px rows (`--size-row`). Small buttons are 24 px high.
-- **Motion:** only the header band's background crossfades on a mode change, over `--duration-fade` with `--ease-out`. The version warning doesn't fade. Nothing moves under `prefers-reduced-motion`.
-- **Verification viewports** (a desktop app): 900×600, 1200×800, 1280×800 and 1680×1050, in light and dark.
+- **Concept:** transparent panes floating on a quiet field, seen by their lit edges and never frosted. The window is calm; what needs you is said in words and marked in one colour.
+- **The field:** the window is painted with the ambient field: `--ambient-base` with two broad radial pools, `--ambient-pool-cool` from the top-left and `--ambient-pool-glow` from the bottom-right. Nothing busy goes behind glass: no photo, wallpaper, video or strong gradient.
+- **Glass:** every surface is clear glass on the field, never frosted: `--blur-glass` is 0 and no rule blurs. A pane is seen by a 1 px `--glass-stroke` hairline and `--shadow-glass`, whose inset top line is the lit edge (`--glass-edge`), plus a faint `--glass-sheen` from its top-left corner fading out by 45%. Five treatments:
+  - **Glass:** `--glass-fill` with the sheen. The three columns and buttons.
+  - **Strong:** `--glass-fill-strong`, no sheen. What you act on: the selected conversation, the composer, a text field, a hovered control. The one fill allowed on top of a column.
+  - **Inset:** a pane inside a pane (worker rows, plan and note cards, commit cards, question and proposal cards, the Reply box): hairline only, no fill and no sheen, so the text ground stays one layer deep.
+  - **Modal:** `--glass-fill-modal` with the sheen and `--shadow-modal`, always over `--scrim`. The WorkerModal and the dialogs.
+  - **Float:** a pane over content, not over the field (the needs-you bubble, the "needs you ↓" marker, Plans and notes laid over the conversation below 1,200 px): `--glass-fill-modal` over `--ambient-base`, so it carries the field with it and nothing reads through behind its text.
+- **Colour:** neutral ink on glass, plus one colour per worker and one for what needs you. Conversations carry no colour.
+  - `--ink` for text, `--ink-muted` for meta, and `--control-stroke` for field borders and the user's rule.
+  - `--planner` (violet) and `--build` (green) mark workers only, each on its tint (`--planner-tint`, `--build-tint`): their chips, their rows' kind word and their modal header. Always beside the word Planner or Build.
+  - `--attention` on `--attention-tint` marks what needs the user: the count on a conversation row, a worker row that is asking, the "needs you ↓" marker, and an Alert that waits on the user (a sign-in, a wait for the checkout).
+  - `--danger` is for refusals and errors (an Alert, `role="alert"`) and the Discard label.
+  - `--action` on `--on-action` is the one primary button in a view.
+  - `--focus` is the focus ring.
+  - State is always said in words; colour only repeats the word.
+- **Type:** the macOS system font (`--font-sans`) and SF Mono (`--font-mono`), with no font files. Seven roles, each a `font` shorthand token:
+  - `--type-display` (28/34, 600): once, the empty project's greeting, "What are we working on?".
+  - `--type-heading` (20/26, 600): the modal title.
+  - `--type-title` (15/20, 600): column titles, the conversation's name, dialog titles.
+  - `--type-body` (13/20, 400): transcript text and body copy.
+  - `--type-body-strong` (13/20, 600): names, row titles and button labels.
+  - `--type-caption` (12/16, 600): chips, counts, states, times and meta.
+  - `--type-code` (13/20, SF Mono): tool lines, output and diffs (tool lines at 12/16).
+- **Space and radius:**
+  - Columns and cards pad with `--space-4`, rows and controls with `--space-3`, and the modal with `--space-6`.
+  - Radii grow with the surface: `--radius-pill` for chips, `--radius-sm` for fields, code and tool lines, `--radius-md` for buttons and conversation rows, `--radius-lg` for worker rows, cards and columns, `--radius-xl` for the composer, the modal and the dialogs.
+  - Pointer targets are at least `--size-control` (24 px). Buttons are `--size-button` (28 px) high, conversation rows `--size-row` (44 px).
+- **Layout** (M3, 2026-12-10; M10b, 2026-12-19; M10d, 2026-12-20):
+  - One window per project, at least 900×600. The page itself never scrolls (`html` and `body` clip): each column scrolls on its own.
+  - Three glass columns on the field, a CSS grid with `--space-2` gutters and a `--space-2` margin: [Conversations](components/ThreadList.md) (`--size-sidebar`, 248 px) | the selected conversation (`minmax(320px, 1fr)`) | [Plans and notes](components/PlansPane.md) (`--size-pane`, 340 px).
+  - Plans and notes is hidden below a window width of 1,200 px, on load and on resize, unless the user showed it; opened there, it lies over the right side of the conversation as a float pane instead of taking a column. The conversation header's "Hide plans and notes" / "Show plans and notes" button and View → Show or Hide Plans and Notes (⌥⌘2) toggle it at any size. At 900×600 the conversation keeps about 610 px and worker rows stay on one line.
+  - A worker (planner or Build) never takes the centre: it opens in the [WorkerModal](components/WorkerModal.md).
+  - The centre column is the conversation's header, at least `--size-header` (32 px) high with a `--glass-stroke` hairline under it and no fill, then the chat view, then the composer. The name and agent always show in full; only the limits shorten. When the centre is narrow, the state and buttons wrap to a second line before anything is cut (MF11). A past conversation shows [PastThreadPanel](components/SessionPanel.md#pastthreadpanel).
+- **Focus, states, motion:**
+  - Focus is one ring: 2 px solid `--focus`, offset 2 px, on every control. The composer takes it as a whole (`:focus-within`).
+  - Hover raises a pane from `--glass-fill` to `--glass-fill-strong`. Selection adds `--shadow-glass` and the hairline.
+  - Fills fade over `--duration-fade` (150 ms) with `--ease-out`. The modal and the dialogs fade in and lift 8 px over `--duration-modal` (200 ms). Under `prefers-reduced-motion` nothing moves.
+- **Reduce transparency:** under `@media (prefers-reduced-transparency: reduce)`, which follows macOS's setting, columns, buttons and fields become `--surface-solid`, and what you act on (strong, modal and float panes, the selected conversation, a hovered button) becomes `--surface-solid-raised`. Inset panes stay clear: they already sit on a solid pane. The primary button stays `--action`; quiet and disabled buttons stay transparent.
+- **Theme:** light and dark follow macOS through `prefers-color-scheme`, with no script, no in-app switch, no transparent window and no vibrancy. The glass sits on Lokkit's own field.
+- **Screens with no board:** the [SetupCommandDialog](components/SetupCommandDialog.md), [McpServersDialog](components/McpServersDialog.md), [DefaultsDialog](components/DefaultsDialog.md) and [OpenProject](components/OpenProject.md) are derived: the dialogs take the WorkerModal's modal pane over `--scrim`, their fields the Composer's strong field, their buttons the Button; OpenProject is a glass pane on the field. No token or component exists for them alone.
+- **Verification viewports** (a desktop app): 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency. M10d's visual check against the boards is the live check (§24 of the [live-session checklist](../checklists/live-sessions.md)).
+
+### Signal, retired (M10d)
+
+Signal (M5–M10c) was cool slate neutrals with a tinted header band per mode, 28 px rows, `--radius-1`/`--radius-2` and four text sizes (`--text-xs` to `--text-lg`). Its `--color-*` tokens, `--text-*`, `--radius-1`, `--radius-2`, `--font-ui` and the primitives only they used are retired: no rule uses them after M10d, and its cleanup task removes them from `tokens.css`.
 
 ## Chat: Worklog
 
-The centre column's chat view, from M7 (2026-12-14). It replaces the terminal and sits inside Signal: the mode colours and tints, chips, `--font-ui` and `--font-mono`, the three columns and the header band are pinned by Signal and don't vary.
+The centre column's chat view, from M7 (2026-12-14), kept in Clear Glass. It replaces the terminal.
 
-- **Concept:** a log of work, not a messenger. Dense, flat, full-width rows separated by hairlines, read top to bottom like a worklog; no bubbles, no avatars, no alignment by speaker.
+- **Concept:** a log of work, not a messenger. Dense, flat, full-width rows separated by `--glass-stroke` hairlines, read top to bottom like a worklog; no bubbles, no avatars, no alignment by speaker.
 - **Speakers:**
-  - The user's messages carry a 2 px left rule in the active mode's colour, plain text with its line breaks kept.
-  - The agent's text is Markdown rendered as React elements in `--font-ui` `--text-sm`, prose capped at 88ch and left-aligned. Links and images show as plain text.
-  - Lokkit's own notices are muted lines; an error notice is `--color-danger-text` with `role="alert"`.
-- **Tool calls:** one compact `--size-row` line each, in `--font-mono`: the tool's name, a one-line summary that ends in an ellipsis, then its state in words ("running", "ok" or "failed"). The line is a button that expands to the output or diff, shown as a `pre` on `--color-code-bg` that scrolls sideways.
-- **Questions:** an agent's question is a card row in the transcript ([Chat](components/Chat.md#questioncard)), with native radios or checkboxes.
-- **Composer:** docked at the bottom of the centre column above a hairline; the field grows to `--size-composer-max`, then scrolls. Enter sends; Shift+Enter adds a line.
+  - The user's messages carry a 2 px `--control-stroke` rule on the left, plain text with its line breaks kept.
+  - The agent's text is Markdown rendered as React elements in `--type-body`, prose capped at 88ch and left-aligned. Links and images show as plain text.
+  - Lokkit's own notices are `--ink-muted` lines; an error notice is `--danger` with `role="alert"`.
+- **Tool calls:** one compact line each, at least `--size-control` high, in SF Mono 12/16 `--ink-muted` on `--code-ground` with `--radius-sm`: the tool's name, a one-line summary that ends in an ellipsis, then its state in words ("running", "ok" or "failed"). The line is a button that expands to the output or diff, shown as a `pre` on `--code-ground` that scrolls sideways.
+- **Cards:** an agent's question, a proposal, a commit offer and a worker row are inset panes in the transcript ([Chat](components/Chat.md)), with native radios or checkboxes in questions.
+- **Composer:** a strong glass pane docked at the bottom of the centre column, `--radius-xl`; the field grows to `--size-composer-max`, then scrolls. Enter sends; Shift+Enter adds a line. The agent picker sits at its lower left and Send, the primary button, at its lower right.
 - **Motion:** none. The transcript follows new rows only while it's already at the bottom.
-- **Components:** [Chat](components/Chat.md) (Transcript, Composer, QuestionCard), mounted in [SessionPanel](components/SessionPanel.md#m7-chat-view).
+- **Components:** [Chat](components/Chat.md) (Transcript, Composer, QuestionCard, WorkRow, CommitOfferCard), mounted in [SessionPanel](components/SessionPanel.md#m7-chat-view).
 
 ## Token rules
 
-- Two layers: `/* @primitive */` holds raw values, named by hue and step (`--slate-600`, `--blue-300`); `/* @semantic */` maps them to roles. Components use semantic tokens, plus the spacing, size, type and motion primitives.
-- Light values sit in `:root`. Dark values override them in `@media (prefers-color-scheme: dark)`, so the app follows the OS with no script.
+- Two layers: `/* @primitive */` holds raw values, named by hue and step, with an alpha suffix for translucent ones (`--slate-600`, `--white-a06`); `/* @semantic */` maps them to roles. Components use semantic tokens, plus the spacing, radius, size, type and motion primitives.
+- Light values sit in `:root`. Dark values override them in `@media (prefers-color-scheme: dark)`, so the app follows the OS with no script. Clear Glass's own `tokens.css` switches on `[data-theme]` with dark first; Lokkit translates it rather than copying it.
 - No colour value appears outside `tokens.css`.
-- `--color-control-border` is for input, checkbox and button borders; `--color-border` is for hairlines between areas.
-- `--color-mode-<mode>-tint` is the background for that mode's chip and header band.
-- `--color-scrim` dims the window behind a modal dialog (`.dialog::backdrop`).
-- `--color-code-bg` is the background of code blocks and expanded tool output in the chat view (M7).
-- `--size-composer-max` is the tallest the Composer's field grows before it scrolls (M7).
-- The terminal's `--color-terminal-*` tokens and the primitives only they used went with the terminal in M7 (2026-12-14).
+- The semantic roles are Clear Glass's names:
+  - The field: `--ambient-base`, `--ambient-pool-cool`, `--ambient-pool-glow`.
+  - Glass: `--glass-fill`, `--glass-fill-strong`, `--glass-fill-modal`, `--glass-sheen`, `--glass-edge`, `--glass-stroke`; `--scrim` dims the window behind the WorkerModal and the dialogs (`::backdrop`).
+  - Solid grounds: `--surface-solid` and `--surface-solid-raised`, for Reduce transparency only; `--code-ground` for code, tool lines and diffs.
+  - Text and controls: `--ink`, `--ink-muted`, `--control-stroke` (field borders and the user's rule; `--glass-stroke` is for hairlines between areas), `--focus`, `--action`, `--on-action`.
+  - Roles: `--planner`, `--planner-tint`, `--build`, `--build-tint`, `--attention`, `--attention-tint`, `--danger`.
+  - Shadows: `--shadow-glass`, `--shadow-modal`.
+- `--blur-glass` stays 0. `--size-composer-max` is the tallest the Composer's field grows before it scrolls (M7).
+- Signal's names (`--color-*`, `--text-xs` to `--text-lg`, `--radius-1`, `--radius-2`, `--font-ui`) are retired by M10d.
+
+### Legibility rules for clear glass
+
+1. Glass with text on it sits over the field, or over content dimmed by `--scrim`, never over readable text. A pane that has to sit over content is a float pane: it carries the field's colour with it.
+2. One fill deep. Text sits on at most a column plus one `--glass-fill-strong`. Each extra fill lightens the ground: in dark, a third layer drops muted text under 3:1.
+3. Content that scrolls under a glass bar fades out before it reaches the bar's text.
+4. Content that shows through a pane you read on stays under 1.3:1 against that pane's ground, a primary button behind the modal included. The `--scrim` and `--glass-fill-modal` values are set for that.
+5. Under Reduce transparency, columns, buttons and fields become `--surface-solid`, and what you act on becomes `--surface-solid-raised`. Every text token holds 4.5:1 on `--surface-solid` and 6.4:1 on `--surface-solid-raised`.
 
 ## Contrast
 
-WCAG 2.2 AA: 4.5:1 for text and the mode colours; 3:1 for the focus ring and control borders. `tokens.test.ts` computes every pair below from the base tokens with the WCAG relative-luminance formula and fails if one drops under its minimum; this table is copied from its output (2026-12-12; the `--color-code-bg` rows added and the terminal's rows removed 2026-12-14; the Code mode rows added 2026-12-15; the Home mode rows added 2026-12-16; the Discuss, Code and Home rows removed with their tokens in M10b, 2026-12-20).
+WCAG 2.2 AA: 4.5:1 for text and the role colours; 3:1 for the focus ring and control strokes. Glass is translucent, so a pair's ground is what the eye sees: `tokens.test.ts` composites each fill over the field (`--ambient-base` and each pool, keeping the worst) and measures every pair on these grounds, in both themes, with the WCAG relative-luminance formula:
 
-| Pair | Light | Dark |
-|---|---|---|
-| `--color-text` on `--color-bg` | 16.25 | 16.44 |
-| `--color-text` on `--color-surface` | 17.75 | 15.07 |
-| `--color-text` on `--color-mode-plan-tint` | 15.01 | 13.71 |
-| `--color-text` on `--color-mode-build-tint` | 15.54 | 12.65 |
-| `--color-text-muted` on `--color-bg` | 5.68 | 7.56 |
-| `--color-text-muted` on `--color-surface` | 6.20 | 6.94 |
-| `--color-text-muted` on `--color-mode-plan-tint` | 5.25 | 6.31 |
-| `--color-text-muted` on `--color-mode-build-tint` | 5.43 | 5.82 |
-| `--color-mode-plan` on `--color-bg` | 5.85 | 7.65 |
-| `--color-mode-plan` on `--color-surface` | 6.39 | 7.02 |
-| `--color-mode-plan` on `--color-mode-plan-tint` | 5.41 | 6.38 |
-| `--color-mode-build` on `--color-bg` | 5.64 | 9.56 |
-| `--color-mode-build` on `--color-surface` | 6.16 | 8.77 |
-| `--color-mode-build` on `--color-mode-build-tint` | 5.39 | 7.36 |
-| `--color-danger-text` on `--color-bg` | 5.33 | 7.28 |
-| `--color-danger-text` on `--color-surface` | 5.83 | 6.67 |
-| `--color-warning-text` on `--color-warning-bg` | 7.08 | 9.55 |
-| `--color-text` on `--color-code-bg` | 15.79 | 15.07 |
-| `--color-text-muted` on `--color-code-bg` | 5.52 | 6.94 |
-| `--color-danger-text` on `--color-code-bg` | 5.18 | 6.67 |
-| `--color-focus` on `--color-bg` (3:1) | 5.33 | 7.55 |
-| `--color-focus` on `--color-surface` (3:1) | 5.82 | 6.92 |
-| `--color-control-border` on `--color-bg` (3:1) | 3.37 | 3.90 |
-| `--color-control-border` on `--color-surface` (3:1) | 3.69 | 3.58 |
+- a column over the field;
+- a column plus `--glass-fill-strong` (the selected row, the composer, a field);
+- a button;
+- the modal over a primary button under `--scrim`;
+- the bubble (`--glass-fill-modal` over `--ambient-base`);
+- `--surface-solid` and `--surface-solid-raised` (Reduce transparency).
 
-Every pair passes.
+It also checks legibility rule 4 (show-through under 1.3:1) and rule 5's floors. The table comes from the test's output and is filled in when the tokens land (M10d task 3).
 
 ## Components
 
 - [OpenProject](components/OpenProject.md): the empty window, before a project is open.
-- [ThreadList](components/ThreadList.md): the project's threads, live and past, in the left column (M3).
-- [SessionPanel](components/SessionPanel.md): one session's header, version warning and chat view (a terminal until M7), and PastThreadPanel for a thread that isn't running (M3).
-- [Chat](components/Chat.md): the chat view's Transcript, Composer and QuestionCard (M7); since M9b also each conversation's WorkRow and ApproveBuildCard.
-- [PlansPane](components/PlansPane.md): saved plans, their tasks and lineage, and discussion notes, in the right column (M3).
-- [BuildReview](components/BuildReview.md): a Build's commits, task by task, with Merge and Request changes, in the centre column (M4a).
-- [SetupCommandDialog](components/SetupCommandDialog.md): the project's setup command, run in each new Build worktree (M4a; scratch worktrees, named in M5, went in M7).
+- [ThreadList](components/ThreadList.md): the project's conversations in the left column (M3; conversations only since M10b).
+- [SessionPanel](components/SessionPanel.md): a conversation's header, version warning and chat view, and PastThreadPanel for one that isn't running (M3).
+- [Chat](components/Chat.md): the chat view's Transcript, Composer and QuestionCard (M7); each conversation's WorkRow and ApproveBuildCard (M9b); the CommitOfferCard (M10c).
+- [PlansPane](components/PlansPane.md): saved plans, their tasks and lineage, and discussion notes: the right column, a read-only library since M10b.
+- [BuildReview](components/BuildReview.md): a Build's commits, task by task, with Merge and Request changes: the WorkerModal's Review tab since M10b.
+- [SetupCommandDialog](components/SetupCommandDialog.md): the project's setup command, run in each new Build worktree (M4a).
 - [McpServersDialog](components/McpServersDialog.md): the project's MCP server allowlist (M5).
 - [DefaultsDialog](components/DefaultsDialog.md): the project's default agent, model and effort for conversations and for planners (M9a).
 - [WorkerModal](components/WorkerModal.md): a planner or Build opened over the window, with its tabs, header actions and the "others need you" bubble (M10b).
 
 ## Accessibility (non-negotiable)
 
-- AA contrast in both themes (table above, enforced by `tokens.test.ts`) and a visible 2 px `:focus-visible` ring in `--color-focus` with a 2 px offset.
-- Every pointer target is at least 24×24 px (WCAG 2.2 SC 2.5.8). The impeccable playbook's 44 px touch-target gate doesn't apply: Lokkit is a pointer-and-keyboard macOS app with a 900×600 minimum window (constraint recorded 2026-12-12).
-- Every action is reachable from the macOS menu with accelerators: F6 focuses the threads list and ⇧F6 the plans pane (M3), from anywhere, the Composer included. File → Defaults… opens the DefaultsDialog (M9a); File → New Session (⌘T) focuses the bare composer. Session switches agents only, not modes. M10b: View → Show or Hide Plans and Notes (⌥⌘2); ⇧F6 shows a hidden Plans and notes, then focuses it; while the WorkerModal is open, F6 and ⇧F6 do nothing (focus stays in the modal until Esc or Close).
-- Agent-written text (plan bodies, titles, notes, diff lines, errors, and from M7 chat messages, tool output and questions) is shown only as text: no raw HTML and no links ([invariant 10](../engineering/invariants.md)). Chat Markdown becomes React elements, with links and images as plain text.
-- Mode, limits and Build state are shown in words, never by colour alone. Every thread row shows its mode word, titled rows included (M5). M10b: a worker's kind is a word chip ("Planner", "Build"), and "needs you" is always in words.
-- The conversation is native text: a screen reader reads it with no special mode (M7; xterm.js's screen reader mode is gone).
-- Motion respects `prefers-reduced-motion`.
+- AA contrast on every real ground in both themes and under Reduce transparency (Contrast, enforced by `tokens.test.ts`), and a visible 2 px `:focus-visible` ring in `--focus` with a 2 px offset, on glass too.
+- Every pointer target is at least 24×24 px (WCAG 2.2 SC 2.5.8), text links such as "Open its Build" included. The impeccable playbook's 44 px touch-target gate doesn't apply: Lokkit is a pointer-and-keyboard macOS app with a 900×600 minimum window (constraint recorded 2026-12-12).
+- Every action is reachable from the macOS menu with accelerators: F6 focuses the conversations list and ⇧F6 Plans and notes (M3), from anywhere, the Composer included. File → Defaults… opens the DefaultsDialog (M9a); File → New Session (⌘T) focuses the bare composer. View → Show or Hide Plans and Notes (⌥⌘2); ⇧F6 shows a hidden Plans and notes, then focuses it; while the WorkerModal is open, F6 and ⇧F6 do nothing (focus stays in the modal until Esc or Close).
+- Agent-written text (plan bodies, titles, notes, diff lines, errors, chat messages, tool output and questions) is shown only as text: no raw HTML and no links ([invariant 10](../engineering/invariants.md)). Chat Markdown becomes React elements, with links and images as plain text.
+- Limits, Build state, a worker's kind ("Planner", "Build") and "needs you" are shown in words, never by colour alone.
+- The conversation is native text: a screen reader reads it with no special mode (M7).
+- Motion respects `prefers-reduced-motion`; transparency respects `prefers-reduced-transparency`.
+- Lokkit uses no emoji and no icons. The only glyph is the text arrow "↓" in the needs-you marker; pickers are native selects with the system's own arrow.
