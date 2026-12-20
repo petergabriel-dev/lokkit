@@ -227,9 +227,7 @@ body {
 }
 
 .start-conversation .chat-composer {
-	padding: 0;
-	background: none;
-	border-top: 0;
+	margin: 0;
 }
 
 .start-conversation-help {
@@ -937,27 +935,15 @@ body {
 
 /* --- SessionPanel --- */
 
-/* M10b: a conversation has no colour: its header band is the surface and its mode chip muted. */
+/* M10b: a conversation has no colour. M10d: nor does a worker's panel: its kind is a quiet chip. */
 .panel {
-	--mode-color: var(--color-text-muted);
-	--mode-tint: var(--color-surface);
 	display: flex;
 	flex: 1;
 	flex-direction: column;
 	min-height: 0;
 }
 
-.panel[data-mode="plan"] {
-	--mode-color: var(--color-mode-plan);
-	--mode-tint: var(--color-mode-plan-tint);
-}
-
-.panel[data-mode="build"] {
-	--mode-color: var(--color-mode-build);
-	--mode-tint: var(--color-mode-build-tint);
-}
-
-/* A band in the mode's tint. Two groups: what runs (shrinks, with an ellipsis), then its state and buttons,
+/* M10d: no fill, a hairline under it. Two groups: what runs (shrinks, with an ellipsis), then its state and buttons,
    which never shrink and wrap to a second line when the centre is narrow (MF11). */
 .panel-header {
 	box-sizing: border-box;
@@ -967,10 +953,11 @@ body {
 	align-items: center;
 	gap: var(--space-1) var(--space-2);
 	min-height: var(--size-header);
-	padding: var(--space-1) var(--space-3);
-	background: var(--mode-tint);
-	border-bottom: 1px solid var(--color-border);
-	transition: background-color var(--duration-fade) var(--ease-out);
+	padding: var(--space-2) var(--space-4);
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink-muted);
+	border-bottom: 1px solid var(--glass-stroke);
 }
 
 /* Its narrowest is the CLI and mode in full: only the limits shorten, and the state and buttons wrap to a
@@ -978,6 +965,7 @@ body {
 .panel-header > .panel-what {
 	display: flex;
 	flex: 1 1 0;
+	align-items: baseline;
 	min-width: auto;
 	overflow: visible;
 	white-space: nowrap;
@@ -985,6 +973,12 @@ body {
 
 .panel-who {
 	flex: none;
+}
+
+/* M10d: the conversation's name leads, as a column title; the agent, version and limits are caption. */
+.panel-name {
+	font: var(--type-title);
+	color: var(--ink);
 }
 
 /* A width of 0 keeps the limits out of the identity's narrowest width; they grow into what's left. */
@@ -1028,27 +1022,14 @@ body {
 	white-space: pre;
 }
 
-/* The mode, always in words: a chip, in rows and in the header (Signal). */
-.mode-word {
-	padding: 0 var(--space-1);
-	font-size: var(--text-xs);
-	font-weight: 600;
-	color: var(--mode-color);
-	background: var(--mode-tint);
-	border-radius: var(--radius-2);
-}
-
-.panel-status {
-	color: var(--color-text-muted);
-}
-
-/* M10a: a conversation's checkout chip, after the limits, in the warning colours; never cut. */
+/* The mode, always in words. M10d: a quiet Badge; M10a's checkout chip too, after the limits, never cut. */
+.mode-word,
 .panel-checkout {
-	padding: 0 var(--space-1);
-	font-size: var(--text-sm);
-	color: var(--color-warning-text);
-	background: var(--color-warning-bg);
-	border-radius: var(--radius-1);
+	padding: calc(var(--space-1) / 2) var(--space-2);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+	background: var(--glass-fill);
+	border-radius: var(--radius-pill);
 }
 
 /* M8b: SessionPicker, the model and effort selects. Native selects at the small controls' height,
@@ -1060,51 +1041,55 @@ body {
 }
 
 .picker-label {
-	font-size: var(--text-xs);
-	color: var(--color-text-muted);
+	font: var(--type-caption);
+	color: var(--ink-muted);
 }
 
+/* M10d: the Composer's picker: clear, a hairline, raised to glass when hovered. The open menu stays native. */
 .picker-select {
 	box-sizing: border-box;
 	max-width: 16ch;
-	height: var(--space-6);
+	height: var(--size-button);
 	padding: 0 var(--space-2);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font: inherit;
-	font-family: var(--font-ui);
-	color: var(--color-text);
-	background: var(--color-surface);
-	border: 1px solid var(--color-control-border);
-	border-radius: var(--radius-1);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+	background: transparent;
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-md);
 }
 
 .picker-select:hover:not(:disabled) {
-	background: var(--color-bg);
+	color: var(--ink);
+	background: var(--glass-fill);
 }
 
 .picker-select:focus-visible {
-	outline: 2px solid var(--color-focus);
+	outline: 2px solid var(--focus);
 	outline-offset: 2px;
 }
 
 .picker-select:disabled {
-	color: var(--color-text-muted);
+	color: var(--ink-muted);
 }
 
 /* A Build's model and effort, chosen at approval: text, as the progress. */
 .panel-choice {
 	flex: none;
 	white-space: pre;
-	color: var(--color-text-muted);
 }
 
+/* M10d: what needs the user, as the attention Alert. */
 .panel-warning {
 	flex: none;
+	margin: var(--space-2) var(--space-3) 0;
 	padding: var(--space-2) var(--space-3);
-	background: var(--color-warning-bg);
-	color: var(--color-warning-text);
+	color: var(--attention);
+	background: var(--attention-tint);
+	border: 1px solid var(--attention);
+	border-radius: var(--radius-md);
 }
 
 /* A plan change's line, where "Needs you" goes: its text and buttons wrap at any width. */
@@ -1132,24 +1117,28 @@ body {
 	margin: 0;
 }
 
-@media (prefers-reduced-motion: reduce) {
-	.panel-header {
-		transition: none;
-	}
-}
-
 /* A long path breaks after a "/" (PathText's <wbr />), not mid-word. */
 .panel-error {
 	margin: 0;
-	padding: var(--space-3);
-	color: var(--color-danger-text);
+	padding: var(--space-3) var(--space-4);
+	color: var(--danger);
 	overflow-wrap: break-word;
 }
 
-/* The signed-out error state (M7 task 12): Sign in…, or the Terminal command and Check again, then the login's lines. */
+/* The signed-out error state (M7 task 12): Sign in…, or the Terminal command and Check again, then the login's lines.
+   M10d: an Alert that waits on the user, in --attention. */
 .panel-signin {
-	padding: 0 var(--space-3) var(--space-3);
+	margin: var(--space-3);
+	padding: var(--space-3) var(--space-4);
 	overflow-y: auto;
+	background: var(--attention-tint);
+	border: 1px solid var(--attention);
+	border-radius: var(--radius-md);
+}
+
+.panel-signin-title {
+	font: var(--type-body-strong);
+	color: var(--attention);
 }
 
 .panel-signin > p {
@@ -1195,9 +1184,9 @@ body {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--space-2);
-	padding: var(--space-2) var(--space-3);
-	background: var(--color-surface);
-	border-top: 1px solid var(--color-border);
+	padding: var(--space-3) var(--space-4);
+	color: var(--ink-muted);
+	border-top: 1px solid var(--glass-stroke);
 }
 
 .past-bar p {
@@ -1205,8 +1194,8 @@ body {
 }
 
 .past-title {
-	font-size: var(--text-md);
-	font-weight: 600;
+	font: var(--type-title);
+	color: var(--ink);
 }
 
 .past-actions {
@@ -1564,7 +1553,6 @@ body {
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
-	background: var(--color-bg);
 }
 
 /* M10b: a work row's wrapper draws no box; the "needs you ↓" marker finds the row by it. */
@@ -1572,30 +1560,30 @@ body {
 	display: contents;
 }
 
-/* M10b: "needs you ↓", at the transcript's bottom edge, centred above the composer, while the view is scrolled up. */
+/* M10b: "needs you ↓", at the transcript's bottom edge, centred above the composer, while the view is scrolled up.
+   M10d: a float pill over the transcript: it carries the field with it, so no row reads through behind its words. */
 .work-marker {
 	position: sticky;
 	bottom: var(--space-2);
 	display: block;
-	min-height: var(--space-6);
+	min-height: var(--size-control);
 	margin: 0 auto;
-	padding: 0 var(--space-2);
-	font: inherit;
-	font-size: var(--text-xs);
-	font-weight: 600;
-	color: var(--color-warning-text);
-	background: var(--color-warning-bg);
-	border: 1px solid var(--color-warning-text);
-	border-radius: var(--radius-2);
+	padding: 0 var(--space-3);
+	font: var(--type-caption);
+	color: var(--attention);
+	background: linear-gradient(var(--attention-tint), var(--attention-tint)), linear-gradient(var(--glass-fill-modal), var(--glass-fill-modal)), var(--ambient-base);
+	border: 1px solid var(--attention);
+	border-radius: var(--radius-pill);
+	box-shadow: var(--shadow-modal);
 }
 
 .work-marker:focus-visible {
-	outline: 2px solid var(--color-focus);
+	outline: 2px solid var(--focus);
 	outline-offset: 2px;
 }
 
 .chat-transcript:focus-visible {
-	outline: 2px solid var(--color-focus);
+	outline: 2px solid var(--focus);
 	outline-offset: -2px;
 }
 
@@ -1605,27 +1593,20 @@ body {
 }
 
 .chat-muted {
-	color: var(--color-text-muted);
+	color: var(--ink-muted);
 }
 
-/* Each turn starts at the user's message: a line above it, and the mode's rule beside it. */
+/* Each turn starts at the user's message: a hairline above it, and a --control-stroke rule beside it. M10d: the
+   same rule in a worker's chat; its kind shows in the modal's header. */
 .chat-user {
 	white-space: pre-wrap;
 	overflow-wrap: break-word;
 	max-width: 88ch;
-	border-left: 2px solid var(--color-border);
+	border-left: 2px solid var(--control-stroke);
 }
 
 .chat-row ~ .chat-user {
-	box-shadow: 0 -1px 0 var(--color-border);
-}
-
-.chat-mode-plan .chat-user {
-	border-left-color: var(--color-mode-plan);
-}
-
-.chat-mode-build .chat-user {
-	border-left-color: var(--color-mode-build);
+	box-shadow: 0 -1px 0 var(--glass-stroke);
 }
 
 .chat-prose {
@@ -1642,10 +1623,9 @@ body {
 }
 
 .chat-prose code {
-	font-family: var(--font-mono);
-	font-size: var(--text-xs);
-	background: var(--color-code-bg);
-	border-radius: var(--radius-2);
+	font: var(--type-code-caption);
+	background: var(--code-ground);
+	border-radius: var(--radius-sm);
 	padding: 0 var(--space-1);
 }
 
@@ -1654,10 +1634,9 @@ body {
 	margin: 0;
 	padding: var(--space-2) var(--space-3);
 	overflow-x: auto;
-	font-family: var(--font-mono);
-	font-size: var(--text-xs);
-	background: var(--color-code-bg);
-	border-radius: var(--radius-2);
+	font: var(--type-code);
+	background: var(--code-ground);
+	border-radius: var(--radius-sm);
 }
 
 .chat-prose pre code {
@@ -1671,13 +1650,13 @@ body {
 
 .chat-prose th,
 .chat-prose td {
-	border: 1px solid var(--color-border);
+	border: 1px solid var(--glass-stroke);
 	padding: var(--space-1) var(--space-2);
 	text-align: left;
 }
 
 .chat-notice.error {
-	color: var(--color-danger-text);
+	color: var(--danger);
 }
 
 .chat-tool {
@@ -1688,32 +1667,34 @@ body {
 	margin: 0 0 var(--space-2);
 }
 
-/* One line: the name, the summary cut with an ellipsis, then the state in words. */
+/* One line: the name, the summary cut with an ellipsis, then the state in words. M10d: as wide as it needs, on the
+   code ground, never under the 24 px target. */
 .chat-tool-line {
 	display: flex;
 	align-items: center;
 	gap: var(--space-2);
-	width: 100%;
-	min-height: var(--size-button);
+	width: fit-content;
+	max-width: 100%;
+	min-height: var(--size-control);
 	padding: 0 var(--space-2);
-	font-family: var(--font-mono);
-	font-size: var(--text-xs);
-	color: var(--color-text);
+	font: var(--type-code-caption);
+	color: var(--ink-muted);
 	text-align: left;
-	background: none;
+	background: var(--code-ground);
 	border: 0;
-	border-radius: var(--radius-2);
+	border-radius: var(--radius-sm);
 	cursor: pointer;
+	transition: background-color var(--duration-fade) var(--ease-out);
 }
 
 .chat-tool-line:hover,
 .chat-tool-line:active {
-	background: var(--color-surface);
+	background: var(--glass-fill);
 }
 
 .chat-tool-line:focus-visible {
-	outline: 2px solid var(--color-focus);
-	outline-offset: -2px;
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
 }
 
 .chat-tool-name {
@@ -1727,25 +1708,32 @@ body {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	color: var(--color-text-muted);
 }
 
 .chat-tool-state {
 	flex: none;
-	color: var(--color-text-muted);
 }
 
 .chat-tool-failed .chat-tool-state {
-	color: var(--color-danger-text);
+	color: var(--danger);
 }
 
 /* --- Chat: Composer (Worklog, M7) --- */
 
+/* M10d: a strong glass pane docked at the column's foot; the focus ring goes round it as a whole. */
 .chat-composer {
 	flex: none;
-	padding: var(--space-2) var(--space-3);
-	background: var(--color-bg);
-	border-top: 1px solid var(--color-border);
+	margin: var(--space-3);
+	padding: var(--space-3);
+	background: var(--glass-fill-strong);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-glass);
+}
+
+.chat-composer:has(.chat-composer-input:focus-visible) {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
 }
 
 .chat-composer-row {
@@ -1761,27 +1749,24 @@ body {
 	max-height: var(--size-composer-max);
 	field-sizing: content;
 	resize: none;
-	padding: var(--space-2) var(--space-3);
-	font: inherit;
-	font-family: var(--font-ui);
-	font-size: var(--text-sm);
-	color: var(--color-text);
-	background: var(--color-surface);
-	border: 1px solid var(--color-control-border);
-	border-radius: var(--radius-2);
+	padding: var(--space-1);
+	font: var(--type-body);
+	color: var(--ink);
+	background: transparent;
+	border: 0;
 }
 
 .chat-composer-input::placeholder {
-	color: var(--color-text-muted);
+	color: var(--ink-muted);
 }
 
+/* The ring is the composer's (above). */
 .chat-composer-input:focus-visible {
-	outline: 2px solid var(--color-focus);
-	outline-offset: -2px;
+	outline: none;
 }
 
 .chat-composer-input:disabled {
-	color: var(--color-text-muted);
+	color: var(--ink-muted);
 }
 
 .chat-composer-buttons {
@@ -2352,6 +2337,15 @@ body {
 		background: var(--surface-solid);
 	}
 
+	.chat-composer,
+	.picker-select:hover:not(:disabled) {
+		background: var(--surface-solid-raised);
+	}
+
+	.work-marker {
+		background: linear-gradient(var(--attention-tint), var(--attention-tint)), var(--surface-solid-raised);
+	}
+
 	.thread-item[data-selected],
 	.thread-item:hover,
 	.thread-close:hover {
@@ -2363,7 +2357,8 @@ body {
 @media (prefers-reduced-motion: reduce) {
 	.button,
 	.thread-item,
-	.thread-close {
+	.thread-close,
+	.chat-tool-line {
 		transition: none;
 	}
 }

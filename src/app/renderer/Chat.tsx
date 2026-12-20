@@ -324,7 +324,7 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef, pl
 					Stop
 				</button>
 			)}
-			<button type="button" className="button button-small" disabled={!canSend} aria-busy={busy || undefined} onClick={send}>
+			<button type="button" className="button button-small button-primary" disabled={!canSend} aria-busy={busy || undefined} onClick={send}>
 				{busy ? "Starting…" : "Send"}
 			</button>
 		</div>

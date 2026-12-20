@@ -405,7 +405,7 @@ export function SessionPanel({
 				{/* Only the limits shrink; the CLI and mode never do, and the progress, state and buttons wrap to a second line when they don't fit (row 51, MF11). */}
 				<span className="panel-what">
 					{conversation ? (
-						<span className="panel-who">{title !== undefined && `${headerName(title)} · `}{label}{session.version ? ` ${session.version}` : ""}</span>
+						<span className="panel-who">{title !== undefined && <><span className="panel-name">{headerName(title)}</span>{" · "}</>}{label}{session.version ? ` ${session.version}` : ""}</span>
 					) : (
 						<span className="panel-who">{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span></span>
 					)}
@@ -523,7 +523,7 @@ export function PastThreadPanel({ thread, label: name, busy, error, onResume, lo
 	return (
 		<main className="panel" data-mode="home" aria-label={name}>
 			<div className="panel-header">
-				<span className="panel-what"><span className="panel-who">{name}</span></span>
+				<span className="panel-what"><span className="panel-who"><span className="panel-name">{name}</span></span></span>
 				<span className="panel-state">
 					<span className="panel-status" aria-live="polite"> · {busy ? "resuming…" : "ended"}</span>
 					{onTogglePlans && <PlansToggle shown={plansShown ?? false} onToggle={onTogglePlans} />}

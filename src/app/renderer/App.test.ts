@@ -258,9 +258,10 @@ test("M8b T6: App sends a choice with setModel, announces what the server answer
 
 test("M8b T6: SessionPicker's selects are the small controls' size, at most 16ch, with the focus ring and existing tokens only", () => {
 	const select = rule(".picker-select");
-	for (const line of ["max-width: 16ch;", "height: var(--space-6);", "border: 1px solid var(--color-control-border);", "text-overflow: ellipsis;"]) assert.ok(select.includes(line), line);
-	assert.match(rule(".picker-select:focus-visible"), /outline: 2px solid var\(--color-focus\);\s*outline-offset: 2px;/);
-	assert.match(rule(".picker-label"), /font-size: var\(--text-xs\);\s*color: var\(--color-text-muted\);/);
+	// M10d: the Composer's picker: clear, a hairline, --size-button high.
+	for (const line of ["max-width: 16ch;", "height: var(--size-button);", "border: 1px solid var(--glass-stroke);", "border-radius: var(--radius-md);", "text-overflow: ellipsis;"]) assert.ok(select.includes(line), line);
+	assert.match(rule(".picker-select:focus-visible"), /outline: 2px solid var\(--focus\);\s*outline-offset: 2px;/);
+	assert.match(rule(".picker-label"), /font: var\(--type-caption\);\s*color: var\(--ink-muted\);/);
 	assert.doesNotMatch(`${select}${rule(".picker")}${rule(".picker-label")}`, /#[0-9a-f]{3,6}\b/i, "no colour outside tokens.css");
 	assert.ok(!panel.includes("style="), "no style attribute");
 });
@@ -582,7 +583,7 @@ test("M10a T12: StartConversation: its title, field, picker on the project's def
 	assert.match(idle, /<option value="">Agent default<\/option><option value="gpt-6" selected="">GPT-6<\/option>/);
 	assert.match(idle, /<option value="">Model default<\/option><option value="low">low<\/option><option value="high" selected="">high<\/option>/);
 	// Empty field: Send disabled; the help line under the composer; no open work list.
-	assert.match(idle, /<button type="button" class="button button-small" disabled="">Send<\/button><\/div><\/div><\/div><p class="start-conversation-help">/);
+	assert.match(idle, /<button type="button" class="button button-small button-primary" disabled="">Send<\/button><\/div><\/div><\/div><p class="start-conversation-help">/);
 	assert.ok(idle.endsWith(`<p class="start-conversation-help">${START_HELP.replace(/'/g, "&#x27;")}</p></section>`));
 	assert.doesNotMatch(idle, /Open work|start-home/);
 	// Starting: field, picker and Send disabled, Send reads Starting…; refused: the reason under the composer, the draft kept.
@@ -593,7 +594,7 @@ test("M10a T12: StartConversation: its title, field, picker on the project's def
 	const refused = render(StartConversation, { ...props, draft: "fix the header", error: "The agent didn't start." });
 	assert.match(refused, />fix the header<\/textarea>/);
 	assert.match(refused, /<p id="[^"]+" class="chat-composer-line error" role="alert">The agent didn&#x27;t start\.<\/p><\/div><p class="start-conversation-help">/);
-	assert.match(refused, /<button type="button" class="button button-small">Send<\/button>/);
+	assert.match(refused, /<button type="button" class="button button-small button-primary">Send<\/button>/);
 	for (const selector of [".start-conversation", ".start-conversation-title", ".start-conversation-help", ".chat-composer-foot", ".chat-composer-picker"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
 	assert.match(rule(".start-conversation"), /max-width: 88ch;/);
 	assert.match(rule(".chat-composer-foot"), /flex-wrap: wrap;[\s\S]*justify-content: space-between;/);
@@ -652,8 +653,12 @@ test("M9a T9: a planner Home opened joins the list without focus; a past convers
 	assert.ok(app.includes("if (!current.current.sessions.some((s) => s.id === session.id)) addSession(session, false, true);"), "not selected; its first message loads from the log");
 	assert.doesNotMatch(app, /const fresh = current\.current\.sessions\.find/);
 	// M10b: a conversation has no colour: its panel and row are neutral, its turns ruled in the border colour.
-	assert.match(rule(".panel"), /--mode-color: var\(--color-text-muted\);\s*--mode-tint: var\(--color-surface\);/);
-	assert.match(rule(".chat-user"), /border-left: 2px solid var\(--color-border\);/);
+	// M10d: nor does a worker's panel: no mode colour anywhere in a panel; every user turn takes the --control-stroke rule.
+	assert.doesNotMatch(rule(".panel"), /--mode-/);
+	assert.match(rule(".chat-user"), /border-left: 2px solid var\(--control-stroke\);/);
+	assert.match(rule(".panel-header"), /border-bottom: 1px solid var\(--glass-stroke\);/);
+	assert.doesNotMatch(rule(".panel-header"), /background|transition/);
+	assert.match(rule(".panel-name"), /font: var\(--type-title\);/);
 	assert.doesNotMatch(read("./app.css") + read("./tokens.css"), /--color-mode-(discuss|code|home)/);
 });
 
@@ -866,7 +871,7 @@ test("M10a T14: a conversation's header shows its name, agent and limits, and th
 	const props = { session, label: "Importer", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSignIn: noop, onCheckSignIn: noop, onSwitchMenu: noop, onSetModel: noop, name: "Importer\u0007" };
 	const free = render(SessionPanel, props);
 	// "<name> · <agent> <version> · limits", no mode chip; the name as plain text.
-	assert.match(free, /<span class="panel-who">Importer  · Codex 0\.175\.0<\/span><span class="panel-limits"> · full access: claims the checkout before editing; you commit<\/span>/);
+	assert.match(free, /<span class="panel-who"><span class="panel-name">Importer <\/span> · Codex 0\.175\.0<\/span><span class="panel-limits"> · full access: claims the checkout before editing; you commit<\/span>/);
 	assert.doesNotMatch(free, /mode-word|panel-checkout|Switch…/);
 	// The header's selects moved to the composer: the only selects are the composer's picker.
 	assert.doesNotMatch(free.slice(0, free.indexOf("chat-transcript")), /<select/);
@@ -883,7 +888,9 @@ test("M10a T14: a conversation's header shows its name, agent and limits, and th
 	assert.doesNotMatch(planner, /panel-checkout|Write to this conversation/);
 	// The window passes each conversation its name and its checkout from the list's row.
 	assert.ok(app.includes('{...(row && session.mode === "home" ? { name: conversationName(row), ...(row.checkout ? { checkout: row.checkout } : {}) } : {})}'));
-	for (const selector of [".panel-checkout"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
+	// M10d: the checkout chip is a quiet Badge, as a worker's mode chip.
+	for (const selector of [".mode-word,\n.panel-checkout"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
+	assert.match(rule(".mode-word,\n.panel-checkout"), /color: var\(--ink-muted\);\s*background: var\(--glass-fill\);\s*border-radius: var\(--radius-pill\);/);
 });
 
 test("M10a T14: a conversation's composer carries the picker and its placeholder; an agent change sends the switch and a model change sets the model, only while idle", async () => {

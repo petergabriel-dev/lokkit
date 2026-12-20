@@ -140,7 +140,7 @@ test("the Composer's states render: default, working with Stop, closed, ended an
 	const base = { agent: "Claude Code", status: "idle" as const, onSend: noop, onStop: noop };
 	const idle = render(Composer, base);
 	assert.match(idle, /<textarea class="chat-composer-input" aria-label="Message to Claude Code" placeholder="Message Claude Code…" rows="1"><\/textarea>/);
-	assert.match(idle, /<button type="button" class="button button-small" disabled="">Send<\/button>/, "Send is disabled while blank");
+	assert.match(idle, /<button type="button" class="button button-small button-primary" disabled="">Send<\/button>/, "Send is disabled while blank");
 	assert.doesNotMatch(idle, />Stop</);
 	assert.doesNotMatch(idle, /role="alert"/);
 	const working = render(Composer, { ...base, status: "working" });
@@ -630,8 +630,9 @@ test("M10b T8: the transcript keeps the view put and shows \"needs you ↓\" whi
 	assert.match(rule(".chat-work"), /display: contents;/);
 	const marker = rule(".work-marker");
 	assert.match(marker, /position: sticky;/);
-	for (const token of ["--color-warning-bg", "--color-warning-text", "--radius-2", "--text-xs", "--space-6"]) assert.ok(marker.includes(`var(${token})`), token);
-	assert.match(rule(".work-marker:focus-visible"), /outline: 2px solid var\(--color-focus\);/);
+	// M10d: a float pill in --attention, at least the 24 px target.
+	for (const token of ["--attention", "--attention-tint", "--glass-fill-modal", "--ambient-base", "--radius-pill", "--type-caption", "--size-control"]) assert.ok(marker.includes(`var(${token})`), token);
+	assert.match(rule(".work-marker:focus-visible"), /outline: 2px solid var\(--focus\);/);
 	assert.doesNotMatch(marker, /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i);
 });
 
