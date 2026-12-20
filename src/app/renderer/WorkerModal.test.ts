@@ -66,11 +66,18 @@ test("M10b T9: one native modal: showModal, focus to the selected tab, back to t
 	assert.doesNotMatch(source, /mergeBuild|discardBuild|approveBuild|dangerouslySetInnerHTML|style=/);
 	const dialog = rule(".worker-modal");
 	assert.match(dialog, /inset: var\(--space-6\);/);
-	assert.match(dialog, /background: var\(--color-bg\);/);
-	assert.match(rule(".worker-tab[aria-selected=\"true\"]"), /box-shadow: inset 0 -2px 0 var\(--color-text\);/);
-	for (const token of ["--color-warning-bg", "--color-warning-text", "--space-6"]) assert.ok(rule(".worker-count").includes(`var(${token})`), token);
+	// M10d: modal glass, at most --size-modal wide and centred, fading in and lifting as it opens; still while
+	// reduced motion asks.
+	assert.match(dialog, /width: min\(100% - 2 \* var\(--space-6\), var\(--size-modal\)\);/);
+	assert.match(dialog, /background: linear-gradient\(135deg, var\(--glass-sheen\), transparent 45%\), var\(--glass-fill-modal\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-xl\);\s*box-shadow: var\(--shadow-modal\);/);
+	const css = readFileSync(new URL("./app.css", import.meta.url), "utf8");
+	assert.match(css, /@starting-style \{\s*\.worker-modal\[open\] \{\s*opacity: 0;\s*translate: 0 var\(--space-2\);/);
+	assert.match(rule(".worker-modal[open]"), /transition: opacity var\(--duration-modal\) var\(--ease-out\), translate var\(--duration-modal\) var\(--ease-out\);/);
+	assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[^}]*\.worker-modal\[open\],[^{]*\{\s*transition: none;/);
+	assert.match(rule(".worker-tab[aria-selected=\"true\"]"), /box-shadow: inset 0 -2px 0 var\(--ink\);/);
+	for (const token of ["--attention", "--attention-tint", "--radius-pill", "--size-control"]) assert.ok(rule(".worker-count").includes(`var(${token})`), token);
 	for (const selector of [".worker-modal", ".worker-header", ".worker-count", ".worker-bubble", ".worker-tab", ".worker-panel", ".worker-title"]) {
-		assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
+		assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb\(|hsl|animation/i, selector);
 	}
 });
 
@@ -150,7 +157,7 @@ test("M10b T10: Review in the modal: a section with the intro line, Merge only w
 	assert.match(html, /^<section class="review review-modal" data-mode="build" aria-label="Review: Plan"><p class="review-intro">Task by task, oldest first\. Merging takes the reviewed commits into main\.<\/p>/);
 	assert.deepEqual(buttons(html), ["Request changes", "Merge", "Refresh"]);
 	assert.doesNotMatch(html, /Back to conversation|panel-header/);
-	assert.match(html, /<button type="button" class="button button-small" aria-busy="false">Merge<\/button>/, "Merge enabled once the review allows it");
+	assert.match(html, /<button type="button" class="button button-small button-primary" aria-busy="false">Merge<\/button>/, "Merge enabled once the review allows it");
 	assert.match(render(BuildReview, { ...props, review: { ...(review as object), merge: { refused: "Not yet." } } as never }), /disabled="" aria-busy="false">Merge</);
 	for (const status of ["merged", "discarded"] as const) assert.deepEqual(buttons(render(BuildReview, { ...props, build: { ...view, status } })), [], status);
 	// M10a's merge wait still shows, with Cancel merge.

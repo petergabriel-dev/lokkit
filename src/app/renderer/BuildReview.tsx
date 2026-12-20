@@ -148,7 +148,7 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 							<button type="button" className="button button-small" disabled={!canRequest || waits} aria-busy={busy === "changes"} onClick={() => onRequestChanges(note.trim())}>
 								{busy === "changes" ? "Sending…" : "Request changes"}
 							</button>
-							<button type="button" className="button button-small" disabled={!canMerge || waits} aria-busy={busy === "merge" && !waits} onClick={() => {
+							<button type="button" className="button button-small button-primary" disabled={!canMerge || waits} aria-busy={busy === "merge" && !waits} onClick={() => {
 								fromMerge.current = true;
 								if (review) onMerge(review.head);
 							}}>

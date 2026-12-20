@@ -133,7 +133,7 @@ export function WorkerModal({ open, kind, state, conversation, title, tab, other
 							)}
 						</span>
 					)}
-					<button type="button" className="button button-small" onClick={onClose}>Close</button>
+					<button type="button" className="button button-small button-quiet" onClick={onClose}>Close</button>
 				</div>
 			</header>
 			{error && <p className="error worker-error" role="alert">{error}</p>}
@@ -200,7 +200,7 @@ export function BuildActions({ build, busy, onStop, onResume, onDiscard }: { bui
 	const running = build.live === true;
 	const off = busy !== undefined;
 	const action = (id: "stop" | "resume" | "discard", label: string, busyLabel: string, run: () => void) => (
-		<button type="button" className="button button-small" disabled={off} aria-busy={busy === id || undefined} onClick={run}>{busy === id ? busyLabel : label}</button>
+		<button type="button" className={id === "discard" ? "button button-small button-danger" : "button button-small"} disabled={off} aria-busy={busy === id || undefined} onClick={run}>{busy === id ? busyLabel : label}</button>
 	);
 	return (
 		<>

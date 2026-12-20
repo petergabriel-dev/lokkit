@@ -938,7 +938,7 @@ test("M10a T15: a waiting merge shows its title, who is editing and Cancel merge
 	assert.deepEqual(checkoutWait({ holder: { lokkit: "merge" }, waiting: [], merges: [build.id] }, { build: build.id })?.line, "Lokkit is merging another Build. This merge starts when it ends; nothing has changed yet.");
 	const html = render(BuildReview, { build, title: "Plan", review, loading: false, busy: "merge", waiting, onRefresh: noop, onMerge: noop, onRequestChanges: noop, onCancelMerge: noop });
 	assert.match(html, /<div class="checkout-wait" role="status"><p class="checkout-wait-title">Merge waits for the checkout<\/p><p class="checkout-wait-line">Header work is editing\. This merge starts when the checkout is free; nothing has changed yet\.<\/p><button type="button" class="button button-small">Cancel merge<\/button><\/div><div class="review-buttons">/);
-	assert.match(html, /<button type="button" class="button button-small" disabled="" aria-busy="false">Request changes<\/button><button type="button" class="button button-small" disabled="" aria-busy="false">Merge<\/button>/);
+	assert.match(html, /<button type="button" class="button button-small" disabled="" aria-busy="false">Request changes<\/button><button type="button" class="button button-small button-primary" disabled="" aria-busy="false">Merge<\/button>/);
 	assert.doesNotMatch(html, /Merging…/);
 	// Cancel sends checkout:cancel-wait for this Build only; the window never decides the merge may run.
 	assert.ok(app.includes("waiting={checkoutWait(state.checkout, { build: build.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} offers={offerProps} />"));
