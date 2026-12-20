@@ -103,7 +103,7 @@ test("M10d T4: the field, glass columns and Button, never frosted, with Reduce t
 	assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i, "no colour literal in app.css");
 	// Every transition fades over the tokens, and reduced motion stops it.
 	for (const t of css.matchAll(/transition:\s*([^;]+);/g)) assert.match(t[1]!, /^(none|[a-z-]+ var\(--duration-(fade|modal)\) var\(--ease-out\)(, [a-z-]+ var\(--duration-(fade|modal)\) var\(--ease-out\))*)$/, t[1]);
-	assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.button \{\s*transition: none;/);
+	assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.button[\s,][^}]*\{\s*transition: none;/);
 	// Reduce transparency: columns and buttons turn solid; what you act on is one step raised.
 	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
 	assert.ok(reduced.length > 0, "a Reduce transparency block");
@@ -522,11 +522,15 @@ test("M10b T6: a conversation's row: a count chip only above 0, read last as \"<
 	assert.equal((html.match(/thread-count"/g) ?? []).length, 2);
 	assert.doesNotMatch(html, /data-child/);
 	const chip = rule(".thread-count");
-	for (const token of ["--color-warning-bg", "--color-warning-text", "--text-xs", "--radius-2"]) assert.ok(chip.includes(`var(${token})`), token);
+	// M10d: the attention Badge, and the selected row is strong glass with its hairline and lit edge, no left rule.
+	for (const token of ["--attention", "--attention-tint", "--type-caption", "--radius-pill"]) assert.ok(chip.includes(`var(${token})`), token);
 	assert.match(chip, /white-space: nowrap;/);
-	assert.match(chip, /font-weight: 600;/);
-	assert.match(rule(".thread-item"), /border-left: 3px solid transparent;/);
-	for (const selector of [".thread-count", '.thread-item[data-mode="home"] .thread', ".thread-item"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
+	assert.match(rule(".thread-item[data-selected]"), /background: var\(--glass-fill-strong\);\s*border-color: var\(--glass-stroke\);\s*box-shadow: var\(--shadow-glass\);/);
+	assert.match(rule(".thread"), /min-height: var\(--size-row\);/);
+	assert.match(read("./tokens.css"), /--size-row: 44px;/);
+	assert.doesNotMatch(rule(".thread-item"), /border-left/);
+	assert.match(rule(".thread-item"), /transition: background-color var\(--duration-fade\) var\(--ease-out\);/);
+	for (const selector of [".thread-count", '.thread-item[data-mode="home"] .thread', ".thread-item"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|animation/i, selector);
 });
 
 test("M10a T13: a conversation that holds or waits for the checkout says so on its second line; + New conversation sits at the foot and the empty text names the first message", async () => {
@@ -560,7 +564,7 @@ test("M10a T13: a conversation that holds or waits for the checkout says so on i
 	assert.ok(list.includes('document.querySelector<HTMLElement>(".threads-new")'), "F6 lands on the button when the list is empty");
 	assert.ok(app.includes("onSelect={setActiveKey} onNew={newConversation}"));
 	for (const selector of [".threads-title", ".threads-foot", ".threads-new", ".thread-checkout"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
-	assert.match(rule(".threads-new"), /min-height: var\(--space-6\);/);
+	assert.match(rule(".threads-new"), /width: 100%;\s*min-height: var\(--size-button\);/);
 });
 type SessionStatusT = "starting" | "idle" | "working" | "waiting" | "switching" | "exited" | "error";
 
@@ -649,7 +653,6 @@ test("M9a T9: a planner Home opened joins the list without focus; a past convers
 	assert.doesNotMatch(app, /const fresh = current\.current\.sessions\.find/);
 	// M10b: a conversation has no colour: its panel and row are neutral, its turns ruled in the border colour.
 	assert.match(rule(".panel"), /--mode-color: var\(--color-text-muted\);\s*--mode-tint: var\(--color-surface\);/);
-	assert.match(rule(".thread-item"), /--mode-color: var\(--color-text-muted\);/);
 	assert.match(rule(".chat-user"), /border-left: 2px solid var\(--color-border\);/);
 	assert.doesNotMatch(read("./app.css") + read("./tokens.css"), /--color-mode-(discuss|code|home)/);
 });

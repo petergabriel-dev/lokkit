@@ -41,7 +41,7 @@ function OpenProject({ busy, error, onOpen }: OpenProjectProps) {
 			<h1>Open a project</h1>
 			<p className="muted">Lokkit runs Claude Code and Codex with full access, and tells them not to change the project when planning.</p>
 			<div>
-				<button type="button" className="button" disabled={busy} aria-busy={busy} aria-keyshortcuts="Meta+O" onClick={onOpen}>
+				<button type="button" className="button button-primary" disabled={busy} aria-busy={busy} aria-keyshortcuts="Meta+O" onClick={onOpen}>
 					Open Project… <span className="hint" aria-hidden="true">⌘O</span>
 				</button>
 			</div>

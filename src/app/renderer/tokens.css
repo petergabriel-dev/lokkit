@@ -101,7 +101,7 @@
 	--size-header: 32px;
 	--size-sidebar: 248px;
 	--size-pane: 340px;
-	--size-row: 28px;
+	--size-row: 44px;
 	--size-composer-max: 200px;
 
 	--font-ui: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
@@ -114,8 +114,8 @@
 	--duration-fade: 150ms;
 	--ease-out: cubic-bezier(0.2, 0, 0, 1);
 
-	/* Clear Glass (M10d). --size-sidebar (248) and --size-pane (340) switched with the columns (task 4); --size-row keeps
-	   Signal's 28 px until the conversation rows move to it (task 5, 44 px). */
+	/* Clear Glass (M10d). --size-sidebar (248), --size-pane (340) and --size-row (44, a conversation row) took Clear
+	   Glass's values above; the rows that were Signal's 28 px use --size-button. */
 	--space-8: 32px;
 	--radius-sm: 6px;
 	--radius-md: 10px;
