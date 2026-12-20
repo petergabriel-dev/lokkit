@@ -407,6 +407,26 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - A file the user edits by hand while a conversation holds the claim can be offered as that conversation's.
   - An offer is saved before its card is posted; if the post fails (the session ended in between), the offer stays kept and shows in the merge refusal, with no card in the transcript.
 
+#### M10d — Clear Glass
+
+- **State: built on branch `m10d-clear-glass`, not merged, unverified in the app.** 12 tasks of plan `m10d-clear-glass` (2026-12-21), built in Claude Code with Pi's Build lease; 12 commits after `main` at `3f24149`, this record included. `npm test` 685/685, typecheck and `lokkit docs check` clean. No app run by the agent and no visual check per task, by your decision: every look is unverified until §24.
+- **Built:**
+  - Clear Glass replaces Signal everywhere, in light, dark and Reduce transparency: the ambient field under three clear glass columns (248, flexible, 340 px) with gutters, never frosted (`--blur-glass` 0). Copy, labels, behaviour and layout logic are unchanged ([design README](design/README.md); the ten component specs' "M10d: Clear Glass" sections).
+  - The Conversations list as 44 px ConversationRows with the attention Badge; the conversation header with a hairline and its name as a title; the Worklog on glass, tool lines on the code ground, and the composer as a strong glass pane with Send as the primary Button.
+  - Transcript cards (worker rows, Reply, questions, proposals, the commit offer) as inset glass, with Planner and Build Badges; what needs you as the `--attention` Alert.
+  - The WorkerModal and the three dialogs as modal glass over `--scrim`, fading in and lifting 8 px over 200 ms as they open (nothing moves under reduced motion); the bubble and the Plans and notes overlay as float panes.
+  - Buttons: primary (Open Project…, Send, Approve Build, Commit, Merge), quiet (Close, row actions, Not now, Dismiss, the plans toggle) and danger (Discard).
+  - `tokens.css` holds only Clear Glass: Signal's 16 `--color-*` tokens, its type and radius scale and 30 primitives are deleted, and a test keeps them out. `tokens.test.ts` measures every pair composited over the field's worst ground, legibility rule 4 (show-through under 1.3:1) and rule 5's Reduce transparency floors, in both themes.
+  - A fix found on the way: since M10b `.dialog` overrode the WorkerModal's width and padding (it was drawn 520 px wide); the modal's rule is now `.dialog.worker-modal` ([traps](engineering/traps.md)).
+- **Live check:** §24 of the [live-session checklist][live], GL1–GL8, run with §21–§23. M10 is done once all four pass.
+- **Still open:**
+  - What M10c left.
+  - No board was compared with the app yet: GL7 does it, and each copy or behaviour difference it finds goes here.
+  - The pickers are native selects: closed they take the composer's picker look, but the arrow and the open menu are the system's, not the boards' chevron.
+  - The modal and dialogs fade in as they open and close at once: the specs name only the opening.
+  - Legibility rule 3 (content fades before a glass bar it scrolls under) has no case: nothing scrolls under a bar in the built layout. A later bar over scrolling content needs it.
+  - The list's "Holds the checkout" and "Waiting for the checkout" words follow the boards (`--ink-muted`), not the plan's `--attention`.
+
 ## Deferred to verify
 
 Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed; nothing to decide) or Dropped (no longer needed). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day. M3 settled rows 15, 16 and 34, and added rows 40–46, on 2026-12-10; its step names point into §9 of the live-session checklist. M3's findings added row 47 the same day. M4's discussion and the M4a plan (2026-12-10) split M4 into M4a and M4b, reworded rows 17, 20, 31, 35, 39 and 42, moved row 23 to M4a, dropped row 46 and added rows 48–50. M4a settled rows 17, 23, 31, 35, 39 and 48–50 on 2026-12-11, some in part, and added rows 51–56; its step names point into §10 of the live-session checklist. The M4b plan (2026-12-11) added rows 57–60, the launch questions it probes before building scratch worktrees, and moved row 56 from design to M4b. M4b settled rows 42, 47, 52 and 54–60, and row 51 in part, on 2026-12-12, and added rows 61–69 from its live check's findings; its step names point into §11 of the live-session checklist. On 2026-12-12 you moved row 61 and row 51's remainder to M5, assigned rows 62–64 and 66–69 to M5 and row 65 to M6. M5's plan A settled rows 18 and 19 the same day, from §12.1 and §12.1b of the live-session checklist, and fixed rows 43, 62, 63 and 67–69 in code. On 2026-12-12 row 21 was closed against row 56, which M4b verified, and M6 took rows 44 and 51's remainder (M5F1); M6's step names point into §13 of the live-session checklist.

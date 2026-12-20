@@ -861,3 +861,21 @@
 - **What goes wrong:** the fingerprint sees the checkout, not who wrote it. A file the user edits by hand while a conversation holds the claim is a candidate for that conversation's offer, if the agent lists it. A file edited before the claim and untouched during it is not.
 - **What to do:** don't edit the checkout by hand while a conversation holds the claim (its chip says so). Check the card's file list before Commit.
 - **Source:** `src/app/main/offers.ts` (`changedFiles`); `offers.test.ts` ("M10c T5: the snapshot is taken before claim_checkout answers; a file changed during the claim is a candidate, a file only dirty before is not, a file cleaned is not").
+
+### Glass contrast depends on what's behind it
+
+- **What goes wrong:** a Clear Glass fill is translucent, so its text's contrast is set by every layer under it: the field's pools, the column, a strong fill, the scrim. A pair that reads well on one ground can fail on another, and a third fill drops muted text under 3:1 in dark (legibility rule 2).
+- **What to do:** never judge it by eye or from the token's own value. Add the new layer to `grounds()` in `tokens.test.ts` and let the test take the worst ground. Keep text one fill deep; a pane over content is a float pane carrying `--ambient-base`.
+- **Source:** `src/app/renderer/tokens.test.ts` ("M10d T3: every Clear Glass pair meets WCAG 2.2 AA on its worst composited ground, light and dark"); `docs/design/README.md` (Contrast, Legibility rules).
+
+### Reduce transparency and reduced motion can't be emulated by the tests
+
+- **What goes wrong:** the tests read `app.css` as text and render static HTML. They check that the `prefers-reduced-transparency` and `prefers-reduced-motion` blocks exist and list selectors, but not that Chromium applies them, nor that a new glass rule was added to them. A rule left out stays translucent or keeps moving for a user who asked otherwise.
+- **What to do:** add each new glass or transitioning selector to the matching block at the end of `app.css` in the same change. Check them live: §24 GL2 and GL8 of the [live-session checklist](../checklists/live-sessions.md), with System Settings → Accessibility → Display.
+- **Source:** `src/app/renderer/app.css` (the M10d blocks at its end); `App.test.ts` ("M10d T4: the field, glass columns and Button, never frosted, with Reduce transparency and reduced motion").
+
+### The WorkerModal is a `.dialog` too, and must out-rank it
+
+- **What goes wrong:** the WorkerModal's `<dialog>` has the classes `dialog worker-modal`. `.dialog` comes later in `app.css` with the same specificity, so from M10b to M10c its width (520 px), padding and fill overrode the modal's own: the modal was drawn 520 px wide, not inset on every side. Found and fixed in M10d task 10.
+- **What to do:** the modal's layout rule is `.dialog.worker-modal`. Put what every dialog shares (modal glass, its motion) in `.dialog`, and only the modal's layout in `.dialog.worker-modal`.
+- **Source:** `src/app/renderer/app.css` (`.dialog`, `.dialog.worker-modal`), `WorkerModal.tsx`; `WorkerModal.test.ts` ("M10b T9: one native modal: …").

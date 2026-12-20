@@ -2841,3 +2841,33 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 | CM5 | Merge a ready Build while two offers are open. Commit one from the refusal. | The merge is refused and lists both offers. The card in that conversation reads "Committed" too. | |
 | CM6 | Commit the other offer and merge again. | A merge commit, "Merge Build: <title>", since main moved. | |
 | CM7 | Change a tracked file by hand, then merge. | Refused. No offer lists the file, and the refusal says to commit it with git. | |
+
+## 24. M10d: Clear Glass
+
+- **Purpose:** to check in the app what M10d's tests can't: that the window looks like the Clear Glass boards. The tests check tokens, composited contrast in both themes, and the CSS as text; they don't render Electron, the OS's Reduce transparency or reduced motion, or compare anything with the boards. Covered: the field and glass columns, light and dark, Reduce transparency, the WorkerModal and its bubble over the scrim, the four viewports, the focus ring on glass, every board, and the 24 px targets of the text links.
+- **When:** after M10d, with §21, §22 and §23, by your decision of 2026-12-19. Not run yet. No task of M10d was checked visually: you chose this check as the only one.
+- **Written:** 2026-12-21, M10d task 12. GL1–GL6 come from the [workflow redesign](../research/workflow-redesign/README.md); GL7 and GL8 were added by the M10d plan.
+- **Rules:** §14's, unchanged. Record no account, organisation, token or key in a Result. Record a failed row with its finding: the board, the theme, the viewport and what differs. A copy or behaviour difference from a board is a finding for the roadmap's "Still open", not a failure of M10d, which changed the look only.
+- **Viewports:** the design README's 900×600, 1200×800, 1280×800 and 1680×1050.
+- **Apps:** the dev build (`npm start` on `m10d-clear-glass`), run from Terminal.app.
+- **Before you start:** M10d changes no saved state: `state.json` stays version 6, and no backup beyond §23's is needed. Turn Reduce transparency and Reduce motion off in System Settings → Accessibility → Display.
+- **Fixture:** `~/.lokkit-spike/fixture`, as §23 left it, with at least two conversations, a planner with a question, a Build ready to review, an open commit offer and a cleared plan, so each board's state can be reached.
+- **Boards:** `docs/research/workflow-redesign/prototype/boards/`, each with its `Light-*` twin: Main, Start, StartSent, ClaimHolder, ClaimWait, WhatNow, Reply, Marker, PlanChange, BuildNeeds, CommitOffer, SharedFile, SignedOut, PlannerPlan, BuildReview, Bubble, Revision, Confirm, Cleared, MergeRefused, PaneHidden, MinCollapse and Reduced. The three dialogs and OpenProject have none: they should read as the WorkerModal and Composer do.
+
+### 24.1 Themes, Reduce transparency and the modal
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| GL1 | Switch macOS between light and dark. | Lokkit follows with no restart: clear panes on the field. | |
+| GL2 | Turn on Reduce transparency. | Surfaces turn solid, text stays readable, and the primary button stays distinct. | |
+| GL3 | Open the worker modal and its bubble. | The scrim dims the window, and nothing readable shows through. The modal fades in and lifts as it opens; with Reduce motion on, it appears without moving. | |
+| GL4 | Check the four viewports in both themes. | No clipped text; three columns at 1200 × 800; Plans and notes hidden at 900 × 600. | |
+| GL5 | Tab through a conversation and the modal. | The focus ring shows on every control, on glass. | |
+| GL6 | Run `npm test`. | `tokens.test.ts` passes in both themes. | |
+
+### 24.2 The boards
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| GL7 | For each board, bring the app to its state at 1280 × 800 and compare, in dark, then in light against its `Light-*` twin. Open Defaults, MCP servers and Build setup command too. | Each screen matches its board's look: the field, panes, cards, badges, buttons and type. The dialogs read as the WorkerModal. List each difference with its board and theme. | |
+| GL8 | Turn on Reduce transparency and compare with Reduced and Light-Reduced. Then measure "Open its Build" and a plan's "Open" in Plans and notes. | The window matches the Reduced boards: solid columns, what you act on raised, the primary button still `--action`. Each text link is at least 24 px high. | |
