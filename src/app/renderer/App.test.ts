@@ -135,7 +135,7 @@ test("the cap: Approve Build is disabled while capped, described by the reason, 
 	assert.ok(pane.includes("aria-describedby={capped ? `${ids}-cap` : undefined}"), "the reason is the button's description");
 	assert.ok(pane.includes("{capped && <p id={`${ids}-cap`} className=\"muted plan-cap\">{buildCap}</p>}"), "visible text, rendered only when capped");
 	assert.ok(pane.includes('const approvable = !readOnly && plan.status === "draft" && !revisionFor && onApprove !== undefined;'), "only where Approve Build shows, never in the library");
-	assert.match(rule(".plan-cap"), /font-size: var\(--text-sm\);/);
+	assert.match(rule(".plan-cap"), /margin: var\(--space-1\) 0 var\(--space-2\);/);
 });
 
 test("M7 task 12: the signed-out panel offers Sign in…, shows the login's lines as text, and falls back to Terminal and Check again", async () => {
@@ -1024,7 +1024,9 @@ test("M10b T12: plansVisible: shown at 1,200 px and wider with no choice, hidden
 	assert.ok(app.includes("data-plans={(plansOpen && !plansOverlay) || undefined}"));
 	assert.ok(app.includes('window.addEventListener("resize", resized);'));
 	assert.match(rule(".pane[data-overlay]"), /position: fixed;[\s\S]*width: var\(--size-pane\);/);
-	assert.doesNotMatch(rule(".pane[data-overlay]"), /--color-scrim|#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i);
+	assert.doesNotMatch(rule(".pane[data-overlay]"), /--scrim|#[0-9a-f]{3,6}\b|rgb\(|hsl|transition|animation/i);
+	// M10d: a float pane over the field, never see-through to the conversation.
+	assert.match(rule(".pane[data-overlay]"), /var\(--glass-fill-modal\)[\s\S]*var\(--ambient-base\);\s*box-shadow: var\(--shadow-modal\);/);
 });
 
 test("M10b T12: the library: Plans and notes; each plan reads <state> · <conversation> with Open its Build; no Approve, Clear, Restore or revision; all notes with their conversation; cleared plans apart", async () => {
@@ -1063,15 +1065,16 @@ test("M10b T12: the library: Plans and notes; each plan reads <state> · <conver
 test("M10b T12: the header toggle, the View menu's Show or Hide Plans and Notes (⌥⌘2), and ⇧F6 showing then focusing", async () => {
 	const { render } = await import("./render.ts");
 	const { PlansToggle } = await import("./SessionPanel.tsx");
-	assert.equal(render(PlansToggle, { shown: true, onToggle: () => {} }), '<button type="button" class="panel-toggle" aria-pressed="true">Hide plans and notes</button>');
-	assert.equal(render(PlansToggle, { shown: false, onToggle: () => {} }), '<button type="button" class="panel-toggle" aria-pressed="false">Show plans and notes</button>');
+	assert.equal(render(PlansToggle, { shown: true, onToggle: () => {} }), '<button type="button" class="button button-small button-quiet panel-toggle" aria-pressed="true">Hide plans and notes</button>');
+	assert.equal(render(PlansToggle, { shown: false, onToggle: () => {} }), '<button type="button" class="button button-small button-quiet panel-toggle" aria-pressed="false">Show plans and notes</button>');
 	const main = read("../main/main.ts");
 	assert.ok(main.includes('{ label: "Show or Hide Plans and Notes", accelerator: "Alt+CmdOrCtrl+2", click: toFocused({ type: "toggle-plans" }) }'));
 	assert.ok(!main.includes("Toggle Plans & Notes"));
 	assert.ok(app.includes("function showPlans() {\n\t\tsetPlansOpen(true);\n\t\trequestAnimationFrame(focusPlans);"));
 	assert.equal((app.match(/plansShown=\{plansOpen\} onTogglePlans=\{\(\) => setPlansOpen\(\(open\) => !open\)\}/g) ?? []).length, 2, "the past conversation and the bare composer");
 	assert.ok(app.includes('{...(session.mode === "home" ? { plansShown: plansOpen, onTogglePlans: () => setPlansOpen((open) => !open) } : {})}'));
-	assert.match(rule(".panel-toggle:focus-visible"), /outline: 2px solid var\(--color-focus\);/);
+	// M10d: a quiet Button, with the Button's focus ring.
+	assert.match(rule(".button:focus-visible"), /outline: 2px solid var\(--focus\);/);
 });
 
 // ── M10b T13: sign-in with a switch ──

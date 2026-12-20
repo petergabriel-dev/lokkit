@@ -207,7 +207,7 @@ function PlanList({ plans, builds, conversationOf, onOpen, onOpenBuild }: ListPr
 			)}
 			{cleared.length > 0 && (
 				<>
-					<button type="button" className="pane-link" aria-pressed={showCleared} onClick={() => setShowCleared((v) => !v)}>
+					<button type="button" className="button button-small" aria-pressed={showCleared} onClick={() => setShowCleared((v) => !v)}>
 						{showCleared ? `Hide cleared (${cleared.length})` : `Show cleared (${cleared.length})`}
 					</button>
 					{showCleared && (
@@ -417,7 +417,7 @@ export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, o
 
 	return (
 		<div className="plan">
-			{!inModal && <button type="button" className="pane-link" data-back onClick={() => onOpen(undefined)}>← Plans</button>}
+			{!inModal && <button type="button" className="button button-small" data-back onClick={() => onOpen(undefined)}>← Plans</button>}
 			<h2 className="plan-title">{plan.title}</h2>
 			<p className="muted plan-meta"><PlanStatus plan={plan} builds={builds} /> · saved {when(plan.createdAt)} · {threadName(plan.thread)}</p>
 			{build && <p className="plan-progress">{build.done} of {build.total} tasks done</p>}

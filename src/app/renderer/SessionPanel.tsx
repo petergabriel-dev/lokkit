@@ -21,7 +21,7 @@ export type AgentChoice = { cli: Cli; model?: string; effort?: string };
 /** M10b: the conversation header's toggle for the library, a native button with its words and aria-pressed. */
 export function PlansToggle({ shown, onToggle }: { shown: boolean; onToggle(): void }) {
 	return (
-		<button type="button" className="panel-toggle" aria-pressed={shown} onClick={onToggle}>
+		<button type="button" className="button button-small button-quiet panel-toggle" aria-pressed={shown} onClick={onToggle}>
 			{shown ? "Hide plans and notes" : "Show plans and notes"}
 		</button>
 	);
