@@ -83,6 +83,8 @@ async function turn(id, text, params) {
 		process.exit(3);
 	} else if (text.startsWith("shape:")) {
 		say(id, "got=" + JSON.stringify(params.input.map((item) => Object.keys(item).sort().join("+") + ":" + item.type)));
+	} else if (text.startsWith("/")) {
+		say(id, "text=" + JSON.stringify(text));
 	} else if (text.startsWith("echo:") || text.includes("\n\necho:")) {
 		say(id, "got=" + JSON.stringify(text));
 	}
@@ -91,7 +93,35 @@ async function turn(id, text, params) {
 require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
 	const m = JSON.parse(line);
 	if (m.id !== undefined && m.method === undefined) return waiting.get(m.id)?.(m.result ?? { error: m.error });
-	if (m.method === "initialize") return out({ id: m.id, result: { userAgent: "fake" } });
+	if (m.method === "initialize") return out({ id: m.id, result: { userAgent: (process.argv.find((a) => a.startsWith("ua=")) ?? "ua=fake").slice(3) } });
+	// M11c: compaction and review as Codex 0.179.0 runs them (P24, P25, R4).
+	if (m.method === "thread/compact/start") {
+		if (process.argv.includes("refuse")) return out({ id: m.id, error: { code: -32600, message: "compact refused" } });
+		out({ id: m.id, result: {} });
+		const id = "turn-" + ++turns;
+		note("turn/started", { turn: { id, status: "inProgress", items: [] } });
+		item(id, { type: "contextCompaction", id: "cc-" + id });
+		return note("turn/completed", { turn: { id, status: "completed", items: [] } });
+	}
+	if (m.method === "review/start") {
+		// The response's turn id isn't the running turn's: an interrupt with it does nothing (R4).
+		out({ id: m.id, result: { turn: { id: "review-response", status: "inProgress", items: [] }, reviewThreadId: m.params.threadId } });
+		return void (async () => {
+			const id = "turn-" + ++turns;
+			note("turn/started", { turn: { id, status: "inProgress", items: [] } });
+			item(id, { type: "enteredReviewMode", id: "er-" + id, review: "current changes" });
+			let status = "completed";
+			if (process.argv.includes("slowreview")) {
+				await new Promise((r) => (interrupt = r));
+				status = "interrupted";
+			} else if (process.argv.includes("failreview")) status = "failed";
+			else {
+				item(id, { type: "exitedReviewMode", id: "xr-" + id, review: "Looks fine." });
+				say(id, "review=" + JSON.stringify(m.params));
+			}
+			note("turn/completed", { turn: { id, status, items: [], ...(status === "failed" ? { error: { message: "review broke" } } : {}) } });
+		})();
+	}
 	if (m.method === "initialized") return;
 	if (m.method === "thread/start" && process.argv[2]) {
 		// Started with the thread, like an MCP server: Stop must spare it.
@@ -111,7 +141,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 		{ type: "commandExecution", id: "c0", command: "pwd", cwd: "/p", commandActions: [], status: "completed", exitCode: 0, aggregatedOutput: "/p" },
 	] }] } } });
 	if (m.method === "turn/start") { const id = "turn-" + ++turns; out({ id: m.id, result: { turn: { id, status: "inProgress", items: [] } } }); return void turn(id, m.params.input[0].text, m.params); }
-	if (m.method === "turn/interrupt") { out({ id: m.id, result: {} }); return interrupt?.(); }
+	if (m.method === "turn/interrupt") { out({ id: m.id, result: {} }); if (m.params.turnId === "review-response") return; return interrupt?.(); }
 	out({ id: m.id, error: { code: -32601, message: "unknown" } });
 });
 `;
@@ -127,7 +157,7 @@ function input(extra: Partial<AgentInput> = {}): AgentInput {
 	};
 }
 
-function run(extra: Partial<AgentInput> = {}, deps: Pick<CodexDeps, "processes"> = {}, serverArgs: string[] = []) {
+function run(extra: Partial<AgentInput> = {}, deps: Pick<CodexDeps, "processes" | "commandTimeoutMs"> = {}, serverArgs: string[] = []) {
 	const events: ChatEvent[] = [];
 	const spawned: { command: string; args: string[] }[] = [];
 	const session = startCodex(input(extra), {
@@ -501,4 +531,135 @@ test("M11b T4: a message's prompt goes to Codex in place of its text, after the 
 	const users = events.filter((e) => e.type === "user") as { id: string; text: string }[];
 	assert.deepEqual(users.map((u) => u.text), ["Use /review"]);
 	await session.close();
+});
+
+// --- M11c: native commands ------------------------------------------------------------------------
+
+const UA = "ua=codex_cli_rs/0.179.0 (Mac OS 26.6.0; arm64) lokkit (lokkit; 0.0.0)";
+const commandRows = (events: ChatEvent[]) => events.filter((e) => e.type === "command");
+
+test("M11c T3: Codex lists its verified commands by version and mode: none before 0.179.0, none unreadable, no review in a worker", async () => {
+	for (const [ua, mode, expected] of [
+		[UA, "home", ["codex.compact", "codex.review"]],
+		[UA, "plan", ["codex.compact", "codex.review"]],
+		[UA, "build", ["codex.compact"]],
+		["ua=codex_cli_rs/0.180.2 (x)", "home", ["codex.compact", "codex.review"]],
+		["ua=codex_cli_rs/0.178.9 (x)", "home", []],
+		["ua=fake", "home", []],
+	] as const) {
+		const { session, idle } = run({ mode }, {}, ["", ua]);
+		await idle(1);
+		assert.deepEqual(await session.commands(), expected, `${ua} in ${mode}`);
+		await session.close();
+		assert.deepEqual(await session.commands(), [], "an ended session lists none");
+	}
+});
+
+test("M11c T3: /compact is thread/compact/start, once: no message, its row runs then reads done, the handoff waits, and the next message is a normal turn", async () => {
+	const { events, session, idle, until } = run({ handoff: "HANDOFF" }, {}, ["", UA]);
+	await idle(1);
+	assert.deepEqual(await session.runCommand("codex.compact", {}), { ok: true });
+	await until(() => commandRows(events).some((e) => e.state === "done"), "the compaction's end");
+	assert.deepEqual(commandRows(events), [{ type: "command", id: "L-command-1", name: "compact", state: "running" }, { type: "command", id: "L-command-1", name: "compact", state: "done" }]);
+	assert.ok(!events.some((e) => e.type === "user" || e.type === "text"), "no message went and no reply came");
+	await idle(2);
+	session.send("echo:after");
+	await until(() => events.some((e) => e.type === "text" && e.text.includes("echo:after")), "the next turn");
+	const reply = events.find((e) => e.type === "text" && e.text.includes("echo:after")) as { text: string };
+	assert.ok(reply.text.includes("HANDOFF"), "the handoff went with the first message, not with the command");
+	assert.deepEqual(statuses(events), ["starting", "idle", "working", "idle", "working", "idle"]);
+	await session.close();
+});
+
+test("M11c T3: /review is review/start on uncommitted changes, read-only; its reply is agent text and its row reads done", async () => {
+	const { events, session, idle, until } = run({}, {}, ["", UA]);
+	await idle(1);
+	assert.deepEqual(await session.runCommand("codex.review", {}), { ok: true });
+	await until(() => commandRows(events).some((e) => e.state === "done"), "the review's end");
+	const reply = events.find((e) => e.type === "text") as { text: string };
+	assert.equal(reply.text, `review=${JSON.stringify({ threadId: THREAD, target: { type: "uncommittedChanges" } })}`);
+	await session.close();
+});
+
+test("M11c T3: Stop during a review interrupts the turn turn/started named (not review/start's id) and the row reads stopped", async () => {
+	const { events, session, idle, until } = run({}, {}, ["", UA, "slowreview"]);
+	await idle(1);
+	assert.deepEqual(await session.runCommand("codex.review", {}), { ok: true });
+	await until(() => commandRows(events).some((e) => e.state === "running"), "the running row");
+	await new Promise((r) => setTimeout(r, 50));
+	await session.stop();
+	await until(() => commandRows(events).some((e) => e.state === "stopped"), "the stopped row");
+	assert.ok(!events.some((e) => e.type === "notice"), "the row says stopped; no notice repeats it");
+	await idle(2);
+	await session.close();
+});
+
+test("M11c T3: a run that outlasts the limit is stopped and fails with Lokkit's reason; no retry", async () => {
+	const { events, session, idle, until } = run({}, { commandTimeoutMs: 100 }, ["", UA, "slowreview"]);
+	await idle(1);
+	assert.deepEqual(await session.runCommand("codex.review", {}), { ok: true });
+	await until(() => commandRows(events).some((e) => e.state === "failed"), "the failed row");
+	assert.deepEqual(commandRows(events).at(-1), { type: "command", id: "L-command-1", name: "review", state: "failed", error: "/review didn't finish within 0 minutes, so Lokkit stopped it." });
+	assert.equal(commandRows(events).filter((e) => e.state === "running").length, 1, "run once");
+	await session.close();
+});
+
+test("M11c T3: a failed review turn fails the row with Codex's reason, and a refused request runs nothing and keeps the session usable", async () => {
+	{
+		const { events, session, idle, until } = run({}, {}, ["", UA, "failreview"]);
+		await idle(1);
+		assert.deepEqual(await session.runCommand("codex.review", {}), { ok: true });
+		await until(() => commandRows(events).some((e) => e.state === "failed"), "the failed row");
+		assert.equal((commandRows(events).at(-1) as { error?: string }).error, "review broke");
+		await session.close();
+	}
+	{
+		const { events, session, idle, until } = run({}, {}, ["", UA, "refuse"]);
+		await idle(1);
+		const refused = await session.runCommand("codex.compact", {});
+		assert.equal(refused.ok, false);
+		assert.match((refused as { error: string }).error, /^Codex refused \/compact: compact refused\. Nothing ran\.$/);
+		assert.deepEqual(commandRows(events), [], "no row for a run Codex didn't take");
+		await idle(2);
+		session.send("echo:still here");
+		await until(() => events.some((e) => e.type === "text" && e.text.includes("still here")), "a normal turn after");
+		await session.close();
+	}
+});
+
+test("M11c T3: Codex refuses a run while working, an id it doesn't map, an argument, and after the end; nothing runs", async () => {
+	const { events, session, idle, until } = run({}, {}, ["", UA]);
+	await idle(1);
+	session.send("long");
+	await until(() => statuses(events).at(-1) === "working", "the turn");
+	assert.deepEqual(await session.runCommand("codex.compact", {}), { ok: false, error: "Commands run when Codex is idle. Nothing ran." });
+	// Stop needs the turn's id, which turn/started brings.
+	await new Promise((r) => setTimeout(r, 100));
+	await session.stop();
+	await idle(2);
+	for (const id of ["claude.context", "codex.init", "compact", ""]) assert.deepEqual(await session.runCommand(id, {}), { ok: false, error: "Codex can't run that command here. Nothing ran." }, id);
+	assert.deepEqual(await session.runCommand("codex.compact", { instructions: "x" }), { ok: false, error: "/compact doesn't take that argument. Nothing ran." });
+	assert.deepEqual(commandRows(events), []);
+	await session.close();
+	assert.deepEqual(await session.runCommand("codex.compact", {}), { ok: false, error: "The session has ended. Nothing ran." });
+});
+
+test("M11c T3: the session ending mid-command fails its row; typed slash text stays a normal turn's text", async () => {
+	{
+		const { events, session, idle, until } = run({}, {}, ["", UA, "slowreview"]);
+		await idle(1);
+		await session.runCommand("codex.review", {});
+		await until(() => commandRows(events).some((e) => e.state === "running"), "the running row");
+		await session.close();
+		assert.deepEqual(commandRows(events).at(-1), { type: "command", id: "L-command-1", name: "review", state: "failed", error: "The session ended before the command finished." });
+	}
+	{
+		const { events, session, idle, until } = run({}, {}, ["", UA]);
+		await idle(1);
+		session.send("/compact");
+		await until(() => events.some((e) => e.type === "text"), "the reply");
+		assert.deepEqual(without(events, "status", "conversation"), [{ type: "user", id: "L-user-1", text: "/compact" }, { type: "text", id: "msg-turn-1", text: 'text="/compact"' }]);
+		assert.deepEqual(commandRows(events), []);
+		await session.close();
+	}
 });

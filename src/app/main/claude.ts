@@ -7,6 +7,7 @@ import { getSessionMessages, query, type EffortLevel, type Options, type Permiss
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { sentText, userEvent, type SendExtras } from "./attachments.ts";
+import { checkArgs, claudeCommands, claudeCommandText, COMMAND_REFUSALS, COMMAND_TIMEOUT_MS, commandSpec, slashLeading, type CommandResult, type RunningCommand } from "./commands.ts";
 import { chatEvent, claudeOptions, wrapCommand, type AgentInput, type ChatEvent, type ModelOption } from "./policy.ts";
 
 /** What Lokkit holds of a running agent, Claude's or Codex's. */
@@ -32,6 +33,17 @@ export interface DriverSession {
 	 * list again with the new choice. Sessions has checked both against the agent's reported list.
 	 */
 	setModel(model: string, effort: string | undefined): Promise<void>;
+	/**
+	 * M11c: the canonical ids (commands.ts) of the agent's own commands this session can run in its
+	 * mode, from the agent's own listing or version; none when that is unknown (fail closed).
+	 */
+	commands(): Promise<string[]>;
+	/**
+	 * M11c: runs one of them natively, once, when the session is idle: never as a model prompt, and the
+	 * pending handoff stays for the next message. Resolves once the agent took it; its progress, output
+	 * and end arrive as one `command` row. A refusal runs nothing.
+	 */
+	runCommand(id: string, values: unknown): Promise<CommandResult>;
 	/** Ends the session and its process. */
 	close(): Promise<void>;
 	/** Settles when the session has ended, for whatever reason. */
@@ -47,6 +59,8 @@ export interface ClaudeDeps {
 	spawn?: typeof spawn;
 	/** The prefix on the ids this driver numbers itself; random per launch, so two launches' rows never share an id. Tests fix it. */
 	launch?: string;
+	/** M11c: how long a command may run before Lokkit stops it. Tests shorten it. */
+	commandTimeoutMs?: number;
 }
 
 const STOPPED_TEXT = "Stopped.";
@@ -126,9 +140,23 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 			// No list: the picker stays off, and a change is refused until one is reported.
 		});
 
+	// M11c: Claude's own command listing, read once, before any turn and with no model turn (P19).
+	const listing: Promise<string[]> = Promise.resolve()
+		.then(() => q.supportedCommands())
+		.then((list) => claudeCommands(Array.isArray(list) ? list : [], input.mode))
+		.catch(() => []);
+	let command: RunningCommand | undefined;
+	const timeoutMs = deps.commandTimeoutMs ?? COMMAND_TIMEOUT_MS;
+	/** The command's row, with its output and why it failed. */
+	const commandRow = (run: RunningCommand, state: "running" | "done" | "stopped" | "failed", error?: string) => {
+		const detail = run.output.join("\n\n").trim();
+		emit({ type: "command", id: run.row, name: run.name, state, ...(detail ? { detail } : {}), ...(error ? { error } : {}) });
+	};
+
 	const push = (text: string, images: SendExtras["images"] = []) => {
 		working = true;
-		prompt.push(text, images);
+		// Text that would dispatch as a command reaches the model as written (P20a, P20b).
+		prompt.push(text, images, slashLeading(text));
 		status("working");
 	};
 	const endTurn = () => {
@@ -147,6 +175,26 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 			for await (const message of q) {
 				if (message.type === "system" && message.subtype === "init") {
 					if (message.session_id !== conversation) emit({ type: "conversation", id: message.session_id });
+					continue;
+				}
+				if (message.type === "result" && command) {
+					// M11c: the command's end is its row's, not a notice: done with its output, stopped, or failed with why.
+					const run = command;
+					command = undefined;
+					clearTimeout(run.timer);
+					const text = message.subtype === "success" && !message.is_error ? message.result : "";
+					if (text && run.output.length === 0) run.output.push(text);
+					if (run.timedOut) commandRow(run, "failed", COMMAND_REFUSALS.timedOut(run.name, Math.round(timeoutMs / 60_000)));
+					else if (stopping && message.subtype === "error_during_execution") commandRow(run, "stopped");
+					else if (message.subtype !== "success") commandRow(run, "failed", (Array.isArray(message.errors) ? message.errors.join("\n") : "") || `/${run.name} ended with ${message.subtype}.`);
+					else if (message.is_error) commandRow(run, "failed", message.result || `/${run.name} ended with an error.`);
+					else commandRow(run, "done");
+					endTurn();
+					continue;
+				}
+				// M11c: a local command's output is a message from model <synthetic> (R1): the row's output, never an agent reply.
+				if (command && message.type === "assistant" && (message.message as { model?: unknown } | null)?.model === "<synthetic>") {
+					for (const b of blocks(message.message)) if (b.type === "text" && str(b.text)) command.output.push(str(b.text));
 					continue;
 				}
 				if (message.type === "result") {
@@ -170,6 +218,11 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 			failure = error instanceof Error ? error.message : String(error);
 		} finally {
 			for (const { resolve } of pending.values()) resolve({ behavior: "deny", message: "The session ended." });
+			if (command) {
+				clearTimeout(command.timer);
+				commandRow(command, "failed", COMMAND_REFUSALS.ended_during);
+				command = undefined;
+			}
 			prompt.end();
 			if (!ended) emit(failure === undefined ? { type: "status", status: "ended" } : { type: "status", status: "error", error: failure });
 			ended = true;
@@ -193,6 +246,34 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 			const images = extras?.images ?? [];
 			if (working) held.push({ text: sent, images });
 			else push(sent, images);
+		},
+		async commands() {
+			return ended ? [] : listing;
+		},
+		async runCommand(id, values) {
+			if (ended) return { ok: false, error: COMMAND_REFUSALS.ended };
+			if (working || held.length > 0) return { ok: false, error: COMMAND_REFUSALS.busy("Claude") };
+			const spec = commandSpec("claude", id);
+			if (!spec || !(await listing).includes(id)) return { ok: false, error: COMMAND_REFUSALS.unsupported("Claude Code") };
+			const checked = checkArgs(spec, values);
+			if (!checked.ok) return { ok: false, error: `${checked.error} Nothing ran.` };
+			// Checked again after the await: a message may have started a turn meanwhile.
+			if (ended) return { ok: false, error: COMMAND_REFUSALS.ended };
+			if (working || held.length > 0) return { ok: false, error: COMMAND_REFUSALS.busy("Claude") };
+			const run: RunningCommand = { row: `${launch}-command-${++asked}`, name: spec.name, output: [], timer: undefined, timedOut: false };
+			command = run;
+			run.timer = setTimeout(() => {
+				if (command !== run) return;
+				run.timedOut = true;
+				stopping = true;
+				void q.interrupt().catch(() => {});
+			}, timeoutMs);
+			commandRow(run, "running");
+			working = true;
+			// Normal dispatch: the CLI runs its own command (P21, R1). The handoff isn't touched.
+			prompt.push(claudeCommandText(spec, checked.values), [], false);
+			status("working");
+			return { ok: true };
 		},
 		async stop() {
 			if (!working || ended) return;
@@ -247,12 +328,13 @@ class Prompt implements AsyncIterable<SDKUserMessage> {
 	#wake: (() => void) | undefined;
 	#done = false;
 	/** M11a: with images, the content is their blocks and then the text, as Claude's vision guide orders them; without, the plain string it always was. */
-	push(text: string, images: SendExtras["images"] = []): void {
+	push(text: string, images: SendExtras["images"] = [], composed = false): void {
 		const content: SDKUserMessage["message"]["content"] = images.length === 0 ? text : [
 			...images.map((image) => ({ type: "image" as const, source: { type: "base64" as const, media_type: image.type, data: image.data } })),
 			{ type: "text" as const, text },
 		];
-		this.#queue.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null });
+		// M11c: `client_composed` delivers the text as written: no command dispatch and no @path expansion.
+		this.#queue.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...(composed ? { client_composed: true as const } : {}) });
 		this.#wake?.();
 	}
 	end(): void {

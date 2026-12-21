@@ -91,6 +91,9 @@ function setup(t: TestContext) {
 		onEvent({ type: "status", status: "idle" });
 		const driver: DriverSession = {
 			pid: child.pid,
+			// M11c: no commands until a test gives some.
+			commands: async () => [],
+			runCommand: async () => ({ ok: false, error: "No commands in this fake." }),
 			get exitCode() {
 				return exitCode;
 			},

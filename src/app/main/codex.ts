@@ -6,6 +6,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { sentText, userEvent } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
+import { checkArgs, codexCommands, COMMAND_REFUSALS, COMMAND_TIMEOUT_MS, commandSpec, type RunningCommand } from "./commands.ts";
 import { CHAT_LIMITS, chatEvent, codexLaunch, type AgentInput, type ChatEvent, type ModelOption } from "./policy.ts";
 
 export interface CodexDeps {
@@ -24,6 +25,8 @@ export interface CodexDeps {
 	 * start with the thread, so they're never new. Without it, Stop only interrupts.
 	 */
 	processes?: { below(pid: number): Promise<number[]>; end(pids: number[]): void };
+	/** M11c: how long a command may run before Lokkit stops it. Tests shorten it. */
+	commandTimeoutMs?: number;
 }
 
 type Json = Record<string, unknown>;
@@ -79,6 +82,16 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	// The handoff (M8b): sent once, before the first message.
 	let handoff = input.handoff;
 	const prefix = deps.launch ?? randomBytes(4).toString("hex");
+	/** M11c: the commands this version runs in this mode, known once initialize answers; none before. */
+	let available: string[] = [];
+	let command: RunningCommand | undefined;
+	/** A command's request is in flight: nothing else starts until it's answered. */
+	let commandPending = false;
+	const timeoutMs = deps.commandTimeoutMs ?? COMMAND_TIMEOUT_MS;
+	const commandRow = (run: RunningCommand, state: "running" | "done" | "stopped" | "failed", error?: string) => {
+		const detail = run.output.join("\n\n").trim();
+		emit({ type: "command", id: run.row, name: run.name, state, ...(detail ? { detail } : {}), ...(error ? { error } : {}) });
+	};
 
 	const status = (value: "starting" | "idle" | "working" | "waiting") => !ended && emit({ type: "status", status: value });
 	const write = (message: Json) => {
@@ -174,6 +187,19 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 				// A tool the turn left open didn't finish: its row reads failed, not running.
 				for (const item of open.values()) for (const event of itemEvents({ ...item, status: "failed" }, true)) emit(event);
 				open.clear();
+				if (command) {
+					// M11c: the command's end is its row's: done, stopped (the user's Stop), or failed with why.
+					const run = command;
+					command = undefined;
+					clearTimeout(run.timer);
+					if (run.timedOut) commandRow(run, "failed", COMMAND_REFUSALS.timedOut(run.name, Math.round(timeoutMs / 60_000)));
+					else if (turn.status === "interrupted") commandRow(run, "stopped");
+					else if (turn.status === "failed") commandRow(run, "failed", str(obj(turn.error).message) || `/${run.name} failed.`);
+					else commandRow(run, "done");
+					withdraw();
+					endTurn();
+					return;
+				}
 				// Lokkit's own interrupt, to deliver an answer, isn't a Stop (rows 75 and 77); the user's Stop still is.
 				if (turn.status === "interrupted" && !(relaying && !stopping)) notice("info", STOPPED_TEXT);
 				else if (turn.status === "failed") notice("error", str(obj(turn.error).message) || "Codex's turn failed.");
@@ -273,6 +299,11 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	const exited = new Promise<void>((resolve) => (finish = resolve));
 	const end = (error?: string) => {
 		if (ended) return;
+		if (command) {
+			clearTimeout(command.timer);
+			commandRow(command, "failed", COMMAND_REFUSALS.ended_during);
+			command = undefined;
+		}
 		for (const call of calls.values()) call.reject(new Error("Codex stopped"));
 		calls.clear();
 		emit(error === undefined ? { type: "status", status: "ended" } : { type: "status", status: "error", error });
@@ -291,7 +322,9 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	// Settles once the thread is open, or failed to open: history() waits for it.
 	const opened = (async () => {
 		try {
-			await request("initialize", { clientInfo: { name: "lokkit", version: deps.version ?? "0.0.0" }, capabilities: { experimentalApi: true } });
+			const init = await request("initialize", { clientInfo: { name: "lokkit", version: deps.version ?? "0.0.0" }, capabilities: { experimentalApi: true } });
+			// M11c: the app-server has no command listing; its version says which verified requests it has.
+			available = codexCommands(str(init.userAgent), input.mode);
 			write({ method: "initialized" });
 			const result = await request(launch.method, launch.params);
 			const thread = obj(result.thread);
@@ -329,6 +362,56 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		},
 		get exitCode() {
 			return child.exitCode;
+		},
+		async commands() {
+			await opened;
+			return ended ? [] : available;
+		},
+		async runCommand(id, values) {
+			await opened;
+			if (ended) return { ok: false, error: COMMAND_REFUSALS.ended };
+			if (!ready || turnActive || commandPending || held.length > 0) return { ok: false, error: COMMAND_REFUSALS.busy("Codex") };
+			const spec = commandSpec("codex", id);
+			if (!spec || !available.includes(id)) return { ok: false, error: COMMAND_REFUSALS.unsupported("Codex") };
+			const checked = checkArgs(spec, values);
+			if (!checked.ok) return { ok: false, error: `${checked.error} Nothing ran.` };
+			// Each maps to its own app-server request (CHECKLIST, "The inventory"); none is a turn/start with text.
+			const [method, params]: [string, Json] = spec.name === "compact"
+				? ["thread/compact/start", { threadId }]
+				: ["review/start", { threadId, target: { type: "uncommittedChanges" } }];
+			const run: RunningCommand = { row: `${prefix}-command-${++counter}`, name: spec.name, output: [], timer: undefined, timedOut: false };
+			commandPending = true;
+			// The turn is Codex's from the request on: messages sent meanwhile wait for its end.
+			turnActive = true;
+			turnId = undefined;
+			command = run;
+			const pid = child.pid;
+			// As for a turn: what the command's turn starts is what Stop may end, so the baseline comes first.
+			baseline = pid !== undefined && deps.processes ? deps.processes.below(pid).catch(() => undefined) : Promise.resolve(undefined);
+			status("working");
+			try {
+				await baseline;
+				// Stop takes the id from turn/started: review/start's own turn.id isn't the one turn/interrupt needs (R4).
+				await request(method, params);
+			} catch (error) {
+				commandPending = false;
+				if (command === run) command = undefined;
+				if (!ended) {
+					turnActive = false;
+					endTurn();
+				}
+				return { ok: false, error: `Codex refused /${spec.name}: ${error instanceof Error ? error.message : String(error)}. Nothing ran.` };
+			}
+			commandPending = false;
+			if (command !== run) return { ok: true };
+			commandRow(run, "running");
+			run.timer = setTimeout(() => {
+				if (command !== run) return;
+				run.timedOut = true;
+				stopping = true;
+				if (turnId) void request("turn/interrupt", { threadId, turnId }).catch(() => {});
+			}, timeoutMs);
+			return { ok: true };
 		},
 		send(text, instructions, extras) {
 			if (ended) return;

@@ -1402,6 +1402,9 @@ export function codexLaunch(input: AgentInput): { command: string; args: string[
 export type AgentStatus = "starting" | "idle" | "working" | "waiting" | "ended" | "error";
 export const AGENT_STATUSES: readonly AgentStatus[] = ["starting", "idle", "working", "waiting", "ended", "error"];
 export type ToolState = "running" | "ok" | "failed";
+/** M11c: an agent command's run, as its transcript row reads it. */
+export type CommandState = "running" | "done" | "stopped" | "failed";
+export const COMMAND_STATES: readonly CommandState[] = ["running", "done", "stopped", "failed"];
 export interface ChatOption {
 	label: string;
 	description: string;
@@ -1424,6 +1427,8 @@ export type ChatEvent =
 	| { type: "tool"; id: string; name: string; summary: string; state: ToolState; detail?: string; diff?: string }
 	| { type: "question"; id: string; questions: ChatQuestion[] }
 	| { type: "notice"; id: string; level: "info" | "error"; text: string }
+	/** M11c: an agent command Lokkit ran natively, opened or updated by id: its name, state, output (plain text) and why it failed. */
+	| { type: "command"; id: string; name: string; state: CommandState; detail?: string; error?: string }
 	/**
 	 * An agent's proposal card (M8c, ADR-0026): its OpenUI Lang, as the server checked it, and Lokkit's one-line
 	 * summary. M10c: `offer` names the commit offer Lokkit saved for a CommitOffer card, drawn from the project state.
@@ -1528,6 +1533,15 @@ export function chatEvent(value: unknown): ChatEvent | null {
 		case "question": {
 			const questions = chatQuestions(e.questions);
 			return id && questions ? { type: "question", id, questions } : null;
+		}
+		case "command": {
+			if (!id || !str(e.name) || !/^[a-z][a-z0-9-]{0,31}$/.test(e.name) || !COMMAND_STATES.includes(e.state as CommandState)) return null;
+			if ((e.detail !== undefined && !str(e.detail)) || (e.error !== undefined && !str(e.error))) return null;
+			return {
+				type: "command", id, name: e.name, state: e.state as CommandState,
+				...(str(e.detail) && e.detail ? { detail: chatText(e.detail, CHAT_LIMITS.detail, TRUNCATED) } : {}),
+				...(str(e.error) && e.error ? { error: chatText(e.error, CHAT_LIMITS.field, "…") } : {}),
+			};
 		}
 		case "notice":
 			return id && (e.level === "info" || e.level === "error") && str(e.text) ? { type: "notice", id, level: e.level, text: chatText(e.text, CHAT_LIMITS.field, "…") } : null;

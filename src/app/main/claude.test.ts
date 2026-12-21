@@ -32,6 +32,10 @@ function fakeSdk() {
 		wake: undefined as (() => void) | undefined,
 		/** What supportedModels() returns; undefined makes it reject, as with no list. */
 		models: undefined as unknown[] | undefined,
+		/** M11c: what supportedCommands() returns; undefined makes it reject. */
+		commands: undefined as unknown[] | undefined,
+		/** M11c: each user message whole, to see client_composed. */
+		messages: [] as Record<string, unknown>[],
 		calls: [] as unknown[][],
 		push(...messages: Out[]) {
 			this.queue.push(...messages);
@@ -41,7 +45,10 @@ function fakeSdk() {
 	const fakeQuery = ({ prompt, options }: { prompt: AsyncIterable<{ message: { content: string } }>; options: Options }) => {
 		fake.options = options;
 		void (async () => {
-			for await (const m of prompt) fake.prompts.push(m.message.content);
+			for await (const m of prompt) {
+				fake.prompts.push(m.message.content);
+				fake.messages.push(m as unknown as Record<string, unknown>);
+			}
 		})();
 		async function* out() {
 			for (;;) {
@@ -60,6 +67,10 @@ function fakeSdk() {
 			supportedModels: async () => {
 				if (!fake.models) throw new Error("no list");
 				return fake.models;
+			},
+			supportedCommands: async () => {
+				if (!fake.commands) throw new Error("no list");
+				return fake.commands;
 			},
 			setModel: async (model?: string) => void fake.calls.push(["setModel", model]),
 			applyFlagSettings: async (settings: unknown) => void fake.calls.push(["applyFlagSettings", settings]),
@@ -410,4 +421,202 @@ test("M11b T4: a message's prompt goes to Claude in place of its text, after the
 	assert.equal(fake.prompts[1], "Plain after");
 	assert.deepEqual(events.filter((e) => e.type === "user").map((e) => (e as { text: string }).text), ["Use /review", "Plain after"]);
 	await session.close();
+});
+
+// --- M11c: native commands ------------------------------------------------------------------------
+
+/** Claude Code 2.1.352's own entries for the candidates (P19), and one that isn't Claude's. */
+const LISTED = [
+	{ name: "compact", description: "Free up context", argumentHint: "<optional custom summarization instructions>", builtin: true },
+	{ name: "context", description: "Show current context usage", argumentHint: "", builtin: true },
+	{ name: "usage", description: "Show session cost", argumentHint: "", aliases: ["cost", "stats"], builtin: true },
+	{ name: "clear", description: "Start a new session", argumentHint: "", aliases: ["reset", "new"], builtin: true },
+	{ name: "deploy", description: "A user's command", argumentHint: "" },
+];
+/** A local command's output, as Claude sends it (R1): a message from model <synthetic>. */
+const synthetic = (text: string) => ({ type: "assistant", message: { id: `syn-${uuid()}`, model: "<synthetic>", role: "assistant", content: [{ type: "text", text }] }, parent_tool_use_id: null, uuid: uuid() });
+const commandRows = (events: ChatEvent[]) => events.filter((e) => e.type === "command");
+
+function commandRun(listed: unknown[] | null = LISTED, extra: Partial<Parameters<typeof startClaude>[1]> = {}, input: AgentInput = INPUT) {
+	const { fake, query } = fakeSdk();
+	// null: the listing fails.
+	fake.commands = listed ?? undefined;
+	const events: ChatEvent[] = [];
+	const session = startClaude(input, { onEvent: (e) => events.push(e), query, launch: "L", ...extra });
+	return { fake, events, session };
+}
+
+test("M11c T3: Claude lists only its builtin candidates, in every mode; none from a listing without builtin markers or a failed one", async () => {
+	for (const mode of ["home", "plan", "build"] as const) {
+		const { fake, session } = commandRun(LISTED, {}, { ...INPUT, mode });
+		assert.deepEqual(await session.commands(), ["claude.context", "claude.usage", "claude.compact"], mode);
+		fake.push(null);
+		await session.exited;
+		assert.deepEqual(await session.commands(), [], "an ended session lists none");
+	}
+	for (const listed of [null, LISTED.map(({ builtin: _b, ...rest }) => rest), [], "nonsense" as unknown as unknown[]]) {
+		const { fake, session } = commandRun(listed);
+		assert.deepEqual(await session.commands(), [], JSON.stringify(listed));
+		fake.push(null);
+		await session.exited;
+	}
+});
+
+test("M11c T3: alias shadowing fails closed: another command named or aliased like a candidate removes it; a builtin alias counts", async () => {
+	const { fake, session } = commandRun([
+		...LISTED,
+		{ name: "compact", description: "A project's compact", argumentHint: "" },
+		{ name: "ctx", aliases: ["context"], description: "A plugin's", argumentHint: "" },
+	]);
+	assert.deepEqual(await session.commands(), ["claude.usage"]);
+	fake.push(null);
+	await session.exited;
+	// The canonical name listed only as a builtin's alias still counts as Claude's own.
+	const aliased = commandRun([{ name: "cost", aliases: ["usage", "stats"], description: "", argumentHint: "", builtin: true }]);
+	assert.deepEqual(await aliased.session.commands(), ["claude.usage"]);
+	aliased.fake.push(null);
+	await aliased.session.exited;
+});
+
+test("M11c T3: /context runs natively once: its output is the row's (never an agent reply), the handoff waits, and the next message is a normal turn", async () => {
+	const { fake, events, session } = commandRun(LISTED, {}, { ...INPUT, handoff: "HANDOFF" });
+	assert.deepEqual(await session.runCommand("claude.context", {}), { ok: true });
+	await tick();
+	assert.deepEqual(fake.prompts, ["/context"]);
+	assert.equal(fake.messages[0]!.client_composed, undefined, "normal dispatch: the CLI runs its own command");
+	fake.push(synthetic("## Context Usage\n12k of 200k"), result({ result: "## Context Usage\n12k of 200k" }));
+	await tick();
+	assert.deepEqual(commandRows(events), [
+		{ type: "command", id: "L-command-1", name: "context", state: "running" },
+		{ type: "command", id: "L-command-1", name: "context", state: "done", detail: "## Context Usage\n12k of 200k" },
+	]);
+	assert.ok(!events.some((e) => e.type === "text" || e.type === "user" || e.type === "notice"), "no agent reply, user row or notice");
+	session.send("Next?");
+	await tick();
+	assert.deepEqual(fake.prompts, ["/context", "HANDOFF\n\nNext?"], "the handoff went with the first message, not the command");
+	fake.push(assistant("msg_9", { type: "text", text: "Sure." }), result());
+	await tick();
+	assert.deepEqual(events.filter((e) => e.type === "text"), [{ type: "text", id: "msg_9", text: "Sure." }]);
+	assert.deepEqual(statuses(events), ["idle", "working", "idle", "working", "idle"]);
+	fake.push(null);
+	await session.exited;
+});
+
+test("M11c T3: /usage takes its output from the result when no synthetic message came; /compact sends its checked instructions on one line", async () => {
+	const { fake, events, session } = commandRun();
+	await session.runCommand("claude.usage", {});
+	await tick();
+	fake.push(result({ result: "You are on a plan." }));
+	await tick();
+	assert.deepEqual(commandRows(events).at(-1), { type: "command", id: "L-command-1", name: "usage", state: "done", detail: "You are on a plan." });
+	assert.deepEqual(await session.runCommand("claude.compact", { instructions: "  Keep the file names.  " }), { ok: true });
+	await tick();
+	assert.deepEqual(fake.prompts, ["/usage", "/compact Keep the file names."]);
+	fake.push({ type: "system", subtype: "compact_boundary", uuid: uuid() }, { type: "user", message: { role: "user", content: "This session is being continued… <local-command-stdout>Compacted </local-command-stdout>" }, parent_tool_use_id: null, uuid: uuid() }, result());
+	await tick();
+	assert.deepEqual(commandRows(events).at(-1), { type: "command", id: "L-command-2", name: "compact", state: "done" });
+	assert.ok(!events.some((e) => e.type === "user"), "the summary Claude carries forward is never the user's row");
+	assert.deepEqual(await session.runCommand("claude.compact", {}), { ok: true });
+	await tick();
+	assert.equal(fake.prompts.at(-1), "/compact");
+	fake.push(null);
+	await session.exited;
+});
+
+test("M11c T3: arguments are checked before anything runs: unknown keys, non-text, several lines, over the limit; ids not listed or not Claude's", async () => {
+	const { fake, events, session } = commandRun(LISTED.filter((c) => c.name !== "usage"));
+	for (const [values, error] of [
+		[{ instructions: "a\nb" }, "Instructions must be one line of plain text. Nothing ran."],
+		[{ instructions: `a${String.fromCodePoint(0x2028)}b` }, "Instructions must be one line of plain text. Nothing ran."],
+		[{ instructions: "x".repeat(2001) }, "Instructions can be at most 2,000 characters. Nothing ran."],
+		[{ instructions: 5 }, "Instructions must be text. Nothing ran."],
+		[{ other: "x" }, "/compact doesn't take that argument. Nothing ran."],
+		[[], "The command's arguments aren't valid. Nothing ran."],
+		[null, "The command's arguments aren't valid. Nothing ran."],
+	] as const) assert.deepEqual(await session.runCommand("claude.compact", values), { ok: false, error }, JSON.stringify(values));
+	for (const id of ["claude.usage", "codex.compact", "claude.clear", "context", "__proto__"]) assert.deepEqual(await session.runCommand(id, {}), { ok: false, error: "Claude Code can't run that command here. Nothing ran." }, id);
+	assert.deepEqual(await session.runCommand("claude.compact", { instructions: "x".repeat(2000) }), { ok: true });
+	await tick();
+	assert.equal(fake.prompts.length, 1, "only the valid run went");
+	assert.equal(commandRows(events).length, 1);
+	fake.push(null);
+	await session.exited;
+});
+
+test("M11c T3: no run while Claude works or a message waits; a message sent during a run waits for its end", async () => {
+	const { fake, events, session } = commandRun();
+	session.send("Working?");
+	await tick();
+	assert.deepEqual(await session.runCommand("claude.context", {}), { ok: false, error: "Commands run when Claude is idle. Nothing ran." });
+	fake.push(result());
+	await tick();
+	assert.deepEqual(await session.runCommand("claude.context", {}), { ok: true });
+	assert.deepEqual(await session.runCommand("claude.context", {}), { ok: false, error: "Commands run when Claude is idle. Nothing ran." }, "never twice at once");
+	session.send("After?");
+	await tick();
+	assert.deepEqual(fake.prompts, ["Working?", "/context"], "held until the command's result");
+	fake.push(synthetic("out"), result());
+	await tick();
+	assert.deepEqual(fake.prompts, ["Working?", "/context", "After?"]);
+	assert.equal(commandRows(events).filter((e) => e.state === "running").length, 1, "run once");
+	fake.push(null);
+	await session.exited;
+});
+
+test("M11c T3: Stop reads stopped on the row with no notice; a failed run fails it with Claude's reason; the next turn works", async () => {
+	const { fake, events, session } = commandRun();
+	await session.runCommand("claude.compact", {});
+	await tick();
+	await session.stop();
+	assert.equal(fake.interrupts, 1);
+	fake.push(result({ subtype: "error_during_execution", is_error: true }));
+	await tick();
+	assert.deepEqual(commandRows(events).at(-1), { type: "command", id: "L-command-1", name: "compact", state: "stopped" });
+	await session.runCommand("claude.compact", {});
+	await tick();
+	fake.push(result({ subtype: "error_during_execution", is_error: true, errors: ["Not enough messages to compact."] }));
+	await tick();
+	assert.deepEqual(commandRows(events).at(-1), { type: "command", id: "L-command-2", name: "compact", state: "failed", error: "Not enough messages to compact." });
+	await session.runCommand("claude.context", {});
+	await tick();
+	fake.push(result({ is_error: true, result: "Context unavailable." }));
+	await tick();
+	assert.deepEqual(commandRows(events).at(-1), { type: "command", id: "L-command-3", name: "context", state: "failed", error: "Context unavailable." });
+	assert.ok(!events.some((e) => e.type === "notice"), "the rows carry the ends; no notice repeats them");
+	session.send("Still there?");
+	await tick();
+	assert.equal(fake.prompts.at(-1), "Still there?");
+	fake.push(null);
+	await session.exited;
+});
+
+test("M11c T3: a run past the limit is interrupted once and fails with Lokkit's reason; the session ending mid-run fails the row", async () => {
+	const { fake, events, session } = commandRun(LISTED, { commandTimeoutMs: 20 });
+	await session.runCommand("claude.compact", {});
+	await new Promise((r) => setTimeout(r, 60));
+	assert.equal(fake.interrupts, 1);
+	fake.push(result({ subtype: "error_during_execution", is_error: true }));
+	await tick();
+	assert.deepEqual(commandRows(events).at(-1), { type: "command", id: "L-command-1", name: "compact", state: "failed", error: "/compact didn't finish within 0 minutes, so Lokkit stopped it." });
+	await session.runCommand("claude.context", {});
+	await tick();
+	fake.push(null);
+	await session.exited;
+	assert.deepEqual(commandRows(events).at(-1), { type: "command", id: "L-command-2", name: "context", state: "failed", error: "The session ended before the command finished." });
+	assert.deepEqual(await session.runCommand("claude.context", {}), { ok: false, error: "The session has ended. Nothing ran." });
+});
+
+test("M11c T3: typed text that would dispatch goes with client_composed, so it stays text; other text keeps normal delivery", async () => {
+	const { fake, session } = commandRun();
+	for (const text of ["/compact", "  /context please", "Please /context", "hello", "@src/a.ts what is this?"]) {
+		session.send(text);
+		await tick();
+		fake.push(result());
+		await tick();
+	}
+	assert.deepEqual(fake.messages.map((m) => [m.message && (m.message as { content: string }).content, m.client_composed ?? false]), [
+		["/compact", true], ["  /context please", true], ["Please /context", false], ["hello", false], ["@src/a.ts what is this?", false],
+	]);
+	fake.push(null);
+	await session.exited;
 });
