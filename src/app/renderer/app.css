@@ -2050,6 +2050,102 @@ body {
 	font: var(--type-caption);
 }
 
+/* --- M11b: the Composer's field with inline pills, and an object's preview (Chat.md "M11b") --- */
+
+/* A textbox, not a textarea: the same type, ink and growth, its text's line breaks kept. */
+.chat-composer-input {
+	position: relative;
+	overflow-y: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.chat-composer-input[data-empty]::before {
+	position: absolute;
+	content: attr(aria-placeholder);
+	color: var(--ink-muted);
+	pointer-events: none;
+}
+
+.chat-composer-input[aria-disabled="true"] {
+	color: var(--ink-muted);
+}
+
+/* Inset as M11a's pills, on the text's baseline and within its 20 px line. */
+/* An inline block, so its name is cut within the pill's own caption line and the pill sits on the text's baseline. */
+.inline-pill {
+	display: inline-block;
+	max-width: 100%;
+	padding: 0 var(--space-2);
+	font: var(--type-caption);
+	color: var(--ink);
+	white-space: nowrap;
+	vertical-align: baseline;
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-pill);
+}
+
+.inline-pill-kind {
+	color: var(--ink-muted);
+}
+
+.inline-pill-off {
+	color: var(--danger);
+}
+
+.inline-pill-name {
+	display: inline-block;
+	max-width: 28ch;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	vertical-align: top;
+}
+
+/* An object's name and status: one button, no fill of its own. */
+.inline-pill-open {
+	padding: 0;
+	font: inherit;
+	color: inherit;
+	background: none;
+	border: 0;
+	border-radius: var(--radius-pill);
+}
+
+.inline-pill:has(> .inline-pill-open:hover),
+.inline-pill:has(> .inline-pill-open:active) {
+	border-color: var(--control-stroke);
+}
+
+.inline-pill-open:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.chat-composer:has(.chat-composer-input:focus-within) {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+/* The snapshot as the agent gets it: plain text, its line breaks kept, scrolling inside. No motion. */
+.dialog.snapshot-preview {
+	transition: none;
+}
+
+.dialog.snapshot-preview[open] {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+	max-height: calc(100vh - 2 * var(--space-6));
+}
+
+.snapshot-summary {
+	min-height: 0;
+	margin: 0;
+	overflow-y: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
 /* --- Chat: QuestionCard (Worklog, M7) --- */
 
 /* M10d: every card in the transcript is inset glass: a hairline, no fill, no sheen; inside it only a strong field fills. */

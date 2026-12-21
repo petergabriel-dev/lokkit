@@ -577,10 +577,10 @@ test("M10a T12: StartConversation: its title, field, picker on the project's def
 	const { StartConversation, START_HELP } = await import("./SessionPanel.tsx");
 	const noop = () => {};
 	const models = { codex: [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }] };
-	const props = { choice: { cli: "codex" as const, model: "gpt-6", effort: "high" }, models, connected: ["codex" as const], draft: "", onDraft: noop, onChoice: noop, onSend: noop };
+	const props = { choice: { cli: "codex" as const, model: "gpt-6", effort: "high" }, models, connected: ["codex" as const], draft: [] as const, onDraft: noop, onChoice: noop, onSend: noop };
 	const idle = render(StartConversation, props);
 	assert.match(idle, /^<section class="start-conversation" aria-labelledby="start-conversation-title"><h2 class="start-conversation-title" id="start-conversation-title">What are we working on\?<\/h2><div class="chat-composer">/);
-	assert.ok(idle.includes('aria-label="Message to a new conversation" placeholder="Describe the work, or say “plan …”"'));
+	assert.ok(idle.includes('aria-label="Message to a new conversation" aria-placeholder="Describe the work, or say “plan …”"'));
 	// The picker: the project's default selected; an agent not signed in is listed, marked; the agent's own default first.
 	assert.match(idle, /<div class="chat-composer-foot"><div class="chat-composer-picker"><label class="picker"><span class="picker-label">Agent<\/span><select class="picker-select"><option value="claude">Claude Code \(not signed in\)<\/option><option value="codex" selected="">Codex<\/option><\/select><\/label>/);
 	assert.match(idle, /<option value="">Agent default<\/option><option value="gpt-6" selected="">GPT-6<\/option>/);
@@ -590,12 +590,13 @@ test("M10a T12: StartConversation: its title, field, picker on the project's def
 	assert.ok(idle.endsWith(`<p class="start-conversation-help">${START_HELP.replace(/'/g, "&#x27;")}</p></section>`));
 	assert.doesNotMatch(idle, /Open work|start-home/);
 	// Starting: field, picker and Send disabled, Send reads Starting…; refused: the reason under the composer, the draft kept.
-	const busy = render(StartConversation, { ...props, draft: "fix the header", busy: true });
-	assert.match(busy, /<textarea class="chat-composer-input" aria-label="Message to a new conversation" placeholder="[^"]*" rows="1" disabled="">fix the header<\/textarea>/);
+	const header = [{ type: "text" as const, text: "fix the header" }];
+	const busy = render(StartConversation, { ...props, draft: header, busy: true });
+	assert.match(busy, /<div class="chat-composer-input" role="textbox" aria-multiline="true" aria-label="Message to a new conversation" aria-placeholder="[^"]*" contentEditable="false" aria-disabled="true">fix the header<br data-tail=""\/><\/div>/);
 	assert.match(busy, /disabled="" aria-busy="true">Starting…<\/button>/);
 	assert.equal([...busy.matchAll(/<select class="picker-select" disabled="" title="The conversation is starting\.">/g)].length, 3);
-	const refused = render(StartConversation, { ...props, draft: "fix the header", error: "The agent didn't start." });
-	assert.match(refused, />fix the header<\/textarea>/);
+	const refused = render(StartConversation, { ...props, draft: header, error: "The agent didn't start." });
+	assert.match(refused, />fix the header<br data-tail=""\/><\/div>/);
 	assert.match(refused, /<p id="[^"]+" class="chat-composer-line error" role="alert">The agent didn&#x27;t start\.<\/p><\/div><p class="start-conversation-help">/);
 	assert.match(refused, /<button type="button" class="button button-small button-primary">Send<\/button>/);
 	for (const selector of [".start-conversation", ".start-conversation-title", ".start-conversation-help", ".chat-composer-foot", ".chat-composer-picker"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
@@ -621,12 +622,13 @@ test("M10a T12: no agent starts on open: the latest conversation is selected as 
 });
 
 test("M10a T12: the first message sends one start with the picked agent, model and effort, and the conversation is listed only once it started", () => {
-	const startFn = app.slice(app.indexOf("async function startConversation(text: string) {"), app.indexOf("function newConversation()"));
+	const startFn = app.slice(app.indexOf("async function startConversation(sent: Draft) {"), app.indexOf("function newConversation()"));
 	assert.ok(startFn.includes("if (!current.current.project || starting.current) return;"), "one start at a time");
 	// M11a: with the pills' paths, and no text when white space is all there is beside them.
-	assert.ok(startFn.includes("const result = await window.lokkit.startSession(cli, messageText(text, paths.length), model === undefined ? undefined : { model, ...(effort !== undefined ? { effort } : {}) }, paths);"));
-	// Listed and selected only from the server's answer; the draft clears only then.
-	assert.ok(startFn.includes("if (result.ok) {\n\t\t\t\taddSession(result.session, true, false);\n\t\t\t\tsetDraft(\"\");"));
+	assert.ok(startFn.includes("? await window.lokkit.startSession(cli, messageText(message.text, paths.length), from, paths)\n\t\t\t\t: await window.lokkit.startParts(cli, message.parts, from, paths);"));
+	// Listed and selected only from the server's answer; only what was sent clears, and only then (M11b).
+	assert.ok(startFn.includes("if (result.ok) {\n\t\t\t\taddSession(result.session, true, false);"));
+	assert.ok(startFn.includes("setDraft((now) => withoutSent(now, sent));"));
 	assert.doesNotMatch(startFn, /setSessions|status: "starting"/);
 	assert.ok(startFn.includes("setStart({ error: result.error, ...(result.signedOut ? { signIn: cli } : {}) });\n\t\t\tsetSaid(result.error);"));
 	assert.doesNotMatch(startFn, /setDefaults/, "a pick changes only this start");
@@ -637,11 +639,11 @@ test("M10a T12: the first message sends one start with the picked agent, model a
 });
 
 test("M10a T12: a signed-out start keeps the message and sends it once after sign-in", () => {
-	const startFn = app.slice(app.indexOf("async function startConversation(text: string) {"), app.indexOf("function newConversation()"));
+	const startFn = app.slice(app.indexOf("async function startConversation(sent: Draft) {"), app.indexOf("function newConversation()"));
 	assert.ok(startFn.includes("if (result.signedOut) {\n\t\t\t\tconnect(cli, false);\n\t\t\t\tsendAfterSignIn.current = cli;"));
 	const signed = app.slice(app.indexOf("function signedIn(cli: Cli) {"), app.indexOf("// Sign in…: main starts"));
 	assert.ok(signed.includes("if (sendAfterSignIn.current !== cli) return;\n\t\tsendAfterSignIn.current = null;"), "once");
-	assert.ok(signed.includes("const text = current.current.draft;\n\t\tif (text.trim() || (attachedNow.current[START_KEY]?.length ?? 0) > 0) void startConversation(text);"));
+	assert.ok(signed.includes("const kept = current.current.draft;\n\t\tif (draftHasContent(kept) || (attachedNow.current[START_KEY]?.length ?? 0) > 0) void startConversation(kept);"));
 	// Today's sign-in panel shows in the bare composer.
 	assert.ok(app.includes("signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}\n\t\t\t\t\t\t\t{...otherAgent(start.signIn)} onSwitchAgent={switchStartAgent} />"));
 });
@@ -650,7 +652,7 @@ test("M10a T12: File → New Session and the list's button show the bare compose
 	assert.ok(app.includes('case "new-conversation": return newConversation();'));
 	assert.ok(app.includes("function newConversation() {\n\t\tsetActiveKey(undefined);\n\t\tsetFocusStart((n) => n + 1);\n\t}"));
 	assert.ok(app.includes("if (focusStart) startField.current?.focus();"));
-	assert.ok(app.includes("textareaRef={startField}"));
+	assert.ok(app.includes("fieldRef={startField}"));
 });
 
 test("M9a T9: a planner Home opened joins the list without focus; a past conversation resumes beside the live ones (M10a)", () => {
@@ -1165,17 +1167,17 @@ test("M10c T8: a merge refused for uncommitted changes lists the open offers wit
 // ── M11a T7: the Composer's attachments ──
 
 test("M11a T7: the bare composer's pills go with its draft: a refused start keeps them, success and the sign-in resend carry them", () => {
-	const startFn = app.slice(app.indexOf("async function startConversation(text: string) {"), app.indexOf("function newConversation()"));
+	const startFn = app.slice(app.indexOf("async function startConversation(sent: Draft) {"), app.indexOf("function newConversation()"));
 	assert.ok(startFn.includes("const paths = (attachedNow.current[START_KEY] ?? []).map((a) => a.path);"));
-	assert.ok(startFn.includes("window.lokkit.startSession(cli, messageText(text, paths.length), model === undefined ? undefined : { model, ...(effort !== undefined ? { effort } : {}) }, paths);"));
-	// Cleared only once the conversation started; a refusal returns before it.
-	const cleared = startFn.indexOf("attachedNow.current = { ...attachedNow.current, [START_KEY]: [] };");
+	assert.ok(startFn.includes("window.lokkit.startSession(cli, messageText(message.text, paths.length), from, paths)"));
+	// Cleared only once the conversation started, and only the pills that went (M11b); a refusal returns before it.
+	const cleared = startFn.indexOf("dropSent(START_KEY, paths);");
 	assert.ok(cleared > startFn.indexOf("if (result.ok) {") && cleared < startFn.indexOf("if (result.signedOut) {"));
 	const signed = app.slice(app.indexOf("function signedIn(cli: Cli) {"), app.indexOf("// Sign in…: main starts"));
-	assert.ok(signed.includes("if (text.trim() || (attachedNow.current[START_KEY]?.length ?? 0) > 0) void startConversation(text);"), "a draft of pills alone is sent once after sign-in too");
-	// A session's Send clears its pills; its paths go with the message.
-	assert.ok(app.includes("if (paths.length) putAttached(session.key, []);\n\t\t\t\t\tvoid sendMessage(id, text, paths);"));
-	assert.ok(app.includes("const sent = await window.lokkit.send(id, text, paths);"));
+	assert.ok(signed.includes("if (draftHasContent(kept) || (attachedNow.current[START_KEY]?.length ?? 0) > 0) void startConversation(kept);"), "a draft of pills alone is sent once after sign-in too");
+	// M11b: a session's Send clears its pills once the server took the message; its paths go with it.
+	assert.ok(app.includes("const ok = await sendMessage(id, draft, paths);\n\t\t\t\t\tif (ok) dropSent(session.key, paths);"));
+	assert.ok(app.includes("await window.lokkit.send(id, messageText(message.text, paths.length), paths)"));
 	// Every Composer gets its own list, and each conversation's panel is its own drop target.
 	assert.ok(app.includes("attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}"));
 	assert.ok(app.includes("attachments={attachmentsFor(START_KEY)}"));

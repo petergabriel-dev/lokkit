@@ -4,7 +4,8 @@ import type { OfferProps } from "./Offer.tsx";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, settleProposals, withHistory, type ChatState } from "./chat.ts";
 import { addAttachments, attachedLine, collectFiles, draftOf, IMAGE_TYPES, messageText, type DraftAttachment, type DroppedItem } from "./attach.ts";
-import { dropZone, type ComposerAttachments, type ComposerMentions } from "./Chat.tsx";
+import { dropZone, type ComposerAttachments, type ComposerMentions, type ComposerSkills, type FieldHandle } from "./Chat.tsx";
+import { draftHasContent, draftMessage, EMPTY_DRAFT, withoutSent, type Draft } from "./draft.ts";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
 import { isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
 import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type PlansChoice } from "./PlansPane.tsx";
@@ -97,6 +98,8 @@ export function App() {
 	const [offerBusy, setOfferBusy] = useState<Record<string, boolean>>({});
 	const [offerErrors, setOfferErrors] = useState<Record<string, string>>({});
 	const [sendErrors, setSendErrors] = useState<Record<string, string>>({});
+	// M11b: by session id, the picked skills the server last said its agent can't use.
+	const [unavailable, setUnavailable] = useState<Record<string, string[]>>({});
 	// M10b: the worker open in the WorkerModal (one at a time) and its tab; the rows the user answered, by item key
 	// with the attention each had (work.ts Answered); saved logs read with thread:log, by thread id (undefined: loading,
 	// null: no saved record).
@@ -112,12 +115,12 @@ export function App() {
 	// M10a: the bare composer: its kept draft, the agent picked for it (none: the project's default), its pending
 	// start and refusal, and the agent whose sign-in sends the draft once. Which project has had its latest conversation
 	// selected on open; what the status region says.
-	const [draft, setDraft] = useState("");
+	const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
 	const [pick, setPick] = useState<AgentChoice>();
 	const [start, setStart] = useState<{ busy?: boolean; error?: string; signIn?: Cli }>({});
 	const starting = useRef(false);
 	const sendAfterSignIn = useRef<Cli | null>(null);
-	const startField = useRef<HTMLTextAreaElement>(null);
+	const startField = useRef<FieldHandle>(null);
 	const [focusStart, setFocusStart] = useState(0);
 	const selectedOnOpen = useRef<string | null>(null);
 	const [said, setSaid] = useState("");
@@ -291,10 +294,28 @@ export function App() {
 		return session && isRunning(session.status) ? session.key : undefined;
 	}
 
-	async function sendMessage(id: string, text: string, paths: readonly string[] = []) {
-		const sent = await window.lokkit.send(id, text, paths);
-		setSendErrors(({ [id]: _old, ...rest }) => (sent ? rest : { ...rest, [id]: "Lokkit couldn't send that message: the session isn't running." }));
+	/**
+	 * M11b: text alone goes as before; with skills or objects, as parts, which the server may ask about.
+	 * Answers whether the server took it: only then does the Composer clear what was sent.
+	 */
+	async function sendMessage(id: string, draft: Draft, paths: readonly string[] = []): Promise<boolean> {
+		const message = draftMessage(draft);
+		const gone = "Lokkit couldn't send that message: the session isn't running.";
+		const result = "text" in message
+			? ((await window.lokkit.send(id, messageText(message.text, paths.length), paths)) ? { ok: true as const } : { ok: false as const, error: gone })
+			: ((await window.lokkit.sendParts(id, message.parts, paths)) || { ok: false as const, error: gone });
+		setSendErrors(({ [id]: _old, ...rest }) => (result.ok ? rest : { ...rest, [id]: result.error }));
+		setUnavailable(({ [id]: _old, ...rest }) => (!result.ok && result.unavailable?.length ? { ...rest, [id]: result.unavailable } : rest));
+		return result.ok;
 	}
+
+	/** M11b: the attachments a taken message carried leave its Composer; any added since stay. */
+	function dropSent(key: string, paths: readonly string[]) {
+		if (paths.length) putAttached(key, (attachedNow.current[key] ?? []).filter((a) => !paths.includes(a.path)));
+	}
+
+	/** M11b: the skills the agent of a session, or the one picked for the bare composer, can use. */
+	const skillsFor = (target: { cli: Cli } | { id: string }, cli: Cli): ComposerSkills => ({ agent: CLI_LABELS[cli], list: () => window.lokkit.listSkills(target) });
 
 	async function answer(id: string, questionId: string, answers: Record<string, string>): Promise<boolean> {
 		const accepted = await window.lokkit.answer(id, questionId, answers);
@@ -417,8 +438,8 @@ export function App() {
 		if (sendAfterSignIn.current !== cli) return;
 		sendAfterSignIn.current = null;
 		setStart({});
-		const text = current.current.draft;
-		if (text.trim() || (attachedNow.current[START_KEY]?.length ?? 0) > 0) void startConversation(text);
+		const kept = current.current.draft;
+		if (draftHasContent(kept) || (attachedNow.current[START_KEY]?.length ?? 0) > 0) void startConversation(kept);
 	}
 
 	// Sign in…: main starts the CLI's own login; its lines arrive meanwhile, and the status is read again when it exits.
@@ -504,7 +525,7 @@ export function App() {
 	 * the agent gets as its first user turn. The conversation is listed and selected only once it has started; a
 	 * refusal keeps the draft and shows under it, and a signed-out agent shows its sign-in, which sends the draft once.
 	 */
-	async function startConversation(text: string) {
+	async function startConversation(sent: Draft) {
 		if (!current.current.project || starting.current) return;
 		starting.current = true;
 		const { cli, model, effort } = current.current.choice;
@@ -512,13 +533,16 @@ export function App() {
 		setError(undefined);
 		try {
 			const paths = (attachedNow.current[START_KEY] ?? []).map((a) => a.path);
-			const result = await window.lokkit.startSession(cli, messageText(text, paths.length), model === undefined ? undefined : { model, ...(effort !== undefined ? { effort } : {}) }, paths);
+			const from = model === undefined ? undefined : { model, ...(effort !== undefined ? { effort } : {}) };
+			const message = draftMessage(sent);
+			const result = "text" in message
+				? await window.lokkit.startSession(cli, messageText(message.text, paths.length), from, paths)
+				: await window.lokkit.startParts(cli, message.parts, from, paths);
 			if (result.ok) {
 				addSession(result.session, true, false);
-				setDraft("");
-				// M11a: the pills go with the draft; a refusal keeps both.
-				attachedNow.current = { ...attachedNow.current, [START_KEY]: [] };
-				setAttached(attachedNow.current);
+				// M11a/M11b: what was sent leaves with its pills; anything typed or attached since stays. A refusal keeps both.
+				setDraft((now) => withoutSent(now, sent));
+				dropSent(START_KEY, paths);
 				setPick(undefined);
 				setStart({});
 				setSaid(`Conversation started with ${CLI_LABELS[cli]}.`);
@@ -1189,11 +1213,13 @@ export function App() {
 				onSwitch={(key, target) => void switchSession(key, target)}
 				rows={chat?.rows ?? []} hidden={chat?.hidden} questionErrors={session.id ? questionErrors[session.id] : undefined}
 				sendError={session.id ? sendErrors[session.id] : undefined}
-				onSend={(id, text, paths) => {
-					// M11a: Send clears the pills; the server reads them at send.
-					if (paths.length) putAttached(session.key, []);
-					void sendMessage(id, text, paths);
+				onSend={async (id, draft, paths) => {
+					// M11b: the pills stay until the server has read them and taken the message.
+					const ok = await sendMessage(id, draft, paths);
+					if (ok) dropSent(session.key, paths);
+					return ok;
 				}} onStop={(id) => window.lokkit.stop(id)}
+				{...(session.id ? { skills: skillsFor({ id: session.id }, session.cli), ...(unavailable[session.id] ? { unavailable: unavailable[session.id] } : {}) } : {})}
 				attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}
 				{...(session.id ? { mentions: mentionsFor(session.id) } : {})}
 				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
@@ -1305,8 +1331,8 @@ export function App() {
 				{/* M10a: with nothing selected, the bare composer: the first message starts a conversation. */}
 				{!activeRow && (
 					<StartConversation choice={choice} models={state.models} connected={connected} busy={start.busy} error={start.error}
-						draft={draft} onDraft={setDraft} onChoice={setPick} onSend={(text) => void startConversation(text)} textareaRef={startField}
-						attachments={attachmentsFor(START_KEY)} mentions={mentionsFor()}
+						draft={draft} onDraft={setDraft} onChoice={setPick} onSend={(sent) => void startConversation(sent)} fieldRef={startField}
+						attachments={attachmentsFor(START_KEY)} mentions={mentionsFor()} skills={skillsFor({ cli: choice.cli }, choice.cli)}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
 						{...(start.signIn ? { signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
 							{...otherAgent(start.signIn)} onSwitchAgent={switchStartAgent} /> } : {})} />

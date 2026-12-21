@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { render } from "./render.ts";
 import type { ChatEvent } from "../main/policy.ts";
+import { textDraft } from "./draft.ts";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, MAX_ROWS, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
 
 const { AgentText, AttachmentPills, Composer, MentionList, SentMessage, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, questionAnswers, Transcript } = await import("./Chat.tsx");
@@ -139,14 +140,14 @@ test("the Composer's rules: blank and over 64 KiB can't be sent; starting, ended
 test("the Composer's states render: default, working with Stop, closed, ended and error", () => {
 	const base = { agent: "Claude Code", status: "idle" as const, onSend: noop, onStop: noop };
 	const idle = render(Composer, base);
-	assert.match(idle, /<textarea class="chat-composer-input" aria-label="Message to Claude Code" placeholder="Message Claude Code…" rows="1"><\/textarea>/);
+	assert.ok(idle.includes('<div class="chat-composer-input" role="textbox" aria-multiline="true" aria-label="Message to Claude Code" aria-placeholder="Message Claude Code…" contentEditable="true" data-empty=""><br data-tail=""/></div>'));
 	assert.match(idle, /<button type="button" class="button button-small button-primary" disabled="">Send<\/button>/, "Send is disabled while blank");
 	assert.doesNotMatch(idle, />Stop</);
 	assert.doesNotMatch(idle, /role="alert"/);
 	const working = render(Composer, { ...base, status: "working" });
 	assert.match(working, />Stop<\/button><button[^>]*>Send</, "Stop, then Send");
-	assert.doesNotMatch(working, /<textarea[^>]*disabled/, "the field stays usable while the agent works");
-	for (const status of ["starting", "ended", "error"] as const) assert.match(render(Composer, { ...base, status }), /<textarea[^>]*disabled=""/, status);
+	assert.match(working, /role="textbox"[^>]*contentEditable="true"/, "the field stays usable while the agent works");
+	for (const status of ["starting", "ended", "error"] as const) assert.match(render(Composer, { ...base, status }), /role="textbox"[^>]*contentEditable="false" aria-disabled="true"/, status);
 	assert.match(render(Composer, { ...base, status: "ended" }), /This thread has ended\. Resume it to continue\./);
 	assert.doesNotMatch(render(Composer, { ...base, status: "error" }), /This thread has ended/);
 	const failed = render(Composer, { ...base, error: "Lokkit couldn't send it." });
@@ -768,7 +769,7 @@ test("M11a T7: the Composer's variants: no pills, pills, dragging; Attach… bes
 
 test("M11a T7: the Composer's states: saving, closed, and a refused attachment", () => {
 	const base = { agent: "Claude Code", status: "idle" as const, onSend: noop, onStop: noop };
-	const saving = render(Composer, { ...base, value: "look", attachments: attachments({ saving: 1 }) });
+	const saving = render(Composer, { ...base, draft: textDraft("look"), attachments: attachments({ saving: 1 }) });
 	assert.match(saving, /<li class="attachment-pill" aria-busy="true"><span class="attachment-words"><span class="attachment-kind">image<\/span> · saving…<\/span><\/li>/);
 	assert.match(saving, /disabled="">Send</, "Send waits for the save");
 	// Closed: Attach… off and no Remove; the pills still show.
@@ -777,8 +778,8 @@ test("M11a T7: the Composer's states: saving, closed, and a refused attachment",
 	assert.doesNotMatch(closed, /attachment-remove/);
 	assert.match(closed, /attachment-pill/);
 	// A refused attachment: one alert line under the field, the draft kept.
-	const refused = render(Composer, { ...base, value: "kept", attachments: attachments({ error: "That's more than 20 attachments." }) });
-	assert.match(refused, />kept<\/textarea>/);
+	const refused = render(Composer, { ...base, draft: textDraft("kept"), attachments: attachments({ error: "That's more than 20 attachments." }) });
+	assert.match(refused, />kept<br data-tail=""\/><\/div>/);
 	assert.match(refused, /<p id="[^"]+" class="chat-composer-line error" role="alert">That&#x27;s more than 20 attachments\.<\/p>/);
 	// A send error wins over an attachment's.
 	assert.match(render(Composer, { ...base, error: "Not sent.", attachments: attachments({ error: "x" }) }), /role="alert">Not sent\.</);
@@ -878,10 +879,76 @@ test("M11a T9: MentionList's variants: results, none, more, and the not-a-reposi
 
 test("M11a T9: the Composer: without a search @ is plain text; with one, the field is an autocomplete and the list starts closed", () => {
 	const base = { agent: "Claude Code", status: "idle" as const, onSend: noop, onStop: noop };
-	const plain = render(Composer, { ...base, value: "@src" });
+	const plain = render(Composer, { ...base, draft: textDraft("@src") });
 	assert.doesNotMatch(plain, /aria-autocomplete|role="status"|mention/);
-	const html = render(Composer, { ...base, value: "@src", mentions: { search: async () => ({ ok: true as const, hits: HITS, more: false }) } });
-	assert.match(html, /<textarea class="chat-composer-input" aria-label="Message to Claude Code" placeholder="Message Claude Code…" rows="1" aria-autocomplete="list" aria-expanded="false">/);
+	const html = render(Composer, { ...base, draft: textDraft("@src"), mentions: { search: async () => ({ ok: true as const, hits: HITS, more: false }) } });
+	assert.ok(html.includes('<div class="chat-composer-input" role="textbox" aria-multiline="true" aria-label="Message to Claude Code" aria-placeholder="Message Claude Code…" contentEditable="true" aria-autocomplete="list" aria-expanded="false">@src<br data-tail=""/></div>'));
 	assert.doesNotMatch(html, /mention-list|aria-activedescendant/, "nothing opens before the field has a caret and the search answers");
 	assert.match(html, /<p class="visually-hidden" role="status"><\/p>/);
+});
+
+// ── M11b T6: inline pills, the object preview and a safe Send (Chat.md "M11b") ──
+
+const SKILL = { id: `sk-${"a".repeat(24)}`, name: "review", description: "Reviews.", source: "project" as const, location: ".claude/skills/review" };
+const SNAP = { kind: "thread" as const, id: "123e4567-e89b-42d3-a456-426614174000", at: "2026-12-21T12:00:00.000Z", name: "Fix <b>login</b>", status: "conversation · running", summary: "Conversation: Fix <b>login</b>\nMode: conversation" };
+const { InlinePill, SnapshotPreview } = await import("./Chat.tsx");
+
+test("M11b T6: an inline pill is one unit, its kind first in words; a skill is text, an object's name and status one button", () => {
+	const skill = render(InlinePill, { part: { type: "skill", skill: SKILL } });
+	assert.equal(skill, '<span class="inline-pill" contentEditable="false" data-pill="" title="review · project · .claude/skills/review"><span class="inline-pill-kind">skill</span> · <span class="inline-pill-name">review</span> · <span class="inline-pill-kind">project</span></span>');
+	assert.match(render(InlinePill, { part: { type: "skill", skill: { ...SKILL, source: "lokkit" } } }), /<span class="inline-pill-kind">Lokkit<\/span><\/span>$/);
+	assert.match(render(InlinePill, { part: { type: "skill", skill: SKILL }, unavailable: true }), / · <span class="inline-pill-off">unavailable<\/span><\/span>$/);
+	const object = render(InlinePill, { part: { type: "object", snapshot: SNAP } });
+	assert.equal(object, '<span class="inline-pill" contentEditable="false" data-pill="" title="Fix &lt;b&gt;login&lt;/b&gt;"><span class="inline-pill-kind">conversation</span> · <button type="button" class="inline-pill-open"><span class="inline-pill-name">Fix &lt;b&gt;login&lt;/b&gt;</span> · conversation · running</button></span>');
+	assert.match(render(InlinePill, { part: { type: "object", snapshot: { ...SNAP, kind: "build" as const } } }), /inline-pill-kind">Build</);
+});
+
+test("M11b T6: the preview shows the exact snapshot as plain text, with its time, the data note, Shortened to fit. and Close", () => {
+	const html = render(SnapshotPreview, { snapshot: SNAP, onClose: noop });
+	assert.match(html, /^<dialog class="dialog snapshot-preview" aria-labelledby="([^"]+)"><h2 id="\1" class="dialog-title">Conversation: Fix &lt;b&gt;login&lt;\/b&gt;<\/h2>/);
+	assert.match(html, /<p class="muted dialog-help">As of [^<]+\.<\/p><p class="snapshot-summary">Conversation: Fix &lt;b&gt;login&lt;\/b&gt;\nMode: conversation<\/p>/, "never HTML; line breaks kept");
+	assert.match(html, /<p class="muted dialog-help">Lokkit sends this to the agent as data, as it was then\. Pick it again to refresh\.<\/p><div class="dialog-actions"><button type="button" class="button button-small">Close<\/button><\/div><\/dialog>$/);
+	assert.doesNotMatch(html, /Shortened/);
+	assert.match(render(SnapshotPreview, { snapshot: { ...SNAP, kind: "plan" as const, shortened: true as const }, onClose: noop }), /Plan: [^<]*<\/h2>[\s\S]*<p class="muted dialog-help">Shortened to fit\.<\/p>/);
+});
+
+test("M11b T6: Send takes a pill alone; an object's summary counts toward 64 KiB; a skill the agent can't use keeps Send off", () => {
+	assert.equal(composerState("idle", [{ type: "skill", skill: SKILL }]).canSend, true, "a pill alone");
+	assert.equal(composerState("idle", [{ type: "text", text: " " }, { type: "object", snapshot: SNAP }]).canSend, true);
+	const big = { ...SNAP, summary: "x".repeat(MAX_MESSAGE_BYTES) };
+	assert.equal(composerState("idle", [{ type: "text", text: "a" }, { type: "object", snapshot: big }]).problem, "This message is too long.");
+	assert.equal(composerState("idle", [{ type: "skill", skill: SKILL }], undefined, 0, false, 1).canSend, false);
+	assert.equal(composerState("idle", "", undefined, 1, false, 1).canSend, false, "even with attachments");
+});
+
+test("M11b T6: the Composer draws its draft in order, flags an unavailable skill in words and keeps Send off with the reason", () => {
+	const base = { agent: "Claude Code", status: "idle" as const, onSend: noop, onStop: noop };
+	const draft = [{ type: "text" as const, text: "Use " }, { type: "skill" as const, skill: SKILL }, { type: "text" as const, text: " on " }, { type: "object" as const, snapshot: SNAP }];
+	const html = render(Composer, { ...base, draft });
+	assert.match(html, /contentEditable="true">Use <span class="inline-pill"[^>]*>.*?project<\/span><\/span> on <span class="inline-pill"[^>]*>.*?<\/button><\/span><br data-tail=""\/><\/div>/);
+	assert.match(html, /<button type="button" class="button button-small button-primary">Send<\/button>/);
+	assert.doesNotMatch(html, /data-empty/);
+	const off = render(Composer, { ...base, draft, unavailable: [SKILL.id], skills: { agent: "Codex", list: async () => ({ ok: true as const, skills: [] }) } });
+	assert.match(off, /<span class="inline-pill-off">unavailable<\/span>/);
+	assert.match(off, /disabled="" title="review isn&#x27;t available to Codex\. Remove it or pick it again to send\.">Send<\/button>/);
+	assert.match(off, /role="alert">review isn&#x27;t available to Codex\. Remove it or pick it again to send\.<\/p>/);
+	// The server's own refusal wins the error line.
+	assert.match(render(Composer, { ...base, draft, unavailable: [SKILL.id], error: "Canceled. Nothing was sent." }), /role="alert">Canceled\. Nothing was sent\.<\/p>/);
+});
+
+test("M11b T6: the field's guards in source: every browser edit is cancelled into the draft, paste reads text/plain only, IME composes untouched", () => {
+	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
+	const composer = source.slice(source.indexOf("export function Composer("), source.indexOf("/** One question's picks"));
+	assert.ok(composer.includes('if (event.isComposing || event.inputType === "insertCompositionText") return;\n\t\tevent.preventDefault();'));
+	assert.ok(composer.includes('element.addEventListener("beforeinput", before);'));
+	assert.doesNotMatch(composer, /getData\("text\/html"\)|innerHTML|dangerouslySetInnerHTML/, "no HTML is ever read or written");
+	assert.equal(composer.match(/getData\(/g)?.length, 2, "text/plain from a paste and from a drop or replacement");
+	assert.ok(composer.includes('event.clipboardData.setData("text/plain", draftClipboard(sliceDraft(latest.current, range.start, range.end)));'));
+	// A dropped file is the column's to attach; its name never becomes text.
+	assert.ok(composer.includes('if (Array.from(event.dataTransfer?.types ?? []).includes("Files")) return;'));
+	// Only what the server took clears, and only for a draft the Composer holds itself.
+	assert.ok(composer.includes("result.then((ok) => ok && clear(), () => {}).finally(() => setPending(false));"));
+	assert.ok(composer.includes("const rest = withoutSent(latest.current, sent);"));
+	// A pill's button keeps its own keys: Enter there opens the preview, never sends.
+	assert.ok(composer.includes("if (event.target !== event.currentTarget) return;"));
 });

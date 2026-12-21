@@ -1,12 +1,18 @@
 // The chat view in the Worklog style (docs/design/components/Chat.md): the Transcript of a live
 // session. Agent text is Markdown rendered to React elements with links and images as plain text and
 // no raw HTML (invariant 10); the user's text is plain.
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { AgentStatus, Attachment, ChatQuestion, ChatRow, Cli, FileHit, FileSearchResult, Mode } from "../main/policy.ts";
+import type { AgentStatus, Attachment, ChatQuestion, ChatRow, Cli, FileHit, FileSearchResult, Mode, ObjectKind, ObjectSnapshot, SkillListResult } from "../main/policy.ts";
+import type { SkillSource } from "../main/skills.ts";
 import type { ModelLists, ProposalAction } from "../main/proposals.ts";
-import { baseName, droppedItems, filesMatch, insertMention, mentionAt, MORE_FILES, NO_FILES, type DraftAttachment, type DroppedItem } from "./attach.ts";
+import { baseName, droppedItems, filesMatch, MORE_FILES, NO_FILES, type DraftAttachment, type DroppedItem } from "./attach.ts";
+import {
+	deleteBack, deleteBackward, deleteForward, deleteLineForward, deleteWordForward, draftBytes, draftClipboard, draftHasContent, draftLength, EMPTY_DRAFT, EMPTY_HISTORY, insertText, offsetOf, pickPath,
+	positionAt, record, redo, replaceRange, sliceDraft, textDraft, triggerIn, undo, withoutSent, type Draft, type DraftPart, type Edit, type EditKind, type FieldUnit, type History,
+} from "./draft.ts";
+import { when } from "./labels.ts";
 import { endsStopped } from "./chat.ts";
 import { OfferSlot, offerAnnouncement, type OfferProps } from "./Offer.tsx";
 import { ProposalCard } from "./Proposal.tsx";
@@ -264,7 +270,6 @@ function ToolRow({ row }: { row: Extract<ChatRow, { kind: "tool" }> }) {
 
 /** Section 1's cap on a user message, in UTF-8 bytes; the main process checks it again. */
 export const MAX_MESSAGE_BYTES = 64 * 1024;
-const encoder = new TextEncoder();
 
 /** What a key in the Composer does: Enter sends, Shift+Enter adds a line, Escape stops a turn; never during IME composition. */
 export function composerKey(key: { key: string; shiftKey: boolean; isComposing: boolean; keyCode?: number }, working: boolean, list = false): "send" | "stop" | "up" | "down" | "pick" | "close" | null {
@@ -286,12 +291,14 @@ export function composerKey(key: { key: string; shiftKey: boolean; isComposing: 
  * The Composer's state for a status and the text typed so far. M11a: Send is on with text or with at
  * least one attachment, and off while a pasted image is still being saved.
  */
-export function composerState(status: AgentStatus, text: string, error?: string, attached = 0, saving = false): { closed: boolean; working: boolean; canSend: boolean; problem?: string } {
+export function composerState(status: AgentStatus, text: string | Draft, error?: string, attached = 0, saving = false, unavailable = 0): { closed: boolean; working: boolean; canSend: boolean; problem?: string } {
+	const draft = typeof text === "string" ? textDraft(text) : text;
 	const closed = status === "starting" || status === "ended" || status === "error";
 	const working = status === "working" || status === "waiting";
-	const tooLong = encoder.encode(text).length > MAX_MESSAGE_BYTES;
+	// M11b: the text and each object's summary count; a skill the agent can't use keeps Send off.
+	const tooLong = draftBytes(draft) > MAX_MESSAGE_BYTES;
 	const problem = tooLong ? "This message is too long." : error;
-	return { closed, working, canSend: !closed && (text.trim() !== "" || attached > 0) && !tooLong && !saving, ...(problem ? { problem } : {}) };
+	return { closed, working, canSend: !closed && (draftHasContent(draft) || attached > 0) && !tooLong && !saving && unavailable === 0, ...(problem ? { problem } : {}) };
 }
 
 /** Where an attached image's thumbnail comes from: the Electron process, as a data: URL, or null. */
@@ -480,52 +487,322 @@ export function MentionList({ id, found, active, onActive, onPick }: { id: strin
 	);
 }
 
+/** M11b: the words of an object pill's kind and of a skill's source (Chat.md "M11b … Copy"). */
+export const OBJECT_WORDS: Record<ObjectKind, string> = { plan: "plan", thread: "conversation", build: "Build" };
+export const SOURCE_WORDS: Record<SkillSource, string> = { lokkit: "Lokkit", personal: "personal", project: "project" };
+
+/**
+ * M11b: a skill or object in the field (Chat.md "Composer: the field with inline pills"): one unit
+ * the caret steps over, its kind first, in words. A skill is text; an object's name and status are
+ * one button that opens its snapshot.
+ */
+export function InlinePill({ part, unavailable = false, onPreview }: { part: Exclude<DraftPart, { type: "text" }>; unavailable?: boolean; onPreview?(button: HTMLButtonElement): void }) {
+	if (part.type === "skill") {
+		const { skill } = part;
+		return (
+			<span className="inline-pill" contentEditable={false} data-pill="" title={`${skill.name} · ${SOURCE_WORDS[skill.source]} · ${skill.location}`}>
+				<span className="inline-pill-kind">skill</span>{" · "}<span className="inline-pill-name">{skill.name}</span>{" · "}
+				{unavailable ? <span className="inline-pill-off">unavailable</span> : <span className="inline-pill-kind">{SOURCE_WORDS[skill.source]}</span>}
+			</span>
+		);
+	}
+	const { snapshot } = part;
+	return (
+		<span className="inline-pill" contentEditable={false} data-pill="" title={snapshot.name}>
+			<span className="inline-pill-kind">{OBJECT_WORDS[snapshot.kind]}</span>{" · "}
+			<button type="button" className="inline-pill-open" onClick={(event) => onPreview?.(event.currentTarget)}>
+				<span className="inline-pill-name">{snapshot.name}</span>{" · "}{snapshot.status}
+			</button>
+		</span>
+	);
+}
+
+/** M11b: an object pill's snapshot, exactly as the agent gets it (Chat.md "Composer: the object preview"). */
+export function SnapshotPreview({ snapshot, onClose }: { snapshot: ObjectSnapshot; onClose(): void }) {
+	const dialog = useRef<HTMLDialogElement>(null);
+	const close = useRef<HTMLButtonElement>(null);
+	const heading = useId();
+	useEffect(() => {
+		const element = dialog.current;
+		if (element && !element.open) element.showModal?.();
+		close.current?.focus();
+	}, []);
+	const kind = OBJECT_WORDS[snapshot.kind];
+	return (
+		<dialog ref={dialog} className="dialog snapshot-preview" aria-labelledby={heading} onCancel={(event) => {
+			event.preventDefault();
+			onClose();
+		}}>
+			<h2 id={heading} className="dialog-title">{`${kind[0]!.toUpperCase()}${kind.slice(1)}: ${snapshot.name}`}</h2>
+			<p className="muted dialog-help">{`As of ${when(snapshot.at)}.`}</p>
+			<p className="snapshot-summary">{snapshot.summary}</p>
+			{snapshot.shortened && <p className="muted dialog-help">Shortened to fit.</p>}
+			<p className="muted dialog-help">Lokkit sends this to the agent as data, as it was then. Pick it again to refresh.</p>
+			<div className="dialog-actions">
+				<button ref={close} type="button" className="button button-small" onClick={onClose}>Close</button>
+			</div>
+		</dialog>
+	);
+}
+
+/** M11b: the Composer's field, as its owner focuses it. */
+export interface FieldHandle {
+	focus(): void;
+}
+
+/** M11b: the active agent's skills, to flag the picked ones it can't use. `agent` is its name, and changes with it. */
+export interface ComposerSkills {
+	agent: string;
+	list(): Promise<SkillListResult>;
+}
+
 export interface ComposerProps {
 	/** The agent's name, as in "Message Claude Code…". */
 	agent: string;
 	status: AgentStatus;
 	error?: string;
-	/** M11a: with the paths attached; none without attachments. */
-	onSend(text: string, paths: string[]): void;
+	/**
+	 * M11b: the draft and the paths attached. A promise answers whether the server took the message:
+	 * only then is what was sent cleared, so anything typed meanwhile stays.
+	 */
+	onSend(draft: Draft, paths: string[]): void | Promise<boolean>;
 	onStop(): void;
 	/** M11a: the message's attachments, held by the owner. Without them the Composer is text only. */
 	attachments?: ComposerAttachments;
 	/** The panel focuses the field when it's activated (task 11). */
-	textareaRef?: Ref<HTMLTextAreaElement>;
+	fieldRef?: Ref<FieldHandle>;
 	/** M10a: the field's placeholder; "Message <agent>…" when left out. */
 	placeholder?: string;
 	/** M10a: the agent picker, at the composer's lower left with Send at its lower right. */
 	picker?: ReactNode;
-	/** M10a: a kept draft. Given, the field shows it and Send leaves it for the owner to clear. */
-	value?: string;
-	onChange?(text: string): void;
+	/** M10a/M11b: a kept draft. Given, the field shows it and the owner clears what it sent. */
+	draft?: Draft;
+	onDraft?(next: Draft): void;
 	/** M10a: a start is pending: Send reads "Starting…". */
 	busy?: boolean;
 	/** M11a: the @ list's search. Without it, @ is plain text. */
 	mentions?: ComposerMentions;
+	/** M11b: the active agent's skills. */
+	skills?: ComposerSkills;
+	/** M11b: picked skills the server said the agent can't use. */
+	unavailable?: readonly string[];
 }
 
-export function Composer({ agent, status, error, onSend, onStop, textareaRef, placeholder, picker, value, onChange, busy = false, attachments, mentions }: ComposerProps) {
-	const [own, setOwn] = useState("");
+// ── M11b: the field's DOM, read as draft positions (draft.ts) ──
+
+function fieldUnits(field: HTMLElement): FieldUnit[] {
+	return Array.from(field.childNodes, (node): FieldUnit =>
+		node.nodeType === 3 ? { kind: "text", length: (node as Text).data.length } : (node as Element).hasAttribute?.("data-pill") ? { kind: "pill" } : { kind: "tail" });
+}
+
+function domOffset(field: HTMLElement, node: Node, offset: number, side: "before" | "after"): number {
+	const units = fieldUnits(field);
+	if (node === field) return offsetOf(units, offset, "before");
+	let child = node;
+	while (child.parentNode && child.parentNode !== field) child = child.parentNode;
+	const index = Array.prototype.indexOf.call(field.childNodes, child);
+	return offsetOf(units, index, child.nodeType === 3 ? offset : side);
+}
+
+function readSelection(field: HTMLElement): { start: number; end: number } | null {
+	const selection = field.ownerDocument.getSelection();
+	if (!selection || selection.rangeCount === 0) return null;
+	const range = selection.getRangeAt(0);
+	if (!field.contains(range.startContainer) || !field.contains(range.endContainer)) return null;
+	return { start: domOffset(field, range.startContainer, range.startOffset, "before"), end: domOffset(field, range.endContainer, range.endOffset, "after") };
+}
+
+function placeCaret(field: HTMLElement, offset: number) {
+	const selection = field.ownerDocument.getSelection();
+	if (!selection) return;
+	const at = positionAt(fieldUnits(field), offset);
+	if ("child" in at) selection.collapse(field.childNodes[at.child]!, at.local);
+	else selection.collapse(field, at.between);
+}
+
+export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, busy = false, attachments, mentions, skills, unavailable }: ComposerProps) {
+	const [own, setOwn] = useState<Draft>(EMPTY_DRAFT);
+	const draft = held ?? own;
+	const latest = useRef(draft);
+	latest.current = draft;
+	const setDraft = (next: Draft) => {
+		latest.current = next;
+		if (onDraft) onDraft(next);
+		else setOwn(next);
+	};
 	const root = useRef<HTMLDivElement>(null);
-	const text = value ?? own;
-	const setText = (next: string) => (onChange ? onChange(next) : setOwn(next));
+	const field = useRef<HTMLDivElement>(null);
 	const errorId = useId();
 	const attached = attachments?.attached ?? [];
 	const saving = attachments?.saving ?? 0;
-	const { closed, working, canSend, problem } = composerState(status, text, error ?? attachments?.error, attached.length, saving > 0);
+	const [pending, setPending] = useState(false);
+
+	// M11b: the skills the agent can use, read again when it changes, a pick changes or the server refuses one.
+	const skillIds = [...new Set(draft.flatMap((part) => (part.type === "skill" ? [part.skill.id] : [])))];
+	const [usable, setUsable] = useState<{ agent: string; ids: ReadonlySet<string> } | null>(null);
+	const listSkills = useRef(skills?.list);
+	listSkills.current = skills?.list;
+	const listKey = skills && skillIds.length ? `${skills.agent}\0${[...skillIds].sort().join(",")}\0${unavailable?.join(",") ?? ""}` : "";
+	useEffect(() => {
+		if (!listKey || !listSkills.current || !skills) return;
+		let live = true;
+		const forAgent = skills.agent;
+		listSkills.current().then((result) => {
+			if (live && result.ok) setUsable({ agent: forAgent, ids: new Set(result.skills.map((skill) => skill.id)) });
+		}, () => {});
+		return () => {
+			live = false;
+		};
+	}, [listKey]);
+	const refused = new Set(unavailable ?? []);
+	const off = new Set(skillIds.filter((id) => refused.has(id) || (usable !== null && usable.agent === skills?.agent && !usable.ids.has(id))));
+	const offName = draft.find((part) => part.type === "skill" && off.has(part.skill.id));
+	const offLine = offName?.type === "skill" ? `${offName.skill.name} isn't available to ${skills?.agent ?? agent}. Remove it or pick it again to send.` : undefined;
+	const { closed, working, canSend, problem } = composerState(status, draft, error ?? attachments?.error ?? offLine, attached.length, saving > 0, off.size);
+
+	// M11b: the selection as draft positions, the IME, and Lokkit's own undo.
+	const [sel, setSel] = useState<{ start: number; end: number } | null>(null);
+	const [composing, setComposing] = useState(false);
+	const composingNow = useRef(false);
+	const composeAt = useRef<{ start: number; end: number } | null>(null);
+	const lastCaret = useRef(0);
+	const history = useRef<History>(EMPTY_HISTORY);
+	const place = useRef<number | null>(null);
+	const refocus = useRef(false);
+	const [placed, setPlaced] = useState(0);
+	// A new key rebuilds the field from the draft: after an IME composition, whose text the browser wrote itself.
+	const [epoch, setEpoch] = useState(0);
+	const commit = (next: Draft, caret: number) => {
+		setDraft(next);
+		place.current = caret;
+		lastCaret.current = caret;
+		setSel({ start: caret, end: caret });
+		setPlaced((n) => n + 1);
+	};
+	const apply = (edit: Edit, kind: EditKind, from: number) => {
+		history.current = record(history.current, { draft: latest.current, caret: from }, kind, edit.caret);
+		commit(edit.draft, edit.caret);
+	};
+	const step = (way: "undo" | "redo") => {
+		const done = (way === "undo" ? undo : redo)(history.current, { draft: latest.current, caret: lastCaret.current });
+		if (!done) return;
+		history.current = done.history;
+		commit(done.state.draft, done.state.caret);
+	};
+	useLayoutEffect(() => {
+		const element = field.current;
+		const at = place.current;
+		if (!element || at === null) return;
+		place.current = null;
+		if (refocus.current) {
+			refocus.current = false;
+			element.focus();
+		}
+		if (element.ownerDocument.activeElement === element) placeCaret(element, Math.min(at, draftLength(latest.current)));
+	}, [placed, epoch]);
+	useImperativeHandle(fieldRef, () => ({
+		focus: () => {
+			const element = field.current;
+			if (!element) return;
+			element.focus();
+			placeCaret(element, Math.min(lastCaret.current, draftLength(latest.current)));
+		},
+	}), []);
+	useEffect(() => {
+		const changed = () => {
+			const element = field.current;
+			if (!element || composingNow.current || element.ownerDocument.activeElement !== element) return;
+			const now = readSelection(element);
+			if (!now) return;
+			lastCaret.current = now.end;
+			setSel((old) => (old && old.start === now.start && old.end === now.end ? old : now));
+		};
+		document.addEventListener("selectionchange", changed);
+		return () => document.removeEventListener("selectionchange", changed);
+	}, []);
+
+	// Every edit is the draft's: the browser's own is cancelled, so typed, dropped or pasted text is only ever text.
+	const input = useRef<(event: InputEvent) => void>(() => {});
+	input.current = (event) => {
+		if (event.isComposing || event.inputType === "insertCompositionText") return;
+		event.preventDefault();
+		const element = field.current;
+		if (!element || closed) return;
+		const target = event.getTargetRanges?.()[0];
+		const range = (event.inputType === "insertReplacementText" || event.inputType === "insertFromDrop") && target
+			? { start: domOffset(element, target.startContainer, target.startOffset, "before"), end: domOffset(element, target.endContainer, target.endOffset, "after") }
+			: readSelection(element);
+		if (!range) return;
+		const { start, end } = range;
+		const now = latest.current;
+		switch (event.inputType) {
+			case "insertText":
+				if (event.data) apply(insertText(now, start, end, event.data), "type", end);
+				return;
+			case "insertLineBreak":
+			case "insertParagraph":
+				return apply(insertText(now, start, end, "\n"), "type", end);
+			case "insertReplacementText":
+			case "insertFromDrop":
+			case "insertFromPaste":
+			case "insertFromYank": {
+				// A dropped file is the column's to attach, never its name as text.
+				if (Array.from(event.dataTransfer?.types ?? []).includes("Files")) return;
+				const text = event.dataTransfer?.getData("text/plain") || event.data;
+				if (text) apply(insertText(now, start, end, text), "other", end);
+				return;
+			}
+			case "deleteContentBackward":
+				return apply(deleteBackward(now, start, end), "delete", end);
+			case "deleteContentForward":
+				return apply(deleteForward(now, start, end), "delete", end);
+			case "deleteWordBackward":
+				return apply(deleteBack(now, start, end, "word"), "other", end);
+			case "deleteSoftLineBackward":
+			case "deleteHardLineBackward":
+				return apply(deleteBack(now, start, end, "line"), "other", end);
+			case "deleteWordForward":
+				return apply(deleteWordForward(now, start, end), "other", end);
+			case "deleteSoftLineForward":
+			case "deleteHardLineForward":
+				return apply(deleteLineForward(now, start, end), "other", end);
+			case "deleteByCut":
+				return apply(replaceRange(now, start, end, EMPTY_DRAFT), "other", end);
+			case "historyUndo":
+				return step("undo");
+			case "historyRedo":
+				return step("redo");
+		}
+	};
+	useEffect(() => {
+		const element = field.current;
+		if (!element) return;
+		const before = (event: Event) => input.current(event as InputEvent);
+		// Anything the browser still changed by itself is drawn again from the draft.
+		const after = () => {
+			if (composingNow.current) return;
+			refocus.current = element.ownerDocument.activeElement === element;
+			place.current = lastCaret.current;
+			setEpoch((n) => n + 1);
+		};
+		element.addEventListener("beforeinput", before);
+		element.addEventListener("input", after);
+		return () => {
+			element.removeEventListener("beforeinput", before);
+			element.removeEventListener("input", after);
+		};
+	}, [epoch]);
 
 	// M11a: the @ list. The token is the one the caret ends; Escape closes it until the caret leaves it.
 	const listId = useId();
-	const [caret, setCaret] = useState<number | null>(null);
 	const [dismissed, setDismissed] = useState<number | null>(null);
 	const [found, setFound] = useState<FileSearchResult>();
 	const [active, setActive] = useState(0);
 	const asked = useRef(0);
 	const search = useRef(mentions?.search);
 	search.current = mentions?.search;
-	const placeCaret = useRef<number | null>(null);
-	const token = mentions && !closed && caret !== null ? mentionAt(text, caret) : null;
+	const trigger = mentions && !closed && sel && sel.start === sel.end ? triggerIn(draft, sel.end, composing) : null;
+	const token = trigger?.trigger === "@" && !trigger.scope ? trigger : null;
 	const mention = token && token.start !== dismissed ? token : null;
 	const query = mention ? `${mention.start}:${mention.query}` : undefined;
 	useEffect(() => {
@@ -541,12 +818,6 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef, pl
 			setActive(0);
 		}, () => {});
 	}, [query]);
-	useLayoutEffect(() => {
-		const at = placeCaret.current;
-		if (at === null) return;
-		placeCaret.current = null;
-		root.current?.querySelector("textarea")?.setSelectionRange(at, at);
-	}, [text]);
 	const listOpen = mention !== null && found !== undefined;
 	const hits = listOpen && found.ok ? found.hits : [];
 	useEffect(() => {
@@ -554,29 +825,52 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef, pl
 	}, [active, hits.length]);
 	const pick = (hit: FileHit) => {
 		if (!mention) return;
-		const next = insertMention(text, mention.start, hit);
-		placeCaret.current = next.caret;
-		setText(next.text);
-		setCaret(next.caret);
+		apply(pickPath(latest.current, mention, hit.path), "other", mention.end);
 	};
+
+	// M11b: only what the server took is cleared, and only while the draft still starts with it.
 	const send = () => {
-		if (!canSend) return;
-		onSend(attached.length > 0 && text.trim() === "" ? "" : text, attached.map((a) => a.path));
-		if (value === undefined) setOwn("");
+		if (!canSend || pending) return;
+		const sent = latest.current;
+		const result = onSend(sent, attached.map((a) => a.path));
+		if (held !== undefined) return;
+		const clear = () => {
+			const before = draftLength(latest.current);
+			const rest = withoutSent(latest.current, sent);
+			commit(rest, Math.max(0, lastCaret.current - (before - draftLength(rest))));
+		};
+		if (!(result instanceof Promise)) return clear();
+		setPending(true);
+		result.then((ok) => ok && clear(), () => {}).finally(() => setPending(false));
 	};
 	// Focus goes to the next pill's Remove, or to the field when there is none.
 	const remove = (index: number) => {
 		const next = root.current?.querySelectorAll<HTMLButtonElement>(".attachment-remove")[index + 1];
 		attachments?.onAttached(attached.filter((_, i) => i !== index));
-		(next ?? root.current?.querySelector("textarea"))?.focus();
+		(next ?? field.current)?.focus();
 	};
+	const [preview, setPreview] = useState<ObjectSnapshot | null>(null);
+	const opener = useRef<HTMLButtonElement | null>(null);
+	// Focus returns to the pill's button once the modal has left the page: before, the top layer would take it back.
+	useEffect(() => {
+		if (preview || !opener.current) return;
+		opener.current.focus();
+		opener.current = null;
+	}, [preview]);
 	const showPills = attachments !== undefined && (attached.length > 0 || saving > 0 || attachments.dragging === true);
 	const attach = attachments && (
 		<button type="button" className="button button-small button-quiet" disabled={closed} onClick={attachments.onAttach}>
 			Attach…
 		</button>
 	);
-	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+		// A pill's own button keeps its keys.
+		if (event.target !== event.currentTarget) return;
+		const composingKey = event.nativeEvent.isComposing || event.keyCode === 229;
+		if (!composingKey && (event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "z") {
+			event.preventDefault();
+			return step(event.shiftKey ? "redo" : "undo");
+		}
 		const action = composerKey({ key: event.key, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, working, listOpen);
 		if (action === null) return;
 		// Tab with nothing to pick moves focus as usual.
@@ -590,6 +884,14 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef, pl
 			if (hit) pick(hit);
 		} else if (hits.length) setActive((now) => (now + (action === "down" ? 1 : hits.length - 1)) % hits.length);
 	};
+	const copy = (event: ClipboardEvent<HTMLDivElement>, cut: boolean) => {
+		const element = field.current;
+		const range = element && readSelection(element);
+		if (!range || range.start === range.end) return;
+		event.preventDefault();
+		event.clipboardData.setData("text/plain", draftClipboard(sliceDraft(latest.current, range.start, range.end)));
+		if (cut && !closed) apply(replaceRange(latest.current, range.start, range.end, EMPTY_DRAFT), "other", range.end);
+	};
 	const buttons = (
 		<div className="chat-composer-buttons">
 			{working && (
@@ -597,11 +899,12 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef, pl
 					Stop
 				</button>
 			)}
-			<button type="button" className="button button-small button-primary" disabled={!canSend} aria-busy={busy || undefined} onClick={send}>
-				{busy ? "Starting…" : "Send"}
+			<button type="button" className="button button-small button-primary" disabled={!canSend || pending} aria-busy={busy || pending || undefined} title={!canSend && problem ? problem : undefined} onClick={send}>
+				{busy ? "Starting…" : pending ? "Sending…" : "Send"}
 			</button>
 		</div>
 	);
+	const shownPlaceholder = placeholder ?? `Message ${agent}…`;
 	return (
 		<div ref={root} className={attachments?.dragging ? "chat-composer chat-composer-dragging" : "chat-composer"}>
 			{listOpen && <MentionList id={listId} found={found} active={active} onActive={setActive} onPick={pick} />}
@@ -612,14 +915,18 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef, pl
 			)}
 			{showPills && <AttachmentPills items={attached} {...(attachments.thumbs ? { thumbs: attachments.thumbs } : {})} {...(closed ? {} : { onRemove: remove })} saving={saving} dragging={attachments.dragging ?? false} />}
 			<div className="chat-composer-row">
-				<textarea
-					ref={textareaRef}
+				<div
+					key={epoch}
+					ref={field}
 					className="chat-composer-input"
+					role="textbox"
+					aria-multiline="true"
 					aria-label={`Message to ${agent}`}
-					placeholder={placeholder ?? `Message ${agent}…`}
-					rows={1}
-					value={text}
-					disabled={closed}
+					aria-placeholder={shownPlaceholder}
+					contentEditable={!closed}
+					suppressContentEditableWarning
+					aria-disabled={closed || undefined}
+					data-empty={draft.length === 0 && !composing ? "" : undefined}
 					aria-invalid={problem ? true : undefined}
 					aria-describedby={problem ? errorId : undefined}
 					{...(mentions ? {
@@ -628,22 +935,48 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef, pl
 						"aria-controls": hits.length ? listId : undefined,
 						"aria-activedescendant": hits.length ? `${listId}-${active}` : undefined,
 					} : {})}
-					onChange={(event) => {
-						setText(event.target.value);
-						setCaret(event.target.selectionStart);
-					}}
-					onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
-					onBlur={() => setCaret(null)}
+					onBlur={() => setSel(null)}
 					onKeyDown={onKeyDown}
-					onPaste={(event) => {
-						// M11a: a pasted file or image becomes a pill; pasted text stays text.
-						if (!attachments) return;
-						const items = droppedItems(event.clipboardData);
-						if (!items.length) return;
-						event.preventDefault();
-						attachments.onFiles(items);
+					onCopy={(event) => copy(event, false)}
+					onCut={(event) => copy(event, true)}
+					onCompositionStart={() => {
+						composingNow.current = true;
+						setComposing(true);
+						const element = field.current;
+						composeAt.current = (element && readSelection(element)) ?? { start: lastCaret.current, end: lastCaret.current };
 					}}
-				/>
+					onCompositionEnd={(event) => {
+						composingNow.current = false;
+						setComposing(false);
+						const at = composeAt.current ?? { start: lastCaret.current, end: lastCaret.current };
+						composeAt.current = null;
+						refocus.current = true;
+						if (event.data) apply(insertText(latest.current, at.start, at.end, event.data), "type", at.end);
+						else commit(latest.current, at.start);
+						setEpoch((n) => n + 1);
+					}}
+					onPaste={(event) => {
+						// M11a: a pasted file or image becomes a pill; pasted text stays text, and HTML is never read.
+						event.preventDefault();
+						if (closed) return;
+						const items = attachments ? droppedItems(event.clipboardData) : [];
+						if (items.length) return attachments!.onFiles(items);
+						const text = event.clipboardData.getData("text/plain");
+						const element = field.current;
+						const range = element && readSelection(element);
+						if (text && range) apply(insertText(latest.current, range.start, range.end, text), "other", range.end);
+					}}
+				>
+					{draft.map((part, i) => (part.type === "text" ? part.text : (
+						<InlinePill key={`pill-${i}`} part={part} unavailable={part.type === "skill" && off.has(part.skill.id)}
+							onPreview={(button) => {
+								if (part.type !== "object") return;
+								opener.current = button;
+								setPreview(part.snapshot);
+							}} />
+					)))}
+					<br data-tail="" />
+				</div>
 				{!picker && attach}
 				{!picker && buttons}
 			</div>
@@ -659,6 +992,7 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef, pl
 					{problem}
 				</p>
 			)}
+			{preview && <SnapshotPreview snapshot={preview} onClose={() => setPreview(null)} />}
 		</div>
 	);
 }

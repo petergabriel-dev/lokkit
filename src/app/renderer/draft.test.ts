@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { parseSend } from "../main/policy.ts";
 import { triggerAt } from "./attach.ts";
 import {
-	consumeToken, deleteBackward, deleteForward, draftBytes, draftClipboard, draftHasContent, draftLength, draftMessage, EMPTY_DRAFT, EMPTY_HISTORY, hasRefs, insertText, normalDraft, pickPath, pickPill, record, redo, textDraft, triggerIn, undo,
+	consumeToken, deleteBack, deleteBackward, deleteForward, deleteLineForward, deleteWordForward, draftBytes, draftClipboard, draftHasContent, draftLength, draftMessage, EMPTY_DRAFT, EMPTY_HISTORY, hasRefs,
+	insertText, normalDraft, offsetOf, pickPath, pickPill, positionAt, record, redo, sliceDraft, textDraft, triggerIn, undo, withoutSent,
 	type Draft, type DraftPart, type EditState,
 } from "./draft.ts";
 
@@ -136,4 +137,51 @@ test("M11b T5: undo and redo restore the draft and the caret; one run of typing 
 	assert.equal(read(redo(again.history, again.state)!.state.draft), "Use [review] ");
 	// A new edit clears redo.
 	assert.deepEqual(record(again.history, again.state, "type", 7).future, []);
+});
+
+// ── M11b T6: what Send clears, word and line deletes, the clipboard slice, and the field's DOM positions ──
+
+test("M11b T6: only the content the server took is cleared; anything typed meanwhile stays, and a changed draft stays whole", () => {
+	const sent: Draft = [T("Use "), S, T(" now")];
+	assert.deepEqual(withoutSent(sent, sent), []);
+	assert.deepEqual(withoutSent([T("Use "), S, T(" now and more")], sent), [T(" and more")], "typed after Send");
+	assert.deepEqual(withoutSent([T("Use "), S, T(" now"), S], sent), [S], "a pill picked after Send");
+	assert.deepEqual(withoutSent([T("Use "), S, T(" no")], sent), [T("Use "), S, T(" no")], "the sent part changed: nothing is guessed");
+	assert.deepEqual(withoutSent([T("Use ")], sent), [T("Use ")]);
+	const other = { ...skill, id: `sk-${"b".repeat(24)}` };
+	assert.deepEqual(withoutSent([T("Use "), { type: "skill", skill: other }, T(" now")], sent).length, 3, "another skill isn't the one sent");
+	const fresh = { type: "object" as const, snapshot: { ...snapshot, at: "2026-12-21T13:00:00.000Z" } };
+	assert.deepEqual(withoutSent([fresh], [{ type: "object", snapshot }]), [fresh], "a re-picked object is a new snapshot");
+});
+
+test("M11b T6: ⌥⌫, ⌘⌫, ⌥⌦ and ⌃K stay in their run; at a pill's edge they take the pill", () => {
+	const draft: Draft = [T("one two  "), S, T("three\nfour five")];
+	assert.equal(read(deleteBack(draft, 9, 9, "word").draft), "one [review]three\nfour five");
+	assert.equal(read(deleteBack(draft, 10, 10, "word").draft), "one two  three\nfour five", "the pill before the caret");
+	assert.equal(read(deleteBack(draft, draftLength(draft), draftLength(draft), "line").draft), "one two  [review]three\n");
+	assert.equal(read(deleteBack(draft, 16, 16, "line").draft), "one two  [review]threefour five", "at a line's start, the break");
+	assert.equal(read(deleteWordForward(draft, 10, 10).draft), "one two  [review]\nfour five");
+	assert.equal(read(deleteWordForward(draft, 9, 9).draft), "one two  three\nfour five");
+	assert.equal(read(deleteLineForward(draft, 10, 10).draft), "one two  [review]\nfour five");
+	assert.equal(read(deleteLineForward(draft, 15, 15).draft), "one two  [review]threefour five");
+	assert.equal(deleteLineForward(draft, 10, 10).caret, 10);
+	assert.deepEqual(sliceDraft(draft, 4, 12), [T("two  "), S, T("th")]);
+	assert.equal(draftClipboard(sliceDraft(draft, 4, 12)), "two  /reviewth", "the clipboard gets plain text");
+});
+
+test("M11b T6: the field's DOM positions: text by its offset, a pill as one, the tail as none", () => {
+	const units = [{ kind: "text" as const, length: 4 }, { kind: "pill" as const }, { kind: "text" as const, length: 3 }, { kind: "tail" as const }];
+	assert.equal(offsetOf(units, 0, 2), 2);
+	assert.equal(offsetOf(units, 1, "before"), 4);
+	assert.equal(offsetOf(units, 1, "after"), 5);
+	assert.equal(offsetOf(units, 2, 3), 8);
+	assert.equal(offsetOf(units, 3, "before"), 8);
+	assert.equal(offsetOf(units, 4, "before"), 8, "past the last child: the end");
+	assert.deepEqual(positionAt(units, 3), { child: 0, local: 3 });
+	assert.deepEqual(positionAt(units, 4), { child: 0, local: 4 });
+	assert.deepEqual(positionAt(units, 5), { child: 2, local: 0 });
+	assert.deepEqual(positionAt(units, 8), { child: 2, local: 3 });
+	assert.deepEqual(positionAt([{ kind: "pill" }, { kind: "tail" }], 0), { between: 0 });
+	assert.deepEqual(positionAt([{ kind: "pill" }, { kind: "tail" }], 1), { between: 1 }, "after a last pill, before the tail");
+	assert.deepEqual(positionAt([{ kind: "tail" }], 0), { between: 0 });
 });

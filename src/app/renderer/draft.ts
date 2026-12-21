@@ -221,3 +221,97 @@ export function redo(history: History, current: EditState): { history: History; 
 	if (!state) return null;
 	return { history: { past: [...history.past, current], future: history.future.slice(0, -1) }, state };
 }
+
+// ── M11b T6: the field, the send and what stays ──
+
+/** ⌥⌫ and ⌘⌫: back to the start of the word or the line, in this run; at a run's start, the pill before it. */
+export function deleteBack(draft: Draft, start: number, end: number, to: "word" | "line"): Edit {
+	if (start !== end) return replaceRange(draft, start, end, EMPTY_DRAFT);
+	const { text, start: run } = runAround(draft, start);
+	const local = start - run;
+	if (local === 0) return deleteBackward(draft, start, end);
+	const before = text.slice(0, local);
+	const from = to === "line" ? before.lastIndexOf("\n") + 1 : before.replace(/\S+\s*$/u, "").length;
+	// A line break or white space alone before the caret still goes, one at a time.
+	return replaceRange(draft, run + (from === local ? local - 1 : from), start, EMPTY_DRAFT);
+}
+
+/** ⌥⌦: on to the end of the word, in this run; at a run's end, the pill after it. */
+export function deleteWordForward(draft: Draft, start: number, end: number): Edit {
+	if (start !== end) return replaceRange(draft, start, end, EMPTY_DRAFT);
+	const { text, start: run } = runAround(draft, start);
+	const local = start - run;
+	if (local >= text.length) return deleteForward(draft, start, end);
+	const word = /^\s*\S+/u.exec(text.slice(local))?.[0].length ?? 1;
+	return { draft: replaceRange(draft, start, start + word, EMPTY_DRAFT).draft, caret: start };
+}
+
+/** ⌃K and ⌘⌦: on to the end of the line, in this run; at a run's end, the pill after it. */
+export function deleteLineForward(draft: Draft, start: number, end: number): Edit {
+	if (start !== end) return replaceRange(draft, start, end, EMPTY_DRAFT);
+	const { text, start: run } = runAround(draft, start);
+	const local = start - run;
+	if (local >= text.length) return deleteForward(draft, start, end);
+	const stop = text.indexOf("\n", local);
+	const to = stop === -1 ? text.length : stop === local ? local + 1 : stop;
+	return { draft: replaceRange(draft, start, run + to, EMPTY_DRAFT).draft, caret: start };
+}
+
+/** The draft from `start` to `end`, for the clipboard. */
+export function sliceDraft(draft: Draft, start: number, end: number): DraftPart[] {
+	const [, after] = splitAt(draft, Math.min(start, end));
+	return splitAt(after, Math.abs(end - start))[0];
+}
+
+const samePart = (a: DraftPart, b: DraftPart) =>
+	a.type === b.type && (a.type === "text" ? a.text === (b as typeof a).text : a.type === "skill" ? a.skill.id === (b as typeof a).skill.id : a.snapshot.id === (b as typeof a).snapshot.id && a.snapshot.at === (b as typeof a).snapshot.at);
+
+/**
+ * What stays after the server took `sent`: the draft without it when the draft still starts with it,
+ * so whatever was typed after Send stays. If the sent part was changed meanwhile, everything stays:
+ * a draft is never lost to a guess.
+ */
+export function withoutSent(current: Draft, sent: Draft): DraftPart[] {
+	const now = normalDraft(current);
+	const gone = normalDraft(sent);
+	for (const [i, part] of gone.entries()) {
+		const here = now[i];
+		if (!here) return now;
+		if (i === gone.length - 1 && part.type === "text" && here.type === "text" && here.text.startsWith(part.text)) {
+			return normalDraft([{ type: "text", text: here.text.slice(part.text.length) }, ...now.slice(i + 1)]);
+		}
+		if (!samePart(part, here)) return now;
+	}
+	return now.slice(gone.length);
+}
+
+/** One child of the field as the DOM holds it: a text node, a pill, or the trailing line break that keeps the caret. */
+export type FieldUnit = { kind: "text"; length: number } | { kind: "pill" } | { kind: "tail" };
+
+/** A DOM position (a child's index and an offset in it, or a child index of the field itself) as a draft position. */
+export function offsetOf(units: readonly FieldUnit[], child: number, local: number | "before" | "after"): number {
+	let pos = 0;
+	for (const [i, unit] of units.entries()) {
+		const size = unit.kind === "text" ? unit.length : unit.kind === "pill" ? 1 : 0;
+		if (i === child) return pos + (local === "before" ? 0 : local === "after" ? size : Math.min(local, size));
+		pos += size;
+	}
+	return pos;
+}
+
+/** A draft position as a DOM position: inside a text child, or between children (index into the field). */
+export function positionAt(units: readonly FieldUnit[], offset: number): { child: number; local: number } | { between: number } {
+	let pos = 0;
+	for (const [i, unit] of units.entries()) {
+		if (unit.kind === "text") {
+			if (offset <= pos + unit.length) return { child: i, local: offset - pos };
+			pos += unit.length;
+		} else if (unit.kind === "pill") {
+			if (offset <= pos) return { between: i };
+			pos += 1;
+		} else {
+			return { between: i };
+		}
+	}
+	return { between: units.length };
+}

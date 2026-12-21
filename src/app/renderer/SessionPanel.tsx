@@ -2,7 +2,8 @@ import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type Re
 import type { AgentStatus, BuildView, ChatEvent, ChatRow, Cli, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
 import { chatFrom } from "./chat.ts";
 import type { ProposalAction } from "../main/proposals.ts";
-import { Composer, Transcript, type ComposerAttachments, type ComposerMentions, type Thumbs, type TranscriptWork } from "./Chat.tsx";
+import { Composer, Transcript, type ComposerAttachments, type ComposerMentions, type ComposerSkills, type FieldHandle, type Thumbs, type TranscriptWork } from "./Chat.tsx";
+import type { Draft } from "./draft.ts";
 import type { OfferProps } from "./Offer.tsx";
 import { CHECKOUT_LABELS, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
 
@@ -35,23 +36,25 @@ export const START_HELP = "Starts on the project's default. Nothing is created u
  * and a help line. Nothing starts until Send; the window keeps the draft, so a refusal leaves it in the field
  * with the reason under it. `signIn` is today's sign-in panel, shown when the picked agent is signed out.
  */
-export function StartConversation({ choice, models, connected, busy = false, error, draft, onDraft, onChoice, onSend, signIn, textareaRef, plansShown, onTogglePlans, attachments, mentions }: {
+export function StartConversation({ choice, models, connected, busy = false, error, draft, onDraft, onChoice, onSend, signIn, fieldRef, plansShown, onTogglePlans, attachments, mentions, skills }: {
 	choice: AgentChoice; models: ProjectStateView["models"]; connected: readonly Cli[]; busy?: boolean; error?: string;
-	draft: string; onDraft(text: string): void; onChoice(choice: AgentChoice): void; onSend(text: string): void;
-	signIn?: ReactNode; textareaRef?: Ref<HTMLTextAreaElement>;
+	draft: Draft; onDraft(next: Draft): void; onChoice(choice: AgentChoice): void; onSend(draft: Draft): void;
+	signIn?: ReactNode; fieldRef?: Ref<FieldHandle>;
 	/** M10b: the library's show/hide toggle. */
 	plansShown?: boolean; onTogglePlans?(): void;
 	/** M11a: the bare composer's attachments, which App keeps with the draft. */
 	attachments?: ComposerAttachments;
 	/** M11a: the @ list, over the project's files. */
 	mentions?: ComposerMentions;
+	/** M11b: the picked agent's skills. */
+	skills?: ComposerSkills;
 }) {
 	return (
 		<section className="start-conversation" aria-labelledby="start-conversation-title">
 			{onTogglePlans && <div className="start-conversation-bar"><PlansToggle shown={plansShown ?? false} onToggle={onTogglePlans} /></div>}
 			<h2 className="start-conversation-title" id="start-conversation-title">What are we working on?</h2>
 			<Composer agent="a new conversation" placeholder="Describe the work, or say “plan …”" status={busy ? "starting" : "idle"} busy={busy}
-				error={error} value={draft} onChange={onDraft} onSend={onSend} onStop={() => {}} textareaRef={textareaRef} {...(attachments ? { attachments } : {})} {...(mentions ? { mentions } : {})}
+				error={error} draft={draft} onDraft={onDraft} onSend={(next) => onSend(next)} onStop={() => {}} {...(fieldRef ? { fieldRef } : {})} {...(attachments ? { attachments } : {})} {...(mentions ? { mentions } : {})} {...(skills ? { skills } : {})}
 				picker={<AgentPicker {...choice} models={models} connected={connected} disabled={busy} reason="The conversation is starting." onChange={onChoice} />} />
 			<p className="start-conversation-help">{START_HELP}</p>
 			{signIn}
@@ -317,8 +320,11 @@ interface Props extends PlanChangeActions {
 	questionErrors?: Readonly<Record<string, string>>;
 	/** Why the last message wasn't sent. */
 	sendError?: string;
-	/** M11a: with the paths attached, none without. */
-	onSend(id: string, text: string, paths: string[]): void;
+	/** M11a/M11b: the draft with the paths attached. Answers whether the server took it. */
+	onSend(id: string, draft: Draft, paths: string[]): void | Promise<boolean>;
+	/** M11b: the session's agent's skills, and the picked ones the server said it can't use. */
+	skills?: ComposerSkills;
+	unavailable?: readonly string[];
 	/** M11a: the Composer's attachments, and the panel as the drop target for them. */
 	attachments?: ComposerAttachments;
 	/** M11a: the @ list, over the session's own folder: a Build's worktree, else the project. */
@@ -371,9 +377,9 @@ export function headerName(name: string): string {
 export function SessionPanel({
 	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
 	savedModels, connected, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers,
-	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, drop, ...planActions
+	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, drop, ...planActions
 }: Props) {
-	const composer = useRef<HTMLTextAreaElement>(null);
+	const composer = useRef<FieldHandle>(null);
 	const label = CLI_LABELS[session.cli];
 	// M10a: a conversation's header and composer; a planner's and a Build's stay as they were (their panel is M10b's).
 	const conversation = session.mode === "home" && !build;
@@ -470,7 +476,7 @@ export function SessionPanel({
 							...(proposalErrors ? { errors: proposalErrors } : {}),
 							onAction: (cardId, action) => onProposal(session.key, cardId, action), onDismiss: (cardId) => onDismissProposal(session.key, cardId),
 						} : undefined} {...(session.mode === "home" && work ? { work } : {})} {...(session.mode === "home" && offers ? { offers } : {})} />
-					<Composer agent={label} status={chatStatus} error={sendError} textareaRef={composer}
+					<Composer agent={label} status={chatStatus} error={sendError} fieldRef={composer}
 						{...(conversation ? {
 							placeholder: "Write to this conversation, or say “plan …”",
 							// Only an idle conversation switches agents or sets its model and effort (Composer and picker spec).
@@ -487,9 +493,11 @@ export function SessionPanel({
 						} : {})}
 						{...(attachments ? { attachments } : {})}
 						{...(mentions ? { mentions } : {})}
-						onSend={(text, paths) => {
+						{...(skills ? { skills } : {})}
+						{...(unavailable?.length ? { unavailable } : {})}
+						onSend={(draft, paths) => {
 							setNoticeShown(false);
-							if (id) onSend(id, text, paths);
+							return id ? onSend(id, draft, paths) : undefined;
 						}}
 						onStop={() => id && onStop(id)} />
 				</>
