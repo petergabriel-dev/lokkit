@@ -369,3 +369,77 @@ The chat view in Clear Glass, keeping the Worklog. Frozen in the M10d plan (`m10
   - A question's header and "Suggestion": the quiet Badge (`--ink-muted` on `--glass-fill`, `--radius-pill`, `--type-caption`). "Build requested" is a state word on its row: `--type-caption` in `--attention`, as the Main board shows it.
   - A WorkRow line's height: from its padding (`--space-3` `--space-4`) and its `--size-button` buttons, as the Clear Glass WorkerRow, not from `--size-row`.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
+
+## M11a: attachments and mentions (2026-12-21)
+
+Files, folders and images attached to a message, and the @ list of project files. Frozen in the M11a plan (`m11a-attachments`), task 1. Direction "Worklog", picked by the project owner on 2026-12-21 from three described directions (Worklog, Ledger, Tray): description-only, no design files and no snapshot. Clear Glass pins colour, type, radius and motion; nothing here adds a colour token. Additive: no component or token is superseded.
+
+**Rules:**
+
+- **Pills are inset:** 1 px `--glass-stroke`, no fill, `--radius-pill`, `--type-caption`; the kind word in `--ink-muted`, the name in `--ink`. The Composer is already a strong pane on a column, so a filled pill would be a third layer ([legibility rule 2](../README.md#legibility-rules-for-clear-glass)): text stays one fill deep.
+- **The kind is said in words:** "folder", "file" or "image", then " · ", then the name. No icon and no glyph: Remove is the word "Remove".
+- **An image's thumbnail is the user's own content, not an icon.** It is `--size-thumb` square with `--radius-sm`, and its preview is at most `--size-preview` on its long side. Both come only from Lokkit's Electron process, as `data:` URLs, and only for files that are images. An agent's Markdown images stay plain text.
+- **An @ pick is text, not a pill:** it stays in the sentence as `@<project-relative path>`, so word order is kept.
+- **The @ list is a float pane** (`--glass-fill-modal` over `--ambient-base`, 1 px `--glass-stroke`, `--shadow-modal`, `--radius-md`). The active option is marked by a 2 px `--control-stroke` rule on its left and `--ink`; the others are `--ink-muted`. Never a second fill.
+- **Motion:** none.
+- **Tokens added:** the size primitives `--size-thumb` (28 px), `--size-preview` (320 px) and `--size-menu-max` (240 px).
+- **Not covered:** [WorkRow](#m10b-workrow-with-open-reply-and-answered-2026-12-19)'s Reply box stays text only.
+
+**Copy:**
+
+- "Attach…"; "Remove"; "Drop to attach".
+- Kinds: "folder", "file", "image". States: "missing"; "saving…".
+- "Lokkit can attach only files and folders on this Mac, or images."
+- "That's more than 20 attachments."
+- "No files match."
+- "This folder isn't a git repository, so Lokkit can't list its files. Drop or attach a file instead."
+- "More files match. Keep typing."
+- Announced: "<n> attached"; "<n> files match".
+
+### Composer: pills, Attach…, paste and drop
+
+A file, folder or image dropped on the chat column, pasted into the field or picked with Attach… becomes a pill in the Composer, and Send carries its path. Send is on with text or with at least one pill.
+
+- **File path:** `src/app/renderer/Chat.tsx` (`Composer`, new `AttachmentPills`), new `src/app/renderer/attach.ts` (pure helpers: add with de-duplication and the 20 limit, kind hint from the dropped item, labels), `SessionPanel.tsx` and `App.tsx` (state, the drop zone, the menu command), `app.css`.
+- **Base component:** reuse `Composer`; new `AttachmentPills`; Attach… reuses the quiet Button.
+- **Design delta:** Composer pane → gains a pill row above the field, shown only when it has pills or a drag is over the column; foot → gains Attach… left of the picker; everything else unchanged (frozen in M10d).
+- **Props/types:** `Composer` gains `attached?: DraftAttachment[]`, `onAttached?(next)`, `onAttach?()`, `dragging?: boolean`; `onSend(text, paths)`. `DraftAttachment { kind; path; name }`. The owner holds the list (App for the bare composer, beside the draft; SessionPanel for a session), so a failed start keeps it and Send clears it.
+- **Variants:** no pills; pills; dragging ("Drop to attach" in the row, a 2 px `--control-stroke` outline on the pane).
+- **States:** default; hover and active as Button; focus-visible ring on each Remove and on Attach…; disabled with the field (`starting`, `ended`, `error`); loading (a pasted image saving: its pill reads "image · saving…", Send off until it ends); empty (no row); error (one line under the field, `role="alert"`, the copy above; the draft kept).
+- **Tokens:** `--glass-stroke`, `--control-stroke`, `--ink`, `--ink-muted`, `--danger`, `--focus`, `--type-caption`, `--radius-pill`, `--radius-sm`, `--size-control`, `--size-thumb`, `--space-1` to `--space-3`, plus Button's.
+- **Layout per breakpoint:** the row wraps; a name is cut at 28ch with an ellipsis, the full path in `title`; the same at every viewport.
+- **Motion:** none; nothing to reduce.
+- **Accessibility:** the row is a list labelled "Attachments"; each pill reads "<kind> · <name>"; Remove is a button named "Remove <name>", and focus moves to the next pill or the field; adding or removing is announced ("2 attached"); ⇧⌘A and Attach… open the native dialog for the active Composer; a drop anywhere else in the window does nothing.
+- **Verification viewports:** 900×600, 1200×800, 1280×800, 1680×1050; light, dark, Reduce transparency.
+
+### Transcript: a sent message's pills and the image preview
+
+A user's row shows its text, if any, then its pills. An image pill is a button that shows its preview under the row.
+
+- **File path:** `src/app/renderer/Chat.tsx` (the user row, `AttachmentPills` read-only), `chat.ts` (`applyChatEvent` keeps `attachments`), `app.css`.
+- **Base component:** reuse `AttachmentPills` without Remove.
+- **Design delta:** user row → gains a pill line under its text, inside the same 2 px `--control-stroke` rule; a row with no text shows the pills alone; otherwise unchanged.
+- **Props/types:** `Transcript` gains `thumbs?(path, size): Promise<string | null>`; without it no image is drawn (tests).
+- **Variants:** file, folder, image, image expanded, missing.
+- **States:** default; hover `--glass-fill` on an image pill, as a tool line; focus-visible ring; active as a tool line; disabled none; loading (the pill shows its words until the thumbnail arrives); empty (no line); error ("<kind> · <name> · missing" in `--ink-muted`, not a button).
+- **Tokens:** `--glass-stroke`, `--glass-fill`, `--ink`, `--ink-muted`, `--focus`, `--type-caption`, `--radius-pill`, `--radius-sm`, `--size-control`, `--size-thumb`, `--size-preview`, `--space-1` to `--space-3`.
+- **Layout per breakpoint:** pills wrap; the preview is at most `--size-preview` on its long side, left-aligned under the row; the same at every viewport.
+- **Motion:** none.
+- **Accessibility:** an image pill is a `button` with `aria-expanded`; the preview is an `img` whose `alt` is the file name; file and folder pills are text; the full path is in `title`.
+- **Verification viewports:** as the Composer's.
+
+### MentionList: the @ list
+
+Typing `@` at the start of the text or after white space opens a list of matching project files and folders above the field. It filters as the user types, and a pick replaces the token with `@<project-relative path>` and a space (`@"<path>"` when the path has white space; a folder ends in `/`).
+
+- **File path:** `src/app/renderer/Chat.tsx` (`Composer`, new `MentionList`), `attach.ts` (`mentionAt(text, caret)`, `insertMention`), `SessionPanel.tsx` (passes the search for its session; the bare composer searches the project), `app.css`.
+- **Base component:** new `MentionList`, a float pane.
+- **Design delta:** new; the Composer is unchanged while the list is closed.
+- **Props/types:** `Composer` gains `mentions?: { search(query): Promise<{ ok: true; hits: { path; kind }[]; more: boolean } | { ok: false; error: string }> }`; without it `@` is plain text.
+- **Variants:** results; "No files match."; "More files match. Keep typing." as a last line; the not-a-repository line.
+- **States:** default; hover as the active option; focus stays in the field (`aria-activedescendant`); active option marked by the 2 px `--control-stroke` rule and `--ink`; disabled with the field; loading keeps the last results; empty and error as the variants.
+- **Tokens:** `--glass-fill-modal`, `--ambient-base`, `--glass-stroke`, `--shadow-modal`, `--control-stroke`, `--ink`, `--ink-muted`, `--surface-solid-raised`, `--type-body`, `--type-caption`, `--font-mono`, `--radius-md`, `--size-control`, `--size-menu-max`, `--space-1` to `--space-3`.
+- **Layout per breakpoint:** anchored above the Composer, as wide as it; at most `--size-menu-max` high, then it scrolls; each option one line, the path in mono, cut at the start with the file name kept, the kind word at the right.
+- **Motion:** none.
+- **Accessibility:** the field takes `aria-autocomplete="list"`, `aria-expanded`, `aria-controls` and `aria-activedescendant`; the list is a `listbox` of `option`s named "<path>, <kind>"; ↑ and ↓ move, Enter or Tab picks, Escape closes the list and does not stop the turn, and typing past the token closes it; the result count is announced; under Reduce transparency the pane is `--surface-solid-raised`.
+- **Verification viewports:** as the Composer's.

@@ -1,6 +1,6 @@
 # Lokkit design
 
-- **Status:** Clear Glass, from M10d (2026-12-20). It replaces Signal, the M5 redesign picked by the project owner on 2026-12-12 from plan B's prototype, which had replaced Quiet Native, the M2 placeholder (2026-12-09). The chat style Worklog (M7, 2026-12-14) stays, inside Clear Glass. M9a added Home and the Defaults dialog (2026-12-16) and M9b Home's work rows, the mirrored question, the Approve Build card and the Agent select (2026-12-16), with no redesign. M10a turned Home into conversations, with the bare composer and the checkout claim (2026-12-19). M10b laid out the prototype's window in Signal (2026-12-19): the Conversations list with needs-you counts, worker rows with Reply, the WorkerModal, and Plans and notes as a read-only library that hides below 1,200 px. M10c added the CommitOfferCard and the merge refusal's offers. M10d draws all of it in Clear Glass, in light, dark and Reduce transparency, with no change to copy or behaviour.
+- **Status:** Clear Glass, from M10d (2026-12-20). It replaces Signal, the M5 redesign picked by the project owner on 2026-12-12 from plan B's prototype, which had replaced Quiet Native, the M2 placeholder (2026-12-09). The chat style Worklog (M7, 2026-12-14) stays, inside Clear Glass. M9a added Home and the Defaults dialog (2026-12-16) and M9b Home's work rows, the mirrored question, the Approve Build card and the Agent select (2026-12-16), with no redesign. M10a turned Home into conversations, with the bare composer and the checkout claim (2026-12-19). M11a added attachments and the @ list (2026-12-21), inside Clear Glass with no new colour. M10b laid out the prototype's window in Signal (2026-12-19): the Conversations list with needs-you counts, worker rows with Reply, the WorkerModal, and Plans and notes as a read-only library that hides below 1,200 px. M10c added the CommitOfferCard and the merge refusal's offers. M10d draws all of it in Clear Glass, in light, dark and Reduce transparency, with no change to copy or behaviour.
 - **Source:** the M10d plan (`m10d-clear-glass`), Redesign target and tasks 1–3, from the Lokkit Clear Glass design system and the prototype boards in the [workflow redesign](../research/workflow-redesign/README.md) (`clear-glass/`, `prototype/boards/`). Before it: M5 plan B (`p-3a25b7cb78de`, Signal); the M7 plan (`m7-chat-view`, Worklog); the M9a plan (`m9a-home`), tasks 1 and 8–10; the M9b plan (`m9b-home-work`), tasks 1 and 6–8; the M10a plan (`m10a-conversations`); the M10b plan (`m10b-window`), task 1.
 - **Tokens:** [`src/app/renderer/tokens.css`](../../src/app/renderer/tokens.css), declared in [`manifest.json`](manifest.json). Contrast is checked by [`tokens.test.ts`](../../src/app/renderer/tokens.test.ts).
 
@@ -71,14 +71,15 @@ The centre column's chat view, from M7 (2026-12-14), kept in Clear Glass. It rep
 
 - **Concept:** a log of work, not a messenger. Dense, flat, full-width rows separated by `--glass-stroke` hairlines, read top to bottom like a worklog; no bubbles, no avatars, no alignment by speaker.
 - **Speakers:**
-  - The user's messages carry a 2 px `--control-stroke` rule on the left, plain text with its line breaks kept.
+  - The user's messages carry a 2 px `--control-stroke` rule on the left, plain text with its line breaks kept. What the user attached shows under the text as inset pills, each with its kind in words; an image pill carries its thumbnail and expands to a preview (M11a).
   - The agent's text is Markdown rendered as React elements in `--type-body`, prose capped at 88ch and left-aligned. Links and images show as plain text.
   - Lokkit's own notices are `--ink-muted` lines; an error notice is `--danger` with `role="alert"`.
 - **Tool calls:** one compact line each, at least `--size-control` high, in SF Mono 12/16 `--ink-muted` on `--code-ground` with `--radius-sm`: the tool's name, a one-line summary that ends in an ellipsis, then its state in words ("running", "ok" or "failed"). The line is a button that expands to the output or diff, shown as a `pre` on `--code-ground` that scrolls sideways.
 - **Cards:** an agent's question, a proposal, a commit offer and a worker row are inset panes in the transcript ([Chat](components/Chat.md)), with native radios or checkboxes in questions.
 - **Composer:** a strong glass pane docked at the bottom of the centre column, `--radius-xl`; the field grows to `--size-composer-max`, then scrolls. Enter sends; Shift+Enter adds a line. The agent picker sits at its lower left and Send, the primary button, at its lower right.
+- **Attachments (M11a):** a file, folder or image dropped on the chat column, pasted, or picked with Attach… becomes an inset pill in a row above the field; Attach… sits left of the picker. Typing `@` opens the list of project files as a float pane above the composer, and a pick stays in the sentence as text.
 - **Motion:** none. The transcript follows new rows only while it's already at the bottom.
-- **Components:** [Chat](components/Chat.md) (Transcript, Composer, QuestionCard, WorkRow, CommitOfferCard), mounted in [SessionPanel](components/SessionPanel.md#m7-chat-view).
+- **Components:** [Chat](components/Chat.md) (Transcript, Composer, QuestionCard, WorkRow, CommitOfferCard, and since M11a AttachmentPills and MentionList), mounted in [SessionPanel](components/SessionPanel.md#m7-chat-view).
 
 ## Token rules
 
@@ -93,6 +94,7 @@ The centre column's chat view, from M7 (2026-12-14), kept in Clear Glass. It rep
   - Roles: `--planner`, `--planner-tint`, `--build`, `--build-tint`, `--attention`, `--attention-tint`, `--danger`.
   - Shadows: `--shadow-glass`, `--shadow-modal`.
 - `--blur-glass` stays 0. `--size-composer-max` is the tallest the Composer's field grows before it scrolls (M7).
+- `--size-thumb` (28 px) is an attachment's thumbnail, `--size-preview` (320 px) its preview's long side, and `--size-menu-max` (240 px) the tallest the @ list grows before it scrolls (M11a).
 - Signal's names (`--color-*`, `--text-xs` to `--text-lg`, `--radius-1`, `--radius-2`, `--space-inset`, `--font-ui`) were deleted in M10d; see [Signal, retired](#signal-retired-m10d).
 
 ### Legibility rules for clear glass
@@ -139,7 +141,7 @@ Every pair passes with Clear Glass's own values; none was changed. Signal's pair
 - [OpenProject](components/OpenProject.md): the empty window, before a project is open.
 - [ThreadList](components/ThreadList.md): the project's conversations in the left column (M3; conversations only since M10b).
 - [SessionPanel](components/SessionPanel.md): a conversation's header, version warning and chat view, and PastThreadPanel for one that isn't running (M3).
-- [Chat](components/Chat.md): the chat view's Transcript, Composer and QuestionCard (M7); each conversation's WorkRow and ApproveBuildCard (M9b); the CommitOfferCard (M10c).
+- [Chat](components/Chat.md): the chat view's Transcript, Composer and QuestionCard (M7); each conversation's WorkRow and ApproveBuildCard (M9b); the CommitOfferCard (M10c); attachments and the @ list (M11a).
 - [PlansPane](components/PlansPane.md): saved plans, their tasks and lineage, and discussion notes: the right column, a read-only library since M10b.
 - [BuildReview](components/BuildReview.md): a Build's commits, task by task, with Merge and Request changes: the WorkerModal's Review tab since M10b.
 - [SetupCommandDialog](components/SetupCommandDialog.md): the project's setup command, run in each new Build worktree (M4a).
@@ -151,9 +153,10 @@ Every pair passes with Clear Glass's own values; none was changed. Signal's pair
 
 - AA contrast on every real ground in both themes and under Reduce transparency (Contrast, enforced by `tokens.test.ts`), and a visible 2 px `:focus-visible` ring in `--focus` with a 2 px offset, on glass too.
 - Every pointer target is at least 24×24 px (WCAG 2.2 SC 2.5.8), text links such as "Open its Build" included. The impeccable playbook's 44 px touch-target gate doesn't apply: Lokkit is a pointer-and-keyboard macOS app with a 900×600 minimum window (constraint recorded 2026-12-12).
-- Every action is reachable from the macOS menu with accelerators: F6 focuses the conversations list and ⇧F6 Plans and notes (M3), from anywhere, the Composer included. File → Defaults… opens the DefaultsDialog (M9a); File → New Session (⌘T) focuses the bare composer. View → Show or Hide Plans and Notes (⌥⌘2); ⇧F6 shows a hidden Plans and notes, then focuses it; while the WorkerModal is open, F6 and ⇧F6 do nothing (focus stays in the modal until Esc or Close).
+- Every action is reachable from the macOS menu with accelerators: F6 focuses the conversations list and ⇧F6 Plans and notes (M3), from anywhere, the Composer included. File → Defaults… opens the DefaultsDialog (M9a); File → New Session (⌘T) focuses the bare composer. File → Attach Files… (⇧⌘A) opens the native file dialog for the active composer (M11a). View → Show or Hide Plans and Notes (⌥⌘2); ⇧F6 shows a hidden Plans and notes, then focuses it; while the WorkerModal is open, F6 and ⇧F6 do nothing (focus stays in the modal until Esc or Close).
 - Agent-written text (plan bodies, titles, notes, diff lines, errors, chat messages, tool output and questions) is shown only as text: no raw HTML and no links ([invariant 10](../engineering/invariants.md)). Chat Markdown becomes React elements, with links and images as plain text.
 - Limits, Build state, a worker's kind ("Planner", "Build") and "needs you" are shown in words, never by colour alone.
 - The conversation is native text: a screen reader reads it with no special mode (M7).
 - Motion respects `prefers-reduced-motion`; transparency respects `prefers-reduced-transparency`.
-- Lokkit uses no emoji and no icons. The only glyph is the text arrow "↓" in the needs-you marker; pickers are native selects with the system's own arrow.
+- Everything a drag does has a keyboard path (M11a): the Attach… button and File → Attach Files… (⇧⌘A), pasting a copied file or image, and the @ list, which is a listbox driven from the field with ↑, ↓, Enter, Tab and Escape.
+- Lokkit uses no emoji and no icons. An attached image's thumbnail is the user's own content, not an icon, and its kind is still said in words. The only glyph is the text arrow "↓" in the needs-you marker; pickers are native selects with the system's own arrow.

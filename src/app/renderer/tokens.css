@@ -85,6 +85,10 @@
 	--size-control: 24px;
 	--size-button: 28px;
 	--size-modal: 920px;
+	/* M11a: an attachment's thumbnail, its preview's long side, and the tallest the @ list grows. */
+	--size-thumb: 28px;
+	--size-preview: 320px;
+	--size-menu-max: 240px;
 	--blur-glass: 0px;
 	--font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
 	--type-display: 600 28px/34px var(--font-sans);
