@@ -879,3 +879,27 @@
 - **What goes wrong:** the WorkerModal's `<dialog>` has the classes `dialog worker-modal`. `.dialog` comes later in `app.css` with the same specificity, so from M10b to M10c its width (520 px), padding and fill overrode the modal's own: the modal was drawn 520 px wide, not inset on every side. Found and fixed in M10d task 10.
 - **What to do:** the modal's layout rule is `.dialog.worker-modal`. Put what every dialog shares (modal glass, its motion) in `.dialog`, and only the modal's layout in `.dialog.worker-modal`.
 - **Source:** `src/app/renderer/app.css` (`.dialog`, `.dialog.worker-modal`), `WorkerModal.tsx`; `WorkerModal.test.ts` ("M10b T9: one native modal: …").
+
+### A dropped file's path comes from `webUtils.getPathForFile`, not `File.path`
+
+- **What goes wrong:** Electron removed the non-standard `File.path`, so code that reads it gets `undefined`, and a dropped or pasted file seems to have no path. A sandboxed renderer can't call `webUtils` itself.
+- **What to do:** ask preload's `window.lokkit.pathFor(file)`, which calls `webUtils.getPathForFile` and answers "" when there is none. A file with no path is saved first if it is an image, else refused with "Lokkit can attach only files and folders on this Mac, or images." (`collectFiles`).
+- **Source:** `src/app/preload/preload.ts` (`pathFor`), `src/app/renderer/attach.ts` (`collectFiles`); `attach.test.ts` ("M11a T7: dropped and pasted files: …").
+
+### Pasted images live in a cache folder that can be emptied
+
+- **What goes wrong:** a pasted image is saved under `~/Library/Caches/Lokkit/attachments/<project key>/`, and Lokkit never removes it, but macOS or the user may empty `~/Library/Caches`. The log keeps only the path, so an older message's image is then gone: its pill reads "image · <name> · missing" and nothing can bring it back.
+- **What to do:** treat that folder as disposable. Never move it into the data folder or the project: the data folder is the agents' no-write zone and the project would commit it ([ADR-0022](decisions/ADR-0022-full-access-except-lokkits-app-data-folder.md)).
+- **Source:** `src/app/main/policy.ts` (`attachmentsRoot`), `src/app/main/attachments.ts` (`saveImage`), `src/app/renderer/Chat.tsx` (`SentPill`); `chat.test.ts` ("M11a T8: the variants: …").
+
+### More than 20 images in one request tightens Claude's image size limit
+
+- **What goes wrong:** Anthropic's API takes an image of up to 8,000 px a side, but only up to 2,000 px once a request carries more than 20 images. Lokkit inlines at most 10 images per message and checks 8,000 px, yet Claude Code, not Lokkit, decides what history it resends. After many image messages in one conversation, a large image sent earlier could be refused.
+- **What to do:** nothing in code. If it happens, send further images as paths only: set `INLINE_IMAGES` to 0, or start a new conversation. Live check §25 AT9.
+- **Source:** `src/app/main/attachments.ts` (`INLINE_IMAGES`, `checkAttachments`), `ATTACHMENT_LIMITS` in `src/app/main/policy.ts`; `attachments.test.ts` ("M11a T3: at most INLINE_IMAGES images …").
+
+### Codex gets attachments as paths only
+
+- **What goes wrong:** Codex's turn gets one text item: the user's text and Lokkit's note naming each path. It doesn't see an image unless it opens the file, so "describe this screenshot" needs a tool call, unlike Claude.
+- **What to do:** expect it, and don't send Codex image bytes on Lokkit's own: native image input for Codex is out of M11a's scope. A folder or file reaches both agents the same way.
+- **Source:** `src/app/main/codex.ts`, `src/app/main/attachments.ts` (`sentText`, `attachmentNote`); `codex.test.ts` ("M11a T4: Codex gets attachments as the note's paths …").

@@ -427,6 +427,34 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - Legibility rule 3 (content fades before a glass bar it scrolls under) has no case: nothing scrolls under a bar in the built layout. A later bar over scrolling content needs it.
   - The list's "Holds the checkout" and "Waiting for the checkout" words follow the boards (`--ink-muted`), not the plan's `--attention`.
 
+### M11 — Attachments and commands
+
+- **Goal:** reference files, folders, images and Lokkit's own objects from the Composer in one gesture, and run commands from it.
+- **Decided by you on 2026-12-21:** three plans, in order. M11a: attachments and the @ list of project files. M11b: @plan, @thread and @build, / skills and / Lokkit actions. M11c: agent commands and saved prompts. M11a's live check runs after all the milestones.
+
+#### M11a — Attachments and the @ list
+
+- **State: built on branch `m11a-attachments` (made from `m10d-clear-glass`), not merged, unverified in the app.** 11 tasks of plan `m11a-attachments` (2026-12-21), built in Claude Code with Pi's Build lease. `npm test` 735/735, typecheck and `lokkit docs check` clean. Each frontend task was checked in a browser against fixtures of the real components with the app's CSS, at the four viewports in light and dark; Reduce transparency, Finder drops and the native dialog were not.
+- **Built:**
+  - In each Composer, a file, folder or image dropped on the column, pasted or picked with Attach… (⇧⌘A) becomes a pill: "<kind> · <name>", with Remove, at most 20. A pasted image with no path is saved to `~/Library/Caches/Lokkit/attachments/`. Send works with pills and no text.
+  - The server decides each kind and sends the paths with Lokkit's note naming them. Claude also gets up to 10 images inline within its limits; Codex gets paths only. The log keeps paths, never bytes.
+  - A sent row shows its pills; an image pill opens a preview, and a file gone since reads "missing". Thumbnails come only from the Electron process.
+  - `@` opens a list of the project's files and folders (a Build's own worktree in its panel), from git; a pick is `@<path>` text in the message.
+- **Live check:** §25 of the [live-session checklist][live], AT1–AT16. It runs after all the milestones.
+- **Still open:**
+  - Whether the installed `claude` takes Lokkit's inline image blocks is unverified (AT2). If not, `INLINE_IMAGES` set to 0 sends images as paths only.
+  - Codex has no native image input in M11a.
+  - WorkRow's Reply box stays text only.
+  - Pasted images are never cleaned up by Lokkit.
+
+#### M11b — Lokkit objects and / commands
+
+- **State: planned, not started.** @plan, @thread and @build in the @ list; / for skills and Lokkit's actions.
+
+#### M11c — Agent commands and saved prompts
+
+- **State: planned, not started.** Each agent's own commands, and saved prompts.
+
 ## Deferred to verify
 
 Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed; nothing to decide) or Dropped (no longer needed). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day. M3 settled rows 15, 16 and 34, and added rows 40–46, on 2026-12-10; its step names point into §9 of the live-session checklist. M3's findings added row 47 the same day. M4's discussion and the M4a plan (2026-12-10) split M4 into M4a and M4b, reworded rows 17, 20, 31, 35, 39 and 42, moved row 23 to M4a, dropped row 46 and added rows 48–50. M4a settled rows 17, 23, 31, 35, 39 and 48–50 on 2026-12-11, some in part, and added rows 51–56; its step names point into §10 of the live-session checklist. The M4b plan (2026-12-11) added rows 57–60, the launch questions it probes before building scratch worktrees, and moved row 56 from design to M4b. M4b settled rows 42, 47, 52 and 54–60, and row 51 in part, on 2026-12-12, and added rows 61–69 from its live check's findings; its step names point into §11 of the live-session checklist. On 2026-12-12 you moved row 61 and row 51's remainder to M5, assigned rows 62–64 and 66–69 to M5 and row 65 to M6. M5's plan A settled rows 18 and 19 the same day, from §12.1 and §12.1b of the live-session checklist, and fixed rows 43, 62, 63 and 67–69 in code. On 2026-12-12 row 21 was closed against row 56, which M4b verified, and M6 took rows 44 and 51's remainder (M5F1); M6's step names point into §13 of the live-session checklist.

@@ -2871,3 +2871,44 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 |---|---|---|---|
 | GL7 | For each board, bring the app to its state at 1280 × 800 and compare, in dark, then in light against its `Light-*` twin. Open Defaults, MCP servers and Build setup command too. | Each screen matches its board's look: the field, panes, cards, badges, buttons and type. The dialogs read as the WorkerModal. List each difference with its board and theme. | |
 | GL8 | Turn on Reduce transparency and compare with Reduced and Light-Reduced. Then measure "Open its Build" and a plan's "Open" in Plans and notes. | The window matches the Reduced boards: solid columns, what you act on raised, the primary button still `--action`. Each text link is at least 24 px high. | |
+
+## 25. M11a: Attachments and the @ list
+
+- **Purpose:** check live what M11a's tests check with fake drivers, static renders and fixtures in a browser: a file, folder or image reaching Claude Code and Codex from each of the three Composers (the bare composer, a live conversation and a worker in the WorkerModal), the transcript's pills and preview now and after reopening, and the @ list. Also the parts no test reaches: Finder drag and drop, a pasted screenshot, the native dialog, a purged cache file, and whether the installed `claude` takes Lokkit's inline image blocks.
+- **When:** after all the milestones, by your decision of 2026-12-21. Not run yet.
+- **Written:** 2026-12-21, M11a task 10, from the plan's Section 2.
+- **Rules:** §14's, unchanged. Record no account, organisation, token or key in a Result. A failed row is recorded with its finding.
+- **Apps:** the dev build (`npm start` on `m11a-attachments`), run from Terminal.app.
+- **Before you start:** M11a changes no saved state: `state.json` stays version 6. Pasted images are saved under `~/Library/Caches/Lokkit/attachments/`.
+- **Fixture:** `~/.lokkit-spike/fixture` (a git repository), with one conversation per agent and a planner or Build open in the WorkerModal. Keep ready: a folder, a text file, a PNG of normal size, a screenshot on the clipboard (⇧⌃⌘4), a PNG over 3,500,000 bytes, a PNG over 8,000 px a side, 11 small images, and a folder that isn't a repository.
+
+### 25.1 Sending
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| AT1 | With Claude Code, in the bare composer: drag a folder, a file and an image from Finder onto the column, paste the screenshot, and add a file with Attach… and with ⇧⌘A. Send with no text. | A pill per item ("folder · name" …), the images with thumbnails, "Drop to attach" while dragging. The conversation starts; the user row shows the pills. | |
+| AT2 | Ask "What did I attach? Describe the image." | Claude names each path and describes the image without a tool call. | |
+| AT3 | Repeat AT1 and AT2 in a live Codex conversation. | Codex names each path; it reads the image only by opening the file. | |
+| AT4 | Repeat AT1 in a worker's panel in the WorkerModal. | ⇧⌘A opens the dialog for that worker; Send carries the pills. | |
+| AT5 | Drop a file anywhere outside a chat column, and a browser link onto the column. | The first does nothing. The second reads "Lokkit can attach only files and folders on this Mac, or images." and the draft stays. | |
+| AT6 | Add 21 files. | "That's more than 20 attachments." 20 pills stay. | |
+
+### 25.2 The transcript
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| AT7 | Click an image pill in a sent row, then Tab to it and press Enter. | The preview opens under the row, at most 320 px, and closes again. | |
+| AT8 | Quit Lokkit, open it and select each conversation. | The same rows, pills and thumbnails. | |
+| AT9 | Send the PNG over 3,500,000 bytes, the PNG over 8,000 px, and the 11 small images, to Claude. | Each oversized image and the eleventh go as paths, marked "(not included: open the file to see it)"; Claude answers with no API error. | |
+| AT10 | Delete a pasted image from `~/Library/Caches/Lokkit/attachments/`, then reopen its conversation. | Its pill reads "image · <name> · missing" and is not a button. | |
+
+### 25.3 The @ list
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| AT11 | In a conversation, type `@` then part of a file name. Move with ↓, pick with Enter, then with Tab. | The list opens above the field and filters; Enter and Tab put `@<path> ` in the text and never send. A path with a space is quoted. | |
+| AT12 | During a turn, open the list and press Escape. | The list closes; the turn goes on. A second Escape stops it. | |
+| AT13 | Type `me@example.com`. | No list. | |
+| AT14 | In a Build's panel, pick a file with @. | The path is relative to the Build's worktree. | |
+| AT15 | Open the folder that isn't a repository and type `@`. | "This folder isn't a git repository, so Lokkit can't list its files. Drop or attach a file instead." | |
+| AT16 | Turn on Reduce transparency and VoiceOver; repeat AT11. | The list is solid. VoiceOver reads the count ("<n> files match") and each option as "<path>, <kind>". | |
