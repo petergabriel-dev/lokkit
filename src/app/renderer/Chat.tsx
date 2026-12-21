@@ -4,12 +4,15 @@
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { AgentStatus, Attachment, ChatQuestion, ChatRow, Cli, FileHit, FileSearchResult, Mode, ObjectKind, ObjectSnapshot, SkillListResult } from "../main/policy.ts";
-import type { SkillSource } from "../main/skills.ts";
+import type { AgentStatus, Attachment, ChatQuestion, ChatRow, Cli, FileSearchResult, Mode, ObjectKind, ObjectSnapshot, SkillListResult, SnapshotResult } from "../main/policy.ts";
+import type { SkillHit } from "../main/skills.ts";
 import type { ModelLists, ProposalAction } from "../main/proposals.ts";
-import { baseName, droppedItems, filesMatch, MORE_FILES, NO_FILES, type DraftAttachment, type DroppedItem } from "./attach.ts";
 import {
-	deleteBack, deleteBackward, deleteForward, deleteLineForward, deleteWordForward, draftBytes, draftClipboard, draftHasContent, draftLength, EMPTY_DRAFT, EMPTY_HISTORY, insertText, offsetOf, pickPath,
+	ACTION_LABELS, atGroups, atMatches, baseName, droppedItems, MORE_MATCH, NO_SKILLS, NOTHING_MATCHES, OBJECT_WORDS, slashGroups, slashMatches, SOURCE_WORDS,
+	type ComposerAction, type DraftAttachment, type DroppedItem, type MentionGroup, type MentionHit, type ObjectItem,
+} from "./attach.ts";
+import {
+	consumeToken, deleteBack, deleteBackward, deleteForward, deleteLineForward, deleteWordForward, draftBytes, draftClipboard, draftHasContent, draftLength, EMPTY_DRAFT, EMPTY_HISTORY, insertText, offsetOf, pickPath, pickPill,
 	positionAt, record, redo, replaceRange, sliceDraft, textDraft, triggerIn, undo, withoutSent, type Draft, type DraftPart, type Edit, type EditKind, type FieldUnit, type History,
 } from "./draft.ts";
 import { when } from "./labels.ts";
@@ -462,34 +465,52 @@ export interface ComposerMentions {
 	search(query: string): Promise<FileSearchResult>;
 }
 
+/** M11b: the @ list's plans, conversations and Builds, and how a pick asks for its snapshot. */
+export interface ComposerObjects {
+	items: readonly ObjectItem[];
+	snapshot(kind: ObjectKind, id: string): Promise<SnapshotResult>;
+}
+
+/** The option's DOM id: its place in the list, so an opaque id never has to be a valid one. */
+const optionId = (list: string, index: number) => `${list}-${index}`;
+
 /**
- * M11a: the @ list (Chat.md "MentionList: the @ list"): a float pane above the Composer. Focus stays
- * in the field, which names the active option; each option reads "<path>, <kind>".
+ * M11a/M11b: the @ and / lists (Chat.md "MentionList: grouped @ and / lists"): a float pane above the
+ * Composer, its options in named groups. Focus stays in the field, which names the active option; each
+ * option reads "<label>, <detail>".
  */
-export function MentionList({ id, found, active, onActive, onPick }: { id: string; found: FileSearchResult; active: number; onActive(index: number): void; onPick(hit: FileHit): void }) {
+export function MentionList({ id, trigger, groups, more, active, onActive, onPick }: {
+	id: string; trigger: "@" | "/"; groups: readonly MentionGroup[]; more: boolean; active: string; onActive(id: string): void; onPick(hit: MentionHit): void;
+}) {
+	let index = 0;
+	const empty = groups.every((group) => group.hits.length === 0 && !group.note);
 	return (
 		<div className="mention-list">
-			{found.ok && found.hits.length > 0 && (
-				<ul id={id} className="mention-options" role="listbox" aria-label="Files">
-					{found.hits.map((hit, i) => (
-						<li key={hit.path} id={`${id}-${i}`} className="mention-option" role="option" aria-selected={i === active} aria-label={`${hit.path}, ${hit.kind}`}
-							onMouseDown={(event) => event.preventDefault()} onMouseMove={() => i !== active && onActive(i)} onClick={() => onPick(hit)}>
-							<span className="mention-path"><bdi>{hit.path}</bdi></span>
-							<span className="mention-kind">{hit.kind}</span>
-						</li>
+			{!empty && (
+				<div id={id} className="mention-options" role="listbox" aria-label={trigger === "@" ? "Files and Lokkit items" : "Skills and actions"}>
+					{groups.map((group, g) => (
+						<div key={group.label} className="mention-group" role="group" aria-labelledby={`${id}-g${g}`}>
+							<p id={`${id}-g${g}`} className="mention-heading" role="presentation">{group.label}</p>
+							{group.hits.map((hit) => {
+								const at = index++;
+								return (
+									<div key={hit.id} id={optionId(id, at)} className="mention-option" role="option" aria-selected={hit.id === active} aria-label={hit.name}
+										onMouseDown={(event) => event.preventDefault()} onMouseMove={() => hit.id !== active && onActive(hit.id)} onClick={() => onPick(hit)}>
+										<span className={hit.type === "path" ? "mention-path" : "mention-name"}>{hit.type === "path" ? <bdi>{hit.label}</bdi> : hit.label}</span>
+										{hit.detail && <span className="mention-kind">{hit.detail}</span>}
+									</div>
+								);
+							})}
+							{group.note && <p className="mention-line">{group.note}</p>}
+						</div>
 					))}
-				</ul>
+				</div>
 			)}
-			{found.ok && found.hits.length === 0 && <p className="mention-line">{NO_FILES}</p>}
-			{found.ok && found.more && <p className="mention-line">{MORE_FILES}</p>}
-			{!found.ok && <p className="mention-line">{found.error}</p>}
+			{empty && <p className="mention-line">{trigger === "@" ? NOTHING_MATCHES : NO_SKILLS}</p>}
+			{more && <p className="mention-line">{MORE_MATCH}</p>}
 		</div>
 	);
 }
-
-/** M11b: the words of an object pill's kind and of a skill's source (Chat.md "M11b … Copy"). */
-export const OBJECT_WORDS: Record<ObjectKind, string> = { plan: "plan", thread: "conversation", build: "Build" };
-export const SOURCE_WORDS: Record<SkillSource, string> = { lokkit: "Lokkit", personal: "personal", project: "project" };
 
 /**
  * M11b: a skill or object in the field (Chat.md "Composer: the field with inline pills"): one unit
@@ -500,7 +521,7 @@ export function InlinePill({ part, unavailable = false, onPreview }: { part: Exc
 	if (part.type === "skill") {
 		const { skill } = part;
 		return (
-			<span className="inline-pill" contentEditable={false} data-pill="" title={`${skill.name} · ${SOURCE_WORDS[skill.source]} · ${skill.location}`}>
+			<span className="inline-pill" contentEditable={false} data-pill="" title={skill.source === "lokkit" ? `${skill.name} · Lokkit` : `${skill.name} · ${SOURCE_WORDS[skill.source]} · ${skill.location}`}>
 				<span className="inline-pill-kind">skill</span>{" · "}<span className="inline-pill-name">{skill.name}</span>{" · "}
 				{unavailable ? <span className="inline-pill-off">unavailable</span> : <span className="inline-pill-kind">{SOURCE_WORDS[skill.source]}</span>}
 			</span>
@@ -586,6 +607,10 @@ export interface ComposerProps {
 	skills?: ComposerSkills;
 	/** M11b: picked skills the server said the agent can't use. */
 	unavailable?: readonly string[];
+	/** M11b: the @ list's plans, conversations and Builds. */
+	objects?: ComposerObjects;
+	/** M11b: Lokkit's actions available here, for the / list. */
+	actions?: readonly ComposerAction[];
 }
 
 // ── M11b: the field's DOM, read as draft positions (draft.ts) ──
@@ -620,7 +645,7 @@ function placeCaret(field: HTMLElement, offset: number) {
 	else selection.collapse(field, at.between);
 }
 
-export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, busy = false, attachments, mentions, skills, unavailable }: ComposerProps) {
+export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, busy = false, attachments, mentions, skills, unavailable, objects, actions }: ComposerProps) {
 	const [own, setOwn] = useState<Draft>(EMPTY_DRAFT);
 	const draft = held ?? own;
 	const latest = useRef(draft);
@@ -637,29 +662,6 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	const saving = attachments?.saving ?? 0;
 	const [pending, setPending] = useState(false);
 
-	// M11b: the skills the agent can use, read again when it changes, a pick changes or the server refuses one.
-	const skillIds = [...new Set(draft.flatMap((part) => (part.type === "skill" ? [part.skill.id] : [])))];
-	const [usable, setUsable] = useState<{ agent: string; ids: ReadonlySet<string> } | null>(null);
-	const listSkills = useRef(skills?.list);
-	listSkills.current = skills?.list;
-	const listKey = skills && skillIds.length ? `${skills.agent}\0${[...skillIds].sort().join(",")}\0${unavailable?.join(",") ?? ""}` : "";
-	useEffect(() => {
-		if (!listKey || !listSkills.current || !skills) return;
-		let live = true;
-		const forAgent = skills.agent;
-		listSkills.current().then((result) => {
-			if (live && result.ok) setUsable({ agent: forAgent, ids: new Set(result.skills.map((skill) => skill.id)) });
-		}, () => {});
-		return () => {
-			live = false;
-		};
-	}, [listKey]);
-	const refused = new Set(unavailable ?? []);
-	const off = new Set(skillIds.filter((id) => refused.has(id) || (usable !== null && usable.agent === skills?.agent && !usable.ids.has(id))));
-	const offName = draft.find((part) => part.type === "skill" && off.has(part.skill.id));
-	const offLine = offName?.type === "skill" ? `${offName.skill.name} isn't available to ${skills?.agent ?? agent}. Remove it or pick it again to send.` : undefined;
-	const { closed, working, canSend, problem } = composerState(status, draft, error ?? attachments?.error ?? offLine, attached.length, saving > 0, off.size);
-
 	// M11b: the selection as draft positions, the IME, and Lokkit's own undo.
 	const [sel, setSel] = useState<{ start: number; end: number } | null>(null);
 	const [composing, setComposing] = useState(false);
@@ -672,8 +674,53 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	const [placed, setPlaced] = useState(0);
 	// A new key rebuilds the field from the draft: after an IME composition, whose text the browser wrote itself.
 	const [epoch, setEpoch] = useState(0);
+
+	// M11a/M11b: the trigger the caret ends: @ for files and Lokkit items, / for skills and actions. Escape closes it until the caret leaves it.
+	const shut = status === "starting" || status === "ended" || status === "error";
+	const atOn = mentions !== undefined || objects !== undefined;
+	const slashOn = skills !== undefined || (actions?.length ?? 0) > 0;
+	const trigger = !shut && sel && sel.start === sel.end ? triggerIn(draft, sel.end, composing) : null;
+	const token = trigger && (trigger.trigger === "@" ? atOn : slashOn) ? trigger : null;
+	const [dismissed, setDismissed] = useState<number | null>(null);
+	const open = token && token.start !== dismissed ? token : null;
+	useEffect(() => {
+		if (!token) setDismissed(null);
+	}, [token === null]);
+
+	// M11b: the agent's skills: read when a / list opens, when the agent changes, and while a picked skill needs checking.
+	const skillIds = [...new Set(draft.flatMap((part) => (part.type === "skill" ? [part.skill.id] : [])))];
+	const [skillList, setSkillList] = useState<{ agent: string; hits: readonly SkillHit[] } | null>(null);
+	const listSkills = useRef(skills?.list);
+	listSkills.current = skills?.list;
+	// A skill picked again after the server refused it is checked afresh: the refusal no longer marks it.
+	const refusedKey = unavailable?.join(",") ?? "";
+	const [repicked, setRepicked] = useState<ReadonlySet<string>>(() => new Set());
+	useEffect(() => setRepicked(new Set()), [refusedKey]);
+	const slashAt = open?.trigger === "/" ? open.start : -1;
+	const listKey = skills && (skillIds.length || slashAt >= 0) ? `${skills.agent}\0${[...skillIds].sort().join(",")}\0${refusedKey}\0${slashAt}` : "";
+	useEffect(() => {
+		if (!listKey || !listSkills.current || !skills) return;
+		let live = true;
+		const forAgent = skills.agent;
+		listSkills.current().then((result) => {
+			if (live && result.ok) setSkillList({ agent: forAgent, hits: result.skills });
+		}, () => {});
+		return () => {
+			live = false;
+		};
+	}, [listKey]);
+	const known = skillList !== null && skillList.agent === skills?.agent ? skillList.hits : null;
+	const knownIds = known && new Set(known.map((skill) => skill.id));
+	const refused = new Set((unavailable ?? []).filter((id) => !repicked.has(id)));
+	const off = new Set(skillIds.filter((id) => refused.has(id) || (knownIds !== null && !knownIds.has(id))));
+	const offName = draft.find((part) => part.type === "skill" && off.has(part.skill.id));
+	const offLine = offName?.type === "skill" ? `${offName.skill.name} isn't available to ${skills?.agent ?? agent}. Remove it or pick it again to send.` : undefined;
+	// Why an object's pick failed: it left the project. Cleared by the next edit.
+	const [pickError, setPickError] = useState<string>();
+	const { closed, working, canSend, problem } = composerState(status, draft, error ?? pickError ?? attachments?.error ?? offLine, attached.length, saving > 0, off.size);
 	const commit = (next: Draft, caret: number) => {
 		setDraft(next);
+		setPickError(undefined);
 		place.current = caret;
 		lastCaret.current = caret;
 		setSel({ start: caret, end: caret });
@@ -793,39 +840,53 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 		};
 	}, [epoch]);
 
-	// M11a: the @ list. The token is the one the caret ends; Escape closes it until the caret leaves it.
+	// The lists: the newest search's answer only, the last results kept while one is pending.
 	const listId = useId();
-	const [dismissed, setDismissed] = useState<number | null>(null);
 	const [found, setFound] = useState<FileSearchResult>();
-	const [active, setActive] = useState(0);
+	const [active, setActive] = useState("");
+	// A new list, or a new query, starts at its first option.
+	useEffect(() => setActive(""), [open ? `${open.trigger}${open.start}:${open.query}:${open.scope ?? ""}` : ""]);
 	const asked = useRef(0);
 	const search = useRef(mentions?.search);
 	search.current = mentions?.search;
-	const trigger = mentions && !closed && sel && sel.start === sel.end ? triggerIn(draft, sel.end, composing) : null;
-	const token = trigger?.trigger === "@" && !trigger.scope ? trigger : null;
-	const mention = token && token.start !== dismissed ? token : null;
-	const query = mention ? `${mention.start}:${mention.query}` : undefined;
-	useEffect(() => {
-		if (!token) setDismissed(null);
-	}, [token === null]);
-	// Only the newest search's answer is shown; while one is pending, the last results stay.
+	const fileQuery = open?.trigger === "@" && !open.scope && mentions ? `${open.start}:${open.query}` : undefined;
 	useEffect(() => {
 		const ask = ++asked.current;
-		if (!mention || !search.current) return setFound(undefined);
-		search.current(mention.query).then((result) => {
-			if (ask !== asked.current) return;
-			setFound(result);
-			setActive(0);
+		if (fileQuery === undefined || !search.current || !open) return setFound(undefined);
+		search.current(open.query).then((result) => {
+			if (ask === asked.current) setFound(result);
 		}, () => {});
-	}, [query]);
-	const listOpen = mention !== null && found !== undefined;
-	const hits = listOpen && found.ok ? found.hits : [];
+	}, [fileQuery]);
+	const list = !open ? null
+		: open.trigger === "@" ? (fileQuery !== undefined && found === undefined ? null : atGroups(open.query, open.scope, found, objects?.items ?? []))
+		: (skills && known === null ? null : slashGroups(open.query, known ?? [], actions ?? []));
+	const listOpen = list !== null;
+	const hits = list ? list.groups.flatMap((group) => group.hits) : [];
+	const current = hits.find((hit) => hit.id === active) ?? hits[0];
+	const activeIndex = current ? hits.indexOf(current) : -1;
 	useEffect(() => {
-		if (hits.length) document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: "nearest" });
-	}, [active, hits.length]);
-	const pick = (hit: FileHit) => {
-		if (!mention) return;
-		apply(pickPath(latest.current, mention, hit.path), "other", mention.end);
+		if (activeIndex >= 0) document.getElementById(optionId(listId, activeIndex))?.scrollIntoView?.({ block: "nearest" });
+	}, [activeIndex, hits.length]);
+	const pick = (hit: MentionHit) => {
+		const at = open;
+		if (!at) return;
+		if (hit.type === "path") return apply(pickPath(latest.current, at, hit.path), "other", at.end);
+		if (hit.type === "skill") {
+			setRepicked((now) => new Set(now).add(hit.skill.id));
+			return apply(pickPill(latest.current, at, { type: "skill", skill: hit.skill }), "other", at.end);
+		}
+		// An action: only its token goes, then its own UI opens, with its own confirmations. Nothing goes to the agent.
+		if (hit.type === "action") {
+			apply(consumeToken(latest.current, at), "other", at.end);
+			return actions?.find((action) => action.id === hit.action)?.run();
+		}
+		// An object: its snapshot as of now, put where its token still is; a token gone meanwhile takes nothing.
+		void objects?.snapshot(hit.kind, hit.objectId).then((result) => {
+			if (!result.ok) return setPickError(result.error);
+			const now = triggerIn(latest.current, lastCaret.current);
+			if (!now || now.trigger !== "@" || now.start !== at.start) return;
+			apply(pickPill(latest.current, now, { type: "object", snapshot: result.snapshot }), "other", now.end);
+		}, () => {});
 	};
 
 	// M11b: only what the server took is cleared, and only while the draft still starts with it.
@@ -873,16 +934,15 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 		}
 		const action = composerKey({ key: event.key, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, working, listOpen);
 		if (action === null) return;
-		// Tab with nothing to pick moves focus as usual.
-		if (action === "pick" && event.key === "Tab" && hits.length === 0) return;
+		// With nothing to pick, Tab moves focus as usual and Enter sends what was typed, "/tmp" included.
+		if (action === "pick" && hits.length === 0 && event.key === "Tab") return;
 		event.preventDefault();
-		if (action === "send") send();
+		if (action === "send" || (action === "pick" && hits.length === 0)) send();
 		else if (action === "stop") onStop();
-		else if (action === "close") setDismissed(mention?.start ?? null);
+		else if (action === "close") setDismissed(open?.start ?? null);
 		else if (action === "pick") {
-			const hit = hits[active];
-			if (hit) pick(hit);
-		} else if (hits.length) setActive((now) => (now + (action === "down" ? 1 : hits.length - 1)) % hits.length);
+			if (current) pick(current);
+		} else if (hits.length) setActive(hits[(activeIndex + (action === "down" ? 1 : hits.length - 1)) % hits.length]!.id);
 	};
 	const copy = (event: ClipboardEvent<HTMLDivElement>, cut: boolean) => {
 		const element = field.current;
@@ -907,10 +967,10 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	const shownPlaceholder = placeholder ?? `Message ${agent}…`;
 	return (
 		<div ref={root} className={attachments?.dragging ? "chat-composer chat-composer-dragging" : "chat-composer"}>
-			{listOpen && <MentionList id={listId} found={found} active={active} onActive={setActive} onPick={pick} />}
-			{mentions && (
+			{list && open && <MentionList id={listId} trigger={open.trigger} groups={list.groups} more={list.more} active={current?.id ?? ""} onActive={setActive} onPick={pick} />}
+			{(atOn || slashOn) && (
 				<p className="visually-hidden" role="status">
-					{listOpen ? (found.ok ? filesMatch(found.hits.length) : found.error) : ""}
+					{list && open ? (open.trigger === "@" ? atMatches(hits.length) : slashMatches(hits.length)) : ""}
 				</p>
 			)}
 			{showPills && <AttachmentPills items={attached} {...(attachments.thumbs ? { thumbs: attachments.thumbs } : {})} {...(closed ? {} : { onRemove: remove })} saving={saving} dragging={attachments.dragging ?? false} />}
@@ -929,11 +989,11 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 					data-empty={draft.length === 0 && !composing ? "" : undefined}
 					aria-invalid={problem ? true : undefined}
 					aria-describedby={problem ? errorId : undefined}
-					{...(mentions ? {
+					{...(atOn || slashOn ? {
 						"aria-autocomplete": "list" as const,
 						"aria-expanded": listOpen,
 						"aria-controls": hits.length ? listId : undefined,
-						"aria-activedescendant": hits.length ? `${listId}-${active}` : undefined,
+						"aria-activedescendant": activeIndex >= 0 ? optionId(listId, activeIndex) : undefined,
 					} : {})}
 					onBlur={() => setSel(null)}
 					onKeyDown={onKeyDown}

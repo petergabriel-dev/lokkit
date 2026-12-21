@@ -5,6 +5,7 @@ import { createElement } from "react";
 import { render } from "./render.ts";
 import type { ChatEvent } from "../main/policy.ts";
 import { textDraft } from "./draft.ts";
+import { atGroups, slashGroups, type ComposerAction } from "./attach.ts";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, MAX_ROWS, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
 
 const { AgentText, AttachmentPills, Composer, MentionList, SentMessage, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, questionAnswers, Transcript } = await import("./Chat.tsx");
@@ -864,17 +865,21 @@ test("M11a T9: with the @ list open, Enter and Tab pick and never send, Escape c
 
 const HITS = [{ path: "src/app/renderer/Chat.tsx", kind: "file" as const }, { path: "src/app/renderer/", kind: "folder" as const }];
 
-test("M11a T9: MentionList's variants: results, none, more, and the not-a-repository line", () => {
-	const props = { id: "m", active: 1, onActive: noop, onPick: noop };
-	const results = render(MentionList, { ...props, found: { ok: true, hits: HITS, more: false } });
-	assert.match(results, /^<div class="mention-list"><ul id="m" class="mention-options" role="listbox" aria-label="Files">/);
-	assert.match(results, /<li id="m-0" class="mention-option" role="option" aria-selected="false" aria-label="src\/app\/renderer\/Chat\.tsx, file"><span class="mention-path"><bdi>src\/app\/renderer\/Chat\.tsx<\/bdi><\/span><span class="mention-kind">file<\/span><\/li>/);
-	assert.match(results, /<li id="m-1" class="mention-option" role="option" aria-selected="true" aria-label="src\/app\/renderer\/, folder">/);
+test("M11a T9 / M11b T7: MentionList's variants: grouped results, none, more, and the not-a-repository line under Files", () => {
+	const props = { id: "m", trigger: "@" as const, onActive: noop, onPick: noop };
+	const found = atGroups("", undefined, { ok: true, hits: HITS, more: false }, []);
+	const results = render(MentionList, { ...props, ...found, active: "folder:src/app/renderer/" });
+	assert.match(results, /^<div class="mention-list"><div id="m" class="mention-options" role="listbox" aria-label="Files and Lokkit items"><div class="mention-group" role="group" aria-labelledby="m-g0"><p id="m-g0" class="mention-heading" role="presentation">Files<\/p>/);
+	assert.match(results, /<div id="m-0" class="mention-option" role="option" aria-selected="false" aria-label="src\/app\/renderer\/Chat\.tsx, file"><span class="mention-path"><bdi>src\/app\/renderer\/Chat\.tsx<\/bdi><\/span><span class="mention-kind">file<\/span><\/div>/);
+	assert.match(results, /<p id="m-g1" class="mention-heading" role="presentation">Folders<\/p><div id="m-1" class="mention-option" role="option" aria-selected="true" aria-label="src\/app\/renderer\/, folder">/);
 	assert.doesNotMatch(results, /mention-line/);
-	assert.equal(render(MentionList, { ...props, found: { ok: true, hits: [], more: false } }), '<div class="mention-list"><p class="mention-line">No files match.</p></div>');
-	assert.match(render(MentionList, { ...props, found: { ok: true, hits: HITS, more: true } }), /<\/ul><p class="mention-line">More files match\. Keep typing\.<\/p><\/div>$/);
+	assert.equal(render(MentionList, { ...props, ...atGroups("", undefined, { ok: true, hits: [], more: false }, []), active: "" }), '<div class="mention-list"><p class="mention-line">Nothing matches.</p></div>');
+	assert.match(render(MentionList, { ...props, ...atGroups("", undefined, { ok: true, hits: HITS, more: true }, []), active: "" }), /<\/div><\/div><p class="mention-line">More match\. Keep typing\.<\/p><\/div>$/);
 	const error = "This folder isn't a git repository, so Lokkit can't list its files. Drop or attach a file instead.";
-	assert.equal(render(MentionList, { ...props, found: { ok: false, error } }), `<div class="mention-list"><p class="mention-line">This folder isn&#x27;t a git repository, so Lokkit can&#x27;t list its files. Drop or attach a file instead.</p></div>`);
+	const noRepo = render(MentionList, { ...props, ...atGroups("", undefined, { ok: false, error }, [{ kind: "plan", id: "p-0123456789ab", name: "Ship", status: "active" }]), active: "plan:p-0123456789ab" });
+	assert.match(noRepo, /<p id="m-g0" class="mention-heading" role="presentation">Files<\/p><p class="mention-line">This folder isn&#x27;t a git repository, so Lokkit can&#x27;t list its files\. Drop or attach a file instead\.<\/p><\/div>/);
+	assert.match(noRepo, /Plans<\/p><div id="m-0" class="mention-option" role="option" aria-selected="true" aria-label="Ship, plan, active"><span class="mention-name">Ship<\/span><span class="mention-kind">active<\/span>/, "local results still listed");
+	assert.equal(render(MentionList, { ...props, trigger: "/" as const, groups: [], more: false, active: "" }), '<div class="mention-list"><p class="mention-line">No skills or actions match.</p></div>');
 });
 
 test("M11a T9: the Composer: without a search @ is plain text; with one, the field is an autocomplete and the list starts closed", () => {

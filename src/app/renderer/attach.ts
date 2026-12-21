@@ -1,6 +1,7 @@
 // M11a (ADR-0033): the Composer's attachments before Send, as pure helpers. The window names paths
 // only; the server decides at send what each one is. The kind here is a hint for the pill's words.
-import type { AttachmentKind, FileHit, SaveImageResult } from "../main/policy.ts";
+import type { AttachmentKind, FileHit, FileSearchResult, ObjectKind, SaveImageResult } from "../main/policy.ts";
+import type { SkillHit, SkillSource } from "../main/skills.ts";
 
 /** One pill in the Composer: what the user attached, by its path on this Mac. */
 export interface DraftAttachment {
@@ -196,4 +197,108 @@ export function triggerAt(text: string, caret: number): TextTrigger | null {
 		return /\s/.test(query) ? null : { trigger: "@", start: i, query };
 	}
 	return null;
+}
+
+// ── M11b T7: the grouped @ and / lists (Chat.md "MentionList: grouped @ and / lists") ──
+
+export const NOTHING_MATCHES = "Nothing matches.";
+export const NO_SKILLS = "No skills or actions match.";
+export const MORE_MATCH = "More match. Keep typing.";
+/** The most options a group shows; past it, the more line. */
+export const MAX_GROUP = 50;
+export const atMatches = (n: number) => (n === 1 ? "1 match" : `${n} matches`);
+export const slashMatches = (n: number) => `${n} skills and actions`;
+
+/** The words of an object pill's kind and of a skill's source (Chat.md "M11b … Copy"). */
+export const OBJECT_WORDS: Record<ObjectKind, string> = { plan: "plan", thread: "conversation", build: "Build" };
+export const SOURCE_WORDS: Record<SkillSource, string> = { lokkit: "Lokkit", personal: "personal", project: "project" };
+
+/** Lokkit's actions in a `/` list, in this order, with the menu's own labels (main.ts). */
+export type ComposerActionId = "attach" | "plans" | "defaults" | "setup" | "mcp";
+export const ACTION_LABELS: Record<ComposerActionId, string> = {
+	attach: "Attach Files…", plans: "Show Plans and Notes", defaults: "Defaults…", setup: "Build Setup Command…", mcp: "MCP Servers…",
+};
+const ACTION_ORDER: readonly ComposerActionId[] = ["attach", "plans", "defaults", "setup", "mcp"];
+/** An action the owner can run here: it opens existing UI, and sends nothing to the agent. */
+export interface ComposerAction {
+	id: ComposerActionId;
+	run(): void;
+}
+
+/** A plan, conversation or Build the window knows, for the @ list; picking it asks the server for its snapshot. */
+export interface ObjectItem {
+	kind: ObjectKind;
+	id: string;
+	name: string;
+	status: string;
+}
+
+/** One option: an opaque id, what it shows (a label, a muted detail) and what it reads as. */
+export type MentionHit = { id: string; label: string; detail: string; name: string } & (
+	| { type: "path"; path: string; mono: true }
+	| { type: "object"; kind: ObjectKind; objectId: string }
+	| { type: "skill"; skill: SkillHit }
+	| { type: "action"; action: ComposerActionId }
+);
+export interface MentionGroup {
+	label: string;
+	hits: MentionHit[];
+	/** Shown under the group's heading: the not-a-repository line, under Files. */
+	note?: string;
+}
+export interface MentionGroups {
+	groups: MentionGroup[];
+	more: boolean;
+}
+
+const has = (text: string, query: string) => text.toLocaleLowerCase().includes(query.toLocaleLowerCase());
+const OBJECT_GROUPS: readonly [ObjectKind, string][] = [["plan", "Plans"], ["thread", "Conversations"], ["build", "Builds"]];
+
+function capped(label: string, hits: MentionHit[]): [MentionGroup, boolean] {
+	return [{ label, hits: hits.slice(0, MAX_GROUP) }, hits.length > MAX_GROUP];
+}
+
+/**
+ * The @ list: Files and Folders from the search (or the not-a-repository line under Files, the others
+ * still listed), then Plans, Conversations and Builds by name. `@plan `, `@thread ` and `@build `
+ * narrow to their group. Empty groups are left out.
+ */
+export function atGroups(query: string, scope: MentionScope | undefined, found: FileSearchResult | undefined, objects: readonly ObjectItem[]): MentionGroups {
+	const groups: MentionGroup[] = [];
+	let more = false;
+	if (!scope && found) {
+		if (!found.ok) groups.push({ label: "Files", hits: [], note: found.error });
+		else {
+			for (const [kind, label] of [["file", "Files"], ["folder", "Folders"]] as const) {
+				const hits = found.hits.filter((hit) => hit.kind === kind).map((hit): MentionHit => ({ id: `${kind}:${hit.path}`, label: hit.path, detail: kind, name: `${hit.path}, ${kind}`, type: "path", path: hit.path, mono: true }));
+				if (hits.length) groups.push({ label, hits });
+			}
+			more ||= found.more;
+		}
+	}
+	for (const [kind, label] of OBJECT_GROUPS) {
+		if (scope && scope !== kind) continue;
+		const hits = objects.filter((item) => item.kind === kind && has(item.name, query))
+			.map((item): MentionHit => ({ id: `${kind}:${item.id}`, label: item.name, detail: item.status, name: `${item.name}, ${OBJECT_WORDS[kind]}, ${item.status}`, type: "object", kind, objectId: item.id }));
+		const [group, cut] = capped(label, hits);
+		if (group.hits.length) groups.push(group);
+		more ||= cut;
+	}
+	return { groups, more };
+}
+
+/** The / list: the agent's skills by name, every copy with its source and location, then the actions here by label. */
+export function slashGroups(query: string, skills: readonly SkillHit[], actions: readonly ComposerAction[]): MentionGroups {
+	const groups: MentionGroup[] = [];
+	const [skillGroup, more] = capped("Skills", skills.filter((skill) => has(skill.name, query)).map((skill): MentionHit => ({
+		// Lokkit's own copy has no folder to show: its source says where it is.
+		id: `skill:${skill.id}`, label: skill.name, detail: skill.source === "lokkit" ? SOURCE_WORDS.lokkit : `${SOURCE_WORDS[skill.source]} · ${skill.location}`,
+		name: skill.source === "lokkit" ? `${skill.name}, Lokkit skill` : `${skill.name}, ${SOURCE_WORDS[skill.source]} skill, ${skill.location}`, type: "skill", skill,
+	})));
+	if (skillGroup.hits.length) groups.push(skillGroup);
+	const here = new Set(actions.map((action) => action.id));
+	const actionHits = ACTION_ORDER.filter((id) => here.has(id) && has(ACTION_LABELS[id], query))
+		.map((id): MentionHit => ({ id: `action:${id}`, label: ACTION_LABELS[id], detail: "", name: ACTION_LABELS[id], type: "action", action: id }));
+	if (actionHits.length) groups.push({ label: "Actions", hits: actionHits });
+	return { groups, more };
 }

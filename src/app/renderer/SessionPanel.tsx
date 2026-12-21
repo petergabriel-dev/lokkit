@@ -2,7 +2,8 @@ import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type Re
 import type { AgentStatus, BuildView, ChatEvent, ChatRow, Cli, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
 import { chatFrom } from "./chat.ts";
 import type { ProposalAction } from "../main/proposals.ts";
-import { Composer, Transcript, type ComposerAttachments, type ComposerMentions, type ComposerSkills, type FieldHandle, type Thumbs, type TranscriptWork } from "./Chat.tsx";
+import { Composer, Transcript, type ComposerAttachments, type ComposerMentions, type ComposerObjects, type ComposerSkills, type FieldHandle, type Thumbs, type TranscriptWork } from "./Chat.tsx";
+import type { ComposerAction } from "./attach.ts";
 import type { Draft } from "./draft.ts";
 import type { OfferProps } from "./Offer.tsx";
 import { CHECKOUT_LABELS, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
@@ -36,7 +37,7 @@ export const START_HELP = "Starts on the project's default. Nothing is created u
  * and a help line. Nothing starts until Send; the window keeps the draft, so a refusal leaves it in the field
  * with the reason under it. `signIn` is today's sign-in panel, shown when the picked agent is signed out.
  */
-export function StartConversation({ choice, models, connected, busy = false, error, draft, onDraft, onChoice, onSend, signIn, fieldRef, plansShown, onTogglePlans, attachments, mentions, skills }: {
+export function StartConversation({ choice, models, connected, busy = false, error, draft, onDraft, onChoice, onSend, signIn, fieldRef, plansShown, onTogglePlans, attachments, mentions, skills, objects, actions }: {
 	choice: AgentChoice; models: ProjectStateView["models"]; connected: readonly Cli[]; busy?: boolean; error?: string;
 	draft: Draft; onDraft(next: Draft): void; onChoice(choice: AgentChoice): void; onSend(draft: Draft): void;
 	signIn?: ReactNode; fieldRef?: Ref<FieldHandle>;
@@ -46,15 +47,17 @@ export function StartConversation({ choice, models, connected, busy = false, err
 	attachments?: ComposerAttachments;
 	/** M11a: the @ list, over the project's files. */
 	mentions?: ComposerMentions;
-	/** M11b: the picked agent's skills. */
+	/** M11b: the picked agent's skills, the project's plans, conversations and Builds, and Lokkit's actions. */
 	skills?: ComposerSkills;
+	objects?: ComposerObjects;
+	actions?: readonly ComposerAction[];
 }) {
 	return (
 		<section className="start-conversation" aria-labelledby="start-conversation-title">
 			{onTogglePlans && <div className="start-conversation-bar"><PlansToggle shown={plansShown ?? false} onToggle={onTogglePlans} /></div>}
 			<h2 className="start-conversation-title" id="start-conversation-title">What are we working on?</h2>
 			<Composer agent="a new conversation" placeholder="Describe the work, or say “plan …”" status={busy ? "starting" : "idle"} busy={busy}
-				error={error} draft={draft} onDraft={onDraft} onSend={(next) => onSend(next)} onStop={() => {}} {...(fieldRef ? { fieldRef } : {})} {...(attachments ? { attachments } : {})} {...(mentions ? { mentions } : {})} {...(skills ? { skills } : {})}
+				error={error} draft={draft} onDraft={onDraft} onSend={(next) => onSend(next)} onStop={() => {}} {...(fieldRef ? { fieldRef } : {})} {...(attachments ? { attachments } : {})} {...(mentions ? { mentions } : {})} {...(skills ? { skills } : {})} {...(objects ? { objects } : {})} {...(actions ? { actions } : {})}
 				picker={<AgentPicker {...choice} models={models} connected={connected} disabled={busy} reason="The conversation is starting." onChange={onChoice} />} />
 			<p className="start-conversation-help">{START_HELP}</p>
 			{signIn}
@@ -325,6 +328,9 @@ interface Props extends PlanChangeActions {
 	/** M11b: the session's agent's skills, and the picked ones the server said it can't use. */
 	skills?: ComposerSkills;
 	unavailable?: readonly string[];
+	/** M11b: the project's plans, conversations and Builds for @, and the actions here for /. */
+	objects?: ComposerObjects;
+	actions?: readonly ComposerAction[];
 	/** M11a: the Composer's attachments, and the panel as the drop target for them. */
 	attachments?: ComposerAttachments;
 	/** M11a: the @ list, over the session's own folder: a Build's worktree, else the project. */
@@ -377,7 +383,7 @@ export function headerName(name: string): string {
 export function SessionPanel({
 	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
 	savedModels, connected, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers,
-	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, drop, ...planActions
+	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, drop, ...planActions
 }: Props) {
 	const composer = useRef<FieldHandle>(null);
 	const label = CLI_LABELS[session.cli];
@@ -495,6 +501,8 @@ export function SessionPanel({
 						{...(mentions ? { mentions } : {})}
 						{...(skills ? { skills } : {})}
 						{...(unavailable?.length ? { unavailable } : {})}
+						{...(objects ? { objects } : {})}
+						{...(actions ? { actions } : {})}
 						onSend={(draft, paths) => {
 							setNoticeShown(false);
 							return id ? onSend(id, draft, paths) : undefined;

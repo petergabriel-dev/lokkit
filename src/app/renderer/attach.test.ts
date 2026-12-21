@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import { ACTION_LABELS, atGroups, atMatches, MAX_GROUP, slashGroups, slashMatches } from "./attach.ts";
 import { addAttachments, ATTACH_ONLY, attachedLine, baseName, collectFiles, draftOf, droppedItems, filesMatch, insertMention, kindHint, MAX_ATTACHMENTS, MAX_MENTION_QUERY, mentionAt, messageText, pillLabel, TOO_MANY, type AttachIo } from "./attach.ts";
 
 const io = (paths: Record<string, string>, saved: string[] = []): AttachIo & { saves: Uint8Array[] } => {
@@ -112,4 +113,56 @@ test("M11a T9: insertMention puts @<path> and a space in place of the whole toke
 	assert.equal(filesMatch(0), "No files match.");
 	assert.equal(filesMatch(1), "1 file matches");
 	assert.equal(filesMatch(12), "12 files match");
+});
+
+// ── M11b T7: the grouped lists ──
+
+const ITEMS = [
+	{ kind: "plan" as const, id: "p-0123456789ab", name: "Ship the composer", status: "active" },
+	{ kind: "thread" as const, id: "123e4567-e89b-42d3-a456-426614174000", name: "Fix the header", status: "conversation" },
+	{ kind: "build" as const, id: "b-0123456789ab", name: "Ship the composer", status: "active" },
+];
+const SKILLS = [
+	{ id: `sk-${"a".repeat(24)}`, name: "review", description: "", source: "lokkit" as const, location: "Lokkit" },
+	{ id: `sk-${"b".repeat(24)}`, name: "review", description: "", source: "project" as const, location: ".claude/skills/review" },
+	{ id: `sk-${"c".repeat(24)}`, name: "deploy", description: "", source: "personal" as const, location: "~/.claude/skills/deploy" },
+];
+const labels = (result: { groups: { label: string; hits: { label: string }[] }[] }) => result.groups.map((g) => `${g.label}: ${g.hits.map((h) => h.label).join(", ")}`);
+
+test("M11b T7: @ groups files, folders, plans, conversations and Builds; @plan, @thread and @build narrow; Git failing still lists Lokkit's items", () => {
+	const found = { ok: true as const, hits: [{ path: "src/ship.ts", kind: "file" as const }, { path: "src/", kind: "folder" as const }], more: false };
+	assert.deepEqual(labels(atGroups("ship", undefined, found, ITEMS)), ["Files: src/ship.ts", "Folders: src/", "Plans: Ship the composer", "Builds: Ship the composer"]);
+	assert.deepEqual(labels(atGroups("", "thread", found, ITEMS)), ["Conversations: Fix the header"], "narrowed: no files");
+	assert.deepEqual(labels(atGroups("SHIP", "build", undefined, ITEMS)), ["Builds: Ship the composer"], "case ignored");
+	const refused = atGroups("", undefined, { ok: false, error: "Not a repository." }, ITEMS);
+	assert.deepEqual(refused.groups[0], { label: "Files", hits: [], note: "Not a repository." });
+	assert.equal(refused.groups.length, 4);
+	assert.equal(atGroups("", undefined, { ...found, more: true }, []).more, true);
+	const many = Array.from({ length: MAX_GROUP + 1 }, (_, i) => ({ kind: "plan" as const, id: `p-${i}`, name: `Plan ${i}`, status: "draft" }));
+	const cut = atGroups("", "plan", undefined, many);
+	assert.equal(cut.groups[0]!.hits.length, MAX_GROUP);
+	assert.equal(cut.more, true);
+	// Ids stay distinct across kinds with the same name.
+	const ids = atGroups("ship", undefined, undefined, ITEMS).groups.flatMap((g) => g.hits.map((h) => h.id));
+	assert.equal(new Set(ids).size, ids.length);
+	assert.equal(atGroups("zzz", undefined, undefined, ITEMS).groups.length, 0);
+});
+
+test("M11b T7: / lists every copy of a skill with its source and location, then the actions here in the menu's order and words", () => {
+	const run = () => {};
+	const actions = [{ id: "mcp" as const, run }, { id: "attach" as const, run }, { id: "defaults" as const, run }];
+	const result = slashGroups("", SKILLS, actions);
+	assert.deepEqual(labels(result), ["Skills: review, review, deploy", "Actions: Attach Files…, Defaults…, MCP Servers…"]);
+	const [lokkit, project] = result.groups[0]!.hits;
+	assert.equal(lokkit!.detail, "Lokkit");
+	assert.equal(lokkit!.name, "review, Lokkit skill");
+	assert.equal(project!.name, "review, project skill, .claude/skills/review");
+	assert.notEqual(lokkit!.id, project!.id, "copies stay apart");
+	assert.deepEqual(labels(slashGroups("rev", SKILLS, actions)), ["Skills: review, review"]);
+	assert.deepEqual(labels(slashGroups("att", SKILLS, [{ id: "attach", run }])), ["Actions: Attach Files…"], "a worker's Chat tab: Attach Files… only");
+	assert.deepEqual(slashGroups("tmp", SKILLS, actions).groups, []);
+	assert.deepEqual(Object.values(ACTION_LABELS), ["Attach Files…", "Show Plans and Notes", "Defaults…", "Build Setup Command…", "MCP Servers…"]);
+	assert.equal(atMatches(1), "1 match");
+	assert.equal(atMatches(3), "3 matches");
+	assert.equal(slashMatches(4), "4 skills and actions");
 });

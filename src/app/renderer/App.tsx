@@ -3,8 +3,8 @@ import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand
 import type { OfferProps } from "./Offer.tsx";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, settleProposals, withHistory, type ChatState } from "./chat.ts";
-import { addAttachments, attachedLine, collectFiles, draftOf, IMAGE_TYPES, messageText, type DraftAttachment, type DroppedItem } from "./attach.ts";
-import { dropZone, type ComposerAttachments, type ComposerMentions, type ComposerSkills, type FieldHandle } from "./Chat.tsx";
+import { addAttachments, attachedLine, collectFiles, draftOf, IMAGE_TYPES, messageText, type ComposerAction, type DraftAttachment, type DroppedItem, type ObjectItem } from "./attach.ts";
+import { dropZone, type ComposerAttachments, type ComposerMentions, type ComposerObjects, type ComposerSkills, type FieldHandle } from "./Chat.tsx";
 import { draftHasContent, draftMessage, EMPTY_DRAFT, withoutSent, type Draft } from "./draft.ts";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
 import { isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
@@ -316,6 +316,28 @@ export function App() {
 
 	/** M11b: the skills the agent of a session, or the one picked for the bare composer, can use. */
 	const skillsFor = (target: { cli: Cli } | { id: string }, cli: Cli): ComposerSkills => ({ agent: CLI_LABELS[cli], list: () => window.lokkit.listSkills(target) });
+
+	/** M11b: the plans, conversations and Builds the @ list offers, by what the window shows; a pick asks the server for the snapshot. */
+	const objectItems = useMemo((): ObjectItem[] => [
+		...state.plans.filter((plan) => plan.status !== "cleared").map((plan): ObjectItem => ({ kind: "plan", id: plan.id, name: plan.title, status: plan.status })),
+		...state.threads.filter((thread) => thread.mode !== "build").map((thread): ObjectItem => ({ kind: "thread", id: thread.id, name: conversationName(thread), status: thread.mode === "plan" ? "planner" : "conversation" })),
+		...state.builds.map((build): ObjectItem => ({ kind: "build", id: build.id, name: state.plans.find((plan) => plan.id === build.plan)?.title ?? build.plan, status: build.status })),
+	], [state.plans, state.threads, state.builds]);
+	const objects: ComposerObjects = { items: objectItems, snapshot: (kind, id) => window.lokkit.snapshot(kind, id) };
+
+	/**
+	 * M11b: the / list's actions: each opens the UI its menu item opens, with its own dialog and confirmations,
+	 * and sends nothing. A worker's Chat tab offers Attach Files… only: the WorkerModal holds focus.
+	 */
+	const actionsFor = (key: string, worker: boolean): ComposerAction[] => [
+		{ id: "attach", run: () => void pickFor(key) },
+		...(worker ? [] : [
+			{ id: "plans", run: showPlans },
+			{ id: "defaults", run: () => setDefaultsOpen(true) },
+			{ id: "setup", run: () => setSetup({ open: true }) },
+			{ id: "mcp", run: () => void openMcpServers() },
+		] satisfies ComposerAction[]),
+	];
 
 	async function answer(id: string, questionId: string, answers: Record<string, string>): Promise<boolean> {
 		const accepted = await window.lokkit.answer(id, questionId, answers);
@@ -1220,6 +1242,7 @@ export function App() {
 					return ok;
 				}} onStop={(id) => window.lokkit.stop(id)}
 				{...(session.id ? { skills: skillsFor({ id: session.id }, session.cli), ...(unavailable[session.id] ? { unavailable: unavailable[session.id] } : {}) } : {})}
+				objects={objects} actions={actionsFor(session.key, session.mode !== "home" || build !== undefined)}
 				attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}
 				{...(session.id ? { mentions: mentionsFor(session.id) } : {})}
 				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
@@ -1333,6 +1356,7 @@ export function App() {
 					<StartConversation choice={choice} models={state.models} connected={connected} busy={start.busy} error={start.error}
 						draft={draft} onDraft={setDraft} onChoice={setPick} onSend={(sent) => void startConversation(sent)} fieldRef={startField}
 						attachments={attachmentsFor(START_KEY)} mentions={mentionsFor()} skills={skillsFor({ cli: choice.cli }, choice.cli)}
+						objects={objects} actions={actionsFor(START_KEY, false)}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
 						{...(start.signIn ? { signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
 							{...otherAgent(start.signIn)} onSwitchAgent={switchStartAgent} /> } : {})} />

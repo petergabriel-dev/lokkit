@@ -2039,9 +2039,30 @@ body {
 	text-align: left;
 }
 
+/* The detail: a kind, a status, or a skill's source and location; cut at its end when long. */
 .mention-kind {
 	flex: none;
+	max-width: 50%;
+	overflow: hidden;
 	font: var(--type-caption);
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+/* M11b: a group's heading is a caption, never an option; a name is cut at its end. */
+.mention-heading {
+	margin: 0;
+	padding: var(--space-1) var(--space-3) 0;
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.mention-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
 }
 
 .mention-line {

@@ -1237,3 +1237,18 @@ test("M11a T9: the @ list is a float pane, solid under Reduce transparency; the 
 	assert.ok(app.includes("attachments={attachmentsFor(START_KEY)} mentions={mentionsFor()}"));
 	assert.ok(app.includes("const mentionsFor = (id?: string): ComposerMentions => ({ search: (query) => window.lokkit.searchFiles(query, id) });"));
 });
+
+test("M11b T7: the / list's actions open the menu's own UI and send nothing; a worker's Chat tab gets Attach Files… only; @ lists what the window shows", () => {
+	const actions = app.slice(app.indexOf("const actionsFor = (key: string, worker: boolean): ComposerAction[] => ["), app.indexOf("];", app.indexOf("const actionsFor")));
+	assert.ok(actions.includes('{ id: "attach", run: () => void pickFor(key) },\n\t\t...(worker ? [] : ['));
+	assert.ok(actions.includes('{ id: "plans", run: showPlans },'));
+	assert.ok(actions.includes('{ id: "defaults", run: () => setDefaultsOpen(true) },'));
+	assert.ok(actions.includes('{ id: "setup", run: () => setSetup({ open: true }) },'));
+	assert.ok(actions.includes('{ id: "mcp", run: () => void openMcpServers() },'));
+	assert.doesNotMatch(actions, /window\.lokkit\.(send|startSession|sendParts|startParts)/);
+	assert.ok(app.includes('objects={objects} actions={actionsFor(session.key, session.mode !== "home" || build !== undefined)}'), "a planner's or Build's panel is a worker's");
+	assert.ok(app.includes("objects={objects} actions={actionsFor(START_KEY, false)}"));
+	// A Build's own thread is the Build: it isn't listed as a conversation (the server refuses its snapshot).
+	assert.ok(app.includes('state.threads.filter((thread) => thread.mode !== "build")'));
+	assert.ok(app.includes("snapshot: (kind, id) => window.lokkit.snapshot(kind, id)"));
+});
