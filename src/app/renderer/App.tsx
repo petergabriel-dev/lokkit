@@ -4,7 +4,7 @@ import type { OfferProps } from "./Offer.tsx";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, settleProposals, withHistory, type ChatState } from "./chat.ts";
 import { addAttachments, attachedLine, collectFiles, draftOf, IMAGE_TYPES, messageText, type ComposerAction, type DraftAttachment, type DroppedItem, type ObjectItem } from "./attach.ts";
-import { dropZone, type ComposerAttachments, type ComposerMentions, type ComposerObjects, type ComposerSkills, type FieldHandle } from "./Chat.tsx";
+import { dropZone, type ComposerAttachments, type ComposerMentions, type ComposerCommands, type ComposerObjects, type ComposerSkills, type ComposerSnippets, type FieldHandle } from "./Chat.tsx";
 import { draftHasContent, draftMessage, EMPTY_DRAFT, withoutSent, type Draft } from "./draft.ts";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
 import { isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
@@ -316,6 +316,12 @@ export function App() {
 
 	/** M11b: the skills the agent of a session, or the one picked for the bare composer, can use. */
 	const skillsFor = (target: { cli: Cli } | { id: string }, cli: Cli): ComposerSkills => ({ agent: CLI_LABELS[cli], list: () => window.lokkit.listSkills(target) });
+	/** M11c: the user's snippets, the same in every Composer: names listed, a pick's text read fresh. */
+	const snippets: ComposerSnippets = { list: () => window.lokkit.listSnippets(), read: (name) => window.lokkit.readSnippet(name) };
+	/** M11c: a live session's own commands; a worker's Chat tab leaves out those that need arguments (the WorkerModal holds focus). */
+	const commandsFor = (id: string, cli: Cli, worker: boolean): ComposerCommands => ({
+		session: id, agent: CLI_LABELS[cli], list: () => window.lokkit.listCommands(id), run: (command, args) => window.lokkit.runCommand(id, command, args), ...(worker ? { prompts: false } : {}),
+	});
 
 	/** M11b: the plans, conversations and Builds the @ list offers, by what the window shows; a pick asks the server for the snapshot. */
 	const objectItems = useMemo((): ObjectItem[] => [
@@ -1243,6 +1249,7 @@ export function App() {
 				}} onStop={(id) => window.lokkit.stop(id)}
 				{...(session.id ? { skills: skillsFor({ id: session.id }, session.cli), ...(unavailable[session.id] ? { unavailable: unavailable[session.id] } : {}) } : {})}
 				objects={objects} actions={actionsFor(session.key, session.mode !== "home" || build !== undefined)}
+				snippets={snippets} {...(session.id ? { commands: commandsFor(session.id, session.cli, session.mode !== "home" || build !== undefined) } : {})}
 				attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}
 				{...(session.id ? { mentions: mentionsFor(session.id) } : {})}
 				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
@@ -1356,7 +1363,7 @@ export function App() {
 					<StartConversation choice={choice} models={state.models} connected={connected} busy={start.busy} error={start.error}
 						draft={draft} onDraft={setDraft} onChoice={setPick} onSend={(sent) => void startConversation(sent)} fieldRef={startField}
 						attachments={attachmentsFor(START_KEY)} mentions={mentionsFor()} skills={skillsFor({ cli: choice.cli }, choice.cli)}
-						objects={objects} actions={actionsFor(START_KEY, false)}
+						objects={objects} actions={actionsFor(START_KEY, false)} snippets={snippets}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
 						{...(start.signIn ? { signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
 							{...otherAgent(start.signIn)} onSwitchAgent={switchStartAgent} /> } : {})} />

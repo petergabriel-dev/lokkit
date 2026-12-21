@@ -44,6 +44,13 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 			const at = find(state.rows, "tool", event.id);
 			return at === -1 ? append(state, next) : replace(state, at, next);
 		}
+		case "command": {
+			// M11c: one row per run, updated by id as it runs and ends.
+			const { type: _, ...command } = event;
+			const next: ChatRow = { kind: "command", ...command };
+			const at = find(state.rows, "command", event.id);
+			return at === -1 ? append(state, next) : replace(state, at, next);
+		}
 		case "question": {
 			const at = find(state.rows, "question", event.id);
 			const next: ChatRow = { kind: "question", id: event.id, questions: event.questions };

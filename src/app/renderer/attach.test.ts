@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { ACTION_LABELS, atGroups, atMatches, MAX_GROUP, slashGroups, slashMatches } from "./attach.ts";
+import { ACTION_LABELS, activeHit, atGroups, atMatches, MAX_GROUP, sharedNote, slashGroups, slashMatches, stepHit } from "./attach.ts";
 import { addAttachments, ATTACH_ONLY, attachedLine, baseName, collectFiles, draftOf, droppedItems, filesMatch, insertMention, kindHint, MAX_ATTACHMENTS, MAX_MENTION_QUERY, mentionAt, messageText, pillLabel, TOO_MANY, type AttachIo } from "./attach.ts";
 
 const io = (paths: Record<string, string>, saved: string[] = []): AttachIo & { saves: Uint8Array[] } => {
@@ -165,4 +165,57 @@ test("M11b T7: / lists every copy of a skill with its source and location, then 
 	assert.equal(atMatches(1), "1 match");
 	assert.equal(atMatches(3), "3 matches");
 	assert.equal(slashMatches(4), "4 skills and actions");
+});
+
+// ── M11c T6: Snippets and "<Agent> commands" before Skills and Actions; the shared-name rule ──
+
+const COMMANDS = [
+	{ id: "claude.context", name: "context", description: "Show how much of the context window this conversation uses.", args: [], confirm: false },
+	{ id: "claude.compact", name: "compact", description: "Summarize the conversation so far to free up context.", args: [{ key: "instructions", label: "Instructions", kind: "text" as const, required: false, max: 2000 }], confirm: false },
+];
+const SNIPPETS = [{ name: "review", revision: "a".repeat(32) }, { name: "Daily standup", revision: "b".repeat(32) }];
+
+test("M11c T6: the / list's order is Snippets, <Agent> commands, Skills, Actions; each group loads and fails on its own", () => {
+	const run = () => {};
+	const all = slashGroups("", SKILLS, [{ id: "attach", run }], { snippets: SNIPPETS, commands: { agent: "Claude Code", state: COMMANDS } });
+	assert.deepEqual(labels(all), ["Snippets: review, Daily standup", "Claude Code commands: /context, /compact", "Skills: review, review, deploy", "Actions: Attach Files…"]);
+	assert.deepEqual(all.groups[1]!.hits.map((h) => h.name), ["/context, Claude Code command, Show how much of the context window this conversation uses.", "/compact, Claude Code command, Summarize the conversation so far to free up context."]);
+	// Matching by name, in any case; a group with no match and no state is left out.
+	assert.deepEqual(labels(slashGroups("STAND", SKILLS, [], { snippets: SNIPPETS, commands: { agent: "Codex", state: COMMANDS } })), ["Snippets: Daily standup"]);
+	// One slow or failed group never holds up another.
+	const mixed = slashGroups("rev", "loading", [], { snippets: "error", commands: { agent: "Codex", state: "loading" } });
+	assert.deepEqual(mixed.groups.map((g) => [g.label, g.status, g.note]), [["Snippets", "error", "Couldn't list snippets."], ["Codex commands", "loading", "Loading…"], ["Skills", "loading", "Loading…"]]);
+	const busy = slashGroups("", SKILLS, [], { snippets: SNIPPETS, commands: { agent: "Codex", state: "idle-only" } });
+	assert.deepEqual(busy.groups[1], { label: "Codex commands", hits: [], status: "idle-only", note: "Commands run when Codex is idle." });
+	// The bare composer: no session, so no Commands group at all.
+	assert.ok(!slashGroups("", SKILLS, [], { snippets: SNIPPETS }).groups.some((g) => g.label.endsWith("commands")));
+	// A failed skills read leaves Skills out; the others stay.
+	assert.deepEqual(labels(slashGroups("", "error", [], { snippets: SNIPPETS })), ["Snippets: review, Daily standup"]);
+	assert.equal(atMatches(1), "1 match");
+});
+
+test("M11c T6: a shared name never picks itself: no active option until the user moves; ↓ goes to the first, ↑ to the last", () => {
+	const hits = slashGroups("rev", SKILLS, [], { snippets: SNIPPETS }).groups.flatMap((g) => g.hits);
+	assert.deepEqual(hits.map((h) => h.label), ["review", "review", "review"]);
+	assert.equal(activeHit(hits, "", true), undefined);
+	assert.equal(sharedNote(hits), "3 items are named review. Choose one with ↑ or ↓.");
+	assert.equal(stepHit(hits, -1, "down")!.id, hits[0]!.id);
+	assert.equal(stepHit(hits, -1, "up")!.id, hits[2]!.id);
+	assert.equal(stepHit(hits, 2, "down")!.id, hits[0]!.id);
+	// Moved to: that option is active, shared or not.
+	assert.equal(activeHit(hits, hits[1]!.id, true)!.id, hits[1]!.id);
+	// A unique first is active as before; the @ list keeps M11b's rule.
+	const unique = slashGroups("dep", SKILLS, [], { snippets: SNIPPETS }).groups.flatMap((g) => g.hits);
+	assert.equal(activeHit(unique, "", true)!.label, "deploy");
+	assert.equal(sharedNote(unique), undefined);
+	assert.equal(activeHit(hits, "", false)!.id, hits[0]!.id);
+	// A late answer that makes the first shared clears it the same way: active is worked out from the hits each time.
+	const before = slashGroups("rev", "loading", [], { snippets: [SNIPPETS[0]!] }).groups.flatMap((g) => g.hits);
+	assert.equal(activeHit(before, "", true)!.label, "review");
+	assert.equal(activeHit(hits, "", true), undefined);
+	// Names are compared in any case: a snippet "Review" and a command /review.
+	const cased = slashGroups("rev", [], [], { snippets: [{ name: "Review", revision: "c".repeat(32) }], commands: { agent: "Codex", state: [{ id: "codex.review", name: "review", description: "Review the uncommitted changes in this project, read-only.", args: [], confirm: false }] } }).groups.flatMap((g) => g.hits);
+	assert.equal(activeHit(cased, "", true), undefined);
+	assert.equal(sharedNote(cased), "2 items are named Review. Choose one with ↑ or ↓.");
+	void slashMatches;
 });

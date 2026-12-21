@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { ObjectKind } from "../../../src/app/main/policy.ts";
-import { Composer } from "../../../src/app/renderer/Chat.tsx";
+import { Composer, Transcript } from "../../../src/app/renderer/Chat.tsx";
 import type { Draft } from "../../../src/app/renderer/draft.ts";
 
 const page = window as any;
@@ -30,6 +30,38 @@ const search = (query: string) => new Promise<any>((resolve) => setTimeout(() =>
 const snapshot = async (kind: ObjectKind, id: string) => ({
 	ok: true as const, snapshot: { kind, id, at: "2026-12-21T12:00:00.000Z", name: items.find((item) => item.id === id)!.name, status: "active · 9 tasks", summary: `Plan ${id}: Ship the composer\nStatus: active\nTasks: 9` },
 });
+// M11c: the user's snippets and the agent's commands. `?slow` answers the snippets late, so a shared
+// name can appear after the list opened; window.snippetText and window.commandAnswer steer the answers.
+const params = new URLSearchParams(location.search);
+page.snippetText = { "Daily standup": "Yesterday:\nToday: /review @plan x", review: "Please review this carefully." };
+if (params.has("slow")) page.snippetText.deploy = "Deploy notes.";
+page.snippetRevision = {};
+page.commandAnswer = { ok: true };
+page.commandsRun = [];
+let commandAnswered: (() => void) | null = null;
+page.holdCommand = false;
+page.releaseCommand = () => commandAnswered?.();
+const revision = (name: string) => page.snippetRevision[name] ?? (name === "review" ? "a" : "b").repeat(32);
+const snippets = {
+	list: () => new Promise<any>((resolve) => setTimeout(() => resolve({
+		ok: true, folder: "/data/snippets", skipped: [],
+		snippets: Object.keys(page.snippetText).sort().map((name) => ({ name, revision: revision(name), size: 1 })),
+	}), params.has("slow") ? 500 : 10)),
+	read: async (name: string): Promise<any> => (page.snippetText[name] === undefined ? { ok: false, error: "gone" } : { ok: true, name, revision: revision(name), text: page.snippetText[name] }),
+};
+const commands = {
+	session: "s-1", agent: "Claude Code",
+	list: async (): Promise<any> => ({ ok: true, idle: true, commands: [
+		{ id: "claude.context", name: "context", description: "Show how much of the context window this conversation uses.", args: [], confirm: false },
+		{ id: "claude.compact", name: "compact", description: "Summarize the conversation so far to free up context.", args: [{ key: "instructions", label: "Instructions", help: "Optional. What the summary should keep, in one line.", kind: "text", required: false, max: 2000 }], confirm: false },
+	] }),
+	run: (id: string, args: Record<string, string>) => {
+		page.commandsRun.push({ id, args });
+		if (!page.holdCommand) return Promise.resolve(page.commandAnswer);
+		return new Promise<any>((resolve) => (commandAnswered = () => resolve(page.commandAnswer)));
+	},
+};
+
 const seed: Draft = [
 	{ type: "text", text: "Use " }, { type: "skill", skill: skills[1]! }, { type: "text", text: " on " },
 	{ type: "object", snapshot: { kind: "plan", id: "p-0123456789ab", at: "2026-12-21T12:00:00.000Z", name: "M11b composer", status: "active · 9 tasks", summary: "Plan p-0123456789ab: M11b composer\nStatus: active\nTasks: 9" } },
@@ -48,9 +80,30 @@ function Harness() {
 				page.sends.push({ sent, paths });
 				return new Promise<boolean>((resolve) => (answer = resolve));
 			}}
+			snippets={snippets} {...(held ? {} : { commands })}
 			mentions={{ search }} skills={{ agent: "Claude Code", list: async () => ({ ok: true, skills }) }} objects={{ items, snapshot }}
 			actions={[{ id: "attach", run: () => page.ran.push("attach") }, { id: "defaults", run: () => page.ran.push("defaults") }, { id: "mcp", run: () => page.ran.push("mcp") }]} />
 	);
 }
 
-createRoot(document.getElementById("root")!).render(<Harness />);
+// M11c T6: `?gallery` draws a transcript with command rows above the Composer, in a column as wide as the
+// app's chat column, for the screenshots at each viewport, theme and Reduce transparency.
+const ROWS = [
+	{ kind: "user" as const, id: "u1", text: "How much context is left?" },
+	{ kind: "command" as const, id: "c1", name: "context", state: "done" as const, detail: "Context Usage\nclaude-opus · 41k/200k tokens (20%)\nSystem prompt: 3.1k\nMessages: 37.9k" },
+	{ kind: "command" as const, id: "c2", name: "compact", state: "running" as const },
+	{ kind: "command" as const, id: "c3", name: "review", state: "failed" as const, error: "Codex refused /review: there are no uncommitted changes. Nothing ran." },
+	{ kind: "command" as const, id: "c4", name: "usage", state: "stopped" as const },
+];
+function Gallery() {
+	return (
+		<div style={{ display: "flex", flexDirection: "column", height: "100vh", width: "min(760px, calc(100vw - 280px))", margin: "0 auto" }}>
+			<div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+				<Transcript rows={ROWS} hidden={0} mode="home" status="idle" onAnswer={() => {}} />
+			</div>
+			<Harness />
+		</div>
+	);
+}
+if (params.has("gallery")) document.getElementById("root")!.removeAttribute("style");
+createRoot(document.getElementById("root")!).render(params.has("gallery") ? <Gallery /> : <Harness />);

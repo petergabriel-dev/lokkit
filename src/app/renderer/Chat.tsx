@@ -4,15 +4,16 @@
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { AgentStatus, Attachment, ChatQuestion, ChatRow, Cli, FileSearchResult, Mode, ObjectKind, ObjectSnapshot, SkillListResult, SnapshotResult } from "../main/policy.ts";
+import type { CommandInfo } from "../main/commands.ts";
+import type { AgentStatus, Attachment, ChatQuestion, ChatRow, Cli, CommandListResult, CommandRunResult, FileSearchResult, Mode, ObjectKind, ObjectSnapshot, SkillListResult, SnapshotResult, SnippetListResult, SnippetRead } from "../main/policy.ts";
 import type { SkillHit } from "../main/skills.ts";
 import type { ModelLists, ProposalAction } from "../main/proposals.ts";
 import {
-	ACTION_LABELS, atGroups, atMatches, baseName, droppedItems, MORE_MATCH, NO_SKILLS, NOTHING_MATCHES, OBJECT_WORDS, slashGroups, slashMatches, SOURCE_WORDS,
-	type ComposerAction, type DraftAttachment, type DroppedItem, type MentionGroup, type MentionHit, type ObjectItem,
+	ACTION_LABELS, activeHit, atGroups, atMatches, baseName, droppedItems, inserted, MORE_MATCH, needsConfirming, NO_SLASH, NOTHING_MATCHES, OBJECT_WORDS, ran, sharedNote, slashGroups, SNIPPET_TOO_LONG, snippetGone, SOURCE_WORDS, stepHit,
+	type ComposerAction, type DraftAttachment, type DroppedItem, type GroupState, type MentionGroup, type MentionHit, type ObjectItem, type SnippetItem,
 } from "./attach.ts";
 import {
-	consumeToken, deleteBack, deleteBackward, deleteForward, deleteLineForward, deleteWordForward, draftBytes, draftClipboard, draftHasContent, draftLength, EMPTY_DRAFT, EMPTY_HISTORY, insertText, offsetOf, pickPath, pickPill,
+	consumeToken, deleteBack, deleteBackward, deleteForward, deleteLineForward, deleteWordForward, draftBytes, draftClipboard, draftHasContent, draftLength, EMPTY_DRAFT, EMPTY_HISTORY, insertText, offsetOf, pickPath, pickPill, pickText,
 	positionAt, record, redo, replaceRange, sliceDraft, textDraft, triggerIn, undo, withoutSent, type Draft, type DraftPart, type Edit, type EditKind, type FieldUnit, type History,
 } from "./draft.ts";
 import { when } from "./labels.ts";
@@ -130,6 +131,21 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 		}
 	}, [shownOffers]);
 
+	// M11c: a command's end is said once ("Ran /<name>." or "/<name> failed."); the rows already ended when the transcript opened aren't.
+	const commandsSaid = useRef<Set<string> | undefined>(undefined);
+	useEffect(() => {
+		const ended = rows.filter((r): r is Extract<ChatRow, { kind: "command" }> => r.kind === "command" && r.state !== "running");
+		if (!commandsSaid.current) {
+			commandsSaid.current = new Set(ended.map((r) => r.id));
+			return;
+		}
+		for (const row of ended) {
+			if (commandsSaid.current.has(row.id)) continue;
+			commandsSaid.current.add(row.id);
+			setAnnouncement(row.state === "done" ? `Ran /${row.name}.` : row.state === "stopped" ? `/${row.name} stopped.` : `/${row.name} failed.`);
+		}
+	}, [rows]);
+
 	// M9b: a work row's change, said once in Lokkit's words.
 	const announce = work?.announce;
 	useEffect(() => {
@@ -228,6 +244,8 @@ function Row({ row, onAnswer, error, status, cards, offers, thumbs }: { row: Cha
 			);
 		case "tool":
 			return <ToolRow row={row} />;
+		case "command":
+			return <CommandRow row={row} />;
 		case "question":
 			return (
 				<div className="chat-row">
@@ -267,6 +285,32 @@ function ToolRow({ row }: { row: Extract<ChatRow, { kind: "tool" }> }) {
 				<span className="chat-tool-state">{row.state}</span>
 			</button>
 			{open && <pre className="chat-code">{output || "No output."}</pre>}
+		</div>
+	);
+}
+
+/**
+ * M11c: a command Lokkit ran, drawn as a tool line (Chat.md "Transcript: a command's row"): "/<name> ·
+ * <state>", the reason in --danger when it failed, and its output, when there is any, as plain text.
+ */
+function CommandRow({ row }: { row: Extract<ChatRow, { kind: "command" }> }) {
+	const [open, setOpen] = useState(false);
+	const hint = useId();
+	const line = (
+		<>
+			<span className="chat-tool-name">{`/${row.name}`}</span>
+			<span className="chat-tool-state">{`· ${row.state === "running" ? "running…" : row.state}`}</span>
+			{row.error && <span className="chat-command-error">{`· ${row.error}`}</span>}
+		</>
+	);
+	if (!row.detail) return <div className="chat-tool"><p className={`chat-tool-line chat-command chat-tool-${row.state}`}>{line}</p></div>;
+	return (
+		<div className="chat-tool">
+			<button type="button" className={`chat-tool-line chat-tool-${row.state}`} aria-expanded={open} aria-describedby={hint} onClick={() => setOpen(!open)}>
+				{line}
+			</button>
+			<span id={hint} className="visually-hidden">{open ? "Hide output" : "Show output"}</span>
+			{open && <pre className="chat-code">{row.detail}</pre>}
 		</div>
 	);
 }
@@ -479,35 +523,40 @@ const optionId = (list: string, index: number) => `${list}-${index}`;
  * Composer, its options in named groups. Focus stays in the field, which names the active option; each
  * option reads "<label>, <detail>".
  */
-export function MentionList({ id, trigger, groups, more, active, onActive, onPick }: {
+export function MentionList({ id, trigger, groups, more, active, onActive, onPick, shared }: {
 	id: string; trigger: "@" | "/"; groups: readonly MentionGroup[]; more: boolean; active: string; onActive(id: string): void; onPick(hit: MentionHit): void;
+	/** M11c: the shared-name line, last; with it no option is active until the user moves. */
+	shared?: string;
 }) {
 	let index = 0;
 	const empty = groups.every((group) => group.hits.length === 0 && !group.note);
 	return (
 		<div className="mention-list">
 			{!empty && (
-				<div id={id} className="mention-options" role="listbox" aria-label={trigger === "@" ? "Files and Lokkit items" : "Skills and actions"}>
+				<div id={id} className="mention-options" role="listbox" aria-label={trigger === "@" ? "Files and Lokkit items" : "Snippets, commands, skills and actions"}>
 					{groups.map((group, g) => (
 						<div key={group.label} className="mention-group" role="group" aria-labelledby={`${id}-g${g}`}>
 							<p id={`${id}-g${g}`} className="mention-heading" role="presentation">{group.label}</p>
+							{/* M11c: a group's own state is text inside it, never an option; the other groups stay usable. */}
+							{group.status && group.note && <p className="mention-line">{group.note}</p>}
 							{group.hits.map((hit) => {
 								const at = index++;
 								return (
 									<div key={hit.id} id={optionId(id, at)} className="mention-option" role="option" aria-selected={hit.id === active} aria-label={hit.name}
 										onMouseDown={(event) => event.preventDefault()} onMouseMove={() => hit.id !== active && onActive(hit.id)} onClick={() => onPick(hit)}>
-										<span className={hit.type === "path" ? "mention-path" : "mention-name"}>{hit.type === "path" ? <bdi>{hit.label}</bdi> : hit.label}</span>
+										<span className={hit.type === "path" ? "mention-path" : hit.type === "command" ? "mention-name mention-command" : "mention-name"}>{hit.type === "path" ? <bdi>{hit.label}</bdi> : hit.label}</span>
 										{hit.detail && <span className="mention-kind">{hit.detail}</span>}
 									</div>
 								);
 							})}
-							{group.note && <p className="mention-line">{group.note}</p>}
+							{!group.status && group.note && <p className="mention-line">{group.note}</p>}
 						</div>
 					))}
 				</div>
 			)}
-			{empty && <p className="mention-line">{trigger === "@" ? NOTHING_MATCHES : NO_SKILLS}</p>}
+			{empty && <p className="mention-line">{trigger === "@" ? NOTHING_MATCHES : NO_SLASH}</p>}
 			{more && <p className="mention-line">{MORE_MATCH}</p>}
+			{shared && <p className="mention-line">{shared}</p>}
 		</div>
 	);
 }
@@ -571,6 +620,25 @@ export interface FieldHandle {
 	focus(): void;
 }
 
+/** M11c: the user's snippets, for the / list: their names, then one's text, read fresh at pick. */
+export interface ComposerSnippets {
+	list(): Promise<SnippetListResult>;
+	read(name: string): Promise<SnippetRead>;
+}
+
+/**
+ * M11c: the live session's own commands. `session` names the session they belong to, so a new one is
+ * listed afresh; `prompts` false (a worker's Chat tab) leaves out the commands that need arguments.
+ */
+export interface ComposerCommands {
+	session: string;
+	/** The session's agent's name, as in "Claude Code commands". */
+	agent: string;
+	list(): Promise<CommandListResult>;
+	run(id: string, args: Record<string, string>): Promise<CommandRunResult>;
+	prompts?: boolean;
+}
+
 /** M11b: the active agent's skills, to flag the picked ones it can't use. `agent` is its name, and changes with it. */
 export interface ComposerSkills {
 	agent: string;
@@ -611,6 +679,10 @@ export interface ComposerProps {
 	objects?: ComposerObjects;
 	/** M11b: Lokkit's actions available here, for the / list. */
 	actions?: readonly ComposerAction[];
+	/** M11c: the user's snippets, for the / list. */
+	snippets?: ComposerSnippets;
+	/** M11c: the live session's own commands, for the / list. */
+	commands?: ComposerCommands;
 }
 
 // ── M11b: the field's DOM, read as draft positions (draft.ts) ──
@@ -645,7 +717,7 @@ function placeCaret(field: HTMLElement, offset: number) {
 	else selection.collapse(field, at.between);
 }
 
-export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, busy = false, attachments, mentions, skills, unavailable, objects, actions }: ComposerProps) {
+export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, busy = false, attachments, mentions, skills, unavailable, objects, actions, snippets, commands }: ComposerProps) {
 	const [own, setOwn] = useState<Draft>(EMPTY_DRAFT);
 	const draft = held ?? own;
 	const latest = useRef(draft);
@@ -678,11 +750,14 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	// M11a/M11b: the trigger the caret ends: @ for files and Lokkit items, / for skills and actions. Escape closes it until the caret leaves it.
 	const shut = status === "starting" || status === "ended" || status === "error";
 	const atOn = mentions !== undefined || objects !== undefined;
-	const slashOn = skills !== undefined || (actions?.length ?? 0) > 0;
+	const slashOn = skills !== undefined || (actions?.length ?? 0) > 0 || snippets !== undefined || commands !== undefined;
 	const trigger = !shut && sel && sel.start === sel.end ? triggerIn(draft, sel.end, composing) : null;
 	const token = trigger && (trigger.trigger === "@" ? atOn : slashOn) ? trigger : null;
 	const [dismissed, setDismissed] = useState<number | null>(null);
-	const open = token && token.start !== dismissed ? token : null;
+	// M11c: a snippet's read or a command's run in flight: the list closes, and a second pick, Enter or Send waits for it.
+	const [inFlight, setInFlight] = useState(false);
+	const flying = useRef(false);
+	const open = token && token.start !== dismissed && !inFlight ? token : null;
 	useEffect(() => {
 		if (!token) setDismissed(null);
 	}, [token === null]);
@@ -697,18 +772,62 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	const [repicked, setRepicked] = useState<ReadonlySet<string>>(() => new Set());
 	useEffect(() => setRepicked(new Set()), [refusedKey]);
 	const slashAt = open?.trigger === "/" ? open.start : -1;
+	// M11c: a failed skills read leaves the Skills group out of the / list, the other groups shown; picked skills aren't marked by it.
+	const [skillsFailed, setSkillsFailed] = useState("");
 	const listKey = skills && (skillIds.length || slashAt >= 0) ? `${skills.agent}\0${[...skillIds].sort().join(",")}\0${refusedKey}\0${slashAt}` : "";
 	useEffect(() => {
 		if (!listKey || !listSkills.current || !skills) return;
 		let live = true;
 		const forAgent = skills.agent;
+		setSkillsFailed("");
 		listSkills.current().then((result) => {
-			if (live && result.ok) setSkillList({ agent: forAgent, hits: result.skills });
-		}, () => {});
+			if (!live) return;
+			if (result.ok) setSkillList({ agent: forAgent, hits: result.skills });
+			else setSkillsFailed(listKey);
+		}, () => live && setSkillsFailed(listKey));
 		return () => {
 			live = false;
 		};
 	}, [listKey]);
+
+	// M11c: the snippets and the agent's commands, read afresh each time a / list opens, each on its own.
+	const [snippetList, setSnippetList] = useState<{ at: number; state: GroupState<SnippetItem> } | null>(null);
+	const listSnippets = useRef(snippets?.list);
+	listSnippets.current = snippets?.list;
+	useEffect(() => {
+		if (slashAt < 0 || !listSnippets.current) return setSnippetList(null);
+		let live = true;
+		const at = slashAt;
+		setSnippetList({ at, state: "loading" });
+		listSnippets.current().then((result) => {
+			if (live) setSnippetList({ at, state: result.ok ? result.snippets.map((s) => ({ name: s.name, revision: s.revision })) : "error" });
+		}, () => live && setSnippetList({ at, state: "error" }));
+		return () => {
+			live = false;
+		};
+	}, [slashAt, snippets !== undefined]);
+	const [commandList, setCommandList] = useState<{ key: string; state: GroupState<CommandInfo> | "idle-only" } | null>(null);
+	const listCommands = useRef(commands?.list);
+	listCommands.current = commands?.list;
+	const idle = status === "idle";
+	const commandKey = commands && slashAt >= 0 ? `${commands.session}\0${commands.agent}\0${slashAt}\0${idle}\0${commands.prompts !== false}` : "";
+	useEffect(() => {
+		if (!commandKey || !listCommands.current) return setCommandList(null);
+		// Commands run only when the agent is idle: while it works the group says so, and nothing is asked.
+		if (!idle) return setCommandList({ key: commandKey, state: "idle-only" });
+		let live = true;
+		const key = commandKey;
+		const prompts = commands?.prompts !== false;
+		setCommandList({ key, state: "loading" });
+		listCommands.current().then((result) => {
+			if (!live) return;
+			if (!result.ok) return setCommandList({ key, state: "error" });
+			setCommandList({ key, state: !result.idle ? "idle-only" : result.commands.filter((c) => prompts || c.args.length === 0) });
+		}, () => live && setCommandList({ key, state: "error" }));
+		return () => {
+			live = false;
+		};
+	}, [commandKey]);
 	const known = skillList !== null && skillList.agent === skills?.agent ? skillList.hits : null;
 	const knownIds = known && new Set(known.map((skill) => skill.id));
 	const refused = new Set((unavailable ?? []).filter((id) => !repicked.has(id)));
@@ -859,17 +978,98 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	}, [fileQuery]);
 	const list = !open ? null
 		: open.trigger === "@" ? (fileQuery !== undefined && found === undefined ? null : atGroups(open.query, open.scope, found, objects?.items ?? []))
-		: (skills && known === null ? null : slashGroups(open.query, known ?? [], actions ?? []));
+		: slashGroups(open.query, !skills ? [] : known ?? (skillsFailed === listKey ? [] : "loading"), actions ?? [], {
+			...(snippets ? { snippets: snippetList?.at === open.start ? snippetList.state : "loading" } : {}),
+			...(commands ? { commands: { agent: commands.agent, state: commandList?.key === commandKey ? commandList.state : (idle ? "loading" : "idle-only") } } : {}),
+		});
 	const listOpen = list !== null;
 	const hits = list ? list.groups.flatMap((group) => group.hits) : [];
-	const current = hits.find((hit) => hit.id === active) ?? hits[0];
+	// M11c: in a / list, a first option that shares its name is never active by itself (attach.ts activeHit).
+	const slashList = open?.trigger === "/";
+	const current = activeHit(hits, active, slashList);
 	const activeIndex = current ? hits.indexOf(current) : -1;
+	const shared = slashList && !current ? sharedNote(hits) : undefined;
 	useEffect(() => {
 		if (activeIndex >= 0) document.getElementById(optionId(listId, activeIndex))?.scrollIntoView?.({ block: "nearest" });
 	}, [activeIndex, hits.length]);
+	// M11c: what the status region says once: an insert, a run, a confirmation asked for.
+	const [said, setSaid] = useState("");
+	// A new list says its own count; what was said before it is cleared, never repeated after.
+	useEffect(() => {
+		if (open) setSaid("");
+	}, [open ? open.start : -1]);
+	const settle = () => {
+		flying.current = false;
+		setInFlight(false);
+	};
+	const takeOff = () => {
+		flying.current = true;
+		setInFlight(true);
+	};
+	// A snippet: read fresh, then its text in place of the token as one edit, if the draft, the token
+	// and the snippet are all as they were. Nothing in it is a trigger, and nothing is sent.
+	const pickSnippet = (item: SnippetItem, at: NonNullable<typeof open>) => {
+		if (!snippets) return;
+		const before = latest.current;
+		takeOff();
+		snippets.read(item.name).then((result) => {
+			const now = triggerIn(latest.current, lastCaret.current);
+			if (latest.current !== before || !now || now.start !== at.start || !result.ok || result.revision !== item.revision) return setPickError(snippetGone(item.name));
+			const edit = pickText(before, at, result.text);
+			if (draftBytes(edit.draft) > MAX_MESSAGE_BYTES) return setPickError(SNIPPET_TOO_LONG);
+			apply(edit, "other", at.end);
+			// A / or @ at the snippet's end is text: no list opens on it.
+			const after = triggerIn(edit.draft, edit.caret);
+			if (after) setDismissed(after.start);
+			setSaid(inserted(item.name));
+		}, () => setPickError(snippetGone(item.name))).finally(settle);
+	};
+	// A command: run once by the server, natively; only an accepted run takes the token, and only while
+	// the draft is as it was. A refusal shows the server's words; a Cancel shows nothing; the draft stays.
+	const runCommand = async (command: CommandInfo, values: Record<string, string>, at: NonNullable<typeof open>, before: Draft): Promise<string | undefined> => {
+		if (!commands) return undefined;
+		takeOff();
+		try {
+			const result = await commands.run(command.id, values);
+			if (!result.ok) return result.canceled ? undefined : result.error;
+			if (latest.current === before) apply(consumeToken(before, at), "other", at.end);
+			setSaid(ran(command.name));
+			return undefined;
+		} catch {
+			return "Lokkit couldn't reach the agent. Nothing ran.";
+		} finally {
+			settle();
+		}
+	};
+	const [prompt, setPrompt] = useState<{ command: CommandInfo; at: NonNullable<typeof open>; before: Draft } | null>(null);
+	const pickCommand = (command: CommandInfo, at: NonNullable<typeof open>) => {
+		const before = latest.current;
+		if (command.args.length) {
+			if (commands?.prompts === false) return;
+			return setPrompt({ command, at, before });
+		}
+		if (command.confirm) setSaid(needsConfirming(command.name));
+		void runCommand(command, {}, at, before).then((refusal) => refusal && setPickError(refusal));
+	};
+	// Focus goes back to the field, the caret where it was, once the prompt has left the page.
+	const prompted = useRef(false);
+	useEffect(() => {
+		if (prompt) {
+			prompted.current = true;
+			return;
+		}
+		if (!prompted.current) return;
+		prompted.current = false;
+		const element = field.current;
+		if (!element) return;
+		element.focus();
+		placeCaret(element, Math.min(lastCaret.current, draftLength(latest.current)));
+	}, [prompt]);
 	const pick = (hit: MentionHit) => {
 		const at = open;
-		if (!at) return;
+		if (!at || flying.current) return;
+		if (hit.type === "snippet") return pickSnippet(hit.snippet, at);
+		if (hit.type === "command") return pickCommand(hit.command, at);
 		if (hit.type === "path") return apply(pickPath(latest.current, at, hit.path), "other", at.end);
 		if (hit.type === "skill") {
 			setRepicked((now) => new Set(now).add(hit.skill.id));
@@ -891,7 +1091,7 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 
 	// M11b: only what the server took is cleared, and only while the draft still starts with it.
 	const send = () => {
-		if (!canSend || pending) return;
+		if (!canSend || pending || flying.current) return;
 		const sent = latest.current;
 		const result = onSend(sent, attached.map((a) => a.path));
 		if (held !== undefined) return;
@@ -937,12 +1137,18 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 		// With nothing to pick, Tab moves focus as usual and Enter sends what was typed, "/tmp" included.
 		if (action === "pick" && hits.length === 0 && event.key === "Tab") return;
 		event.preventDefault();
+		// M11c: a pick in flight: Enter on its token does nothing until it settles.
+		if (flying.current && (action === "send" || action === "pick")) return;
 		if (action === "send" || (action === "pick" && hits.length === 0)) send();
 		else if (action === "stop") onStop();
 		else if (action === "close") setDismissed(open?.start ?? null);
 		else if (action === "pick") {
+			// No active option (a shared name): Enter neither picks nor sends.
 			if (current) pick(current);
-		} else if (hits.length) setActive(hits[(activeIndex + (action === "down" ? 1 : hits.length - 1)) % hits.length]!.id);
+		} else {
+			const next = stepHit(hits, activeIndex, action);
+			if (next) setActive(next.id);
+		}
 	};
 	const copy = (event: ClipboardEvent<HTMLDivElement>, cut: boolean) => {
 		const element = field.current;
@@ -967,10 +1173,12 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	const shownPlaceholder = placeholder ?? `Message ${agent}…`;
 	return (
 		<div ref={root} className={attachments?.dragging ? "chat-composer chat-composer-dragging" : "chat-composer"}>
-			{list && open && <MentionList id={listId} trigger={open.trigger} groups={list.groups} more={list.more} active={current?.id ?? ""} onActive={setActive} onPick={pick} />}
+			{list && open && <MentionList id={listId} trigger={open.trigger} groups={list.groups} more={list.more} active={current?.id ?? ""} onActive={setActive} onPick={pick} {...(shared ? { shared } : {})} />}
 			{(atOn || slashOn) && (
 				<p className="visually-hidden" role="status">
-					{list && open ? (open.trigger === "@" ? atMatches(hits.length) : slashMatches(hits.length)) : ""}
+					{list && open
+						? [atMatches(hits.length), ...list.groups.filter((group) => group.status === "error").map((group) => group.note), shared].filter(Boolean).join(" ")
+						: said}
 				</p>
 			)}
 			{showPills && <AttachmentPills items={attached} {...(attachments.thumbs ? { thumbs: attachments.thumbs } : {})} {...(closed ? {} : { onRemove: remove })} saving={saving} dragging={attachments.dragging ?? false} />}
@@ -1053,7 +1261,79 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 				</p>
 			)}
 			{preview && <SnapshotPreview snapshot={preview} onClose={() => setPreview(null)} />}
+			{prompt && (
+				<CommandPrompt command={{ ...prompt.command, agent: commands?.agent ?? agent }} onCancel={() => setPrompt(null)}
+					onRun={async (values) => {
+						const refusal = await runCommand(prompt.command, values, prompt.at, prompt.before);
+						if (refusal === undefined) setPrompt(null);
+						return refusal;
+					}} />
+			)}
 		</div>
+	);
+}
+
+/**
+ * M11c: a command's arguments, before it runs (Chat.md "CommandPrompt"): the native <dialog>, its
+ * fields' labels and help in Lokkit's words from the inventory. Escape or Cancel runs nothing; a
+ * refusal shows under the fields with the values kept.
+ */
+export function CommandPrompt({ command, onRun, onCancel }: {
+	command: { name: string; description: string; args: CommandInfo["args"]; agent: string };
+	onRun(values: Record<string, string>): Promise<string | undefined>;
+	onCancel(): void;
+}) {
+	const dialog = useRef<HTMLDialogElement>(null);
+	const first = useRef<HTMLInputElement>(null);
+	const heading = useId();
+	const described = useId();
+	const ids = useId();
+	const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(command.args.map((arg) => [arg.key, ""])));
+	const [running, setRunning] = useState(false);
+	const [refusal, setRefusal] = useState<string>();
+	useEffect(() => {
+		const element = dialog.current;
+		if (element && !element.open) element.showModal?.();
+		first.current?.focus();
+	}, []);
+	const ready = command.args.every((arg) => !arg.required || (values[arg.key] ?? "").trim() !== "");
+	const submit = async (event: { preventDefault(): void }) => {
+		event.preventDefault();
+		if (!ready || running) return;
+		setRunning(true);
+		setRefusal(undefined);
+		try {
+			const answer = await onRun(values);
+			if (answer !== undefined) setRefusal(answer);
+		} finally {
+			setRunning(false);
+		}
+	};
+	return (
+		<dialog ref={dialog} className="dialog command-prompt" aria-labelledby={heading} aria-describedby={described} aria-busy={running || undefined} onCancel={(event) => {
+			event.preventDefault();
+			if (!running) onCancel();
+		}}>
+			<form className="dialog-form" onSubmit={(event) => void submit(event)}>
+				<h2 id={heading} className="dialog-title">{`Run /${command.name}`}</h2>
+				<p id={described} className="muted dialog-help">{command.description}</p>
+				{command.args.map((arg, i) => (
+					<label key={arg.key} className="dialog-field">
+						<span>{arg.label}</span>
+						<input ref={i === 0 ? first : undefined} type="text" className="dialog-input" value={values[arg.key] ?? ""} maxLength={arg.max} disabled={running}
+							spellCheck={false} autoCapitalize="off" autoCorrect="off" aria-required={arg.required || undefined}
+							{...(arg.help ? { "aria-describedby": `${ids}-${i}` } : {})}
+							onChange={(event) => setValues((now) => ({ ...now, [arg.key]: event.target.value }))} />
+						{arg.help && <span id={`${ids}-${i}`} className="muted dialog-help">{arg.help}</span>}
+					</label>
+				))}
+				{refusal && <p className="error" role="alert">{refusal}</p>}
+				<div className="dialog-actions">
+					<button type="button" className="button button-small" disabled={running} onClick={onCancel}>Cancel</button>
+					<button type="submit" className="button button-small button-primary" disabled={!ready || running} aria-busy={running || undefined}>{running ? "Running…" : "Run"}</button>
+				</div>
+			</form>
+		</dialog>
 	);
 }
 

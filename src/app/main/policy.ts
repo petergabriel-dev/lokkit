@@ -1463,6 +1463,8 @@ export type ChatRow =
 	/** `withdrawn`: the user stopped the turn before answering (row 77); the card takes no answer. */
 	| { kind: "question"; id: string; questions: ChatQuestion[]; answers?: Record<string, string>; withdrawn?: true }
 	| { kind: "notice"; id: string; level: "info" | "error"; text: string }
+	/** M11c: an agent command Lokkit ran: Lokkit's row, never the user's message. */
+	| { kind: "command"; id: string; name: string; state: CommandState; detail?: string; error?: string }
 	/** `settled`: a record, no buttons (M8c): a later card, a switch, a model change, a card-started thread, Dismiss, or history. */
 	| { kind: "proposal"; id: string; ui: string; summary: string; settled?: true; offer?: string };
 

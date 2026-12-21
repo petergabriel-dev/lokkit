@@ -187,6 +187,12 @@ export function pickPath(draft: Draft, trigger: DraftTrigger, path: string): Edi
 /** An action picked: only its token goes; the rest of the draft stays as it was. */
 export const consumeToken = (draft: Draft, trigger: DraftTrigger): Edit => replaceRange(draft, trigger.start, trigger.end, EMPTY_DRAFT);
 
+/**
+ * M11c: a snippet picked: its text in place of the token, as plain text (a / or @ in it stays text, no
+ * pill is made), in one edit one undo reverses. No space is added; the caret goes after the text.
+ */
+export const pickText = (draft: Draft, trigger: DraftTrigger, text: string): Edit => replaceRange(draft, trigger.start, trigger.end, textDraft(text));
+
 // ── Undo: the field is drawn from the draft, so Lokkit keeps its own history ──
 
 export interface EditState {

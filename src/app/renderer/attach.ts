@@ -1,6 +1,7 @@
 // M11a (ADR-0033): the Composer's attachments before Send, as pure helpers. The window names paths
 // only; the server decides at send what each one is. The kind here is a hint for the pill's words.
 import type { AttachmentKind, FileHit, FileSearchResult, ObjectKind, SaveImageResult } from "../main/policy.ts";
+import type { CommandInfo } from "../main/commands.ts";
 import type { SkillHit, SkillSource } from "../main/skills.ts";
 
 /** One pill in the Composer: what the user attached, by its path on this Mac. */
@@ -239,12 +240,17 @@ export type MentionHit = { id: string; label: string; detail: string; name: stri
 	| { type: "object"; kind: ObjectKind; objectId: string }
 	| { type: "skill"; skill: SkillHit }
 	| { type: "action"; action: ComposerActionId }
+	// M11c: one of the user's snippets, by name and the revision listed; one of the agent's own commands, in Lokkit's words.
+	| { type: "snippet"; snippet: SnippetItem }
+	| { type: "command"; command: CommandInfo }
 );
 export interface MentionGroup {
 	label: string;
 	hits: MentionHit[];
-	/** Shown under the group's heading: the not-a-repository line, under Files. */
+	/** Shown under the group's heading: the not-a-repository line, under Files; M11c: a group's own state. */
 	note?: string;
+	/** M11c: why a group has no options yet: still loading, failed, or (Commands) the agent is busy. */
+	status?: "loading" | "error" | "idle-only";
 }
 export interface MentionGroups {
 	groups: MentionGroup[];
@@ -287,15 +293,117 @@ export function atGroups(query: string, scope: MentionScope | undefined, found: 
 	return { groups, more };
 }
 
-/** The / list: the agent's skills by name, every copy with its source and location, then the actions here by label. */
-export function slashGroups(query: string, skills: readonly SkillHit[], actions: readonly ComposerAction[]): MentionGroups {
+// ── M11c: snippets and the agent's commands in the / list (Chat.md "M11c … MentionList") ──
+
+/** A snippet as the list shows it: its name, and the revision a pick must still find. */
+export interface SnippetItem {
+	name: string;
+	revision: string;
+}
+/** A group's answer: its items, or still loading, or failed. Each group loads on its own. */
+export type GroupState<T> = readonly T[] | "loading" | "error";
+export const NO_SLASH = "No snippets, commands, skills or actions match.";
+export const GROUP_LOADING = "Loading…";
+export const SNIPPETS_FAILED = "Couldn't list snippets.";
+export const commandsLabel = (agent: string) => `${agent} commands`;
+export const commandsFailed = (agent: string) => `Couldn't list ${agent}'s commands.`;
+export const commandsIdleOnly = (agent: string) => `Commands run when ${agent} is idle.`;
+export const sharedLine = (n: number, name: string) => `${n} items are named ${name}. Choose one with ↑ or ↓.`;
+export const snippetGone = (name: string) => `${name} was deleted or changed. Open the list again.`;
+export const SNIPPET_TOO_LONG = "That snippet would make this message longer than 64 KB.";
+export const inserted = (name: string) => `Inserted ${name}.`;
+export const ran = (name: string) => `Ran /${name}.`;
+export const needsConfirming = (name: string) => `/${name} needs your confirmation.`;
+
+/** What the / list shows besides skills and actions; a group left out isn't offered here. */
+export interface SlashExtras {
+	snippets?: GroupState<SnippetItem>;
+	/** The live session's agent's commands; "idle-only" while it works. Left out with no session. */
+	commands?: { agent: string; state: GroupState<CommandInfo> | "idle-only" };
+}
+
+/** The name an option is known by, to find two that share it: a snippet's, a command's, a skill's, an action's. */
+export function hitName(hit: MentionHit): string {
+	switch (hit.type) {
+		case "snippet": return hit.snippet.name;
+		case "command": return hit.command.name;
+		case "skill": return hit.skill.name;
+		case "action": return ACTION_LABELS[hit.action];
+		default: return hit.label;
+	}
+}
+/** How many options share `hit`'s name, in any case. */
+export function sharing(hits: readonly MentionHit[], hit: MentionHit): number {
+	const name = hitName(hit).toLocaleLowerCase();
+	return hits.filter((other) => hitName(other).toLocaleLowerCase() === name).length;
+}
+
+/**
+ * The active option: the one the user moved to, else the first, except in a / list whose first
+ * shares its name with another (Chat.md "A shared name never picks itself"): then none, and Enter
+ * neither picks nor sends. Recomputed on each answer, so a late one that makes the first shared clears it.
+ */
+export function activeHit(hits: readonly MentionHit[], moved: string, slash: boolean): MentionHit | undefined {
+	const chosen = moved ? hits.find((hit) => hit.id === moved) : undefined;
+	if (chosen) return chosen;
+	const first = hits[0];
+	return first && slash && sharing(hits, first) > 1 ? undefined : first;
+}
+/** The shared-name line for the list's first option, when it shares its name. */
+export function sharedNote(hits: readonly MentionHit[]): string | undefined {
+	const first = hits[0];
+	const n = first ? sharing(hits, first) : 0;
+	return n > 1 ? sharedLine(n, hitName(first!)) : undefined;
+}
+/** The next active option for ↑ or ↓: with none active, ↓ goes to the first and ↑ to the last. */
+export function stepHit(hits: readonly MentionHit[], index: number, way: "up" | "down"): MentionHit | undefined {
+	if (hits.length === 0) return undefined;
+	if (index < 0) return way === "down" ? hits[0] : hits[hits.length - 1];
+	return hits[(index + (way === "down" ? 1 : hits.length - 1)) % hits.length];
+}
+
+/**
+ * The / list, in this order: Snippets, "<Agent> commands", Skills (every copy with its source and
+ * location) and Actions. Each group shows its own state under its heading while it has no answer;
+ * a group with no match and no state is left out.
+ */
+export function slashGroups(query: string, skills: GroupState<SkillHit>, actions: readonly ComposerAction[], extras: SlashExtras = {}): MentionGroups {
 	const groups: MentionGroup[] = [];
-	const [skillGroup, more] = capped("Skills", skills.filter((skill) => has(skill.name, query)).map((skill): MentionHit => ({
+	let more = false;
+	const state = (label: string, status: NonNullable<MentionGroup["status"]>, note: string) => groups.push({ label, hits: [], status, note });
+	if (extras.snippets !== undefined) {
+		const found = extras.snippets;
+		if (found === "loading") state("Snippets", "loading", GROUP_LOADING);
+		else if (found === "error") state("Snippets", "error", SNIPPETS_FAILED);
+		else {
+			const [group, cut] = capped("Snippets", found.filter((item) => has(item.name, query)).map((item): MentionHit => ({
+				id: `snippet:${item.name}`, label: item.name, detail: "snippet", name: `${item.name}, snippet`, type: "snippet", snippet: item,
+			})));
+			if (group.hits.length) groups.push(group);
+			more ||= cut;
+		}
+	}
+	if (extras.commands !== undefined) {
+		const { agent, state: found } = extras.commands;
+		const label = commandsLabel(agent);
+		if (found === "loading") state(label, "loading", GROUP_LOADING);
+		else if (found === "error") state(label, "error", commandsFailed(agent));
+		else if (found === "idle-only") state(label, "idle-only", commandsIdleOnly(agent));
+		else {
+			const hits = found.filter((command) => has(command.name, query)).map((command): MentionHit => ({
+				id: `command:${command.id}`, label: `/${command.name}`, detail: command.description, name: `/${command.name}, ${agent} command, ${command.description}`, type: "command", command,
+			}));
+			if (hits.length) groups.push({ label, hits });
+		}
+	}
+	if (skills === "loading") state("Skills", "loading", GROUP_LOADING);
+	const [skillGroup, skillsCut] = capped("Skills", skills === "loading" || skills === "error" ? [] : skills.filter((skill) => has(skill.name, query)).map((skill): MentionHit => ({
 		// Lokkit's own copy has no folder to show: its source says where it is.
 		id: `skill:${skill.id}`, label: skill.name, detail: skill.source === "lokkit" ? SOURCE_WORDS.lokkit : `${SOURCE_WORDS[skill.source]} · ${skill.location}`,
 		name: skill.source === "lokkit" ? `${skill.name}, Lokkit skill` : `${skill.name}, ${SOURCE_WORDS[skill.source]} skill, ${skill.location}`, type: "skill", skill,
 	})));
 	if (skillGroup.hits.length) groups.push(skillGroup);
+	more ||= skillsCut;
 	const here = new Set(actions.map((action) => action.id));
 	const actionHits = ACTION_ORDER.filter((id) => here.has(id) && has(ACTION_LABELS[id], query))
 		.map((id): MentionHit => ({ id: `action:${id}`, label: ACTION_LABELS[id], detail: "", name: ACTION_LABELS[id], type: "action", action: id }));

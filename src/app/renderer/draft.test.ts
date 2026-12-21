@@ -4,7 +4,7 @@ import { parseSend } from "../main/policy.ts";
 import { atGroups, slashGroups, triggerAt } from "./attach.ts";
 import {
 	consumeToken, deleteBack, deleteBackward, deleteForward, deleteLineForward, deleteWordForward, draftBytes, draftClipboard, draftHasContent, draftLength, draftMessage, EMPTY_DRAFT, EMPTY_HISTORY, hasRefs,
-	insertText, normalDraft, offsetOf, pickPath, pickPill, positionAt, record, redo, sliceDraft, textDraft, triggerIn, undo, withoutSent,
+	insertText, normalDraft, offsetOf, pickPath, pickPill, pickText, positionAt, record, redo, sliceDraft, textDraft, triggerIn, undo, withoutSent,
 	type Draft, type DraftPart, type EditState,
 } from "./draft.ts";
 
@@ -223,4 +223,20 @@ test("M11b T8: 50 edits over 1,000 objects and 200 skills: each edit's draft cha
 	t.diagnostic(`p95 ${p95.toFixed(2)} ms, max ${times.at(-1)!.toFixed(2)} ms over 50 edits`);
 	assert.ok(p95 <= 100, `p95 ${p95} ms`);
 	assert.ok(lists.at >= 5 && lists.slash >= 5, `both lists filtered: ${JSON.stringify(lists)}`);
+});
+
+test("M11c T6: a snippet replaces only its token, as plain text, in one edit one undo reverses; pills and the rest stay", () => {
+	const draft: Draft = [{ type: "text", text: "Hi " }, { type: "skill", skill: skill }, { type: "text", text: " then /stand please" }];
+	const caret = draftLength(draft) - " please".length;
+	const at = triggerIn(draft, caret)!;
+	assert.equal(at.trigger, "/");
+	const edit = pickText(draft, at, "Yesterday: /review @plan x\nToday:");
+	assert.deepEqual(edit.draft, [{ type: "text", text: "Hi " }, { type: "skill", skill: skill }, { type: "text", text: " then Yesterday: /review @plan x\nToday: please" }]);
+	assert.equal(edit.caret, at.start + "Yesterday: /review @plan x\nToday:".length, "the caret after the inserted text");
+	assert.equal(edit.draft.filter((p) => p.type !== "text").length, 1, "no pill from a snippet's / or @");
+	const history = record(EMPTY_HISTORY, { draft, caret: at.end }, "other", edit.caret);
+	const undone = undo(history, { draft: edit.draft, caret: edit.caret })!;
+	assert.deepEqual(undone.state, { draft, caret: at.end });
+	const redone = redo(undone.history, undone.state)!;
+	assert.deepEqual(redone.state.draft, edit.draft);
 });

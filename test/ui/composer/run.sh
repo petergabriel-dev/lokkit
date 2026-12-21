@@ -11,18 +11,18 @@ cd "$root"
 npx vite build --config "$here/vite.config.ts" --logLevel error
 python3 -m http.server "$port" --bind 127.0.0.1 --directory "$root/out/ui-composer" >/dev/null 2>&1 &
 server=$!
-trap 'status=$?; kill "$server" 2>/dev/null; wait "$server" 2>/dev/null || true; playwright-cli -s=m11b close >/dev/null 2>&1 || true; exit "$status"' EXIT
+trap 'status=$?; kill "$server" 2>/dev/null; wait "$server" 2>/dev/null || true; playwright-cli -s=m11c close >/dev/null 2>&1 || true; exit "$status"' EXIT
 sleep 1
 # playwright-cli keeps its logs in the folder it runs from: out/, never the checkout.
 cd "$root/out/ui-composer"
 page="http://127.0.0.1:$port/index.html"
-playwright-cli -s=m11b open "about:blank" >/dev/null
+playwright-cli -s=m11c open "about:blank" >/dev/null
 failed=0
-for run in "held|#held" "own|" "lists|" "working|?status=working"; do
+for run in "held|#held" "own|" "lists|" "working|?status=working" "snippets|" "slow|?slow"; do
 	name=${run%%|*}
-	playwright-cli -s=m11b goto "about:blank" >/dev/null
-	playwright-cli -s=m11b goto "$page${run#*|}" >/dev/null
-	result=$(playwright-cli -s=m11b run-code "$(cat "$here/$name.js")" | sed -n 2p | sed 's/^"//; s/"$//; s/\\n/\
+	playwright-cli -s=m11c goto "about:blank" >/dev/null
+	playwright-cli -s=m11c goto "$page${run#*|}" >/dev/null
+	result=$(playwright-cli -s=m11c run-code "$(cat "$here/$name.js")" | sed -n 2p | sed 's/^"//; s/"$//; s/\\n/\
 /g; s/\\"/"/g')
 	printf '── %s\n%s\n' "$name" "$result"
 	case "$result" in *FAIL*) failed=1 ;; *PASS*) ;; *) failed=1 ;; esac

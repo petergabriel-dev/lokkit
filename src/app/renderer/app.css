@@ -1746,6 +1746,27 @@ body {
 	color: var(--danger);
 }
 
+/* M11c: a command's row: a tool line with no button when it has no output; a failure's reason in --danger. */
+.chat-command {
+	cursor: default;
+}
+
+.chat-command:hover {
+	background: var(--code-ground);
+}
+
+/* The reason wraps: it is the only place it shows. */
+.chat-command-error {
+	min-width: 0;
+	color: var(--danger);
+	overflow-wrap: anywhere;
+}
+
+.chat-tool-line:has(> .chat-command-error) {
+	align-items: baseline;
+	padding-block: var(--space-1);
+}
+
 /* --- Chat: Composer (Worklog, M7) --- */
 
 /* M10d: a strong glass pane docked at the column's foot; the focus ring goes round it as a whole. */
@@ -2069,6 +2090,11 @@ body {
 	margin: 0;
 	padding: var(--space-1) var(--space-3);
 	font: var(--type-caption);
+}
+
+/* M11c: a command's label in mono, cut at its end. */
+.mention-command {
+	font-family: var(--font-mono);
 }
 
 /* --- M11b: the Composer's field with inline pills, and an object's preview (Chat.md "M11b") --- */

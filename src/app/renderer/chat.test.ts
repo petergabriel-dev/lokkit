@@ -879,7 +879,7 @@ test("M11a T9 / M11b T7: MentionList's variants: grouped results, none, more, an
 	const noRepo = render(MentionList, { ...props, ...atGroups("", undefined, { ok: false, error }, [{ kind: "plan", id: "p-0123456789ab", name: "Ship", status: "active" }]), active: "plan:p-0123456789ab" });
 	assert.match(noRepo, /<p id="m-g0" class="mention-heading" role="presentation">Files<\/p><p class="mention-line">This folder isn&#x27;t a git repository, so Lokkit can&#x27;t list its files\. Drop or attach a file instead\.<\/p><\/div>/);
 	assert.match(noRepo, /Plans<\/p><div id="m-0" class="mention-option" role="option" aria-selected="true" aria-label="Ship, plan, active"><span class="mention-name">Ship<\/span><span class="mention-kind">active<\/span>/, "local results still listed");
-	assert.equal(render(MentionList, { ...props, trigger: "/" as const, groups: [], more: false, active: "" }), '<div class="mention-list"><p class="mention-line">No skills or actions match.</p></div>');
+	assert.equal(render(MentionList, { ...props, trigger: "/" as const, groups: [], more: false, active: "" }), '<div class="mention-list"><p class="mention-line">No snippets, commands, skills or actions match.</p></div>');
 });
 
 test("M11a T9: the Composer: without a search @ is plain text; with one, the field is an autocomplete and the list starts closed", () => {
@@ -956,4 +956,60 @@ test("M11b T6: the field's guards in source: every browser edit is cancelled int
 	assert.ok(composer.includes("const rest = withoutSent(latest.current, sent);"));
 	// A pill's button keeps its own keys: Enter there opens the preview, never sends.
 	assert.ok(composer.includes("if (event.target !== event.currentTarget) return;"));
+});
+
+// ── M11c T6: snippets and commands in the / list, the CommandPrompt and a command's row (Chat.md "M11c") ──
+
+const CONTEXT = { id: "claude.context", name: "context", description: "Show how much of the context window this conversation uses.", args: [], confirm: false };
+const COMPACT = { id: "claude.compact", name: "compact", description: "Summarize the conversation so far to free up context.", args: [{ key: "instructions", label: "Instructions", help: "Optional. What the summary should keep, in one line.", kind: "text" as const, required: false, max: 2000 }], confirm: false };
+
+test("M11c T6: a command event is one row, updated by id; it is Lokkit's row, never the user's", () => {
+	let state = applyChatEvent(EMPTY_CHAT, { type: "command", id: "c1", name: "compact", state: "running" });
+	state = applyChatEvent(state, { type: "command", id: "c1", name: "compact", state: "done", detail: "Compacted" });
+	assert.deepEqual(state.rows, [{ kind: "command", id: "c1", name: "compact", state: "done", detail: "Compacted" }]);
+	assert.ok(!state.rows.some((row) => row.kind === "user"));
+});
+
+test("M11c T6: the / list renders each group's state as text inside its group, a command's label in mono, and the shared-name line last with no option active", async () => {
+	const { MentionList } = await import("./Chat.tsx");
+	const props = { id: "m", trigger: "/" as const, onActive: noop, onPick: noop };
+	const loading = slashGroups("", "loading", [], { snippets: "loading", commands: { agent: "Claude Code", state: "error" } });
+	const html = render(MentionList, { ...props, ...loading, active: "" });
+	assert.match(html, /aria-label="Snippets, commands, skills and actions"/);
+	assert.match(html, /<div class="mention-group" role="group" aria-labelledby="m-g0"><p id="m-g0" class="mention-heading" role="presentation">Snippets<\/p><p class="mention-line">Loading…<\/p><\/div>/);
+	assert.match(html, /Claude Code commands<\/p><p class="mention-line">Couldn&#x27;t list Claude Code&#x27;s commands\.<\/p>/);
+	assert.match(html, /Skills<\/p><p class="mention-line">Loading…<\/p>/);
+	assert.doesNotMatch(html, /role="option"/, "a state is never an option");
+	const ready = slashGroups("rev", [SKILL], [], { snippets: [{ name: "review", revision: "a".repeat(32) }], commands: { agent: "Claude Code", state: [CONTEXT] } });
+	const shared = render(MentionList, { ...props, ...ready, active: "", shared: "2 items are named review. Choose one with ↑ or ↓." });
+	assert.match(shared, /aria-label="review, snippet"><span class="mention-name">review<\/span><span class="mention-kind">snippet<\/span>/);
+	assert.doesNotMatch(shared, /aria-selected="true"/);
+	assert.match(shared, /<p class="mention-line">2 items are named review\. Choose one with ↑ or ↓\.<\/p><\/div>$/);
+	const commands = render(MentionList, { ...props, ...slashGroups("", [], [], { commands: { agent: "Codex", state: [CONTEXT] } }), active: "command:claude.context" });
+	assert.match(commands, /aria-label="\/context, Codex command, Show how much of the context window this conversation uses\."><span class="mention-name mention-command">\/context<\/span>/);
+	const idle = render(MentionList, { ...props, ...slashGroups("", [], [], { commands: { agent: "Codex", state: "idle-only" } }), active: "" });
+	assert.match(idle, /Codex commands<\/p><p class="mention-line">Commands run when Codex is idle\.<\/p>/);
+});
+
+test("M11c T6: the CommandPrompt: its title and description, each field labelled with its help, Run and Cancel; a command's row as a tool line, its output plain text", async () => {
+	const { CommandPrompt, Transcript } = await import("./Chat.tsx");
+	const html = render(CommandPrompt, { command: { ...COMPACT, agent: "Claude Code" }, onRun: async () => undefined, onCancel: noop });
+	assert.match(html, /<dialog class="dialog command-prompt" aria-labelledby="[^"]+" aria-describedby="[^"]+">/);
+	assert.match(html, /<h2 id="[^"]+" class="dialog-title">Run \/compact<\/h2><p id="[^"]+" class="muted dialog-help">Summarize the conversation so far to free up context\.<\/p>/);
+	assert.match(html, /<label class="dialog-field"><span>Instructions<\/span><input type="text" class="dialog-input" maxLength="2000"[^>]*aria-describedby="[^"]+-0"[^>]*\/><span id="[^"]+-0" class="muted dialog-help">Optional\. What the summary should keep, in one line\.<\/span><\/label>/);
+	assert.match(html, />Cancel<\/button><button type="submit" class="button button-small button-primary">Run<\/button>/, "an optional field leaves Run on");
+	const required = render(CommandPrompt, { command: { ...COMPACT, args: [{ ...COMPACT.args[0]!, required: true }], agent: "Claude Code" }, onRun: async () => undefined, onCancel: noop });
+	assert.match(required, /aria-required="true"/);
+	assert.match(required, /button-primary" disabled="">Run</);
+	const base = { hidden: 0, mode: "home" as const, status: "idle" as const, onAnswer: noop };
+	const rows = [
+		{ kind: "command" as const, id: "a", name: "context", state: "done" as const, detail: "<b>12%</b> used" },
+		{ kind: "command" as const, id: "b", name: "compact", state: "running" as const },
+		{ kind: "command" as const, id: "c", name: "review", state: "failed" as const, error: "Codex refused /review: busy." },
+	];
+	const transcript = render(Transcript, { ...base, rows });
+	assert.match(transcript, /<button type="button" class="chat-tool-line chat-tool-done" aria-expanded="false" aria-describedby="[^"]+"><span class="chat-tool-name">\/context<\/span><span class="chat-tool-state">· done<\/span><\/button><span id="[^"]+" class="visually-hidden">Show output<\/span>/);
+	assert.match(transcript, /<p class="chat-tool-line chat-command chat-tool-running"><span class="chat-tool-name">\/compact<\/span><span class="chat-tool-state">· running…<\/span><\/p>/);
+	assert.match(transcript, /chat-tool-failed"><span class="chat-tool-name">\/review<\/span><span class="chat-tool-state">· failed<\/span><span class="chat-command-error">· Codex refused \/review: busy\.<\/span>/);
+	assert.doesNotMatch(transcript, /<b>/, "output is never HTML");
 });

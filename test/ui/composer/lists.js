@@ -8,24 +8,28 @@ async page => {
   const listOpen = () => page.evaluate(() => !!document.querySelector(".mention-list"));
   const clear = async () => { await page.keyboard.press("Meta+a"); await page.keyboard.press("Backspace"); };
   await page.locator('[role="textbox"]').click();
-  // "/" opens the skills and actions list, every copy with its source.
+  // "/" opens the list: M11c's Snippets and commands, then skills (every copy with its source) and actions.
   await page.keyboard.type("/");
   await page.waitForTimeout(80);
-  check("/ groups", await headings(), "Skills|Actions");
-  check("/ options", await options(), "review, Lokkit skill|review, project skill, .claude/skills/review|deploy, personal skill, ~/.claude/skills/deploy|Attach Files…|Defaults…|MCP Servers…");
-  check("/ announced", await page.evaluate(() => document.querySelector('[role="status"]').textContent), "6 skills and actions");
-  // Keyboard: ↓ then Enter picks the project copy, one pill and a space.
+  check("/ groups", await headings(), "Snippets|Claude Code commands|Skills|Actions");
+  check("/ options", await options(), "Daily standup, snippet|review, snippet|/context, Claude Code command, Show how much of the context window this conversation uses.|/compact, Claude Code command, Summarize the conversation so far to free up context.|review, Lokkit skill|review, project skill, .claude/skills/review|deploy, personal skill, ~/.claude/skills/deploy|Attach Files…|Defaults…|MCP Servers…");
+  check("/ announced", await page.evaluate(() => document.querySelector('[role="status"]').textContent), "10 matches");
+  // Keyboard: "review" is shared (M11c), so nothing is active; ↓ three times then Enter picks the project copy, one pill and a space.
   await page.keyboard.type("rev");
   await page.waitForTimeout(80);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   check("active option via aria", await page.evaluate(() => document.getElementById(document.querySelector('[role="textbox"]').getAttribute("aria-activedescendant"))?.getAttribute("aria-label")), "review, project skill, .claude/skills/review");
   await page.keyboard.press("Enter");
   await page.waitForTimeout(30);
   check("skill picked by Enter", await read(), "[skill · review · project] ");
   check("enter didn't send", await page.evaluate(() => window.sends.length), 0);
-  // Repeat with Tab: the same skill again stays.
+  // Repeat with Tab: the same skill again stays (shared: ↓ past the snippet to the Lokkit copy first).
   await page.keyboard.type("/review");
   await page.waitForTimeout(80);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Tab");
   await page.waitForTimeout(30);
   check("repeat by Tab", await read(), "[skill · review · project] [skill · review · Lokkit] ");
@@ -51,7 +55,7 @@ async page => {
   await clear();
   await page.keyboard.type("/zzz");
   await page.waitForTimeout(80);
-  check("no match line", await page.evaluate(() => document.querySelector(".mention-line")?.textContent), "No skills or actions match.");
+  check("no match line", await page.evaluate(() => document.querySelector(".mention-line")?.textContent), "No snippets, commands, skills or actions match.");
   await page.keyboard.press("Enter");
   check("enter with no match sends", await page.evaluate(() => window.sends.length), 1);
   // @: files and folders from the search, then Lokkit's items; the older, slower answer never replaces the newer.
