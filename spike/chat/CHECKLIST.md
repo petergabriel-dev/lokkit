@@ -284,3 +284,120 @@ Chosen 2026-12-15 (M8b task T2). Every probe is Verified, so no fallback is used
 - **The turn's model is read from what each agent reports:** Claude's init message (`model`), sent at the start of each turn; Codex's `thread/start` and `thread/resume` responses.
 - **The handoff cap is 64 KiB** for both agents (P16), on a first message of up to about 128 KiB.
 - **The draft Code prompt works for both agents** (P18). Task T12 moves it to `src/app/prompts/code.md`.
+
+## M11c probes, P19–P25
+
+- **Purpose:** check live what the M11c plan (`m11c-commands-snippets`) needs before any command reaches the `/` list: which of each agent's own commands Lokkit can list and run natively, from what signal it knows a run ended, and whether text the user types that starts with a slash stays text. Unknown support fails closed: a command whose probe didn't pass is left out, never inferred.
+- **Written:** 2026-12-21 (M11c task 2), from the Codex 0.179.0 protocol (`codex app-server generate-ts`) and the Agent SDK 0.3.346 types (`supportedCommands()`, `SlashCommand.builtin`, `client_composed`, `local_command_output`, `compact_boundary`). Installed then: `claude` 2.1.352, `codex` 0.179.0.
+
+### How to run
+
+- **Terminal.app, the repository root, branch `m11c-commands-snippets`,** as for the M7 and M8b probes:
+
+  ```sh
+  node spike/chat/probe.ts m11c all
+  node spike/chat/probe.ts m11c-recheck all   # R0–R6: the evidence P21 and P25-stop lacked
+  ```
+
+- **About ten short turns** on your own Claude and Codex accounts, a few minutes in all: two compactions and two short reviews among them. No sandbox rule and no login check.
+- **Everything runs in a new temp folder,** removed at the end. P25's git project is made there, with hooks off and a placeholder identity, so your git config isn't used. Nothing runs in this repository or in Lokkit's data folder.
+- **No command output is printed,** only its kind and size: `/usage` can name your plan. (The 2026-12-21 run's P21 lines printed the first 60 characters of the `/context` and `/usage` output, because that output turned out to arrive as result text; P21 now prints its size only.) The `# P19` lines list Claude Code's own commands with their descriptions; other commands (yours, a project's, plugins', MCP prompts) are only counted. Check the output before pasting it below, verbatim.
+
+### What each probe does
+
+| Probe | What runs | Passes when |
+|---|---|---|
+| P19 | A Claude session (Lokkit's options: the relay, the plugin, hooks off) and `supportedCommands()` before any turn. After P20a, init's `terminal_slash_commands`. | At least one command is marked `builtin`. Each builtin is printed as a `# P19` line with its aliases and argument hint; the others are counted, with how many share a builtin's name. |
+| P20a, P20b | `/compact` then `/context`, each with an echo request on the next line, sent with `client_composed: true`. | The reply echoes the slash text, and no `compact_boundary` or `local_command_output` arrives. |
+| P20c–P20e | Records, under normal dispatch: an unknown `/lokkit-probe-nosuch`, `" /context"` with a leading space, and `"Please /context"`. | Records: whether a command ran and whether the reply echoed the text. |
+| P21-context, P21-usage, P21-compact | Each candidate, when listed as builtin, sent as a normal user message. | The turn ends with a result and its signal: `local_command_output` (or `informational`) for context and usage, `compact_boundary` for compact. The detail says whether a model turn ran. |
+| P21-compact-args | `/compact Keep only that the project is called Pelican.` | A `compact_boundary`. |
+| P21-after | A normal turn after the commands. | The reply is "after". |
+| P22 | `/compact`, then `interrupt()` 3 s in, then a normal turn. | The run ends and the next turn answers. The detail says whether the compaction finished first. |
+| P23a, P23b | Codex `turn/start` with `/compact` and `/review`, each with the echo request. | The reply echoes the text, and no `contextCompaction` or `enteredReviewMode` item arrives. |
+| P24 | `thread/compact/start` on that thread. | A `contextCompaction` item completes; the detail lists the notifications and the turn's status. P24-after: a normal turn answers. |
+| P25 | A temp git project with an uncommitted change; `review/start` with `target: uncommittedChanges`. | The turn completes with an `exitedReviewMode` item and the files are unchanged, with no commit. P25-after: a normal turn answers. P25-stop: `turn/interrupt` 3 s into a second review ends it `interrupted`. |
+
+### Results
+
+**Run 2026-12-21, by Claude driving Terminal.app (cmux-cua) at the user's request,** on branch `m11c-commands-snippets`: `claude` 2.1.352, `codex` 0.179.0, Agent SDK 0.3.346, node 25.8.2. `m11c all`, then `m11c-recheck all`, then the recheck's R5/R6 alone (`LOKKIT_R5_ONLY=1 … m11c-recheck claude`). Every run exited 0.
+
+| Probe | Result | What it showed |
+|---|---|---|
+| P19 | PASS | 161 commands before any turn, 48 `builtin`, 0 non-builtins named like a builtin. `compact` (args `<optional custom summarization instructions>`), `context`, `usage` (aliases `cost`, `stats`) are builtin. Terminal-only: `doctor`, `color`, `focus`, `reload-plugins`. |
+| P20a | PASS | `/compact` + echo with `client_composed`: echoed, no command ran, a model turn. |
+| P20b | PASS | `/context` + echo with `client_composed`: echoed, no command ran. |
+| P20c | record | `/lokkit-probe-nosuch`, normal dispatch: no command ran; echoed. |
+| P20d | record | `" /context"` (leading space), normal dispatch: no command ran; echoed. |
+| P20e | record | `"Please /context"`, normal dispatch: no command ran; echoed. |
+| P21-context | FAIL (probe's signal) → R1 PASS | The command ran: the result text was its output. No `local_command_output` arrives: the output comes as an `assistant` message from model `<synthetic>`, then the result carries the same text (R1: 5,969 B, `total_cost_usd` unchanged). |
+| P21-usage | FAIL (probe's signal) → R1 PASS | As for context (R1: 1,602 B, `<synthetic>`, cost unchanged). |
+| P21-compact | PASS | `system/status`, `compact_boundary`, a `user` message, the result. |
+| P21-compact-args | PASS | `compact_boundary` with instructions. |
+| P21-after | FAIL → recorded | The next turn completed (success) but replied "Pelican", not "after". |
+| P22 | PASS | `interrupt()` 3 s into `/compact` resolved; the run ended with a result; the next turn answered "next". |
+| P23a, P23b | PASS | Codex `/compact` and `/review` as turn text: echoed; only `userMessage`, `agentMessage` items. |
+| P24 | PASS | `thread/compact/start` → `{}`; `contextCompaction`; `turn/completed`. P24-after PASS. |
+| P25 | PASS | `review/start` (uncommitted changes) → `{turn, reviewThreadId}`, `reviewThreadId` = the thread; `enteredReviewMode` … `exitedReviewMode`, `agentMessage`; review text 526 B; files unchanged, no commit. P25-after PASS. |
+| P25-stop | FAIL (probe's turn id) → R4 PASS | P25-stop sent `turn/interrupt` with the `turn.id` from `review/start`'s response and the review ran on to `completed`. R4 used the id from `turn/started`, which differs: answered `{}` and the turn ended `interrupted` at 1.4 s and at 3.2 s. |
+| R2, R3, R5, R6 | recorded | After `/compact` (with instructions or without), the next plain turns completed but replied with the summary's word ("Pelican", "heron") instead of following "Reply with exactly the word after." R5/R6's printed summaries are ordinary ("Summary: The project is called Pelican."; R6 a full summary that guessed the session was a recall test). The turns and the session work; the reply is the model reading a test-shaped summary. In R6's summary Claude also inserts the session's transcript path. |
+
+**Verdicts:**
+
+- **Discovery:** `supportedCommands()` before any turn, filtered to `builtin`, is the listing (P19).
+- **Slash text stays text:** Codex as written (P23). Claude with `client_composed: true` (P20a, P20b); under normal dispatch only a message whose first character is `/` naming a known command dispatches (P20c–P20e).
+- **Execution, Claude:** `/context`, `/usage` and `/compact [instructions]` run natively from a user message (P21, R1); Stop during `/compact` ends the run and the session goes on (P22).
+- **Execution, Codex:** `thread/compact/start` (P24); `review/start` on uncommitted changes, read-only (P25), stopped by `turn/interrupt` with the `turn/started` id (R4).
+- **Not probed, so left out:** Codex review targets other than uncommitted changes, and `delivery`.
+- **Recorded, not a failure:** after a compaction the model may answer from the summary (P21-after, R2, R3, R5, R6). Native Claude Code behaves the same; Lokkit adds nothing to the summary.
+
+### The inventory
+
+Fail closed: what the results above showed, nothing inferred. P20a, P20b and P23 passed, so the Composer work goes ahead.
+
+**Claude Code** (a builtin runs natively when the CLI receives `/name [args]` as a user message; `supportedCommands()` says which are there):
+
+| Command | Arguments | Contexts | Confirmation | Native operation | Completion signal | Evidence |
+|---|---|---|---|---|---|---|
+| `/context` | none | any live, idle session | none | user message `/context` | an `assistant` message from model `<synthetic>` carrying the output, then the result (its `result` is the output; no cost) | P19, P21-context, R1 |
+| `/usage` (aliases `/cost`, `/stats` per P19) | none | any live, idle session | none | user message `/usage` | as `/context` | P19, P21-usage, R1 |
+| `/compact` | optional instructions (text, at most 2,000 characters) | any live, idle session | none: it changes only the agent's context | user message `/compact [instructions]` | `compact_boundary`, a synthetic `user` message (the summary, then `<local-command-stdout>Compacted </local-command-stdout>`), then the result | P19, P21-compact, P21-compact-args, P22, R5, R6 |
+
+Listed only when P19 marks the name `builtin`; a non-builtin of the same name (a user's or project's command) shadows nothing in Lokkit, because Lokkit lists only its own mapping and sends `/name` only for builtins.
+
+Excluded, with the reason:
+
+- **Lokkit owns it:** `/clear` and `/resume` (Lokkit owns each conversation's log and session id: New Session and the thread list do this), `/model` (Lokkit's picker), `/exit`.
+- **Changes permissions, settings or the session's reach** (forbidden by the plan's NFRs): `/permissions`, `/add-dir`, `/config`, `/hooks`, `/agents`, `/mcp`, `/memory`, `/plugin`, `/output-style`, `/statusline`, `/terminal-setup`, `/sandbox`.
+- **Credentials** (invariant 6): `/login`, `/logout`.
+- **Writes the project or acts as a prompt:** `/init` (writes CLAUDE.md outside the checkout claim), `/code-review` (alias `/review`), `/security-review`, `/pr-comments`, `/loop`, `/goal` and other prompt or workflow commands (model work the user can ask for in words, or a skill).
+- **Terminal-only:** every name in init's `terminal_slash_commands` (P19: `doctor`, `color`, `focus`, `reload-plugins`).
+- **Not Claude Code's own:** every row without `builtin` (user, project, plugin, skill or MCP prompt). Skills stay in the Skills group (M11b).
+
+**Codex** (the app-server has no slash commands: those are the terminal UI's. Lokkit maps a command to an app-server request):
+
+| Command | Arguments | Contexts | Confirmation | Native operation | Completion signal | Evidence |
+|---|---|---|---|---|---|---|
+| `/compact` | none | any live, idle session | none | `thread/compact/start { threadId }` | `contextCompaction` item, then `turn/completed` | P24 |
+| `/review` | none: reviews uncommitted changes | a live, idle conversation or planner, not a worker's Chat tab (a review turn would land in the worker's thread mid-task) | none: read-only | `review/start { threadId, target: { type: "uncommittedChanges" } }` | `exitedReviewMode` item, then `turn/completed`; Stop is `turn/interrupt` with the `turn/started` id | P25, R4 |
+
+Excluded, with the reason:
+
+- **Not probed:** review targets `baseBranch`, `commit` and `custom`, and `delivery` (left out until probed; then `/review` gains a target CommandPrompt).
+- **Unsandboxed or history-rewriting:** `thread/shellCommand` (runs with full access outside the thread's sandbox), `thread/revert`, `thread/fork`, `thread/delete`, `thread/archive`, `thread/name/set` (Lokkit owns the log and names).
+- **Lokkit owns it:** model and effort (Lokkit's picker), `/new`, `/resume`, `/quit`.
+- **Changes permissions or config:** approvals and permissions, `config/*`, `skills/config/write`, `plugin/*`, `marketplace/*`, `experimentalFeature/*`, `mcpServer/*`.
+- **Credentials** (invariant 6): `account/*`, `/logout`.
+- **Terminal-only or prompt-only, with no app-server operation:** `/init`, `/diff`, `/mention`, `/status`, `/undo`; emulating them with a model prompt is forbidden by the plan.
+- **Unknown effect:** `thread/goal/*` (a persisted objective with a token budget): left out until probed.
+
+**Slash text as text:**
+
+- **Codex:** `turn/start` text is the user's text as written (P23); no change.
+- **Claude Code:** a message the user typed goes with `client_composed: true` when its first non-space character is `/` (wider than P20c–P20e need, so a CLI change to trimming can't dispatch it), so it reaches the model as written (P20a, P20b). The SDK documents that such a turn also skips the CLI's turn-start attachment pass (nested CLAUDE.md and rules files, skill listings, reminders) until its first tool call; Lokkit accepts that for slash-leading messages only and records it as a trap. Every other message keeps normal delivery, so `@path` mentions still expand.
+
+**Traps for task 3:**
+
+- `/context` and `/usage` output is a `<synthetic>` assistant message and the result text: show it once, as the command row's plain-text output, never as an agent reply.
+- `/compact`'s synthetic `user` message is agent-made (the summary, a transcript path, `<local-command-stdout>`): never show it as the user's message; it is untrusted text.
+- Codex: `review/start`'s response `turn.id` is not the id `turn/interrupt` needs; take it from `turn/started`.
