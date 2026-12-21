@@ -530,3 +530,97 @@ M11a's list, grouped, for both triggers. `@` lists files, folders, plans, conver
   - Picking an action runs it and removes only its `/` token; the rest of the draft stays, and the action's own dialog and confirmations are unchanged.
 - **Where it is available:** the bare composer and a live conversation list every action whose UI exists in the window. A worker's Chat tab lists skills and "Attach Files…" only, because the WorkerModal holds focus. Without a source, its group is left out.
 - **Verification viewports:** as the Composer's.
+
+## M11c: agent commands and snippets in the Composer (2026-12-21)
+
+The active agent's own commands and the user's snippets, picked from `/` in the Composer, and Save as Snippet. Frozen in the M11c plan (`m11c-commands-snippets`), task 1, for tasks 6 and 7. Extends Clear Glass, M11a and M11b: no redesign, no new token, no colour beyond the ones named here. M11b's pills, preview, `@` list and actions are unchanged. Where the plan was silent, the words and choices below were decided in task 1. Which commands each agent lists is task 2's inventory; this section fixes only how they look and behave.
+
+**Rules:**
+
+- **Four kinds in one list, said in words:** `/` lists, in this order, "Snippets", "<Agent> commands" (for example "Claude Code commands"), "Skills" and "Actions". Each group loads on its own: snippets from the user's library, commands from the live session's agent, skills as M11b. One slow or failed group never holds up another.
+- **A snippet is text:** a pick replaces only the `/` token with the snippet's text, as plain text, in one edit that one ⌘Z undoes. Nothing inside it is a trigger: a `/` or `@` in a snippet stays text, and no pill is made from it. Nothing is sent.
+- **A command runs once, natively:** a pick of a command with no arguments and no confirmation runs it at once; one with arguments opens the CommandPrompt first; one that needs a confirmation gets the native dialog from Lokkit's Electron process. Only when the server accepts the run is the `/` token removed, and only the token: text, pills and attachments stay. On Cancel, a refusal or an error the draft is unchanged, token included. A command is never sent as a message and never typed into the agent as text.
+- **Typed slash text is text:** a `/word` the user didn't pick from the list is sent as written when the user presses Send, as any other text. Lokkit never turns it into a command.
+- **A shared name never picks itself:** when the option that would be active first shares its name with another option (a snippet "review" and a skill "review"), the list opens with no active option and Enter neither picks nor sends: the user moves with ↑ or ↓, or clicks. An answer that arrives later and makes the active option's name shared clears it the same way, unless the user moved to it.
+- **Commands only where they can run:** the Commands group is listed only for a live session that is idle, with the commands task 2 found eligible for its agent and mode. While the agent works, the group shows one line, "Commands run when <agent> is idle.", and no options. The bare composer has no session, so no Commands group.
+- **Lokkit's words, not the agent's:** a command's label is "/<name>" and its detail is Lokkit's own one-line description from the inventory; an agent's listing text is never shown as a command's description.
+- **Save as Snippet takes text only:** the selection in the field, or the whole draft when nothing is selected, minus pills (an object's or a skill's pill is left out) and attachments. It opens the SnippetsDialog's editor with that text and leaves the draft as it was.
+- **Motion:** none, including under `prefers-reduced-motion`.
+
+**Copy:**
+
+- Groups: "Snippets", "Claude Code commands" or "Codex commands", "Skills", "Actions". Details: a snippet "snippet"; a command its description; skills and actions as M11b.
+- A new action, last in Actions where the SnippetsDialog can open: "Save as Snippet…". File menu: "Snippets…" and "Save as Snippet…" (⌥⌘S), after "Attach Files…".
+- Per group, under its heading, not an option: "Loading…"; "Couldn't list snippets."; "Couldn't list <agent>'s commands."; "Commands run when <agent> is idle."
+- "No snippets, commands, skills or actions match."; "More match. Keep typing." as M11b.
+- Shared name, announced and shown as the list's last line: "<n> items are named <name>. Choose one with ↑ or ↓."
+- Announced: "<n> matches" (one: "1 match"), as M11b; "Inserted <name>."; "Ran /<name>."; "/<name> needs your confirmation."
+- Errors, in the Composer's error line: the server's words, then "Nothing ran." where nothing did; "<name> was deleted or changed. Open the list again." when a snippet can't be read at pick; "That snippet would make this message longer than 64 KB."
+- Command prompt: the title "Run /<name>"; the fields' labels and help from the inventory, in Lokkit's words; "Run" and "Cancel"; "Running…".
+- Command row: "/<name>" then " · " and "running…", "done", "stopped" or "failed"; "Show output" / "Hide output".
+
+### MentionList: the `/` list with commands and snippets
+
+- **File path:** `src/app/renderer/Chat.tsx` (`MentionList`, `Composer`), `attach.ts` (`slashGroups`, the shared-name rule), `SessionPanel.tsx`, `App.tsx` and `WorkerModal.tsx` (each passes its providers), `app.css`.
+- **Base component:** reuse M11b's `MentionList`.
+- **Design delta:** `/` gains the Snippets and Commands groups before Skills, a per-group status line, and the shared-name line; the pane, its size, headings and active-option rule unchanged.
+- **Props/types:** `MentionList` gains on each group `status?: "loading" | "error" | "idle-only"` and `note?: string`; `active` may be `""` (no active option). `MentionHit` gains `snippet` (`name`, `revision`) and `command` (`id`, `name`, `args`, `confirm`), each with an opaque `id`, a `label` and a `detail`. `Composer` gains `snippets?: ComposerSnippets` (`list()`, `read(name)`), `commands?: ComposerCommands` (`list()`, `run(id, args)`) and `onSaveSnippet?(text)`.
+- **Variants:** all four groups; a group loading; a group failed; Commands while working; the shared-name list; each empty line; the more line.
+- **States:** default; hover as the active option; active the 2 px `--control-stroke` rule and `--ink`, the others `--ink-muted`; no active option (shared name): no rule anywhere; focus stays in the field; disabled with the field; loading: a group's "Loading…" line in `--ink-muted` and the other groups usable; empty and error as the variants, the error line in `--ink-muted` (it is one group's state, not the Composer's error).
+- **Tokens:** M11b's MentionList tokens; no other.
+- **Layout per breakpoint:** as M11b: full width above the field, at most `--size-menu-max` high, then it scrolls; each option one line at least `--size-control` high; a command's label in `--font-mono`, a snippet's name in `--type-body` cut at the end. The same at 900×600, 1200×800, 1280×800 and 1680×1050.
+- **Motion:** none.
+- **Accessibility:**
+  - Each group is a `group` labelled by its heading; a status line is text inside its group, not an `option`.
+  - A snippet option is named "<name>, snippet"; a command "/<name>, <agent> command, <description>".
+  - With no active option the field's `aria-activedescendant` is removed; ↓ goes to the first option, ↑ to the last.
+  - The count, a group's failure and the shared-name line are announced once each, through the existing `role="status"`.
+  - IME: no list opens, moves or picks while composing (M11b).
+  - Escape closes the list and keeps the token, as M11b.
+- **Where it is available:** the bare composer: Snippets, Skills and Actions. A live conversation: all four. A worker's Chat tab: Snippets, its agent's eligible commands that need no CommandPrompt, Skills, and "Attach Files…" only; a command that needs arguments is left out there because the WorkerModal holds focus, as M11b.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050; light, dark and Reduce transparency.
+
+### Composer: inserting, running and Save as Snippet
+
+- **File path:** `src/app/renderer/Chat.tsx` (`Composer`), `draft.ts` (one edit that replaces the token with text), `SessionPanel.tsx`, `App.tsx`, `app.css`.
+- **Base component:** reuse M11b's Composer.
+- **Design delta:** none visible beyond the list, the error line's new words and the pending command; the field, pills, foot and buttons unchanged.
+- **Variants:** insert (snippet); run (command, no prompt); prompt (command with arguments: the CommandPrompt); confirm (the native dialog); Save as Snippet.
+- **States:** default; a pick pending (a snippet's body or a command's run in flight): the list closes, Send stays as it was, and a second pick or Enter on the same token does nothing until it settles; if the draft, the caret's token or the session changed while it was in flight, the pick is dropped and nothing is inserted or run ("<name> was deleted or changed. Open the list again." for a snippet; nothing at all for a command the server didn't take); error: the error line, the draft kept; disabled with the field.
+- **Tokens:** the Composer's; no other.
+- **Layout per breakpoint:** unchanged.
+- **Motion:** none.
+- **Accessibility:** a pick by Enter, Tab or click; after an insert the caret is at the end of the inserted text; after a run focus stays in the field; after the CommandPrompt or the native dialog closes, focus returns to the field with the caret where it was. ⌘Z after an insert restores the token and the caret; ⇧⌘Z inserts again.
+- **Verification viewports:** as the list's.
+
+### CommandPrompt: a command's arguments
+
+A command that takes arguments asks for them before it runs.
+
+- **File path:** `src/app/renderer/Chat.tsx` (new `CommandPrompt`), `app.css`.
+- **Base component:** the dialogs' native `<dialog>` with `showModal()` (DefaultsDialog's pattern and its M10d look); its fields the strong field (`.dialog-input`); Run the primary Button, Cancel a Button.
+- **Design delta:** new.
+- **Props/types:** `CommandPrompt { command: { name; agent; description; args: { key; label; help?; kind: "text" | "choice"; choices?: { value; label }[]; required: boolean; max: number }[] }; onRun(values): Promise<string | undefined>; onCancel() }`; `onRun` resolves to the server's refusal, if any.
+- **Variants:** text arguments; a choice (a native select, the Composer's picker look); both.
+- **States:** default (empty fields, or a choice's first value); hover and active as Button; focus-visible: the 2 px `--focus` ring, offset 2 px, on each field and button; disabled: Run until every required field has a value, and everything while running; loading: Run reads "Running…" and the dialog has `aria-busy`; empty: no state, a command with no arguments never opens it; error: the refusal under the fields in `--danger` with `role="alert"`, the dialog open and the values kept.
+- **Tokens:** `--glass-fill-modal`, `--scrim`, `--shadow-modal`, `--glass-stroke`, `--glass-fill-strong`, `--control-stroke`, `--radius-xl`, `--radius-sm`, `--ink`, `--ink-muted`, `--danger`, `--focus`, `--type-title`, `--type-body`, `--type-caption`, `--font-mono`, `--space-3`, `--space-6`, `--size-modal`, `--surface-solid`, `--surface-solid-raised`, plus Button's.
+- **Layout per breakpoint:** one centred column, at most `--size-modal` wide and inside the window; each label above its field; the description under the title in `--ink-muted`. The same at every viewport.
+- **Motion:** none.
+- **Accessibility:** `aria-labelledby` its title, `aria-describedby` the description; each field a visible `label`, help joined by `aria-describedby`, `aria-required` where required; focus goes to the first field; Enter in a text field runs when Run is on; Escape or Cancel closes it with nothing run and the draft unchanged, focus back to the field.
+- **Reduce transparency:** the pane `--surface-solid-raised`, the fields `--surface-solid`.
+- **Verification viewports:** as the list's.
+
+### Transcript: a command's row
+
+What a command did shows in the transcript as Lokkit's row, not as the user's message.
+
+- **File path:** `src/app/renderer/Chat.tsx` (`Transcript`), `chat.ts` (the row), `app.css`.
+- **Base component:** reuse the tool line (M10d look).
+- **Design delta:** a new row kind drawn as a tool line: "/<name>" in `--font-mono`, then " · " and the state in words; its output, when there is any, expands below as a tool's output `pre` on `--code-ground`.
+- **Variants:** running; done; done with output (collapsed or expanded); stopped; failed (the reason in `--danger` on the line).
+- **States:** default; hover `--glass-fill` on a row with output, as a tool line; focus-visible ring on its button; active as a tool line; disabled none; loading "running…" in `--ink-muted`; empty: a command with no output is a line with no button; error: "failed" and the reason in `--danger`, `role="alert"` once.
+- **Tokens:** the tool line's (M10d): `--code-ground`, `--glass-fill`, `--ink`, `--ink-muted`, `--danger`, `--focus`, `--font-mono`, `--type-code`, `--radius-sm`, `--size-control`.
+- **Layout per breakpoint:** as a tool line; the same at every viewport.
+- **Motion:** none.
+- **Accessibility:** a row with output is a `button` with `aria-expanded` ("Show output"/"Hide output" as its accessible description); the run's end is announced once ("Ran /<name>." or "/<name> failed."). Output is plain text in a `pre`, never Markdown or HTML (invariant 10).
+- **Verification viewports:** as the list's.
