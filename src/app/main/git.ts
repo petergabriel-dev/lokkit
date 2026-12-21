@@ -92,6 +92,8 @@ export const GIT_TIMEOUT_MS = 120_000;
 export const GIT_OUTPUT_CAP = 4 * 1024 * 1024;
 /** The most diff text kept for one commit; a longer diff is cut and marked truncated. */
 export const DIFF_CAP = 256 * 1024;
+/** M11a: the most paths `files` answers; a longer list is cut (ATTACHMENT_LIMITS.files in policy.ts). */
+export const MAX_FILES = 20_000;
 /** M10c: the most uncommitted files fingerprint reads; more is refused, never cut. */
 export const MAX_FINGERPRINT = 5000;
 
@@ -249,6 +251,18 @@ export class Git {
 		const fields = tree.stdout.split("\0").slice(1);
 		const end = fields.indexOf("");
 		return { kind: "conflict", files: [...new Set(end === -1 ? fields : fields.slice(0, end))] };
+	}
+
+	/**
+	 * M11a: the files of `where` for the @ list, relative to it: tracked and untracked, ignored ones
+	 * left out, each once, cut at `MAX_FILES`. Throws when `where` isn't in a repository.
+	 */
+	async files(where: Where): Promise<string[]> {
+		const out = await this.#run(where, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { truncateAt: GIT_OUTPUT_CAP });
+		const names = out.stdout.split("\0").filter(Boolean);
+		// Cut output ends part-way through a name.
+		if (out.truncated) names.pop();
+		return [...new Set(names)].slice(0, MAX_FILES);
 	}
 
 	/** Files under `dir` in the main checkout that git doesn't track, ignored ones included. */

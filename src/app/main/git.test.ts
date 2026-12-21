@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { DIFF_CAP, Git, GitError, isAgentSettings, MAX_FINGERPRINT, type BuildTree } from "./git.ts";
+import { DIFF_CAP, Git, GitError, isAgentSettings, MAX_FILES, MAX_FINGERPRINT, type BuildTree } from "./git.ts";
+import { ATTACHMENT_LIMITS } from "./policy.ts";
 
 const run = promisify(execFile);
 
@@ -523,4 +524,38 @@ test("M10c T4: commitOffer commits only the paths given and still changed, leave
 	mkdirSync(join(fx.project, "sub"));
 	assert.deepEqual(await fx.git.commitOffer(join(fx.project, "sub"), ["a.txt"], "Nope\n"), { refused: "The project folder is no longer a git repository's top folder, so Lokkit won't commit." });
 	assert.equal(await fx.raw(fx.project, "rev-parse", "HEAD"), head);
+});
+
+// ── M11a: the @ list's files (ADR-0033) ──
+
+test("M11a T3: files lists tracked and untracked files, leaves ignored ones out, and fails cleanly outside a repository", async (t) => {
+	const fx = await ready(t);
+	fx.write(fx.project, ".gitignore", "node_modules/\n*.log\n");
+	fx.write(fx.project, "src/app/main.ts", "x\n");
+	fx.write(fx.project, "src/My Notes/é.md", "x\n");
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "-m", "more");
+	// Untracked, staged, modified, ignored, and one deleted from the folder but still tracked.
+	fx.write(fx.project, "new.txt", "x\n");
+	fx.write(fx.project, "staged.txt", "x\n");
+	await fx.raw(fx.project, "add", "staged.txt");
+	fx.write(fx.project, "a.txt", "two\n");
+	fx.write(fx.project, "node_modules/dep/index.js", "x\n");
+	fx.write(fx.project, "debug.log", "x\n");
+	assert.deepEqual((await fx.git.files(fx.project)).sort(), [".gitignore", "a.txt", "new.txt", "src/My Notes/é.md", "src/app/main.ts", "staged.txt"]);
+	// From a folder inside the repository: its own files, relative to it.
+	assert.deepEqual(await fx.git.files(join(fx.project, "src")), ["My Notes/é.md", "app/main.ts"]);
+	// A Build's worktree lists its own files, by its recorded git directory.
+	const tree = await fx.build();
+	fx.write(tree.worktree, "only-in-build.txt", "x\n");
+	const inBuild = await fx.git.files(tree);
+	assert.ok(inBuild.includes("only-in-build.txt") && inBuild.includes("src/app/main.ts") && !inBuild.includes("new.txt"));
+	// Listing changes nothing.
+	assert.equal(await fx.raw(fx.project, "status", "--porcelain"), "M a.txt\nA  staged.txt\n?? new.txt");
+
+	const plain = join(fx.root, "not-a-repo");
+	mkdirSync(plain);
+	writeFileSync(join(plain, "a.txt"), "x\n");
+	await assert.rejects(fx.git.files(plain), (error: unknown) => error instanceof GitError && /git ls-files failed/.test(error.message));
+	assert.equal(MAX_FILES, ATTACHMENT_LIMITS.files);
 });
