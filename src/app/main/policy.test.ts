@@ -14,7 +14,7 @@ import {
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
-	EMPTY_PROJECT_STATE, parseSkillList, REFUSED, refused, WINDOW_METHODS,
+	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
 	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
@@ -1113,9 +1113,9 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 
 test("M8a: refused(method) is each window request's refusal from before the server process, for every method main forwards", () => {
 	// M10a: no mode switch (T6), and checkout:cancel-wait (T10). M10b: thread:log (T3). M10c: offer:commit and offer:decline (T6).
-	// M11a: attachment:save-image and files:search (T2). M11b: skills:list (T2).
-	assert.equal(WINDOW_METHODS.length, 40);
-	assert.equal(new Set(WINDOW_METHODS).size, 40);
+	// M11a: attachment:save-image and files:search (T2). M11b: skills:list (T2) and object:snapshot (T3).
+	assert.equal(WINDOW_METHODS.length, 41);
+	assert.equal(new Set(WINDOW_METHODS).size, 41);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1340,8 +1340,8 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	}
 	assert.deepEqual(Object.keys(ALLOWED).sort(), ["build", "home", "plan"]);
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
-	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list, a read; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 40);
+	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads; still no mode switch.
+	assert.equal(WINDOW_METHODS.length, 41);
 });
 
 test("M10a T10: checkout:cancel-wait takes exactly { build } with a Build id, or { docs: true }; its refusal is false", () => {
@@ -1626,4 +1626,68 @@ test("M11b T2: skills:list takes exactly { cli } or { id }, never a path; its re
 	for (const bad of [{ cli: "pi" }, { id: "x" }, { cli: "claude", id: UUID }, { cli: "claude", folder: "/" }, { path: "/Users/u/.claude/skills" }, {}, null, "claude", [UUID]]) {
 		assert.equal(parseSkillList(bad), null, JSON.stringify(bad));
 	}
+});
+
+// ── M11b T3: ordered parts and object snapshots ──
+
+const SKILL = `sk-${"a".repeat(24)}`;
+const SNAP = { kind: "plan", id: "p-0123456789ab", at: "2026-12-21T12:00:00.000Z", name: "M11b composer", status: "active · 9 tasks", summary: "Plan p-0123456789ab: M11b composer\nStatus: active" } as const;
+
+test("M11b T3: a message is text alone (legacy) or ordered parts with a skill or object, never both; legacy calls are unchanged", () => {
+	const parts = [{ type: "text", text: "Use " }, { type: "skill", id: SKILL }, { type: "text", text: " on " }, { type: "object", ...SNAP }];
+	assert.deepEqual(parseSend({ id: UUID, parts }), { id: UUID, parts });
+	assert.deepEqual(parseSend({ id: UUID, parts, attachments: ["/a/b"] }), { id: UUID, parts, attachments: ["/a/b"] });
+	assert.deepEqual(parseStartRequest({ cli: "claude", parts }), { cli: "claude", parts });
+	assert.deepEqual(parseStartRequest({ cli: "codex", parts, model: "gpt-6", effort: "high", attachments: ["/a"] }), { cli: "codex", parts, model: "gpt-6", effort: "high", attachments: ["/a"] });
+	// A skill or an object alone is a message; repeats keep their places.
+	assert.ok(parseSend({ id: UUID, parts: [{ type: "skill", id: SKILL }] }));
+	assert.equal((parseSend({ id: UUID, parts: [{ type: "skill", id: SKILL }, { type: "skill", id: SKILL }] }) as { parts: unknown[] }).parts.length, 2, "a repeat stays two picks");
+	assert.deepEqual((parseSend({ id: UUID, parts: [{ type: "skill", id: SKILL }, { type: "text", text: " " }, { type: "skill", id: SKILL }] }) as { parts: unknown[] }).parts.length, 3);
+	// Legacy shapes as before.
+	assert.deepEqual(parseSend({ id: UUID, text: "hi" }), { id: UUID, text: "hi" });
+	assert.deepEqual(parseStartRequest({ cli: "claude", message: "hi" }), { cli: "claude", message: "hi" });
+	// Ambiguous: both, or text alone written as parts.
+	for (const bad of [
+		{ id: UUID, text: "hi", parts }, { id: UUID, parts: [{ type: "text", text: "only text" }] }, { id: UUID, parts: [] }, { id: UUID, parts: "Use /x" },
+		{ id: UUID, parts: [{ type: "text", text: "a" }, { type: "text", text: "b" }, { type: "skill", id: SKILL }] },
+		{ id: UUID, parts: [{ type: "text", text: "" }, { type: "skill", id: SKILL }] },
+	]) assert.equal(parseSend(bad), null, JSON.stringify(bad).slice(0, 100));
+	assert.equal(parseStartRequest({ cli: "claude", message: "hi", parts }), null);
+	assert.equal(parseStartRequest({ cli: "claude", parts: [{ type: "text", text: "only" }] }), null);
+});
+
+test("M11b T3: malformed parts are refused whole: unknown types, extra keys, bad ids, a hostile or oversized snapshot", () => {
+	const send = (part: unknown) => parseSend({ id: UUID, parts: [part] });
+	assert.ok(send({ type: "object", ...SNAP }));
+	assert.ok(send({ type: "object", ...SNAP, shortened: true }));
+	for (const bad of [
+		{ type: "skill", id: "sk-1" }, { type: "skill", id: "/Users/u/.claude/skills/x/SKILL.md" }, { type: "skill", id: SKILL, path: "/x" }, { type: "skill" },
+		{ type: "image", id: SKILL }, { type: "html", text: "<b>" }, null, "skill", [SKILL],
+		{ type: "object", ...SNAP, kind: "note" }, { type: "object", ...SNAP, id: "p-1" }, { type: "object", ...SNAP, kind: "build" }, { type: "object", ...SNAP, kind: "thread" },
+		{ type: "object", ...SNAP, at: "yesterday" }, { type: "object", ...SNAP, at: "2026-02-30T00:00:00.000Z" }, { type: "object", ...SNAP, shortened: false },
+		{ type: "object", ...SNAP, name: "two\nlines" }, { type: "object", ...SNAP, name: "rtl " }, { type: "object", ...SNAP, name: " " }, { type: "object", ...SNAP, name: "n".repeat(PART_LIMITS.name + 1) },
+		{ type: "object", ...SNAP, status: "s".repeat(PART_LIMITS.status + 1) }, { type: "object", ...SNAP, summary: "bell\u0007" }, { type: "object", ...SNAP, summary: "" }, { type: "object", ...SNAP, summary: "x\uD800" },
+		{ type: "object", ...SNAP, extra: 1 }, { type: "object", ...SNAP, file: "/etc/passwd" },
+	]) assert.equal(send(bad), null, JSON.stringify(bad)?.slice(0, 100));
+	// Valid ids of each kind.
+	assert.ok(send({ type: "object", ...SNAP, kind: "thread", id: UUID }));
+	assert.ok(send({ type: "object", ...SNAP, kind: "build", id: "b-0123456789ab" }));
+	assert.deepEqual(parseObjectRef({ kind: "plan", id: "p-0123456789ab" }), { kind: "plan", id: "p-0123456789ab" });
+	for (const bad of [{ kind: "plan", id: UUID }, { kind: "note", id: "n-1" }, { kind: "build", id: "b-1", extra: 1 }, {}, null]) assert.equal(parseObjectRef(bad), null, JSON.stringify(bad));
+	assert.ok(WINDOW_METHODS.includes("object:snapshot"));
+});
+
+test("M11b T3: byte boundaries: a 1 KiB summary passes and one byte more fails; text and summaries share 64 KiB; at most 20 skills and objects and 200 parts", () => {
+	const summary = (bytes: number) => `${"é".repeat(Math.floor(bytes / 2))}${bytes % 2 ? "a" : ""}`;
+	assert.ok(isObjectSnapshot({ ...SNAP, summary: summary(1024) }));
+	assert.equal(isObjectSnapshot({ ...SNAP, summary: summary(1025) }), false);
+	const obj = { type: "object", ...SNAP, summary: summary(1024) };
+	const room = MAX_INPUT_BYTES - 1024;
+	assert.ok(parseSend({ id: UUID, parts: [{ type: "text", text: summary(room) }, obj] }), "exactly 64 KiB");
+	assert.equal(parseSend({ id: UUID, parts: [{ type: "text", text: summary(room + 1) }, obj] }), null, "one byte over");
+	const refs = (n: number) => Array.from({ length: n }, (_, i) => (i % 2 ? { type: "text", text: " " } : { type: "skill", id: SKILL }));
+	assert.ok(parseSend({ id: UUID, parts: refs(39) }), "20 skills");
+	assert.equal(parseSend({ id: UUID, parts: refs(41) }), null, "21 skills");
+	assert.equal(parseSend({ id: UUID, parts: [...refs(39), ...Array.from({ length: 161 }, (_, i) => (i % 2 ? { type: "skill", id: SKILL } : { type: "text", text: "a" }))] }), null);
+	assert.equal(PART_LIMITS.parts, 200);
 });

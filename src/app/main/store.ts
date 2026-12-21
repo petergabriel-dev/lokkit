@@ -14,8 +14,8 @@ import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSy
 import { isAbsolute, join } from "node:path";
 import { carryOver, checkPlan, type PlanTask } from "./plans.ts";
 import type { NotifyKind } from "./notify.ts";
-import { AWAY_MINUTES, isAwayMinutes } from "../renderer/labels.ts";
-import { chatEvent, EFFORT, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOWLIST, MODEL_ID, type BuildView, type ChatEvent, type LoggedEvent, type ModelOption } from "./policy.ts";
+import { AWAY_MINUTES, conversationName, isAwayMinutes } from "../renderer/labels.ts";
+import { chatEvent, EFFORT, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOWLIST, MODEL_ID, PART_LIMITS, type BuildView, type ChatEvent, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
 
 /**
  * state.json's version. Version 1 (M3) had no Builds; version 2 had no Code threads and no
@@ -1383,4 +1383,80 @@ function code(error: unknown): string {
 function withoutAgentFields(thread: ThreadRecord): ThreadRecord {
 	const { claudeSessionId: _claude, codexThreadId: _codex, model: _model, effort: _effort, ...rest } = thread;
 	return rest;
+}
+
+// ── M11b T3: Lokkit objects as the user picks them ──────────────────────────────────────────────
+
+/** One line of agent-written or stored text: control and line-separator characters become spaces; at most `max` characters. */
+function oneLine(text: string, max: number): string {
+	const line = text.replace(/[\p{Cc}\u2028\u2029\s]+/gu, " ").trim().toWellFormed();
+	return line.length <= max ? line : `${line.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
+}
+
+/** `text` within `max` UTF-8 bytes: whole if it fits, else cut at a character and ended with "…". */
+export function fitBytes(text: string, max: number): { text: string; shortened: boolean } {
+	if (Buffer.byteLength(text, "utf8") <= max) return { text, shortened: false };
+	let out = "";
+	let bytes = Buffer.byteLength("…", "utf8");
+	for (const char of text) {
+		const size = Buffer.byteLength(char, "utf8");
+		if (bytes + size > max) break;
+		out += char;
+		bytes += size;
+	}
+	return { text: `${out.trimEnd()}…`, shortened: true };
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const THREAD_KINDS: Record<ThreadRecord["mode"], string> = { home: "conversation", discuss: "conversation", code: "conversation", plan: "planner", build: "Build" };
+
+/**
+ * A plan, conversation or Build of this project as it is now (M11b T3): its kind, Lokkit id, the
+ * time, its name and status, and a summary of at most 1 KiB, cut visibly. Only what the store
+ * records, in Lokkit's words: no log, setup output, agent session id or guessed failure. Names
+ * and reasons are agent-written and stay one line each. Null when it isn't in this project; a
+ * Build's own thread is its Build, never a conversation.
+ */
+export function objectSnapshot(state: ProjectState, kind: ObjectKind, id: string, at: string, live: (thread: string) => boolean): ObjectSnapshot | null {
+	let name: string;
+	let status: string;
+	let lines: string[];
+	if (kind === "plan") {
+		const plan = state.plans.find((p) => p.id === id);
+		if (!plan) return null;
+		name = oneLine(plan.title, PART_LIMITS.name);
+		status = `${plan.status} · ${plural(plan.taskCount, "task")}`;
+		lines = [`Plan ${plan.id}: ${name}`, `Status: ${plan.status}`, `Tasks: ${plan.taskCount}`, `Saved: ${plan.createdAt}`];
+	} else if (kind === "thread") {
+		const thread = state.threads.find((t) => t.id === id);
+		if (!thread || thread.mode === "build") return null;
+		name = oneLine(conversationName(thread), PART_LIMITS.name);
+		const running = live(thread.id);
+		status = `${THREAD_KINDS[thread.mode]} · ${running ? "running" : "not running"}`;
+		lines = [`Conversation ${thread.id}: ${name}`, `Kind: ${THREAD_KINDS[thread.mode]}`, `Agent: ${thread.cli}`, `Running: ${running ? "yes" : "no"}`, `Last active: ${thread.lastActiveAt}`];
+	} else {
+		const build = state.builds.find((b) => b.id === id);
+		if (!build) return null;
+		const plan = state.plans.find((p) => p.id === build.plan);
+		const total = plan?.taskCount ?? 0;
+		name = oneLine(plan?.title ?? build.plan, PART_LIMITS.name);
+		const reason = build.planChange ? `Plan change: ${oneLine(build.planChange.reason, PART_LIMITS.summary)}` : build.needsUser ? `Needs you: ${oneLine(build.needsUser.reason, PART_LIMITS.summary)}` : undefined;
+		const word = build.status !== "active" ? build.status : build.planChange ? "plan change" : build.needsUser ? "needs you" : "active";
+		status = `${word} · ${build.ticks.length} of ${total}`;
+		lines = [`Build ${build.id}: ${name}`, `Plan: ${build.plan}`, `Status: ${word}`, `Progress: ${build.ticks.length} of ${plural(total, "task")}`, `Branch: ${build.branch}`, ...(reason ? [reason] : [])];
+	}
+	const fit = fitBytes(lines.join("\n"), PART_LIMITS.summary);
+	return { kind, id, at, name, status, summary: fit.text, ...(fit.shortened ? { shortened: true as const } : {}) };
+}
+
+/** Why a message's objects can't be sent from this project, or undefined: each must still be one of its own. */
+export function foreignRef(state: ProjectState, parts: readonly MessagePart[]): string | undefined {
+	for (const part of parts) {
+		if (part.type !== "object") continue;
+		const known = part.kind === "plan" ? state.plans.some((p) => p.id === part.id)
+			: part.kind === "thread" ? state.threads.some((t) => t.id === part.id && t.mode !== "build")
+			: state.builds.some((b) => b.id === part.id);
+		if (!known) return `${part.name} isn't in this project any more. Remove it, or pick it again.`;
+	}
+	return undefined;
 }

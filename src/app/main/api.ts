@@ -16,16 +16,16 @@ import { Git, GitError, type Where } from "./git.ts";
 import { notificationBody, plannerBody, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
-	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseFileSearch, parseSaveImage, parseSkillList, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
+	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCancelWait, parseOfferCommit, parseOfferDecline, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type ApproveResult, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type FileSearchResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
-	type DefaultsResult, type OfferResult, type OfferView, type RevisionResult, type SessionResult, type SetupCommandResult, type SkillListResult, type Skills, type StoreResult, type ThreadResult, type WhatNowResult, type WindowMethod,
+	type DefaultsResult, type OfferResult, type OfferView, type RevisionResult, type SessionResult, type SetupCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import { Sessions, type StartDriver, type TokenSession } from "./sessions.ts";
 import { findSkills, skillHit } from "./skills.ts";
-import { buildViews, conversationOf, projectKey, Store, StoreError, type ProjectState } from "./store.ts";
+import { buildViews, conversationOf, objectSnapshot, projectKey, Store, StoreError, type ProjectState } from "./store.ts";
 import { callTool } from "./tools.ts";
 
 export interface ServeOptions {
@@ -81,6 +81,8 @@ interface Ready {
 export type InitResult = { ok: true } | { ok: false; error: string };
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+/** M11b T3 to T4: a message with skills or Lokkit objects, before Lokkit delivers them. */
+const PARTS_LATER = "Lokkit can't send skills or Lokkit items yet. Nothing was sent.";
 
 /**
  * M11a, M11b: where a session open in this window runs, read from its saved record only (no Builds
@@ -338,6 +340,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		const request = parseStartRequest(payload);
 		if (!request) return refused("session:start");
 		if (project === undefined) return { ok: false, error: "Open a project first." };
+		// M11b: skills and Lokkit objects are delivered from T4; until then nothing is sent without them.
+		if ("parts" in request) return { ok: false, error: PARTS_LATER };
 		return sessions.start(owner, project, request);
 	}));
 
@@ -379,8 +383,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	// The chat view (ADR-0021): a session belongs to its window, and every payload has exact keys.
 	window("session:send", ({ sessions }, { owner, payload }) => guard(() => false, () => {
 		const request = parseSend(payload);
+		// M11b: parts are delivered from T4; until then a message with them is refused whole.
+		if (!request || "parts" in request) return false;
 		// M11a: with attachments, Sessions reads them first and the answer waits for that.
-		return request ? sessions.send(owner, request.id, request.text, request.attachments) : false;
+		return sessions.send(owner, request.id, request.text, request.attachments);
 	}));
 
 	// M11a (ADR-0033): a pasted image, saved outside the data folder and outside every repository. The
@@ -438,6 +444,16 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		const bundled = options.skills instanceof Error ? [] : options.skills;
 		const found = await findSkills({ cli, folder, env, dataDir, pluginDir: options.pluginDir, bundled });
 		return { ok: true, skills: found.map(skillHit) };
+	}));
+
+	// M11b T3: a plan, conversation or Build of the window's project as it is now, for the @ list's
+	// pill and its preview. A read of the saved state: the window keeps it and sends it back as data.
+	window("object:snapshot", ({ sessions, store }, { project, payload }) => guard<SnapshotResult>((error) => ({ ok: false, error }), () => {
+		const ref = parseObjectRef(payload);
+		if (!ref) return refused("object:snapshot") as SnapshotResult;
+		if (project === undefined) return { ok: false, error: "Open a project first." };
+		const snapshot = objectSnapshot(store.snapshot(project), ref.kind, ref.id, new Date().toISOString(), (thread) => sessions.live(thread));
+		return snapshot ? { ok: true, snapshot } : { ok: false, error: "That isn't in this project any more." };
 	}));
 
 	window("session:stop", ({ sessions }, { owner, payload }) => {

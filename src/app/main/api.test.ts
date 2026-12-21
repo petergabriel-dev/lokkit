@@ -829,3 +829,29 @@ test("M11b T2: skills:list lists labels for the window's project or its own sess
 	for (const bad of [{ cli: "gemini" }, { cli: "claude", folder: "/" }, { id, cli: "claude" }, {}]) assert.deepEqual(await call("skills:list", 1, bad, path), refused("skills:list"));
 	assert.deepEqual(await call("skills:list", 3, { cli: "claude" }, null), { ok: false, error: "Open a project first." });
 });
+
+test("M11b T3: object:snapshot reads the window's own project only; a message with parts sends nothing until Lokkit delivers them", async (t) => {
+	const { dir, home, userData, electron, call, launches } = setup(t);
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	const { path, plan } = await project(dir, home, userData);
+	const taken = await call("object:snapshot", 1, { kind: "plan", id: plan.id }, path) as { ok: true; snapshot: { kind: string; id: string; at: string; name: string; status: string; summary: string } };
+	assert.equal(taken.ok, true, JSON.stringify(taken));
+	assert.equal(taken.snapshot.id, plan.id);
+	assert.equal(taken.snapshot.status, `${plan.status} · ${plan.taskCount} task${plan.taskCount === 1 ? "" : "s"}`);
+	assert.ok(Math.abs(Date.parse(taken.snapshot.at) - Date.now()) < 60_000);
+	// Another project's plan, an unknown one, a malformed ref and no project.
+	const other = await project(dir, home, userData, "other");
+	assert.deepEqual(await call("object:snapshot", 1, { kind: "plan", id: other.plan.id }, path), { ok: false, error: "That isn't in this project any more." });
+	assert.deepEqual(await call("object:snapshot", 1, { kind: "build", id: "b-0123456789ab" }, path), { ok: false, error: "That isn't in this project any more." });
+	for (const bad of [{ kind: "plan", id: "../x" }, { kind: "file", id: plan.id }, { kind: "plan", id: plan.id, at: "x" }]) assert.deepEqual(await call("object:snapshot", 1, bad, path), refused("object:snapshot"));
+	assert.deepEqual(await call("object:snapshot", 1, { kind: "plan", id: plan.id }, null), { ok: false, error: "Open a project first." });
+
+	// Until T4 delivers them, a start or send with parts is refused whole: nothing starts, nothing is sent.
+	const parts = [{ type: "text", text: "Read " }, { type: "object", ...taken.snapshot }];
+	assert.deepEqual(await call("session:start", 1, { cli: "codex", parts }, path), { ok: false, error: "Lokkit can't send skills or Lokkit items yet. Nothing was sent." });
+	assert.equal(launches.length, 0);
+	const started = await call("session:start", 1, { cli: "codex", message: "hi" }) as { ok: true; session: { id: string } };
+	assert.ok(started.ok);
+	assert.equal(await call("session:send", 1, { id: started.session.id, parts }), false);
+	assert.deepEqual(launches.at(-1)!.sent, ["hi"]);
+});

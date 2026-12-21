@@ -661,8 +661,8 @@ export const WINDOW_METHODS = [
 	"offer:commit", "offer:decline",
 	// M11a: a pasted image saved to the attachments cache, and the project's files for the @ list.
 	"attachment:save-image", "files:search",
-	// M11b: the skills the agent can be asked to use, for the / list.
-	"skills:list",
+	// M11b: the skills the agent can be asked to use, for the / list; a Lokkit object as it is now, for the @ list.
+	"skills:list", "object:snapshot",
 ] as const;
 export type WindowMethod = (typeof WINDOW_METHODS)[number];
 
@@ -862,16 +862,25 @@ function record(value: unknown, keys: readonly string[]): Record<string, unknown
  * There is no mode: a window starts only a conversation. A Build takes the main process's approve handler (invariant 1).
  */
 export type StartRequest = { cli: Cli; message: string; model?: string; effort?: string; attachments?: string[] };
+/** M11b: a start whose first message is ordered parts (with a skill or a Lokkit object) instead of `message`. */
+export type StartParts = Omit<StartRequest, "message"> & { parts: MessagePart[] };
 
-export function parseStartRequest(value: unknown): StartRequest | null {
-	// M11a: `attachments` may ride on any of the three shapes.
+export function parseStartRequest(value: unknown): StartRequest | StartParts | null {
+	// M11a: `attachments` may ride on any of the three shapes. M11b: `parts` may take `message`'s place, never beside it.
 	const extra = hasAttachments(value) ? ["attachments"] : [];
-	const r = record(value, ["cli", "message", ...extra]) ?? record(value, ["cli", "message", "model", ...extra]) ?? record(value, ["cli", "message", "model", "effort", ...extra]);
+	const body = typeof value === "object" && value !== null && Object.hasOwn(value, "parts") ? "parts" : "message";
+	const r = record(value, ["cli", body, ...extra]) ?? record(value, ["cli", body, "model", ...extra]) ?? record(value, ["cli", body, "model", "effort", ...extra]);
 	if (!r || !CLIS.includes(r.cli as Cli) || !modelChoice(r)) return null;
-	// The message is checked as session:send's text is.
 	const attachments = attachmentPaths(r);
-	if (attachments === null || !isMessageText(r.message, attachments)) return null;
-	return { cli: r.cli as Cli, message: r.message, ...modelFields(r), ...(attachments ? { attachments } : {}) };
+	if (attachments === null) return null;
+	const rest = { cli: r.cli as Cli, ...modelFields(r), ...(attachments ? { attachments } : {}) };
+	if (body === "parts") {
+		const parts = parseParts(r.parts);
+		return parts && { ...rest, parts };
+	}
+	// The message is checked as session:send's text is.
+	if (!isMessageText(r.message, attachments)) return null;
+	return { cli: rest.cli, message: r.message, ...modelFields(r), ...(attachments ? { attachments } : {}) };
 }
 
 /** A model, if given, is a model id; an effort, if given, is an effort level. Sessions checks both against a list. */
@@ -1624,12 +1633,119 @@ const USER_TEXT = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
  * `session:send`: `{ id, text }`, 1 byte to 64 KiB of text that isn't only white space. M11a: or
  * `{ id, text, attachments }`, where the text may then be empty.
  */
-export function parseSend(value: unknown): { id: string; text: string; attachments?: string[] } | null {
-	const r = record(value, ["id", "text"]) ?? record(value, ["id", "text", "attachments"]);
+export function parseSend(value: unknown): SendRequest | null {
+	const r = record(value, ["id", "text"]) ?? record(value, ["id", "text", "attachments"]) ?? record(value, ["id", "parts"]) ?? record(value, ["id", "parts", "attachments"]);
 	if (!r || !isSessionId(r.id)) return null;
 	const attachments = attachmentPaths(r);
-	if (attachments === null || !isMessageText(r.text, attachments)) return null;
+	if (attachments === null) return null;
+	// M11b: ordered parts, in place of text, never beside it.
+	if (Object.hasOwn(r, "parts")) {
+		const parts = parseParts(r.parts);
+		return parts && { id: r.id, parts, ...(attachments ? { attachments } : {}) };
+	}
+	if (!isMessageText(r.text, attachments)) return null;
 	return { id: r.id, text: r.text, ...(attachments ? { attachments } : {}) };
+}
+
+export type SendRequest = { id: string; text: string; attachments?: string[] } | { id: string; parts: MessagePart[]; attachments?: string[] };
+
+// ── M11b: skills and Lokkit objects in a message ────────────────────────────────────────────────
+
+/** A skill copy's opaque id, as skills.ts makes it. */
+export const SKILL_ID = /^sk-[0-9a-f]{24}$/;
+export type ObjectKind = "plan" | "thread" | "build";
+export const OBJECT_KINDS: readonly ObjectKind[] = ["plan", "thread", "build"];
+
+/**
+ * Section 1 of the M11b plan: a snapshot's summary is at most 1 KiB, cut visibly; a message has at
+ * most 20 skills and objects and 200 parts; its text and summaries together stay within 64 KiB.
+ */
+export const PART_LIMITS = { summary: 1024, name: 120, status: 80, refs: 20, parts: 200 } as const;
+
+/**
+ * A Lokkit object as it was when the user picked it (M11b T3): what the preview shows and the agent
+ * gets, as data. Lokkit's own words around agent-written names and reasons; never logs, setup
+ * output or an agent's own session ids.
+ */
+export interface ObjectSnapshot {
+	kind: ObjectKind;
+	id: string;
+	/** When it was taken, ISO 8601. */
+	at: string;
+	name: string;
+	/** Short, for the pill: "active · 9 tasks". */
+	status: string;
+	/** At most 1 KiB of plain lines. */
+	summary: string;
+	/** The summary was cut to fit, and ends in "…". */
+	shortened?: true;
+}
+
+export type MessagePart = { type: "text"; text: string } | { type: "skill"; id: string } | ({ type: "object" } & ObjectSnapshot);
+
+/** `object:snapshot`: `{ kind, id }` of the window's project. */
+export function parseObjectRef(value: unknown): { kind: ObjectKind; id: string } | null {
+	const r = record(value, ["kind", "id"]);
+	return r && isObjectId(r.kind, r.id) ? { kind: r.kind as ObjectKind, id: r.id as string } : null;
+}
+export type SnapshotResult = StoreResult<{ snapshot: ObjectSnapshot }>;
+
+function isObjectId(kind: unknown, id: unknown): boolean {
+	if (typeof id !== "string") return false;
+	return kind === "plan" ? PLAN_ID.test(id) : kind === "thread" ? UUID.test(id) : kind === "build" ? BUILD_ID.test(id) : false;
+}
+
+/** A one-line label: no control or line-separator characters, well-formed, 1 to `max` characters. */
+const isLine = (value: unknown, max: number): value is string =>
+	typeof value === "string" && value.trim() !== "" && value.length <= max && !/[\p{Cc}\u2028\u2029]/u.test(value) && value.isWellFormed();
+
+/** An ISO 8601 time exactly as `toISOString` writes it. */
+const isTime = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value;
+
+/** A snapshot as a window sends it back: checked for shape and size only. Its words are data, never instructions. */
+export function isObjectSnapshot(value: unknown): value is ObjectSnapshot {
+	const keys = ["kind", "id", "at", "name", "status", "summary"];
+	const r = record(value, keys) ?? record(value, [...keys, "shortened"]);
+	if (!r || !isObjectId(r.kind, r.id) || !isTime(r.at) || !isLine(r.name, PART_LIMITS.name) || !isLine(r.status, PART_LIMITS.status)) return false;
+	if (Object.hasOwn(r, "shortened") && r.shortened !== true) return false;
+	const summary = r.summary;
+	return typeof summary === "string" && summary.trim() !== "" && Buffer.byteLength(summary, "utf8") <= PART_LIMITS.summary && !USER_TEXT.test(summary) && summary.isWellFormed();
+}
+
+/**
+ * A message's ordered parts (M11b T3). One way to write each message: text and at least one skill
+ * or object (text alone is `text`); no empty text part and no two text parts side by side; at most
+ * 20 skills and objects; text and summaries within 64 KiB. Null otherwise.
+ */
+export function parseParts(value: unknown): MessagePart[] | null {
+	if (!Array.isArray(value) || value.length === 0 || value.length > PART_LIMITS.parts) return null;
+	const parts: MessagePart[] = [];
+	let bytes = 0;
+	let refs = 0;
+	for (const item of value) {
+		const type = typeof item === "object" && item !== null ? (item as { type?: unknown }).type : undefined;
+		if (type === "text") {
+			const r = record(item, ["type", "text"]);
+			if (!r || typeof r.text !== "string" || r.text === "" || USER_TEXT.test(r.text) || !r.text.isWellFormed() || parts.at(-1)?.type === "text") return null;
+			bytes += Buffer.byteLength(r.text, "utf8");
+			parts.push({ type: "text", text: r.text });
+		} else if (type === "skill") {
+			const r = record(item, ["type", "id"]);
+			if (!r || typeof r.id !== "string" || !SKILL_ID.test(r.id)) return null;
+			refs += 1;
+			parts.push({ type: "skill", id: r.id });
+		} else if (type === "object") {
+			const { type: _type, ...snapshot } = item as Record<string, unknown>;
+			if (!record(item, Object.keys(item as object)) || !isObjectSnapshot(snapshot)) return null;
+			refs += 1;
+			bytes += Buffer.byteLength(snapshot.summary, "utf8");
+			parts.push({ type: "object", ...snapshot });
+		} else {
+			return null;
+		}
+	}
+	if (refs === 0 || refs > PART_LIMITS.refs || bytes > MAX_INPUT_BYTES) return null;
+	return parts;
 }
 
 // ── M11a: attachments (ADR-0033) ────────────────────────────────────────────────────────────────
