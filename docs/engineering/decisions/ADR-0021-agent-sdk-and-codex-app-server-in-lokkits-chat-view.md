@@ -32,6 +32,8 @@ readWhen: starting, resuming or ending an agent session; touching sign-in, crede
 
 - **Amended for row 71 (2026-12-17):** P7's "so it asks in prose" no longer holds. Codex 0.175 asks through its `request_user_input_async` tool: an agent message with `delivery: "async"` and `questions: [{ title, options }]`, then a `clock.sleep` until the turn ends (seen in its own session logs). `codex.ts` shows such a message as a question card and reports `waiting` (`asyncCard`). The answer ends the sleeping turn with `turn/interrupt`, without the "Stopped." notice, and goes as the next turn under Lokkit's fixed words "The user answered your question in Lokkit:". `turn/steer` isn't used: it was never probed. A question that doesn't fit a card whole (no options, more than 4 questions or options, or a secret one) stays text, as before. Tests: `codex.test.ts` "row 71: …"; live: [live-session checklist](../../checklists/live-sessions.md) §19.7 R71a–R71f.
 
+- **Extended for M11c (2026-12-22; [ADR-0035](ADR-0035-native-agent-commands-and-personal-snippets.md)):** a driver also runs a verified few of its agent's own commands, on the same transport and never as a message: Claude Code gets `/name` by the SDK's normal dispatch (only builtins the listing marks and nothing shadows), Codex an app-server request (`thread/compact/start`, `review/start`). Typed text starting with `/` stays text: Claude Code gets it with `client_composed`.
+
 ## Why
 
 - **The user's needs** (2026-12-14): a chat view instead of the terminal, reliable agent state, Lokkit able to send later messages, and nothing more limited than T3 Code. A terminal gives Lokkit none of the agent's state and no way to send a message once the session runs.

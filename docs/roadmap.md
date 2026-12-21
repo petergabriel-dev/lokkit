@@ -465,7 +465,28 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M11c — Agent commands and saved prompts
 
-- **State: planned, not started.** Each agent's own commands, and saved prompts.
+- **State: built on branch `m11c-commands-snippets` (made from `m11b-composer`), not merged, unverified in the app.** 9 tasks of plan `m11c-commands-snippets` (2026-12-21), built in Claude Code with Pi's Build lease. `npm test` 844/844, typecheck and `lokkit docs check` clean.
+  - **Checked in Chromium:** the Composer and the SnippetsDialog, with fixtures of the real components and the app's CSS (`test/ui/composer/run.sh`, 175 checks), and screenshots at 900×600, 1200×800, 1280×800 and 1680×1050, light and dark, with and without Reduce transparency.
+  - **Probed live, outside the app (2026-12-21):** the command inventory, with the installed agents in Terminal.app (`spike/chat/CHECKLIST.md`, P19–P25 and R0–R6).
+  - **Not checked:** Electron, the native dialogs, Finder, an outside editor and VoiceOver.
+- **Built:**
+  - **Commands in `/`:** a conversation's `/` list has "<Agent> commands", from a verified inventory only ([ADR-0035][adr35]).
+    - Claude Code: `/context`, `/usage` and `/compact` with optional instructions. A command is offered only when the SDK marks it builtin and nothing else shares its name.
+    - Codex 0.179.0 or newer: `/compact`, and `/review` on uncommitted changes, not in a worker's Chat tab.
+  - **How a command runs:** natively, once, never as a message, with no retry, and stopped after 10 minutes. A command row shows running, then done, stopped or failed, with plain-text output.
+  - **When a command runs:** only for the window's own idle session, checked again after every wait. Typed text that starts with `/` stays text for both agents.
+  - **Snippets:** the user's Markdown files in the app data folder, one library for every project and window. They are listed in `/` and inserted as plain text in one undoable edit.
+    - File → Snippets… opens the list and the editor. Save as Snippet… (⌥⌘S, or the last `/` action) takes the selection or the whole draft as text only, and leaves the draft as it was.
+    - Every change names the revision it read. A stale save, rename or delete is a conflict with Reload or Save a Copy, and nothing is overwritten. The server confirms a delete natively and moves the file into `.deleted`.
+  - **Section 1 targets** (fixtures, on an Apple M5 with 16 GB, macOS 26.6.2): a fresh list of 200 snippets took p95 16–29 ms (target 200 ms), and filtering it took p95 under 0.2 ms (target 50 ms).
+- **Live check:** §27 of the [live-session checklist][live], CM1–CM10 and SN1–SN10. It runs after all the milestones.
+- **Still open:**
+  - Every app check in §27 is unverified, including each agent's output in a command row, Codex `/review` in a real repository, and TextEdit editing a snippet.
+  - Codex `/review` covers uncommitted changes only. Its other targets (base branch, commit, custom) and `thread/goal/*` weren't probed, so they aren't offered. The CommandPrompt `Chat.md` froze has a choice argument for such a target; the built prompt takes text arguments only, since no verified command needs a choice.
+  - Claude Code offers no command if a CLI stops sending the SDK's `builtin` marker. A same-named personal command hides Lokkit's.
+  - No lock spans Lokkit and an outside editor: conflicts are detected, not prevented. Lokkit never empties `.deleted`.
+  - A slash-leading message to Claude Code skips the CLI's turn-start attachments until its first tool call ([traps](engineering/traps.md)).
+  - WorkRow's Reply box stays text only, as in M11a and M11b.
 
 ## Deferred to verify
 
@@ -602,5 +623,6 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 [adr32]: engineering/decisions/ADR-0032-a-conversation-offers-to-commit-its-own-edits.md
 [adr33]: engineering/decisions/ADR-0033-messages-carry-attachments-as-paths.md
 [adr34]: engineering/decisions/ADR-0034-skills-and-lokkit-objects-in-a-message.md
+[adr35]: engineering/decisions/ADR-0035-native-agent-commands-and-personal-snippets.md
 [live]: checklists/live-sessions.md
 [m0]: ../spike/m0/CHECKLIST.md

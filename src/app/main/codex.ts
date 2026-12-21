@@ -140,12 +140,20 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 			// The Plan turn names the same model and effort as every other turn.
 			...(instructions !== undefined && turnModel ? { collaborationMode: { mode: "plan", settings: { model: turnModel, reasoning_effort: turnEffort, developer_instructions: instructions } } } : {}),
 		})).then(
-			(result) => (turnId ??= str(obj(result.turn).id) || undefined),
+			(result) => {
+				const known = turnId;
+				turnId ??= str(obj(result.turn).id) || undefined;
+				interruptLate(known);
+			},
 			(error: Error) => {
 				notice("error", `Codex didn't start the turn: ${error.message}`);
 				endTurn();
 			},
 		);
+	};
+	/** A Stop or a command's time limit that came before the turn had an id interrupts it once the id arrives. */
+	const interruptLate = (known: string | undefined) => {
+		if (stopping && turnActive && known === undefined && turnId !== undefined) void request("turn/interrupt", { threadId, turnId }).catch(() => {});
 	};
 	const endTurn = () => {
 		turnActive = false;
@@ -161,9 +169,12 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	const onNotification = (method: string, params: Json) => {
 		if (params.threadId !== undefined && params.threadId !== threadId) return;
 		switch (method) {
-			case "turn/started":
+			case "turn/started": {
+				const known = turnId;
 				turnId = str(obj(params.turn).id) || turnId;
+				interruptLate(known);
 				return;
+			}
 			case "item/agentMessage/delta":
 				streamed.add(str(params.itemId));
 				emit({ type: "delta", id: str(params.itemId), text: str(params.delta) });

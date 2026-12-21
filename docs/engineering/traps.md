@@ -933,3 +933,39 @@
 - **What goes wrong:** a pill's name is cut with `overflow: hidden` on an inline-block, and such a box's baseline is its bottom margin edge, so the name sat above or below the words around it, by the font's descent, depending on `vertical-align`.
 - **What to do:** make the pill itself the inline-block on the text's baseline, so the cut name aligns inside the pill's own caption line (`.inline-pill`, `.inline-pill-name`).
 - **Source:** `src/app/renderer/app.css` (M11b).
+
+### Codex can answer a command and finish its turn in one read
+
+- **What goes wrong:** `runCommand` awaits Codex's answer to `thread/compact/start`, then sends the "running" row. When the answer and the whole turn (`turn/started`, the item, `turn/completed`) arrive in one read, the line parser handles them all before the await resumes. The run has already ended, so the window got "done" with no "running". The full suite showed it only under load, about once in a dozen runs.
+- **What to do:** the command row sends "running" before any end state that comes first, once (`RunningCommand.shown`). Don't move "running" before the request instead: a run Codex refuses must leave no row. Claude Code's run sends "running" before its dispatch, so it can't race.
+- **Source:** `src/app/main/codex.ts` (`commandRow`, `runCommand`); `codex.test.ts` ("M11c T8: Codex answering /compact and finishing its turn in one read …", the fake server's `onechunk`).
+
+### Codex's review answer names the wrong turn for Stop
+
+- **What goes wrong:** `review/start` answers with a `turn.id` that isn't the running turn's, so `turn/interrupt` with it does nothing (R4).
+- **What to do:** take the id from `turn/started`, as a normal turn does. A Stop, or a command's time limit, that comes before the turn has an id is kept: `interruptLate` interrupts once `turn/started` (or a turn's answer) names it. Without that, an early Stop interrupted nothing and a second Stop was ignored.
+- **Source:** `src/app/main/codex.ts` (`runCommand`, `stop`, `interruptLate`); `codex.test.ts` ("M11c T3: Stop during a review interrupts the turn turn/started named …", "M11c T9: a Stop that lands before turn/started …"); `spike/chat/CHECKLIST.md` (R4).
+
+### A slash-leading message to Claude Code skips the CLI's turn-start attachments
+
+- **What goes wrong:** a message whose first non-space character is `/` goes with `client_composed: true`, so the CLI doesn't dispatch it as a command and the model gets it as written. The SDK documents that such a turn also skips the CLI's turn-start attachment pass (nested CLAUDE.md and rules files, skill listings, reminders) until its first tool call.
+- **What to do:** keep `client_composed` to slash-leading text only (`slashLeading`); every other message keeps normal delivery. Don't drop it to get the attachments back: a typed `/compact` would then run.
+- **Source:** `src/app/main/commands.ts` (`slashLeading`), `src/app/main/claude.ts`; `claude.test.ts` ("M11c T3: typed text that would dispatch goes with client_composed, …"); `spike/chat/CHECKLIST.md` (P20a–P20e).
+
+### A user's command named like one of Lokkit's hides it
+
+- **What goes wrong:** Claude Code dispatches `/name` to whichever command owns the name, and a user's, project's, plugin's or MCP command can share a builtin's name or alias. Lokkit then offers its command no more: `/context` disappears from the list in that session.
+- **What to do:** expect it; it fails closed on purpose. Don't send `/name` past a shadow, and don't trust a listing without `builtin` markers (an older CLI): it offers none. Live check §27 CM10.
+- **Source:** `src/app/main/commands.ts` (`claudeCommands`); `claude.test.ts` ("M11c T3: alias shadowing fails closed: …").
+
+### No lock spans Lokkit and an outside editor
+
+- **What goes wrong:** Lokkit's changes to snippets run one at a time and compare the content revision first, but an editor outside Lokkit doesn't take Lokkit's queue. An outside write between the check and Lokkit's rename can still be replaced. An editor that writes in place, not by rename, can be read half-written.
+- **What to do:** promise conflict detection, not atomic cross-editor locking. Keep the window from naming a path: every change goes by name and the revision it read. Keep Save a Copy and `.deleted`, so a lost race still leaves the other text recoverable.
+- **Source:** `src/app/main/snippets.ts`; `snippets.test.ts` ("M11c T4: external edit and delete: …", "two windows at once: …"); [ADR-0035](decisions/ADR-0035-native-agent-commands-and-personal-snippets.md) (Consequences).
+
+### A failing driver test can hang `npm test` with no failure printed
+
+- **What goes wrong:** `claude.test.ts` and `codex.test.ts` start a fake agent per test and close it as the test's last step. A failed assertion skips the close, the child process keeps the test runner alive, and `npm test` (no `--test-force-exit`) waits forever. The output stops before the file instead of naming the failure.
+- **What to do:** when the suite stalls, run the file with `--test-force-exit`, several copies at once if it only fails under load, and read the failure.
+- **Source:** `src/app/main/codex.test.ts` (`run`); `package.json` (`test`).

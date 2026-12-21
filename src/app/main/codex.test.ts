@@ -112,6 +112,8 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 		out({ id: m.id, result: { turn: { id: "review-response", status: "inProgress", items: [] }, reviewThreadId: m.params.threadId } });
 		return void (async () => {
 			const id = "turn-" + ++turns;
+			// "latestart": turn/started comes a while after the answer, so a Stop can land before the turn has an id.
+			if (process.argv.includes("latestart")) await sleep(300);
 			note("turn/started", { turn: { id, status: "inProgress", items: [] } });
 			item(id, { type: "enteredReviewMode", id: "er-" + id, review: "current changes" });
 			let status = "completed";
@@ -679,5 +681,15 @@ test("M11c T8: Codex answering /compact and finishing its turn in one read still
 	session.send("echo:after");
 	await until(() => events.some((e) => e.type === "text" && e.text.includes("echo:after")), "the next turn");
 	assert.equal(commandRows(events).length, 2, "no late running row");
+	await session.close();
+});
+
+test("M11c T9: a Stop that lands before turn/started interrupts the review once the turn has an id; the row reads stopped", async () => {
+	const { events, session, idle, until } = run({}, {}, ["", UA, "slowreview", "latestart"]);
+	await idle(1);
+	assert.deepEqual(await session.runCommand("codex.review", {}), { ok: true });
+	await session.stop();
+	await until(() => commandRows(events).some((e) => e.state === "stopped"), "the stopped row");
+	await idle(2);
 	await session.close();
 });
