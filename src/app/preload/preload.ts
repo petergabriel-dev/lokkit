@@ -5,7 +5,7 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import type {
 	ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
-	FileSearchResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, ThreadResult, WhatNowResult,
+	FileSearchResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, ThreadResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { Defaults } from "../main/store.ts";
 
@@ -37,6 +37,15 @@ const api = {
 	/** Changes the session's model and effort from its next turn, to ones in the list its agent reported (M8b). */
 	setModel: (id: string, model: string, effort?: string): Promise<SessionResult> =>
 		ipcRenderer.invoke("session:set-model", effort === undefined ? { id, model } : { id, model, effort }),
+	/**
+	 * M11b: a message with skills or Lokkit objects, as ordered parts. The server finds each skill again,
+	 * asks the user about project skills in a native dialog, and sends nothing on a no or a change.
+	 */
+	sendParts: (id: string, parts: MessagePart[], attachments?: readonly string[]): Promise<SendResult | false> =>
+		ipcRenderer.invoke("session:send", attachments?.length ? { id, parts, attachments: [...attachments] } : { id, parts }),
+	/** M11b: starts a conversation whose first message has skills or Lokkit objects. */
+	startParts: (cli: Cli, parts: MessagePart[], from?: { model?: string; effort?: string }, attachments?: readonly string[]): Promise<SessionResult> =>
+		ipcRenderer.invoke("session:start", { cli, parts, ...(from?.model !== undefined ? { model: from.model, ...(from.effort !== undefined ? { effort: from.effort } : {}) } : {}), ...(attachments?.length ? { attachments: [...attachments] } : {}) }),
 	/** The user's message: at most 64 KiB, not only white space. False when main refused it or the session isn't running. */
 	send: (id: string, text: string, attachments?: readonly string[]): Promise<boolean> =>
 		ipcRenderer.invoke("session:send", attachments?.length ? { id, text, attachments: [...attachments] } : { id, text }),

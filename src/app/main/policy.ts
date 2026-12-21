@@ -774,6 +774,26 @@ export function approveConfirmation(pre: StartPreflight): Confirmation {
 	};
 }
 
+/**
+ * M11b T4: before an agent is asked to use skills from the project, the first time in a session and
+ * again when one's file changes. Names and files are the project's: one line each.
+ */
+export function skillsConfirmation(cli: Cli, skills: readonly { name: string; location: string; file: string }[]): Confirmation {
+	const one = skills.length === 1;
+	return {
+		message: one ? `Let ${CLI_NAMES[cli]} use the skill “${shown(skills[0]!.name)}” from this project?` : `Let ${CLI_NAMES[cli]} use ${skills.length} skills from this project?`,
+		detail: [
+			`Lokkit asks the agent to read each file below and follow it. ${one ? "It comes" : "They come"} from the project, so anyone who can change the project can change what ${one ? "it says" : "they say"}.`,
+			skills.slice(0, SHOWN_FILES).map((s) => `${shown(s.name, 64)} (project): ${shown(s.file, 300)}`).join("\n") + (skills.length > SHOWN_FILES ? `\nand ${skills.length - SHOWN_FILES} more` : ""),
+			"Lokkit asks again in this conversation if a file changes. Nothing is sent if you cancel.",
+		].join("\n\n"),
+		confirm: one ? "Use Skill" : "Use Skills",
+	};
+}
+
+/** M11b T4: what a send with skills or Lokkit objects answers; a text-only send still answers true or false. */
+export type SendResult = { ok: true } | { ok: false; error: string; canceled?: true; unavailable?: string[] };
+
 export function mergeConfirmation(pre: MergePreflight): Confirmation {
 	return {
 		message: `Merge “${shown(pre.title)}” into ${pre.baseBranch}?`,

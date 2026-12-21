@@ -395,3 +395,19 @@ test("M11a T4: claude.ts is still the only file that imports the Agent SDK", () 
 		assert.doesNotMatch(readFileSync(join(dir, file), "utf8"), /from "@anthropic-ai\//, file);
 	}
 });
+
+test("M11b T4: a message's prompt goes to Claude in place of its text, after the handoff and before the note; the row keeps the readable text", async () => {
+	const { fake, events, session } = run({}, undefined, { ...INPUT, handoff: "RECORD" });
+	fake.push({ type: "system", subtype: "init", session_id: CONVERSATION, apiKeySource: "none", uuid: uuid() });
+	const paths = { attachments: [{ kind: "folder" as const, path: "/a/src" }], note: "Attached by the user in Lokkit:\n- folder: /a/src", images: [] };
+	session.send("Use /review", undefined, { ...paths, prompt: "Use [use the skill lokkit:review]" });
+	await tick();
+	assert.equal(fake.prompts[0], `RECORD\n\nUse [use the skill lokkit:review]\n\n${paths.note}`);
+	fake.push(assistant("msg_1", { type: "text", text: "Ok." }), result());
+	await tick();
+	session.send("Plain after");
+	await tick();
+	assert.equal(fake.prompts[1], "Plain after");
+	assert.deepEqual(events.filter((e) => e.type === "user").map((e) => (e as { text: string }).text), ["Use /review", "Plain after"]);
+	await session.close();
+});

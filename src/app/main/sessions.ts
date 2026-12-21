@@ -16,10 +16,12 @@ import {
 	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, OFFER_ID, type CheckoutWait, type CheckoutView,
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
+	skillsConfirmation, type Confirmation, type MessagePart, type SendResult, type StartParts,
 	type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget,
 } from "./policy.ts";
 import type { PlannerKind } from "./notify.ts";
 import type { ModelLists, ProposalContext } from "./proposals.ts";
+import { needsConsent, promptText, readableText, resolveSkills, sameSkills, type FoundSkill, type ResolvedSkills, type SkillWhere } from "./skills.ts";
 import { LOG_FULL, projectKey, type Store } from "./store.ts";
 
 /** Where each conversation's log is kept: the store (ADR-0024). */
@@ -150,7 +152,20 @@ export interface SessionOptions {
 	pathNote?: () => string | undefined;
 	/** The drivers; tests pass fakes. */
 	drivers?: Readonly<Record<Cli, StartDriver>>;
+	/**
+	 * M11b T4: the owner window's native dialog (api's confirmOver). Only `true` is yes; without it,
+	 * every question is no, so project skills are never used unasked.
+	 */
+	confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>;
+	/** Tests only: where project skills are read from, in place of the session's folder (a test project can't be a temp folder). */
+	skillsFolder?: string;
 }
+
+/** M11b T4: a send with skills or objects that can't go now. Nothing was sent for any of them. */
+export const SEND_GONE = "This conversation isn't running. Nothing was sent.";
+export const SKILLS_CANCELED = "Canceled. Nothing was sent.";
+export const SKILL_CHANGED = "A skill's file changed before Lokkit could send it. Nothing was sent: send it again to review the change.";
+export const skillsUnavailable = (cli: Cli) => `A skill in this message isn't available to ${CLI_NAMES[cli]} here, or can't be read now. Remove it or pick it again. Nothing was sent.`;
 
 const DRIVERS: Readonly<Record<Cli, StartDriver>> = {
 	claude: (input, onEvent) => startClaude(input, { onEvent }),
@@ -194,6 +209,11 @@ interface Session {
 	held: LoggedEvent[] | undefined;
 	/** M11a: the user's messages still being sent, so one whose attachments are being read keeps its place. */
 	sending: Promise<unknown> | undefined;
+	/**
+	 * M11b T4: the project skills the user said yes to in this session: each file to the digest shown.
+	 * Never saved: a new session, an agent switch or a resume asks again.
+	 */
+	skillGrants: Map<string, string>;
 	/** The log refused a write: full (one notice shown) or failing (one console line). Nothing more is logged. */
 	logStopped: boolean;
 	/** The models this session's agent last reported; undefined until it reports them. */
@@ -273,7 +293,7 @@ export class Sessions {
 	 * runs, so it names and saves the thread as send does. A start that is refused, fails to launch or finds the
 	 * agent signed out saves no thread and no log. Tests may leave the message out.
 	 */
-	async start(owner: number, project: string, { cli, model, effort, message, attachments }: Omit<StartRequest, "message"> & { message?: string }): Promise<SessionResult> {
+	async start(owner: number, project: string, { cli, model, effort, message, parts, attachments }: Omit<StartRequest, "message"> & { message?: string; parts?: StartParts["parts"] }): Promise<SessionResult> {
 		const generation = this.#generation(owner);
 		const mode = "home";
 		if (model !== undefined) {
@@ -286,12 +306,30 @@ export class Sessions {
 		session.effort = model === undefined ? undefined : effort;
 		// Held from now on, so the agent's first events reach the window.
 		this.#sessions.set(session.id, session);
+		const drop = () => {
+			if (this.#sessions.get(session.id) === session && !session.driver) this.#sessions.delete(session.id);
+		};
 		try {
 			await this.#prepare(session);
+			// M11b T4: a first message's project skills are confirmed before the agent starts, so a no starts nothing.
+			if (parts) {
+				const asked = await this.#confirmSkills(owner, session, parts);
+				if (!asked.ok) {
+					drop();
+					return { ok: false, error: asked.error };
+				}
+			}
 			await this.#launch(session, mode, "start", generation);
 		} catch (error) {
-			if (this.#sessions.get(session.id) === session && !session.driver) this.#sessions.delete(session.id);
+			drop();
 			return failure(error);
+		}
+		if (parts) {
+			// Checked again after the launch: a file changed meanwhile sends nothing, and nothing is saved.
+			const sent = await this.sendParts(owner, session.id, parts, attachments, false);
+			if (sent.ok) return { ok: true, session: info(session) };
+			await this.close(owner, session.id);
+			return { ok: false, error: sent.error };
 		}
 		// M11a: a first message with attachments waits for them to be read; one without is sent as before.
 		if (message !== undefined && !(await this.send(owner, session.id, message, attachments))) {
@@ -869,15 +907,72 @@ export class Sessions {
 			this.#userMessage(session, text);
 			return true;
 		}
-		const go = async (): Promise<boolean> => {
+		return this.#queue(session, async () => {
 			const checked = attachments ? await checkAttachments(attachments, session.cli) : undefined;
 			// Closed, ended or switched to the other agent while the files were read: nothing is sent, and the window keeps the draft.
 			if (this.#own(owner, id) !== session || !session.driver) return false;
 			this.#userMessage(session, text, checked);
 			return true;
-		};
-		// Cleared before anyone awaiting this send resumes, so a text-only send right after it goes at once.
-		const sent: Promise<boolean> = (session.sending ?? Promise.resolve()).then(go, go).finally(() => {
+		});
+	}
+
+	/**
+	 * M11b T4: a message with skills or Lokkit objects, as one prompt. In the same queue as send, so
+	 * checks and waits never reorder the user's messages. Each skill is found again from its id for
+	 * this session's agent and folder. Project skills need the owner's yes, once per session and again
+	 * when a file changes; after that wait everything is found again and must match what was shown.
+	 * Any refusal, cancel or mismatch sends nothing. `ask` false (a start's first message, already
+	 * asked) refuses instead of asking.
+	 */
+	sendParts(owner: number, id: string, parts: readonly MessagePart[], attachments?: readonly string[], ask = true): Promise<SendResult> {
+		const session = this.#own(owner, id);
+		if (!session?.driver) return Promise.resolve({ ok: false, error: SEND_GONE });
+		const live = () => this.#own(owner, id) === session && session.driver !== undefined;
+		return this.#queue(session, async (): Promise<SendResult> => {
+			const checked = attachments ? await checkAttachments(attachments, session.cli) : undefined;
+			if (!live()) return { ok: false, error: SEND_GONE };
+			let resolved = await resolveSkills(parts, this.#skillWhere(session));
+			if (!live()) return { ok: false, error: SEND_GONE };
+			if (resolved.unavailable.length) return { ok: false, error: skillsUnavailable(session.cli), unavailable: resolved.unavailable };
+			if (needsConsent(resolved, session.skillGrants).length) {
+				if (!ask) return { ok: false, error: SKILL_CHANGED };
+				const asked = await this.#confirmSkills(owner, session, parts, resolved);
+				if (!asked.ok) return asked;
+				if (!live()) return { ok: false, error: SEND_GONE };
+				resolved = asked.resolved;
+			}
+			// No wait from here to the driver: what was checked is what goes.
+			this.#userMessage(session, readableText(parts, resolved.found), checked, promptText(parts, resolved.found, session.cli));
+			return { ok: true };
+		});
+	}
+
+	/**
+	 * Asks the owner's window about the project skills this session hasn't said yes to, then finds
+	 * every skill again: it must be what was shown. On yes, the grants are recorded for this session.
+	 */
+	async #confirmSkills(owner: number, session: Session, parts: readonly MessagePart[], first?: ResolvedSkills): Promise<({ ok: true; resolved: ResolvedSkills }) | ({ ok: false } & Exclude<SendResult, { ok: true }>)> {
+		const where = this.#skillWhere(session);
+		const before = first ?? await resolveSkills(parts, where);
+		if (before.unavailable.length) return { ok: false, error: skillsUnavailable(session.cli), unavailable: before.unavailable };
+		const asked: FoundSkill[] = needsConsent(before, session.skillGrants);
+		if (asked.length === 0) return { ok: true, resolved: before };
+		const yes = this.#options.confirm ? await this.#options.confirm(owner, skillsConfirmation(session.cli, asked)) : false;
+		if (!yes) return { ok: false, error: SKILLS_CANCELED, canceled: true };
+		const after = await resolveSkills(parts, where);
+		if (!sameSkills(before, after)) return { ok: false, error: SKILL_CHANGED };
+		for (const skill of asked) session.skillGrants.set(skill.file, after.digests.get(skill.file)!);
+		return { ok: true, resolved: after };
+	}
+
+	#skillWhere(session: Session): SkillWhere {
+		const { env, dataDir, pluginDir, skills } = this.#options;
+		return { cli: session.cli, folder: this.#options.skillsFolder ?? folder(session), env, dataDir, pluginDir, bundled: skills instanceof Error ? [] : skills };
+	}
+
+	/** The session's send queue: each runs after the one before it, settled or not. Cleared before anyone awaiting it resumes. */
+	#queue<T>(session: Session, go: () => Promise<T>): Promise<T> {
+		const sent: Promise<T> = (session.sending ?? Promise.resolve()).then(go, go).finally(() => {
 			if (session.sending === sent) session.sending = undefined;
 		});
 		session.sending = sent;
@@ -891,7 +986,7 @@ export class Sessions {
 	}
 
 	/** The user's own message to a running session: names a new conversation, counts the turn and clears a Build's "needs you". */
-	#userMessage(session: Session, text: string, checked?: Checked): void {
+	#userMessage(session: Session, text: string, checked?: Checked, prompt?: string): void {
 		if (session.mode === "home" && !session.messaged) {
 			// M11a: a first message with no text is named from the first thing attached.
 			const named = text.trim() === "" && checked?.attachments.length ? fileName(checked.attachments[0]!.path) : text;
@@ -906,7 +1001,7 @@ export class Sessions {
 				// Clearing the marker is main's job; a failure there never drops the user's message.
 			}
 		}
-		this.#message(session, text, undefined, checked);
+		this.#message(session, text, undefined, checked, prompt);
 	}
 
 	/** Stops the session's current turn. False when it isn't running. */
@@ -1186,9 +1281,11 @@ export class Sessions {
 		}
 	}
 
-	#message(session: Session, text: string, instructions?: string, checked?: Checked): void {
-		// A message with nothing attached calls the driver exactly as before M11a.
-		if (checked?.attachments.length) session.driver!.send(text, instructions, checked);
+	#message(session: Session, text: string, instructions?: string, checked?: Checked, prompt?: string): void {
+		// A message with nothing attached calls the driver exactly as before M11a. M11b: `text` is the
+		// user's row and the record; `prompt`, when given, is what the agent gets in its place.
+		if (prompt !== undefined) session.driver!.send(text, instructions, { ...(checked ?? { attachments: [], images: [], note: "" }), prompt });
+		else if (checked?.attachments.length) session.driver!.send(text, instructions, checked);
 		else session.driver!.send(text, instructions);
 		// The first message carries the handoff: from now on the agent's own session id can resume it.
 		if (!session.messaged || session.handoff !== undefined) {
@@ -1407,7 +1504,7 @@ export class Sessions {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false };
+	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false };
 }
 
 /**

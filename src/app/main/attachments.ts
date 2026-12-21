@@ -94,6 +94,8 @@ export interface SendExtras {
 	attachments: readonly Attachment[];
 	note: string;
 	images: readonly { type: ImageType; data: string }[];
+	/** M11b T4: what the agent gets in place of the user's text, which stays their row and the record. */
+	prompt?: string;
 }
 
 /**
@@ -102,7 +104,7 @@ export interface SendExtras {
  */
 export function sentText(handoff: string | undefined, text: string, extras?: SendExtras): string {
 	if (!extras) return handoff === undefined ? text : `${handoff}\n\n${text}`;
-	return [handoff, text, extras.note].filter((part) => part !== undefined && part !== "").join("\n\n");
+	return [handoff, extras.prompt ?? text, extras.note].filter((part) => part !== undefined && part !== "").join("\n\n");
 }
 
 /** The user's row for a message: their own text, and what they attached. */

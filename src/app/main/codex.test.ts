@@ -490,3 +490,15 @@ test("M11a T4: Codex gets attachments as the note's paths in one text item, neve
 	]);
 	await session.close();
 });
+
+test("M11b T4: a message's prompt goes to Codex in place of its text, after the handoff and before the note; the row keeps the readable text", async () => {
+	const { events, session, until, idle } = run({ handoff: "RECORD" });
+	await idle(1);
+	const extras = { attachments: [{ kind: "folder" as const, path: "/a/src" }], note: "Attached by the user in Lokkit:\n- folder: /a/src", images: [], prompt: "echo:PROMPT" };
+	session.send("Use /review", undefined, extras);
+	await until(() => events.some((e) => e.type === "text" && e.id === "msg-turn-1"), "turn 1");
+	assert.equal(JSON.parse((events.find((e) => e.type === "text" && e.id === "msg-turn-1") as { text: string }).text.slice(4)), `RECORD\n\necho:PROMPT\n\n${extras.note}`);
+	const users = events.filter((e) => e.type === "user") as { id: string; text: string }[];
+	assert.deepEqual(users.map((u) => u.text), ["Use /review"]);
+	await session.close();
+});

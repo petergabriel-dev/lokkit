@@ -9,9 +9,11 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { claudeOptions, codexLaunch, FIRST_MESSAGES, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type SessionInfo } from "./policy.ts";
-import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, Sessions, type BuildTarget, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
+import { claudeOptions, codexLaunch, FIRST_MESSAGES, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type SessionInfo } from "./policy.ts";
+import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
+import { buildHandoff } from "./handoff.ts";
+import { ITEMS_END, ITEMS_HEADER, skillId } from "./skills.ts";
 
 // The agent processes are fake: a shell script that prints what it was started with and where, then
 // waits on stdin. The drivers are fake too, but they run policy.ts's real option builders, so an
@@ -81,7 +83,7 @@ interface Launch {
 	end(): void;
 }
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, failStart }: { worktrees?: boolean; mcpAllowlist?: string[]; failStart?: boolean } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, failStart, confirm, skillsFolder }: { worktrees?: boolean; mcpAllowlist?: string[]; failStart?: boolean; confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	writeFileSync(join(dir, "claude"), FAKE_AGENT("9.9.9 (Claude Code)"));
 	writeFileSync(join(dir, "codex"), FAKE_AGENT("codex-cli 0.175.0"));
@@ -225,6 +227,8 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		...(worktrees ? { worktrees: { root: join(dir, "worktrees"), temps: [] } } : {}),
 		...(mcpAllowlist ? { mcpAllowlist: () => mcpAllowlist } : {}),
 		drivers: { claude: fake("claude"), codex: fake("codex") },
+		...(confirm ? { confirm } : {}),
+		...(skillsFolder ? { skillsFolder } : {}),
 	});
 	t.after(async () => {
 		await sessions.closeAll();
@@ -2156,4 +2160,178 @@ test("M11a T5: a start whose attachments are read after the window closed saves 
 	await sessions.closeOwner(1, { final: false });
 	assert.deepEqual(await started, { ok: false, error: "The window was reloaded." });
 	assert.deepEqual([threads.length, launches.length, store.snapshot(PROJECT).threads.length], [0, 0, 0]);
+});
+
+// ── M11b T4: skills and Lokkit objects, confirmed and delivered as one prompt ──
+
+/** A project folder for skills (Sessions reads it in place of the real checkout: tests only) and the asks the owner's window got. */
+function skillsWorld(t: { after(fn: () => unknown): void }, answer: (owner: number, c: Confirmation) => boolean | Promise<boolean> = () => true) {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-skills-")));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const write = (folder: string, name: string, body = "Follow me.") => {
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(join(folder, "SKILL.md"), `---\nname: ${name}\ndescription: Does ${name}.\n---\n${body}\n`);
+		return join(folder, "SKILL.md");
+	};
+	const review = write(join(root, ".claude", "skills", "review"), "review");
+	const codexOnly = write(join(root, ".agents", "skills", "ship"), "ship");
+	const asked: { owner: number; confirmation: Confirmation }[] = [];
+	const confirm = async (owner: number, confirmation: Confirmation) => {
+		asked.push({ owner, confirmation });
+		return answer(owner, confirmation);
+	};
+	return { root, write, review, codexOnly, asked, confirm, ids: { review: skillId("project", review), ship: skillId("project", codexOnly) } };
+}
+
+const SNAPSHOT = { kind: "plan" as const, id: "p-0123456789ab", at: "2026-12-21T12:00:00.000Z", name: "M11b composer", status: "active · 9 tasks", summary: "Plan p-0123456789ab: M11b composer\nStatus: active" };
+
+test("M11b T4: a project skill asks the owner once per session, then each pick goes in its place as one prompt; the row and log keep the readable text", async (t) => {
+	const world = skillsWorld(t);
+	const { sessions, last, events, store, dir } = setup(t, {}, { confirm: world.confirm, skillsFolder: world.root });
+	const mine = join(dir, "claude-config", "skills", "mine");
+	mkdirSync(mine, { recursive: true });
+	writeFileSync(join(mine, "SKILL.md"), "---\nname: mine\ndescription: Mine.\n---\n");
+	const started = await sessions.start(1, PROJECT, { cli: "claude", message: "hi" });
+	assert.ok(started.ok, JSON.stringify(started));
+	const { id } = started.session;
+	const launch = last(id);
+	const parts: MessagePart[] = [
+		{ type: "text", text: "Use " }, { type: "skill", id: world.ids.review }, { type: "text", text: " and " }, { type: "skill", id: skillId("personal", join(mine, "SKILL.md")) },
+		{ type: "text", text: " on " }, { type: "object", ...SNAPSHOT }, { type: "text", text: ", then " }, { type: "skill", id: world.ids.review },
+	];
+	assert.deepEqual(await sessions.sendParts(1, id, parts), { ok: true });
+	// One question, to the owner's window, naming the project file; the personal skill needs none.
+	assert.equal(world.asked.length, 1);
+	assert.equal(world.asked[0]!.owner, 1);
+	assert.match(world.asked[0]!.confirmation.message, /Let Claude Code use the skill “review” from this project\?/);
+	assert.ok(world.asked[0]!.confirmation.detail.includes(`review (project): ${world.review}`));
+	assert.equal(world.asked[0]!.confirmation.confirm, "Use Skill");
+	// The row and the log: the readable text. The agent: each pick in its place, then the snapshot as data.
+	const readable = "Use /review and /mine on @plan M11b composer, then /review";
+	assert.equal(launch.sent.at(-1), readable);
+	const prompt = launch.extras.at(-1)!.prompt!;
+	assert.equal(prompt, [
+		`Use [use the project skill review: read ${world.review} and follow it] and [use the personal skill mine: read ${realpathSync(join(mine, "SKILL.md"))} and follow it] on @plan "M11b composer" [Lokkit item 1], then [use the project skill review: read ${world.review} and follow it]`,
+		"", ITEMS_HEADER, "", "[Lokkit item 1] plan p-0123456789ab, as of 2026-12-21T12:00:00.000Z:\n    Plan p-0123456789ab: M11b composer\n    Status: active", ITEMS_END,
+	].join("\n"));
+	const row = events.get(id)!.filter((e) => e.type === "user").at(-1) as { text: string };
+	assert.equal(row.text, readable);
+	assert.doesNotMatch(JSON.stringify(store.readConversation(PROJECT, id)), /follow it|Lokkit item/, "the log is the record, not the request");
+	// A handoff from this log replays no request: it reads as the user wrote it.
+	assert.doesNotMatch(buildHandoff(store.readConversation(PROJECT, id), { from: "Claude Code" }).text, /follow it/);
+
+	// The same file at the same content: no second question. A change asks again.
+	assert.deepEqual(await sessions.sendParts(1, id, [{ type: "skill", id: world.ids.review }]), { ok: true });
+	assert.equal(world.asked.length, 1);
+	world.write(join(world.root, ".claude", "skills", "review"), "review", "Now different.");
+	assert.deepEqual(await sessions.sendParts(1, id, [{ type: "skill", id: world.ids.review }]), { ok: true });
+	assert.equal(world.asked.length, 2);
+	// Another session asks again: nothing carries over, and nothing is saved.
+	const other = await sessions.start(1, PROJECT, { cli: "claude", message: "second" });
+	assert.ok(other.ok);
+	assert.deepEqual(await sessions.sendParts(1, other.session.id, [{ type: "skill", id: world.ids.review }]), { ok: true });
+	assert.equal(world.asked.length, 3);
+	// No grant is saved anywhere in the store: its files name no skill id and no digest.
+	const saved = (readdirSync(join(dir, "store"), { recursive: true }) as string[]).filter((f) => !f.endsWith(".jsonl") && f.includes(".")).map((f) => readFileSync(join(dir, "store", f), "utf8")).join("");
+	assert.doesNotMatch(saved, /sk-[0-9a-f]{24}|SKILL\.md/);
+});
+
+test("M11b T4: cancel, a file changed during the question, an unavailable skill and another window send nothing", async (t) => {
+	let answer = false;
+	let during: (() => void) | undefined;
+	const world = skillsWorld(t, () => {
+		during?.();
+		return answer;
+	});
+	const { sessions, last } = setup(t, {}, { confirm: world.confirm, skillsFolder: world.root });
+	const started = await sessions.start(1, PROJECT, { cli: "claude", message: "hi" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	const launch = last(id);
+	const use = (skill: string): MessagePart[] => [{ type: "text", text: "go " }, { type: "skill", id: skill }];
+	assert.deepEqual(await sessions.sendParts(1, id, use(world.ids.review)), { ok: false, error: SKILLS_CANCELED, canceled: true });
+	answer = true;
+	during = () => world.write(join(world.root, ".claude", "skills", "review"), "review", "Swapped while asking.");
+	assert.deepEqual(await sessions.sendParts(1, id, use(world.ids.review)), { ok: false, error: SKILL_CHANGED });
+	during = undefined;
+	// Codex's folders hold ship; Claude can't use it. An id nobody has is the same.
+	const unavailable = await sessions.sendParts(1, id, use(world.ids.ship));
+	assert.equal(unavailable.ok, false);
+	assert.deepEqual((unavailable as { unavailable: string[] }).unavailable, [world.ids.ship]);
+	assert.equal((await sessions.sendParts(1, id, use(`sk-${"0".repeat(24)}`))).ok, false);
+	assert.deepEqual(await sessions.sendParts(2, id, use(world.ids.review)), { ok: false, error: SEND_GONE });
+	assert.deepEqual(launch.sent, ["hi"], "nothing reached the agent");
+	assert.equal(world.asked.length, 2, "an unavailable skill asks nothing");
+	// After all that, the next yes goes through, once.
+	assert.deepEqual(await sessions.sendParts(1, id, use(world.ids.review)), { ok: true });
+	assert.equal(launch.sent.length, 2);
+});
+
+test("M11b T4: sends keep their order through the question; a session closed while asking sends nothing; Codex gets the same prompt", async (t) => {
+	let release!: (yes: boolean) => void;
+	const world = skillsWorld(t, () => new Promise<boolean>((resolve) => (release = resolve)));
+	const { sessions, last } = setup(t, {}, { confirm: world.confirm, skillsFolder: world.root });
+	const started = await sessions.start(1, PROJECT, { cli: "codex", message: "hi" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	const launch = last(id);
+	const first = sessions.sendParts(1, id, [{ type: "skill", id: world.ids.ship }, { type: "text", text: " it" }], [PROJECT]);
+	const second = sessions.send(1, id, "after");
+	assert.ok(typeof second !== "boolean", "waits behind the question");
+	await until(() => world.asked.length === 1, "the question");
+	assert.deepEqual(launch.sent, ["hi"]);
+	release(true);
+	assert.deepEqual([await first, await second], [{ ok: true }, true]);
+	assert.deepEqual(launch.sent, ["hi", "/ship it", "after"]);
+	// Codex: an exact-file request, and the attachments' note after the prompt.
+	const extras = launch.extras[1]!;
+	assert.equal(extras.prompt, `[use the project skill ship: read ${world.codexOnly} and follow it] it`);
+	assert.deepEqual(extras.attachments, [{ kind: "folder", path: PROJECT }]);
+
+	world.write(join(world.root, ".agents", "skills", "ship"), "ship", "changed");
+	const late = sessions.sendParts(1, id, [{ type: "skill", id: world.ids.ship }]);
+	await until(() => world.asked.length === 2, "the second question");
+	await sessions.close(1, id);
+	release(true);
+	assert.deepEqual(await late, { ok: false, error: SEND_GONE });
+	assert.equal(launch.sent.length, 3);
+});
+
+test("M11b T4: a first message's project skills are asked before the agent starts: no starts nothing, a change after the launch sends and saves nothing, signed out asks nothing", async (t) => {
+	let answer = false;
+	const world = skillsWorld(t, () => answer);
+	const { dir, sessions, launches, threads, store } = setup(t, {}, { confirm: world.confirm, skillsFolder: world.root });
+	const parts: MessagePart[] = [{ type: "text", text: "Use " }, { type: "skill", id: world.ids.review }];
+	assert.deepEqual(await sessions.start(1, PROJECT, { cli: "claude", parts }), { ok: false, error: SKILLS_CANCELED });
+	assert.deepEqual([launches.length, threads.length, world.asked.length], [0, 0, 1]);
+	// Signed out: refused before any question; after sign-in it asks again.
+	writeFileSync(join(dir, "signedout"), "");
+	assert.equal((await sessions.start(1, PROJECT, { cli: "claude", parts })).ok, false);
+	assert.equal(world.asked.length, 1);
+	rmSync(join(dir, "signedout"));
+	answer = true;
+	const ok = await sessions.start(1, PROJECT, { cli: "claude", parts });
+	assert.ok(ok.ok, JSON.stringify(ok));
+	assert.equal(world.asked.length, 2);
+	assert.equal(launches.at(-1)!.sent[0], "Use /review");
+	assert.equal(threads.at(-1)!.thread.title, "Use /review", "named from the readable text");
+	// Changed between the yes and the send: nothing is sent and no thread is saved.
+	const saved = store.snapshot(PROJECT).threads.length;
+	const before = launches.length;
+	let swap = true;
+	const world2Answer = async () => {
+		if (swap) world.write(join(world.root, ".claude", "skills", "review"), "review", `after the yes ${randomUUID()}`);
+		swap = false;
+		return true;
+	};
+	const { sessions: s2, launches: l2 } = setup(t, {}, { confirm: async () => {
+		// The launch comes after the yes: change the file once the agent is starting.
+		setTimeout(() => void world2Answer(), 0);
+		return true;
+	}, skillsFolder: world.root });
+	const changed = await s2.start(1, PROJECT, { cli: "claude", parts });
+	assert.deepEqual(changed, { ok: false, error: SKILL_CHANGED });
+	assert.equal(l2[0]?.sent.length ?? 0, 0, "the agent got nothing");
+	assert.equal(store.snapshot(PROJECT).threads.length, saved);
+	assert.equal(launches.length, before);
 });

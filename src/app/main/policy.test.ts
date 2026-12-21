@@ -14,7 +14,7 @@ import {
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
-	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
+	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
 	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
@@ -1690,4 +1690,17 @@ test("M11b T3: byte boundaries: a 1 KiB summary passes and one byte more fails; 
 	assert.equal(parseSend({ id: UUID, parts: refs(41) }), null, "21 skills");
 	assert.equal(parseSend({ id: UUID, parts: [...refs(39), ...Array.from({ length: 161 }, (_, i) => (i % 2 ? { type: "skill", id: SKILL } : { type: "text", text: "a" }))] }), null);
 	assert.equal(PART_LIMITS.parts, 200);
+});
+
+test("M11b T4: the skills question names the agent and each project file, one line each; its button says what it does", () => {
+	const one = skillsConfirmation("codex", [{ name: "review", location: ".agents/skills/review", file: "/p/.agents/skills/review/SKILL.md" }]);
+	assert.equal(one.message, "Let Codex use the skill “review” from this project?");
+	assert.match(one.detail, /review \(project\): \/p\/\.agents\/skills\/review\/SKILL\.md/);
+	assert.match(one.detail, /Nothing is sent if you cancel/);
+	assert.equal(one.confirm, "Use Skill");
+	const many = skillsConfirmation("claude", Array.from({ length: 10 }, (_, i) => ({ name: `s${i}\nfake line`, location: "x", file: `/p/s${i}` })));
+	assert.equal(many.message, "Let Claude Code use 10 skills from this project?");
+	assert.equal(many.confirm, "Use Skills");
+	assert.match(many.detail, /and 2 more/);
+	assert.doesNotMatch(many.detail, /\nfake line/, "a name can't start a line of its own");
 });

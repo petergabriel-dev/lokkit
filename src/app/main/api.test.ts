@@ -830,7 +830,7 @@ test("M11b T2: skills:list lists labels for the window's project or its own sess
 	assert.deepEqual(await call("skills:list", 3, { cli: "claude" }, null), { ok: false, error: "Open a project first." });
 });
 
-test("M11b T3: object:snapshot reads the window's own project only; a message with parts sends nothing until Lokkit delivers them", async (t) => {
+test("M11b T3, T4: object:snapshot reads the window's own project only; a message's objects must still be its project's, or nothing is sent", async (t) => {
 	const { dir, home, userData, electron, call, launches } = setup(t);
 	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
 	const { path, plan } = await project(dir, home, userData);
@@ -846,12 +846,38 @@ test("M11b T3: object:snapshot reads the window's own project only; a message wi
 	for (const bad of [{ kind: "plan", id: "../x" }, { kind: "file", id: plan.id }, { kind: "plan", id: plan.id, at: "x" }]) assert.deepEqual(await call("object:snapshot", 1, bad, path), refused("object:snapshot"));
 	assert.deepEqual(await call("object:snapshot", 1, { kind: "plan", id: plan.id }, null), { ok: false, error: "Open a project first." });
 
-	// Until T4 delivers them, a start or send with parts is refused whole: nothing starts, nothing is sent.
+	// M11b T4: a start or send with an object delivers it as data; one from another project sends nothing.
 	const parts = [{ type: "text", text: "Read " }, { type: "object", ...taken.snapshot }];
-	assert.deepEqual(await call("session:start", 1, { cli: "codex", parts }, path), { ok: false, error: "Lokkit can't send skills or Lokkit items yet. Nothing was sent." });
+	const foreign = [{ type: "text", text: "Read " }, { type: "object", ...taken.snapshot, id: other.plan.id }];
+	assert.deepEqual(await call("session:start", 1, { cli: "codex", parts: foreign }, path), { ok: false, error: `${taken.snapshot.name} isn't in this project any more. Remove it, or pick it again.` });
 	assert.equal(launches.length, 0);
 	const started = await call("session:start", 1, { cli: "codex", message: "hi" }) as { ok: true; session: { id: string } };
 	assert.ok(started.ok);
-	assert.equal(await call("session:send", 1, { id: started.session.id, parts }), false);
+	// PROJECT's state has no such plan: the window's session belongs to PROJECT, so this one is foreign there.
+	assert.deepEqual(await call("session:send", 1, { id: started.session.id, parts }), { ok: false, error: `${taken.snapshot.name} isn't in this project any more. Remove it, or pick it again.` });
 	assert.deepEqual(launches.at(-1)!.sent, ["hi"]);
+	const opened = await call("session:start", 1, { cli: "codex", parts }, path);
+	// The temp project can't host a session (checkProject), so the start is refused after the check, never before it with a send.
+	assert.equal((opened as { ok: boolean }).ok, false);
+	assert.equal(await call("session:send", 1, { id: started.session.id, parts: [{ type: "skill", id: `sk-${"0".repeat(24)}` }] }).then((r) => (r as { ok: boolean }).ok), false);
+	assert.deepEqual(launches.at(-1)!.sent, ["hi"]);
+});
+
+test("M11b T4: session:send with a personal skill answers ok, and the driver gets the readable row and the exact-file request", async (t) => {
+	const { dir, userData, electron, call, launches } = setup(t);
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	const folder = join(dir, "codex-home", "skills", "mine");
+	mkdirSync(folder, { recursive: true });
+	writeFileSync(join(folder, "SKILL.md"), "---\nname: mine\ndescription: Mine.\n---\n");
+	const started = await call("session:start", 1, { cli: "codex", message: "hi" }) as { ok: true; session: { id: string } };
+	assert.ok(started.ok);
+	const listed = await call("skills:list", 1, { id: started.session.id }) as { ok: true; skills: { id: string; name: string }[] };
+	const mine = listed.skills.find((s) => s.name === "mine")!;
+	assert.deepEqual(await call("session:send", 1, { id: started.session.id, parts: [{ type: "text", text: "Use " }, { type: "skill", id: mine.id }] }), { ok: true });
+	const launch = launches.at(-1)!;
+	assert.equal(launch.sent.at(-1), "Use /mine");
+	assert.equal(launch.extras.at(-1)!.prompt, `Use [use the personal skill mine: read ${realpathSync(join(folder, "SKILL.md"))} and follow it]`);
+	// Not this window's session: the usual refusal shape for parts, and nothing sent.
+	assert.equal((await call("session:send", 2, { id: started.session.id, parts: [{ type: "skill", id: mine.id }] }) as { ok: boolean }).ok, false);
+	assert.equal(launch.sent.length, 2);
 });
