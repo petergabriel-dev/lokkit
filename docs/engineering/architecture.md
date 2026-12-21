@@ -99,7 +99,7 @@ Discuss, Plan and Build have the same access: everything but Lokkit's data folde
 
 #### Attachments and the @ list (built in M11a)
 
-A message can carry files, folders and images as paths. Tested with fake drivers and static renders, and checked in a browser against fixtures; the live check is §25 of the [live-session checklist](../checklists/live-sessions.md), not run yet.
+A message can carry files, folders and images as paths ([ADR-0033](decisions/ADR-0033-messages-carry-attachments-as-paths.md)). Tested with fake drivers and static renders, and checked in a browser against fixtures; the live check is §25 of the [live-session checklist](../checklists/live-sessions.md), not run yet.
 
 ```text
 drop, paste, Attach… (⇧⌘A) ──▶ attach.ts: a pill per path ──▶ Send: session:send { id, text, attachments } (or session:start)

@@ -437,7 +437,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 - **State: built on branch `m11a-attachments` (made from `m10d-clear-glass`), not merged, unverified in the app.** 11 tasks of plan `m11a-attachments` (2026-12-21), built in Claude Code with Pi's Build lease. `npm test` 735/735, typecheck and `lokkit docs check` clean. Each frontend task was checked in a browser against fixtures of the real components with the app's CSS, at the four viewports in light and dark; Reduce transparency, Finder drops and the native dialog were not.
 - **Built:**
   - In each Composer, a file, folder or image dropped on the column, pasted or picked with Attach… (⇧⌘A) becomes a pill: "<kind> · <name>", with Remove, at most 20. A pasted image with no path is saved to `~/Library/Caches/Lokkit/attachments/`. Send works with pills and no text.
-  - The server decides each kind and sends the paths with Lokkit's note naming them. Claude also gets up to 10 images inline within its limits; Codex gets paths only. The log keeps paths, never bytes.
+  - The server decides each kind and sends the paths with Lokkit's note naming them. Claude also gets up to 10 images inline within its limits; Codex gets paths only. The log keeps paths, never bytes ([ADR-0033][adr33]).
   - A sent row shows its pills; an image pill opens a preview, and a file gone since reads "missing". Thumbnails come only from the Electron process.
   - `@` opens a list of the project's files and folders (a Build's own worktree in its panel), from git; a pick is `@<path>` text in the message.
 - **Live check:** §25 of the [live-session checklist][live], AT1–AT16. It runs after all the milestones.
@@ -588,5 +588,6 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 [adr29]: engineering/decisions/ADR-0029-home-shows-lokkit-written-rows-for-planners-and-builds.md
 [adr31]: engineering/decisions/ADR-0031-conversations-and-the-checkout-claim.md
 [adr32]: engineering/decisions/ADR-0032-a-conversation-offers-to-commit-its-own-edits.md
+[adr33]: engineering/decisions/ADR-0033-messages-carry-attachments-as-paths.md
 [live]: checklists/live-sessions.md
 [m0]: ../spike/m0/CHECKLIST.md
