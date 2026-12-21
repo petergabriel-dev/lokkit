@@ -46,6 +46,7 @@ readWhen: changing a mode prompt, the plan template, docs-tag or frontend design
   - **Claude Code:** every launch carries `--plugin-dir <src/app/plugin>`, whose `plugin.json` names the plugin `lokkit`, so the skills are `lokkit:<name>` and can't clash with the user's own. `Skill` is in Discuss and Plan's `--tools` list (`CLAUDE_READ_ONLY_TOOLS`), with Edit, Write and NotebookEdit still left out.
   - **Codex:** no flag or config key points Codex at another skills folder (§12.1 X18a). Instead, each mode's prompt ends with an index of the 23 skills, each with its description and the absolute path of its SKILL.md, and tells the agent to read that file before using one. Both Codex launches can read those files (§12.1b A1, A2).
   - **Both prompts** say to use Lokkit's skills rather than same-named skills from elsewhere, and to tag plan tasks with bare skill names. Claude's names each SKILL.md's path as a fallback when its Skill tool isn't there.
+    - **Exception since M11b** (2026-12-21, [ADR-0034](ADR-0034-skills-and-lokkit-objects-in-a-message.md)): a skill the user picks from the Composer's `/` list is sent as that exact copy, whatever its source. The rule above still steers the agent when it chooses a skill itself.
   - `readSkills` in `src/app/main/policy.ts` reads the skills' front matter once at app start. A missing or invalid SKILL.md refuses every launch with a message that names the file.
   - Run from source until M6, so `main.ts` finds the plugin folder at `../../src/app/plugin` from `out/main/`. M6's packaging must ship it unpacked.
 

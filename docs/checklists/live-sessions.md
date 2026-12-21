@@ -2233,6 +2233,7 @@ Codex may have no question tool its app-server sends to Lokkit (probe P7). Then 
 [adr16]: ../engineering/decisions/ADR-0016-builds-run-straight-through-review-at-merge.md
 [adr17]: ../engineering/decisions/ADR-0017-scratch-worktrees-for-discuss-and-plan.md
 [adr18]: ../engineering/decisions/ADR-0018-plan-changes-mid-build-through-a-planner-revision.md
+[adr34]: ../engineering/decisions/ADR-0034-skills-and-lokkit-objects-in-a-message.md
 
 ## 15. M8a: the server process
 
@@ -2912,3 +2913,46 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 | AT14 | In a Build's panel, pick a file with @. | The path is relative to the Build's worktree. | |
 | AT15 | Open the folder that isn't a repository and type `@`. | "This folder isn't a git repository, so Lokkit can't list its files. Drop or attach a file instead." | |
 | AT16 | Turn on Reduce transparency and VoiceOver; repeat AT11. | The list is solid. VoiceOver reads the count ("<n> files match") and each option as "<path>, <kind>". | |
+
+## 26. M11b: Skills, Lokkit objects and actions
+
+- **Purpose:** check live what M11b's tests check with fake drivers, static renders and fixtures in Chromium: a message mixing skills and Lokkit objects reaching Claude Code and Codex as one prompt, the project skill's question, the object preview, the field and the lists. Also the parts no test reaches: the native question, how each agent follows an exact-file request and the order, macOS input methods, the Edit menu's Undo, the real dialogs each action opens, VoiceOver, Reduce transparency and the four viewports ([ADR-0034][adr34]).
+- **When:** after all the milestones, by your decision of 2026-12-21. Not run yet.
+- **Written:** 2026-12-21, M11b task 9, from the plan's Sections 1 and 2.
+- **Rules:** §14's, unchanged. Record no account, organisation, token or key in a Result. A failed row is recorded with its finding.
+- **Apps:** the dev build (`npm start` on `m11b-composer`), run from Terminal.app.
+- **Before you start:** M11b changes no saved state: `state.json` stays version 6, and a yes to a project skill lives only in its session.
+- **Fixture:** `~/.lokkit-spike/fixture` (a git repository) with a saved plan, a conversation per agent and a Build. In it, a project skill `fixture-check` in `.claude/skills/fixture-check/SKILL.md` and in `.agents/skills/fixture-check/SKILL.md`, each saying "Reply with the word CHECKED and the path of this file." A personal skill named like one of Lokkit's (`review`) in `~/.claude/skills/review/` and in `~/.codex/skills/review/`. The fixture's offline result for comparison: `sh test/ui/composer/run.sh` prints 68 PASS lines.
+
+### 26.1 Delivery to both agents
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| SK1 | In a Claude Code conversation, type "Use ", pick `/fixture-check` (project), type " on ", pick `@plan` and the saved plan, type ", then ", pick `/review` (Lokkit), and Send. | One native question, "Let Claude Code use the skill “fixture-check” from this project?", naming the file. Use Skill: the row reads "Use /fixture-check on @plan <name>, then /review"; the agent replies CHECKED with that file's path, and uses Lokkit's review skill. | |
+| SK2 | Repeat SK1 in a Codex conversation. | The question names Codex and the `.agents` file; Codex reads both files by path. | |
+| SK3 | Send `/fixture-check` again; then edit its SKILL.md and send it again. | No question the second time; a question again after the edit. | |
+| SK4 | Send it with an attachment and press Cancel. | "Canceled. Nothing was sent." under the field; the draft, its pills and the attachment stay. | |
+| SK5 | Send "First " `/fixture-check` " then " `@plan` " then " `/fixture-check`, and ask the agent to list, in order, the skills and Lokkit items it got. Both agents. | The order matches the draft and the repeat stays; the plan's text is the preview's, with its time. | |
+| SK6 | Pick the personal `/review`, not Lokkit's, and Send. Both agents. | The agent reads the personal file named in the request, not Lokkit's skill. | |
+| SK7 | In the bare composer, start a conversation whose first message uses `/fixture-check`; press Cancel, then send again and press Use Skill. | Cancel starts nothing and keeps the draft; Use Skill starts the conversation with the message. | |
+| SK8 | With `/fixture-check` (Claude's copy) in a draft, switch the conversation to Codex. | The pill reads "skill · fixture-check · unavailable" and Send is off with "fixture-check isn't available to Codex. Remove it or pick it again to send."; picking Codex's copy sends. | |
+| SK9 | Quit Lokkit, reopen, and send `/fixture-check` in a conversation. | The question shows again: nothing was saved. | |
+
+### 26.2 Objects and the preview
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| SK10 | Pick `@build` and the Build; click its pill's name, then Tab to it and press Enter; close with Escape and with Close. | "Build: <name>", "As of <time>.", the summary as plain text, the data note, Close focused; focus returns to the pill's button. | |
+| SK11 | Pick the plan, then change it (a Build ticks a task, or rename it), and Send without picking again. | The agent gets the snapshot as previewed, with its earlier time; picking again shows the new state. | |
+| SK12 | Pick a conversation, close it and remove it from the list, then Send. | "<name> isn't in this project any more. Remove it, or pick it again." Nothing is sent; the draft stays. | |
+
+### 26.3 The field, the lists and the actions
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| SK13 | With the Japanese input method (Kotoeri), compose text that includes `@` and `/`, and commit with Enter; then type an accented letter with ⌥E. | No list and no send while composing; the committed text appears once, where the caret was. | |
+| SK14 | Type, pick a skill, Backspace the pill, then use Edit → Undo, ⌘Z and ⇧⌘Z. | Each step undoes and redoes in order, the caret where it was; a run of typing undoes at once. | |
+| SK15 | Copy a draft with pills into TextEdit; paste rich text from Safari into the field; drop a Finder file on the field. | TextEdit gets "/name" and "@kind name" as plain text; the paste is plain text with no pill; the file becomes an attachment pill, not text. | |
+| SK16 | In a conversation, pick each `/` action in turn and cancel its dialog: Attach Files…, Show Plans and Notes, Defaults…, Build Setup Command…, MCP Servers…. Then open `/` in a worker's Chat tab in the WorkerModal. | Each opens what its menu item opens, with its own confirmations; only the `/` token leaves the draft; no message is sent. The worker's list offers Attach Files… only. | |
+| SK17 | Turn on VoiceOver and Reduce transparency; use `@` and `/` and a pill. | The field reads "Message to <agent>"; a pill reads as one unit, kind first; groups and the count ("<n> matches", "<n> skills and actions") are read; the list and preview are solid. | |
+| SK18 | At 900×600, 1200×800, 1280×800 and 1680×1050, in light and dark, write a long draft with several pills and open both lists. | Pills wrap with the text and keep a line's height; the list sits above the Composer, as wide as it, and scrolls past its height. | |

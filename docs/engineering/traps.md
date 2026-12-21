@@ -903,3 +903,33 @@
 - **What goes wrong:** Codex's turn gets one text item: the user's text and Lokkit's note naming each path. It doesn't see an image unless it opens the file, so "describe this screenshot" needs a tool call, unlike Claude.
 - **What to do:** expect it, and don't send Codex image bytes on Lokkit's own: native image input for Codex is out of M11a's scope. A folder or file reaches both agents the same way.
 - **Source:** `src/app/main/codex.ts`, `src/app/main/attachments.ts` (`sentText`, `attachmentNote`); `codex.test.ts` ("M11a T4: Codex gets attachments as the note's paths …").
+
+### The Composer's field isn't a textarea: the browser must not edit it
+
+- **What goes wrong:** since M11b the field is a contentEditable drawn by React from the draft. Any edit the browser makes on its own (typing, a spelling fix, a drag within the field, a paste, an IME's text) changes the DOM behind React's back, and the next render duplicates or drops text, or splits a pill.
+- **What to do:** keep every edit in `draft.ts`. The field cancels each `beforeinput` and applies it to the draft; an `input` event that still arrives draws the field again from the draft. An IME is the one exception: it composes untouched, its text joins the draft at `compositionend`, and the field is rebuilt (its `key` changes) and refocused. Paste and drop read `text/plain` only.
+- **Source:** `src/app/renderer/Chat.tsx` (the Composer's `input` handler, `epoch`), `src/app/renderer/draft.ts`; `chat.test.ts` ("M11b T6: the field's guards in source: …"), `test/ui/composer/held.js` (the CDP IME checks).
+
+### Focus can't go back to a pill's button until the preview has left the page
+
+- **What goes wrong:** closing the object preview and focusing its pill's button in the same handler leaves focus on the page's body: the modal `<dialog>` is still in the top layer when `focus()` runs, and its removal takes focus with it.
+- **What to do:** set the preview to closed, and focus the button in an effect that runs after the dialog has unmounted.
+- **Source:** `src/app/renderer/Chat.tsx` (the Composer's `opener` effect); `test/ui/composer/held.js` ("focus back on pill button").
+
+### An agent reads a skill's file after Lokkit checked it
+
+- **What goes wrong:** Lokkit checks a skill's file and its digest at send, and the question binds the user's yes to that content. The agent reads the file only when it follows the request, so a change in between isn't caught, and an agent may also ignore the request's order.
+- **What to do:** promise one ordered request, not its execution. Don't add a second read of the skill for the agent: the body would be stale against the file in the same way and the prompt larger. Live checks §26 SK5 and SK6.
+- **Source:** `src/app/main/sessions.ts` (`sendParts`, `#confirmSkills`), `src/app/main/skills.ts` (`skillDigest`, `promptText`); [ADR-0034](decisions/ADR-0034-skills-and-lokkit-objects-in-a-message.md) (Consequences).
+
+### A project skill asks again after a switch or a restart
+
+- **What goes wrong:** a yes to a project skill lives only in the session's memory. A switch to the other agent starts a fresh session ([ADR-0024](decisions/ADR-0024-lokkit-owns-each-conversations-log-and-an-agent-change-is-a-fresh-session.md)), and quitting Lokkit ends every session, so the same unchanged skill asks again.
+- **What to do:** expect it. Don't save grants: a saved yes would outlive the content the user saw, and the data folder would gain a record agents can read.
+- **Source:** `src/app/main/sessions.ts` (`Session.skillGrants`); `sessions.test.ts` ("M11b T4: a project skill asks the owner once per session, …").
+
+### An inline-block with hidden overflow sits on its bottom edge
+
+- **What goes wrong:** a pill's name is cut with `overflow: hidden` on an inline-block, and such a box's baseline is its bottom margin edge, so the name sat above or below the words around it, by the font's descent, depending on `vertical-align`.
+- **What to do:** make the pill itself the inline-block on the text's baseline, so the cut name aligns inside the pill's own caption line (`.inline-pill`, `.inline-pill-name`).
+- **Source:** `src/app/renderer/app.css` (M11b).

@@ -449,7 +449,19 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M11b — Lokkit objects and / commands
 
-- **State: planned, not started.** @plan, @thread and @build in the @ list; / for skills and Lokkit's actions.
+- **State: built on branch `m11b-composer` (made from `m11a-attachments`), not merged, unverified in the app.** 9 tasks of plan `m11b-composer` (2026-12-21), built in Claude Code with Pi's Build lease. `npm test` 784/784, typecheck and `lokkit docs check` clean. The Composer was checked in Chromium with fixtures of the real components and the app's CSS (`test/ui/composer/run.sh`, 68 checks, and screenshots at 1280×800 and 900×600 in light and dark); Electron, the native question, macOS input methods, the Edit menu, VoiceOver, Reduce transparency and the 1200 and 1680 px viewports were not.
+- **Built:**
+  - The Composer's field holds text and inline pills: a skill reads "skill · <name> · <source>", an object "<kind> · <name> · <status>", and an object's name opens its exact snapshot in a preview. A pill is one unit to delete, typed and pasted text is plain text, and undo is Lokkit's own. An IME composes untouched.
+  - `/` lists the agent's skills, every copy with its source and location (Lokkit's, the user's, the project's), then the actions here: Attach Files…, Show Plans and Notes, Defaults…, Build Setup Command… and MCP Servers… (a worker's Chat tab: Attach Files… only). An action opens what its menu item opens; nothing goes to the agent.
+  - `@` lists Files and Folders as in M11a, then Plans, Conversations and Builds; `@plan`, `@thread` and `@build` narrow the list.
+  - The server finds each skill again at send. A project skill asks the owner once per session, again if its file changes, and nothing is sent on a cancel or a change. Each agent gets one prompt with every pick in place and Lokkit's items after it as data; the row, the log and the handoff keep the readable text ([ADR-0034][adr34]).
+  - A send clears the draft only once the server took it, and only what it took.
+- **Live check:** §26 of the [live-session checklist][live], SK1–SK18. It runs after all the milestones.
+- **Still open:**
+  - How each agent follows an exact-file skill request and the order of picks is unverified (SK1, SK2, SK5, SK6).
+  - An agent reads a skill's file after Lokkit checked it; a change in that gap isn't caught ([traps](engineering/traps.md)).
+  - A project skill asks again after a switch or a restart: grants are never saved.
+  - WorkRow's Reply box stays text only, as in M11a.
 
 #### M11c — Agent commands and saved prompts
 
@@ -589,5 +601,6 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 [adr31]: engineering/decisions/ADR-0031-conversations-and-the-checkout-claim.md
 [adr32]: engineering/decisions/ADR-0032-a-conversation-offers-to-commit-its-own-edits.md
 [adr33]: engineering/decisions/ADR-0033-messages-carry-attachments-as-paths.md
+[adr34]: engineering/decisions/ADR-0034-skills-and-lokkit-objects-in-a-message.md
 [live]: checklists/live-sessions.md
 [m0]: ../spike/m0/CHECKLIST.md
