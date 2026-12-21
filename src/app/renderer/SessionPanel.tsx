@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type Re
 import type { AgentStatus, BuildView, ChatEvent, ChatRow, Cli, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
 import { chatFrom } from "./chat.ts";
 import type { ProposalAction } from "../main/proposals.ts";
-import { Composer, Transcript, type ComposerAttachments, type TranscriptWork } from "./Chat.tsx";
+import { Composer, Transcript, type ComposerAttachments, type Thumbs, type TranscriptWork } from "./Chat.tsx";
 import type { OfferProps } from "./Offer.tsx";
 import { CHECKOUT_LABELS, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
 
@@ -458,7 +458,7 @@ export function SessionPanel({
 			{session.status === "error" && session.signedOut && <SignIn cli={session.cli} login={login} onSignIn={onSignIn} onCheckSignIn={onCheckSignIn} />}
 			{session.status !== "error" && (
 				<>
-					<Transcript rows={rows} hidden={hidden} mode={session.mode} status={chatStatus} questionErrors={questionErrors}
+					<Transcript rows={rows} hidden={hidden} mode={session.mode} status={chatStatus} questionErrors={questionErrors} {...(attachments?.thumbs ? { thumbs: attachments.thumbs } : {})}
 						onAnswer={(questionId, answers) => id && onAnswer(id, questionId, answers)}
 						cards={!build && onProposal && onDismissProposal ? {
 							cli: session.cli, lists: { ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) },
@@ -519,13 +519,15 @@ interface PastProps {
 	onTogglePlans?(): void;
 	/** M10c: the project's commit offers: an ended conversation's offer is still committed from its card. */
 	offers?: OfferProps;
+	/** M11a: a sent image's thumbnail and preview. */
+	thumbs?: Thumbs;
 }
 
 /**
  * M10b: the centre for an ended conversation (workers open in the WorkerModal): its header, its saved transcript read-only with its workers' live rows,
  * and a bar at the end: "This conversation has ended." with Resume.
  */
-export function PastThreadPanel({ thread, label: name, busy, error, onResume, log, work, plansShown, onTogglePlans, offers }: PastProps) {
+export function PastThreadPanel({ thread, label: name, busy, error, onResume, log, work, plansShown, onTogglePlans, offers, thumbs }: PastProps) {
 	const chat = useMemo(() => (log ? chatFrom(log as ChatEvent[]) : undefined), [log]);
 	return (
 		<main className="panel" data-mode="home" aria-label={name}>
@@ -537,7 +539,7 @@ export function PastThreadPanel({ thread, label: name, busy, error, onResume, lo
 				</span>
 			</div>
 			{chat ? (
-				<Transcript rows={chat.rows} hidden={chat.hidden} mode="home" status="ended" onAnswer={() => {}} {...(work ? { work } : {})} {...(offers ? { offers } : {})} />
+				<Transcript rows={chat.rows} hidden={chat.hidden} mode="home" status="ended" onAnswer={() => {}} {...(work ? { work } : {})} {...(offers ? { offers } : {})} {...(thumbs ? { thumbs } : {})} />
 			) : (
 				<p className="muted past-message">{log === null ? "Lokkit has no saved record of this conversation." : "Loading the conversation…"}</p>
 			)}

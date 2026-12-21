@@ -30,7 +30,7 @@ export function endsStopped(rows: readonly ChatRow[]): boolean {
 export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 	switch (event.type) {
 		case "user":
-			return append(state, { kind: "user", id: event.id, text: event.text });
+			return append(state, { kind: "user", id: event.id, text: event.text, ...(event.attachments?.length ? { attachments: event.attachments } : {}) });
 		case "delta":
 		case "text": {
 			const at = find(state.rows, "agent", event.id);

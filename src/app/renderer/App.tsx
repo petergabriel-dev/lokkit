@@ -1249,7 +1249,7 @@ export function App() {
 					approving={approving} approveError={approveError?.text} buildCap={state.buildCap}
 					agent={plan?.buildRequest?.cli ?? record?.cli} models={state.models} connected={connected} />
 			) : tab === "notes" ? <PlannerNotes notes={state.notes} thread={thread} />
-				: running ? panelFor(session, true) : <SavedLog events={logs[thread]} ended="This planner has ended." />;
+				: running ? panelFor(session, true) : <SavedLog events={logs[thread]} ended="This planner has ended." thumbs={window.lokkit.thumb} />;
 			return {
 				key: item?.key ?? `planner-thread:${thread}`, kind: "planner", panel,
 				state: item ? workStateWords(item) : session ? "Ended" : "Closed",
@@ -1274,7 +1274,7 @@ export function App() {
 			<BuildReview key={build.id} build={build} title={title} review={r?.review} loading={r?.loading ?? true} error={r?.error} notice={r?.notice} busy={r?.busy}
 				onRefresh={() => void loadReview(build.id)} onMerge={(head) => void mergeBuild(build.id, head)} onRequestChanges={(note) => void requestChanges(build, note)}
 				waiting={checkoutWait(state.checkout, { build: build.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} offers={offerProps} />
-		) : running ? panelFor(session, true) : <SavedLog events={logs[build.thread]} ended={buildEndedLine(build.status)} />;
+		) : running ? panelFor(session, true) : <SavedLog events={logs[build.thread]} ended={buildEndedLine(build.status)} thumbs={window.lokkit.thumb} />;
 		const resumingNowBusy = resuming[build.thread]?.busy === true;
 		return {
 			key, kind: "build", panel, title,
@@ -1312,7 +1312,7 @@ export function App() {
 				{/* M10b: the centre shows conversations only, live or ended; a worker's panel is the WorkerModal's Chat tab. */}
 				{past && (
 					<PastThreadPanel key={past.id} thread={past} label={conversationName(past)} busy={resuming[past.id]?.busy ?? false}
-						log={pastLog} {...(homeWork ? { work: homeWork } : {})} offers={offerProps}
+						log={pastLog} {...(homeWork ? { work: homeWork } : {})} offers={offerProps} thumbs={window.lokkit.thumb}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
 						error={resuming[past.id]?.error} onResume={(id) => void resumeThread(id)} />
 				)}

@@ -4,9 +4,9 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { AgentStatus, ChatQuestion, ChatRow, Cli, Mode } from "../main/policy.ts";
+import type { AgentStatus, Attachment, ChatQuestion, ChatRow, Cli, Mode } from "../main/policy.ts";
 import type { ModelLists, ProposalAction } from "../main/proposals.ts";
-import { droppedItems, type DraftAttachment, type DroppedItem } from "./attach.ts";
+import { baseName, droppedItems, type DraftAttachment, type DroppedItem } from "./attach.ts";
 import { endsStopped } from "./chat.ts";
 import { OfferSlot, offerAnnouncement, type OfferProps } from "./Offer.tsx";
 import { ProposalCard } from "./Proposal.tsx";
@@ -36,6 +36,8 @@ const ANNOUNCE_STOPPED = "Agent stopped";
 
 export interface TranscriptProps {
 	rows: readonly ChatRow[];
+	/** M11a: an attached image's thumbnail and preview, from the Electron process; without it no image is drawn. */
+	thumbs?: Thumbs;
 	/** How many older rows the reducer dropped (chat.ts MAX_ROWS). */
 	hidden?: number;
 	mode: Mode;
@@ -79,7 +81,7 @@ export interface ProposalProps {
 	onDismiss(cardId: string): void;
 }
 
-export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionErrors = {}, cards, work, offers }: TranscriptProps) {
+export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionErrors = {}, cards, work, offers, thumbs }: TranscriptProps) {
 	const scroller = useRef<HTMLDivElement>(null);
 	const atBottom = useRef(true);
 	const [announcement, setAnnouncement] = useState("");
@@ -191,7 +193,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 					// draws no box (display: contents); the marker finds the row by it.
 					<div key={`work:${entry.item.key}`} className="chat-work" data-work={entry.item.key}>{drawn.get(entry.item.key)}</div>
 				) : (
-					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} onAnswer={onAnswer} error={entry.row.kind === "question" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} offers={offers} />
+					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} onAnswer={onAnswer} error={entry.row.kind === "question" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} offers={offers} thumbs={thumbs} />
 				))}
 				{status === "working" && <p className="chat-row chat-muted">working…</p>}
 				{marker !== undefined && <button type="button" className="work-marker" onClick={toMarked}>needs you ↓</button>}
@@ -203,10 +205,12 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 	);
 }
 
-function Row({ row, onAnswer, error, status, cards, offers }: { row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps }) {
+function Row({ row, onAnswer, error, status, cards, offers, thumbs }: { row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps; thumbs?: Thumbs }) {
 	switch (row.kind) {
 		case "user":
-			return <div className="chat-row chat-user">{row.text}</div>;
+			return row.attachments?.length
+				? <SentMessage text={row.text} attachments={row.attachments} {...(thumbs ? { thumbs } : {})} />
+				: <div className="chat-row chat-user">{row.text}</div>;
 		case "agent":
 			return (
 				<div className="chat-row chat-agent">
@@ -292,16 +296,76 @@ export type Thumbs = (path: string, size: "pill" | "preview") => Promise<string 
  * `thumbs`, nothing is drawn and the words stand alone.
  */
 export function Thumb({ path, size, alt, thumbs }: { path: string; size: "pill" | "preview"; alt: string; thumbs: Thumbs }) {
-	const [src, setSrc] = useState<string | null>(null);
+	const src = useThumb(thumbs, path, size);
+	return src ? <ThumbImage src={src} size={size} alt={alt} /> : null;
+}
+
+/** What `thumbs` answered for `path`: undefined until then, null for none (gone, or not an image), else an image data: URL. */
+function useThumb(thumbs: Thumbs | undefined, path: string, size: "pill" | "preview"): string | null | undefined {
+	const [src, setSrc] = useState<string | null | undefined>(undefined);
 	useEffect(() => {
+		if (!thumbs) return;
 		let live = true;
-		setSrc(null);
-		thumbs(path, size).then((url) => live && setSrc(url), () => {});
+		setSrc(undefined);
+		thumbs(path, size).then((url) => live && setSrc(url?.startsWith("data:image/") ? url : null), () => live && setSrc(null));
 		return () => {
 			live = false;
 		};
 	}, [path, size, thumbs]);
-	return src?.startsWith("data:image/") ? <img className={`attachment-thumb attachment-thumb-${size}`} src={src} alt={alt} /> : null;
+	return src;
+}
+
+/** The one `img` in the renderer: drawn only for an image data: URL that `thumbs` answered. */
+function ThumbImage({ src, size, alt }: { src: string; size: "pill" | "preview"; alt: string }) {
+	return src.startsWith("data:image/") ? <img className={`attachment-thumb attachment-thumb-${size}`} src={src} alt={alt} /> : null;
+}
+
+/**
+ * M11a: a sent message's row (Chat.md "Transcript: a sent message's pills and the image preview"):
+ * its text, if any, then its pills, read-only. An image pill is a button that shows the preview under
+ * the row; one that was gone at send, or whose file is gone now, reads "missing" and is text.
+ */
+export function SentMessage({ text, attachments, thumbs, open: initial }: { text: string; attachments: readonly Attachment[]; thumbs?: Thumbs; open?: string }) {
+	const [open, setOpen] = useState<string | undefined>(initial);
+	const shown = attachments.find((a) => a.path === open && a.kind === "image" && !a.missing);
+	return (
+		<div className="chat-row chat-user">
+			{text && <div className="chat-user-text">{text}</div>}
+			<ul className="attachment-pills" aria-label="Attachments">
+				{attachments.map((item) => (
+					<SentPill key={item.path} item={item} {...(thumbs ? { thumbs } : {})} open={item.path === open}
+						onToggle={() => setOpen((now) => (now === item.path ? undefined : item.path))} />
+				))}
+			</ul>
+			{shown && thumbs && (
+				<div className="attachment-preview">
+					<Thumb path={shown.path} size="preview" alt={baseName(shown.path)} thumbs={thumbs} />
+				</div>
+			)}
+		</div>
+	);
+}
+
+function SentPill({ item, thumbs, open, onToggle }: { item: Attachment; thumbs?: Thumbs; open: boolean; onToggle(): void }) {
+	const button = item.kind === "image" && !item.missing && thumbs !== undefined;
+	const src = useThumb(button ? thumbs : undefined, item.path, "pill");
+	const missing = item.missing === true || (button && src === null);
+	const words = (
+		<span className="attachment-words">
+			<span className="attachment-kind">{item.kind}</span>{" · "}<span className="attachment-name">{baseName(item.path)}</span>
+			{missing && <>{" · "}<span>missing</span></>}
+		</span>
+	);
+	if (missing) return <li className="attachment-pill attachment-missing" title={item.path}>{words}</li>;
+	if (!button) return <li className="attachment-pill" title={item.path}>{words}</li>;
+	return (
+		<li className="attachment-item">
+			<button type="button" className="attachment-pill attachment-open" title={item.path} aria-expanded={open} onClick={onToggle}>
+				{src && <ThumbImage src={src} size="pill" alt="" />}
+				{words}
+			</button>
+		</li>
+	);
 }
 
 /**

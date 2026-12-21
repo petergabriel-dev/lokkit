@@ -1209,3 +1209,15 @@ test("M11a T7: pills are inset and never a fill; nothing moves; Remove and the d
 	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
 	assert.doesNotMatch(reduced, /attachment/);
 });
+
+test("M11a T8: a sent image pill hovers as a tool line; the preview is at most --size-preview; no motion", () => {
+	assert.match(rule(".attachment-open:hover,\n.attachment-open:active"), /background: var\(--glass-fill\);/);
+	assert.match(rule(".attachment-open:focus-visible"), /outline: 2px solid var\(--focus\);/);
+	assert.match(rule(".attachment-thumb-preview"), /max-width: min\(100%, var\(--size-preview\)\);\s*max-height: var\(--size-preview\);/);
+	assert.match(rule(".attachment-missing,\n.attachment-missing .attachment-name"), /color: var\(--ink-muted\);/);
+	for (const selector of [".attachment-open", ".attachment-preview", ".chat-user .attachment-pills"]) assert.doesNotMatch(rule(selector), /transition|animation/, selector);
+	// Every saved and live transcript gets the thumbnails from the Electron process.
+	assert.equal((app.match(/<SavedLog [^>]*thumbs=\{window\.lokkit\.thumb\} \/>/g) ?? []).length, 2);
+	assert.ok(app.includes("offers={offerProps} thumbs={window.lokkit.thumb}"));
+	assert.ok(panel.includes("{...(attachments?.thumbs ? { thumbs: attachments.thumbs } : {})}"));
+});

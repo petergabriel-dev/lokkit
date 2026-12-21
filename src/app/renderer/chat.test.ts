@@ -6,7 +6,7 @@ import { render } from "./render.ts";
 import type { ChatEvent } from "../main/policy.ts";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, MAX_ROWS, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
 
-const { AgentText, AttachmentPills, Composer, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, questionAnswers, Transcript } = await import("./Chat.tsx");
+const { AgentText, AttachmentPills, Composer, SentMessage, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, questionAnswers, Transcript } = await import("./Chat.tsx");
 const noop = () => {};
 
 test("the reducer appends deltas to their agent row, replaces it with the whole text, and updates tools by id", () => {
@@ -790,4 +790,55 @@ test("M11a T7: AttachmentPills draws a thumbnail only through thumbs, and read-o
 	assert.doesNotMatch(html, /Remove|<img/);
 	// Static rendering runs no effect, so even with thumbs nothing is drawn until the Electron process answers.
 	assert.doesNotMatch(render(AttachmentPills, { items: PILLS, thumbs: async () => "data:image/png;base64,AAAA" }), /<img/);
+});
+
+// ── M11a T8: a sent message's pills and the image preview ──
+
+const SENT = [
+	{ kind: "folder" as const, path: "/Users/me/app/src" },
+	{ kind: "file" as const, path: "/Users/me/app/notes.md" },
+	{ kind: "image" as const, path: "/Users/me/Shot.png" },
+	{ kind: "file" as const, path: "/Users/me/gone.txt", missing: true as const },
+];
+const thumbs = async () => "data:image/png;base64,AAAA";
+
+test("M11a T8: applyChatEvent keeps a user event's attachments, and a reopened log draws the same row", () => {
+	const event = { type: "user" as const, id: "u1", text: "see", attachments: SENT };
+	const live = applyChatEvent(EMPTY_CHAT, event);
+	assert.deepEqual(live.rows, [{ kind: "user", id: "u1", text: "see", attachments: SENT }]);
+	assert.deepEqual(chatFrom([event]).rows, live.rows, "the log replays to the same row");
+	assert.deepEqual(applyChatEvent(EMPTY_CHAT, { type: "user", id: "u2", text: "hi" }).rows, [{ kind: "user", id: "u2", text: "hi" }], "none: no field");
+	const html = render(Transcript, { rows: live.rows, mode: "home", status: "ended", onAnswer: noop, thumbs });
+	assert.match(html, /<div class="chat-row chat-user"><div class="chat-user-text">see<\/div><ul class="attachment-pills" aria-label="Attachments">/);
+	// A row with nothing attached is exactly as before.
+	assert.match(render(Transcript, { rows: [{ kind: "user", id: "u2", text: "hi" }], mode: "home", status: "ended", onAnswer: noop }), /<div class="chat-row chat-user">hi<\/div>/);
+});
+
+test("M11a T8: the variants: file and folder are text, image a button, missing words only, no text shows the pills alone", () => {
+	const html = render(SentMessage, { text: "", attachments: SENT, thumbs });
+	assert.match(html, /^<div class="chat-row chat-user"><ul class="attachment-pills"/, "no text: no text line");
+	assert.match(html, /<li class="attachment-pill" title="\/Users\/me\/app\/src"><span class="attachment-words"><span class="attachment-kind">folder<\/span> · <span class="attachment-name">src<\/span><\/span><\/li>/);
+	assert.match(html, /<li class="attachment-pill" title="\/Users\/me\/app\/notes\.md">/);
+	assert.match(html, /<li class="attachment-item"><button type="button" class="attachment-pill attachment-open" title="\/Users\/me\/Shot\.png" aria-expanded="false"><span class="attachment-words"><span class="attachment-kind">image<\/span> · <span class="attachment-name">Shot\.png<\/span><\/span><\/button><\/li>/, "loading: the words until the thumbnail arrives");
+	assert.match(html, /<li class="attachment-pill attachment-missing" title="\/Users\/me\/gone\.txt"><span class="attachment-words"><span class="attachment-kind">file<\/span> · <span class="attachment-name">gone\.txt<\/span> · <span>missing<\/span><\/span><\/li>/);
+	assert.doesNotMatch(html, /Remove|attachment-preview/);
+	// Expanded: the preview under the row, its alt the file name once drawn.
+	const open = render(SentMessage, { text: "x", attachments: SENT, thumbs, open: "/Users/me/Shot.png" });
+	assert.match(open, /aria-expanded="true"/);
+	assert.match(open, /<\/ul><div class="attachment-preview"><\/div><\/div>$/, "the preview waits for the Electron process");
+	// A missing image never opens.
+	assert.doesNotMatch(render(SentMessage, { text: "", attachments: [{ kind: "image", path: "/a.png", missing: true }], thumbs, open: "/a.png" }), /attachment-preview|<button/);
+});
+
+test("M11a T8: no thumbs, no image and no button; Chat.tsx draws exactly one img, only from a data: image URL", () => {
+	const html = render(SentMessage, { text: "x", attachments: SENT, open: "/Users/me/Shot.png" });
+	assert.doesNotMatch(html, /<img|<button|attachment-preview/);
+	assert.match(html, /<li class="attachment-pill" title="\/Users\/me\/Shot\.png"><span class="attachment-words"><span class="attachment-kind">image<\/span>/);
+	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
+	assert.equal((source.match(/<img\b/g) ?? []).length, 1);
+	assert.ok(source.includes('return src.startsWith("data:image/") ? <img className={`attachment-thumb attachment-thumb-${size}`} src={src} alt={alt} /> : null;'));
+	// No other renderer file draws an image.
+	for (const file of ["./App.tsx", "./SessionPanel.tsx", "./WorkerModal.tsx", "./Work.tsx", "./Proposal.tsx", "./Offer.tsx"]) {
+		assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /<img\b/, file);
+	}
 });

@@ -1919,6 +1919,60 @@ body {
 	color: var(--ink-muted);
 }
 
+/* A sent message's pills sit under its text, inside its rule; the row's pre-wrap stays with the text. */
+.chat-user .attachment-pills {
+	margin: 0;
+	white-space: normal;
+}
+
+/* No Remove at the end, so the pill is even on both sides. */
+.chat-user .attachment-pill {
+	padding: 0 var(--space-2);
+}
+
+.chat-user-text + .attachment-pills {
+	margin-top: var(--space-1);
+}
+
+.attachment-item {
+	display: contents;
+}
+
+/* An image pill opens its preview: hover and active as a tool line. */
+.attachment-open {
+	background: transparent;
+	cursor: default;
+}
+
+.attachment-open:hover,
+.attachment-open:active {
+	background: var(--glass-fill);
+}
+
+.attachment-open:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+/* Gone at send, or gone now: the words only, quiet. */
+.attachment-missing,
+.attachment-missing .attachment-name {
+	color: var(--ink-muted);
+}
+
+/* At most --size-preview on its long side, left-aligned under the row. */
+.attachment-preview {
+	margin-top: var(--space-2);
+}
+
+.attachment-thumb-preview {
+	display: block;
+	width: auto;
+	height: auto;
+	max-width: min(100%, var(--size-preview));
+	max-height: var(--size-preview);
+}
+
 /* A drag with files over the column: a 2 px rule round the Composer, never a second fill. */
 .chat-composer-dragging {
 	outline: 2px solid var(--control-stroke);
