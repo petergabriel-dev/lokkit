@@ -767,6 +767,16 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		"\treturn server.request(method, { owner: state.id, project: state.project?.path, payload })",
 	].join("\n")));
 	assert.ok(main.includes("for (const method of WINDOW_METHODS) {"));
+	// M11a: main answers the picker and the thumbnail itself, each only for its own page's sender.
+	for (const own of ["attachment:pick", "attachment:thumb"]) {
+		const at = main.indexOf(`ipcMain.handle("${own}"`);
+		assert.ok(at > 0 && main.split(`"${own}"`).length === 2, `${own} is handled once`);
+		assert.match(main.slice(at, main.indexOf("\n\t}));", at)), /senderWindow\(event\)/, own);
+	}
+	const thumb = main.slice(main.indexOf('ipcMain.handle("attachment:thumb"'), main.indexOf("\n\t}));", main.indexOf('ipcMain.handle("attachment:thumb"')));
+	assert.ok(thumb.indexOf("parseThumb(payload)") < thumb.indexOf("imageInfo(header)") && thumb.indexOf("if (!imageInfo(header)) return null;") < thumb.indexOf("createThumbnailFromPath("), "checked, then sniffed, then drawn");
+	assert.match(main, /dialog\.showOpenDialog\(state\.win, \{ title: "Attach Files"[^\n]*\}\);\n[^\n]*\n\t\treturn choice\.filePaths\.filter\(isAttachmentPath\)\.slice\(0, ATTACHMENT_LIMITS\.count\);/);
+	assert.ok(main.includes('{ label: "Attach Files…", accelerator: "Shift+CmdOrCtrl+A", click: toFocused({ type: "attach" }) }'));
 	// The confirmation is a native dialog in main, and only its confirm button counts.
 	assert.match(main, /const \{ response \} = await dialog\.showMessageBox\(state\.win, confirmOptions\(confirmation\)\);\n\treturn response === CONFIRM_BUTTON && !state\.win\.isDestroyed\(\);/);
 	assert.ok(main.includes('peer.handle("confirm", (params) => {') && main.includes("return confirm(owner, confirmation);"));

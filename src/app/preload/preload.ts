@@ -2,7 +2,7 @@
 // Main checks every payload, so nothing here is trusted. Built as CommonJS (.cjs) because a sandboxed
 // preload can't be an ES module, and it imports only types from policy.ts (node: modules aren't
 // available here).
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import type {
 	ApproveResult, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	FileSearchResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, ThreadResult, WhatNowResult,
@@ -22,10 +22,11 @@ const api = {
 	openProject: (): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open"),
 	/** This window's project, or null. */
 	getProject: (): Promise<ProjectInfo | null> => ipcRenderer.invoke("project:get"),
-	/** M10a: starts a conversation with its first message, on a model and effort if given. */
-	startSession: (cli: Cli, message: string, from?: { model?: string; effort?: string }): Promise<SessionResult> =>
-		ipcRenderer.invoke("session:start", from?.model === undefined ? { cli, message } : {
-			cli, message, model: from.model, ...(from.effort !== undefined ? { effort: from.effort } : {}),
+	/** M10a: starts a conversation with its first message, on a model and effort if given. M11a: with the paths attached to it. */
+	startSession: (cli: Cli, message: string, from?: { model?: string; effort?: string }, attachments?: readonly string[]): Promise<SessionResult> =>
+		ipcRenderer.invoke("session:start", {
+			cli, message, ...(from?.model !== undefined ? { model: from.model, ...(from.effort !== undefined ? { effort: from.effort } : {}) } : {}),
+			...(attachments?.length ? { attachments: [...attachments] } : {}),
 		}),
 	/** Opens the Switch… button's native menu for a session's agent and mode (M8b); a choice comes back as a menu command. */
 	showSwitchMenu: (cli: "claude" | "codex", mode: "plan" | "home"): void => ipcRenderer.send("menu:switch", { cli, mode }),
@@ -37,7 +38,20 @@ const api = {
 	setModel: (id: string, model: string, effort?: string): Promise<SessionResult> =>
 		ipcRenderer.invoke("session:set-model", effort === undefined ? { id, model } : { id, model, effort }),
 	/** The user's message: at most 64 KiB, not only white space. False when main refused it or the session isn't running. */
-	send: (id: string, text: string): Promise<boolean> => ipcRenderer.invoke("session:send", { id, text }),
+	send: (id: string, text: string, attachments?: readonly string[]): Promise<boolean> =>
+		ipcRenderer.invoke("session:send", attachments?.length ? { id, text, attachments: [...attachments] } : { id, text }),
+	/** M11a: a dropped or pasted file's path on this Mac, or "" when it has none (a browser image, say). */
+	pathFor: (file: File): string => {
+		try {
+			return webUtils.getPathForFile(file);
+		} catch {
+			return "";
+		}
+	},
+	/** M11a: files and folders picked in the native dialog; empty when canceled. */
+	pickAttachments: (): Promise<string[]> => ipcRenderer.invoke("attachment:pick"),
+	/** M11a: an attached image's thumbnail as a data: URL, 56 px for a pill or 640 px for its preview; null when it isn't an image or is gone. */
+	thumb: (path: string, size: "pill" | "preview"): Promise<string | null> => ipcRenderer.invoke("attachment:thumb", { path, size }),
 	/** Stops the agent's current turn. */
 	stop: (id: string): void => ipcRenderer.send("session:stop", { id }),
 	/** Answers the agent's question `questionId`, keyed by question text. False when it was refused. */

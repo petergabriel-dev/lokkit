@@ -3,13 +3,14 @@
 // so Lokkit opens no TCP or UDP listener (invariant 7). Every window's renderer is sandboxed, can't
 // navigate or open windows, and gets no permissions. Every IPC message is checked: it must come from
 // the app's own page, carry a valid payload, and touch only its own window's sessions (invariant 10).
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { spawn } from "node:child_process";
+import { open } from "node:fs/promises";
 import inspector from "node:inspector";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-	checkProject, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseSwitchMenu, refused, REFUSED, switchMenuItems, WINDOW_METHODS, windowOptions, withoutTelemetry,
+	ATTACHMENT_LIMITS, checkProject, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseSwitchMenu, parseThumb, refused, REFUSED, switchMenuItems, WINDOW_METHODS, windowOptions, withoutTelemetry,
 	type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type WindowMethod,
 } from "./policy.ts";
 import { Notifier } from "./notify.ts";
@@ -243,6 +244,8 @@ function setAppMenu(): void {
 			submenu: [
 				{ label: "Open Project…", accelerator: "CmdOrCtrl+O", click: toFocused({ type: "open-project" }) },
 				{ label: "New Session", accelerator: "CmdOrCtrl+T", click: toFocused({ type: "new-conversation" }) },
+				// M11a: the active Composer opens the native dialog (attachment:pick), so a drop has a keyboard path.
+				{ label: "Attach Files…", accelerator: "Shift+CmdOrCtrl+A", click: toFocused({ type: "attach" }) },
 				{ type: "separator" },
 				{ label: "Build Setup Command…", click: toFocused({ type: "setup-command" }) },
 				{ label: "MCP Servers…", click: toFocused({ type: "mcp-servers" }) },
@@ -355,6 +358,35 @@ function registerIpc(): void {
 	}));
 
 	ipcMain.handle("project:get", (event) => guard<ProjectInfo | null>(() => null, () => senderWindow(event)?.project ?? null));
+
+	// M11a (ADR-0033): files and folders to attach, picked in a native dialog. The paths go back to the
+	// window, which sends them with its message; the server reads them then. Answered here, never forwarded.
+	ipcMain.handle("attachment:pick", (event) => guard<string[]>(() => [], async () => {
+		const state = senderWindow(event);
+		if (!state) return [];
+		const choice = await dialog.showOpenDialog(state.win, { title: "Attach Files", buttonLabel: "Attach", properties: ["openFile", "openDirectory", "multiSelections"] });
+		if (choice.canceled || state.win.isDestroyed()) return [];
+		return choice.filePaths.filter(isAttachmentPath).slice(0, ATTACHMENT_LIMITS.count);
+	}));
+
+	// M11a: an attached image's thumbnail, as a data: URL the CSP already allows, or null. Only for a
+	// file whose own bytes are an image: never a file's icon or preview, and never the full image.
+	ipcMain.handle("attachment:thumb", (event, payload: unknown) => guard<string | null>(() => null, async () => {
+		const request = parseThumb(payload);
+		if (!senderWindow(event) || !request) return null;
+		const file = await open(request.path, "r");
+		let header: Buffer;
+		try {
+			header = Buffer.alloc(64);
+			header = header.subarray(0, (await file.read(header, 0, header.length, 0)).bytesRead);
+		} finally {
+			await file.close();
+		}
+		if (!imageInfo(header)) return null;
+		const side = request.size === "pill" ? 56 : 640;
+		const thumb = await nativeImage.createThumbnailFromPath(request.path, { width: side, height: side });
+		return thumb.isEmpty() ? null : thumb.toDataURL();
+	}));
 
 	// Every other window request goes to the server, which checks its payload with policy.ts's parser
 	// and acts for this window's id and project only. The sender is checked here first (invariant 10).

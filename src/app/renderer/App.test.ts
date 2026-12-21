@@ -629,9 +629,10 @@ test("M10a T12: the first message sends one start with the picked agent, model a
 	assert.doesNotMatch(startFn, /setSessions|status: "starting"/);
 	assert.ok(startFn.includes("setStart({ error: result.error, ...(result.signedOut ? { signIn: cli } : {}) });\n\t\t\tsetSaid(result.error);"));
 	assert.doesNotMatch(startFn, /setDefaults/, "a pick changes only this start");
-	// The preload request carries the message and no mode.
+	// The preload request carries the message and no mode; M11a: and the attached paths, only when there are some.
 	const preload = read("../preload/preload.ts");
-	assert.ok(preload.includes('ipcRenderer.invoke("session:start", from?.model === undefined ? { cli, message } : {\n\t\t\tcli, message, model: from.model, ...(from.effort !== undefined ? { effort: from.effort } : {}),'));
+	assert.ok(preload.includes('ipcRenderer.invoke("session:start", {\n\t\t\tcli, message, ...(from?.model !== undefined ? { model: from.model, ...(from.effort !== undefined ? { effort: from.effort } : {}) } : {}),\n\t\t\t...(attachments?.length ? { attachments: [...attachments] } : {}),'));
+	assert.doesNotMatch(preload.slice(preload.indexOf("startSession:"), preload.indexOf("\t\t}),", preload.indexOf("startSession:"))), /\bmode\b/);
 });
 
 test("M10a T12: a signed-out start keeps the message and sends it once after sign-in", () => {
