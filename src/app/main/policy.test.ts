@@ -14,7 +14,7 @@ import {
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
-	EMPTY_PROJECT_STATE, REFUSED, refused, WINDOW_METHODS,
+	EMPTY_PROJECT_STATE, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
 	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
@@ -1113,9 +1113,9 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 
 test("M8a: refused(method) is each window request's refusal from before the server process, for every method main forwards", () => {
 	// M10a: no mode switch (T6), and checkout:cancel-wait (T10). M10b: thread:log (T3). M10c: offer:commit and offer:decline (T6).
-	// M11a: attachment:save-image and files:search (T2).
-	assert.equal(WINDOW_METHODS.length, 39);
-	assert.equal(new Set(WINDOW_METHODS).size, 39);
+	// M11a: attachment:save-image and files:search (T2). M11b: skills:list (T2).
+	assert.equal(WINDOW_METHODS.length, 40);
+	assert.equal(new Set(WINDOW_METHODS).size, 40);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1340,8 +1340,8 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	}
 	assert.deepEqual(Object.keys(ALLOWED).sort(), ["build", "home", "plan"]);
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
-	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 39);
+	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list, a read; still no mode switch.
+	assert.equal(WINDOW_METHODS.length, 40);
 });
 
 test("M10a T10: checkout:cancel-wait takes exactly { build } with a Build id, or { docs: true }; its refusal is false", () => {
@@ -1615,4 +1615,15 @@ test("M11a T2: pasted images are saved under ~/Library/Caches/Lokkit/attachments
 	const source = readFileSync(join(REPO, "src/app/main/policy.ts"), "utf8");
 	const imports = [...source.matchAll(/^import (?!type )[^;]*? from "([^"]+)";$/gm)].map((m) => m[1]);
 	assert.deepEqual(imports.sort(), ["node:fs", "node:fs/promises", "node:os", "node:path"]);
+});
+
+test("M11b T2: skills:list takes exactly { cli } or { id }, never a path; its refusal is the usual one", () => {
+	assert.ok(WINDOW_METHODS.includes("skills:list"));
+	assert.deepEqual(refused("skills:list"), { ok: false, error: REFUSED });
+	assert.deepEqual(parseSkillList({ cli: "claude" }), { cli: "claude" });
+	assert.deepEqual(parseSkillList({ cli: "codex" }), { cli: "codex" });
+	assert.deepEqual(parseSkillList({ id: UUID }), { id: UUID });
+	for (const bad of [{ cli: "pi" }, { id: "x" }, { cli: "claude", id: UUID }, { cli: "claude", folder: "/" }, { path: "/Users/u/.claude/skills" }, {}, null, "claude", [UUID]]) {
+		assert.equal(parseSkillList(bad), null, JSON.stringify(bad));
+	}
 });

@@ -884,10 +884,10 @@ export class Sessions {
 		return sent;
 	}
 
-	/** M11a: where a session open in this window runs, for the @ list: its Build if it has one, in its project. */
-	folder(owner: number, id: string): { project: string; build?: string } | undefined {
+	/** M11a: where a session open in this window runs, for the @ list: its Build if it has one, in its project. M11b: and its agent, for the / list. */
+	folder(owner: number, id: string): { project: string; cli: Cli; build?: string } | undefined {
 		const session = this.#own(owner, id);
-		return session && { project: session.project, ...(session.build ? { build: session.build.id } : {}) };
+		return session && { project: session.project, cli: session.cli, ...(session.build ? { build: session.build.id } : {}) };
 	}
 
 	/** The user's own message to a running session: names a new conversation, counts the turn and clears a Build's "needs you". */

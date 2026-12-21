@@ -5,7 +5,7 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import type {
 	ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
-	FileSearchResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, ThreadResult, WhatNowResult,
+	FileSearchResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, ThreadResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { Defaults } from "../main/store.ts";
 
@@ -136,6 +136,8 @@ const api = {
 	saveImage: (bytes: Uint8Array): Promise<SaveImageResult> => ipcRenderer.invoke("attachment:save-image", { bytes }),
 	/** M11a: the files and folders of the project, or of session `id`'s own folder, that match `query`: at most 50. */
 	searchFiles: (query: string, id?: string): Promise<FileSearchResult> => ipcRenderer.invoke("files:search", id === undefined ? { query } : { query, id }),
+	/** M11b: the skills an agent can be asked to use: session `id`'s, or `cli`'s in the window's project. Labels and opaque ids only. */
+	listSkills: (target: { cli: Cli } | { id: string }): Promise<SkillListResult> => ipcRenderer.invoke("skills:list", target),
 };
 
 export type LokkitApi = typeof api;

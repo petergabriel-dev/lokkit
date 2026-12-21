@@ -1,8 +1,10 @@
 import { strict as assert } from "node:assert";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { findSkills, SKILL_LIMITS, skillFront, skillHit, skillRoots, type SkillWhere } from "./skills.ts";
 
 // Lokkit's Claude plugin folder: the 23 skills copied from pi-extensions 5a5789d (ADR-0007).
 const PLUGIN = fileURLToPath(new URL("../plugin/", import.meta.url));
@@ -64,4 +66,140 @@ test("invariant 8: no skill names Pi, its tools or its modes (only THIRD_PARTY_N
 test("plugin.json parses and names the plugin lokkit", () => {
 	const manifest = JSON.parse(readFileSync(join(PLUGIN, ".claude-plugin", "plugin.json"), "utf8"));
 	assert.equal(manifest.name, "lokkit");
+});
+
+// ── M11b T2: the skills an agent can be asked to use ──
+
+function world(t: TestContext) {
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lk-skills-")));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const home = join(dir, "home");
+	const project = join(dir, "project");
+	const data = join(dir, "data");
+	const elsewhere = join(dir, "elsewhere");
+	for (const d of [home, project, data, elsewhere]) mkdirSync(d, { recursive: true });
+	const skill = (folder: string, name = folder.split("/").at(-1)!, description = `Does ${name}.`) => {
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(join(folder, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n`);
+	};
+	const where = (over: Partial<SkillWhere> = {}): SkillWhere => ({ cli: "claude", folder: project, env: { HOME: home }, dataDir: data, pluginDir: join(dir, "plugin"), bundled: [], ...over });
+	return { dir, home, project, data, elsewhere, skill, where };
+}
+
+const names = (found: { name: string; source: string; location: string }[]) => found.map((s) => `${s.source}:${s.location}`);
+
+test("M11b T2: each agent's roots: its configured home, then the project's; CLAUDE_CONFIG_DIR and CODEX_HOME respected, a relative one ignored", () => {
+	const env = { HOME: "/Users/u" };
+	assert.deepEqual(skillRoots("claude", "/p", env).map((r) => [r.source, r.dir, r.shown]), [["personal", "/Users/u/.claude/skills", "~/.claude/skills"], ["project", "/p/.claude/skills", ".claude/skills"]]);
+	assert.deepEqual(skillRoots("codex", "/p", env).map((r) => [r.source, r.dir]), [
+		["personal", "/Users/u/.codex/skills"], ["personal", "/Users/u/.agents/skills"], ["project", "/p/.codex/skills"], ["project", "/p/.agents/skills"],
+	]);
+	assert.deepEqual(skillRoots("claude", "/p", { ...env, CLAUDE_CONFIG_DIR: "/cfg" }).map((r) => r.shown), ["/cfg/skills", ".claude/skills"]);
+	assert.equal(skillRoots("codex", "/p", { ...env, CODEX_HOME: "/Users/u/ch" })[0]!.shown, "~/ch/skills");
+	assert.equal(skillRoots("claude", "/p", { ...env, CLAUDE_CONFIG_DIR: "rel" })[0]!.dir, "/Users/u/.claude/skills");
+	// No home: only the project's.
+	assert.deepEqual(skillRoots("claude", "/p", {}).map((r) => r.source), ["project"]);
+});
+
+test("M11b T2: front matter: name and a bounded one-line description; malformed, unsafe or missing names give nothing", () => {
+	assert.deepEqual(skillFront("---\nname: review\ndescription: Reviews.\n---\nbody"), { name: "review", description: "Reviews." });
+	assert.deepEqual(skillFront("---\r\nname: \"quoted\"\r\ndescription: >\r\n  folded\r\n  lines\r\n---\r\n"), { name: "quoted", description: "folded lines" });
+	assert.deepEqual(skillFront("---\nname: x\n---\n"), { name: "x", description: "" });
+	assert.equal(skillFront(`---\nname: x\ndescription: ${"d".repeat(500)}\n---\n`)!.description.length, SKILL_LIMITS.description);
+	assert.equal(skillFront("---\nname: x\ndescription: a\u0007b\u001b[31m\n---\n")!.description, "a b [31m");
+	for (const bad of ["no front matter", "---\nname: x\n", "---\ndescription: d\n---\n", "---\nname: ../up\n---\n", "---\nname: .hidden\n---\n", "---\nname: a b\n---\n", `---\nname: ${"n".repeat(65)}\n---\n`, "---\nname: x\uD800\n---\n"]) {
+		assert.equal(skillFront(bad), null, JSON.stringify(bad));
+	}
+});
+
+test("M11b T2: every copy is listed with its source and location, Lokkit's first; ids are opaque and stable; hits carry no file or body", async (t) => {
+	const { home, project, skill, where, dir } = world(t);
+	skill(join(home, ".claude", "skills", "review"));
+	skill(join(project, ".claude", "skills", "review"));
+	skill(join(project, ".claude", "skills", "deploy"));
+	const found = await findSkills(where({ bundled: [{ name: "review", description: "Lokkit's review." }] }));
+	assert.deepEqual(names(found), ["lokkit:Lokkit", "personal:~/.claude/skills/review", "project:.claude/skills/deploy", "project:.claude/skills/review"]);
+	assert.equal(new Set(found.map((s) => s.id)).size, 4, "each copy its own id");
+	assert.equal(found[0]!.file, join(dir, "plugin", "skills", "review", "SKILL.md"));
+	for (const s of found) {
+		assert.match(s.id, /^sk-[0-9a-f]{24}$/);
+		assert.ok(!s.id.includes("/"));
+		assert.deepEqual(Object.keys(skillHit(s)).sort(), ["description", "id", "location", "name", "source"]);
+	}
+	assert.deepEqual((await findSkills(where())).map((s) => s.id), found.slice(1).map((s) => s.id), "stable across reads");
+});
+
+test("M11b T2: missing roots, a missing project, oversized, non-regular and malformed files, and unsafe folders are left out", async (t) => {
+	const { project, skill, where, dir } = world(t);
+	assert.deepEqual(await findSkills(where()), [], "no roots at all");
+	assert.deepEqual(await findSkills(where({ folder: join(dir, "gone") })), []);
+	const root = join(project, ".claude", "skills");
+	skill(join(root, "ok"));
+	mkdirSync(join(root, "big"), { recursive: true });
+	writeFileSync(join(root, "big", "SKILL.md"), `---\nname: big\n---\n${"x".repeat(SKILL_LIMITS.bytes)}`);
+	mkdirSync(join(root, "dir", "SKILL.md"), { recursive: true });
+	mkdirSync(join(root, "bare"), { recursive: true });
+	writeFileSync(join(root, "bare", "SKILL.md"), "no front matter");
+	mkdirSync(join(root, "empty"), { recursive: true });
+	skill(join(root, ".hidden"));
+	skill(join(root, "with space"), "fine");
+	writeFileSync(join(root, "loose.md"), "---\nname: loose\n---\n");
+	assert.deepEqual((await findSkills(where())).map((s) => s.name), ["ok"]);
+});
+
+test("M11b T2: a project's links stay inside it; nothing resolves into app data; a personal link is allowed unless it leads into the project", async (t) => {
+	const { home, project, data, elsewhere, skill, where } = world(t);
+	const proot = join(project, ".claude", "skills");
+	const hroot = join(home, ".claude", "skills");
+	mkdirSync(proot, { recursive: true });
+	mkdirSync(hroot, { recursive: true });
+	skill(join(elsewhere, "outside"));
+	skill(join(data, "secret"));
+	skill(join(project, "tools", "inner"));
+	// Project: a link out of the project and one into app data are refused; one inside it is read.
+	symlinkSync(join(elsewhere, "outside"), join(proot, "outside"));
+	symlinkSync(join(data, "secret"), join(proot, "secret"));
+	symlinkSync(join(project, "tools", "inner"), join(proot, "inner"));
+	// A SKILL.md that is itself a link out.
+	mkdirSync(join(proot, "filelink"));
+	symlinkSync(join(elsewhere, "outside", "SKILL.md"), join(proot, "filelink", "SKILL.md"));
+	// Personal: a link elsewhere is the user's own; into app data or into the project it isn't.
+	symlinkSync(join(elsewhere, "outside"), join(hroot, "outside"));
+	symlinkSync(join(data, "secret"), join(hroot, "secret"));
+	symlinkSync(join(project, "tools", "inner"), join(hroot, "inner"));
+	assert.deepEqual(names(await findSkills(where())), ["personal:~/.claude/skills/outside", "project:.claude/skills/inner"]);
+
+	// A project's whole skills folder linked out of it gives nothing.
+	rmSync(proot, { recursive: true });
+	symlinkSync(join(elsewhere), proot);
+	assert.deepEqual(names(await findSkills(where())), ["personal:~/.claude/skills/outside"]);
+	// App data that is the project's own skills folder gives nothing either.
+	rmSync(proot);
+	symlinkSync(data, proot);
+	assert.deepEqual(names(await findSkills(where())), ["personal:~/.claude/skills/outside"]);
+});
+
+test("M11b T2: one file reached twice is listed once; Codex reads its home, .agents and the project's two folders", async (t) => {
+	const { home, project, skill, where } = world(t);
+	skill(join(home, ".codex", "skills", "a"));
+	mkdirSync(join(home, ".agents", "skills"), { recursive: true });
+	symlinkSync(join(home, ".codex", "skills", "a"), join(home, ".agents", "skills", "a"));
+	skill(join(home, ".agents", "skills", "b"));
+	skill(join(project, ".codex", "skills", "c"));
+	skill(join(project, ".agents", "skills", "c"));
+	skill(join(project, ".claude", "skills", "claude-only"));
+	assert.deepEqual(names(await findSkills(where({ cli: "codex" }))), ["personal:~/.codex/skills/a", "personal:~/.agents/skills/b", "project:.codex/skills/c", "project:.agents/skills/c"]);
+	assert.deepEqual(names(await findSkills(where({ cli: "claude" }))), ["project:.claude/skills/claude-only"]);
+});
+
+test("M11b T2: a Build reads its worktree's project skills, not the checkout's; each root lists at most 200", async (t) => {
+	const { project, dir, skill, where } = world(t);
+	const worktree = join(dir, "worktree");
+	skill(join(project, ".claude", "skills", "checkout-only"));
+	skill(join(worktree, ".claude", "skills", "built"));
+	assert.deepEqual((await findSkills(where({ folder: worktree }))).map((s) => s.name), ["built"]);
+	for (let i = 0; i < SKILL_LIMITS.perRoot + 5; i++) skill(join(project, ".claude", "skills", `s${String(i).padStart(3, "0")}`));
+	const many = await findSkills(where());
+	assert.equal(many.length, SKILL_LIMITS.perRoot);
+	assert.equal(dirname(dirname(many[0]!.file)), realpathSync(join(project, ".claude", "skills")));
 });

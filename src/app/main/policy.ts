@@ -11,6 +11,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, normalize, sep } from "node:path";
 import type { BuildReview, MergePreflight, RevisionPreflight, StartPreflight, TaskNames } from "./builds.ts";
 import type { PlanTask, SectionDiff } from "./plans.ts";
+import type { SkillHit } from "./skills.ts";
 import type { Defaults, NoteRecord, PlanRecord, ThreadRecord } from "./store.ts";
 
 export type Cli = "claude" | "codex";
@@ -660,6 +661,8 @@ export const WINDOW_METHODS = [
 	"offer:commit", "offer:decline",
 	// M11a: a pasted image saved to the attachments cache, and the project's files for the @ list.
 	"attachment:save-image", "files:search",
+	// M11b: the skills the agent can be asked to use, for the / list.
+	"skills:list",
 ] as const;
 export type WindowMethod = (typeof WINDOW_METHODS)[number];
 
@@ -1684,6 +1687,18 @@ export function parseFileSearch(value: unknown): { query: string; id?: string } 
 	if (Object.hasOwn(r, "id") && !isSessionId(r.id)) return null;
 	return r.id === undefined ? { query: r.query } : { query: r.query, id: r.id as string };
 }
+
+/**
+ * M11b `skills:list`: `{ cli }` for the window's project (the bare composer's agent), or `{ id }` for
+ * one of its own sessions, whose agent and folder (a Build's worktree) the server knows. No path.
+ */
+export function parseSkillList(value: unknown): { cli: Cli } | { id: string } | null {
+	const r = record(value, ["cli"]) ?? record(value, ["id"]);
+	if (!r) return null;
+	if (Object.hasOwn(r, "cli")) return CLIS.includes(r.cli as Cli) ? { cli: r.cli as Cli } : null;
+	return isSessionId(r.id) ? { id: r.id } : null;
+}
+export type SkillListResult = StoreResult<{ skills: SkillHit[] }>;
 
 export type ThumbSize = "pill" | "preview";
 /** `attachment:thumb`, answered by the Electron process itself: `{ path, size }`. */

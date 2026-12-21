@@ -785,3 +785,47 @@ test("M11a T5: session:send carries attachments to the driver; a bad list is ref
 	assert.deepEqual(launch.sent, ["", "and this"]);
 	assert.deepEqual(launch.extras.map((extras) => extras?.attachments), [[{ kind: "file", path: join(PROJECT, "package.json") }], [{ kind: "folder", path: join(PROJECT, "src") }]]);
 });
+
+test("M11b T2: skills:list lists labels for the window's project or its own session's folder, starts nothing, and refuses another window's session", async (t) => {
+	const { dir, home, userData, electron, call, launches } = setup(t);
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	const { path } = await project(dir, home, userData);
+	const skill = (folder: string) => {
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(join(folder, "SKILL.md"), `---\nname: ${basename(folder)}\ndescription: Does ${basename(folder)}.\n---\nThe body never leaves the server.\n`);
+	};
+	// Committed, so a Build's worktree has it; the user's own, in CLAUDE_CONFIG_DIR and CODEX_HOME.
+	skill(join(path, ".claude", "skills", "shared"));
+	skill(join(path, ".agents", "skills", "codex-project"));
+	await run("git", ["add", "-A"], { cwd: path, env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1" } });
+	await run("git", ["commit", "-q", "-m", "skills"], { cwd: path, env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1" } });
+	skill(join(dir, "claude-config", "skills", "mine"));
+	skill(join(dir, "codex-home", "skills", "codex-mine"));
+
+	type Listed = { ok: true; skills: { id: string; name: string; source: string; location: string; description: string }[] };
+	const claude = await call("skills:list", 1, { cli: "claude" }, path) as Listed;
+	assert.equal(claude.ok, true, JSON.stringify(claude));
+	assert.deepEqual(claude.skills.map((s) => [s.name, s.source, s.location]), [["mine", "personal", `${join(dir, "claude-config", "skills")}/mine`], ["shared", "project", ".claude/skills/shared"]]);
+	assert.doesNotMatch(JSON.stringify(claude), /never leaves|SKILL\.md|"file"/, "labels and ids only");
+	const codex = await call("skills:list", 1, { cli: "codex" }, path) as Listed;
+	assert.deepEqual(codex.skills.map((s) => s.name), ["codex-mine", "codex-project"]);
+	assert.equal(launches.length, 0, "a search starts no agent");
+
+	// A session lists its own agent's skills, in its own folder (a Build's worktree is skills.test.ts's: a
+	// Build can't start in a temp folder here). The session's agent wins over any cli in the window.
+	const started = await call("session:start", 1, { cli: "codex", message: "hi" }) as { ok: true; session: { id: string } };
+	assert.ok(started.ok, JSON.stringify(started));
+	const id = started.session.id;
+	const launched = launches.length;
+	const own = await call("skills:list", 1, { id }) as Listed;
+	assert.equal(own.ok, true, JSON.stringify(own));
+	assert.deepEqual(own.skills.filter((s) => s.source === "personal").map((s) => s.name), ["codex-mine"]);
+	assert.ok(own.skills.every((s) => s.source !== "project" || !s.location.startsWith(".claude/")), "Codex's project folders only");
+	assert.equal(launches.length, launched, "still nothing started");
+
+	// Another window's session, an unknown one and bad payloads are refused; a window with no project is told to open one.
+	assert.deepEqual(await call("skills:list", 2, { id }), refused("skills:list"));
+	assert.deepEqual(await call("skills:list", 1, { id: randomUUID() }), refused("skills:list"));
+	for (const bad of [{ cli: "gemini" }, { cli: "claude", folder: "/" }, { id, cli: "claude" }, {}]) assert.deepEqual(await call("skills:list", 1, bad, path), refused("skills:list"));
+	assert.deepEqual(await call("skills:list", 3, { cli: "claude" }, null), { ok: false, error: "Open a project first." });
+});

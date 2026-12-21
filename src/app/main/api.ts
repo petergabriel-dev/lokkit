@@ -16,14 +16,15 @@ import { Git, GitError, type Where } from "./git.ts";
 import { notificationBody, plannerBody, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
-	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseFileSearch, parseSaveImage, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
+	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseFileSearch, parseSaveImage, parseSkillList, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCancelWait, parseOfferCommit, parseOfferDecline, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
-	type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
+	type ApproveResult, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type FileSearchResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
-	type DefaultsResult, type OfferResult, type OfferView, type RevisionResult, type SessionResult, type SetupCommandResult, type Skills, type StoreResult, type ThreadResult, type WhatNowResult, type WindowMethod,
+	type DefaultsResult, type OfferResult, type OfferView, type RevisionResult, type SessionResult, type SetupCommandResult, type SkillListResult, type Skills, type StoreResult, type ThreadResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import { Sessions, type StartDriver, type TokenSession } from "./sessions.ts";
+import { findSkills, skillHit } from "./skills.ts";
 import { buildViews, conversationOf, projectKey, Store, StoreError, type ProjectState } from "./store.ts";
 import { callTool } from "./tools.ts";
 
@@ -73,11 +74,28 @@ interface Ready {
 	channel: Channel<TokenSession>;
 	/** M11a: lists a folder's files for the @ list. Reads only. */
 	git: Git;
+	/** M11b: Lokkit's app data folder, real path: no skill is read from it. */
+	dataDir: string;
 }
 
 export type InitResult = { ok: true } | { ok: false; error: string };
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * M11a, M11b: where a session open in this window runs, read from its saved record only (no Builds
+ * method runs): its Build's worktree, or its project. Undefined for another window's session or one
+ * that isn't running; `where` undefined when its Build's record is gone.
+ */
+function sessionWhere(sessions: Sessions, store: Store, owner: number, id: string): { cli: Cli; where: Where | undefined } | undefined {
+	const folder = sessions.folder(owner, id);
+	if (!folder) return undefined;
+	if (folder.build === undefined) return { cli: folder.cli, where: folder.project };
+	// The saved record, read only: no Builds method runs here.
+	const records = store.snapshot(folder.project).builds;
+	const build = records.find((b) => b.id === folder.build);
+	return { cli: folder.cli, where: build && { worktree: build.worktree, gitDir: build.gitDir } };
+}
 
 /**
  * The user's answer to a confirmation, asked in a native dialog by the Electron process. Only `true`
@@ -270,7 +288,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			});
 			// Before any window: a session started without the channel would have tools that can't save.
 			await channel.listen(SOCKET);
-			ready = { store, sessions, builds, actions, offers, channel, git };
+			ready = { store, sessions, builds, actions, offers, channel, git, dataDir };
 			return { ok: true };
 		} catch (error) {
 			starting = false;
@@ -382,14 +400,11 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		if (!request) return refused("files:search") as FileSearchResult;
 		let where: Where | undefined = project;
 		if (request.id !== undefined) {
+			const own = sessionWhere(sessions, store, owner, request.id);
 			// Another window's session, or one that isn't running, is refused: never answered from elsewhere.
-			const folder = sessions.folder(owner, request.id);
-			if (!folder) return refused("files:search") as FileSearchResult;
-			// The saved record, read only: no Builds method runs here.
-			const records = store.snapshot(folder.project).builds;
-			const build = folder.build === undefined ? undefined : records.find((b) => b.id === folder.build);
-			if (folder.build !== undefined && !build) return { ok: false, error: LIST_FAILED };
-			where = build ? { worktree: build.worktree, gitDir: build.gitDir } : folder.project;
+			if (!own) return refused("files:search") as FileSearchResult;
+			if (!own.where) return { ok: false, error: LIST_FAILED };
+			where = own.where;
 		}
 		if (where === undefined) return { ok: false, error: "Open a project first." };
 		const key = typeof where === "string" ? where : where.worktree;
@@ -403,6 +418,26 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			if (fileLists.get(key) === list) fileLists.delete(key);
 			return { ok: false, error: error instanceof GitError && /not a git repository/i.test(error.stderr) ? NOT_A_REPOSITORY : LIST_FAILED };
 		}
+	}));
+
+	// M11b T2: the / list's skills, for the window's project and an agent, or for one of its own
+	// sessions (its agent, and its Build's worktree). Reads SKILL.md front matter only: starts nothing.
+	window("skills:list", ({ sessions, store, dataDir }, { owner, project, payload }) => guard<SkillListResult>((error) => ({ ok: false, error }), async () => {
+		const request = parseSkillList(payload);
+		if (!request) return refused("skills:list") as SkillListResult;
+		let cli = "cli" in request ? request.cli : undefined;
+		let folder = project;
+		if ("id" in request) {
+			const own = sessionWhere(sessions, store, owner, request.id);
+			if (!own) return refused("skills:list") as SkillListResult;
+			if (!own.where) return { ok: false, error: "Lokkit couldn't find this Build's worktree." };
+			cli = own.cli;
+			folder = typeof own.where === "string" ? own.where : own.where.worktree;
+		}
+		if (folder === undefined || cli === undefined) return { ok: false, error: "Open a project first." };
+		const bundled = options.skills instanceof Error ? [] : options.skills;
+		const found = await findSkills({ cli, folder, env, dataDir, pluginDir: options.pluginDir, bundled });
+		return { ok: true, skills: found.map(skillHit) };
 	}));
 
 	window("session:stop", ({ sessions }, { owner, payload }) => {
