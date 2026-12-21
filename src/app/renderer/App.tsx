@@ -3,6 +3,8 @@ import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand
 import type { OfferProps } from "./Offer.tsx";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, settleProposals, withHistory, type ChatState } from "./chat.ts";
+import { addAttachments, attachedLine, collectFiles, draftOf, IMAGE_TYPES, messageText, type DraftAttachment, type DroppedItem } from "./attach.ts";
+import { dropZone, type ComposerAttachments } from "./Chat.tsx";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
 import { isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
 import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type PlansChoice } from "./PlansPane.tsx";
@@ -76,6 +78,9 @@ export function selectionAfterClose(closed: Pick<SessionView, "id" | "mode">, re
 	return rest[Math.min(index, rest.length - 1)]?.key;
 }
 
+/** M11a: the bare composer's key among the Composers' attachment lists. */
+const START_KEY = "start";
+
 export function App() {
 	const [project, setProject] = useState<ProjectInfo | null>(null);
 	const [opening, setOpening] = useState(false);
@@ -116,6 +121,13 @@ export function App() {
 	const [focusStart, setFocusStart] = useState(0);
 	const selectedOnOpen = useRef<string | null>(null);
 	const [said, setSaid] = useState("");
+	// M11a: each Composer's attachments before Send, by session key ("start" for the bare composer, whose
+	// list a refused start keeps); why the last ones were refused; pasted images still saving; where a drag is.
+	const [attached, setAttached] = useState<Record<string, DraftAttachment[]>>({});
+	const attachedNow = useRef<Record<string, DraftAttachment[]>>({});
+	const [attachErrors, setAttachErrors] = useState<Record<string, string>>({});
+	const [saving, setSaving] = useState<Record<string, number>>({});
+	const [dragging, setDragging] = useState<string | null>(null);
 	// M9a: File → Defaults….
 	const [defaultsOpen, setDefaultsOpen] = useState(false);
 	const connect = (cli: Cli, on: boolean) => setConnected((all) => (on ? (all.includes(cli) ? all : [...all, cli].sort()) : all.filter((c) => c !== cli)));
@@ -218,8 +230,67 @@ export function App() {
 		if (next) setSessions((list) => list.map((s) => (s.id === id && (isRunning(s.status) || s.status === "starting") ? { ...s, status: next } : s)));
 	}
 
-	async function sendMessage(id: string, text: string) {
-		const sent = await window.lokkit.send(id, text);
+	/** M11a: a Composer's new list, said in the status region; `error` is why some were left out. */
+	function putAttached(key: string, next: DraftAttachment[], error?: string) {
+		attachedNow.current = { ...attachedNow.current, [key]: next };
+		setAttached(attachedNow.current);
+		setAttachErrors(({ [key]: _old, ...rest }) => (error ? { ...rest, [key]: error } : rest));
+		setSaid(error ?? attachedLine(next.length));
+	}
+
+	function attachTo(key: string, more: readonly DraftAttachment[], refused?: string) {
+		const { list, error } = addAttachments(attachedNow.current[key] ?? [], more);
+		putAttached(key, list, refused ?? error);
+	}
+
+	/** M11a: dropped or pasted files: by their paths, and an image with none saved first. */
+	async function attachFiles(key: string, items: readonly DroppedItem[]) {
+		const pending = items.filter(({ file, directory }) => !directory && IMAGE_TYPES.includes(file.type) && !window.lokkit.pathFor(file)).length;
+		const count = (n: number) => setSaving(({ [key]: now = 0, ...rest }) => (now + n > 0 ? { ...rest, [key]: now + n } : rest));
+		count(pending);
+		try {
+			const { added, error } = await collectFiles(items, window.lokkit);
+			attachTo(key, added, error);
+		} finally {
+			count(-pending);
+		}
+	}
+
+	/** M11a: Attach… and File → Attach Files…: the native dialog, for the Composer `key`. */
+	async function pickFor(key: string) {
+		const picked = await window.lokkit.pickAttachments();
+		if (picked.length) attachTo(key, picked.map(({ path, kind }) => draftOf(path, kind)));
+	}
+
+	/** M11a: what Composer `key` is given for its attachments. */
+	const attachmentsFor = (key: string): ComposerAttachments => ({
+		attached: attached[key] ?? [],
+		onAttached: (next) => putAttached(key, next),
+		onAttach: () => void pickFor(key),
+		onFiles: (items) => void attachFiles(key, items),
+		dragging: dragging === key,
+		saving: saving[key] ?? 0,
+		...(attachErrors[key] ? { error: attachErrors[key] } : {}),
+		thumbs: window.lokkit.thumb,
+	});
+	const dropFor = (key: string) => dropZone((items) => void attachFiles(key, items), (over) => setDragging((now) => (over ? key : now === key ? null : now)));
+
+	/** M11a: the Composer File → Attach Files… is for: the WorkerModal's running worker, else the centre's conversation, else the bare composer. */
+	function attachTarget(): string | undefined {
+		const { modal, sessions: all, activeKey: key, state: now, project: open } = current.current;
+		if (!open) return undefined;
+		if (modal) {
+			const thread = modal.worker.kind === "planner" ? modal.worker.thread : now.builds.find((b) => b.id === (modal.worker as { build: string }).build)?.thread;
+			const session = all.find((s) => s.id === thread);
+			return session && isRunning(session.status) ? session.key : undefined;
+		}
+		if (key === undefined) return START_KEY;
+		const session = all.find((s) => s.key === key);
+		return session && isRunning(session.status) ? session.key : undefined;
+	}
+
+	async function sendMessage(id: string, text: string, paths: readonly string[] = []) {
+		const sent = await window.lokkit.send(id, text, paths);
 		setSendErrors(({ [id]: _old, ...rest }) => (sent ? rest : { ...rest, [id]: "Lokkit couldn't send that message: the session isn't running." }));
 	}
 
@@ -345,7 +416,7 @@ export function App() {
 		sendAfterSignIn.current = null;
 		setStart({});
 		const text = current.current.draft;
-		if (text.trim()) void startConversation(text);
+		if (text.trim() || (attachedNow.current[START_KEY]?.length ?? 0) > 0) void startConversation(text);
 	}
 
 	// Sign in…: main starts the CLI's own login; its lines arrive meanwhile, and the status is read again when it exits.
@@ -438,10 +509,14 @@ export function App() {
 		setStart({ busy: true });
 		setError(undefined);
 		try {
-			const result = await window.lokkit.startSession(cli, text, model === undefined ? undefined : { model, ...(effort !== undefined ? { effort } : {}) });
+			const paths = (attachedNow.current[START_KEY] ?? []).map((a) => a.path);
+			const result = await window.lokkit.startSession(cli, messageText(text, paths.length), model === undefined ? undefined : { model, ...(effort !== undefined ? { effort } : {}) }, paths);
 			if (result.ok) {
 				addSession(result.session, true, false);
 				setDraft("");
+				// M11a: the pills go with the draft; a refusal keeps both.
+				attachedNow.current = { ...attachedNow.current, [START_KEY]: [] };
+				setAttached(attachedNow.current);
 				setPick(undefined);
 				setStart({});
 				setSaid(`Conversation started with ${CLI_LABELS[cli]}.`);
@@ -825,6 +900,11 @@ export function App() {
 			case "defaults": return current.current.project ? setDefaultsOpen(true) : setError("Open a project first, then set its defaults.");
 			case "returned": return onReturned(command.awayMs);
 			case "docs-init": return void initDocs();
+			case "attach": {
+				if (!current.current.project) return setError("Open a project first, then attach files.");
+				const key = attachTarget();
+				return void (key && pickFor(key));
+			}
 		}
 	}
 	/**
@@ -888,6 +968,12 @@ export function App() {
 					s.id === id && s.status !== "switching" ? { ...s, status: "exited", exitCode, error: undefined, notice: undefined } : s));
 			}),
 		];
+		// M11a: a file dropped outside a chat column does nothing: the window never opens it.
+		const still = (event: Event) => event.preventDefault();
+		for (const type of ["dragover", "drop"]) {
+			window.addEventListener(type, still);
+			unsubscribe.push(() => window.removeEventListener(type, still));
+		}
 		return () => unsubscribe.forEach((off) => off());
 	}, []);
 
@@ -1101,7 +1187,12 @@ export function App() {
 				onSwitch={(key, target) => void switchSession(key, target)}
 				rows={chat?.rows ?? []} hidden={chat?.hidden} questionErrors={session.id ? questionErrors[session.id] : undefined}
 				sendError={session.id ? sendErrors[session.id] : undefined}
-				onSend={(id, text) => void sendMessage(id, text)} onStop={(id) => window.lokkit.stop(id)}
+				onSend={(id, text, paths) => {
+					// M11a: Send clears the pills; the server reads them at send.
+					if (paths.length) putAttached(session.key, []);
+					void sendMessage(id, text, paths);
+				}} onStop={(id) => window.lokkit.stop(id)}
+				attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}
 				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
 				onSwitchMenu={showSwitchMenu} onSetModel={(key, model, effort) => void setModel(key, model, effort)}
 				savedModels={state.models} connected={connected} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
@@ -1205,12 +1296,14 @@ export function App() {
 				<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey} onNew={newConversation}
 					onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)} />
 			)}
-			<div className="centre">
+			{/* M11a: with the bare composer shown, the whole column takes a drop; a conversation's panel takes its own. */}
+			<div className="centre" {...(!activeRow && project ? dropFor(START_KEY) : {})}>
 				{error && <p className="error app-alert" role="alert">{error}</p>}
 				{/* M10a: with nothing selected, the bare composer: the first message starts a conversation. */}
 				{!activeRow && (
 					<StartConversation choice={choice} models={state.models} connected={connected} busy={start.busy} error={start.error}
 						draft={draft} onDraft={setDraft} onChoice={setPick} onSend={(text) => void startConversation(text)} textareaRef={startField}
+						attachments={attachmentsFor(START_KEY)}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
 						{...(start.signIn ? { signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
 							{...otherAgent(start.signIn)} onSwitchAgent={switchStartAgent} /> } : {})} />

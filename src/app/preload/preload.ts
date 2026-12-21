@@ -4,7 +4,7 @@
 // available here).
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import type {
-	ApproveResult, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
+	ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	FileSearchResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, ThreadResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { Defaults } from "../main/store.ts";
@@ -48,8 +48,8 @@ const api = {
 			return "";
 		}
 	},
-	/** M11a: files and folders picked in the native dialog; empty when canceled. */
-	pickAttachments: (): Promise<string[]> => ipcRenderer.invoke("attachment:pick"),
+	/** M11a: files and folders picked in the native dialog, each with its kind for the pill; empty when canceled. */
+	pickAttachments: (): Promise<{ path: string; kind: AttachmentKind }[]> => ipcRenderer.invoke("attachment:pick"),
 	/** M11a: an attached image's thumbnail as a data: URL, 56 px for a pill or 640 px for its preview; null when it isn't an image or is gone. */
 	thumb: (path: string, size: "pill" | "preview"): Promise<string | null> => ipcRenderer.invoke("attachment:thumb", { path, size }),
 	/** Stops the agent's current turn. */

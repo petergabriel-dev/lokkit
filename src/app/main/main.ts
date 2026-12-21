@@ -5,13 +5,13 @@
 // the app's own page, carry a valid payload, and touch only its own window's sessions (invariant 10).
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { spawn } from "node:child_process";
-import { open } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 import inspector from "node:inspector";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
 	ATTACHMENT_LIMITS, checkProject, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseSwitchMenu, parseThumb, refused, REFUSED, switchMenuItems, WINDOW_METHODS, windowOptions, withoutTelemetry,
-	type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type WindowMethod,
+	type AttachmentKind, type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type WindowMethod,
 } from "./policy.ts";
 import { Notifier } from "./notify.ts";
 import { Peer, processPort } from "./rpc.ts";
@@ -341,6 +341,27 @@ async function confirmRelink(state: WindowState, orphan: Orphan): Promise<void> 
 	}
 }
 
+/** M11a: a file's first bytes, enough for imageInfo to say whether it's an image. */
+async function headerOf(path: string): Promise<Buffer> {
+	const file = await open(path, "r");
+	try {
+		const header = Buffer.alloc(64);
+		return header.subarray(0, (await file.read(header, 0, header.length, 0)).bytesRead);
+	} finally {
+		await file.close();
+	}
+}
+
+/** M11a: a picked path's kind, for its pill: a folder, an image by its own bytes, else a file. */
+async function kindOf(path: string): Promise<AttachmentKind> {
+	try {
+		if ((await stat(path)).isDirectory()) return "folder";
+		return imageInfo(await headerOf(path)) ? "image" : "file";
+	} catch {
+		return "file";
+	}
+}
+
 function registerIpc(): void {
 	// Errors come back as user-facing messages; nothing throws across IPC.
 	const guard = async <T>(fallback: (error: string) => T, work: () => Promise<T> | T): Promise<T> => {
@@ -361,12 +382,14 @@ function registerIpc(): void {
 
 	// M11a (ADR-0033): files and folders to attach, picked in a native dialog. The paths go back to the
 	// window, which sends them with its message; the server reads them then. Answered here, never forwarded.
-	ipcMain.handle("attachment:pick", (event) => guard<string[]>(() => [], async () => {
+	ipcMain.handle("attachment:pick", (event) => guard<{ path: string; kind: AttachmentKind }[]>(() => [], async () => {
 		const state = senderWindow(event);
 		if (!state) return [];
 		const choice = await dialog.showOpenDialog(state.win, { title: "Attach Files", buttonLabel: "Attach", properties: ["openFile", "openDirectory", "multiSelections"] });
 		if (choice.canceled || state.win.isDestroyed()) return [];
-		return choice.filePaths.filter(isAttachmentPath).slice(0, ATTACHMENT_LIMITS.count);
+		const paths = choice.filePaths.filter(isAttachmentPath).slice(0, ATTACHMENT_LIMITS.count);
+		// Each one's kind, for its pill's words only: the server reads them again at send.
+		return Promise.all(paths.map(async (path) => ({ path, kind: await kindOf(path) })));
 	}));
 
 	// M11a: an attached image's thumbnail, as a data: URL the CSP already allows, or null. Only for a
@@ -374,14 +397,7 @@ function registerIpc(): void {
 	ipcMain.handle("attachment:thumb", (event, payload: unknown) => guard<string | null>(() => null, async () => {
 		const request = parseThumb(payload);
 		if (!senderWindow(event) || !request) return null;
-		const file = await open(request.path, "r");
-		let header: Buffer;
-		try {
-			header = Buffer.alloc(64);
-			header = header.subarray(0, (await file.read(header, 0, header.length, 0)).bytesRead);
-		} finally {
-			await file.close();
-		}
+		const header = await headerOf(request.path);
 		if (!imageInfo(header)) return null;
 		const side = request.size === "pill" ? 56 : 640;
 		const thumb = await nativeImage.createThumbnailFromPath(request.path, { width: side, height: side });

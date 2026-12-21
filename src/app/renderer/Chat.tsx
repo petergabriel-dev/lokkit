@@ -1,11 +1,12 @@
 // The chat view in the Worklog style (docs/design/components/Chat.md): the Transcript of a live
 // session. Agent text is Markdown rendered to React elements with links and images as plain text and
 // no raw HTML (invariant 10); the user's text is plain.
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AgentStatus, ChatQuestion, ChatRow, Cli, Mode } from "../main/policy.ts";
 import type { ModelLists, ProposalAction } from "../main/proposals.ts";
+import { droppedItems, type DraftAttachment, type DroppedItem } from "./attach.ts";
 import { endsStopped } from "./chat.ts";
 import { OfferSlot, offerAnnouncement, type OfferProps } from "./Offer.tsx";
 import { ProposalCard } from "./Proposal.tsx";
@@ -270,13 +271,112 @@ export function composerKey(key: { key: string; shiftKey: boolean; isComposing: 
 	return null;
 }
 
-/** The Composer's state for a status and the text typed so far. */
-export function composerState(status: AgentStatus, text: string, error?: string): { closed: boolean; working: boolean; canSend: boolean; problem?: string } {
+/**
+ * The Composer's state for a status and the text typed so far. M11a: Send is on with text or with at
+ * least one attachment, and off while a pasted image is still being saved.
+ */
+export function composerState(status: AgentStatus, text: string, error?: string, attached = 0, saving = false): { closed: boolean; working: boolean; canSend: boolean; problem?: string } {
 	const closed = status === "starting" || status === "ended" || status === "error";
 	const working = status === "working" || status === "waiting";
 	const tooLong = encoder.encode(text).length > MAX_MESSAGE_BYTES;
 	const problem = tooLong ? "This message is too long." : error;
-	return { closed, working, canSend: !closed && text.trim() !== "" && !tooLong, ...(problem ? { problem } : {}) };
+	return { closed, working, canSend: !closed && (text.trim() !== "" || attached > 0) && !tooLong && !saving, ...(problem ? { problem } : {}) };
+}
+
+/** Where an attached image's thumbnail comes from: the Electron process, as a data: URL, or null. */
+export type Thumbs = (path: string, size: "pill" | "preview") => Promise<string | null>;
+
+/**
+ * M11a: an attached image, drawn small in its pill or as its preview. The renderer's only image: its
+ * source is only what `thumbs` answered, and only an image data: URL; until then, and without
+ * `thumbs`, nothing is drawn and the words stand alone.
+ */
+export function Thumb({ path, size, alt, thumbs }: { path: string; size: "pill" | "preview"; alt: string; thumbs: Thumbs }) {
+	const [src, setSrc] = useState<string | null>(null);
+	useEffect(() => {
+		let live = true;
+		setSrc(null);
+		thumbs(path, size).then((url) => live && setSrc(url), () => {});
+		return () => {
+			live = false;
+		};
+	}, [path, size, thumbs]);
+	return src?.startsWith("data:image/") ? <img className={`attachment-thumb attachment-thumb-${size}`} src={src} alt={alt} /> : null;
+}
+
+/**
+ * M11a: the Composer's pills (Chat.md "Composer: pills, Attach…, paste and drop"): inset, each its
+ * kind and name in words, its full path in `title`, an image's thumbnail first; Remove by name.
+ */
+export function AttachmentPills({ items, thumbs, onRemove, saving = 0, dragging = false }: {
+	items: readonly DraftAttachment[]; thumbs?: Thumbs; onRemove?(index: number): void; saving?: number; dragging?: boolean;
+}) {
+	return (
+		<ul className="attachment-pills" aria-label="Attachments">
+			{items.map((item, i) => (
+				<li key={item.path} className="attachment-pill" title={item.path}>
+					{item.kind === "image" && thumbs && <Thumb path={item.path} size="pill" alt="" thumbs={thumbs} />}
+					<span className="attachment-words">
+						<span className="attachment-kind">{item.kind}</span>{" · "}<span className="attachment-name">{item.name}</span>
+					</span>
+					{onRemove && (
+						<button type="button" className="attachment-remove" aria-label={`Remove ${item.name}`} onClick={() => onRemove(i)}>
+							Remove
+						</button>
+					)}
+				</li>
+			))}
+			{Array.from({ length: saving }, (_, i) => (
+				<li key={`saving-${i}`} className="attachment-pill" aria-busy="true">
+					<span className="attachment-words"><span className="attachment-kind">image</span>{" · saving…"}</span>
+				</li>
+			))}
+			{dragging && <li className="attachment-drop">Drop to attach</li>}
+		</ul>
+	);
+}
+
+/** M11a: a chat column's drop target. Only a drag that carries files is taken; it then never opens the file. */
+export function dropZone(onFiles: (items: DroppedItem[]) => void, onDragging: (over: boolean) => void) {
+	const files = (event: DragEvent<HTMLElement>) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+	return {
+		onDragEnter: (event: DragEvent<HTMLElement>) => {
+			if (!files(event)) return;
+			event.preventDefault();
+			onDragging(true);
+		},
+		onDragOver: (event: DragEvent<HTMLElement>) => {
+			if (!files(event)) return;
+			event.preventDefault();
+			event.dataTransfer.dropEffect = "copy";
+		},
+		onDragLeave: (event: DragEvent<HTMLElement>) => {
+			if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onDragging(false);
+		},
+		onDrop: (event: DragEvent<HTMLElement>) => {
+			if (!files(event)) return;
+			event.preventDefault();
+			onDragging(false);
+			onFiles(droppedItems(event.dataTransfer));
+		},
+	};
+}
+
+/** M11a: what a Composer that takes attachments is given by its owner, who holds the list. */
+export interface ComposerAttachments {
+	attached: readonly DraftAttachment[];
+	onAttached(next: DraftAttachment[]): void;
+	/** Attach…: the native dialog, through the owner. */
+	onAttach(): void;
+	/** Pasted files and images. */
+	onFiles(items: DroppedItem[]): void;
+	/** A drag with files is over the column. */
+	dragging?: boolean;
+	/** Pasted images still being saved. */
+	saving?: number;
+	/** Why the last attachment was refused. */
+	error?: string;
+	thumbs?: Thumbs;
 }
 
 export interface ComposerProps {
@@ -284,8 +384,11 @@ export interface ComposerProps {
 	agent: string;
 	status: AgentStatus;
 	error?: string;
-	onSend(text: string): void;
+	/** M11a: with the paths attached; none without attachments. */
+	onSend(text: string, paths: string[]): void;
 	onStop(): void;
+	/** M11a: the message's attachments, held by the owner. Without them the Composer is text only. */
+	attachments?: ComposerAttachments;
 	/** The panel focuses the field when it's activated (task 11). */
 	textareaRef?: Ref<HTMLTextAreaElement>;
 	/** M10a: the field's placeholder; "Message <agent>…" when left out. */
@@ -299,17 +402,32 @@ export interface ComposerProps {
 	busy?: boolean;
 }
 
-export function Composer({ agent, status, error, onSend, onStop, textareaRef, placeholder, picker, value, onChange, busy = false }: ComposerProps) {
+export function Composer({ agent, status, error, onSend, onStop, textareaRef, placeholder, picker, value, onChange, busy = false, attachments }: ComposerProps) {
 	const [own, setOwn] = useState("");
+	const root = useRef<HTMLDivElement>(null);
 	const text = value ?? own;
 	const setText = (next: string) => (onChange ? onChange(next) : setOwn(next));
 	const errorId = useId();
-	const { closed, working, canSend, problem } = composerState(status, text, error);
+	const attached = attachments?.attached ?? [];
+	const saving = attachments?.saving ?? 0;
+	const { closed, working, canSend, problem } = composerState(status, text, error ?? attachments?.error, attached.length, saving > 0);
 	const send = () => {
 		if (!canSend) return;
-		onSend(text);
+		onSend(attached.length > 0 && text.trim() === "" ? "" : text, attached.map((a) => a.path));
 		if (value === undefined) setOwn("");
 	};
+	// Focus goes to the next pill's Remove, or to the field when there is none.
+	const remove = (index: number) => {
+		const next = root.current?.querySelectorAll<HTMLButtonElement>(".attachment-remove")[index + 1];
+		attachments?.onAttached(attached.filter((_, i) => i !== index));
+		(next ?? root.current?.querySelector("textarea"))?.focus();
+	};
+	const showPills = attachments !== undefined && (attached.length > 0 || saving > 0 || attachments.dragging === true);
+	const attach = attachments && (
+		<button type="button" className="button button-small button-quiet" disabled={closed} onClick={attachments.onAttach}>
+			Attach…
+		</button>
+	);
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		const action = composerKey({ key: event.key, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, working);
 		if (action === null) return;
@@ -330,7 +448,8 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef, pl
 		</div>
 	);
 	return (
-		<div className="chat-composer">
+		<div ref={root} className={attachments?.dragging ? "chat-composer chat-composer-dragging" : "chat-composer"}>
+			{showPills && <AttachmentPills items={attached} {...(attachments.thumbs ? { thumbs: attachments.thumbs } : {})} {...(closed ? {} : { onRemove: remove })} saving={saving} dragging={attachments.dragging ?? false} />}
 			<div className="chat-composer-row">
 				<textarea
 					ref={textareaRef}
@@ -344,12 +463,21 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef, pl
 					aria-describedby={problem ? errorId : undefined}
 					onChange={(event) => setText(event.target.value)}
 					onKeyDown={onKeyDown}
+					onPaste={(event) => {
+						// M11a: a pasted file or image becomes a pill; pasted text stays text.
+						if (!attachments) return;
+						const items = droppedItems(event.clipboardData);
+						if (!items.length) return;
+						event.preventDefault();
+						attachments.onFiles(items);
+					}}
 				/>
+				{!picker && attach}
 				{!picker && buttons}
 			</div>
 			{picker && (
 				<div className="chat-composer-foot">
-					<div className="chat-composer-picker">{picker}</div>
+					<div className="chat-composer-picker">{attach}{picker}</div>
 					{buttons}
 				</div>
 			)}

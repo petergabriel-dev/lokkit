@@ -1830,6 +1830,101 @@ body {
 	gap: var(--space-2);
 }
 
+/* --- Chat: attachments (M11a, Chat.md "M11a: attachments and mentions") --- */
+
+/* Inset pills: a hairline and no fill, so the Composer's text stays one fill deep. They wrap. */
+.attachment-pills {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1);
+	margin: 0 0 var(--space-2);
+	padding: 0;
+	list-style: none;
+}
+
+.attachment-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	box-sizing: border-box;
+	max-width: 100%;
+	min-height: var(--size-control);
+	padding: 0 var(--space-1) 0 var(--space-2);
+	font: var(--type-caption);
+	color: var(--ink);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-pill);
+}
+
+/* A flex row trims the spaces round "·", so the gap puts them back. */
+.attachment-words {
+	display: inline-flex;
+	gap: var(--space-1);
+	min-width: 0;
+	white-space: nowrap;
+}
+
+.attachment-kind {
+	color: var(--ink-muted);
+}
+
+/* A long name is cut with an ellipsis; the full path is the pill's title. */
+.attachment-name {
+	max-width: 28ch;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* The user's own image, not an icon. */
+.attachment-thumb {
+	flex: none;
+	object-fit: cover;
+	border-radius: var(--radius-sm);
+}
+
+.attachment-thumb-pill {
+	width: var(--size-thumb);
+	height: var(--size-thumb);
+	margin-left: calc(-1 * var(--space-1));
+}
+
+/* Remove is a word, at the 24 px minimum target. */
+.attachment-remove {
+	min-width: var(--size-control);
+	min-height: var(--size-control);
+	padding: 0 var(--space-1);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-pill);
+}
+
+.attachment-remove:hover {
+	color: var(--ink);
+}
+
+.attachment-remove:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.attachment-drop {
+	display: inline-flex;
+	align-items: center;
+	min-height: var(--size-control);
+	padding: 0 var(--space-2);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+/* A drag with files over the column: a 2 px rule round the Composer, never a second fill. */
+.chat-composer-dragging {
+	outline: 2px solid var(--control-stroke);
+	outline-offset: 2px;
+}
+
 /* --- Chat: QuestionCard (Worklog, M7) --- */
 
 /* M10d: every card in the transcript is inset glass: a hairline, no fill, no sheen; inside it only a strong field fills. */

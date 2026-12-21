@@ -6,7 +6,7 @@ import { render } from "./render.ts";
 import type { ChatEvent } from "../main/policy.ts";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, MAX_ROWS, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
 
-const { AgentText, Composer, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, questionAnswers, Transcript } = await import("./Chat.tsx");
+const { AgentText, AttachmentPills, Composer, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, questionAnswers, Transcript } = await import("./Chat.tsx");
 const noop = () => {};
 
 test("the reducer appends deltas to their agent row, replaces it with the whole text, and updates tools by id", () => {
@@ -722,4 +722,72 @@ test("M10c T7: offerWait: the commit's waiting line by who holds the checkout; n
 	assert.deepEqual(offerWait({ ...base, holder: { lokkit: "commit" } }, OFFER_ID), { line: "Lokkit is committing another offer. The commit goes in when it ends; nothing has changed yet." });
 	assert.deepEqual(checkoutWait({ waiting: [], merges: ["b-0123456789ab"], holder: { lokkit: "commit" } }, { build: "b-0123456789ab" }),
 		{ name: "Lokkit", line: "Lokkit is committing. This merge starts when it ends; nothing has changed yet." });
+});
+
+// ── M11a T7: the Composer's attachments (Chat.md "Composer: pills, Attach…, paste and drop") ──
+
+const PILLS = [
+	{ kind: "folder" as const, path: "/Users/me/app/src", name: "src" },
+	{ kind: "file" as const, path: "/Users/me/app/notes.md", name: "notes.md" },
+	{ kind: "image" as const, path: "/Users/me/Screen Shot.png", name: "Screen Shot.png" },
+];
+const attachments = (extra: Record<string, unknown> = {}) => ({ attached: [], onAttached: noop, onAttach: noop, onFiles: noop, ...extra });
+
+test("M11a T7: Send is on with text or with an attachment, and off while a pasted image saves", () => {
+	assert.equal(composerState("idle", "", undefined, 1).canSend, true);
+	assert.equal(composerState("idle", " \n", undefined, 2).canSend, true);
+	assert.equal(composerState("idle", "", undefined, 0).canSend, false);
+	assert.equal(composerState("idle", "hi", undefined, 1, true).canSend, false, "saving");
+	assert.equal(composerState("ended", "", undefined, 1).canSend, false);
+	assert.equal(composerState("idle", "é".repeat(MAX_MESSAGE_BYTES / 2 + 1), undefined, 1).canSend, false, "too long, whatever is attached");
+});
+
+test("M11a T7: the Composer's variants: no pills, pills, dragging; Attach… beside the picker or before Send", () => {
+	const base = { agent: "Claude Code", status: "idle" as const, onSend: noop, onStop: noop };
+	// No attachments given: the Composer is exactly as before.
+	assert.doesNotMatch(render(Composer, base), /Attach…|attachment/);
+	// No pills: no row, Attach… a quiet small button before Send; Send off.
+	const none = render(Composer, { ...base, attachments: attachments() });
+	assert.doesNotMatch(none, /attachment-pills/);
+	assert.match(none, /<button type="button" class="button button-small button-quiet">Attach…<\/button><div class="chat-composer-buttons">/);
+	assert.match(none, /disabled="">Send</);
+	// With a picker, Attach… sits left of it.
+	assert.match(render(Composer, { ...base, picker: createElement("span", { className: "p" }, "picker"), attachments: attachments() }), /<div class="chat-composer-picker"><button[^>]*>Attach…<\/button><span class="p">picker<\/span><\/div>/);
+	// Pills: a labelled list above the field, each kind · name with its path as title, Remove by name; Send on.
+	const pills = render(Composer, { ...base, attachments: attachments({ attached: PILLS }) });
+	assert.match(pills, /^<div class="chat-composer"><ul class="attachment-pills" aria-label="Attachments">/);
+	assert.match(pills, /<li class="attachment-pill" title="\/Users\/me\/app\/src"><span class="attachment-words"><span class="attachment-kind">folder<\/span> · <span class="attachment-name">src<\/span><\/span><button type="button" class="attachment-remove" aria-label="Remove src">Remove<\/button><\/li>/);
+	assert.match(pills, /aria-label="Remove Screen Shot\.png"/);
+	assert.match(pills, /<button type="button" class="button button-small button-primary">Send<\/button>/, "Send on with pills and no text");
+	// Without thumbs, an image pill draws no image: the words stand alone.
+	assert.doesNotMatch(pills, /<img/);
+	// Dragging: the rule round the pane and "Drop to attach" in the row.
+	const dragging = render(Composer, { ...base, attachments: attachments({ dragging: true }) });
+	assert.match(dragging, /^<div class="chat-composer chat-composer-dragging"><ul class="attachment-pills" aria-label="Attachments"><li class="attachment-drop">Drop to attach<\/li><\/ul>/);
+});
+
+test("M11a T7: the Composer's states: saving, closed, and a refused attachment", () => {
+	const base = { agent: "Claude Code", status: "idle" as const, onSend: noop, onStop: noop };
+	const saving = render(Composer, { ...base, value: "look", attachments: attachments({ saving: 1 }) });
+	assert.match(saving, /<li class="attachment-pill" aria-busy="true"><span class="attachment-words"><span class="attachment-kind">image<\/span> · saving…<\/span><\/li>/);
+	assert.match(saving, /disabled="">Send</, "Send waits for the save");
+	// Closed: Attach… off and no Remove; the pills still show.
+	const closed = render(Composer, { ...base, status: "starting", attachments: attachments({ attached: PILLS }) });
+	assert.match(closed, /<button type="button" class="button button-small button-quiet" disabled="">Attach…<\/button>/);
+	assert.doesNotMatch(closed, /attachment-remove/);
+	assert.match(closed, /attachment-pill/);
+	// A refused attachment: one alert line under the field, the draft kept.
+	const refused = render(Composer, { ...base, value: "kept", attachments: attachments({ error: "That's more than 20 attachments." }) });
+	assert.match(refused, />kept<\/textarea>/);
+	assert.match(refused, /<p id="[^"]+" class="chat-composer-line error" role="alert">That&#x27;s more than 20 attachments\.<\/p>/);
+	// A send error wins over an attachment's.
+	assert.match(render(Composer, { ...base, error: "Not sent.", attachments: attachments({ error: "x" }) }), /role="alert">Not sent\.</);
+});
+
+test("M11a T7: AttachmentPills draws a thumbnail only through thumbs, and read-only without Remove", () => {
+	const html = render(AttachmentPills, { items: PILLS });
+	assert.equal((html.match(/<li class="attachment-pill"/g) ?? []).length, 3);
+	assert.doesNotMatch(html, /Remove|<img/);
+	// Static rendering runs no effect, so even with thumbs nothing is drawn until the Electron process answers.
+	assert.doesNotMatch(render(AttachmentPills, { items: PILLS, thumbs: async () => "data:image/png;base64,AAAA" }), /<img/);
 });

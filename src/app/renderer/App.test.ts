@@ -623,7 +623,8 @@ test("M10a T12: no agent starts on open: the latest conversation is selected as 
 test("M10a T12: the first message sends one start with the picked agent, model and effort, and the conversation is listed only once it started", () => {
 	const startFn = app.slice(app.indexOf("async function startConversation(text: string) {"), app.indexOf("function newConversation()"));
 	assert.ok(startFn.includes("if (!current.current.project || starting.current) return;"), "one start at a time");
-	assert.ok(startFn.includes("const result = await window.lokkit.startSession(cli, text, model === undefined ? undefined : { model, ...(effort !== undefined ? { effort } : {}) });"));
+	// M11a: with the pills' paths, and no text when white space is all there is beside them.
+	assert.ok(startFn.includes("const result = await window.lokkit.startSession(cli, messageText(text, paths.length), model === undefined ? undefined : { model, ...(effort !== undefined ? { effort } : {}) }, paths);"));
 	// Listed and selected only from the server's answer; the draft clears only then.
 	assert.ok(startFn.includes("if (result.ok) {\n\t\t\t\taddSession(result.session, true, false);\n\t\t\t\tsetDraft(\"\");"));
 	assert.doesNotMatch(startFn, /setSessions|status: "starting"/);
@@ -640,7 +641,7 @@ test("M10a T12: a signed-out start keeps the message and sends it once after sig
 	assert.ok(startFn.includes("if (result.signedOut) {\n\t\t\t\tconnect(cli, false);\n\t\t\t\tsendAfterSignIn.current = cli;"));
 	const signed = app.slice(app.indexOf("function signedIn(cli: Cli) {"), app.indexOf("// Sign in…: main starts"));
 	assert.ok(signed.includes("if (sendAfterSignIn.current !== cli) return;\n\t\tsendAfterSignIn.current = null;"), "once");
-	assert.ok(signed.includes("const text = current.current.draft;\n\t\tif (text.trim()) void startConversation(text);"));
+	assert.ok(signed.includes("const text = current.current.draft;\n\t\tif (text.trim() || (attachedNow.current[START_KEY]?.length ?? 0) > 0) void startConversation(text);"));
 	// Today's sign-in panel shows in the bare composer.
 	assert.ok(app.includes("signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}\n\t\t\t\t\t\t\t{...otherAgent(start.signIn)} onSwitchAgent={switchStartAgent} />"));
 });
@@ -1159,4 +1160,52 @@ test("M10c T8: a merge refused for uncommitted changes lists the open offers wit
 	assert.ok(app.includes("onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} offers={offerProps} />"));
 	assert.ok(app.includes("void loadReview(buildId, result.uncommitted ? undefined : [result.error, ...(result.files ?? [])].join(\"\\n\"));"));
 	for (const selector of [".review-refused", ".review-refused-title", ".offer-row", ".offer-row-text", ".offer-row-files"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
+});
+
+// ── M11a T7: the Composer's attachments ──
+
+test("M11a T7: the bare composer's pills go with its draft: a refused start keeps them, success and the sign-in resend carry them", () => {
+	const startFn = app.slice(app.indexOf("async function startConversation(text: string) {"), app.indexOf("function newConversation()"));
+	assert.ok(startFn.includes("const paths = (attachedNow.current[START_KEY] ?? []).map((a) => a.path);"));
+	assert.ok(startFn.includes("window.lokkit.startSession(cli, messageText(text, paths.length), model === undefined ? undefined : { model, ...(effort !== undefined ? { effort } : {}) }, paths);"));
+	// Cleared only once the conversation started; a refusal returns before it.
+	const cleared = startFn.indexOf("attachedNow.current = { ...attachedNow.current, [START_KEY]: [] };");
+	assert.ok(cleared > startFn.indexOf("if (result.ok) {") && cleared < startFn.indexOf("if (result.signedOut) {"));
+	const signed = app.slice(app.indexOf("function signedIn(cli: Cli) {"), app.indexOf("// Sign in…: main starts"));
+	assert.ok(signed.includes("if (text.trim() || (attachedNow.current[START_KEY]?.length ?? 0) > 0) void startConversation(text);"), "a draft of pills alone is sent once after sign-in too");
+	// A session's Send clears its pills; its paths go with the message.
+	assert.ok(app.includes("if (paths.length) putAttached(session.key, []);\n\t\t\t\t\tvoid sendMessage(id, text, paths);"));
+	assert.ok(app.includes("const sent = await window.lokkit.send(id, text, paths);"));
+	// Every Composer gets its own list, and each conversation's panel is its own drop target.
+	assert.ok(app.includes("attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}"));
+	assert.ok(app.includes("attachments={attachmentsFor(START_KEY)}"));
+	assert.ok(app.includes('<div className="centre" {...(!activeRow && project ? dropFor(START_KEY) : {})}>'));
+	assert.ok(panel.includes("aria-label={name} {...drop}>"));
+});
+
+test("M11a T7: ⇧⌘A opens the dialog for the active Composer; a drop outside a chat column does nothing", () => {
+	assert.ok(app.includes('case "attach": {'));
+	assert.ok(app.includes("return void (key && pickFor(key));"));
+	const target = app.slice(app.indexOf("function attachTarget(): string | undefined {"), app.indexOf("async function sendMessage("));
+	assert.ok(target.indexOf("if (modal) {") < target.indexOf("if (key === undefined) return START_KEY;"), "the WorkerModal's worker first");
+	assert.ok(app.includes('for (const type of ["dragover", "drop"]) {\n\t\t\twindow.addEventListener(type, still);'));
+	// Thumbnails come only from the Electron process.
+	assert.ok(app.includes("thumbs: window.lokkit.thumb,"));
+});
+
+test("M11a T7: pills are inset and never a fill; nothing moves; Remove and the drag rule use the tokens", () => {
+	const css = read("./app.css");
+	assert.match(rule(".attachment-pill"), /min-height: var\(--size-control\);[\s\S]*font: var\(--type-caption\);[\s\S]*color: var\(--ink\);[\s\S]*border: 1px solid var\(--glass-stroke\);[\s\S]*border-radius: var\(--radius-pill\);/);
+	for (const selector of [".attachment-pills", ".attachment-pill", ".attachment-remove", ".attachment-drop"]) {
+		assert.doesNotMatch(rule(selector), /background: (?!transparent)|transition|animation/, selector);
+	}
+	assert.match(rule(".attachment-kind"), /color: var\(--ink-muted\);/);
+	assert.match(rule(".attachment-name"), /max-width: 28ch;[\s\S]*text-overflow: ellipsis;/);
+	assert.match(rule(".attachment-thumb-pill"), /width: var\(--size-thumb\);\s*height: var\(--size-thumb\);/);
+	assert.match(rule(".attachment-remove"), /min-width: var\(--size-control\);\s*min-height: var\(--size-control\);/);
+	assert.match(rule(".attachment-remove:focus-visible"), /outline: 2px solid var\(--focus\);/);
+	assert.match(rule(".chat-composer-dragging"), /outline: 2px solid var\(--control-stroke\);/);
+	// Nothing for Reduce transparency to change: no pill fill exists.
+	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
+	assert.doesNotMatch(reduced, /attachment/);
 });

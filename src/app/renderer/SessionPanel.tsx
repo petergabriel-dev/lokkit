@@ -1,8 +1,8 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type Ref } from "react";
 import type { AgentStatus, BuildView, ChatEvent, ChatRow, Cli, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
 import { chatFrom } from "./chat.ts";
 import type { ProposalAction } from "../main/proposals.ts";
-import { Composer, Transcript, type TranscriptWork } from "./Chat.tsx";
+import { Composer, Transcript, type ComposerAttachments, type TranscriptWork } from "./Chat.tsx";
 import type { OfferProps } from "./Offer.tsx";
 import { CHECKOUT_LABELS, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
 
@@ -35,19 +35,21 @@ export const START_HELP = "Starts on the project's default. Nothing is created u
  * and a help line. Nothing starts until Send; the window keeps the draft, so a refusal leaves it in the field
  * with the reason under it. `signIn` is today's sign-in panel, shown when the picked agent is signed out.
  */
-export function StartConversation({ choice, models, connected, busy = false, error, draft, onDraft, onChoice, onSend, signIn, textareaRef, plansShown, onTogglePlans }: {
+export function StartConversation({ choice, models, connected, busy = false, error, draft, onDraft, onChoice, onSend, signIn, textareaRef, plansShown, onTogglePlans, attachments }: {
 	choice: AgentChoice; models: ProjectStateView["models"]; connected: readonly Cli[]; busy?: boolean; error?: string;
 	draft: string; onDraft(text: string): void; onChoice(choice: AgentChoice): void; onSend(text: string): void;
 	signIn?: ReactNode; textareaRef?: Ref<HTMLTextAreaElement>;
 	/** M10b: the library's show/hide toggle. */
 	plansShown?: boolean; onTogglePlans?(): void;
+	/** M11a: the bare composer's attachments, which App keeps with the draft. */
+	attachments?: ComposerAttachments;
 }) {
 	return (
 		<section className="start-conversation" aria-labelledby="start-conversation-title">
 			{onTogglePlans && <div className="start-conversation-bar"><PlansToggle shown={plansShown ?? false} onToggle={onTogglePlans} /></div>}
 			<h2 className="start-conversation-title" id="start-conversation-title">What are we working on?</h2>
 			<Composer agent="a new conversation" placeholder="Describe the work, or say “plan …”" status={busy ? "starting" : "idle"} busy={busy}
-				error={error} value={draft} onChange={onDraft} onSend={onSend} onStop={() => {}} textareaRef={textareaRef}
+				error={error} value={draft} onChange={onDraft} onSend={onSend} onStop={() => {}} textareaRef={textareaRef} {...(attachments ? { attachments } : {})}
 				picker={<AgentPicker {...choice} models={models} connected={connected} disabled={busy} reason="The conversation is starting." onChange={onChoice} />} />
 			<p className="start-conversation-help">{START_HELP}</p>
 			{signIn}
@@ -313,7 +315,11 @@ interface Props extends PlanChangeActions {
 	questionErrors?: Readonly<Record<string, string>>;
 	/** Why the last message wasn't sent. */
 	sendError?: string;
-	onSend(id: string, text: string): void;
+	/** M11a: with the paths attached, none without. */
+	onSend(id: string, text: string, paths: string[]): void;
+	/** M11a: the Composer's attachments, and the panel as the drop target for them. */
+	attachments?: ComposerAttachments;
+	drop?: Partial<Record<"onDragEnter" | "onDragOver" | "onDragLeave" | "onDrop", (event: DragEvent<HTMLElement>) => void>>;
 	/** Stops the agent's current turn. */
 	onStop(id: string): void;
 	onAnswer(id: string, questionId: string, answers: Record<string, string>): void;
@@ -361,7 +367,7 @@ export function headerName(name: string): string {
 export function SessionPanel({
 	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
 	savedModels, connected, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers,
-	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, ...planActions
+	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, drop, ...planActions
 }: Props) {
 	const composer = useRef<HTMLTextAreaElement>(null);
 	const label = CLI_LABELS[session.cli];
@@ -400,7 +406,7 @@ export function SessionPanel({
 		: "";
 
 	return (
-		<main className="panel" data-mode={session.mode} id={`panel-${session.key}`} hidden={!active} aria-label={name}>
+		<main className="panel" data-mode={session.mode} id={`panel-${session.key}`} hidden={!active} aria-label={name} {...drop}>
 			<div className="panel-header">
 				{/* Only the limits shrink; the CLI and mode never do, and the progress, state and buttons wrap to a second line when they don't fit (row 51, MF11). */}
 				<span className="panel-what">
@@ -475,9 +481,10 @@ export function SessionPanel({
 									}} />,
 							} : {}),
 						} : {})}
-						onSend={(text) => {
+						{...(attachments ? { attachments } : {})}
+						onSend={(text, paths) => {
 							setNoticeShown(false);
-							if (id) onSend(id, text);
+							if (id) onSend(id, text, paths);
 						}}
 						onStop={() => id && onStop(id)} />
 				</>
