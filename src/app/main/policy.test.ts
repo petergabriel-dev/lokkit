@@ -1704,3 +1704,29 @@ test("M11b T4: the skills question names the agent and each project file, one li
 	assert.match(many.detail, /and 2 more/);
 	assert.doesNotMatch(many.detail, /\nfake line/, "a name can't start a line of its own");
 });
+
+// ── M11b T8: Section 1's security, at the window's door: no path, no consent and no file comes from the window ──
+
+test("M11b T8: the window can't send a skill's path, a consent, a grant or a file to read: such a message, list or snapshot request is refused whole", () => {
+	const id = "123e4567-e89b-42d3-a456-426614174000";
+	const skill = `sk-${"a".repeat(24)}`;
+	const ok = { id, parts: [{ type: "skill", id: skill }] };
+	assert.ok(parseSend(ok), "the shape that is allowed");
+	for (const bad of [
+		{ id, parts: [{ type: "skill", id: skill, file: "/etc/passwd" }] },
+		{ id, parts: [{ type: "skill", id: "/etc/passwd" }] },
+		{ id, parts: [{ type: "skill", id: "../../.ssh/id_rsa" }] },
+		{ id, parts: [{ type: "skill", id: skill, source: "lokkit" }] },
+		{ ...ok, consent: true },
+		{ ...ok, granted: [skill] },
+		{ ...ok, text: "both" },
+		{ id, parts: [{ type: "file", path: "/etc/passwd" }] },
+		{ id, parts: [{ type: "object", kind: "plan", id: "p-0123456789ab", at: "2026-12-21T12:00:00.000Z", name: "x", status: "y", summary: "z", path: "/etc/passwd" }] },
+	]) assert.equal(parseSend(bad), null, JSON.stringify(bad));
+	assert.equal(parseSkillList({ cli: "claude", folder: "/etc" }), null);
+	assert.equal(parseSkillList({ id, path: "/etc" }), null);
+	assert.equal(parseSkillList({ cli: "claude", id }), null);
+	assert.equal(parseObjectRef({ kind: "plan", id: "../plans/x" }), null);
+	assert.equal(parseObjectRef({ kind: "file", id: "/etc/passwd" }), null);
+	assert.equal(parseObjectRef({ kind: "plan", id: "p-0123456789ab", path: "/etc" }), null);
+});

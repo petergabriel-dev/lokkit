@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { parseSend } from "../main/policy.ts";
-import { triggerAt } from "./attach.ts";
+import { atGroups, slashGroups, triggerAt } from "./attach.ts";
 import {
 	consumeToken, deleteBack, deleteBackward, deleteForward, deleteLineForward, deleteWordForward, draftBytes, draftClipboard, draftHasContent, draftLength, draftMessage, EMPTY_DRAFT, EMPTY_HISTORY, hasRefs,
 	insertText, normalDraft, offsetOf, pickPath, pickPill, positionAt, record, redo, sliceDraft, textDraft, triggerIn, undo, withoutSent,
@@ -184,4 +184,43 @@ test("M11b T6: the field's DOM positions: text by its offset, a pill as one, the
 	assert.deepEqual(positionAt([{ kind: "pill" }, { kind: "tail" }], 0), { between: 0 });
 	assert.deepEqual(positionAt([{ kind: "pill" }, { kind: "tail" }], 1), { between: 1 }, "after a last pill, before the tail");
 	assert.deepEqual(positionAt([{ kind: "tail" }], 0), { between: 0 });
+});
+
+// ── M11b T8: Section 1's timing: warm local filtering p95 ≤ 100 ms over 50 edits, 1,000 objects and 200 skills ──
+
+test("M11b T8: 50 edits over 1,000 objects and 200 skills: each edit's draft change, trigger and filtered lists stay under 100 ms at p95", (t) => {
+	const kinds = ["plan", "thread", "build"] as const;
+	const objects = Array.from({ length: 1000 }, (_, i) => ({ kind: kinds[i % 3]!, id: `o-${i}`, name: `Item ${i} ${i % 7 === 0 ? "ship" : "fix"} the composer`, status: "active" }));
+	const skills = Array.from({ length: 200 }, (_, i) => ({ id: `sk-${i.toString(16).padStart(24, "0")}`, name: `skill-${i}`, description: "", source: (["lokkit", "personal", "project"] as const)[i % 3]!, location: `.claude/skills/skill-${i}` }));
+	const found = { ok: true as const, hits: Array.from({ length: 100 }, (_, i) => ({ path: `src/file-${i}.ts`, kind: "file" as const })), more: true };
+	const actions = [{ id: "attach" as const, run() {} }, { id: "defaults" as const, run() {} }];
+	// A long draft with pills in it, so each edit walks real parts.
+	let draft: Draft = Array.from({ length: 40 }, (_, i): DraftPart[] => [T(`line ${i} with some words `), S]).flat();
+	let caret = draftLength(draft);
+	const typed = "see @ship the composer then /skill-1 ".split("");
+	const lists = { at: 0, slash: 0 };
+	const step = (ch: string) => {
+		const edit = insertText(draft, caret, caret, ch);
+		draft = edit.draft;
+		caret = edit.caret;
+		const trigger = triggerIn(draft, caret);
+		if (trigger?.trigger === "@") lists.at += atGroups(trigger.query, trigger.scope, found, objects).groups.length > 0 ? 1 : 0;
+		if (trigger?.trigger === "/") lists.slash += slashGroups(trigger.query, skills, actions).groups.length > 0 ? 1 : 0;
+		draftBytes(draft);
+		draftMessage(draft);
+	};
+	for (const ch of typed.slice(0, 10)) step(ch); // warm
+	draft = normalDraft(draft.slice(0, -1));
+	caret = draftLength(draft);
+	const times: number[] = [];
+	for (let i = 0; i < 50; i++) {
+		const start = performance.now();
+		step(typed[i % typed.length]!);
+		times.push(performance.now() - start);
+	}
+	times.sort((a, b) => a - b);
+	const p95 = times[Math.ceil(times.length * 0.95) - 1]!;
+	t.diagnostic(`p95 ${p95.toFixed(2)} ms, max ${times.at(-1)!.toFixed(2)} ms over 50 edits`);
+	assert.ok(p95 <= 100, `p95 ${p95} ms`);
+	assert.ok(lists.at >= 5 && lists.slash >= 5, `both lists filtered: ${JSON.stringify(lists)}`);
 });

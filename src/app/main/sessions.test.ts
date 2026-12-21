@@ -9,11 +9,12 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { claudeOptions, codexLaunch, FIRST_MESSAGES, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type SessionInfo } from "./policy.ts";
+import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type SessionInfo } from "./policy.ts";
 import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
 import { buildHandoff } from "./handoff.ts";
 import { ITEMS_END, ITEMS_HEADER, skillId } from "./skills.ts";
+import { draftMessage, type Draft } from "../renderer/draft.ts";
 
 // The agent processes are fake: a shell script that prints what it was started with and where, then
 // waits on stdin. The drivers are fake too, but they run policy.ts's real option builders, so an
@@ -2334,4 +2335,44 @@ test("M11b T4: a first message's project skills are asked before the agent start
 	assert.equal(l2[0]?.sent.length ?? 0, 0, "the agent got nothing");
 	assert.equal(store.snapshot(PROJECT).threads.length, saved);
 	assert.equal(launches.length, before);
+});
+
+// ── M11b T8: Section 2, end to end: the Composer's draft, the window's IPC, the server's checks, one prompt per agent ──
+
+test("M11b T8: from the Composer's draft to one prompt on both agents: every skill in its place, every object exactly as previewed, the row readable", async (t) => {
+	const world = skillsWorld(t);
+	const { sessions, last, events } = setup(t, {}, { confirm: world.confirm, skillsFolder: world.root });
+	const build = { ...SNAPSHOT, kind: "build" as const, id: "b-0123456789ab", name: "Ship it", status: "active · 2 of 5", summary: "Build b-0123456789ab: Ship it\nStatus: active\nProgress: 2 of 5 tasks", shortened: true as const };
+	for (const [cli, skill, file] of [["claude", { id: world.ids.review, name: "review" }, world.review], ["codex", { id: world.ids.ship, name: "ship" }, world.codexOnly]] as const) {
+		const started = await sessions.start(1, PROJECT, { cli, message: "hi" });
+		assert.ok(started.ok, JSON.stringify(started));
+		const { id } = started.session;
+		const hit = { ...skill, description: "", source: "project" as const, location: "x" };
+		const draft: Draft = [
+			{ type: "text", text: "First " }, { type: "skill", skill: hit }, { type: "text", text: " on " }, { type: "object", snapshot: SNAPSHOT },
+			{ type: "text", text: " and\n" }, { type: "object", snapshot: build }, { type: "text", text: ", then " }, { type: "skill", skill: hit },
+		];
+		const message = draftMessage(draft);
+		assert.ok("parts" in message);
+		// The window's message crosses IPC as a structured clone, and the server checks it again.
+		const request = parseSend(structuredClone({ id, parts: message.parts }));
+		assert.ok(request && "parts" in request, cli);
+		assert.deepEqual(await sessions.sendParts(1, id, request.parts), { ok: true }, cli);
+		const launch = last(id);
+		assert.equal(launch.sent.length, 2, `${cli}: one message, once`);
+		const ask = `[use the project skill ${skill.name}: read ${file} and follow it]`;
+		const block = (n: number, s: typeof build | typeof SNAPSHOT) =>
+			`[Lokkit item ${n}] ${s.kind} ${s.id}, as of ${s.at}${"shortened" in s ? " (shortened)" : ""}:\n${s.summary.split("\n").map((line) => `    ${line}`).join("\n")}`;
+		assert.equal(launch.extras.at(-1)!.prompt, [
+			`First ${ask} on @plan "M11b composer" [Lokkit item 1] and\n@build "Ship it" [Lokkit item 2], then ${ask}`,
+			"", ITEMS_HEADER, "", block(1, SNAPSHOT), "", block(2, build), ITEMS_END,
+		].join("\n"), cli);
+		// Each summary the agent reads is the preview's text, line for line.
+		const items = launch.extras.at(-1)!.prompt!.split(ITEMS_HEADER)[1]!;
+		for (const shown of [SNAPSHOT.summary, build.summary]) assert.ok(items.includes(shown.split("\n").map((line) => `    ${line}`).join("\n")), `${cli}: ${shown}`);
+		const readable = `First /${skill.name} on @plan M11b composer and\n@build Ship it, then /${skill.name}`;
+		assert.equal(launch.sent.at(-1), readable);
+		assert.equal((events.get(id)!.filter((e) => e.type === "user").at(-1) as { text: string }).text, readable);
+	}
+	assert.equal(world.asked.length, 2, "one question per session, for its project skill");
 });
