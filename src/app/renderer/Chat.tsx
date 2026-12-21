@@ -1338,7 +1338,7 @@ export function CommandPrompt({ command, onRun, onCancel }: {
 				{command.args.map((arg, i) => (
 					<label key={arg.key} className="dialog-field">
 						<span>{arg.label}</span>
-						<input ref={i === 0 ? first : undefined} type="text" className="dialog-input" value={values[arg.key] ?? ""} maxLength={arg.max} disabled={running}
+						<input ref={i === 0 ? first : undefined} type="text" name={arg.key} autoComplete="off" className="dialog-input" value={values[arg.key] ?? ""} maxLength={arg.max} disabled={running}
 							spellCheck={false} autoCapitalize="off" autoCorrect="off" aria-required={arg.required || undefined}
 							{...(arg.help ? { "aria-describedby": `${ids}-${i}` } : {})}
 							onChange={(event) => setValues((now) => ({ ...now, [arg.key]: event.target.value }))} />

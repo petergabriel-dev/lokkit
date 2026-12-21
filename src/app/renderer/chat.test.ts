@@ -996,7 +996,8 @@ test("M11c T6: the CommandPrompt: its title and description, each field labelled
 	const html = render(CommandPrompt, { command: { ...COMPACT, agent: "Claude Code" }, onRun: async () => undefined, onCancel: noop });
 	assert.match(html, /<dialog class="dialog command-prompt" aria-labelledby="[^"]+" aria-describedby="[^"]+">/);
 	assert.match(html, /<h2 id="[^"]+" class="dialog-title">Run \/compact<\/h2><p id="[^"]+" class="muted dialog-help">Summarize the conversation so far to free up context\.<\/p>/);
-	assert.match(html, /<label class="dialog-field"><span>Instructions<\/span><input type="text" class="dialog-input" maxLength="2000"[^>]*aria-describedby="[^"]+-0"[^>]*\/><span id="[^"]+-0" class="muted dialog-help">Optional\. What the summary should keep, in one line\.<\/span><\/label>/);
+	assert.match(html, /<label class="dialog-field"><span>Instructions<\/span><input type="text" autoComplete="off" class="dialog-input" maxLength="2000"[^>]*aria-describedby="[^"]+-0"[^>]*\/><span id="[^"]+-0" class="muted dialog-help">Optional\. What the summary should keep, in one line\.<\/span><\/label>/);
+	assert.match(html, /<input [^>]*name="instructions"[^>]*\/>/, "named by its argument key");
 	assert.match(html, />Cancel<\/button><button type="submit" class="button button-small button-primary">Run<\/button>/, "an optional field leaves Run on");
 	const required = render(CommandPrompt, { command: { ...COMPACT, args: [{ ...COMPACT.args[0]!, required: true }], agent: "Claude Code" }, onRun: async () => undefined, onCancel: noop });
 	assert.match(required, /aria-required="true"/);

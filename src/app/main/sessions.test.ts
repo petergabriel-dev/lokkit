@@ -2527,3 +2527,45 @@ test("M11c T5: a command allowed only in other modes is refused, and a command's
 	last(id).emit({ type: "command", id: "L0-command-1", name: "context", state: "done", detail: "12% used" });
 	assert.ok(store.readConversation(PROJECT, id).some((e) => e.type === "command" && e.name === "context" && e.detail === "12% used"));
 });
+
+test("M11c T8: after an agent switch the list is the new agent's; a failed command leaves the session idle, the handoff waiting, and the next Send a normal message", async (t) => {
+	const { sessions, last, events } = setup(t);
+	const started = await sessions.start(1, PROJECT, { cli: "claude", message: "first ask" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	last(id).emit({ type: "text", id: "a1", text: "An answer" });
+	last(id).listed = ["claude.context", "claude.compact"];
+	assert.deepEqual((await sessions.commands(1, id) as { commands: { id: string }[] }).commands.map((c) => c.id), ["claude.context", "claude.compact"]);
+
+	const switched = await sessions.switchSession(1, id, { cli: "codex" });
+	assert.ok(switched.ok, JSON.stringify(switched));
+	const codex = last(id);
+	assert.equal(codex.cli, "codex");
+	codex.listed = ["codex.compact", "codex.review"];
+	const listed = await sessions.commands(1, id);
+	assert.ok(listed.ok);
+	assert.deepEqual(listed.commands.map((c) => c.id), ["codex.compact", "codex.review"], "Codex's commands, none of Claude's");
+	assert.equal(listed.idle, true);
+	// Claude's command is refused on Codex; nothing reaches the driver.
+	assert.deepEqual(await sessions.runCommand(1, id, "claude.compact", {}), { ok: false, error: "Codex can't run that command here. Nothing ran." });
+	assert.equal(codex.ran.length, 0);
+
+	// Codex's /compact is accepted, then fails: the row reads failed and the session is idle again, with no retry.
+	assert.deepEqual(await sessions.runCommand(1, id, "codex.compact", {}), { ok: true });
+	assert.deepEqual(codex.ran, [{ id: "codex.compact", values: {} }]);
+	codex.emit({ type: "status", status: "working" });
+	codex.emit({ type: "command", id: "L1-command-1", name: "compact", state: "failed", error: "Codex couldn't compact this thread." });
+	codex.emit({ type: "status", status: "idle" });
+	assert.equal(codex.ran.length, 1, "no retry");
+	assert.equal(codex.sent.length, 0, "a command is never a message");
+	assert.ok((events.get(id) ?? []).some((e) => e.type === "command" && e.state === "failed"), "the failure reached the window");
+
+	// The next Send is a normal message: it carries the switch's handoff, which the command left waiting.
+	assert.equal(sessions.send(1, id, "after the failure"), true);
+	assert.equal(codex.sent.length, 1);
+	assert.match(codex.sent[0]!, /^Lokkit: this conversation was with Claude Code until now\./);
+	assert.match(codex.sent[0]!, /\n\nafter the failure$/);
+	// And commands run again once it's idle.
+	codex.emit({ type: "status", status: "idle" });
+	assert.deepEqual(await sessions.runCommand(1, id, "codex.compact", {}), { ok: true });
+});

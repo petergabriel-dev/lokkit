@@ -219,3 +219,22 @@ test("M11c T6: a shared name never picks itself: no active option until the user
 	assert.equal(sharedNote(cased), "2 items are named Review. Choose one with ↑ or ↓.");
 	void slashMatches;
 });
+
+test("M11c T8, Section 1: filtering the / list over 200 cached snippets, the commands and skills takes p95 under 50 ms over 30 samples, with no disk read", (t) => {
+	const snippets = Array.from({ length: 200 }, (_, i) => ({ name: `snippet ${String(i).padStart(3, "0")}`, revision: i.toString(16).padStart(32, "0") }));
+	const queries = ["", "s", "sn", "snip", "snippet 1", "snippet 19", "review", "zzz", "comp", "CONT"];
+	const times: number[] = [];
+	for (let i = 0; i < 30; i++) {
+		const query = queries[i % queries.length]!;
+		const started = performance.now();
+		const groups = slashGroups(query, SKILLS, [{ id: "attach", run: () => {} }], { snippets, commands: { agent: "Claude Code", state: COMMANDS } });
+		times.push(performance.now() - started);
+		assert.ok(groups.groups.length >= 0);
+	}
+	times.sort((a, b) => a - b);
+	const p95 = times[Math.ceil(times.length * 0.95) - 1]!;
+	t.diagnostic(`filter 200: p95 ${p95.toFixed(2)} ms, median ${times[15]!.toFixed(2)} ms`);
+	assert.ok(p95 < 50, `p95 ${p95} ms`);
+	// Each group is capped, so a long library never floods the list.
+	assert.ok(slashGroups("snippet", SKILLS, [], { snippets }).groups[0]!.hits.length <= MAX_GROUP);
+});

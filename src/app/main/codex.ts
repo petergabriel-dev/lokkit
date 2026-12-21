@@ -89,6 +89,13 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	let commandPending = false;
 	const timeoutMs = deps.commandTimeoutMs ?? COMMAND_TIMEOUT_MS;
 	const commandRow = (run: RunningCommand, state: "running" | "done" | "stopped" | "failed", error?: string) => {
+		// Codex can answer the request and finish the turn in one read, before runCommand resumes: the end
+		// then comes first, so "running" goes out with it, once, and never after it.
+		if (state === "running" && run.shown) return;
+		if (!run.shown) {
+			run.shown = true;
+			if (state !== "running") emit({ type: "command", id: run.row, name: run.name, state: "running" });
+		}
 		const detail = run.output.join("\n\n").trim();
 		emit({ type: "command", id: run.row, name: run.name, state, ...(detail ? { detail } : {}), ...(error ? { error } : {}) });
 	};

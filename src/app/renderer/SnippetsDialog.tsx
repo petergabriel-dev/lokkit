@@ -323,7 +323,7 @@ export function SnippetsDialog({ open, initialText, request = 0, snippets, onClo
 					)}
 					<label className="dialog-field">
 						<span>Name</span>
-						<input ref={nameField} type="text" className="dialog-input" value={editing.name} disabled={busy} spellCheck={false} autoCapitalize="off" autoCorrect="off"
+						<input ref={nameField} type="text" name="snippetName" autoComplete="off" className="dialog-input" value={editing.name} disabled={busy} spellCheck={false} autoCapitalize="off" autoCorrect="off"
 							aria-invalid={nameProblem ? true : undefined} {...(nameProblem ? { "aria-describedby": `${ids}-name` } : {})}
 							onChange={(event) => {
 								setEditing({ ...editing, name: event.target.value });
@@ -334,7 +334,7 @@ export function SnippetsDialog({ open, initialText, request = 0, snippets, onClo
 					{nameProblem && <p id={`${ids}-name`} className="snippets-field-error">{nameProblem}</p>}
 					<label className="dialog-field">
 						<span>Text</span>
-						<textarea className="dialog-input snippets-text" value={editing.text} disabled={busy} spellCheck={false}
+						<textarea name="snippetText" autoComplete="off" className="dialog-input snippets-text" value={editing.text} disabled={busy}
 							aria-invalid={textProblem ? true : undefined} aria-describedby={textProblem ? `${ids}-help ${ids}-text` : `${ids}-help`}
 							onChange={(event) => {
 								setEditing({ ...editing, text: event.target.value });

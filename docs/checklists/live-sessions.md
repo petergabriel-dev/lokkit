@@ -2956,3 +2956,53 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 | SK16 | In a conversation, pick each `/` action in turn and cancel its dialog: Attach Files…, Show Plans and Notes, Defaults…, Build Setup Command…, MCP Servers…. Then open `/` in a worker's Chat tab in the WorkerModal. | Each opens what its menu item opens, with its own confirmations; only the `/` token leaves the draft; no message is sent. The worker's list offers Attach Files… only. | |
 | SK17 | Turn on VoiceOver and Reduce transparency; use `@` and `/` and a pill. | The field reads "Message to <agent>"; a pill reads as one unit, kind first; groups and the count ("<n> matches", "<n> skills and actions") are read; the list and preview are solid. | |
 | SK18 | At 900×600, 1200×800, 1280×800 and 1680×1050, in light and dark, write a long draft with several pills and open both lists. | Pills wrap with the text and keep a line's height; the list sits above the Composer, as wide as it, and scrolls past its height. | |
+
+## 27. M11c: Native agent commands and personal snippets
+
+- **Purpose:** check live what M11c's tests check with fake drivers, temp folders and fixtures in Chromium. That covers:
+  - each verified command running natively, once, in Claude Code and Codex;
+  - typed slash text staying text;
+  - a failed command, and a normal Send after it;
+  - an agent switch;
+  - the Section 2 outcome, one snippet reused across two projects through an outside edit.
+
+  It also covers the parts no test reaches: the installed agents' own listings and output, the native dialogs, Finder, an outside editor, VoiceOver, Reduce transparency and the four viewports ([ADR-0034][adr34]).
+- **When:** after all the milestones, by your decision of 2026-12-21. Not run yet.
+- **Written:** 2026-12-22, M11c task 8, from the plan's Sections 1 and 2 and the inventory in `spike/chat/CHECKLIST.md` (P19–P25, R0–R6).
+- **Rules:** §14's, unchanged. Record no account, organisation, token or key in a Result. A failed row is recorded with its finding. Record the exact `claude --version` and `codex --version`: Codex lists commands only from 0.179.0.
+- **Apps:** the dev build (`npm start` on `m11c-commands-snippets`), run from Terminal.app. Use TextEdit as the outside editor.
+- **Before you start:** M11c changes no saved state: `state.json` stays version 6. Snippets live in `~/Library/Application Support/Lokkit/snippets/`, one `<name>.md` each; a deleted one moves to its `.deleted` folder. Note what is already there, and put anything you want to keep aside first.
+- **Fixture:** two projects. The first is `~/.lokkit-spike/fixture` (a git repository) with a saved plan, one messaged conversation per agent, and a Build or planner open in the WorkerModal. The second is any other git repository, opened in a second window. The fixture's offline results for comparison:
+  - `sh test/ui/composer/run.sh` prints 175 PASS lines;
+  - `npm test` passes;
+  - on an Apple M5 with 16 GB (macOS 26.6.2, Node 25.8.2), a fresh list of 200 snippets took p95 16–29 ms and filtering it p95 under 0.2 ms.
+
+### 27.1 Commands
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CM1 | In an idle, messaged Claude Code conversation, type `/` and look at "Claude Code commands". | `/context`, `/usage` and `/compact`, each with Lokkit's one line; no `/clear`, `/model`, `/login`, `/init` or `/review`; Skills and Actions follow. | |
+| CM2 | Pick `/context`, then `/usage`. | Each runs at once, with no dialog. A tool row "/context · running", then done with the output as plain text, never as an agent reply. Only the `/` token leaves the draft; nothing is sent as a message. | |
+| CM3 | Pick `/compact`, enter one line of instructions, and press Run; repeat with Cancel. | The CommandPrompt names the command, with the field's label and help. Run: one row, "done", and the next message is a normal turn. Cancel: nothing runs and the draft keeps its token. | |
+| CM4 | In an idle, messaged Codex conversation (0.179.0 or newer), open `/`; pick `/review`, then `/compact`. | "Codex commands": `/compact` and `/review`. `/review` reviews uncommitted changes read-only, its reply as agent text, the row done. `/compact` reads done and sends no message. | |
+| CM5 | Open `/` in a worker's Chat tab in the WorkerModal, for each agent. | No Codex `/review`, and no command that takes arguments; Attach Files… is the only action. | |
+| CM6 | Start a long reply and open `/` while the agent works; then type `/context` as text and Send. | The group reads "Commands run when <agent> is idle." with no option. The typed `/context` goes as a message's text, for both agents, and nothing runs. | |
+| CM7 | Start `/review` in Codex and press Stop. | The row reads stopped and no retry follows; a message sent afterwards is a normal turn. | |
+| CM8 | Make a command fail (Codex `/compact` on a thread it can't compact, or quit the agent mid-run), then Send a message. | The row reads failed with the reason in red, wrapped, announced once; no retry. The next Send is accepted as a normal message, and the session reads idle. | |
+| CM9 | Switch a Claude Code conversation to Codex, then open `/` and run Codex `/compact`, then Send. | Only Codex's commands are offered. The run leaves the switch's handoff waiting: the first message after it carries the handoff, as without a command. | |
+| CM10 | Add a personal command named `context` (`~/.claude/commands/context.md`) and open `/` in a new Claude Code conversation. | `/context` isn't offered (fail closed); `/usage` and `/compact` still are. Remove the file afterwards. | |
+
+### 27.2 Snippets
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| SN1 | In project A, select one sentence of a draft that has a pill and press ⌥⌘S; name it and Save. | The editor opens on the selection, text only. The draft, its pills and attachments stay as they were. The file appears in the snippets folder, with the folder 0700 and the file 0600 (`ls -l`). | |
+| SN2 | Edit that file in TextEdit and save it. In project B's window, type "One  two" and insert the snippet twice between the words with `/`; press ⌘Z once; then Send. | Both inserts show TextEdit's text as plain text, with no pill and no list from its `/` or `@`. One ⌘Z takes back only the second insert. Nothing is sent until Send, and then once. | |
+| SN3 | With the snippet open in the editor in A, edit it in TextEdit, then press Save in Lokkit; press Reload; repeat, and press Save a Copy. | "changed outside Lokkit since you opened it". Reload shows TextEdit's text; Save a Copy saves yours as "<name> copy". Nothing is overwritten. | |
+| SN4 | Delete the file in Finder while it is open in the editor, then Save. | "was deleted outside Lokkit", with no Reload; Save a Copy saves your text. | |
+| SN5 | Press Delete… on a snippet: Cancel at the native dialog, then Delete. | "Delete the snippet <name>?" with Lokkit's words. Cancel changes nothing; Delete moves the file into `.deleted` and the list no longer shows it. | |
+| SN6 | File → Snippets…, then Show in Finder. Add a file named `.odd.md`, a 70 KB file and a link, and open the list again. | Finder opens the snippets folder. "Not loaded" names each file with its reason; none is offered in `/`. | |
+| SN7 | Edit a snippet, then press Back, Escape and ⌥⌘S in turn. | Each asks "Discard your changes to <name>?" with Keep Editing focused; Discard leaves the file as it was. | |
+| SN8 | Try to save names in use in another case, with a leading dot, and over 64 characters. | The spec's words under Name, read by VoiceOver with the field; no file is written. | |
+| SN9 | Turn on VoiceOver and Reduce transparency; go through the list, the editor, the conflict and the CommandPrompt with the keyboard only. | Every control can be reached and named, with focus visible. The conflict and errors are announced; the panes are solid. Focus returns to the row on Back and to the Composer on close. | |
+| SN10 | At 900×600, 1200×800, 1280×800 and 1680×1050, in light and dark, open the list with 20 snippets and a long text in the editor. | The dialog stays inside the window. The list scrolls past 8 rows; the Text field grows, then scrolls; "Show in Finder" stays on one line. | |

@@ -173,5 +173,37 @@ async page => {
   await wait();
   check("settled: token consumed", await read(), "");
   await page.evaluate(() => { window.holdCommand = false; });
+  // M11c T8, Section 2: the same snippet twice mid-draft, one undo takes back only the second, and nothing is sent until Enter.
+  await clear();
+  const sendsBefore = await page.evaluate(() => window.sends.length);
+  await page.keyboard.type("One  two  three");
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowRight");
+  await page.keyboard.type("/dai");
+  await wait();
+  await page.keyboard.press("Enter");
+  await wait();
+  await page.keyboard.press("End");
+  for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowLeft");
+  await page.keyboard.type("/dai");
+  await wait();
+  await page.keyboard.press("Enter");
+  await wait();
+  const snippet = "Yesterday:\nToday: /review @plan x";
+  check("twice mid-draft", await read(), `One ${snippet} two ${snippet} three`);
+  check("twice: nothing sent", await page.evaluate(() => window.sends.length), sendsBefore);
+  await page.keyboard.press("Meta+z");
+  await wait();
+  check("one undo: only the second", await read(), `One ${snippet} two /dai three`);
+  await page.keyboard.press("Escape");
+  await wait(30);
+  check("undo: still nothing sent", await page.evaluate(() => window.sends.length), sendsBefore);
+  await page.keyboard.press("Meta+a");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("Send me");
+  await page.keyboard.press("Enter");
+  await wait();
+  check("sent on request, once", await page.evaluate(() => JSON.stringify(window.sends.slice(-1).map((s) => s.sent.map((p) => p.text ?? p.type)))), '[["Send me"]]');
+  check("one send", await page.evaluate(() => window.sends.length), sendsBefore + 1);
   return out.join("\n");
 }

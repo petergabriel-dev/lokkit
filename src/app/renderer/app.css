@@ -1356,6 +1356,7 @@ body {
 .snippets-dialog {
 	max-height: calc(100vh - 2 * var(--space-6));
 	overflow-y: auto;
+	overscroll-behavior: contain;
 }
 
 .snippets-dialog .dialog-actions {

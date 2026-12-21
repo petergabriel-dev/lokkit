@@ -97,11 +97,15 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 	// M11c: compaction and review as Codex 0.179.0 runs them (P24, P25, R4).
 	if (m.method === "thread/compact/start") {
 		if (process.argv.includes("refuse")) return out({ id: m.id, error: { code: -32600, message: "compact refused" } });
-		out({ id: m.id, result: {} });
 		const id = "turn-" + ++turns;
-		note("turn/started", { turn: { id, status: "inProgress", items: [] } });
-		item(id, { type: "contextCompaction", id: "cc-" + id });
-		return note("turn/completed", { turn: { id, status: "completed", items: [] } });
+		const lines = [{ id: m.id, result: {} }, { method: "turn/started", params: { threadId: THREAD, turn: { id, status: "inProgress", items: [] } } },
+			{ method: "item/started", params: { threadId: THREAD, turnId: id, item: { type: "contextCompaction", id: "cc-" + id, status: "inProgress" } } },
+			{ method: "item/completed", params: { threadId: THREAD, turnId: id, item: { type: "contextCompaction", id: "cc-" + id }, completedAtMs: 1 } },
+			{ method: "turn/completed", params: { threadId: THREAD, turn: { id, status: "completed", items: [] } } }];
+		// "onechunk": the answer and the whole turn in one write, so Lokkit reads them together (M11c T8).
+		if (process.argv.includes("onechunk")) return void process.stdout.write(lines.map((l) => JSON.stringify(l) + "\n").join(""));
+		for (const line of lines) out(line);
+		return;
 	}
 	if (m.method === "review/start") {
 		// The response's turn id isn't the running turn's: an interrupt with it does nothing (R4).
@@ -662,4 +666,18 @@ test("M11c T3: the session ending mid-command fails its row; typed slash text st
 		assert.deepEqual(commandRows(events), []);
 		await session.close();
 	}
+});
+
+test("M11c T8: Codex answering /compact and finishing its turn in one read still shows running, then done, once each; the next message is a normal turn", async () => {
+	const { events, session, idle, until } = run({}, {}, ["", UA, "onechunk"]);
+	await idle(1);
+	assert.deepEqual(await session.runCommand("codex.compact", {}), { ok: true });
+	await until(() => commandRows(events).some((e) => e.state === "done"), "the compaction's end");
+	await new Promise((r) => setTimeout(r, 50));
+	assert.deepEqual(commandRows(events), [{ type: "command", id: "L-command-1", name: "compact", state: "running" }, { type: "command", id: "L-command-1", name: "compact", state: "done" }]);
+	await idle(2);
+	session.send("echo:after");
+	await until(() => events.some((e) => e.type === "text" && e.text.includes("echo:after")), "the next turn");
+	assert.equal(commandRows(events).length, 2, "no late running row");
+	await session.close();
 });

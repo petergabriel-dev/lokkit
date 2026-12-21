@@ -60,6 +60,8 @@ export interface RunningCommand {
 	output: string[];
 	timer: ReturnType<typeof setTimeout> | undefined;
 	timedOut: boolean;
+	/** Its "running" row went out: a row that ends first sends it before its end, so the window always sees both. */
+	shown?: boolean;
 }
 
 /** Lokkit's words for a refused command run. */

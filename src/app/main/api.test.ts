@@ -962,3 +962,39 @@ test("M11c T5: commands:list and commands:run act only for the window's own sess
 	assert.deepEqual(await call("commands:run", 1, { id, command: "claude.compact", args: {} }), { ok: false, error: "No commands in this fake." });
 	assert.deepEqual(launches.at(-1)!.sent, ["hi"]);
 });
+
+test("M11c T8, Section 2: a sentence saved in project A, edited outside Lokkit, reads fresh in project B's window; A's stale save is a conflict that overwrites nothing", async (t) => {
+	const { dir, home, userData, electron, call } = setup(t);
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	const a = await project(dir, home, userData, "a");
+	const b = await project(dir, home, userData, "b");
+	const folder = join(realpathSync(userData), "snippets");
+	type Saved = { ok: true; name: string; revision: string };
+	// Window 1 in project A saves one sentence.
+	const made = await call("snippets:create", 1, { name: "greeting", text: "Thanks for the quick review." }, a.path) as Saved;
+	assert.equal(made.ok, true, JSON.stringify(made));
+	// An editor outside Lokkit changes it.
+	writeFileSync(join(folder, "greeting.md"), "Thanks for the careful review.");
+	// Window 2 in project B: the same library, the new revision and the new text, read fresh.
+	const listed = await call("snippets:list", 2, undefined, b.path) as { ok: true; snippets: { name: string; revision: string }[] };
+	assert.deepEqual(listed.snippets.map((s) => s.name), ["greeting"]);
+	assert.notEqual(listed.snippets[0]!.revision, made.revision);
+	const read = await call("snippets:read", 2, { name: "greeting" }, b.path) as Saved & { text: string };
+	assert.deepEqual([read.text, read.revision], ["Thanks for the careful review.", listed.snippets[0]!.revision]);
+	// Window 1 still holds the old revision: its save is a conflict and the outside edit stays.
+	assert.deepEqual(await call("snippets:save", 1, { name: "greeting", revision: made.revision, text: "Mine" }, a.path), { ok: false, error: "greeting changed outside Lokkit.", conflict: true });
+	assert.equal(readFileSync(join(folder, "greeting.md"), "utf8"), "Thanks for the careful review.");
+	// Save a Copy keeps A's text under a new name; B's revision still saves.
+	const copy = await call("snippets:create", 1, { name: "greeting copy", text: "Mine" }, a.path) as Saved;
+	assert.equal(copy.ok, true);
+	const saved = await call("snippets:save", 2, { name: "greeting", revision: read.revision, text: "Thanks!" }, b.path) as Saved;
+	assert.equal(saved.ok, true, JSON.stringify(saved));
+	assert.deepEqual(readdirSync(folder).filter((f) => f.endsWith(".md")).sort(), ["greeting copy.md", "greeting.md"]);
+	// Deleted outside Lokkit: a read in either project says so; a save names the conflict.
+	rmSync(join(folder, "greeting.md"));
+	const gone = await call("snippets:read", 1, { name: "greeting" }, a.path) as { ok: boolean };
+	assert.equal(gone.ok, false);
+	const stale = await call("snippets:save", 2, { name: "greeting", revision: saved.revision, text: "again" }, b.path) as { ok: boolean; conflict?: boolean };
+	assert.deepEqual([stale.ok, stale.conflict], [false, true]);
+	assert.ok(!existsSync(join(folder, "greeting.md")), "nothing recreated it");
+});
