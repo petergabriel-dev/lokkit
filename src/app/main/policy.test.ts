@@ -1790,3 +1790,13 @@ test("M11c T5: a command's row is logged, and its confirmation and a snippet's d
 	assert.deepEqual(del, { message: "Delete the snippet standup?", detail: "Lokkit keeps its file in the snippets folder's .deleted folder.", confirm: "Delete" });
 	for (const c of [run, del]) assert.equal(confirmOptions(c).cancelId, confirmOptions(c).defaultId, "Cancel is the default");
 });
+
+test("M11c T7: File → Snippets… and Save as Snippet… (⌥⌘S) follow Attach Files…, each a menu command for the focused window", () => {
+	const main = readFileSync(fileURLToPath(new URL("./main.ts", import.meta.url)), "utf8");
+	const attach = main.indexOf('{ label: "Attach Files…"');
+	const list = main.indexOf('{ label: "Snippets…", click: toFocused({ type: "snippets" }) }');
+	const save = main.indexOf('{ label: "Save as Snippet…", accelerator: "Alt+CmdOrCtrl+S", click: toFocused({ type: "save-snippet" }) }');
+	assert.ok(attach > 0 && list > attach && save > list, "after Attach Files…, in order");
+	const commands: MenuCommand[] = [{ type: "snippets" }, { type: "save-snippet" }];
+	assert.deepEqual(commands.map((c) => c.type), ["snippets", "save-snippet"]);
+});

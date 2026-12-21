@@ -215,11 +215,11 @@ export const OBJECT_WORDS: Record<ObjectKind, string> = { plan: "plan", thread: 
 export const SOURCE_WORDS: Record<SkillSource, string> = { lokkit: "Lokkit", personal: "personal", project: "project" };
 
 /** Lokkit's actions in a `/` list, in this order, with the menu's own labels (main.ts). */
-export type ComposerActionId = "attach" | "plans" | "defaults" | "setup" | "mcp";
+export type ComposerActionId = "attach" | "plans" | "defaults" | "setup" | "mcp" | "snippet";
 export const ACTION_LABELS: Record<ComposerActionId, string> = {
-	attach: "Attach Files…", plans: "Show Plans and Notes", defaults: "Defaults…", setup: "Build Setup Command…", mcp: "MCP Servers…",
+	attach: "Attach Files…", plans: "Show Plans and Notes", defaults: "Defaults…", setup: "Build Setup Command…", mcp: "MCP Servers…", snippet: "Save as Snippet…",
 };
-const ACTION_ORDER: readonly ComposerActionId[] = ["attach", "plans", "defaults", "setup", "mcp"];
+const ACTION_ORDER: readonly ComposerActionId[] = ["attach", "plans", "defaults", "setup", "mcp", "snippet"];
 /** An action the owner can run here: it opens existing UI, and sends nothing to the agent. */
 export interface ComposerAction {
 	id: ComposerActionId;

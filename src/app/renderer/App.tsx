@@ -11,6 +11,7 @@ import { isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, ty
 import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type PlansChoice } from "./PlansPane.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
+import { SnippetsDialog, type SnippetsApi } from "./SnippetsDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
 import { checkoutWait, CLI_LABELS, conversationName, planThreadName, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
@@ -121,6 +122,11 @@ export function App() {
 	const starting = useRef(false);
 	const sendAfterSignIn = useRef<Cli | null>(null);
 	const startField = useRef<FieldHandle>(null);
+	// M11c: each conversation Composer's field, by session key, for the File menu's Save as Snippet…; and the
+	// SnippetsDialog: open, the text it opens with (Save as Snippet), a request count (a new one while open),
+	// and the Composer it came from, which gets focus back.
+	const fields = useRef(new Map<string, FieldHandle>());
+	const [snippetsUi, setSnippetsUi] = useState<{ open: boolean; text?: string; request: number; from?: string }>({ open: false, request: 0 });
 	const [focusStart, setFocusStart] = useState(0);
 	const selectedOnOpen = useRef<string | null>(null);
 	const [said, setSaid] = useState("");
@@ -316,6 +322,31 @@ export function App() {
 
 	/** M11b: the skills the agent of a session, or the one picked for the bare composer, can use. */
 	const skillsFor = (target: { cli: Cli } | { id: string }, cli: Cli): ComposerSkills => ({ agent: CLI_LABELS[cli], list: () => window.lokkit.listSkills(target) });
+	/** M11c: the SnippetsDialog's requests: by name and revision, never a path; a delete is confirmed natively by the server. */
+	const snippetsApi: SnippetsApi = {
+		list: () => window.lokkit.listSnippets(), read: (name) => window.lokkit.readSnippet(name), create: (name, text) => window.lokkit.createSnippet(name, text),
+		save: (name, revision, text, newName) => window.lokkit.saveSnippet(name, revision, text, newName), remove: (name, revision) => window.lokkit.removeSnippet(name, revision),
+		reveal: () => window.lokkit.revealSnippets(),
+	};
+	const fieldOf = (key: string): FieldHandle | null => (key === START_KEY ? startField.current : fields.current.get(key) ?? null);
+	/** Save as Snippet: the editor with that Composer's text only; its draft stays as it was. */
+	const saveAsSnippet = (key: string, text: string) => setSnippetsUi((now) => ({ open: true, text, request: now.request + 1, from: key }));
+	const closeSnippets = () => {
+		const from = snippetsUi.from;
+		setSnippetsUi((now) => ({ open: false, request: now.request }));
+		if (from) requestAnimationFrame(() => fieldOf(from)?.focus());
+	};
+	/** M11c: the Composer File → Save as Snippet… reads: the WorkerModal's worker, else the centre's conversation, else the bare composer. */
+	function snippetTarget(): string {
+		const { modal, sessions: all, activeKey: key, state: now } = current.current;
+		if (modal) {
+			const thread = modal.worker.kind === "planner" ? modal.worker.thread : now.builds.find((b) => b.id === (modal.worker as { build: string }).build)?.thread;
+			const session = all.find((s) => s.id === thread);
+			if (session) return session.key;
+		}
+		return key ?? START_KEY;
+	}
+
 	/** M11c: the user's snippets, the same in every Composer: names listed, a pick's text read fresh. */
 	const snippets: ComposerSnippets = { list: () => window.lokkit.listSnippets(), read: (name) => window.lokkit.readSnippet(name) };
 	/** M11c: a live session's own commands; a worker's Chat tab leaves out those that need arguments (the WorkerModal holds focus). */
@@ -954,6 +985,11 @@ export function App() {
 			case "defaults": return current.current.project ? setDefaultsOpen(true) : setError("Open a project first, then set its defaults.");
 			case "returned": return onReturned(command.awayMs);
 			case "docs-init": return void initDocs();
+			case "snippets": return setSnippetsUi((now) => ({ open: true, request: now.request + 1 }));
+			case "save-snippet": {
+				const key = snippetTarget();
+				return saveAsSnippet(key, fieldOf(key)?.snippetText() ?? "");
+			}
 			case "attach": {
 				if (!current.current.project) return setError("Open a project first, then attach files.");
 				const key = attachTarget();
@@ -1250,6 +1286,8 @@ export function App() {
 				{...(session.id ? { skills: skillsFor({ id: session.id }, session.cli), ...(unavailable[session.id] ? { unavailable: unavailable[session.id] } : {}) } : {})}
 				objects={objects} actions={actionsFor(session.key, session.mode !== "home" || build !== undefined)}
 				snippets={snippets} {...(session.id ? { commands: commandsFor(session.id, session.cli, session.mode !== "home" || build !== undefined) } : {})}
+				{...(session.mode === "home" && build === undefined ? { onSaveSnippet: (text: string) => saveAsSnippet(session.key, text) } : {})}
+				onField={(handle) => (handle ? fields.current.set(session.key, handle) : fields.current.delete(session.key))}
 				attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}
 				{...(session.id ? { mentions: mentionsFor(session.id) } : {})}
 				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
@@ -1363,7 +1401,7 @@ export function App() {
 					<StartConversation choice={choice} models={state.models} connected={connected} busy={start.busy} error={start.error}
 						draft={draft} onDraft={setDraft} onChoice={setPick} onSend={(sent) => void startConversation(sent)} fieldRef={startField}
 						attachments={attachmentsFor(START_KEY)} mentions={mentionsFor()} skills={skillsFor({ cli: choice.cli }, choice.cli)}
-						objects={objects} actions={actionsFor(START_KEY, false)} snippets={snippets}
+						objects={objects} actions={actionsFor(START_KEY, false)} snippets={snippets} onSaveSnippet={(text) => saveAsSnippet(START_KEY, text)}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
 						{...(start.signIn ? { signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
 							{...otherAgent(start.signIn)} onSwitchAgent={switchStartAgent} /> } : {})} />
@@ -1384,6 +1422,7 @@ export function App() {
 				onTab={openWorkerTab} onClose={() => setModal(undefined)}>
 				{workerModal?.panel}
 			</WorkerModal>
+			<SnippetsDialog open={snippetsUi.open} {...(snippetsUi.text !== undefined ? { initialText: snippetsUi.text } : {})} request={snippetsUi.request} snippets={snippetsApi} onClose={closeSnippets} />
 			<SetupCommandDialog open={setup.open} value={state.setupCommand ?? ""} error={setup.error} onSave={saveSetupCommand} onClose={() => setSetup({ open: false })} />
 			<DefaultsDialog open={defaultsOpen} defaults={state.defaults ?? {}} lists={state.models ?? {}} connected={connected} onSave={saveDefaults} onClose={() => setDefaultsOpen(false)} />
 			<McpServersDialog open={mcp.open} servers={mcp.servers} allowed={mcp.allowed} error={mcp.error} onSave={saveMcpAllowlist} onClose={() => setMcp({ open: false, allowed: [] })} />

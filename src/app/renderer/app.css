@@ -1350,6 +1350,138 @@ body {
 	color: var(--danger);
 }
 
+/* --- SnippetsDialog (M11c) --- */
+
+/* Inside the window at every viewport: the pane scrolls past it. */
+.snippets-dialog {
+	max-height: calc(100vh - 2 * var(--space-6));
+	overflow-y: auto;
+}
+
+.snippets-dialog .dialog-actions {
+	flex-wrap: wrap;
+	align-items: center;
+}
+
+/* Names and text are the user's words, not code. */
+.snippets-dialog .dialog-input {
+	font: var(--type-body);
+}
+
+/* Grows with its text to --size-composer-max, then scrolls. */
+.snippets-text {
+	min-height: calc(3 * var(--size-control));
+	max-height: var(--size-composer-max);
+	padding: var(--space-1) var(--space-2);
+	field-sizing: content;
+	resize: none;
+	overflow-y: auto;
+}
+
+.snippets-folder {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	margin: 0;
+}
+
+.snippets-folder .button {
+	flex: none;
+	white-space: nowrap;
+}
+
+.snippets-path {
+	min-width: 0;
+	font: var(--type-caption);
+	font-family: var(--font-mono);
+	color: var(--ink-muted);
+	overflow-wrap: anywhere;
+}
+
+/* Past 8 rows the list scrolls; its padding keeps a row's focus ring in view. */
+.snippets-list {
+	max-height: calc(8 * var(--size-button));
+	margin: 0;
+	padding: var(--space-1);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	list-style: none;
+}
+
+.snippets-row {
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	min-height: var(--size-button);
+	padding: 0 var(--space-2);
+	overflow: hidden;
+	font: var(--type-body);
+	color: var(--ink);
+	text-align: left;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-sm);
+	cursor: pointer;
+}
+
+.snippets-row:hover:not(:disabled),
+.snippets-row:active:not(:disabled) {
+	background: var(--glass-fill);
+}
+
+.snippets-row:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.snippets-subhead {
+	margin: 0;
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.snippets-skipped {
+	margin: 0;
+	padding-left: var(--space-3);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.snippets-top {
+	display: flex;
+}
+
+.snippets-conflict p {
+	margin: 0;
+}
+
+.snippets-conflict-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	margin-top: var(--space-2);
+}
+
+.snippets-field-error {
+	margin: 0;
+	font: var(--type-caption);
+	color: var(--danger);
+}
+
+/* Delete… stands apart at the left of the foot. */
+.snippets-delete {
+	margin-right: auto;
+}
+
+.snippets-guard-question {
+	flex: 1 1 100%;
+	margin: 0;
+	color: var(--ink);
+}
+
 /* --- McpServersDialog --- */
 
 /* M10d: the attention Alert. */

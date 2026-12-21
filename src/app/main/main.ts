@@ -246,6 +246,9 @@ function setAppMenu(): void {
 				{ label: "New Session", accelerator: "CmdOrCtrl+T", click: toFocused({ type: "new-conversation" }) },
 				// M11a: the active Composer opens the native dialog (attachment:pick), so a drop has a keyboard path.
 				{ label: "Attach Files…", accelerator: "Shift+CmdOrCtrl+A", click: toFocused({ type: "attach" }) },
+				// M11c: the user's snippets; Save as Snippet… opens the editor with the active Composer's text.
+				{ label: "Snippets…", click: toFocused({ type: "snippets" }) },
+				{ label: "Save as Snippet…", accelerator: "Alt+CmdOrCtrl+S", click: toFocused({ type: "save-snippet" }) },
 				{ type: "separator" },
 				{ label: "Build Setup Command…", click: toFocused({ type: "setup-command" }) },
 				{ label: "MCP Servers…", click: toFocused({ type: "mcp-servers" }) },

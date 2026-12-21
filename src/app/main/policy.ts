@@ -544,6 +544,9 @@ export type MenuCommand =
 	| { type: "defaults" }
 	/** M11a: File → Attach Files…, the native file dialog for the active Composer. */
 	| { type: "attach" }
+	/** M11c: File → Snippets…, and Save as Snippet… with the active Composer's text. */
+	| { type: "snippets" }
+	| { type: "save-snippet" }
 	| { type: "docs-init" }
 	/**
 	 * M9c: not a menu item. Main tells a project's window that the user came back to Lokkit after its

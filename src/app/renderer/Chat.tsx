@@ -17,6 +17,7 @@ import {
 	positionAt, record, redo, replaceRange, sliceDraft, textDraft, triggerIn, undo, withoutSent, type Draft, type DraftPart, type Edit, type EditKind, type FieldUnit, type History,
 } from "./draft.ts";
 import { when } from "./labels.ts";
+import { snippetSource } from "./snippetForm.ts";
 import { endsStopped } from "./chat.ts";
 import { OfferSlot, offerAnnouncement, type OfferProps } from "./Offer.tsx";
 import { ProposalCard } from "./Proposal.tsx";
@@ -618,6 +619,8 @@ export function SnapshotPreview({ snapshot, onClose }: { snapshot: ObjectSnapsho
 /** M11b: the Composer's field, as its owner focuses it. */
 export interface FieldHandle {
 	focus(): void;
+	/** M11c: Save as Snippet's text: the selection, or the whole draft when nothing is selected; pills left out. */
+	snippetText(): string;
 }
 
 /** M11c: the user's snippets, for the / list: their names, then one's text, read fresh at pick. */
@@ -683,6 +686,8 @@ export interface ComposerProps {
 	snippets?: ComposerSnippets;
 	/** M11c: the live session's own commands, for the / list. */
 	commands?: ComposerCommands;
+	/** M11c: opens the SnippetsDialog's editor with this text; given, "Save as Snippet…" is the last action in the / list. */
+	onSaveSnippet?(text: string): void;
 }
 
 // ── M11b: the field's DOM, read as draft positions (draft.ts) ──
@@ -717,7 +722,7 @@ function placeCaret(field: HTMLElement, offset: number) {
 	else selection.collapse(field, at.between);
 }
 
-export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, busy = false, attachments, mentions, skills, unavailable, objects, actions, snippets, commands }: ComposerProps) {
+export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, busy = false, attachments, mentions, skills, unavailable, objects, actions: given, snippets, commands, onSaveSnippet }: ComposerProps) {
 	const [own, setOwn] = useState<Draft>(EMPTY_DRAFT);
 	const draft = held ?? own;
 	const latest = useRef(draft);
@@ -740,6 +745,8 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	const composingNow = useRef(false);
 	const composeAt = useRef<{ start: number; end: number } | null>(null);
 	const lastCaret = useRef(0);
+	// M11c: the last selection in the field, kept after it loses focus (a menu click), for Save as Snippet.
+	const lastRange = useRef<{ start: number; end: number } | null>(null);
 	const history = useRef<History>(EMPTY_HISTORY);
 	const place = useRef<number | null>(null);
 	const refocus = useRef(false);
@@ -750,6 +757,10 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	// M11a/M11b: the trigger the caret ends: @ for files and Lokkit items, / for skills and actions. Escape closes it until the caret leaves it.
 	const shut = status === "starting" || status === "ended" || status === "error";
 	const atOn = mentions !== undefined || objects !== undefined;
+	// M11c: Save as Snippet… is the last action where the SnippetsDialog can open: the whole draft (the token gone) as text.
+	const saveSnippet = useRef(onSaveSnippet);
+	saveSnippet.current = onSaveSnippet;
+	const actions = onSaveSnippet ? [...(given ?? []), { id: "snippet" as const, run: () => saveSnippet.current?.(snippetSource(latest.current)) }] : given;
 	const slashOn = skills !== undefined || (actions?.length ?? 0) > 0 || snippets !== undefined || commands !== undefined;
 	const trigger = !shut && sel && sel.start === sel.end ? triggerIn(draft, sel.end, composing) : null;
 	const token = trigger && (trigger.trigger === "@" ? atOn : slashOn) ? trigger : null;
@@ -842,6 +853,7 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 		setPickError(undefined);
 		place.current = caret;
 		lastCaret.current = caret;
+		lastRange.current = { start: caret, end: caret };
 		setSel({ start: caret, end: caret });
 		setPlaced((n) => n + 1);
 	};
@@ -873,6 +885,11 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 			element.focus();
 			placeCaret(element, Math.min(lastCaret.current, draftLength(latest.current)));
 		},
+		snippetText: () => {
+			const range = lastRange.current;
+			const draft = latest.current;
+			return snippetSource(range && range.start !== range.end ? sliceDraft(draft, range.start, range.end) : draft);
+		},
 	}), []);
 	useEffect(() => {
 		const changed = () => {
@@ -881,6 +898,7 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 			const now = readSelection(element);
 			if (!now) return;
 			lastCaret.current = now.end;
+			lastRange.current = now;
 			setSel((old) => (old && old.start === now.start && old.end === now.end ? old : now));
 		};
 		document.addEventListener("selectionchange", changed);

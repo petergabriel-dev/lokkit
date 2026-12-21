@@ -161,7 +161,7 @@ test("M11b T7: / lists every copy of a skill with its source and location, then 
 	assert.deepEqual(labels(slashGroups("rev", SKILLS, actions)), ["Skills: review, review"]);
 	assert.deepEqual(labels(slashGroups("att", SKILLS, [{ id: "attach", run }])), ["Actions: Attach Files…"], "a worker's Chat tab: Attach Files… only");
 	assert.deepEqual(slashGroups("tmp", SKILLS, actions).groups, []);
-	assert.deepEqual(Object.values(ACTION_LABELS), ["Attach Files…", "Show Plans and Notes", "Defaults…", "Build Setup Command…", "MCP Servers…"]);
+	assert.deepEqual(Object.values(ACTION_LABELS), ["Attach Files…", "Show Plans and Notes", "Defaults…", "Build Setup Command…", "MCP Servers…", "Save as Snippet…"], "M11c: Save as Snippet… last, where the SnippetsDialog can open");
 	assert.equal(atMatches(1), "1 match");
 	assert.equal(atMatches(3), "3 matches");
 	assert.equal(slashMatches(4), "4 skills and actions");

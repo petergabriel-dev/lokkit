@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type Ref } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type Ref } from "react";
 import type { AgentStatus, BuildView, ChatEvent, ChatRow, Cli, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
 import { chatFrom } from "./chat.ts";
 import type { ProposalAction } from "../main/proposals.ts";
@@ -37,7 +37,7 @@ export const START_HELP = "Starts on the project's default. Nothing is created u
  * and a help line. Nothing starts until Send; the window keeps the draft, so a refusal leaves it in the field
  * with the reason under it. `signIn` is today's sign-in panel, shown when the picked agent is signed out.
  */
-export function StartConversation({ choice, models, connected, busy = false, error, draft, onDraft, onChoice, onSend, signIn, fieldRef, plansShown, onTogglePlans, attachments, mentions, skills, objects, actions, snippets }: {
+export function StartConversation({ choice, models, connected, busy = false, error, draft, onDraft, onChoice, onSend, signIn, fieldRef, plansShown, onTogglePlans, attachments, mentions, skills, objects, actions, snippets, onSaveSnippet }: {
 	choice: AgentChoice; models: ProjectStateView["models"]; connected: readonly Cli[]; busy?: boolean; error?: string;
 	draft: Draft; onDraft(next: Draft): void; onChoice(choice: AgentChoice): void; onSend(draft: Draft): void;
 	signIn?: ReactNode; fieldRef?: Ref<FieldHandle>;
@@ -53,13 +53,14 @@ export function StartConversation({ choice, models, connected, busy = false, err
 	actions?: readonly ComposerAction[];
 	/** M11c: the user's snippets for the / list; the bare composer has no session, so no commands. */
 	snippets?: ComposerSnippets;
+	onSaveSnippet?(text: string): void;
 }) {
 	return (
 		<section className="start-conversation" aria-labelledby="start-conversation-title">
 			{onTogglePlans && <div className="start-conversation-bar"><PlansToggle shown={plansShown ?? false} onToggle={onTogglePlans} /></div>}
 			<h2 className="start-conversation-title" id="start-conversation-title">What are we working on?</h2>
 			<Composer agent="a new conversation" placeholder="Describe the work, or say “plan …”" status={busy ? "starting" : "idle"} busy={busy}
-				error={error} draft={draft} onDraft={onDraft} onSend={(next) => onSend(next)} onStop={() => {}} {...(fieldRef ? { fieldRef } : {})} {...(attachments ? { attachments } : {})} {...(mentions ? { mentions } : {})} {...(skills ? { skills } : {})} {...(objects ? { objects } : {})} {...(actions ? { actions } : {})} {...(snippets ? { snippets } : {})}
+				error={error} draft={draft} onDraft={onDraft} onSend={(next) => onSend(next)} onStop={() => {}} {...(fieldRef ? { fieldRef } : {})} {...(attachments ? { attachments } : {})} {...(mentions ? { mentions } : {})} {...(skills ? { skills } : {})} {...(objects ? { objects } : {})} {...(actions ? { actions } : {})} {...(snippets ? { snippets } : {})} {...(onSaveSnippet ? { onSaveSnippet } : {})}
 				picker={<AgentPicker {...choice} models={models} connected={connected} disabled={busy} reason="The conversation is starting." onChange={onChoice} />} />
 			<p className="start-conversation-help">{START_HELP}</p>
 			{signIn}
@@ -336,6 +337,9 @@ interface Props extends PlanChangeActions {
 	/** M11c: the user's snippets, and the live session's own commands, for the / list. */
 	snippets?: ComposerSnippets;
 	commands?: ComposerCommands;
+	/** M11c: Save as Snippet from this Composer, and its field handle, for the File menu's Save as Snippet…. */
+	onSaveSnippet?(text: string): void;
+	onField?(handle: FieldHandle | null): void;
 	/** M11a: the Composer's attachments, and the panel as the drop target for them. */
 	attachments?: ComposerAttachments;
 	/** M11a: the @ list, over the session's own folder: a Build's worktree, else the project. */
@@ -388,9 +392,16 @@ export function headerName(name: string): string {
 export function SessionPanel({
 	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
 	savedModels, connected, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers,
-	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, drop, ...planActions
+	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, onSaveSnippet, onField, drop, ...planActions
 }: Props) {
 	const composer = useRef<FieldHandle>(null);
+	// M11c: the handle goes to App too, so the File menu's Save as Snippet… reads this Composer's text.
+	const fieldOwner = useRef(onField);
+	fieldOwner.current = onField;
+	const field = useCallback((handle: FieldHandle | null) => {
+		composer.current = handle;
+		fieldOwner.current?.(handle);
+	}, []);
 	const label = CLI_LABELS[session.cli];
 	// M10a: a conversation's header and composer; a planner's and a Build's stay as they were (their panel is M10b's).
 	const conversation = session.mode === "home" && !build;
@@ -487,7 +498,7 @@ export function SessionPanel({
 							...(proposalErrors ? { errors: proposalErrors } : {}),
 							onAction: (cardId, action) => onProposal(session.key, cardId, action), onDismiss: (cardId) => onDismissProposal(session.key, cardId),
 						} : undefined} {...(session.mode === "home" && work ? { work } : {})} {...(session.mode === "home" && offers ? { offers } : {})} />
-					<Composer agent={label} status={chatStatus} error={sendError} fieldRef={composer}
+					<Composer agent={label} status={chatStatus} error={sendError} fieldRef={field}
 						{...(conversation ? {
 							placeholder: "Write to this conversation, or say “plan …”",
 							// Only an idle conversation switches agents or sets its model and effort (Composer and picker spec).
@@ -510,6 +521,7 @@ export function SessionPanel({
 						{...(actions ? { actions } : {})}
 						{...(snippets ? { snippets } : {})}
 						{...(commands ? { commands } : {})}
+						{...(onSaveSnippet ? { onSaveSnippet } : {})}
 						onSend={(draft, paths) => {
 							setNoticeShown(false);
 							return id ? onSend(id, draft, paths) : undefined;
