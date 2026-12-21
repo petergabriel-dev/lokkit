@@ -153,3 +153,47 @@ export function insertMention(text: string, start: number, hit: FileHit): { text
 	const next = `${text.slice(0, start)}${token}${after.startsWith(" ") ? "" : " "}${after}`;
 	return { text: next, caret: start + token.length + 1 };
 }
+
+// ── M11b T5: the @ and / triggers (Chat.md "MentionList: grouped @ and / lists") ──
+
+export type TriggerKind = "@" | "/";
+export type MentionScope = "plan" | "thread" | "build";
+
+/** An open trigger in one run of text: where its @ or / is, what follows it, and an @'s narrowing. */
+export interface TextTrigger {
+	trigger: TriggerKind;
+	start: number;
+	query: string;
+	/** `@plan `, `@thread ` or `@build ` then the query: only that group. */
+	scope?: MentionScope;
+	/** `@"` then a path with white space, not yet closed. */
+	quoted?: true;
+}
+
+/** A skill's name as typed after /: no white space, no second slash, so a path like /usr/bin is never a skill. */
+const SKILL_QUERY = /^[A-Za-z0-9._:-]*$/;
+const SCOPED = /^(plan|thread|build) ([^\t\n\r]*)$/;
+
+/**
+ * The trigger the caret ends, in one run of text (a pill ends a run, as white space does): an @ or /
+ * at the run's start or after white space. A / takes a skill name; an @ takes a path, a quoted path
+ * (white space allowed until its closing quote), or `plan `, `thread ` or `build ` and a query.
+ * Never across a line, never in a URL or an email address. Null otherwise.
+ */
+export function triggerAt(text: string, caret: number): TextTrigger | null {
+	const before = text.slice(0, caret);
+	const floor = Math.max(0, before.length - MAX_MENTION_QUERY - 8);
+	for (let i = before.length - 1; i >= floor; i--) {
+		const c = before[i]!;
+		if (c === "\n" || c === "\r") return null;
+		if ((c !== "@" && c !== "/") || (i > 0 && !/\s/.test(before[i - 1]!))) continue;
+		const query = before.slice(i + 1);
+		if (query.length > MAX_MENTION_QUERY) return null;
+		if (c === "/") return SKILL_QUERY.test(query) ? { trigger: "/", start: i, query } : null;
+		const scoped = SCOPED.exec(query);
+		if (scoped) return { trigger: "@", start: i, query: scoped[2]!, scope: scoped[1] as MentionScope };
+		if (query.startsWith("\"")) return query.includes("\"", 1) || /[\t]/.test(query) ? null : { trigger: "@", start: i, query: query.slice(1), quoted: true };
+		return /\s/.test(query) ? null : { trigger: "@", start: i, query };
+	}
+	return null;
+}
