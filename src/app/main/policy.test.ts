@@ -16,6 +16,7 @@ import {
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
 	EMPTY_PROJECT_STATE, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
+	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
 	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 } from "./policy.ts";
 import { validatePlanDocsTags } from "./plans.ts";
@@ -1102,8 +1103,9 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 
 test("M8a: refused(method) is each window request's refusal from before the server process, for every method main forwards", () => {
 	// M10a: no mode switch (T6), and checkout:cancel-wait (T10). M10b: thread:log (T3). M10c: offer:commit and offer:decline (T6).
-	assert.equal(WINDOW_METHODS.length, 37);
-	assert.equal(new Set(WINDOW_METHODS).size, 37);
+	// M11a: attachment:save-image and files:search (T2).
+	assert.equal(WINDOW_METHODS.length, 39);
+	assert.equal(new Set(WINDOW_METHODS).size, 39);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1328,8 +1330,8 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	}
 	assert.deepEqual(Object.keys(ALLOWED).sort(), ["build", "home", "plan"]);
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
-	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 37);
+	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; still no mode switch.
+	assert.equal(WINDOW_METHODS.length, 39);
 });
 
 test("M10a T10: checkout:cancel-wait takes exactly { build } with a Build id, or { docs: true }; its refusal is false", () => {
@@ -1437,4 +1439,170 @@ test("M10c T9: the conversation's prompt claims the checkout alone and waits for
 	assert.ok(HOME.indexOf("claim_checkout") < HOME.indexOf("Small changes:") && HOME.indexOf("Small changes:") < HOME.indexOf("Commits:"));
 	assert.doesNotMatch(HOME, /Lokkit never commits|commits them with git/);
 	assert.doesNotMatch(HOME, /git commit|`commit`/, "no commit command or tool named");
+});
+
+// ── M11a T2: attachments ────────────────────────────────────────────────────────────────────────
+
+/** Real headers, built by each format's own layout: 640 × 480. */
+const IMAGES = {
+	png: Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0x02, 0x80, 0, 0, 0x01, 0xe0, 8, 6, 0, 0, 0]),
+	// SOI, APP0 "JFIF" (16 bytes), then SOF0: precision 8, height 480, width 640.
+	jpeg: Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xc0, 0, 17, 8, 0x01, 0xe0, 0x02, 0x80, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]),
+	gif: Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x80, 0x02, 0xe0, 0x01, 0, 0, 0]),
+	// RIFF … WEBP, then a VP8X chunk: flags, 3 reserved bytes, width − 1 and height − 1 in 24 bits each.
+	webp: Uint8Array.from([0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x58, 10, 0, 0, 0, 0, 0, 0, 0, 0x7f, 0x02, 0, 0xdf, 0x01, 0]),
+};
+
+test("M11a T2: an attachment's path is absolute, normalized, at most 4,096 bytes and free of control characters", () => {
+	for (const good of ["/Users/me/a.txt", "/Users/me/My Folder/é.png", "/", "/a/" + "b".repeat(ATTACHMENT_LIMITS.path - 3)]) assert.equal(isAttachmentPath(good), true, good);
+	const bad: unknown[] = [
+		"", "a.txt", "./a.txt", "~/a.txt", "/Users/me/../a.txt", "/Users/me//a.txt", "/Users/me/./a.txt", "/Users/me/a/",
+		"/Users/me/a\nb", "/Users/me/a\u0000b", "/Users/me/a\u007Fb", "/Users/me/a\u0085b", "/a/\uD800", "/a/" + "b".repeat(ATTACHMENT_LIMITS.path - 2),
+		null, 7, ["/a"], { path: "/a" },
+	];
+	for (const value of bad) assert.equal(isAttachmentPath(value), false, JSON.stringify(value));
+	assert.deepEqual(ATTACHMENT_LIMITS, { count: 20, path: 4096, inlineImages: 10, imageBytes: 3_500_000, inlineBytes: 20 * 1024 * 1024, imageSide: 8000, savedBytes: 10 * 1024 * 1024, query: 256, hits: 50, files: 20_000 });
+});
+
+test("M11a T2: session:send takes attachments, 1 to 20 paths, and its text may be empty only with them", () => {
+	// Without the key, exactly as before.
+	assert.deepEqual(parseSend({ id: SESSION, text: "hi" }), { id: SESSION, text: "hi" });
+	assert.equal(Object.hasOwn(parseSend({ id: SESSION, text: "hi" })!, "attachments"), false);
+	for (const bad of [{ id: SESSION, text: "" }, { id: SESSION, text: "  \n" }, { id: SESSION }, { id: SESSION, text: "hi", extra: 1 }]) assert.equal(parseSend(bad), null, JSON.stringify(bad));
+
+	assert.deepEqual(parseSend({ id: SESSION, text: "see this", attachments: ["/a/b.png"] }), { id: SESSION, text: "see this", attachments: ["/a/b.png"] });
+	assert.deepEqual(parseSend({ id: SESSION, text: "", attachments: ["/a/b.png", "/a/c"] }), { id: SESSION, text: "", attachments: ["/a/b.png", "/a/c"] });
+	const twenty = Array.from({ length: 20 }, (_, i) => `/a/${i}`);
+	assert.deepEqual(parseSend({ id: SESSION, text: "", attachments: twenty })?.attachments, twenty);
+	const refusals: unknown[] = [
+		{ id: SESSION, text: "hi", attachments: [] },
+		{ id: SESSION, text: "hi", attachments: [...twenty, "/a/20"] },
+		{ id: SESSION, text: "hi", attachments: ["b.png"] },
+		{ id: SESSION, text: "hi", attachments: ["/a/../b.png"] },
+		{ id: SESSION, text: "hi", attachments: ["/a/b\u0007.png"] },
+		{ id: SESSION, text: "hi", attachments: "/a/b.png" },
+		{ id: SESSION, text: "hi", attachments: undefined },
+		{ id: SESSION, text: "hi", attachments: [{ path: "/a/b.png" }] },
+		{ id: SESSION, text: "hi", attachments: ["/a/b.png"], extra: 1 },
+		// White space that isn't empty is still refused: only "" stands for no text.
+		{ id: SESSION, text: "   ", attachments: ["/a/b.png"] },
+		{ id: SESSION, text: 7, attachments: ["/a/b.png"] },
+		{ id: "nope", text: "hi", attachments: ["/a/b.png"] },
+		{ id: SESSION, text: "x".repeat(MAX_INPUT_BYTES + 1), attachments: ["/a/b.png"] },
+	];
+	for (const bad of refusals) assert.equal(parseSend(bad), null, JSON.stringify(bad).slice(0, 120));
+	// The parsed list is a copy: a caller's later change to its own array changes nothing.
+	const mine = ["/a/b.png"];
+	const parsed = parseSend({ id: SESSION, text: "", attachments: mine })!;
+	mine.push("/a/c");
+	assert.deepEqual(parsed.attachments, ["/a/b.png"]);
+});
+
+test("M11a T2: session:start takes attachments on each of its shapes, and still no mode", () => {
+	assert.deepEqual(parseStartRequest({ cli: "claude", message: "hi" }), { cli: "claude", message: "hi" });
+	assert.deepEqual(parseStartRequest({ cli: "claude", message: "hi", attachments: ["/a/b"] }), { cli: "claude", message: "hi", attachments: ["/a/b"] });
+	assert.deepEqual(parseStartRequest({ cli: "codex", message: "", attachments: ["/a/b"] }), { cli: "codex", message: "", attachments: ["/a/b"] });
+	assert.deepEqual(parseStartRequest({ cli: "claude", message: "hi", model: "claude-opus-5-5", attachments: ["/a/b"] }), { cli: "claude", message: "hi", model: "claude-opus-5-5", attachments: ["/a/b"] });
+	assert.deepEqual(parseStartRequest({ cli: "claude", message: "", model: "claude-opus-5-5", effort: "high", attachments: ["/a/b"] }), { cli: "claude", message: "", model: "claude-opus-5-5", effort: "high", attachments: ["/a/b"] });
+	const refusals: unknown[] = [
+		{ cli: "claude", message: "" },
+		{ cli: "claude", message: "", model: "claude-opus-5-5" },
+		{ cli: "claude", message: "hi", attachments: [] },
+		{ cli: "claude", message: "hi", attachments: ["relative"] },
+		{ cli: "claude", message: "hi", attachments: Array.from({ length: 21 }, (_, i) => `/a/${i}`) },
+		{ cli: "claude", message: "hi", attachments: ["/a/b"], mode: "build" },
+		{ cli: "claude", message: "hi", attachments: ["/a/b"], effort: "high" },
+		{ cli: "pi", message: "hi", attachments: ["/a/b"] },
+	];
+	for (const bad of refusals) assert.equal(parseStartRequest(bad), null, JSON.stringify(bad).slice(0, 120));
+});
+
+test("M11a T2: chatEvent keeps a user event's good attachments and drops a malformed list, never the message", () => {
+	const user = (attachments: unknown) => chatEvent({ type: "user", id: "u1", text: "look", attachments });
+	assert.deepEqual(user([{ kind: "image", path: "/a/b.png" }, { kind: "folder", path: "/a/src" }, { kind: "file", path: "/a/gone", missing: true }]), {
+		type: "user", id: "u1", text: "look",
+		attachments: [{ kind: "image", path: "/a/b.png" }, { kind: "folder", path: "/a/src" }, { kind: "file", path: "/a/gone", missing: true }],
+	});
+	// Unknown keys on an attachment are cleaned away; the text may be empty.
+	assert.deepEqual(chatEvent({ type: "user", id: "u1", text: "", attachments: [{ kind: "file", path: "/a/b", data: "AAAA" }] }), { type: "user", id: "u1", text: "", attachments: [{ kind: "file", path: "/a/b" }] });
+	// No list and an empty list: the event as before, with no key.
+	assert.deepEqual(chatEvent({ type: "user", id: "u1", text: "look" }), { type: "user", id: "u1", text: "look" });
+	assert.deepEqual(user([]), { type: "user", id: "u1", text: "look" });
+	const malformed: unknown[] = [
+		"x", { kind: "file", path: "/a/b" }, [null], ["/a/b"], [{ kind: "video", path: "/a/b" }], [{ kind: "file", path: "b" }], [{ kind: "file", path: "/a/../b" }],
+		[{ kind: "file", path: "/a/b\u0000" }], [{ kind: "file", path: "/a/b", missing: false }], [{ kind: "file", path: "/a/b" }, { kind: "file" }],
+	];
+	for (const list of malformed) assert.deepEqual(user(list), { type: "user", id: "u1", text: "look" }, JSON.stringify(list));
+	// At most 20 are kept.
+	const many = Array.from({ length: 25 }, (_, i) => ({ kind: "file", path: `/a/${i}` }));
+	assert.equal((user(many) as { attachments: unknown[] }).attachments.length, 20);
+	// Only a user event carries them, and a logged one still counts as logged.
+	assert.deepEqual(chatEvent({ type: "text", id: "t1", text: "hi", attachments: [{ kind: "file", path: "/a/b" }] }), { type: "text", id: "t1", text: "hi" });
+	assert.ok(isLogged(user([{ kind: "file", path: "/a/b" }])!));
+});
+
+test("M11a T2: attachment:save-image, files:search and attachment:thumb take exact shapes", () => {
+	const bytes = new Uint8Array([1, 2, 3]);
+	assert.equal(parseSaveImage({ bytes }), bytes);
+	assert.equal(parseSaveImage({ bytes: new Uint8Array(ATTACHMENT_LIMITS.savedBytes) })?.byteLength, ATTACHMENT_LIMITS.savedBytes);
+	const badImages: unknown[] = [{ bytes: new Uint8Array(0) }, { bytes: new Uint8Array(ATTACHMENT_LIMITS.savedBytes + 1) }, { bytes: [1, 2, 3] }, { bytes: "AAAA" }, { bytes: bytes.buffer }, { bytes, name: "a.png" }, {}, null, bytes];
+	for (const bad of badImages) assert.equal(parseSaveImage(bad), null);
+
+	assert.deepEqual(parseFileSearch({ query: "" }), { query: "" });
+	assert.deepEqual(parseFileSearch({ query: "src/app" }), { query: "src/app" });
+	assert.deepEqual(parseFileSearch({ query: "a b", id: SESSION }), { query: "a b", id: SESSION });
+	assert.deepEqual(parseFileSearch({ query: "q".repeat(ATTACHMENT_LIMITS.query) })?.query.length, ATTACHMENT_LIMITS.query);
+	const badSearches: unknown[] = [{ query: "q".repeat(ATTACHMENT_LIMITS.query + 1) }, { query: "a\nb" }, { query: 1 }, { query: "a", id: "nope" }, { query: "a", id: undefined }, { query: "a", folder: "/a" }, { id: SESSION }, {}, null, "a"];
+	for (const bad of badSearches) assert.equal(parseFileSearch(bad), null, JSON.stringify(bad));
+
+	assert.deepEqual(parseThumb({ path: "/a/b.png", size: "pill" }), { path: "/a/b.png", size: "pill" });
+	assert.deepEqual(parseThumb({ path: "/a/b.png", size: "preview" }), { path: "/a/b.png", size: "preview" });
+	const badThumbs: unknown[] = [{ path: "/a/b.png", size: 56 }, { path: "/a/b.png", size: "full" }, { path: "b.png", size: "pill" }, { path: "/a/../b.png", size: "pill" }, { path: "/a/b.png" }, { path: "/a/b.png", size: "pill", url: "x" }, null];
+	for (const bad of badThumbs) assert.equal(parseThumb(bad), null, JSON.stringify(bad));
+
+	for (const method of ["attachment:save-image", "files:search"] as const) {
+		assert.ok(WINDOW_METHODS.includes(method));
+		assert.deepEqual(refused(method), { ok: false, error: REFUSED });
+	}
+	// The Electron process answers the picker and the thumbnail itself: they are not forwarded.
+	for (const own of ["attachment:pick", "attachment:thumb"]) assert.ok(!(WINDOW_METHODS as readonly string[]).includes(own));
+	const attach: MenuCommand = { type: "attach" };
+	assert.equal(attach.type, "attach");
+});
+
+test("M11a T2: imageInfo reads the type and pixel size from the bytes' own header, and nothing from a name", () => {
+	assert.deepEqual(imageInfo(IMAGES.png), { type: "image/png", width: 640, height: 480 });
+	assert.deepEqual(imageInfo(IMAGES.jpeg), { type: "image/jpeg", width: 640, height: 480 });
+	assert.deepEqual(imageInfo(IMAGES.gif), { type: "image/gif", width: 640, height: 480 });
+	assert.deepEqual(imageInfo(IMAGES.webp), { type: "image/webp", width: 640, height: 480 });
+	// WebP's other two layouts: lossless (14-bit sizes after the 0x2F signature) and lossy (after the 9D 01 2A start code).
+	const riff = (chunk: string, rest: number[]) => Uint8Array.from([0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, ...[...chunk].map((c) => c.charCodeAt(0)), 10, 0, 0, 0, ...rest]);
+	assert.deepEqual(imageInfo(riff("VP8L", [0x2f, 0x7f, 0xc2, 0x77, 0x00, 0, 0, 0, 0, 0])), { type: "image/webp", width: 640, height: 480 });
+	assert.deepEqual(imageInfo(riff("VP8 ", [0, 0, 0, 0x9d, 0x01, 0x2a, 0x80, 0x02, 0xe0, 0x01])), { type: "image/webp", width: 640, height: 480 });
+	// A JPEG cut before its frame header is still a JPEG, of unknown size.
+	assert.deepEqual(imageInfo(IMAGES.jpeg.slice(0, 20)), { type: "image/jpeg", width: 0, height: 0 });
+	// A PNG as large as the format allows reads as an unsigned size.
+	const huge = IMAGES.png.slice();
+	huge.set([0xff, 0xff, 0xff, 0xff], 16);
+	assert.equal(imageInfo(huge)?.width, 0xffffffff);
+
+	const notImages = [
+		new TextEncoder().encode("PNG? No: a text file that only says so.\n"),
+		new TextEncoder().encode("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"),
+		new TextEncoder().encode("%PDF-1.7"),
+		IMAGES.png.slice(0, 12), IMAGES.gif.slice(0, 5), new Uint8Array(0),
+		Uint8Array.from([0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x41, 0x56, 0x45, 0x66, 0x6d, 0x74, 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+		Uint8Array.from([0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x41, 0x4c, 0x50, 0x48, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+	];
+	for (const bytes of notImages) assert.equal(imageInfo(bytes), null);
+	assert.deepEqual(Object.keys(IMAGE_EXTENSIONS).sort(), ["image/gif", "image/jpeg", "image/png", "image/webp"]);
+});
+
+test("M11a T2: pasted images are saved under ~/Library/Caches/Lokkit/attachments, outside the data folder", () => {
+	assert.equal(attachmentsRoot("/Users/me"), "/Users/me/Library/Caches/Lokkit/attachments");
+	assert.ok(!attachmentsRoot("/Users/me").startsWith("/Users/me/Library/Application Support/"));
+	// policy.ts stays free of electron, child processes and the network.
+	const source = readFileSync(join(REPO, "src/app/main/policy.ts"), "utf8");
+	const imports = [...source.matchAll(/^import (?!type )[^;]*? from "([^"]+)";$/gm)].map((m) => m[1]);
+	assert.deepEqual(imports.sort(), ["node:fs", "node:fs/promises", "node:os", "node:path"]);
 });

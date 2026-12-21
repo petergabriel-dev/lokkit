@@ -5,7 +5,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
 	ApproveResult, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
-	McpAllowlistResult, McpServersResult, OfferResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, ThreadResult, WhatNowResult,
+	FileSearchResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, ThreadResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { Defaults } from "../main/store.ts";
 
@@ -118,6 +118,10 @@ const api = {
 	commitOffer: (id: string, message: string): Promise<OfferResult> => ipcRenderer.invoke("offer:commit", { id, message }),
 	/** M10c: Not now on an offer. The offer stays, with a single Commit. */
 	declineOffer: (id: string): Promise<OfferResult> => ipcRenderer.invoke("offer:decline", { id }),
+	/** M11a (ADR-0033): saves a pasted image, at most 10 MiB, in Lokkit's attachments cache; the server checks it is one. */
+	saveImage: (bytes: Uint8Array): Promise<SaveImageResult> => ipcRenderer.invoke("attachment:save-image", { bytes }),
+	/** M11a: the files and folders of the project, or of session `id`'s own folder, that match `query`: at most 50. */
+	searchFiles: (query: string, id?: string): Promise<FileSearchResult> => ipcRenderer.invoke("files:search", id === undefined ? { query } : { query, id }),
 };
 
 export type LokkitApi = typeof api;

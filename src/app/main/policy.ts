@@ -539,6 +539,8 @@ export type MenuCommand =
 	| { type: "mcp-servers" }
 	/** M9a: File → Defaults…, the project's Home and planner defaults. */
 	| { type: "defaults" }
+	/** M11a: File → Attach Files…, the native file dialog for the active Composer. */
+	| { type: "attach" }
 	| { type: "docs-init" }
 	/**
 	 * M9c: not a menu item. Main tells a project's window that the user came back to Lokkit after its
@@ -656,6 +658,8 @@ export const WINDOW_METHODS = [
 	"build:deliver-plan-change", "build:approve-revision", "build:dismiss-plan-change",
 	"docs:init", "setup-command:set", "mcp-servers:get", "mcp-servers:set", "defaults:set", "checkout:cancel-wait",
 	"offer:commit", "offer:decline",
+	// M11a: a pasted image saved to the attachments cache, and the project's files for the @ list.
+	"attachment:save-image", "files:search",
 ] as const;
 export type WindowMethod = (typeof WINDOW_METHODS)[number];
 
@@ -854,14 +858,17 @@ function record(value: unknown, keys: readonly string[]): Record<string, unknown
  * M10a: a window's start request: a fresh conversation and its first message, optionally on a saved model.
  * There is no mode: a window starts only a conversation. A Build takes the main process's approve handler (invariant 1).
  */
-export type StartRequest = { cli: Cli; message: string; model?: string; effort?: string };
+export type StartRequest = { cli: Cli; message: string; model?: string; effort?: string; attachments?: string[] };
 
 export function parseStartRequest(value: unknown): StartRequest | null {
-	const r = record(value, ["cli", "message"]) ?? record(value, ["cli", "message", "model"]) ?? record(value, ["cli", "message", "model", "effort"]);
+	// M11a: `attachments` may ride on any of the three shapes.
+	const extra = hasAttachments(value) ? ["attachments"] : [];
+	const r = record(value, ["cli", "message", ...extra]) ?? record(value, ["cli", "message", "model", ...extra]) ?? record(value, ["cli", "message", "model", "effort", ...extra]);
 	if (!r || !CLIS.includes(r.cli as Cli) || !modelChoice(r)) return null;
 	// The message is checked as session:send's text is.
-	if (!isText(r.message) || !r.message.trim() || USER_TEXT.test(r.message) || !r.message.isWellFormed()) return null;
-	return { cli: r.cli as Cli, message: r.message, ...modelFields(r) };
+	const attachments = attachmentPaths(r);
+	if (attachments === null || !isMessageText(r.message, attachments)) return null;
+	return { cli: r.cli as Cli, message: r.message, ...modelFields(r), ...(attachments ? { attachments } : {}) };
 }
 
 /** A model, if given, is a model id; an effort, if given, is an effort level. Sessions checks both against a list. */
@@ -1375,8 +1382,8 @@ export interface ChatQuestion {
 }
 
 export type ChatEvent =
-	/** The user's message, as sent. */
-	| { type: "user"; id: string; text: string }
+	/** The user's message, as sent. M11a: with what they attached, as the server read it; the text may then be empty. */
+	| { type: "user"; id: string; text: string; attachments?: Attachment[] }
 	/** Agent text appended to the agent row `id`, which it opens if new. */
 	| { type: "delta"; id: string; text: string }
 	/** The whole text of the agent row `id`, replacing what the deltas built. */
@@ -1397,7 +1404,7 @@ export type ChatEvent =
 	| { type: "models"; models: ModelOption[]; model?: string; effort?: string };
 
 export type ChatRow =
-	| { kind: "user"; id: string; text: string }
+	| { kind: "user"; id: string; text: string; attachments?: Attachment[] }
 	| { kind: "agent"; id: string; text: string }
 	| { kind: "tool"; id: string; name: string; summary: string; state: ToolState; detail?: string; diff?: string }
 	/** `withdrawn`: the user stopped the turn before answering (row 77); the card takes no answer. */
@@ -1446,6 +1453,19 @@ function chatQuestions(value: unknown): ChatQuestion[] | null {
 	return questions;
 }
 
+/** A user event's attachments, at most 20: each a kind and a clean absolute path. Null for none or for any that is malformed. */
+function chatAttachments(value: unknown): Attachment[] | null {
+	if (!Array.isArray(value) || value.length === 0) return null;
+	const list: Attachment[] = [];
+	for (const item of value.slice(0, ATTACHMENT_LIMITS.count)) {
+		const a = item as Record<string, unknown> | null;
+		if (typeof a !== "object" || a === null || !ATTACHMENT_KINDS.includes(a.kind as AttachmentKind) || !isAttachmentPath(a.path)) return null;
+		if (a.missing !== undefined && a.missing !== true) return null;
+		list.push({ kind: a.kind as AttachmentKind, path: a.path, ...(a.missing ? { missing: true as const } : {}) });
+	}
+	return list;
+}
+
 /**
  * A driver's event, checked, capped and cleaned, or null for anything malformed (Section 1 of the M7
  * plan). Agent text stays text: the renderer shows it only through React's escaping (invariant 10).
@@ -1455,7 +1475,12 @@ export function chatEvent(value: unknown): ChatEvent | null {
 	const e = value as Record<string, unknown>;
 	const id = str(e.id) && CHAT_ID.test(e.id) ? e.id : undefined;
 	switch (e.type) {
-		case "user":
+		case "user": {
+			if (!id || !str(e.text)) return null;
+			// M11a: a malformed list is dropped and the message kept, so the user's own text is never lost.
+			const attachments = chatAttachments(e.attachments);
+			return { type: "user", id, text: chatText(e.text, CHAT_LIMITS.text, TRUNCATED), ...(attachments ? { attachments } : {}) };
+		}
 		case "delta":
 		case "text":
 			return id && str(e.text) ? { type: e.type, id, text: chatText(e.text, CHAT_LIMITS.text, TRUNCATED) } : null;
@@ -1592,11 +1617,134 @@ export function parsePlanHandoff(value: unknown): { id: string; cli: Cli; model?
 // User text: line breaks and tabs allowed, other control characters refused.
 const USER_TEXT = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 
-/** `session:send`: `{ id, text }`, 1 byte to 64 KiB of text that isn't only white space. */
-export function parseSend(value: unknown): { id: string; text: string } | null {
-	const r = record(value, ["id", "text"]);
-	if (!r || !isSessionId(r.id) || !isUserText(r.text)) return null;
-	return { id: r.id, text: r.text };
+/**
+ * `session:send`: `{ id, text }`, 1 byte to 64 KiB of text that isn't only white space. M11a: or
+ * `{ id, text, attachments }`, where the text may then be empty.
+ */
+export function parseSend(value: unknown): { id: string; text: string; attachments?: string[] } | null {
+	const r = record(value, ["id", "text"]) ?? record(value, ["id", "text", "attachments"]);
+	if (!r || !isSessionId(r.id)) return null;
+	const attachments = attachmentPaths(r);
+	if (attachments === null || !isMessageText(r.text, attachments)) return null;
+	return { id: r.id, text: r.text, ...(attachments ? { attachments } : {}) };
+}
+
+// ── M11a: attachments (ADR-0033) ────────────────────────────────────────────────────────────────
+
+export type AttachmentKind = "file" | "folder" | "image";
+/** What the user attached to a message, as the server read it at send: `missing` when it was gone by then. */
+export interface Attachment {
+	kind: AttachmentKind;
+	path: string;
+	missing?: true;
+}
+const ATTACHMENT_KINDS: readonly AttachmentKind[] = ["file", "folder", "image"];
+
+/**
+ * Section 1 of the M11a plan. `imageBytes` is under the strictest documented platform limit, 5 MB
+ * once base64-encoded; `savedBytes` is the largest pasted image Lokkit saves.
+ */
+export const ATTACHMENT_LIMITS = {
+	count: 20, path: 4096, inlineImages: 10, imageBytes: 3_500_000, inlineBytes: 20 * 1024 * 1024, imageSide: 8000,
+	savedBytes: 10 * 1024 * 1024, query: 256, hits: 50, files: 20_000,
+} as const;
+
+/** An attachment's path from a window: absolute, normalized with no trailing slash, at most 4,096 UTF-8 bytes, well-formed, with no control characters. */
+export function isAttachmentPath(value: unknown): value is string {
+	return typeof value === "string" && value !== "" && Buffer.byteLength(value, "utf8") <= ATTACHMENT_LIMITS.path
+		&& isAbsolute(value) && normalize(value) === value && (value === sep || !value.endsWith(sep)) && !/[\u0000-\u001F\u007F-\u009F]/.test(value) && value.isWellFormed();
+}
+
+const hasAttachments = (value: unknown): boolean => typeof value === "object" && value !== null && Object.hasOwn(value, "attachments");
+
+/** A message's `attachments`: undefined when the key isn't there, null when it is and isn't 1 to 20 paths. */
+function attachmentPaths(r: Record<string, unknown>): string[] | undefined | null {
+	if (!Object.hasOwn(r, "attachments")) return undefined;
+	const list = r.attachments;
+	if (!Array.isArray(list) || list.length === 0 || list.length > ATTACHMENT_LIMITS.count || !list.every(isAttachmentPath)) return null;
+	return [...list];
+}
+
+/** A message's text: the user's own text, or exactly "" when it carries attachments. */
+function isMessageText(value: unknown, attachments: string[] | undefined): value is string {
+	return isUserText(value) || (value === "" && attachments !== undefined);
+}
+
+/** `attachment:save-image`: `{ bytes }`, a pasted image of 1 byte to 10 MiB. The server sniffs what it is. */
+export function parseSaveImage(value: unknown): Uint8Array | null {
+	const r = record(value, ["bytes"]);
+	if (!r || !(r.bytes instanceof Uint8Array) || r.bytes.byteLength === 0 || r.bytes.byteLength > ATTACHMENT_LIMITS.savedBytes) return null;
+	return r.bytes;
+}
+
+/** `files:search`: `{ query }` for the project's checkout, or `{ query, id }` for a session's own folder. */
+export function parseFileSearch(value: unknown): { query: string; id?: string } | null {
+	const r = record(value, ["query"]) ?? record(value, ["query", "id"]);
+	if (!r || typeof r.query !== "string" || r.query.length > ATTACHMENT_LIMITS.query || /[\u0000-\u001F\u007F-\u009F]/.test(r.query) || !r.query.isWellFormed()) return null;
+	if (Object.hasOwn(r, "id") && !isSessionId(r.id)) return null;
+	return r.id === undefined ? { query: r.query } : { query: r.query, id: r.id as string };
+}
+
+export type ThumbSize = "pill" | "preview";
+/** `attachment:thumb`, answered by the Electron process itself: `{ path, size }`. */
+export function parseThumb(value: unknown): { path: string; size: ThumbSize } | null {
+	const r = record(value, ["path", "size"]);
+	if (!r || !isAttachmentPath(r.path) || (r.size !== "pill" && r.size !== "preview")) return null;
+	return { path: r.path, size: r.size };
+}
+
+/** One of the @ list's hits: a path relative to the folder searched; a folder's ends in "/". */
+export interface FileHit {
+	path: string;
+	kind: "file" | "folder";
+}
+export type FileSearchResult = StoreResult<{ hits: FileHit[]; more: boolean }>;
+export type SaveImageResult = StoreResult<{ path: string }>;
+
+/** Where pasted images are saved: outside the app data folder and outside any repository (ADR-0033). */
+export function attachmentsRoot(home: string): string {
+	return join(home, "Library", "Caches", "Lokkit", "attachments");
+}
+
+export type ImageType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+export const IMAGE_EXTENSIONS: Readonly<Record<ImageType, string>> = { "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp" };
+
+/**
+ * What these bytes are by their own header, never by a name: the image type Claude accepts and its
+ * size in pixels, or null. A width and height of 0 mean the size isn't in the bytes given (a JPEG
+ * whose frame header comes later), which callers treat as too big to send inline.
+ */
+export function imageInfo(bytes: Uint8Array): { type: ImageType; width: number; height: number } | null {
+	const b = bytes;
+	const ascii = (at: number, text: string) => b.length >= at + text.length && [...text].every((c, i) => b[at + i] === c.charCodeAt(0));
+	const be16 = (at: number) => (b[at]! << 8) | b[at + 1]!;
+	const le16 = (at: number) => b[at]! | (b[at + 1]! << 8);
+	const le24 = (at: number) => b[at]! | (b[at + 1]! << 8) | (b[at + 2]! << 16);
+	if (b.length >= 24 && b[0] === 0x89 && ascii(1, "PNG\r\n\u001A\n") && ascii(12, "IHDR")) {
+		return { type: "image/png", width: ((b[16]! << 24) | (b[17]! << 16) | (b[18]! << 8) | b[19]!) >>> 0, height: ((b[20]! << 24) | (b[21]! << 16) | (b[22]! << 8) | b[23]!) >>> 0 };
+	}
+	if (b.length >= 10 && (ascii(0, "GIF87a") || ascii(0, "GIF89a"))) return { type: "image/gif", width: le16(6), height: le16(8) };
+	if (b.length >= 30 && ascii(0, "RIFF") && ascii(8, "WEBP")) {
+		if (ascii(12, "VP8X")) return { type: "image/webp", width: le24(24) + 1, height: le24(27) + 1 };
+		if (ascii(12, "VP8L") && b[20] === 0x2f) return { type: "image/webp", width: 1 + (b[21]! | ((b[22]! & 0x3f) << 8)), height: 1 + ((b[22]! >> 6) | (b[23]! << 2) | ((b[24]! & 0x0f) << 10)) };
+		if (ascii(12, "VP8 ") && b[23] === 0x9d && b[24] === 0x01 && b[25] === 0x2a) return { type: "image/webp", width: le16(26) & 0x3fff, height: le16(28) & 0x3fff };
+		return null;
+	}
+	if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
+		// Walk the segments to the frame header (SOF0 to SOF15, but not DHT, JPG or DAC), which holds the size.
+		let at = 2;
+		while (at + 9 <= b.length) {
+			if (b[at] !== 0xff) break;
+			const marker = b[at + 1]!;
+			if (marker === 0xff) { at += 1; continue; }
+			if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return { type: "image/jpeg", width: be16(at + 7), height: be16(at + 5) };
+			if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { at += 2; continue; }
+			if (marker === 0xd9 || marker === 0xda) break;
+			at += 2 + be16(at + 2);
+		}
+		return { type: "image/jpeg", width: 0, height: 0 };
+	}
+	return null;
 }
 
 /** The user's own text from a window: 1 byte to 64 KiB, not only white space, with no control characters but line breaks and tabs. */
