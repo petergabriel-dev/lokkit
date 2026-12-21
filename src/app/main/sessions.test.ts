@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import { claudeOptions, codexLaunch, FIRST_MESSAGES, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type SessionInfo } from "./policy.ts";
 import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, Sessions, type BuildTarget, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
@@ -62,6 +63,8 @@ interface Launch {
 	token: string;
 	pid: number;
 	sent: string[];
+	/** M11a: each message's attachments, as the driver got them; undefined for a message with none. */
+	extras: (SendExtras | undefined)[];
 	/** Each setModel call. */
 	models: [string, string | undefined][];
 	/** The instructions each message carried, where it carried any. */
@@ -100,6 +103,8 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 	const inputs: string[] = [];
 	// M8c: whether each proposal was already in the log when the window got it.
 	const loggedFirst: boolean[] = [];
+	// M11a: likewise for each user row that carried attachments.
+	const userLoggedFirst: boolean[] = [];
 	// M9a: each session Lokkit opened for a window by itself: a planner from Home's handoff.
 	const opened: { owner: number; session: SessionInfo }[] = [];
 	// M10c: each claim's release, as "<project> <id>".
@@ -129,7 +134,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			child.on("error", () => resolve());
 		});
 		const launch: Launch = {
-			cli, input, token: input.mcp.env.LOKKIT_TOKEN!, pid: child.pid!, sent: [], models: [], instructed: [], stops: 0, answers: [], closed: false, done: false,
+			cli, input, token: input.mcp.env.LOKKIT_TOKEN!, pid: child.pid!, sent: [], extras: [], models: [], instructed: [], stops: 0, answers: [], closed: false, done: false,
 			overlapped: launches.some((l) => l.input.session === id && !l.done),
 			emit: onEvent,
 			end: () => child.stdin.end(),
@@ -144,13 +149,14 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			get exitCode() {
 				return launch.done ? exitCode ?? 1 : exitCode;
 			},
-			send(text, instructions) {
+			send(text, instructions, extras) {
 				// As the real drivers do: the handoff goes before the first message only (M8b).
 				launch.sent.push(handoff === undefined ? text : `${handoff}\n\n${text}`);
+				launch.extras.push(extras);
 				handoff = undefined;
 				if (instructions !== undefined) launch.instructed.push(instructions);
-				// As the real drivers do: a per-launch prefix on the ids it numbers itself.
-				onEvent({ type: "user", id: `L${launches.indexOf(launch)}-user-${launch.sent.length}`, text });
+				// As the real drivers do: a per-launch prefix on the ids it numbers itself, and the attachments on the row.
+				onEvent({ type: "user", id: `L${launches.indexOf(launch)}-user-${launch.sent.length}`, text, ...(extras?.attachments.length ? { attachments: [...extras.attachments] } : {}) });
 			},
 			async stop() {
 				launch.stops += 1;
@@ -187,6 +193,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		events: {
 			event: (_owner, id, event) => {
 				if (event.type === "proposal") loggedFirst.push(store.readConversation(PROJECT, id).some((e) => e.type === "proposal" && e.id === event.id));
+				if (event.type === "user" && event.attachments) userLoggedFirst.push(store.readConversation(PROJECT, id).some((e) => e.type === "user" && e.id === event.id));
 				events.set(id, [...(events.get(id) ?? []), event]);
 			},
 			exit: (owner, id, exitCode) => exits.push({ owner, id, exitCode }),
@@ -237,7 +244,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		assert.ok(found, `no launch of ${id}`);
 		return found;
 	};
-	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, opened, planner, plannerThrows, released };
+	return { dir, data, sessions, output, events, launches, last, exits, threads, waitFor, ended, stopped, started, watch, inputs, store, history, loggedFirst, userLoggedFirst, opened, planner, plannerThrows, released };
 }
 
 /** A Build of this project with an empty folder where Lokkit would have made its worktree. */
@@ -2060,4 +2067,93 @@ test("M10c T5: claim says fresh only on a new grant; released fires once per cla
 	assert.ok(events.get(b)?.some((e) => e.type === "notice" && e.text.startsWith("Changed with no commit offer")));
 	assert.ok(store.readConversation(PROJECT, b).some((e) => e.type === "notice" && e.text.startsWith("Changed with no commit offer")));
 	assert.doesNotThrow(() => sessions.notice("00000000-0000-4000-8000-000000000000", "nobody"));
+});
+
+// ── M11a T5: attachments (ADR-0033) ──
+
+/** A temp folder with a folder, a text file and a PNG in it. */
+function files(t: { after(fn: () => unknown): void }) {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-files-")));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	mkdirSync(join(root, "src"));
+	writeFileSync(join(root, "notes.md"), "# notes\n");
+	const png = Buffer.alloc(64);
+	Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 16, 0, 0, 0, 16]).copy(png);
+	writeFileSync(join(root, "Screen Shot.png"), png);
+	return { root, at: (name: string) => join(root, name) };
+}
+
+test("M11a T5: a first message's attachments are read at start, named from a file when there's no text, logged before the window gets them", async (t) => {
+	const { dir, sessions, last, events, store, threads, userLoggedFirst } = setup(t);
+	const { at } = files(t);
+	const result = await sessions.start(1, PROJECT, { cli: "claude", message: "", attachments: [at("Screen Shot.png"), at("src"), at("gone.txt")] });
+	assert.ok(result.ok, JSON.stringify(result));
+	const { id } = result.session;
+	const launch = last(id);
+	const attachments = [{ kind: "image", path: at("Screen Shot.png") }, { kind: "folder", path: at("src") }, { kind: "file", path: at("gone.txt"), missing: true }];
+	// The driver gets the user's text (none), the attachments, the note and Claude's inline image.
+	assert.deepEqual(launch.sent, [""]);
+	const extras = launch.extras[0]!;
+	assert.deepEqual(extras.attachments, attachments);
+	assert.equal(extras.images.length, 1);
+	assert.equal(extras.images[0]!.type, "image/png");
+	assert.match(extras.note, /^Attached by the user in Lokkit:\n- image: .*Screen Shot\.png \(included in this message\)\n- folder: .*\/src\n- file: .*gone\.txt \(missing when sent\)$/);
+	// Named from the first attachment's file name.
+	assert.equal(threads.at(-1)!.thread.title, "Screen Shot.png");
+	// The window and the log both get the user's row with its attachments, and never the bytes.
+	const row = { type: "user", id: "L0-user-1", text: "", attachments };
+	assert.deepEqual(events.get(id)!.filter((e) => e.type === "user"), [row]);
+	assert.deepEqual(store.readConversation(PROJECT, id), [row]);
+	assert.deepEqual(userLoggedFirst, [true], "logged before the window got it");
+	const log = readFileSync(join(dir, "store", projectKey(PROJECT), "conversations", `${id}.jsonl`), "utf8");
+	assert.ok(log.includes(at("Screen Shot.png")));
+	assert.doesNotMatch(log, /iVBOR|"data"|"images"|Attached by the user/, "the log holds paths, never bytes or the note");
+});
+
+test("M11a T5: a later message's attachments; text-only sends call the driver exactly as before; messages keep their order", async (t) => {
+	const { sessions, last, events, threads } = setup(t);
+	const { at } = files(t);
+	const result = await sessions.start(1, PROJECT, { cli: "codex", message: "Look at the notes" });
+	assert.ok(result.ok, JSON.stringify(result));
+	const { id } = result.session;
+	const launch = last(id);
+	assert.equal(threads.at(-1)!.thread.title, "Look at the notes", "a first message with text is named from its text");
+	// A text-only send is synchronous and passes no third argument.
+	assert.equal(sessions.send(1, id, "plain"), true);
+	assert.deepEqual([...launch.extras], [undefined, undefined]);
+
+	// With attachments the answer waits for them; a text-only send right after it waits its turn.
+	const withFiles = sessions.send(1, id, "and these", [at("notes.md"), at("Screen Shot.png"), at("notes.md")]);
+	const after = sessions.send(1, id, "then this");
+	assert.ok(typeof withFiles !== "boolean");
+	assert.ok(typeof after !== "boolean", "queued behind the read");
+	assert.deepEqual([await withFiles, await after], [true, true]);
+	assert.deepEqual(launch.sent, ["Look at the notes", "plain", "and these", "then this"]);
+	// Codex: each once, and every image is a path; the note says so.
+	assert.deepEqual(launch.extras[2]!.attachments, [{ kind: "file", path: at("notes.md") }, { kind: "image", path: at("Screen Shot.png") }]);
+	assert.deepEqual(launch.extras[2]!.images, []);
+	assert.match(launch.extras[2]!.note, /Screen Shot\.png \(not included: open the file to see it\)$/);
+	assert.equal(launch.extras[3], undefined);
+	// Once the queue is empty, a text-only send is synchronous again.
+	assert.equal(sessions.send(1, id, "sync again"), true);
+	assert.deepEqual(events.get(id)!.filter((e) => e.type === "user").map((e) => [(e as { text: string }).text, (e as { attachments?: unknown[] }).attachments?.length ?? 0]), [["Look at the notes", 0], ["plain", 0], ["and these", 2], ["then this", 0], ["sync again", 0]]);
+
+	// Another window's session, and a session that ended while its files were read, send nothing.
+	assert.equal(await sessions.send(2, id, "not mine", [at("notes.md")]), false);
+	const late = sessions.send(1, id, "too late", [at("notes.md")]);
+	await sessions.close(1, id);
+	assert.equal(await late, false);
+	assert.ok(!launch.sent.includes("too late"));
+});
+
+test("M11a T5: a start whose attachments are read after the window closed saves no thread and no log", async (t) => {
+	const { dir, sessions, threads, store, launches } = setup(t);
+	const { at } = files(t);
+	writeFileSync(join(dir, "slow"), "");
+	const started = sessions.start(1, PROJECT, { cli: "codex", message: "hi", attachments: [at("notes.md")] });
+	// The window reloads while the agent launches.
+	await pause(300);
+	await sessions.closeOwner(1, { final: false });
+	assert.deepEqual(await started, { ok: false, error: "The window was reloaded." });
+	assert.deepEqual([threads.length, launches.length, store.snapshot(PROJECT).threads.length], [0, 0, 0]);
 });

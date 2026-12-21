@@ -6,6 +6,7 @@ import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { basename, dirname } from "node:path";
 import { promisify } from "node:util";
+import { checkAttachments, fileName, type Checked } from "./attachments.ts";
 import { authStatus, loginCommand, runLogin } from "./auth.ts";
 import { newToken } from "./channel.ts";
 import { startClaude, type DriverSession } from "./claude.ts";
@@ -191,6 +192,8 @@ interface Session {
 	build: { id: string; worktree: string; others: readonly string[] } | undefined;
 	/** Events held while the agent's own history is imported into a new log, then logged and sent in order. */
 	held: LoggedEvent[] | undefined;
+	/** M11a: the user's messages still being sent, so one whose attachments are being read keeps its place. */
+	sending: Promise<unknown> | undefined;
 	/** The log refused a write: full (one notice shown) or failing (one console line). Nothing more is logged. */
 	logStopped: boolean;
 	/** The models this session's agent last reported; undefined until it reports them. */
@@ -270,7 +273,7 @@ export class Sessions {
 	 * runs, so it names and saves the thread as send does. A start that is refused, fails to launch or finds the
 	 * agent signed out saves no thread and no log. Tests may leave the message out.
 	 */
-	async start(owner: number, project: string, { cli, model, effort, message }: Omit<StartRequest, "message"> & { message?: string }): Promise<SessionResult> {
+	async start(owner: number, project: string, { cli, model, effort, message, attachments }: Omit<StartRequest, "message"> & { message?: string }): Promise<SessionResult> {
 		const generation = this.#generation(owner);
 		const mode = "home";
 		if (model !== undefined) {
@@ -290,7 +293,8 @@ export class Sessions {
 			if (this.#sessions.get(session.id) === session && !session.driver) this.#sessions.delete(session.id);
 			return failure(error);
 		}
-		if (message !== undefined && !this.send(owner, session.id, message)) {
+		// M11a: a first message with attachments waits for them to be read; one without is sent as before.
+		if (message !== undefined && !(await this.send(owner, session.id, message, attachments))) {
 			// The window closed or the agent ended during the launch: nothing was sent, so nothing is saved.
 			await this.close(owner, session.id);
 			return { ok: false, error: "The conversation ended before its first message was sent. Send it again." };
@@ -852,18 +856,46 @@ export class Sessions {
 		return { ok: true, session: info(session) };
 	}
 
-	/** The user's message to a session open in this window. False when it isn't running. */
-	send(owner: number, id: string, text: string): boolean {
+	/**
+	 * The user's message to a session open in this window. False when it isn't running.
+	 * M11a (ADR-0033): `attachments` are paths the window named. They are read here, at send, before
+	 * the message goes: the answer is then a promise. A message sent meanwhile waits behind it, so
+	 * the user's messages reach the agent in the order they were sent.
+	 */
+	send(owner: number, id: string, text: string, attachments?: readonly string[]): boolean | Promise<boolean> {
 		const session = this.#own(owner, id);
 		if (!session?.driver) return false;
-		this.#userMessage(session, text);
-		return true;
+		if (!attachments && !session.sending) {
+			this.#userMessage(session, text);
+			return true;
+		}
+		const go = async (): Promise<boolean> => {
+			const checked = attachments ? await checkAttachments(attachments, session.cli) : undefined;
+			// Closed, ended or switched to the other agent while the files were read: nothing is sent, and the window keeps the draft.
+			if (this.#own(owner, id) !== session || !session.driver) return false;
+			this.#userMessage(session, text, checked);
+			return true;
+		};
+		// Cleared before anyone awaiting this send resumes, so a text-only send right after it goes at once.
+		const sent: Promise<boolean> = (session.sending ?? Promise.resolve()).then(go, go).finally(() => {
+			if (session.sending === sent) session.sending = undefined;
+		});
+		session.sending = sent;
+		return sent;
+	}
+
+	/** M11a: where a session open in this window runs, for the @ list: its Build if it has one, in its project. */
+	folder(owner: number, id: string): { project: string; build?: string } | undefined {
+		const session = this.#own(owner, id);
+		return session && { project: session.project, ...(session.build ? { build: session.build.id } : {}) };
 	}
 
 	/** The user's own message to a running session: names a new conversation, counts the turn and clears a Build's "needs you". */
-	#userMessage(session: Session, text: string): void {
+	#userMessage(session: Session, text: string, checked?: Checked): void {
 		if (session.mode === "home" && !session.messaged) {
-			const line = text.trimStart().split(/[\r\n\u2028\u2029]/, 1)[0]!.replace(/[\p{Cc}\s]+/gu, " ").trim();
+			// M11a: a first message with no text is named from the first thing attached.
+			const named = text.trim() === "" && checked?.attachments.length ? fileName(checked.attachments[0]!.path) : text;
+			const line = named.trimStart().split(/[\r\n\u2028\u2029]/, 1)[0]!.replace(/[\p{Cc}\s]+/gu, " ").trim();
 			session.title = shortTitle(line);
 		}
 		session.userTurns += 1;
@@ -874,7 +906,7 @@ export class Sessions {
 				// Clearing the marker is main's job; a failure there never drops the user's message.
 			}
 		}
-		this.#message(session, text);
+		this.#message(session, text, undefined, checked);
 	}
 
 	/** Stops the session's current turn. False when it isn't running. */
@@ -1154,8 +1186,10 @@ export class Sessions {
 		}
 	}
 
-	#message(session: Session, text: string, instructions?: string): void {
-		session.driver!.send(text, instructions);
+	#message(session: Session, text: string, instructions?: string, checked?: Checked): void {
+		// A message with nothing attached calls the driver exactly as before M11a.
+		if (checked?.attachments.length) session.driver!.send(text, instructions, checked);
+		else session.driver!.send(text, instructions);
 		// The first message carries the handoff: from now on the agent's own session id can resume it.
 		if (!session.messaged || session.handoff !== undefined) {
 			session.messaged = true;
@@ -1373,7 +1407,7 @@ export class Sessions {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false };
+	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false };
 }
 
 /**

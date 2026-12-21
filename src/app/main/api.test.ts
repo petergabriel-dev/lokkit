@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -9,11 +9,13 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { applyInit, planInit } from "../../docs/docs.ts";
 import { confirmOver, serve } from "./api.ts";
+import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import { EMPTY_PROJECT_STATE, HOME_WHAT_NOW, REFUSED, refused, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type WindowMethod } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
-import { Store } from "./store.ts";
+import { ATTACH_REFUSED, NOT_A_REPOSITORY } from "./attachments.ts";
+import { projectKey, Store } from "./store.ts";
 
 // The server's side of the protocol, driven as the Electron process drives it, over ports joined in
 // memory. The agents are fake: a script that answers --version and the sign-in status, then waits on
@@ -36,7 +38,8 @@ function pair(): [Port, Port, () => void] {
 	const port = (me: number): Port => ({
 		send: (message) => {
 			if (!sides[me]!.open) return;
-			const copy = JSON.parse(JSON.stringify(message));
+			// As the real channel's "advanced" serialization: a structured clone, so bytes stay bytes (M11a).
+			const copy = structuredClone(message);
 			queueMicrotask(() => sides[1 - me]!.message.forEach((h) => h(copy)));
 		},
 		onMessage: (h) => void sides[me]!.message.push(h),
@@ -55,6 +58,8 @@ interface Launch {
 	input: AgentInput;
 	pid: number;
 	sent: string[];
+	/** M11a: each message's attachments, as the driver got them. */
+	extras: (SendExtras | undefined)[];
 	stops: number;
 	/** Ends the agent on its own, as a crash does. */
 	end(): void;
@@ -80,7 +85,7 @@ function setup(t: TestContext) {
 			exitCode = code;
 			resolve();
 		}));
-		const launch: Launch = { cli, input, pid: child.pid!, sent: [], stops: 0, end: () => child.stdin.end(), emit: onEvent };
+		const launch: Launch = { cli, input, pid: child.pid!, sent: [], extras: [], stops: 0, end: () => child.stdin.end(), emit: onEvent };
 		launches.push(launch);
 		onEvent({ type: "conversation", id: input.conversation ?? randomUUID() });
 		onEvent({ type: "status", status: "idle" });
@@ -89,8 +94,9 @@ function setup(t: TestContext) {
 			get exitCode() {
 				return exitCode;
 			},
-			send(text) {
+			send(text, _instructions, extras) {
 				launch.sent.push(text);
+				launch.extras.push(extras);
 				onEvent({ type: "user", id: `user-${launch.sent.length}`, text });
 			},
 			async stop() {
@@ -121,6 +127,7 @@ function setup(t: TestContext) {
 		skills: [],
 		drivers: { claude: fake("claude"), codex: fake("codex") },
 		worktrees: { root: join(dir, "worktrees"), temps: [] },
+		attachments: join(dir, "attachments"),
 	});
 	const electron = new Peer(electronSide);
 	const events: { event: string; payload: Record<string, unknown> }[] = [];
@@ -718,4 +725,63 @@ test("M10c T6: offer:commit and offer:decline refuse a bad payload and a missing
 	assert.equal((await git("log", "-1", "--format=%H%n%B")).stdout.trim(), `${committed!.commit!.sha}\nCount to two, edited\n\nLokkit-Conversation: ${id}`);
 	assert.equal((await git("status", "--porcelain")).stdout, "");
 	assert.deepEqual(await call("offer:commit", 1, { id: offer.id, message: "again" }, path), { ok: false, error: "That offer is already committed." });
+});
+
+// ── M11a T5: attachments (ADR-0033) ──
+
+test("M11a T5: attachment:save-image saves a pasted image for the window's project and refuses the rest", async (t) => {
+	const { dir, userData, electron, call } = setup(t);
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	const png = new Uint8Array(64);
+	png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 16, 0, 0, 0, 16]);
+	const saved = await call("attachment:save-image", 1, { bytes: png }) as { ok: true; path: string };
+	assert.equal(saved.ok, true, JSON.stringify(saved));
+	assert.ok(saved.path.startsWith(join(dir, "attachments", projectKey(PROJECT)) + "/") && saved.path.endsWith(".png"));
+	assert.deepEqual(new Uint8Array(readFileSync(saved.path)), png);
+	assert.ok(!saved.path.startsWith(userData), "never in the data folder");
+
+	assert.deepEqual(await call("attachment:save-image", 1, { bytes: new TextEncoder().encode("<svg/>") }), { ok: false, error: ATTACH_REFUSED });
+	assert.deepEqual(await call("attachment:save-image", 1, { bytes: png }, null), { ok: false, error: "Open a project first." });
+	for (const bad of [{ bytes: [1, 2, 3] }, { bytes: png, name: "a.png" }, {}, "x"]) assert.deepEqual(await call("attachment:save-image", 1, bad), refused("attachment:save-image"));
+	assert.equal(readdirSync(join(dir, "attachments", projectKey(PROJECT))).length, 1);
+});
+
+test("M11a T5: files:search lists the project's files, or a session's own folder for this window only", async (t) => {
+	const { dir, userData, electron, call } = setup(t);
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	const found = await call("files:search", 1, { query: "main/api.ts" }) as { ok: true; hits: { path: string; kind: string }[]; more: boolean };
+	assert.equal(found.ok, true, JSON.stringify(found));
+	assert.equal(found.hits[0]!.path, "src/app/main/api.ts");
+	assert.equal(found.more, false);
+	const folders = await call("files:search", 1, { query: "src/app/ma" }) as { ok: true; hits: { path: string; kind: string }[] };
+	assert.deepEqual(folders.hits[0], { path: "src/app/main/", kind: "folder" });
+
+	const started = await call("session:start", 1, { cli: "codex", message: "hi" }) as { ok: true; session: { id: string } };
+	assert.ok(started.ok);
+	const own = await call("files:search", 1, { query: "attachments.ts", id: started.session.id }) as { ok: true; hits: { path: string }[] };
+	assert.ok(own.ok && own.hits.some((hit) => hit.path === "src/app/main/attachments.ts"));
+	// Another window's session, and one that doesn't exist, are refused, never answered from elsewhere.
+	assert.deepEqual(await call("files:search", 2, { query: "a", id: started.session.id }), refused("files:search"));
+	assert.deepEqual(await call("files:search", 1, { query: "a", id: randomUUID() }), refused("files:search"));
+	for (const bad of [{ query: "a\nb" }, { query: 1 }, { query: "a", id: "x" }, { query: "a", folder: "/" }, {}]) assert.deepEqual(await call("files:search", 1, bad), refused("files:search"));
+
+	// A folder git doesn't know answers the line the window shows, and a window with no project is told to open one.
+	const plain = join(dir, "plain");
+	mkdirSync(plain);
+	assert.deepEqual(await call("files:search", 3, { query: "a" }, plain), { ok: false, error: NOT_A_REPOSITORY });
+	assert.deepEqual(await call("files:search", 3, { query: "a" }, null), { ok: false, error: "Open a project first." });
+});
+
+test("M11a T5: session:send carries attachments to the driver; a bad list is refused and nothing is sent", async (t) => {
+	const { userData, electron, call, launches } = setup(t);
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	const started = await call("session:start", 7, { cli: "codex", message: "", attachments: [join(PROJECT, "package.json")] }) as { ok: true; session: { id: string } };
+	assert.ok(started.ok, JSON.stringify(started));
+	const id = started.session.id;
+	assert.equal(await call("session:send", 7, { id, text: "and this", attachments: [join(PROJECT, "src")] }), true);
+	assert.equal(await call("session:send", 7, { id, text: "bad", attachments: ["relative/path"] }), false);
+	assert.equal(await call("session:send", 8, { id, text: "not mine", attachments: [join(PROJECT, "src")] }), false);
+	const launch = launches.at(-1)!;
+	assert.deepEqual(launch.sent, ["", "and this"]);
+	assert.deepEqual(launch.extras.map((extras) => extras?.attachments), [[{ kind: "file", path: join(PROJECT, "package.json") }], [{ kind: "folder", path: join(PROJECT, "src") }]]);
 });

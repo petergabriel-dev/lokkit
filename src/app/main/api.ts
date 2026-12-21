@@ -8,22 +8,23 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { buildState, conversationName } from "../renderer/labels.ts";
 import { BuildActions } from "./actions.ts";
+import { FILE_LIST_MS, LIST_FAILED, NOT_A_REPOSITORY, saveImage, searchFiles } from "./attachments.ts";
 import { Offers } from "./offers.ts";
 import { Builds } from "./builds.ts";
 import { Channel } from "./channel.ts";
-import { Git } from "./git.ts";
+import { Git, GitError, type Where } from "./git.ts";
 import { notificationBody, plannerBody, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
-	buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
+	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseFileSearch, parseSaveImage, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCancelWait, parseOfferCommit, parseOfferDecline, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
-	type McpAllowlistResult, type McpServersResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
+	type FileSearchResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type DefaultsResult, type OfferResult, type OfferView, type RevisionResult, type SessionResult, type SetupCommandResult, type Skills, type StoreResult, type ThreadResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import { Sessions, type StartDriver, type TokenSession } from "./sessions.ts";
-import { buildViews, conversationOf, Store, StoreError, type ProjectState } from "./store.ts";
+import { buildViews, conversationOf, projectKey, Store, StoreError, type ProjectState } from "./store.ts";
 import { callTool } from "./tools.ts";
 
 export interface ServeOptions {
@@ -42,6 +43,8 @@ export interface ServeOptions {
 	drivers?: Readonly<Record<"claude" | "codex", StartDriver>>;
 	/** Tests only: where Build worktrees go, and the temp folders allowed there. */
 	worktrees?: { root: string; temps?: readonly string[] };
+	/** Tests only: where pasted images are saved. Otherwise `attachmentsRoot` of the user's home. */
+	attachments?: string;
 }
 
 /** A window request's params: its owner window and that window's project, both named by the Electron process. */
@@ -68,6 +71,8 @@ interface Ready {
 	/** M10c: commit offers; the window's Commit reaches `commit`, and no tool does (invariant 1). */
 	offers: Offers;
 	channel: Channel<TokenSession>;
+	/** M11a: lists a folder's files for the @ list. Reads only. */
+	git: Git;
 }
 
 export type InitResult = { ok: true } | { ok: false; error: string };
@@ -265,7 +270,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			});
 			// Before any window: a session started without the channel would have tools that can't save.
 			await channel.listen(SOCKET);
-			ready = { store, sessions, builds, actions, offers, channel };
+			ready = { store, sessions, builds, actions, offers, channel, git };
 			return { ok: true };
 		} catch (error) {
 			starting = false;
@@ -356,7 +361,48 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	// The chat view (ADR-0021): a session belongs to its window, and every payload has exact keys.
 	window("session:send", ({ sessions }, { owner, payload }) => guard(() => false, () => {
 		const request = parseSend(payload);
-		return request ? sessions.send(owner, request.id, request.text) : false;
+		// M11a: with attachments, Sessions reads them first and the answer waits for that.
+		return request ? sessions.send(owner, request.id, request.text, request.attachments) : false;
+	}));
+
+	// M11a (ADR-0033): a pasted image, saved outside the data folder and outside every repository. The
+	// bytes are sniffed there; the answer is the new file's path, which the window then attaches.
+	window("attachment:save-image", (_ready, { project, payload }) => guard<SaveImageResult>((error) => ({ ok: false, error }), () => {
+		const bytes = parseSaveImage(payload);
+		if (!bytes) return refused("attachment:save-image") as SaveImageResult;
+		if (project === undefined) return { ok: false, error: "Open a project first." };
+		return saveImage(options.attachments ?? attachmentsRoot(homedir()), projectKey(project), bytes);
+	}));
+
+	// M11a: the @ list. The files of the window's project, or of one of its own sessions' folders (a
+	// Build's worktree, by its recorded git directory). A read only: no path comes from the window.
+	const fileLists = new Map<string, { at: number; files: Promise<string[]> }>();
+	window("files:search", ({ sessions, store, git }, { owner, project, payload }) => guard<FileSearchResult>((error) => ({ ok: false, error }), async () => {
+		const request = parseFileSearch(payload);
+		if (!request) return refused("files:search") as FileSearchResult;
+		let where: Where | undefined = project;
+		if (request.id !== undefined) {
+			// Another window's session, or one that isn't running, is refused: never answered from elsewhere.
+			const folder = sessions.folder(owner, request.id);
+			if (!folder) return refused("files:search") as FileSearchResult;
+			// The saved record, read only: no Builds method runs here.
+			const records = store.snapshot(folder.project).builds;
+			const build = folder.build === undefined ? undefined : records.find((b) => b.id === folder.build);
+			if (folder.build !== undefined && !build) return { ok: false, error: LIST_FAILED };
+			where = build ? { worktree: build.worktree, gitDir: build.gitDir } : folder.project;
+		}
+		if (where === undefined) return { ok: false, error: "Open a project first." };
+		const key = typeof where === "string" ? where : where.worktree;
+		const now = Date.now();
+		for (const [folder, list] of fileLists) if (now - list.at >= FILE_LIST_MS) fileLists.delete(folder);
+		let list = fileLists.get(key);
+		if (!list) fileLists.set(key, list = { at: now, files: git.files(where) });
+		try {
+			return { ok: true, ...searchFiles(await list.files, request.query) };
+		} catch (error) {
+			if (fileLists.get(key) === list) fileLists.delete(key);
+			return { ok: false, error: error instanceof GitError && /not a git repository/i.test(error.stderr) ? NOT_A_REPOSITORY : LIST_FAILED };
+		}
 	}));
 
 	window("session:stop", ({ sessions }, { owner, payload }) => {

@@ -30,6 +30,11 @@ export interface Checked {
 
 export const ATTACH_REFUSED = "Lokkit can attach only files and folders on this Mac, or images.";
 export const SAVE_FAILED = "Lokkit couldn't save that image.";
+/** The @ list's answer for a folder git doesn't know. */
+export const NOT_A_REPOSITORY = "This folder isn't a git repository, so Lokkit can't list its files. Drop or attach a file instead.";
+export const LIST_FAILED = "Lokkit couldn't list this folder's files.";
+/** How long a folder's file list is kept before git is asked again. */
+export const FILE_LIST_MS = 5000;
 
 /** Enough of a file to tell what it is; a JPEG's size can sit further in, and is read only when the image is inlined. */
 const HEADER_BYTES = 64;
