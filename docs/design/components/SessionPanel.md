@@ -337,3 +337,19 @@ The conversation's panel in Clear Glass. Frozen in the M10d plan (`m10d-clear-gl
 - **Boards:** Main, Start, StartSent, ClaimHolder, ClaimWait, WhatNow, SignedOut, PaneHidden, MinCollapse and Reduced, each with its `Light-*` twin.
 - **Warnings** (the version warning, and a worker panel's "Needs you: <reason>", setup and plan-change lines, `.panel-warning`): Decided in the build (2026-12-21), from the Clear Glass rule that `--attention` marks what needs the user: Signal's warning colours map one to one, `--color-warning-text` → `--attention` and `--color-warning-bg` → `--attention-tint`, drawn as the attention Alert (`--attention` border on `--attention-tint`, `--radius-md`). Their words stay.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
+
+## M11b: the Composer's sources (2026-12-21)
+
+Frozen in the M11b plan (`m11b-composer`), task 1. Nothing in the panel's look changes. The panel passes its Composer what `/` and `@` list, as [Chat](Chat.md#m11b-skills-lokkit-objects-and-actions-in-the-composer-2026-12-21) specifies.
+
+- **File path:** `src/app/renderer/SessionPanel.tsx`, `App.tsx`.
+- **Base component:** reuse `SessionPanel` and `StartConversation`.
+- **Design delta:** none visible; new props only.
+- **Props/types:** `SessionPanel` and `StartConversation` pass `skills` (the session's agent and folder; the bare composer, the picked agent and the project), `objects` (the project's plans, conversations and Builds), `actions` (as Chat's "Where it is available") and the draft as `draft`/`onDraft`.
+- **Variants:** bare; live conversation; past conversation (no composer, so nothing).
+- **States:** an agent switch, in the picker or with Switch to <other agent>, keeps the draft and marks the skills the new agent can't use unavailable (Chat's invalid variant); nothing is removed on the user's behalf.
+- **Tokens:** none new.
+- **Layout per breakpoint:** as M10d.
+- **Motion:** none.
+- **Accessibility:** as Chat's Composer.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050; light, dark and Reduce transparency.

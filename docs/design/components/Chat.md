@@ -443,3 +443,90 @@ Typing `@` at the start of the text or after white space opens a list of matchin
 - **Motion:** none.
 - **Accessibility:** the field takes `aria-autocomplete="list"`, `aria-expanded`, `aria-controls` and `aria-activedescendant`; the list is a `listbox` of `option`s named "<path>, <kind>"; ↑ and ↓ move, Enter or Tab picks, Escape closes the list and does not stop the turn, and typing past the token closes it; the result count is announced; under Reduce transparency the pane is `--surface-solid-raised`.
 - **Verification viewports:** as the Composer's.
+
+## M11b: skills, Lokkit objects and actions in the Composer (2026-12-21)
+
+Skills, Lokkit objects (plans, conversations, Builds) and Lokkit's own actions, picked from `/` and `@` in the Composer. Frozen in the M11b plan (`m11b-composer`), task 1, for tasks 6 and 7. Extends Clear Glass and M11a: no redesign, no new token, no colour beyond the ones named here. The attachment row and M11a's pills above the field are unchanged. Where the plan was silent, the words and choices below were decided in task 1.
+
+**Rules:**
+
+- **One field, two kinds of content:** the Composer's field holds text and inline pills, in order. A pill is atomic: the caret steps over it, Backspace or Delete next to it removes the whole pill, and it never splits.
+- **Inline pills look like M11a's pills:** inset, 1 px `--glass-stroke`, no fill, `--radius-pill`, `--type-caption`, padded `0 --space-2`; the kind word in `--ink-muted`, the name in `--ink`. They sit on the text's baseline and fit its 20 px line, so a line with a pill is no taller than one without. No icon, no glyph, no colour per kind.
+- **The kind is said in words:** "skill", "plan", "conversation" or "Build", then " · ", then the name, then for an object " · " and its status as captured. A name is cut at 28ch with an ellipsis; the full name, and a skill's source and file, are in `title`.
+- **A skill pill is text with a source:** "skill · <name> · <source>", where the source is "Lokkit", "personal" or "project". It is not a button.
+- **An object pill is a snapshot:** its name and status are one button that opens the preview. What the agent gets is the snapshot shown there, as of its time; picking the object again replaces it with a fresh one.
+- **Unavailable is said in words and in `--danger`:** a skill the active agent can't use (after an agent switch, or its file is gone) reads "skill · <name> · unavailable", with the last word in `--danger`, and Send stays off until it is removed or picked again.
+- **Lists are grouped, never coloured:** the `@` and `/` lists are M11a's float pane with named groups. A group's heading is `--type-caption` in `--ink-muted`, not an option.
+- **Plain text in, plain text out:** copying a draft copies plain text (a skill as `/<name>`, an object as `@<kind> <name>`); pasting never makes a pill, and no HTML is read from the clipboard or a drop.
+- **Motion:** none, including under `prefers-reduced-motion`.
+
+**Copy:**
+
+- Kinds: "skill", "plan", "conversation", "Build". Sources: "Lokkit", "personal", "project". State: "unavailable".
+- `@` groups: "Files", "Folders", "Plans", "Conversations", "Builds". `/` groups: "Skills", "Actions".
+- Actions, in this order, each only where it is available: "Attach Files…", "Show Plans and Notes", "Defaults…", "Build Setup Command…", "MCP Servers…". The labels are the menu's own (`main.ts`), so a pick and the menu item read the same.
+- "Nothing matches." (`@`); "No skills or actions match." (`/`); "More match. Keep typing."; the M11a not-a-repository line, under Files only, with the other groups still listed.
+- Announced: "<n> matches" (one: "1 match"); "<n> skills and actions".
+- "<name> isn't available to <agent>. Remove it or pick it again to send."
+- Preview: the title "<Kind>: <name>"; "As of <time>."; "Lokkit sends this to the agent as data, as it was then. Pick it again to refresh."; "Shortened to fit." when the summary was cut; "Close".
+- The send's own refusals (a skill not allowed, a changed file, a sign-in) are the server's words in the existing error line, with "Nothing was sent." where nothing was.
+
+### Composer: the field with inline pills
+
+The Composer's field becomes a multiline textbox that holds text and pills, in the bare composer, a live conversation and a worker's Chat tab. WorkRow's Reply box stays a plain textarea.
+
+- **File path:** `src/app/renderer/Chat.tsx` (`Composer`, new `DraftField` and `InlinePill`), `draft.ts` (the ordered draft), `attach.ts` (triggers), `SessionPanel.tsx` and `App.tsx` (the owners), `app.css`.
+- **Base component:** reuse the `Composer` shell, its pane, foot, picker, attachment row and buttons; replace its `textarea` with `DraftField`; new `InlinePill`.
+- **Design delta:** the field: `textarea` → a `role="textbox"` `aria-multiline="true"` element with the same label, placeholder, `--type-body`, `--ink`, growth to `--size-composer-max` and then scrolling; inline pills new; everything else as M11a.
+- **Props/types:** `Composer`'s `value?: string` and `onChange?(text)` become `draft?: Draft` and `onDraft?(next: Draft)`; `onSend(draft, paths)`; `textareaRef` becomes `fieldRef` (a focus handle: `focus()`); new `skills?: ComposerSkills`, `objects?: ComposerObjects`, `actions?: ComposerAction[]` and `unavailable?: string[]` (the ids of picked skills the agent can't use). `Draft` is the ordered parts (text, skill, object) from `draft.ts`.
+- **Variants:** empty (the placeholder); populated (text, pills or both); pending (a send in flight: Send reads "Sending…" with `aria-busy`, the field stays editable, and only the content the server acknowledged is cleared, so newer edits stay); invalid (an unavailable skill, or over 64 KiB: the error line and Send off).
+- **States:** default as above; hover on an object pill's button: its border `--control-stroke`; active: the same; focus-visible: the 2 px `--focus` ring, offset 2 px, on the pane (`:focus-within`) and on an object pill's button; disabled with the field (`starting`, `ended`, `error`), and Send off with its reason as `title` and in the error line; loading: as M11a, plus "Sending…"; empty: Send off until there is text, a pill or an attachment; error: one line under the field in `--danger` with `role="alert"`, the draft kept.
+- **Tokens:** `--glass-stroke`, `--control-stroke`, `--ink`, `--ink-muted`, `--danger`, `--focus`, `--type-body`, `--type-caption`, `--radius-pill`, `--space-1`, `--space-2`, `--size-control`, `--size-composer-max`, plus the Composer's.
+- **Layout per breakpoint:** one column; pills wrap with the text, never past the field's edge. At 900×600 the field keeps the centre column's width and wraps; at 1200×800, 1280×800 and 1680×1050 it keeps the centre column's width beside Plans and notes. A worker's Chat tab: the same inside the WorkerModal.
+- **Motion:** none.
+- **Accessibility:**
+  - The field keeps its label ("Message to <agent>", "Message to a new conversation") and `aria-describedby` for the error line.
+  - Each pill is one unit for a screen reader: its words as text, the kind first.
+  - Tab from the field reaches each object pill's button in order, then Attach…, the picker and Send. Enter or Space on it opens the preview.
+  - IME: nothing is triggered, picked or sent while composing.
+  - ⌘Z and ⇧⌘Z undo and redo typing, a pick and a pill's removal, in order.
+  - Enter sends, Shift+Enter adds a line, Escape stops while working (as before) unless a list or the preview is open.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050; light, dark and Reduce transparency.
+
+### Composer: the object preview
+
+An object pill's button opens its snapshot, exactly as the agent will get it.
+
+- **File path:** `src/app/renderer/Chat.tsx` (new `SnapshotPreview`), `app.css`.
+- **Base component:** the dialogs' native `<dialog>` with `showModal()` (DefaultsDialog's pattern): the modal pane over `--scrim`, Close a Button.
+- **Design delta:** new.
+- **Props/types:** `SnapshotPreview { snapshot: { kind; name; summary; at; shortened }; onClose() }`.
+- **Variants:** whole; shortened ("Shortened to fit." under the summary).
+- **States:** default; hover and active on Close as Button; focus-visible ring on Close; disabled none; loading none (the snapshot is already in the draft); empty none; error none.
+- **Tokens:** `--glass-fill-modal`, `--scrim`, `--shadow-modal`, `--glass-stroke`, `--radius-xl`, `--ink`, `--ink-muted`, `--type-title`, `--type-body`, `--type-caption`, `--space-3`, `--space-6`, `--surface-solid-raised`, plus Button's.
+- **Layout per breakpoint:** centred, at most `--size-modal` wide; the summary is plain text with its line breaks kept and scrolls inside the dialog when long; the same at every viewport.
+- **Motion:** none.
+- **Accessibility:** `aria-labelledby` its title; focus goes to Close; Escape or Close closes it and returns focus to the pill's button; the summary is plain text, never HTML; the time is in words ("As of 14:02, 21 Dec.").
+- **Verification viewports:** as the Composer's.
+
+### MentionList: grouped `@` and `/` lists
+
+M11a's list, grouped, for both triggers. `@` lists files, folders, plans, conversations and Builds; `/` lists the active agent's skills and Lokkit's actions.
+
+- **File path:** `src/app/renderer/Chat.tsx` (`MentionList`), `attach.ts`, `SessionPanel.tsx`, `App.tsx` and `WorkerModal.tsx` (each passes its sources and actions), `app.css`.
+- **Base component:** reuse `MentionList`, now taking groups.
+- **Design delta:** the list → gains group headings; options gain a second, muted column (a skill's source and location, an object's status); the field's `@` now also lists Lokkit's objects; `/` new; the pane, its size and its active-option rule unchanged.
+- **Props/types:** `MentionList { id; trigger: "@" | "/"; groups: { label; hits: MentionHit[] }[]; more; note?; active: string; onActive(id); onPick(hit) }`. `MentionHit` is a file, folder, plan, conversation, Build, skill or action, with an opaque `id`, a `label` and a `detail`.
+- **Variants:** `@` with results; `@` narrowed (`@plan `, `@thread ` or `@build ` then a query: only that group); `/` with skills and actions; each empty line; the more line; the not-a-repository note under Files.
+- **States:** default; hover as the active option; the active option a 2 px `--control-stroke` rule on its left and `--ink`, the others `--ink-muted`; focus stays in the field; disabled with the field; loading keeps the last results and drops an older answer that comes late; empty and error as the variants.
+- **Tokens:** `--glass-fill-modal`, `--ambient-base`, `--glass-stroke`, `--shadow-modal`, `--control-stroke`, `--ink`, `--ink-muted`, `--surface-solid-raised`, `--type-body`, `--type-caption`, `--font-mono`, `--radius-md`, `--size-control`, `--size-menu-max`, `--space-1` to `--space-3`.
+- **Layout per breakpoint:** anchored above the Composer, as wide as it, at most `--size-menu-max` high, then it scrolls. Each option is one line at least `--size-control` high: the label (a path in `--font-mono`, cut at the start; a name in `--type-body`, cut at the end), then the detail in `--type-caption` `--ink-muted` at the right. The same at every viewport.
+- **Motion:** none.
+- **Accessibility:**
+  - The field takes `aria-autocomplete="list"`, `aria-expanded`, `aria-controls` and `aria-activedescendant`.
+  - The list is a `listbox`; each group is a `group` labelled by its heading; each option is named "<label>, <detail>" (a skill: "<name>, <source> skill, <location>").
+  - ↑ and ↓ move across groups. Enter, Tab or a click picks. Escape closes the list, keeps the trigger text and does not stop the turn. Space after `/` leaves the text as typed.
+  - The count is announced.
+  - Picking an action runs it and removes only its `/` token; the rest of the draft stays, and the action's own dialog and confirmations are unchanged.
+- **Where it is available:** the bare composer and a live conversation list every action whose UI exists in the window. A worker's Chat tab lists skills and "Attach Files…" only, because the WorkerModal holds focus. Without a source, its group is left out.
+- **Verification viewports:** as the Composer's.
