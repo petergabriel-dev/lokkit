@@ -31,7 +31,8 @@ export interface SnippetList {
 	snippets: SnippetMeta[];
 	skipped: SnippetSkip[];
 }
-export type SnippetFailure = { ok: false; error: string; conflict?: true };
+/** `conflict`: changed or deleted since the window read it. `canceled`: the user chose Cancel (a delete's dialog). */
+export type SnippetFailure = { ok: false; error: string; conflict?: true; canceled?: true };
 export type SnippetRead = { ok: true; name: string; revision: string; text: string } | SnippetFailure;
 export type SnippetSaved = { ok: true; name: string; revision: string } | SnippetFailure;
 export type SnippetRemoved = { ok: true } | SnippetFailure;

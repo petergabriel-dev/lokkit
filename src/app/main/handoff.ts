@@ -62,6 +62,10 @@ export function conversationRows(events: readonly LoggedEvent[]): ConversationRo
 			case "notice":
 				put(`notice:${event.id}`, { kind: "notice", text: event.text });
 				break;
+			case "command":
+				// M11c: an agent command Lokkit ran, as a tool line: its name and how it ended, and its output.
+				put(`command:${event.id}`, { kind: "tool", text: `/${event.name} (${event.state})${event.error ? `: ${event.error}` : ""}`, ...(event.detail !== undefined ? { detail: event.detail } : {}) });
+				break;
 			case "proposal":
 				// Lokkit's summary, not the card's OpenUI Lang: ranked with notices, among the rest, newest first.
 				put(`proposal:${event.id}`, { kind: "proposal", text: event.summary });

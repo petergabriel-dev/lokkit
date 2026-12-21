@@ -3,9 +3,9 @@
 // so Lokkit opens no TCP or UDP listener (invariant 7). Every window's renderer is sandboxed, can't
 // navigate or open windows, and gets no permissions. Every IPC message is checked: it must come from
 // the app's own page, carry a valid payload, and touch only its own window's sessions (invariant 10).
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { spawn } from "node:child_process";
-import { open, stat } from "node:fs/promises";
+import { lstat, open, realpath, stat } from "node:fs/promises";
 import inspector from "node:inspector";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -402,6 +402,17 @@ function registerIpc(): void {
 		const side = request.size === "pill" ? 56 : 640;
 		const thumb = await nativeImage.createThumbnailFromPath(request.path, { width: side, height: side });
 		return thumb.isEmpty() ? null : thumb.toDataURL();
+	}));
+
+	// M11c: Show in Finder for the snippets folder, answered here: no payload, the one folder Lokkit
+	// keeps snippets in, only a real folder (never a link), opened in Finder, never run.
+	ipcMain.handle("snippets:reveal", (event, payload: unknown) => guard<{ ok: true } | { ok: false; error: string }>((error) => ({ ok: false, error }), async () => {
+		if (!senderWindow(event) || payload !== undefined) return { ok: false, error: REFUSED };
+		const folder = join(await realpath(USER_DATA), "snippets");
+		const info = await lstat(folder).catch(() => undefined);
+		if (!info?.isDirectory()) return { ok: false, error: "The snippets folder isn't there yet. Save a snippet first." };
+		const failed = await shell.openPath(folder);
+		return failed ? { ok: false, error: "Finder couldn't open the snippets folder." } : { ok: true };
 	}));
 
 	// Every other window request goes to the server, which checks its payload with policy.ts's parser

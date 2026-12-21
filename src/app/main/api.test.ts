@@ -884,3 +884,81 @@ test("M11b T4: session:send with a personal skill answers ok, and the driver get
 	assert.equal((await call("session:send", 2, { id: started.session.id, parts: [{ type: "skill", id: mine.id }] }) as { ok: boolean }).ok, false);
 	assert.equal(launch.sent.length, 2);
 });
+
+test("M11c T5: snippets are by name and revision in <data>/snippets; a delete asks the owner window natively, and Cancel or a change during the dialog deletes nothing", async (t) => {
+	const { userData, electron, call } = setup(t);
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	const folder = join(realpathSync(userData), "snippets");
+	let answer: () => unknown = () => false;
+	const asked: { owner: number; confirmation: { message: string; confirm: string } }[] = [];
+	electron.handle("confirm", (params) => {
+		asked.push(params as never);
+		return answer();
+	});
+	type Saved = { ok: true; name: string; revision: string };
+	const made = await call("snippets:create", 3, { name: "standup", text: "Yesterday:\nToday:" }) as Saved;
+	assert.equal(made.ok, true, JSON.stringify(made));
+	assert.equal(readFileSync(join(folder, "standup.md"), "utf8"), "Yesterday:\nToday:");
+	// One library for every window, with or without a project.
+	const listed = await call("snippets:list", 9, undefined, null) as { ok: true; snippets: { name: string; revision: string }[] };
+	assert.deepEqual(listed.snippets.map((s) => [s.name, s.revision]), [["standup", made.revision]]);
+	assert.deepEqual(await call("snippets:read", 9, { name: "standup" }, null), { ok: true, name: "standup", revision: made.revision, text: "Yesterday:\nToday:" });
+	// Paths and extra keys are refused before anything is read.
+	for (const [method, payload] of [
+		["snippets:read", { name: "standup", path: "/etc/hosts" }], ["snippets:read", { path: "../x" }], ["snippets:list", { folder: "/" }],
+		["snippets:create", { name: "x", text: "y", folder: "/tmp" }], ["snippets:remove", { name: "standup", revision: made.revision, confirmed: true }],
+	] as const) assert.deepEqual(await call(method, 3, payload), refused(method), method);
+	// A name that would leave the folder is just an invalid name.
+	const escape = await call("snippets:read", 3, { name: "../standup" }) as { ok: boolean };
+	assert.equal(escape.ok, false);
+
+	// Cancel: still there, and the owner was asked.
+	assert.deepEqual(await call("snippets:remove", 3, { name: "standup", revision: made.revision }), { ok: false, error: "Canceled. Nothing was deleted.", canceled: true });
+	assert.equal(asked.length, 1);
+	assert.equal(asked[0]!.owner, 3);
+	assert.equal(asked[0]!.confirmation.message, "Delete the snippet standup?");
+	assert.ok(existsSync(join(folder, "standup.md")));
+	// A stale revision isn't even asked about.
+	assert.deepEqual(await call("snippets:remove", 3, { name: "standup", revision: "0".repeat(32) }), { ok: false, error: "standup changed outside Lokkit.", conflict: true });
+	assert.equal(asked.length, 1);
+	// Changed outside Lokkit while the dialog is open: a conflict, nothing deleted.
+	answer = () => {
+		writeFileSync(join(folder, "standup.md"), "Changed meanwhile");
+		return true;
+	};
+	const raced = await call("snippets:remove", 3, { name: "standup", revision: made.revision }) as { ok: boolean; conflict?: boolean };
+	assert.equal(raced.ok, false);
+	assert.equal(raced.conflict, true);
+	assert.equal(readFileSync(join(folder, "standup.md"), "utf8"), "Changed meanwhile");
+	// Yes, at the current revision: moved into .deleted.
+	const now = await call("snippets:read", 3, { name: "standup" }) as Saved;
+	answer = () => true;
+	assert.deepEqual(await call("snippets:remove", 3, { name: "standup", revision: now.revision }), { ok: true });
+	assert.ok(!existsSync(join(folder, "standup.md")));
+	assert.equal(readdirSync(join(folder, ".deleted")).length, 1);
+	// Save checks the revision too.
+	const again = await call("snippets:create", 3, { name: "notes", text: "a" }) as Saved;
+	assert.deepEqual(await call("snippets:save", 3, { name: "notes", revision: "f".repeat(32), text: "b" }), { ok: false, error: "notes changed outside Lokkit.", conflict: true });
+	const renamed = await call("snippets:save", 3, { name: "notes", revision: again.revision, text: "b", newName: "Notes 2" }) as Saved;
+	assert.equal(renamed.name, "Notes 2");
+	assert.equal(readFileSync(join(folder, "Notes 2.md"), "utf8"), "b");
+});
+
+test("M11c T5: commands:list and commands:run act only for the window's own session; other windows, forged ids and bad payloads run nothing", async (t) => {
+	const { userData, electron, call, launches } = setup(t);
+	assert.deepEqual(await electron.request("init", { userData }), { ok: true });
+	const started = await call("session:start", 1, { cli: "claude", message: "hi" }) as { ok: true; session: { id: string } };
+	assert.ok(started.ok, JSON.stringify(started));
+	const id = started.session.id;
+	assert.deepEqual(await call("commands:list", 1, { id }), { ok: true, commands: [], idle: true });
+	const gone = { ok: false, error: "This conversation isn't running. Nothing ran." };
+	assert.deepEqual(await call("commands:list", 2, { id }), gone);
+	assert.deepEqual(await call("commands:run", 2, { id, command: "claude.compact", args: {} }), gone);
+	assert.deepEqual(await call("commands:run", 1, { id: randomUUID(), command: "claude.compact", args: {} }), gone);
+	for (const payload of [{ id }, { id, command: "/compact", args: {} }, { id, command: "claude.compact", args: {}, text: "/compact" }]) {
+		assert.deepEqual(await call("commands:run", 1, payload), refused("commands:run"), JSON.stringify(payload));
+	}
+	// The fake driver's own refusal comes back as is; nothing was sent as a message.
+	assert.deepEqual(await call("commands:run", 1, { id, command: "claude.compact", args: {} }), { ok: false, error: "No commands in this fake." });
+	assert.deepEqual(launches.at(-1)!.sent, ["hi"]);
+});

@@ -17,6 +17,7 @@ import { notificationBody, plannerBody, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
 	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
+	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
 	parseCancelWait, parseOfferCommit, parseOfferDecline, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type ApproveResult, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type FileSearchResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
@@ -25,6 +26,7 @@ import {
 import { Peer, type Port } from "./rpc.ts";
 import { Sessions, type StartDriver, type TokenSession } from "./sessions.ts";
 import { findSkills, skillHit } from "./skills.ts";
+import { Snippets } from "./snippets.ts";
 import { buildViews, conversationOf, foreignRef, objectSnapshot, projectKey, Store, StoreError, type ProjectState } from "./store.ts";
 import { callTool } from "./tools.ts";
 
@@ -76,6 +78,8 @@ interface Ready {
 	git: Git;
 	/** M11b: Lokkit's app data folder, real path: no skill is read from it. */
 	dataDir: string;
+	/** M11c: the user's snippets, in `<dataDir>/snippets`: one library for every project and window. */
+	snippets: Snippets;
 }
 
 export type InitResult = { ok: true } | { ok: false; error: string };
@@ -290,7 +294,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			});
 			// Before any window: a session started without the channel would have tools that can't save.
 			await channel.listen(SOCKET);
-			ready = { store, sessions, builds, actions, offers, channel, git, dataDir };
+			ready = { store, sessions, builds, actions, offers, channel, git, dataDir, snippets: new Snippets(join(dataDir, "snippets")) };
 			return { ok: true };
 		} catch (error) {
 			starting = false;
@@ -463,6 +467,52 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		if (project === undefined) return { ok: false, error: "Open a project first." };
 		const snapshot = objectSnapshot(store.snapshot(project), ref.kind, ref.id, new Date().toISOString(), (thread) => sessions.live(thread));
 		return snapshot ? { ok: true, snapshot } : { ok: false, error: "That isn't in this project any more." };
+	}));
+
+	// M11c: a live session's own commands, for the / list, and one run: only the window's own session,
+	// checked again by Sessions after any wait. A run is the agent's own command, never a message.
+	window("commands:list", ({ sessions }, { owner, payload }) => guard<CommandListResult>((error) => ({ ok: false, error }), () => {
+		const request = parseCommandList(payload);
+		return request ? sessions.commands(owner, request.id) : refused("commands:list") as CommandListResult;
+	}));
+
+	window("commands:run", ({ sessions }, { owner, payload }) => guard<CommandRunResult>((error) => ({ ok: false, error }), () => {
+		const request = parseCommandRun(payload);
+		return request ? sessions.runCommand(owner, request.id, request.command, request.args) : refused("commands:run") as CommandRunResult;
+	}));
+
+	// M11c: the user's snippets, the same for every project: by name and the revision the window read,
+	// never a path. A stale revision is a conflict that changes nothing (snippets.ts).
+	window("snippets:list", ({ snippets }, { payload }) => guard<SnippetListResult>((error) => ({ ok: false, error }), async () => {
+		if (payload !== undefined) return refused("snippets:list") as SnippetListResult;
+		return { ok: true, ...(await snippets.list()) };
+	}));
+
+	window("snippets:read", ({ snippets }, { payload }) => guard<SnippetRead>((error) => ({ ok: false, error }), () => {
+		const request = parseSnippetName(payload);
+		return request ? snippets.read(request.name) : refused("snippets:read") as SnippetRead;
+	}));
+
+	window("snippets:create", ({ snippets }, { payload }) => guard<SnippetSaved>((error) => ({ ok: false, error }), () => {
+		const request = parseSnippetCreate(payload);
+		return request ? snippets.create(request.name, request.text) : refused("snippets:create") as SnippetSaved;
+	}));
+
+	window("snippets:save", ({ snippets }, { payload }) => guard<SnippetSaved>((error) => ({ ok: false, error }), () => {
+		const request = parseSnippetSave(payload);
+		return request ? snippets.save(request.name, request.revision, request.text, request.newName) : refused("snippets:save") as SnippetSaved;
+	}));
+
+	// Read, confirm in the window's native dialog, then delete only if it's still the revision shown:
+	// a Cancel, or a change while the dialog was open, deletes nothing.
+	window("snippets:remove", ({ snippets }, { owner, payload }) => guard<SnippetRemoved>((error) => ({ ok: false, error }), async () => {
+		const request = parseSnippetRemove(payload);
+		if (!request) return refused("snippets:remove") as SnippetRemoved;
+		const current = await snippets.read(request.name);
+		if (!current.ok) return current;
+		if (current.revision !== request.revision) return { ok: false, error: `${current.name} changed outside Lokkit.`, conflict: true };
+		if (!(await confirm(owner, snippetDeleteConfirmation(current.name)))) return { ok: false, error: "Canceled. Nothing was deleted.", canceled: true };
+		return snippets.remove(current.name, request.revision);
 	}));
 
 	window("session:stop", ({ sessions }, { owner, payload }) => {

@@ -18,6 +18,7 @@ import {
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
 	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
+	commandConfirmation, parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation,
 } from "./policy.ts";
 import { validatePlanDocsTags } from "./plans.ts";
 import { MAX_THREAD_TITLE as STORE_MAX_THREAD_TITLE } from "./store.ts";
@@ -768,11 +769,17 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	].join("\n")));
 	assert.ok(main.includes("for (const method of WINDOW_METHODS) {"));
 	// M11a: main answers the picker and the thumbnail itself, each only for its own page's sender.
-	for (const own of ["attachment:pick", "attachment:thumb"]) {
+	for (const own of ["attachment:pick", "attachment:thumb", "snippets:reveal"]) {
 		const at = main.indexOf(`ipcMain.handle("${own}"`);
 		assert.ok(at > 0 && main.split(`"${own}"`).length === 2, `${own} is handled once`);
 		assert.match(main.slice(at, main.indexOf("\n\t}));", at)), /senderWindow\(event\)/, own);
 	}
+	// M11c: Show in Finder opens the one snippets folder, a real folder only; the window sends nothing.
+	const reveal = main.slice(main.indexOf('ipcMain.handle("snippets:reveal"'), main.indexOf("\n\t}));", main.indexOf('ipcMain.handle("snippets:reveal"')));
+	assert.ok(reveal.includes("payload !== undefined") && reveal.includes('join(await realpath(USER_DATA), "snippets")') && reveal.includes("lstat(folder)") && reveal.includes("shell.openPath(folder)"), reveal);
+	assert.ok(!(WINDOW_METHODS as readonly string[]).includes("snippets:reveal"));
+	assert.doesNotMatch(main, /shell\.(openExternal|showItemInFolder)|shell\.openPath\((?!folder\))/, "openPath is used for that folder only");
+	assert.ok(read("preload/preload.ts").includes('ipcRenderer.invoke("snippets:reveal")'));
 	const thumb = main.slice(main.indexOf('ipcMain.handle("attachment:thumb"'), main.indexOf("\n\t}));", main.indexOf('ipcMain.handle("attachment:thumb"')));
 	assert.ok(thumb.indexOf("parseThumb(payload)") < thumb.indexOf("imageInfo(header)") && thumb.indexOf("if (!imageInfo(header)) return null;") < thumb.indexOf("createThumbnailFromPath("), "checked, then sniffed, then drawn");
 	assert.match(main, /dialog\.showOpenDialog\(state\.win, \{ title: "Attach Files"[^\n]*\}\);\n[^\n]*\n\t\tconst paths = choice\.filePaths\.filter\(isAttachmentPath\)\.slice\(0, ATTACHMENT_LIMITS\.count\);/);
@@ -1114,8 +1121,9 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 test("M8a: refused(method) is each window request's refusal from before the server process, for every method main forwards", () => {
 	// M10a: no mode switch (T6), and checkout:cancel-wait (T10). M10b: thread:log (T3). M10c: offer:commit and offer:decline (T6).
 	// M11a: attachment:save-image and files:search (T2). M11b: skills:list (T2) and object:snapshot (T3).
-	assert.equal(WINDOW_METHODS.length, 41);
-	assert.equal(new Set(WINDOW_METHODS).size, 41);
+	// M11c T5: commands:list and commands:run, and the five snippets:* requests.
+	assert.equal(WINDOW_METHODS.length, 48);
+	assert.equal(new Set(WINDOW_METHODS).size, 48);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1340,8 +1348,10 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	}
 	assert.deepEqual(Object.keys(ALLOWED).sort(), ["build", "home", "plan"]);
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
-	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 41);
+	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads;
+	// M11c T5 commands:list, commands:run and snippets:*; still no mode switch.
+	assert.equal(WINDOW_METHODS.length, 48);
+	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 
 test("M10a T10: checkout:cancel-wait takes exactly { build } with a Build id, or { docs: true }; its refusal is false", () => {
@@ -1729,4 +1739,54 @@ test("M11b T8: the window can't send a skill's path, a consent, a grant or a fil
 	assert.equal(parseObjectRef({ kind: "plan", id: "../plans/x" }), null);
 	assert.equal(parseObjectRef({ kind: "file", id: "/etc/passwd" }), null);
 	assert.equal(parseObjectRef({ kind: "plan", id: "p-0123456789ab", path: "/etc" }), null);
+});
+
+test("M11c T5: commands:list takes exactly { id }; commands:run exactly { id, command, args } with a canonical id and short string arguments; never a path, a shell line or raw text", () => {
+	assert.deepEqual(parseCommandList({ id: UUID }), { id: UUID });
+	for (const bad of [{}, { id: "x" }, { id: UUID, cli: "claude" }, null, [UUID]]) assert.equal(parseCommandList(bad), null, JSON.stringify(bad));
+	assert.deepEqual(parseCommandRun({ id: UUID, command: "claude.compact", args: { instructions: "Keep names." } }), { id: UUID, command: "claude.compact", args: { instructions: "Keep names." } });
+	assert.deepEqual(parseCommandRun({ id: UUID, command: "codex.review", args: {} }), { id: UUID, command: "codex.review", args: {} });
+	for (const bad of [
+		{ id: UUID, command: "/compact", args: {} },
+		{ id: UUID, command: "compact", args: {} },
+		{ id: UUID, command: "pi.compact", args: {} },
+		{ id: UUID, command: "claude.Compact", args: {} },
+		{ id: UUID, command: "claude.compact" },
+		{ id: UUID, command: "claude.compact", args: { instructions: 5 } },
+		{ id: UUID, command: "claude.compact", args: { "../x": "y" } },
+		{ id: UUID, command: "claude.compact", args: { instructions: "x".repeat(8 * 1024 + 1) } },
+		{ id: UUID, command: "claude.compact", args: Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`k${i}`, "v"])) },
+		{ id: UUID, command: "claude.compact", args: [] },
+		{ id: UUID, command: "claude.compact", args: {}, text: "/compact" },
+		{ id: UUID, command: "claude.compact", args: {}, path: "/bin/sh" },
+	]) assert.equal(parseCommandRun(bad), null, JSON.stringify(bad).slice(0, 120));
+	assert.deepEqual(refused("commands:list"), { ok: false, error: REFUSED });
+	assert.deepEqual(refused("commands:run"), { ok: false, error: REFUSED });
+});
+
+test("M11c T5: snippets:* name a snippet and the revision read, never a path; text capped at 64 KB; exact keys", () => {
+	const rev = "0123456789abcdef0123456789abcdef";
+	assert.deepEqual(parseSnippetName({ name: "standup" }), { name: "standup" });
+	assert.deepEqual(parseSnippetCreate({ name: "standup", text: "x" }), { name: "standup", text: "x" });
+	assert.deepEqual(parseSnippetSave({ name: "a", revision: rev, text: "t" }), { name: "a", revision: rev, text: "t" });
+	assert.deepEqual(parseSnippetSave({ name: "a", revision: rev, text: "t", newName: "b" }), { name: "a", revision: rev, text: "t", newName: "b" });
+	assert.deepEqual(parseSnippetRemove({ name: "a", revision: rev }), { name: "a", revision: rev });
+	for (const bad of [{ name: "" }, { name: 5 }, { path: "/etc/passwd" }, { name: "a", path: "/x" }, { name: "x".repeat(257) }]) assert.equal(parseSnippetName(bad), null, JSON.stringify(bad).slice(0, 80));
+	assert.equal(parseSnippetCreate({ name: "a", text: "é".repeat(32 * 1024 + 1) }), null);
+	assert.equal(parseSnippetCreate({ name: "a" }), null);
+	for (const bad of [{ name: "a", revision: "nope", text: "t" }, { name: "a", revision: rev.toUpperCase(), text: "t" }, { name: "a", revision: rev, text: "t", newName: "" }, { name: "a", revision: rev, text: "t", folder: "/x" }]) {
+		assert.equal(parseSnippetSave(bad), null, JSON.stringify(bad));
+	}
+	assert.equal(parseSnippetRemove({ name: "a" }), null);
+	assert.equal(parseSnippetRemove({ name: "a", revision: rev, confirmed: true }), null, "the window can't say it confirmed");
+	for (const method of ["snippets:list", "snippets:read", "snippets:create", "snippets:save", "snippets:remove"] as const) assert.deepEqual(refused(method), { ok: false, error: REFUSED });
+});
+
+test("M11c T5: a command's row is logged, and its confirmation and a snippet's delete are Lokkit's own words with Cancel the default", () => {
+	assert.ok((LOGGED_EVENTS as readonly string[]).includes("command"));
+	const run = commandConfirmation("codex", { name: "review", description: "Review the uncommitted changes in this project, read-only." });
+	assert.deepEqual(run, { message: "Run /review in Codex?", detail: "Review the uncommitted changes in this project, read-only.\n\nCodex runs it itself, once. Nothing runs if you cancel.", confirm: "Run" });
+	const del = snippetDeleteConfirmation("standup");
+	assert.deepEqual(del, { message: "Delete the snippet standup?", detail: "Lokkit keeps its file in the snippets folder's .deleted folder.", confirm: "Delete" });
+	for (const c of [run, del]) assert.equal(confirmOptions(c).cancelId, confirmOptions(c).defaultId, "Cancel is the default");
 });

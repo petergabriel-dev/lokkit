@@ -11,7 +11,9 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, normalize, sep } from "node:path";
 import type { BuildReview, MergePreflight, RevisionPreflight, StartPreflight, TaskNames } from "./builds.ts";
 import type { PlanTask, SectionDiff } from "./plans.ts";
+import type { CommandInfo } from "./commands.ts";
 import type { SkillHit } from "./skills.ts";
+import type { SnippetList, SnippetRead, SnippetRemoved, SnippetSaved } from "./snippets.ts";
 import type { Defaults, NoteRecord, PlanRecord, ThreadRecord } from "./store.ts";
 
 export type Cli = "claude" | "codex";
@@ -663,6 +665,8 @@ export const WINDOW_METHODS = [
 	"attachment:save-image", "files:search",
 	// M11b: the skills the agent can be asked to use, for the / list; a Lokkit object as it is now, for the @ list.
 	"skills:list", "object:snapshot",
+	// M11c: the agent's own commands for a live session of the window's, and one run; the user's snippets by name and revision.
+	"commands:list", "commands:run", "snippets:list", "snippets:read", "snippets:create", "snippets:save", "snippets:remove",
 ] as const;
 export type WindowMethod = (typeof WINDOW_METHODS)[number];
 
@@ -788,6 +792,18 @@ export function skillsConfirmation(cli: Cli, skills: readonly { name: string; lo
 			"Lokkit asks again in this conversation if a file changes. Nothing is sent if you cancel.",
 		].join("\n\n"),
 		confirm: one ? "Use Skill" : "Use Skills",
+	};
+}
+
+/**
+ * M11c: the native dialog before a command that needs one, from Lokkit's own words for it: its name
+ * and description from the inventory, never the agent's listing text.
+ */
+export function commandConfirmation(cli: Cli, command: { name: string; description: string }): Confirmation {
+	return {
+		message: `Run /${command.name} in ${CLI_NAMES[cli]}?`,
+		detail: `${command.description}\n\n${CLI_NAMES[cli]} runs it itself, once. Nothing runs if you cancel.`,
+		confirm: "Run",
 	};
 }
 
@@ -1567,7 +1583,7 @@ export function chatEvent(value: unknown): ChatEvent | null {
 }
 
 /** The kinds of chat event a conversation's log keeps: deltas, status and conversation ids are never logged. */
-export const LOGGED_EVENTS = ["user", "text", "tool", "question", "notice", "proposal"] as const satisfies readonly ChatEvent["type"][];
+export const LOGGED_EVENTS = ["user", "text", "tool", "question", "notice", "proposal", "command"] as const satisfies readonly ChatEvent["type"][];
 /** An event a conversation's log keeps. */
 export type LoggedEvent = Extract<ChatEvent, { type: (typeof LOGGED_EVENTS)[number] }>;
 export const isLogged = (event: ChatEvent): event is LoggedEvent => (LOGGED_EVENTS as readonly string[]).includes(event.type);
@@ -1849,6 +1865,68 @@ export function parseSkillList(value: unknown): { cli: Cli } | { id: string } | 
 	return isSessionId(r.id) ? { id: r.id } : null;
 }
 export type SkillListResult = StoreResult<{ skills: SkillHit[] }>;
+
+// M11c: commands and snippets. The window names a command by its canonical id and a snippet by its
+// name and the revision it read: never a path, a shell line or an agent's own command text.
+const COMMAND_ID = /^(?:claude|codex)\.[a-z][a-z0-9-]{0,31}$/;
+const ARG_KEY = /^[a-z][A-Za-z0-9]{0,31}$/;
+const REVISION = /^[0-9a-f]{32}$/;
+/** Transport caps; snippets.ts and commands.ts check the real limits. */
+export const COMMAND_ARG_LIMITS = { keys: 8, bytes: 8 * 1024 } as const;
+const SNIPPET_TEXT_BYTES = 64 * 1024;
+const SNIPPET_NAME_CHARS = 256;
+
+/** `commands:list`: `{ id }`, a session of the window's. */
+export function parseCommandList(value: unknown): { id: string } | null {
+	const r = record(value, ["id"]);
+	return r && isSessionId(r.id) ? { id: r.id } : null;
+}
+/** `commands:run`: `{ id, command, args }`: a session of the window's, a canonical command id, and string arguments by key. */
+export function parseCommandRun(value: unknown): { id: string; command: string; args: Record<string, string> } | null {
+	const r = record(value, ["id", "command", "args"]);
+	if (!r || !isSessionId(r.id) || typeof r.command !== "string" || !COMMAND_ID.test(r.command)) return null;
+	const args = r.args;
+	if (typeof args !== "object" || args === null || Array.isArray(args) || Object.getPrototypeOf(args) !== Object.prototype) return null;
+	const entries = Object.entries(args);
+	if (entries.length > COMMAND_ARG_LIMITS.keys) return null;
+	if (!entries.every(([key, v]) => ARG_KEY.test(key) && typeof v === "string" && Buffer.byteLength(v, "utf8") <= COMMAND_ARG_LIMITS.bytes)) return null;
+	return { id: r.id, command: r.command, args: Object.fromEntries(entries) as Record<string, string> };
+}
+export type CommandListResult = StoreResult<{ commands: CommandInfo[]; idle: boolean }>;
+export type CommandRunResult = { ok: true } | { ok: false; error: string; canceled?: true };
+
+const snippetName = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= SNIPPET_NAME_CHARS;
+const snippetText = (v: unknown): v is string => typeof v === "string" && Buffer.byteLength(v, "utf8") <= SNIPPET_TEXT_BYTES;
+const revision = (v: unknown): v is string => typeof v === "string" && REVISION.test(v);
+
+/** `snippets:read`: `{ name }`. */
+export function parseSnippetName(value: unknown): { name: string } | null {
+	const r = record(value, ["name"]);
+	return r && snippetName(r.name) ? { name: r.name } : null;
+}
+/** `snippets:create`: `{ name, text }`. */
+export function parseSnippetCreate(value: unknown): { name: string; text: string } | null {
+	const r = record(value, ["name", "text"]);
+	return r && snippetName(r.name) && snippetText(r.text) ? { name: r.name, text: r.text } : null;
+}
+/** `snippets:save`: `{ name, revision, text }`, with `newName` to rename. */
+export function parseSnippetSave(value: unknown): { name: string; revision: string; text: string; newName?: string } | null {
+	const r = record(value, ["name", "revision", "text"]) ?? record(value, ["name", "revision", "text", "newName"]);
+	if (!r || !snippetName(r.name) || !revision(r.revision) || !snippetText(r.text)) return null;
+	if (Object.hasOwn(r, "newName") && !snippetName(r.newName)) return null;
+	return { name: r.name, revision: r.revision, text: r.text, ...(Object.hasOwn(r, "newName") ? { newName: r.newName as string } : {}) };
+}
+/** `snippets:remove`: `{ name, revision }`. */
+export function parseSnippetRemove(value: unknown): { name: string; revision: string } | null {
+	const r = record(value, ["name", "revision"]);
+	return r && snippetName(r.name) && revision(r.revision) ? { name: r.name, revision: r.revision } : null;
+}
+/** M11c: the native dialog before a snippet is deleted (SnippetsDialog's words). The name is the server's, checked. */
+export function snippetDeleteConfirmation(name: string): Confirmation {
+	return { message: `Delete the snippet ${shown(name, 64)}?`, detail: "Lokkit keeps its file in the snippets folder's .deleted folder.", confirm: "Delete" };
+}
+export type SnippetListResult = ({ ok: true } & SnippetList) | { ok: false; error: string };
+export type { SnippetRead, SnippetRemoved, SnippetSaved };
 
 export type ThumbSize = "pill" | "preview";
 /** `attachment:thumb`, answered by the Electron process itself: `{ path, size }`. */

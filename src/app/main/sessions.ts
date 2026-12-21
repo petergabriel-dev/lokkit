@@ -11,12 +11,13 @@ import { authStatus, loginCommand, runLogin } from "./auth.ts";
 import { newToken } from "./channel.ts";
 import { startClaude, type DriverSession } from "./claude.ts";
 import { startCodex } from "./codex.ts";
+import { checkArgs, commandInfo, COMMANDS, type CommandSpec } from "./commands.ts";
 import { buildHandoff } from "./handoff.ts";
 import {
 	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, OFFER_ID, type CheckoutWait, type CheckoutView,
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
-	skillsConfirmation, type Confirmation, type MessagePart, type SendResult, type StartParts,
+	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
 	type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget,
 } from "./policy.ts";
 import type { PlannerKind } from "./notify.ts";
@@ -159,10 +160,14 @@ export interface SessionOptions {
 	confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>;
 	/** Tests only: where project skills are read from, in place of the session's folder (a test project can't be a temp folder). */
 	skillsFolder?: string;
+	/** M11c, tests only: the command inventory in place of commands.ts's, to reach a confirmation. */
+	commands?: readonly CommandSpec[];
 }
 
 /** M11b T4: a send with skills or objects that can't go now. Nothing was sent for any of them. */
 export const SEND_GONE = "This conversation isn't running. Nothing was sent.";
+/** M11c: a command for a session that closed, ended, switched or isn't this window's. */
+export const COMMAND_GONE = "This conversation isn't running. Nothing ran.";
 export const SKILLS_CANCELED = "Canceled. Nothing was sent.";
 export const SKILL_CHANGED = "A skill's file changed before Lokkit could send it. Nothing was sent: send it again to review the change.";
 export const skillsUnavailable = (cli: Cli) => `A skill in this message isn't available to ${CLI_NAMES[cli]} here, or can't be read now. Remove it or pick it again. Nothing was sent.`;
@@ -242,6 +247,8 @@ interface Session {
 	lokkitTurn: number;
 	/** M9c: the driver's echo of Lokkit's own message is dropped, so it never shows or logs as the user's. */
 	muteUser: boolean;
+	/** M11c: a command run is being checked, confirmed or is running: its turn's end isn't a planner's reply, and no second run starts. */
+	commanding?: boolean;
 }
 
 type Release = () => void;
@@ -1043,6 +1050,68 @@ export class Sessions {
 		}
 	}
 
+	/**
+	 * M11c: the agent's own commands a live session of this window's can run now, in Lokkit's words, and
+	 * whether it is idle (the window shows them only then). Read from the driver: no turn and no new session.
+	 */
+	async commands(owner: number, id: string): Promise<CommandListResult> {
+		const session = this.#own(owner, id);
+		const driver = session?.driver;
+		if (!session || !driver || session.ended) return { ok: false, error: COMMAND_GONE };
+		const generation = this.#generation(owner);
+		const ids = await driver.commands().catch(() => [] as string[]);
+		if (this.#generation(owner) !== generation || this.#own(owner, id) !== session || session.driver !== driver) return { ok: false, error: COMMAND_GONE };
+		const specs = ids.map((c) => this.#commandSpec(session, c)).filter((c): c is CommandSpec => c !== undefined);
+		return { ok: true, commands: specs.map(commandInfo), idle: this.#commandReady(session) };
+	}
+
+	/**
+	 * M11c: runs one of a live session's own commands natively, once, for its owner window only. The
+	 * session must be idle with nothing queued, the command its agent's and allowed in its mode, the
+	 * arguments checked. A command that needs a confirmation gets the window's native dialog, and after
+	 * it everything is checked again: the same session, the same process, still idle. It counts no user
+	 * message, names nothing, touches no handoff, grant or claim, and runs no git.
+	 */
+	async runCommand(owner: number, id: string, command: string, args: Record<string, string>): Promise<CommandRunResult> {
+		const session = this.#own(owner, id);
+		const driver = session?.driver;
+		if (!session || !driver || session.ended) return { ok: false, error: COMMAND_GONE };
+		const spec = this.#commandSpec(session, command);
+		if (!spec) return { ok: false, error: `${CLI_NAMES[session.cli]} can't run that command here. Nothing ran.` };
+		if (!this.#commandReady(session)) return { ok: false, error: `Commands run when ${CLI_NAMES[session.cli]} is idle. Nothing ran.` };
+		const checked = checkArgs(spec, args);
+		if (!checked.ok) return { ok: false, error: `${checked.error} Nothing ran.` };
+		session.commanding = true;
+		let accepted = false;
+		// Bound to the window as it is now: a reload or close bumps its generation before its sessions end.
+		const generation = this.#generation(owner);
+		try {
+			const live = () => this.#generation(owner) === generation && this.#own(owner, id) === session && session.driver === driver && !session.ended;
+			if (spec.confirm) {
+				const yes = this.#options.confirm ? await this.#options.confirm(owner, commandConfirmation(session.cli, spec)) : false;
+				if (!yes) return { ok: false, error: "Canceled. Nothing ran.", canceled: true };
+				if (!live()) return { ok: false, error: COMMAND_GONE };
+				if (session.status !== "idle" || session.sending !== undefined || session.stopping) return { ok: false, error: `Commands run when ${CLI_NAMES[session.cli]} is idle. Nothing ran.` };
+			}
+			const result = await driver.runCommand(spec.id, checked.values);
+			accepted = result.ok;
+			return result.ok ? { ok: true } : { ok: false, error: result.error };
+		} finally {
+			// A run the agent took keeps the flag until its turn ends (the status handler clears it).
+			if (!accepted) session.commanding = false;
+		}
+	}
+
+	#commandSpec(session: Session, command: string): CommandSpec | undefined {
+		const spec = (this.#options.commands ?? COMMANDS).find((c) => c.id === command && c.cli === session.cli);
+		return spec && spec.modes.includes(session.mode) ? spec : undefined;
+	}
+
+	/** Idle, messaged, nothing queued, not stopping and no other run: a command may start. */
+	#commandReady(session: Session): boolean {
+		return session.status === "idle" && session.messaged && session.sending === undefined && !session.stopping && session.commanding !== true;
+	}
+
 	/** Answers the session's pending question. False when it isn't running or has no such question. */
 	answer(owner: number, id: string, questionId: string, answers: Record<string, string>): boolean {
 		return this.#own(owner, id)?.driver?.answer(questionId, answers) ?? false;
@@ -1370,8 +1439,11 @@ export class Sessions {
 				session.status = event.status;
 				// M9b: a planner's question, or its turn's end. Starting to idle is the launch, not a reply,
 				// and a turn the user stopped ends without one.
-				const stopped = session.stopping && event.status !== "working" && event.status !== "waiting";
-				if (stopped) session.stopping = false;
+				const stopped = (session.stopping || session.commanding === true) && event.status !== "working" && event.status !== "waiting";
+				if (stopped) {
+					session.stopping = false;
+					session.commanding = false;
+				}
 				const kind = session.mode !== "plan" ? undefined
 					: event.status === "waiting" && before !== "waiting" ? "asks"
 					: event.status === "idle" && (before === "working" || before === "waiting") && !stopped ? "replied"

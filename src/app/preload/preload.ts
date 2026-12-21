@@ -5,6 +5,7 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import type {
 	ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
+	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
 	FileSearchResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, ThreadResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { Defaults } from "../main/store.ts";
@@ -149,6 +150,22 @@ const api = {
 	listSkills: (target: { cli: Cli } | { id: string }): Promise<SkillListResult> => ipcRenderer.invoke("skills:list", target),
 	/** M11b: a plan, conversation or Build of the window's project as it is now, for a pill and its preview. */
 	snapshot: (kind: ObjectKind, id: string): Promise<SnapshotResult> => ipcRenderer.invoke("object:snapshot", { kind, id }),
+	/** M11c: the agent's own commands live session `id` can run, in Lokkit's words, and whether it is idle. */
+	listCommands: (id: string): Promise<CommandListResult> => ipcRenderer.invoke("commands:list", { id }),
+	/** M11c: runs one of them natively, once; the server checks the session, its state and the arguments again. */
+	runCommand: (id: string, command: string, args: Record<string, string>): Promise<CommandRunResult> => ipcRenderer.invoke("commands:run", { id, command, args: { ...args } }),
+	/** M11c: the user's snippets: names, revisions and sizes, and the files not loaded. */
+	listSnippets: (): Promise<SnippetListResult> => ipcRenderer.invoke("snippets:list"),
+	/** M11c: one snippet's text, read fresh, with its revision. */
+	readSnippet: (name: string): Promise<SnippetRead> => ipcRenderer.invoke("snippets:read", { name }),
+	createSnippet: (name: string, text: string): Promise<SnippetSaved> => ipcRenderer.invoke("snippets:create", { name, text }),
+	/** M11c: saves (and renames, with `newName`) only if the snippet is still at `revision`. */
+	saveSnippet: (name: string, revision: string, text: string, newName?: string): Promise<SnippetSaved> =>
+		ipcRenderer.invoke("snippets:save", newName === undefined ? { name, revision, text } : { name, revision, text, newName }),
+	/** M11c: deletes after the native dialog, only if still at `revision`; the file goes to `.deleted`. */
+	removeSnippet: (name: string, revision: string): Promise<SnippetRemoved> => ipcRenderer.invoke("snippets:remove", { name, revision }),
+	/** M11c: shows the snippets folder in Finder. Main answers it; the window names no path. */
+	revealSnippets: (): Promise<{ ok: true } | { ok: false; error: string }> => ipcRenderer.invoke("snippets:reveal"),
 };
 
 export type LokkitApi = typeof api;

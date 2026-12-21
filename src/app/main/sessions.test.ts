@@ -9,8 +9,9 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
+import type { CommandSpec } from "./commands.ts";
 import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type SessionInfo } from "./policy.ts";
-import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
+import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
 import { buildHandoff } from "./handoff.ts";
 import { ITEMS_END, ITEMS_HEADER, skillId } from "./skills.ts";
@@ -82,9 +83,13 @@ interface Launch {
 	emit(event: ChatEvent): void;
 	/** Ends the agent's process on its own, as a crash or the agent quitting does. */
 	end(): void;
+	/** M11c: the command ids the driver lists, each run it was asked for, and what a run answers. */
+	listed: string[];
+	ran: { id: string; values: unknown }[];
+	runAnswer: () => Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, failStart, confirm, skillsFolder }: { worktrees?: boolean; mcpAllowlist?: string[]; failStart?: boolean; confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, failStart, confirm, skillsFolder, commands }: { worktrees?: boolean; mcpAllowlist?: string[]; failStart?: boolean; confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	writeFileSync(join(dir, "claude"), FAKE_AGENT("9.9.9 (Claude Code)"));
 	writeFileSync(join(dir, "codex"), FAKE_AGENT("codex-cli 0.175.0"));
@@ -141,6 +146,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 			overlapped: launches.some((l) => l.input.session === id && !l.done),
 			emit: onEvent,
 			end: () => child.stdin.end(),
+			listed: [], ran: [], runAnswer: async () => ({ ok: true }),
 		};
 		launches.push(launch);
 		// As the real drivers do: the conversation's id, then idle. A new Codex thread gets its id here.
@@ -150,8 +156,11 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		const driver: DriverSession = {
 			pid: child.pid,
 			// M11c: no commands until a test gives some.
-			commands: async () => [],
-			runCommand: async () => ({ ok: false, error: "No commands in this fake." }),
+			commands: async () => [...launch.listed],
+			runCommand: async (command, values) => {
+				launch.ran.push({ id: command, values });
+				return launch.runAnswer();
+			},
 			get exitCode() {
 				return launch.done ? exitCode ?? 1 : exitCode;
 			},
@@ -233,6 +242,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		drivers: { claude: fake("claude"), codex: fake("codex") },
 		...(confirm ? { confirm } : {}),
 		...(skillsFolder ? { skillsFolder } : {}),
+		...(commands ? { commands } : {}),
 	});
 	t.after(async () => {
 		await sessions.closeAll();
@@ -2378,4 +2388,142 @@ test("M11b T8: from the Composer's draft to one prompt on both agents: every ski
 		assert.equal((events.get(id)!.filter((e) => e.type === "user").at(-1) as { text: string }).text, readable);
 	}
 	assert.equal(world.asked.length, 2, "one question per session, for its project skill");
+});
+
+// M11c T5: a session's own commands, for its owner window only, run once, natively, when idle.
+const CONFIRMED: CommandSpec = { id: "claude.context", cli: "claude", name: "context", description: "Show how much of the context window this conversation uses.", args: [], confirm: true, modes: ["home", "plan", "build"] };
+
+test("M11c T5: commands lists the driver's commands in Lokkit's words for the owner window only, and whether the session is idle", async (t) => {
+	const { sessions, last } = setup(t);
+	const started = await sessions.start(1, PROJECT, { cli: "claude", message: "hi" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	const launch = last(id);
+	// A listed id that isn't in Lokkit's inventory, or another agent's, is never shown.
+	launch.listed = ["claude.context", "claude.compact", "codex.review", "claude.shell"];
+	const listed = await sessions.commands(1, id);
+	assert.ok(listed.ok);
+	assert.deepEqual(listed.commands.map((c) => c.id), ["claude.context", "claude.compact"]);
+	assert.equal(listed.idle, true);
+	assert.equal(listed.commands[0]!.description, "Show how much of the context window this conversation uses.");
+	// Another window, and a forged id, get nothing.
+	assert.deepEqual(await sessions.commands(2, id), { ok: false, error: COMMAND_GONE });
+	assert.deepEqual(await sessions.commands(1, randomUUID()), { ok: false, error: COMMAND_GONE });
+	launch.emit({ type: "status", status: "working" });
+	const busy = await sessions.commands(1, id);
+	assert.ok(busy.ok && busy.idle === false);
+});
+
+test("M11c T5: runCommand runs the window's own idle session's command once, with checked arguments; foreign windows, forged ids, other agents, busy sessions and bad arguments run nothing", async (t) => {
+	const { sessions, last, launches } = setup(t);
+	const started = await sessions.start(1, PROJECT, { cli: "claude", message: "hi" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	const launch = last(id);
+	const sentBefore = launch.sent.length;
+	assert.deepEqual(await sessions.runCommand(2, id, "claude.compact", {}), { ok: false, error: COMMAND_GONE });
+	assert.deepEqual(await sessions.runCommand(1, randomUUID(), "claude.compact", {}), { ok: false, error: COMMAND_GONE });
+	assert.deepEqual(await sessions.runCommand(1, id, "codex.compact", {}), { ok: false, error: "Claude Code can't run that command here. Nothing ran." });
+	assert.deepEqual(await sessions.runCommand(1, id, "claude.nope", {}), { ok: false, error: "Claude Code can't run that command here. Nothing ran." });
+	const bad = await sessions.runCommand(1, id, "claude.compact", { instructions: "one\ntwo" });
+	assert.ok(!bad.ok && bad.error.endsWith("Nothing ran."), JSON.stringify(bad));
+	assert.ok(!(await sessions.runCommand(1, id, "claude.compact", { other: "x" })).ok);
+	assert.equal(launch.ran.length, 0);
+	// Busy: a turn is running.
+	launch.emit({ type: "status", status: "working" });
+	assert.deepEqual(await sessions.runCommand(1, id, "claude.compact", {}), { ok: false, error: "Commands run when Claude Code is idle. Nothing ran." });
+	launch.emit({ type: "status", status: "idle" });
+	// Runs once, trimmed, and counts no user message, sends no text and starts no other process.
+	assert.deepEqual(await sessions.runCommand(1, id, "claude.compact", { instructions: "  Keep the names.  " }), { ok: true });
+	assert.deepEqual(launch.ran, [{ id: "claude.compact", values: { instructions: "Keep the names." } }]);
+	assert.equal(launch.sent.length, sentBefore);
+	assert.equal(launches.length, 1);
+	// A second run while the first is the agent's turn: refused, until that turn ends.
+	assert.deepEqual(await sessions.runCommand(1, id, "claude.context", {}), { ok: false, error: "Commands run when Claude Code is idle. Nothing ran." });
+	launch.emit({ type: "status", status: "working" });
+	launch.emit({ type: "status", status: "idle" });
+	assert.deepEqual(await sessions.runCommand(1, id, "claude.context", {}), { ok: true });
+	assert.equal(launch.ran.length, 2);
+});
+
+test("M11c T5: two runs at once start one; a run the driver refuses frees the session at once", async (t) => {
+	const { sessions, last } = setup(t);
+	const started = await sessions.start(1, PROJECT, { cli: "claude", message: "hi" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	const launch = last(id);
+	let release!: (r: { ok: true } | { ok: false; error: string }) => void;
+	launch.runAnswer = () => new Promise((resolve) => (release = resolve));
+	const first = sessions.runCommand(1, id, "claude.context", {});
+	assert.deepEqual(await sessions.runCommand(1, id, "claude.context", {}), { ok: false, error: "Commands run when Claude Code is idle. Nothing ran." });
+	release({ ok: false, error: "Claude Code can't run that command here. Nothing ran." });
+	assert.deepEqual(await first, { ok: false, error: "Claude Code can't run that command here. Nothing ran." });
+	assert.equal(launch.ran.length, 1);
+	launch.runAnswer = async () => ({ ok: true });
+	assert.deepEqual(await sessions.runCommand(1, id, "claude.context", {}), { ok: true });
+});
+
+test("M11c T5: a command that needs confirming asks the owner window natively; Cancel, a close, a switch or a turn during the dialog runs nothing", async (t) => {
+	let answer: (owner: number) => Promise<boolean> = async () => true;
+	const asked: { owner: number; confirmation: Confirmation }[] = [];
+	const { sessions, last } = setup(t, {}, { commands: [CONFIRMED], confirm: (owner, confirmation) => {
+		asked.push({ owner, confirmation });
+		return answer(owner);
+	} });
+	const start = async () => {
+		const started = await sessions.start(1, PROJECT, { cli: "claude", message: "hi" });
+		assert.ok(started.ok);
+		return { id: started.session.id, launch: last(started.session.id) };
+	};
+	const one = await start();
+	answer = async () => false;
+	assert.deepEqual(await sessions.runCommand(1, one.id, "claude.context", {}), { ok: false, error: "Canceled. Nothing ran.", canceled: true });
+	assert.equal(asked.at(-1)!.owner, 1);
+	assert.equal(asked.at(-1)!.confirmation.message, "Run /context in Claude Code?");
+	// A turn starts while the dialog is open.
+	answer = async () => {
+		one.launch.emit({ type: "status", status: "working" });
+		return true;
+	};
+	assert.deepEqual(await sessions.runCommand(1, one.id, "claude.context", {}), { ok: false, error: "Commands run when Claude Code is idle. Nothing ran." });
+	one.launch.emit({ type: "status", status: "idle" });
+	// The conversation is switched to the other agent while the dialog is open.
+	answer = async () => {
+		const switched = await sessions.switchSession(1, one.id, { cli: "codex" });
+		assert.ok(switched.ok, JSON.stringify(switched));
+		return true;
+	};
+	assert.deepEqual(await sessions.runCommand(1, one.id, "claude.context", {}), { ok: false, error: COMMAND_GONE });
+	assert.equal(one.launch.ran.length, 0);
+	// The conversation is closed while the dialog is open.
+	const two = await start();
+	answer = async () => {
+		await sessions.close(1, two.id);
+		return true;
+	};
+	assert.deepEqual(await sessions.runCommand(1, two.id, "claude.context", {}), { ok: false, error: COMMAND_GONE });
+	assert.equal(two.launch.ran.length, 0);
+	// The window reloads while the dialog is open.
+	const reload = await start();
+	answer = async () => {
+		void sessions.closeOwner(1, { final: false });
+		return true;
+	};
+	assert.deepEqual(await sessions.runCommand(1, reload.id, "claude.context", {}), { ok: false, error: COMMAND_GONE });
+	assert.equal(reload.launch.ran.length, 0);
+	// Yes: runs once.
+	const three = await start();
+	answer = async () => true;
+	assert.deepEqual(await sessions.runCommand(1, three.id, "claude.context", {}), { ok: true });
+	assert.equal(three.launch.ran.length, 1);
+});
+
+test("M11c T5: a command allowed only in other modes is refused, and a command's row is logged and kept for a handoff", async (t) => {
+	const { sessions, last, store } = setup(t, {}, { commands: [{ ...CONFIRMED, confirm: false, modes: ["plan"] }] });
+	const started = await sessions.start(1, PROJECT, { cli: "claude", message: "hi" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	assert.deepEqual(await sessions.runCommand(1, id, "claude.context", {}), { ok: false, error: "Claude Code can't run that command here. Nothing ran." });
+	last(id).emit({ type: "command", id: "L0-command-1", name: "context", state: "done", detail: "12% used" });
+	assert.ok(store.readConversation(PROJECT, id).some((e) => e.type === "command" && e.name === "context" && e.detail === "12% used"));
 });
