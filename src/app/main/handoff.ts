@@ -44,7 +44,8 @@ export function conversationRows(events: readonly LoggedEvent[]): ConversationRo
 		switch (event.type) {
 			case "user":
 				// The user's messages are never merged: two launches' ids differ, and one id is one message.
-				put(`user:${event.id}`, { kind: "user", text: event.text });
+				// M11a: what the user attached stays in the record, as paths.
+				put(`user:${event.id}`, { kind: "user", text: [event.text, ...(event.attachments?.length ? [`Attached: ${event.attachments.map((a) => `${a.kind} ${a.path}`).join("; ")}`] : [])].filter(Boolean).join("\n") });
 				break;
 			case "text":
 				put(`agent:${event.id}`, { kind: "agent", text: event.text });

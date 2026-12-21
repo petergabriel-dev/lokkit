@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, lstat, mkdir, open, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
-import { ATTACHMENT_LIMITS, IMAGE_EXTENSIONS, imageInfo, type Attachment, type Cli, type FileHit, type ImageType, type SaveImageResult } from "./policy.ts";
+import { ATTACHMENT_LIMITS, IMAGE_EXTENSIONS, imageInfo, type Attachment, type ChatEvent, type Cli, type FileHit, type ImageType, type SaveImageResult } from "./policy.ts";
 
 /**
  * The most images one message carries inline to Claude. Set it to 0 and every image goes as a path
@@ -78,6 +78,31 @@ export async function checkAttachments(paths: readonly string[], cli: Cli): Prom
 		}
 	}
 	return { attachments, images, note: attachmentNote(attachments, images) };
+}
+
+/**
+ * What rides with a message to a driver. `attachments` go on the user's row; `note` is Lokkit's
+ * block naming them, sent after the user's text; `images` go inline where the agent takes them
+ * (Claude), and are left out where it doesn't (Codex).
+ */
+export interface SendExtras {
+	attachments: readonly Attachment[];
+	note: string;
+	images: readonly { type: ImageType; data: string }[];
+}
+
+/**
+ * What the agent gets for a message: the handoff if any, the user's text, then Lokkit's note, a
+ * blank line between. Without extras it is exactly what it was before M11a.
+ */
+export function sentText(handoff: string | undefined, text: string, extras?: SendExtras): string {
+	if (!extras) return handoff === undefined ? text : `${handoff}\n\n${text}`;
+	return [handoff, text, extras.note].filter((part) => part !== undefined && part !== "").join("\n\n");
+}
+
+/** The user's row for a message: their own text, and what they attached. */
+export function userEvent(id: string, text: string, extras?: SendExtras): ChatEvent {
+	return { type: "user", id, text, ...(extras?.attachments.length ? { attachments: [...extras.attachments] } : {}) };
 }
 
 /** Lokkit's fixed block for the agent, after the user's own text: what was attached and where it is. "" for none. */

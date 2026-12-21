@@ -120,3 +120,18 @@ test("buildHandoff on 10,000 events takes under 100 ms and never returns more th
 	assert.ok(size(text) <= HANDOFF_BYTES, `${size(text)} bytes`);
 	assert.ok(omitted.length > 0 && text.includes(`and ${omitted.length - LISTED_OMISSIONS} older rows`));
 });
+
+test("M11a T4: a user row that has attachments keeps them in the record, as an Attached line of kinds and paths", () => {
+	const rows = conversationRows([
+		{ type: "user", id: "u1", text: "Look at these", attachments: [{ kind: "image", path: "/a/shot.png" }, { kind: "folder", path: "/a/My Folder" }, { kind: "file", path: "/a/gone", missing: true }] },
+		{ type: "user", id: "u2", text: "", attachments: [{ kind: "file", path: "/a/notes.md" }] },
+		user("u3", "No attachments"),
+	]);
+	assert.deepEqual(rows.map((row) => row.text), [
+		"Look at these\nAttached: image /a/shot.png; folder /a/My Folder; file /a/gone",
+		"Attached: file /a/notes.md",
+		"No attachments",
+	]);
+	const { text } = buildHandoff([{ type: "user", id: "u1", text: "Look", attachments: [{ kind: "image", path: "/a/shot.png" }] }], { from: "Claude Code" });
+	assert.match(text, /Attached: image \/a\/shot\.png/);
+});

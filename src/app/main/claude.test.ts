@@ -1,7 +1,10 @@
 import { strict as assert } from "node:assert";
 import { EventEmitter } from "node:events";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { getSessionMessages, query } from "@anthropic-ai/claude-agent-sdk";
 import { startClaude, summarize } from "./claude.ts";
 import { SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from "./policy.ts";
@@ -309,4 +312,86 @@ test("M8b: a handoff goes before the first message the agent gets, once, even wh
 	assert.deepEqual(events.filter((e) => e.type === "user").map((e) => (e as { text: string }).text), ["Hello?", "Again?"]);
 	fake.push(null);
 	await session.exited;
+});
+
+// ── M11a T4: attachments (ADR-0033) ──
+
+const EXTRAS = {
+	attachments: [{ kind: "image" as const, path: "/a/shot.png" }, { kind: "folder" as const, path: "/a/src" }, { kind: "file" as const, path: "/a/gone", missing: true as const }],
+	note: "Attached by the user in Lokkit:\n- image: /a/shot.png (included in this message)\n- folder: /a/src\n- file: /a/gone (missing when sent)",
+	images: [{ type: "image/png" as const, data: "QUJD" }],
+};
+
+test("M11a T4: without attachments the content is the plain string it always was; with images, their blocks then one text block", async () => {
+	const { fake, events, session } = run();
+	fake.push({ type: "system", subtype: "init", session_id: CONVERSATION, apiKeySource: "none", uuid: uuid() });
+	session.send("Plain");
+	await tick();
+	assert.deepEqual(fake.prompts, ["Plain"]);
+	fake.push(assistant("msg_1", { type: "text", text: "Hi." }), result());
+	await tick();
+
+	session.send("Look at this", undefined, EXTRAS);
+	await tick();
+	assert.deepEqual(fake.prompts[1], [
+		{ type: "image", source: { type: "base64", media_type: "image/png", data: "QUJD" } },
+		{ type: "text", text: `Look at this\n\n${EXTRAS.note}` },
+	]);
+	fake.push(assistant("msg_2", { type: "text", text: "Seen." }), result());
+	await tick();
+
+	// Attachments with no image inline: a string again, the note after the text. No text: the note alone.
+	const paths = { attachments: [{ kind: "folder" as const, path: "/a/src" }], note: "Attached by the user in Lokkit:\n- folder: /a/src", images: [] };
+	session.send("Read it", undefined, paths);
+	await tick();
+	assert.equal(fake.prompts[2], `Read it\n\n${paths.note}`);
+	fake.push(assistant("msg_3", { type: "text", text: "Read." }), result());
+	await tick();
+	session.send("", undefined, paths);
+	await tick();
+	assert.equal(fake.prompts[3], paths.note);
+
+	// The user's row: their own text and what they attached, never Lokkit's note.
+	assert.deepEqual(events.filter((e) => e.type === "user"), [
+		{ type: "user", id: "L-user-1", text: "Plain" },
+		{ type: "user", id: "L-user-2", text: "Look at this", attachments: EXTRAS.attachments },
+		{ type: "user", id: "L-user-3", text: "Read it", attachments: paths.attachments },
+		{ type: "user", id: "L-user-4", text: "", attachments: paths.attachments },
+	]);
+	fake.push(null);
+	await session.exited;
+});
+
+test("M11a T4: a message held while a turn runs keeps its images, and the handoff goes before the text and the note after", async () => {
+	const { fake, events, session } = run({}, undefined, { ...INPUT, handoff: "RECORD" });
+	fake.push({ type: "system", subtype: "init", session_id: CONVERSATION, apiKeySource: "none", uuid: uuid() });
+	session.send("First", undefined, EXTRAS);
+	session.send("Second", undefined, { ...EXTRAS, images: [{ type: "image/gif" as const, data: "R0lG" }, { type: "image/webp" as const, data: "UklG" }] });
+	session.send("Third");
+	await tick();
+	assert.deepEqual(fake.prompts, [[
+		{ type: "image", source: { type: "base64", media_type: "image/png", data: "QUJD" } },
+		{ type: "text", text: `RECORD\n\nFirst\n\n${EXTRAS.note}` },
+	]]);
+	fake.push(assistant("msg_1", { type: "text", text: "One." }), result());
+	await tick();
+	assert.deepEqual(fake.prompts[1], [
+		{ type: "image", source: { type: "base64", media_type: "image/gif", data: "R0lG" } },
+		{ type: "image", source: { type: "base64", media_type: "image/webp", data: "UklG" } },
+		{ type: "text", text: `Second\n\n${EXTRAS.note}` },
+	]);
+	fake.push(assistant("msg_2", { type: "text", text: "Two." }), result());
+	await tick();
+	assert.equal(fake.prompts[2], "Third");
+	assert.deepEqual(events.filter((e) => e.type === "user").map((e) => [(e as { text: string }).text, (e as { attachments?: unknown[] }).attachments?.length]), [["First", 3], ["Second", 3], ["Third", undefined]]);
+	fake.push(null);
+	await session.exited;
+});
+
+test("M11a T4: claude.ts is still the only file that imports the Agent SDK", () => {
+	const dir = fileURLToPath(new URL("..", import.meta.url));
+	for (const file of readdirSync(dir, { recursive: true }).map(String)) {
+		if (!/\.tsx?$/.test(file) || /\.test\.tsx?$/.test(file) || file.endsWith("main/claude.ts")) continue;
+		assert.doesNotMatch(readFileSync(join(dir, file), "utf8"), /from "@anthropic-ai\//, file);
+	}
 });

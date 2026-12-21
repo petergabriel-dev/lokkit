@@ -6,6 +6,7 @@
 import { getSessionMessages, query, type EffortLevel, type Options, type PermissionResult, type SDKMessage, type SDKUserMessage, type SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { sentText, userEvent, type SendExtras } from "./attachments.ts";
 import { chatEvent, claudeOptions, wrapCommand, type AgentInput, type ChatEvent, type ModelOption } from "./policy.ts";
 
 /** What Lokkit holds of a running agent, Claude's or Codex's. */
@@ -17,8 +18,9 @@ export interface DriverSession {
 	/**
 	 * Sends a message now, or after the current turn ends. `instructions`, at Switch to Plan, is the
 	 * mode's prompt from that turn on, where the agent can take it (Codex, MF-M7-2); else unused.
+	 * M11a: `extras` are the message's attachments; a message that waits keeps its images.
 	 */
-	send(text: string, instructions?: string): void;
+	send(text: string, instructions?: string, extras?: SendExtras): void;
 	/** Interrupts the current turn; messages sent meanwhile still go after it. */
 	stop(): Promise<void>;
 	/** Answers the pending question `id`; false if no such question is pending. */
@@ -74,7 +76,7 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 	};
 
 	const prompt = new Prompt();
-	const held: string[] = [];
+	const held: { text: string; images: SendExtras["images"] }[] = [];
 	let working = false;
 	let stopping = false;
 	let ended = false;
@@ -124,16 +126,16 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 			// No list: the picker stays off, and a change is refused until one is reported.
 		});
 
-	const push = (text: string) => {
+	const push = (text: string, images: SendExtras["images"] = []) => {
 		working = true;
-		prompt.push(text);
+		prompt.push(text, images);
 		status("working");
 	};
 	const endTurn = () => {
 		working = false;
 		stopping = false;
 		const next = held.shift();
-		if (next !== undefined) push(next);
+		if (next !== undefined) push(next.text, next.images);
 		else status("idle");
 	};
 
@@ -182,14 +184,15 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 		get exitCode() {
 			return child?.exitCode ?? null;
 		},
-		send(text) {
+		send(text, _instructions, extras) {
 			if (ended) return;
-			emit({ type: "user", id: `${launch}-user-${++asked}`, text });
+			emit(userEvent(`${launch}-user-${++asked}`, text, extras));
 			// A fresh session's first message carries the record of the conversation so far (M8b); the row shows the user's text only.
-			const sent = handoff === undefined ? text : `${handoff}\n\n${text}`;
+			const sent = sentText(handoff, text, extras);
 			handoff = undefined;
-			if (working) held.push(sent);
-			else push(sent);
+			const images = extras?.images ?? [];
+			if (working) held.push({ text: sent, images });
+			else push(sent, images);
 		},
 		async stop() {
 			if (!working || ended) return;
@@ -243,8 +246,13 @@ class Prompt implements AsyncIterable<SDKUserMessage> {
 	#queue: SDKUserMessage[] = [];
 	#wake: (() => void) | undefined;
 	#done = false;
-	push(text: string): void {
-		this.#queue.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null });
+	/** M11a: with images, the content is their blocks and then the text, as Claude's vision guide orders them; without, the plain string it always was. */
+	push(text: string, images: SendExtras["images"] = []): void {
+		const content: SDKUserMessage["message"]["content"] = images.length === 0 ? text : [
+			...images.map((image) => ({ type: "image" as const, source: { type: "base64" as const, media_type: image.type, data: image.data } })),
+			{ type: "text" as const, text },
+		];
+		this.#queue.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null });
 		this.#wake?.();
 	}
 	end(): void {

@@ -4,6 +4,7 @@
 // credentials: an auth-token refresh, like any request it doesn't know, gets an error (invariant 6).
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { sentText, userEvent } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import { CHAT_LIMITS, chatEvent, codexLaunch, type AgentInput, type ChatEvent, type ModelOption } from "./policy.ts";
 
@@ -329,11 +330,12 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		get exitCode() {
 			return child.exitCode;
 		},
-		send(text, instructions) {
+		send(text, instructions, extras) {
 			if (ended) return;
-			emit({ type: "user", id: `${prefix}-user-${++counter}`, text });
+			emit(userEvent(`${prefix}-user-${++counter}`, text, extras));
 			// A fresh session's first message carries the record of the conversation so far (M8b); the row shows the user's text only.
-			const sent = handoff === undefined ? text : `${handoff}\n\n${text}`;
+			// M11a: Codex gets the attachments as the note's paths; its input stays one text item, no image.
+			const sent = sentText(handoff, text, extras);
 			handoff = undefined;
 			if (!ready || turnActive) held.push({ text: sent, instructions });
 			else startTurn(sent, instructions);

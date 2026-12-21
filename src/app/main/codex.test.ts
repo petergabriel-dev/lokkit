@@ -81,6 +81,8 @@ async function turn(id, text, params) {
 		say(id, "after garbage");
 	} else if (text === "die") {
 		process.exit(3);
+	} else if (text.startsWith("shape:")) {
+		say(id, "got=" + JSON.stringify(params.input.map((item) => Object.keys(item).sort().join("+") + ":" + item.type)));
 	} else if (text.startsWith("echo:") || text.includes("\n\necho:")) {
 		say(id, "got=" + JSON.stringify(text));
 	}
@@ -458,5 +460,33 @@ test("M8b: a handoff goes before the first message the agent gets, once; the use
 	await idle(2);
 	assert.equal(await got(2, "echo:two"), "echo:two");
 	assert.deepEqual(events.filter((e) => e.type === "user").map((e) => (e as { text: string }).text), ["echo:one", "echo:two"]);
+	await session.close();
+});
+
+test("M11a T4: Codex gets attachments as the note's paths in one text item, never an image; the user row carries them", async () => {
+	const { events, session, until, idle } = run({ handoff: "RECORD" });
+	await idle(1);
+	const extras = {
+		attachments: [{ kind: "image" as const, path: "/a/shot.png" }, { kind: "folder" as const, path: "/a/src" }],
+		note: "Attached by the user in Lokkit:\n- image: /a/shot.png (not included: open the file to see it)\n- folder: /a/src",
+		// Even if a caller passed images, Codex's input is text.
+		images: [{ type: "image/png" as const, data: "QUJD" }],
+	};
+	const got = async (n: number, text: string, more?: typeof extras) => {
+		session.send(text, undefined, more);
+		await until(() => events.some((e) => e.type === "text" && e.id === `msg-turn-${n}`), `turn ${n}`);
+		return JSON.parse((events.find((e) => e.type === "text" && e.id === `msg-turn-${n}`) as { text: string }).text.slice(4));
+	};
+	assert.equal(await got(1, "echo:one", extras), `RECORD\n\necho:one\n\n${extras.note}`);
+	await idle(2);
+	assert.equal(await got(2, "echo:two"), "echo:two");
+	await idle(3);
+	assert.deepEqual(await got(3, "shape:", extras), ["text+type:text"]);
+	const users = events.filter((e) => e.type === "user") as { id: string }[];
+	assert.deepEqual(users, [
+		{ type: "user", id: users[0]!.id, text: "echo:one", attachments: extras.attachments },
+		{ type: "user", id: users[1]!.id, text: "echo:two" },
+		{ type: "user", id: users[2]!.id, text: "shape:", attachments: extras.attachments },
+	]);
 	await session.close();
 });
