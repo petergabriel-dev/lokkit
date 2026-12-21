@@ -4,7 +4,7 @@ import type { OfferProps } from "./Offer.tsx";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, settleProposals, withHistory, type ChatState } from "./chat.ts";
 import { addAttachments, attachedLine, collectFiles, draftOf, IMAGE_TYPES, messageText, type DraftAttachment, type DroppedItem } from "./attach.ts";
-import { dropZone, type ComposerAttachments } from "./Chat.tsx";
+import { dropZone, type ComposerAttachments, type ComposerMentions } from "./Chat.tsx";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
 import { isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
 import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type PlansChoice } from "./PlansPane.tsx";
@@ -273,6 +273,8 @@ export function App() {
 		...(attachErrors[key] ? { error: attachErrors[key] } : {}),
 		thumbs: window.lokkit.thumb,
 	});
+	/** M11a: the @ list's search: a session's own folder, else the open project. */
+	const mentionsFor = (id?: string): ComposerMentions => ({ search: (query) => window.lokkit.searchFiles(query, id) });
 	const dropFor = (key: string) => dropZone((items) => void attachFiles(key, items), (over) => setDragging((now) => (over ? key : now === key ? null : now)));
 
 	/** M11a: the Composer File → Attach Files… is for: the WorkerModal's running worker, else the centre's conversation, else the bare composer. */
@@ -1193,6 +1195,7 @@ export function App() {
 					void sendMessage(id, text, paths);
 				}} onStop={(id) => window.lokkit.stop(id)}
 				attachments={attachmentsFor(session.key)} drop={dropFor(session.key)}
+				{...(session.id ? { mentions: mentionsFor(session.id) } : {})}
 				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
 				onSwitchMenu={showSwitchMenu} onSetModel={(key, model, effort) => void setModel(key, model, effort)}
 				savedModels={state.models} connected={connected} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
@@ -1303,7 +1306,7 @@ export function App() {
 				{!activeRow && (
 					<StartConversation choice={choice} models={state.models} connected={connected} busy={start.busy} error={start.error}
 						draft={draft} onDraft={setDraft} onChoice={setPick} onSend={(text) => void startConversation(text)} textareaRef={startField}
-						attachments={attachmentsFor(START_KEY)}
+						attachments={attachmentsFor(START_KEY)} mentions={mentionsFor()}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
 						{...(start.signIn ? { signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
 							{...otherAgent(start.signIn)} onSwitchAgent={switchStartAgent} /> } : {})} />

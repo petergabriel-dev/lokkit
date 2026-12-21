@@ -1221,3 +1221,17 @@ test("M11a T8: a sent image pill hovers as a tool line; the preview is at most -
 	assert.ok(app.includes("offers={offerProps} thumbs={window.lokkit.thumb}"));
 	assert.ok(panel.includes("{...(attachments?.thumbs ? { thumbs: attachments.thumbs } : {})}"));
 });
+
+test("M11a T9: the @ list is a float pane, solid under Reduce transparency; the active option is a rule, never a fill", () => {
+	const css = read("./app.css");
+	assert.match(rule(".mention-list"), /max-height: var\(--size-menu-max\);[\s\S]*background: linear-gradient\(var\(--glass-fill-modal\), var\(--glass-fill-modal\)\), var\(--ambient-base\);[\s\S]*border: 1px solid var\(--glass-stroke\);[\s\S]*border-radius: var\(--radius-md\);[\s\S]*box-shadow: var\(--shadow-modal\);/);
+	assert.match(rule('.mention-option[aria-selected="true"]'), /color: var\(--ink\);\s*border-left-color: var\(--control-stroke\);/);
+	for (const selector of [".mention-option", '.mention-option[aria-selected="true"]']) assert.doesNotMatch(rule(selector), /background|transition|animation/, selector);
+	assert.match(rule(".mention-path"), /font-family: var\(--font-mono\);[\s\S]*text-overflow: ellipsis;\s*direction: rtl;/);
+	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
+	assert.match(reduced, /\.dialog,\n\t\.worker-bubble,\n\t\.mention-list,[\s\S]*?\{\n\t\tbackground: var\(--surface-solid-raised\);/);
+	// A session searches its own folder; the bare composer, the project.
+	assert.ok(app.includes("{...(session.id ? { mentions: mentionsFor(session.id) } : {})}"));
+	assert.ok(app.includes("attachments={attachmentsFor(START_KEY)} mentions={mentionsFor()}"));
+	assert.ok(app.includes("const mentionsFor = (id?: string): ComposerMentions => ({ search: (query) => window.lokkit.searchFiles(query, id) });"));
+});

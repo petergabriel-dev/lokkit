@@ -6,7 +6,7 @@ import { render } from "./render.ts";
 import type { ChatEvent } from "../main/policy.ts";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, MAX_ROWS, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
 
-const { AgentText, AttachmentPills, Composer, SentMessage, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, questionAnswers, Transcript } = await import("./Chat.tsx");
+const { AgentText, AttachmentPills, Composer, MentionList, SentMessage, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, questionAnswers, Transcript } = await import("./Chat.tsx");
 const noop = () => {};
 
 test("the reducer appends deltas to their agent row, replaces it with the whole text, and updates tools by id", () => {
@@ -841,4 +841,47 @@ test("M11a T8: no thumbs, no image and no button; Chat.tsx draws exactly one img
 	for (const file of ["./App.tsx", "./SessionPanel.tsx", "./WorkerModal.tsx", "./Work.tsx", "./Proposal.tsx", "./Offer.tsx"]) {
 		assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /<img\b/, file);
 	}
+});
+
+// ── M11a T9: the @ list ──
+
+test("M11a T9: with the @ list open, Enter and Tab pick and never send, Escape closes and never stops, arrows move", () => {
+	const key = (k: string, extra: Partial<{ shiftKey: boolean; isComposing: boolean; keyCode: number }> = {}) => ({ key: k, shiftKey: false, isComposing: false, ...extra });
+	assert.equal(composerKey(key("Enter"), false, true), "pick");
+	assert.equal(composerKey(key("Enter"), true, true), "pick");
+	assert.equal(composerKey(key("Tab"), false, true), "pick");
+	assert.equal(composerKey(key("Escape"), true, true), "close", "the turn goes on");
+	assert.equal(composerKey(key("ArrowDown"), false, true), "down");
+	assert.equal(composerKey(key("ArrowUp"), false, true), "up");
+	assert.equal(composerKey(key("Enter", { shiftKey: true }), false, true), null, "Shift+Enter still adds a line");
+	assert.equal(composerKey(key("Enter", { isComposing: true }), false, true), null);
+	// Closed: as before.
+	assert.equal(composerKey(key("Enter"), false), "send");
+	assert.equal(composerKey(key("Tab"), false), null);
+	assert.equal(composerKey(key("ArrowDown"), false), null);
+});
+
+const HITS = [{ path: "src/app/renderer/Chat.tsx", kind: "file" as const }, { path: "src/app/renderer/", kind: "folder" as const }];
+
+test("M11a T9: MentionList's variants: results, none, more, and the not-a-repository line", () => {
+	const props = { id: "m", active: 1, onActive: noop, onPick: noop };
+	const results = render(MentionList, { ...props, found: { ok: true, hits: HITS, more: false } });
+	assert.match(results, /^<div class="mention-list"><ul id="m" class="mention-options" role="listbox" aria-label="Files">/);
+	assert.match(results, /<li id="m-0" class="mention-option" role="option" aria-selected="false" aria-label="src\/app\/renderer\/Chat\.tsx, file"><span class="mention-path"><bdi>src\/app\/renderer\/Chat\.tsx<\/bdi><\/span><span class="mention-kind">file<\/span><\/li>/);
+	assert.match(results, /<li id="m-1" class="mention-option" role="option" aria-selected="true" aria-label="src\/app\/renderer\/, folder">/);
+	assert.doesNotMatch(results, /mention-line/);
+	assert.equal(render(MentionList, { ...props, found: { ok: true, hits: [], more: false } }), '<div class="mention-list"><p class="mention-line">No files match.</p></div>');
+	assert.match(render(MentionList, { ...props, found: { ok: true, hits: HITS, more: true } }), /<\/ul><p class="mention-line">More files match\. Keep typing\.<\/p><\/div>$/);
+	const error = "This folder isn't a git repository, so Lokkit can't list its files. Drop or attach a file instead.";
+	assert.equal(render(MentionList, { ...props, found: { ok: false, error } }), `<div class="mention-list"><p class="mention-line">This folder isn&#x27;t a git repository, so Lokkit can&#x27;t list its files. Drop or attach a file instead.</p></div>`);
+});
+
+test("M11a T9: the Composer: without a search @ is plain text; with one, the field is an autocomplete and the list starts closed", () => {
+	const base = { agent: "Claude Code", status: "idle" as const, onSend: noop, onStop: noop };
+	const plain = render(Composer, { ...base, value: "@src" });
+	assert.doesNotMatch(plain, /aria-autocomplete|role="status"|mention/);
+	const html = render(Composer, { ...base, value: "@src", mentions: { search: async () => ({ ok: true as const, hits: HITS, more: false }) } });
+	assert.match(html, /<textarea class="chat-composer-input" aria-label="Message to Claude Code" placeholder="Message Claude Code…" rows="1" aria-autocomplete="list" aria-expanded="false">/);
+	assert.doesNotMatch(html, /mention-list|aria-activedescendant/, "nothing opens before the field has a caret and the search answers");
+	assert.match(html, /<p class="visually-hidden" role="status"><\/p>/);
 });

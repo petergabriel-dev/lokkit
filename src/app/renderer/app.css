@@ -1979,6 +1979,77 @@ body {
 	outline-offset: 2px;
 }
 
+/* --- Chat: MentionList, the @ list (M11a) --- */
+
+.chat-composer:has(> .mention-list) {
+	position: relative;
+}
+
+/* A float pane anchored above the Composer, as wide as it; past --size-menu-max it scrolls. */
+.mention-list {
+	position: absolute;
+	right: 0;
+	bottom: calc(100% + var(--space-1));
+	left: 0;
+	z-index: 3;
+	max-height: var(--size-menu-max);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: var(--space-1) 0;
+	color: var(--ink-muted);
+	background: linear-gradient(var(--glass-fill-modal), var(--glass-fill-modal)), var(--ambient-base);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-md);
+	box-shadow: var(--shadow-modal);
+}
+
+.mention-options {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+/* One line each: the path in mono, cut at its start so the name stays, the kind word at the right. */
+.mention-option {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	min-height: var(--size-control);
+	padding: 0 var(--space-3);
+	font: var(--type-body);
+	color: var(--ink-muted);
+	border-left: 2px solid transparent;
+	cursor: default;
+}
+
+/* The active option: a 2 px rule and full ink, never a second fill. Hover makes an option active. */
+.mention-option[aria-selected="true"] {
+	color: var(--ink);
+	border-left-color: var(--control-stroke);
+}
+
+.mention-path {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	font-family: var(--font-mono);
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	direction: rtl;
+	text-align: left;
+}
+
+.mention-kind {
+	flex: none;
+	font: var(--type-caption);
+}
+
+.mention-line {
+	margin: 0;
+	padding: var(--space-1) var(--space-3);
+	font: var(--type-caption);
+}
+
 /* --- Chat: QuestionCard (Worklog, M7) --- */
 
 /* M10d: every card in the transcript is inset glass: a hairline, no fill, no sheen; inside it only a strong field fills. */
@@ -2516,6 +2587,7 @@ body {
 
 	.dialog,
 	.worker-bubble,
+	.mention-list,
 	.pane[data-overlay],
 	.pane-list > li:has(> .pane-row:hover) {
 		background: var(--surface-solid-raised);

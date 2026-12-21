@@ -4,9 +4,9 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { AgentStatus, Attachment, ChatQuestion, ChatRow, Cli, Mode } from "../main/policy.ts";
+import type { AgentStatus, Attachment, ChatQuestion, ChatRow, Cli, FileHit, FileSearchResult, Mode } from "../main/policy.ts";
 import type { ModelLists, ProposalAction } from "../main/proposals.ts";
-import { baseName, droppedItems, type DraftAttachment, type DroppedItem } from "./attach.ts";
+import { baseName, droppedItems, filesMatch, insertMention, mentionAt, MORE_FILES, NO_FILES, type DraftAttachment, type DroppedItem } from "./attach.ts";
 import { endsStopped } from "./chat.ts";
 import { OfferSlot, offerAnnouncement, type OfferProps } from "./Offer.tsx";
 import { ProposalCard } from "./Proposal.tsx";
@@ -267,9 +267,16 @@ export const MAX_MESSAGE_BYTES = 64 * 1024;
 const encoder = new TextEncoder();
 
 /** What a key in the Composer does: Enter sends, Shift+Enter adds a line, Escape stops a turn; never during IME composition. */
-export function composerKey(key: { key: string; shiftKey: boolean; isComposing: boolean; keyCode?: number }, working: boolean): "send" | "stop" | null {
+export function composerKey(key: { key: string; shiftKey: boolean; isComposing: boolean; keyCode?: number }, working: boolean, list = false): "send" | "stop" | "up" | "down" | "pick" | "close" | null {
 	// keyCode 229: the key that ends a composition, which some IMEs report with isComposing false.
 	if (key.isComposing || key.keyCode === 229) return null;
+	// M11a: with the @ list open, Enter and Tab pick, never send; Escape closes it, never stops the turn.
+	if (list) {
+		if (key.key === "ArrowDown") return "down";
+		if (key.key === "ArrowUp") return "up";
+		if ((key.key === "Enter" && !key.shiftKey) || (key.key === "Tab" && !key.shiftKey)) return "pick";
+		if (key.key === "Escape") return "close";
+	}
 	if (key.key === "Enter" && !key.shiftKey) return "send";
 	if (key.key === "Escape" && working) return "stop";
 	return null;
@@ -443,6 +450,36 @@ export interface ComposerAttachments {
 	thumbs?: Thumbs;
 }
 
+/** M11a: the @ list's search: the project's files, or a session's own folder (a Build's worktree). */
+export interface ComposerMentions {
+	search(query: string): Promise<FileSearchResult>;
+}
+
+/**
+ * M11a: the @ list (Chat.md "MentionList: the @ list"): a float pane above the Composer. Focus stays
+ * in the field, which names the active option; each option reads "<path>, <kind>".
+ */
+export function MentionList({ id, found, active, onActive, onPick }: { id: string; found: FileSearchResult; active: number; onActive(index: number): void; onPick(hit: FileHit): void }) {
+	return (
+		<div className="mention-list">
+			{found.ok && found.hits.length > 0 && (
+				<ul id={id} className="mention-options" role="listbox" aria-label="Files">
+					{found.hits.map((hit, i) => (
+						<li key={hit.path} id={`${id}-${i}`} className="mention-option" role="option" aria-selected={i === active} aria-label={`${hit.path}, ${hit.kind}`}
+							onMouseDown={(event) => event.preventDefault()} onMouseMove={() => i !== active && onActive(i)} onClick={() => onPick(hit)}>
+							<span className="mention-path"><bdi>{hit.path}</bdi></span>
+							<span className="mention-kind">{hit.kind}</span>
+						</li>
+					))}
+				</ul>
+			)}
+			{found.ok && found.hits.length === 0 && <p className="mention-line">{NO_FILES}</p>}
+			{found.ok && found.more && <p className="mention-line">{MORE_FILES}</p>}
+			{!found.ok && <p className="mention-line">{found.error}</p>}
+		</div>
+	);
+}
+
 export interface ComposerProps {
 	/** The agent's name, as in "Message Claude Code…". */
 	agent: string;
@@ -464,9 +501,11 @@ export interface ComposerProps {
 	onChange?(text: string): void;
 	/** M10a: a start is pending: Send reads "Starting…". */
 	busy?: boolean;
+	/** M11a: the @ list's search. Without it, @ is plain text. */
+	mentions?: ComposerMentions;
 }
 
-export function Composer({ agent, status, error, onSend, onStop, textareaRef, placeholder, picker, value, onChange, busy = false, attachments }: ComposerProps) {
+export function Composer({ agent, status, error, onSend, onStop, textareaRef, placeholder, picker, value, onChange, busy = false, attachments, mentions }: ComposerProps) {
 	const [own, setOwn] = useState("");
 	const root = useRef<HTMLDivElement>(null);
 	const text = value ?? own;
@@ -475,6 +514,51 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef, pl
 	const attached = attachments?.attached ?? [];
 	const saving = attachments?.saving ?? 0;
 	const { closed, working, canSend, problem } = composerState(status, text, error ?? attachments?.error, attached.length, saving > 0);
+
+	// M11a: the @ list. The token is the one the caret ends; Escape closes it until the caret leaves it.
+	const listId = useId();
+	const [caret, setCaret] = useState<number | null>(null);
+	const [dismissed, setDismissed] = useState<number | null>(null);
+	const [found, setFound] = useState<FileSearchResult>();
+	const [active, setActive] = useState(0);
+	const asked = useRef(0);
+	const search = useRef(mentions?.search);
+	search.current = mentions?.search;
+	const placeCaret = useRef<number | null>(null);
+	const token = mentions && !closed && caret !== null ? mentionAt(text, caret) : null;
+	const mention = token && token.start !== dismissed ? token : null;
+	const query = mention ? `${mention.start}:${mention.query}` : undefined;
+	useEffect(() => {
+		if (!token) setDismissed(null);
+	}, [token === null]);
+	// Only the newest search's answer is shown; while one is pending, the last results stay.
+	useEffect(() => {
+		const ask = ++asked.current;
+		if (!mention || !search.current) return setFound(undefined);
+		search.current(mention.query).then((result) => {
+			if (ask !== asked.current) return;
+			setFound(result);
+			setActive(0);
+		}, () => {});
+	}, [query]);
+	useLayoutEffect(() => {
+		const at = placeCaret.current;
+		if (at === null) return;
+		placeCaret.current = null;
+		root.current?.querySelector("textarea")?.setSelectionRange(at, at);
+	}, [text]);
+	const listOpen = mention !== null && found !== undefined;
+	const hits = listOpen && found.ok ? found.hits : [];
+	useEffect(() => {
+		if (hits.length) document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: "nearest" });
+	}, [active, hits.length]);
+	const pick = (hit: FileHit) => {
+		if (!mention) return;
+		const next = insertMention(text, mention.start, hit);
+		placeCaret.current = next.caret;
+		setText(next.text);
+		setCaret(next.caret);
+	};
 	const send = () => {
 		if (!canSend) return;
 		onSend(attached.length > 0 && text.trim() === "" ? "" : text, attached.map((a) => a.path));
@@ -493,11 +577,18 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef, pl
 		</button>
 	);
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-		const action = composerKey({ key: event.key, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, working);
+		const action = composerKey({ key: event.key, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode }, working, listOpen);
 		if (action === null) return;
+		// Tab with nothing to pick moves focus as usual.
+		if (action === "pick" && event.key === "Tab" && hits.length === 0) return;
 		event.preventDefault();
 		if (action === "send") send();
-		else onStop();
+		else if (action === "stop") onStop();
+		else if (action === "close") setDismissed(mention?.start ?? null);
+		else if (action === "pick") {
+			const hit = hits[active];
+			if (hit) pick(hit);
+		} else if (hits.length) setActive((now) => (now + (action === "down" ? 1 : hits.length - 1)) % hits.length);
 	};
 	const buttons = (
 		<div className="chat-composer-buttons">
@@ -513,6 +604,12 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef, pl
 	);
 	return (
 		<div ref={root} className={attachments?.dragging ? "chat-composer chat-composer-dragging" : "chat-composer"}>
+			{listOpen && <MentionList id={listId} found={found} active={active} onActive={setActive} onPick={pick} />}
+			{mentions && (
+				<p className="visually-hidden" role="status">
+					{listOpen ? (found.ok ? filesMatch(found.hits.length) : found.error) : ""}
+				</p>
+			)}
 			{showPills && <AttachmentPills items={attached} {...(attachments.thumbs ? { thumbs: attachments.thumbs } : {})} {...(closed ? {} : { onRemove: remove })} saving={saving} dragging={attachments.dragging ?? false} />}
 			<div className="chat-composer-row">
 				<textarea
@@ -525,7 +622,18 @@ export function Composer({ agent, status, error, onSend, onStop, textareaRef, pl
 					disabled={closed}
 					aria-invalid={problem ? true : undefined}
 					aria-describedby={problem ? errorId : undefined}
-					onChange={(event) => setText(event.target.value)}
+					{...(mentions ? {
+						"aria-autocomplete": "list" as const,
+						"aria-expanded": listOpen,
+						"aria-controls": hits.length ? listId : undefined,
+						"aria-activedescendant": hits.length ? `${listId}-${active}` : undefined,
+					} : {})}
+					onChange={(event) => {
+						setText(event.target.value);
+						setCaret(event.target.selectionStart);
+					}}
+					onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+					onBlur={() => setCaret(null)}
 					onKeyDown={onKeyDown}
 					onPaste={(event) => {
 						// M11a: a pasted file or image becomes a pill; pasted text stays text.

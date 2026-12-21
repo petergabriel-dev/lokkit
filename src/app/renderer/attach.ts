@@ -1,6 +1,6 @@
 // M11a (ADR-0033): the Composer's attachments before Send, as pure helpers. The window names paths
 // only; the server decides at send what each one is. The kind here is a hint for the pill's words.
-import type { AttachmentKind, SaveImageResult } from "../main/policy.ts";
+import type { AttachmentKind, FileHit, SaveImageResult } from "../main/policy.ts";
 
 /** One pill in the Composer: what the user attached, by its path on this Mac. */
 export interface DraftAttachment {
@@ -116,4 +116,40 @@ export function droppedItems(data: DataTransfer | null): DroppedItem[] {
 /** The text a message sends: white space alone with attachments is no text, which the server takes only then. */
 export function messageText(text: string, attached: number): string {
 	return attached > 0 && text.trim() === "" ? "" : text;
+}
+
+// ── M11a: the @ list (Chat.md "MentionList: the @ list") ──
+
+/** The longest @ query searched: the server's limit. */
+export const MAX_MENTION_QUERY = 256;
+export const NO_FILES = "No files match.";
+export const MORE_FILES = "More files match. Keep typing.";
+export const filesMatch = (n: number) => (n === 0 ? NO_FILES : `${n} ${n === 1 ? "file matches" : "files match"}`);
+
+/**
+ * The @ token the caret ends: an @ at the start of the text or after white space, then no white
+ * space up to the caret. `start` is the @'s index, `query` what follows it. Null otherwise, so an
+ * email address is never a mention.
+ */
+export function mentionAt(text: string, caret: number): { start: number; query: string } | null {
+	const before = text.slice(0, caret);
+	const start = before.lastIndexOf("@");
+	if (start === -1 || (start > 0 && !/\s/.test(before[start - 1]!))) return null;
+	const query = before.slice(start + 1);
+	if (/\s/.test(query) || query.length > MAX_MENTION_QUERY) return null;
+	return { start, query };
+}
+
+/**
+ * The text with the token at `start` (to its end, past the caret) replaced by `@<path>` and a
+ * space, or `@"<path>"` when the path has white space; a folder's path already ends in "/". The
+ * caret goes after the space. A space already there is used, never doubled.
+ */
+export function insertMention(text: string, start: number, hit: FileHit): { text: string; caret: number } {
+	const rest = text.slice(start);
+	const end = start + (/\s/.exec(rest)?.index ?? rest.length);
+	const token = /\s/.test(hit.path) ? `@"${hit.path}"` : `@${hit.path}`;
+	const after = text.slice(end);
+	const next = `${text.slice(0, start)}${token}${after.startsWith(" ") ? "" : " "}${after}`;
+	return { text: next, caret: start + token.length + 1 };
 }

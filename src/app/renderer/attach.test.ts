@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { addAttachments, ATTACH_ONLY, attachedLine, baseName, collectFiles, draftOf, droppedItems, kindHint, MAX_ATTACHMENTS, messageText, pillLabel, TOO_MANY, type AttachIo } from "./attach.ts";
+import { addAttachments, ATTACH_ONLY, attachedLine, baseName, collectFiles, draftOf, droppedItems, filesMatch, insertMention, kindHint, MAX_ATTACHMENTS, MAX_MENTION_QUERY, mentionAt, messageText, pillLabel, TOO_MANY, type AttachIo } from "./attach.ts";
 
 const io = (paths: Record<string, string>, saved: string[] = []): AttachIo & { saves: Uint8Array[] } => {
 	const saves: Uint8Array[] = [];
@@ -88,4 +88,28 @@ test("M11a T7: white space alone with attachments sends no text; without them, t
 	assert.equal(messageText("  \n", 1), "");
 	assert.equal(messageText(" see ", 1), " see ");
 	assert.equal(messageText("  ", 0), "  ");
+});
+
+test("M11a T9: mentionAt finds the @ token the caret ends: at the start or after white space, never inside a word", () => {
+	assert.deepEqual(mentionAt("@", 1), { start: 0, query: "" });
+	assert.deepEqual(mentionAt("@src/ap", 7), { start: 0, query: "src/ap" });
+	assert.deepEqual(mentionAt("look at @read", 13), { start: 8, query: "read" });
+	assert.deepEqual(mentionAt("one\n@two", 8), { start: 4, query: "two" }, "after a line break");
+	assert.deepEqual(mentionAt("look at @readme please", 11), { start: 8, query: "re" }, "the query ends at the caret");
+	assert.equal(mentionAt("me@example.com", 14), null, "an email address is not a mention");
+	assert.equal(mentionAt("@src done", 9), null, "typing past the token closes it");
+	assert.equal(mentionAt("no at sign", 5), null);
+	assert.equal(mentionAt("@" + "a".repeat(MAX_MENTION_QUERY + 1), MAX_MENTION_QUERY + 2), null, "past the server's limit");
+});
+
+test("M11a T9: insertMention puts @<path> and a space in place of the whole token; a path with white space is quoted", () => {
+	const file = { path: "src/app/main.ts", kind: "file" as const };
+	assert.deepEqual(insertMention("@ma", 0, file), { text: "@src/app/main.ts ", caret: 17 });
+	assert.deepEqual(insertMention("read @ma then", 5, file), { text: "read @src/app/main.ts then", caret: 22 }, "a space already there is used");
+	assert.deepEqual(insertMention("read @mainxx", 5, file), { text: "read @src/app/main.ts ", caret: 22 }, "the rest of the token past the caret goes too");
+	assert.deepEqual(insertMention("@do", 0, { path: "docs/My Notes.md", kind: "file" }), { text: '@"docs/My Notes.md" ', caret: 20 });
+	assert.deepEqual(insertMention("see @sr", 4, { path: "src/", kind: "folder" }), { text: "see @src/ ", caret: 10 }, "a folder ends in /");
+	assert.equal(filesMatch(0), "No files match.");
+	assert.equal(filesMatch(1), "1 file matches");
+	assert.equal(filesMatch(12), "12 files match");
 });
