@@ -119,7 +119,7 @@ test("M11c T4: delete moves the file into .deleted (0700), whole; the list and r
 	assert.equal(readdirSync(join(folder, DELETED_FOLDER)).length, 2);
 });
 
-test("M11c T4: malformed files are set aside with a reason, never loaded: links, folders, invalid UTF-8, over 64 KB, empty, odd names, case twins", async (t) => {
+test("M11c T4: malformed files are set aside with a reason, never loaded: links, folders, invalid UTF-8, over 64 KB, empty, odd or dot names, case twins", async (t) => {
 	const { root, folder, snippets } = library(t);
 	mkdirSync(folder, { mode: 0o700 });
 	writeFileSync(join(root, "outside.md"), "secret outside the folder");
@@ -133,9 +133,14 @@ test("M11c T4: malformed files are set aside with a reason, never loaded: links,
 	writeFileSync(join(folder, "good.md"), "fine");
 	writeFileSync(join(folder, "notes.txt"), "not a snippet");
 	writeFileSync(join(folder, ".snippet-abc.tmp"), "an interrupted write");
+	// L4: a dot file is named, not opened; Lokkit's own and other hidden files aren't.
+	symlinkSync(join(root, "outside.md"), join(folder, ".odd.md"));
+	mkdirSync(join(folder, ".deleted"));
+	writeFileSync(join(folder, ".DS_Store"), "x");
 	const list = await snippets.list();
 	assert.deepEqual(list.snippets.map((s) => s.name), ["good"]);
 	assert.deepEqual(list.skipped, [
+		{ file: ".odd.md", reason: "Its name starts with a dot." },
 		{ file: "big.md", reason: "It's over 64 KB." },
 		{ file: "dir.md", reason: "It isn't a file." },
 		{ file: "empty.md", reason: "It's empty." },
@@ -144,6 +149,7 @@ test("M11c T4: malformed files are set aside with a reason, never loaded: links,
 		{ file: "nul.md", reason: "It isn't plain text." },
 		{ file: "odd:name.md", reason: "Its name has characters Lokkit doesn't use." },
 	]);
+	assert.equal((await snippets.read(".odd")).ok, false);
 	assert.deepEqual(await snippets.read("link"), { ok: false, error: "Lokkit can't load link: It's a link." });
 	assert.equal((await snippets.save("link", "x", "overwrite?")).ok, false);
 	assert.equal((await snippets.remove("link", "x")).ok, false);

@@ -116,10 +116,16 @@ export class Snippets {
 		const out: SnippetList = { folder: this.folder, snippets: [], skipped: [] };
 		const ready = await this.#ready();
 		if (!ready.ok) return { ...out, skipped: [{ file: "", reason: ready.error }] };
-		const entries = (await readdir(this.folder, { withFileTypes: true })).map((e) => e.name).filter((n) => !n.startsWith(".")).sort((a, b) => a.localeCompare(b, "en-US"));
+		const entries = (await readdir(this.folder, { withFileTypes: true })).map((e) => e.name).sort((a, b) => a.localeCompare(b, "en-US"));
 		const seen = new Map<string, string>();
 		for (const file of entries) {
+			// Also leaves out Lokkit's own `.deleted` and temp files, and .DS_Store.
 			if (!file.endsWith(EXT)) continue;
+			// L4: named, never opened.
+			if (file.startsWith(".")) {
+				out.skipped.push({ file, reason: "Its name starts with a dot." });
+				continue;
+			}
 			const stem = file.slice(0, -EXT.length);
 			const named = checkName(stem);
 			if (!named.ok) {

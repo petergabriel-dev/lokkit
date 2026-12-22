@@ -580,7 +580,7 @@ const commandRows = (events: ChatEvent[]) => events.filter((e) => e.type === "co
 test("M11c T3: Codex lists its verified commands by version and mode: none before 0.179.0, none unreadable, no review in a worker", async () => {
 	for (const [ua, mode, expected] of [
 		[UA, "home", ["codex.compact", "codex.review"]],
-		[UA, "plan", ["codex.compact", "codex.review"]],
+		[UA, "plan", ["codex.compact"]],
 		[UA, "build", ["codex.compact"]],
 		["ua=codex_cli_rs/0.180.2 (x)", "home", ["codex.compact", "codex.review"]],
 		["ua=codex_cli_rs/0.178.9 (x)", "home", []],

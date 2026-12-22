@@ -15,7 +15,7 @@ test("M11c T3: the inventory is exactly the verified commands, each with a canon
 		["claude.usage", "home,plan,build"],
 		["claude.compact", "home,plan,build"],
 		["codex.compact", "home,plan,build"],
-		["codex.review", "home,plan"],
+		["codex.review", "home"],
 	]);
 	for (const c of COMMANDS) {
 		assert.equal(c.id, `${c.cli}.${c.name}`);
@@ -58,7 +58,7 @@ test("M11c T3: Codex's version gate: the verified version and newer list their c
 	assert.equal(codexVersion("fake"), undefined);
 	assert.equal(codexVersion("(lokkit; 0.179.0)"), undefined);
 	assert.deepEqual(codexCommands("codex_cli_rs/0.179.0 (x)", "home"), ["codex.compact", "codex.review"]);
-	assert.deepEqual(codexCommands("codex_cli_rs/1.0.0 (x)", "plan"), ["codex.compact", "codex.review"]);
+	assert.deepEqual(codexCommands("codex_cli_rs/1.0.0 (x)", "plan"), ["codex.compact"]);
 	assert.deepEqual(codexCommands("codex_cli_rs/0.179.0 (x)", "build"), ["codex.compact"]);
 	for (const ua of ["codex_cli_rs/0.178.99 (x)", "codex_cli_rs/0.9.0", "", "codex_cli_rs/0.179 (x)"]) assert.deepEqual(codexCommands(ua, "home"), [], ua);
 });

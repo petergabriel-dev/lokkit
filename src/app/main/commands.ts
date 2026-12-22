@@ -41,8 +41,8 @@ export const COMMANDS: readonly CommandSpec[] = [
 		args: [{ key: "instructions", label: "Instructions", help: "Optional. What the summary should keep, in one line.", kind: "text", required: false, max: 2000 }],
 	},
 	{ id: "codex.compact", cli: "codex", name: "compact", description: COMPACT, args: [], confirm: false, modes: ALL_MODES },
-	// Uncommitted changes only: the other review targets weren't probed (CHECKLIST, "Not probed"). Not in a worker: its turn would land in the worker's thread mid-task.
-	{ id: "codex.review", cli: "codex", name: "review", description: "Review the uncommitted changes in this project, read-only.", args: [], confirm: false, modes: ["home", "plan"] },
+	// Uncommitted changes only: the other review targets weren't probed (CHECKLIST, "Not probed"). Conversations only (ADR-0035, L21): in a worker, a planner included, its turn would land in the worker's thread mid-task.
+	{ id: "codex.review", cli: "codex", name: "review", description: "Review the uncommitted changes in this project, read-only.", args: [], confirm: false, modes: ["home"] },
 ];
 
 /** A run that doesn't end in this long is stopped and fails (no retry). */

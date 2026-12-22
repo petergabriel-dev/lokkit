@@ -2796,3 +2796,27 @@ test("L24, L29: a resume and a switch keep the saved time until something is sai
 	assert.ok(saved(planner).lastActiveAt > before[1]!.lastActiveAt, "the Reply is its activity");
 	assert.equal(sessions.send(2, planner, "x"), false);
 });
+
+test("L21: Codex's /review is a conversation's only: a planner's list leaves it out and a forged run of it runs nothing; its compact still runs", async (t) => {
+	const { sessions, last } = setup(t);
+	const home = await sessions.start(1, PROJECT, { cli: "codex", message: "Look" });
+	assert.ok(home.ok);
+	const planned = await sessions.planHandoff(1, home.session.id, { cli: "codex" });
+	assert.ok(planned.ok);
+	const listed = async (id: string) => {
+		// Even a driver that names it.
+		last(id).listed = ["codex.compact", "codex.review"];
+		last(id).emit({ type: "status", status: "working" });
+		last(id).emit({ type: "status", status: "idle" });
+		const result = await sessions.commands(1, id);
+		return result.ok ? [result.idle, ...result.commands.map((c) => c.id)] : result;
+	};
+	const planner = planned.session.id;
+	assert.deepEqual(await listed(home.session.id), [true, "codex.compact", "codex.review"]);
+	assert.deepEqual(await listed(planner), [true, "codex.compact"]);
+	assert.deepEqual(await sessions.runCommand(1, planner, "codex.review", {}), { ok: false, error: "Codex can't run that command here. Nothing ran." });
+	assert.deepEqual(last(planner).ran, []);
+	assert.deepEqual(await sessions.runCommand(1, planner, "codex.compact", {}), { ok: true });
+	assert.deepEqual(await sessions.runCommand(1, home.session.id, "codex.review", {}), { ok: true });
+	assert.deepEqual([last(planner).ran, last(home.session.id).ran].map((r) => r.map((x) => x.id)), [["codex.compact"], ["codex.review"]]);
+});
