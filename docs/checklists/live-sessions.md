@@ -2732,13 +2732,13 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 - **Before you start:** M10a writes `state.json` as version 5, which a copy from before M10a refuses. Quit the pinned copy, copy the data folder to `Lokkit-before-m10a`, and run the dev build from Terminal.app. Sign in to both agents. CV8 needs the away time at 1 minute (§20's N7).
 - **Fixture:** `~/.lokkit-spike/fixture`, as §20 left it: a Home with a planner and a merged Build, and old Discuss, Plan and Code threads. CV6 needs two Builds ready to review. Each must be on a plan that a conversation of the fixture started.
 - **Names used below:** `<app>`, `<server>`, `<data>` and `<log>` as in §16. "A" and "B" are two conversations of the fixture.
-- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. Rows with an empty Result are still to run; L-numbers are in §28.
+- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. L-numbers are in §28.
 
 ### 21.1 Conversations and the bare composer
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| CV1 | Back up the data folder. Open a project that has today's Home with a planner and a Build. | Home is the first conversation, with its planner and Build rows under it. Old Discuss, Plan and Code threads aren't shown. Nothing starts on open: the latest conversation is selected, with Resume. | |
+| CV1 | Back up the data folder. Open a project that has today's Home with a planner and a Build. | Home is the first conversation, with its planner and Build rows under it. Old Discuss, Plan and Code threads aren't shown. Nothing starts on open: the latest conversation is selected, with Resume. | **Pass**, on a separate copy of the fixture project's version 4 data. As it was, its three Builds were all merged: the newest Home came first, selected, with Resume, no agent started, and the old Discuss and Plan threads weren't listed. It had no rows, since only open work is linked to a Home (`adoptOpenWork`). With one Build and one Build request reopened by editing the copy, both rows showed under that Home and it read "2 need you". |
 | CV2 | Choose File → New Session (or "+ New conversation"). Look at the list, then send a first message. | The bare composer shows, its field focused, its picker on the project's default. Nothing is listed until the message is sent; then the conversation is, and it is selected. | **Pass.** "What are we working on?", the field focused (text typed without a click), on Claude Code · Opus, the project's default. Nothing was listed until the message was sent; then the conversation was first in the list and selected. |
 | CV10 | In the bare composer, pick an agent that can't start (sign it out, or point its binary away), and send "Fix the header\nand the footer". Then start one that can, with the same text. | The failed start lists nothing and leaves no thread in `state.json`. The text stays in the field with the reason under it, and a signed-out agent shows Sign in…. The started conversation is named "Fix the header" in the list and its header. | **Pass**, without the sign-in part. With `LOKKIT_CLAUDE_BIN` pointed at a missing file, Send listed nothing and saved no thread; the text stayed with "LOKKIT_CLAUDE_BIN points to /no/such/claude, which isn't an executable file." under it. The same text then started Codex, named "Fix the header" in the list and the header. The reason stayed after the switch to Codex, until Send (L10), and the picker called the missing agent "not signed in" (L30). A signed-out agent wasn't tried. |
 
@@ -2775,7 +2775,7 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 - **Viewports:** the design README's 900×600, 1200×800, 1280×800 and 1680×1050, in light and dark.
 - **Apps:** the dev build (`npm start` on `m10b-window`), run from Terminal.app.
 - **Known before running:** WN11's "Switch to Claude Code" is wired only in the bare composer. In a started conversation main refuses to switch a session that isn't running (M10b task 13's note).
-- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. Rows with an empty Result are still to run; L-numbers are in §28.
+- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. L-numbers are in §28.
 
 ### 22.1 The list, rows and Reply
 
@@ -2786,7 +2786,7 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 | WN3 | Scroll up while a worker starts asking. | The view stays put and "needs you ↓" appears; choosing it scrolls to the row. | **Fail**, L26. With a message written since the planner started, it works: the view stays put, "needs you ↓" appears, and choosing it scrolls to the row. With none (a planner's first question right after it starts, the usual case), the marker never shows; only the list says "1 needs you". |
 | WN12 | Look at every kind of row in both themes. | Planners are violet, Builds green and conversations uncoloured, and every state is also in words. | **Pass**, dark and light. Planners have a violet chip and Builds a green one; conversations have none. Every state is also in words ("Replied", "Ready to review · 1/1", "Building · 0/1", "Paused · 0/1", "Build requested"). |
 | WN13 | Select an ended conversation that started a planner and a Build that are still running. | Its header, then its saved transcript read-only with the workers' live rows in it, then "This conversation has ended." with Resume. | **Pass.** With a planner open and a Build running: the header with "ended", the saved transcript with no composer and the live rows in it (stopping the Build turned its row from "Building · 0/1" to "Paused · 0/1" there), then "This conversation has ended." with Resume. |
-| WN14 | Close a planner, then Reply to its row. Pause a Build and Reply to it. Then Reply to a worker whose agent can't start. | The planner resumes with your text as its first message, and the Build with your text in place of "Continue the Build". Each row reads "answered". On failure the box keeps your text and shows the reason. | |
+| WN14 | Close a planner, then Reply to its row. Pause a Build and Reply to it. Then Reply to a worker whose agent can't start. | The planner resumes with your text as its first message, and the Build with your text in place of "Continue the Build". Each row reads "answered". On failure the box keeps your text and shows the reason. | **Fail** for the planner, L31. No control closes a planner (L29), so its process was ended instead: the row read "Ended" with Reply, and Reply gave "Lokkit couldn't resume the planner: That thread is already open." The rest passes. Paused Build: resumed with the text in place of "Continue the Build", row "answered". Agent that can't start: the box kept the text and showed "Lokkit couldn't resume the Build: LOKKIT_CLAUDE_BIN points to /no/such/claude, which isn't an executable file." |
 
 ### 22.2 The WorkerModal
 
@@ -2804,8 +2804,8 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 | ID | Step | Expected | Result |
 |---|---|---|---|
 | WN8 | Clear a draft in its Plan tab, show the cleared list, open the plan and Restore it. | It leaves the library, shows read-only under "Show cleared", and comes back on Restore. | **Pass.** Clear draft took it out of the library at once, without a question ("Show cleared (2)"). From the cleared list, Open shows the plan read-only: "Cleared · saved …" and only Restore. Restore brought back Approve Build and Clear draft, and the draft to the library. |
-| WN9 | Hide and show Plans and notes with the button and the View menu. Narrow the window below 1,200 px and open it, then try 900 × 600. | It hides by itself below 1,200 px and opens over the conversation. At 900 × 600 the conversation keeps about 610 px. | |
-| WN11 | Sign Codex out, then write to a Codex conversation. | The conversation shows Sign in… and Switch to Claude Code. | |
+| WN9 | Hide and show Plans and notes with the button and the View menu. Narrow the window below 1,200 px and open it, then try 900 × 600. | It hides by itself below 1,200 px and opens over the conversation. At 900 × 600 the conversation keeps about 610 px. | **Pass.** The button and View → Show or Hide Plans and Notes both work. It showed at 1,210 px, hid by itself at 1,199 px, and opened over the conversation at 900 × 600, where the conversation is 626 px wide. It came back by itself at 1,200 px. |
+| WN11 | Sign Codex out, then write to a Codex conversation. | The conversation shows Sign in… and Switch to Claude Code. | **Not run.** It needs you to sign Codex out. |
 
 ## 23. M10c: Commits
 
@@ -2817,7 +2817,7 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 - **Before you start:** M10c writes `state.json` as version 6, which a copy from before M10c refuses. Quit the pinned copy, copy `~/Library/Application Support/Lokkit` to `Lokkit-before-m10c` beside it, and run the dev build from Terminal.app. Sign in to both agents. The fixture's git has a user name and email, and is on `main` with nothing uncommitted.
 - **Fixture:** `~/.lokkit-spike/fixture`, as §22 left it. CM5 and CM6 need a Build ready to review, on a plan that a conversation of the fixture started.
 - **Names used below:** `<app>`, `<server>`, `<data>` and `<log>` as in §16. "A" and "B" are two conversations of the fixture.
-- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. Rows with an empty Result are still to run; L-numbers are in §28.
+- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. L-numbers are in §28.
 
 ### 23.1 The card and Commit
 
@@ -2857,24 +2857,24 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 - **Before you start:** M10d changes no saved state: `state.json` stays version 6, and no backup beyond §23's is needed. Turn Reduce transparency and Reduce motion off in System Settings → Accessibility → Display.
 - **Fixture:** `~/.lokkit-spike/fixture`, as §23 left it, with at least two conversations, a planner with a question, a Build ready to review, an open commit offer and a cleared plan, so each board's state can be reached.
 - **Boards:** `docs/research/workflow-redesign/prototype/boards/`, each with its `Light-*` twin: Main, Start, StartSent, ClaimHolder, ClaimWait, WhatNow, Reply, Marker, PlanChange, BuildNeeds, CommitOffer, SharedFile, SignedOut, PlannerPlan, BuildReview, Bubble, Revision, Confirm, Cleared, MergeRefused, PaneHidden, MinCollapse and Reduced. The three dialogs and OpenProject have none: they should read as the WorkerModal and Composer do.
-- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. Rows with an empty Result are still to run; L-numbers are in §28.
+- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. L-numbers are in §28.
 
 ### 24.1 Themes, Reduce transparency and the modal
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| GL1 | Switch macOS between light and dark. | Lokkit follows with no restart: clear panes on the field. | |
+| GL1 | Switch macOS between light and dark. | Lokkit follows with no restart: clear panes on the field. | **Pass.** Lokkit followed at once with no restart; clear panes on the field in both. |
 | GL2 | Turn on Reduce transparency. | Surfaces turn solid, text stays readable, and the primary button stays distinct. | **Pass**, dark and light. With no restart the columns, the Composer, the lists and the dialogs turned solid, the text stayed readable and Send stayed distinct. |
-| GL3 | Open the worker modal and its bubble. | The scrim dims the window, and nothing readable shows through. The modal fades in and lifts as it opens; with Reduce motion on, it appears without moving. | |
-| GL4 | Check the four viewports in both themes. | No clipped text; three columns at 1200 × 800; Plans and notes hidden at 900 × 600. | |
-| GL5 | Tab through a conversation and the modal. | The focus ring shows on every control, on glass. | |
+| GL3 | Open the worker modal and its bubble. | The scrim dims the window, and nothing readable shows through. The modal fades in and lifts as it opens; with Reduce motion on, it appears without moving. | **Fail** on the show-through. The conversation's text can be read faintly through the modal and the dialogs, in dark and in light. The PlannerPlan, Bubble and MergeRefused boards show the same, so either the design or this row has to change. The scrim passes, and so does the motion: with Reduce motion off the modal faded and lifted in about 0.2 s; with it on, it appeared in one frame. |
+| GL4 | Check the four viewports in both themes. | No clipped text; three columns at 1200 × 800; Plans and notes hidden at 900 × 600. | **Pass**, eight views. No text is clipped (long names and the header's details end in "…"); three columns from 1200 × 800 up, and Plans and notes hidden at 900 × 600. Send wraps to a line of its own at the three smaller sizes (L9). |
+| GL5 | Tab through a conversation and the modal. | The focus ring shows on every control, on glass. | **Pass**, in dark: 60 stops through a conversation and all 8 in the modal's Review tab, which keeps the focus inside. The ring's lower edge is cut off where a control sits at a scroll edge (L32). |
 | GL6 | Run `npm test`. | `tokens.test.ts` passes in both themes. | **Pass.** `npm test`: 851 of 851 on `3528a48`, `tokens.test.ts` among them. |
 
 ### 24.2 The boards
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| GL7 | For each board, bring the app to its state at 1280 × 800 and compare, in dark, then in light against its `Light-*` twin. Open Defaults, MCP servers and Build setup command too. | Each screen matches its board's look: the field, panes, cards, badges, buttons and type. The dialogs read as the WorkerModal. List each difference with its board and theme. | |
+| GL7 | For each board, bring the app to its state at 1280 × 800 and compare, in dark, then in light against its `Light-*` twin. Open Defaults, MCP servers and Build setup command too. | Each screen matches its board's look: the field, panes, cards, badges, buttons and type. The dialogs read as the WorkerModal. List each difference with its board and theme. | **Partial.** Thirteen boards compared in dark and light: Main, Start, WhatNow, Reply, Bubble, ClaimHolder, ClaimWait, CommitOffer, MergeRefused, BuildReview, Cleared, PaneHidden and MinCollapse. In dark only: PlanChange, BuildNeeds, PlannerPlan, Revision and Confirm. Not compared: StartSent, Marker, SignedOut, SharedFile and Reduced. Field, panes, badges, colours and type match; layout and copy differ as listed in §28.1. The three dialogs read as the WorkerModal in both themes. |
 | GL8 | Turn on Reduce transparency and compare with Reduced and Light-Reduced. Then measure "Open its Build" and a plan's "Open" in Plans and notes. | The window matches the Reduced boards: solid columns, what you act on raised, the primary button still `--action`. Each text link is at least 24 px high. | **Pass** against both boards: solid columns, the Composer raised, Send in `--action`. "Open its Build" is 24 px high. One layout difference: L9. |
 
 ## 25. M11a: Attachments and the @ list
@@ -2886,7 +2886,7 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 - **Apps:** the dev build (`npm start` on `m11a-attachments`), run from Terminal.app.
 - **Before you start:** M11a changes no saved state: `state.json` stays version 6. Pasted images are saved under `~/Library/Caches/Lokkit/attachments/`.
 - **Fixture:** `~/.lokkit-spike/fixture` (a git repository), with one conversation per agent and a planner or Build open in the WorkerModal. Keep ready: a folder, a text file, a PNG of normal size, a screenshot on the clipboard (⇧⌃⌘4), a PNG over 3,500,000 bytes, a PNG over 8,000 px a side, 11 small images, and a folder that isn't a repository.
-- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. Rows with an empty Result are still to run; L-numbers are in §28.
+- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. L-numbers are in §28.
 
 ### 25.1 Sending
 
@@ -2928,7 +2928,7 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 - **Apps:** the dev build (`npm start` on `m11b-composer`), run from Terminal.app.
 - **Before you start:** M11b changes no saved state: `state.json` stays version 6, and a yes to a project skill lives only in its session.
 - **Fixture:** `~/.lokkit-spike/fixture` (a git repository) with a saved plan, a conversation per agent and a Build. In it, a project skill `fixture-check` in `.claude/skills/fixture-check/SKILL.md` and in `.agents/skills/fixture-check/SKILL.md`, each saying "Reply with the word CHECKED and the path of this file." A personal skill named like one of Lokkit's (`review`) in `~/.claude/skills/review/` and in `~/.codex/skills/review/`. The fixture's offline result for comparison: `sh test/ui/composer/run.sh` prints 68 PASS lines.
-- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. Rows with an empty Result are still to run; L-numbers are in §28.
+- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. L-numbers are in §28.
 
 ### 26.1 Delivery to both agents
 
@@ -2956,12 +2956,12 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| SK13 | With the Japanese input method (Kotoeri), compose text that includes `@` and `/`, and commit with Enter; then type an accented letter with ⌥E. | No list and no send while composing; the committed text appears once, where the caret was. | |
+| SK13 | With the Japanese input method (Kotoeri), compose text that includes `@` and `/`, and commit with Enter; then type an accented letter with ⌥E. | No list and no send while composing; the committed text appears once, where the caret was. | **Partial.** ⌥E then e gave one "é" at the caret, with no list and no send. The Japanese half wasn't run: that input method isn't installed on this Mac. |
 | SK14 | Type, pick a skill, Backspace the pill, then use Edit → Undo, ⌘Z and ⇧⌘Z. | Each step undoes and redoes in order, the caret where it was; a run of typing undoes at once. | **Fail** on Edit → Undo and Redo, L16: both are enabled and do nothing. ⌘Z and ⇧⌘Z pass: the pill, the text and the caret came back in order, and a run of typing undid at once. |
 | SK15 | Copy a draft with pills into TextEdit; paste rich text from Safari into the field; drop a Finder file on the field. | TextEdit gets "/name" and "@kind name" as plain text; the paste is plain text with no pill; the file becomes an attachment pill, not text. | **Pass**, with the rich text put on the clipboard by a script instead of Safari. The copy was plain text ("/fixture-check", "@plan <name>"); the paste was plain text with no pill; the dropped file became "file · word.txt". |
 | SK16 | In a conversation, pick each `/` action in turn and cancel its dialog: Attach Files…, Show Plans and Notes, Defaults…, Build Setup Command…, MCP Servers…. Then open `/` in a worker's Chat tab in the WorkerModal. | Each opens what its menu item opens, with its own confirmations; only the `/` token leaves the draft; no message is sent. The worker's list offers Attach Files… only. | **Pass.** Each action opened what its menu item opens, only the `/` token left the draft, and nothing was sent. In four workers, Attach Files… was the only action. After Build Setup Command… the field took no typing until clicked (L15). |
 | SK17 | Turn on VoiceOver and Reduce transparency; use `@` and `/` and a pill. | The field reads "Message to <agent>"; a pill reads as one unit, kind first; groups and the count ("<n> matches", "<n> skills and actions") are read; the list and preview are solid. | **Pass.** "Message to Claude Code", "skill • improve-animations • Lokkit", "58 matches", "Skills, group"; the lists and the preview were solid. A pill's button, focused on its own, is read without its kind (L8). |
-| SK18 | At 900×600, 1200×800, 1280×800 and 1680×1050, in light and dark, write a long draft with several pills and open both lists. | Pills wrap with the text and keep a line's height; the list sits above the Composer, as wide as it, and scrolls past its height. | |
+| SK18 | At 900×600, 1200×800, 1280×800 and 1680×1050, in light and dark, write a long draft with several pills and open both lists. | Pills wrap with the text and keep a line's height; the list sits above the Composer, as wide as it, and scrolls past its height. | **Pass**, eight views for each list, with a skill, a plan and a Build pill in a six-line draft. The pills wrap with the text, the list sits on the Composer's top edge at its width, and it scrolls past 245 px. |
 
 ## 27. M11c: Native agent commands and personal snippets
 
@@ -2982,7 +2982,7 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
   - `sh test/ui/composer/run.sh` prints 175 PASS lines;
   - `npm test` passes;
   - on an Apple M5 with 16 GB (macOS 26.6.2, Node 25.8.2), a fresh list of 200 snippets took p95 16–29 ms and filtering it p95 under 0.2 ms.
-- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. Rows with an empty Result are still to run; L-numbers are in §28.
+- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. L-numbers are in §28.
 
 ### 27.1 Commands
 
@@ -3028,7 +3028,7 @@ None is fixed yet. "Older" means the behaviour is from before M10a. A line marke
 | L6 | M11c | There is one announcement slot, so "/review failed." is replaced by "Session ended" before VoiceOver says it. | CM8, `Chat.tsx:108,146` |
 | L7 | M11c | "Ran /<name>." is announced when a command is picked and again when it's done, so a failing command is first reported as run. `Chat.md` says both. | `attach.ts:315` |
 | L8 | M11b, minor | A pill's button, focused on its own, is read without its kind. | SK17 |
-| L9 | M10d, look | At 1200×800 Claude Code's three pickers wrap, and Send falls to the bottom left. The boards keep it on the right. | GL8 |
+| L9 | M10d, look | At 900×600, 1200×800 and 1280×800 Claude Code's three pickers wrap, and Send falls to the bottom left. The boards keep it on the right. | GL8 |
 | L10 | M11b | An earlier send error stays after an edit or an agent switch, and hides why Send is off. | SK8, CV10, `Chat.tsx:850` |
 | L11 | chat | After the Composer grows, the transcript stops following. New replies, and once a question, stayed below the fold with nothing to say so. Cause not proven. | AT3, AT9, `Chat.tsx:196-201` |
 | L12 | M11b, minor | After Cancel at the skill question in the bare composer, the field has no focus. | SK7 |
@@ -3046,9 +3046,36 @@ None is fixed yet. "Older" means the behaviour is from before M10a. A line marke
 | L24 | M10b | After a restart the conversations aren't in order of last use: the time is written only when a session starts or ends. | WN1 |
 | L25 | M10c, minor | Asking again posts a second commit card for the same file. Both keep Commit, the merge refusal lists the file twice, and an offer whose file is already committed keeps a Commit that does nothing. | CM5 (§23) |
 | L26 | M10b | "needs you ↓" doesn't show for a planner's question when nothing was written since its row was placed. | WN3, `work.ts:395-402` |
-| L27 | older, copy | The notice "Lokkit asked Home what's next." still says "Home". | CV8, `policy.ts:57` |
+| L27 | older, copy | The notice "Lokkit asked Home what's next." still says "Home". So does a planner's "Started from a record of your Home conversation, which is unchanged." | CV8, `policy.ts:57` |
 | L28 | M10b, matters | With a worker's modal open, ⌘W ends the conversation hidden behind it, with nothing shown. Stop (⌘.) and Switch act on it too, by code. | `App.tsx:965-975` |
 | L29 | M10b | Nothing in the window ends a planner, and after a restart a closed planner has no row to reply to. WN14's "Close a planner" can't be done as written. | `work.ts:274-276` |
 | L30 | older, minor | The Agent picker says "not signed in" when the agent's program is missing. | CV10 |
+| L31 | M10b, matters | A planner whose agent process ended shows "Ended" with Reply, but Reply says "Lokkit couldn't resume the planner: That thread is already open.", and its modal has no Resume. With L29, its conversation can't reach it again. | WN14 |
+| L32 | M10d, look | The focus ring's lower edge is cut off where the focused control sits at a scroll edge, as on Refresh in the Review tab. | GL5 |
+| L33 | older, copy | The MCP servers dialog still says "in Discuss, Plan and Build". | GL7 |
+| L34 | chat, minor | A message sent while scrolled up isn't brought into view. | `Chat.tsx:196-201` |
 
 **This checklist is out of date in five places:** CV3's "In the list" (planners are rows since M10b); AT16's "<n> files match" (now "<n> matches"); §26's Lokkit skill `review`, which doesn't ship; SK12's "remove it from the list", which has no control; and §27's 175 PASS lines (193 on `3528a48`).
+
+### 28.1 Where the app differs from its boards
+
+These come from GL7. Unless a line says otherwise, the difference is the same in dark and light.
+
+| Board | The board | The app |
+|---|---|---|
+| Main, MinCollapse, Start | One agent and model picker, Send at the lower right | Separate Agent, Model and Effort pickers, Send at the lower left when they wrap |
+| Start | Heading and caption centred, no "Hide plans and notes" | Both left-aligned, with "Hide plans and notes" above them |
+| Main, WhatNow | Build requested: a Planner badge and title, then one picker and Approve on one row | "Build requested" comes first, then separate pickers, then Approve |
+| WhatNow | "You were away for 2 hours. Lokkit asked this conversation what's next." | "Lokkit asked Home what's next." (L27) |
+| Reply | "Send to planner" as the primary button, a quiet Cancel | Send off while the box is empty, Cancel with a border |
+| Bubble | A heading, "Waiting on you elsewhere", then a title and a state line for each | No heading, one run-on line for each |
+| ClaimHolder | The list says "Editing the checkout" | The list says "Holds the checkout", and the header takes two lines while the agent works |
+| CommitOffer | Bulleted files, "Not committed · on main" | No bullets, "Not committed" |
+| BuildReview | A row for each task with its + and − counts | The full diff of each task |
+| MergeRefused | The refusal above the tasks | The refusal below them |
+| Cleared | "Hide cleared" as a link, a dashed card, "Open its plan" | A button, a solid card, "Open" |
+| PaneHidden | Cards as wide as the conversation | Cards stop at about 720 px |
+| PlanChange (dark only) | "Needs you: a revised plan to approve" by the title, the reason and task counts in the row, a primary "Approve revision…", buttons at the left | "Plan change" and the task count at the right, no reason or changes in the row, no primary button, buttons at the right |
+| BuildNeeds (dark only) | The state by the title, buttons at the left | The state and the buttons at the right |
+| Revision (dark only) | One list in plan order, each task marked Kept · committed, Kept, Added or Removed; "Dismiss proposal" | Three lists, Kept, Added and Removed, each with its count; "Dismiss" |
+| Confirm (dark only) | "Build “…”?", with Plan and Agent lines | "Start a Build of “…”?", with the same facts worded differently |
