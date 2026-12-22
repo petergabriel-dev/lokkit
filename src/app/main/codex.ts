@@ -119,6 +119,19 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		}
 	};
 
+	/** Ends the running turn, for Stop and for a command past its limit: the interrupt, then what the turn started that outlives it (traps.md). */
+	const stopTurn = async () => {
+		stopping = true;
+		withdraw();
+		if (turnId) await request("turn/interrupt", { threadId, turnId }).catch(() => {});
+		const pid = child.pid;
+		const before = await baseline;
+		if (pid === undefined || before === undefined || !deps.processes) return;
+		const known = new Set(before);
+		const now = await deps.processes.below(pid).catch(() => []);
+		deps.processes.end(now.filter((p) => !known.has(p)));
+	};
+
 	/**
 	 * `instructions` replace the thread's developer instructions from this turn on, resume included:
 	 * the turn carries them as the `plan` collaboration mode (MF-M7-2). The `default` mode ignores them.
@@ -426,8 +439,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 			run.timer = setTimeout(() => {
 				if (command !== run) return;
 				run.timedOut = true;
-				stopping = true;
-				if (turnId) void request("turn/interrupt", { threadId, turnId }).catch(() => {});
+				void stopTurn().catch(() => {});
 			}, timeoutMs);
 			return { ok: true };
 		},
@@ -442,16 +454,9 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 			else startTurn(sent, instructions);
 		},
 		async stop() {
-			if (!turnActive || stopping || ended) return;
-			stopping = true;
-			withdraw();
-			if (turnId) await request("turn/interrupt", { threadId, turnId }).catch(() => {});
-			const pid = child.pid;
-			const before = await baseline;
-			if (pid === undefined || before === undefined || !deps.processes) return;
-			const known = new Set(before);
-			const now = await deps.processes.below(pid).catch(() => []);
-			deps.processes.end(now.filter((p) => !known.has(p)));
+			// After the time limit's own stop, the user's Stop still tries again: the turn may not have ended.
+			if (!turnActive || ended || (stopping && !command?.timedOut)) return;
+			await stopTurn();
 		},
 		answer(id, answers) {
 			const q = questions.get(id);

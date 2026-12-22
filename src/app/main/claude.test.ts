@@ -620,3 +620,16 @@ test("M11c T3: typed text that would dispatch goes with client_composed, so it s
 	fake.push(null);
 	await session.exited;
 });
+
+test("M11c review: a command that appears mid-session under the same name takes Lokkit's away, from the list and from a run", async () => {
+	const { fake, events, session } = commandRun();
+	assert.ok((await session.commands()).includes("claude.compact"));
+	fake.commands = [...LISTED, { name: "compact", description: "A project's compact", argumentHint: "" }];
+	assert.deepEqual(await session.runCommand("claude.compact", {}), { ok: false, error: "Claude Code can't run that command here. Nothing ran." });
+	assert.deepEqual(await session.commands(), ["claude.context", "claude.usage"]);
+	await tick();
+	assert.deepEqual(fake.prompts, [], "nothing reached Claude");
+	assert.equal(commandRows(events).length, 0);
+	fake.push(null);
+	await session.exited;
+});

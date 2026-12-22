@@ -208,12 +208,16 @@ export class Snippets {
 			if (taken && fold(taken) !== fold(named.name)) return { ok: false, error: `A snippet named ${taken} already exists.` };
 			const kept = await this.#keep(named.name);
 			if (!kept.ok) return kept;
-			const placed = await this.#place(target.name, body.text);
-			if (!placed.ok) {
-				// The new name couldn't be made: the old file comes back.
-				await rename(kept.path, this.#path(named.name)).catch(() => {});
+			// The new name couldn't be made, refused or thrown (a full disk): the old file comes back.
+			const restore = () => rename(kept.path, this.#path(named.name)).catch(() => {});
+			try {
+				const placed = await this.#place(target.name, body.text);
+				if (!placed.ok) await restore();
+				return placed;
+			} catch (error) {
+				await restore();
+				throw error;
 			}
-			return placed;
 		});
 	}
 

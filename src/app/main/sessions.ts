@@ -11,7 +11,7 @@ import { authStatus, loginCommand, runLogin } from "./auth.ts";
 import { newToken } from "./channel.ts";
 import { startClaude, type DriverSession } from "./claude.ts";
 import { startCodex } from "./codex.ts";
-import { checkArgs, commandInfo, COMMANDS, type CommandSpec } from "./commands.ts";
+import { checkArgs, COMMAND_REFUSALS, commandInfo, COMMANDS, type CommandSpec } from "./commands.ts";
 import { buildHandoff } from "./handoff.ts";
 import {
 	CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_MERGE, CHECKOUT_DOCS, CHECKOUT_COMMIT, OFFER_ID, type CheckoutWait, type CheckoutView,
@@ -248,7 +248,9 @@ interface Session {
 	/** M9c: the driver's echo of Lokkit's own message is dropped, so it never shows or logs as the user's. */
 	muteUser: boolean;
 	/** M11c: a command run is being checked, confirmed or is running: its turn's end isn't a planner's reply, and no second run starts. */
-	commanding?: boolean;
+	commanding?: "running" | "ended";
+	/** M11c: the running command's row, so a close can end it in the log. */
+	commandRow?: Extract<ChatEvent, { type: "command" }>;
 }
 
 type Release = () => void;
@@ -1081,7 +1083,7 @@ export class Sessions {
 		if (!this.#commandReady(session)) return { ok: false, error: `Commands run when ${CLI_NAMES[session.cli]} is idle. Nothing ran.` };
 		const checked = checkArgs(spec, args);
 		if (!checked.ok) return { ok: false, error: `${checked.error} Nothing ran.` };
-		session.commanding = true;
+		session.commanding = "running";
 		let accepted = false;
 		// Bound to the window as it is now: a reload or close bumps its generation before its sessions end.
 		const generation = this.#generation(owner);
@@ -1098,7 +1100,7 @@ export class Sessions {
 			return result.ok ? { ok: true } : { ok: false, error: result.error };
 		} finally {
 			// A run the agent took keeps the flag until its turn ends (the status handler clears it).
-			if (!accepted) session.commanding = false;
+			if (!accepted) session.commanding = undefined;
 		}
 	}
 
@@ -1109,7 +1111,7 @@ export class Sessions {
 
 	/** Idle, messaged, nothing queued, not stopping and no other run: a command may start. */
 	#commandReady(session: Session): boolean {
-		return session.status === "idle" && session.messaged && session.sending === undefined && !session.stopping && session.commanding !== true;
+		return session.status === "idle" && session.messaged && session.sending === undefined && !session.stopping && session.commanding === undefined;
 	}
 
 	/** Answers the session's pending question. False when it isn't running or has no such question. */
@@ -1131,6 +1133,8 @@ export class Sessions {
 	async close(owner: number, id: string): Promise<boolean> {
 		const session = this.#own(owner, id);
 		if (!session) return false;
+		// M11c: nothing the agent sends from here on is logged, so a running command's row ends now.
+		if (session.commandRow) this.#deliver(session, { ...session.commandRow, state: "failed", error: COMMAND_REFUSALS.ended_during });
 		this.#sessions.delete(id);
 		this.#advance(session.project, session);
 		const done = this.#terminate(session);
@@ -1439,10 +1443,15 @@ export class Sessions {
 				session.status = event.status;
 				// M9b: a planner's question, or its turn's end. Starting to idle is the launch, not a reply,
 				// and a turn the user stopped ends without one.
-				const stopped = (session.stopping || session.commanding === true) && event.status !== "working" && event.status !== "waiting";
+				// M11c: the command's row has ended and a message held behind it started: that turn's end is its own.
+				if (session.commanding === "ended" && event.status === "working") {
+					session.commanding = undefined;
+					session.stopping = false;
+				}
+				const stopped = (session.stopping || session.commanding !== undefined) && event.status !== "working" && event.status !== "waiting";
 				if (stopped) {
 					session.stopping = false;
-					session.commanding = false;
+					session.commanding = undefined;
 				}
 				const kind = session.mode !== "plan" ? undefined
 					: event.status === "waiting" && before !== "waiting" ? "asks"
@@ -1455,6 +1464,10 @@ export class Sessions {
 						console.error(`lokkit: couldn't report a planner's state: ${error instanceof Error ? error.message : String(error)}`);
 					}
 				}
+			}
+			if (event.type === "command" && current()) {
+				session.commandRow = event.state === "running" ? event : undefined;
+				if (event.state !== "running" && session.commanding) session.commanding = "ended";
 			}
 			if (event.type === "models" && current()) {
 				session.models = event.models;

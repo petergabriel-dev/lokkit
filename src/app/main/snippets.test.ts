@@ -1,4 +1,6 @@
 import { strict as assert } from "node:assert";
+import fsp from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -217,4 +219,23 @@ test("M11c T4, Section 1: a fresh list of 200 snippets takes p95 under 200 ms ov
 	const p95 = times[Math.ceil(times.length * 0.95) - 1]!;
 	t.diagnostic(`list of 200: p95 ${p95.toFixed(1)} ms, median ${times[15]!.toFixed(1)} ms`);
 	assert.ok(p95 < 200, `p95 ${p95} ms`);
+});
+
+test("M11c review: a rename whose new file can't be written puts the old one back and says why", async (t) => {
+	const { folder, snippets } = library(t);
+	const made = ok(await snippets.create("standup", "Yesterday:"));
+	for (const step of ["link", "writeFile"] as const) {
+		const failing = t.mock.method(fsp, step, async () => { throw Object.assign(new Error("full"), { code: "ENOSPC" }); });
+		syncBuiltinESMExports();
+		try {
+			assert.deepEqual(await snippets.save("standup", made.revision, "Yesterday:", "daily"), { ok: false, error: "Lokkit couldn't change the snippets: ENOSPC." }, step);
+		} finally {
+			failing.mock.restore();
+			syncBuiltinESMExports();
+		}
+		assert.deepEqual((await snippets.list()).snippets.map((s) => s.name), ["standup"], step);
+		assert.equal(readFileSync(join(folder, "standup.md"), "utf8"), "Yesterday:");
+		assert.deepEqual(readdirSync(join(folder, DELETED_FOLDER)), [], step);
+	}
+	ok(await snippets.save("standup", made.revision, "Yesterday:", "daily"));
 });

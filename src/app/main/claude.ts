@@ -140,8 +140,9 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 			// No list: the picker stays off, and a change is refused until one is reported.
 		});
 
-	// M11c: Claude's own command listing, read once, before any turn and with no model turn (P19).
-	const listing: Promise<string[]> = Promise.resolve()
+	// M11c: Claude's own command listing, with no model turn (P19). Asked for each time: the SDK answers
+	// with the latest list, so a command that appears mid-session and shares a name takes Lokkit's away.
+	const listing = (): Promise<string[]> => Promise.resolve()
 		.then(() => q.supportedCommands())
 		.then((list) => claudeCommands(Array.isArray(list) ? list : [], input.mode))
 		.catch(() => []);
@@ -248,13 +249,13 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 			else push(sent, images);
 		},
 		async commands() {
-			return ended ? [] : listing;
+			return ended ? [] : listing();
 		},
 		async runCommand(id, values) {
 			if (ended) return { ok: false, error: COMMAND_REFUSALS.ended };
 			if (working || held.length > 0) return { ok: false, error: COMMAND_REFUSALS.busy("Claude") };
 			const spec = commandSpec("claude", id);
-			if (!spec || !(await listing).includes(id)) return { ok: false, error: COMMAND_REFUSALS.unsupported("Claude Code") };
+			if (!spec || !(await listing()).includes(id)) return { ok: false, error: COMMAND_REFUSALS.unsupported("Claude Code") };
 			const checked = checkArgs(spec, values);
 			if (!checked.ok) return { ok: false, error: `${checked.error} Nothing ran.` };
 			// Checked again after the await: a message may have started a turn meanwhile.

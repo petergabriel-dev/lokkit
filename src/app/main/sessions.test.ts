@@ -2569,3 +2569,46 @@ test("M11c T8: after an agent switch the list is the new agent's; a failed comma
 	codex.emit({ type: "status", status: "idle" });
 	assert.deepEqual(await sessions.runCommand(1, id, "codex.compact", {}), { ok: true });
 });
+
+test("M11c review: a planner's reply to a message held behind a command is reported; the command's own end isn't", async (t) => {
+	const { sessions, last, planner } = setup(t);
+	const started = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }));
+	assert.ok(started.ok, JSON.stringify(started));
+	const { id } = started.session;
+	const launch = last(id);
+	const row = { type: "command", id: "L0-command-1", name: "context" } as const;
+	for (const state of ["done", "stopped"] as const) {
+		assert.deepEqual(await sessions.runCommand(1, id, "claude.context", {}), { ok: true });
+		launch.emit({ ...row, state: "running" });
+		launch.emit({ type: "status", status: "working" });
+		if (state === "stopped") sessions.stop(1, id);
+		// As the drivers do with a held message: the row ends and the next turn starts, with no idle between.
+		launch.emit({ ...row, state });
+		launch.emit({ type: "status", status: "working" });
+		assert.deepEqual(planner, [], "the command's end is no reply");
+		launch.emit({ type: "status", status: "idle" });
+		assert.deepEqual(planner.splice(0), [`1 ${PROJECT} replied`], state);
+	}
+	// With nothing held, the command's own idle stays silent.
+	assert.deepEqual(await sessions.runCommand(1, id, "claude.context", {}), { ok: true });
+	launch.emit({ type: "status", status: "working" });
+	launch.emit({ ...row, state: "done" });
+	launch.emit({ type: "status", status: "idle" });
+	assert.deepEqual(planner, []);
+});
+
+test("M11c review: closing a conversation mid-command ends its row in the log; a finished command's row is left alone", async (t) => {
+	const { sessions, last, store } = setup(t);
+	for (const finished of [false, true]) {
+		const started = await sessions.start(1, PROJECT, { cli: "claude", message: "hi" });
+		assert.ok(started.ok);
+		const { id } = started.session;
+		assert.deepEqual(await sessions.runCommand(1, id, "claude.context", {}), { ok: true });
+		const row = { type: "command", id: "L0-command-1", name: "context" } as const;
+		last(id).emit({ ...row, state: "running" });
+		if (finished) last(id).emit({ ...row, state: "done" });
+		await sessions.close(1, id);
+		const rows = store.readConversation(PROJECT, id).filter((e) => e.type === "command");
+		assert.deepEqual(rows.at(-1), finished ? { ...row, state: "done" } : { ...row, state: "failed", error: "The session ended before the command finished." });
+	}
+});

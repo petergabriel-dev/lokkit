@@ -20,7 +20,7 @@ const THREAD = ${JSON.stringify(THREAD)};
 const out = (m) => process.stdout.write(JSON.stringify(m) + "\n");
 const note = (method, params) => out({ method, params: { threadId: THREAD, ...params } });
 const waiting = new Map();
-let turns = 0, interrupt;
+let turns = 0, interrupt, heard = false;
 const item = (turnId, it) => { note("item/started", { turnId, item: { ...it, status: "inProgress" } }); note("item/completed", { turnId, item: it, completedAtMs: 1 }); };
 const say = (turnId, text) => item(turnId, { type: "agentMessage", id: "msg-" + turnId, text });
 const ask = (method, params) => new Promise((resolve) => { const id = "srv-" + Math.random(); waiting.set(id, resolve); out({ id, method, params }); });
@@ -147,7 +147,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 		{ type: "commandExecution", id: "c0", command: "pwd", cwd: "/p", commandActions: [], status: "completed", exitCode: 0, aggregatedOutput: "/p" },
 	] }] } } });
 	if (m.method === "turn/start") { const id = "turn-" + ++turns; out({ id: m.id, result: { turn: { id, status: "inProgress", items: [] } } }); return void turn(id, m.params.input[0].text, m.params); }
-	if (m.method === "turn/interrupt") { out({ id: m.id, result: {} }); if (m.params.turnId === "review-response") return; return interrupt?.(); }
+	if (m.method === "turn/interrupt") { out({ id: m.id, result: {} }); if (m.params.turnId === "review-response") return; if (process.argv.includes("deaf") && !heard) return void (heard = true); return interrupt?.(); }
 	out({ id: m.id, error: { code: -32601, message: "unknown" } });
 });
 `;
@@ -690,6 +690,24 @@ test("M11c T9: a Stop that lands before turn/started interrupts the review once 
 	assert.deepEqual(await session.runCommand("codex.review", {}), { ok: true });
 	await session.stop();
 	await until(() => commandRows(events).some((e) => e.state === "stopped"), "the stopped row");
+	await idle(2);
+	await session.close();
+});
+
+test("M11c review: the time limit ends what the command started, and Stop still works when its turn doesn't end", async () => {
+	const ended: number[][] = [];
+	let asked = 0;
+	const processes = { below: async () => (asked++ === 0 ? [11] : [11, 22]), end: (list: number[]) => void ended.push(list) };
+	// "deaf": the first interrupt, the limit's, doesn't end the turn.
+	const { events, session, idle, until } = run({}, { commandTimeoutMs: 100, processes }, ["", UA, "slowreview", "deaf"]);
+	await idle(1);
+	assert.deepEqual(await session.runCommand("codex.review", {}), { ok: true });
+	await until(() => ended.length === 1, "the limit's cleanup");
+	assert.deepEqual(ended[0], [22], "what was there before the command is spared");
+	assert.ok(!commandRows(events).some((e) => e.state === "failed"), "the turn is still running");
+	await session.stop();
+	await until(() => commandRows(events).some((e) => e.state === "failed"), "the failed row");
+	assert.match(String((commandRows(events).at(-1) as { error?: string }).error), /didn't finish within/);
 	await idle(2);
 	await session.close();
 });
