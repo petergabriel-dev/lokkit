@@ -560,3 +560,10 @@ test("M10b T11: an answered row stays answered while it works quietly, and its e
 	assert.equal(pruned.has("planner:a"), false, "asked again: the entry goes");
 	assert.equal(isAnswered(working, pruned), false);
 });
+
+test("L31: a planner that ended and is resumed by a Reply keeps its one row: the new tab is the same thread", () => {
+	const ended = workItems([{ ...planner("t", "exited"), key: "session-1" }], { t: chat(user("u"), agent("a", "x")) }, project(), "C");
+	const first = placeWork(placeWork(NO_WORK, "C", workItems([{ ...planner("t", "working"), key: "session-1" }], {}, project(), "C"), 2), "C", ended, 2);
+	const resumed = placeWork(first, "C", workItems([{ ...planner("t", "working"), key: "session-2" }], {}, project(), "C", ended), 4);
+	assert.deepEqual(resumed.placed.map((p) => [p.item.key, p.item.kind === "planner" && p.item.state]), [["planner:t", "planning"]]);
+});

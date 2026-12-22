@@ -154,7 +154,7 @@ function plannerItem(session: SessionView, chat: ChatState | undefined, threads:
 		: "planning";
 	const attention = state === "asking" ? `ask:${questions.map((q) => q.id).join(",")}` : state === "replied" ? `reply:${preview!.id}` : "";
 	return {
-		kind: "planner", key: `planner:${session.key}`, session: session.id, saved: record !== undefined, label, state, questions,
+		kind: "planner", key: `planner:${session.id ?? session.key}`, session: session.id, saved: record !== undefined, label, state, questions,
 		...(state === "replied" ? { preview: preview!.text } : {}), attention,
 	};
 }
