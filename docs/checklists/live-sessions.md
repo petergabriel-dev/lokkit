@@ -3021,7 +3021,7 @@ Eight are fixed on the branch `m11-live-fixes`, marked **Fixed**: L15, L16, L18,
 - **L20:** a Codex planner asked and ended its turn. The list said "1 needs you", the row showed the card, and Submit started its next turn, which used the answer.
 - **L28:** with a planner's window open, ⌘W closed only that window, ⌘. stopped the planner, and Switch to Codex switched the planner. The conversation behind it stayed as it was.
 
-The others aren't fixed. "Older" means the behaviour is from before M10a. A line marked "by code" was read in the source and not seen in the app.
+The others were open when this run ended. All 26 are fixed in code on `live-26-fixes`; §28.2 has the evidence for each, in tests and in the app, what is still unverified, and four new findings. "Older" means the behaviour is from before M10a. A line marked "by code" was read in the source and not seen in the app.
 
 | ID | From | Finding | Where |
 |---|---|---|---|
@@ -3068,10 +3068,10 @@ These come from GL7. Unless a line says otherwise, the difference is the same in
 
 | Board | The board | The app |
 |---|---|---|
-| Main, MinCollapse, Start | One agent and model picker, Send at the lower right | Separate Agent, Model and Effort pickers, Send at the lower left when they wrap |
+| Main, MinCollapse, Start | One agent and model picker, Send at the lower right | Separate Agent, Model and Effort pickers, Send at the lower left when they wrap (fixed since: at the lower right, L9) |
 | Start | Heading and caption centred, no "Hide plans and notes" | Both left-aligned, with "Hide plans and notes" above them |
 | Main, WhatNow | Build requested: a Planner badge and title, then one picker and Approve on one row | "Build requested" comes first, then separate pickers, then Approve |
-| WhatNow | "You were away for 2 hours. Lokkit asked this conversation what's next." | "Lokkit asked Home what's next." (L27) |
+| WhatNow | "You were away for 2 hours. Lokkit asked this conversation what's next." | "Lokkit asked this conversation what's next." since L27; before it, "Lokkit asked Home what's next." |
 | Reply | "Send to planner" as the primary button, a quiet Cancel | Send off while the box is empty, Cancel with a border |
 | Bubble | A heading, "Waiting on you elsewhere", then a title and a state line for each | No heading, one run-on line for each |
 | ClaimHolder | The list says "Editing the checkout" | The list says "Holds the checkout", and the header takes two lines while the agent works |
@@ -3084,3 +3084,82 @@ These come from GL7. Unless a line says otherwise, the difference is the same in
 | BuildNeeds (dark only) | The state by the title, buttons at the left | The state and the buttons at the right |
 | Revision (dark only) | One list in plan order, each task marked Kept · committed, Kept, Added or Removed; "Dismiss proposal" | Three lists, Kept, Added and Removed, each with its count; "Dismiss" |
 | Confirm (dark only) | "Build “…”?", with Plan and Agent lines | "Start a Build of “…”?", with the same facts worded differently |
+
+### 28.2 The 26 fixes: evidence (2026-12-22 and 23)
+
+- **Under test:** `live-26-fixes` at `f441c25`, with Node's fixtures and fake drivers, and in Chromium on a stand-in for the server (`test/ui/composer`). No agent ran in these. Then the same build ran in the app, below.
+- **Passed:**
+  - `npm run typecheck`;
+  - every file of `npm test`, run in parallel parts: 888 tests, 0 failed;
+  - the Electron build (`electron-vite build`);
+  - all 14 matrices of `sh test/ui/composer/run.sh`, three browsers at a time: 299 PASS lines, no FAIL, the `slow` matrix run alone.
+- **Looked at:** screenshots of the changed states, in light and dark, at 900×600, 1200×800 or 1280×800. With reduced motion on, no element of the conversation or the WorkerModal had a transition or animation, in either theme.
+- **In the app (2026-12-23):** Claude Code drove the dev build at your request, with real Claude Code 2.1.355 and codex-cli 0.179.0 sessions. It used its own data folder and a new fixture repository; your own Lokkit data was the same before and after. All in dark.
+- **Not done, so unverified:** VoiceOver (LV12), Reduce transparency (GL8), and the light theme in the app (the fixtures cover it). Announcements were read from the status regions, not heard.
+
+| ID | Fixed in | Evidence, automated | In the app |
+|---|---|---|---|
+| L1 | `29a5252` | `App.test.ts` "L1: …"; `sessions.js` | Pass, LV1 |
+| L2 | `f8ed23e` | `commands.js`: 4 px above and below, one line and wrapped, with and without output | Pass, LV7 |
+| L3 | `5cd9cb0` | `sessions.test.ts`, `policy.test.ts`, `chat.test.ts` "L3: …" | Pass, LV3 |
+| L4 | `5c8235b` | `snippets.test.ts` | Pass, LV8 |
+| L5 | `f8ed23e` | `chat.test.ts` "L5: …"; `dialog.js`, keyboard only | Pass by keyboard, LV8; not heard |
+| L6, L7 | `f8ed23e` | `chat.test.ts` "L6, L7: …"; `commands.js`, with a rapid exit | Pass by the status regions, LV7; not heard |
+| L8 | `93fe749` | `chat.test.ts` "M11b T6: an inline pill …"; `foot.js` | Its name reads "conversation <name>" once; not heard |
+| L9 | `93fe749` | `foot.js`: three pickers at 900, 1200 and 1280 px, and a 375 and 768 px Composer | Pass, LV9 |
+| L10 | `93fe749` | `chat.test.ts`; `foot.js` | Pass, LV9 |
+| L11 | `03143b5` | Reproduced first: the pane changing size fires no scroll event, so the next one read as the user leaving the bottom. `following.js` | Pass, LV4 |
+| L12 | `93fe749` | `foot.js`, with a stand-in for the native question | Pass, LV9 |
+| L13, L14 | `f441c25` | `store.test.ts`, `attach.test.ts`, `draft.test.ts`, `skills.test.ts` | Pass, LV10 |
+| L17 | `93fe749` | `chat.test.ts` "L17: …"; `foot.js`, with a made-up drag | Pass, LV9 |
+| L19 | `5cd9cb0`, `03143b5` | `sessions.test.ts`, `handoff.test.ts`, `chat.test.ts` "L19: …"; `following.js` | Pass with Codex, LV3. Claude Code: L35 |
+| L21 | `5c8235b` | `sessions.test.ts` "L21: …" | Pass, LV6 |
+| L22 | `29a5252` | `work.test.ts` "L22: …" | Pass, LV2 |
+| L24 | `9c3e151` | `sessions.test.ts`, `store.test.ts`, `work.test.ts` "L24: …" | Pass, LV2 |
+| L25 | `16a1806`, `76ae9ba` | `offers.test.ts`, `store.test.ts`, `chat.test.ts` "L25: …"; `offers.js` | Pass, LV5 |
+| L27 | `f441c25` | `sessions.test.ts` (both notices) | Pass, LV10; the planner's notice read in its saved log |
+| L29 | `9c3e151`, `29a5252` | `App.test.ts`, `WorkerModal.test.ts`, `work.test.ts` "L29: …"; `sessions.js` | Pass, LV2 |
+| L30 | `29a5252` | `App.test.ts` "L30: …" | Pass, LV11 |
+| L32 | `93fe749` | Reproduced first. `foot.js`: every Review control, from above and below, at 21 window heights | Pass on Refresh, LV9 |
+| L33 | `f441c25` | `App.test.ts` "L33: …" | Pass, LV10 |
+| L34 | `03143b5` | `following.js` | Pass, LV4 |
+
+The eight earlier fixes were seen in the app before this branch. On it, their tests still pass, and all eight worked in the app again (LV13):
+
+| ID | Its test |
+|---|---|
+| L15 | `edit.js` |
+| L16 | `policy.test.ts` "L16: …"; `edit.js` |
+| L18 | `policy.test.ts`: the thumbnail is made with `toPNG`. No test looks at its shape. |
+| L20 | `codex.test.ts`, `sessions.test.ts` "L20: …" |
+| L23 | `policy.test.ts`, `App.test.ts` |
+| L26 | `chat.test.ts`; `following.js` ("needs you ↓") |
+| L28 | `App.test.ts` "L28: …" |
+| L31 | `work.test.ts`, `sessions.test.ts` "L31: …" |
+
+**In the app** (separate test data, this branch's build):
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| LV1 | End an agent's process from outside while its conversation is idle. | "This conversation has ended." with Resume at once; the draft stays and sends after Resume. | **Pass.** The Composer said so at once, with Resume; the draft stayed, and was sent after Resume. |
+| LV2 | Use two conversations, the older one last; End planner in one. Quit and reopen Lokkit. | The one used last is first. The planner is one Closed row in its own conversation only, its excerpt without Markdown marks; Reply resumes it once. | **Pass.** The one used last was first after two restarts. The ended planner was one Closed row in its own conversation only; Reply resumed it, once. A reply of `**bold plan saved**` showed as "bold plan saved". A planner whose plan has a Build has no row after a restart, as designed. |
+| LV3 | Send a message while a reply is written; answer a question by typing. Quit and reopen. | The same order as live, and "Answered in chat" on that card, before and after. | **Pass with Codex:** "Answered in chat", nothing selected, before and after a restart, and Codex got the text. It took about 5 minutes, until Codex's own wait ended. **Claude Code:** the card stays open and the message waits behind it, as designed (`traps.md`); see L35. Both transcripts came back in the same order. |
+| LV4 | Grow the Composer to six lines during a reply; then scroll up, and send. | The reply stays in view; scrolling up holds; the sent message comes into view. | **Pass.** With a six-line draft the last line stayed in view to the end of a 150-line reply. Scrolled up, the view held for 2 s while the reply grew; a message sent from there came into view. |
+| LV5 | §23 CM5 again, with one file offered twice, changed after its offer, and one committed with git. | One card; each file once in the refusal; the changed one asks to be checked; no Commit on the committed one. | **Pass.** One card, then "Offered again: price.js." with Show offer. The first Commit on the changed file committed nothing and said why; the refusal listed the file once; the next Commit took that file only. The one committed with git kept its Commit until pressed, which committed nothing and settled it as "Nothing left to commit". The merge then went through. |
+| LV6 | `/` in a Codex planner's Chat tab, then in a Codex conversation. | `/review` only in the conversation. | **Pass.** Conversation: `/compact`, `/review`. Planner: `/compact`. |
+| LV7 | §27 CM8: quit the agent during a command. | One red line with even space; "/<name> failed." and "Session ended" each said once. | **Pass**, with `/compact` in Claude Code. One red line with even space. "/compact failed." and "Session ended" were each in their own status region, once. |
+| LV8 | §27 SN6 with `.odd.md`; SN9 with the keyboard. | The dot file is named with its reason; the focus ring never goes. | **Pass.** ".odd.md Its name starts with a dot." The focus stayed on Save while saving and after a conflict, and went to the text after Reload. |
+| LV9 | SK7, SK8, AT5 (a real link from a browser), CV10, GL5 and GL8. | As §28's contracts say. | **Pass**, without GL8's Reduce transparency. Cancel gave the focus and the caret back; an edit cleared the message; the missing skill's reason showed for Codex. A link dragged from Safari: "Lokkit can't attach a link. Paste it into the message instead." Send stayed at the lower right with three pickers at 900×600, 1200×800 and 1280×800. The ring on Refresh was whole. |
+| LV10 | CV8; an `@` conversation sent and reopened; the MCP servers dialog. | "this conversation", "@conversation <name>", "in conversations, planners and Builds". | **Pass** for all three. |
+| LV11 | Start with an agent's program pointed at a missing file. | "(not found)", not "(not signed in)". | **Pass**, with no `claude` on the PATH: "Claude Code (not found)"; Send kept the draft and gave the reason. |
+| LV12 | VoiceOver: a pill's button, a command that fails, Save and Reload in a snippet. | Its kind and name once; each outcome once; the focus is kept. | **Not run.** Unverified. |
+| LV13 | L15, L16, L18, L20, L23, L26, L28 and L31 once more. | As in §28. | **Pass** for all eight. |
+
+**New findings of this run.** None is one of the 34, and none is fixed:
+
+| ID | From | Finding | Where |
+|---|---|---|---|
+| L35 | older | A message typed while Claude Code's question waits stays behind that question, and nothing says so: Claude waits for the card and the user for a reply. With Codex the wait ends by itself after up to 5 minutes. Holding the message is deliberate; whether to say so, or to take the message as the answer, is your decision. | LV3, `claude.ts` (`send`), `traps.md` |
+| L36 | older, minor | An empty message from Codex is drawn as an empty row, which leaves a gap. | LV3, `codex.ts:586` |
+| L37 | older, minor | After Commit in the merge refusal takes the last offer, its button goes and the focus falls to the page. | LV5, `BuildReview.tsx` |
+| L38 | older, minor | An untitled planner is named by the time of its last activity, so its name changes while it works. | LV2, `labels.ts:201` |
