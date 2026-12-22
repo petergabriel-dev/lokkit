@@ -2732,38 +2732,39 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 - **Before you start:** M10a writes `state.json` as version 5, which a copy from before M10a refuses. Quit the pinned copy, copy the data folder to `Lokkit-before-m10a`, and run the dev build from Terminal.app. Sign in to both agents. CV8 needs the away time at 1 minute (§20's N7).
 - **Fixture:** `~/.lokkit-spike/fixture`, as §20 left it: a Home with a planner and a merged Build, and old Discuss, Plan and Code threads. CV6 needs two Builds ready to review. Each must be on a plan that a conversation of the fixture started.
 - **Names used below:** `<app>`, `<server>`, `<data>` and `<log>` as in §16. "A" and "B" are two conversations of the fixture.
+- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. Rows with an empty Result are still to run; L-numbers are in §28.
 
 ### 21.1 Conversations and the bare composer
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
 | CV1 | Back up the data folder. Open a project that has today's Home with a planner and a Build. | Home is the first conversation, with its planner and Build rows under it. Old Discuss, Plan and Code threads aren't shown. Nothing starts on open: the latest conversation is selected, with Resume. | |
-| CV2 | Choose File → New Session (or "+ New conversation"). Look at the list, then send a first message. | The bare composer shows, its field focused, its picker on the project's default. Nothing is listed until the message is sent; then the conversation is, and it is selected. | |
-| CV10 | In the bare composer, pick an agent that can't start (sign it out, or point its binary away), and send "Fix the header\nand the footer". Then start one that can, with the same text. | The failed start lists nothing and leaves no thread in `state.json`. The text stays in the field with the reason under it, and a signed-out agent shows Sign in…. The started conversation is named "Fix the header" in the list and its header. | |
+| CV2 | Choose File → New Session (or "+ New conversation"). Look at the list, then send a first message. | The bare composer shows, its field focused, its picker on the project's default. Nothing is listed until the message is sent; then the conversation is, and it is selected. | **Pass.** "What are we working on?", the field focused (text typed without a click), on Claude Code · Opus, the project's default. Nothing was listed until the message was sent; then the conversation was first in the list and selected. |
+| CV10 | In the bare composer, pick an agent that can't start (sign it out, or point its binary away), and send "Fix the header\nand the footer". Then start one that can, with the same text. | The failed start lists nothing and leaves no thread in `state.json`. The text stays in the field with the reason under it, and a signed-out agent shows Sign in…. The started conversation is named "Fix the header" in the list and its header. | **Pass**, without the sign-in part. With `LOKKIT_CLAUDE_BIN` pointed at a missing file, Send listed nothing and saved no thread; the text stayed with "LOKKIT_CLAUDE_BIN points to /no/such/claude, which isn't an executable file." under it. The same text then started Codex, named "Fix the header" in the list and the header. The reason stayed after the switch to Codex, until Send (L10), and the picker called the missing agent "not signed in" (L30). A signed-out agent wasn't tried. |
 
 ### 21.2 The checkout claim
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| CV4 | With Claude Code as A and B: ask A to edit a file, and ask B to edit another file while A works. | A calls `claim_checkout` before editing, and its header reads "Holds the checkout". B is refused with "Busy: A is editing. This conversation makes the change when the checkout is free." and changes nothing. A shows "B is waiting for the checkout." Once A's turn ends, B is told "The checkout is free." and makes its edit. | |
-| CV5 | Stop A in the middle of an edit, then ask B to edit. | B claims the checkout: A's claim was released when its turn stopped. | |
-| CV9 | Repeat CV4 with Codex as conversation A. | Same result: the claim works for both agents. | |
-| CV12 | With A holding the checkout, choose Merge on a ready Build, then ask B to edit. | The merge waits and B waits. When A's turn ends, the merge runs first. Then B is told "The checkout is free." and edits. | |
+| CV4 | With Claude Code as A and B: ask A to edit a file, and ask B to edit another file while A works. | A calls `claim_checkout` before editing, and its header reads "Holds the checkout". B is refused with "Busy: A is editing. This conversation makes the change when the checkout is free." and changes nothing. A shows "B is waiting for the checkout." Once A's turn ends, B is told "The checkout is free." and makes its edit. | **Pass.** The holder called `claim_checkout` before editing; its header and list row read "Holds the checkout". The other's claim failed: "Busy: <holder> is editing. This conversation makes the change when the checkout is free."; it changed nothing. The holder showed "<name> is waiting for the checkout." After its turn the other was told "The checkout is free." and made its edit. |
+| CV5 | Stop A in the middle of an edit, then ask B to edit. | B claims the checkout: A's claim was released when its turn stopped. | **Pass.** Stopped in the middle of an edit: "Stopped.", and "Holds the checkout" went. The other conversation then claimed at its first try and edited. |
+| CV9 | Repeat CV4 with Codex as conversation A. | Same result: the claim works for both agents. | **Pass.** With Codex as the holder: the same claim, "Busy: …", "The checkout is free." and edit. |
+| CV12 | With A holding the checkout, choose Merge on a ready Build, then ask B to edit. | The merge waits and B waits. When A's turn ends, the merge runs first. Then B is told "The checkout is free." and edits. | **Pass.** The merge was asked for first and the edit second. When the holder's turn ended, the merge wrote its file at 11:36:27 and the told conversation wrote its own at 11:36:30. |
 
 ### 21.3 A merge or docs setup that waits
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| CV6 | While A holds the claim and edits a new, untracked file, choose Merge on a ready Build and confirm. Then choose Merge on a second ready Build, confirm, and choose Cancel merge while it waits. | The first review shows "Merge waits for the checkout", "A is editing.", and Cancel merge; Merge and Request changes are disabled. The merge goes ahead once A's turn ends: the untracked file doesn't block it. Cancel merge leaves the second Build ready to review, with `main` unchanged by it. | |
-| CV11 | In a project with no engineering docs, while A holds the claim, choose Set up docs… and confirm, then choose Cancel setup. | The Plans pane shows "Docs setup waits for the checkout" with Cancel setup. After Cancel setup the project is unchanged: no `docs/engineering/`, no commit. | |
+| CV6 | While A holds the claim and edits a new, untracked file, choose Merge on a ready Build and confirm. Then choose Merge on a second ready Build, confirm, and choose Cancel merge while it waits. | The first review shows "Merge waits for the checkout", "A is editing.", and Cancel merge; Merge and Request changes are disabled. The merge goes ahead once A's turn ends: the untracked file doesn't block it. Cancel merge leaves the second Build ready to review, with `main` unchanged by it. | **Pass.** "Merge waits for the checkout", "<holder> is editing. This merge starts when the checkout is free; nothing has changed yet.", Cancel merge; Merge and Request changes were off. The merge went in when the holder's turn ended, with its new file untracked. The second Build's merge was canceled while it waited: ready to review again, `main` without its commits. |
+| CV11 | In a project with no engineering docs, while A holds the claim, choose Set up docs… and confirm, then choose Cancel setup. | The Plans pane shows "Docs setup waits for the checkout" with Cancel setup. After Cancel setup the project is unchanged: no `docs/engineering/`, no commit. | **Pass.** The Plans pane showed "Docs setup waits for the checkout" with Cancel setup. After it, `docs/engineering/` held only the README it had before, and there was no commit. |
 
 ### 21.4 Planning and work rows
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| CV3 | Start a planner from each of two conversations. Ask each conversation what's running. | Each conversation shows only its own planner's row, and `get_work` returns only its own. In the list each planner sits under its own conversation. | |
-| CV7 | Type "plan this with Codex" in a conversation. | A Codex planner starts at once, with no card or question. The conversation reads "Planning started with Codex · <model>. It shows as a row here.", and the planner's row shows in that conversation only. | |
-| CV8 | With two conversations, go away past the away time while a worker asks. Return to one of them. | The rows gather under "What now?" in the conversation you land on, and Lokkit's message goes only to that one. | |
+| CV3 | Start a planner from each of two conversations. Ask each conversation what's running. | Each conversation shows only its own planner's row, and `get_work` returns only its own. In the list each planner sits under its own conversation. | **Pass** (one Codex and one Claude Code conversation). Each showed only its own planner, and each `get_work` returned one row, its own. The step's "In the list" is out of date: since M10b a planner is a row in its conversation. |
+| CV7 | Type "plan this with Codex" in a conversation. | A Codex planner starts at once, with no card or question. The conversation reads "Planning started with Codex · <model>. It shows as a row here.", and the planner's row shows in that conversation only. | **Pass**, both ways. From Claude Code: "Planning started with Codex · Default model. It shows as a row here." From Codex: "Planning started with Claude Code · Default model. It shows as a row here." No card and no question first. |
+| CV8 | With two conversations, go away past the away time while a worker asks. Return to one of them. | The rows gather under "What now?" in the conversation you land on, and Lokkit's message goes only to that one. | **Pass.** Away 64 s with the away time at 1 minute, while a planner asked. The rows gathered under "What now?" in the conversation landed on, and only its log has "Lokkit asked Home what's next." That text still says "Home" (L27). With a Build ready to review, the rows gather but no message goes out, as designed. A question asked before leaving gathers nothing. |
 
 ## 22. M10b: The window
 
@@ -2774,34 +2775,35 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 - **Viewports:** the design README's 900×600, 1200×800, 1280×800 and 1680×1050, in light and dark.
 - **Apps:** the dev build (`npm start` on `m10b-window`), run from Terminal.app.
 - **Known before running:** WN11's "Switch to Claude Code" is wired only in the bare composer. In a started conversation main refuses to switch a session that isn't running (M10b task 13's note).
+- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. Rows with an empty Result are still to run; L-numbers are in §28.
 
 ### 22.1 The list, rows and Reply
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| WN1 | Have workers ask in two conversations. | The list is ordered by last activity. Each count is the rows that need you, and no row moves when a worker asks. | |
-| WN2 | Reply to a planner from its row. | The box names the planner and the answer reaches the planner's session. The conversation's agent gets nothing, and the row reads "answered". | |
-| WN3 | Scroll up while a worker starts asking. | The view stays put and "needs you ↓" appears; choosing it scrolls to the row. | |
-| WN12 | Look at every kind of row in both themes. | Planners are violet, Builds green and conversations uncoloured, and every state is also in words. | |
-| WN13 | Select an ended conversation that started a planner and a Build that are still running. | Its header, then its saved transcript read-only with the workers' live rows in it, then "This conversation has ended." with Resume. | |
+| WN1 | Have workers ask in two conversations. | The list is ordered by last activity. Each count is the rows that need you, and no row moves when a worker asks. | **Fail**, L24. The counts are right ("1 needs you" on each conversation with a worker that asks) and no row moved when a worker asked. The order is not newest-first: `lastActiveAt` is written only when a session starts or ends, and quitting stamps every open conversation at once, so after a restart a conversation stayed above others used 11 minutes later. |
+| WN2 | Reply to a planner from its row. | The box names the planner and the answer reaches the planner's session. The conversation's agent gets nothing, and the row reads "answered". | **Fail**, L23. The box names the planner, the text appears in the planner's session and nothing in the conversation, and the row reads "answered". But the planner, whose question was open, stayed on "waiting for you" and did nothing until its card was answered, over 3 minutes later. |
+| WN3 | Scroll up while a worker starts asking. | The view stays put and "needs you ↓" appears; choosing it scrolls to the row. | **Fail**, L26. With a message written since the planner started, it works: the view stays put, "needs you ↓" appears, and choosing it scrolls to the row. With none (a planner's first question right after it starts, the usual case), the marker never shows; only the list says "1 needs you". |
+| WN12 | Look at every kind of row in both themes. | Planners are violet, Builds green and conversations uncoloured, and every state is also in words. | **Pass**, dark and light. Planners have a violet chip and Builds a green one; conversations have none. Every state is also in words ("Replied", "Ready to review · 1/1", "Building · 0/1", "Paused · 0/1", "Build requested"). |
+| WN13 | Select an ended conversation that started a planner and a Build that are still running. | Its header, then its saved transcript read-only with the workers' live rows in it, then "This conversation has ended." with Resume. | **Pass.** With a planner open and a Build running: the header with "ended", the saved transcript with no composer and the live rows in it (stopping the Build turned its row from "Building · 0/1" to "Paused · 0/1" there), then "This conversation has ended." with Resume. |
 | WN14 | Close a planner, then Reply to its row. Pause a Build and Reply to it. Then Reply to a worker whose agent can't start. | The planner resumes with your text as its first message, and the Build with your text in place of "Continue the Build". Each row reads "answered". On failure the box keeps your text and shows the reason. | |
 
 ### 22.2 The WorkerModal
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| WN4 | Open a planner's row, then press Esc. | A modal opens with Chat, Plan and Notes. Esc returns to the conversation where it was. | |
-| WN5 | Choose Open review on a ready Build, then Merge. | The modal opens on Review. Merge's confirmation is the only dialog above it. | |
-| WN6 | In a modal, choose "N others need you". | A bubble lists them; choosing one switches no worker. | |
-| WN7 | Approve one Build from its row's card and another from its Plan tab. | The same native confirmation both times. Plans and notes has no Approve. | |
-| WN10 | Have a Build propose a plan change. | Its row shows the revision. Approve revision… lists kept, added and removed tasks in words. | |
-| WN15 | With the modal open, press F6 and ⇧F6. Close it, hide Plans and notes, and press ⇧F6. | Nothing happens while the modal is open; focus stays in it. After closing, ⇧F6 shows Plans and notes, then focuses it. | |
+| WN4 | Open a planner's row, then press Esc. | A modal opens with Chat, Plan and Notes. Esc returns to the conversation where it was. | **Pass.** The modal opens on Chat, Plan and Notes. Esc closes it: the conversation is where it was, with focus back on the row's Open. |
+| WN5 | Choose Open review on a ready Build, then Merge. | The modal opens on Review. Merge's confirmation is the only dialog above it. | **Pass.** The modal opens on Review. "Merge “Add notes/alpha.txt” into main?" is the only dialog above it. |
+| WN6 | In a modal, choose "N others need you". | A bubble lists them; choosing one switches no worker. | **Pass.** The bubble names the conversation, the worker and its state; clicking it switches nothing. |
+| WN7 | Approve one Build from its row's card and another from its Plan tab. | The same native confirmation both times. Plans and notes has no Approve. | **Pass**, from a planner's Plan tab and from a row's card. The question names the plan, its tasks, the agent, the model, the base branch, the worktree and the setup command. The library's card has no Approve. |
+| WN10 | Have a Build propose a plan change. | Its row shows the revision. Approve revision… lists kept, added and removed tasks in words. | **Pass.** The row reads "Plan change · 0/1". Show changes gives the reason, then Kept (1), Added (0) and Removed (0). The question: "Switch the Build to “Add notes/alpha.txt”?" with the kept task in words. |
+| WN15 | With the modal open, press F6 and ⇧F6. Close it, hide Plans and notes, and press ⇧F6. | Nothing happens while the modal is open; focus stays in it. After closing, ⇧F6 shows Plans and notes, then focuses it. | **Pass.** F6 and ⇧F6 do nothing in the modal. With Plans and notes hidden, ⇧F6 shows it and focuses its Plans tab. |
 
 ### 22.3 Plans and notes, and sign-in
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| WN8 | Clear a draft in its Plan tab, show the cleared list, open the plan and Restore it. | It leaves the library, shows read-only under "Show cleared", and comes back on Restore. | |
+| WN8 | Clear a draft in its Plan tab, show the cleared list, open the plan and Restore it. | It leaves the library, shows read-only under "Show cleared", and comes back on Restore. | **Pass.** Clear draft took it out of the library at once, without a question ("Show cleared (2)"). From the cleared list, Open shows the plan read-only: "Cleared · saved …" and only Restore. Restore brought back Approve Build and Clear draft, and the draft to the library. |
 | WN9 | Hide and show Plans and notes with the button and the View menu. Narrow the window below 1,200 px and open it, then try 900 × 600. | It hides by itself below 1,200 px and opens over the conversation. At 900 × 600 the conversation keeps about 610 px. | |
 | WN11 | Sign Codex out, then write to a Codex conversation. | The conversation shows Sign in… and Switch to Claude Code. | |
 
@@ -2815,33 +2817,34 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 - **Before you start:** M10c writes `state.json` as version 6, which a copy from before M10c refuses. Quit the pinned copy, copy `~/Library/Application Support/Lokkit` to `Lokkit-before-m10c` beside it, and run the dev build from Terminal.app. Sign in to both agents. The fixture's git has a user name and email, and is on `main` with nothing uncommitted.
 - **Fixture:** `~/.lokkit-spike/fixture`, as §22 left it. CM5 and CM6 need a Build ready to review, on a plan that a conversation of the fixture started.
 - **Names used below:** `<app>`, `<server>`, `<data>` and `<log>` as in §16. "A" and "B" are two conversations of the fixture.
+- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. Rows with an empty Result are still to run; L-numbers are in §28.
 
 ### 23.1 The card and Commit
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| CM1 | Ask a conversation for a small edit. | After its turn, a card lists the file and a message. `git status` shows the change uncommitted. | |
-| CM2 | Choose Not now, then Commit. | `git log` shows one commit with exactly those files and that message; the card reads "Committed <hash> · on main". | |
-| CM3 | Ask a question that changes no files. | No card. | |
-| CM8 | Ask for another edit. On its card, change the message, then Commit. | `git log -1` shows the edited message, then a blank line and `Lokkit-Conversation: <the conversation's id>`. | |
-| CM9 | Ask for another edit and choose Not now. Quit Lokkit, open it again and select that conversation. | In its saved transcript the card still reads Not committed, with the message as text and a single Commit. | |
+| CM1 | Ask a conversation for a small edit. | After its turn, a card lists the file and a message. `git status` shows the change uncommitted. | **Pass**, both agents. The card reads "Commit · 1 changed file · Not committed", with the file, the message field, Commit and Not now. `git status` showed the file uncommitted. |
+| CM2 | Choose Not now, then Commit. | `git log` shows one commit with exactly those files and that message; the card reads "Committed <hash> · on main". | **Pass.** After Not now: the message as text and a single Commit, nothing committed. After Commit: one commit with only that file and that message (and the `Lokkit-Conversation` line); the card read "Committed 66821bb · on main". |
+| CM3 | Ask a question that changes no files. | No card. | **Pass.** No card after any turn that changed no files. |
+| CM8 | Ask for another edit. On its card, change the message, then Commit. | `git log -1` shows the edited message, then a blank line and `Lokkit-Conversation: <the conversation's id>`. | **Pass** (Codex). `git log -1` shows the edited message, a blank line and `Lokkit-Conversation: <id>`. |
+| CM9 | Ask for another edit and choose Not now. Quit Lokkit, open it again and select that conversation. | In its saved transcript the card still reads Not committed, with the message as text and a single Commit. | **Pass.** After quitting and opening again the card reads "Not committed", with "Add line a6 to notes/home.txt" as text and a single Commit. |
 
 ### 23.2 What the card offers
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| CM10 | With Claude Code, then with Codex: ask for an edit and to show no card. Then say "offer that commit". | After the first turn: "Changed with no commit offer: <file>. Ask for one, or commit them with git." Then a card lists that file. | |
-| CM4 | Have two conversations change the same file, one after the other. Commit the first. | The second card strikes the file through and says which commit took it. | |
-| CM11 | With B holding the checkout in a long turn, choose Commit on A's card. Choose Cancel, then Commit again. | "Commit waits for the checkout" with B's name. Cancel leaves the card offered and nothing committed. The second Commit goes in when B's turn ends. | |
-| CM12 | Check out a detached HEAD (`git checkout --detach`), then Commit an open offer. Check out `main` again. | "The project isn't on a branch, so Lokkit won't commit. Check out a branch, then Commit again." `git log` and `git status` are unchanged. | |
+| CM10 | With Claude Code, then with Codex: ask for an edit and to show no card. Then say "offer that commit". | After the first turn: "Changed with no commit offer: <file>. Ask for one, or commit them with git." Then a card lists that file. | **Pass** with Claude Code: "Changed with no commit offer: notes/claim-c.txt. Ask for one, or commit them with git."; then "offer that commit" posted a card with that file. **Inconclusive** with Codex: told to show no card, it posted one anyway ("Lokkit requires a commit card after edits"), so the notice never applied. |
+| CM4 | Have two conversations change the same file, one after the other. Commit the first. | The second card strikes the file through and says which commit took it. | **Pass.** After the first conversation's commit, the other's card struck the file through: "notes/claim-c.txt already went in with <name>'s commit a63488d." Its Commit stays on (L25). |
+| CM11 | With B holding the checkout in a long turn, choose Commit on A's card. Choose Cancel, then Commit again. | "Commit waits for the checkout" with B's name. Cancel leaves the card offered and nothing committed. The second Commit goes in when B's turn ends. | **Pass.** "Commit waits for the checkout", "<name> is editing the checkout. The commit goes in when its turn ends; nothing has changed yet." Cancel left the card and its edited message, with nothing committed. The second Commit went in when the holder's turn ended. |
+| CM12 | Check out a detached HEAD (`git checkout --detach`), then Commit an open offer. Check out `main` again. | "The project isn't on a branch, so Lokkit won't commit. Check out a branch, then Commit again." `git log` and `git status` are unchanged. | **Pass.** "The project isn't on a branch, so Lokkit won't commit. Check out a branch, then Commit again." `git log` and `git status` were unchanged. Back on `main` afterwards. |
 
 ### 23.3 The merge refused with the open offers
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| CM5 | Merge a ready Build while two offers are open. Commit one from the refusal. | The merge is refused and lists both offers. The card in that conversation reads "Committed" too. | |
-| CM6 | Commit the other offer and merge again. | A merge commit, "Merge Build: <title>", since main moved. | |
-| CM7 | Change a tracked file by hand, then merge. | Refused. No offer lists the file, and the refusal says to commit it with git. | |
+| CM5 | Merge a ready Build while two offers are open. Commit one from the refusal. | The merge is refused and lists both offers. The card in that conversation reads "Committed" too. | **Pass.** The review refused as it opened: "Merge refused. Nothing was changed. The checkout has changes that aren't committed. Commit them here or in each conversation, or with git, then merge again.", with each offer and its Commit. After Commit there, it and the conversation's card both read "Committed 04f8721 · on main". One file was listed twice (L25). |
+| CM6 | Commit the other offer and merge again. | A merge commit, "Merge Build: <title>", since main moved. | **Pass.** The question said "The base branch has moved: Lokkit will make a merge commit."; `git log` shows "Merge Build: Add notes/beta.txt". The Build's worktree was removed. |
+| CM7 | Change a tracked file by hand, then merge. | Refused. No offer lists the file, and the refusal says to commit it with git. | **Pass.** Refused: "Not in any offer, so commit them with git:" and the file. No offer listed it. |
 
 ## 24. M10d: Clear Glass
 
@@ -2854,24 +2857,25 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 - **Before you start:** M10d changes no saved state: `state.json` stays version 6, and no backup beyond §23's is needed. Turn Reduce transparency and Reduce motion off in System Settings → Accessibility → Display.
 - **Fixture:** `~/.lokkit-spike/fixture`, as §23 left it, with at least two conversations, a planner with a question, a Build ready to review, an open commit offer and a cleared plan, so each board's state can be reached.
 - **Boards:** `docs/research/workflow-redesign/prototype/boards/`, each with its `Light-*` twin: Main, Start, StartSent, ClaimHolder, ClaimWait, WhatNow, Reply, Marker, PlanChange, BuildNeeds, CommitOffer, SharedFile, SignedOut, PlannerPlan, BuildReview, Bubble, Revision, Confirm, Cleared, MergeRefused, PaneHidden, MinCollapse and Reduced. The three dialogs and OpenProject have none: they should read as the WorkerModal and Composer do.
+- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. Rows with an empty Result are still to run; L-numbers are in §28.
 
 ### 24.1 Themes, Reduce transparency and the modal
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
 | GL1 | Switch macOS between light and dark. | Lokkit follows with no restart: clear panes on the field. | |
-| GL2 | Turn on Reduce transparency. | Surfaces turn solid, text stays readable, and the primary button stays distinct. | |
+| GL2 | Turn on Reduce transparency. | Surfaces turn solid, text stays readable, and the primary button stays distinct. | **Pass**, dark and light. With no restart the columns, the Composer, the lists and the dialogs turned solid, the text stayed readable and Send stayed distinct. |
 | GL3 | Open the worker modal and its bubble. | The scrim dims the window, and nothing readable shows through. The modal fades in and lifts as it opens; with Reduce motion on, it appears without moving. | |
 | GL4 | Check the four viewports in both themes. | No clipped text; three columns at 1200 × 800; Plans and notes hidden at 900 × 600. | |
 | GL5 | Tab through a conversation and the modal. | The focus ring shows on every control, on glass. | |
-| GL6 | Run `npm test`. | `tokens.test.ts` passes in both themes. | |
+| GL6 | Run `npm test`. | `tokens.test.ts` passes in both themes. | **Pass.** `npm test`: 851 of 851 on `3528a48`, `tokens.test.ts` among them. |
 
 ### 24.2 The boards
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
 | GL7 | For each board, bring the app to its state at 1280 × 800 and compare, in dark, then in light against its `Light-*` twin. Open Defaults, MCP servers and Build setup command too. | Each screen matches its board's look: the field, panes, cards, badges, buttons and type. The dialogs read as the WorkerModal. List each difference with its board and theme. | |
-| GL8 | Turn on Reduce transparency and compare with Reduced and Light-Reduced. Then measure "Open its Build" and a plan's "Open" in Plans and notes. | The window matches the Reduced boards: solid columns, what you act on raised, the primary button still `--action`. Each text link is at least 24 px high. | |
+| GL8 | Turn on Reduce transparency and compare with Reduced and Light-Reduced. Then measure "Open its Build" and a plan's "Open" in Plans and notes. | The window matches the Reduced boards: solid columns, what you act on raised, the primary button still `--action`. Each text link is at least 24 px high. | **Pass** against both boards: solid columns, the Composer raised, Send in `--action`. "Open its Build" is 24 px high. One layout difference: L9. |
 
 ## 25. M11a: Attachments and the @ list
 
@@ -2882,37 +2886,38 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 - **Apps:** the dev build (`npm start` on `m11a-attachments`), run from Terminal.app.
 - **Before you start:** M11a changes no saved state: `state.json` stays version 6. Pasted images are saved under `~/Library/Caches/Lokkit/attachments/`.
 - **Fixture:** `~/.lokkit-spike/fixture` (a git repository), with one conversation per agent and a planner or Build open in the WorkerModal. Keep ready: a folder, a text file, a PNG of normal size, a screenshot on the clipboard (⇧⌃⌘4), a PNG over 3,500,000 bytes, a PNG over 8,000 px a side, 11 small images, and a folder that isn't a repository.
+- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. Rows with an empty Result are still to run; L-numbers are in §28.
 
 ### 25.1 Sending
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| AT1 | With Claude Code, in the bare composer: drag a folder, a file and an image from Finder onto the column, paste the screenshot, and add a file with Attach… and with ⇧⌘A. Send with no text. | A pill per item ("folder · name" …), the images with thumbnails, "Drop to attach" while dragging. The conversation starts; the user row shows the pills. | |
-| AT2 | Ask "What did I attach? Describe the image." | Claude names each path and describes the image without a tool call. | |
-| AT3 | Repeat AT1 and AT2 in a live Codex conversation. | Codex names each path; it reads the image only by opening the file. | |
-| AT4 | Repeat AT1 in a worker's panel in the WorkerModal. | ⇧⌘A opens the dialog for that worker; Send carries the pills. | |
-| AT5 | Drop a file anywhere outside a chat column, and a browser link onto the column. | The first does nothing. The second reads "Lokkit can attach only files and folders on this Mac, or images." and the draft stays. | |
-| AT6 | Add 21 files. | "That's more than 20 attachments." 20 pills stay. | |
+| AT1 | With Claude Code, in the bare composer: drag a folder, a file and an image from Finder onto the column, paste the screenshot, and add a file with Attach… and with ⇧⌘A. Send with no text. | A pill per item ("folder · name" …), the images with thumbnails, "Drop to attach" while dragging. The conversation starts; the user row shows the pills. | **Pass**, with the screenshot made by `screencapture -c` instead of ⇧⌃⌘4. "Drop to attach" while dragging; pills "folder · a folder", "file · word.txt", "image · circle.png" and the pasted image, the images with thumbnails. Send with no text started the conversation. |
+| AT2 | Ask "What did I attach? Describe the image." | Claude names each path and describes the image without a tool call. | **Pass.** Claude Code named each item and described both images with no tool call. |
+| AT3 | Repeat AT1 and AT2 in a live Codex conversation. | Codex names each path; it reads the image only by opening the file. | **Pass.** Codex listed all four items, and described circle.png only after a "View image" call. |
+| AT4 | Repeat AT1 in a worker's panel in the WorkerModal. | ⇧⌘A opens the dialog for that worker; Send carries the pills. | **Pass.** ⇧⌘A in a planner's panel opened the dialog; the image became a pill in that panel's field and went with its message. |
+| AT5 | Drop a file anywhere outside a chat column, and a browser link onto the column. | The first does nothing. The second reads "Lokkit can attach only files and folders on this Mac, or images." and the draft stays. | **Fail** on the second half, L17. A file dropped on Plans and notes did nothing. A dropped web link did nothing either: no message, and the draft stayed. |
+| AT6 | Add 21 files. | "That's more than 20 attachments." 20 pills stay. | **Pass.** "That's more than 20 attachments."; 20 pills and the draft stayed. |
 
 ### 25.2 The transcript
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| AT7 | Click an image pill in a sent row, then Tab to it and press Enter. | The preview opens under the row, at most 320 px, and closes again. | |
-| AT8 | Quit Lokkit, open it and select each conversation. | The same rows, pills and thumbnails. | |
-| AT9 | Send the PNG over 3,500,000 bytes, the PNG over 8,000 px, and the 11 small images, to Claude. | Each oversized image and the eleventh go as paths, marked "(not included: open the file to see it)"; Claude answers with no API error. | |
-| AT10 | Delete a pasted image from `~/Library/Caches/Lokkit/attachments/`, then reopen its conversation. | Its pill reads "image · <name> · missing" and is not a button. | |
+| AT7 | Click an image pill in a sent row, then Tab to it and press Enter. | The preview opens under the row, at most 320 px, and closes again. | **Pass** for opening and closing, by click and by Return, at about 320 px. But every image is squashed into a square, in the pill and in the preview (L18). |
+| AT8 | Quit Lokkit, open it and select each conversation. | The same rows, pills and thumbnails. | **Pass.** The same rows, pills and thumbnails after quitting and opening again. |
+| AT9 | Send the PNG over 3,500,000 bytes, the PNG over 8,000 px, and the 11 small images, to Claude. | Each oversized image and the eleventh go as paths, marked "(not included: open the file to see it)"; Claude answers with no API error. | **Pass.** 13 images in one message. Claude: "image: n11.png (not included: open the file to see it)", the same for the heavy and the wide one, "I can see 10 pictures in this message". No API error. |
+| AT10 | Delete a pasted image from `~/Library/Caches/Lokkit/attachments/`, then reopen its conversation. | Its pill reads "image · <name> · missing" and is not a button. | **Pass.** "image · <name> · missing", and not a button. |
 
 ### 25.3 The @ list
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| AT11 | In a conversation, type `@` then part of a file name. Move with ↓, pick with Enter, then with Tab. | The list opens above the field and filters; Enter and Tab put `@<path> ` in the text and never send. A path with a space is quoted. | |
-| AT12 | During a turn, open the list and press Escape. | The list closes; the turn goes on. A second Escape stops it. | |
-| AT13 | Type `me@example.com`. | No list. | |
-| AT14 | In a Build's panel, pick a file with @. | The path is relative to the Build's worktree. | |
-| AT15 | Open the folder that isn't a repository and type `@`. | "This folder isn't a git repository, so Lokkit can't list its files. Drop or attach a file instead." | |
-| AT16 | Turn on Reduce transparency and VoiceOver; repeat AT11. | The list is solid. VoiceOver reads the count ("<n> files match") and each option as "<path>, <kind>". | |
+| AT11 | In a conversation, type `@` then part of a file name. Move with ↓, pick with Enter, then with Tab. | The list opens above the field and filters; Enter and Tab put `@<path> ` in the text and never send. A path with a space is quoted. | **Pass.** The list opens above the field and filters. Enter put in `@notes/m9b.txt `, Tab put in `@"notes/live space.txt" `, and neither sent. |
+| AT12 | During a turn, open the list and press Escape. | The list closes; the turn goes on. A second Escape stops it. | **Pass.** Escape closed the list and the reply went on; a second Escape: "Stopped." |
+| AT13 | Type `me@example.com`. | No list. | **Pass.** No list. |
+| AT14 | In a Build's panel, pick a file with @. | The path is relative to the Build's worktree. | **Pass.** In a Build's panel `@alpha` listed `notes/alpha.txt`, which was only in its worktree, and put in `@notes/alpha.txt `. |
+| AT15 | Open the folder that isn't a repository and type `@`. | "This folder isn't a git repository, so Lokkit can't list its files. Drop or attach a file instead." | **Pass.** "This folder isn't a git repository, so Lokkit can't list its files. Drop or attach a file instead." |
+| AT16 | Turn on Reduce transparency and VoiceOver; repeat AT11. | The list is solid. VoiceOver reads the count ("<n> files match") and each option as "<path>, <kind>". | **Pass.** The list is solid. VoiceOver: "notes/m8a.txt, file" and "14 matches"; M11b changed the "<n> files match" in Expected. |
 
 ## 26. M11b: Skills, Lokkit objects and actions
 
@@ -2923,38 +2928,39 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
 - **Apps:** the dev build (`npm start` on `m11b-composer`), run from Terminal.app.
 - **Before you start:** M11b changes no saved state: `state.json` stays version 6, and a yes to a project skill lives only in its session.
 - **Fixture:** `~/.lokkit-spike/fixture` (a git repository) with a saved plan, a conversation per agent and a Build. In it, a project skill `fixture-check` in `.claude/skills/fixture-check/SKILL.md` and in `.agents/skills/fixture-check/SKILL.md`, each saying "Reply with the word CHECKED and the path of this file." A personal skill named like one of Lokkit's (`review`) in `~/.claude/skills/review/` and in `~/.codex/skills/review/`. The fixture's offline result for comparison: `sh test/ui/composer/run.sh` prints 68 PASS lines.
+- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. Rows with an empty Result are still to run; L-numbers are in §28.
 
 ### 26.1 Delivery to both agents
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| SK1 | In a Claude Code conversation, type "Use ", pick `/fixture-check` (project), type " on ", pick `@plan` and the saved plan, type ", then ", pick `/review` (Lokkit), and Send. | One native question, "Let Claude Code use the skill “fixture-check” from this project?", naming the file. Use Skill: the row reads "Use /fixture-check on @plan <name>, then /review"; the agent replies CHECKED with that file's path, and uses Lokkit's review skill. | |
-| SK2 | Repeat SK1 in a Codex conversation. | The question names Codex and the `.agents` file; Codex reads both files by path. | |
-| SK3 | Send `/fixture-check` again; then edit its SKILL.md and send it again. | No question the second time; a question again after the edit. | |
-| SK4 | Send it with an attachment and press Cancel. | "Canceled. Nothing was sent." under the field; the draft, its pills and the attachment stay. | |
-| SK5 | Send "First " `/fixture-check` " then " `@plan` " then " `/fixture-check`, and ask the agent to list, in order, the skills and Lokkit items it got. Both agents. | The order matches the draft and the repeat stays; the plan's text is the preview's, with its time. | |
-| SK6 | Pick the personal `/review`, not Lokkit's, and Send. Both agents. | The agent reads the personal file named in the request, not Lokkit's skill. | |
-| SK7 | In the bare composer, start a conversation whose first message uses `/fixture-check`; press Cancel, then send again and press Use Skill. | Cancel starts nothing and keeps the draft; Use Skill starts the conversation with the message. | |
-| SK8 | With `/fixture-check` (Claude's copy) in a draft, switch the conversation to Codex. | The pill reads "skill · fixture-check · unavailable" and Send is off with "fixture-check isn't available to Codex. Remove it or pick it again to send."; picking Codex's copy sends. | |
-| SK9 | Quit Lokkit, reopen, and send `/fixture-check` in a conversation. | The question shows again: nothing was saved. | |
+| SK1 | In a Claude Code conversation, type "Use ", pick `/fixture-check` (project), type " on ", pick `@plan` and the saved plan, type ", then ", pick `/review` (Lokkit), and Send. | One native question, "Let Claude Code use the skill “fixture-check” from this project?", naming the file. Use Skill: the row reads "Use /fixture-check on @plan <name>, then /review"; the agent replies CHECKED with that file's path, and uses Lokkit's review skill. | **Pass**, with Lokkit's `review-animations`: Lokkit ships no skill named `review`. "Let Claude Code use the skill “fixture-check” from this project?" named the `.claude` file. The agent replied CHECKED with that path and used Lokkit's skill. |
+| SK2 | Repeat SK1 in a Codex conversation. | The question names Codex and the `.agents` file; Codex reads both files by path. | **Pass.** The question named Codex and the `.agents` file; Codex read both files by path. |
+| SK3 | Send `/fixture-check` again; then edit its SKILL.md and send it again. | No question the second time; a question again after the edit. | **Pass.** No question the second time; a question again after the edit. |
+| SK4 | Send it with an attachment and press Cancel. | "Canceled. Nothing was sent." under the field; the draft, its pills and the attachment stay. | **Pass.** "Canceled. Nothing was sent."; the draft, its pills and the attachment stayed. |
+| SK5 | Send "First " `/fixture-check` " then " `@plan` " then " `/fixture-check`, and ask the agent to list, in order, the skills and Lokkit items it got. Both agents. | The order matches the draft and the repeat stays; the plan's text is the preview's, with its time. | **Pass**, both agents. The order and the repeat were kept, and the plan's text was the preview's, with its time. |
+| SK6 | Pick the personal `/review`, not Lokkit's, and Send. Both agents. | The agent reads the personal file named in the request, not Lokkit's skill. | **Pass**, both agents. Each read the personal file, `~/.claude/skills/review/SKILL.md` or `~/.codex/skills/review/SKILL.md`, and followed it. |
+| SK7 | In the bare composer, start a conversation whose first message uses `/fixture-check`; press Cancel, then send again and press Use Skill. | Cancel starts nothing and keeps the draft; Use Skill starts the conversation with the message. | **Pass.** Cancel started no agent and listed nothing, and the draft stayed; Use Skill started the conversation with the message. |
+| SK8 | With `/fixture-check` (Claude's copy) in a draft, switch the conversation to Codex. | The pill reads "skill · fixture-check · unavailable" and Send is off with "fixture-check isn't available to Codex. Remove it or pick it again to send."; picking Codex's copy sends. | **Fail** on the reason line, L10. The pill read "skill · fixture-check · unavailable" and Send was off, but an earlier "Canceled. Nothing was sent." stayed in place of the reason. Picking Codex's copy sent. |
+| SK9 | Quit Lokkit, reopen, and send `/fixture-check` in a conversation. | The question shows again: nothing was saved. | **Pass.** After quitting and opening again, the question showed again. |
 
 ### 26.2 Objects and the preview
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| SK10 | Pick `@build` and the Build; click its pill's name, then Tab to it and press Enter; close with Escape and with Close. | "Build: <name>", "As of <time>.", the summary as plain text, the data note, Close focused; focus returns to the pill's button. | |
-| SK11 | Pick the plan, then change it (a Build ticks a task, or rename it), and Send without picking again. | The agent gets the snapshot as previewed, with its earlier time; picking again shows the new state. | |
-| SK12 | Pick a conversation, close it and remove it from the list, then Send. | "<name> isn't in this project any more. Remove it, or pick it again." Nothing is sent; the draft stays. | |
+| SK10 | Pick `@build` and the Build; click its pill's name, then Tab to it and press Enter; close with Escape and with Close. | "Build: <name>", "As of <time>.", the summary as plain text, the data note, Close focused; focus returns to the pill's button. | **Pass**, by click and by Enter, closed with Escape and with Close. "Build: <name>", "As of <time>.", a plain-text summary and the data note; focus went back to the pill's button. |
+| SK11 | Pick the plan, then change it (a Build ticks a task, or rename it), and Send without picking again. | The agent gets the snapshot as previewed, with its earlier time; picking again shows the new state. | **Pass.** Sent without picking again: "as of 2026-12-22T03:26:05.079Z", "Status: draft", though its Build had started. Picked again: a new time and "Status: active". |
+| SK12 | Pick a conversation, close it and remove it from the list, then Send. | "<name> isn't in this project any more. Remove it, or pick it again." Nothing is sent; the draft stays. | **Not run.** Lokkit has no action that removes a conversation from the list. `store.test.ts` covers the refusal. |
 
 ### 26.3 The field, the lists and the actions
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
 | SK13 | With the Japanese input method (Kotoeri), compose text that includes `@` and `/`, and commit with Enter; then type an accented letter with ⌥E. | No list and no send while composing; the committed text appears once, where the caret was. | |
-| SK14 | Type, pick a skill, Backspace the pill, then use Edit → Undo, ⌘Z and ⇧⌘Z. | Each step undoes and redoes in order, the caret where it was; a run of typing undoes at once. | |
-| SK15 | Copy a draft with pills into TextEdit; paste rich text from Safari into the field; drop a Finder file on the field. | TextEdit gets "/name" and "@kind name" as plain text; the paste is plain text with no pill; the file becomes an attachment pill, not text. | |
-| SK16 | In a conversation, pick each `/` action in turn and cancel its dialog: Attach Files…, Show Plans and Notes, Defaults…, Build Setup Command…, MCP Servers…. Then open `/` in a worker's Chat tab in the WorkerModal. | Each opens what its menu item opens, with its own confirmations; only the `/` token leaves the draft; no message is sent. The worker's list offers Attach Files… only. | |
-| SK17 | Turn on VoiceOver and Reduce transparency; use `@` and `/` and a pill. | The field reads "Message to <agent>"; a pill reads as one unit, kind first; groups and the count ("<n> matches", "<n> skills and actions") are read; the list and preview are solid. | |
+| SK14 | Type, pick a skill, Backspace the pill, then use Edit → Undo, ⌘Z and ⇧⌘Z. | Each step undoes and redoes in order, the caret where it was; a run of typing undoes at once. | **Fail** on Edit → Undo and Redo, L16: both are enabled and do nothing. ⌘Z and ⇧⌘Z pass: the pill, the text and the caret came back in order, and a run of typing undid at once. |
+| SK15 | Copy a draft with pills into TextEdit; paste rich text from Safari into the field; drop a Finder file on the field. | TextEdit gets "/name" and "@kind name" as plain text; the paste is plain text with no pill; the file becomes an attachment pill, not text. | **Pass**, with the rich text put on the clipboard by a script instead of Safari. The copy was plain text ("/fixture-check", "@plan <name>"); the paste was plain text with no pill; the dropped file became "file · word.txt". |
+| SK16 | In a conversation, pick each `/` action in turn and cancel its dialog: Attach Files…, Show Plans and Notes, Defaults…, Build Setup Command…, MCP Servers…. Then open `/` in a worker's Chat tab in the WorkerModal. | Each opens what its menu item opens, with its own confirmations; only the `/` token leaves the draft; no message is sent. The worker's list offers Attach Files… only. | **Pass.** Each action opened what its menu item opens, only the `/` token left the draft, and nothing was sent. In four workers, Attach Files… was the only action. After Build Setup Command… the field took no typing until clicked (L15). |
+| SK17 | Turn on VoiceOver and Reduce transparency; use `@` and `/` and a pill. | The field reads "Message to <agent>"; a pill reads as one unit, kind first; groups and the count ("<n> matches", "<n> skills and actions") are read; the list and preview are solid. | **Pass.** "Message to Claude Code", "skill • improve-animations • Lokkit", "58 matches", "Skills, group"; the lists and the preview were solid. A pill's button, focused on its own, is read without its kind (L8). |
 | SK18 | At 900×600, 1200×800, 1280×800 and 1680×1050, in light and dark, write a long draft with several pills and open both lists. | Pills wrap with the text and keep a line's height; the list sits above the Composer, as wide as it, and scrolls past its height. | |
 
 ## 27. M11c: Native agent commands and personal snippets
@@ -2976,33 +2982,73 @@ The packaged copy, figures from `footprint` as §13.7: "Footprint" per process, 
   - `sh test/ui/composer/run.sh` prints 175 PASS lines;
   - `npm test` passes;
   - on an Apple M5 with 16 GB (macOS 26.6.2, Node 25.8.2), a fresh list of 200 snippets took p95 16–29 ms and filtering it p95 under 0.2 ms.
+- **Who ran it:** Claude Code drove the app at your request through cmux-cua and System Events, on 2026-12-22, against `main` at `3528a48` with Claude Code 2.1.354 and codex-cli 0.179.0. The data folder was a separate test copy, so your own Lokkit data wasn't used. Rows with an empty Result are still to run; L-numbers are in §28.
 
 ### 27.1 Commands
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| CM1 | In an idle, messaged Claude Code conversation, type `/` and look at "Claude Code commands". | `/context`, `/usage` and `/compact`, each with Lokkit's one line; no `/clear`, `/model`, `/login`, `/init` or `/review`; Skills and Actions follow. | |
-| CM2 | Pick `/context`, then `/usage`. | Each runs at once, with no dialog. A tool row "/context · running", then done with the output as plain text, never as an agent reply. Only the `/` token leaves the draft; nothing is sent as a message. | |
-| CM3 | Pick `/compact`, enter one line of instructions, and press Run; repeat with Cancel. | The CommandPrompt names the command, with the field's label and help. Run: one row, "done", and the next message is a normal turn. Cancel: nothing runs and the draft keeps its token. | |
-| CM4 | In an idle, messaged Codex conversation (0.179.0 or newer), open `/`; pick `/review`, then `/compact`. | "Codex commands": `/compact` and `/review`. `/review` reviews uncommitted changes read-only, its reply as agent text, the row done. `/compact` reads done and sends no message. | |
-| CM5 | Open `/` in a worker's Chat tab in the WorkerModal, for each agent. | No Codex `/review`, and no command that takes arguments; Attach Files… is the only action. | |
-| CM6 | Start a long reply and open `/` while the agent works; then type `/context` as text and Send. | The group reads "Commands run when <agent> is idle." with no option. The typed `/context` goes as a message's text, for both agents, and nothing runs. | |
-| CM7 | Start `/review` in Codex and press Stop. | The row reads stopped and no retry follows; a message sent afterwards is a normal turn. | |
-| CM8 | Make a command fail (Codex `/compact` on a thread it can't compact, or quit the agent mid-run), then Send a message. | The row reads failed with the reason in red, wrapped, announced once; no retry. The next Send is accepted as a normal message, and the session reads idle. | |
-| CM9 | Switch a Claude Code conversation to Codex, then open `/` and run Codex `/compact`, then Send. | Only Codex's commands are offered. The run leaves the switch's handoff waiting: the first message after it carries the handoff, as without a command. | |
-| CM10 | Add a personal command named `context` (`~/.claude/commands/context.md`) and open `/` in a new Claude Code conversation. | `/context` isn't offered (fail closed); `/usage` and `/compact` still are. Remove the file afterwards. | |
+| CM1 | In an idle, messaged Claude Code conversation, type `/` and look at "Claude Code commands". | `/context`, `/usage` and `/compact`, each with Lokkit's one line; no `/clear`, `/model`, `/login`, `/init` or `/review`; Skills and Actions follow. | **Pass.** Only `/context`, `/usage` and `/compact`, each with its line; Skills and Actions follow. |
+| CM2 | Pick `/context`, then `/usage`. | Each runs at once, with no dialog. A tool row "/context · running", then done with the output as plain text, never as an agent reply. Only the `/` token leaves the draft; nothing is sent as a message. | **Pass.** Both ran at once and read done, with the output as plain text. The rest of the draft stayed and no message was sent. |
+| CM3 | Pick `/compact`, enter one line of instructions, and press Run; repeat with Cancel. | The CommandPrompt names the command, with the field's label and help. Run: one row, "done", and the next message is a normal turn. Cancel: nothing runs and the draft keeps its token. | **Pass.** "Run /compact", Instructions, "Optional. What the summary should keep, in one line." Cancel ran nothing and kept the token. Run gave one row, done after 5 s, and the next message was a normal turn. |
+| CM4 | In an idle, messaged Codex conversation (0.179.0 or newer), open `/`; pick `/review`, then `/compact`. | "Codex commands": `/compact` and `/review`. `/review` reviews uncommitted changes read-only, its reply as agent text, the row done. `/compact` reads done and sends no message. | **Pass.** `/compact` and `/review`. `/review` found a planted bug, its reply came as agent text, and the files were unchanged. `/compact` read done and sent no message. |
+| CM5 | Open `/` in a worker's Chat tab in the WorkerModal, for each agent. | No Codex `/review`, and no command that takes arguments; Attach Files… is the only action. | **Fail** for a Codex planner, L21: its panel offers `/review` beside `/compact`. Pass for a Codex Build (`/compact`), and for a Claude Code planner and Build (`/context`, `/usage`). Attach Files… was the only action in all four. |
+| CM6 | Start a long reply and open `/` while the agent works; then type `/context` as text and Send. | The group reads "Commands run when <agent> is idle." with no option. The typed `/context` goes as a message's text, for both agents, and nothing runs. | **Pass**, both agents. "Commands run when Claude Code is idle." and "Commands run when Codex is idle." The typed `/context` went as a message's text and nothing ran. |
+| CM7 | Start `/review` in Codex and press Stop. | The row reads stopped and no retry follows; a message sent afterwards is a normal turn. | **Pass.** "/review · stopped", no retry, and the next message was a normal turn. |
+| CM8 | Make a command fail (Codex `/compact` on a thread it can't compact, or quit the agent mid-run), then Send a message. | The row reads failed with the reason in red, wrapped, announced once; no retry. The next Send is accepted as a normal message, and the session reads idle. | **Fail** on "announced once", L6. The Codex process ended during `/review`: "/review · failed · The session ended before the command finished." in red, no retry, and after Resume the next Send was a normal turn. VoiceOver said "Session ended", not the failure. |
+| CM9 | Switch a Claude Code conversation to Codex, then open `/` and run Codex `/compact`, then Send. | Only Codex's commands are offered. The run leaves the switch's handoff waiting: the first message after it carries the handoff, as without a command. | **Pass.** Only Codex's commands were offered. `/compact` read done, and the first message after it still carried the handoff. |
+| CM10 | Add a personal command named `context` (`~/.claude/commands/context.md`) and open `/` in a new Claude Code conversation. | `/context` isn't offered (fail closed); `/usage` and `/compact` still are. Remove the file afterwards. | **Pass.** `/context` wasn't offered; `/usage` and `/compact` were. The file was removed. |
 
 ### 27.2 Snippets
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| SN1 | In project A, select one sentence of a draft that has a pill and press ⌥⌘S; name it and Save. | The editor opens on the selection, text only. The draft, its pills and attachments stay as they were. The file appears in the snippets folder, with the folder 0700 and the file 0600 (`ls -l`). | |
-| SN2 | Edit that file in TextEdit and save it. In project B's window, type "One  two" and insert the snippet twice between the words with `/`; press ⌘Z once; then Send. | Both inserts show TextEdit's text as plain text, with no pill and no list from its `/` or `@`. One ⌘Z takes back only the second insert. Nothing is sent until Send, and then once. | |
-| SN3 | With the snippet open in the editor in A, edit it in TextEdit, then press Save in Lokkit; press Reload; repeat, and press Save a Copy. | "changed outside Lokkit since you opened it". Reload shows TextEdit's text; Save a Copy saves yours as "<name> copy". Nothing is overwritten. | |
-| SN4 | Delete the file in Finder while it is open in the editor, then Save. | "was deleted outside Lokkit", with no Reload; Save a Copy saves your text. | |
-| SN5 | Press Delete… on a snippet: Cancel at the native dialog, then Delete. | "Delete the snippet <name>?" with Lokkit's words. Cancel changes nothing; Delete moves the file into `.deleted` and the list no longer shows it. | |
-| SN6 | File → Snippets…, then Show in Finder. Add a file named `.odd.md`, a 70 KB file and a link, and open the list again. | Finder opens the snippets folder. "Not loaded" names each file with its reason; none is offered in `/`. | |
-| SN7 | Edit a snippet, then press Back, Escape and ⌥⌘S in turn. | Each asks "Discard your changes to <name>?" with Keep Editing focused; Discard leaves the file as it was. | |
-| SN8 | Try to save names in use in another case, with a leading dot, and over 64 characters. | The spec's words under Name, read by VoiceOver with the field; no file is written. | |
-| SN9 | Turn on VoiceOver and Reduce transparency; go through the list, the editor, the conflict and the CommandPrompt with the keyboard only. | Every control can be reached and named, with focus visible. The conflict and errors are announced; the panes are solid. Focus returns to the row on Back and to the Composer on close. | |
-| SN10 | At 900×600, 1200×800, 1280×800 and 1680×1050, in light and dark, open the list with 20 snippets and a long text in the editor. | The dialog stays inside the window. The list scrolls past 8 rows; the Text field grows, then scrolls; "Show in Finder" stays on one line. | |
+| SN1 | In project A, select one sentence of a draft that has a pill and press ⌥⌘S; name it and Save. | The editor opens on the selection, text only. The draft, its pills and attachments stay as they were. The file appears in the snippets folder, with the folder 0700 and the file 0600 (`ls -l`). | **Pass.** The editor opened on the selected sentence as text. The file had exactly that text, `-rw-------`, in a `drwx------` folder; the draft and its pill were unchanged. |
+| SN2 | Edit that file in TextEdit and save it. In project B's window, type "One  two" and insert the snippet twice between the words with `/`; press ⌘Z once; then Send. | Both inserts show TextEdit's text as plain text, with no pill and no list from its `/` or `@`. One ⌘Z takes back only the second insert. Nothing is sent until Send, and then once. | **Pass.** Both inserts were TextEdit's text, plain, with no pill and no list. One ⌘Z took back only the second. Nothing was sent until Send, and then once. |
+| SN3 | With the snippet open in the editor in A, edit it in TextEdit, then press Save in Lokkit; press Reload; repeat, and press Save a Copy. | "changed outside Lokkit since you opened it". Reload shows TextEdit's text; Save a Copy saves yours as "<name> copy". Nothing is overwritten. | **Pass.** "short answer changed outside Lokkit since you opened it." Reload showed TextEdit's text; Save a Copy saved "short answer copy"; nothing was overwritten. |
+| SN4 | Delete the file in Finder while it is open in the editor, then Save. | "was deleted outside Lokkit", with no Reload; Save a Copy saves your text. | **Pass**, with the file moved to the Trash by a command instead of Finder. "short answer copy was deleted outside Lokkit.", with only Save a Copy, which saved the text. |
+| SN5 | Press Delete… on a snippet: Cancel at the native dialog, then Delete. | "Delete the snippet <name>?" with Lokkit's words. Cancel changes nothing; Delete moves the file into `.deleted` and the list no longer shows it. | **Pass.** Cancel changed nothing. Delete moved the file into `.deleted` and out of the list. |
+| SN6 | File → Snippets…, then Show in Finder. Add a file named `.odd.md`, a 70 KB file and a link, and open the list again. | Finder opens the snippets folder. "Not loaded" names each file with its reason; none is offered in `/`. | **Fail** on `.odd.md`, L4: a dot file isn't named. The others were: "It's over 64 KB.", "It's a link." None was offered in `/`. |
+| SN7 | Edit a snippet, then press Back, Escape and ⌥⌘S in turn. | Each asks "Discard your changes to <name>?" with Keep Editing focused; Discard leaves the file as it was. | **Pass.** Back, Escape and ⌥⌘S each asked, with Keep Editing focused. Discard left the file as it was. Six Escapes in a row kept the edits. |
+| SN8 | Try to save names in use in another case, with a leading dot, and over 64 characters. | The spec's words under Name, read by VoiceOver with the field; no file is written. | **Pass.** "A snippet named short answer already exists.", "Use letters, numbers, spaces, dots, dashes and underscores, not starting with a dot." and "A name is at most 64 characters."; VoiceOver read the reason with the field; no file was written. |
+| SN9 | Turn on VoiceOver and Reduce transparency; go through the list, the editor, the conflict and the CommandPrompt with the keyboard only. | Every control can be reached and named, with focus visible. The conflict and errors are announced; the panes are solid. Focus returns to the row on Back and to the Composer on close. | **Fail** on "with focus visible", L5: saving or reloading with the keyboard drops the focus. The rest passes: every control was reached and named, the conflict and errors announced, the panes solid, and focus went back to the row and to the Composer. |
+| SN10 | At 900×600, 1200×800, 1280×800 and 1680×1050, in light and dark, open the list with 20 snippets and a long text in the editor. | The dialog stays inside the window. The list scrolls past 8 rows; the Text field grows, then scrolls; "Show in Finder" stays on one line. | **Pass**, four sizes in both themes. Eight rows, then the list scrolls; the Text field grows, then scrolls; "Show in Finder" stays on one line. |
+
+## 28. Findings of the §21–§27 run (2026-12-22)
+
+None is fixed yet. "Older" means the behaviour is from before M10a. A line marked "by code" was read in the source and not seen in the app.
+
+| ID | From | Finding | Where |
+|---|---|---|---|
+| L1 | older | When an agent quits by itself, the Composer says "This thread has ended. Resume it to continue." with no Resume; it shows only after closing with ×. | WN13's panel is right |
+| L2 | M11c, look | A failed command's row has uneven space under its text. | CM8 |
+| L3 | older, minor | A message sent during a reply shows after the reply live, but before it in the saved transcript. | |
+| L4 | M11c | A dot file in the snippets folder is left out without a word. | SN6, `snippets.ts:119` |
+| L5 | M11c | Save and Reload in the snippet editor, used from the keyboard, drop the focus: every control is disabled while it works. | SN9 |
+| L6 | M11c | There is one announcement slot, so "/review failed." is replaced by "Session ended" before VoiceOver says it. | CM8, `Chat.tsx:108,146` |
+| L7 | M11c | "Ran /<name>." is announced when a command is picked and again when it's done, so a failing command is first reported as run. `Chat.md` says both. | `attach.ts:315` |
+| L8 | M11b, minor | A pill's button, focused on its own, is read without its kind. | SK17 |
+| L9 | M10d, look | At 1200×800 Claude Code's three pickers wrap, and Send falls to the bottom left. The boards keep it on the right. | GL8 |
+| L10 | M11b | An earlier send error stays after an edit or an agent switch, and hides why Send is off. | SK8, CV10, `Chat.tsx:850` |
+| L11 | chat | After the Composer grows, the transcript stops following. New replies, and once a question, stayed below the fold with nothing to say so. Cause not proven. | AT3, AT9, `Chat.tsx:196-201` |
+| L12 | M11b, minor | After Cancel at the skill question in the bare composer, the field has no focus. | SK7 |
+| L13 | M11b, minor | A conversation's pill says its kind twice. | `store.ts:1435` |
+| L14 | M11b, minor | The sent text says "@thread" though the list and the pill say "conversation". | |
+| L15 | M11b | After Build Setup Command… is closed with Escape, the field shows its ring but typing is lost until a click, while Enter still sends the draft. | SK16 |
+| L16 | M11b | Edit → Undo and Redo do nothing in the Composer. The shortcuts work. | SK14, `main.ts:266` |
+| L17 | M11a, minor | A dropped web link shows no message. | AT5, `Chat.tsx:467` |
+| L18 | M11a | Every image is squashed into a square, in pills and in the preview. | AT7, `main.ts:406` |
+| L19 | older | A question answered by typing a message instead keeps its options and Submit for good. | `chat.ts:61-62,103` |
+| L20 | matters | Codex's question at the end of a planner's turn is withdrawn: the row says "Replied", nothing says "needs you", and Submit answers "Lokkit couldn't send your answer: the agent isn't waiting for it." | `codex.ts:237` |
+| L21 | M11c | `/review` is offered in a Codex planner's panel, against ADR-0035. | CM5 (§27), `commands.ts:45` |
+| L22 | older, minor | A worker row's excerpt shows raw Markdown. | |
+| L23 | M10b, matters most | Reply to a Claude Code planner with an open question is queued behind that question. The row says "answered" and the count goes, but the planner waits until its card is answered. | WN2 |
+| L24 | M10b | After a restart the conversations aren't in order of last use: the time is written only when a session starts or ends. | WN1 |
+| L25 | M10c, minor | Asking again posts a second commit card for the same file. Both keep Commit, the merge refusal lists the file twice, and an offer whose file is already committed keeps a Commit that does nothing. | CM5 (§23) |
+| L26 | M10b | "needs you ↓" doesn't show for a planner's question when nothing was written since its row was placed. | WN3, `work.ts:395-402` |
+| L27 | older, copy | The notice "Lokkit asked Home what's next." still says "Home". | CV8, `policy.ts:57` |
+| L28 | M10b, matters | With a worker's modal open, ⌘W ends the conversation hidden behind it, with nothing shown. Stop (⌘.) and Switch act on it too, by code. | `App.tsx:965-975` |
+| L29 | M10b | Nothing in the window ends a planner, and after a restart a closed planner has no row to reply to. WN14's "Close a planner" can't be done as written. | `work.ts:274-276` |
+| L30 | older, minor | The Agent picker says "not signed in" when the agent's program is missing. | CV10 |
+
+**This checklist is out of date in five places:** CV3's "In the list" (planners are rows since M10b); AT16's "<n> files match" (now "<n> matches"); §26's Lokkit skill `review`, which doesn't ship; SK12's "remove it from the list", which has no control; and §27's 175 PASS lines (193 on `3528a48`).
