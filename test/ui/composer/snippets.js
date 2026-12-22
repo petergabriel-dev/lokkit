@@ -95,7 +95,7 @@ async page => {
   await wait();
   check("ran once", JSON.stringify(await page.evaluate(() => window.commandsRun)), '[{"id":"claude.context","args":{}}]');
   check("token consumed only", await read(), "keep ");
-  check("run announced", await status(), "Ran /context.");
+  check("an accepted run announces no outcome", await status(), "");
   check("command not sent", await page.evaluate(() => window.sends.length), 0);
   // Refused: the server's words; the draft and token stay.
   await page.evaluate(() => { window.commandAnswer = { ok: false, error: "Commands run when Claude Code is idle. Nothing ran." }; });

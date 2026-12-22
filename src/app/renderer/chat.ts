@@ -95,7 +95,9 @@ export function withHistory(past: ChatState, now: ChatState): ChatState {
 	const ids = new Set(now.rows.map((r) => `${r.kind}:${r.id}`));
 	// Cards from history are records (M8c): what they proposed was for a session that has ended.
 	// L19: so are their questions: the session that asked is gone, and only a logged end says how one went.
-	const earlier = closeQuestions(settleProposals(past)).rows.filter((r) => !ids.has(`${r.kind}:${r.id}`));
+	const earlier = closeQuestions(settleProposals(past)).rows.filter((r) => !ids.has(`${r.kind}:${r.id}`))
+		// L6: a command that ran before is never said to have ended now.
+		.map((r) => (r.kind === "command" ? { ...r, replayed: true as const } : r));
 	const rows = [...earlier, ...now.rows];
 	const over = Math.max(0, rows.length - MAX_ROWS);
 	return { rows: rows.slice(over), hidden: past.hidden + now.hidden + over };

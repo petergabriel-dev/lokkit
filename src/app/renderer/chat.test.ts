@@ -1064,6 +1064,20 @@ test("M11c T6: the CommandPrompt: its title and description, each field labelled
 	assert.doesNotMatch(transcript, /<b>/, "output is never HTML");
 });
 
+test("L6, L7: a command's end is said in Lokkit's words, never at the pick; one from a log is marked, so it isn't said at all", async () => {
+	const { commandEnded } = await import("./attach.ts");
+	assert.deepEqual((["done", "failed", "stopped"] as const).map((state) => commandEnded("review", state)), ["Ran /review.", "/review failed.", "/review stopped."]);
+	const event: ChatEvent = { type: "command", id: "a", name: "review", state: "done" };
+	const live = chatFrom([{ ...event, id: "b" }]);
+	assert.deepEqual(withHistory(chatFrom([event, { ...event, id: "b" }]), live).rows.map((r) => r.kind === "command" && [r.id, r.replayed]), [["a", true], ["b", undefined]]);
+});
+
+test("L5: no control of the snippets dialog is ever `disabled`, which would drop the focus", () => {
+	const source = readFileSync(new URL("./SnippetsDialog.tsx", import.meta.url), "utf8");
+	assert.doesNotMatch(source, /[^-]disabled=/);
+	assert.equal(source.match(/readOnly=\{busy\}/g)?.length, 2);
+});
+
 // ── §28: order on replay (L3) and how a question ended (L19) ──
 
 test("L3: a replayed reply goes before the row it names; an unknown row, a row already there and a log from before keep the order given", () => {

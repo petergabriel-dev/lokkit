@@ -312,7 +312,8 @@ export const sharedLine = (n: number, name: string) => `${n} items are named ${n
 export const snippetGone = (name: string) => `${name} was deleted or changed. Open the list again.`;
 export const SNIPPET_TOO_LONG = "That snippet would make this message longer than 64 KB.";
 export const inserted = (name: string) => `Inserted ${name}.`;
-export const ran = (name: string) => `Ran /${name}.`;
+/** How a command ended (L7): said once, when its run ends; picking one says nothing about how it went. */
+export const commandEnded = (name: string, state: "done" | "failed" | "stopped") => (state === "done" ? `Ran /${name}.` : `/${name} ${state}.`);
 export const needsConfirming = (name: string) => `/${name} needs your confirmation.`;
 
 /** What the / list shows besides skills and actions; a group left out isn't offered here. */

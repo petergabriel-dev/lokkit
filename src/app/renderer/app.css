@@ -1904,7 +1904,9 @@ body {
 	overflow-wrap: anywhere;
 }
 
+/* L2: the padding counts in the line's least height, as in the button's, so one line has the same space above and below. */
 .chat-tool-line:has(> .chat-command-error) {
+	box-sizing: border-box;
 	align-items: baseline;
 	padding-block: var(--space-1);
 }

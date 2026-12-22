@@ -156,6 +156,12 @@ const api: SnippetsApi = {
 		return { ok: true };
 	},
 };
+// L5: window.storeDelay holds each request this long, so what's shown while it runs can be checked.
+page.storeDelay = 0;
+const slowApi = Object.fromEntries(Object.entries(api).map(([name, call]) => [name, async (...args: unknown[]) => {
+	if (page.storeDelay) await new Promise((resolve) => setTimeout(resolve, page.storeDelay));
+	return (call as (...args: unknown[]) => unknown)(...args);
+}])) as unknown as SnippetsApi;
 function DialogHarness() {
 	const [draft, setDraft] = useState<Draft>(seed);
 	const [ui, setUi] = useState<{ open: boolean; text?: string; request: number }>({ open: false, request: 0 });
@@ -167,7 +173,7 @@ function DialogHarness() {
 		<>
 			<Composer agent="Claude Code" status="idle" draft={draft} onDraft={setDraft} fieldRef={field} onStop={() => {}} onSend={() => {}}
 				onSaveSnippet={(text) => setUi((now) => ({ open: true, text, request: now.request + 1 }))} />
-			<SnippetsDialog open={ui.open} {...(ui.text !== undefined ? { initialText: ui.text } : {})} request={ui.request} snippets={api} onClose={() => setUi((now) => ({ open: false, request: now.request }))} />
+			<SnippetsDialog open={ui.open} {...(ui.text !== undefined ? { initialText: ui.text } : {})} request={ui.request} snippets={slowApi} onClose={() => setUi((now) => ({ open: false, request: now.request }))} />
 		</>
 	);
 }

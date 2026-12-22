@@ -56,6 +56,10 @@ export function SnippetsDialog({ open, initialText, request = 0, snippets, onClo
 	const [saving, setSaving] = useState(false);
 	const focusRow = useRef<string | null>(null);
 	const nameField = useRef<HTMLInputElement>(null);
+	const textField = useRef<HTMLTextAreaElement>(null);
+	const copy = useRef<HTMLButtonElement>(null);
+	// The field an editor opens on, or goes to once the button used is gone; any other change leaves the focus alone (L5).
+	const [focusOn, setFocusOn] = useState<{ field: "name" | "text" }>();
 	const keep = useRef<HTMLButtonElement>(null);
 	const firstRow = useRef<HTMLButtonElement>(null);
 	const newButton = useRef<HTMLButtonElement>(null);
@@ -82,15 +86,16 @@ export function SnippetsDialog({ open, initialText, request = 0, snippets, onClo
 		setGuard(null);
 		void loadList(focus);
 	};
-	const edit = (next: Editing) => {
+	const edit = (next: Editing, field?: "name" | "text") => {
 		setEditing(next);
+		if (field) setFocusOn({ field });
 		setTouched({ name: false, text: false });
 		setNameTaken(undefined);
 		setEditorError(undefined);
 		setConflict(null);
 		setGuard(null);
 	};
-	const newSnippet = (text = "", quick = false) => edit({ name: "", text, initial: text, quick });
+	const newSnippet = (text = "", quick = false) => edit({ name: "", text, initial: text, quick }, "name");
 
 	const lastRequest = useRef(request);
 	// Opened: fresh each time; nothing is cached across opens. Only `open` opens or closes it.
@@ -119,10 +124,9 @@ export function SnippetsDialog({ open, initialText, request = 0, snippets, onClo
 	}, [request]);
 
 	// Focus: the Name field in the editor; the row left, else the first row, in the list; Keep Editing in the guard.
-	const editorKey = editing ? `${editing.saved?.name ?? ""}\0${editing.quick}` : null;
 	useEffect(() => {
-		if (open && editorKey !== null) nameField.current?.focus();
-	}, [editorKey, open]);
+		if (open && focusOn) (focusOn.field === "name" ? nameField : textField).current?.focus();
+	}, [focusOn, open]);
 	useEffect(() => {
 		if (!open || editing || !list) return;
 		const name = focusRow.current;
@@ -152,7 +156,7 @@ export function SnippetsDialog({ open, initialText, request = 0, snippets, onClo
 				// The reload clears the last error, so this one comes after it.
 				return void loadList().then(() => setListError(result.error));
 			}
-			edit({ saved: { name: result.name, revision: result.revision, text: result.text }, name: result.name, text: result.text, initial: result.text, quick: false });
+			edit({ saved: { name: result.name, revision: result.revision, text: result.text }, name: result.name, text: result.text, initial: result.text, quick: false }, "name");
 		} catch {
 			setListError("Lokkit couldn't read that snippet.");
 		} finally {
@@ -161,8 +165,8 @@ export function SnippetsDialog({ open, initialText, request = 0, snippets, onClo
 	};
 
 	/** The editor now shows a saved snippet: the one just created or saved. */
-	const savedAs = (name: string, revision: string, text: string, quick: boolean) =>
-		edit({ saved: { name, revision, text }, name, text, initial: text, quick });
+	const savedAs = (name: string, revision: string, text: string, quick: boolean, field?: "text") =>
+		edit({ saved: { name, revision, text }, name, text, initial: text, quick }, field);
 
 	/** A stale save, rename or delete: the file changed or went since it was read. */
 	const conflicted = async (name: string) => {
@@ -199,10 +203,17 @@ export function SnippetsDialog({ open, initialText, request = 0, snippets, onClo
 	const reload = async () => {
 		if (!conflict) return;
 		setBusy(true);
+		setEditorError(undefined);
 		try {
 			const result = await snippets.read(conflict.name);
-			if (!result.ok) return setConflict({ kind: "deleted", name: conflict.name });
-			savedAs(result.name, result.revision, result.text, editing?.quick ?? false);
+			if (!result.ok) {
+				// Gone meanwhile: there's nothing to reload, so its button goes too.
+				copy.current?.focus();
+				return setConflict({ kind: "deleted", name: conflict.name });
+			}
+			savedAs(result.name, result.revision, result.text, editing?.quick ?? false, "text");
+		} catch {
+			setEditorError("Lokkit couldn't read that snippet.");
 		} finally {
 			setBusy(false);
 		}
@@ -219,7 +230,7 @@ export function SnippetsDialog({ open, initialText, request = 0, snippets, onClo
 			for (let tries = 0; tries < 20; tries++) {
 				const name = copyName(conflict.name, taken);
 				const result = await snippets.create(name, editing.text);
-				if (result.ok) return savedAs(result.name, result.revision, editing.text, editing.quick);
+				if (result.ok) return savedAs(result.name, result.revision, editing.text, editing.quick, "text");
 				if (!exists(result.error)) return setEditorError(result.error);
 				taken.add(name);
 			}
@@ -260,6 +271,11 @@ export function SnippetsDialog({ open, initialText, request = 0, snippets, onClo
 	const canSave = editing !== null && !busy && nameError(editing.name) === undefined && textError(editing.text) === undefined
 		&& (!editing.saved || cleanName(editing.name) !== editing.saved.name || editing.text !== editing.saved.text);
 	const title = editing ? editing.saved?.name ?? "New Snippet" : "Snippets";
+	// L5: while a request is in flight a button does nothing but keeps its focus, so it's never `disabled`.
+	const off = { "aria-disabled": busy || undefined };
+	const idle = (then: () => void) => () => {
+		if (!busy) then();
+	};
 	const loading = !editing && list === null && listError === undefined;
 
 	return (
@@ -289,7 +305,7 @@ export function SnippetsDialog({ open, initialText, request = 0, snippets, onClo
 						<ul className="snippets-list" aria-label="Snippets">
 							{list.snippets.map((item, i) => (
 								<li key={item.name}>
-									<button ref={i === 0 ? firstRow : undefined} type="button" className="snippets-row" data-snippet={item.name} disabled={busy} onClick={() => void open1(item.name)}>
+									<button ref={i === 0 ? firstRow : undefined} type="button" className="snippets-row" data-snippet={item.name} {...off} onClick={idle(() => void open1(item.name))}>
 										{item.name}
 									</button>
 								</li>
@@ -308,28 +324,28 @@ export function SnippetsDialog({ open, initialText, request = 0, snippets, onClo
 					)}
 					{listError && <p className="error" role="alert">{listError}</p>}
 					<div className="dialog-actions">
-						<button ref={newButton} type="button" className="button button-small" disabled={busy} onClick={() => newSnippet()}>New Snippet…</button>
+						<button ref={newButton} type="button" className="button button-small" {...off} onClick={idle(() => newSnippet())}>New Snippet…</button>
 						<button type="button" className="button button-small button-quiet" onClick={onClose}>Close</button>
 					</div>
 				</div>
 			) : (
 				<form className="dialog-form" onSubmit={(event) => void save(event)}>
 					<div className="snippets-top">
-						<button type="button" className="button button-small button-quiet" disabled={busy} onClick={back}>Back</button>
+						<button type="button" className="button button-small button-quiet" {...off} onClick={idle(back)}>Back</button>
 					</div>
 					<h2 id={heading} className="dialog-title">{title}</h2>
 					{conflict && (
 						<div className="dialog-warning snippets-conflict" role="alert">
 							<p>{conflict.kind === "changed" ? changedOutside(conflict.name) : deletedOutside(conflict.name)}</p>
 							<div className="snippets-conflict-actions">
-								{conflict.kind === "changed" && <button type="button" className="button button-small" disabled={busy} onClick={() => void reload()}>Reload</button>}
-								<button type="button" className="button button-small" disabled={busy} onClick={() => void saveCopy()}>Save a Copy</button>
+								{conflict.kind === "changed" && <button type="button" className="button button-small" {...off} onClick={idle(() => void reload())}>Reload</button>}
+								<button ref={copy} type="button" className="button button-small" {...off} onClick={idle(() => void saveCopy())}>Save a Copy</button>
 							</div>
 						</div>
 					)}
 					<label className="dialog-field">
 						<span>Name</span>
-						<input ref={nameField} type="text" name="snippetName" autoComplete="off" className="dialog-input" value={editing.name} disabled={busy} spellCheck={false} autoCapitalize="off" autoCorrect="off"
+						<input ref={nameField} type="text" name="snippetName" autoComplete="off" className="dialog-input" value={editing.name} readOnly={busy} spellCheck={false} autoCapitalize="off" autoCorrect="off"
 							aria-invalid={nameProblem ? true : undefined} {...(nameProblem ? { "aria-describedby": `${ids}-name` } : {})}
 							onChange={(event) => {
 								setEditing({ ...editing, name: event.target.value });
@@ -340,7 +356,7 @@ export function SnippetsDialog({ open, initialText, request = 0, snippets, onClo
 					{nameProblem && <p id={`${ids}-name`} className="snippets-field-error">{nameProblem}</p>}
 					<label className="dialog-field">
 						<span>Text</span>
-						<textarea name="snippetText" autoComplete="off" className="dialog-input snippets-text" value={editing.text} disabled={busy}
+						<textarea ref={textField} name="snippetText" autoComplete="off" className="dialog-input snippets-text" value={editing.text} readOnly={busy}
 							aria-invalid={textProblem ? true : undefined} aria-describedby={textProblem ? `${ids}-help ${ids}-text` : `${ids}-help`}
 							onChange={(event) => {
 								setEditing({ ...editing, text: event.target.value });
@@ -362,9 +378,9 @@ export function SnippetsDialog({ open, initialText, request = 0, snippets, onClo
 						</div>
 					) : (
 						<div className="dialog-actions">
-							{editing.saved && <button type="button" className="button button-small button-danger snippets-delete" disabled={busy} onClick={() => void remove()}>Delete…</button>}
-							<button type="button" className="button button-small" disabled={busy} onClick={cancel}>Cancel</button>
-							<button type="submit" className="button button-small button-primary" disabled={!canSave} aria-busy={saving || undefined}>{saving ? "Saving…" : "Save"}</button>
+							{editing.saved && <button type="button" className="button button-small button-danger snippets-delete" {...off} onClick={idle(() => void remove())}>Delete…</button>}
+							<button type="button" className="button button-small" {...off} onClick={idle(cancel)}>Cancel</button>
+							<button type="submit" className="button button-small button-primary" aria-disabled={!canSave || undefined} aria-busy={saving || undefined}>{saving ? "Saving…" : "Save"}</button>
 						</div>
 					)}
 				</form>

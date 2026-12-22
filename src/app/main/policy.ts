@@ -1493,7 +1493,8 @@ export type ChatRow =
 	| { kind: "question"; id: string; questions: ChatQuestion[]; answers?: Record<string, string>; withdrawn?: true; ended?: "chat" | "withdrawn" | "unknown" }
 	| { kind: "notice"; id: string; level: "info" | "error"; text: string }
 	/** M11c: an agent command Lokkit ran: Lokkit's row, never the user's message. */
-	| { kind: "command"; id: string; name: string; state: CommandState; detail?: string; error?: string }
+	/** `replayed` (L6): from the log of a run before this one, so its end is never announced. */
+	| { kind: "command"; id: string; name: string; state: CommandState; detail?: string; error?: string; replayed?: true }
 	/** `settled`: a record, no buttons (M8c): a later card, a switch, a model change, a card-started thread, Dismiss, or history. */
 	/** `again` (L25): the files offered again; the row points to that offer's card instead of drawing a second one. */
 	| { kind: "proposal"; id: string; ui: string; summary: string; settled?: true; offer?: string; again?: string[] };

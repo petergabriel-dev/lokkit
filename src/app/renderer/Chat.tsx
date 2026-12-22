@@ -9,7 +9,7 @@ import type { AgentStatus, Attachment, ChatQuestion, ChatRow, Cli, CommandListRe
 import type { SkillHit } from "../main/skills.ts";
 import type { ModelLists, ProposalAction } from "../main/proposals.ts";
 import {
-	ACTION_LABELS, activeHit, atGroups, atMatches, baseName, droppedItems, inserted, MORE_MATCH, needsConfirming, NO_SLASH, NOTHING_MATCHES, OBJECT_WORDS, ran, sharedNote, slashGroups, SNIPPET_TOO_LONG, snippetGone, SOURCE_WORDS, stepHit,
+	ACTION_LABELS, activeHit, atGroups, atMatches, baseName, droppedItems, inserted, MORE_MATCH, needsConfirming, NO_SLASH, NOTHING_MATCHES, OBJECT_WORDS, commandEnded, sharedNote, slashGroups, SNIPPET_TOO_LONG, snippetGone, SOURCE_WORDS, stepHit,
 	type ComposerAction, type DraftAttachment, type DroppedItem, type GroupState, type MentionGroup, type MentionHit, type ObjectItem, type SnippetItem,
 } from "./attach.ts";
 import {
@@ -168,7 +168,9 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 		}
 	}, [shownOffers]);
 
-	// M11c: a command's end is said once ("Ran /<name>." or "/<name> failed."); the rows already ended when the transcript opened aren't.
+	// M11c: a command's end is said once; the rows already ended when the transcript opened, and those from its log, aren't.
+	// L6: in a region of its own, so "Session ended" can't replace a failure; keyed by the runs, so the same words are said again.
+	const [outcome, setOutcome] = useState<{ key: string; text: string }>();
 	const commandsSaid = useRef<Set<string> | undefined>(undefined);
 	useEffect(() => {
 		const ended = rows.filter((r): r is Extract<ChatRow, { kind: "command" }> => r.kind === "command" && r.state !== "running");
@@ -176,11 +178,11 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 			commandsSaid.current = new Set(ended.map((r) => r.id));
 			return;
 		}
-		for (const row of ended) {
-			if (commandsSaid.current.has(row.id)) continue;
-			commandsSaid.current.add(row.id);
-			setAnnouncement(row.state === "done" ? `Ran /${row.name}.` : row.state === "stopped" ? `/${row.name} stopped.` : `/${row.name} failed.`);
-		}
+		const said = commandsSaid.current;
+		const now = ended.filter((r) => !said.has(r.id));
+		for (const row of now) said.add(row.id);
+		const news = now.filter((r) => !r.replayed);
+		if (news.length) setOutcome({ key: news.map((r) => r.id).join(), text: news.map((r) => commandEnded(r.name, r.state as "done")).join(" ") });
 	}, [rows]);
 
 	// M9b: a work row's change, said once in Lokkit's words.
@@ -286,6 +288,9 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 			</div>
 			<div className="visually-hidden" role="status">
 				{announcement}
+			</div>
+			<div className="visually-hidden" role="status">
+				{outcome && <span key={outcome.key}>{outcome.text}</span>}
 			</div>
 		</>
 	);
@@ -1125,7 +1130,8 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 			const result = await commands.run(command.id, values);
 			if (!result.ok) return result.canceled ? undefined : result.error;
 			if (latest.current === before) apply(consumeToken(before, at), "other", at.end);
-			setSaid(ran(command.name));
+			// L7: how it went is said by the transcript, when it ends. The ask to confirm it is over.
+			setSaid("");
 			return undefined;
 		} catch {
 			return "Lokkit couldn't reach the agent. Nothing ran.";
