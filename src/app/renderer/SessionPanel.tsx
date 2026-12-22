@@ -37,9 +37,9 @@ export const START_HELP = "Starts on the project's default. Nothing is created u
  * and a help line. Nothing starts until Send; the window keeps the draft, so a refusal leaves it in the field
  * with the reason under it. `signIn` is today's sign-in panel, shown when the picked agent is signed out.
  */
-export function StartConversation({ choice, models, connected, missing, busy = false, error, draft, onDraft, onChoice, onSend, signIn, fieldRef, plansShown, onTogglePlans, attachments, mentions, skills, objects, actions, snippets, onSaveSnippet }: {
+export function StartConversation({ choice, models, connected, missing, busy = false, error, draft, onDraft, onEdited, onChoice, onSend, signIn, fieldRef, plansShown, onTogglePlans, attachments, mentions, skills, objects, actions, snippets, onSaveSnippet }: {
 	choice: AgentChoice; models: ProjectStateView["models"]; connected: readonly Cli[]; missing?: readonly Cli[]; busy?: boolean; error?: string;
-	draft: Draft; onDraft(next: Draft): void; onChoice(choice: AgentChoice): void; onSend(draft: Draft): void;
+	draft: Draft; onDraft(next: Draft): void; onEdited?(): void; onChoice(choice: AgentChoice): void; onSend(draft: Draft): void;
 	signIn?: ReactNode; fieldRef?: Ref<FieldHandle>;
 	/** M10b: the library's show/hide toggle. */
 	plansShown?: boolean; onTogglePlans?(): void;
@@ -60,7 +60,7 @@ export function StartConversation({ choice, models, connected, missing, busy = f
 			{onTogglePlans && <div className="start-conversation-bar"><PlansToggle shown={plansShown ?? false} onToggle={onTogglePlans} /></div>}
 			<h2 className="start-conversation-title" id="start-conversation-title">What are we working on?</h2>
 			<Composer agent="a new conversation" placeholder="Describe the work, or say “plan …”" status={busy ? "starting" : "idle"} busy={busy}
-				error={error} draft={draft} onDraft={onDraft} onSend={(next) => onSend(next)} onStop={() => {}} {...(fieldRef ? { fieldRef } : {})} {...(attachments ? { attachments } : {})} {...(mentions ? { mentions } : {})} {...(skills ? { skills } : {})} {...(objects ? { objects } : {})} {...(actions ? { actions } : {})} {...(snippets ? { snippets } : {})} {...(onSaveSnippet ? { onSaveSnippet } : {})}
+				error={error} draft={draft} onDraft={onDraft} {...(onEdited ? { onEdited } : {})} onSend={(next) => onSend(next)} onStop={() => {}} {...(fieldRef ? { fieldRef } : {})} {...(attachments ? { attachments } : {})} {...(mentions ? { mentions } : {})} {...(skills ? { skills } : {})} {...(objects ? { objects } : {})} {...(actions ? { actions } : {})} {...(snippets ? { snippets } : {})} {...(onSaveSnippet ? { onSaveSnippet } : {})}
 				picker={<AgentPicker {...choice} models={models} connected={connected} {...(missing ? { missing } : {})} disabled={busy} reason="The conversation is starting." onChange={onChoice} />} />
 			<p className="start-conversation-help">{START_HELP}</p>
 			{signIn}
@@ -326,6 +326,8 @@ interface Props extends PlanChangeActions {
 	questionErrors?: Readonly<Record<string, string>>;
 	/** Why the last message wasn't sent. */
 	sendError?: string;
+	/** L10: the draft or the agent changed: earlier refusals under the field go. */
+	onEdited?(key: string): void;
 	/** M11a/M11b: the draft with the paths attached. Answers whether the server took it. */
 	onSend(id: string, draft: Draft, paths: string[]): void | Promise<boolean>;
 	/** M11b: the session's agent's skills, and the picked ones the server said it can't use. */
@@ -394,7 +396,7 @@ export function headerName(name: string): string {
 }
 
 export function SessionPanel({
-	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
+	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
 	savedModels, connected, missing, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers,
 	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, onSaveSnippet, onField, drop, ...planActions
 }: Props) {
@@ -504,7 +506,7 @@ export function SessionPanel({
 							...(proposalErrors ? { errors: proposalErrors } : {}),
 							onAction: (cardId, action) => onProposal(session.key, cardId, action), onDismiss: (cardId) => onDismissProposal(session.key, cardId),
 						} : undefined} {...(session.mode === "home" && work ? { work } : {})} {...(session.mode === "home" && offers ? { offers } : {})} />
-					<Composer agent={label} status={chatStatus} error={sendError} fieldRef={field}
+					<Composer agent={label} status={chatStatus} error={sendError} {...(onEdited ? { onEdited: () => onEdited(session.key) } : {})} fieldRef={field}
 						ended={{ line: session.mode === "plan" ? "This planner has ended." : "This conversation has ended.", ...(resume && !build ? { resume } : {}) }}
 						{...(conversation ? {
 							placeholder: "Write to this conversation, or say “plan …”",

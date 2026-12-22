@@ -596,6 +596,14 @@ body {
 	box-shadow: inset 0 -2px 0 var(--ink);
 }
 
+/* L32: a control scrolled to for its focus stops short of the edge, so its ring (2 px, offset 2 px) shows whole. A text
+   field is scrolled to by its caret's line, so its padding counts too. */
+.worker-panel,
+.review-body,
+.review-actions {
+	scroll-padding: var(--space-4);
+}
+
 .worker-panel {
 	display: flex;
 	flex: 1;
@@ -1634,6 +1642,8 @@ body {
 /* A diff scrolls sideways on its own, so long lines never widen the column. */
 .review-diff {
 	max-height: 60vh;
+	/* L32: nearly as tall as a short window's panel: only the ring's own room, or it wouldn't fit. */
+	scroll-margin: calc(var(--space-1) - var(--space-4));
 	margin: var(--space-1) 0 0;
 	padding: var(--space-2) var(--space-3);
 	overflow: auto;
@@ -1989,12 +1999,11 @@ body {
 	margin: 0;
 }
 
-/* M10a: with a picker, it sits at the composer's lower left and Send at its lower right; when the
-   column is too narrow for both (below about 480 px), the picker wraps above Send. */
+/* M10a: with a picker, it sits at the composer's lower left and Send at its lower right, at every width (L9): pickers
+   that don't fit on one line wrap among themselves, beside Send. */
 .chat-composer-foot {
 	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
+	align-items: flex-end;
 	justify-content: space-between;
 	gap: var(--space-2);
 	margin-top: var(--space-2);
@@ -2002,8 +2011,10 @@ body {
 
 .chat-composer-picker {
 	display: flex;
+	flex: 1;
 	flex-wrap: wrap;
 	align-items: center;
+	min-width: 0;
 	gap: var(--space-2);
 }
 

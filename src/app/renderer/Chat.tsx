@@ -9,7 +9,7 @@ import type { AgentStatus, Attachment, ChatQuestion, ChatRow, Cli, CommandListRe
 import type { SkillHit } from "../main/skills.ts";
 import type { ModelLists, ProposalAction } from "../main/proposals.ts";
 import {
-	ACTION_LABELS, activeHit, atGroups, atMatches, baseName, droppedItems, inserted, MORE_MATCH, needsConfirming, NO_SLASH, NOTHING_MATCHES, OBJECT_WORDS, commandEnded, sharedNote, slashGroups, SNIPPET_TOO_LONG, snippetGone, SOURCE_WORDS, stepHit,
+	ACTION_LABELS, activeHit, atGroups, atMatches, baseName, droppedItems, inserted, isLinkDrop, MORE_MATCH, needsConfirming, NO_SLASH, NOTHING_MATCHES, OBJECT_WORDS, commandEnded, sharedNote, slashGroups, SNIPPET_TOO_LONG, snippetGone, SOURCE_WORDS, stepHit,
 	type ComposerAction, type DraftAttachment, type DroppedItem, type GroupState, type MentionGroup, type MentionHit, type ObjectItem, type SnippetItem,
 } from "./attach.ts";
 import {
@@ -530,7 +530,8 @@ export function AttachmentPills({ items, thumbs, onRemove, saving = 0, dragging 
 }
 
 /** M11a: a chat column's drop target. Only a drag that carries files is taken; it then never opens the file. */
-export function dropZone(onFiles: (items: DroppedItem[]) => void, onDragging: (over: boolean) => void) {
+export function dropZone(onFiles: (items: DroppedItem[]) => void, onDragging: (over: boolean) => void, onLink: () => void = () => {}) {
+	const link = (event: DragEvent<HTMLElement>) => isLinkDrop(event.dataTransfer?.types ?? []);
 	const files = (event: DragEvent<HTMLElement>) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
 	return {
 		onDragEnter: (event: DragEvent<HTMLElement>) => {
@@ -539,7 +540,8 @@ export function dropZone(onFiles: (items: DroppedItem[]) => void, onDragging: (o
 			onDragging(true);
 		},
 		onDragOver: (event: DragEvent<HTMLElement>) => {
-			if (!files(event)) return;
+			// L17: taken, so that the drop comes here and can say why it attaches nothing; the browser would put its text in the field.
+			if (!files(event)) return link(event) ? event.preventDefault() : undefined;
 			event.preventDefault();
 			event.dataTransfer.dropEffect = "copy";
 		},
@@ -547,10 +549,12 @@ export function dropZone(onFiles: (items: DroppedItem[]) => void, onDragging: (o
 			if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onDragging(false);
 		},
 		onDrop: (event: DragEvent<HTMLElement>) => {
-			if (!files(event)) return;
+			if (!files(event) && !link(event)) return;
 			event.preventDefault();
 			onDragging(false);
-			onFiles(droppedItems(event.dataTransfer));
+			const items = droppedItems(event.dataTransfer);
+			if (items.length === 0 && link(event)) onLink();
+			else onFiles(items);
 		},
 	};
 }
@@ -647,8 +651,9 @@ export function InlinePill({ part, unavailable = false, onPreview }: { part: Exc
 	const { snapshot } = part;
 	return (
 		<span className="inline-pill" contentEditable={false} data-pill="" title={snapshot.name}>
-			<span className="inline-pill-kind">{OBJECT_WORDS[snapshot.kind]}</span>{" · "}
-			<button type="button" className="inline-pill-open" onClick={(event) => onPreview?.(event.currentTarget)}>
+			{/* L8: the button says its kind itself, as it can be focused on its own; read with the field, the kind is said once. */}
+			<span className="inline-pill-kind" aria-hidden="true">{OBJECT_WORDS[snapshot.kind]}</span><span aria-hidden="true">{" · "}</span>
+			<button type="button" className="inline-pill-open" aria-label={`${OBJECT_WORDS[snapshot.kind]} ${snapshot.name}`} aria-description={snapshot.status} onClick={(event) => onPreview?.(event.currentTarget)}>
 				<span className="inline-pill-name">{snapshot.name}</span>{" · "}{snapshot.status}
 			</button>
 		</span>
@@ -737,6 +742,8 @@ export interface ComposerProps {
 	/** M10a/M11b: a kept draft. Given, the field shows it and the owner clears what it sent. */
 	draft?: Draft;
 	onDraft?(next: Draft): void;
+	/** L10: the draft or the agent changed, so the owner drops its earlier refusals (`error`, `attachments.error`). */
+	onEdited?(): void;
 	/** M10a: a start is pending: Send reads "Starting…". */
 	busy?: boolean;
 	/** M11a: the @ list's search. Without it, @ is plain text. */
@@ -801,7 +808,7 @@ export function editStep(way: "undo" | "redo"): void {
 	if (document.activeElement?.dispatchEvent(step)) document.execCommand(way);
 }
 
-export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, busy = false, attachments, mentions, skills, unavailable, objects, actions: given, snippets, commands, ended, onSaveSnippet }: ComposerProps) {
+export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, onEdited, busy = false, attachments, mentions, skills, unavailable, objects, actions: given, snippets, commands, ended, onSaveSnippet }: ComposerProps) {
 	const [own, setOwn] = useState<Draft>(EMPTY_DRAFT);
 	const draft = held ?? own;
 	const latest = useRef(draft);
@@ -926,8 +933,20 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	const offLine = offName?.type === "skill" ? `${offName.skill.name} isn't available to ${skills?.agent ?? agent}. Remove it or pick it again to send.` : undefined;
 	// Why an object's pick failed: it left the project. Cleared by the next edit.
 	const [pickError, setPickError] = useState<string>();
-	const { closed, working, canSend, problem } = composerState(status, draft, error ?? pickError ?? attachments?.error ?? offLine, attached.length, saving > 0, off.size);
+	const { closed, working, canSend, problem } = composerState(status, draft, offLine ?? error ?? pickError ?? attachments?.error, attached.length, saving > 0, off.size);
+	// L10: another agent, or other attachments: what was refused before says nothing about the message as it is now.
+	const who = skills?.agent ?? agent;
+	const attachedKey = attached.map((a) => a.path).join("\0");
+	const seen = useRef({ who, attachedKey });
+	useEffect(() => {
+		const before = seen.current;
+		seen.current = { who, attachedKey };
+		if (before.who === who && before.attachedKey === attachedKey) return;
+		setPickError(undefined);
+		if (before.who !== who) onEdited?.();
+	}, [who, attachedKey]);
 	const commit = (next: Draft, caret: number) => {
+		if (next !== latest.current) onEdited?.();
 		setDraft(next);
 		setPickError(undefined);
 		place.current = caret;
@@ -1191,6 +1210,8 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	const send = () => {
 		if (!canSend || pending || flying.current) return;
 		const sent = latest.current;
+		// Read now: the event that says the caret moved can come after the Enter that sends.
+		sentAt.current = (field.current && readSelection(field.current)?.end) ?? lastCaret.current;
 		const result = onSend(sent, attached.map((a) => a.path));
 		if (held !== undefined) return;
 		const clear = () => {
@@ -1202,6 +1223,19 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 		setPending(true);
 		result.then((ok) => ok && clear(), () => {}).finally(() => setPending(false));
 	};
+	// L12: a send that turned the field or Send off (a start, the skill question) dropped their focus: once they're back, so
+	// is the caret, where it was. Focus the user moved meanwhile stays.
+	const sentAt = useRef<number | null>(null);
+	useEffect(() => {
+		const at = sentAt.current;
+		const element = field.current;
+		if (closed || pending || at === null || !element) return;
+		sentAt.current = null;
+		const focused = element.ownerDocument.activeElement;
+		if (focused && focused !== element.ownerDocument.body) return;
+		element.focus();
+		placeCaret(element, Math.min(at, draftLength(latest.current)));
+	}, [closed, pending]);
 	// Focus goes to the next pill's Remove, or to the field when there is none.
 	const remove = (index: number) => {
 		const next = root.current?.querySelectorAll<HTMLButtonElement>(".attachment-remove")[index + 1];

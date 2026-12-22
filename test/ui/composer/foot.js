@@ -1,0 +1,129 @@
+// §28 L8, L9, L10, L12, L17, L32: what the Composer says, where Send sits, and focus, in the whole window on fixtures. Run by run.sh; returns one PASS or FAIL line per check.
+async page => {
+  const HEADER = "123e4567-e89b-42d3-a456-426614174000";
+  const out = [];
+  const check = (name, got, want) => out.push(`${JSON.stringify(got) === JSON.stringify(want) ? "PASS" : "FAIL"} ${name}: ${JSON.stringify(got)}${JSON.stringify(got) === JSON.stringify(want) ? "" : ` want ${JSON.stringify(want)}`}`);
+  const wait = (ms = 100) => page.waitForTimeout(ms);
+  const shown = page.locator(".centre main:not([hidden]) .chat-composer, .start-conversation .chat-composer");
+  const field = shown.getByRole("textbox");
+  const line = async () => (await shown.locator(".chat-composer-line.error").allTextContents()).join("|");
+  const caret = () => page.evaluate(() => { const s = getSelection(); return `${document.activeElement?.getAttribute("role")} ${s.anchorNode?.textContent} ${s.anchorOffset}`; });
+  const drop = (types) => shown.evaluate((el, types) => {
+    const data = new DataTransfer();
+    for (const type of types) data.setData(type, "https://example.com/");
+    const event = (type) => new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true });
+    el.dispatchEvent(event("dragover"));
+    el.dispatchEvent(event("drop"));
+  }, types);
+  const skills = { ok: true, skills: [{ id: `sk-${"a".repeat(24)}`, name: "check-it", description: "Checks.", source: "project", location: ".claude/skills/check-it" }] };
+  await page.evaluate((skills) => { window.lk.skills = (list) => { window.lk.answers.listSkills = () => { window.lk.skills(list); return list; }; }; window.lk.skills(skills); }, skills);
+
+  // L12, L10: the bare composer. A canceled skill question, then an edit; an agent switch.
+  await page.getByRole("button", { name: "+ New conversation" }).click();
+  await wait();
+  await field.click();
+  await page.keyboard.type("Fix it now");
+  for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowLeft");
+  const refuse = () => page.evaluate(() => { window.lk.answers.startSession = { ok: false, error: "Canceled. Nothing was sent.", canceled: true }; });
+  await refuse();
+  await page.keyboard.press("Enter"); await wait(150);
+  check("Cancel: the reason, the draft, the caret where it was", [await line(), await caret()], ["Canceled. Nothing was sent.", "textbox Fix it now 6"]);
+  await page.keyboard.type("!");
+  await wait();
+  check("typing goes there, and the refusal goes", [await line(), await field.textContent()], ["", "Fix it! now"]);
+  await refuse();
+  await shown.getByRole("button", { name: "Send" }).click(); await wait(150);
+  check("sent with the button: focus in the field", [await line(), await caret()], ["Canceled. Nothing was sent.", "textbox Fix it! now 7"]);
+  await shown.locator("select").first().selectOption({ label: "Codex" }); await wait();
+  check("another agent: the refusal goes", await line(), "");
+  // L10, SK8: a skill the picked agent lacks says so, over an earlier refusal.
+  await shown.locator("select").first().selectOption({ label: "Claude Code" }); await wait();
+  await field.click(); await page.keyboard.press("End"); await page.keyboard.type(" /check"); await wait(150); await page.keyboard.press("Enter"); await wait();
+  await page.evaluate(() => { window.lk.answers.startParts = { ok: false, error: "Canceled. Nothing was sent.", canceled: true }; });
+  await page.keyboard.press("Enter"); await wait(150);
+  check("refused with a skill", [await line(), (await caret()).split(" ")[0]], ["Canceled. Nothing was sent.", "textbox"]);
+  await page.evaluate(() => window.lk.skills({ ok: true, skills: [] }));
+  await shown.locator("select").first().selectOption({ label: "Codex" }); await wait(200);
+  check("the reason Send is off", [await line(), await shown.getByRole("button", { name: "Send" }).isDisabled()], ["check-it isn't available to Codex. Remove it or pick it again to send.", true]);
+
+  // L17: a link.
+  await page.keyboard.press("Escape");
+  await field.click(); await page.keyboard.press("Meta+a"); await page.keyboard.press("Backspace"); await page.keyboard.type("Draft"); await wait();
+  await drop(["text/uri-list", "text/plain"]); await wait();
+  const LINK = "Lokkit can't attach a link. Paste it into the message instead.";
+  check("a link in the bare composer", [await line(), await field.textContent(), await shown.locator(".attachment-pill").count()], [LINK, "Draft", 0]);
+  await page.keyboard.type("s"); await wait();
+  check("an edit takes it away", await line(), "");
+
+  // A conversation with Claude Code's three pickers.
+  await page.locator(".thread-item, .threads button").filter({ hasText: "Fix the header" }).first().click(); await wait();
+  await page.getByRole("button", { name: "Resume", exact: true }).click(); await wait(250);
+  await page.evaluate((h) => window.lk.emit(h, { type: "models", models: [{ id: "opus", label: "Opus with a longer name", efforts: ["low", "high"] }], model: "opus", effort: "high" }), HEADER); await wait();
+  await drop(["text/uri-list"]); await wait();
+  check("a link in a conversation", await line(), LINK);
+  await field.click(); await page.keyboard.type("Hi"); await wait();
+  await page.evaluate(() => { window.lk.answers.send = false; });
+  await page.keyboard.press("Enter"); await wait(150);
+  check("refused", await line(), "Lokkit couldn't send that message: the session isn't running.");
+  await page.keyboard.type("!"); await wait();
+  check("an edit takes it away there too", await line(), "");
+  // L9: at every size, the three pickers and Send at the lower right.
+  const foot = () => shown.evaluate((el) => {
+    const box = el.getBoundingClientRect(), send = [...el.querySelectorAll("button")].find((b) => /Send/.test(b.textContent)).getBoundingClientRect();
+    const last = [...el.querySelectorAll(".chat-composer-picker select")].map((s) => s.getBoundingClientRect());
+    const pad = parseFloat(getComputedStyle(el).paddingRight) + 1;
+    return [last.length, Math.round(box.right - pad - send.right), send.bottom >= Math.max(...last.map((r) => r.bottom)) - 1, last.every((r) => r.right <= send.left), el.scrollWidth <= el.clientWidth];
+  });
+  for (const [width, height] of [[900, 600], [1200, 800], [1280, 800]]) {
+    await page.setViewportSize({ width, height }); await wait();
+    check(`Send at the lower right, ${width}`, await foot(), [3, 0, true, true, true]);
+  }
+  await page.evaluate((h) => window.lk.emit(h, { type: "status", status: "working" }), HEADER); await wait();
+  check("beside Stop", await foot(), [3, 0, true, true, true]);
+  await page.evaluate((h) => window.lk.emit(h, { type: "status", status: "idle" }), HEADER); await wait();
+  for (const width of [375, 768]) {
+    await shown.evaluate((el, w) => { el.style.width = `${w}px`; el.style.boxSizing = "border-box"; }, width); await wait();
+    check(`Send at the lower right, component ${width}`, await foot(), [3, 0, true, true, true]);
+  }
+  await shown.evaluate((el) => { el.style.width = ""; el.style.boxSizing = ""; });
+
+  // L8: an object's pill, focused on its own.
+  await page.evaluate(() => { window.lk.answers.snapshotObject = window.lk.answers.snapshot = (kind, id) => ({ ok: true, snapshot: { kind: "thread", id: "123e4567-e89b-42d3-a456-426614174001", at: "2026-12-22T12:00:00.000Z", name: "Fix the login", status: "ended", summary: "x" } }); });
+  await field.click(); await page.keyboard.type(" @login"); await wait(200); await page.keyboard.press("Enter"); await wait(150);
+  const pill = shown.locator(".inline-pill-open");
+  check("a pill's button: its kind and name, once", [await pill.count(), await page.getByRole("button", { name: "conversation Fix the login", exact: true }).count()], [1, 1]);
+
+  // L32: every control of the Review tab, reached from above and from below, at many heights: its whole ring shows.
+  await page.evaluate((h) => {
+    window.lk.state.builds = [{ id: "b-0123456789ab", plan: "p-0123456789ab", thread: "th", cli: "claude", status: "active", baseBranch: "main", branch: "lokkit/b", done: 1, total: 1, ticks: [], ready: true, live: false, conversation: h }];
+    window.lk.state.plans = [{ id: "p-0123456789ab", thread: "th", title: "Ship it", status: "active", sha256: "x", bytes: 1, taskCount: 1, createdAt: "2026-12-22T09:00:00.000Z" }];
+    window.lk.answers.reviewBuild = { ok: true, review: { head: "a".repeat(40), title: "Ship it", baseBranch: "main", branch: "lokkit/b", baseMoved: false, commits: Array.from({ length: 4 }, (_, i) => ({ sha: String(i).repeat(40), title: `Task ${i}`, kind: "task", truncated: false, files: [{ status: "M", path: "a.ts" }], diff: "+x\n".repeat(30) })), uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] }, merge: { refused: "Merge refused.", files: Array.from({ length: 12 }, (_, i) => `file-${i}.ts`), uncommitted: true } } };
+    window.lk.push();
+  }, HEADER);
+  await page.setViewportSize({ width: 900, height: 600 });
+  await wait();
+  await page.getByRole("group", { name: /^Build: Ship it/ }).getByRole("button", { name: "Open review" }).click();
+  await wait(250);
+  const names = new Set(), cut = [];
+  for (let height = 430; height <= 800; height += 18) {
+    await page.setViewportSize({ width: height > 700 ? 1280 : 900, height }); await wait(20);
+    const got = await page.evaluate(() => {
+      const modal = document.querySelector("dialog[open]"), seen = [];
+      const boxes = [...modal.querySelectorAll("*")].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY));
+      for (const el of modal.querySelectorAll("button, textarea, [tabindex='0']")) for (const from of [0, 1e6]) {
+        document.activeElement.blur();
+        for (const box of boxes) box.scrollTop = from;
+        el.focus();
+        if (document.activeElement !== el) continue;
+        const r = el.getBoundingClientRect();
+        // 2 px of ring and 2 px of offset, less half a pixel for rounding; one taller than its pane can't show it all.
+        const bad = boxes.filter((box) => box !== el && box.contains(el)).map((box) => box.getBoundingClientRect()).some((b) => r.height + 8 <= b.height && (r.top - 3.5 < b.top || r.bottom + 3.5 > b.bottom));
+        seen.push([el.getAttribute("aria-label") ?? (el.textContent.trim() || el.tagName), bad]);
+      }
+      return seen;
+    });
+    for (const [name, bad] of got) { names.add(name); if (bad) cut.push(`${name} at ${height}`); }
+  }
+  check("no focus ring cut off in Review", [cut, names.has("Refresh"), names.has("Diff of Task 0")], [[], true, true]);
+  return out.join("\n");
+}

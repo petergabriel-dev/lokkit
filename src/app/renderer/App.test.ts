@@ -601,7 +601,9 @@ test("M10a T12: StartConversation: its title, field, picker on the project's def
 	assert.match(refused, /<button type="button" class="button button-small button-primary">Send<\/button>/);
 	for (const selector of [".start-conversation", ".start-conversation-title", ".start-conversation-help", ".chat-composer-foot", ".chat-composer-picker"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
 	assert.match(rule(".start-conversation"), /max-width: 88ch;/);
-	assert.match(rule(".chat-composer-foot"), /flex-wrap: wrap;[\s\S]*justify-content: space-between;/);
+	assert.match(rule(".chat-composer-foot"), /align-items: flex-end;[\s\S]*justify-content: space-between;/, "L9: Send stays at the lower right");
+	assert.doesNotMatch(rule(".chat-composer-foot"), /flex-wrap/);
+	assert.match(rule(".chat-composer-picker"), /flex: 1;[\s\S]*flex-wrap: wrap;[\s\S]*min-width: 0;/);
 	// The live composer keeps its own placeholder and its Send.
 	const { Composer } = await import("./Chat.tsx");
 	assert.match(render(Composer, { agent: "Codex", status: "idle", onSend: noop, onStop: noop }), /placeholder="Message Codex…"[\s\S]*>Send<\/button><\/div><\/div><\/div>$/);

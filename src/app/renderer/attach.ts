@@ -115,6 +115,10 @@ export function droppedItems(data: DataTransfer | null): DroppedItem[] {
 	return items;
 }
 
+/** L17: a drop that carries a web link, known while it's still over the page, when only its types can be read. */
+export const LINK_DROPPED = "Lokkit can't attach a link. Paste it into the message instead.";
+export const isLinkDrop = (types: Iterable<string>): boolean => Array.from(types).includes("text/uri-list");
+
 /** The text a message sends: white space alone with attachments is no text, which the server takes only then. */
 export function messageText(text: string, attached: number): string {
 	return attached > 0 && text.trim() === "" ? "" : text;

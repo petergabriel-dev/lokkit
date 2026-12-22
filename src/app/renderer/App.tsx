@@ -3,7 +3,7 @@ import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand
 import type { OfferProps } from "./Offer.tsx";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, savedChat, settleProposals, withHistory, type ChatState } from "./chat.ts";
-import { addAttachments, attachedLine, collectFiles, draftOf, IMAGE_TYPES, messageText, type ComposerAction, type DraftAttachment, type DroppedItem, type ObjectItem } from "./attach.ts";
+import { addAttachments, attachedLine, collectFiles, draftOf, IMAGE_TYPES, LINK_DROPPED, messageText, type ComposerAction, type DraftAttachment, type DroppedItem, type ObjectItem } from "./attach.ts";
 import { dropZone, editStep, type ComposerAttachments, type ComposerMentions, type ComposerCommands, type ComposerObjects, type ComposerSkills, type ComposerSnippets, type FieldHandle } from "./Chat.tsx";
 import { draftHasContent, draftMessage, EMPTY_DRAFT, withoutSent, type Draft } from "./draft.ts";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
@@ -246,8 +246,20 @@ export function App() {
 		if (next) setSessions((list) => list.map((s) => (s.id === id && (isRunning(s.status) || s.status === "starting") ? { ...s, status: next } : s)));
 	}
 
+	/** L10: what refused the last Send of Composer `key`, gone once the message or its agent isn't what it was. */
+	function clearRefusal(key: string) {
+		if (key === START_KEY) return setStart((now) => (now.error === undefined ? now : (({ error: _old, ...rest }) => rest)(now)));
+		const id = current.current.sessions.find((s) => s.key === key)?.id;
+		if (id) setSendErrors((all) => (id in all ? (({ [id]: _old, ...rest }) => rest)(all) : all));
+	}
+	const edited = (key: string) => {
+		clearRefusal(key);
+		setAttachErrors((all) => (key in all ? (({ [key]: _old, ...rest }) => rest)(all) : all));
+	};
+
 	/** M11a: a Composer's new list, said in the status region; `error` is why some were left out. */
 	function putAttached(key: string, next: DraftAttachment[], error?: string) {
+		clearRefusal(key);
 		attachedNow.current = { ...attachedNow.current, [key]: next };
 		setAttached(attachedNow.current);
 		setAttachErrors(({ [key]: _old, ...rest }) => (error ? { ...rest, [key]: error } : rest));
@@ -291,7 +303,11 @@ export function App() {
 	});
 	/** M11a: the @ list's search: a session's own folder, else the open project. */
 	const mentionsFor = (id?: string): ComposerMentions => ({ search: (query) => window.lokkit.searchFiles(query, id) });
-	const dropFor = (key: string) => dropZone((items) => void attachFiles(key, items), (over) => setDragging((now) => (over ? key : now === key ? null : now)));
+	const dropFor = (key: string) => dropZone((items) => void attachFiles(key, items), (over) => setDragging((now) => (over ? key : now === key ? null : now)),
+		() => {
+			clearRefusal(key);
+			setAttachErrors((all) => ({ ...all, [key]: LINK_DROPPED }));
+		});
 
 	/** The session of the worker the WorkerModal shows, if it has one in this window. */
 	function openWorkerSession(): SessionView | undefined {
@@ -560,6 +576,8 @@ export function App() {
 				: result.running ? { status: runningStatus(id), switchingTo: undefined, notice: result.error, noticeAt: Date.now() }
 				: { status: "exited", switchingTo: undefined, exitCode: undefined, error: result.error });
 			if (result.ok) settleCards(id);
+			// L10: the skills the last agent didn't have; the new one's own list says which it lacks.
+			if (result.ok) setUnavailable((all) => (id in all ? (({ [id]: _old, ...rest }) => rest)(all) : all));
 			return result;
 		} finally {
 			switching.current.delete(key);
@@ -1340,7 +1358,7 @@ export function App() {
 				{...(row && session.mode === "home" ? { name: conversationName(row), ...(row.checkout ? { checkout: row.checkout } : {}) } : {})}
 				onSwitch={(key, target) => void switchSession(key, target)}
 				rows={chat?.rows ?? []} hidden={chat?.hidden} questionErrors={session.id ? questionErrors[session.id] : undefined}
-				sendError={session.id ? sendErrors[session.id] : undefined}
+				sendError={session.id ? sendErrors[session.id] : undefined} onEdited={edited}
 				onSend={async (id, draft, paths) => {
 					// M11b: the pills stay until the server has read them and taken the message.
 					const ok = await sendMessage(id, draft, paths);
@@ -1470,7 +1488,7 @@ export function App() {
 				{/* M10a: with nothing selected, the bare composer: the first message starts a conversation. */}
 				{!activeRow && (
 					<StartConversation choice={choice} models={state.models} connected={connected} missing={missing} busy={start.busy} error={start.error}
-						draft={draft} onDraft={setDraft} onChoice={setPick} onSend={(sent) => void startConversation(sent)} fieldRef={startField}
+						draft={draft} onDraft={setDraft} onEdited={() => edited(START_KEY)} onChoice={setPick} onSend={(sent) => void startConversation(sent)} fieldRef={startField}
 						attachments={attachmentsFor(START_KEY)} mentions={mentionsFor()} skills={skillsFor({ cli: choice.cli }, choice.cli)}
 						objects={objects} actions={actionsFor(START_KEY, false)} snippets={snippets} onSaveSnippet={(text) => saveAsSnippet(START_KEY, text)}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}

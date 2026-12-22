@@ -953,8 +953,8 @@ test("M11b T6: an inline pill is one unit, its kind first in words; a skill is t
 	assert.match(render(InlinePill, { part: { type: "skill", skill: { ...SKILL, source: "lokkit" } } }), /<span class="inline-pill-kind">Lokkit<\/span><\/span>$/);
 	assert.match(render(InlinePill, { part: { type: "skill", skill: SKILL }, unavailable: true }), / · <span class="inline-pill-off">unavailable<\/span><\/span>$/);
 	const object = render(InlinePill, { part: { type: "object", snapshot: SNAP } });
-	assert.equal(object, '<span class="inline-pill" contentEditable="false" data-pill="" title="Fix &lt;b&gt;login&lt;/b&gt;"><span class="inline-pill-kind">conversation</span> · <button type="button" class="inline-pill-open"><span class="inline-pill-name">Fix &lt;b&gt;login&lt;/b&gt;</span> · conversation · running</button></span>');
-	assert.match(render(InlinePill, { part: { type: "object", snapshot: { ...SNAP, kind: "build" as const } } }), /inline-pill-kind">Build</);
+	assert.equal(object, '<span class="inline-pill" contentEditable="false" data-pill="" title="Fix &lt;b&gt;login&lt;/b&gt;"><span class="inline-pill-kind" aria-hidden="true">conversation</span><span aria-hidden="true"> · </span><button type="button" class="inline-pill-open" aria-label="conversation Fix &lt;b&gt;login&lt;/b&gt;" aria-description="conversation · running"><span class="inline-pill-name">Fix &lt;b&gt;login&lt;/b&gt;</span> · conversation · running</button></span>');
+	assert.match(render(InlinePill, { part: { type: "object", snapshot: { ...SNAP, kind: "build" as const } } }), /inline-pill-kind" aria-hidden="true">Build<.*aria-label="Build Fix /);
 });
 
 test("M11b T6: the preview shows the exact snapshot as plain text, with its time, the data note, Shortened to fit. and Close", () => {
@@ -986,8 +986,27 @@ test("M11b T6: the Composer draws its draft in order, flags an unavailable skill
 	assert.match(off, /<span class="inline-pill-off">unavailable<\/span>/);
 	assert.match(off, /disabled="" title="review isn&#x27;t available to Codex\. Remove it or pick it again to send\.">Send<\/button>/);
 	assert.match(off, /role="alert">review isn&#x27;t available to Codex\. Remove it or pick it again to send\.<\/p>/);
-	// The server's own refusal wins the error line.
-	assert.match(render(Composer, { ...base, draft, unavailable: [SKILL.id], error: "Canceled. Nothing was sent." }), /role="alert">Canceled\. Nothing was sent\.<\/p>/);
+	// L10: what blocks Send now comes before an earlier refusal, which shows when nothing does.
+	assert.match(render(Composer, { ...base, draft, unavailable: [SKILL.id], error: "Canceled. Nothing was sent." }), /role="alert">review isn&#x27;t available to Claude Code\. Remove/);
+	assert.match(render(Composer, { ...base, draft, error: "Canceled. Nothing was sent." }), /role="alert">Canceled\. Nothing was sent\.<\/p>/);
+});
+
+test("L17: a dropped link says why it attaches nothing; a file, or a file that comes with its link, attaches; dropped text is the field's", async () => {
+	const { dropZone } = await import("./Chat.tsx");
+	const log: string[] = [];
+	const zone = dropZone((items) => log.push(`files ${items.length}`), () => {}, () => log.push("link"));
+	const drop = (types: string[], files = 0) => {
+		let taken = 0;
+		const event = { dataTransfer: { types, dropEffect: "none", items: Array.from({ length: files }, () => ({ kind: "file", getAsFile: () => ({}) })) }, preventDefault: () => taken++ } as never;
+		zone.onDragOver(event);
+		zone.onDrop(event);
+		return taken;
+	};
+	assert.equal(drop(["text/uri-list", "text/plain"]), 2, "taken over the column too, or the drop never comes");
+	assert.equal(drop(["Files", "text/uri-list"], 1), 2);
+	assert.equal(drop(["Files", "text/uri-list"]), 2, "types that promise a file with none in it");
+	assert.equal(drop(["text/plain"]), 0);
+	assert.deepEqual(log, ["link", "files 1", "link"]);
 });
 
 test("M11b T6: the field's guards in source: every browser edit is cancelled into the draft, paste reads text/plain only, IME composes untouched", () => {
