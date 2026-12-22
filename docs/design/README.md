@@ -76,11 +76,11 @@ The centre column's chat view, from M7 (2026-12-14), kept in Clear Glass. It rep
   - Lokkit's own notices are `--ink-muted` lines; an error notice is `--danger` with `role="alert"`.
 - **Tool calls:** one compact line each, at least `--size-control` high, in SF Mono 12/16 `--ink-muted` on `--code-ground` with `--radius-sm`: the tool's name, a one-line summary that ends in an ellipsis, then its state in words ("running", "ok" or "failed"). The line is a button that expands to the output or diff, shown as a `pre` on `--code-ground` that scrolls sideways.
 - **Cards:** an agent's question, a proposal, a commit offer and a worker row are inset panes in the transcript ([Chat](components/Chat.md)), with native radios or checkboxes in questions.
-- **Composer:** a strong glass pane docked at the bottom of the centre column, `--radius-xl`; the field grows to `--size-composer-max`, then scrolls. Enter sends; Shift+Enter adds a line. The agent picker sits at its lower left and Send, the primary button, at its lower right.
+- **Composer:** a strong glass pane docked at the bottom of the centre column, `--radius-xl`; the field grows to `--size-composer-max`, then scrolls. Enter sends; Shift+Enter adds a line. The agent picker sits at its lower left and Send, the primary button, at its lower right at every width.
 - **Attachments (M11a):** a file, folder or image dropped on the chat column, pasted, or picked with Attach… becomes an inset pill in a row above the field; Attach… sits left of the picker. Typing `@` opens the list of project files as a float pane above the composer, and a pick stays in the sentence as text.
 - **Commands and snippets (M11c):** `/` also lists the user's snippets and the live agent's own commands, each group in words. A snippet pick is plain text in place of the token; a command runs once, natively, and shows as a tool-like row; a shared name is never picked by Enter alone.
 - **Skills, objects and actions (M11b):** the field holds text and inline pills in order. `/` lists the active agent's skills and Lokkit's actions; `@` also lists plans, conversations and Builds, grouped. A skill or object pick is an inset pill in the sentence; an object pill opens its snapshot; an action runs and leaves no pill.
-- **Motion:** none. The transcript follows new rows only while it's already at the bottom.
+- **Motion:** none. The transcript follows new rows until the user scrolls up, and again from the bottom or after they send; a change of its size never stops it.
 - **Components:** [Chat](components/Chat.md) (Transcript, Composer, QuestionCard, WorkRow, CommitOfferCard, and since M11a AttachmentPills and MentionList), mounted in [SessionPanel](components/SessionPanel.md#m7-chat-view).
 
 ## Token rules

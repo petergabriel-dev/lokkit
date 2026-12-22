@@ -35,11 +35,11 @@ The conversation: the user's messages, the agent's text, tool calls, questions a
   - Prose is capped at 88ch, left-aligned.
   - A tool row is one `--size-row` line: the name, the summary with an ellipsis, then "running", "ok" or "failed" in words. Its expanded detail is a `pre` on `--color-code-bg` that scrolls sideways. *Superseded by M10d (Clear Glass), below.*
   - The same at every viewport; at a 320 px centre only the summary shortens.
-  - The view follows new rows only while it's already at the bottom.
+  - The view follows new rows only while it's already at the bottom. *Superseded by the §28 fixes, below.*
 - **Motion:** none; no token. Nothing to reduce under `prefers-reduced-motion`.
 - **Accessibility:**
   - A scroll region with `tabIndex=0` and `aria-label="Conversation"`.
-  - A separate visually hidden `role="status"` announces "Agent replied", "Agent needs an answer" and "Session ended" once each, never the streamed text. A turn the user stopped (its last row Lokkit's "Stopped." notice) announces "Agent stopped" in place of "Agent replied" (row 77, 2026-12-17).
+  - A separate visually hidden `role="status"` announces "Agent replied", "Agent needs an answer" and "Session ended" once each, never the streamed text. A turn the user stopped (its last row Lokkit's "Stopped." notice) announces "Agent stopped" in place of "Agent replied" (row 77, 2026-12-17). *Superseded by the §28 fixes, below.*
   - Each tool row is a native `button` with `aria-expanded`.
 - **Agent text** (invariant 10): Markdown rendered to React elements (`react-markdown` with `remark-gfm`), links and images as plain text, no raw HTML. The user's text is plain, with `white-space: pre-wrap`.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
@@ -60,7 +60,7 @@ The message field docked under the Transcript.
   - **Default:** the placeholder "Message <agent>…".
   - **Hover and active:** as `.button`.
   - **Focus-visible:** the ring on the textarea and on each button.
-  - **Disabled:** `starting`, `ended` and `error` disable the textarea and Send; `ended` adds the line "This thread has ended. Resume it to continue."
+  - **Disabled:** `starting`, `ended` and `error` disable the textarea and Send; `ended` adds the line "This thread has ended. Resume it to continue." *Superseded by the §28 fixes, below.*
   - **Loading:** `working` shows Stop; the textarea stays usable.
   - **Empty:** Send is disabled while the text is blank.
   - **Error:** the `error` text under the field with `role="alert"`. A message over 64 KiB reads "This message is too long."
@@ -92,7 +92,7 @@ An agent's question, answered in the chat. `Transcript` renders it for a `questi
   - **Focus-visible:** the ring on each input and on the button.
   - **Active:** as `.button`.
   - **Disabled:** once answered, the inputs are disabled and the chosen labels show as text. Submit is disabled until every question has an answer.
-  - **Withdrawn** (row 77, 2026-12-17): the user stopped the turn before answering. The inputs are disabled, Submit is gone, and one line under the questions reads "Not answered: stopped" in the answered line's style.
+  - **Withdrawn** (row 77, 2026-12-17): the user stopped the turn before answering. The inputs are disabled, Submit is gone, and one line under the questions reads "Not answered: stopped" in the answered line's style. The §28 fixes, below, add "Answered in chat".
   - **Loading:** after Submit, "Sending…" with `aria-busy`.
   - **Empty:** not applicable; a question always has options.
   - **Error:** a refusal under the card with `role="alert"`.
@@ -245,7 +245,7 @@ Plain notices: “Busy: <name> is editing. This conversation makes the change wh
 - **Variants:** bare (no conversation yet); a live conversation's composer uses the same `Composer` with its picker
 - **States:** default (field empty, Send disabled); hover and active as today's buttons and selects; focus-visible 2 px `--color-focus`; disabled (picker and field while starting); loading ("Starting…" on Send, `aria-busy`); empty (no signed-in agent: the picker lists both, each "(not signed in)", and Send still works and leads to sign-in); error (the refusal under the composer, `role="alert"`, the draft kept) *Superseded by M10d (Clear Glass), below.*
 - **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-danger-text`, `--font-ui`, `--text-sm`, `--space-1` to `--space-4`, `--radius-1`, `--size-row`, `--size-composer-max` *Superseded by M10d (Clear Glass), below.*
-- **Layout per breakpoint:** one column, centred in the centre column, as wide as the column up to the transcript's own maximum; title above, the composer with the picker at its lower left and Send at its lower right, the help line below. The same at 900×600, 1200×800, 1280×800 and 1680×1050; below a 480 px centre column the picker wraps above Send
+- **Layout per breakpoint:** one column, centred in the centre column, as wide as the column up to the transcript's own maximum; title above, the composer with the picker at its lower left and Send at its lower right, the help line below. The same at 900×600, 1200×800, 1280×800 and 1680×1050; below a 480 px centre column the picker wraps, and Send stays at the lower right (§28 fixes, below)
 - **Motion:** none; nothing to reduce
 - **Accessibility:** `section` with `aria-labelledby` its `h2`; the field's label is "Message to a new conversation"; Agent, Model and Effort selects each have an accessible name; Enter sends, Shift+Enter adds a line; ⌘T and "+ New conversation" move focus to the field; the start and its refusal are announced in the window's status region; targets at least 24 × 24 px
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
@@ -457,7 +457,7 @@ Skills, Lokkit objects (plans, conversations, Builds) and Lokkit's own actions, 
 - **An object pill is a snapshot:** its name and status are one button that opens the preview. What the agent gets is the snapshot shown there, as of its time; picking the object again replaces it with a fresh one.
 - **Unavailable is said in words and in `--danger`:** a skill the active agent can't use (after an agent switch, or its file is gone) reads "skill · <name> · unavailable", with the last word in `--danger`, and Send stays off until it is removed or picked again.
 - **Lists are grouped, never coloured:** the `@` and `/` lists are M11a's float pane with named groups. A group's heading is `--type-caption` in `--ink-muted`, not an option.
-- **Plain text in, plain text out:** copying a draft copies plain text (a skill as `/<name>`, an object as `@<kind> <name>`); pasting never makes a pill, and no HTML is read from the clipboard or a drop.
+- **Plain text in, plain text out:** copying a draft copies plain text (a skill as `/<name>`, an object as `@plan <name>`, `@conversation <name>` or `@build <name>`); pasting never makes a pill, and no HTML is read from the clipboard or a drop.
 - **Motion:** none, including under `prefers-reduced-motion`.
 
 **Copy:**
@@ -554,7 +554,7 @@ The active agent's own commands and the user's snippets, picked from `/` in the 
 - Per group, under its heading, not an option: "Loading…"; "Couldn't list snippets."; "Couldn't list <agent>'s commands."; "Commands run when <agent> is idle." While a group is loading and there is nothing to pick, Enter does nothing; once every group has answered, Enter sends text that matches nothing, as before.
 - "No snippets, commands, skills or actions match."; "More match. Keep typing." as M11b.
 - Shared name, announced and shown as the list's last line: "<n> items are named <name>. Choose one with ↑ or ↓."
-- Announced: "<n> matches" (one: "1 match"), as M11b; "Inserted <name>."; "Ran /<name>."; "/<name> needs your confirmation."
+- Announced: "<n> matches" (one: "1 match"), as M11b; "Inserted <name>."; "/<name> needs your confirmation." Picking a command announces no outcome: only its end does ([§28 fixes](#28-fixes-2026-12-22)).
 - Errors, in the Composer's error line: the server's words, then "Nothing ran." where nothing did; "<name> was deleted or changed. Open the list again." when a snippet can't be read at pick; "That snippet would make this message longer than 64 KB."
 - Command prompt: the title "Run /<name>"; the fields' labels and help from the inventory, in Lokkit's words; "Run" and "Cancel"; "Running…".
 - Command row: "/<name>" then " · " and "running…", "done", "stopped" or "failed"; "Show output" / "Hide output".
@@ -622,5 +622,59 @@ What a command did shows in the transcript as Lokkit's row, not as the user's me
 - **Tokens:** the tool line's (M10d): `--code-ground`, `--glass-fill`, `--ink`, `--ink-muted`, `--danger`, `--focus`, `--font-mono`, `--type-code`, `--radius-sm`, `--size-control`.
 - **Layout per breakpoint:** as a tool line; the same at every viewport.
 - **Motion:** none.
-- **Accessibility:** a row with output is a `button` with `aria-expanded` ("Show output"/"Hide output" as its accessible description); the run's end is announced once ("Ran /<name>." or "/<name> failed."). Output is plain text in a `pre`, never Markdown or HTML (invariant 10).
+- **Accessibility:** a row with output is a `button` with `aria-expanded` ("Show output"/"Hide output" as its accessible description); the run's end is announced once, in its own status region ("Ran /<name>.", "/<name> failed." or "/<name> stopped."). Output is plain text in a `pre`, never Markdown or HTML (invariant 10).
 - **Verification viewports:** as the list's.
+
+## §28 fixes (2026-12-22)
+
+Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names its finding in the [live-session checklist](../../checklists/live-sessions.md), section 28. Everything not named here stays as above. No new token, no motion.
+
+### Transcript
+
+- **Order (L3):** rows keep the order they first appeared in. A message sent while the agent is writing a reply comes after that reply, live, after a reopen and after a restart. A log from before this fix keeps the order it was saved in.
+- **Following (L11, L34):** the view is either following or not.
+  - It follows from the start, and again whenever the user scrolls to within 8 px of the bottom, or a message they sent is accepted.
+  - While it follows, it stays at the bottom when a row is added or grows and when the pane itself changes size (the Composer growing, a banner, the window).
+  - Only the user's own scrolling up stops it. A size change never does.
+  - While it doesn't follow, new rows leave the reading position where it is, and so does a send that is refused. "needs you ↓" is unchanged.
+- **Announcements (L6, L7):** one per outcome, never for rows replayed from a log.
+  - A command's outcome has its own `role="status"` region, so "Session ended" can't replace it.
+  - Outcomes: "Ran /<name>.", "/<name> failed." or "/<name> stopped.", each when the run ends. Picking a command announces no outcome.
+- **Failed command row (L2):** the space above and below the row's text is equal, with and without output.
+
+### QuestionCard
+
+- **Open:** as above.
+- **Answered:** the chosen labels, as above.
+- **Answered in chat (L19):** the user typed a message, and the agent got it in place of the options. The inputs are disabled, nothing is selected, Submit is gone, and one line in the answered line's style reads "Answered in chat". It shows only when Lokkit knows the message ended that question, by the question's id: never guessed from a later message.
+- **Withdrawn:** ended with no answer, by Stop or by the agent's end: "Not answered: stopped", as above.
+- The state is kept in the log, so a reopened conversation shows the same one.
+
+### WorkRow
+
+- **Preview (L22):** the planner's last reply as plain words: Markdown marks (headings, emphasis, code, list and quote marks, table rules, link targets) are left out, then cut as above.
+- **After a restart (L24, L29):** a saved planner started by this conversation, whose plan has no Build yet, has one row here, "Closed", with Open and Reply. Its place is with the conversation's open work. It counts as nothing that needs the user, and it never shows in another conversation. Reply resumes it once with the text as its message; a refusal keeps the text in the box.
+
+### CommitOfferCard
+
+- **One open card per file and conversation (L25):** offering a file again that is already in this conversation's open offer updates that offer; it makes no second card. The offer keeps its id, its place, its other files and any message the user typed. Files that are new go in their own offer, so an open offer never gains a file.
+- **The repeat's row:** in place of a second card, one `--ink-muted` line "Offered again: <files>." and a quiet Button "Show offer", which scrolls the card into view. Focus stays on the button. Nothing scrolls or takes focus by itself.
+- **Changed (new state):** a file whose contents aren't what was offered. Under the buttons, in the taken line's style: "<file> changed after this offer. Check it before you commit." A Commit that finds such a change commits nothing and says "Nothing was committed: files changed after this offer. Check them, then press Commit again."; the next Commit is for the contents as they were then. An offer saved before this fix counts as changed on its first Commit.
+- **Committed elsewhere:** a file that is clean again, because it was committed with git or put back, is struck from the list with "<file> has nothing left to commit." An offer with no file left is Empty and has no buttons.
+- **Two conversations:** each keeps its own offer. The first commit takes the file, as above.
+- **Accessibility:** the "changed" line belongs to the card's group. The refusal is `role="alert"`, once.
+
+### Composer
+
+- **Ended (L1):** as soon as the agent's process ends, by itself or with an error, the line reads "This conversation has ended." (in a planner, "This planner has ended.") with a "Resume" Button beside it. The typed draft and its pills stay and can be sent after Resume. While resuming, the button reads "Resuming…" with `aria-busy`; a refusal shows under it with `role="alert"` and keeps the button. With no message sent yet there is nothing to resume, so there is no button. A Build's Resume stays in the [WorkerModal](WorkerModal.md)'s header.
+- **One line under the field (L10):** what blocks Send now comes before an earlier refusal. Editing the draft, changing its attachments or switching the agent clears the earlier refusal.
+- **Skill question (L12):** after Cancel, focus is back in the field with the caret where it was, in the bare composer too.
+- **Dropped link (L17):** a drop that carries a web link and no file changes nothing in the draft and says "Lokkit can't attach a link. Paste it into the message instead." under the field, with `role="alert"`.
+- **Foot (L9):** Send, and Stop beside it, stay at the lower right at every width. When the pickers don't fit on one line they wrap among themselves, to the left of Send.
+- **Pill names (L8, L13):** a pill's button is named by its kind and its name, each once: "skill review", "conversation Fix the login". A conversation's detail doesn't repeat "conversation".
+- **Sent text (L14):** an object reads `@plan <name>`, `@conversation <name>` or `@build <name>` in the message's row and on the clipboard. Typing `@thread ` or `@conversation ` narrows the list to conversations. Messages already saved aren't rewritten.
+
+### Copy
+
+- "Lokkit asked this conversation what's next." (was "Lokkit asked Home what's next."; L27)
+- "Started from a record of your conversation, which is unchanged." (was "your Home conversation"; L27)

@@ -214,3 +214,9 @@ The Conversations list in Clear Glass, as the ConversationRow. Frozen in the M10
 - **Boards:** Main, Start, StartSent, ClaimHolder, ClaimWait, WhatNow, SignedOut, PaneHidden, MinCollapse and Reduced, each with its `Light-*` twin; under the `--scrim` in the modal boards.
 - **The × close button on live rows:** a quiet Button at `--size-control` (24 × 24 px): transparent, `--ink-muted`, hover `--glass-fill` and `--ink` (decided in the build, 2026-12-21).
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
+
+## §28 fixes (2026-12-22)
+
+Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names its finding in the [live-session checklist](../../checklists/live-sessions.md), section 28. Everything not named here stays as above. No new token, no motion.
+
+- **Order (L24):** a conversation's last activity is the time of its own last message or the end of its agent's last turn. It is saved when it happens, so the order is the same after a restart, whatever order the conversations were closed in. Opening, viewing, closing or resuming one, quitting, and anything its workers do don't change it.

@@ -19,7 +19,7 @@ M11c (2026-12-21). The user's personal snippets: short saved texts, one Markdown
 - **Default:** the list, or the editor with the saved text.
 - **Hover and active:** buttons as Button; a list row as a quiet Button (`--glass-fill` on hover).
 - **Focus-visible:** the 2 px `--focus` ring, offset 2 px, on each row, field and button.
-- **Disabled:** Save until the name and text are valid and something changed, and while saving; everything while a request is in flight.
+- **Disabled:** Save until the name and text are valid and something changed, and while saving; everything while a request is in flight (how: §28 fixes, below).
 - **Loading:** the list reads "Loading…" in `--ink-muted` until it arrives; Save reads "Saving…"; the dialog has `aria-busy` while either runs.
 - **Empty:** "No snippets yet. Save one from a message with Save as Snippet…, or choose New Snippet…"
 - **Error:** under the fields, or under the list, in `--danger` with `role="alert"`; the dialog stays open and the text is kept. Each field's own error joins it by `aria-describedby` and sets `aria-invalid`.
@@ -29,7 +29,7 @@ M11c (2026-12-21). The user's personal snippets: short saved texts, one Markdown
 - Titles: "Snippets", "New Snippet", "<name>".
 - Buttons: "Show in Finder", "New Snippet…", "Close", "Back", "Delete…", "Cancel", "Save", "Saving…", "Reload", "Save a Copy", "Keep Editing", "Discard".
 - Field errors: "Enter a name."; "A name is at most 64 characters."; "Use letters, numbers, spaces, dots, dashes and underscores, not starting with a dot."; "A snippet named <name> already exists."; "Enter some text."; "That's more than 64 KB."
-- Not loaded reasons: "not a regular file"; "not UTF-8 text"; "empty"; "larger than 64 KB"; "its name isn't allowed".
+- Not loaded reasons: "It's a link."; "It isn't a file."; "It isn't UTF-8 text."; "It isn't plain text."; "It's empty."; "It's over 64 KB."; "Its name starts with a dot."; "Its name has characters Lokkit doesn't use."; "<name> has the same name in another case."; "Lokkit lists at most 1,000 snippets."
 - Delete is confirmed natively by Lokkit's Electron process: "Delete the snippet <name>?", the detail "Lokkit keeps its file in the snippets folder's .deleted folder.", buttons "Delete" and "Cancel" (default and Escape). A Cancel changes nothing.
 
 ## Behaviour
@@ -63,3 +63,15 @@ None. Snippet names and text are the user's, shown as plain text; Markdown in a 
 ## Verification viewports
 
 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
+
+## §28 fixes (2026-12-22)
+
+Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names its finding in the [live-session checklist](../../checklists/live-sessions.md), section 28. Everything not named here stays as above. No new token, no motion.
+
+- **Dot files (L4):** a Markdown file whose name starts with a dot is listed under "Not loaded" with "Its name starts with a dot." Lokkit names it without opening it. Its own `.deleted` folder and temporary files aren't listed, and neither are dot files that aren't Markdown (`.DS_Store`).
+- **Busy without losing focus (L5):** while a request is in flight, buttons are `aria-disabled` and do nothing when pressed, and fields are read-only. None is `disabled`, so focus stays where it is. They look as Button's and the field's disabled states do. Save is `aria-disabled` too while there is nothing valid to save.
+- **Focus after each action:**
+  - Save, saved or refused: stays on Save (or in the field Enter was pressed in). A new or renamed snippet too.
+  - A conflict appears: stays where it was; the conflict is announced.
+  - Reload or Save a Copy, done: the Text field, since their buttons are gone. Refused: stays on the button.
+  - Delete…, canceled or refused: stays on Delete….

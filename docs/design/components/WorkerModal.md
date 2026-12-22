@@ -22,7 +22,7 @@ A planner or a Build, opened in a large modal over the window so the user's atte
     - **Chat:** the Build's live `SessionPanel`, or its saved transcript read-only when not running.
     - **Plan & tasks:** the plan's tasks, each with ✓ and its commit when done; while a revision waits: the Build's reason, then the revision's tasks in words as "Kept", "Added" and "Removed" lists, "Approve revision…" (native confirmation) and "Dismiss".
     - **Review:** [BuildReview](BuildReview.md#m10b-the-review-in-the-workermodal-2026-12-19).
-- **Ended workers:** a merged or discarded Build, or an ended planner, opens read-only: no composer, no header actions; its state in words.
+- **Ended workers:** a merged or discarded Build, or an ended planner, opens read-only: no composer, no header actions; its state in words. The §28 fixes, below, give an ended planner Resume.
 - **The bubble:** "<n> others need you" toggles a popover under it listing each waiting item as "<conversation> · <Planner|Build> · <title> · <state>", grouped by conversation. It only informs: no item is a button, and it switches nothing. Esc or a second click closes it.
 - **Props/types:** `{ worker: { kind: "planner"; session?: string; thread: string } | { kind: "build"; build: string }; tab: WorkerTab; others: readonly WaitingItem[]; state: ProjectStateView; …the existing panel, review and approve callbacks; onTab(tab): void; onClose(): void }`, where `WorkerTab = "chat" | "plan" | "notes" | "tasks" | "review"`
 - **Variants:** planner (live, closed with saved thread, ended); Build (running, paused, needs you, revision waiting, ready, merged, discarded)
@@ -70,3 +70,13 @@ The worker modal in Clear Glass. Frozen in the M10d plan (`m10d-clear-glass`), t
 - **Reduce transparency:** the pane (modal) → `--surface-solid-raised`; the bubble (float) → `--surface-solid-raised`, its items `--surface-solid`; buttons as Button; inset cards stay clear; the `--scrim` stays.
 - **Boards:** PlannerPlan, BuildReview, Bubble, Revision, Confirm (the window behind the native sheet), Cleared and MergeRefused, each with its `Light-*` twin.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
+
+## §28 fixes (2026-12-22)
+
+Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names its finding in the [live-session checklist](../../checklists/live-sessions.md), section 28. Everything not named here stays as above. No new token, no motion.
+
+- **End planner (L29):** a planner's header has "End planner" (a Button, left of Close) while its session runs, the starting one included. It ends that planner's session and nothing else: not the conversation, another planner or a Build. There is no confirmation, since the planner can be resumed. While it ends, the button reads "Ending…" with `aria-busy`. The modal stays open on the saved transcript, and focus moves to Resume.
+- **Resume a planner (L29):** a planner that ended or was closed, with a saved conversation, has "Resume" in the same place. It resumes in this modal, once; "Resuming…" with `aria-busy` while it starts; a refusal shows under the header with `role="alert"` and leaves Resume there, focused.
+- **Hide or end:** ⌘W, Escape and Close hide the modal and end nothing, as above. Only End planner ends a planner.
+- **States:** live (End planner), ending, ended or closed with a saved conversation (Resume), resuming, refused, and closed with nothing saved (neither button).
+- **Accessibility:** both are native buttons of at least `--size-control`. "Planner ended." is announced once.

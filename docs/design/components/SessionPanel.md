@@ -259,9 +259,9 @@ Removed: StartHome, Switch to Plan and the Code band. Opening selects the latest
 - **Design delta (redesign):** the centre's empty view: a title and two agent buttons → a title, a composer and a help line; open work list under it → removed (open work shows in its own conversation); colour, type, radius and spacing → unchanged (Signal) *Superseded by M10d (Clear Glass), below.*
 - **Props/types:** `StartConversation { choice: { cli; model?; effort? }; models; connected; busy?: boolean; error?: string; draft: string; onDraft(text); onChoice(choice); onSend(text) }`. `AgentPicker { cli; model?; effort?; models; connected; disabled?: boolean; reason?: string; onChange(choice) }`. `Composer` gains `placeholder?: string`, `picker?: ReactNode`, `value?` and `onChange?` for a kept draft
 - **Variants:** bare (no conversation yet); a live conversation's composer uses the same `Composer` with its picker
-- **States:** default (field empty, Send disabled); hover and active as today's buttons and selects; focus-visible 2 px `--color-focus`; disabled (picker and field while starting); loading ("Starting…" on Send, `aria-busy`); empty (no signed-in agent: the picker lists both, each "(not signed in)", and Send still works and leads to sign-in); error (the refusal under the composer, `role="alert"`, the draft kept) *Superseded by M10d (Clear Glass), below.*
+- **States:** default (field empty, Send disabled); hover and active as today's buttons and selects; focus-visible 2 px `--color-focus`; disabled (picker and field while starting); loading ("Starting…" on Send, `aria-busy`); empty (no signed-in agent: the picker lists both, each "(not signed in)" or, since the §28 fixes, "(not found)", and Send still works and leads to sign-in); error (the refusal under the composer, `role="alert"`, the draft kept) *Superseded by M10d (Clear Glass), below.*
 - **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-danger-text`, `--font-ui`, `--text-sm`, `--space-1` to `--space-4`, `--radius-1`, `--size-row`, `--size-composer-max` *Superseded by M10d (Clear Glass), below.*
-- **Layout per breakpoint:** one column, centred in the centre column, as wide as the column up to the transcript's own maximum; title above, the composer with the picker at its lower left and Send at its lower right, the help line below. The same at 900×600, 1200×800, 1280×800 and 1680×1050; below a 480 px centre column the picker wraps above Send
+- **Layout per breakpoint:** one column, centred in the centre column, as wide as the column up to the transcript's own maximum; title above, the composer with the picker at its lower left and Send at its lower right, the help line below. The same at 900×600, 1200×800, 1280×800 and 1680×1050; below a 480 px centre column the picker wraps, and Send stays at the lower right (§28 fixes, below)
 - **Motion:** none; nothing to reduce
 - **Accessibility:** `section` with `aria-labelledby` its `h2`; the field's label is "Message to a new conversation"; Agent, Model and Effort selects each have an accessible name; Enter sends, Shift+Enter adds a line; ⌘T and "+ New conversation" move focus to the field; the start and its refusal are announced in the window's status region; targets at least 24 × 24 px
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
@@ -277,7 +277,7 @@ After limits: “Holds the checkout” or “Waiting for the checkout”, otherw
 - **Variants:** conversation (free, holds, waits); planner and Build as today
 - **States:** default; hover; focus-visible; active; disabled (the picker while the conversation is starting, working or waiting, with the reason as its title, as `SessionPicker` does today); loading ("starting…"); empty ("Send a message to start." can no longer show for a conversation); error (today's error line)
 - **Tokens (by name):** `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-mode-home`, `--color-mode-home-tint`, `--color-warning-bg`, `--color-warning-text`, `--color-focus`, `--font-ui`, `--text-sm`, `--space-1` to `--space-3`, `--radius-1` *Superseded by M10d (Clear Glass), below.*
-- **Layout per breakpoint:** the header wraps to two lines when narrow, as MF11 set it: name, agent and limits above (may shorten), chip and state below (never cut); the picker sits at the composer's lower left and wraps above Send below a 480 px centre column
+- **Layout per breakpoint:** the header wraps to two lines when narrow, as MF11 set it: name, agent and limits above (may shorten), chip and state below (never cut); the picker sits at the composer's lower left and wraps below a 480 px centre column, with Send still at the lower right (§28 fixes, below)
 - **Motion:** none new; the band's existing crossfade is unchanged and respects `prefers-reduced-motion` *Superseded by M10d (Clear Glass), below.*
 - **Accessibility:** the chip is text in the header's `aria-live` status, so a change is announced once; each select has an accessible name; the notices are plain text rows
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
@@ -353,3 +353,12 @@ Frozen in the M11b plan (`m11b-composer`), task 1. Nothing in the panel's look c
 - **Motion:** none.
 - **Accessibility:** as Chat's Composer.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050; light, dark and Reduce transparency.
+
+## §28 fixes (2026-12-22)
+
+Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names its finding in the [live-session checklist](../../checklists/live-sessions.md), section 28. Everything not named here stays as above. No new token, no motion.
+
+- **Agent exit (L1):** when the agent's process ends by itself, the panel stays as it was, its header reads "ended", and the Composer offers Resume at once ([Chat](Chat.md#28-fixes-2026-12-22), "Composer"). Closing the conversation first is no longer needed. Resume keeps the conversation's id, transcript and draft. Focus moves from Resume to the field once it runs; after a refusal it stays on Resume.
+- **AgentPicker (L30):** an agent whose program isn't found reads "<agent> (not found)"; one found and signed out reads "<agent> (not signed in)", as before. Sending with a missing agent says why it can't start, as before, and never offers sign-in.
+- **AgentPicker (L9):** the pickers wrap among themselves; Send never moves to the left.
+- **SignIn:** unchanged, for a signed-out agent only.

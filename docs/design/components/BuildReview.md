@@ -181,3 +181,13 @@ The review in Clear Glass, inside the WorkerModal's Review tab. Frozen in the M1
 - **Boards:** BuildReview and MergeRefused, each with its `Light-*` twin.
 - **Warnings** (uncommitted files, docs check findings, shared ADRs, a failed setup command): Decided in the build (2026-12-21), from the Clear Glass rule that `--attention` marks what needs the user: Signal's warning colours map one to one, `--color-warning-text` → `--attention` and `--color-warning-bg` → `--attention-tint`, drawn as the attention Alert (`--attention` border on `--attention-tint`, `--radius-md`). Their words stay.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
+
+## §28 fixes (2026-12-22)
+
+Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names its finding in the [live-session checklist](../../checklists/live-sessions.md), section 28. Everything not named here stays as above. No new token, no motion.
+
+- **Each file once (L25):** the refusal lists a file in one place only. A file in two conversations' offers shows in the one whose contents match the checkout now, else in the newest; the other row leaves it out, and a row left with no file isn't shown. A file in no row is under "Not in any offer, so commit them with git:".
+- **No dead Commit (L25):** an offer whose files are all committed or clean shows its settled state without a button.
+- **Changed files (L25):** a row whose files changed after the offer says "Changed after this offer: <files>." in `--ink-muted`, and its Commit behaves as the card's ([Chat](Chat.md#28-fixes-2026-12-22), "CommitOfferCard"): the first press commits nothing and asks for a fresh look.
+- **States:** pending, changed, waiting, committing, declined (still listed, with Commit), committed, empty, refused.
+- **Focus ring (L32):** the action area's and the tab panel's scroll edges leave room for the whole 2 px ring and its 2 px offset, on Refresh and on every other control there.

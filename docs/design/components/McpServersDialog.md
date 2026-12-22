@@ -18,7 +18,7 @@ The project's MCP allowlist: the user-level MCP servers from Claude Code and Cod
 - **Tokens:** `--color-surface`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-danger-text`, `--color-warning-bg`, `--color-warning-text`, `--font-mono`, `--text-sm` and the spacing tokens. *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** centred, at most 520 px wide:
   - the heading "MCP servers for this project";
-  - a warning line in the warning colours: "Servers you tick run outside the agent's sandbox with your permissions, in Discuss, Plan and Build, and can write wherever you can."; *Superseded by M10d (Clear Glass), below.*
+  - a warning line in the warning colours: "Servers you tick run outside the agent's sandbox with your permissions, in conversations, planners and Builds, and can write wherever you can." (the §28 fixes replaced "in Discuss, Plan and Build"); *Superseded by M10d (Clear Glass), below.*
   - a fieldset of checkboxes, one per server: its name, the CLIs that define it (Claude Code, Codex) and its command in `--font-mono`, cut with an ellipsis and shown in full in `title`. The list scrolls past 8 rows;
   - Cancel and Save.
 - **Motion:** none.
@@ -89,3 +89,9 @@ The dialog in Clear Glass. Frozen in the M10d plan (`m10d-clear-glass`), task 2 
 - **Boards:** derived (no board).
 - **The warning line** ("Servers you tick run outside the agent's sandbox…"): Decided in the build (2026-12-21), from the Clear Glass rule that `--attention` marks what needs the user: Signal's warning colours map one to one, `--color-warning-text` → `--attention` and `--color-warning-bg` → `--attention-tint`, drawn as the attention Alert (`--attention` border on `--attention-tint`, `--radius-md`). Their words stay.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
+
+## §28 fixes (2026-12-22)
+
+Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names its finding in the [live-session checklist](../../checklists/live-sessions.md), section 28. Everything not named here stays as above. No new token, no motion.
+
+- **Warning copy (L33):** "Servers you tick run outside the agent's sandbox with your permissions, in conversations, planners and Builds, and can write wherever you can." The look, the confirmation and what Save does are unchanged.
