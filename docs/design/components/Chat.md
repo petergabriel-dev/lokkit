@@ -551,7 +551,7 @@ The active agent's own commands and the user's snippets, picked from `/` in the 
 
 - Groups: "Snippets", "Claude Code commands" or "Codex commands", "Skills", "Actions". Details: a snippet "snippet"; a command its description; skills and actions as M11b.
 - A new action, last in Actions where the SnippetsDialog can open: "Save as Snippet…". File menu: "Snippets…" and "Save as Snippet…" (⌥⌘S), after "Attach Files…".
-- Per group, under its heading, not an option: "Loading…"; "Couldn't list snippets."; "Couldn't list <agent>'s commands."; "Commands run when <agent> is idle."
+- Per group, under its heading, not an option: "Loading…"; "Couldn't list snippets."; "Couldn't list <agent>'s commands."; "Commands run when <agent> is idle." While a group is loading and there is nothing to pick, Enter does nothing; once every group has answered, Enter sends text that matches nothing, as before.
 - "No snippets, commands, skills or actions match."; "More match. Keep typing." as M11b.
 - Shared name, announced and shown as the list's last line: "<n> items are named <name>. Choose one with ↑ or ↓."
 - Announced: "<n> matches" (one: "1 match"), as M11b; "Inserted <name>."; "Ran /<name>."; "/<name> needs your confirmation."

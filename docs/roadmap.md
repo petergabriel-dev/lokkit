@@ -271,14 +271,14 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M8a — Server process (no behaviour change)
 
-- **State: built, live-checked and merged into `main` on 2026-12-15, after your review,** as a fast-forward `335e253..8dbacfc` (10 commits). Not pushed. Branch `m8a-server-process`, built from Claude Code with Pi's Build lease.
+- **State: built, live-checked and merged into `main` on 2026-12-15, after your review,** as a fast-forward `335e253..8dbacfc` (10 commits). Pushed on 2026-12-22. Branch `m8a-server-process`, built from Claude Code with Pi's Build lease.
 - **Built:** a second Lokkit process, the server (`server.ts`, `api.ts`, `rpc.ts`), owns the store, sessions, Builds, git and the relay's socket. The Electron process keeps the windows, menus, dialogs and notifications, and is the server's only client, over a private parent-to-child channel ([ADR-0023][adr23]). Agents no longer inherit a parent Claude Code session's variables (`f6ef98c`).
 - **Live check:** §15 of the [live-session checklist][live], 2026-12-15, on the dev build and the packaged copy. Every row passed; D2 and W2 had their steps corrected. Idle memory, deferred from M7, was measured there (M1–M2).
 - **Still open:** what M7 left (its entry above), apart from idle memory. The clean install from the README (§14.10) waits for the last M8 plan, when the README changes.
 
 #### M8b — Conversations
 
-- **State: built, live-checked and merged into `main` on 2026-12-16, after your review,** as a fast-forward `3f166a3..219d299` (21 commits). Not pushed. Branch `m8b-conversations`, built from Claude Code with Pi's Build lease, plan `m8b-conversations` (18 tasks).
+- **State: built, live-checked and merged into `main` on 2026-12-16, after your review,** as a fast-forward `3f166a3..219d299` (21 commits). Pushed on 2026-12-22. Branch `m8b-conversations`, built from Claude Code with Pi's Build lease, plan `m8b-conversations` (18 tasks).
 - **Built:**
   - Lokkit keeps each conversation's own log, and resume reads it. A thread saved before M8b imports its earlier messages once ([ADR-0024][adr24]).
   - A model and effort picker for each session, and a model and effort for each Build beside Approve Build.
@@ -292,14 +292,14 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M8c — Proposal cards (stage 1 of the coordinator)
 
-- **State: built, live-checked and merged into `main` on 2026-12-16, after your review,** as a fast-forward `f0005f9..c09bf86` (13 commits). Not pushed. Branch `m8c-proposal-cards`, built from Claude Code with Pi's Build lease, plan `m8c-proposal-cards` (13 tasks after step 0, M8b's merge).
+- **State: built, live-checked and merged into `main` on 2026-12-16, after your review,** as a fast-forward `f0005f9..c09bf86` (13 commits). Pushed on 2026-12-22. Branch `m8c-proposal-cards`, built from Claude Code with Pi's Build lease, plan `m8c-proposal-cards` (13 tasks after step 0, M8b's merge).
 - **Built:**
   - Agents in Discuss, Plan and Code suggest the next step as a card in the chat, through the relay's eighteenth tool, `propose`: another agent, a model and effort, Plan, Code, or a new conversation started from this one's record. Only your click acts, through the window's own requests ([ADR-0026][adr26]).
   - Cards are written in OpenUI Lang with Lokkit's own components, checked in the server, and drawn by OpenUI's React renderer. OpenUI's telemetry is off in every process Lokkit starts ([ADR-0027][adr27]).
   - `request_build` may suggest a model and effort, which prefill the selects beside Approve Build.
   - The Discuss, Plan and Code prompts say when to propose.
 - **Live check:** §17 of the [live-session checklist][live], 2026-12-16, on the dev build and the packaged copy. Every row passed but BS1: the suggestion prefilled the Build selects with its line, but the fixture's 3 open Builds (the cap) kept Approve Build from reaching the native confirmation. A2's expected text was corrected. BS1's last step passed by hand later that day, after the fixture was reset (row 74).
-- **Follow-ups (branch `m8c-followups`, merged into `main` on 2026-12-16 after your review, as a fast-forward `927d579..cf34869`; not pushed):** the plan template's own docs tags now pass `check_plan`, with a test over the whole Plan prompt (`d206e39`; §16.0 and §17.0 saw every planner's first `check_plan` fail on them). The hand checks are recorded in §17 and the traps.
+- **Follow-ups (branch `m8c-followups`, merged into `main` on 2026-12-16 after your review, as a fast-forward `927d579..cf34869`; pushed on 2026-12-22):** the plan template's own docs tags now pass `check_plan`, with a test over the whole Plan prompt (`d206e39`; §16.0 and §17.0 saw every planner's first `check_plan` fail on them). The hand checks are recorded in §17 and the traps.
 - **Still open:**
   - The clean install from the README (§14.10) is still deferred. M8c added the two telemetry variables to the README's install steps.
   - What M8b left.
@@ -311,7 +311,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M9a — Home
 
-- **State: built, live-checked and merged into `main` on 2026-12-16, after your review,** as a fast-forward `6b54411..d95515b` (15 commits). Not pushed. Branch `m9a-home`, built from Claude Code with Pi's Build lease, plan `m9a-home` (14 tasks).
+- **State: built, live-checked and merged into `main` on 2026-12-16, after your review,** as a fast-forward `6b54411..d95515b` (15 commits). Pushed on 2026-12-22. Branch `m9a-home`, built from Claude Code with Pi's Build lease, plan `m9a-home` (14 tasks).
 - **Built:**
   - A project opens on Home, started with the project's Home default, or on "Start Home with" and the two agents when there is none. Home edits the checkout and you commit, as in Code ([ADR-0028][adr28]).
   - Home hands work to a Plan conversation from a card with Agent, Model and Effort selects (the relay's card action `PlanHandoff`), or after a typed yes through the nineteenth tool, `start_plan`, at most once per user message. The planner starts from a record of Home with a fixed message, and is added to the list without taking focus.
@@ -325,7 +325,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M9b — Worker events and the question relay in Home
 
-- **State: built, live-checked and merged into `main` on 2026-12-17, at your request,** as a fast-forward `ef56b9f..c46f2c4`, together with row 71's fix on top (20 commits). Not pushed. Branch `m9b-home-work` (12 task commits, then the fixes for rows 75–77 and their re-checks), built from Claude Code with Pi's Build lease, plan `m9b-home-work` (12 tasks); row 71 on `row71-codex-questions` (3 commits, plan `row71-codex-async-questions`, §19.7). `npm test` 570/570 and typecheck clean on `main` after the merge.
+- **State: built, live-checked and merged into `main` on 2026-12-17, at your request,** as a fast-forward `ef56b9f..c46f2c4`, together with row 71's fix on top (20 commits). Pushed on 2026-12-22. Branch `m9b-home-work` (12 task commits, then the fixes for rows 75–77 and their re-checks), built from Claude Code with Pi's Build lease, plan `m9b-home-work` (12 tasks); row 71 on `row71-codex-questions` (3 commits, plan `row71-codex-async-questions`, §19.7). `npm test` 570/570 and typecheck clean on `main` after the merge.
 - **Built:**
   - Home's transcript has one Lokkit-written row per planner and per Build, and a card per draft plan a planner asked to build. The window derives them from its own state; they're never logged or sent to Home's agent ([ADR-0029][adr29]). A row is placed once and updates in place; it moves to the bottom only when it turns to something that wants the user.
   - A planner's unanswered question is mirrored in its row and answered from Home through the planner's own `session:answer`.
@@ -340,7 +340,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M9c — What now?
 
-- **State: built, live-checked and merged into `main` on 2026-12-17, at your request,** as a fast-forward `54bfa0c..df2cffa` (10 commits). Not pushed. Branch `m9c-what-now`, built from Claude Code with Pi's Build lease, plan `m9c-what-now` (10 tasks). `npm test` 596/596, typecheck and `lokkit docs check` clean before the merge. The pinned copy was moved forward to `df2cffa` and packaged the same day.
+- **State: built, live-checked and merged into `main` on 2026-12-17, at your request,** as a fast-forward `54bfa0c..df2cffa` (10 commits). Pushed on 2026-12-22. Branch `m9c-what-now`, built from Claude Code with Pi's Build lease, plan `m9c-what-now` (10 tasks). `npm test` 596/596, typecheck and `lokkit docs check` clean before the merge. The pinned copy was moved forward to `df2cffa` and packaged the same day.
 - **Built:**
   - A new Home lists open work under "What now?", what wants you first.
   - Lokkit tracks how long it has been in the background. After the project's away time (File → Defaults…, 1 to 240 minutes, 5 by default), if something in that project changed, its window gathers the open rows under a new "What now?" when focused again. If Home is idle, no Build is ready and Lokkit doesn't hold the checkout, Lokkit also sends Home one fixed message, shown and logged as "Lokkit asked Home what's next." That turn can't start a plan.
@@ -358,7 +358,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M10a — Conversations
 
-- **State: built and merged into `main` on 2026-12-19, at your request, without the live check,** as a fast-forward `8ee21ea..b58f136` (18 commits). Not pushed. Branch `m10a-conversations` (18 tasks). `npm test` 629/629, typecheck and `lokkit docs check` clean before the merge. The pinned copy was moved forward to `b58f136` and packaged the same day; the pre-M10a data is backed up in `Lokkit-before-m10a`.
+- **State: built and merged into `main` on 2026-12-19, at your request, without the live check,** as a fast-forward `8ee21ea..b58f136` (18 commits). Pushed on 2026-12-22. Branch `m10a-conversations` (18 tasks). `npm test` 629/629, typecheck and `lokkit docs check` clean before the merge. The pinned copy was moved forward to `b58f136` and packaged the same day; the pre-M10a data is backed up in `Lokkit-before-m10a`.
 - **Built:**
   - How: tasks 1 to 7 by Lokkit Build `b-85ff724f587c` (Codex); tasks 8 to 18 outside Lokkit, on `m10a-conversations` made from that Build's branch, from Claude Code with Pi's Build lease (plan `m10a-conversations-t8-18`).
   - Any number of conversations per project. Opening a project starts nothing; the first message starts a conversation and names it. File → New Session and "+ New conversation" show the bare composer, whose picker chooses the agent, model and effort ([ADR-0031][adr31]).
@@ -375,7 +375,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M10b — The window
 
-- **State: built and merged into `main` on 2026-12-20, at your request, without the live check (it runs after M10d),** as a fast-forward from `62e204d` (16 commits, this record included). Not pushed. Branch `m10b-window`, 15 tasks of plan `m10b-window`, built in Claude Code with Pi's Build lease. `npm test` 658/658, typecheck and `lokkit docs check` clean before the merge. No app run by the agent: every frontend task is unverified in the app.
+- **State: built and merged into `main` on 2026-12-20, at your request, without the live check (it runs after M10d),** as a fast-forward from `62e204d` (16 commits, this record included). Pushed on 2026-12-22. Branch `m10b-window`, 15 tasks of plan `m10b-window`, built in Claude Code with Pi's Build lease. `npm test` 658/658, typecheck and `lokkit docs check` clean before the merge. No app run by the agent: every frontend task is unverified in the app.
 - **Built:**
   - The Conversations list holds conversations only, newest activity first, each with a needs-you count chip. Workers are rows in their conversation.
   - Worker rows have Open and Reply. Reply goes to the worker's own session, or resumes a closed planner or paused Build with the text as its first message. A row reads "answered" once answered. Rows move only for what needs you and wait while the conversation's turn runs. "needs you ↓" shows when one is out of view.
@@ -391,7 +391,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M10c — Commits
 
-- **State: built and merged into `main` on 2026-12-21, at your request, without the live check (it runs after M10d),** as a fast-forward from `3fcc871` (12 commits, this record included). Not pushed. Branch `m10c-commits`, 11 tasks of plan `m10c-commits`, built in Claude Code with Pi's Build lease. `npm test` 682/682, typecheck and `lokkit docs check` clean before the merge. No app run by the agent: the card and the merge refusal were checked as static renders with the app's CSS in a browser (light and dark), not in Electron.
+- **State: built and merged into `main` on 2026-12-21, at your request, without the live check (it runs after M10d),** as a fast-forward from `3fcc871` (12 commits, this record included). Pushed on 2026-12-22. Branch `m10c-commits`, 11 tasks of plan `m10c-commits`, built in Claude Code with Pi's Build lease. `npm test` 682/682, typecheck and `lokkit docs check` clean before the merge. No app run by the agent: the card and the merge refusal were checked as static renders with the app's CSS in a browser (light and dark), not in Electron.
 - **Built:**
   - A conversation offers to commit its own edits as a CommitOffer card through `propose`, alone on its card. Lokkit keeps only the listed files that changed while that conversation held the checkout, fingerprinted when the claim is granted and again when it ends. The tool's answer names each dropped file and why ([ADR-0032][adr32]).
   - Only the user's Commit commits: exactly the offer's files still uncommitted and not taken by another offer's commit, with the message as the card shows it (editable), on the branch checked out, with the trailer `Lokkit-Conversation: <id>`. No native confirmation. A commit waits for any claim like a merge, with Cancel. A detached HEAD or no git identity is refused with nothing written.
@@ -409,7 +409,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M10d — Clear Glass
 
-- **State: built and merged into `main` on 2026-12-22, at your request, without the live check (§24 still pending), unverified in the app,** as a fast-forward from `3f24149` (12 commits). Not pushed. Branch `m10d-clear-glass`. 12 tasks of plan `m10d-clear-glass` (2026-12-21), built in Claude Code with Pi's Build lease; 12 commits after `main` at `3f24149`, this record included. `npm test` 685/685, typecheck and `lokkit docs check` clean. No app run by the agent and no visual check per task, by your decision: every look is unverified until §24.
+- **State: built and merged into `main` on 2026-12-22, at your request, without the live check (§24 still pending), unverified in the app,** as a fast-forward from `3f24149` (12 commits). Pushed on 2026-12-22. Branch `m10d-clear-glass`. 12 tasks of plan `m10d-clear-glass` (2026-12-21), built in Claude Code with Pi's Build lease; 12 commits after `main` at `3f24149`, this record included. `npm test` 685/685, typecheck and `lokkit docs check` clean. No app run by the agent and no visual check per task, by your decision: every look is unverified until §24.
 - **Built:**
   - Clear Glass replaces Signal everywhere, in light, dark and Reduce transparency: the ambient field under three clear glass columns (248, flexible, 340 px) with gutters, never frosted (`--blur-glass` 0). Copy, labels, behaviour and layout logic are unchanged ([design README](design/README.md); the ten component specs' "M10d: Clear Glass" sections).
   - The Conversations list as 44 px ConversationRows with the attention Badge; the conversation header with a hairline and its name as a title; the Worklog on glass, tool lines on the code ground, and the composer as a strong glass pane with Send as the primary Button.
@@ -434,7 +434,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M11a — Attachments and the @ list
 
-- **State: built and merged into `main` on 2026-12-22, at your request, without the live check (§25 still pending), unverified in the app,** as a fast-forward from `a8c80be` (11 commits). Not pushed. Branch `m11a-attachments` (made from `m10d-clear-glass`). 11 tasks of plan `m11a-attachments` (2026-12-21), built in Claude Code with Pi's Build lease. `npm test` 735/735, typecheck and `lokkit docs check` clean. Each frontend task was checked in a browser against fixtures of the real components with the app's CSS, at the four viewports in light and dark; Reduce transparency, Finder drops and the native dialog were not.
+- **State: built and merged into `main` on 2026-12-22, at your request, without the live check (§25 still pending), unverified in the app,** as a fast-forward from `a8c80be` (11 commits). Pushed on 2026-12-22. Branch `m11a-attachments` (made from `m10d-clear-glass`). 11 tasks of plan `m11a-attachments` (2026-12-21), built in Claude Code with Pi's Build lease. `npm test` 735/735, typecheck and `lokkit docs check` clean. Each frontend task was checked in a browser against fixtures of the real components with the app's CSS, at the four viewports in light and dark; Reduce transparency, Finder drops and the native dialog were not.
 - **Built:**
   - In each Composer, a file, folder or image dropped on the column, pasted or picked with Attach… (⇧⌘A) becomes a pill: "<kind> · <name>", with Remove, at most 20. A pasted image with no path is saved to `~/Library/Caches/Lokkit/attachments/`. Send works with pills and no text.
   - The server decides each kind and sends the paths with Lokkit's note naming them. Claude also gets up to 10 images inline within its limits; Codex gets paths only. The log keeps paths, never bytes ([ADR-0033][adr33]).
@@ -449,7 +449,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M11b — Lokkit objects and / commands
 
-- **State: built and merged into `main` on 2026-12-22, at your request, without the live check (§26 still pending), unverified in the app,** as a fast-forward from `dd3277f` (9 commits). Not pushed. Branch `m11b-composer` (made from `m11a-attachments`). 9 tasks of plan `m11b-composer` (2026-12-21), built in Claude Code with Pi's Build lease. `npm test` 784/784, typecheck and `lokkit docs check` clean. The Composer was checked in Chromium with fixtures of the real components and the app's CSS (`test/ui/composer/run.sh`, 68 checks, and screenshots at 1280×800 and 900×600 in light and dark); Electron, the native question, macOS input methods, the Edit menu, VoiceOver, Reduce transparency and the 1200 and 1680 px viewports were not.
+- **State: built and merged into `main` on 2026-12-22, at your request, without the live check (§26 still pending), unverified in the app,** as a fast-forward from `dd3277f` (9 commits). Pushed on 2026-12-22. Branch `m11b-composer` (made from `m11a-attachments`). 9 tasks of plan `m11b-composer` (2026-12-21), built in Claude Code with Pi's Build lease. `npm test` 784/784, typecheck and `lokkit docs check` clean. The Composer was checked in Chromium with fixtures of the real components and the app's CSS (`test/ui/composer/run.sh`, 68 checks, and screenshots at 1280×800 and 900×600 in light and dark); Electron, the native question, macOS input methods, the Edit menu, VoiceOver, Reduce transparency and the 1200 and 1680 px viewports were not.
 - **Built:**
   - The Composer's field holds text and inline pills: a skill reads "skill · <name> · <source>", an object "<kind> · <name> · <status>", and an object's name opens its exact snapshot in a preview. A pill is one unit to delete, typed and pasted text is plain text, and undo is Lokkit's own. An IME composes untouched.
   - `/` lists the agent's skills, every copy with its source and location (Lokkit's, the user's, the project's), then the actions here: Attach Files…, Show Plans and Notes, Defaults…, Build Setup Command… and MCP Servers… (a worker's Chat tab: Attach Files… only). An action opens what its menu item opens; nothing goes to the agent.
@@ -465,7 +465,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
 
 #### M11c — Agent commands and saved prompts
 
-- **State: built and merged into `main` on 2026-12-22, at your request, without the live check (§27 still pending), unverified in the app,** as a fast-forward from `fb4788a` (10 commits, this record included). Not pushed. Branch `m11c-commands-snippets` (made from `m11b-composer`). 9 tasks of plan `m11c-commands-snippets` (2026-12-21), built in Claude Code with Pi's Build lease. `npm test` 844/844, typecheck and `lokkit docs check` clean.
+- **State: built and merged into `main` on 2026-12-22, at your request, without the live check (§27 still pending), unverified in the app,** as a fast-forward from `fb4788a` (10 commits, this record included). Pushed on 2026-12-22. Branch `m11c-commands-snippets` (made from `m11b-composer`). 9 tasks of plan `m11c-commands-snippets` (2026-12-21), built in Claude Code with Pi's Build lease. `npm test` 844/844, typecheck and `lokkit docs check` clean.
   - **Checked in Chromium:** the Composer and the SnippetsDialog, with fixtures of the real components and the app's CSS (`test/ui/composer/run.sh`, 175 checks), and screenshots at 900×600, 1200×800, 1280×800 and 1680×1050, light and dark, with and without Reduce transparency.
   - **Probed live, outside the app (2026-12-21):** the command inventory, with the installed agents in Terminal.app (`spike/chat/CHECKLIST.md`, P19–P25 and R0–R6).
   - **Not checked:** Electron, the native dialogs, Finder, an outside editor and VoiceOver.
@@ -479,6 +479,9 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
     - File → Snippets… opens the list and the editor. Save as Snippet… (⌥⌘S, or the last `/` action) takes the selection or the whole draft as text only, and leaves the draft as it was.
     - Every change names the revision it read. A stale save, rename or delete is a conflict with Reload or Save a Copy, and nothing is overwritten. The server confirms a delete natively and moves the file into `.deleted`.
   - **Section 1 targets** (fixtures, on an Apple M5 with 16 GB, macOS 26.6.2): a fresh list of 200 snippets took p95 16–29 ms (target 200 ms), and filtering it took p95 under 0.2 ms (target 50 ms).
+- **Code review (2026-12-22), after the merge:** ten findings, all fixed on branch `m11c-review-fixes` from `464fa27`, not merged. Each has a check that fails without its fix (851 tests and 193 Chromium checks pass; typecheck and `lokkit docs check` clean). Not checked in the app.
+  - **Snippets:** repeated Escape could hide the dialog with unsaved edits; a failed rename dropped the snippet from the list; a click on a deleted snippet said nothing; with no project the dialog opened later; accented and non-Latin names weren't found after `/`.
+  - **Commands:** Enter while `/` was loading sent the text; the time limit left a Codex command's processes running and blocked Stop; a planner's reply to a message held behind a command wasn't reported; a same-named command added mid-session wasn't noticed; a conversation closed mid-command kept "running…".
 - **Live check:** §27 of the [live-session checklist][live], CM1–CM10 and SN1–SN10. It runs after all the milestones.
 - **Still open:**
   - Every app check in §27 is unverified, including each agent's output in a command row, Codex `/review` in a real repository, and TextEdit editing a snippet.

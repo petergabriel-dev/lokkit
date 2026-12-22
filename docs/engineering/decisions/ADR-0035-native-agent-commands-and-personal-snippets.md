@@ -15,14 +15,14 @@ readWhen: touching commands.ts or a driver's commands() or runCommand(), command
   - Codex: `/compact`, and `/review` on uncommitted changes, not in a worker's Chat tab.
 
   Each command was probed live before it was mapped (`spike/chat/CHECKLIST.md`, "The inventory", P19–P25 and R0–R6, 2026-12-21); the exclusions and their reasons are listed there. An agent's own listing text is never shown, and nothing outside the list is offered or run.
-  - **Claude Code:** a command is offered only when the SDK's listing marks its name or alias `builtin` and nothing else is named like it. A user's, project's, plugin's or MCP command with the same name or alias could take the dispatch, so that command isn't offered. A listing without builtin markers offers none.
+  - **Claude Code:** a command is offered only when the SDK's listing marks its name or alias `builtin` and nothing else is named like it. A user's, project's, plugin's or MCP command with the same name or alias could take the dispatch, so that command isn't offered. A listing without builtin markers offers none. The listing is asked for again at each list and each run, so a command that appears mid-session counts.
   - **Codex:** no commands before 0.179.0 (read from initialize's user agent), and none when the version can't be read.
 - **A command runs natively, once, never as a message.**
   - **Claude Code:** gets `/name [instructions]` by its normal dispatch. The `<synthetic>` output becomes the command row's plain-text output, never an agent reply.
   - **Codex:** `/compact` is `thread/compact/start` and `/review` is `review/start` with `target: uncommittedChanges`. Stop interrupts the turn named by `turn/started`, not by `review/start`'s answer; a Stop that comes before `turn/started` interrupts once the id arrives.
-  - **No emulation:** no command is emulated with a model prompt. Nothing is retried, and a run is stopped after 10 minutes.
+  - **No emulation:** no command is emulated with a model prompt. Nothing is retried, and a run is stopped after 10 minutes, with what it started, as Stop does. Stop still works after that.
   - **No side effects:** a run counts as no user message, leaves a switch's handoff waiting for the next message, and its turn's end is never a planner's reply.
-  - **The row:** one `command` chat event per run, updated by id: running, then done, stopped or failed. If Codex answers and finishes in one read, "running" still goes out first.
+  - **The row:** one `command` chat event per run, updated by id: running, then done, stopped or failed. If Codex answers and finishes in one read, "running" still goes out first. Closing the conversation mid-command ends its row as failed, in the log too.
 - **The window asks; the server decides.** `commands:list { id }` and `commands:run { id, command, args }` act only for the calling window's own live session, through `Sessions`.
   - **When:** a run needs an idle, messaged session, with nothing queued, not stopping, and no other run.
   - **What:** the command must be Lokkit's own for that session's agent and allowed in its mode, and its arguments must pass the exact-key checks.
@@ -39,7 +39,7 @@ readWhen: touching commands.ts or a driver's commands() or runCommand(), command
   - **Order:** changes run one at a time and compare the revision first. A stale save, rename or delete is a conflict that changes nothing.
   - **Create:** a temp file, then a hard link, so it never replaces an existing name.
   - **Save:** a temp file, then a rename.
-  - **Rename or delete:** moves the old file into `.deleted` (0700), and restores it if the new name can't be made.
+  - **Rename or delete:** moves the old file into `.deleted` (0700), and restores it if the new name can't be made, a failed write included.
   - **Confirmation:** the server confirms a delete natively, after a revision check, and checks again after the dialog.
   - **Requests:** go by name and revision, never by path: `snippets:list`, `read`, `create`, `save` and `remove`. Main answers `snippets:reveal` itself, checking the sender and opening only the real snippets folder in Finder.
 - **The UI keeps unsaved work and never overwrites.**
@@ -81,6 +81,7 @@ Code:
 Evidence:
 
 - `commands.test.ts`, and "M11c T3" in `claude.test.ts` and `codex.test.ts`: the listing rules, native runs, Stop, timeouts, failures and literal slash text. Also `codex.test.ts` "M11c T8" (one read, running then done) and "M11c T9" (a Stop before `turn/started`).
+- "M11c review" in `snippets`, `codex`, `claude`, `sessions`, `App` and `draft.test.ts`, and in the Chromium matrices `dialog`, `escape`, `slow` and `snippets`: the ten findings of the 2026-12-22 code review.
 - `snippets.test.ts` "M11c T4", including outside edits and deletes, two windows, case collisions, links, interrupted writes and the list of 200 (p95 16–29 ms).
 - `sessions.test.ts` and `api.test.ts` "M11c T5" and "T8": window authority, a switch, close, reload or turn during a dialog, cancelled and raced deletes, and the Section 2 flow across two projects.
 - `attach.test.ts`, `draft.test.ts`, `chat.test.ts` and `snippetForm.test.ts` "M11c T6" to "T8", including filtering 200 cached snippets (p95 under 0.2 ms).

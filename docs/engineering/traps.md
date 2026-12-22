@@ -969,3 +969,9 @@
 - **What goes wrong:** `claude.test.ts` and `codex.test.ts` start a fake agent per test and close it as the test's last step. A failed assertion skips the close, the child process keeps the test runner alive, and `npm test` (no `--test-force-exit`) waits forever. The output stops before the file instead of naming the failure.
 - **What to do:** when the suite stalls, run the file with `--test-force-exit`, several copies at once if it only fails under load, and read the failure.
 - **Source:** `src/app/main/codex.test.ts` (`run`); `package.json` (`test`).
+
+### Chromium closes a dialog on a repeated Escape, whatever `onCancel` says
+
+- **What goes wrong:** a page can refuse a `<dialog>`'s Escape only so many times without a new click or key press, and Escape itself doesn't count. On a fresh page the third Escape in a row still sent `cancel`, but `preventDefault()` did nothing: the dialog closed while React still had it open. The SnippetsDialog then stayed hidden with unsaved edits in it, and no menu item could show it again.
+- **What to do:** a dialog that can refuse to close handles `onClose` too, and calls `showModal()` again while it should be open, then restores focus. A dialog whose `onCancel` always closes it in the parent doesn't need this. Test with several Escapes in a row on a fresh page: after many clicks more of them can be refused, and the bug hides.
+- **Source:** `src/app/renderer/SnippetsDialog.tsx`, `src/app/renderer/Chat.tsx` (`CommandPrompt`); `test/ui/composer/escape.js`, `snippets.js` ("running prompt outlasts Escape").
