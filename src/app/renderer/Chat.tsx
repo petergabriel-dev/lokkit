@@ -67,6 +67,8 @@ export interface TranscriptProps {
 /** Home's work rows (M9b): where they sit, how App draws one, and what the status region says once. */
 export interface TranscriptWork {
 	placed: readonly PlacedWork[];
+	/** The rows that need the user but wait in place for the conversation's turn to end. */
+	held?: readonly string[];
 	render(item: WorkItem): ReactNode;
 	announce?: string;
 	/** M9c: the row count the last gather placed its rows at, where "What now?" goes. */
@@ -181,7 +183,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 	useLayoutEffect(() => {
 		const before = lastPlaced.current;
 		lastPlaced.current = placed;
-		const key = before && placed ? newlyNeedingYou(before, placed) : undefined;
+		const key = before && placed ? newlyNeedingYou(before, placed, work?.held) : undefined;
 		if (key !== undefined && !atBottom.current) setMarker(key);
 	}, [placed]);
 	const toMarked = () => {

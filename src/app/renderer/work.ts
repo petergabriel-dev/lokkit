@@ -389,14 +389,18 @@ export function returnAction(awayMs: number, awayMinutes: number | undefined, ho
 }
 
 /**
- * M10b: the row the "needs you ↓" marker points to: the newest row in `next` that is new or moved since
- * `previous` (a row moves only to the bottom) and needs the user. An update in place points to nothing.
+ * M10b: the row the "needs you ↓" marker points to: the newest row in `next` that is new, moved, or turned to
+ * a new thing it needs since `previous`. A row already at the bottom moves nowhere when it turns (L26), so its
+ * place alone doesn't tell. One in `held` waits in place for the conversation's turn, and points once it moves.
  */
-export function newlyNeedingYou(previous: readonly PlacedWork[], next: readonly PlacedWork[]): string | undefined {
+export function newlyNeedingYou(previous: readonly PlacedWork[], next: readonly PlacedWork[], held: readonly string[] = []): string | undefined {
 	if (previous === next) return undefined;
-	const before = new Map(previous.map((p) => [p.item.key, p.at]));
+	const before = new Map(previous.map((p) => [p.item.key, p]));
 	let key: string | undefined;
-	for (const p of next) if (needsYou(p.item) && before.get(p.item.key) !== p.at) key = p.item.key;
+	for (const p of next) {
+		const old = before.get(p.item.key);
+		if (needsYou(p.item) && (old?.at !== p.at || (old.item.attention !== p.item.attention && !held.includes(p.item.key)))) key = p.item.key;
+	}
 	return key;
 }
 

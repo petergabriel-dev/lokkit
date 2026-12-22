@@ -612,7 +612,11 @@ test("M10b T8: newlyNeedingYou points to the newest new or moved row that needs 
 	const build = (key: string, state: string) => ({ kind: "build" as const, key, build: key, thread: key, title: key, state, done: 0, total: 1, attention: state }) as never;
 	const before = [{ item: build("a", ""), at: 2 }, { item: build("b", ""), at: 3 }];
 	assert.equal(newlyNeedingYou(before, before), undefined);
-	assert.equal(newlyNeedingYou(before, [{ item: build("a", "needs you"), at: 2 }, before[1]!]), undefined, "held in place: no marker");
+	assert.equal(newlyNeedingYou(before, [{ item: build("a", "needs you"), at: 2 }, before[1]!], ["a"]), undefined, "held in place: no marker");
+	// L26: the last row, with nothing written since it was placed, turns where it is.
+	assert.equal(newlyNeedingYou(before, [before[0]!, { item: build("b", "needs you"), at: 3 }]), "b", "turned at the bottom, where it already was");
+	const asked = [{ item: build("b", "needs you"), at: 3 }];
+	assert.equal(newlyNeedingYou(asked, [{ item: { ...(asked[0]!.item as object), done: 1 } as never, at: 3 }]), undefined, "the same need, updated in place");
 	assert.equal(newlyNeedingYou(before, [before[1]!, { item: build("a", "needs you"), at: 9 }]), "a", "moved to the bottom");
 	assert.equal(newlyNeedingYou(before, [...before, { item: build("c", "ready to review"), at: 9 }, { item: build("d", "paused"), at: 9 }]), "c", "a paused row is no reason");
 	assert.equal(newlyNeedingYou(before, [...before, { item: build("c", ""), at: 9 }]), undefined);

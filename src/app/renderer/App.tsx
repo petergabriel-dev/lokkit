@@ -1264,7 +1264,7 @@ export function App() {
 
 	const hosted = conversation !== undefined ? work[conversation] : undefined;
 	const homeWork = hosted && {
-		placed: hosted.placement.placed, render: renderWork, ...(hosted.announce ? { announce: hosted.announce } : {}),
+		placed: hosted.placement.placed, render: renderWork, ...(hosted.placement.held ? { held: hosted.placement.held } : {}), ...(hosted.announce ? { announce: hosted.announce } : {}),
 		...(hosted.placement.heading !== undefined ? { heading: hosted.placement.heading } : {}), ...(hosted.gathered !== undefined ? { gathered: hosted.gathered } : {}),
 	};
 
