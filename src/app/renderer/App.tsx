@@ -985,8 +985,9 @@ export function App() {
 			case "defaults": return current.current.project ? setDefaultsOpen(true) : setError("Open a project first, then set its defaults.");
 			case "returned": return onReturned(command.awayMs);
 			case "docs-init": return void initDocs();
-			case "snippets": return setSnippetsUi((now) => ({ open: true, request: now.request + 1 }));
+			case "snippets": return current.current.project ? setSnippetsUi((now) => ({ open: true, request: now.request + 1 })) : setError("Open a project first, then open your snippets.");
 			case "save-snippet": {
+				if (!current.current.project) return setError("Open a project first, then save a snippet.");
 				const key = snippetTarget();
 				return saveAsSnippet(key, fieldOf(key)?.snippetText() ?? "");
 			}

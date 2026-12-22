@@ -149,8 +149,8 @@ export function SnippetsDialog({ open, initialText, request = 0, snippets, onClo
 		try {
 			const result = await snippets.read(name);
 			if (!result.ok) {
-				setListError(result.error);
-				return void loadList();
+				// The reload clears the last error, so this one comes after it.
+				return void loadList().then(() => setListError(result.error));
 			}
 			edit({ saved: { name: result.name, revision: result.revision, text: result.text }, name: result.name, text: result.text, initial: result.text, quick: false });
 		} catch {
@@ -267,6 +267,12 @@ export function SnippetsDialog({ open, initialText, request = 0, snippets, onClo
 			// Escape: Back from the editor (through the guard), Close from the list.
 			event.preventDefault();
 			escape();
+		}} onClose={() => {
+			// Chromium lets a page refuse only so many Escapes in a row: then one closes the dialog
+			// anyway, after onCancel ran. While `open` holds it comes back as it was, so no edit is lost.
+			if (!open || !dialog.current || dialog.current.open) return;
+			dialog.current.showModal();
+			(guard ? keep : nameField).current?.focus();
 		}}>
 			{!editing ? (
 				<div className="dialog-form">

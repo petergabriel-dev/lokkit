@@ -1157,6 +1157,8 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 		event.preventDefault();
 		// M11c: a pick in flight: Enter on its token does nothing until it settles.
 		if (flying.current && (action === "send" || action === "pick")) return;
+		// Nothing to pick yet, but a / group is still loading: what's typed may name it, so Enter doesn't send it.
+		if (action === "pick" && slashList && hits.length === 0 && list?.groups.some((group) => group.status === "loading")) return;
 		if (action === "send" || (action === "pick" && hits.length === 0)) send();
 		else if (action === "stop") onStop();
 		else if (action === "close") setDismissed(open?.start ?? null);
@@ -1331,6 +1333,9 @@ export function CommandPrompt({ command, onRun, onCancel }: {
 		<dialog ref={dialog} className="dialog command-prompt" aria-labelledby={heading} aria-describedby={described} aria-busy={running || undefined} onCancel={(event) => {
 			event.preventDefault();
 			if (!running) onCancel();
+		}} onClose={() => {
+			// As in SnippetsDialog: a repeated Escape while running closes it whatever onCancel says. It comes back.
+			if (dialog.current && !dialog.current.open) dialog.current.showModal();
 		}}>
 			<form className="dialog-form" onSubmit={(event) => void submit(event)}>
 				<h2 id={heading} className="dialog-title">{`Run /${command.name}`}</h2>

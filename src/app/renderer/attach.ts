@@ -172,8 +172,8 @@ export interface TextTrigger {
 	quoted?: true;
 }
 
-/** A skill's name as typed after /: no white space, no second slash, so a path like /usr/bin is never a skill. */
-const SKILL_QUERY = /^[A-Za-z0-9._:-]*$/;
+/** A skill's, snippet's or command's name as typed after /: any letter or number, no white space, no second slash, so a path like /usr/bin is never one. */
+const SKILL_QUERY = /^[\p{L}\p{N}._:-]*$/u;
 const SCOPED = /^(plan|thread|build) ([^\t\n\r]*)$/;
 
 /**

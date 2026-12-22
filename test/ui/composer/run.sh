@@ -18,7 +18,7 @@ cd "$root/out/ui-composer"
 page="http://127.0.0.1:$port/index.html"
 playwright-cli -s=m11c open "about:blank" >/dev/null
 failed=0
-for run in "held|#held" "own|" "lists|" "working|?status=working" "snippets|" "slow|?slow" "dialog|?dialog"; do
+for run in "held|#held" "own|" "lists|" "working|?status=working" "snippets|" "slow|?slow" "dialog|?dialog" "escape|?dialog"; do
 	name=${run%%|*}
 	playwright-cli -s=m11c goto "about:blank" >/dev/null
 	playwright-cli -s=m11c goto "$page${run#*|}" >/dev/null

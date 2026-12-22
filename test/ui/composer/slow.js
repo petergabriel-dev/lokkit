@@ -26,5 +26,25 @@ async page => {
   const moved = await active();
   await page.waitForTimeout(600);
   check("moved option kept", await active(), moved);
+  // Nothing to pick while a group loads: Enter sends nothing. Once it's loaded, Enter picks.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Meta+a"); await page.keyboard.press("Backspace");
+  await page.keyboard.type("/daily");
+  await page.waitForTimeout(80);
+  check("only loading", await lines(), "Snippets:Loading…");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(30);
+  check("Enter while loading sends nothing", await page.evaluate(() => window.sends.length), 0);
+  await page.waitForTimeout(600);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(80);
+  check("Enter once loaded picks", await page.evaluate(() => document.querySelector('[role="textbox"]').textContent.startsWith("Yesterday:")), true);
+  // Loaded with no match, "/tmp" is text and Enter sends it, as before.
+  await page.keyboard.press("Meta+a"); await page.keyboard.press("Backspace");
+  await page.keyboard.type("/tmp");
+  await page.waitForTimeout(650);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(30);
+  check("loaded, no match: Enter sends", await page.evaluate(() => window.sends.length), 1);
   return out.join("\n");
 }

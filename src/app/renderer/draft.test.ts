@@ -240,3 +240,8 @@ test("M11c T6: a snippet replaces only its token, as plain text, in one edit one
 	const redone = redo(undone.history, undone.state)!;
 	assert.deepEqual(redone.state.draft, edit.draft);
 });
+
+test("M11c review: / takes any letter or number a snippet's name can have; a path or a space still ends it", () => {
+	for (const query of ["bug_report", "résumé", "日報", "Ärger-2", "plugin:skill"]) assert.deepEqual(at(`/${query}`), { trigger: "/", start: 0, query });
+	for (const text of ["/usr/bin", "/résumé x", "/a,b", "/a(b"]) assert.equal(at(text), null, text);
+});

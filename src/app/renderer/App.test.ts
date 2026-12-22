@@ -1252,3 +1252,9 @@ test("M11b T7: the / list's actions open the menu's own UI and send nothing; a w
 	assert.ok(app.includes('state.threads.filter((thread) => thread.mode !== "build")'));
 	assert.ok(app.includes("snapshot: (kind, id) => window.lokkit.snapshot(kind, id)"));
 });
+
+test("M11c review: with no project, Snippets… and Save as Snippet… say to open one first, and open no dialog later", () => {
+	assert.ok(app.includes('case "snippets": return current.current.project ? setSnippetsUi('));
+	assert.ok(app.includes(': setError("Open a project first, then open your snippets.");'));
+	assert.ok(app.includes('case "save-snippet": {\n\t\t\t\tif (!current.current.project) return setError("Open a project first, then save a snippet.");'));
+});

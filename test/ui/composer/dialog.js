@@ -177,11 +177,24 @@ async page => {
   await button("Save a Copy").click();
   await wait();
   check("copy of deleted: <name> copy", await store(), '[["standup-2","Theirs 2"],["standup-2 copy copy","Orphan"]]');
+  // Deleted outside while the list shows: the click says so, and the message stays.
+  await button("Back").click();
+  await wait();
+  await page.evaluate(() => window.store.delete("standup-2 copy copy"));
+  await page.locator(".snippets-row", { hasText: "standup-2 copy copy" }).click();
+  await wait(150);
+  check("a gone snippet's click says why", await page.evaluate(() => document.querySelector("dialog.snippets-dialog [role=alert]")?.textContent), "standup-2 copy copy was deleted outside Lokkit.");
+  check("and its row is gone", await rows(), "standup-2");
+  await page.locator(".snippets-row").first().click();
+  await wait();
   // Escape from the list closes the dialog.
   await button("Back").click();
   await wait();
   await page.keyboard.press("Escape");
   await wait();
   check("Escape closes from list", await open(), false);
+  await page.evaluate(() => window.menu("snippets"));
+  await wait();
+  check("and it opens again", [await open(), await title()].join(), "true,Snippets");
   return out.join("\n");
 }

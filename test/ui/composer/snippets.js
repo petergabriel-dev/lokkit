@@ -156,6 +156,22 @@ async page => {
   await page.keyboard.press("Escape");
   await wait();
   await page.evaluate(() => { window.commandAnswer = { ok: true }; });
+  // While it runs, Escape does nothing, however often: Chromium closes it in the end, and it comes back.
+  await clear();
+  await page.evaluate(() => { window.holdCommand = true; });
+  await page.keyboard.type("/comp");
+  await wait();
+  await page.keyboard.press("Enter");
+  await wait();
+  await page.keyboard.type("Keep");
+  await page.keyboard.press("Enter");
+  await wait();
+  for (let i = 0; i < 3; i++) { await page.keyboard.press("Escape"); await wait(); }
+  check("running prompt outlasts Escape", await page.evaluate(() => document.querySelector("dialog.command-prompt[open] button[type=submit]")?.textContent), "Running…");
+  await page.evaluate(() => window.releaseCommand());
+  await wait();
+  check("then closes when it settles", await page.evaluate(() => !!document.querySelector("dialog.command-prompt")), false);
+  await page.evaluate(() => { window.holdCommand = false; });
   // In flight: the list closes, and Enter neither picks again nor sends until it settles.
   await clear();
   await page.evaluate(() => { window.holdCommand = true; });
