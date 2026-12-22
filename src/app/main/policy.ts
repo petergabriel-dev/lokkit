@@ -1453,7 +1453,8 @@ export type ChatEvent =
 	 * summary. M10c: `offer` names the commit offer Lokkit saved for a CommitOffer card, drawn from the project state.
 	 */
 	| { type: "proposal"; id: string; ui: string; summary: string; offer?: string }
-	| { type: "status"; status: AgentStatus; error?: string }
+	/** `turnEnded` (L20): waiting for an answer to a question whose turn is over, so no turn runs. */
+	| { type: "status"; status: AgentStatus; error?: string; turnEnded?: true }
 	/** The agent's own id for this conversation: Claude's session id or Codex's thread id. */
 	| { type: "conversation"; id: string }
 	/** The models the agent offers, and the conversation's choice (none: the agent's default). Never logged. */
@@ -1574,7 +1575,7 @@ export function chatEvent(value: unknown): ChatEvent | null {
 			return { type: "proposal", id, ui: e.ui, summary: e.summary, ...(str(e.offer) ? { offer: e.offer } : {}) };
 		case "status":
 			if (!AGENT_STATUSES.includes(e.status as AgentStatus) || (e.error !== undefined && !str(e.error))) return null;
-			return { type: "status", status: e.status as AgentStatus, ...(str(e.error) ? { error: chatText(e.error, CHAT_LIMITS.field, "…") } : {}) };
+			return { type: "status", status: e.status as AgentStatus, ...(e.status === "waiting" && e.turnEnded === true ? { turnEnded: true as const } : {}), ...(str(e.error) ? { error: chatText(e.error, CHAT_LIMITS.field, "…") } : {}) };
 		case "conversation":
 			return str(e.id) && UUID.test(e.id) ? { type: "conversation", id: e.id } : null;
 		case "models": {

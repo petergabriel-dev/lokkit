@@ -296,14 +296,47 @@ test("row 71: Stop while an async card waits reads stopped and withdraws it", as
 	await session.close();
 });
 
-test("row 71: an async question the turn ends without is withdrawn", async () => {
-	const { events, session, idle } = run();
+test("L20: an async question outlives a turn that finishes by itself: still waiting, and the answer starts the next turn", async () => {
+	const { events, session, idle, until } = run();
+	const over = () => events.some((e) => e.type === "status" && e.turnEnded === true);
 	await idle(1);
 	session.send("asyncend");
-	await idle(2);
+	await until(over, "the turn's end");
 	assert.deepEqual(events.find((e) => e.type === "question"), COLOUR_CARD);
-	assert.equal(session.answer("L-ask-2", { "Which colour?": "Blue" }), false);
+	assert.deepEqual(events.filter((e) => e.type === "status").at(-1), { type: "status", status: "waiting", turnEnded: true });
+	assert.equal(session.answer("L-ask-2", { "Which colour?": "Blue" }), true);
+	assert.equal(session.answer("L-ask-2", { "Which colour?": "Red" }), false, "answered once");
+	await idle(2);
+	assert.deepEqual(events.filter((e) => e.type === "text").map((e) => (e as { text: string }).text), [`got=${JSON.stringify("The user answered your question in Lokkit:\n\nWhich colour?\nAnswer: Blue")}`]);
 	assert.deepEqual(notices(events), []);
+	assert.deepEqual(statuses(events), ["starting", "idle", "working", "waiting", "waiting", "working", "idle"], "never idle while the question is open");
+	await session.close();
+});
+
+test("L20: a question its turn left open is withdrawn by Stop, by a new message, and by one that was held behind it", async () => {
+	const { events, session, idle, until } = run();
+	const overs = () => events.filter((e) => e.type === "status" && e.turnEnded === true).length;
+	await idle(1);
+	session.send("asyncend");
+	await until(() => overs() === 1, "the first turn's end");
+	await session.stop();
+	assert.equal(statuses(events).at(-1), "idle");
+	assert.deepEqual(notices(events), ["Stopped."]);
+	assert.equal(session.answer("L-ask-2", { "Which colour?": "Blue" }), false, "stopped");
+
+	const asked = () => events.filter((e) => e.type === "question").map((e) => (e as { id: string }).id);
+	session.send("asyncend");
+	await until(() => overs() === 2, "the second turn's end");
+	session.send("hello");
+	await idle(3);
+	assert.equal(session.answer(asked()[1]!, { "Which colour?": "Blue" }), false, "the user wrote instead");
+
+	session.send("asyncend");
+	await until(() => asked().length === 3, "the third card");
+	session.send("hello");
+	await idle(4);
+	assert.equal(overs(), 2, "a held message goes next");
+	assert.equal(session.answer(asked()[2]!, { "Which colour?": "Blue" }), false);
 	await session.close();
 });
 

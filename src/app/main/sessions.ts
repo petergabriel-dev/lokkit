@@ -228,6 +228,8 @@ interface Session {
 	effort: string | undefined;
 	/** The agent's last reported status: a switch waits for it to be idle. */
 	status: AgentStatus;
+	/** L20: waiting on a question whose turn is over: no turn runs, so the checkout claim doesn't last for it. */
+	turnEnded: boolean;
 	/**
 	 * A fresh session's record of the conversation (M8b), until its first message carries it. Until
 	 * then the thread is saved without an agent session id, so it resumes from its log the same way.
@@ -703,7 +705,7 @@ export class Sessions {
 	}
 
 	#inTurn(s: Session): boolean {
-		return this.#current(s) && !!s.driver && s.driver.exitCode === null && !s.ended && (s.status === "working" || s.status === "waiting");
+		return this.#current(s) && !!s.driver && s.driver.exitCode === null && !s.ended && (s.status === "working" || (s.status === "waiting" && !s.turnEnded));
 	}
 
 	#changed(project: string): void {
@@ -1454,6 +1456,7 @@ export class Sessions {
 			if (event.type === "status" && current()) {
 				const before = session.status;
 				session.status = event.status;
+				session.turnEnded = event.turnEnded === true;
 				// M9b: a planner's question, or its turn's end. Starting to idle is the launch, not a reply,
 				// and a turn the user stopped ends without one.
 				// M11c: the command's row has ended and a message held behind it started: that turn's end is its own.
@@ -1602,7 +1605,7 @@ export class Sessions {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false };
+	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false };
 }
 
 /**

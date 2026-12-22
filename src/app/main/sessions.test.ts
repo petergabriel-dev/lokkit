@@ -1865,6 +1865,20 @@ test("M10a T7: one conversation holds the checkout; a second is refused by name,
 	}
 });
 
+test("L20: a question its turn left open holds no checkout: the claim ends with the turn; one asked mid-turn keeps it, and a planner reports one ask", async t => {
+	const { sessions, a, last, status, checkout, planner } = await checkoutFixture(t, 1);
+	assert.ok(sessions.claim(a).ok);
+	status(a, "waiting");
+	assert.equal((checkout().holder as { thread: string }).thread, a, "the turn is still on");
+	last(a).emit({ type: "status", status: "waiting", turnEnded: true });
+	assert.equal(checkout().holder, undefined);
+	const plan = await sessions.resume(1, PROJECT, savedThread({ cli: "codex", mode: "plan", codexThreadId: randomUUID() }));
+	assert.ok(plan.ok);
+	const agent = last(plan.session.id);
+	for (const event of [{ status: "working" }, { status: "waiting" }, { status: "waiting", turnEnded: true }, { status: "working" }, { status: "idle" }] as const) agent.emit({ type: "status", ...event });
+	assert.deepEqual(planner, [`1 ${PROJECT} asks`, `1 ${PROJECT} replied`]);
+});
+
 test("M10a T7: the claim is released when the turn finishes, is stopped, fails, when the process ends, and when the session is closed or switched", async t => {
 	const { sessions, a, b, c, status, last, checkout } = await checkoutFixture(t, 3);
 	for (const end of ["idle", "stop", "error"] as const) {

@@ -111,9 +111,10 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 			write({ id, method, params });
 		});
 	const notice = (level: "info" | "error", text: string) => emit({ type: "notice", id: `${prefix}-notice-${++counter}`, level, text });
-	/** Withdraws every pending question: a requestUserInput gets no answers; an async one has no request to answer. */
-	const withdraw = () => {
+	/** Withdraws the pending questions: a requestUserInput gets no answers; an async one has no request to answer, and with `keepAsync` stays. */
+	const withdraw = (keepAsync = false) => {
 		for (const [id, q] of questions) {
+			if (q.async && keepAsync) continue;
 			if (!q.async) write({ id: q.rpc, result: { answers: {} } });
 			questions.delete(id);
 		}
@@ -176,6 +177,8 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		streamed.clear();
 		const next = held.shift();
 		if (next !== undefined) startTurn(next.text, next.instructions);
+		// L20: the turn is over and its question isn't: still waiting for the user, but holding nothing of a turn's.
+		else if (questions.size > 0) emit({ type: "status", status: "waiting", turnEnded: true });
 		else status("idle");
 	};
 
@@ -234,8 +237,10 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 				// Lokkit's own interrupt, to deliver an answer, isn't a Stop (rows 75 and 77); the user's Stop still is.
 				if (turn.status === "interrupted" && !(relaying && !stopping)) notice("info", STOPPED_TEXT);
 				else if (turn.status === "failed") notice("error", str(obj(turn.error).message) || "Codex's turn failed.");
-				// A question left unanswered when the turn ends is withdrawn.
-				withdraw();
+				// L20: Codex can ask and then finish its turn: an async question stays the user's to answer, and the
+				// answer starts the next turn. It's withdrawn when the turn was stopped or failed, or when a message
+				// the user sent since goes next. A requestUserInput belongs to its turn, so it always is.
+				withdraw(turn.status === "completed" && held.length === 0);
 				endTurn();
 				return;
 			}
@@ -451,9 +456,20 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 			const sent = sentText(handoff, text, extras);
 			handoff = undefined;
 			if (!ready || turnActive) held.push({ text: sent, instructions });
-			else startTurn(sent, instructions);
+			else {
+				// The user wrote instead of answering a question its turn left open (L20).
+				withdraw();
+				startTurn(sent, instructions);
+			}
 		},
 		async stop() {
+			// L20: no turn runs; Stop withdraws the question one left open.
+			if (!turnActive && !ended && questions.size > 0) {
+				withdraw();
+				notice("info", STOPPED_TEXT);
+				status("idle");
+				return;
+			}
 			// After the time limit's own stop, the user's Stop still tries again: the turn may not have ended.
 			if (!turnActive || ended || (stopping && !command?.timedOut)) return;
 			await stopTurn();
@@ -466,7 +482,13 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 				const lines = q.items.filter((item) => answers[item.question] !== undefined).map((item) => `${item.question}\nAnswer: ${answers[item.question]}`);
 				if (lines.length === 0) return false;
 				questions.delete(id);
-				held.unshift({ text: [ANSWERED_TEXT, ...lines].join("\n\n") });
+				const text = [ANSWERED_TEXT, ...lines].join("\n\n");
+				// L20: the turn that asked is over: the answer starts the next one.
+				if (!turnActive) {
+					startTurn(text);
+					return true;
+				}
+				held.unshift({ text });
 				if (questions.size === 0) status("working");
 				// No turn id yet: the answer waits for the turn's own end. A failed interrupt: the same.
 				if (turnId && !stopping) {
