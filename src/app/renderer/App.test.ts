@@ -708,7 +708,10 @@ test("M10b T11: a worker never takes the centre: rows open the WorkerModal on th
 	assert.ok(open.includes('if (worker.kind === "build" && selected === "review") void loadReview(worker.build);'), "Open review loads the review in the modal");
 	assert.ok(open.includes('openWorker({ kind: "planner", thread: item.record.thread }, tab);'), "a Build request opens its planner (Read the plan: on Plan)");
 	assert.doesNotMatch(open, /setActiveKey/);
-	assert.ok(app.includes('if (session.mode === "home") setActiveKey((active) => (select || active === session.id ? key : active));'), "a new worker session never takes the selection");
+	assert.ok(app.includes('if (session.mode === "home") setActiveKey((active) => (select || active === session.id || (active !== undefined && stale.includes(active)) ? key : active));'), "a new worker session never takes the selection");
+	// L31: an ended tab of the thread gives way to the resumed session, whoever resumed it; a running one is left alone.
+	assert.ok(app.includes("setSessions((list) => [...list.filter((s) => !stale.includes(s.key)), {"));
+	assert.ok(app.includes('current.current.sessions.some((s) => s.id === id && s.status !== "exited" && s.status !== "error")) return;'));
 	assert.ok(app.includes('{sessions.filter((session) => session.mode === "home").map((session) => panelFor(session, session.key === activeKey))}'));
 	assert.ok(app.includes('const list = current.current.sessions.filter((s) => s.mode === "home");'), "next and previous cycle conversations only");
 	// The worker's own panel and its review buttons lead into the modal.

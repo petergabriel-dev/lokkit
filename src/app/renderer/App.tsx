@@ -635,7 +635,8 @@ export function App() {
 	// Continues a past thread in a new tab, its earlier messages above. Main runs the launch checks and refuses a thread
 	// that's already open, in this window or another.
 	async function resumeThread(id: string) {
-		if (resumingNow.current.has(id) || current.current.sessions.some((s) => s.id === id)) return;
+		// An ended tab of the thread gives way in addSession (L31); a running or starting one is already open.
+		if (resumingNow.current.has(id) || current.current.sessions.some((s) => s.id === id && s.status !== "exited" && s.status !== "error")) return;
 		resumingNow.current.add(id);
 		setResuming((all) => ({ ...all, [id]: { busy: true } }));
 		// Events may arrive before the call returns, under the id this thread had before.
@@ -643,7 +644,7 @@ export function App() {
 		try {
 			const result = await window.lokkit.resumeThread(id);
 			if (!result.ok) {
-				dropChat(id);
+				if (!current.current.sessions.some((s) => s.id === id)) dropChat(id);
 				setResuming((all) => ({ ...all, [id]: { busy: false, error: result.error } }));
 				return;
 			}
@@ -657,18 +658,22 @@ export function App() {
 
 	/**
 	 * Adds a session main has started for a thread, and selects it if that thread's row was selected.
-	 * A resumed one (`history`) shows its earlier messages too.
+	 * A resumed one (`history`) shows its earlier messages too. An ended tab of the same thread gives way
+	 * to it, and its rows are read afresh from the log.
 	 */
 	function addSession(session: SessionInfo, select: boolean, history: boolean): string {
 		const key = `session-${++nextKey}`;
 		started.current.set(key, new Date().toISOString());
 		acceptChat(session.id);
-		setSessions((list) => [...list, {
+		const stale = current.current.sessions.filter((s) => s.id === session.id).map((s) => s.key);
+		for (const old of stale) started.current.delete(old);
+		if (stale.length) setChats(({ [session.id]: _old, ...rest }) => rest);
+		setSessions((list) => [...list.filter((s) => !stale.includes(s.key)), {
 			key, id: session.id, cli: session.cli, mode: session.mode, status: runningStatus(session.id), version: session.version, expectedVersion: session.expectedVersion,
 			models: reported.current.get(session.id), model: session.model, effort: session.effort, ...(session.startedBy !== undefined ? { startedBy: session.startedBy } : {}),
 		}]);
 		// M10b: only a conversation takes the centre; a worker opens in the WorkerModal.
-		if (session.mode === "home") setActiveKey((active) => (select || active === session.id ? key : active));
+		if (session.mode === "home") setActiveKey((active) => (select || active === session.id || (active !== undefined && stale.includes(active)) ? key : active));
 		if (history) void loadHistory(session.id);
 		return key;
 	}

@@ -950,6 +950,35 @@ test("openPlanner: a thread with no conversation to resume starts a new one unde
 	assert.deepEqual([last(codex.id).input.form, last(codex.id).input.prompt, last(codex.id).sent], ["start", "PLAN-PROMPT", [PLANNER]]);
 });
 
+test("L31: a session whose process ended by itself gives way: Reply resumes the planner with the text, and a plan change or a Build opens again; a running one is still refused", async (t) => {
+	const { sessions, launches, last, exits, dir } = setup(t);
+	const saved = savedThread({ claudeSessionId: randomUUID() });
+	const ended = async (id: string) => {
+		const n = exits.length;
+		last(id).end();
+		await until(() => exits.length === n + 1);
+	};
+	assert.ok((await sessions.resume(1, PROJECT, saved)).ok);
+	assert.deepEqual(await sessions.resume(1, PROJECT, saved, "hi"), { ok: false, error: "That thread is already open." }, "still running");
+	await ended(saved.id);
+	const two = await Promise.all([sessions.resume(1, PROJECT, saved, "carry on"), sessions.resume(1, PROJECT, saved, "carry on")]);
+	assert.deepEqual(two.filter((r) => !r.ok), [{ ok: false, error: "That thread is already open." }], "one of two at once");
+	assert.deepEqual([launches.length, last(saved.id).input.form, last(saved.id).sent, last(saved.id).overlapped], [2, "resume", ["carry on"], false]);
+
+	await ended(saved.id);
+	const planner = await sessions.openPlanner(1, PROJECT, saved);
+	assert.ok(planner.ok, JSON.stringify(planner));
+	assert.deepEqual(last(saved.id).sent, [PLANNER]);
+
+	const build = target(dir);
+	assert.ok((await sessions.startBuild(1, PROJECT, build, "start")).ok);
+	await ended(build.thread);
+	assert.ok((await sessions.resumeBuild(1, PROJECT, build, "resume")).ok);
+	await ended(build.thread);
+	assert.ok((await sessions.requestChanges(1, PROJECT, build)).ok);
+	assert.equal(last(build.thread).overlapped, false, "never two processes in one worktree");
+});
+
 test("openPlanner refuses a Build's thread and holds nothing", async (t) => {
 	const { sessions } = setup(t);
 	for (const bad of [savedThread({ mode: "build" as never, claudeSessionId: randomUUID() }), savedThread({ build: "b-000000000001", claudeSessionId: randomUUID() })]) {

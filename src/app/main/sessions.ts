@@ -359,6 +359,7 @@ export class Sessions {
 		// A Build's thread opens through resumeBuild only, in its worktree.
 		if (mode === "discuss" || mode === "code") return { ok: false, error: "This thread is from before conversations and can't be resumed." };
 		if (!START_MODES.includes(mode as StartMode)) return { ok: false, error: ONLY_CONVERSATIONS };
+		await this.#dropEnded(id);
 		// Just closed: two processes never share a conversation, so its old process exits first.
 		await this.#closing.get(id);
 		// No await from here until the session is held, so two resumes can't both pass this check.
@@ -430,6 +431,7 @@ export class Sessions {
 			|| typeof build.worktree !== "string" || !Array.isArray(build.otherWorktrees) || !Object.hasOwn(FIRST_MESSAGES, kick)) {
 			return { ok: false, error: "Lokkit can't open that Build." };
 		}
+		await this.#dropEnded(id);
 		// Just closed: its old process exits first, so the worktree never has two writers (invariant 5).
 		await this.#closing.get(id);
 		// No await from here until the session is held, so two opens can't both pass this check.
@@ -468,6 +470,7 @@ export class Sessions {
 	 * message; a closed one opens again with it. The note itself reaches the agent through get_build.
 	 */
 	async requestChanges(owner: number, project: string, build: BuildTarget): Promise<SessionResult> {
+		if (typeof build.thread === "string") await this.#dropEnded(build.thread);
 		const session = typeof build.thread === "string" ? this.#sessions.get(build.thread) : undefined;
 		if (!session) return this.resumeBuild(owner, project, build, "changes");
 		const refuse = (error: string): SessionResult => ({ ok: false, error, running: session.driver !== undefined });
@@ -489,6 +492,7 @@ export class Sessions {
 		const { id, cli } = thread;
 		if (typeof id !== "string" || !UUID.test(id) || (cli !== "claude" && cli !== "codex")) return { ok: false, error: "Lokkit can't open that planner." };
 		if (thread.build !== undefined || thread.mode === "build" || thread.mode === "home") return { ok: false, error: "A Build's thread isn't a planner. Lokkit opens the thread that wrote the plan." };
+		await this.#dropEnded(id);
 		const live = this.#sessions.get(id);
 		if (live) {
 			const refuse = (error: string): SessionResult => ({ ok: false, error, running: live.driver !== undefined });
@@ -1145,6 +1149,15 @@ export class Sessions {
 			if (this.#closing.get(id) === done) this.#closing.delete(id);
 		}
 		return true;
+	}
+
+	/**
+	 * L31: a session whose process ended by itself stays held, so its tab can show how it ended. It runs
+	 * nothing, so a new launch of its thread takes its place; a running or starting one is left alone.
+	 */
+	async #dropEnded(id: string): Promise<void> {
+		const held = this.#sessions.get(id);
+		if (held?.ended) await this.close(held.owner, id);
 	}
 
 	/** A window closed or reloaded: end its sessions. A closed window's starts in flight are refused. */
