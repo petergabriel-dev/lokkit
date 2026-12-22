@@ -2760,6 +2760,19 @@ body {
 	color: var(--danger);
 }
 
+/* L25: files offered again: one line in place of a second card. */
+.offer-again {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	overflow-wrap: anywhere;
+}
+
+.offer-again p {
+	margin: 0;
+}
+
 /* M10c: a merge refused for uncommitted changes, with the open offers (BuildReview.md, "M10c: merge refused
    with the open offers"): spans the review's width; each row's text on the left, Commit on the right, and
    under the text when the panel is narrow. */
@@ -2817,6 +2830,12 @@ body {
 
 .offer-row-message {
 	color: var(--ink);
+}
+
+.offer-row-changed {
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink-muted);
 }
 
 .offer-row-side .button {

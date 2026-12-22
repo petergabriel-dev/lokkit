@@ -42,17 +42,25 @@ export const OFFER_MESSAGE_LABEL = "Commit message, written by the conversation"
 const sha7 = (sha: string) => sha.slice(0, 7);
 const fileCount = (n: number) => `${n} changed ${n === 1 ? "file" : "files"}`;
 
+/** An open offer's files left to commit: not taken by another offer's commit, and not clean since (L25). */
+export const offerLeft = (offer: OfferView): string[] => offer.files.filter((path) => !offer.taken.some((t) => t.path === path) && !offer.clean?.includes(path));
+
+/** L25: an offer's state as it reads: one still saved as open with no file left has nothing to commit, so it has no button. */
+export const offerState = (offer: OfferView): OfferView["state"] =>
+	(offer.state === "offered" || offer.state === "declined") && offerLeft(offer).length === 0 ? "empty" : offer.state;
+const isOpen = (offer: OfferView): boolean => offerState(offer) === "offered" || offerState(offer) === "declined";
+
 /** The header's state: only a committed offer names its branch, since the branch can change before the click. */
 export function offerHeader(offer: OfferView): string {
 	if (offer.state === "committed" && offer.commit) return `Committed ${sha7(offer.commit.sha)} · on ${offer.commit.branch}`;
-	if (offer.state === "empty") return "Nothing left to commit";
+	if (offerState(offer) === "empty") return "Nothing left to commit";
 	return "Not committed";
 }
 
 /** What the transcript's status region says once when an offer settles; nothing for the other changes. */
 export function offerAnnouncement(offer: OfferView): string | undefined {
 	if (offer.state === "committed" && offer.commit) return `Committed ${sha7(offer.commit.sha)} on ${offer.commit.branch}.`;
-	if (offer.state === "empty") return "Nothing left to commit.";
+	if (offerState(offer) === "empty") return "Nothing left to commit.";
 	return undefined;
 }
 
@@ -70,15 +78,22 @@ export function offerCardProps(props: OfferProps, id: string): CommitOfferCardPr
 
 export function CommitOfferCard({ offer, waiting, busy = false, error, onCommit, onDecline, onCancelWait }: CommitOfferCardProps) {
 	const field = useId();
-	const [message, setMessage] = useState(offer.message);
+	// What the user typed, once they have: an offer updated by a repeat (L25) shows its new message until then, never over theirs.
+	const [typed, setTyped] = useState<string>();
 	const commitRef = useRef<HTMLButtonElement>(null);
 	const declined = useRef(false);
-	const open = offer.state === "offered" || offer.state === "declined";
+	const state = offerState(offer);
+	const open = isOpen(offer);
 	const files = offer.state === "committed" && offer.commit ? offer.commit.files : offer.files;
-	const taken = new Map(open ? offer.taken.map((t) => [t.path, t]) : []);
-	const text = offer.state === "offered" ? message : offer.message;
-	const valid = text.trim() !== "" && text.trim().length <= MAX_OFFER_MESSAGE;
-	const stateWord = offer.state === "committed" ? "committed" : offer.state === "empty" ? "nothing left to commit" : "not committed";
+	const taken = new Map(state === "committed" ? [] : offer.taken.map((t) => [t.path, t]));
+	const clean = state === "committed" ? [] : (offer.clean ?? []).filter((path) => !taken.has(path));
+	const changed = open ? (offer.changed ?? []).filter((path) => offerLeft(offer).includes(path)) : [];
+	const fits = (message: string) => message.trim() !== "" && message.trim().length <= MAX_OFFER_MESSAGE;
+	// Not now has no field, so a typed message that can't be sent gives way to the offer's.
+	const text = typed !== undefined && (state === "offered" || fits(typed)) ? typed : offer.message;
+	const valid = fits(text);
+	const off = busy || waiting !== undefined;
+	const stateWord = state === "committed" ? "committed" : state === "empty" ? "nothing left to commit" : "not committed";
 
 	// Not now moves focus to the Commit that remains.
 	useEffect(() => {
@@ -88,31 +103,32 @@ export function CommitOfferCard({ offer, waiting, busy = false, error, onCommit,
 	}, [offer.state]);
 
 	return (
-		<div className="offer-card" role="group" aria-label={`Commit offer: ${files.length} ${files.length === 1 ? "file" : "files"}, ${stateWord}`}>
+		<div className="offer-card" data-offer={offer.id} role="group" aria-label={`Commit offer: ${files.length} ${files.length === 1 ? "file" : "files"}, ${stateWord}`}>
 			<div className="offer-head">
 				<span className="offer-chip">Commit</span>
 				<span className="offer-count">{fileCount(files.length)}</span>
-				<span className={offer.state === "committed" ? "offer-state" : "offer-state offer-muted"}>{offerHeader(offer)}</span>
+				<span className={state === "committed" ? "offer-state" : "offer-state offer-muted"}>{offerHeader(offer)}</span>
 			</div>
 			<ul className="offer-files">
-				{files.map((path) => <li key={path} className={taken.has(path) ? "offer-taken" : undefined}>{path}</li>)}
+				{files.map((path) => <li key={path} className={taken.has(path) || clean.includes(path) ? "offer-taken" : undefined}>{path}</li>)}
 			</ul>
-			{offer.state === "offered" && (
+			{state === "offered" && (
 				<div className="offer-message">
 					<label className="offer-label" htmlFor={field}>{OFFER_MESSAGE_LABEL}</label>
-					<textarea id={field} className="offer-field" value={message} rows={Math.min(4, Math.max(1, message.split("\n").length))}
-						disabled={busy} onChange={(e) => setMessage(e.target.value)} />
+					<textarea id={field} className="offer-field" value={text} rows={Math.min(4, Math.max(1, text.split("\n").length))}
+						disabled={busy} onChange={(e) => setTyped(e.target.value)} />
 				</div>
 			)}
-			{offer.state === "declined" && <p className="offer-message offer-text">{offer.message}</p>}
+			{state === "declined" && <p className="offer-message offer-text">{text}</p>}
 			{open && (
 				<div className="offer-actions">
-					<button type="button" className="button button-small button-primary" ref={commitRef} disabled={!valid || busy || waiting !== undefined}
-						aria-busy={busy && !waiting ? true : undefined} onClick={() => onCommit(offer.id, text)}>
+					<button type="button" className="button button-small button-primary" ref={commitRef} disabled={!valid} aria-disabled={off || undefined}
+						aria-busy={busy && !waiting ? true : undefined} onClick={() => !off && onCommit(offer.id, text)}>
 						{busy && !waiting ? "Committing…" : "Commit"}
 					</button>
-					{offer.state === "offered" && (
-						<button type="button" className="button button-small button-quiet" disabled={busy || waiting !== undefined} onClick={() => {
+					{state === "offered" && (
+						<button type="button" className="button button-small button-quiet" aria-disabled={off || undefined} onClick={() => {
+							if (off) return;
 							declined.current = true;
 							onDecline(offer.id);
 						}}>Not now</button>
@@ -123,7 +139,26 @@ export function CommitOfferCard({ offer, waiting, busy = false, error, onCommit,
 			{[...taken.values()].map((t) => (
 				<p key={t.path} className="offer-taken-line">{`${t.path} already went in with ${t.conversation}'s commit ${sha7(t.sha)}.`}</p>
 			))}
-			{error && <p className="offer-error" role="alert">{error}</p>}
+			{clean.map((path) => <p key={path} className="offer-taken-line">{`${path} has nothing left to commit.`}</p>)}
+			{changed.map((path) => <p key={path} className="offer-taken-line">{`${path} changed after this offer. Check it before you commit.`}</p>)}
+			{/* A settled offer says so itself: a refusal from before it settled would ask for a press there's no button for. */}
+			{error && open && <p className="offer-error" role="alert">{error}</p>}
+		</div>
+	);
+}
+
+/**
+ * L25: a file offered again: the line, and Show offer, which scrolls the one card into view. Focus stays on the button.
+ * The files are agent-written: plain text.
+ */
+export function OfferAgain({ id, files }: { id: string; files: readonly string[] }) {
+	return (
+		<div className="offer-again">
+			<p className="chat-muted">{`Offered again: ${files.join(", ")}.`}</p>
+			<button type="button" className="button button-small button-quiet" onClick={(event) => {
+				const cards = event.currentTarget.closest(".chat-transcript")?.querySelectorAll<HTMLElement>(".offer-card") ?? [];
+				Array.from(cards).find((card) => card.dataset.offer === id)?.scrollIntoView({ block: "nearest" });
+			}}>Show offer</button>
 		</div>
 	);
 }
@@ -139,17 +174,16 @@ export function OfferSlot({ id, summary, offers }: { id: string; summary: string
 	return <CommitOfferCard key={props.offer.id} {...props} />;
 }
 
-/** An open offer's files that no other offer's commit took. */
-export const offerLeft = (offer: OfferView): string[] => offer.files.filter((path) => !offer.taken.some((t) => t.path === path));
-const isOpen = (offer: OfferView) => (offer.state === "offered" || offer.state === "declined") && offerLeft(offer).length > 0;
-
 /**
  * M10c: one offer in the merge refusal (BuildReview.md, "M10c: merge refused with the open offers"): the
  * conversation, its files and its message's first line, and Commit, which commits the stored message. The
- * card's waiting, committing, committed, empty and error states show inline.
+ * card's waiting, committing, committed, empty, changed and error states show inline. L25: `files` is what the block
+ * lists here, each file in one row only; the changed line names every file of the offer that changed, since Commit asks
+ * about them all.
  */
-export function OfferRow({ offer, waiting, busy = false, error, onCommit, onCancelWait }: Omit<CommitOfferCardProps, "conversation" | "onDecline">) {
-	const files = offer.state === "committed" && offer.commit ? offer.commit.files : offerLeft(offer);
+export function OfferRow({ offer, files, waiting, busy = false, error, onCommit, onCancelWait }: Omit<CommitOfferCardProps, "conversation" | "onDecline"> & { files: readonly string[] }) {
+	const off = busy || waiting !== undefined;
+	const changed = isOpen(offer) ? (offer.changed ?? []).filter((path) => offerLeft(offer).includes(path)) : [];
 	const first = offer.message.split("\n", 1)[0]!;
 	return (
 		<div className="offer-row" role="group" aria-label={`${offer.name}: ${files.length} ${files.length === 1 ? "file" : "files"}`}>
@@ -157,11 +191,12 @@ export function OfferRow({ offer, waiting, busy = false, error, onCommit, onCanc
 				<span className="offer-row-name">{offer.name}</span>
 				<span className="offer-row-files">{files.join(", ")}</span>
 				<span className="offer-row-message">{`“${first}”`}</span>
+				{changed.length > 0 && <span className="offer-row-changed">{`Changed after this offer: ${changed.join(", ")}.`}</span>}
 			</div>
 			<div className="offer-row-side">
 				{isOpen(offer) ? (
-					<button type="button" className="button button-small" disabled={busy || waiting !== undefined} aria-busy={busy && !waiting ? true : undefined}
-						onClick={() => onCommit(offer.id, offer.message)}>
+					<button type="button" className="button button-small" aria-disabled={off || undefined} aria-busy={busy && !waiting ? true : undefined}
+						onClick={() => !off && onCommit(offer.id, offer.message)}>
 						{busy && !waiting ? "Committing…" : "Commit"}
 					</button>
 				) : (
@@ -169,7 +204,7 @@ export function OfferRow({ offer, waiting, busy = false, error, onCommit, onCanc
 				)}
 			</div>
 			{isOpen(offer) && waiting && <CheckoutWaitBlock title={OFFER_WAIT_TITLE} line={waiting.line} cancel="Cancel" onCancel={() => onCancelWait(offer.id)} />}
-			{error && <p className="offer-error" role="alert">{error}</p>}
+			{error && isOpen(offer) && <p className="offer-error" role="alert">{error}</p>}
 		</div>
 	);
 }
@@ -182,12 +217,26 @@ export const ALL_COMMITTED = "Everything is committed now. Merge again when you'
 /**
  * What the refusal block lists: the offers shown (open ones, newest first, and those committed or emptied since
  * the block first showed), the refused files in none of them, and whether everything went in with an offer.
+ *
+ * L25: each file is in one row only: an open offer whose contents match the checkout now, else the newest open one, else
+ * the newest settled one. A row left with no file isn't shown.
  */
-export function refusalOffers(offers: readonly OfferView[], files: readonly string[], seen: ReadonlySet<string>): { rows: OfferView[]; loose: string[]; done: boolean } {
-	const rows = [...offers].reverse().filter((o) => isOpen(o) || seen.has(o.id));
-	const covered = new Set(rows.flatMap((o) => (isOpen(o) ? offerLeft(o) : o.state === "committed" && o.commit ? o.commit.files : [])));
-	const loose = files.filter((path) => !covered.has(path));
-	const done = !rows.some(isOpen) && loose.length === 0;
+export function refusalOffers(offers: readonly OfferView[], files: readonly string[], seen: ReadonlySet<string>): { rows: { offer: OfferView; files: string[] }[]; loose: string[]; done: boolean } {
+	const shown = [...offers].reverse().filter((o) => isOpen(o) || seen.has(o.id));
+	const listed = (o: OfferView) => (isOpen(o) ? offerLeft(o) : o.state === "committed" && o.commit ? o.commit.files : o.files);
+	const owner = new Map<string, OfferView>();
+	const rank = (o: OfferView, path: string) => (!isOpen(o) ? (o.state === "committed" ? 2 : 3) : o.changed?.includes(path) ? 1 : 0);
+	for (const offer of shown) {
+		for (const path of listed(offer)) {
+			const now = owner.get(path);
+			if (!now || rank(offer, path) < rank(now, path)) owner.set(path, offer);
+		}
+	}
+	const rows = shown.map((offer) => ({ offer, files: listed(offer).filter((path) => owner.get(path) === offer) })).filter((row) => row.files.length > 0);
+	// A file an offer names that is clean now needs nothing, whatever the refusal listed when it was made.
+	const clean = new Set(shown.flatMap((o) => o.clean ?? []));
+	const loose = files.filter((path) => !owner.has(path) && !clean.has(path));
+	const done = !shown.some(isOpen) && loose.length === 0;
 	return { rows, loose, done };
 }
 
@@ -201,9 +250,9 @@ export function MergeRefusedOffers({ files, offers }: { files: readonly string[]
 		<div className="review-refused" role="alert">
 			<p className="review-refused-title">{MERGE_REFUSED_TITLE}</p>
 			<p className="review-refused-line">{MERGE_REFUSED_LINE}</p>
-			{done ? <p className="review-refused-line">{ALL_COMMITTED}</p> : rows.map((offer) => {
+			{done ? <p className="review-refused-line">{ALL_COMMITTED}</p> : rows.map(({ offer, files: listed }) => {
 				const props = offers ? offerCardProps(offers, offer.id) : undefined;
-				return props && <OfferRow key={offer.id} {...props} />;
+				return props && <OfferRow key={offer.id} {...props} files={listed} />;
 			})}
 			{!done && loose.length > 0 && (
 				<>

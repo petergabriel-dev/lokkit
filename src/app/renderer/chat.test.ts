@@ -672,11 +672,11 @@ test("M10c T7: the CommitOfferCard's variants: offered, declined, waiting, commi
 	const line = "Fix &lt;b&gt;login&lt;/b&gt; is editing the checkout. The commit goes in when its turn ends; nothing has changed yet.";
 	const waiting = render(CommitOfferCard, offerCard({ busy: true, waiting: { line: "Fix <b>login</b> is editing the checkout. The commit goes in when its turn ends; nothing has changed yet." } }));
 	assert.match(waiting, new RegExp(`<div class="checkout-wait" role="status"><p class="checkout-wait-title">Commit waits for the checkout</p><p class="checkout-wait-line">${line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</p><button type="button" class="button button-small">Cancel</button></div>`));
-	assert.match(waiting, /disabled="">Commit<\/button>/);
-	assert.match(waiting, /disabled="">Not now<\/button>/);
+	assert.match(waiting, /aria-disabled="true">Commit<\/button>/);
+	assert.match(waiting, /aria-disabled="true">Not now<\/button>/);
 
 	const committing = render(CommitOfferCard, offerCard({ busy: true }));
-	assert.match(committing, /disabled="" aria-busy="true">Committing…<\/button>/);
+	assert.match(committing, /aria-disabled="true" aria-busy="true">Committing…<\/button>/, "it keeps focus, so a refusal can be answered from it");
 	assert.match(render(CommitOfferCard, offerCard({ offer: { ...OFFER, message: " " } })), /disabled="">Commit<\/button>/);
 
 	const committed = render(CommitOfferCard, offerCard({ offer: { ...OFFER, state: "committed", commit: { sha: "abcdef0123456789abcdef0123456789abcdef01", branch: "main", files: ["src/a.ts"] } } }));
@@ -712,9 +712,34 @@ test("M10c T7: a proposal row that names an offer is drawn from the offers in li
 	const offers = { offers: [OFFER], busy: {}, errors: {}, onCommit: noop, onDecline: noop, onCancelWait: noop };
 	for (const status of ["idle", "ended"] as const) {
 		const html = render(Transcript, { rows: chat.rows, mode: "home", status, onAnswer: noop, offers });
-		assert.match(html, /<div class="chat-row"><div class="offer-card" role="group"/, status);
+		assert.match(html, /<div class="chat-row"><div class="offer-card" data-offer="o-0123456789ab" role="group"/, status);
 		assert.match(html, />Commit<\/button>/, `${status}: an ended conversation's offer is still committed from its card`);
 	}
+});
+
+test("L25: the card names changed and clean files, and an offer with no file left has no button, whatever its saved state", async () => {
+	const { CommitOfferCard } = await import("./Offer.tsx");
+	const changed = render(CommitOfferCard, offerCard({ offer: { ...OFFER, changed: ["src/a.ts"] } }));
+	assert.match(changed, /<\/div><p class="offer-taken-line">src\/a\.ts changed after this offer\. Check it before you commit\.<\/p><\/div>$/, "under the buttons, in the card's group");
+	assert.match(changed, />Commit<\/button>/);
+	const clean = render(CommitOfferCard, offerCard({ offer: { ...OFFER, clean: ["README.md"], changed: ["README.md"] } }));
+	assert.match(clean, /<li>src\/a\.ts<\/li><li class="offer-taken">README\.md<\/li>/);
+	assert.match(clean, /README\.md has nothing left to commit\.<\/p>/);
+	assert.doesNotMatch(clean, /changed after/);
+	const none = render(CommitOfferCard, offerCard({ offer: { ...OFFER, clean: ["README.md"], taken: [{ path: "src/a.ts", conversation: "D", sha: "1".repeat(40) }] }, error: "press Commit again" }));
+	assert.match(none, /Nothing left to commit</);
+	assert.doesNotMatch(none, /<button|textarea|role="alert"/);
+});
+
+test("L25: a file offered again is one muted line with Show offer in place of a second card, live and replayed; the card is drawn once", () => {
+	const event = (id: string, again?: string[]): ChatEvent => ({ type: "proposal", id, ui: "u", summary: `s ${id}`, offer: OFFER_ID, ...(again ? { again } : {}) });
+	const rows = chatFrom([event("p1"), event("p2", ["src/<a>.ts"])]).rows;
+	const offers = { offers: [OFFER], busy: {}, errors: {}, onCommit: noop, onDecline: noop, onCancelWait: noop };
+	const html = render(Transcript, { rows, mode: "home", status: "idle", onAnswer: noop, offers });
+	assert.equal(html.match(/class="offer-card"/g)?.length, 1);
+	assert.match(html, /<div class="offer-again"><p class="chat-muted">Offered again: src\/&lt;a&gt;\.ts\.<\/p><button type="button" class="button button-small button-quiet">Show offer<\/button><\/div>/);
+	// The first row gone (the transcript's limit): the repeat draws the card, so the offer can still be committed.
+	assert.match(render(Transcript, { rows: rows.slice(1), mode: "home", status: "ended", onAnswer: noop, offers }), /class="offer-card"/);
 });
 
 test("M10c T7: offerWait: the commit's waiting line by who holds the checkout; none when it doesn't wait; checkoutWait names a commit hold", async () => {

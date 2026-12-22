@@ -1172,8 +1172,20 @@ test("M10c T8: a merge refused for uncommitted changes lists the open offers wit
 	assert.doesNotMatch(none, /offer-row/);
 	assert.match(none, /Not in any offer, so commit them with git:/);
 	const committed = { ...older, state: "committed" as const, commit: { sha: "3".repeat(40), branch: "main", files: ["a.ts"] } };
-	assert.deepEqual(refusalOffers([committed], ["a.ts"], new Set([older.id])), { rows: [committed], loose: [], done: true });
+	assert.deepEqual(refusalOffers([committed], ["a.ts"], new Set([older.id])), { rows: [{ offer: committed, files: ["a.ts"] }], loose: [], done: true });
 	assert.equal(refusalOffers([committed], ["a.ts", "b.ts"], new Set([older.id])).done, false);
+	// L25: each file once: in the offer whose contents match the checkout, else the newest; a row left with none isn't shown.
+	const list = (...all: object[]) => refusalOffers(all as never, ["a.ts", "b.ts", "c.ts"], new Set([older.id, newer.id]));
+	const names = (r: ReturnType<typeof refusalOffers>) => [r.rows.map((row) => `${row.offer.name}: ${row.files}`), r.loose, r.done];
+	const one = offer(older.id, "One", ["a.ts", "b.ts"]);
+	const two = offer(newer.id, "Two", ["b.ts"]);
+	assert.deepEqual(names(list(one, two)), [["Two: b.ts", "One: a.ts"], ["c.ts"], false]);
+	assert.deepEqual(names(list(one, { ...two, changed: ["b.ts"] })), [["One: a.ts,b.ts"], ["c.ts"], false], "Two holds something else, so its row goes");
+	assert.deepEqual(names(list({ ...one, changed: ["b.ts"] }, { ...two, changed: ["b.ts"] })), [["Two: b.ts", "One: a.ts"], ["c.ts"], false]);
+	assert.deepEqual(names(list({ ...one, clean: ["a.ts", "b.ts"] })), [["One: a.ts,b.ts"], ["c.ts"], false], "all clean: listed as settled");
+	const settledRow = render(BuildReview, { ...props, offers: { ...offers, busy: {}, errors: {}, offers: [{ ...one, clean: ["a.ts"], changed: ["b.ts"] }] }, review: review({ refused: refusal, files: ["a.ts", "b.ts"], uncommitted: true }) });
+	assert.match(settledRow, /<span class="offer-row-files">b\.ts<\/span>[^]*<span class="offer-row-changed">Changed after this offer: b\.ts\.<\/span>[^]*>Commit<\/button>/);
+	assert.doesNotMatch(settledRow, /Not in any offer/, "a clean file needs nothing");
 	assert.equal(ALL_COMMITTED, "Everything is committed now. Merge again when you're ready.");
 
 	// Any other refusal shows as today.

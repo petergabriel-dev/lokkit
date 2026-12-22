@@ -75,7 +75,7 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 		}
 		case "proposal":
 			// One clickable card at a time (M8c): a new one makes every earlier one a record.
-			return append(settleProposals(state), { kind: "proposal", id: event.id, ui: event.ui, summary: event.summary, ...(event.offer ? { offer: event.offer } : {}) });
+			return append(settleProposals(state), { kind: "proposal", id: event.id, ui: event.ui, summary: event.summary, ...(event.offer ? { offer: event.offer, ...(event.again?.length ? { again: event.again } : {}) } : {}) });
 		default:
 			return state;
 	}

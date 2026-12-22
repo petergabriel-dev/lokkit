@@ -1495,7 +1495,8 @@ export type ChatRow =
 	/** M11c: an agent command Lokkit ran: Lokkit's row, never the user's message. */
 	| { kind: "command"; id: string; name: string; state: CommandState; detail?: string; error?: string }
 	/** `settled`: a record, no buttons (M8c): a later card, a switch, a model change, a card-started thread, Dismiss, or history. */
-	| { kind: "proposal"; id: string; ui: string; summary: string; settled?: true; offer?: string };
+	/** `again` (L25): the files offered again; the row points to that offer's card instead of drawing a second one. */
+	| { kind: "proposal"; id: string; ui: string; summary: string; settled?: true; offer?: string; again?: string[] };
 
 /** Section 1's caps, in UTF-8 bytes except the summary, which is characters. */
 export const CHAT_LIMITS = { text: 64 * 1024, detail: 16 * 1024, summary: 200, field: 2 * 1024, questions: 4, options: 4 } as const;

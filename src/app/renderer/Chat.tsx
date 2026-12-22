@@ -19,7 +19,7 @@ import {
 import { when } from "./labels.ts";
 import { snippetSource } from "./snippetForm.ts";
 import { endsStopped } from "./chat.ts";
-import { OfferSlot, offerAnnouncement, type OfferProps } from "./Offer.tsx";
+import { OfferAgain, OfferSlot, offerAnnouncement, offerState, type OfferProps } from "./Offer.tsx";
 import { ProposalCard } from "./Proposal.tsx";
 import { interleave, newlyNeedingYou, type PlacedWork, type WorkItem } from "./work.ts";
 
@@ -128,10 +128,10 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 		if (!shownOffers) return;
 		const ids = new Set(rows.flatMap((r) => (r.kind === "proposal" && r.offer ? [r.offer] : [])));
 		const before = offerStates.current;
-		offerStates.current = new Map(shownOffers.filter((o) => ids.has(o.id)).map((o) => [o.id, o.state]));
+		offerStates.current = new Map(shownOffers.filter((o) => ids.has(o.id)).map((o) => [o.id, offerState(o)]));
 		if (!before) return;
 		for (const offer of shownOffers) {
-			const said = ids.has(offer.id) && before.has(offer.id) && before.get(offer.id) !== offer.state ? offerAnnouncement(offer) : undefined;
+			const said = ids.has(offer.id) && before.has(offer.id) && before.get(offer.id) !== offerState(offer) ? offerAnnouncement(offer) : undefined;
 			if (said) setAnnouncement(said);
 		}
 	}, [shownOffers]);
@@ -162,6 +162,14 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 	const draw = work?.render;
 	const drawn = useMemo(() => new Map((placed ?? []).map((p) => [p.item.key, draw!(p.item)])), [placed, draw]);
 	const heading = work?.heading;
+	// L25: the one row that draws each offer's card: its first, or the first repeat when that one is among the rows no longer shown.
+	const cardRows = useMemo(() => {
+		const first = new Map<string, string>();
+		for (const again of [false, true]) {
+			for (const r of rows) if (r.kind === "proposal" && r.offer && (r.again !== undefined) === again && !first.has(r.offer)) first.set(r.offer, r.id);
+		}
+		return first;
+	}, [rows]);
 	const entries = useMemo(() => interleave(rows, hidden, placed ?? [], heading), [rows, hidden, placed, heading]);
 
 	// M9c: a gather is said once, in Lokkit's words, and scrolls the transcript to the bottom once, without motion.
@@ -223,7 +231,8 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 					// draws no box (display: contents); the marker finds the row by it.
 					<div key={`work:${entry.item.key}`} className="chat-work" data-work={entry.item.key}>{drawn.get(entry.item.key)}</div>
 				) : (
-					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} onAnswer={onAnswer} error={entry.row.kind === "question" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} offers={offers} thumbs={thumbs} />
+					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} onAnswer={onAnswer} error={entry.row.kind === "question" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} offers={offers} thumbs={thumbs}
+						{...(entry.row.kind === "proposal" && entry.row.offer && cardRows.get(entry.row.offer) !== entry.row.id ? { repeat: true } : {})} />
 				))}
 				{status === "working" && <p className="chat-row chat-muted">working…</p>}
 				{marker !== undefined && <button type="button" className="work-marker" onClick={toMarked}>needs you ↓</button>}
@@ -235,7 +244,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 	);
 }
 
-function Row({ row, onAnswer, error, status, cards, offers, thumbs }: { row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps; thumbs?: Thumbs }) {
+function Row({ row, onAnswer, error, status, cards, offers, thumbs, repeat }: { repeat?: true; row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps; thumbs?: Thumbs }) {
 	switch (row.kind) {
 		case "user":
 			return row.attachments?.length
@@ -259,6 +268,8 @@ function Row({ row, onAnswer, error, status, cards, offers, thumbs }: { row: Cha
 			);
 		case "proposal":
 			// M10c: a commit offer's card reads the offer's saved state, in live and saved transcripts alike.
+			// L25: a repeat points to it; one drawn before repeats were told apart names no files, so its summary stands.
+			if (row.offer && repeat && offers) return <div className="chat-row"><OfferAgain id={row.offer} files={row.again ?? offers.offers.find((o) => o.id === row.offer)?.files ?? []} /></div>;
 			if (row.offer) return <div className="chat-row"><OfferSlot id={row.offer} summary={row.summary} offers={offers} /></div>;
 			return (
 				<div className="chat-row">
