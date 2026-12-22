@@ -1555,3 +1555,11 @@ test("M11b T3: a changed status shows in the next snapshot only: one already tak
 	assert.equal(after.status, "active · 1 task");
 	assert.notEqual(before.at, after.at);
 });
+
+test("L24: a saved thread's last activity never goes back", (t) => {
+	const { project, store } = setup(t);
+	const saved = store.upsertThread(project, thread(A, { mode: "home", lastActiveAt: "2026-12-22T10:00:00.000Z" }));
+	assert.equal(store.upsertThread(project, { ...saved, model: "opus", lastActiveAt: "2026-12-22T09:00:00.000Z" }).lastActiveAt, "2026-12-22T10:00:00.000Z");
+	assert.equal(store.snapshot(project).threads[0]!.model, "opus", "the rest is saved");
+	assert.equal(store.upsertThread(project, { ...saved, lastActiveAt: "2026-12-22T11:00:00.000Z" }).lastActiveAt, "2026-12-22T11:00:00.000Z");
+});

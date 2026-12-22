@@ -765,6 +765,8 @@ export class Store {
 		const merged = index === -1 ? record : { ...withoutAgentFields(state.threads[index]!), ...record };
 		if (before?.title) merged.title = before.title;
 		if (before?.startedBy) merged.startedBy = before.startedBy;
+		// L24: activity never goes back: a save for another reason (an exit, a model, a Build's reopened session) doesn't move it.
+		if (before && before.lastActiveAt > merged.lastActiveAt) merged.lastActiveAt = before.lastActiveAt;
 		if (merged.startedBy !== undefined && (merged.mode !== "plan" || !state.threads.some(t => t.mode === "home" && t.id === merged.startedBy))) {
 			throw new StoreError("Invalid planner conversation.");
 		}

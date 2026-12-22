@@ -46,6 +46,7 @@ export interface ThreadInfo {
 	/** A Build thread's Build. */
 	build?: string;
 	createdAt: string;
+	/** The conversation's own last activity (L24): the user's message or the end of its agent's turn, never a save. */
 	lastActiveAt: string;
 	claudeSessionId?: string;
 	codexThreadId?: string;
@@ -86,7 +87,7 @@ export interface SessionEvents {
 	event(owner: number, id: string, event: ChatEvent): void;
 	/** The session's agent process ended on its own or was closed; its exit code when it had one. */
 	exit(owner: number, id: string, exitCode: number | null): void;
-	/** Save this thread: at its first message, when Codex names its thread, and at exit. */
+	/** Save this thread: at each of the user's messages, each turn's end, when Codex names its thread, and at exit. */
 	thread(owner: number, project: string, thread: ThreadInfo): void;
 	/** A Build session's process started (start or resume), and live() is already true for it (row 64). */
 	buildStarted?(owner: number, project: string, build: string): void;
@@ -203,6 +204,8 @@ interface Session {
 	/** Codex's id for this session's thread, once its driver has opened it. */
 	codexThreadId: string | undefined;
 	createdAt: string;
+	/** L24: its last message or turn's end, saved as `lastActiveAt`. A resume, a switch, a close and a quit leave it. */
+	activeAt: string;
 	driver: DriverSession | undefined;
 	/** Settles when the agent process has ended and the thread was saved. */
 	exited: Promise<void>;
@@ -389,6 +392,7 @@ export class Sessions {
 		const session = newSession({ id, owner, cli, mode, project, createdAt: thread.createdAt });
 		session.startedBy = thread.startedBy;
 		session.title = thread.title;
+		session.activeAt = thread.lastActiveAt;
 		session.claudeSessionId = cli === "claude" ? (known ? saved : randomUUID()) : undefined;
 		session.codexThreadId = cli === "codex" && known ? saved : undefined;
 		session.model = thread.model;
@@ -519,6 +523,7 @@ export class Sessions {
 		const session = newSession({ id, owner, cli, mode, project, createdAt: thread.createdAt });
 		session.startedBy = thread.startedBy;
 		session.title = thread.title;
+		session.activeAt = thread.lastActiveAt;
 		session.claudeSessionId = cli === "claude" ? (resume ? saved : randomUUID()) : undefined;
 		session.codexThreadId = cli === "codex" && resume ? saved : undefined;
 		session.messaged = resume;
@@ -662,6 +667,7 @@ export class Sessions {
 		next.messaged = session.messaged;
 		next.startedBy = session.startedBy;
 		next.title = session.title;
+		next.activeAt = session.activeAt;
 		next.userTurns = session.userTurns;
 		next.handoffTurn = session.handoffTurn;
 		next.lokkitTurn = session.lokkitTurn;
@@ -1013,6 +1019,7 @@ export class Sessions {
 			session.title = shortTitle(line);
 		}
 		session.userTurns += 1;
+		session.activeAt = new Date().toISOString();
 		if (session.build) {
 			try {
 				this.#options.events.buildInput?.(session.owner, session.project, session.build.id);
@@ -1020,7 +1027,10 @@ export class Sessions {
 				// Clearing the marker is main's job; a failure there never drops the user's message.
 			}
 		}
+		// The first message, or one that carries a handoff, saves the thread itself.
+		const saves = !session.messaged || session.handoff !== undefined;
 		this.#message(session, text, undefined, checked, prompt);
+		if (!saves) this.#saveThread(session);
 	}
 
 	/** Stops the session's current turn. False when it isn't running. */
@@ -1462,7 +1472,13 @@ export class Sessions {
 			if (event.type === "status" && current()) {
 				const before = session.status;
 				session.status = event.status;
+				const inTurn = (before === "working" || before === "waiting") && !session.turnEnded;
 				session.turnEnded = event.turnEnded === true;
+				// L24: its agent's turn ended, by itself or with its process: activity, saved once per turn, never per delta.
+				if (inTurn && (session.turnEnded || (event.status !== "working" && event.status !== "waiting"))) {
+					session.activeAt = new Date().toISOString();
+					if (session.messaged) this.#saveThread(session);
+				}
 				// M9b: a planner's question, or its turn's end. Starting to idle is the launch, not a reply,
 				// and a turn the user stopped ends without one.
 				// M11c: the command's row has ended and a message held behind it started: that turn's end is its own.
@@ -1543,7 +1559,7 @@ export class Sessions {
 		const thread: ThreadInfo = {
 			...(session.title ? { title: session.title } : {}),
 			...(session.startedBy ? { startedBy: session.startedBy } : {}),
-			id: session.id, cli: session.cli, mode: session.mode, createdAt: session.createdAt, lastActiveAt: new Date().toISOString(),
+			id: session.id, cli: session.cli, mode: session.mode, createdAt: session.createdAt, lastActiveAt: session.activeAt,
 			...(session.build ? { build: session.build.id } : {}),
 			// Until the handoff is sent, the agent's own conversation is empty: the thread resumes from its log.
 			...(session.claudeSessionId && session.handoff === undefined ? { claudeSessionId: session.claudeSessionId } : {}),
@@ -1650,7 +1666,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, writing: new Map(), asked: new Set() };
+	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, writing: new Map(), asked: new Set() };
 }
 
 /**

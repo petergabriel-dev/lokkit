@@ -10,12 +10,13 @@ import { promisify } from "node:util";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import type { CommandSpec } from "./commands.ts";
-import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type SessionInfo } from "./policy.ts";
+import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type ProjectStateView, type SessionInfo } from "./policy.ts";
 import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
 import { buildHandoff, conversationRows } from "./handoff.ts";
 import { ITEMS_END, ITEMS_HEADER, skillId } from "./skills.ts";
 import { chatFrom } from "../renderer/chat.ts";
+import { threadRows } from "../renderer/rows.ts";
 import { draftMessage, type Draft } from "../renderer/draft.ts";
 
 // The agent processes are fake: a shell script that prints what it was started with and where, then
@@ -90,7 +91,7 @@ interface Launch {
 	runAnswer: () => Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, failStart, confirm, skillsFolder, commands }: { worktrees?: boolean; mcpAllowlist?: string[]; failStart?: boolean; confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, failStart, confirm, skillsFolder, commands, saves }: { /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; failStart?: boolean; confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	writeFileSync(join(dir, "claude"), FAKE_AGENT("9.9.9 (Claude Code)"));
 	writeFileSync(join(dir, "codex"), FAKE_AGENT("codex-cli 0.175.0"));
@@ -213,7 +214,10 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 				events.set(id, [...(events.get(id) ?? []), event]);
 			},
 			exit: (owner, id, exitCode) => exits.push({ owner, id, exitCode }),
-			thread: (owner, project, thread) => threads.push({ owner, project, thread }),
+			thread: (owner, project, thread) => {
+				threads.push({ owner, project, thread });
+				if (saves) store.upsertThread(project, thread);
+			},
 			buildEnded: (owner, project, build) => ended.push({ owner, project, build }),
 			buildStopped: (owner, project, build) => stopped.push({ owner, project, build }),
 			buildStarted: (owner, project, build) => {
@@ -378,14 +382,14 @@ test("a session that ends on its own is sent once, with its exit code, and saved
 	const { id } = talked.session;
 	assert.equal(sessions.send(1, id, "first"), true);
 	assert.equal(sessions.send(1, id, "second"), true);
-	assert.equal(threads.length, 1, "saved at the first message only");
+	assert.equal(threads.length, 2, "saved at each message (L24)");
 	const { lastActiveAt, ...saved } = threads[0]!.thread;
 	assert.deepEqual(saved, { id, title: "first", cli: "claude", mode: "home", createdAt: saved.createdAt, claudeSessionId: last(id).input.conversation });
 	assert.ok(lastActiveAt >= saved.createdAt);
 	last(id).end();
 	await until(() => exits.length === 2);
-	assert.equal(threads.length, 2, "saved again at exit");
-	assert.equal(threads[1]!.thread.claudeSessionId, saved.claudeSessionId);
+	assert.equal(threads.length, 3, "saved again at exit");
+	assert.equal(threads[2]!.thread.claudeSessionId, saved.claudeSessionId);
 });
 
 test("Codex: listed MCP servers are passed to its driver, its thread id is saved, and Resume continues that thread", async (t) => {
@@ -664,7 +668,7 @@ test("a Build runs in its worktree with the Build prompt and its first message, 
 	// The user's message tells the app, to clear a needs-user marker.
 	assert.equal(sessions.send(1, id, "yes"), true);
 	assert.deepEqual(inputs, [build.id]);
-	assert.equal(threads.length, 1, "saved once");
+	assert.equal(threads.length, 2, "and saves the thread again (L24)");
 
 	// One session per Build (invariant 5).
 	for (const again of [build, { ...build, thread: randomUUID() }]) {
@@ -2708,4 +2712,87 @@ test("L19: a question's end is logged by its id before the window gets it, and a
 	assert.deepEqual(ends().map((e) => [e.id, e.how]), [["q1", "answered"], ["q2", "chat"]], "a message by itself ends no question");
 	await sessions.close(1, id);
 	assert.deepEqual(ends().map((e) => [e.id, e.how]), [["q1", "answered"], ["q2", "chat"], ["q3", "withdrawn"]]);
+});
+
+test("L24: a conversation's saved time is its own last message or turn's end: not a delta, a resume, a switch, a model, a close, a quit or its planner's work", async (t) => {
+	const { sessions, last, store } = setup(t, {}, { saves: true });
+	const saved = (id: string) => store.snapshot(PROJECT).threads.find((x) => x.id === id)!;
+	const at = (id: string) => saved(id).lastActiveAt;
+	const order = () => threadRows([], { ...store.snapshot(PROJECT), models: {} } as unknown as ProjectStateView, new Map()).map((r) => r.id);
+	const turn = async (id: string) => {
+		last(id).emit({ type: "status", status: "working" });
+		const writes = at(id);
+		await pause(3);
+		for (let i = 0; i < 20; i++) last(id).emit({ type: "delta", id: `m-${i}`, text: "x" });
+		assert.equal(at(id), writes, "no delta moves or saves it");
+		last(id).emit({ type: "status", status: "idle" });
+		assert.ok(at(id) > writes, "the turn's end does");
+	};
+	const ids: string[] = [];
+	for (const text of ["One", "Two", "Three"]) {
+		const started = await sessions.start(1, PROJECT, { cli: "claude", message: text });
+		assert.ok(started.ok);
+		ids.push(started.session.id);
+		await pause(3);
+	}
+	const [one, two, three] = ids as [string, string, string];
+	await turn(one);
+	await pause(3);
+	assert.equal(sessions.send(1, three, "Again"), true);
+	assert.deepEqual(order(), [three, one, two]);
+	const times = () => ids.map(at);
+	const before = times();
+
+	// Its planner works and asks, and nothing of the conversation's own happens.
+	await pause(3);
+	const planned = await sessions.planHandoff(1, one, { cli: "codex" });
+	assert.ok(planned.ok);
+	const planner = planned.session.id;
+	await turn(planner);
+	last(planner).emit({ type: "status", status: "working" });
+	last(planner).emit({ type: "status", status: "waiting" });
+	assert.deepEqual(times(), before, "a planner's work isn't its conversation's");
+	assert.equal(saved(planner).startedBy, one);
+
+	// Closed in the reverse of the order they were used, then a restart: quitting stamps nothing.
+	last(three).emit({ type: "models", models: [{ id: "opus", label: "Opus", efforts: ["high"] }] });
+	assert.ok((await sessions.setModel(1, three, "opus", "high")).ok);
+	for (const id of [three, one]) {
+		await pause(3);
+		assert.equal(await sessions.close(1, id), true);
+	}
+	const planTime = at(planner);
+	await sessions.closeAll();
+	assert.deepEqual([times(), at(planner)], [before, planTime]);
+	assert.deepEqual(order(), [three, one, two]);
+});
+
+test("L24, L29: a resume and a switch keep the saved time until something is said; a closed planner resumes once, still its conversation's, for its own window only", async (t) => {
+	const { sessions, last, store, launches } = setup(t, {}, { saves: true });
+	const saved = (id: string) => store.snapshot(PROJECT).threads.find((x) => x.id === id)!;
+	const home = await sessions.start(1, PROJECT, { cli: "claude", message: "Plan it" });
+	assert.ok(home.ok);
+	const planned = await sessions.planHandoff(1, home.session.id, { cli: "claude" });
+	assert.ok(planned.ok);
+	const planner = planned.session.id;
+	assert.equal(await sessions.close(2, planner), false, "another window can't end it");
+	assert.equal(await sessions.close(1, planner), true);
+	assert.deepEqual([sessions.live(planner), sessions.live(home.session.id)], [false, true], "only the planner ended");
+	await sessions.close(1, home.session.id);
+
+	const before = [saved(home.session.id), saved(planner)];
+	await pause(3);
+	const resumed = await sessions.resume(1, PROJECT, before[0]!);
+	assert.ok(resumed.ok);
+	assert.ok((await sessions.switchSession(1, home.session.id, { cli: "codex" })).ok);
+	assert.equal(saved(home.session.id).lastActiveAt, before[0]!.lastActiveAt, "resumed and switched, nothing said");
+
+	const count = launches.length;
+	const both = await Promise.all([sessions.resume(1, PROJECT, before[1]!, "Go on"), sessions.resume(1, PROJECT, before[1]!, "Go on")]);
+	assert.deepEqual(both.map((r) => r.ok).sort(), [false, true], "one session, however often it's asked");
+	assert.equal(launches.length, count + 1);
+	assert.deepEqual(last(planner).sent, ["Go on"]);
+	assert.equal(saved(planner).startedBy, home.session.id);
+	assert.ok(saved(planner).lastActiveAt > before[1]!.lastActiveAt, "the Reply is its activity");
+	assert.equal(sessions.send(2, planner, "x"), false);
 });
