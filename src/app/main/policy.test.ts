@@ -782,6 +782,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.ok(read("preload/preload.ts").includes('ipcRenderer.invoke("snippets:reveal")'));
 	const thumb = main.slice(main.indexOf('ipcMain.handle("attachment:thumb"'), main.indexOf("\n\t}));", main.indexOf('ipcMain.handle("attachment:thumb"')));
 	assert.ok(thumb.indexOf("parseThumb(payload)") < thumb.indexOf("imageInfo(header)") && thumb.indexOf("if (!imageInfo(header)) return null;") < thumb.indexOf("createThumbnailFromPath("), "checked, then sniffed, then drawn");
+	assert.ok(thumb.includes("thumb.toPNG()") && !thumb.includes("thumb.toDataURL()"), "L18: toDataURL squashes a macOS thumbnail into the square asked for");
 	assert.match(main, /dialog\.showOpenDialog\(state\.win, \{ title: "Attach Files"[^\n]*\}\);\n[^\n]*\n\t\tconst paths = choice\.filePaths\.filter\(isAttachmentPath\)\.slice\(0, ATTACHMENT_LIMITS\.count\);/);
 	assert.ok(main.includes('{ label: "Attach Files…", accelerator: "Shift+CmdOrCtrl+A", click: toFocused({ type: "attach" }) }'));
 	// The confirmation is a native dialog in main, and only its confirm button counts.

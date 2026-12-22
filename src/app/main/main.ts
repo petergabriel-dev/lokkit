@@ -404,7 +404,9 @@ function registerIpc(): void {
 		if (!imageInfo(header)) return null;
 		const side = request.size === "pill" ? 56 : 640;
 		const thumb = await nativeImage.createThumbnailFromPath(request.path, { width: side, height: side });
-		return thumb.isEmpty() ? null : thumb.toDataURL();
+		// toPNG, not toDataURL: macOS answers an image labelled with the square asked for, and toDataURL
+		// squashes it into that; toPNG keeps the thumbnail's own shape (L18).
+		return thumb.isEmpty() ? null : `data:image/png;base64,${thumb.toPNG().toString("base64")}`;
 	}));
 
 	// M11c: Show in Finder for the snippets folder, answered here: no payload, the one folder Lokkit
