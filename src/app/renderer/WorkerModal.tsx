@@ -9,7 +9,7 @@ import type { BuildView, ChatEvent, PlanResult } from "../main/policy.ts";
 import type { PlanTask } from "../main/plans.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { Transcript, type Thumbs } from "./Chat.tsx";
-import { chatFrom } from "./chat.ts";
+import { savedChat } from "./chat.ts";
 import { NoteGroups, PlanDetail, type PlanDetailProps } from "./PlansPane.tsx";
 import { latestPlan, type WorkerTab } from "./work.ts";
 
@@ -162,7 +162,7 @@ export function WaitingList({ items }: { items: readonly WaitingItem[] }) {
 export function SavedLog({ events, ended, thumbs }: { events: readonly ChatEvent[] | null | undefined; ended: string; thumbs?: Thumbs }) {
 	if (events === undefined) return <p className="muted worker-message" aria-live="polite">Loading…</p>;
 	if (events === null) return <p className="muted worker-message">Lokkit has no saved record of this worker.</p>;
-	const chat = chatFrom(events as ChatEvent[]);
+	const chat = savedChat(events);
 	return (
 		<div className="worker-log">
 			<Transcript rows={chat.rows} hidden={chat.hidden} mode="plan" status="ended" onAnswer={() => {}} {...(thumbs ? { thumbs } : {})} />

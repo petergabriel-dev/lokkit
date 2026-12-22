@@ -120,6 +120,9 @@ export function closeQuestions(state: ChatState): ChatState {
 	return { rows: state.rows.map((r) => (isOpenQuestion(r) ? { ...r, ended: "unknown" as const } : r)), hidden: state.hidden };
 }
 
+/** A saved transcript, read-only: its rows from its log, with every question ended (L19). */
+export const savedChat = (events: readonly ChatEvent[]): ChatState => closeQuestions(chatFrom(events));
+
 /** Every unanswered question row marked withdrawn. The same state when there's none. */
 function withdrawQuestions(state: ChatState): ChatState {
 	if (!state.rows.some(isOpenQuestion)) return state;

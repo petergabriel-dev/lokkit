@@ -60,6 +60,8 @@ export interface TranscriptProps {
 	cards?: ProposalProps;
 	/** M9b: Home's work rows, each after the row count it was placed at; never logged or sent to the agent. */
 	work?: TranscriptWork;
+	/** L34: counts the messages of the user's that the server accepted here: each brings the view back to its last row. */
+	sent?: number;
 	/** M10c: the project's commit offers, for a proposal row that names one, live or saved. */
 	offers?: OfferProps;
 }
@@ -76,6 +78,9 @@ export interface TranscriptWork {
 	/** M9c: changes with each gather, which is announced and scrolled to once. */
 	gathered?: number;
 }
+
+// One object, so a transcript with no refused answers doesn't look changed at each draw.
+const NO_ERRORS: Readonly<Record<string, string>> = {};
 
 /** M9c: the heading over Home's gathered open work, and what the status region says once per gather. */
 export const WHAT_NOW = "What now?";
@@ -94,9 +99,36 @@ export interface ProposalProps {
 	onDismiss(cardId: string): void;
 }
 
-export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionErrors = {}, cards, work, offers, thumbs }: TranscriptProps) {
+export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionErrors = NO_ERRORS, cards, work, offers, thumbs, sent = 0 }: TranscriptProps) {
 	const scroller = useRef<HTMLDivElement>(null);
-	const atBottom = useRef(true);
+	// L11: whether the view follows its last row: a state, not a measurement. Only the user's own scrolling up stops it.
+	const following = useRef(true);
+	const top = useRef(0);
+	const height = useRef(0);
+	// While it follows, only the user moves the view up: the browser's own scroll anchoring, which moves it when rows above
+	// go, is off. While it doesn't, anchoring keeps the reading position.
+	const setFollowing = (el: HTMLElement, on: boolean) => {
+		following.current = on;
+		el.style.overflowAnchor = on ? "none" : "";
+	};
+	const pin = () => {
+		const el = scroller.current;
+		if (!el || !following.current) return;
+		// The user scrolled up and this row came before the event that says so: by the content's last height, the view had
+		// left the bottom.
+		if (el.scrollTop < top.current && height.current - el.scrollTop - el.clientHeight >= 8 && el.scrollHeight >= height.current) setFollowing(el, false);
+		else {
+			setFollowing(el, true);
+			el.scrollTop = el.scrollHeight;
+		}
+		top.current = el.scrollTop;
+		height.current = el.scrollHeight;
+	};
+	const follow = () => {
+		following.current = true;
+		top.current = 0;
+		pin();
+	};
 	const [announcement, setAnnouncement] = useState("");
 	const previous = useRef(status);
 
@@ -180,21 +212,25 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 		if (open) setAnnouncement(whatNowAnnouncement(open));
 	}, [gathered]);
 	useLayoutEffect(() => {
-		const el = scroller.current;
-		if (gathered === undefined || !el) return;
-		el.scrollTop = el.scrollHeight;
-		atBottom.current = true;
+		if (gathered === undefined) return;
+		follow();
 	}, [gathered]);
 
+	// L34: a message the user sent was accepted: its row comes into view, and the view follows again.
+	useLayoutEffect(() => {
+		if (sent === 0) return;
+		follow();
+	}, [sent]);
+
 	// M10b: a row that turns to need the user while the view is scrolled up: the view stays put and "needs you ↓"
-	// points to it. Checked before the follow below, which only scrolls when the view is already at the bottom.
+	// points to it. Checked before the follow below, which only scrolls a view that follows.
 	const [marker, setMarker] = useState<string>();
 	const lastPlaced = useRef(placed);
 	useLayoutEffect(() => {
 		const before = lastPlaced.current;
 		lastPlaced.current = placed;
 		const key = before && placed ? newlyNeedingYou(before, placed, work?.held) : undefined;
-		if (key !== undefined && !atBottom.current) setMarker(key);
+		if (key !== undefined && !following.current) setMarker(key);
 	}, [placed]);
 	const toMarked = () => {
 		const row = marker === undefined ? null : scroller.current?.querySelector(`[data-work="${CSS.escape(marker)}"]`);
@@ -202,16 +238,27 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 		setMarker(undefined);
 	};
 
-	// Follow new rows, and a new or moved work row, only while the view is already at the bottom.
-	useLayoutEffect(() => {
-		const el = scroller.current;
-		if (el && atBottom.current) el.scrollTop = el.scrollHeight;
-	}, [rows, status, placed]);
-	const onScroll = () => {
+	// Follow rows that are new or grew, and a new or moved work row, only while the view follows.
+	useLayoutEffect(pin, [rows, status, placed, offers, questionErrors]);
+	// L11: the pane changing size (the Composer growing, a banner, the window, being shown again) moves the bottom with no
+	// scroll event, so the view is pinned again; without this, the next scroll event read as the user leaving the bottom.
+	useEffect(() => {
 		const el = scroller.current;
 		if (!el) return;
-		atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
-		if (atBottom.current) setMarker(undefined);
+		const sized = new ResizeObserver(pin);
+		sized.observe(el);
+		return () => sized.disconnect();
+	}, []);
+	const onScroll = () => {
+		const el = scroller.current;
+		// A hidden pane has no size, and says nothing about the user.
+		if (!el || el.clientHeight === 0) return;
+		if (el.scrollHeight - el.scrollTop - el.clientHeight < 8) {
+			setFollowing(el, true);
+			setMarker(undefined);
+		} else if (el.scrollTop < top.current) setFollowing(el, false);
+		top.current = el.scrollTop;
+		height.current = el.scrollHeight;
 	};
 
 	const empty = rows.length === 0 && hidden === 0;
@@ -263,7 +310,7 @@ function Row({ row, onAnswer, error, status, cards, offers, thumbs, repeat }: { 
 		case "question":
 			return (
 				<div className="chat-row">
-					<QuestionCard id={row.id} questions={row.questions} answers={row.answers} withdrawn={row.withdrawn === true} onAnswer={onAnswer} error={error} />
+					<QuestionCard id={row.id} questions={row.questions} answers={row.answers} withdrawn={row.withdrawn === true} {...(row.ended ? { ended: row.ended } : {})} onAnswer={onAnswer} error={error} />
 				</div>
 			);
 		case "proposal":
@@ -1444,18 +1491,24 @@ export interface QuestionCardProps {
 	answers?: Readonly<Record<string, string>>;
 	/** The user stopped the turn before answering: greyed, with no Submit (row 77). */
 	withdrawn?: boolean;
+	/** L19: how it ended with no pick here: by a message, withdrawn by the agent or its session's end, or not on record. */
+	ended?: "chat" | "withdrawn" | "unknown";
 	onAnswer(id: string, answers: Record<string, string>): void;
 	/** Why the answer was refused; shown under the card. */
 	error?: string;
 }
 
-export function QuestionCard({ id, questions, answers, withdrawn = false, onAnswer, error }: QuestionCardProps) {
+/** L19: a question's last line when its card's options didn't answer it, in Lokkit's words. */
+const QUESTION_ENDS = { chat: "Answered in chat", withdrawn: "Not answered", unknown: "How this ended isn't on record." } as const;
+const NO_PICK: Pick = { chosen: [], other: null };
+
+export function QuestionCard({ id, questions, answers, withdrawn = false, ended, onAnswer, error }: QuestionCardProps) {
 	const name = useId();
 	const [picks, setPicks] = useState<Pick[]>(() => questions.map(() => ({ chosen: [], other: null })));
 	const [sending, setSending] = useState(false);
 	useEffect(() => setSending(false), [error]);
 	const answered = answers !== undefined;
-	const closed = answered || withdrawn;
+	const closed = answered || withdrawn || ended !== undefined;
 	const ready = questionAnswers(questions, picks);
 	const update = (i: number, next: (pick: Pick, multi: boolean) => Pick) => setPicks((all) => all.map((pick, j) => (j === i ? next(pick, questions[i]!.multiSelect) : pick)));
 	const choose = (i: number, label: string, on: boolean) =>
@@ -1471,7 +1524,8 @@ export function QuestionCard({ id, questions, answers, withdrawn = false, onAnsw
 		<div className="chat-question" aria-busy={sending && !closed ? true : undefined}>
 			{questions.map((q, i) => {
 				const group = `${name}-${i}`;
-				const pick = picks[i]!;
+				// Ended some other way: what was half picked isn't what happened.
+				const pick = ended && !answered ? NO_PICK : picks[i]!;
 				const type = q.multiSelect ? "checkbox" : "radio";
 				return (
 					<fieldset key={i} className="chat-question-set" disabled={closed || sending}>
@@ -1503,7 +1557,7 @@ export function QuestionCard({ id, questions, answers, withdrawn = false, onAnsw
 					</fieldset>
 				);
 			})}
-			{!answered && withdrawn && <p className="chat-question-answer">Not answered: stopped</p>}
+			{!answered && (withdrawn || ended) && <p className="chat-question-answer">{withdrawn ? "Not answered: stopped" : QUESTION_ENDS[ended!]}</p>}
 			{!closed && (
 				<button type="button" className="button button-small" disabled={!ready || sending} onClick={submit}>
 					{sending ? "Sending…" : "Submit"}

@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type Ref } from "react";
 import type { AgentStatus, BuildView, ChatEvent, ChatRow, Cli, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
-import { chatFrom } from "./chat.ts";
+import { savedChat } from "./chat.ts";
 import type { ProposalAction } from "../main/proposals.ts";
 import { Composer, Transcript, type ComposerAttachments, type ComposerMentions, type ComposerObjects, type ComposerCommands, type ComposerSkills, type ComposerSnippets, type FieldHandle, type Thumbs, type TranscriptWork } from "./Chat.tsx";
 import type { ComposerAction } from "./attach.ts";
@@ -418,6 +418,8 @@ export function SessionPanel({
 		if (active) composer.current?.focus();
 	}, [active]);
 
+	// L34: how many of the user's messages the server accepted here; a refused one leaves the reading position alone.
+	const [sent, setSent] = useState(0);
 	const running = isRunning(session.status);
 	const switching = session.status === "switching";
 	const status = running && noticeShown && session.notice
@@ -494,7 +496,7 @@ export function SessionPanel({
 			{session.status === "error" && session.signedOut && <SignIn cli={session.cli} login={login} onSignIn={onSignIn} onCheckSignIn={onCheckSignIn} />}
 			{session.status !== "error" && (
 				<>
-					<Transcript rows={rows} hidden={hidden} mode={session.mode} status={chatStatus} questionErrors={questionErrors} {...(attachments?.thumbs ? { thumbs: attachments.thumbs } : {})}
+					<Transcript rows={rows} hidden={hidden} mode={session.mode} status={chatStatus} questionErrors={questionErrors} sent={sent} {...(attachments?.thumbs ? { thumbs: attachments.thumbs } : {})}
 						onAnswer={(questionId, answers) => id && onAnswer(id, questionId, answers)}
 						cards={!build && onProposal && onDismissProposal ? {
 							cli: session.cli, lists: { ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) },
@@ -529,7 +531,9 @@ export function SessionPanel({
 						{...(onSaveSnippet ? { onSaveSnippet } : {})}
 						onSend={(draft, paths) => {
 							setNoticeShown(false);
-							return id ? onSend(id, draft, paths) : undefined;
+							const sending = id ? onSend(id, draft, paths) : undefined;
+							if (sending instanceof Promise) sending.then((ok) => ok && setSent((n) => n + 1), () => {});
+							return sending;
 						}}
 						onStop={() => id && onStop(id)} />
 				</>
@@ -573,7 +577,7 @@ interface PastProps {
  * and a bar at the end: "This conversation has ended." with Resume.
  */
 export function PastThreadPanel({ thread, label: name, busy, error, onResume, log, work, plansShown, onTogglePlans, offers, thumbs }: PastProps) {
-	const chat = useMemo(() => (log ? chatFrom(log as ChatEvent[]) : undefined), [log]);
+	const chat = useMemo(() => (log ? savedChat(log) : undefined), [log]);
 	return (
 		<main className="panel" data-mode="home" aria-label={name}>
 			<div className="panel-header">

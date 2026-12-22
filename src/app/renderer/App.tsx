@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps,
 import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, ModelOption, OfferResult, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
 import type { OfferProps } from "./Offer.tsx";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
-import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, settleProposals, withHistory, type ChatState } from "./chat.ts";
+import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, savedChat, settleProposals, withHistory, type ChatState } from "./chat.ts";
 import { addAttachments, attachedLine, collectFiles, draftOf, IMAGE_TYPES, messageText, type ComposerAction, type DraftAttachment, type DroppedItem, type ObjectItem } from "./attach.ts";
 import { dropZone, editStep, type ComposerAttachments, type ComposerMentions, type ComposerCommands, type ComposerObjects, type ComposerSkills, type ComposerSnippets, type FieldHandle } from "./Chat.tsx";
 import { draftHasContent, draftMessage, EMPTY_DRAFT, withoutSent, type Draft } from "./draft.ts";
@@ -1138,7 +1138,7 @@ export function App() {
 	const pastConversation = host ? undefined : state.threads.find((t) => t.id === activeKey && t.mode === "home")?.id;
 	const conversation = host?.id ?? pastConversation;
 	const pastLog = pastConversation === undefined ? undefined : logs[pastConversation];
-	const pastChat = useMemo(() => (pastLog ? chatFrom(pastLog) : undefined), [pastLog]);
+	const pastChat = useMemo(() => (pastLog ? savedChat(pastLog) : undefined), [pastLog]);
 	useEffect(() => {
 		if (conversation === undefined) return;
 		const chat = host ? chats[conversation] : pastChat;

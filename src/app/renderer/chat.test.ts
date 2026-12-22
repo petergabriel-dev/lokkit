@@ -221,6 +221,26 @@ test("row 77: Lokkit's Stopped. notice withdraws the turn's unanswered questions
 	assert.equal(quiet.rows[0], answered.rows[0]);
 });
 
+test("L19: a question that ended without its options says how, by its own id, with nothing picked and no Submit; a saved transcript never claims an end it has no record of", async () => {
+	const { savedChat } = await import("./chat.ts");
+	const base = { id: "q", questions: [COLOUR], onAnswer: noop };
+	for (const [ended, line] of [["chat", "Answered in chat"], ["withdrawn", "Not answered"], ["unknown", "How this ended isn&#x27;t on record."]] as const) {
+		const html = render(QuestionCard, { ...base, ended });
+		assert.ok(html.includes(`<p class="chat-question-answer">${line}</p>`), ended);
+		assert.match(html, /<fieldset class="chat-question-set" disabled="">/);
+		assert.doesNotMatch(html, /<button| checked=""/);
+	}
+	const ask = (id: string): ChatEvent => ({ type: "question", id, questions: [COLOUR] });
+	const events: ChatEvent[] = [ask("q1"), { type: "settled", id: "q1", how: "chat" }, ask("q2"), { type: "user", id: "u", text: "Blue" }];
+	const live = render(Transcript, { rows: chatFrom(events).rows, mode: "home", status: "waiting", onAnswer: noop });
+	assert.match(live, /Answered in chat[^]*>Submit</, "the message after q2 doesn't end it");
+	const saved = render(Transcript, { rows: savedChat(events).rows, mode: "home", status: "ended", onAnswer: noop });
+	assert.match(saved, /Answered in chat[^]*isn&#x27;t on record/);
+	assert.doesNotMatch(saved, />Submit</);
+	// Every saved view goes through it.
+	for (const file of ["./App.tsx", "./SessionPanel.tsx", "./WorkerModal.tsx"]) assert.match(readFileSync(new URL(file, import.meta.url), "utf8"), /savedChat\(/, file);
+});
+
 test("row 77: a withdrawn QuestionCard is greyed with Not answered: stopped and no Submit; the tab announces Agent stopped, not Agent replied", () => {
 	const withdrawn = render(QuestionCard, { id: "ask-1", questions: [COLOUR], withdrawn: true, onAnswer: noop });
 	assert.match(withdrawn, /<fieldset class="chat-question-set" disabled="">/);
@@ -507,7 +527,7 @@ test("M9b T8: Home's transcript draws each work row after the row count it was p
 
 test("M9b T8: the transcript follows a new or moved work row only while at the bottom, keys a row by its item, and announces once", () => {
 	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
-	assert.ok(source.includes("if (el && atBottom.current) el.scrollTop = el.scrollHeight;\n\t}, [rows, status, placed]);"), "the follow rule depends on the placement");
+	assert.ok(source.includes("useLayoutEffect(pin, [rows, status, placed, offers, questionErrors]);"), "the follow rule depends on the placement");
 	assert.ok(source.includes('<div key={`work:${entry.item.key}`} className="chat-work" data-work={entry.item.key}>{drawn.get(entry.item.key)}</div>'), "a moved row keeps its key, so its focus and picks go with it");
 	assert.ok(source.includes("const drawn = useMemo(() => new Map((placed ?? []).map((p) => [p.item.key, draw!(p.item)])), [placed, draw]);"), "a Home delta re-renders no work row");
 	assert.ok(source.includes("if (announce) setAnnouncement(announce);\n\t}, [announce]);"));
@@ -569,7 +589,7 @@ test("M9c T7: Home's transcript draws one h3 \"What now?\" above the rows gather
 	assert.equal(whatNowAnnouncement(2), "What now? 2 open.");
 	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
 	assert.ok(source.includes("if (open) setAnnouncement(whatNowAnnouncement(open));\n\t}, [gathered]);"));
-	assert.ok(source.includes("el.scrollTop = el.scrollHeight;\n\t\tatBottom.current = true;\n\t}, [gathered]);"));
+	assert.ok(source.includes("follow();\n\t}, [gathered]);"));
 	const css = readFileSync(new URL("./app.css", import.meta.url), "utf8");
 	const rule = css.slice(css.indexOf(".work-heading {"), css.indexOf("}", css.indexOf(".work-heading {")));
 	for (const token of ["var(--type-body-strong)", "var(--ink)", "margin: var(--space-3) 0 0;", "padding: 0 var(--space-3);", "max-width: 88ch"]) assert.ok(rule.includes(token), token);
@@ -624,12 +644,12 @@ test("M10b T8: newlyNeedingYou points to the newest new or moved row that needs 
 
 test("M10b T8: the transcript keeps the view put and shows \"needs you ↓\" while scrolled up; choosing it scrolls to the row; reaching the bottom hides it", () => {
 	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
-	assert.ok(source.includes("if (key !== undefined && !atBottom.current) setMarker(key);"));
-	assert.ok(source.includes("if (atBottom.current) setMarker(undefined);"));
+	assert.ok(source.includes("if (key !== undefined && !following.current) setMarker(key);"));
+	assert.ok(source.includes("setFollowing(el, true);\n\t\t\tsetMarker(undefined);"));
 	assert.ok(source.includes('row?.firstElementChild?.scrollIntoView({ block: "nearest" });\n\t\tsetMarker(undefined);'));
 	assert.ok(source.includes('{marker !== undefined && <button type="button" className="work-marker" onClick={toMarked}>needs you ↓</button>}'));
 	// The marker check runs before the follow, which still scrolls only at the bottom.
-	assert.ok(source.indexOf("setMarker(key);") < source.indexOf("if (el && atBottom.current) el.scrollTop = el.scrollHeight;"));
+	assert.ok(source.indexOf("setMarker(key);") < source.indexOf("useLayoutEffect(pin, [rows,"));
 	// A static render has no marker (none until a row moves while scrolled up), and each work row has its wrapper.
 	const item = { kind: "approve" as const, key: "w1", plan: "w1", title: "T", request: { cli: "codex" as const, at: "t" }, record: plainPlan, attention: "" };
 	const html = render(Transcript, { rows: [{ kind: "user" as const, id: "u", text: "hi" }], mode: "home", status: "idle", onAnswer: noop, work: { placed: [{ item, at: 1 }], render: () => createElement("p", null, "row") } } as never);

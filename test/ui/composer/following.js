@@ -1,0 +1,92 @@
+// §28 L3, L11, L19, L34: the transcript follows its last row until the user scrolls up, on fixtures in the whole window: the Composer growing, the window's size, streaming, sends accepted and refused, a card further up, and how questions ended. Run by run.sh; returns one PASS or FAIL line per check.
+async page => {
+  const HEADER = "123e4567-e89b-42d3-a456-426614174000";
+  const out = [];
+  const check = (name, got, want) => out.push(`${JSON.stringify(got) === JSON.stringify(want) ? "PASS" : "FAIL"} ${name}: ${JSON.stringify(got)}${JSON.stringify(got) === JSON.stringify(want) ? "" : ` want ${JSON.stringify(want)}`}`);
+  const wait = (ms = 80) => page.waitForTimeout(ms);
+  const pane = page.locator(".centre main:not([hidden]) .chat-transcript");
+  const field = page.locator(".centre main:not([hidden]) [role=textbox]");
+  const gap = () => pane.evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
+  const top = () => pane.evaluate((el) => Math.round(el.scrollTop));
+  const row = (id, text = "x") => page.evaluate(([h, id, text]) => window.lk.emit(h, { type: "text", id, text }), [HEADER, id, text]);
+  const by = (n) => pane.evaluate((el, n) => { el.scrollTop += n; }, n);
+  const start = async () => {
+    await page.reload(); await wait(250);
+    await page.evaluate((h) => { for (let i = 0; i < 40; i++) window.lk.logs[h].push({ type: "text", id: `t${i}`, text: `Line ${i}` }); }, HEADER);
+    await page.getByRole("button", { name: "Resume", exact: true }).click(); await wait(300);
+  };
+  const grow = async (lines) => { await field.click(); for (let i = 0; i < lines; i++) { await page.keyboard.type("line"); await page.keyboard.press("Shift+Enter"); } await wait(); };
+
+  await start();
+  check("starts at the bottom", await gap(), 0);
+  await grow(6);
+  check("the Composer grew: still at the bottom", await gap(), 0);
+  await by(1); await row("r1"); await wait();
+  check("and the next row is followed", await gap(), 0);
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 900, height: 500 }); await wait();
+  check("a smaller window", await gap(), 0);
+  await row("r2", "tall\n\n".repeat(20)); await wait();
+  check("a tall row", await gap(), 0);
+  await page.setViewportSize(size); await wait();
+  check("the window back", await gap(), 0);
+  for (let i = 1; i < 12; i++) { await row("s1", "streamed text\n\n".repeat(i)); await page.keyboard.type("w"); }
+  await wait();
+  check("typing while a reply streams", await gap(), 0);
+
+  // The user scrolls up: rows, a size change and a refused send leave the view alone.
+  await by(-300); await wait();
+  let at = await top();
+  await row("r3"); await row("s2", "more\n\n".repeat(9)); await wait();
+  check("scrolled up: new rows leave it", await top(), at);
+  await grow(1);
+  check("so does the Composer's size", await top(), at);
+  await page.evaluate(() => { window.lk.answers.send = false; });
+  await page.keyboard.press("Enter"); await wait();
+  check("a refused send leaves it, with the text", [await top(), (await field.textContent()).includes("line")], [at, true]);
+  // An accepted one, by keyboard: its row shows and the view follows again.
+  await page.evaluate((h) => { window.lk.answers.send = () => { window.lk.emit(h, { type: "user", id: "u9", text: "My message" }); return true; }; }, HEADER);
+  await page.keyboard.press("Enter"); await wait();
+  check("an accepted send shows its row", [await gap(), await pane.locator(".chat-user").last().textContent()], [0, "My message"]);
+  await row("r4", "after\n\n".repeat(9)); await wait();
+  check("and follows again", await gap(), 0);
+  await by(-300); await wait(); await by(296); await wait(); await row("r5"); await wait();
+  check("scrolled back to within 8 px: follows", await gap(), 0);
+  // A scroll up in the same frame as a streamed row still counts.
+  at = await page.evaluate((h) => { const el = document.querySelector(".centre main:not([hidden]) .chat-transcript"); el.scrollTop -= 200; const at = el.scrollTop; window.lk.emit(h, { type: "text", id: "s3", text: "raced" }); return Math.round(at); }, HEADER);
+  await wait(); await row("r6"); await wait();
+  check("a scroll up isn't lost to a row that arrives with it", await top(), at);
+  await by(9999); await wait();
+  // Rows dropped at the top, at the transcript's limit, aren't the user scrolling.
+  await page.evaluate((h) => { for (let i = 0; i < 2100; i++) window.lk.emit(h, { type: "text", id: `m${i}`, text: `Many ${i}` }); }, HEADER);
+  await wait(900);
+  for (let i = 0; i < 5; i++) { await row(`n${i}`, "one more\n\n".repeat(3)); await wait(60); }
+  check("past the row limit it still follows", [await gap(), await page.getByText("Earlier rows hidden").count()], [0, 1]);
+
+  // L19, L3: how each question ended, by its own id; after a reopen the same, in the same order.
+  await start();
+  await page.evaluate((h) => {
+    const ask = (id) => ({ type: "question", id, questions: [{ question: `Which ${id}?`, header: "Pick", multiSelect: false, options: [{ label: "A", description: "" }, { label: "B", description: "" }] }] });
+    for (const e of [ask("q1"), ask("q2"), ask("q3")]) window.lk.emit(h, e);
+  }, HEADER);
+  await wait();
+  const cards = pane.locator(".chat-question");
+  const state = () => cards.evaluateAll((all) => all.map((c) => `${c.querySelector(".chat-question-answer")?.textContent ?? "open"}${c.querySelector("input:checked") ? " picked" : ""}${c.querySelector("button") ? " Submit" : ""}`));
+  await cards.nth(0).getByRole("radio", { name: "A" }).check();
+  await page.evaluate((h) => { for (const e of [{ type: "settled", id: "q1", how: "chat" }, { type: "user", id: "u1", text: "Neither" }, { type: "settled", id: "q2", how: "withdrawn" }, { type: "user", id: "u2", text: "Unrelated" }]) window.lk.emit(h, e); }, HEADER);
+  await wait();
+  check("each question's end; an unrelated message ends none", await state(), ["Answered in chat", "Not answered", "open Submit"]);
+
+  // "needs you ↓" while scrolled up: the view stays; choosing it shows the row.
+  await start();
+  await page.evaluate(() => window.lk.opened("123e4567-e89b-42d3-a456-426614174002")); await wait();
+  await by(-9999); await wait();
+  await page.evaluate(() => window.lk.emit("123e4567-e89b-42d3-a456-426614174002", { type: "status", status: "waiting" }));
+  await page.evaluate(() => window.lk.emit("123e4567-e89b-42d3-a456-426614174002", { type: "question", id: "pq", questions: [{ question: "Which plan?", header: "Pick", multiSelect: false, options: [{ label: "A", description: "" }, { label: "B", description: "" }] }] }));
+  await wait();
+  const marker = page.getByRole("button", { name: "needs you ↓" });
+  check("a row that needs you: the view stays, the marker shows", [await top(), await marker.count()], [0, 1]);
+  await marker.press("Enter", { timeout: 3000 }).catch(() => {}); await wait();
+  check("choosing it shows the row", [await top() > 0, await marker.count(), await pane.locator(".chat-work").last().evaluate((el) => { const r = el.firstElementChild.getBoundingClientRect(), p = el.closest(".chat-transcript").getBoundingClientRect(); return r.bottom <= p.bottom + 1; })], [true, 0, true]);
+  return out.join("\n");
+}
