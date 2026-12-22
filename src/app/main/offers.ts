@@ -4,9 +4,11 @@
 // grants the claim, before claim_checkout answers. No tool reaches `commit`: only the window's
 // offer:commit does (invariant 1). Runs no git itself: git.ts does. Snapshots and each conversation's
 // last-claim changes live in memory only, so a restart loses them.
-import { isAgentSettings, type Git } from "./git.ts";
-import type { CheckoutWait } from "./policy.ts";
-import { isOfferPath, offerMessage, StoreError, type OfferRecord, type Store } from "./store.ts";
+// L25: offers follow the checkout. A repeat updates the conversation's open offer; a file committed elsewhere
+// or put back is retired; and a Commit is only for contents the user could have checked.
+import { contentOfPrint, isAgentSettings, type Git } from "./git.ts";
+import type { CheckoutView, CheckoutWait } from "./policy.ts";
+import { isOfferPath, isOpenOffer, offerLeft, offerMessage, StoreError, type OfferRecord, type SavedOffer, type Store } from "./store.ts";
 
 type Prints = Map<string, string>;
 
@@ -15,15 +17,19 @@ export interface OfferSessions {
 	waitForCheckout(project: string, what: CheckoutWait, owner: number): Promise<(() => void) | undefined>;
 	notice(id: string, text: string): void;
 	holds(id: string): boolean;
+	checkout(project: string): Pick<CheckoutView, "holder">;
 }
 
 export interface OffersOptions {
-	store: Pick<Store, "snapshot" | "addOffer" | "recordCommit" | "recordEmpty">;
+	store: Pick<Store, "snapshot" | "addOffer" | "reconcileOffers" | "recordChecked" | "recordCommit" | "recordEmpty">;
 	git: Pick<Git, "fingerprint" | "commitOffer">;
 	sessions: OfferSessions;
 }
 
 export type CommitResult = { ok: true; offer: OfferRecord } | { ok: false; error: string; canceled?: true };
+
+/** A Commit whose files aren't what was offered, nor what the last such refusal saw (Chat.md, "CommitOfferCard", L25). */
+export const OFFER_CHANGED = "Nothing was committed: files changed after this offer. Check them, then press Commit again.";
 
 /** A claim in progress: the checkout as it was when Lokkit granted it, or why Lokkit couldn't read it. */
 interface Claim {
@@ -50,12 +56,18 @@ export function noOfferNotice(files: readonly string[]): string {
 	return `Changed with no commit offer: ${shown}${more}. Ask for one, or commit them with git.`;
 }
 
+const contentsOf = (prints: Prints): Map<string, string> => new Map([...prints].map(([path, print]) => [path, contentOfPrint(print)]));
+
 export class Offers {
 	readonly #o: OffersOptions;
 	/** Claims in progress, by conversation. */
 	readonly #claims = new Map<string, Claim>();
 	/** Each conversation's last finished claim: the files it changed, with their prints at release. */
 	readonly #last = new Map<string, { project: string; changed: Prints }>();
+	/** Commits asked for and not answered: a second click on the same offer gets the first one's answer. */
+	readonly #committing = new Map<string, Promise<CommitResult>>();
+	/** Offers saved so far. A checkout read before the last one can't say what that offer's files hold. */
+	#saves = 0;
 
 	constructor(options: OffersOptions) {
 		this.#o = options;
@@ -70,6 +82,33 @@ export class Offers {
 			claim.before = await this.#o.git.fingerprint(project);
 		} catch (error) {
 			claim.error = describe(error);
+			return;
+		}
+		// Before the agent's first edit: a file committed with git since its offer is retired, so a new edit gets a new offer.
+		this.#save(project, claim.before);
+	}
+
+	/**
+	 * L25: brings the project's open offers in line with the checkout: when its window opens it, and when a merge is
+	 * refused for uncommitted changes. While something holds the checkout it does nothing: that claim's end does.
+	 */
+	async reconcile(project: string): Promise<void> {
+		const free = () => !this.#o.sessions.checkout(project).holder;
+		try {
+			if (!this.#o.store.snapshot(project).offers?.some(isOpenOffer) || !free()) return;
+			const saves = this.#saves;
+			const now = await this.#o.git.fingerprint(project);
+			if (saves === this.#saves && free()) this.#save(project, now);
+		} catch (error) {
+			console.error(`lokkit: couldn't check the commit offers: ${describe(error)}`);
+		}
+	}
+
+	#save(project: string, now: Prints): void {
+		try {
+			this.#o.store.reconcileOffers(project, contentsOf(now));
+		} catch (error) {
+			console.error(`lokkit: couldn't update the commit offers: ${describe(error)}`);
 		}
 	}
 
@@ -79,12 +118,14 @@ export class Offers {
 		if (!claim || claim.project !== project) return;
 		this.#claims.delete(id);
 		if (!claim.before) return;
+		const saves = this.#saves;
 		let after: Prints;
 		try {
 			after = await this.#o.git.fingerprint(project);
 		} catch {
 			return;
 		}
+		if (saves === this.#saves && !this.#o.sessions.checkout(project).holder) this.#save(project, after);
 		// A newer claim by the same conversation started meanwhile: its own record wins.
 		if (this.#claims.has(id)) return;
 		const changed = changedFiles(claim.before, after);
@@ -95,9 +136,10 @@ export class Offers {
 	/**
 	 * A conversation's CommitOffer: keeps the listed files that changed during its claim (this one, or
 	 * its last finished one when they're still as it left them), saves the offer, and says which files it
-	 * dropped and why. Throws a StoreError, with nothing saved, when none is left.
+	 * dropped and why. A file already in this conversation's open offer updates that one (`again`). Throws a
+	 * StoreError, with nothing saved, when none is left.
 	 */
-	async offer(project: string, id: string, files: readonly unknown[], message: string): Promise<{ offer: OfferRecord; dropped: { path: string; reason: string }[] }> {
+	async offer(project: string, id: string, files: readonly unknown[], message: string): Promise<SavedOffer & { dropped: { path: string; reason: string }[] }> {
 		const text = offerMessage(message);
 		const claim = this.#claims.get(id);
 		const current = claim?.project === project && this.#o.sessions.holds(id) ? claim : undefined;
@@ -121,28 +163,56 @@ export class Offers {
 			else if (!kept.includes(file)) kept.push(file);
 		}
 		if (!kept.length) throw new StoreError(`None of those files can be offered: ${dropped.map((d) => `${d.path} (${d.reason})`).join("; ")}.`);
-		const offer = this.#o.store.addOffer(project, id, kept, text);
+		const saved = this.#o.store.addOffer(project, id, kept, text, contentsOf(now));
+		this.#saves++;
 		if (current) current.offered = true;
-		return { offer, dropped };
+		return { ...saved, dropped };
 	}
 
 	/**
 	 * The user's Commit, from the card or the merge refusal: waits for any claim, then, under Lokkit's
 	 * hold, commits the offer's files no other commit took, with the message the card showed. Released in finally.
+	 *
+	 * L25: the click is for the files the offer had left then, holding what was offered or what the last refusal saw.
+	 * Under the hold they're read again: one that's clean is retired, and one that holds anything else, whether it was
+	 * edited or offered again while the click waited, refuses the whole commit until the user has looked again.
 	 */
-	async commit(owner: number, project: string, id: string, message: string): Promise<CommitResult> {
+	commit(owner: number, project: string, id: string, message: string): Promise<CommitResult> {
+		const key = `${project}\0${id}`;
+		const pending = this.#committing.get(key);
+		if (pending) return pending;
+		const commit = this.#commit(owner, project, id, message).finally(() => this.#committing.delete(key));
+		this.#committing.set(key, commit);
+		return commit;
+	}
+
+	async #commit(owner: number, project: string, id: string, message: string): Promise<CommitResult> {
 		let text: string;
+		const allowed = new Map<string, (string | undefined)[]>();
 		try {
 			text = offerMessage(message);
-			this.#open(project, id);
+			const offer = this.#open(project, id);
+			for (const path of offerLeft(offer)) {
+				const print = offer.prints?.find((p) => p.path === path);
+				allowed.set(path, [print?.offered, print?.checked]);
+			}
 		} catch (error) {
 			return { ok: false, error: errorText(error) };
 		}
 		const release = await this.#o.sessions.waitForCheckout(project, { offer: id }, owner);
 		if (!release) return { ok: false, error: "Canceled.", canceled: true };
 		try {
-			const offer = this.#open(project, id);
-			const remaining = offer.files.filter((path) => !offer.taken.some((t) => t.path === path));
+			let offer = this.#open(project, id);
+			const left = offerLeft(offer);
+			const now = contentsOf(await this.#o.git.fingerprint(project, left));
+			this.#o.store.reconcileOffers(project, now, new Set(left));
+			offer = this.#find(project, id);
+			if (offer.state === "empty") return { ok: true, offer };
+			const remaining = offerLeft(offer);
+			if (remaining.some((path) => !allowed.get(path)?.includes(now.get(path)))) {
+				this.#o.store.recordChecked(project, id, now);
+				return { ok: false, error: OFFER_CHANGED };
+			}
 			const done = await this.#o.git.commitOffer(project, remaining, `${text}\n\nLokkit-Conversation: ${offer.conversation}\n`);
 			if (done === null) return { ok: true, offer: this.#o.store.recordEmpty(project, id) };
 			if ("refused" in done) return { ok: false, error: done.refused };
@@ -154,9 +224,14 @@ export class Offers {
 		}
 	}
 
-	#open(project: string, id: string): OfferRecord {
+	#find(project: string, id: string): OfferRecord {
 		const offer = this.#o.store.snapshot(project).offers?.find((o) => o.id === id);
 		if (!offer) throw new StoreError("That commit offer is no longer kept.");
+		return offer;
+	}
+
+	#open(project: string, id: string): OfferRecord {
+		const offer = this.#find(project, id);
 		if (offer.state === "committed") throw new StoreError("That offer is already committed.");
 		if (offer.state === "empty") throw new StoreError("That offer has nothing left to commit.");
 		return offer;

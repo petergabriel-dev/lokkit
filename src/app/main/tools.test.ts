@@ -911,9 +911,11 @@ test("M10c T5: claim_checkout answers only once its sink's fresh claim has finge
 
 test("M10c T6: propose's CommitOffer saves the offer through its sink before the card is posted with its id, reports dropped files, and posts nothing when nothing is kept", async t => {
 	const { store, session } = setup(t);
-	const posted: { id: string; card: { ui: string; summary: string; offer?: string } }[] = [];
+	const posted: { id: string; card: { ui: string; summary: string; offer?: string; again?: string[] } }[] = [];
 	const offered: { id: string; files: readonly string[]; message: string }[] = [];
 	let keep = true;
+	let again: { offer: { id: string }; files: string[] }[] = [];
+	let fresh = true;
 	const sink: ProposalSink = {
 		context: () => ({ cli: "claude", mode: "home", models: [], saved: {} }),
 		post: (id, card) => {
@@ -923,7 +925,8 @@ test("M10c T6: propose's CommitOffer saves the offer through its sink before the
 		offer: async (id, files, message) => {
 			offered.push({ id, files, message });
 			if (!keep) throw new StoreError("None of those files can be offered: b.txt (it didn't change during your claim of the checkout).");
-			return { offer: { id: "o-0123456789ab", files: ["a.txt"] }, dropped: [{ path: "b.txt", reason: "it didn't change during your claim of the checkout" }] };
+			if (again.length) return { ...(fresh ? { offer: { id: "o-0123456789ab", files: ["a.txt"] } } : {}), again, dropped: [] };
+			return { offer: { id: "o-0123456789ab", files: ["a.txt"] }, again, dropped: [{ path: "b.txt", reason: "it didn't change during your claim of the checkout" }] };
 		},
 	};
 	const ui = 'root = ProposalCard("Done editing", [CommitOffer(["a.txt", "b.txt"], "Fix a")])';
@@ -933,6 +936,18 @@ test("M10c T6: propose's CommitOffer saves the offer through its sink before the
 	assert.match(shown.content[1]!.text, /Nothing is committed unless the user clicks Commit/);
 	assert.deepEqual(offered, [{ id: A, files: ["a.txt", "b.txt"], message: "Fix a" }]);
 	assert.deepEqual(posted, [{ id: A, card: { ui, summary: "Commit offer: 2 files. Fix a", offer: "o-0123456789ab" } }]);
+	// L25: files already in an open offer: a row that names that offer, and a card only for the rest.
+	again = [{ offer: { id: "o-00000000000a" }, files: ["b.txt"] }];
+	posted.length = 0;
+	assert.deepEqual(json(await callTool(store, session(A, "home"), "propose", { ui }, undefined, sink)), { shown: true, summary: "Commit offer: 1 file. Fix a", files: ["a.txt"], again: ["b.txt"] });
+	assert.deepEqual(posted.map(({ card }: { card: { summary: string; offer?: string; again?: string[] } }) => [card.offer, card.again, card.summary]), [
+		["o-00000000000a", ["b.txt"], "Commit offered again: 1 file, in the offer already shown."], ["o-0123456789ab", undefined, "Commit offer: 1 file. Fix a"],
+	]);
+	fresh = false;
+	posted.length = 0;
+	const only = await callTool(store, session(A, "home"), "propose", { ui }, undefined, sink);
+	assert.match(only.content[1]!.text, /^The files listed in again were already in an open offer, which Lokkit updated\. Nothing is committed unless/);
+	assert.equal(posted.length, 1, "no second card");
 	keep = false;
 	assert.match(error(await callTool(store, session(A, "home"), "propose", { ui }, undefined, sink)), /None of those files can be offered/);
 	assert.equal(posted.length, 1, "nothing posted");

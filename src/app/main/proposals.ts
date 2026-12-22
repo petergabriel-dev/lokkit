@@ -234,6 +234,11 @@ export function offerSummary(files: number, message: string): string {
 	return `Commit offer: ${files} ${files === 1 ? "file" : "files"}. ${cut}`.trim();
 }
 
+/** L25: the same for files offered again, whose open offer Lokkit updated. */
+export function againSummary(files: number): string {
+	return `Commit offered again: ${files} ${files === 1 ? "file" : "files"}, in the offer already shown.`;
+}
+
 /**
  * The agent, model and effort a PlanHandoff offers before the user changes anything: its own, else
  * the project's planner default, else Home's own agent on its default model.

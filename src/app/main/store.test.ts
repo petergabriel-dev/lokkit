@@ -1358,7 +1358,7 @@ const SHA2 = "b".repeat(40);
 test("M10c T3: version 6 adds offers; every older version migrates; a bad offer refuses the file", (t) => {
 	const { project, store, dir } = setup(t);
 	store.upsertThread(project, thread(A, { mode: "home" }));
-	const offer = store.addOffer(project, A, ["src/a.ts", "docs/b.md"], "Fix the a and b");
+	const offer = store.addOffer(project, A, ["src/a.ts", "docs/b.md"], "Fix the a and b").offer!;
 	assert.match(offer.id, /^o-[0-9a-f]{12}$/);
 	assert.deepEqual(offer, { id: offer.id, conversation: A, files: ["src/a.ts", "docs/b.md"], message: "Fix the a and b", state: "offered", at: "2026-12-10T12:00:00.000Z", taken: [] });
 	const path = join(dir, "state.json");
@@ -1419,7 +1419,7 @@ test("M10c T3: addOffer's limits refuse and write nothing; the 501st drops the o
 	}
 	assert.equal(changes.length, before, "nothing written");
 	assert.equal(store.snapshot(project).offers, undefined);
-	assert.equal(store.addOffer(project, A, ["a b/ünï.ts"], "  Multi\nline\tmessage  ").message, "Multi\nline\tmessage");
+	assert.equal(store.addOffer(project, A, ["a b/ünï.ts"], "  Multi\nline\tmessage  ").offer!.message, "Multi\nline\tmessage");
 
 	// At the cap the oldest settled offer goes; with none settled the next is refused.
 	const first = store.snapshot(project).offers![0];
@@ -1428,7 +1428,7 @@ test("M10c T3: addOffer's limits refuse and write nothing; the 501st drops the o
 	const second = store.snapshot(project).offers![1];
 	store.recordEmpty(project, second.id);
 	store.recordCommit(project, first.id, { sha: SHA1, branch: "main", files: first.files });
-	const added = store.addOffer(project, A, ["over"], "over");
+	const added = store.addOffer(project, A, ["over"], "over").offer!;
 	const kept = store.snapshot(project).offers!;
 	assert.equal(kept.length, MAX_OFFERS);
 	assert.ok(!kept.some((o) => o.id === first.id), "the oldest settled offer went");
@@ -1440,9 +1440,9 @@ test("M10c T3: recordCommit marks taken files on the other open offers in one wr
 	const { project, store, changes } = setup(t);
 	store.upsertThread(project, thread(A, { mode: "home" }));
 	store.upsertThread(project, thread(B, { mode: "home" }));
-	const a = store.addOffer(project, A, ["docs/index.md", "a.ts"], "A's change");
-	const b = store.addOffer(project, B, ["src/Footer.tsx", "docs/index.md"], "B's change");
-	const c = store.addOffer(project, B, ["other.ts"], "unrelated");
+	const a = store.addOffer(project, A, ["docs/index.md", "a.ts"], "A's change").offer!;
+	const b = store.addOffer(project, B, ["src/Footer.tsx", "docs/index.md"], "B's change").offer!;
+	const c = store.addOffer(project, B, ["other.ts"], "unrelated").offer!;
 	store.declineOffer(project, b.id);
 	assert.equal(store.declineOffer(project, b.id).state, "declined", "a second Not now changes nothing");
 	const writes = changes.length;
@@ -1562,4 +1562,28 @@ test("L24: a saved thread's last activity never goes back", (t) => {
 	assert.equal(store.upsertThread(project, { ...saved, model: "opus", lastActiveAt: "2026-12-22T09:00:00.000Z" }).lastActiveAt, "2026-12-22T10:00:00.000Z");
 	assert.equal(store.snapshot(project).threads[0]!.model, "opus", "the rest is saved");
 	assert.equal(store.upsertThread(project, { ...saved, lastActiveAt: "2026-12-22T11:00:00.000Z" }).lastActiveAt, "2026-12-22T11:00:00.000Z");
+});
+
+test("L25: offers from before the fix that list a file twice are reconciled: the newest keeps it, in one write, and none when nothing changes", (t) => {
+	const { project, store, dir, changes } = setup(t);
+	for (const id of [A, B]) store.upsertThread(project, thread(id, { mode: "home" }));
+	const path = join(dir, "state.json");
+	const state = JSON.parse(readFileSync(path, "utf8"));
+	const old = (n: number, conversation: string, files: string[], more = {}) => ({ id: `o-00000000000${n}`, conversation, files, message: `m${n}`, state: "offered", at: "x", taken: [], ...more });
+	state.offers = [old(1, A, ["a", "b"]), old(2, A, ["a"]), old(3, B, ["a"]), old(4, A, ["a"], { state: "declined" }), old(5, A, ["gone"])];
+	writeFileSync(path, JSON.stringify(state));
+	const count = changes.length;
+	const contents = new Map([["a", "f:1"], ["b", "f:1"]]);
+	store.reconcileOffers(project, contents);
+	assert.deepEqual(store.snapshot(project).offers!.map((o) => [o.id.at(-1), o.files, o.state, o.clean]), [
+		["1", ["b"], "offered", undefined], ["3", ["a"], "offered", undefined], ["4", ["a"], "declined", undefined], ["5", ["gone"], "empty", ["gone"]],
+	]);
+	store.reconcileOffers(project, contents);
+	assert.equal(changes.length, count + 1, "one write, then none");
+
+	const good = JSON.parse(readFileSync(path, "utf8"));
+	for (const bad of [{ prints: [{ path: "x" }] }, { prints: [{ path: "b", offered: 5 }] }, { prints: [{ path: "b" }, { path: "b" }] }, { changed: ["x"] }, { clean: "b" }]) {
+		writeFileSync(path, JSON.stringify({ ...good, offers: [{ ...good.offers[0], ...bad }] }));
+		assert.throws(() => store.snapshot(project), StoreError, JSON.stringify(bad));
+	}
 });

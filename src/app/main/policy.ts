@@ -603,6 +603,10 @@ export interface OfferView {
 	state: "offered" | "declined" | "committed" | "empty";
 	commit?: { sha: string; branch: string; files: string[] };
 	taken: { path: string; conversation: string; sha: string }[];
+	/** L25: files left that don't hold what was offered; a Commit on them first asks for a look. Absent when none. */
+	changed?: string[];
+	/** L25: files with nothing left to commit: committed with git, or put back. Absent when none. */
+	clean?: string[];
 }
 
 /** M10c: what offer:commit and offer:decline answer. `canceled`: the user canceled the commit's wait. */
@@ -1467,8 +1471,9 @@ export type ChatEvent =
 	/**
 	 * An agent's proposal card (M8c, ADR-0026): its OpenUI Lang, as the server checked it, and Lokkit's one-line
 	 * summary. M10c: `offer` names the commit offer Lokkit saved for a CommitOffer card, drawn from the project state.
+	 * L25: `again`, the files offered again that updated that offer, whose card is already shown.
 	 */
-	| { type: "proposal"; id: string; ui: string; summary: string; offer?: string }
+	| { type: "proposal"; id: string; ui: string; summary: string; offer?: string; again?: string[] }
 	/** `turnEnded` (L20): waiting for an answer to a question whose turn is over, so no turn runs. */
 	| { type: "status"; status: AgentStatus; error?: string; turnEnded?: true }
 	/** The agent's own id for this conversation: Claude's session id or Codex's thread id. */
@@ -1607,7 +1612,10 @@ export function chatEvent(value: unknown): ChatEvent | null {
 			if (!id || !str(e.ui) || !str(e.summary) || e.ui.trim() === "" || chatText(e.ui, MAX_PROPOSAL_UI) !== e.ui || /[\r\n]/.test(e.summary)) return null;
 			if (e.summary.trim() === "" || chatText(e.summary, CHAT_LIMITS.field) !== e.summary) return null;
 			if (e.offer !== undefined && !(str(e.offer) && OFFER_ID.test(e.offer))) return null;
-			return { type: "proposal", id, ui: e.ui, summary: e.summary, ...(str(e.offer) ? { offer: e.offer } : {}) };
+			// L25: repeated files, each a path an offer may hold (store.ts isOfferPath checked it), only with their offer.
+			if (e.again !== undefined && !(str(e.offer) && Array.isArray(e.again) && e.again.length >= 1 && e.again.length <= 100
+				&& e.again.every((f) => str(f) && f !== "" && Buffer.byteLength(f) <= 4096 && !/[\u0000\r\n]/.test(f)))) return null;
+			return { type: "proposal", id, ui: e.ui, summary: e.summary, ...(str(e.offer) ? { offer: e.offer } : {}), ...(e.again !== undefined ? { again: [...e.again as string[]] } : {}) };
 		case "status":
 			if (!AGENT_STATUSES.includes(e.status as AgentStatus) || (e.error !== undefined && !str(e.error))) return null;
 			return { type: "status", status: e.status as AgentStatus, ...(e.status === "waiting" && e.turnEnded === true ? { turnEnded: true as const } : {}), ...(str(e.error) ? { error: chatText(e.error, CHAT_LIMITS.field, "…") } : {}) };

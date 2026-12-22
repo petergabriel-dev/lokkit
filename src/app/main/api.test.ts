@@ -15,6 +15,7 @@ import { EMPTY_PROJECT_STATE, HOME_WHAT_NOW, REFUSED, refused, WHAT_NOW_NOTICE, 
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
 import { ATTACH_REFUSED, NOT_A_REPOSITORY } from "./attachments.ts";
+import { OFFER_CHANGED } from "./offers.ts";
 import { projectKey, Store } from "./store.ts";
 
 // The server's side of the protocol, driven as the Electron process drives it, over ports joined in
@@ -708,12 +709,12 @@ test("M10c T6: offer:commit and offer:decline refuse a bad payload and a missing
 	const id = "22222222-2222-4222-8222-222222222222";
 	store.upsertThread(path, { id, cli: "claude", mode: "home", title: "Fix the counter", createdAt: "2026-12-20T00:00:00.000Z", lastActiveAt: "2026-12-20T00:00:00.000Z" });
 	writeFileSync(join(path, "tracked.txt"), "2\n");
-	const offer = store.addOffer(path, id, ["tracked.txt"], "Count to two");
+	const offer = store.addOffer(path, id, ["tracked.txt"], "Count to two").offer!;
 	for (const method of ["offer:commit", "offer:decline"] as const) {
 		assert.deepEqual(await call(method, 1, { bogus: 1 }, path), { ok: false, error: REFUSED }, method);
 		assert.deepEqual(await call(method, 1, method === "offer:commit" ? { id: offer.id, message: "m" } : { id: offer.id }, null), { ok: false, error: "Open a project first." }, method);
 	}
-	const offers = async () => (await call("state:get", 1, undefined, path) as { offers?: { id: string; name: string; state: string; commit?: { sha: string; branch: string } }[] }).offers;
+	const offers = async () => (await call("state:get", 1, undefined, path) as { offers?: { id: string; name: string; state: string; changed?: string[]; clean?: string[]; commit?: { sha: string; branch: string } }[] }).offers;
 	assert.deepEqual((await offers())!.map((o) => [o.id, o.name, o.state]), [[offer.id, "Fix the counter", "offered"]]);
 
 	assert.deepEqual(await call("offer:decline", 1, { id: offer.id }, path), { ok: true });
@@ -721,6 +722,9 @@ test("M10c T6: offer:commit and offer:decline refuse a bad payload and a missing
 	assert.ok(events.some((e) => e.event === "state:changed" && e.payload.project === path));
 	assert.deepEqual(await call("offer:commit", 1, { id: offer.id, message: "  " }, path), { ok: false, error: "A commit message is 1 to 2000 characters, with no control characters but newlines." });
 
+	// L25: this offer has no saved contents, as one from before them: its first Commit asks for a look, and the state says which file.
+	assert.deepEqual(await call("offer:commit", 1, { id: offer.id, message: "Count to two, edited" }, path), { ok: false, error: OFFER_CHANGED });
+	assert.deepEqual((await offers())![0]!.changed, ["tracked.txt"]);
 	assert.deepEqual(await call("offer:commit", 1, { id: offer.id, message: "Count to two, edited" }, path), { ok: true });
 	const [committed] = (await offers())!;
 	assert.equal(committed!.state, "committed");
@@ -728,6 +732,15 @@ test("M10c T6: offer:commit and offer:decline refuse a bad payload and a missing
 	assert.equal((await git("log", "-1", "--format=%H%n%B")).stdout.trim(), `${committed!.commit!.sha}\nCount to two, edited\n\nLokkit-Conversation: ${id}`);
 	assert.equal((await git("status", "--porcelain")).stdout, "");
 	assert.deepEqual(await call("offer:commit", 1, { id: offer.id, message: "again" }, path), { ok: false, error: "That offer is already committed." });
+
+	// L25: committed with git meanwhile: opening the project finds it, and pushes the offer with nothing left.
+	writeFileSync(join(path, "tracked.txt"), "3\n");
+	const late = store.addOffer(path, id, ["tracked.txt"], "Count to three").offer!;
+	await git("commit", "-q", "-am", "by hand");
+	await offers();
+	for (let i = 0; i < 200 && store.snapshot(path).offers!.at(-1)!.state !== "empty"; i++) await new Promise((r) => setTimeout(r, 10));
+	const settled = (await offers())!.find((o) => o.id === late.id)!;
+	assert.deepEqual([settled.state, settled.clean], ["empty", ["tracked.txt"]]);
 });
 
 // ── M11a T5: attachments (ADR-0033) ──

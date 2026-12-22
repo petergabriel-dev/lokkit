@@ -1342,11 +1342,11 @@ export class Sessions {
 	 * Logs, then sends, one proposal card the propose tool checked. Changes nothing of the session or
 	 * its saved thread: only the user's click on the card acts, through a window request.
 	 */
-	postProposal(id: string, card: { ui: string; summary: string; offer?: string }): { ok: true } | { ok: false; error: string } {
+	postProposal(id: string, card: { ui: string; summary: string; offer?: string; again?: string[] }): { ok: true } | { ok: false; error: string } {
 		const session = this.#sessions.get(id);
 		if (!session || !session.driver || session.ended) return { ok: false, error: "This session has ended, so Lokkit can't show its card." };
 		if (session.mode === "build") return { ok: false, error: "propose isn't available in a Build session." };
-		const event = chatEvent({ type: "proposal", id: `proposal-${randomUUID()}`, ui: card.ui, summary: card.summary, ...(card.offer ? { offer: card.offer } : {}) });
+		const event = chatEvent({ type: "proposal", id: `proposal-${randomUUID()}`, ui: card.ui, summary: card.summary, ...(card.offer ? { offer: card.offer } : {}), ...(card.again ? { again: card.again } : {}) });
 		if (!event) return { ok: false, error: "Lokkit couldn't show that card." };
 		this.#deliver(session, event);
 		return { ok: true };

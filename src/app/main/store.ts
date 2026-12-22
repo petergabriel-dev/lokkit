@@ -184,6 +184,21 @@ export interface OfferRecord {
 	at: string;
 	commit?: { sha: string; branch: string; files: string[]; at: string };
 	taken: { path: string; offer: string; sha: string }[];
+	/**
+	 * L25: what each file held (git.ts contentOfPrint) when it was offered, and when a Commit last refused it as
+	 * changed: a Commit is for one of the two. A file without `offered` is from before this was saved, and counts as changed.
+	 */
+	prints?: { path: string; offered?: string; checked?: string }[];
+	/** L25: files left that don't hold what was offered. */
+	changed?: string[];
+	/** L25: files with nothing left to commit: committed with git, or put back. They stay so. */
+	clean?: string[];
+}
+
+/** What addOffer saved: the new offer, if a file was new, and each open offer of the conversation it updated instead. */
+export interface SavedOffer {
+	offer?: OfferRecord;
+	again: { offer: OfferRecord; files: string[] }[];
 }
 
 /** An agent with an optional model and effort from its saved list: an effort only with a model. */
@@ -995,13 +1010,34 @@ export class Store {
 	 * Saves a conversation's checked commit offer. The caller (offers.ts) has already kept only files that
 	 * changed during the conversation's claim; this checks the shapes and limits again. At the cap the
 	 * oldest committed or empty offer goes; with none to drop, the offer is refused. Nothing is written on a refusal.
+	 *
+	 * L25: a file already in an open offer of this conversation updates that offer, which keeps its id, place, state
+	 * and other files; only the rest make a new offer, so an open offer never gains a file. The updated offer takes
+	 * the new message when it covers everything the offer has left. `contents`: what each file holds now.
 	 */
-	addOffer(project: string, conversation: string, files: readonly string[], message: string): OfferRecord {
+	addOffer(project: string, conversation: string, files: readonly string[], message: string, contents: ReadonlyMap<string, string> = new Map()): SavedOffer {
 		const paths = offerFiles(files);
 		const text = offerMessage(message);
 		const state = this.#read(project);
 		if (!state.threads.some((t) => t.id === conversation && t.mode === "home")) throw new StoreError("Only a conversation of this project can offer a commit.");
+		dedupeOffers(state);
 		const offers = [...(state.offers ?? [])];
+		const again: SavedOffer["again"] = [];
+		for (const offer of offers) {
+			if (offer.conversation !== conversation || !isOpenOffer(offer)) continue;
+			const left = offerLeft(offer);
+			const repeated = paths.filter((path) => left.includes(path));
+			if (!repeated.length) continue;
+			offer.prints = [...(offer.prints ?? []).filter((p) => !repeated.includes(p.path)), ...printsOf(repeated, contents)];
+			setChanged(offer, (offer.changed ?? []).filter((path) => !repeated.includes(path)));
+			if (left.every((path) => repeated.includes(path))) offer.message = text;
+			again.push({ offer, files: repeated });
+		}
+		const fresh = paths.filter((path) => !again.some((a) => a.files.includes(path)));
+		if (!fresh.length) {
+			this.#write(project, state);
+			return { again };
+		}
 		if (offers.length >= MAX_OFFERS) {
 			const settled = offers.findIndex((o) => o.state === "committed" || o.state === "empty");
 			if (settled < 0) throw new StoreError(`This project already keeps ${MAX_OFFERS} open commit offers. Commit or settle some first.`);
@@ -1009,11 +1045,55 @@ export class Store {
 		}
 		let id: string;
 		do id = `o-${randomBytes(6).toString("hex")}`; while (offers.some((o) => o.id === id));
-		const offer: OfferRecord = { id, conversation, files: paths, message: text, state: "offered", at: this.#now(), taken: [] };
+		const prints = printsOf(fresh, contents);
+		const offer: OfferRecord = { id, conversation, files: fresh, message: text, state: "offered", at: this.#now(), taken: [], ...(prints.length ? { prints } : {}) };
 		offers.push(offer);
 		state.offers = offers;
 		this.#write(project, state);
-		return offer;
+		return { offer, again };
+	}
+
+	/**
+	 * L25: brings the open offers in line with the checkout, in one write, or none when nothing changed. `contents`: what
+	 * each uncommitted file holds; `only`: the paths it was read for, when not all. A file no longer uncommitted has
+	 * nothing left, for good; one that holds something else is marked changed; an offer with nothing left is empty. A file
+	 * in two open offers of one conversation, from before addOffer updated them, stays in the newest.
+	 */
+	reconcileOffers(project: string, contents: ReadonlyMap<string, string>, only?: ReadonlySet<string>): void {
+		const state = this.#read(project);
+		if (!state.offers?.some(isOpenOffer)) return;
+		const before = JSON.stringify(state.offers);
+		dedupeOffers(state);
+		for (const offer of state.offers) {
+			if (!isOpenOffer(offer)) continue;
+			for (const path of offerLeft(offer)) {
+				if (only && !only.has(path)) continue;
+				const now = contents.get(path);
+				const print = offer.prints?.find((p) => p.path === path);
+				if (now === undefined) offer.clean = [...(offer.clean ?? []), path];
+				const changed = now !== undefined && (print?.offered !== undefined ? print.offered !== now : print?.checked !== undefined);
+				setChanged(offer, [...(offer.changed ?? []).filter((p) => p !== path), ...(changed ? [path] : [])]);
+			}
+			settleOffer(offer);
+		}
+		if (JSON.stringify(state.offers) !== before) this.#write(project, state);
+	}
+
+	/** L25: a Commit found files that aren't what was offered and committed nothing: the next one is for `contents`. */
+	recordChecked(project: string, id: string, contents: ReadonlyMap<string, string>): OfferRecord {
+		return this.#offer(project, id, (offer) => {
+			const prints = new Map((offer.prints ?? []).map((p) => [p.path, p]));
+			const changed = new Set(offer.changed);
+			for (const path of offerLeft(offer)) {
+				const now = contents.get(path);
+				const print = prints.get(path);
+				if (now === undefined || print?.offered === now) continue;
+				prints.set(path, { path, ...(print?.offered !== undefined ? { offered: print.offered } : {}), checked: now });
+				changed.add(path);
+			}
+			offer.prints = [...prints.values()];
+			setChanged(offer, [...changed]);
+		});
 	}
 
 	/** Not now: an offered offer becomes declined. A declined one stays so; a settled one is refused. */
@@ -1039,8 +1119,10 @@ export class Store {
 			for (const other of state.offers ?? []) {
 				if (other === offer || (other.state !== "offered" && other.state !== "declined")) continue;
 				for (const path of files) {
-					if (other.files.includes(path) && !other.taken.some((t) => t.path === path)) other.taken.push({ path, offer: id, sha: commit.sha });
+					if (offerLeft(other).includes(path)) other.taken.push({ path, offer: id, sha: commit.sha });
 				}
+				setChanged(other, other.changed ?? []);
+				settleOffer(other);
 			}
 		});
 	}
@@ -1232,6 +1314,57 @@ function isOfferMessage(value: unknown): boolean {
 	return typeof value === "string" && value.trim() === value && value.length >= 1 && value.length <= MAX_OFFER_MESSAGE && !UNSAFE.test(value) && value.isWellFormed();
 }
 
+export const isOpenOffer = (offer: OfferRecord): boolean => offer.state === "offered" || offer.state === "declined";
+
+/** An offer's files that are still its to commit: not in another offer's commit, and not clean. */
+export function offerLeft(offer: OfferRecord): string[] {
+	return offer.files.filter((path) => !offer.clean?.includes(path) && !offer.taken.some((t) => t.path === path));
+}
+
+function printsOf(files: readonly string[], contents: ReadonlyMap<string, string>): { path: string; offered: string }[] {
+	return files.flatMap((path) => {
+		const offered = contents.get(path);
+		return offered === undefined ? [] : [{ path, offered }];
+	});
+}
+
+/** Sets an offer's changed files: only those it has left, in its own order; none, no key. */
+function setChanged(offer: OfferRecord, changed: readonly string[]): void {
+	const kept = offerLeft(offer).filter((path) => changed.includes(path));
+	if (kept.length) offer.changed = kept;
+	else delete offer.changed;
+}
+
+function settleOffer(offer: OfferRecord): void {
+	if (!offerLeft(offer).length) offer.state = "empty";
+}
+
+/** L25: each file in one open offer per conversation: the newest keeps it, and an older offer left with no file at all goes. */
+function dedupeOffers(state: ProjectState): void {
+	if (!state.offers) return;
+	const seen = new Map<string, Set<string>>();
+	const gone = new Set<OfferRecord>();
+	for (const offer of [...state.offers].reverse()) {
+		if (!isOpenOffer(offer)) continue;
+		const mine = seen.get(offer.conversation) ?? new Set();
+		seen.set(offer.conversation, mine);
+		const left = offerLeft(offer);
+		const twice = left.filter((path) => mine.has(path));
+		for (const path of left) mine.add(path);
+		if (!twice.length) continue;
+		offer.files = offer.files.filter((path) => !twice.includes(path));
+		if (offer.prints) offer.prints = offer.prints.filter((p) => !twice.includes(p.path));
+		setChanged(offer, offer.changed ?? []);
+		if (offer.files.length) settleOffer(offer);
+		else gone.add(offer);
+	}
+	if (gone.size) state.offers = state.offers.filter((offer) => !gone.has(offer));
+}
+
+const isContent = (value: unknown) => typeof value === "string" && value.length <= MAX_OFFER_PATH_BYTES + 2;
+/** Distinct paths, each one of the offer's files. */
+const areOfferFiles = (files: readonly unknown[], paths: unknown) => Array.isArray(paths) && new Set(paths).size === paths.length && paths.every((p) => files.includes(p));
+
 function isOffer(o: unknown): o is OfferRecord {
 	return isObject(o) && matches(OFFER_ID)(o.id) && matches(UUID)(o.conversation) && OFFER_STATES.includes(o.state as string) && isText(o.at)
 		&& Array.isArray(o.files) && o.files.length >= 1 && o.files.length <= MAX_OFFER_FILES && o.files.every(isOfferPath) && new Set(o.files).size === o.files.length
@@ -1239,7 +1372,9 @@ function isOffer(o: unknown): o is OfferRecord {
 		&& (o.state === "committed") === (o.commit !== undefined)
 		&& optional(o.commit, (c) => isObject(c) && matches(COMMIT)(c.sha) && isLine(c.branch, 255) && isText(c.at) && Array.isArray(c.files) && c.files.length >= 1
 			&& c.files.every((f) => (o.files as unknown[]).includes(f)))
-		&& Array.isArray(o.taken) && o.taken.every((t) => isObject(t) && (o.files as unknown[]).includes(t.path) && matches(OFFER_ID)(t.offer) && matches(COMMIT)(t.sha));
+		&& Array.isArray(o.taken) && o.taken.every((t) => isObject(t) && (o.files as unknown[]).includes(t.path) && matches(OFFER_ID)(t.offer) && matches(COMMIT)(t.sha))
+		&& optional(o.changed, (c) => areOfferFiles(o.files as unknown[], c)) && optional(o.clean, (c) => areOfferFiles(o.files as unknown[], c))
+		&& optional(o.prints, (p) => Array.isArray(p) && p.every((x) => isObject(x) && optional(x.offered, isContent) && optional(x.checked, isContent)) && areOfferFiles(o.files as unknown[], p.map((x: Fields) => x.path)));
 }
 
 /** An offer's files, checked: 1 to 100 distinct repository-relative paths, kept in the agent's order. */

@@ -564,7 +564,11 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return sessions.login(cli, (text) => peer.emit("auth:line", { owner, cli, text }));
 	}));
 
-	window("state:get", (_ready, { project }) => guard((error) => ({ ...EMPTY_PROJECT_STATE, error }), () => projectState(project)));
+	// Read once when a window opens a project. L25: its commit offers are then checked against the checkout, behind the answer; a change is pushed.
+	window("state:get", ({ offers }, { project }) => guard((error) => ({ ...EMPTY_PROJECT_STATE, error }), () => {
+		if (project !== undefined) void offers.reconcile(project);
+		return projectState(project);
+	}));
 
 	// Saved state: always the window's own project. A refusal from the store is its message.
 	const stored = async <T extends object>(project: string | undefined, valid: boolean, work: (project: string) => StoreResult<T> | Promise<StoreResult<T>>): Promise<StoreResult<T>> => {
@@ -661,9 +665,14 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return build(owner, project, request !== null, (owner, project) => actions.resume(owner, project, request!));
 	});
 
-	window("build:review", ({ actions }, { owner, project, payload }): Promise<ReviewResult> => {
+	window("build:review", ({ actions, offers }, { owner, project, payload }): Promise<ReviewResult> => {
 		const id = parseBuildId(payload);
-		return build(owner, project, id !== null, (_owner, project) => actions.review(project, id!));
+		return build(owner, project, id !== null, async (_owner, project) => {
+			const result = await actions.review(project, id!);
+			// L25: the refusal lists the open offers, so they're brought in line with the checkout first.
+			if (result.ok && "refused" in result.review.merge && result.review.merge.uncommitted) await offers.reconcile(project);
+			return result;
+		});
 	});
 
 	window("build:request-changes", ({ actions }, { owner, project, payload }): Promise<ChangesResult> => {
@@ -671,9 +680,13 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return build(owner, project, request !== null, (owner, project) => actions.requestChanges(owner, project, request!));
 	});
 
-	window("build:merge", ({ actions }, { owner, project, payload }): Promise<MergeResult> => {
+	window("build:merge", ({ actions, offers }, { owner, project, payload }): Promise<MergeResult> => {
 		const request = parseBuildMerge(payload);
-		return build(owner, project, request !== null, (owner, project) => actions.merge(owner, project, request!));
+		return build(owner, project, request !== null, async (owner, project) => {
+			const result = await actions.merge(owner, project, request!);
+			if (!result.ok && result.uncommitted) await offers.reconcile(project);
+			return result;
+		});
 	});
 
 	window("build:discard", ({ actions }, { owner, project, payload }): Promise<DiscardResult> => {
@@ -807,5 +820,6 @@ function offerViews(state: ProjectState): OfferView[] {
 			const by = offers.find((other) => other.id === t.offer);
 			return { path: t.path, conversation: by ? name(by.conversation) : "another conversation", sha: t.sha };
 		}),
+		...(o.changed?.length ? { changed: o.changed } : {}), ...(o.clean?.length ? { clean: o.clean } : {}),
 	}));
 }

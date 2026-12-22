@@ -8,13 +8,14 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { Git } from "./git.ts";
-import { changedFiles, noOfferNotice, Offers } from "./offers.ts";
+import { changedFiles, noOfferNotice, OFFER_CHANGED, Offers } from "./offers.ts";
 import type { CheckoutWait } from "./policy.ts";
 import { Store, StoreError } from "./store.ts";
 
 const run = promisify(execFile);
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
+const C = "33333333-3333-4333-8333-333333333333";
 
 async function fixture(t: TestContext) {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-offers-")));
@@ -44,6 +45,7 @@ async function fixture(t: TestContext) {
 	const log: string[] = [];
 	const sessions = {
 		holds: (id: string) => held.has(id),
+		checkout: () => { const [thread] = held; return thread ? { holder: { thread, name: thread } } : {}; },
 		notice: (id: string, text: string) => void notices.push({ id, text }),
 		waitForCheckout: (_project: string, what: CheckoutWait) => new Promise<(() => void) | undefined>((resolve) => waits.push({ what, resolve })),
 	};
@@ -52,7 +54,17 @@ async function fixture(t: TestContext) {
 		await until(() => waits.length > 0);
 		waits.shift()!.resolve(() => log.push("released"));
 	};
-	const offers = new Offers({ store, git: new Git({ PATH: process.env.PATH, HOME: home }), sessions });
+	const git = new Git({ PATH: process.env.PATH, HOME: home });
+	const offers = new Offers({ store, git, sessions });
+	/** The app restarted: a new Offers on the same saved state, with nothing in memory. */
+	const restarted = () => new Offers({ store, git, sessions });
+	const saved = (id: string) => store.snapshot(project).offers!.find((o) => o.id === id);
+	/** One Commit click, with the checkout given to it. */
+	const commit = async (id: string, message = "m", by = offers) => {
+		const pending = by.commit(1, project, id, message);
+		await grant();
+		return pending;
+	};
 	/** A claim's turn: fresh claim, then the edits, then its end. */
 	const claim = async (id: string) => {
 		held.add(id);
@@ -62,7 +74,7 @@ async function fixture(t: TestContext) {
 		held.delete(id);
 		await offers.released(project, id);
 	};
-	return { project, raw, write, store, offers, notices, held, waits, grant, log, claim, release };
+	return { project, raw, write, store, restarted, saved, commit, offers, notices, held, waits, grant, log, claim, release };
 }
 
 async function until(check: () => boolean): Promise<void> {
@@ -78,7 +90,8 @@ test("M10c T5: the snapshot is taken before claim_checkout answers; a file chang
 	fx.write("a.txt", "the conversation's change\n");
 	fx.write("new/file.ts", "a new file\n");
 	await fx.raw("commit", "-q", "-m", "by hand", "--", "b.txt");
-	const { offer, dropped } = await fx.offers.offer(fx.project, A, ["a.txt", "new/file.ts", "before.txt", "b.txt", "../out", ".claude/settings.json"], "  Fix a and add a file  ");
+	const { offer: made, dropped } = await fx.offers.offer(fx.project, A, ["a.txt", "new/file.ts", "before.txt", "b.txt", "../out", ".claude/settings.json"], "  Fix a and add a file  ");
+	const offer = made!;
 	assert.deepEqual(offer.files, ["a.txt", "new/file.ts"]);
 	assert.equal(offer.message, "Fix a and add a file");
 	assert.deepEqual(dropped.map((d) => d.path), ["before.txt", "b.txt", "../out", ".claude/settings.json"]);
@@ -88,7 +101,7 @@ test("M10c T5: the snapshot is taken before claim_checkout answers; a file chang
 
 	// A file changed before the claim and again during it counts: its content differs.
 	fx.write("before.txt", "and changed again during the claim\n");
-	assert.deepEqual((await fx.offers.offer(fx.project, A, ["before.txt"], "m")).offer.files, ["before.txt"]);
+	assert.deepEqual((await fx.offers.offer(fx.project, A, ["before.txt"], "m")).offer!.files, ["before.txt"]);
 	// Nothing left: refused, nothing saved.
 	const kept = fx.store.snapshot(fx.project).offers!.length;
 	await assert.rejects(fx.offers.offer(fx.project, A, ["b.txt"], "m"), StoreError);
@@ -129,7 +142,7 @@ test("M10c T5: a late offer uses the last claim's changes, still uncommitted wit
 	// Later, with no claim: a.txt is as A left it; b.txt was changed again by someone else.
 	fx.write("b.txt", "someone else's edit\n");
 	const late = await fx.offers.offer(fx.project, A, ["a.txt", "b.txt"], "Late offer");
-	assert.deepEqual(late.offer.files, ["a.txt"]);
+	assert.deepEqual(late.offer!.files, ["a.txt"]);
 	assert.match(late.dropped[0].reason, /isn't as your last claim left it/);
 	// A newer claim with no change replaces the last claim's record.
 	await fx.claim(A);
@@ -141,7 +154,7 @@ test("M10c T5: commit waits for a held claim, commits under the hold, releases i
 	const fx = await fixture(t);
 	await fx.claim(A);
 	fx.write("a.txt", "A's edit\n");
-	const { offer } = await fx.offers.offer(fx.project, A, ["a.txt"], "Agent's message");
+	const offer = (await fx.offers.offer(fx.project, A, ["a.txt"], "Agent's message")).offer!;
 	await fx.release(A);
 	const head = await fx.raw("rev-parse", "HEAD");
 
@@ -171,7 +184,7 @@ test("M10c T5: commit waits for a held claim, commits under the hold, releases i
 	assert.deepEqual(await fx.offers.commit(1, fx.project, offer.id, "again"), { ok: false, error: "That offer is already committed." });
 	await fx.claim(B);
 	fx.write("b.txt", "B's edit\n");
-	const second = (await fx.offers.offer(fx.project, B, ["b.txt"], "B")).offer;
+	const second = (await fx.offers.offer(fx.project, B, ["b.txt"], "B")).offer!;
 	await fx.raw("checkout", "-q", "--detach");
 	const refused = fx.offers.commit(1, fx.project, second.id, "B");
 	await fx.grant();
@@ -186,14 +199,22 @@ test("M10c T5: the shared-file rule: the first commit takes the file and the oth
 	await fx.claim(A);
 	fx.write("shared.md", "A's line\n");
 	fx.write("a.txt", "A's edit\n");
-	const first = (await fx.offers.offer(fx.project, A, ["shared.md", "a.txt"], "A")).offer;
+	const first = (await fx.offers.offer(fx.project, A, ["shared.md", "a.txt"], "A")).offer!;
 	await fx.release(A);
 	await fx.claim(B);
 	fx.write("shared.md", "A's line\nB's line\n");
 	fx.write("b.txt", "B's edit\n");
-	const second = (await fx.offers.offer(fx.project, B, ["shared.md", "b.txt"], "B")).offer;
-	const third = (await fx.offers.offer(fx.project, B, ["shared.md"], "B only shared")).offer;
+	const second = (await fx.offers.offer(fx.project, B, ["shared.md", "b.txt"], "B")).offer!;
 	await fx.release(B);
+	fx.store.upsertThread(fx.project, { ...fx.store.snapshot(fx.project).threads[0]!, id: C });
+	await fx.claim(C);
+	fx.write("shared.md", "A's line\nB's line\nC's line\n");
+	const third = (await fx.offers.offer(fx.project, C, ["shared.md"], "C only shared")).offer!;
+	await fx.release(C);
+	assert.deepEqual(fx.saved(first.id)!.changed, ["shared.md"], "A's and B's say it changed since");
+
+	// L25: A's offer isn't for what B and C wrote, so its first Commit asks for a look, and the next one is for that.
+	assert.deepEqual(await fx.commit(first.id, "A"), { ok: false, error: OFFER_CHANGED });
 
 	const one = fx.offers.commit(1, fx.project, first.id, "A");
 	await fx.grant();
@@ -209,10 +230,166 @@ test("M10c T5: the shared-file rule: the first commit takes the file and the oth
 	assert.ok(b.ok);
 	assert.deepEqual(b.offer.commit!.files, ["b.txt"], "only what no other commit took");
 
-	const three = fx.offers.commit(1, fx.project, third.id, "B only shared");
-	await fx.grant();
-	const c = await three;
-	assert.ok(c.ok);
-	assert.equal(c.offer.state, "empty");
+	assert.equal(fx.saved(third.id)!.state, "empty", "its only file went in with A's commit: no dead Commit (L25)");
+	assert.deepEqual(await fx.offers.commit(1, fx.project, third.id, "C only shared"), { ok: false, error: "That offer has nothing left to commit." });
 	assert.equal(await fx.raw("status", "--porcelain"), "");
+});
+
+// ── L25: one actionable offer per file (Chat.md, "CommitOfferCard") ──
+
+test("L25: a repeat updates the conversation's open offer, a partial overlap offers only the new files, and no open offer gains a file", async (t) => {
+	const fx = await fixture(t);
+	await fx.claim(A);
+	fx.write("a.txt", "one\n");
+	fx.write("b.txt", "one\n");
+	const first = (await fx.offers.offer(fx.project, A, ["a.txt", "b.txt"], "Both")).offer!;
+	await fx.release(A);
+
+	// Exactly again, unchanged, late: the same offer, and nothing else.
+	const exact = await fx.offers.offer(fx.project, A, ["a.txt", "b.txt"], "Both, reworded");
+	assert.equal(exact.offer, undefined);
+	assert.deepEqual(exact.again.map((a) => [a.offer.id, a.files]), [[first.id, ["a.txt", "b.txt"]]]);
+	assert.deepEqual([fx.saved(first.id)!.message, fx.saved(first.id)!.at], ["Both, reworded", first.at]);
+	fx.store.declineOffer(fx.project, first.id);
+
+	// One of its files changed again, and a new one: the first is updated, the second gets its own offer.
+	await fx.claim(A);
+	fx.write("a.txt", "two\n");
+	fx.write("new.txt", "new\n");
+	const part = await fx.offers.offer(fx.project, A, ["a.txt", "new.txt"], "A again and a new file");
+	await fx.release(A);
+	assert.deepEqual(part.offer!.files, ["new.txt"]);
+	assert.deepEqual(part.again.map((a) => [a.offer.id, a.files]), [[first.id, ["a.txt"]]]);
+	const kept = fx.saved(first.id)!;
+	assert.deepEqual([kept.files, kept.message, kept.state, kept.changed], [["a.txt", "b.txt"], "Both, reworded", "declined", undefined], "its other file, message and Not now stay");
+	assert.equal(fx.store.snapshot(fx.project).offers!.length, 2);
+
+	// It commits what was last offered, and only its own files, as its own conversation.
+	const done = await fx.commit(first.id, "The user's words");
+	assert.ok(done.ok, JSON.stringify(done));
+	assert.deepEqual(done.offer.commit!.files.sort(), ["a.txt", "b.txt"]);
+	assert.equal(await fx.raw("show", "HEAD:a.txt"), "two");
+	assert.equal(await fx.raw("log", "-1", "--format=%B"), `The user's words\n\nLokkit-Conversation: ${A}`);
+	assert.equal(await fx.raw("status", "--porcelain"), "?? new.txt");
+});
+
+test("L25: two conversations keep their own offers of one file, after a restart too", async (t) => {
+	const fx = await fixture(t);
+	await fx.claim(A);
+	fx.write("shared.md", "A\n");
+	const a = (await fx.offers.offer(fx.project, A, ["shared.md"], "A's")).offer!;
+	await fx.release(A);
+	await fx.claim(B);
+	fx.write("shared.md", "A and B\n");
+	const saved = await fx.offers.offer(fx.project, B, ["shared.md"], "B's");
+	await fx.release(B);
+	assert.deepEqual(saved.again, [], "another conversation's offer is never updated");
+	assert.deepEqual([fx.saved(a.id)!.message, fx.saved(a.id)!.changed, fx.saved(saved.offer!.id)!.changed], ["A's", ["shared.md"], undefined]);
+
+	const again = fx.restarted();
+	assert.deepEqual(await fx.commit(a.id, "A's", again), { ok: false, error: OFFER_CHANGED });
+	const done = await fx.commit(saved.offer!.id, "B's", again);
+	assert.ok(done.ok);
+	assert.equal(await fx.raw("log", "-1", "--format=%B"), `B's\n\nLokkit-Conversation: ${B}`);
+	assert.deepEqual([fx.saved(a.id)!.state, fx.saved(a.id)!.taken.map((x) => x.offer)], ["empty", [saved.offer!.id]]);
+});
+
+test("L25: a file committed with git or put back is retired for good, at open, at a claim and under Commit; staging is no change", async (t) => {
+	const fx = await fixture(t);
+	await fx.claim(A);
+	for (const name of ["a.txt", "b.txt", "shared.md"]) fx.write(name, "edit\n");
+	const all = (await fx.offers.offer(fx.project, A, ["a.txt", "b.txt", "shared.md"], "All")).offer!;
+	await fx.offers.reconcile(fx.project);
+	await fx.release(A);
+	await fx.raw("add", "b.txt");
+	await fx.raw("commit", "-q", "-m", "by hand", "--", "a.txt");
+	await fx.restarted().reconcile(fx.project);
+	assert.deepEqual([fx.saved(all.id)!.clean, fx.saved(all.id)!.changed, fx.saved(all.id)!.state], [["a.txt"], undefined, "offered"]);
+
+	// Edited again: the retired file doesn't come back into the old offer; it gets its own.
+	await fx.claim(A);
+	fx.write("a.txt", "later edit\n");
+	const next = await fx.offers.offer(fx.project, A, ["a.txt"], "Later");
+	await fx.release(A);
+	assert.deepEqual([next.offer!.files, next.again], [["a.txt"], []]);
+
+	// Put back, found only by the click: the rest goes in, and an offer with nothing left settles with no commit.
+	await fx.raw("checkout", "-q", "HEAD", "--", "b.txt");
+	const done = await fx.commit(all.id);
+	assert.ok(done.ok);
+	assert.deepEqual([done.offer.commit!.files, done.offer.clean], [["shared.md"], ["a.txt", "b.txt"]]);
+	const head = await fx.raw("rev-parse", "HEAD");
+	await fx.raw("checkout", "-q", "HEAD", "--", "a.txt");
+	const empty = await fx.commit(next.offer!.id);
+	assert.ok(empty.ok);
+	assert.deepEqual([empty.offer.state, await fx.raw("rev-parse", "HEAD")], ["empty", head]);
+	const before = JSON.stringify(fx.store.snapshot(fx.project));
+	await fx.offers.reconcile(fx.project);
+	assert.equal(JSON.stringify(fx.store.snapshot(fx.project)), before);
+});
+
+test("L25: a change while Commit waits, even one offered again, commits nothing; the next Commit is for what was there then; one from before this counts as changed", async (t) => {
+	const fx = await fixture(t);
+	await fx.claim(A);
+	fx.write("a.txt", "one\n");
+	fx.write("b.txt", "one\n");
+	const { id } = (await fx.offers.offer(fx.project, A, ["a.txt", "b.txt"], "m")).offer!;
+	const head = await fx.raw("rev-parse", "HEAD");
+
+	const waiting = fx.offers.commit(1, fx.project, id, "m");
+	await until(() => fx.waits.length === 1);
+	fx.write("a.txt", "two\n");
+	await fx.offers.offer(fx.project, A, ["a.txt"], "m again");
+	await fx.release(A);
+	await fx.grant();
+	assert.deepEqual(await waiting, { ok: false, error: OFFER_CHANGED }, "the click was for the contents before");
+
+	// Changed by hand: refused, looked at, changed once more: refused again. Nothing is committed in part.
+	fx.write("b.txt", "by hand\n");
+	assert.deepEqual(await fx.commit(id), { ok: false, error: OFFER_CHANGED });
+	assert.deepEqual(fx.saved(id)!.changed, ["b.txt"]);
+	fx.write("b.txt", "by hand, again\n");
+	assert.deepEqual(await fx.commit(id), { ok: false, error: OFFER_CHANGED });
+	assert.equal(await fx.raw("rev-parse", "HEAD"), head);
+	assert.equal((await fx.commit(id)).ok, true);
+	assert.deepEqual([await fx.raw("show", "HEAD:a.txt"), await fx.raw("show", "HEAD:b.txt")], ["two", "by hand, again"]);
+	assert.equal(fx.log.length, 4, "every hold is released");
+
+	// An offer saved before contents were.
+	fx.write("shared.md", "old offer\n");
+	const old = fx.store.addOffer(fx.project, A, ["shared.md"], "Old").offer!;
+	await fx.offers.reconcile(fx.project);
+	assert.equal(fx.saved(old.id)!.changed, undefined);
+	assert.deepEqual(await fx.commit(old.id), { ok: false, error: OFFER_CHANGED });
+	await fx.offers.reconcile(fx.project);
+	assert.deepEqual(fx.saved(old.id)!.changed, ["shared.md"]);
+	assert.equal((await fx.commit(old.id)).ok, true);
+});
+
+test("L25: a double click makes one commit; a file that became a folder is never committed for its offer; an offer isn't checked while the checkout is held", async (t) => {
+	const fx = await fixture(t);
+	await fx.claim(A);
+	fx.write("a.txt", "edit\n");
+	fx.write("b.txt", "edit\n");
+	const a = (await fx.offers.offer(fx.project, A, ["a.txt"], "a")).offer!;
+	const b = (await fx.offers.offer(fx.project, A, ["b.txt"], "b")).offer!;
+	// Mid-turn the agent puts it back for a moment: nothing is retired.
+	await fx.raw("stash", "-q");
+	await fx.offers.reconcile(fx.project);
+	await fx.raw("stash", "pop", "-q");
+	await fx.release(A);
+	assert.equal(fx.saved(a.id)!.clean, undefined);
+
+	const clicks = [fx.offers.commit(1, fx.project, a.id, "a"), fx.offers.commit(1, fx.project, a.id, "a")];
+	await fx.grant();
+	const [one, two] = await Promise.all(clicks);
+	assert.ok(one!.ok);
+	assert.deepEqual(two, one);
+	assert.equal(await fx.raw("rev-list", "--count", "HEAD"), "2");
+
+	rmSync(join(fx.project, "b.txt"));
+	fx.write("b.txt/inside.txt", "never offered\n");
+	assert.deepEqual(await fx.commit(b.id), { ok: false, error: OFFER_CHANGED });
+	assert.deepEqual(await fx.commit(b.id), { ok: false, error: "One of these files is a folder now, so Lokkit won't commit it. Commit it with git." });
+	assert.equal(await fx.raw("rev-list", "--count", "HEAD"), "2");
 });

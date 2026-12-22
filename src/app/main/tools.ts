@@ -9,7 +9,7 @@ import { conversationRows, type ConversationRow } from "./handoff.ts";
 import { checkPlan, diffPlans, type PlanTask } from "./plans.ts";
 import { BUILD_STATE_WORDS, buildState } from "../renderer/labels.ts";
 import type { AgentStatus, Cli, Mode, SessionResult } from "./policy.ts";
-import { parseProposal, proposalOptions, type ProposalContext } from "./proposals.ts";
+import { againSummary, offerSummary, parseProposal, proposalOptions, type ProposalContext } from "./proposals.ts";
 import { buildViews, conversationOf, MAX_NEEDS_USER, MAX_PLAN_CHANGE_PROPOSAL, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, StoreError, type BuildRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
 export interface ToolSession {
@@ -34,14 +34,15 @@ export type BuildSignals = Pick<Builds, "taskDone" | "changesDone" | "needsUser"
 export interface ProposalSink {
 	/** The running session's context, or undefined once it has ended. */
 	context(sessionId: string): ProposalContext | undefined;
-	/** Logs, then shows, one card the handler has checked. M10c: `offer` names the commit offer it shows. */
-	post(sessionId: string, card: { ui: string; summary: string; offer?: string }): { ok: true } | { ok: false; error: string };
+	/** Logs, then shows, one card the handler has checked. M10c: `offer` names the commit offer it shows. L25: `again`, the files it offered again. */
+	post(sessionId: string, card: { ui: string; summary: string; offer?: string; again?: string[] }): { ok: true } | { ok: false; error: string };
 	/**
 	 * M10c (ADR-0032): saves a conversation's commit offer with only the files it changed during its claim
 	 * (offers.ts), and says which it dropped. Throws a StoreError, with nothing saved, when none is left.
+	 * L25: `again` names the open offers it updated instead, for files they already had; `offer` has the rest, if any.
 	 * It commits nothing: only the window's offer:commit does (invariant 1).
 	 */
-	offer?(sessionId: string, files: readonly string[], message: string): Promise<{ offer: { id: string; files: string[] }; dropped: { path: string; reason: string }[] }>;
+	offer?(sessionId: string, files: readonly string[], message: string): Promise<{ offer?: { id: string; files: string[] }; again: { offer: { id: string }; files: string[] }[]; dropped: { path: string; reason: string }[] }>;
 }
 
 /**
@@ -362,11 +363,19 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		const commit = card.actions.find((a) => a.kind === "commit-offer");
 		if (commit) {
 			if (!proposals.offer) throw new ArgumentError("Lokkit can't keep a commit offer for this session.");
-			const { offer, dropped } = await proposals.offer(id, commit.files, commit.message);
-			const posted = proposals.post(id, { ui: ui as string, summary: card.summary, offer: offer.id });
-			if (!posted.ok) throw new ArgumentError(posted.error);
-			return ok({ shown: true, summary: card.summary, files: offer.files, ...(dropped.length ? { dropped } : {}) },
-				`The commit offer is shown to the user in Lokkit with ${offer.files.length === 1 ? "1 file" : `${offer.files.length} files`}.${dropped.length ? " Lokkit dropped the files listed in dropped, each with its reason." : ""} Nothing is committed unless the user clicks Commit: don't say it's committed, and don't commit with git yourself.`);
+			const { offer, again, dropped } = await proposals.offer(id, commit.files, commit.message);
+			const repeated = again.flatMap((a) => a.files);
+			const summary = !offer ? againSummary(repeated.length) : repeated.length ? offerSummary(offer.files.length, commit.message) : card.summary;
+			const posts = [
+				...again.map((a) => ({ ui: ui as string, summary: againSummary(a.files.length), offer: a.offer.id, again: a.files })),
+				...(offer ? [{ ui: ui as string, summary, offer: offer.id }] : []),
+			];
+			for (const post of posts) {
+				const posted = proposals.post(id, post);
+				if (!posted.ok) throw new ArgumentError(posted.error);
+			}
+			return ok({ shown: true, summary, files: offer?.files ?? [], ...(repeated.length ? { again: repeated } : {}), ...(dropped.length ? { dropped } : {}) },
+				`${offer ? `The commit offer is shown to the user in Lokkit with ${offer.files.length === 1 ? "1 file" : `${offer.files.length} files`}.` : ""}${repeated.length ? `${offer ? " " : ""}The files listed in again were already in an open offer, which Lokkit updated.` : ""}${dropped.length ? " Lokkit dropped the files listed in dropped, each with its reason." : ""} Nothing is committed unless the user clicks Commit: don't say it's committed, and don't commit with git yourself.`);
 		}
 		const posted = proposals.post(id, { ui: ui as string, summary: card.summary });
 		if (!posted.ok) throw new ArgumentError(posted.error);

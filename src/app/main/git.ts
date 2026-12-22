@@ -194,9 +194,11 @@ export class Git {
 	 * ones left out, with its status letters and what it holds now: a file's SHA-1, a link's target, or
 	 * "-" when nothing is there. Two fingerprints of one path differ when either changed. Hashed in Node,
 	 * not with `git hash-object`, so a broken link, a nested repository or a deleted file can't fail the batch.
+	 * `paths` limits it to those.
 	 */
-	async fingerprint(project: string): Promise<Map<string, string>> {
-		const entries = await this.#statusEntries(project, ["--untracked-files=all"]);
+	async fingerprint(project: string, paths?: readonly string[]): Promise<Map<string, string>> {
+		if (paths?.length === 0) return new Map();
+		const entries = await this.#statusEntries(project, ["--untracked-files=all", ...(paths ? ["--", ...paths.map(literal)] : [])]);
 		if (entries.length > MAX_FINGERPRINT) throw new GitError(`The checkout has more than ${MAX_FINGERPRINT} uncommitted files, so Lokkit can't tell which ones a conversation changes.`, null, "");
 		const prints = new Map<string, string>();
 		let next = 0;
@@ -354,6 +356,8 @@ export class Git {
 		if (!repo.identity) return { refused: "Git has no user.name and user.email here, so Lokkit can't commit. Set them, then Commit again." };
 		if (!paths.length) return null;
 		const changed = (await this.#statusEntries(project, ["--untracked-files=all", "--", ...paths.map(literal)])).filter((entry) => !entry.agentSettings).map((entry) => entry.path);
+		// A file that became a folder matches everything in it: the commit would take files the offer never listed (invariant 4).
+		if (changed.some((path) => !paths.includes(path))) return { refused: "One of these files is a folder now, so Lokkit won't commit it. Commit it with git." };
 		if (!changed.length) return null;
 		const sha = await this.commitPaths(project, changed, message);
 		return sha === null ? null : { sha, branch: repo.branch, files: changed };
@@ -501,6 +505,9 @@ async function contentOf(path: string): Promise<string> {
 		return "-";
 	}
 }
+
+/** What a file held, from its fingerprint: without git's status letters, so staging it isn't a change (L25). */
+export const contentOfPrint = (print: string): string => print.slice(3);
 
 /** A path as a pathspec that matches that exact path: no glob, no pathspec magic. */
 function literal(path: string): string {

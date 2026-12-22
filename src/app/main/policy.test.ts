@@ -1445,6 +1445,10 @@ test("M10c T6: offer:commit takes exactly { id, message }, offer:decline exactly
 	}
 	const card = { type: "proposal", id: "p1", ui: 'root = ProposalCard("r", [CommitOffer(["a"], "m")])', summary: "Commit offer: 1 file. m" };
 	assert.deepEqual(chatEvent({ ...card, offer: id }), { ...card, offer: id });
+	// L25: files offered again, only with their offer, each a path an offer may hold.
+	assert.deepEqual(chatEvent({ ...card, offer: id, again: ["src/a b.ts"] }), { ...card, offer: id, again: ["src/a b.ts"] });
+	for (const again of [[], [""], ["a\nb"], [5], "a", Array(101).fill("a"), ["p".repeat(4097)]]) assert.equal(chatEvent({ ...card, offer: id, again }), null, JSON.stringify(again).slice(0, 40));
+	assert.equal(chatEvent({ ...card, again: ["a"] }), null);
 	assert.deepEqual(chatEvent(card), card);
 	for (const offer of ["o-XYZ", "", 5, "o-0123456789abc"]) assert.equal(chatEvent({ ...card, offer }), null, String(offer));
 });
