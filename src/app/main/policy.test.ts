@@ -1795,6 +1795,15 @@ test("M11c T5: a command's row is logged, and its confirmation and a snippet's d
 	for (const c of [run, del]) assert.equal(confirmOptions(c).cancelId, confirmOptions(c).defaultId, "Cancel is the default");
 });
 
+test("L16: Edit → Undo and Redo are commands for the page, not the roles that undo the browser's own history; the rest of the Edit menu stays Electron's", () => {
+	const main = readFileSync(fileURLToPath(new URL("./main.ts", import.meta.url)), "utf8");
+	assert.ok(main.includes('{ label: "Undo", accelerator: "CmdOrCtrl+Z", click: editStep("undo") }') && main.includes('{ label: "Redo", accelerator: "Shift+CmdOrCtrl+Z", click: editStep("redo") }'));
+	assert.doesNotMatch(main, /role: "(editMenu|undo|redo)"/);
+	for (const role of ["cut", "copy", "paste", "pasteAndMatchStyle", "delete", "selectAll"]) assert.ok(main.includes(`{ role: "${role}" }`), role);
+	const commands: MenuCommand[] = [{ type: "undo" }, { type: "redo" }];
+	assert.equal(commands.length, 2);
+});
+
 test("M11c T7: File → Snippets… and Save as Snippet… (⌥⌘S) follow Attach Files…, each a menu command for the focused window", () => {
 	const main = readFileSync(fileURLToPath(new URL("./main.ts", import.meta.url)), "utf8");
 	const attach = main.indexOf('{ label: "Attach Files…"');

@@ -4,7 +4,7 @@ import type { OfferProps } from "./Offer.tsx";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, settleProposals, withHistory, type ChatState } from "./chat.ts";
 import { addAttachments, attachedLine, collectFiles, draftOf, IMAGE_TYPES, messageText, type ComposerAction, type DraftAttachment, type DroppedItem, type ObjectItem } from "./attach.ts";
-import { dropZone, type ComposerAttachments, type ComposerMentions, type ComposerCommands, type ComposerObjects, type ComposerSkills, type ComposerSnippets, type FieldHandle } from "./Chat.tsx";
+import { dropZone, editStep, type ComposerAttachments, type ComposerMentions, type ComposerCommands, type ComposerObjects, type ComposerSkills, type ComposerSnippets, type FieldHandle } from "./Chat.tsx";
 import { draftHasContent, draftMessage, EMPTY_DRAFT, withoutSent, type Draft } from "./draft.ts";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
 import { isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";

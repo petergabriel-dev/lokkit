@@ -2,7 +2,7 @@
 # M11b T8: the Composer's UI matrix in Chromium through playwright-cli, with fixtures: no agent, no
 # Electron, no Lokkit server. Each matrix runs on a fresh page and prints a PASS or FAIL line per check;
 # the exit status is 1 if any check failed or a matrix didn't run. From a plain terminal (traps.md:
-# Chromium can't start inside another sandbox): sh test/ui/composer/run.sh
+# Chromium can't start inside another sandbox): sh test/ui/composer/run.sh, or ONLY=edit sh … for one matrix.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
@@ -18,8 +18,9 @@ cd "$root/out/ui-composer"
 page="http://127.0.0.1:$port/index.html"
 playwright-cli -s=m11c open "about:blank" >/dev/null
 failed=0
-for run in "held|#held" "own|" "lists|" "working|?status=working" "snippets|" "slow|?slow" "dialog|?dialog" "escape|?dialog"; do
+for run in "held|#held" "own|" "lists|" "working|?status=working" "snippets|" "slow|?slow" "dialog|?dialog" "escape|?dialog" "edit|?edit"; do
 	name=${run%%|*}
+	[ -z "${ONLY:-}" ] || [ "$ONLY" = "$name" ] || continue
 	playwright-cli -s=m11c goto "about:blank" >/dev/null
 	playwright-cli -s=m11c goto "$page${run#*|}" >/dev/null
 	result=$(playwright-cli -s=m11c run-code "$(cat "$here/$name.js")" | sed -n 2p | sed 's/^"//; s/"$//; s/\\n/\

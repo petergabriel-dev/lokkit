@@ -4,8 +4,9 @@
 import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { ObjectKind } from "../../../src/app/main/policy.ts";
-import { Composer, Transcript, type FieldHandle } from "../../../src/app/renderer/Chat.tsx";
+import { Composer, editStep, Transcript, type FieldHandle } from "../../../src/app/renderer/Chat.tsx";
 import { SnippetsDialog, type SnippetsApi } from "../../../src/app/renderer/SnippetsDialog.tsx";
+import { SetupCommandDialog } from "../../../src/app/renderer/SetupCommandDialog.tsx";
 import type { Draft } from "../../../src/app/renderer/draft.ts";
 
 const page = window as any;
@@ -170,5 +171,20 @@ function DialogHarness() {
 	);
 }
 
+// L15, L16: `?edit` puts the Build setup command dialog and a plain field beside the Composer; window.editMenu
+// stands in for Edit → Undo and Redo, window.openSetup for File → Build Setup Command….
+function EditHarness() {
+	const [open, setOpen] = useState(false);
+	page.editMenu = editStep;
+	page.openSetup = () => setOpen(true);
+	return (
+		<>
+			<Composer agent="Claude Code" status="idle" onStop={() => {}} onSend={() => {}} />
+			<textarea id="plain" />
+			<SetupCommandDialog open={open} value="" onSave={() => {}} onClose={() => setOpen(false)} />
+		</>
+	);
+}
+
 if (params.has("gallery")) document.getElementById("root")!.removeAttribute("style");
-createRoot(document.getElementById("root")!).render(params.has("gallery") ? <Gallery /> : params.has("dialog") ? <DialogHarness /> : <Harness />);
+createRoot(document.getElementById("root")!).render(params.has("gallery") ? <Gallery /> : params.has("edit") ? <EditHarness /> : params.has("dialog") ? <DialogHarness /> : <Harness />);

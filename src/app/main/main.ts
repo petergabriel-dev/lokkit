@@ -3,7 +3,7 @@
 // so Lokkit opens no TCP or UDP listener (invariant 7). Every window's renderer is sandboxed, can't
 // navigate or open windows, and gets no permissions. Every IPC message is checked: it must come from
 // the app's own page, carry a valid payload, and touch only its own window's sessions (invariant 10).
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, webContents, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { spawn } from "node:child_process";
 import { lstat, open, realpath, stat } from "node:fs/promises";
 import inspector from "node:inspector";
@@ -237,6 +237,12 @@ function setAppMenu(): void {
 		if (win) send(win.id, "menu:command", command);
 		else if (command.type === "open-project") createWindow();
 	};
+	// The page undoes in its focused field; outside a window's page (the developer tools), the browser does.
+	const editStep = (way: "undo" | "redo") => () => {
+		const focused = webContents.getFocusedWebContents();
+		if (!focused || [...windows.values()].some((w) => w.win.webContents === focused)) toFocused({ type: way })();
+		else focused[way]();
+	};
 	Menu.setApplicationMenu(Menu.buildFromTemplate([
 		{ role: "appMenu" },
 		{
@@ -263,7 +269,23 @@ function setAppMenu(): void {
 				{ role: "close", label: "Close Window", accelerator: "Shift+CmdOrCtrl+W" },
 			],
 		},
-		{ role: "editMenu" },
+		{
+			// Electron's own Edit menu, but for Undo and Redo: its roles undo the browser's history, and the Composer keeps its own (L16).
+			label: "Edit",
+			submenu: [
+				{ label: "Undo", accelerator: "CmdOrCtrl+Z", click: editStep("undo") },
+				{ label: "Redo", accelerator: "Shift+CmdOrCtrl+Z", click: editStep("redo") },
+				{ type: "separator" },
+				{ role: "cut" },
+				{ role: "copy" },
+				{ role: "paste" },
+				{ role: "pasteAndMatchStyle" },
+				{ role: "delete" },
+				{ role: "selectAll" },
+				{ type: "separator" },
+				{ label: "Speech", submenu: [{ role: "startSpeaking" }, { role: "stopSpeaking" }] },
+			],
+		},
 		{
 			label: "Session",
 			submenu: [

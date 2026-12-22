@@ -885,6 +885,12 @@
 - **What to do:** ask preload's `window.lokkit.pathFor(file)`, which calls `webUtils.getPathForFile` and answers "" when there is none. A file with no path is saved first if it is an image, else refused with "Lokkit can attach only files and folders on this Mac, or images." (`collectFiles`).
 - **Source:** `src/app/preload/preload.ts` (`pathFor`), `src/app/renderer/attach.ts` (`collectFiles`); `attach.test.ts` ("M11a T7: dropped and pasted files: …").
 
+### `toDataURL()` squashes a macOS thumbnail into a square
+
+- **What goes wrong:** `nativeImage.createThumbnailFromPath` on macOS answers an image labelled with the size asked for, whatever shape the picture is. `toDataURL()` draws it at that size, so every picture came out square (L18).
+- **What to do:** use `toPNG()`, which keeps the thumbnail's own pixels and shape, a phone photo's rotation included. Checked with Electron 45.6.2 on wide, tall, small, GIF and rotated JPEG files.
+- **Source:** `attachment:thumb` in `src/app/main/main.ts`; `policy.test.ts` ("L18").
+
 ### Pasted images live in a cache folder that can be emptied
 
 - **What goes wrong:** a pasted image is saved under `~/Library/Caches/Lokkit/attachments/<project key>/`, and Lokkit never removes it, but macOS or the user may empty `~/Library/Caches`. The log keeps only the path, so an older message's image is then gone: its pill reads "image · <name> · missing" and nothing can bring it back.
@@ -908,6 +914,13 @@
 - **What goes wrong:** since M11b the field is a contentEditable drawn by React from the draft. Any edit the browser makes on its own (typing, a spelling fix, a drag within the field, a paste, an IME's text) changes the DOM behind React's back, and the next render duplicates or drops text, or splits a pill.
 - **What to do:** keep every edit in `draft.ts`. The field cancels each `beforeinput` and applies it to the draft; an `input` event that still arrives draws the field again from the draft. An IME is the one exception: it composes untouched, its text joins the draft at `compositionend`, and the field is rebuilt (its `key` changes) and refocused. Paste and drop read `text/plain` only.
 - **Source:** `src/app/renderer/Chat.tsx` (the Composer's `input` handler, `epoch`), `src/app/renderer/draft.ts`; `chat.test.ts` ("M11b T6: the field's guards in source: …"), `test/ui/composer/held.js` (the CDP IME checks).
+
+### A closing dialog gives the Composer focus without a caret
+
+- **What goes wrong:** when a native `<dialog>` closes, Chromium focuses what had focus before, but doesn't put the selection back. After a dialog with a text field, the Composer showed its ring and lost what was typed, while Enter still sent (L15).
+- **What to do:** the Composer's `onFocus` puts the caret back when the selection isn't in the field.
+- **Edit → Undo and Redo** need the same care (L16): Electron's roles undo the browser's history, which holds nothing of the Composer's. The menu sends `undo` or `redo` to the page, and `editStep` gives the focused field a `beforeinput` first. Don't put `role: "editMenu"` back.
+- **Source:** `Composer` and `editStep` in `src/app/renderer/Chat.tsx`; `test/ui/composer/edit.js`.
 
 ### Focus can't go back to a pill's button until the preview has left the page
 

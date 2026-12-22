@@ -547,6 +547,9 @@ export type MenuCommand =
 	/** M11c: File → Snippets…, and Save as Snippet… with the active Composer's text. */
 	| { type: "snippets" }
 	| { type: "save-snippet" }
+	/** L16: Edit → Undo and Redo, for the field with focus: the Composer keeps its own history. */
+	| { type: "undo" }
+	| { type: "redo" }
 	| { type: "docs-init" }
 	/**
 	 * M9c: not a menu item. Main tells a project's window that the user came back to Lokkit after its

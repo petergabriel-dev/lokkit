@@ -724,6 +724,16 @@ function placeCaret(field: HTMLElement, offset: number) {
 	else selection.collapse(field, at.between);
 }
 
+/**
+ * L16: Edit → Undo and Redo, for the field with focus. The Composer's field is drawn from its draft, so the
+ * browser has no history of it: it takes the browser's own event for the step and undoes its draft. Any other
+ * field leaves the event alone, and the browser undoes there.
+ */
+export function editStep(way: "undo" | "redo"): void {
+	const step = new InputEvent("beforeinput", { inputType: way === "undo" ? "historyUndo" : "historyRedo", bubbles: true, cancelable: true });
+	if (document.activeElement?.dispatchEvent(step)) document.execCommand(way);
+}
+
 export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, busy = false, attachments, mentions, skills, unavailable, objects, actions: given, snippets, commands, onSaveSnippet }: ComposerProps) {
 	const [own, setOwn] = useState<Draft>(EMPTY_DRAFT);
 	const draft = held ?? own;
@@ -1225,6 +1235,11 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 						"aria-controls": hits.length ? listId : undefined,
 						"aria-activedescendant": activeIndex >= 0 ? optionId(listId, activeIndex) : undefined,
 					} : {})}
+					onFocus={(event) => {
+						// L15: a dialog that closes gives focus back without the caret, and typing needs one.
+						const element = event.currentTarget;
+						if (event.target === element && !readSelection(element)) placeCaret(element, Math.min(lastCaret.current, draftLength(latest.current)));
+					}}
 					onBlur={() => setSel(null)}
 					onKeyDown={onKeyDown}
 					onCopy={(event) => copy(event, false)}
