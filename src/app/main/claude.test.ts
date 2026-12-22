@@ -633,3 +633,35 @@ test("M11c review: a command that appears mid-session under the same name takes 
 	fake.push(null);
 	await session.exited;
 });
+
+test("L19: each question's end is reported once by its id: answered with the answers, stopped, or withdrawn; a message sent meanwhile ends none", async () => {
+	const { fake, events, session } = run();
+	const questions = [{ question: "Which?", header: "", multiSelect: false, options: [{ label: "A", description: "" }] }];
+	const ends = () => events.filter((e) => e.type === "settled");
+	const ask = (signal = new AbortController().signal) => fake.options.canUseTool("AskUserQuestion", { questions }, { signal });
+	const ids = () => events.filter((e) => e.type === "question").map((e) => (e as { id: string }).id);
+	session.send("Ask me.");
+	await tick();
+	void ask();
+	void ask();
+	await tick();
+	session.send("Unrelated.");
+	assert.deepEqual(ends(), [], "Claude still waits: the message goes after the turn");
+	assert.equal(session.answer(ids()[1]!, { "Which?": "A" }), true);
+	assert.equal(session.answer(ids()[1]!, { "Which?": "A" }), false);
+	assert.deepEqual(ends(), [{ type: "settled", id: ids()[1], how: "answered", answers: { "Which?": "A" } }], "only the one answered");
+	await session.stop();
+	assert.deepEqual(ends().slice(1), [{ type: "settled", id: ids()[0], how: "stopped" }]);
+	fake.push(result({ subtype: "error_during_execution", is_error: true, errors: [] }));
+	await tick();
+	const gone = new AbortController();
+	void ask(gone.signal);
+	await tick();
+	gone.abort();
+	assert.deepEqual(ends().at(-1), { type: "settled", id: ids()[2], how: "withdrawn" }, "Claude moved on by itself");
+	void ask();
+	await tick();
+	await session.close();
+	assert.deepEqual(ends().at(-1), { type: "settled", id: ids()[3], how: "withdrawn" }, "the session ended");
+	assert.equal(ends().length, 4);
+});

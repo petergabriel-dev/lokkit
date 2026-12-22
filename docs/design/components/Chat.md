@@ -647,7 +647,8 @@ Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names
 - **Open:** as above.
 - **Answered:** the chosen labels, as above.
 - **Answered in chat (L19):** the user typed a message, and the agent got it in place of the options. The inputs are disabled, nothing is selected, Submit is gone, and one line in the answered line's style reads "Answered in chat". It shows only when Lokkit knows the message ended that question, by the question's id: never guessed from a later message.
-- **Withdrawn:** ended with no answer, by Stop or by the agent's end: "Not answered: stopped", as above.
+- **Withdrawn:** ended with no answer. By Stop: "Not answered: stopped", as above. When the agent moved on or its session ended: "Not answered".
+- **Not on record:** a saved transcript from before this fix can't say how a question ended. Its card takes no answer and says "How this ended isn't on record."
 - The state is kept in the log, so a reopened conversation shows the same one.
 
 ### WorkRow

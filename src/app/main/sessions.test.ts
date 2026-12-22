@@ -13,8 +13,9 @@ import type { CommandSpec } from "./commands.ts";
 import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type SessionInfo } from "./policy.ts";
 import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
-import { buildHandoff } from "./handoff.ts";
+import { buildHandoff, conversationRows } from "./handoff.ts";
 import { ITEMS_END, ITEMS_HEADER, skillId } from "./skills.ts";
+import { chatFrom } from "../renderer/chat.ts";
 import { draftMessage, type Draft } from "../renderer/draft.ts";
 
 // The agent processes are fake: a shell script that prints what it was started with and where, then
@@ -1190,7 +1191,8 @@ test("every kept event is logged before the window gets it; deltas, status and c
 	const resumed = await sessions.resume(1, PROJECT, saved);
 	assert.ok(resumed.ok, JSON.stringify(resumed));
 	assert.deepEqual(history.asked, [], "a thread with a log isn't imported");
-	assert.deepEqual(await sessions.history(1, id), kept, "the resumed session serves the same events, in order");
+	// L19: the close ended the question the agent was still waiting on, by its id.
+	assert.deepEqual(await sessions.history(1, id), [...kept, { type: "settled", id: "L0-ask-2", how: "withdrawn" }], "the resumed session serves the same events, in order");
 	// The second launch's own numbered ids differ from the first's, so its question is a second row.
 	last(id).emit({ type: "question", id: "L1-ask-2", questions: [{ question: "Which?", header: "", multiSelect: false, options: [{ label: "A", description: "" }] }] });
 	assert.deepEqual((await sessions.history(1, id))!.filter((e) => e.type === "question").map((e) => e.id), ["L0-ask-2", "L1-ask-2"]);
@@ -2654,4 +2656,56 @@ test("M11c review: closing a conversation mid-command ends its row in the log; a
 		const rows = store.readConversation(PROJECT, id).filter((e) => e.type === "command");
 		assert.deepEqual(rows.at(-1), finished ? { ...row, state: "done" } : { ...row, state: "failed", error: "The session ended before the command finished." });
 	}
+});
+
+// ── §28: the transcript's order (L3) and how a question ended (L19) ──
+
+test("L3: a message sent while a reply is written is logged at once, and a reopen shows it after that reply, as it showed live", async (t) => {
+	const { sessions, last, events, store } = setup(t);
+	const result = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(result.ok);
+	const { id } = result.session;
+	const agent = last(id);
+	const rows = (list: readonly ChatEvent[]) => chatFrom(list).rows.filter((r) => r.kind !== "tool").map((r) => ("text" in r ? r.text : r.id));
+	sessions.send(1, id, "First");
+	agent.emit({ type: "status", status: "working" });
+	for (const text of ["One ", "two "]) agent.emit({ type: "delta", id: "a1", text });
+	const logged = store.readConversation(PROJECT, id).length;
+	sessions.send(1, id, "Second");
+	assert.equal(store.readConversation(PROJECT, id).length, logged + 1, "the user's message isn't held for the reply");
+	sessions.notice(id, "A notice.");
+	agent.emit({ type: "delta", id: "a1", text: "three" });
+	agent.emit({ type: "text", id: "a1", text: "One two three" });
+	// A reply that starts after the message comes after it, and so does a second block of the same reply.
+	agent.emit({ type: "delta", id: "a2", text: "Next" });
+	agent.emit({ type: "text", id: "a2", text: "Next" });
+	const order = ["First", "One two three", "Second", "A notice.", "Next"];
+	assert.deepEqual(rows(events.get(id)!), order, "live");
+	assert.deepEqual(rows(store.readConversation(PROJECT, id)), order, "replayed");
+	assert.deepEqual(conversationRows(store.readConversation(PROJECT, id)).map((r) => [r.n, r.text]), order.map((text, i) => [i + 1, text]), "in a handoff");
+	// A reply a Stop cut off has no text to place, and never moves a later one.
+	agent.emit({ type: "delta", id: "a3", text: "Cut" });
+	sessions.send(1, id, "Third");
+	agent.emit({ type: "notice", id: "s1", level: "info", text: "Stopped." });
+	agent.emit({ type: "status", status: "idle" });
+	agent.emit({ type: "text", id: "a4", text: "After" });
+	assert.deepEqual(rows(store.readConversation(PROJECT, id)).slice(5), ["Third", "Stopped.", "After"]);
+	assert.equal(store.readConversation(PROJECT, id).filter((e) => e.type === "text" && e.before !== undefined).length, 1, "one stamp, on the one reply a row came into");
+});
+
+test("L19: a question's end is logged by its id before the window gets it, and a close ends only the ones still open", async (t) => {
+	const { sessions, last, store } = setup(t);
+	const result = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(result.ok);
+	const { id } = result.session;
+	sessions.send(1, id, "Ask me");
+	const ask = (q: string): ChatEvent => ({ type: "question", id: q, questions: [{ question: "Which?", header: "", multiSelect: false, options: [{ label: "A", description: "" }] }] });
+	for (const q of ["q1", "q2", "q3"]) last(id).emit(ask(q));
+	last(id).emit({ type: "settled", id: "q1", how: "answered", answers: { "Which?": "A" } });
+	last(id).emit({ type: "settled", id: "q2", how: "chat" });
+	sessions.send(1, id, "Something else");
+	const ends = () => store.readConversation(PROJECT, id).filter((e) => e.type === "settled");
+	assert.deepEqual(ends().map((e) => [e.id, e.how]), [["q1", "answered"], ["q2", "chat"]], "a message by itself ends no question");
+	await sessions.close(1, id);
+	assert.deepEqual(ends().map((e) => [e.id, e.how]), [["q1", "answered"], ["q2", "chat"], ["q3", "withdrawn"]]);
 });

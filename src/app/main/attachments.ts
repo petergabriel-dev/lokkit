@@ -96,6 +96,8 @@ export interface SendExtras {
 	images: readonly { type: ImageType; data: string }[];
 	/** M11b T4: what the agent gets in place of the user's text, which stays their row and the record. */
 	prompt?: string;
+	/** L19: Lokkit's own fixed message, not the user's: it withdraws an open question and never answers it. */
+	fixed?: true;
 }
 
 /**

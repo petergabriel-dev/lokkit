@@ -6,7 +6,7 @@ import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { basename, dirname } from "node:path";
 import { promisify } from "node:util";
-import { checkAttachments, fileName, type Checked } from "./attachments.ts";
+import { checkAttachments, fileName, type Checked, type SendExtras } from "./attachments.ts";
 import { authStatus, loginCommand, runLogin } from "./auth.ts";
 import { newToken } from "./channel.ts";
 import { startClaude, type DriverSession } from "./claude.ts";
@@ -253,6 +253,10 @@ interface Session {
 	commanding?: "running" | "ended";
 	/** M11c: the running command's row, so a close can end it in the log. */
 	commandRow?: Extract<ChatEvent, { type: "command" }>;
+	/** L3: the replies being written, each to the first row that appeared since it began. In memory: only its text is logged. */
+	writing: Map<string, string | undefined>;
+	/** L19: the questions the agent still waits on, so a close can end them in the log. */
+	asked: Set<string>;
 }
 
 type Release = () => void;
@@ -479,7 +483,7 @@ export class Sessions {
 		if (session.build?.id !== build.id || session.project !== project) return refuse("That session isn't this Build's.");
 		if (session.owner !== owner) return refuse("That Build's session is open in another window. Close it there first.");
 		if (!session.driver) return refuse("This Build's session is still starting. Try again in a moment.");
-		this.#message(session, FIRST_MESSAGES.changes);
+		this.#message(session, FIRST_MESSAGES.changes, undefined, FIXED);
 		return { ok: true, session: info(session) };
 	}
 
@@ -501,7 +505,7 @@ export class Sessions {
 			if (live.build || live.project !== project) return refuse("That thread isn't a planner in this project.");
 			if (live.owner !== owner) return refuse("The planner is open in another window. Close it there first.");
 			if (!live.driver) return refuse("The planner's session is still starting. Try again in a moment.");
-			this.#message(live, PLANNER_FIRST_MESSAGES.planChange);
+			this.#message(live, PLANNER_FIRST_MESSAGES.planChange, undefined, FIXED);
 			return { ok: true, session: info(live) };
 		}
 		// Just closed: its old process exits first.
@@ -1141,6 +1145,7 @@ export class Sessions {
 		if (!session) return false;
 		// M11c: nothing the agent sends from here on is logged, so a running command's row ends now.
 		if (session.commandRow) this.#deliver(session, { ...session.commandRow, state: "failed", error: COMMAND_REFUSALS.ended_during });
+		for (const question of [...session.asked]) this.#deliver(session, { type: "settled", id: question, how: "withdrawn" });
 		this.#sessions.delete(id);
 		this.#advance(session.project, session);
 		const done = this.#terminate(session);
@@ -1337,8 +1342,9 @@ export class Sessions {
 		return { ok: true };
 	}
 
-	#deliver(session: Session, event: ChatEvent): void {
+	#deliver(session: Session, sent: ChatEvent): void {
 		if (!this.#current(session)) return;
+		const event = placed(session, sent);
 		if (isLogged(event)) {
 			if (session.held) {
 				session.held.push(event);
@@ -1369,11 +1375,11 @@ export class Sessions {
 		}
 	}
 
-	#message(session: Session, text: string, instructions?: string, checked?: Checked, prompt?: string): void {
+	#message(session: Session, text: string, instructions?: string, checked?: SendExtras, prompt?: string): void {
 		// A message with nothing attached calls the driver exactly as before M11a. M11b: `text` is the
 		// user's row and the record; `prompt`, when given, is what the agent gets in its place.
 		if (prompt !== undefined) session.driver!.send(text, instructions, { ...(checked ?? { attachments: [], images: [], note: "" }), prompt });
-		else if (checked?.attachments.length) session.driver!.send(text, instructions, checked);
+		else if (checked && (checked.attachments.length || checked === FIXED)) session.driver!.send(text, instructions, checked);
 		else session.driver!.send(text, instructions);
 		// The first message carries the handoff: from now on the agent's own session id can resume it.
 		if (!session.messaged || session.handoff !== undefined) {
@@ -1604,8 +1610,47 @@ export class Sessions {
 	}
 }
 
+/** L19: Lokkit's own fixed message to a running session: not the user's reply to an open question. */
+const FIXED: SendExtras = { attachments: [], images: [], note: "", fixed: true };
+
+/**
+ * L3: a row that appears while the agent writes a reply comes after that reply, but the log gets the row first and
+ * the reply's text when it's whole. So the text says which row it goes before. Nothing waits: the row is logged at once.
+ */
+function placed(session: Session, event: ChatEvent): ChatEvent {
+	const { writing, asked } = session;
+	switch (event.type) {
+		case "delta":
+			if (!writing.has(event.id)) writing.set(event.id, undefined);
+			return event;
+		case "text": {
+			const before = writing.get(event.id);
+			writing.delete(event.id);
+			return before === undefined ? event : { ...event, before };
+		}
+		case "status":
+			// No turn runs: a reply cut off by a Stop never gets its text.
+			if (event.status !== "working" && event.status !== "waiting") writing.clear();
+			return event;
+		case "settled":
+			asked.delete(event.id);
+			return event;
+		case "question":
+			asked.add(event.id);
+			break;
+		case "user":
+		case "notice":
+		case "proposal":
+			break;
+		default:
+			return event;
+	}
+	for (const [id, before] of writing) if (before === undefined) writing.set(id, event.id);
+	return event;
+}
+
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false };
+	return { ...base, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, writing: new Map(), asked: new Set() };
 }
 
 /**

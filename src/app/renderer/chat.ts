@@ -34,7 +34,12 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 		case "delta":
 		case "text": {
 			const at = find(state.rows, "agent", event.id);
-			if (at === -1) return append(state, { kind: "agent", id: event.id, text: event.text });
+			if (at === -1) {
+				const row: ChatRow = { kind: "agent", id: event.id, text: event.text };
+				// L3: replayed from the log, a reply goes before the row that appeared while it was being written.
+				const before = event.type === "text" && event.before !== undefined ? state.rows.findLastIndex((r) => r.id === event.before && r.kind !== "agent") : -1;
+				return before === -1 ? append(state, row) : capped([...state.rows.slice(0, before), row, ...state.rows.slice(before)], state.hidden);
+			}
 			const row = state.rows[at] as Extract<ChatRow, { kind: "agent" }>;
 			return replace(state, at, { ...row, text: event.type === "delta" ? row.text + event.text : event.text });
 		}
@@ -55,6 +60,13 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 			const at = find(state.rows, "question", event.id);
 			const next: ChatRow = { kind: "question", id: event.id, questions: event.questions };
 			return at === -1 ? append(state, next) : replace(state, at, next);
+		}
+		case "settled": {
+			// L19: how this question ended, by its own id. An answer already shown stays.
+			const at = find(state.rows, "question", event.id);
+			const row = state.rows[at] as Extract<ChatRow, { kind: "question" }> | undefined;
+			if (!row || row.answers !== undefined) return state;
+			return replace(state, at, { kind: "question", id: row.id, questions: row.questions, ...(event.how === "answered" ? { answers: event.answers } : event.how === "stopped" ? { withdrawn: true as const } : { ended: event.how }) });
 		}
 		case "notice": {
 			// A Stop withdraws the turn's unanswered questions: their cards take no answer (row 77).
@@ -82,7 +94,8 @@ export function chatFrom(events: readonly ChatEvent[], start: ChatState = EMPTY_
 export function withHistory(past: ChatState, now: ChatState): ChatState {
 	const ids = new Set(now.rows.map((r) => `${r.kind}:${r.id}`));
 	// Cards from history are records (M8c): what they proposed was for a session that has ended.
-	const earlier = settleProposals(past).rows.filter((r) => !ids.has(`${r.kind}:${r.id}`));
+	// L19: so are their questions: the session that asked is gone, and only a logged end says how one went.
+	const earlier = closeQuestions(settleProposals(past)).rows.filter((r) => !ids.has(`${r.kind}:${r.id}`));
 	const rows = [...earlier, ...now.rows];
 	const over = Math.max(0, rows.length - MAX_ROWS);
 	return { rows: rows.slice(over), hidden: past.hidden + now.hidden + over };
@@ -99,11 +112,18 @@ export function settleProposals(state: ChatState): ChatState {
 	return { rows: state.rows.map((r) => (open(r) ? { ...r, settled: true as const } : r)), hidden: state.hidden };
 }
 
+const isOpenQuestion = (r: ChatRow): r is Extract<ChatRow, { kind: "question" }> => r.kind === "question" && r.answers === undefined && !r.withdrawn && !r.ended;
+
+/** L19: a saved transcript's questions with no end on record take no answer, and don't claim how they ended. The same state when there's none. */
+export function closeQuestions(state: ChatState): ChatState {
+	if (!state.rows.some(isOpenQuestion)) return state;
+	return { rows: state.rows.map((r) => (isOpenQuestion(r) ? { ...r, ended: "unknown" as const } : r)), hidden: state.hidden };
+}
+
 /** Every unanswered question row marked withdrawn. The same state when there's none. */
 function withdrawQuestions(state: ChatState): ChatState {
-	const open = (r: ChatRow) => r.kind === "question" && r.answers === undefined && !r.withdrawn;
-	if (!state.rows.some(open)) return state;
-	return { rows: state.rows.map((r) => (open(r) ? { ...(r as Extract<ChatRow, { kind: "question" }>), withdrawn: true as const } : r)), hidden: state.hidden };
+	if (!state.rows.some(isOpenQuestion)) return state;
+	return { rows: state.rows.map((r) => (isOpenQuestion(r) ? { ...r, withdrawn: true as const } : r)), hidden: state.hidden };
 }
 
 /** Marks a question row answered, so its card shows the answers and takes no more. */
@@ -120,9 +140,12 @@ function find(rows: readonly ChatRow[], kind: ChatRow["kind"], id: string): numb
 }
 
 function append(state: ChatState, row: ChatRow): ChatState {
-	const rows = [...state.rows, row];
+	return capped([...state.rows, row], state.hidden);
+}
+
+function capped(rows: ChatRow[], hidden: number): ChatState {
 	const over = rows.length - MAX_ROWS;
-	return over > 0 ? { rows: rows.slice(over), hidden: state.hidden + over } : { rows, hidden: state.hidden };
+	return over > 0 ? { rows: rows.slice(over), hidden: hidden + over } : { rows, hidden };
 }
 
 function replace(state: ChatState, at: number, row: ChatRow): ChatState {

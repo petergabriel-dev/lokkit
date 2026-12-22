@@ -744,3 +744,48 @@ test("M11c review: the time limit ends what the command started, and Stop still 
 	await idle(2);
 	await session.close();
 });
+
+test("L19: Codex reports each question's end by its id; a message is the reply only to a question open when it was sent, and Lokkit's own never is", async () => {
+	const { events, session, idle, until } = run();
+	const overs = () => events.filter((e) => e.type === "status" && e.turnEnded === true).length;
+	const asked = () => events.filter((e) => e.type === "question").map((e) => (e as { id: string }).id);
+	const ends = () => events.filter((e) => e.type === "settled").map((e) => { const { type: _, id, ...rest } = e as Extract<ChatEvent, { type: "settled" }>; return [asked().indexOf(id), rest]; });
+	await idle(1);
+	session.send("asyncend");
+	await until(() => overs() === 1, "a question its turn left open");
+	session.send("Use the blue one.");
+	await idle(2);
+	assert.deepEqual(ends(), [[0, { how: "chat" }]]);
+
+	// Sent while the question was open, and next to go: the reply. Sent before it was asked: not.
+	session.send("asyncend");
+	await until(() => asked().length === 2, "the second card");
+	session.send("The red one.");
+	await idle(3);
+	assert.deepEqual(ends().at(-1), [1, { how: "chat" }]);
+	session.send("asyncend");
+	session.send("Something unrelated.");
+	await idle(4);
+	assert.deepEqual(ends().at(-1), [2, { how: "withdrawn" }]);
+
+	session.send("asyncend");
+	await until(() => overs() === 2, "the fourth question");
+	session.send("The plan changed.", undefined, { attachments: [], images: [], note: "", fixed: true });
+	await idle(5);
+	assert.deepEqual(ends().at(-1), [3, { how: "withdrawn" }], "Lokkit's own message");
+
+	session.send("asyncend");
+	await until(() => overs() === 3, "the fifth question");
+	await session.stop();
+	assert.deepEqual(ends().at(-1), [4, { how: "stopped" }]);
+	session.send("asyncask");
+	await until(() => asked().length === 6, "the sixth question");
+	assert.equal(session.answer(asked()[5]!, { "Which colour?": "Blue" }), true);
+	assert.deepEqual(ends().at(-1), [5, { how: "answered", answers: { "Which colour?": "Blue" } }]);
+	await until(() => events.some((e) => e.type === "text" && e.text.includes("Answer: Blue")), "the answer's turn");
+	session.send("ask");
+	await until(() => asked().length === 7, "a blocking question");
+	await session.close();
+	assert.deepEqual(ends().at(-1), [6, { how: "withdrawn" }], "the session ended");
+	assert.equal(ends().length, 7, "each once");
+});

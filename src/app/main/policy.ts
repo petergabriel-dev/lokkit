@@ -1438,16 +1438,29 @@ export interface ChatQuestion {
 	options: ChatOption[];
 }
 
+/**
+ * How a question ended: `answered` on its card; `chat`, the agent got a message the user sent while it was open in
+ * place of an answer; `stopped` by the user's Stop; `withdrawn`, the agent moved on or its session ended.
+ */
+export type QuestionEnd = "answered" | "chat" | "stopped" | "withdrawn";
+export const QUESTION_ENDS: readonly QuestionEnd[] = ["answered", "chat", "stopped", "withdrawn"];
+
 export type ChatEvent =
 	/** The user's message, as sent. M11a: with what they attached, as the server read it; the text may then be empty. */
 	| { type: "user"; id: string; text: string; attachments?: Attachment[] }
 	/** Agent text appended to the agent row `id`, which it opens if new. */
 	| { type: "delta"; id: string; text: string }
-	/** The whole text of the agent row `id`, replacing what the deltas built. */
-	| { type: "text"; id: string; text: string }
+	/**
+	 * The whole text of the agent row `id`, replacing what the deltas built. `before` (L3), stamped by Sessions:
+	 * the row that appeared while this text was being written, so a replay puts the text before it, as it showed live.
+	 */
+	| { type: "text"; id: string; text: string; before?: string }
 	/** A tool call, opened or updated by id. */
 	| { type: "tool"; id: string; name: string; summary: string; state: ToolState; detail?: string; diff?: string }
 	| { type: "question"; id: string; questions: ChatQuestion[] }
+	/** How the question `id` ended (L19), from the driver that held it: never inferred from a later message. */
+	| { type: "settled"; id: string; how: "answered"; answers: Record<string, string> }
+	| { type: "settled"; id: string; how: Exclude<QuestionEnd, "answered"> }
 	| { type: "notice"; id: string; level: "info" | "error"; text: string }
 	/** M11c: an agent command Lokkit ran natively, opened or updated by id: its name, state, output (plain text) and why it failed. */
 	| { type: "command"; id: string; name: string; state: CommandState; detail?: string; error?: string }
@@ -1467,8 +1480,11 @@ export type ChatRow =
 	| { kind: "user"; id: string; text: string; attachments?: Attachment[] }
 	| { kind: "agent"; id: string; text: string }
 	| { kind: "tool"; id: string; name: string; summary: string; state: ToolState; detail?: string; diff?: string }
-	/** `withdrawn`: the user stopped the turn before answering (row 77); the card takes no answer. */
-	| { kind: "question"; id: string; questions: ChatQuestion[]; answers?: Record<string, string>; withdrawn?: true }
+	/**
+	 * `withdrawn`: the user stopped the turn before answering (row 77). `ended` (L19): answered by a message, withdrawn
+	 * by the agent, or, in a saved transcript, not on record. With any of them the card takes no answer.
+	 */
+	| { kind: "question"; id: string; questions: ChatQuestion[]; answers?: Record<string, string>; withdrawn?: true; ended?: "chat" | "withdrawn" | "unknown" }
 	| { kind: "notice"; id: string; level: "info" | "error"; text: string }
 	/** M11c: an agent command Lokkit ran: Lokkit's row, never the user's message. */
 	| { kind: "command"; id: string; name: string; state: CommandState; detail?: string; error?: string }
@@ -1528,6 +1544,14 @@ function chatAttachments(value: unknown): Attachment[] | null {
 	return list;
 }
 
+/** A settled question's answers, keyed by question text: at most 4, each capped. Null for anything else. */
+function chatAnswers(value: unknown): Record<string, string> | null {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+	const entries = Object.entries(value);
+	if (entries.length > CHAT_LIMITS.questions || !entries.every(([, answer]) => str(answer))) return null;
+	return Object.fromEntries(entries.map(([question, answer]) => [chatText(question, CHAT_LIMITS.field), chatText(answer as string, CHAT_LIMITS.detail, TRUNCATED)]));
+}
+
 /**
  * A driver's event, checked, capped and cleaned, or null for anything malformed (Section 1 of the M7
  * plan). Agent text stays text: the renderer shows it only through React's escaping (invariant 10).
@@ -1544,8 +1568,10 @@ export function chatEvent(value: unknown): ChatEvent | null {
 			return { type: "user", id, text: chatText(e.text, CHAT_LIMITS.text, TRUNCATED), ...(attachments ? { attachments } : {}) };
 		}
 		case "delta":
+			return id && str(e.text) ? { type: "delta", id, text: chatText(e.text, CHAT_LIMITS.text, TRUNCATED) } : null;
 		case "text":
-			return id && str(e.text) ? { type: e.type, id, text: chatText(e.text, CHAT_LIMITS.text, TRUNCATED) } : null;
+			// L3: a malformed place is dropped and the text kept, at the end.
+			return id && str(e.text) ? { type: "text", id, text: chatText(e.text, CHAT_LIMITS.text, TRUNCATED), ...(str(e.before) && CHAT_ID.test(e.before) ? { before: e.before } : {}) } : null;
 		case "tool": {
 			if (!id || !str(e.name) || !str(e.summary) || !["running", "ok", "failed"].includes(e.state as string)) return null;
 			if ((e.detail !== undefined && !str(e.detail)) || (e.diff !== undefined && !str(e.diff))) return null;
@@ -1558,6 +1584,12 @@ export function chatEvent(value: unknown): ChatEvent | null {
 		case "question": {
 			const questions = chatQuestions(e.questions);
 			return id && questions ? { type: "question", id, questions } : null;
+		}
+		case "settled": {
+			if (!id || !QUESTION_ENDS.includes(e.how as QuestionEnd)) return null;
+			if (e.how !== "answered") return { type: "settled", id, how: e.how as Exclude<QuestionEnd, "answered"> };
+			const answers = chatAnswers(e.answers);
+			return answers ? { type: "settled", id, how: "answered", answers } : null;
 		}
 		case "command": {
 			if (!id || !str(e.name) || !/^[a-z][a-z0-9-]{0,31}$/.test(e.name) || !COMMAND_STATES.includes(e.state as CommandState)) return null;
@@ -1592,7 +1624,7 @@ export function chatEvent(value: unknown): ChatEvent | null {
 }
 
 /** The kinds of chat event a conversation's log keeps: deltas, status and conversation ids are never logged. */
-export const LOGGED_EVENTS = ["user", "text", "tool", "question", "notice", "proposal", "command"] as const satisfies readonly ChatEvent["type"][];
+export const LOGGED_EVENTS = ["user", "text", "tool", "question", "settled", "notice", "proposal", "command"] as const satisfies readonly ChatEvent["type"][];
 /** An event a conversation's log keeps. */
 export type LoggedEvent = Extract<ChatEvent, { type: (typeof LOGGED_EVENTS)[number] }>;
 export const isLogged = (event: ChatEvent): event is LoggedEvent => (LOGGED_EVENTS as readonly string[]).includes(event.type);

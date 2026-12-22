@@ -1813,3 +1813,18 @@ test("M11c T7: File → Snippets… and Save as Snippet… (⌥⌘S) follow Atta
 	const commands: MenuCommand[] = [{ type: "snippets" }, { type: "save-snippet" }];
 	assert.deepEqual(commands.map((c) => c.type), ["snippets", "save-snippet"]);
 });
+
+test("L3, L19: chatEvent keeps a text's place and a question's end, exact and capped, and refuses a malformed end", () => {
+	assert.deepEqual(chatEvent({ type: "text", id: "a", text: "x", before: "u1" }), { type: "text", id: "a", text: "x", before: "u1" });
+	for (const before of ["a b", 5, "", null]) assert.deepEqual(chatEvent({ type: "text", id: "a", text: "x", before }), { type: "text", id: "a", text: "x" }, "the text is never lost");
+	assert.deepEqual(chatEvent({ type: "delta", id: "a", text: "x", before: "u1" }), { type: "delta", id: "a", text: "x" });
+	for (const how of ["chat", "stopped", "withdrawn"]) assert.deepEqual(chatEvent({ type: "settled", id: "q", how, answers: { a: "b" }, extra: 1 }), { type: "settled", id: "q", how });
+	assert.deepEqual(chatEvent({ type: "settled", id: "q", how: "answered", answers: { "Which?": "A\u0007" } }), { type: "settled", id: "q", how: "answered", answers: { "Which?": "A" } });
+	const long = chatEvent({ type: "settled", id: "q", how: "answered", answers: { q: "x".repeat(CHAT_LIMITS.text) } });
+	assert.ok(long?.type === "settled" && long.how === "answered" && Buffer.byteLength(long.answers.q!) <= CHAT_LIMITS.detail);
+	for (const bad of [
+		{ type: "settled", id: "q" }, { type: "settled", id: "q", how: "guessed" }, { type: "settled", id: "a b", how: "chat" }, { type: "settled", id: "q", how: "answered" },
+		{ type: "settled", id: "q", how: "answered", answers: ["A"] }, { type: "settled", id: "q", how: "answered", answers: { a: 1 } },
+		{ type: "settled", id: "q", how: "answered", answers: { a: "", b: "", c: "", d: "", e: "" } },
+	]) assert.equal(chatEvent(bad), null, JSON.stringify(bad));
+});

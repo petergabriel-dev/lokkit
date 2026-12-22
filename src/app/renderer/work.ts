@@ -102,10 +102,10 @@ function sinceLastUser(rows: readonly ChatRow[]): ChatRow[] {
 	return out.reverse();
 }
 
-/** Question rows with no answers after the last user row, only while the session is waiting. */
+/** Question rows that haven't ended, after the last user row, only while the session is waiting. */
 export function pendingQuestions(chat: ChatState | undefined, status: SessionView["status"]): QuestionRow[] {
 	if (status !== "waiting" || !chat) return [];
-	return sinceLastUser(chat.rows).filter((r): r is QuestionRow => r.kind === "question" && r.answers === undefined);
+	return sinceLastUser(chat.rows).filter((r): r is QuestionRow => r.kind === "question" && r.answers === undefined && !r.withdrawn && !r.ended);
 }
 
 /** The last agent row after the last user row: its first 3 lines, at most 240 characters, "…" when cut. */

@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { sentText, userEvent } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import { checkArgs, codexCommands, COMMAND_REFUSALS, COMMAND_TIMEOUT_MS, commandSpec, type RunningCommand } from "./commands.ts";
-import { CHAT_LIMITS, chatEvent, codexLaunch, type AgentInput, type ChatEvent, type ModelOption } from "./policy.ts";
+import { CHAT_LIMITS, chatEvent, codexLaunch, type AgentInput, type ChatEvent, type ModelOption, type QuestionEnd } from "./policy.ts";
 
 export interface CodexDeps {
 	/** Every event, already checked by chatEvent. */
@@ -58,7 +58,8 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 	const streamed = new Set<string>();
 	/** Lokkit interrupted the turn to deliver an answer (row 71): its end isn't a Stop. */
 	let relaying = false;
-	const held: { text: string; instructions?: string }[] = [];
+	/** Messages waiting for the turn's end. `replies` (L19): the questions open when the user sent it, which it ends if it goes next. */
+	const held: { text: string; instructions?: string; replies?: readonly string[] }[] = [];
 	let threadId: string | undefined;
 	/** The thread's model and effort, which a collaboration mode must name (MF-M7-2). */
 	let model = "";
@@ -111,19 +112,24 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 			write({ id, method, params });
 		});
 	const notice = (level: "info" | "error", text: string) => emit({ type: "notice", id: `${prefix}-notice-${++counter}`, level, text });
-	/** Withdraws the pending questions: a requestUserInput gets no answers; an async one has no request to answer, and with `keepAsync` stays. */
-	const withdraw = (keepAsync = false) => {
+	const settled = (id: string, how: QuestionEnd, answers?: Record<string, string>) => emit({ type: "settled", id, how, ...(answers ? { answers } : {}) });
+	/**
+	 * Ends the pending questions with no answer: a requestUserInput gets none; an async one has no request to answer,
+	 * and with `keepAsync` stays. `replies` are those a user's message, going to Codex now, stands in for (L19).
+	 */
+	const withdraw = (how: "stopped" | "withdrawn", { keepAsync = false, replies = [] }: { keepAsync?: boolean; replies?: readonly string[] } = {}) => {
 		for (const [id, q] of questions) {
 			if (q.async && keepAsync) continue;
 			if (!q.async) write({ id: q.rpc, result: { answers: {} } });
 			questions.delete(id);
+			settled(id, replies.includes(id) ? "chat" : how);
 		}
 	};
 
 	/** Ends the running turn, for Stop and for a command past its limit: the interrupt, then what the turn started that outlives it (traps.md). */
 	const stopTurn = async () => {
 		stopping = true;
-		withdraw();
+		withdraw("stopped");
 		if (turnId) await request("turn/interrupt", { threadId, turnId }).catch(() => {});
 		const pid = child.pid;
 		const before = await baseline;
@@ -230,7 +236,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 					else if (turn.status === "interrupted") commandRow(run, "stopped");
 					else if (turn.status === "failed") commandRow(run, "failed", str(obj(turn.error).message) || `/${run.name} failed.`);
 					else commandRow(run, "done");
-					withdraw();
+					withdraw("withdrawn");
 					endTurn();
 					return;
 				}
@@ -240,7 +246,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 				// L20: Codex can ask and then finish its turn: an async question stays the user's to answer, and the
 				// answer starts the next turn. It's withdrawn when the turn was stopped or failed, or when a message
 				// the user sent since goes next. A requestUserInput belongs to its turn, so it always is.
-				withdraw(turn.status === "completed" && held.length === 0);
+				withdraw("withdrawn", { keepAsync: turn.status === "completed" && held.length === 0, replies: held[0]?.replies });
 				endTurn();
 				return;
 			}
@@ -340,6 +346,8 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 			commandRow(command, "failed", COMMAND_REFUSALS.ended_during);
 			command = undefined;
 		}
+		for (const id of questions.keys()) settled(id, "withdrawn");
+		questions.clear();
 		for (const call of calls.values()) call.reject(new Error("Codex stopped"));
 		calls.clear();
 		emit(error === undefined ? { type: "status", status: "ended" } : { type: "status", status: "error", error });
@@ -455,17 +463,18 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 			// M11a: Codex gets the attachments as the note's paths; its input stays one text item, no image.
 			const sent = sentText(handoff, text, extras);
 			handoff = undefined;
-			if (!ready || turnActive) held.push({ text: sent, instructions });
+			const replies = extras?.fixed ? [] : [...questions.keys()];
+			if (!ready || turnActive) held.push({ text: sent, instructions, replies });
 			else {
-				// The user wrote instead of answering a question its turn left open (L20).
-				withdraw();
+				// The user wrote instead of answering a question its turn left open (L20): Codex gets the message in the answer's place.
+				withdraw("withdrawn", { replies });
 				startTurn(sent, instructions);
 			}
 		},
 		async stop() {
 			// L20: no turn runs; Stop withdraws the question one left open.
 			if (!turnActive && !ended && questions.size > 0) {
-				withdraw();
+				withdraw("stopped");
 				notice("info", STOPPED_TEXT);
 				status("idle");
 				return;
@@ -482,6 +491,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 				const lines = q.items.filter((item) => answers[item.question] !== undefined).map((item) => `${item.question}\nAnswer: ${answers[item.question]}`);
 				if (lines.length === 0) return false;
 				questions.delete(id);
+				settled(id, "answered", answers);
 				const text = [ANSWERED_TEXT, ...lines].join("\n\n");
 				// L20: the turn that asked is over: the answer starts the next one.
 				if (!turnActive) {
@@ -498,6 +508,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 				return true;
 			}
 			questions.delete(id);
+			settled(id, "answered", answers);
 			const result = Object.fromEntries(q.items.filter((item) => answers[item.question] !== undefined).map((item) => [item.id, { answers: [answers[item.question]] }]));
 			write({ id: q.rpc, result: { answers: result } });
 			if (questions.size === 0) status("working");

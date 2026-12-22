@@ -30,15 +30,22 @@ export interface ConversationRow {
  */
 export function conversationRows(events: readonly LoggedEvent[]): ConversationRow[] {
 	const rows: ConversationRow[] = [];
-	const at = new Map<string, number>();
-	const put = (key: string, row: Omit<ConversationRow, "n">) => {
-		const index = at.get(key);
-		if (index === undefined) {
-			at.set(key, rows.length);
-			rows.push({ n: rows.length + 1, ...row });
-		} else {
-			rows[index] = { n: index + 1, ...row };
+	const at = new Map<string, ConversationRow>();
+	const put = (key: string, row: Omit<ConversationRow, "n">, before?: string) => {
+		const known = at.get(key);
+		if (known) {
+			// As the transcript: the row keeps its place and takes its latest state, whole.
+			delete known.detail;
+			delete known.diff;
+			Object.assign(known, row);
+			return;
 		}
+		const next: ConversationRow = { n: 0, ...row };
+		at.set(key, next);
+		// L3: a reply that was being written when a row appeared goes before that row.
+		const place = before === undefined ? undefined : PLACED.map((kind) => at.get(`${kind}:${before}`)).find((r) => r !== undefined);
+		if (place) rows.splice(rows.lastIndexOf(place), 0, next);
+		else rows.push(next);
 	};
 	for (const event of events) {
 		switch (event.type) {
@@ -48,7 +55,7 @@ export function conversationRows(events: readonly LoggedEvent[]): ConversationRo
 				put(`user:${event.id}`, { kind: "user", text: [event.text, ...(event.attachments?.length ? [`Attached: ${event.attachments.map((a) => `${a.kind} ${a.path}`).join("; ")}`] : [])].filter(Boolean).join("\n") });
 				break;
 			case "text":
-				put(`agent:${event.id}`, { kind: "agent", text: event.text });
+				put(`agent:${event.id}`, { kind: "agent", text: event.text }, event.before);
 				break;
 			case "tool":
 				put(`tool:${event.id}`, {
@@ -59,6 +66,12 @@ export function conversationRows(events: readonly LoggedEvent[]): ConversationRo
 			case "question":
 				put(`question:${event.id}`, { kind: "question", text: event.questions.map((q) => `${q.question} [${q.options.map((o) => o.label).join(" / ")}]`).join(" ") });
 				break;
+			case "settled": {
+				// L19: how the question ended, as its driver said; a log from before that says nothing.
+				const row = at.get(`question:${event.id}`);
+				if (row) row.text += ` (${event.how === "answered" ? `answered: ${Object.values(event.answers).join("; ")}` : QUESTION_END_WORDS[event.how]})`;
+				break;
+			}
 			case "notice":
 				put(`notice:${event.id}`, { kind: "notice", text: event.text });
 				break;
@@ -72,8 +85,13 @@ export function conversationRows(events: readonly LoggedEvent[]): ConversationRo
 				break;
 		}
 	}
+	rows.forEach((row, i) => (row.n = i + 1));
 	return rows;
 }
+
+/** The kinds of row a reply can be placed before: those `Sessions` names in a text's `before`. */
+const PLACED = ["user", "notice", "question", "proposal"] as const;
+const QUESTION_END_WORDS = { chat: "answered in the user's next message", stopped: "not answered: stopped", withdrawn: "not answered" } as const;
 
 export interface Handoff {
 	/** The preface: the header, the kept rows in log order, and the end line. */

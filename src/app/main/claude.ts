@@ -8,7 +8,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { sentText, userEvent, type SendExtras } from "./attachments.ts";
 import { checkArgs, claudeCommands, claudeCommandText, COMMAND_REFUSALS, COMMAND_TIMEOUT_MS, commandSpec, slashLeading, type CommandResult, type RunningCommand } from "./commands.ts";
-import { chatEvent, claudeOptions, wrapCommand, type AgentInput, type ChatEvent, type ModelOption } from "./policy.ts";
+import { chatEvent, claudeOptions, wrapCommand, type AgentInput, type ChatEvent, type ModelOption, type QuestionEnd } from "./policy.ts";
 
 /** What Lokkit holds of a running agent, Claude's or Codex's. */
 export interface DriverSession {
@@ -98,7 +98,7 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 	// The handoff (M8b): sent once, before the first message.
 	let handoff = input.handoff;
 	const launch = deps.launch ?? randomBytes(4).toString("hex");
-	const pending = new Map<string, { input: Record<string, unknown>; resolve: (result: PermissionResult) => void }>();
+	const pending = new Map<string, { input: Record<string, unknown>; resolve: (result: PermissionResult, how: QuestionEnd, answers?: Record<string, string>) => void }>();
 	const status = (value: "idle" | "working" | "waiting") => !ended && emit({ type: "status", status: value });
 
 	const canUseTool = async (toolName: string, toolInput: Record<string, unknown>, { signal }: { signal: AbortSignal }): Promise<PermissionResult> => {
@@ -110,12 +110,14 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 		const before = pending.size;
 		emit({ type: "question", id, questions: toolInput.questions });
 		return new Promise<PermissionResult>((resolve) => {
-			const settle = (result: PermissionResult) => {
+			const settle = (result: PermissionResult, how: QuestionEnd, answers?: Record<string, string>) => {
 				pending.delete(id);
 				signal.removeEventListener("abort", onAbort);
+				// L19: how this very question ended, once, for the card and the log.
+				emit({ type: "settled", id, how, ...(answers ? { answers } : {}) });
 				resolve(result);
 			};
-			const onAbort = () => settle({ behavior: "deny", message: "The user stopped the turn." });
+			const onAbort = () => settle({ behavior: "deny", message: "The user stopped the turn." }, stopping ? "stopped" : "withdrawn");
 			signal.addEventListener("abort", onAbort, { once: true });
 			pending.set(id, { input: toolInput, resolve: settle });
 			if (before === 0) status("waiting");
@@ -218,7 +220,7 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 		} catch (error) {
 			failure = error instanceof Error ? error.message : String(error);
 		} finally {
-			for (const { resolve } of pending.values()) resolve({ behavior: "deny", message: "The session ended." });
+			for (const { resolve } of pending.values()) resolve({ behavior: "deny", message: "The session ended." }, "withdrawn");
 			if (command) {
 				clearTimeout(command.timer);
 				commandRow(command, "failed", COMMAND_REFUSALS.ended_during);
@@ -279,13 +281,13 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 		async stop() {
 			if (!working || ended) return;
 			stopping = true;
-			for (const { resolve } of pending.values()) resolve({ behavior: "deny", message: "The user stopped the turn." });
+			for (const { resolve } of pending.values()) resolve({ behavior: "deny", message: "The user stopped the turn." }, "stopped");
 			await q.interrupt().catch(() => {});
 		},
 		answer(id, answers) {
 			const question = pending.get(id);
 			if (!question) return false;
-			question.resolve({ behavior: "allow", updatedInput: { ...question.input, answers } });
+			question.resolve({ behavior: "allow", updatedInput: { ...question.input, answers } }, "answered", answers);
 			if (pending.size === 0) status("working");
 			return true;
 		},

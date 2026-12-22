@@ -1018,3 +1018,33 @@ test("M11c T6: the CommandPrompt: its title and description, each field labelled
 	assert.match(transcript, /chat-tool-failed"><span class="chat-tool-name">\/review<\/span><span class="chat-tool-state">· failed<\/span><span class="chat-command-error">· Codex refused \/review: busy\.<\/span>/);
 	assert.doesNotMatch(transcript, /<b>/, "output is never HTML");
 });
+
+// ── §28: order on replay (L3) and how a question ended (L19) ──
+
+test("L3: a replayed reply goes before the row it names; an unknown row, a row already there and a log from before keep the order given", () => {
+	const user = (id: string): ChatEvent => ({ type: "user", id, text: id });
+	const ids = (events: ChatEvent[]) => chatFrom(events).rows.map((r) => r.id);
+	assert.deepEqual(ids([user("u1"), user("u2"), { type: "text", id: "a1", text: "x", before: "u2" }]), ["u1", "a1", "u2"]);
+	assert.deepEqual(ids([user("u1"), { type: "delta", id: "a1", text: "x" }, user("u2"), { type: "text", id: "a1", text: "xy", before: "u2" }]), ["u1", "a1", "u2"], "live: the row is there");
+	assert.deepEqual(ids([user("u1"), { type: "text", id: "a1", text: "x", before: "gone" }]), ["u1", "a1"]);
+	assert.deepEqual(ids([user("u1"), user("u2"), { type: "text", id: "a1", text: "x" }]), ["u1", "u2", "a1"], "a log from before");
+	let full = EMPTY_CHAT;
+	for (let i = 0; i < MAX_ROWS; i++) full = applyChatEvent(full, user(`u${i}`));
+	const over = applyChatEvent(full, { type: "text", id: "a1", text: "x", before: `u${MAX_ROWS - 1}` });
+	assert.deepEqual([over.rows.length, over.hidden, over.rows.at(-2)!.id], [MAX_ROWS, 1, "a1"]);
+});
+
+test("L19: only a question's own end closes its card, an answer shown stays, and a saved transcript's open ones take none and claim nothing", () => {
+	const ask = (id: string): ChatEvent => ({ type: "question", id, questions: [COLOUR] });
+	const state = (chat: ReturnType<typeof chatFrom>) => chat.rows.filter((r) => r.kind === "question").map((r) => (r.answers ? "answered" : r.withdrawn ? "stopped" : r.ended ?? "open"));
+	const asked = chatFrom([ask("q1"), ask("q2"), ask("q3"), ask("q4"), { type: "user", id: "u", text: "Unrelated" }]);
+	assert.deepEqual(state(asked), ["open", "open", "open", "open"]);
+	const ended = chatFrom([
+		{ type: "settled", id: "q1", how: "answered", answers: { "Which colour?": "Blue" } }, { type: "settled", id: "q2", how: "chat" }, { type: "settled", id: "q3", how: "stopped" },
+		{ type: "settled", id: "q1", how: "withdrawn" }, { type: "settled", id: "gone", how: "chat" },
+	], asked);
+	assert.deepEqual(state(ended), ["answered", "chat", "stopped", "open"]);
+	assert.deepEqual(state(applyChatEvent(ended, { type: "notice", id: "n", level: "info", text: STOPPED_NOTICE })), ["answered", "chat", "stopped", "stopped"], "a Stop ends only what was open");
+	assert.deepEqual(state(withHistory(ended, EMPTY_CHAT)), ["answered", "chat", "stopped", "unknown"]);
+	assert.deepEqual(state(withHistory(chatFrom([ask("q9")]), chatFrom([ask("q9")]))), ["open"], "one this session asked stays open");
+});

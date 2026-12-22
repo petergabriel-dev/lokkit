@@ -135,3 +135,13 @@ test("M11a T4: a user row that has attachments keeps them in the record, as an A
 	const { text } = buildHandoff([{ type: "user", id: "u1", text: "Look", attachments: [{ kind: "image", path: "/a/shot.png" }] }], { from: "Claude Code" });
 	assert.match(text, /Attached: image \/a\/shot\.png/);
 });
+
+test("L19: a question's row says how it ended, once, and nothing when the log doesn't", () => {
+	const ask = (id: string): LoggedEvent => ({ type: "question", id, questions: [{ header: "", question: `${id}?`, options: [{ label: "A", description: "" }], multiSelect: false }] });
+	const rows = conversationRows([
+		ask("q1"), ask("q2"), ask("q3"), ask("q4"), ask("q5"),
+		{ type: "settled", id: "q1", how: "answered", answers: { "q1?": "A" } }, { type: "settled", id: "q2", how: "chat" }, { type: "settled", id: "q3", how: "stopped" },
+		{ type: "settled", id: "q4", how: "withdrawn" }, { type: "settled", id: "gone", how: "chat" },
+	]);
+	assert.deepEqual(rows.map((r) => r.text), ["q1? [A] (answered: A)", "q2? [A] (answered in the user's next message)", "q3? [A] (not answered: stopped)", "q4? [A] (not answered)", "q5? [A]"]);
+});
