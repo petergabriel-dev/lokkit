@@ -286,13 +286,21 @@ export function App() {
 	const mentionsFor = (id?: string): ComposerMentions => ({ search: (query) => window.lokkit.searchFiles(query, id) });
 	const dropFor = (key: string) => dropZone((items) => void attachFiles(key, items), (over) => setDragging((now) => (over ? key : now === key ? null : now)));
 
+	/** The session of the worker the WorkerModal shows, if it has one in this window. */
+	function openWorkerSession(): SessionView | undefined {
+		const { modal, sessions: all, state: now } = current.current;
+		if (!modal) return undefined;
+		const { worker } = modal;
+		const thread = worker.kind === "planner" ? worker.thread : now.builds.find((b) => b.id === worker.build)?.thread;
+		return all.find((s) => s.id === thread);
+	}
+
 	/** M11a: the Composer File → Attach Files… is for: the WorkerModal's running worker, else the centre's conversation, else the bare composer. */
 	function attachTarget(): string | undefined {
-		const { modal, sessions: all, activeKey: key, state: now, project: open } = current.current;
+		const { modal, sessions: all, activeKey: key, project: open } = current.current;
 		if (!open) return undefined;
 		if (modal) {
-			const thread = modal.worker.kind === "planner" ? modal.worker.thread : now.builds.find((b) => b.id === (modal.worker as { build: string }).build)?.thread;
-			const session = all.find((s) => s.id === thread);
+			const session = openWorkerSession();
 			return session && isRunning(session.status) ? session.key : undefined;
 		}
 		if (key === undefined) return START_KEY;
@@ -338,13 +346,7 @@ export function App() {
 	};
 	/** M11c: the Composer File → Save as Snippet… reads: the WorkerModal's worker, else the centre's conversation, else the bare composer. */
 	function snippetTarget(): string {
-		const { modal, sessions: all, activeKey: key, state: now } = current.current;
-		if (modal) {
-			const thread = modal.worker.kind === "planner" ? modal.worker.thread : now.builds.find((b) => b.id === (modal.worker as { build: string }).build)?.thread;
-			const session = all.find((s) => s.id === thread);
-			if (session) return session.key;
-		}
-		return key ?? START_KEY;
+		return openWorkerSession()?.key ?? current.current.activeKey ?? START_KEY;
 	}
 
 	/** M11c: the user's snippets, the same in every Composer: names listed, a pick's text read fresh. */
@@ -967,7 +969,8 @@ export function App() {
 	}
 
 	function onCommand(command: MenuCommand) {
-		const active = current.current.activeKey;
+		// L28: the Session menu acts on what the user sees: the open worker, never the conversation hidden behind it.
+		const active = current.current.modal ? openWorkerSession()?.key : current.current.activeKey;
 		switch (command.type) {
 			case "open-project": return void openProject();
 			case "new-conversation": return newConversation();
@@ -976,7 +979,13 @@ export function App() {
 				const session = current.current.sessions.find((s) => s.key === active);
 				return void (session?.id && isRunning(session.status) && window.lokkit.stop(session.id));
 			}
-			case "close-session": return void (active && closeSession(active));
+			// L28: ⌘W closes the WorkerModal and ends nothing; behind any other open dialog it does nothing.
+			case "close-session":
+				if (document.querySelector("dialog[open]:not(.worker-modal)")) return;
+				return current.current.modal ? setModal(undefined) : void (active && closeSession(active));
+			// L16: the focused field's own undo.
+			case "undo":
+			case "redo": return editStep(command.type);
 			case "next-session": return cycle(1);
 			case "previous-session": return cycle(-1);
 			case "toggle-threads": return setThreadsOpen((open) => !open);

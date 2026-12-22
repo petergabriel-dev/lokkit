@@ -722,6 +722,17 @@ test("M10b T11: a worker never takes the centre: rows open the WorkerModal on th
 	assert.ok(app.includes("onTab={openWorkerTab} onClose={() => setModal(undefined)}>"));
 });
 
+test("L28: with the WorkerModal open the Session menu acts on its worker, and ⌘W closes the modal; nothing ends behind a dialog", () => {
+	const handler = app.slice(app.indexOf("function onCommand(command: MenuCommand) {"), app.indexOf("function onReturned("));
+	assert.ok(handler.includes("const active = current.current.modal ? openWorkerSession()?.key : current.current.activeKey;"));
+	const close = handler.slice(handler.indexOf('case "close-session":'), handler.indexOf('case "undo":'));
+	assert.ok(close.indexOf('if (document.querySelector("dialog[open]:not(.worker-modal)")) return;') < close.indexOf("return current.current.modal ? setModal(undefined) : void (active && closeSession(active));"));
+	assert.ok(read("./WorkerModal.tsx").includes('className="dialog worker-modal"'), "the class it's told apart by");
+	assert.equal((handler.match(/activeKey/g) ?? []).length, 1, "no other command reads the selection itself");
+	// L16: Edit → Undo and Redo go to the field with focus.
+	assert.ok(handler.includes('case "redo": return editStep(command.type);'));
+});
+
 test("M10b T11: F6 and ⇧F6 do nothing while the WorkerModal is open", () => {
 	assert.ok(app.includes('case "focus-threads": return current.current.modal ? undefined : showThreads();'));
 	assert.ok(app.includes('case "focus-plans": return current.current.modal ? undefined : showPlans();'));
