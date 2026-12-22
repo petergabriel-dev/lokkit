@@ -1785,6 +1785,13 @@ body {
 	border-left: 2px solid var(--control-stroke);
 }
 
+/* L35: under a message that waits behind the agent's open question. */
+.chat-waits {
+	margin: var(--space-1) 0 0;
+	font: var(--type-caption);
+	font-weight: 400;
+}
+
 .chat-row ~ .chat-user {
 	box-shadow: 0 -1px 0 var(--glass-stroke);
 }

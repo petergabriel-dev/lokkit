@@ -6,7 +6,7 @@ import { render } from "./render.ts";
 import type { ChatEvent } from "../main/policy.ts";
 import { textDraft } from "./draft.ts";
 import { atGroups, slashGroups, type ComposerAction } from "./attach.ts";
-import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, MAX_ROWS, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
+import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, MAX_ROWS, savedChat, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
 
 const { AgentText, AttachmentPills, Composer, MentionList, SentMessage, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, questionAnswers, Transcript } = await import("./Chat.tsx");
 const noop = () => {};
@@ -239,6 +239,22 @@ test("L19: a question that ended without its options says how, by its own id, wi
 	assert.doesNotMatch(saved, />Submit</);
 	// Every saved view goes through it.
 	for (const file of ["./App.tsx", "./SessionPanel.tsx", "./WorkerModal.tsx"]) assert.match(readFileSync(new URL(file, import.meta.url), "utf8"), /savedChat\(/, file);
+});
+
+test("L35: a message sent while a question is open says it waits, until that question ends; one sent before it, a saved one and an ended session's don't", () => {
+	const LINE = "This message waits for your answer to the question above.";
+	const count = (events: ChatEvent[], status: "waiting" | "working" | "ended" = "waiting", saved = false) =>
+		render(Transcript, { rows: (saved ? savedChat(events) : chatFrom(events)).rows, mode: "home", status, onAnswer: noop }).split(LINE).length - 1;
+	const user = (id: string): ChatEvent => ({ type: "user", id, text: id });
+	const open: ChatEvent[] = [user("before"), { type: "question", id: "q", questions: [COLOUR] }];
+	assert.equal(count(open), 0);
+	const sent: ChatEvent[] = [...open, user("one"), { type: "user", id: "two", text: "", attachments: [{ kind: "file", path: "/a/b.txt" }] }];
+	assert.equal(count(sent), 2, "each, one with an attachment too");
+	assert.match(render(Transcript, { rows: chatFrom([...open, user("one")]).rows, mode: "home", status: "waiting", onAnswer: noop }), /chat-user">one<p class="chat-muted chat-waits">/, "under the message it's about");
+	for (const how of ["chat", "stopped", "withdrawn"] as const) assert.equal(count([...sent, { type: "settled", id: "q", how }]), 0, how);
+	assert.equal(count([...sent, { type: "settled", id: "q", how: "answered", answers: { "Which colour?": "Blue" } }]), 0);
+	assert.equal(count(sent, "ended"), 0);
+	assert.equal(count(sent, "waiting", true), 0, "saved");
 });
 
 test("row 77: a withdrawn QuestionCard is greyed with Not answered: stopped and no Submit; the tab announces Agent stopped, not Agent replied", () => {

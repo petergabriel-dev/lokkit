@@ -3021,7 +3021,7 @@ Eight are fixed on the branch `m11-live-fixes`, marked **Fixed**: L15, L16, L18,
 - **L20:** a Codex planner asked and ended its turn. The list said "1 needs you", the row showed the card, and Submit started its next turn, which used the answer.
 - **L28:** with a planner's window open, ⌘W closed only that window, ⌘. stopped the planner, and Switch to Codex switched the planner. The conversation behind it stayed as it was.
 
-The others were open when this run ended. All 26 are fixed in code on `live-26-fixes`; §28.2 has the evidence for each, in tests and in the app, what is still unverified, and four new findings. "Older" means the behaviour is from before M10a. A line marked "by code" was read in the source and not seen in the app.
+The others were open when this run ended. All 26 are fixed in code on `live-26-fixes`; §28.2 has the evidence for each, in tests and in the app, what is still unverified, and five new findings (L35 to L39). "Older" means the behaviour is from before M10a. A line marked "by code" was read in the source and not seen in the app.
 
 | ID | From | Finding | Where |
 |---|---|---|---|
@@ -3155,11 +3155,12 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 | LV12 | VoiceOver: a pill's button, a command that fails, Save and Reload in a snippet. | Its kind and name once; each outcome once; the focus is kept. | **Not run.** Unverified. |
 | LV13 | L15, L16, L18, L20, L23, L26, L28 and L31 once more. | As in §28. | **Pass** for all eight. |
 
-**New findings of this run.** None is one of the 34, and none is fixed:
+**New findings of this run.** None is one of the 34. L35 is fixed in code; the others are open:
 
 | ID | From | Finding | Where |
 |---|---|---|---|
-| L35 | older | A message typed while Claude Code's question waits stays behind that question, and nothing says so: Claude waits for the card and the user for a reply. With Codex the wait ends by itself after up to 5 minutes. Holding the message is deliberate; whether to say so, or to take the message as the answer, is your decision. | LV3, `claude.ts` (`send`), `traps.md` |
+| L35 | older | A message typed while Claude Code's question waits stays behind that question, and nothing says so: Claude waits for the card and the user for a reply. With Codex the wait ends by itself after up to 5 minutes. Holding the message is deliberate. **Fixed in code (2026-12-23), by your decision to say so:** "This message waits for your answer to the question above." under the message, until the question ends. `chat.test.ts` and `codex.test.ts` "L35"; `following.js`; screenshots in light and dark. Unverified in the app. | LV3, `claude.ts` (`send`), `traps.md` |
 | L36 | older, minor | An empty message from Codex is drawn as an empty row, which leaves a gap. | LV3, `codex.ts:586` |
 | L37 | older, minor | After Commit in the merge refusal takes the last offer, its button goes and the focus falls to the page. | LV5, `BuildReview.tsx` |
 | L38 | older, minor | An untitled planner is named by the time of its last activity, so its name changes while it works. | LV2, `labels.ts:201` |
+| L39 | older | A message typed in a planner's Chat tab while its question is open takes that question off the planner's row and out of "needs you", though the planner still waits for the answer. Its Chat tab still shows the card. Found in the code, not seen in the app. | `work.ts` (`pendingQuestions` looks only after the last user row) |

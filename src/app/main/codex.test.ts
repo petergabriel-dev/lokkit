@@ -756,6 +756,7 @@ test("L19: Codex reports each question's end by its id; a message is the reply o
 	session.send("Use the blue one.");
 	await idle(2);
 	assert.deepEqual(ends(), [[0, { how: "chat" }]]);
+	assert.ok(events.findIndex((e) => e.type === "settled") < events.findIndex((e) => e.type === "user" && e.text === "Use the blue one."), "L35: the question ends before the message shows, so it never reads as waiting");
 
 	// Sent while the question was open, and next to go: the reply. Sent before it was asked: not.
 	session.send("asyncend");

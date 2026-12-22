@@ -77,6 +77,19 @@ async page => {
   await wait();
   check("each question's end; an unrelated message ends none", await state(), ["Answered in chat", "Not answered", "open Submit"]);
 
+  // L35: a message sent while a question is open says so under it, in view, and once in the status region, until it ends.
+  await start();
+  await page.evaluate((h) => { for (const e of [{ type: "status", status: "waiting" }, { type: "question", id: "w1", questions: [{ question: "Which?", header: "Pick", multiSelect: false, options: [{ label: "A", description: "" }, { label: "B", description: "" }] }] }]) window.lk.emit(h, e); window.lk.answers.send = () => { window.lk.emit(h, { type: "user", id: "w2", text: "By the way" }); return true; }; }, HEADER);
+  await wait();
+  await field.click(); await page.keyboard.type("By the way"); await page.keyboard.press("Enter"); await wait();
+  const line = "This message waits for your answer to the question above.";
+  const waits = pane.locator(".chat-waits");
+  const said = () => page.locator(".centre main:not([hidden]) [role=status]").evaluateAll((all, line) => all.filter((el) => el.textContent === line).length, line);
+  check("a message behind a question: its line, in view, said once", [await waits.allTextContents(), await gap(), await said()], [[line], 0, 1]);
+  check("the card still takes the answer", await cards.last().getByRole("radio", { name: "A" }).isEnabled(), true);
+  await page.evaluate((h) => window.lk.emit(h, { type: "settled", id: "w1", how: "answered", answers: { "Which?": "A" } }), HEADER); await wait();
+  check("answered: the line goes", await waits.count(), 0);
+
   // "needs you ↓" while scrolled up: the view stays; choosing it shows the row.
   await start();
   await page.evaluate(() => window.lk.opened("123e4567-e89b-42d3-a456-426614174002")); await wait();

@@ -116,6 +116,12 @@ export function settleProposals(state: ChatState): ChatState {
 
 const isOpenQuestion = (r: ChatRow): r is Extract<ChatRow, { kind: "question" }> => r.kind === "question" && r.answers === undefined && !r.withdrawn && !r.ended;
 
+/** L35: the user's messages sent while a question of the agent's is open, by id: they wait behind it, and aren't its answer. */
+export function waitingMessages(rows: readonly ChatRow[]): ReadonlySet<string> {
+	const asked = rows.findIndex(isOpenQuestion);
+	return new Set(asked === -1 ? [] : rows.slice(asked).flatMap((r) => (r.kind === "user" ? [r.id] : [])));
+}
+
 /** L19: a saved transcript's questions with no end on record take no answer, and don't claim how they ended. The same state when there's none. */
 export function closeQuestions(state: ChatState): ChatState {
 	if (!state.rows.some(isOpenQuestion)) return state;

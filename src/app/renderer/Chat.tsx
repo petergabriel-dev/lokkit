@@ -18,7 +18,7 @@ import {
 } from "./draft.ts";
 import { when } from "./labels.ts";
 import { snippetSource } from "./snippetForm.ts";
-import { endsStopped } from "./chat.ts";
+import { endsStopped, waitingMessages } from "./chat.ts";
 import { OfferAgain, OfferSlot, offerAnnouncement, offerState, type OfferProps } from "./Offer.tsx";
 import { ProposalCard } from "./Proposal.tsx";
 import { interleave, newlyNeedingYou, type PlacedWork, type WorkItem } from "./work.ts";
@@ -185,6 +185,13 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 		if (news.length) setOutcome({ key: news.map((r) => r.id).join(), text: news.map((r) => commandEnded(r.name, r.state as "done")).join(" ") });
 	}, [rows]);
 
+	// L35: a message sent while a question is open waits behind it: said under it, and once in the status region.
+	const waits = useMemo(() => waitingMessages(status === "waiting" ? rows : []), [rows, status]);
+	const lastWait = [...waits].at(-1);
+	useEffect(() => {
+		if (lastWait !== undefined) setAnnouncement(MESSAGE_WAITS);
+	}, [lastWait]);
+
 	// M9b: a work row's change, said once in Lokkit's words.
 	const announce = work?.announce;
 	useEffect(() => {
@@ -281,6 +288,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 					<div key={`work:${entry.item.key}`} className="chat-work" data-work={entry.item.key}>{drawn.get(entry.item.key)}</div>
 				) : (
 					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} onAnswer={onAnswer} error={entry.row.kind === "question" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} offers={offers} thumbs={thumbs}
+						{...(waits.has(entry.row.id) ? { waits: true } : {})}
 						{...(entry.row.kind === "proposal" && entry.row.offer && cardRows.get(entry.row.offer) !== entry.row.id ? { repeat: true } : {})} />
 				))}
 				{status === "working" && <p className="chat-row chat-muted">working…</p>}
@@ -296,12 +304,12 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 	);
 }
 
-function Row({ row, onAnswer, error, status, cards, offers, thumbs, repeat }: { repeat?: true; row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps; thumbs?: Thumbs }) {
+function Row({ row, onAnswer, error, status, cards, offers, thumbs, repeat, waits }: { repeat?: true; waits?: true; row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps; thumbs?: Thumbs }) {
 	switch (row.kind) {
 		case "user":
 			return row.attachments?.length
-				? <SentMessage text={row.text} attachments={row.attachments} {...(thumbs ? { thumbs } : {})} />
-				: <div className="chat-row chat-user">{row.text}</div>;
+				? <SentMessage text={row.text} attachments={row.attachments} {...(thumbs ? { thumbs } : {})} {...(waits ? { waits } : {})} />
+				: <div className="chat-row chat-user">{row.text}{waits && <MessageWaits />}</div>;
 		case "agent":
 			return (
 				<div className="chat-row chat-agent">
@@ -341,6 +349,9 @@ function Row({ row, onAnswer, error, status, cards, offers, thumbs, repeat }: { 
 			);
 	}
 }
+
+const MESSAGE_WAITS = "This message waits for your answer to the question above.";
+const MessageWaits = () => <p className="chat-muted chat-waits">{MESSAGE_WAITS}</p>;
 
 function ToolRow({ row }: { row: Extract<ChatRow, { kind: "tool" }> }) {
 	const [open, setOpen] = useState(false);
@@ -454,7 +465,7 @@ function ThumbImage({ src, size, alt }: { src: string; size: "pill" | "preview";
  * its text, if any, then its pills, read-only. An image pill is a button that shows the preview under
  * the row; one that was gone at send, or whose file is gone now, reads "missing" and is text.
  */
-export function SentMessage({ text, attachments, thumbs, open: initial }: { text: string; attachments: readonly Attachment[]; thumbs?: Thumbs; open?: string }) {
+export function SentMessage({ text, attachments, thumbs, open: initial, waits }: { text: string; attachments: readonly Attachment[]; thumbs?: Thumbs; open?: string; waits?: true }) {
 	const [open, setOpen] = useState<string | undefined>(initial);
 	const shown = attachments.find((a) => a.path === open && a.kind === "image" && !a.missing);
 	return (
@@ -471,6 +482,7 @@ export function SentMessage({ text, attachments, thumbs, open: initial }: { text
 					<Thumb path={shown.path} size="preview" alt={baseName(shown.path)} thumbs={thumbs} />
 				</div>
 			)}
+			{waits && <MessageWaits />}
 		</div>
 	);
 }

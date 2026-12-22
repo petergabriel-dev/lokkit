@@ -458,18 +458,18 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		},
 		send(text, instructions, extras) {
 			if (ended) return;
+			const replies = extras?.fixed ? [] : [...questions.keys()];
+			const waits = !ready || turnActive;
+			// The user wrote instead of answering a question its turn left open (L20): Codex gets the message in the answer's
+			// place. Settled before the message shows, which so never reads as waiting behind it (L35).
+			if (!waits) withdraw("withdrawn", { replies });
 			emit(userEvent(`${prefix}-user-${++counter}`, text, extras));
 			// A fresh session's first message carries the record of the conversation so far (M8b); the row shows the user's text only.
 			// M11a: Codex gets the attachments as the note's paths; its input stays one text item, no image.
 			const sent = sentText(handoff, text, extras);
 			handoff = undefined;
-			const replies = extras?.fixed ? [] : [...questions.keys()];
-			if (!ready || turnActive) held.push({ text: sent, instructions, replies });
-			else {
-				// The user wrote instead of answering a question its turn left open (L20): Codex gets the message in the answer's place.
-				withdraw("withdrawn", { replies });
-				startTurn(sent, instructions);
-			}
+			if (waits) held.push({ text: sent, instructions, replies });
+			else startTurn(sent, instructions);
 		},
 		async stop() {
 			// L20: no turn runs; Stop withdraws the question one left open.
