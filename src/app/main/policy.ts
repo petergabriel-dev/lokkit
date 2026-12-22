@@ -2001,7 +2001,7 @@ function isUserText(value: unknown): value is string {
 	return isText(value) && value.trim() !== "" && !USER_TEXT.test(value) && value.isWellFormed();
 }
 
-/** `session:answer`: `{ id, questionId, answers }`, at most 4 answers keyed by question text. */
+/** `session:answer`: `{ id, questionId, answers }`, at most 4 answers keyed by question text. An answer can be a whole Reply (L23), so it has a message's limit. */
 export function parseAnswer(value: unknown): { id: string; questionId: string; answers: Record<string, string> } | null {
 	const r = record(value, ["id", "questionId", "answers"]);
 	if (!r || !isSessionId(r.id) || !str(r.questionId) || !CHAT_ID.test(r.questionId)) return null;
@@ -2009,8 +2009,7 @@ export function parseAnswer(value: unknown): { id: string; questionId: string; a
 	if (typeof answers !== "object" || answers === null || Array.isArray(answers) || Object.getPrototypeOf(answers) !== Object.prototype) return null;
 	const entries = Object.entries(answers);
 	if (entries.length === 0 || entries.length > CHAT_LIMITS.questions) return null;
-	const ok = (text: unknown) => str(text) && text.trim() !== "" && Buffer.byteLength(text, "utf8") <= CHAT_LIMITS.field && !USER_TEXT.test(text) && text.isWellFormed();
-	if (!entries.every(([key, answer]) => ok(key) && ok(answer))) return null;
+	if (!entries.every(([key, answer]) => isUserText(key) && Buffer.byteLength(key, "utf8") <= CHAT_LIMITS.field && isUserText(answer))) return null;
 	return { id: r.id, questionId: r.questionId, answers: Object.fromEntries(entries) as Record<string, string> };
 }
 

@@ -1108,11 +1108,14 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 		{ id: UUID, questionId: "toolu_1", answers: {} }, { id: UUID, questionId: "bad id", answers: { q: "a" } }, { id: UUID, questionId: "t", answers: { q: 1 } },
 		{ id: UUID, questionId: "t", answers: { q: " " } }, { id: UUID, questionId: "t", answers: [] }, { id: UUID, questionId: "t", answers: { a: "1", b: "2", c: "3", d: "4", e: "5" } },
 		{ id: UUID, questionId: "t", answers: { q: "a" }, extra: 1 },
-		// The IPC caps (M7 task 17): an answer or a question key over CHAT_LIMITS.field bytes, and an id over 128 characters.
-		{ id: UUID, questionId: "t", answers: { q: "x".repeat(CHAT_LIMITS.field + 1) } }, { id: UUID, questionId: "t", answers: { ["x".repeat(CHAT_LIMITS.field + 1)]: "a" } },
+		// The IPC caps (M7 task 17): an answer over a message's limit (L23: it can be a whole Reply), a question key over CHAT_LIMITS.field bytes, and an id over 128 characters.
+		{ id: UUID, questionId: "t", answers: { q: "x".repeat(MAX_INPUT_BYTES + 1) } }, { id: UUID, questionId: "t", answers: { ["x".repeat(CHAT_LIMITS.field + 1)]: "a" } },
 		{ id: UUID, questionId: "t".repeat(129), answers: { q: "a" } },
 	]) assert.equal(parseAnswer(bad), null, JSON.stringify(bad).slice(0, 80));
-	assert.ok(parseAnswer({ id: UUID, questionId: "t", answers: { q: "é".repeat(CHAT_LIMITS.field / 2) } }), "exactly the cap, in bytes, passes");
+	assert.ok(parseAnswer({ id: UUID, questionId: "t", answers: { ["é".repeat(CHAT_LIMITS.field / 2)]: "é".repeat(MAX_INPUT_BYTES / 2) } }), "exactly the caps, in bytes, pass");
+	// L20: a waiting status says when its turn is over; no other status does.
+	assert.deepEqual(chatEvent({ type: "status", status: "waiting", turnEnded: true }), { type: "status", status: "waiting", turnEnded: true });
+	for (const event of [{ type: "status", status: "idle", turnEnded: true }, { type: "status", status: "idle", turnEnded: "yes" }]) assert.deepEqual(chatEvent(event), { type: "status", status: "idle" });
 	assert.deepEqual(AUTH_COMMANDS, { claude: { status: ["auth", "status"], login: ["auth", "login"] }, codex: { status: ["login", "status"], login: ["login"] } }, "no flags");
 	assert.equal(parseAuthLogin({ cli: "claude" }), "claude");
 	assert.equal(parseAuthLogin({ cli: "codex" }), "codex");

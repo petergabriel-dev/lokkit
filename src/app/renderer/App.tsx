@@ -1199,20 +1199,19 @@ export function App() {
 		if (id === null) return "Lokkit couldn't send your reply: the planner hasn't started yet.";
 		const list = current.current.sessions;
 		if (list.some((s) => s.id === id && isRunning(s.status))) {
-			if (!(await window.lokkit.send(id, text))) return "Lokkit couldn't send your reply: the session isn't running.";
+			// L23: a planner that is asking gets the reply as its answer, in the user's own words, as the card's Other
+			// does: a message would wait behind the question.
+			if (item.kind === "planner" && item.state === "asking") {
+				for (const card of item.questions) {
+					if (!(await answer(id, card.id, Object.fromEntries(card.questions.map((q) => [q.question, text]))))) return "Lokkit couldn't send your reply: the planner isn't waiting for that answer any more. Send it again.";
+				}
+			} else if (!(await window.lokkit.send(id, text))) return "Lokkit couldn't send your reply: the session isn't running.";
 		} else {
-			// An ended tab of the worker gives way to the resumed session, which loads its history afresh.
-			const stale = list.filter((s) => s.id === id);
 			acceptChat(id);
 			const result = await window.lokkit.resumeThread(id, text);
 			if (!result.ok) {
-				if (!stale.length) dropChat(id);
+				if (!list.some((s) => s.id === id)) dropChat(id);
 				return `Lokkit couldn't resume ${item.kind === "planner" ? "the planner" : "the Build"}: ${result.error}`;
-			}
-			if (stale.length) {
-				for (const s of stale) started.current.delete(s.key);
-				setSessions((all) => all.filter((s) => !stale.includes(s)));
-				setChats(({ [id]: _old, ...rest }) => rest);
 			}
 			addSession(result.session, false, true);
 		}

@@ -658,11 +658,10 @@
 ### Codex's async question holds its turn open
 
 - **What goes wrong:** Codex 0.175.0 asks through `request_user_input_async`: an agent message with `delivery: "async"` and `questions`, then a `clock.sleep` of up to 300 seconds, so its turn stays open while it waits (row 71, P7). Before row 71's fix Lokkit showed the question as text with no card, the turn read "working…" for minutes, and a message sent then was queued (§15 S5 and S7, §19 W3).
-- **What Lokkit does now:** `asyncCard` in `codex.ts` turns such a message into a question card and the session into `waiting`; an answer ends the sleeping turn with `turn/interrupt`, with no "Stopped.", and goes as the next turn (§19.7). Two cases still behave the old way:
-  - a question that doesn't fit a card whole (one without options, more than 4 questions or options, or a secret one) stays text, and the turn still sleeps: press Stop, then answer in a new message;
-  - if the sleep ends before you answer, the turn ends and the card is withdrawn: an answer is refused under it ("the agent isn't waiting"), so answer in a new message.
-- **Don't** treat a message typed while the card waits as an answer: it is held until the turn ends, as any message sent mid-turn is.
-- **Source:** `src/app/main/codex.ts` (`asyncCard`, `answer`); `codex.test.ts` ("row 71: …"); `docs/checklists/live-sessions.md`, §15 S5 and S7, §19 W3, §19.7; roadmap row 71.
+- **What Lokkit does now:** `asyncCard` in `codex.ts` turns such a message into a question card and the session into `waiting`; an answer ends the sleeping turn with `turn/interrupt`, with no "Stopped.", and goes as the next turn (§19.7). One case still behaves the old way: a question that doesn't fit a card whole (one without options, more than 4 questions or options, or a secret one) stays text, and the turn still sleeps: press Stop, then answer in a new message.
+- **The turn can end with the question open (L20):** the sleep runs out, or Codex asks and finishes. The question stays the user's to answer: the driver reports `waiting` with `turnEnded: true`, and the answer starts the next turn. No turn runs meanwhile, so `Sessions` releases the checkout claim. Stop, or a new message, withdraws the question.
+- **Don't** treat a message typed in the Composer while the card waits as an answer: it is held until the turn ends, as any message sent mid-turn is. A Reply on the worker's row is an answer (L23): `replyTo` in `App.tsx` sends it through `session:answer`, as the card's Other does, because a message would wait behind the question.
+- **Source:** `src/app/main/codex.ts` (`asyncCard`, `answer`); `codex.test.ts` ("row 71: …", "L20: …"); `docs/checklists/live-sessions.md`, §15 S5 and S7, §19 W3, §19.7; roadmap row 71.
 
 ### Agents can read saved conversations
 
