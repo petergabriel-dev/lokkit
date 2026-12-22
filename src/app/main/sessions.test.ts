@@ -1553,7 +1553,7 @@ test("M9a T6: the window's handoff starts a Plan conversation from Home's record
 	assert.deepEqual(opened, [{ owner: 1, session: planner }]);
 	assert.deepEqual(threads.filter((x) => x.thread.id === planner.id).at(-1)?.thread.mode, "plan");
 	assert.ok(events.get(id)!.some((e) => e.type === "notice" && e.level === "info" && e.text === "Planning started with Codex · Default model. It shows as a row here."));
-	assert.ok(events.get(planner.id)!.some((e) => e.type === "notice" && e.text === "Started from a record of your Home conversation, which is unchanged."));
+	assert.ok(events.get(planner.id)!.some((e) => e.type === "notice" && e.text === "Started from a record of your conversation, which is unchanged."));
 	// Home is untouched: the same process, still Home, still live; nothing was sent to it.
 	assert.deepEqual([last(id), homeLaunch.sent.length, sessions.live(id)], [homeLaunch, 1, true]);
 	// A model from the saved list: its label in the notice.

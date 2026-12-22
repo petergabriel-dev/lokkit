@@ -1336,3 +1336,9 @@ test("L29: End planner ends only the planner asked for, once; ⌘W, Escape and C
 	assert.equal(app.split("endPlanner(").length, 3, "its definition and the button");
 	assert.ok(app.includes("onTab={openWorkerTab} onClose={() => setModal(undefined)}>"));
 });
+
+test("L33: the MCP servers dialog's warning names conversations, planners and Builds", async () => {
+	const [{ McpServersDialog }, { render }] = await Promise.all([import("./McpServersDialog.tsx"), import("./render.ts")]);
+	const html = render(McpServersDialog, { open: true, servers: [], allowed: [], onSave: () => {}, onClose: () => {} });
+	assert.ok(html.includes("Servers you tick run outside the agent&#x27;s sandbox with your permissions, in conversations, planners and Builds, and can write wherever you can."));
+});

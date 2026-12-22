@@ -1569,7 +1569,8 @@ export function objectSnapshot(state: ProjectState, kind: ObjectKind, id: string
 		if (!thread || thread.mode === "build") return null;
 		name = oneLine(conversationName(thread), PART_LIMITS.name);
 		const running = live(thread.id);
-		status = `${THREAD_KINDS[thread.mode]} · ${running ? "running" : "not running"}`;
+		// L13: its pill already says conversation; a planner is one of another kind.
+		status = `${thread.mode === "plan" ? `${THREAD_KINDS.plan} · ` : ""}${running ? "running" : "not running"}`;
 		lines = [`Conversation ${thread.id}: ${name}`, `Kind: ${THREAD_KINDS[thread.mode]}`, `Agent: ${thread.cli}`, `Running: ${running ? "yes" : "no"}`, `Last active: ${thread.lastActiveAt}`];
 	} else {
 		const build = state.builds.find((b) => b.id === id);

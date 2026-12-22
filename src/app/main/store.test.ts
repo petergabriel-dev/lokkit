@@ -1495,7 +1495,7 @@ test("M11b T3: a snapshot is the kind, Lokkit id, time, name, status and a summa
 	});
 	const thread = objectSnapshot(state, "thread", "11111111-1111-4111-8111-111111111111", AT, live)!;
 	assert.equal(thread.name, "Fix the header");
-	assert.equal(thread.status, "conversation · running");
+	assert.equal(thread.status, "running", "L13: the pill's kind says conversation");
 	const planner = objectSnapshot(state, "thread", "22222222-2222-4222-8222-222222222222", AT, live)!;
 	assert.equal(planner.status, "planner · not running");
 	assert.match(planner.name, /^Codex · /);

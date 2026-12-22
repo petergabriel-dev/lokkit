@@ -54,9 +54,9 @@ export function draftBytes(draft: Draft): number {
 /** Whether there is something to send without attachments: text that isn't only white space, or a pill. */
 export const draftHasContent = (draft: Draft): boolean => hasRefs(draft) || draftPlain(draft).trim() !== "";
 
-/** The draft as plain text for the clipboard: a skill as `/<name>`, an object as `@<kind> <name>`. Pasting it back makes no pill. */
+/** The draft as plain text for the clipboard: a skill as `/<name>`, an object as `@<kind> <name>`, a conversation by that word (L14). Pasting it back makes no pill. */
 export function draftClipboard(draft: Draft): string {
-	return draft.map((part) => (part.type === "text" ? part.text : part.type === "skill" ? `/${part.skill.name}` : `@${part.snapshot.kind} ${part.snapshot.name}`)).join("");
+	return draft.map((part) => (part.type === "text" ? part.text : part.type === "skill" ? `/${part.skill.name}` : `@${part.snapshot.kind === "thread" ? "conversation" : part.snapshot.kind} ${part.snapshot.name}`)).join("");
 }
 
 // ── M11b T5: editing the draft (positions: a text character is one UTF-16 unit, a pill is one) ──

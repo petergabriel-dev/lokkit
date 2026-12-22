@@ -23,7 +23,7 @@ const skills = [
 ];
 const items = [
 	{ kind: "plan" as const, id: "p-0123456789ab", name: "Ship the composer", status: "active" },
-	{ kind: "thread" as const, id: "123e4567-e89b-42d3-a456-426614174000", name: "Fix the header", status: "conversation" },
+	{ kind: "thread" as const, id: "123e4567-e89b-42d3-a456-426614174000", name: "Fix the header", status: "" },
 	{ kind: "build" as const, id: "b-0123456789ab", name: "Ship the composer", status: "active" },
 ];
 // "sl" answers slowly and "slo" fast: the older answer, coming late, must not replace the newer.

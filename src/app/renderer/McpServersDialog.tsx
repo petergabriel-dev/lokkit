@@ -57,7 +57,7 @@ export function McpServersDialog({ open, servers, allowed, error, onSave, onClos
 			<form className="dialog-form" onSubmit={(event) => void submit(event)}>
 				<h2 id={heading} className="dialog-title">MCP servers for this project</h2>
 				<p className="dialog-warning">
-					Servers you tick run outside the agent's sandbox with your permissions, in Discuss, Plan and Build, and can write wherever you can.
+					Servers you tick run outside the agent's sandbox with your permissions, in conversations, planners and Builds, and can write wherever you can.
 				</p>
 				{servers === undefined ? <p className="muted dialog-help" role="status">Loading servers…</p>
 					: servers.length > 0 ? (

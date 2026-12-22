@@ -265,10 +265,10 @@ export const ITEMS_END = "--- end of Lokkit items ---";
 
 /**
  * The message as the user reads it, for their row, the log and a handoff: a skill as `/<name>`, an
- * object as `@<kind> <name>`. A record only: nothing in it asks an agent to do anything again.
+ * object as `@<kind> <name>`, a conversation by that word (L14). A record only: nothing in it asks an agent to do anything again.
  */
 export function readableText(parts: readonly MessagePart[], found: ReadonlyMap<string, FoundSkill>): string {
-	return parts.map((part) => (part.type === "text" ? part.text : part.type === "skill" ? `/${found.get(part.id)?.name ?? "skill"}` : `@${part.kind} ${part.name}`)).join("");
+	return parts.map((part) => (part.type === "text" ? part.text : part.type === "skill" ? `/${found.get(part.id)?.name ?? "skill"}` : `@${part.kind === "thread" ? "conversation" : part.kind} ${part.name}`)).join("");
 }
 
 /**

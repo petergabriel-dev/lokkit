@@ -54,7 +54,7 @@ export const CHECKOUT_REFUSED = " Don't change files in this turn. Say that you'
 export const CHECKOUT_DOCS = "Busy: Lokkit is setting up the docs in this checkout.";
 export const CHECKOUT_MERGE = "Busy: Lokkit is merging into this checkout.";
 export const CHECKOUT_COMMIT = "Busy: Lokkit is committing in this checkout.";
-export const WHAT_NOW_NOTICE = "Lokkit asked Home what's next.";
+export const WHAT_NOW_NOTICE = "Lokkit asked this conversation what's next.";
 /** M9c: start_plan's refusal in the turn Lokkit started. */
 export const WHAT_NOW_NO_PLAN = "This turn answers Lokkit's message, not the user's: a Plan starts only after the user says yes in their own message. Wait for it.";
 /** M9c: `session:what-now`'s answer. A skip is a refusal that says why; the window shows nothing for it. */

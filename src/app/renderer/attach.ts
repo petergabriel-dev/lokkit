@@ -170,7 +170,7 @@ export interface TextTrigger {
 	trigger: TriggerKind;
 	start: number;
 	query: string;
-	/** `@plan `, `@thread ` or `@build ` then the query: only that group. */
+	/** `@plan `, `@conversation ` (or `@thread `, L14) or `@build ` then the query: only that group. */
 	scope?: MentionScope;
 	/** `@"` then a path with white space, not yet closed. */
 	quoted?: true;
@@ -178,12 +178,12 @@ export interface TextTrigger {
 
 /** A skill's, snippet's or command's name as typed after /: any letter or number, no white space, no second slash, so a path like /usr/bin is never one. */
 const SKILL_QUERY = /^[\p{L}\p{N}._:-]*$/u;
-const SCOPED = /^(plan|thread|build) ([^\t\n\r]*)$/;
+const SCOPED = /^(plan|thread|conversation|build) ([^\t\n\r]*)$/;
 
 /**
  * The trigger the caret ends, in one run of text (a pill ends a run, as white space does): an @ or /
  * at the run's start or after white space. A / takes a skill name; an @ takes a path, a quoted path
- * (white space allowed until its closing quote), or `plan `, `thread ` or `build ` and a query.
+ * (white space allowed until its closing quote), or `plan `, `conversation `, `thread ` or `build ` and a query.
  * Never across a line, never in a URL or an email address. Null otherwise.
  */
 export function triggerAt(text: string, caret: number): TextTrigger | null {
@@ -197,7 +197,7 @@ export function triggerAt(text: string, caret: number): TextTrigger | null {
 		if (query.length > MAX_MENTION_QUERY) return null;
 		if (c === "/") return SKILL_QUERY.test(query) ? { trigger: "/", start: i, query } : null;
 		const scoped = SCOPED.exec(query);
-		if (scoped) return { trigger: "@", start: i, query: scoped[2]!, scope: scoped[1] as MentionScope };
+		if (scoped) return { trigger: "@", start: i, query: scoped[2]!, scope: scoped[1] === "conversation" ? "thread" : scoped[1] as MentionScope };
 		if (query.startsWith("\"")) return query.includes("\"", 1) || /[\t]/.test(query) ? null : { trigger: "@", start: i, query: query.slice(1), quoted: true };
 		return /\s/.test(query) ? null : { trigger: "@", start: i, query };
 	}
@@ -270,7 +270,7 @@ function capped(label: string, hits: MentionHit[]): [MentionGroup, boolean] {
 
 /**
  * The @ list: Files and Folders from the search (or the not-a-repository line under Files, the others
- * still listed), then Plans, Conversations and Builds by name. `@plan `, `@thread ` and `@build `
+ * still listed), then Plans, Conversations and Builds by name. `@plan `, `@conversation ` (or `@thread `) and `@build `
  * narrow to their group. Empty groups are left out.
  */
 export function atGroups(query: string, scope: MentionScope | undefined, found: FileSearchResult | undefined, objects: readonly ObjectItem[]): MentionGroups {
@@ -289,7 +289,7 @@ export function atGroups(query: string, scope: MentionScope | undefined, found: 
 	for (const [kind, label] of OBJECT_GROUPS) {
 		if (scope && scope !== kind) continue;
 		const hits = objects.filter((item) => item.kind === kind && has(item.name, query))
-			.map((item): MentionHit => ({ id: `${kind}:${item.id}`, label: item.name, detail: item.status, name: `${item.name}, ${OBJECT_WORDS[kind]}, ${item.status}`, type: "object", kind, objectId: item.id }));
+			.map((item): MentionHit => ({ id: `${kind}:${item.id}`, label: item.name, detail: item.status, name: [item.name, OBJECT_WORDS[kind], item.status].filter(Boolean).join(", "), type: "object", kind, objectId: item.id }));
 		const [group, cut] = capped(label, hits);
 		if (group.hits.length) groups.push(group);
 		more ||= cut;

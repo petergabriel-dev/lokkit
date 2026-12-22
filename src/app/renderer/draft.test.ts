@@ -27,6 +27,7 @@ test("M11b T3: bytes count text and summaries; content needs non-blank text or a
 	assert.equal(draftHasContent(textDraft("  \n")), false);
 	assert.equal(draftHasContent([{ type: "text", text: " " }, { type: "skill", skill }]), true);
 	assert.equal(draftClipboard([{ type: "text", text: "Use " }, { type: "skill", skill }, { type: "text", text: " on " }, { type: "object", snapshot }]), "Use /review on @plan M11b");
+	assert.equal(draftClipboard([{ type: "object", snapshot: { ...snapshot, kind: "thread", name: "Fix it" } }, { type: "object", snapshot: { ...snapshot, kind: "build", name: "B" } }]), "@conversation Fix it@build B", "L14");
 });
 
 // ── M11b T5: triggers and editing ──
@@ -58,6 +59,8 @@ test("M11b T5: / and @ open at the start or after white space, every time; never
 test("M11b T5: exact @plan, @thread and @build narrow with a query; quoted paths stay one token until closed", () => {
 	assert.deepEqual(at("@plan "), { trigger: "@", start: 0, query: "", scope: "plan" });
 	assert.deepEqual(at("see @thread fix the hea"), { trigger: "@", start: 4, query: "fix the hea", scope: "thread" });
+	assert.deepEqual(at("see @conversation fix the hea"), { trigger: "@", start: 4, query: "fix the hea", scope: "thread" }, "L14: the word the list uses");
+	assert.equal(at("@conversations x"), null);
 	assert.deepEqual(at("@build ship"), { trigger: "@", start: 0, query: "ship", scope: "build" });
 	assert.deepEqual(at("@plan"), { trigger: "@", start: 0, query: "plan" }, "no space yet: a plain query");
 	assert.equal(at("@plans x"), null);

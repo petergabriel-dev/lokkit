@@ -119,7 +119,7 @@ test("M11a T9: insertMention puts @<path> and a space in place of the whole toke
 
 const ITEMS = [
 	{ kind: "plan" as const, id: "p-0123456789ab", name: "Ship the composer", status: "active" },
-	{ kind: "thread" as const, id: "123e4567-e89b-42d3-a456-426614174000", name: "Fix the header", status: "conversation" },
+	{ kind: "thread" as const, id: "123e4567-e89b-42d3-a456-426614174000", name: "Fix the header", status: "" },
 	{ kind: "build" as const, id: "b-0123456789ab", name: "Ship the composer", status: "active" },
 ];
 const SKILLS = [
@@ -133,6 +133,7 @@ test("M11b T7: @ groups files, folders, plans, conversations and Builds; @plan, 
 	const found = { ok: true as const, hits: [{ path: "src/ship.ts", kind: "file" as const }, { path: "src/", kind: "folder" as const }], more: false };
 	assert.deepEqual(labels(atGroups("ship", undefined, found, ITEMS)), ["Files: src/ship.ts", "Folders: src/", "Plans: Ship the composer", "Builds: Ship the composer"]);
 	assert.deepEqual(labels(atGroups("", "thread", found, ITEMS)), ["Conversations: Fix the header"], "narrowed: no files");
+	assert.deepEqual(atGroups("", "thread", undefined, ITEMS).groups[0]!.hits.map((h) => [h.name, h.detail]), [["Fix the header, conversation", ""]], "L13: its kind once");
 	assert.deepEqual(labels(atGroups("SHIP", "build", undefined, ITEMS)), ["Builds: Ship the composer"], "case ignored");
 	const refused = atGroups("", undefined, { ok: false, error: "Not a repository." }, ITEMS);
 	assert.deepEqual(refused.groups[0], { label: "Files", hits: [], note: "Not a repository." });

@@ -587,7 +587,7 @@ export class Sessions {
 		session.claudeSessionId = cli === "claude" ? randomUUID() : undefined;
 		session.handoff = handoff;
 		session.startedBy = home.id;
-		session.startedFrom = "Started from a record of your Home conversation, which is unchanged.";
+		session.startedFrom = "Started from a record of your conversation, which is unchanged.";
 		session.model = model;
 		session.effort = effort;
 		this.#sessions.set(session.id, session);

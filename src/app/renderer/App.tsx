@@ -382,7 +382,7 @@ export function App() {
 	/** M11b: the plans, conversations and Builds the @ list offers, by what the window shows; a pick asks the server for the snapshot. */
 	const objectItems = useMemo((): ObjectItem[] => [
 		...state.plans.filter((plan) => plan.status !== "cleared").map((plan): ObjectItem => ({ kind: "plan", id: plan.id, name: plan.title, status: plan.status })),
-		...state.threads.filter((thread) => thread.mode !== "build").map((thread): ObjectItem => ({ kind: "thread", id: thread.id, name: conversationName(thread), status: thread.mode === "plan" ? "planner" : "conversation" })),
+		...state.threads.filter((thread) => thread.mode !== "build").map((thread): ObjectItem => ({ kind: "thread", id: thread.id, name: conversationName(thread), status: thread.mode === "plan" ? "planner" : "" })),
 		...state.builds.map((build): ObjectItem => ({ kind: "build", id: build.id, name: state.plans.find((plan) => plan.id === build.plan)?.title ?? build.plan, status: build.status })),
 	], [state.plans, state.threads, state.builds]);
 	const objects: ComposerObjects = { items: objectItems, snapshot: (kind, id) => window.lokkit.snapshot(kind, id) };
