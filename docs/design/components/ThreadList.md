@@ -33,7 +33,7 @@ The project's threads, live and past, in the window's left column. Frozen in the
   - A list of buttons with roving `tabindex` and `aria-current` on the selected one.
   - Up/Down and Home/End move focus, Enter and Space select, F2 renames.
   - The close button is a sibling with `tabindex="-1"` and an `aria-label`.
-  - ⌘W closes the selected live thread; F6 focuses the list.
+  - ⌘W closes the selected live thread, or only the WorkerModal while it is open; F6 focuses the list.
 - **Behaviour:** live sessions and saved threads merge by id, so a resumed thread shows once. Closing a live thread keeps its saved row.
 - **Verification viewports:** 900×600, 1280×800 and 1680×1050, light and dark.
 
