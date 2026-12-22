@@ -1250,10 +1250,16 @@ export class Sessions {
 		return pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined, this.#options.pathNote?.());
 	}
 
-	/** Whether the CLI is signed in, for Check again. Unknown reads as not signed in. */
+	/** Whether the CLI is signed in, for Check again. Unknown reads as not signed in; a program that isn't found reads as missing (L30). */
 	async authStatus(cli: Cli): Promise<AuthStatus> {
+		let bin: string;
 		try {
-			return { signedIn: await authStatus(await this.#bin(cli), cli, this.#options.env) === true };
+			bin = await this.#bin(cli);
+		} catch {
+			return { signedIn: false, missing: true };
+		}
+		try {
+			return { signedIn: await authStatus(bin, cli, this.#options.env) === true };
 		} catch {
 			return { signedIn: false };
 		}

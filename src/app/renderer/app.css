@@ -111,6 +111,15 @@ body {
 	color: var(--danger);
 }
 
+/* A busy or blocked button that keeps its focus: it looks disabled and does nothing (aria-disabled, not disabled). */
+.button[aria-disabled="true"],
+.button[aria-disabled="true"]:hover:not(:disabled),
+.button[aria-disabled="true"]:active:not(:disabled) {
+	color: var(--ink-muted);
+	background: transparent;
+	box-shadow: none;
+}
+
 /* Since M10d a button is --size-button (28 px) high; a small one keeps 24 px, the WCAG 2.2 minimum target size. */
 .button-small {
 	padding: 0 var(--space-3);
@@ -1964,6 +1973,18 @@ body {
 
 .chat-composer-line {
 	margin: var(--space-2) 0 0;
+}
+
+/* L1: an ended session's line, with Resume beside it. */
+.chat-composer-ended {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.chat-composer-ended p {
+	margin: 0;
 }
 
 /* M10a: with a picker, it sits at the composer's lower left and Send at its lower right; when the

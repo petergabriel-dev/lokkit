@@ -11,7 +11,7 @@ import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { Transcript, type Thumbs } from "./Chat.tsx";
 import { chatFrom } from "./chat.ts";
 import { NoteGroups, PlanDetail, type PlanDetailProps } from "./PlansPane.tsx";
-import type { WorkerTab } from "./work.ts";
+import { latestPlan, type WorkerTab } from "./work.ts";
 
 export type WorkerKind = "planner" | "build";
 
@@ -43,13 +43,7 @@ export function groupWaiting(items: readonly WaitingItem[]): WaitingItem[] {
 	return items.map((item, i) => ({ item, i })).sort((a, b) => order.get(a.item.conversation)! - order.get(b.item.conversation)! || a.i - b.i).map(({ item }) => item);
 }
 
-/** A planner's latest plan: the newest its thread saved, cleared ones too (they show Restore). */
-export function latestPlan(plans: readonly PlanRecord[], thread: string | undefined): PlanRecord | undefined {
-	if (thread === undefined) return undefined;
-	let latest: PlanRecord | undefined;
-	for (const p of plans) if (p.thread === thread && (!latest || p.createdAt > latest.createdAt)) latest = p;
-	return latest;
-}
+export { latestPlan };
 
 export interface WorkerModalProps {
 	open: boolean;
@@ -62,7 +56,7 @@ export interface WorkerModalProps {
 	tab: WorkerTab;
 	/** The rows that need the user elsewhere: the count and the bubble. */
 	others: readonly WaitingItem[];
-	/** A Build's header actions (Stop, Resume, Discard), before the count. */
+	/** The header's actions, before the count: a Build's Stop, Resume and Discard; a planner's End planner or Resume. */
 	actions?: ReactNode;
 	/** A refusal, under the header. */
 	error?: string;
@@ -206,6 +200,49 @@ export function BuildActions({ build, busy, onStop, onResume, onDiscard }: { bui
 		<>
 			{running ? action("stop", "Stop", "Stopping…", onStop) : action("resume", "Resume", "Resuming…", onResume)}
 			{action("discard", "Discard", "Discarding…", onDiscard)}
+		</>
+	);
+}
+
+/**
+ * L29: a planner's one header action. End planner while its session runs (it ends that session and nothing else, with
+ * no confirmation, since the planner can be resumed); Resume once it has ended or was closed with a saved conversation;
+ * neither with nothing saved. A busy button stays in place and focusable, so a refusal leaves focus on it; `blocked`
+ * holds End planner while the session restarts. Focus follows the user's own click: to Resume after End planner, to the
+ * message field once the planner runs again. "Planner ended." is said here once, on every tab.
+ */
+export function PlannerActions({ running, resumable, busy, blocked = false, onEnd, onResume }: { running: boolean; resumable: boolean; busy?: "end" | "resume"; blocked?: boolean; onEnd(): void; onResume(): void }) {
+	const status = useRef<HTMLSpanElement>(null);
+	const button = useRef<HTMLButtonElement>(null);
+	const was = useRef(running);
+	const clicked = useRef(false);
+	const [said, setSaid] = useState("");
+	useEffect(() => {
+		if (busy !== undefined) return;
+		const mine = clicked.current;
+		clicked.current = false;
+		if (was.current === running) return;
+		was.current = running;
+		setSaid(running ? "" : "Planner ended.");
+		if (!mine) return;
+		const dialog = status.current?.closest("dialog");
+		const next = running ? dialog?.querySelector<HTMLElement>('[role="textbox"][contenteditable="true"]') : button.current;
+		(next ?? dialog?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus();
+	}, [running, busy]);
+	const off = busy !== undefined || (running && blocked);
+	const run = running ? onEnd : onResume;
+	const label = busy === "end" ? "Ending…" : busy === "resume" ? "Resuming…" : running ? "End planner" : "Resume";
+	return (
+		<>
+			<span ref={status} className="visually-hidden" role="status">{said}</span>
+			{(running || resumable || busy !== undefined) && (
+				<button ref={button} type="button" className="button button-small" aria-disabled={off || undefined} aria-busy={busy !== undefined || undefined}
+					onClick={() => {
+						if (off) return;
+						clicked.current = true;
+						run();
+					}}>{label}</button>
+			)}
 		</>
 	);
 }

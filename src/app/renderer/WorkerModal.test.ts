@@ -165,3 +165,17 @@ test("M10b T10: Review in the modal: a section with the intro line, Merge only w
 	// M10a's merge wait still shows, with Cancel merge.
 	assert.match(render(BuildReview, { ...props, waiting: { name: "Header work", line: "Header work is editing the checkout." }, onCancelMerge: noop }), /Merge waits for the checkout[\s\S]*Cancel merge/);
 });
+
+test("L29: a planner's header action: End planner while it runs, Ending…, Resume once ended and saved, Resuming…, and neither with nothing saved; busy never uses disabled", () => {
+	const actions = (props: object) => render(modal.PlannerActions, { running: true, resumable: true, onEnd: noop, onResume: noop, ...props });
+	assert.deepEqual(buttons(actions({})), ["End planner"]);
+	assert.deepEqual(buttons(actions({ running: false })), ["Resume"]);
+	assert.deepEqual(buttons(actions({ running: false, resumable: false })), []);
+	assert.match(actions({ busy: "end" }), /aria-disabled="true" aria-busy="true">Ending…<\/button>/);
+	assert.match(actions({ running: false, busy: "resume" }), /aria-disabled="true" aria-busy="true">Resuming…<\/button>/);
+	assert.match(actions({ blocked: true }), /aria-disabled="true">End planner<\/button>/);
+	for (const props of [{}, { busy: "end" }, { running: false }]) assert.doesNotMatch(actions(props), / disabled=/, "focus stays on it");
+	assert.match(actions({}), /<span class="visually-hidden" role="status"><\/span>/, "nothing is said until it ends");
+	const html = render(modal.WorkerModal, { ...base, actions: createElement(modal.PlannerActions, { running: true, resumable: true, onEnd: noop, onResume: noop }), children: null });
+	assert.deepEqual(buttons(html).slice(0, 2), ["End planner", "Close"]);
+});

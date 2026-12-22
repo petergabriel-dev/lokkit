@@ -483,6 +483,8 @@ test("a missing CLI, a temp project or a driver that fails to start fails with a
 	const { sessions, launches } = setup(t, { LOKKIT_CLAUDE_BIN: "/no/such/claude" });
 	const missing = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.deepEqual(missing, { ok: false, error: "LOKKIT_CLAUDE_BIN points to /no/such/claude, which isn't an executable file." });
+	// L30: a program that isn't found isn't the same as one signed out.
+	assert.deepEqual(await sessions.authStatus("claude"), { signedIn: false, missing: true });
 	const temp = await sessions.start(1, realpathSync(tmpdir()), { cli: "codex" });
 	assert.ok(!temp.ok && /temporary folder/.test(temp.error), JSON.stringify(temp));
 	assert.deepEqual([sessions.size, launches.length], [0, 0]);

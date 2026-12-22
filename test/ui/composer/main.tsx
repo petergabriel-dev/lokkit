@@ -4,6 +4,7 @@
 import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { ObjectKind } from "../../../src/app/main/policy.ts";
+import { AppHarness, install } from "./app.tsx";
 import { Composer, editStep, Transcript, type FieldHandle } from "../../../src/app/renderer/Chat.tsx";
 import { SnippetsDialog, type SnippetsApi } from "../../../src/app/renderer/SnippetsDialog.tsx";
 import { SetupCommandDialog } from "../../../src/app/renderer/SetupCommandDialog.tsx";
@@ -186,5 +187,6 @@ function EditHarness() {
 	);
 }
 
-if (params.has("gallery")) document.getElementById("root")!.removeAttribute("style");
-createRoot(document.getElementById("root")!).render(params.has("gallery") ? <Gallery /> : params.has("edit") ? <EditHarness /> : params.has("dialog") ? <DialogHarness /> : <Harness />);
+if (params.has("gallery") || params.has("app")) document.getElementById("root")!.removeAttribute("style");
+if (params.has("app")) install();
+createRoot(document.getElementById("root")!).render(params.has("app") ? <AppHarness /> : params.has("gallery") ? <Gallery /> : params.has("edit") ? <EditHarness /> : params.has("dialog") ? <DialogHarness /> : <Harness />);

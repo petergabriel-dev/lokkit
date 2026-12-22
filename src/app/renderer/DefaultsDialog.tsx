@@ -6,7 +6,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { Cli } from "../main/policy.ts";
 import type { ModelLists } from "../main/proposals.ts";
-import { AWAY_MINUTES, CLI_LABELS, isAwayMinutes } from "./labels.ts";
+import { agentOption, AWAY_MINUTES, isAwayMinutes } from "./labels.ts";
 
 export type Choice = { cli: Cli; model?: string; effort?: string };
 /** M9c: `awayMinutes` is the project's away time; unset means 5. */
@@ -30,6 +30,8 @@ interface Props {
 	lists: ModelLists;
 	/** The agents signed in; the others are still listed, marked. */
 	connected: readonly Cli[];
+	/** L30: the agents whose program wasn't found. */
+	missing?: readonly Cli[];
 	/** Sends the request; resolves to the server's refusal, if any. The parent closes the dialog on success. */
 	onSave(next: DefaultsValue): Promise<string | undefined>;
 	onClose(): void;
@@ -49,7 +51,7 @@ function same(a: DefaultsValue, b: DefaultsValue): boolean {
 		&& (a.awayMinutes ?? AWAY_MINUTES.default) === (b.awayMinutes ?? AWAY_MINUTES.default);
 }
 
-export function DefaultsDialog({ open, defaults, lists, connected, onSave, onClose }: Props) {
+export function DefaultsDialog({ open, defaults, lists, connected, missing, onSave, onClose }: Props) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const [value, setValue] = useState<DefaultsValue>(defaults);
 	const [away, setAway] = useState(defaults.awayMinutes?.toString() ?? "");
@@ -119,7 +121,7 @@ export function DefaultsDialog({ open, defaults, lists, connected, onSave, onClo
 									<select id={id("agent")} className="picker-select" value={choice?.cli ?? ""} disabled={saving}
 										onChange={(e) => set(CLIS.find((c) => c === e.target.value) ? { cli: e.target.value as Cli } : undefined)}>
 										<option value="">Not set</option>
-										{CLIS.map((c) => <option key={c} value={c}>{CLI_LABELS[c]}{connected.includes(c) ? "" : " (not signed in)"}</option>)}
+										{CLIS.map((c) => <option key={c} value={c}>{agentOption(c, connected, missing)}</option>)}
 									</select>
 								</div>
 								<div className="defaults-field">

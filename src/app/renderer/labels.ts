@@ -1,6 +1,9 @@
 import type { CheckoutView, CheckoutWait, Cli, Mode } from "../main/policy.ts";
 
 export const CLI_LABELS: Record<Cli, string> = { claude: "Claude Code", codex: "Codex" };
+/** An agent as a select lists it: its name, and why it can't start: its program wasn't found (L30), or it isn't signed in. */
+export const agentOption = (cli: Cli, connected: readonly Cli[], missing: readonly Cli[] = []): string =>
+	missing.includes(cli) ? `${CLI_LABELS[cli]} (not found)` : connected.includes(cli) ? CLI_LABELS[cli] : `${CLI_LABELS[cli]} (not signed in)`;
 export const MODE_LABELS: Record<Mode, string> = { plan: "Plan", build: "Build", home: "Conversation" };
 
 /**

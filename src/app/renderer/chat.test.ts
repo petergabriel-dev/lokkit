@@ -149,8 +149,8 @@ test("the Composer's states render: default, working with Stop, closed, ended an
 	assert.match(working, />Stop<\/button><button[^>]*>Send</, "Stop, then Send");
 	assert.match(working, /role="textbox"[^>]*contentEditable="true"/, "the field stays usable while the agent works");
 	for (const status of ["starting", "ended", "error"] as const) assert.match(render(Composer, { ...base, status }), /role="textbox"[^>]*contentEditable="false" aria-disabled="true"/, status);
-	assert.match(render(Composer, { ...base, status: "ended" }), /This thread has ended\. Resume it to continue\./);
-	assert.doesNotMatch(render(Composer, { ...base, status: "error" }), /This thread has ended/);
+	assert.match(render(Composer, { ...base, status: "ended" }), /<p class="chat-muted">This conversation has ended\.<\/p><\/div>/);
+	assert.doesNotMatch(render(Composer, { ...base, status: "error" }), /has ended/);
 	const failed = render(Composer, { ...base, error: "Lokkit couldn't send it." });
 	assert.match(failed, /<p id="([^"]+)" class="chat-composer-line error" role="alert">Lokkit couldn&#x27;t send it\.<\/p>/);
 	const id = /<p id="([^"]+)"/.exec(failed)![1];

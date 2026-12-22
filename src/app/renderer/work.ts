@@ -36,6 +36,8 @@ export type WorkItem =
 		questions: QuestionRow[];
 		/** While replied: the first 3 lines of its last reply, at most 240 characters. */
 		preview?: string;
+		/** L24, L29: ended or closed, saved, and its latest plan has no Build yet: its conversation still lists it as open work. */
+		unbuilt?: true;
 		attention: string;
 	}
 	| {
@@ -108,14 +110,80 @@ export function pendingQuestions(chat: ChatState | undefined, status: SessionVie
 	return sinceLastUser(chat.rows).filter((r): r is QuestionRow => r.kind === "question" && r.answers === undefined && !r.withdrawn && !r.ended);
 }
 
-/** The last agent row after the last user row: its first 3 lines, at most 240 characters, "…" when cut. */
+/** A planner's latest plan: the newest its thread saved, cleared ones too (they show Restore). */
+export function latestPlan(plans: readonly PlanRecord[], thread: string | undefined): PlanRecord | undefined {
+	if (thread === undefined) return undefined;
+	let latest: PlanRecord | undefined;
+	for (const p of plans) if (p.thread === thread && (!latest || p.createdAt > latest.createdAt)) latest = p;
+	return latest;
+}
+
+// The longest part of a line, and the most lines, whose marks are taken out: the excerpt shows 240 characters of 3.
+const WORDS_CHARS = 2000;
+
+/** Markdown's inline marks left out: links and images keep their words, code its text. An unclosed ** goes too. */
+function withoutMarks(text: string): string {
+	// Code spans and escaped characters are set aside, so nothing in them reads as a mark.
+	const kept: string[] = [];
+	const keep = (word: string) => `\uE000${kept.push(word) - 1}\uE001`;
+	return text
+		.replace(/[\uE000\uE001]/g, "")
+		.replace(/(`+)([^`]+)\1/g, (_, _ticks, inner: string) => keep(inner.trim()))
+		.replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, (_, mark: string) => keep(mark))
+		.replace(/!?\[([^[\]\n]*)\](?:\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s+"[^"\n]*")?\)|\[[^[\]\n]*\])/g, "$1")
+		.replace(/<(https?:\/\/[^\s<>]+)>/g, "$1")
+		.replace(/(\*\*|~~)(?=\S)([^]*?\S)\1/g, "$2")
+		.replace(/(?<![\w*])\*(?=[^\s*])([^*]*[^\s*])\*(?![\w*])/g, "$1")
+		.replace(/(?<!\w)(__?)(?=[^\s_])([^]*?[^\s_])\1(?!\w)/g, "$2")
+		.replace(/(^|\s)\*\*(?=\S)/g, "$1")
+		.replace(/\uE000(\d+)\uE001/g, (_, i: string) => kept[Number(i)] ?? "");
+}
+
+/**
+ * L22: the first `lines` lines of an agent's reply as plain words, for a work row's excerpt: heading, list, quote, code
+ * and table marks, rules and link targets left out. `more` when the reply goes on. Text in, text out: never markup
+ * (invariant 10), and only what the excerpt can show is read, so a long reply costs no more.
+ * ponytail: the marks agents write, not a Markdown parser; use one if a reply's excerpt ever needs it.
+ */
+export function plainWords(markdown: string, lines: number): { text: string; more: boolean } {
+	const out: string[] = [];
+	let fence = "";
+	let more = false;
+	for (const raw of markdown.split("\n", 200)) {
+		const line = raw.slice(0, WORDS_CHARS);
+		const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+		if (mark && (fence === "" || mark.startsWith(fence))) {
+			fence = fence === "" ? mark : "";
+			continue;
+		}
+		let words = line;
+		if (fence === "") {
+			// A rule, a heading's underline or a table's rule: no words.
+			if (/^\s*(?:([-*_])(?:\s*\1){2,}|=+|\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?)\s*$/.test(line) && /[-=*_]{2}|[|]|[-*_]\s+[-*_]/.test(line)) continue;
+			words = line.replace(/^\s*(?:>\s?)+/, "").replace(/^\s*(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?/, "").replace(/^\s{0,3}#{1,6}\s+/, "").replace(/\s+#+\s*$/, "");
+			if (/^\s*\|.*\|\s*$/.test(words)) words = words.trim().slice(1, -1).split("|").map((cell) => cell.trim()).filter(Boolean).join(" · ");
+		}
+		// Blank lines before the first words aren't a line of the excerpt.
+		if (out.length === 0 && words.trim() === "") continue;
+		if (out.length === lines) {
+			more ||= words.trim() !== "";
+			if (more) break;
+			continue;
+		}
+		out.push(words);
+	}
+	return { text: withoutMarks(out.join("\n")).trim(), more };
+}
+
+/** The last agent row after the last user row, in plain words (L22): its first 3 lines, at most 240 characters, "…" when cut. */
 export function replyPreview(chat: ChatState | undefined): { id: string; text: string } | undefined {
 	if (!chat) return undefined;
 	const reply = sinceLastUser(chat.rows).findLast((r) => r.kind === "agent");
 	if (!reply || reply.text.trim() === "") return undefined;
-	const lines = reply.text.trim().split("\n");
-	let text = lines.slice(0, PREVIEW_LINES).join("\n");
-	let cut = lines.length > PREVIEW_LINES;
+	const words = plainWords(reply.text, PREVIEW_LINES);
+	// A reply that is only marks keeps them: it's still a reply.
+	let text = words.text || reply.text.trim().slice(0, PREVIEW_CHARS);
+	let cut = words.more;
 	const chars = Array.from(text);
 	if (chars.length > PREVIEW_CHARS) {
 		text = chars.slice(0, PREVIEW_CHARS - 1).join("");
@@ -140,9 +208,22 @@ function buildItem(build: BuildView, plans: readonly PlanRecord[]): WorkItem {
 	};
 }
 
-function plannerItem(session: SessionView, chat: ChatState | undefined, threads: ProjectStateView["threads"]): WorkItem {
-	const record = session.id === null ? undefined : threads.find((t) => t.id === session.id);
-	const label = record ? threadLabel({ cli: record.cli, mode: record.mode, lastActiveAt: record.lastActiveAt, ...(record.title !== undefined ? { title: record.title } : {}) }) : planThreadName({ cli: session.cli, mode: session.mode });
+type SavedThread = ProjectStateView["threads"][number];
+const savedLabel = (record: SavedThread): string => threadLabel({ cli: record.cli, mode: record.mode, lastActiveAt: record.lastActiveAt, ...(record.title !== undefined ? { title: record.title } : {}) });
+
+/** L29: a saved planner whose latest plan, if it has one, no Build builds or revises to. */
+function isUnbuilt(thread: string, state: Pick<ProjectStateView, "builds" | "plans">): boolean {
+	const plan = latestPlan(state.plans, thread);
+	return !plan || !state.builds.some((b) => b.plan === plan.id || b.planChange?.revision === plan.id);
+}
+
+/** L24, L29: a planner this project saved that has no session in the window, as after a restart: one row, Closed. */
+const closedPlanner = (record: SavedThread): WorkItem =>
+	({ kind: "planner", key: `planner:${record.id}`, session: record.id, saved: true, label: savedLabel(record), state: "closed", questions: [], unbuilt: true, attention: "" });
+
+function plannerItem(session: SessionView, chat: ChatState | undefined, project: Pick<ProjectStateView, "builds" | "plans" | "threads">): WorkItem {
+	const record = session.id === null ? undefined : project.threads.find((t) => t.id === session.id);
+	const label = record ? savedLabel(record) : planThreadName({ cli: session.cli, mode: session.mode });
 	const questions = pendingQuestions(chat, session.status);
 	// A turn the user stopped ends on the drivers' "Stopped." notice: idle, not a reply (row 75).
 	const preview = session.status === "idle" && !(chat && endsStopped(chat.rows)) ? replyPreview(chat) : undefined;
@@ -155,7 +236,7 @@ function plannerItem(session: SessionView, chat: ChatState | undefined, threads:
 	const attention = state === "asking" ? `ask:${questions.map((q) => q.id).join(",")}` : state === "replied" ? `reply:${preview!.id}` : "";
 	return {
 		kind: "planner", key: `planner:${session.id ?? session.key}`, session: session.id, saved: record !== undefined, label, state, questions,
-		...(state === "replied" ? { preview: preview!.text } : {}), attention,
+		...(state === "replied" ? { preview: preview!.text } : {}), ...(state === "ended" && record && isUnbuilt(record.id, project) ? { unbuilt: true as const } : {}), attention,
 	};
 }
 
@@ -168,8 +249,8 @@ const signature = (item: WorkItem): string => {
 };
 
 /**
- * The conversation's own Builds, its planners in the window and its Build requests, in that order (M10a: none for
- * no conversation). An item equal to one in `previous` is that object, and with nothing changed `previous` itself comes back.
+ * The conversation's own Builds, its planners in the window, its saved ones with no Build yet (L29) and its Build
+ * requests, in that order (M10a: none for no conversation). An item equal to one in `previous` is that object, and with nothing changed `previous` itself comes back.
  */
 export function workItems(
 	sessions: readonly SessionView[],
@@ -184,7 +265,8 @@ export function workItems(
 	const fresh: WorkItem[] = [
 		...state.builds.filter((b) => b.conversation === conversation).map((b) => buildItem(b, state.plans)),
 		...sessions.filter((s) => s.mode === "plan" && (s.startedBy ?? (s.id === null ? undefined : startedBy.get(s.id))) === conversation)
-			.map((s) => plannerItem(s, s.id === null ? undefined : chats[s.id], state.threads)),
+			.map((s) => plannerItem(s, s.id === null ? undefined : chats[s.id], state)),
+		...state.threads.filter((t) => t.mode === "plan" && t.startedBy === conversation && !sessions.some((s) => s.id === t.id) && isUnbuilt(t.id, state)).map(closedPlanner),
 		...state.plans
 			.filter((p) => p.conversation === conversation && p.status === "draft" && p.buildRequest && !revisionOf(state.builds, p))
 			.map((p): WorkItem => ({ kind: "approve", key: `approve:${p.id}`, plan: p.id, title: p.title, request: p.buildRequest!, record: p, attention: `request:${p.buildRequest!.at}` })),
@@ -236,7 +318,7 @@ export const needsCount = (items: readonly WorkItem[], answered: Answered): numb
 
 /**
  * M10b: every conversation's items, for the list's counts and the modal's "others need you": each conversation
- * that has a Build, a planner in the window or a Build request. Unchanged lists keep their objects, and with
+ * that has a Build, a planner or a Build request. Unchanged lists keep their objects, and with
  * nothing changed `previous` itself comes back.
  */
 export function workByConversation(
@@ -253,6 +335,7 @@ export function workByConversation(
 		if (by !== undefined) conversations.add(by);
 	}
 	for (const p of state.plans) if (p.conversation !== undefined && p.status === "draft" && p.buildRequest) conversations.add(p.conversation);
+	for (const t of state.threads) if (t.mode === "plan" && t.startedBy !== undefined) conversations.add(t.startedBy);
 	const next: Record<string, readonly WorkItem[]> = {};
 	let same = Object.keys(previous).length === conversations.size;
 	for (const c of conversations) {
@@ -271,9 +354,9 @@ export function othersNeedingYou(all: Readonly<Record<string, readonly WorkItem[
 	return out;
 }
 
-/** Open work is added to Home; ended work only updates a row already there. */
+/** Open work is added to Home; ended work only updates a row already there. L29: a saved planner with no Build yet is open work. */
 const isOpen = (item: WorkItem): boolean =>
-	item.kind === "approve" || (item.kind === "build" ? item.state !== "merged" && item.state !== "discarded" : item.state !== "ended" && item.state !== "closed");
+	item.kind === "approve" || (item.kind === "build" ? item.state !== "merged" && item.state !== "discarded" : item.unbuilt === true || (item.state !== "ended" && item.state !== "closed"));
 
 /**
  * M9c: what wants the user first, under "What now?": asking, needs you, plan change, ready to review,
@@ -343,8 +426,8 @@ export function placeWork(previous: WorkPlacement, host: string | undefined, ite
 				changed = true;
 				continue;
 			}
-			if (placed.item.kind === "planner" && placed.item.state !== "closed") {
-				const { preview: _, ...rest } = placed.item;
+			if (placed.item.kind === "planner" && (placed.item.state !== "closed" || placed.item.unbuilt)) {
+				const { preview: _, unbuilt: _built, ...rest } = placed.item;
 				kept.push({ item: { ...rest, state: "closed", questions: [], attention: "" }, at: placed.at });
 				changed = true;
 			} else kept.push(placed);

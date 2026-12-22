@@ -3,6 +3,9 @@ import type { ProjectStateView } from "../main/policy.ts";
 import type { SessionView } from "./SessionPanel.tsx";
 import type { ThreadRow } from "./ThreadList.tsx";
 
+/** A saved thread that Resume can continue. One with no agent session id resumes from its log (M8b). */
+export const isResumable = (t: ProjectStateView["threads"][number]): boolean => (t.cli === "claude" ? t.claudeSessionId : t.codexThreadId) !== undefined || t.logged === true;
+
 /**
  * The project's conversations, live and past in one list, newest activity first: each conversation's own
  * activity (its saved thread's `lastActiveAt`, or when this window started it), so a worker's event never
@@ -17,8 +20,6 @@ export function threadRows(sessions: readonly SessionView[], state: ProjectState
 	const notes = new Map<string, number>();
 	for (const n of state.notes) if (n.thread) notes.set(n.thread, (notes.get(n.thread) ?? 0) + 1);
 	const counts = (id: string | null) => ({ planCount: id ? plans.get(id) ?? 0 : 0, noteCount: id ? notes.get(id) ?? 0 : 0, needs: id ? needs[id] ?? 0 : 0 });
-	// A thread with no agent session id resumes from its log (M8b).
-	const resumable = (t: ProjectStateView["threads"][number]) => (t.cli === "claude" ? t.claudeSessionId : t.codexThreadId) !== undefined || t.logged === true;
 	const { holder, waiting = [] } = state.checkout ?? {};
 	const held = holder && "thread" in holder ? holder.thread : undefined;
 	const checkout = (id: string | null) => (id === null ? {} : id === held ? { checkout: "holds" as const } : waiting.includes(id) ? { checkout: "waits" as const } : {});
@@ -28,13 +29,13 @@ export function threadRows(sessions: readonly SessionView[], state: ProjectState
 		return {
 			id: s.key, cli: s.cli, mode: s.mode, title: thread?.title, live: s.status,
 			lastActiveAt: thread?.lastActiveAt ?? started.get(s.key) ?? new Date(0).toISOString(),
-			resumable: thread ? resumable(thread) : false,
+			resumable: thread ? isResumable(thread) : false,
 			...(model !== undefined ? { model } : {}), ...counts(s.id), ...checkout(s.id),
 		};
 	});
 	const open = new Set(sessions.map((s) => s.id));
 	const past = state.threads.filter((t) => t.mode === "home" && !open.has(t.id)).map((t): ThreadRow => ({
-		id: t.id, cli: t.cli, mode: "home", title: t.title, lastActiveAt: t.lastActiveAt, resumable: resumable(t),
+		id: t.id, cli: t.cli, mode: "home", title: t.title, lastActiveAt: t.lastActiveAt, resumable: isResumable(t),
 		...(t.model !== undefined ? { model: t.model } : {}), ...counts(t.id),
 	}));
 	// Newest activity first; a tie keeps live before past, each in its own order.

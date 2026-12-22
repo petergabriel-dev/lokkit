@@ -489,9 +489,10 @@ export const AUTH_COMMANDS: Readonly<Record<Cli, { status: readonly string[]; lo
 	codex: { status: ["login", "status"], login: ["login"] },
 };
 
-/** What `auth:status` answers: nothing but whether the CLI is signed in (invariant 6). */
+/** What `auth:status` answers: nothing but whether the CLI is signed in (invariant 6), and whether its program wasn't found (L30). */
 export interface AuthStatus {
 	signedIn: boolean;
+	missing?: true;
 }
 
 /**

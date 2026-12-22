@@ -5,7 +5,7 @@ import type { BuildView, ChatRow, ProjectStateView } from "../main/policy.ts";
 import type { PlanRecord } from "../main/store.ts";
 import { chatFrom, EMPTY_CHAT, type ChatState } from "./chat.ts";
 import type { SessionView } from "./SessionPanel.tsx";
-import { gatherWork, interleave, isAnswered, pruneAnswered, needsCount, needsYou, NO_WORK, othersNeedingYou, pendingQuestions, placeWork, replyPreview, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
+import { canOpen, canReply, gatherWork, interleave, isAnswered, pruneAnswered, needsCount, needsYou, NO_WORK, othersNeedingYou, pendingQuestions, plainWords, placeWork, replyPreview, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
 
 const chat = (...rows: ChatRow[]): ChatState => ({ rows, hidden: 0 });
 const user = (id: string): ChatRow => ({ kind: "user", id, text: id });
@@ -566,4 +566,57 @@ test("L31: a planner that ended and is resumed by a Reply keeps its one row: the
 	const first = placeWork(placeWork(NO_WORK, "C", workItems([{ ...planner("t", "working"), key: "session-1" }], {}, project(), "C"), 2), "C", ended, 2);
 	const resumed = placeWork(first, "C", workItems([{ ...planner("t", "working"), key: "session-2" }], {}, project(), "C", ended), 4);
 	assert.deepEqual(resumed.placed.map((p) => [p.item.key, p.item.kind === "planner" && p.item.state]), [["planner:t", "planning"]]);
+});
+
+// ── §28 task 6: L22, L24, L29 ──
+
+test("L22: a row's excerpt is the reply's words: Markdown marks and link targets left out, then cut; words that look like marks stay", () => {
+	const words = (text: string, lines = 9) => plainWords(text, lines).text;
+	assert.equal(words("## Plan **saved**\n\n- [x] Fix `a*b*`\n1. See [the *spec*](docs/spec.md \"t\")\n> quoted __it__"), "Plan saved\n\nFix a*b*\nSee the spec\nquoted it");
+	assert.equal(words("| Name | State |\n|---|:-:|\n| a | done |\n\n---\nEnd ~~old~~ ![shot](x.png)"), "Name · State\na · done\n\nEnd old shot");
+	assert.equal(words("```sh\n# keep\nls -a | wc\n```\nran"), "# keep\nls -a | wc\nran");
+	assert.equal(words("snake_case_name and 2 * 3 * 4, a_b, C# and x > y, 2026. A year"), "snake_case_name and 2 * 3 * 4, a_b, C# and x > y, 2026. A year");
+	assert.equal(words("**Cut\nhere"), "Cut\nhere");
+	assert.equal(words("<b>not markup</b> \\*star\\*"), "<b>not markup</b> *star*", "text stays text (invariant 10)");
+	assert.deepEqual(replyPreview(chat(user("u"), agent("a", "# T\none\ntwo\nthree"))), { id: "a", text: "T\none\ntwo…" });
+	assert.deepEqual(replyPreview(chat(user("u"), agent("a", "---"))), { id: "a", text: "---" }, "a reply of marks is still a reply");
+	const start = performance.now();
+	for (const hostile of ["**a ".repeat(40_000), "[".repeat(100_000), "`".repeat(100_001), "_a".repeat(50_000), `${"- ".repeat(50_000)}x`, "a\n".repeat(50_000)]) plainWords(hostile, 3);
+	assert.ok(performance.now() - start < 500, `${performance.now() - start} ms`);
+});
+
+const savedPlanner = (id: string, startedBy: string | undefined, extra: object = {}) => ({ id, cli: "claude" as const, mode: "plan" as const, title: `Planner ${id}`, createdAt: "x", lastActiveAt: "2026-12-16T00:00:00.000Z", ...(startedBy ? { startedBy } : {}), ...extra });
+
+test("L24, L29: after a restart a saved planner with no Build yet is one Closed row in its own conversation only, with Open and Reply, needing nothing", () => {
+	const threads = [savedPlanner("mine", "C"), savedPlanner("other", "D"), savedPlanner("legacy", undefined), savedPlanner("built", "C"), savedPlanner("revised", "C"), savedPlanner("again", "C")];
+	const at = (n: number) => `2026-12-1${n}T00:00:00.000Z`;
+	const state = project(
+		[build("x", { plan: "p-built" }), build("y", { plan: "p-base", planChange: { reason: "r", at: "t", delivered: true, revision: "p-rev" } }), build("z", { plan: "p-first", status: "merged" })],
+		[plan("p-built", { thread: "built" }), plan("p-rev", { thread: "revised", status: "draft" }), plan("p-first", { thread: "again", createdAt: at(1) }), plan("p-second", { thread: "again", status: "draft", createdAt: at(9) }), plan("p-mine", { thread: "mine", status: "draft" })],
+		threads,
+	);
+	const planners = (conversation: string) => workItems([], {}, state, conversation).filter((i) => i.kind === "planner").map((i) => i.key);
+	assert.deepEqual(planners("C"), ["planner:mine", "planner:again"], "its latest plan has no Build");
+	assert.deepEqual(planners("D"), ["planner:other"]);
+	const item = only(workItems([], {}, state, "C"), "planner:mine") as Extract<WorkItem, { kind: "planner" }>;
+	assert.deepEqual([item.state, item.label, item.session, item.attention, canOpen(item), canReply(item), needsYou(item)], ["closed", "Planner mine", "mine", "", true, true, false]);
+	const all = workByConversation([], {}, state);
+	assert.deepEqual(all.D?.map((i) => i.key), ["planner:other"]);
+	assert.equal(needsCount(all.D!, new Map()), 0);
+	assert.equal(workByConversation([], {}, state, all), all, "unchanged");
+	// Placed with the open work, once; resumed, the same row updates in place; its Build starts and it stays, closed.
+	const lone = project([], [], [savedPlanner("mine", "C")]);
+	let items = workItems([], {}, lone, "C");
+	let placed = placeWork(NO_WORK, "C", items, 1);
+	assert.deepEqual(placed.placed.map((p) => `${p.item.key}@${p.at}`), ["planner:mine@1"]);
+	assert.equal(placeWork(placed, "C", items, 5), placed);
+	items = workItems([planner("mine", "working")], {}, lone, "C", items);
+	placed = placeWork(placed, "C", items, 5);
+	assert.deepEqual(placed.placed.map((p) => [p.item.key, p.at, (p.item as { state: string }).state]), [["planner:mine", 1, "planning"]]);
+	// Ended in the window: still its row, still open work for a fresh placement.
+	items = workItems([planner("mine", "exited")], {}, lone, "C", items);
+	assert.deepEqual(placeWork(NO_WORK, "C", items, 1).placed.map((p) => (p.item as { state: string }).state), ["ended"]);
+	placed = placeWork(placed, "C", workItems([], {}, project([build("b", { plan: "p-1" })], [plan("p-1", { thread: "mine" })], [savedPlanner("mine", "C")]), "C", items), 6);
+	const row = placed.placed.find((p) => p.item.key === "planner:mine")!.item as Extract<WorkItem, { kind: "planner" }>;
+	assert.deepEqual([row.state, row.unbuilt], ["closed", undefined]);
 });

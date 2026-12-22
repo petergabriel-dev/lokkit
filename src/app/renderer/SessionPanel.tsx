@@ -6,7 +6,7 @@ import { Composer, Transcript, type ComposerAttachments, type ComposerMentions, 
 import type { ComposerAction } from "./attach.ts";
 import type { Draft } from "./draft.ts";
 import type { OfferProps } from "./Offer.tsx";
-import { CHECKOUT_LABELS, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
+import { agentOption, CHECKOUT_LABELS, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
 
 /** A tab's state: the agent's own (idle, working, waiting) while it runs, else Lokkit's. */
 export type SessionStatus = "starting" | "idle" | "working" | "waiting" | "exited" | "switching" | "error";
@@ -37,8 +37,8 @@ export const START_HELP = "Starts on the project's default. Nothing is created u
  * and a help line. Nothing starts until Send; the window keeps the draft, so a refusal leaves it in the field
  * with the reason under it. `signIn` is today's sign-in panel, shown when the picked agent is signed out.
  */
-export function StartConversation({ choice, models, connected, busy = false, error, draft, onDraft, onChoice, onSend, signIn, fieldRef, plansShown, onTogglePlans, attachments, mentions, skills, objects, actions, snippets, onSaveSnippet }: {
-	choice: AgentChoice; models: ProjectStateView["models"]; connected: readonly Cli[]; busy?: boolean; error?: string;
+export function StartConversation({ choice, models, connected, missing, busy = false, error, draft, onDraft, onChoice, onSend, signIn, fieldRef, plansShown, onTogglePlans, attachments, mentions, skills, objects, actions, snippets, onSaveSnippet }: {
+	choice: AgentChoice; models: ProjectStateView["models"]; connected: readonly Cli[]; missing?: readonly Cli[]; busy?: boolean; error?: string;
 	draft: Draft; onDraft(next: Draft): void; onChoice(choice: AgentChoice): void; onSend(draft: Draft): void;
 	signIn?: ReactNode; fieldRef?: Ref<FieldHandle>;
 	/** M10b: the library's show/hide toggle. */
@@ -61,7 +61,7 @@ export function StartConversation({ choice, models, connected, busy = false, err
 			<h2 className="start-conversation-title" id="start-conversation-title">What are we working on?</h2>
 			<Composer agent="a new conversation" placeholder="Describe the work, or say “plan …”" status={busy ? "starting" : "idle"} busy={busy}
 				error={error} draft={draft} onDraft={onDraft} onSend={(next) => onSend(next)} onStop={() => {}} {...(fieldRef ? { fieldRef } : {})} {...(attachments ? { attachments } : {})} {...(mentions ? { mentions } : {})} {...(skills ? { skills } : {})} {...(objects ? { objects } : {})} {...(actions ? { actions } : {})} {...(snippets ? { snippets } : {})} {...(onSaveSnippet ? { onSaveSnippet } : {})}
-				picker={<AgentPicker {...choice} models={models} connected={connected} disabled={busy} reason="The conversation is starting." onChange={onChoice} />} />
+				picker={<AgentPicker {...choice} models={models} connected={connected} {...(missing ? { missing } : {})} disabled={busy} reason="The conversation is starting." onChange={onChoice} />} />
 			<p className="start-conversation-help">{START_HELP}</p>
 			{signIn}
 		</section>
@@ -151,10 +151,10 @@ export function SessionPicker({ models, model, effort, disabled, reason, labels 
 /**
  * M10a (SessionPanel.md "StartConversation"): the agent select, then SessionPicker for that agent's model and
  * effort, each with its agent's default first. An agent that isn't signed in still shows, marked so: Send leads
- * to its sign-in. A new agent drops the model, which belongs to the other agent's list.
+ * to its sign-in. One whose program wasn't found is marked so instead (L30): Send says why it can't start. A new agent drops the model, which belongs to the other agent's list.
  */
-export function AgentPicker({ cli, model, effort, models, connected, disabled = false, reason, onChange }: AgentChoice & {
-	models: ProjectStateView["models"]; connected: readonly Cli[]; disabled?: boolean; reason?: string; onChange(choice: AgentChoice): void;
+export function AgentPicker({ cli, model, effort, models, connected, missing, disabled = false, reason, onChange }: AgentChoice & {
+	models: ProjectStateView["models"]; connected: readonly Cli[]; missing?: readonly Cli[]; disabled?: boolean; reason?: string; onChange(choice: AgentChoice): void;
 }) {
 	return (
 		<>
@@ -163,7 +163,7 @@ export function AgentPicker({ cli, model, effort, models, connected, disabled = 
 				<select className="picker-select" value={cli} disabled={disabled} title={disabled ? reason : undefined}
 					onChange={(e) => onChange({ cli: e.target.value === "codex" ? "codex" : "claude" })}>
 					{(["claude", "codex"] as const).map((c) => (
-						<option key={c} value={c}>{connected.includes(c) ? CLI_LABELS[c] : `${CLI_LABELS[c]} (not signed in)`}</option>
+						<option key={c} value={c}>{agentOption(c, connected, missing)}</option>
 					))}
 				</select>
 			</label>
@@ -356,6 +356,10 @@ interface Props extends PlanChangeActions {
 	savedModels?: ProjectStateView["models"];
 	/** M9a: the agents signed in, and the project's planner default, for Home's PlanHandoff card. */
 	connected?: readonly Cli[];
+	/** L30: the agents whose program wasn't found. */
+	missing?: readonly Cli[];
+	/** L1: continues this session once it has ended; without it, nothing is saved to resume. */
+	resume?: { busy: boolean; error?: string; onResume(): void };
 	plannerDefault?: { cli: Cli; model?: string; effort?: string };
 	/** The server's refusal of a card's last click, by card id. */
 	proposalErrors?: Readonly<Record<string, string>>;
@@ -391,7 +395,7 @@ export function headerName(name: string): string {
 
 export function SessionPanel({
 	session, label: name, active, rows, hidden, questionErrors, sendError, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
-	savedModels, connected, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers,
+	savedModels, connected, missing, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers,
 	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, onSaveSnippet, onField, drop, ...planActions
 }: Props) {
 	const composer = useRef<FieldHandle>(null);
@@ -499,12 +503,13 @@ export function SessionPanel({
 							onAction: (cardId, action) => onProposal(session.key, cardId, action), onDismiss: (cardId) => onDismissProposal(session.key, cardId),
 						} : undefined} {...(session.mode === "home" && work ? { work } : {})} {...(session.mode === "home" && offers ? { offers } : {})} />
 					<Composer agent={label} status={chatStatus} error={sendError} fieldRef={field}
+						ended={{ line: session.mode === "plan" ? "This planner has ended." : "This conversation has ended.", ...(resume && !build ? { resume } : {}) }}
 						{...(conversation ? {
 							placeholder: "Write to this conversation, or say “plan …”",
 							// Only an idle conversation switches agents or sets its model and effort (Composer and picker spec).
 							...(session.status !== "exited" ? {
 								picker: <AgentPicker cli={session.cli} model={session.model} effort={session.effort}
-									models={{ ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) }} connected={connected ?? []}
+									models={{ ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) }} connected={connected ?? []} {...(missing ? { missing } : {})}
 									disabled={session.status !== "idle"} reason={session.status === "working" || session.status === "waiting" ? "Wait for the turn to end." : "Wait for the session to start."}
 									onChange={(choice) => {
 										if (session.status !== "idle") return;
@@ -586,7 +591,7 @@ export function PastThreadPanel({ thread, label: name, busy, error, onResume, lo
 			<div className="past-bar">
 				<p className="muted">This conversation has ended.</p>
 				{thread.resumable && (
-					<button type="button" className="button button-small" disabled={busy} aria-busy={busy} onClick={() => onResume(thread.id)}>
+					<button type="button" className="button button-small" aria-disabled={busy || undefined} aria-busy={busy} onClick={() => !busy && onResume(thread.id)}>
 						{busy ? "Resuming…" : "Resume"}
 					</button>
 				)}

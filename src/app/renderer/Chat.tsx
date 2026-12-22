@@ -106,6 +106,8 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 		previous.current = status;
 		if (from === status) return;
 		if (status === "idle" && from !== "working" && from !== "waiting") return;
+		// L29: a planner's end is said by its WorkerModal's header, on every tab, so not here too.
+		if (status === "ended" && mode === "plan") return;
 		const text = status === "idle" && endsStopped(rows) ? ANNOUNCE_STOPPED : ANNOUNCE[status];
 		if (text) setAnnouncement(text);
 	}, [status]);
@@ -688,6 +690,8 @@ export interface ComposerProps {
 	snippets?: ComposerSnippets;
 	/** M11c: the live session's own commands, for the / list. */
 	commands?: ComposerCommands;
+	/** L1: once the session has ended: its line, and Resume when a saved conversation can continue. The draft stays. */
+	ended?: { line: string; resume?: { busy: boolean; error?: string; onResume(): void } };
 	/** M11c: opens the SnippetsDialog's editor with this text; given, "Save as Snippet…" is the last action in the / list. */
 	onSaveSnippet?(text: string): void;
 }
@@ -734,7 +738,7 @@ export function editStep(way: "undo" | "redo"): void {
 	if (document.activeElement?.dispatchEvent(step)) document.execCommand(way);
 }
 
-export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, busy = false, attachments, mentions, skills, unavailable, objects, actions: given, snippets, commands, onSaveSnippet }: ComposerProps) {
+export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, busy = false, attachments, mentions, skills, unavailable, objects, actions: given, snippets, commands, ended, onSaveSnippet }: ComposerProps) {
 	const [own, setOwn] = useState<Draft>(EMPTY_DRAFT);
 	const draft = held ?? own;
 	const latest = useRef(draft);
@@ -1148,6 +1152,15 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 		opener.current.focus();
 		opener.current = null;
 	}, [preview]);
+	// L1: once the resumed session takes messages, focus goes from Resume (gone with it) to the field; focus the user moved meanwhile stays.
+	const resumed = useRef(false);
+	useEffect(() => {
+		if (closed || !resumed.current) return;
+		resumed.current = false;
+		const at = document.activeElement;
+		if (!at || at === document.body) field.current?.focus();
+	}, [closed]);
+	const resume = ended?.resume;
 	const showPills = attachments !== undefined && (attached.length > 0 || saving > 0 || attachments.dragging === true);
 	const attach = attachments && (
 		<button type="button" className="button button-small button-quiet" disabled={closed} onClick={attachments.onAttach}>
@@ -1291,7 +1304,22 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 					{buttons}
 				</div>
 			)}
-			{status === "ended" && <p className="chat-composer-line chat-muted">This thread has ended. Resume it to continue.</p>}
+			{status === "ended" && (
+				<div className="chat-composer-line chat-composer-ended">
+					<p className="chat-muted">{ended?.line ?? "This conversation has ended."}</p>
+					{resume && (
+						<button type="button" className="button button-small" aria-disabled={resume.busy || undefined} aria-busy={resume.busy || undefined}
+							onClick={() => {
+								if (resume.busy) return;
+								resumed.current = true;
+								resume.onResume();
+							}}>
+							{resume.busy ? "Resuming…" : "Resume"}
+						</button>
+					)}
+				</div>
+			)}
+			{status === "ended" && resume?.error && <p className="chat-composer-line error" role="alert">{resume.error}</p>}
 			{problem && (
 				<p id={errorId} className="chat-composer-line error" role="alert">
 					{problem}

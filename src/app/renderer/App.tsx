@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, ModelOption, OfferResult, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
 import type { OfferProps } from "./Offer.tsx";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
@@ -20,8 +20,8 @@ import {
 	isAnswered as isAnsweredIn, type Answered, type WorkerTab, type WorkItem, type WorkPlacement,
 } from "./work.ts";
 import { WorkRow, workStateWords } from "./Work.tsx";
-import { BuildActions, buildEndedLine, BuildTasksTab, latestPlan, PlannerNotes, PlannerPlan, SavedLog, WorkerModal, workerTab, type WaitingItem } from "./WorkerModal.tsx";
-import { threadRows } from "./rows.ts";
+import { BuildActions, buildEndedLine, BuildTasksTab, latestPlan, PlannerActions, PlannerNotes, PlannerPlan, SavedLog, WorkerModal, workerTab, type WaitingItem } from "./WorkerModal.tsx";
+import { isResumable, threadRows } from "./rows.ts";
 
 /** A Build's review in this window, for its WorkerModal's Review tab: what was last loaded. */
 interface ReviewState {
@@ -107,12 +107,14 @@ export function App() {
 	const [modal, setModal] = useState<{ worker: ModalWorker; tab: WorkerTab }>();
 	const [answered, setAnswered] = useState<Answered>(() => new Map());
 	const [logs, setLogs] = useState<Record<string, ChatEvent[] | null>>({});
-	const [workerBusy, setWorkerBusy] = useState<Record<string, "stop" | "resume" | "discard" | "approve" | "dismiss">>({});
+	const [workerBusy, setWorkerBusy] = useState<Record<string, "stop" | "end" | "discard" | "approve" | "dismiss">>({});
 	// Each CLI's login in this window (M7 task 12).
 	const [logins, setLogins] = useState<Partial<Record<Cli, LoginView>>>({});
 	const loggingIn = useRef(new Set<Cli>());
 	// M9a: the agents signed in, as their own status commands said: what Home's PlanHandoff card offers.
 	const [connected, setConnected] = useState<readonly Cli[]>([]);
+	// L30: the agents whose program wasn't found, by the same read.
+	const [missing, setMissing] = useState<readonly Cli[]>([]);
 	// M10a: the bare composer: its kept draft, the agent picked for it (none: the project's default), its pending
 	// start and refusal, and the agent whose sign-in sends the draft once. Which project has had its latest conversation
 	// selected on open; what the status region says.
@@ -139,7 +141,10 @@ export function App() {
 	const [dragging, setDragging] = useState<string | null>(null);
 	// M9a: File → Defaults….
 	const [defaultsOpen, setDefaultsOpen] = useState(false);
-	const connect = (cli: Cli, on: boolean) => setConnected((all) => (on ? (all.includes(cli) ? all : [...all, cli].sort()) : all.filter((c) => c !== cli)));
+	const connect = (cli: Cli, on: boolean, gone = false) => {
+		setConnected((all) => (on ? (all.includes(cli) ? all : [...all, cli].sort()) : all.filter((c) => c !== cli)));
+		setMissing((all) => (all.includes(cli) === gone ? all : gone ? [...all, cli] : all.filter((c) => c !== cli)));
+	};
 	const [state, setState] = useState<ProjectStateView>(EMPTY_STATE);
 	const [threadsOpen, setThreadsOpen] = useState(true);
 	// M10b: the library shows by the window's width and the user's last show or hide (PlansPane.tsx plansVisible).
@@ -166,6 +171,8 @@ export function App() {
 	// Past threads being resumed, and why a resume failed, by thread id.
 	const [resuming, setResuming] = useState<Record<string, { busy: boolean; error?: string }>>({});
 	const resumingNow = useRef(new Set<string>());
+	// L29: planners being ended, so a second press before a re-render does nothing.
+	const ending = useRef(new Set<string>());
 	// The plans already seen, so a new one can be announced in its session's header; null until the first state.
 	const seenPlans = useRef<Set<string> | null>(null);
 	// Sessions being switched to another agent; checked synchronously, unlike React state, so a second
@@ -582,6 +589,25 @@ export function App() {
 	}
 
 	/**
+	 * L29: End planner: ends that planner's session and nothing else. Its panel stays, ended, with its transcript and any
+	 * typed draft, so Resume continues both. While it restarts for a plan change or an agent switch, it can't be ended.
+	 */
+	async function endPlanner(id: string) {
+		const session = current.current.sessions.find((s) => s.id === id);
+		if (!session || session.mode !== "plan" || session.status === "exited" || session.status === "error" || session.status === "switching" || ending.current.has(id)) return;
+		ending.current.add(id);
+		try {
+			await working(id, "end", async () => {
+				await window.lokkit.close(id);
+				agentStatus.current.delete(id);
+				setSessions((list) => list.map((s) => (s.id === id ? { ...s, status: "exited", exitCode: undefined, error: undefined, notice: undefined } : s)));
+			});
+		} finally {
+			ending.current.delete(id);
+		}
+	}
+
+	/**
 	 * M10a: the bare composer's Send: one session:start with the picked agent, model and effort and the message, which
 	 * the agent gets as its first user turn. The conversation is listed and selected only once it has started; a
 	 * refusal keeps the draft and shows under it, and a signed-out agent shows its sign-in, which sends the draft once.
@@ -601,6 +627,7 @@ export function App() {
 				: await window.lokkit.startParts(cli, message.parts, from, paths);
 			if (result.ok) {
 				addSession(result.session, true, false);
+				connect(cli, true);
 				// M11a/M11b: what was sent leaves with its pills; anything typed or attached since stays. A refusal keeps both.
 				setDraft((now) => withoutSent(now, sent));
 				dropSent(START_KEY, paths);
@@ -661,21 +688,23 @@ export function App() {
 	/**
 	 * Adds a session main has started for a thread, and selects it if that thread's row was selected.
 	 * A resumed one (`history`) shows its earlier messages too. An ended tab of the same thread gives way
-	 * to it, and its rows are read afresh from the log.
+	 * to it, and its rows are read afresh from the log. L1: it takes that tab's key, so the panel stays, with the
+	 * message typed in it and its attachments.
 	 */
 	function addSession(session: SessionInfo, select: boolean, history: boolean): string {
-		const key = `session-${++nextKey}`;
+		const stale = current.current.sessions.filter((s) => s.id === session.id).map((s) => s.key);
+		const key = stale[0] ?? `session-${++nextKey}`;
 		started.current.set(key, new Date().toISOString());
 		acceptChat(session.id);
-		const stale = current.current.sessions.filter((s) => s.id === session.id).map((s) => s.key);
-		for (const old of stale) started.current.delete(old);
 		if (stale.length) setChats(({ [session.id]: _old, ...rest }) => rest);
+		// Why its last message wasn't sent: the session had ended, and now it runs.
+		setSendErrors(({ [session.id]: _old, ...rest }) => rest);
 		setSessions((list) => [...list.filter((s) => !stale.includes(s.key)), {
 			key, id: session.id, cli: session.cli, mode: session.mode, status: runningStatus(session.id), version: session.version, expectedVersion: session.expectedVersion,
 			models: reported.current.get(session.id), model: session.model, effort: session.effort, ...(session.startedBy !== undefined ? { startedBy: session.startedBy } : {}),
 		}]);
 		// M10b: only a conversation takes the centre; a worker opens in the WorkerModal.
-		if (session.mode === "home") setActiveKey((active) => (select || active === session.id || (active !== undefined && stale.includes(active)) ? key : active));
+		if (session.mode === "home") setActiveKey((active) => (select || active === session.id ? key : active));
 		if (history) void loadHistory(session.id);
 		return key;
 	}
@@ -1051,7 +1080,7 @@ export function App() {
 	useEffect(() => {
 		void window.lokkit.getProject().then(setProject);
 		// M9a: which agents are signed in, read once; Sign in… and a signed-out start update it.
-		for (const cli of ["claude", "codex"] as const) void window.lokkit.authStatus(cli).then((status) => connect(cli, status.signedIn), () => {});
+		for (const cli of ["claude", "codex"] as const) void window.lokkit.authStatus(cli).then((status) => connect(cli, status.signedIn, status.missing === true), () => {});
 		const unsubscribe = [
 			window.lokkit.onMenuCommand((command) => commands.current(command)),
 			window.lokkit.onEvent((id, event) => events.current(id, event)),
@@ -1145,7 +1174,9 @@ export function App() {
 	const modalThread = modal?.worker.kind === "planner" ? modal.worker.thread
 		: modal ? state.builds.find((b) => modal.worker.kind === "build" && b.id === modal.worker.build)?.thread : undefined;
 	const modalRunning = modalThread !== undefined && sessions.some((s) => s.id === modalThread && (isRunning(s.status) || s.status === "starting"));
-	const modalLog = modalThread !== undefined && !modalRunning ? modalThread : undefined;
+	// L1: a planner that ended in this window keeps its panel, with its rows and draft; only a closed one needs its log.
+	const modalPanel = modalRunning || (modal?.worker.kind === "planner" && sessions.some((s) => s.id === modalThread));
+	const modalLog = modalThread !== undefined && !modalPanel ? modalThread : undefined;
 	useEffect(() => {
 		const ids = [pastConversation, modalLog].filter((id): id is string => id !== undefined);
 		let live = true;
@@ -1168,13 +1199,13 @@ export function App() {
 		}
 	}, [state]);
 
-	/** M10b: runs a worker's header or plan-change action, marked busy meanwhile. */
-	async function working(buildId: string, what: "stop" | "resume" | "discard" | "approve" | "dismiss", run: () => Promise<unknown>) {
-		setWorkerBusy((all) => ({ ...all, [buildId]: what }));
+	/** M10b: runs a worker's header or plan-change action, marked busy meanwhile: by Build id, or a planner's thread id (L29). */
+	async function working(worker: string, what: "stop" | "end" | "discard" | "approve" | "dismiss", run: () => Promise<unknown>) {
+		setWorkerBusy((all) => ({ ...all, [worker]: what }));
 		try {
 			await run();
 		} finally {
-			setWorkerBusy(({ [buildId]: _done, ...rest }) => rest);
+			setWorkerBusy(({ [worker]: _done, ...rest }) => rest);
 		}
 	}
 
@@ -1216,13 +1247,23 @@ export function App() {
 				}
 			} else if (!(await window.lokkit.send(id, text))) return "Lokkit couldn't send your reply: the session isn't running.";
 		} else {
+			const worker = item.kind === "planner" ? "the planner" : "the Build";
+			// L29: one resume at a time, whether Resume or Reply asked for it.
+			if (resumingNow.current.has(id) || ending.current.has(id)) return `Lokkit is still ${ending.current.has(id) ? "ending" : "resuming"} ${worker}. Send your reply again in a moment.`;
+			resumingNow.current.add(id);
+			setResuming((all) => ({ ...all, [id]: { busy: true } }));
 			acceptChat(id);
-			const result = await window.lokkit.resumeThread(id, text);
-			if (!result.ok) {
-				if (!list.some((s) => s.id === id)) dropChat(id);
-				return `Lokkit couldn't resume ${item.kind === "planner" ? "the planner" : "the Build"}: ${result.error}`;
+			try {
+				const result = await window.lokkit.resumeThread(id, text);
+				if (!result.ok) {
+					if (!list.some((s) => s.id === id)) dropChat(id);
+					return `Lokkit couldn't resume ${worker}: ${result.error}`;
+				}
+				addSession(result.session, false, true);
+			} finally {
+				resumingNow.current.delete(id);
+				setResuming(({ [id]: _done, ...rest }) => rest);
 			}
-			addSession(result.session, false, true);
 		}
 		markAnswered(item);
 		setSaid("Reply sent");
@@ -1280,6 +1321,15 @@ export function App() {
 		setStart({});
 	};
 
+	/** L29: a saved conversation or planner Resume can continue. */
+	const resumableThread = (id: string): boolean => state.threads.some((t) => t.id === id && isResumable(t));
+	/** L1: an ended session's Resume, in its Composer; none when nothing was sent, so nothing is saved. A planner's refusal shows once, under the WorkerModal's header. */
+	const resumeFor = (session: SessionView, id: string): Pick<ComponentProps<typeof SessionPanel>, "resume"> => {
+		if (!resumableThread(id)) return {};
+		const error = resuming[id]?.error ?? session.error;
+		return { resume: { busy: resuming[id]?.busy === true, ...(error && session.mode === "home" ? { error } : {}), onResume: () => void resumeThread(id) } };
+	};
+
 	// A session's panel: a conversation's in the centre, a worker's in the WorkerModal.
 	const panelFor = (session: SessionView, active: boolean) => {
 		const row = rows.find((r) => r.id === session.key);
@@ -1306,7 +1356,7 @@ export function App() {
 				{...(session.id ? { mentions: mentionsFor(session.id) } : {})}
 				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
 				onSwitchMenu={showSwitchMenu} onSetModel={(key, model, effort) => void setModel(key, model, effort)}
-				savedModels={state.models} connected={connected} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
+				savedModels={state.models} connected={connected} missing={missing} {...(session.id && !build ? resumeFor(session, session.id) : {})} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
 				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps}
 				onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}
 				build={build} onStopBuild={(key) => void closeSession(key)} onReview={(id) => openWorker({ kind: "build", build: id }, "review")}
@@ -1340,7 +1390,8 @@ export function App() {
 			const session = sessions.find((s) => s.id === thread);
 			const record = state.threads.find((t) => t.id === thread);
 			const item = flat.find((i): i is Extract<WorkItem, { kind: "planner" }> => i.kind === "planner" && i.session === thread);
-			const running = session !== undefined && (isRunning(session.status) || session.status === "starting");
+			const running = session !== undefined && session.status !== "exited" && session.status !== "error";
+			const refused = resuming[thread]?.error ?? (running ? undefined : session?.error);
 			const plan = latestPlan(state.plans, thread);
 			const panel = tab === "plan" ? (
 				<PlannerPlan key={worker.plan ?? thread} initial={worker.plan} plans={state.plans} thread={thread} builds={state.builds} threadName={(id) => planThreadName(state.threads.find((t) => t.id === id))}
@@ -1360,8 +1411,14 @@ export function App() {
 					approving={approving} approveError={approveError?.text} buildCap={state.buildCap}
 					agent={plan?.buildRequest?.cli ?? record?.cli} models={state.models} connected={connected} />
 			) : tab === "notes" ? <PlannerNotes notes={state.notes} thread={thread} />
-				: running ? panelFor(session, true) : <SavedLog events={logs[thread]} ended="This planner has ended." thumbs={window.lokkit.thumb} />;
+				: session ? panelFor(session, true) : <SavedLog events={logs[thread]} ended="This planner has ended." thumbs={window.lokkit.thumb} />;
 			return {
+				actions: (
+					<PlannerActions key={thread} running={running} resumable={resumableThread(thread)} blocked={session?.status === "switching"}
+						{...(workerBusy[thread] === "end" ? { busy: "end" as const } : resuming[thread]?.busy ? { busy: "resume" as const } : {})}
+						onEnd={() => void endPlanner(thread)} onResume={() => void resumeThread(thread)} />
+				),
+				...(refused ? { error: refused } : {}),
 				key: item?.key ?? `planner-thread:${thread}`, kind: "planner", panel,
 				state: item ? workStateWords(item) : session ? "Ended" : "Closed",
 				title: item?.label ?? (record ? threadLabel({ cli: record.cli, mode: record.mode, lastActiveAt: record.lastActiveAt, ...(record.title !== undefined ? { title: record.title } : {}) }) : "Planner"),
@@ -1412,7 +1469,7 @@ export function App() {
 				{error && <p className="error app-alert" role="alert">{error}</p>}
 				{/* M10a: with nothing selected, the bare composer: the first message starts a conversation. */}
 				{!activeRow && (
-					<StartConversation choice={choice} models={state.models} connected={connected} busy={start.busy} error={start.error}
+					<StartConversation choice={choice} models={state.models} connected={connected} missing={missing} busy={start.busy} error={start.error}
 						draft={draft} onDraft={setDraft} onChoice={setPick} onSend={(sent) => void startConversation(sent)} fieldRef={startField}
 						attachments={attachmentsFor(START_KEY)} mentions={mentionsFor()} skills={skillsFor({ cli: choice.cli }, choice.cli)}
 						objects={objects} actions={actionsFor(START_KEY, false)} snippets={snippets} onSaveSnippet={(text) => saveAsSnippet(START_KEY, text)}
@@ -1438,7 +1495,7 @@ export function App() {
 			</WorkerModal>
 			<SnippetsDialog open={snippetsUi.open} {...(snippetsUi.text !== undefined ? { initialText: snippetsUi.text } : {})} request={snippetsUi.request} snippets={snippetsApi} onClose={closeSnippets} />
 			<SetupCommandDialog open={setup.open} value={state.setupCommand ?? ""} error={setup.error} onSave={saveSetupCommand} onClose={() => setSetup({ open: false })} />
-			<DefaultsDialog open={defaultsOpen} defaults={state.defaults ?? {}} lists={state.models ?? {}} connected={connected} onSave={saveDefaults} onClose={() => setDefaultsOpen(false)} />
+			<DefaultsDialog open={defaultsOpen} defaults={state.defaults ?? {}} lists={state.models ?? {}} connected={connected} missing={missing} onSave={saveDefaults} onClose={() => setDefaultsOpen(false)} />
 			<McpServersDialog open={mcp.open} servers={mcp.servers} allowed={mcp.allowed} error={mcp.error} onSave={saveMcpAllowlist} onClose={() => setMcp({ open: false, allowed: [] })} />
 			{plansOpen && (
 				// M10b: the read-only library. A plan opens its planner's Plan tab; "Open its Build" opens the Build; no Approve here.

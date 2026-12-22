@@ -450,8 +450,8 @@ test("M9a T8: a PlanHandoff click is checked twice, sends the one handoff reques
 	// A refusal: the same per-card error the other actions use, shown under the card.
 	assert.ok(app.includes("return { ...all, [id]: result && !result.ok ? { ...rest, [cardId]: result.error } : rest };"));
 	// The selects offer the agents signed in, and the planner default from the project's state.
-	assert.ok(app.includes("connected={connected} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}"));
-	assert.ok(app.includes("window.lokkit.authStatus(cli).then((status) => connect(cli, status.signedIn)"));
+	assert.ok(app.includes("{...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}"));
+	assert.ok(app.includes("window.lokkit.authStatus(cli).then((status) => connect(cli, status.signedIn, status.missing === true)"));
 	assert.ok(app.includes("connect(cli, true);"), "a sign-in adds the agent");
 	assert.doesNotMatch(proposal, /window\.lokkit/, "the card sends nothing itself");
 	assert.doesNotMatch(proposal, /style=|style:|dangerouslySetInnerHTML/);
@@ -607,7 +607,7 @@ test("M10a T12: StartConversation: its title, field, picker on the project's def
 	assert.match(render(Composer, { agent: "Codex", status: "idle", onSend: noop, onStop: noop }), /placeholder="Message Codex…"[\s\S]*>Send<\/button><\/div><\/div><\/div>$/);
 	// The window: with nothing selected, the bare composer on the project's conversation default, else the first signed-in agent.
 	assert.ok(app.includes('const choice: AgentChoice = pick ?? state.defaults?.home ?? { cli: connected[0] ?? "claude" };'));
-	assert.ok(app.includes("{!activeRow && (\n\t\t\t\t\t<StartConversation choice={choice} models={state.models} connected={connected} busy={start.busy} error={start.error}"));
+	assert.ok(app.includes("{!activeRow && (\n\t\t\t\t\t<StartConversation choice={choice} models={state.models} connected={connected} missing={missing} busy={start.busy} error={start.error}"));
 	assert.ok(app.includes('<p className="visually-hidden" role="status">{said}</p>'));
 });
 
@@ -708,8 +708,10 @@ test("M10b T11: a worker never takes the centre: rows open the WorkerModal on th
 	assert.ok(open.includes('if (worker.kind === "build" && selected === "review") void loadReview(worker.build);'), "Open review loads the review in the modal");
 	assert.ok(open.includes('openWorker({ kind: "planner", thread: item.record.thread }, tab);'), "a Build request opens its planner (Read the plan: on Plan)");
 	assert.doesNotMatch(open, /setActiveKey/);
-	assert.ok(app.includes('if (session.mode === "home") setActiveKey((active) => (select || active === session.id || (active !== undefined && stale.includes(active)) ? key : active));'), "a new worker session never takes the selection");
+	assert.ok(app.includes('if (session.mode === "home") setActiveKey((active) => (select || active === session.id ? key : active));'), "a new worker session never takes the selection");
 	// L31: an ended tab of the thread gives way to the resumed session, whoever resumed it; a running one is left alone.
+	// L1: it keeps that tab's key, so its panel, the draft typed in it and its attachments stay.
+	assert.ok(app.includes("const key = stale[0] ?? `session-${++nextKey}`;"));
 	assert.ok(app.includes("setSessions((list) => [...list.filter((s) => !stale.includes(s.key)), {"));
 	assert.ok(app.includes('current.current.sessions.some((s) => s.id === id && s.status !== "exited" && s.status !== "error")) return;'));
 	assert.ok(app.includes('{sessions.filter((session) => session.mode === "home").map((session) => panelFor(session, session.key === activeKey))}'));
@@ -745,7 +747,10 @@ test("M10b T11: Reply sends to a running worker's own session, else resumes it w
 	// L23: a planner that is asking gets it as the answer to its open cards, never as a message behind them.
 	assert.ok(reply.indexOf('if (item.kind === "planner" && item.state === "asking") {') < reply.indexOf("window.lokkit.send(id, text)"));
 	assert.ok(reply.includes("if (!(await answer(id, card.id, Object.fromEntries(card.questions.map((q) => [q.question, text]))))) return"));
-	assert.ok(reply.includes('return `Lokkit couldn\'t resume ${item.kind === "planner" ? "the planner" : "the Build"}: ${result.error}`;'));
+	assert.ok(reply.includes('const worker = item.kind === "planner" ? "the planner" : "the Build";'));
+	assert.ok(reply.includes("return `Lokkit couldn't resume ${worker}: ${result.error}`;"));
+	// L29: Reply and Resume never start the same worker twice.
+	assert.ok(reply.indexOf("if (resumingNow.current.has(id) || ending.current.has(id)) return") < reply.indexOf("resumingNow.current.add(id);"));
 	assert.ok(reply.includes("addSession(result.session, false, true);"), "resumed without taking the selection");
 	assert.ok(reply.includes("markAnswered(item);\n\t\tsetSaid(\"Reply sent\");\n\t\treturn undefined;"));
 	// Never the conversation's agent, and no approve, merge, discard or switch on this path (invariants 1, 4 and 10).
@@ -1274,4 +1279,46 @@ test("M11c review: with no project, Snippets… and Save as Snippet… say to op
 	assert.ok(app.includes('case "snippets": return current.current.project ? setSnippetsUi('));
 	assert.ok(app.includes(': setError("Open a project first, then open your snippets.");'));
 	assert.ok(app.includes('case "save-snippet": {\n\t\t\t\tif (!current.current.project) return setError("Open a project first, then save a snippet.");'));
+});
+
+// ── §28 task 6: L1, L29, L30 ──
+
+test("L30: an agent whose program wasn't found reads (not found), one signed out (not signed in), in the picker and the defaults", async () => {
+	const { render } = await import("./render.ts");
+	const { AgentPicker } = await import("./SessionPanel.tsx");
+	const { agentOption } = await import("./labels.ts");
+	assert.deepEqual([agentOption("claude", [], ["claude"]), agentOption("claude", []), agentOption("codex", ["codex"], ["claude"])], ["Claude Code (not found)", "Claude Code (not signed in)", "Codex"]);
+	const html = render(AgentPicker, { cli: "claude", models: {}, connected: ["codex"], missing: ["claude"], onChange: () => {} });
+	assert.match(html, /<option value="claude" selected="">Claude Code \(not found\)<\/option><option value="codex">Codex<\/option>/);
+	const dialog = read("./DefaultsDialog.tsx");
+	assert.ok(dialog.includes("{agentOption(c, connected, missing)}"));
+	// Only a signed-out start offers sign-in; a missing program's refusal has none.
+	assert.ok(app.includes("...(result.signedOut ? { signIn: cli } : {})"));
+});
+
+test("L1: an ended session's panel stays: its header reads ended, its transcript and draft stay, and its Composer offers Resume when a saved conversation can continue", async () => {
+	const { render } = await import("./render.ts");
+	const { SessionPanel } = await import("./SessionPanel.tsx");
+	const noop = () => {};
+	const session = { key: "s1", id: "t1", cli: "claude" as const, mode: "home" as const, status: "exited" as const };
+	const props = { session, label: "Fix it", name: "Fix it", active: true, rows: [{ kind: "agent" as const, id: "a", text: "Half done" }], onSend: noop, onStop: noop, onAnswer: noop, onSignIn: noop, onCheckSignIn: noop };
+	const resume = { busy: false, onResume: noop };
+	const html = render(SessionPanel, { ...props, resume });
+	assert.match(html, /aria-live="polite"> · ended</);
+	assert.match(html, /Half done/);
+	assert.match(html, /<p class="chat-muted">This conversation has ended\.<\/p><button type="button" class="button button-small">Resume<\/button>/);
+	assert.match(render(SessionPanel, { ...props, resume: { ...resume, busy: true } }), /aria-disabled="true" aria-busy="true">Resuming…<\/button>/);
+	assert.match(render(SessionPanel, { ...props, resume: { ...resume, error: "No <agent>." } }), />Resume<\/button><\/div><p class="chat-composer-line error" role="alert">No &lt;agent&gt;\.<\/p>/);
+	// Nothing sent yet, so nothing is saved to resume.
+	assert.doesNotMatch(render(SessionPanel, props), />Resume</);
+	assert.match(render(SessionPanel, { ...props, session: { ...session, mode: "plan" }, resume }), /This planner has ended\.<\/p><button/);
+	assert.ok(app.includes("if (!resumableThread(id)) return {};"));
+});
+
+test("L29: End planner ends only the planner asked for, once; ⌘W, Escape and Close still only hide the modal", () => {
+	const end = app.slice(app.indexOf("async function endPlanner(id: string)"), app.indexOf("M10a: the bare composer's Send: one session:start"));
+	assert.ok(end.includes('session.mode !== "plan"') && end.includes("ending.current.has(id)"));
+	assert.deepEqual(end.match(/window\.lokkit\.\w+\([^)]*\)/g), ["window.lokkit.close(id)"]);
+	assert.equal(app.split("endPlanner(").length, 3, "its definition and the button");
+	assert.ok(app.includes("onTab={openWorkerTab} onClose={() => setModal(undefined)}>"));
 });
