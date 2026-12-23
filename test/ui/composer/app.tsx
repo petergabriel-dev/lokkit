@@ -2,7 +2,10 @@
 // server. `?app` draws it (main.tsx). window.lk holds the fixture: `state` with push() to send it, emit() for a chat
 // event, exit() for a process that ended by itself, menu() for a menu command, `calls` for every request the window
 // made, and `answers` to steer a request's next answer (a value, or a function of its arguments).
-import type { ChatEvent, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
+// `?app&open=saved` (or `missing`, `long`, `none`) starts with no project: Recents with saved projects, with the last
+// one's folder gone, with six long names, or First run.
+import type { RecentProjects } from "../../../src/app/main/opening.ts";
+import type { ChatEvent, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { LokkitApi } from "../../../src/app/preload/preload.ts";
 import { App } from "../../../src/app/renderer/App.tsx";
 
@@ -19,6 +22,26 @@ export const OTHER = "123e4567-e89b-42d3-a456-426614174003";
 const at = (minute: number) => `2026-12-22T09:${String(minute).padStart(2, "0")}:00.000Z`;
 
 type Listener = (...args: any[]) => void;
+
+/** The open screen's saved projects, by `?open=`. Their keys are their place in the list, as 32 hex characters. */
+export function recents(kind: string): RecentProjects {
+	const key = (n: number) => String(n).padStart(32, "0");
+	const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+	const talks = [{ id: HEADER, name: "Fix the header", lastActiveAt: ago(0.1) }, { id: LOGIN, name: "Fix the login", lastActiveAt: ago(30) }, { id: "gone", name: "One that is gone", lastActiveAt: ago(24 * 5) }];
+	const project = (n: number, name: string, hours: number, extra = {}) => ({ key: key(n), name, path: `~/Documents/Projects/${name}`, missing: false, lastActiveAt: ago(hours), ready: 0, conversations: talks, ...extra });
+	if (kind === "none") return { projects: [] };
+	if (kind === "long") {
+		const long = "a-project-with-a-very-long-name-".repeat(6);
+		return { selected: key(0), projects: [0, 1, 2, 3, 4, 5].map((n) => project(n, `${n}-${long}`, n * 24, { ready: 12, conversations: talks.map((t) => ({ ...t, name: `${t.name} ${"and everything around it ".repeat(12)}` })) })) };
+	}
+	return {
+		selected: key(1),
+		projects: [
+			project(0, "lokkit", 0.1, { ready: 1 }), project(1, "storefront", 26, { ready: 2, missing: kind === "missing" }),
+			project(2, "field-notes", 24 * 9, { conversations: [] }), project(3, "pi-extensions", 24 * 400),
+		],
+	};
+}
 
 function fixture() {
 	const params = new URLSearchParams(location.search);
@@ -47,6 +70,9 @@ function fixture() {
 	const calls: { name: string; args: unknown[] }[] = [];
 	const answers: Record<string, unknown> = {};
 	const open = new Set<string>();
+	const kind = params.get("open");
+	let project: ProjectInfo | null = kind === null ? { path: "/project", name: "project" } : null;
+	const opened = (): OpenProjectResult => ({ status: "opened", project: (project = { path: "/project", name: "project" }) });
 	const info = (id: string): SessionInfo => {
 		const thread = state.threads.find((t) => t.id === id)!;
 		return { id, cli: thread.cli, mode: thread.mode as SessionInfo["mode"], version: "1.0", expectedVersion: "1.0", ...(thread.startedBy ? { startedBy: thread.startedBy } : {}) };
@@ -73,7 +99,12 @@ function fixture() {
 		count: (name: string) => calls.filter((call) => call.name === name).length,
 	};
 	const own: Record<string, (...args: any[]) => unknown> = {
-		getProject: () => ({ path: "/project", name: "project" }),
+		getProject: () => project,
+		recentProjects: () => recents(kind ?? "none"),
+		openProject: (): OpenProjectResult => ({ status: "canceled" }),
+		openRecent: opened,
+		openDropped: opened,
+		locateProject: opened,
 		getState: () => structuredClone(state),
 		authStatus: (cli: string) => (params.get("missing") === cli ? { signedIn: false, missing: true } : { signedIn: params.get("signedout") !== cli }),
 		threadLog: (id: string) => structuredClone(logs[id] ?? null),
