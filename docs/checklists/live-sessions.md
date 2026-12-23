@@ -3165,3 +3165,32 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 | L38 | older, minor | An untitled planner is named by the time of its last activity, so its name changes while it works. **Fixed in code (2026-12-23):** it's named by when it started. `work.test.ts` "L38". Unverified in the app. | LV2, `labels.ts:201` |
 | L39 | older | A message typed in a planner's Chat tab while its question is open takes that question off the planner's row and out of "needs you", though the planner still waits for the answer. Its Chat tab still shows the card. Found in the code, not seen in the app. **Fixed in code (2026-12-23):** the question stays on the row, and in the count, until it ends. `work.test.ts` "L39"; `following.js`. Unverified in the app. | `work.ts` (`pendingQuestions` looked only after the last user row) |
 | L40 | older, minor | Once every offer is committed, the refused merge says "Merge again when you're ready.", but Merge stays off until Refresh. A committed file that changes again before that still counts as committed there. Found in the code, not seen in the app. **Fixed in code (2026-12-23):** the review reloads by itself, and a new refusal starts over. `offers.js`. Unverified in the app. | `BuildReview.tsx`, `Offer.tsx` |
+
+### 28.3 L35 to L40 in the app, VoiceOver, Reduce transparency and Light (2026-12-23)
+
+- **Purpose:** to see in the app what §28.2 left unverified: L35 to L40, VoiceOver (LV12), Reduce transparency on the surfaces changed since GL8, and the light theme.
+- **Rules:** §14's. Each row ends as Pass, Fail, Inconclusive or Not run, from what was seen in the app, never from a test or from the code. A failure is recorded here and not fixed in this run.
+- **Under test:** `main` at `eaaff99`, whose `src/` and `test/` are those of `6b94360`; Claude Code 2.1.356, codex-cli 0.179.0, Electron 45.6.2, macOS 26.6.2.
+- **Who ran it:** Claude Code (Opus 5.6, high effort) drove the dev build at your request through cmux-cua and System Events, from outside Lokkit. The build was started from Terminal.app with a clean environment.
+- **Test data:** its own data folder, `~/Library/Application Support/Lokkit-live-35`, with a new fixture repository, `~/.lokkit-spike/live-35`, and a copy of the `fixture` project from `Lokkit-live-m11`. In that copy only, three saved Codex planners of 2026-12-16 were given a conversation (`startedBy`), so that Lokkit lists them (LV16). Your own Lokkit was closed, and its data folder was not used.
+- **Settings before the run:** Reduce transparency off, Reduce motion on, Dark, VoiceOver off (`voiceOverOnOffKey` 0).
+- **Suites on this commit:**
+  - `npm run typecheck` and `electron-vite build`: clean.
+  - `npm test` in three parallel parts: 890 of 892. The two that failed are time limits: "a fresh list of 200 snippets takes p95 under 200 ms" (244 ms) and "searchFiles answers in under 100 ms on 20,000 paths" (266 ms). Their two files, run again one after the other with nothing else running, passed: 12 of 12 and 9 of 9.
+  - All 14 matrices of `test/ui/composer`, three browsers at a time and `slow` alone: 310 PASS lines, no FAIL.
+- **Before the rows:** both agents answered one short message. Lokkit's 7 processes had no TCP or UDP listener, and one `mcp.sock` (§9.1, M12).
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| LV14 | L35, Claude Code: send a message, then have it ask a two-option question; type a message instead of answering; then answer the card. Quit and reopen. | "This message waits for your answer to the question above." once, under that message only. After the answer the line goes and the message is sent. The line isn't in the saved transcript. | Not run |
+| LV15 | L35, Codex: the same, but leave the card until Codex's own wait ends. Quit and reopen. | The same line; then the card reads "Answered in chat", the line goes, and Codex gets the text. The line isn't in the saved transcript. | Not run |
+| LV16 | L36: open the three saved Codex planners whose log has a `text` event with no words. Look for one in LV15's log too. | No empty row and no gap where that event is. | Not run |
+| LV17 | L39, Claude Code: while a planner's question is open, type a message in its Chat tab; then answer. | The row keeps the question card and the list "1 needs you" until the answer; then both go and the planner carries on. | Not run |
+| LV18 | L39, Codex: the same. | The same, until the answer or the end of Codex's wait. | Not run |
+| LV19 | L38: read an untitled planner's name when it starts, at least two minutes and a turn later, and after quitting and reopening. | "<agent> · Plan · <date and time>", the same each time, in the row and in the WorkerModal; the time is the thread's `createdAt`. | Not run |
+| LV20 | L37: in a merge refused for two files with open offers, press Return on the first Commit. | The focus ring is on that offer's row; Tab goes to the next Commit. | Not run |
+| LV21 | L40: press Return on the last Commit. Then Merge, and confirm. | The refusal goes, Merge is on and has the focus, and nothing has merged; after the confirmation the merge goes in. | Not run |
+| LV22 | L40, still refused: with one open offer and the review open, change another tracked file by hand, then commit the offer. Commit that file with git and press Refresh. | One reload; refused again for the hand-changed file only, with the focus on Refresh. After Refresh, Merge is on. | Not run |
+| GL8 | Reduce transparency on, in dark and light, at 1280×800 and 900×600: a conversation against `Reduced` and `Light-Reduced`, then the waiting line, the refused merge with its offers, a Closed planner's row, the WorkerModal and the snippet editor. | Solid panes, readable text, the primary button distinct. | Not run |
+| LV23 | Light, Reduce transparency off: the same surfaces, against `Light-MergeRefused` where it applies. | Readable text and distinct controls; the look of the boards. | Not run |
+| LV12 | VoiceOver: a pill's button; a command that fails; Save and Reload in a snippet; the waiting line (L35); the committed offer's row (L37) and Merge after the reload (L40). | Each kind and name once; each outcome once; the focus is kept. | Not run |
