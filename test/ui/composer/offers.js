@@ -82,6 +82,20 @@ async page => {
   const refused = page.locator(".review-refused");
   const listed = () => refused.locator(".offer-row").evaluateAll((rows) => rows.map((row) => `${row.querySelector(".offer-row-name").textContent}: ${row.querySelector(".offer-row-files").textContent} ${row.querySelector(".offer-row-side").textContent}`));
   check("each file once", [await listed(), await refused.locator(".offer-row-changed").allTextContents(), await refused.locator(".review-files").count()], [["login: b.ts Commit", "header: a.ts Commit"], ["Changed after this offer: b.ts."], 0]);
+  // L43: a short review with the refusal: only the tab scrolls, the box shows in full, and nothing empty is under the buttons.
+  const size = page.viewportSize(), laid = [];
+  for (const [width, height] of [[1280, 800], [900, 600]]) {
+    await page.setViewportSize({ width, height });
+    await page.locator(".review-note").focus();
+    await page.keyboard.press("Tab"); await page.keyboard.press("Tab"); await wait();
+    laid.push(await page.evaluate(() => {
+      const el = (s) => document.querySelector(s), bottom = (s) => el(s).getBoundingClientRect().bottom;
+      const scrolls = [...el(".worker-panel").querySelectorAll("*")].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)).map((e) => e.className);
+      return [document.activeElement.closest(".offer-row")?.querySelector(".offer-row-name").textContent, scrolls, Math.round(bottom(".review") - bottom(".review-buttons") - parseFloat(getComputedStyle(el(".review-actions")).paddingBottom))];
+    }));
+  }
+  await page.setViewportSize(size);
+  check("the last offer reached: one scroll, no empty band", laid, [["header", [], 0], ["header", [], 0]]);
   await page.evaluate(({ LOGIN }) => { window.lk.answers.commitOffer = () => { const sha = "1234567".padEnd(40, "0"); window.lk.set("o-00000000000b", { state: "committed", commit: { sha, branch: "main", files: ["b.ts"] } }); window.lk.set("o-00000000000a", { changed: undefined, taken: [{ path: "b.ts", conversation: "login", sha }] }); return { ok: true }; }; }, { LOGIN });
   await refused.getByRole("group", { name: /^login/ }).getByRole("button", { name: "Commit" }).press("Enter");
   await wait();

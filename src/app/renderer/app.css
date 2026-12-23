@@ -599,8 +599,7 @@ body {
 /* L32: a control scrolled to for its focus stops short of the edge, so its ring (2 px, offset 2 px) shows whole. A text
    field is scrolled to by its caret's line, so its padding counts too. */
 .worker-panel,
-.review-body,
-.review-actions {
+.review-body {
 	scroll-padding: var(--space-4);
 }
 
@@ -1662,14 +1661,12 @@ body {
 	outline-offset: 2px;
 }
 
-/* Request changes, Merge and Back stay in reach under a long review: at most 40% of the column, scrolling on its own (row 54). */
+/* L43: under the commits at its full height; the Review tab scrolls as a whole. */
 .review-actions {
 	display: flex;
 	flex: none;
 	flex-direction: column;
 	gap: var(--space-2);
-	max-height: 40%;
-	overflow-y: auto;
 	padding: var(--space-3) var(--space-6) var(--space-6);
 	border-top: 1px solid var(--glass-stroke);
 }
