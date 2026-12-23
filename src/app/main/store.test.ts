@@ -274,7 +274,7 @@ test("orphans and relink: a moved project's state merges into the open project's
 	store.addNotes(project, A, [{ type: "decision", text: "kept" }]);
 	assert.deepEqual(store.orphans(), []);
 	renameSync(project, moved);
-	assert.deepEqual(store.orphans(), [{ key: projectKey(project), path: project, plans: 1, threads: 1 }]);
+	assert.deepEqual(store.orphans(), [{ key: projectKey(project), path: project, plans: 1, threads: 1, builds: 0 }]);
 	// The moved folder already has state of its own.
 	store.savePlan(moved, B, plan("new"));
 	const merged = store.relink(projectKey(project), moved);
@@ -1586,4 +1586,163 @@ test("L25: offers from before the fix that list a file twice are reconciled: the
 		writeFileSync(path, JSON.stringify({ ...good, offers: [{ ...good.offers[0], ...bad }] }));
 		assert.throws(() => store.snapshot(project), StoreError, JSON.stringify(bad));
 	}
+});
+
+// ── The open screen: the last project and the recents list ──
+
+/** A store with several projects: `add` makes the folder and its state, `day` the last day it was used (none: no threads). */
+function several(t: TestContext) {
+	const fx = setup(t);
+	const at = (day: number) => `2026-12-${String(day).padStart(2, "0")}T12:00:00.000Z`;
+	const add = (name: string, day?: number) => {
+		const path = join(fx.base, "work", name);
+		mkdirSync(path, { recursive: true });
+		fx.store.addNotes(path, A, [{ type: "decision", text: "kept" }]);
+		if (day !== undefined) fx.store.upsertThread(path, thread(A, { mode: "home", title: `${name} talk`, lastActiveAt: at(day) }));
+		return path;
+	};
+	const names = () => fx.store.recentProjects("/nobody").projects.map((p) => p.name);
+	return { ...fx, at, add, names };
+}
+
+test("open screen: setLastProject writes last.json whole, 0600, and only when the path changes", (t) => {
+	const { root, project, store, changes } = setup(t);
+	const path = join(root, "last.json");
+	assert.equal(store.lastProject(), undefined);
+	assert.equal(existsSync(root), false, "reading creates nothing");
+	store.setLastProject(project);
+	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { version: 1, path: project });
+	assert.equal(mode(path), 0o600);
+	assert.equal(store.lastProject(), project);
+	// The same path again: the file isn't replaced.
+	const before = statSync(path).ino;
+	store.setLastProject(project);
+	assert.equal(statSync(path).ino, before);
+	store.setLastProject("/elsewhere/app");
+	assert.notEqual(statSync(path).ino, before);
+	assert.equal(mode(path), 0o600);
+	assert.equal(store.lastProject(), "/elsewhere/app", "the folder isn't checked here");
+	assert.deepEqual(readdirSync(root), ["last.json"], "no temp file left, and no project's folder made");
+	assert.deepEqual(changes, [], "no project's state changed");
+	for (const bad of ["", "work/app", "/a\0b", null, 1]) assert.throws(() => store.setLastProject(bad as never), StoreError, JSON.stringify(bad));
+	assert.equal(store.lastProject(), "/elsewhere/app");
+});
+
+test("open screen: with no usable last.json the most recently active project is the last one; a failed write throws and keeps the old file", (t) => {
+	const { root, store, at, add } = several(t);
+	add("quiet");
+	assert.equal(store.lastProject(), undefined, "a project with no threads is no answer");
+	const older = add("older", 2);
+	const newer = add("newer", 3);
+	assert.equal(store.lastProject(), newer);
+	const path = join(root, "last.json");
+	for (const text of ["{broken", "null", "[]", JSON.stringify({ version: 2, path: older }), JSON.stringify({ version: 1 }), JSON.stringify({ version: 1, path: "work/older" }), JSON.stringify({ version: 1, path: 7 })]) {
+		writeFileSync(path, text);
+		assert.equal(store.lastProject(), newer, text);
+	}
+	// A planner's or a Build's thread counts as activity too.
+	store.upsertThread(older, thread(B, { mode: "plan", lastActiveAt: at(4) }));
+	assert.equal(store.lastProject(), older);
+	store.setLastProject(newer);
+	assert.equal(store.lastProject(), newer, "a damaged file is replaced");
+	chmodSync(root, 0o500);
+	try {
+		assert.throws(() => store.setLastProject(older), /can't save which project was open last \(EACCES\)/);
+	} finally {
+		chmodSync(root, 0o700);
+	}
+	assert.equal(store.lastProject(), newer);
+});
+
+test("open screen: recentProjects lists the newest first, those with no threads last by name, at most 6, and always the last project", (t) => {
+	const { store, add, names } = several(t);
+	assert.deepEqual(store.recentProjects("/nobody"), { projects: [] });
+	add("zebra");
+	add("apple");
+	add("two", 2);
+	const four = add("four", 4);
+	add("three", 3);
+	assert.deepEqual(names(), ["four", "three", "two", "apple", "zebra"]);
+	assert.equal(store.recentProjects("/nobody").selected, projectKey(four), "with no last.json, the newest");
+	add("five", 5);
+	add("six", 6);
+	assert.deepEqual(names(), ["six", "five", "four", "three", "two", "apple"]);
+	// The last project is always listed: it takes the sixth place when it's older than the rest.
+	const zebra = join(four, "..", "zebra");
+	store.setLastProject(zebra);
+	assert.deepEqual(names(), ["six", "five", "four", "three", "two", "zebra"]);
+	assert.equal(store.recentProjects("/nobody").selected, projectKey(zebra));
+	store.setLastProject(four);
+	assert.deepEqual(names(), ["six", "five", "four", "three", "two", "apple"], "already listed: its place is its own");
+	// One with no saved state can't be listed, so nothing is selected.
+	store.setLastProject(join(four, "..", "only-read"));
+	const { projects, selected } = store.recentProjects("/nobody");
+	assert.equal(projects.length, 6);
+	assert.equal(selected, undefined);
+});
+
+test("open screen: a listed project carries its key, name, ~ path, missing folder, newest activity, ready Builds and 3 newest conversations", (t) => {
+	const { base, project, store, saved, build, first, second } = built(t);
+	const ids = [1, 2, 3, 4].map((n) => `${String(n).repeat(8)}-aaaa-4aaa-8aaa-aaaaaaaaaaaa`);
+	ids.forEach((id, i) => store.upsertThread(project, thread(id, { mode: "home", ...(i === 1 ? {} : { title: `Talk ${i}` }), lastActiveAt: `2026-12-0${i + 1}T12:00:00.000Z` })));
+	const get = (home = base) => store.recentProjects(home).projects[0]!;
+	const one = get();
+	assert.deepEqual({ ...one, conversations: one.conversations.map((c) => c.id) }, {
+		key: projectKey(project), name: "app", path: "~/work/app", missing: false, ready: 0,
+		lastActiveAt: "2026-12-10T12:00:00.000Z", // the planner's and the Build's, not a conversation's
+		conversations: [ids[3], ids[2], ids[1]],
+	});
+	assert.deepEqual(one.conversations.map((c) => c.lastActiveAt.slice(0, 10)), ["2026-12-04", "2026-12-03", "2026-12-02"]);
+	assert.equal(one.conversations[0]!.name, "Talk 3");
+	assert.match(one.conversations[2]!.name, /^Claude Code · /, "untitled: named as the Conversations column names it");
+	assert.equal(get("/nobody").path, project);
+	assert.equal(get(base.slice(0, -1)).path, project, "only a whole folder name is the home folder");
+	assert.equal(get(project).path, "~");
+	store.tick(project, build.id, first.id, sha("1"));
+	assert.equal(get().ready, 0);
+	store.tick(project, build.id, second.id, sha("2"));
+	assert.equal(get().ready, 1);
+	const other = store.savePlan(project, A, plan("other")).plan;
+	const next = store.createBuild(project, buildInput(other.id, 2)).build;
+	assert.notEqual(other.id, saved.id);
+	for (const [i, task] of store.tracker(project, next.id).tasks.entries()) store.tick(project, next.id, task.id, sha(String(i + 3)));
+	assert.equal(get().ready, 2);
+	rmSync(project, { recursive: true });
+	assert.equal(get().missing, true);
+	assert.deepEqual(store.orphans().map((o) => o.builds), [2], "an orphan counts its active Builds");
+	store.discardBuild(project, build.id);
+	assert.deepEqual(store.orphans().map((o) => o.builds), [1]);
+});
+
+test("open screen: an unreadable project.json leaves the project out, an unreadable state.json only its conversations; nothing is changed", (t) => {
+	const { root, store, add, names } = several(t);
+	const good = add("good", 5);
+	const bad = add("bad", 4);
+	const file = (path: string, name: string) => join(root, projectKey(path), name);
+	const state = readFileSync(file(bad, "state.json"), "utf8");
+	for (const text of ["{broken", JSON.stringify({ version: 99 })]) {
+		writeFileSync(file(bad, "state.json"), text);
+		const listed = store.recentProjects("/nobody").projects;
+		assert.deepEqual(listed.map((p) => p.name), ["good", "bad"]);
+		assert.deepEqual(listed[1], { key: projectKey(bad), name: "bad", path: bad, missing: false, ready: 0, conversations: [] });
+		assert.equal(readFileSync(file(bad, "state.json"), "utf8"), text);
+	}
+	rmSync(file(bad, "state.json"));
+	assert.deepEqual(names(), ["good", "bad"]);
+	writeFileSync(file(bad, "state.json"), state);
+	for (const text of ["{broken", JSON.stringify({ version: 2, path: bad }), JSON.stringify({ version: 1 }), JSON.stringify({ version: 1, path: good })]) {
+		writeFileSync(file(bad, "project.json"), text);
+		assert.deepEqual(names(), ["good"], text);
+		assert.equal(store.savedPath(projectKey(bad)), undefined, text);
+	}
+	rmSync(file(bad, "project.json"));
+	assert.deepEqual(names(), ["good"]);
+});
+
+test("open screen: savedPath answers only for a saved project's own key", (t) => {
+	const { store, add } = several(t);
+	const path = add("app", 1);
+	const key = projectKey(path);
+	assert.equal(store.savedPath(key), path);
+	for (const bad of [projectKey("/other"), key.toUpperCase(), `${key}0`, `../${key}`, "", path, "last.json", undefined, { key }]) assert.equal(store.savedPath(bad as never), undefined, String(bad));
 });

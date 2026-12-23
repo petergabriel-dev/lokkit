@@ -9,9 +9,10 @@
 //   plans/<id>.md  each plan body, written once and never changed (invariant 9)
 //   conversations/<thread>.jsonl   each conversation's log, one chat event per line, appended (M8b)
 // <root>/models.json   { version, claude?, codex? }: each agent's last reported model list (M8b)
+// <root>/last.json     { version, path }: the project Lokkit reopens at launch
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { carryOver, checkPlan, type PlanTask } from "./plans.ts";
 import type { NotifyKind } from "./notify.ts";
 import { AWAY_MINUTES, conversationName, isAwayMinutes } from "../renderer/labels.ts";
@@ -27,6 +28,11 @@ import { chatEvent, EFFORT, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOW
 export const STATE_VERSION = 6;
 /** models.json's version. */
 const MODELS_VERSION = 1;
+/** last.json's version. */
+const LAST_VERSION = 1;
+/** The open screen's list: this many projects, each with this many conversations. */
+const MAX_RECENT_PROJECTS = 6;
+const MAX_RECENT_CONVERSATIONS = 3;
 /** A conversation's log stops growing here (Section 1 of the M8b plan). */
 export const MAX_CONVERSATION_BYTES = 64 * 1024 * 1024;
 /** appendConversation's refusal once a log is full. */
@@ -252,6 +258,33 @@ export interface Orphan {
 	path: string;
 	plans: number;
 	threads: number;
+	/** Active Builds, which can't be resumed or merged once the project has moved. */
+	builds: number;
+}
+
+/** A saved project as the open screen lists it. The window opens it by `key`; `path` is only for display. */
+export interface RecentProject {
+	/** The state folder's name. */
+	key: string;
+	name: string;
+	/** With the home folder as "~". */
+	path: string;
+	/** The folder no longer exists there. */
+	missing: boolean;
+	/** The newest over all its threads, planners and Builds included. */
+	lastActiveAt?: string;
+	/** Builds ready to review. */
+	ready: number;
+	/** Its newest conversations. */
+	conversations: { id: string; name: string; lastActiveAt: string }[];
+}
+
+/** One saved project as read from disk; no `state` when state.json can't be read. */
+interface SavedProject {
+	key: string;
+	path: string;
+	state?: ProjectState;
+	lastActiveAt?: string;
 }
 
 /** A refusal or failure, with a message for the user or agent. Nothing has been written. */
@@ -890,16 +923,7 @@ export class Store {
 		if (!isCli(cli) || !isModelList(list)) throw new StoreError("That model list isn't one Lokkit keeps.");
 		const saved = this.models();
 		saved[cli] = { list: list.map(({ id, label, efforts }) => ({ id, label, efforts: [...efforts] })), at: this.#now() };
-		mkdirSync(this.#root, { recursive: true, mode: 0o700 });
-		const target = join(this.#root, "models.json");
-		const temp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
-		try {
-			writeFileSync(temp, `${JSON.stringify({ version: MODELS_VERSION, ...saved })}\n`, { flag: "wx", mode: 0o600 });
-			renameSync(temp, target);
-		} catch (error) {
-			rmSync(temp, { force: true });
-			throw new StoreError(`Lokkit can't save the model list (${code(error)}).`);
-		}
+		this.#writeRoot("models.json", { version: MODELS_VERSION, ...saved }, "the model list");
 	}
 
 	/** Each agent's last reported model list. A missing or unreadable models.json gives none: the lists are reported again. */
@@ -920,24 +944,45 @@ export class Store {
 		return saved;
 	}
 
+	/** Remembers the project to reopen at launch. The same path again writes nothing. */
+	setLastProject(path: string): void {
+		if (!isProjectPath(path)) throw new StoreError("That isn't a project's path.");
+		if (this.#last() === path) return;
+		this.#writeRoot("last.json", { version: LAST_VERSION, path }, "which project was open last");
+	}
+
+	/**
+	 * The path of the project to reopen: the one saved, or with none saved (a missing, damaged or unknown
+	 * last.json) the most recently active one. The path isn't checked here: the folder may be gone.
+	 */
+	lastProject(): string | undefined {
+		return this.#last() ?? this.#saved().find((p) => p.lastActiveAt !== undefined)?.path;
+	}
+
+	/**
+	 * The open screen's list: the most recently active projects, then those with no threads, by name.
+	 * The last project always has a place, the last one if it's older than the rest; `selected` is its key. `home`
+	 * is the user's home folder, shown as "~".
+	 */
+	recentProjects(home: string): { projects: RecentProject[]; selected?: string } {
+		const saved = this.#saved();
+		const last = this.lastProject();
+		const selected = saved.find((p) => p.path === last);
+		const listed = saved.slice(0, MAX_RECENT_PROJECTS);
+		if (selected && !listed.includes(selected)) listed[MAX_RECENT_PROJECTS - 1] = selected;
+		return { projects: listed.map((p) => recentProject(p, home)), ...(selected ? { selected: selected.key } : {}) };
+	}
+
+	/** The path a saved project's key stands for, or undefined for a key that isn't one. */
+	savedPath(key: string): string | undefined {
+		return typeof key === "string" && KEY.test(key) ? this.#savedProject(key)?.path : undefined;
+	}
+
 	/** Saved state whose project folder no longer exists, as after a move or rename. */
 	orphans(): Orphan[] {
-		let entries: string[];
-		try {
-			entries = readdirSync(this.#root);
-		} catch {
-			return [];
-		}
-		return entries.filter((key) => KEY.test(key)).flatMap((key) => {
-			try {
-				const { path } = readProjectFile(join(this.#root, key));
-				if (existsSync(path)) return [];
-				const state = parseState(readFileSync(join(this.#root, key, "state.json"), "utf8"));
-				return [{ key, path, plans: state.plans.length, threads: state.threads.length }];
-			} catch {
-				return []; // unreadable state isn't offered; it stays on disk
-			}
-		});
+		// Unreadable state isn't offered; it stays on disk.
+		return this.#saved().flatMap(({ key, path, state }) => !state || existsSync(path) ? []
+			: [{ key, path, plans: state.plans.length, threads: state.threads.length, builds: state.builds.filter((b) => b.status === "active").length }]);
 	}
 
 	/**
@@ -1144,6 +1189,62 @@ export class Store {
 		return offer;
 	}
 
+	// The path in last.json, or undefined for a file that's missing, damaged or of another version.
+	#last(): string | undefined {
+		try {
+			const data: unknown = JSON.parse(readFileSync(join(this.#root, "last.json"), "utf8"));
+			return isObject(data) && data.version === LAST_VERSION && isProjectPath(data.path) ? data.path : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
+	// Every saved project whose project.json can be read: the most recently active first, then those with no threads, by name.
+	#saved(): SavedProject[] {
+		let entries: string[];
+		try {
+			entries = readdirSync(this.#root);
+		} catch {
+			return [];
+		}
+		return entries.filter((key) => KEY.test(key)).flatMap((key) => this.#savedProject(key) ?? []).sort((a, b) =>
+			a.lastActiveAt !== b.lastActiveAt ? ((a.lastActiveAt ?? "") < (b.lastActiveAt ?? "") ? 1 : -1)
+				: basename(a.path).localeCompare(basename(b.path)) || (a.path < b.path ? -1 : 1));
+	}
+
+	// One saved project; undefined when its project.json can't be read or is another folder's. Reads only.
+	#savedProject(key: string): SavedProject | undefined {
+		const dir = join(this.#root, key);
+		let path: string;
+		try {
+			({ path } = readProjectFile(dir));
+		} catch {
+			return undefined;
+		}
+		if (projectKey(path) !== key) return undefined;
+		try {
+			const state = parseState(readFileSync(join(dir, "state.json"), "utf8"));
+			const lastActiveAt = state.threads.reduce((newest, t) => t.lastActiveAt > newest ? t.lastActiveAt : newest, "");
+			return { key, path, state, ...(lastActiveAt ? { lastActiveAt } : {}) };
+		} catch {
+			return { key, path };
+		}
+	}
+
+	// A file beside the projects' folders, replaced whole: a temp file, then a rename.
+	#writeRoot(name: string, data: object, what: string): void {
+		const target = join(this.#root, name);
+		const temp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
+		try {
+			mkdirSync(this.#root, { recursive: true, mode: 0o700 });
+			writeFileSync(temp, `${JSON.stringify(data)}\n`, { flag: "wx", mode: 0o600 });
+			renameSync(temp, target);
+		} catch (error) {
+			rmSync(temp, { force: true });
+			throw new StoreError(`Lokkit can't save ${what} (${code(error)}).`);
+		}
+	}
+
 	#now(): string {
 		return (this.#options.now?.() ?? new Date()).toISOString();
 	}
@@ -1209,6 +1310,18 @@ export class Store {
 			console.error(`lokkit: a Build event failed: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	}
+}
+
+const isProjectPath = (value: unknown): value is string => typeof value === "string" && isAbsolute(value) && !value.includes("\0");
+
+function recentProject({ key, path, state, lastActiveAt }: SavedProject, home: string): RecentProject {
+	const conversations = (state?.threads ?? []).filter((t) => t.mode === "home")
+		.sort((a, b) => a.lastActiveAt < b.lastActiveAt ? 1 : a.lastActiveAt > b.lastActiveAt ? -1 : 0)
+		.slice(0, MAX_RECENT_CONVERSATIONS).map((t) => ({ id: t.id, name: conversationName(t), lastActiveAt: t.lastActiveAt }));
+	return {
+		key, name: basename(path) || path, path: path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path, missing: !existsSync(path),
+		...(lastActiveAt !== undefined ? { lastActiveAt } : {}), ready: state ? buildViews(state).filter((b) => b.ready).length : 0, conversations,
+	};
 }
 
 function readProjectFile(dir: string): { path: string } {
