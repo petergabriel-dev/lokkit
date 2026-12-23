@@ -127,38 +127,13 @@ body {
 }
 
 .hint {
+	font-weight: 400;
 	color: var(--ink-muted);
 }
 
-/* --- OpenProject --- */
-
-/* M10d: a glass pane centred on the field (derived: no board). */
-#root:has(> .open-project) {
-	display: grid;
-	place-items: center;
-}
-
-.open-project {
-	box-sizing: border-box;
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-4);
-	width: 100%;
-	max-width: 480px;
-	padding: var(--space-6);
-	background: linear-gradient(135deg, var(--glass-sheen), transparent 45%), var(--glass-fill);
-	border: 1px solid var(--glass-stroke);
-	border-radius: var(--radius-lg);
-	box-shadow: var(--shadow-glass);
-}
-
-.open-project h1 {
-	margin: 0;
-	font: var(--type-title);
-}
-
-.open-project p {
-	margin: 0;
+/* Muted ink is unreadable on the action colour. */
+.button-primary:not([aria-disabled="true"]) .hint {
+	color: var(--on-action);
 }
 
 /* --- App shell --- */
@@ -442,6 +417,160 @@ body {
 .thread-rename:focus-visible {
 	outline: 2px solid var(--focus);
 	outline-offset: 2px;
+}
+
+/* --- OpenProject (OpenProject.md, "First run and Recents") --- */
+
+/* A glass card centred on the field; it scrolls if it's ever taller than the window. Its rows are the ThreadList's. */
+#root:has(> .open-project) {
+	display: grid;
+	grid-template-rows: minmax(0, 1fr);
+	place-items: center;
+	box-sizing: border-box;
+	padding: var(--space-6);
+}
+
+.open-project {
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+	width: 100%;
+	max-width: var(--size-open);
+	max-height: 100%;
+	padding: var(--space-6);
+	overflow-y: auto;
+	background: linear-gradient(135deg, var(--glass-sheen), transparent 45%), var(--glass-fill);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-glass);
+}
+
+.open-project > * {
+	flex: none;
+}
+
+.open-project :is(h1, h2, h3, p, ul) {
+	margin: 0;
+}
+
+.open-project h1 {
+	font: var(--type-heading);
+}
+
+/* As tall as six rows, so the card keeps its height from one project to the next. */
+.recents {
+	display: flex;
+	gap: var(--space-6);
+	min-height: calc(6 * var(--size-row) + 3 * var(--space-1));
+}
+
+.recent-list,
+.recent-conversations {
+	display: flex;
+	flex-direction: column;
+	gap: calc(var(--space-1) / 2);
+	padding: 0;
+	list-style: none;
+}
+
+/* Pulled out by a row's own padding, so its text lines up with the title. */
+.open-project .recent-list {
+	flex: none;
+	width: var(--size-recents);
+	margin-left: calc(-1 * var(--space-3));
+}
+
+.open-project .recent-conversations {
+	margin: 0 calc(-1 * var(--space-3));
+}
+
+.recent {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: var(--space-4);
+	min-width: 0;
+	padding-left: var(--space-6);
+	border-left: 1px solid var(--glass-stroke);
+}
+
+/* The name and its badge, then the path under both. */
+.recent-head {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: calc(var(--space-1) / 2) var(--space-2);
+}
+
+.recent-head h2 {
+	font: var(--type-title);
+}
+
+.recent-head p {
+	grid-column: 1 / -1;
+}
+
+.recent-head h2,
+.recent-head p,
+.recent-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The needs-you chip's shape in the Build's colour. */
+.thread-count.recent-ready {
+	grid-row: 1;
+	color: var(--build);
+	background: var(--build-tint);
+}
+
+.recent-body {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: var(--space-1);
+}
+
+.recent-body h3 {
+	font: var(--type-caption);
+}
+
+.recent-missing {
+	color: var(--attention);
+}
+
+.recent-missing-title {
+	font: var(--type-body-strong);
+}
+
+.recent-conversations .thread {
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding-right: var(--space-3);
+}
+
+.recent-when {
+	flex: none;
+}
+
+.recent > .button {
+	align-self: flex-start;
+	max-width: 100%;
+	white-space: nowrap;
+}
+
+/* The merge refusal's block, with its title and reason close together. */
+.review-refused.open-alert {
+	gap: var(--space-1);
+}
+
+.open-foot {
+	padding-top: var(--space-4);
+	border-top: 1px solid var(--glass-stroke);
 }
 
 /* --- WorkerModal (M10b) --- */

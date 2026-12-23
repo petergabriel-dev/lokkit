@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { buildState, CHECKOUT_LABELS, conversationName, dateFormat, MODE_LABELS, MODE_LIMITS, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
+import { ago, buildState, CHECKOUT_LABELS, conversationName, dateFormat, MODE_LABELS, MODE_LIMITS, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
 
 const MORNING = "2026-12-10T09:05:00Z";
 const AFTERNOON = "2026-12-10T16:10:00Z";
@@ -19,6 +19,37 @@ test("a 24-hour locale keeps its two-digit hour", () => {
 
 test("a time that isn't a date shows nothing", () => {
 	assert.equal(when("not a date"), "");
+});
+
+test("ago: minutes for the last hour, hours today, then Yesterday, the day, and the year when it isn't this one", () => {
+	const at = (iso: string, now = "2026-12-23T15:00:00Z", locale = "en-US", zone = "UTC") => ago(iso, new Date(now), locale, zone);
+	assert.equal(at("2026-12-23T14:59:01Z"), "Just now");
+	assert.equal(at("2026-12-23T15:00:00Z"), "Just now");
+	assert.equal(at("2026-12-24T09:00:00Z"), "Just now", "a future time, as after the clock was set back");
+	assert.equal(at("2026-12-23T14:59:00Z"), "1 minute ago");
+	assert.equal(at("2026-12-23T14:55:00Z"), "5 minutes ago");
+	assert.equal(at("2026-12-23T14:00:01Z"), "59 minutes ago");
+	assert.equal(at("2026-12-23T14:00:00Z"), "1 hour ago");
+	assert.equal(at("2026-12-23T12:30:00Z"), "2 hours ago");
+	assert.equal(at("2026-12-23T00:00:00Z"), "15 hours ago");
+	assert.equal(at("2026-12-22T23:59:00Z"), "Yesterday");
+	assert.equal(at("2026-12-22T00:00:00Z"), "Yesterday");
+	assert.equal(at("2026-12-21T23:59:59Z"), "Dec 21");
+	assert.equal(at("2026-12-18T10:00:00Z"), "Dec 18");
+	assert.equal(at("2026-01-01T00:00:00Z"), "Jan 1");
+	assert.equal(at("2025-12-31T23:59:59Z"), "Dec 31, 2025");
+	assert.equal(at("2025-12-18T10:00:00Z"), "Dec 18, 2025");
+	// Across midnight: minutes first, then the calendar day, not 24 hours.
+	assert.equal(at("2026-12-22T23:50:00Z", "2026-12-23T00:10:00Z"), "20 minutes ago");
+	assert.equal(at("2026-12-22T22:50:00Z", "2026-12-23T00:10:00Z"), "Yesterday");
+	// The new year: yesterday is still yesterday, and the day before has its year.
+	assert.equal(at("2025-12-31T12:00:00Z", "2026-01-01T09:00:00Z"), "Yesterday");
+	assert.equal(at("2025-12-30T12:00:00Z", "2026-01-01T09:00:00Z"), "Dec 30, 2025");
+	// The day is the user's own, also when the clocks change (March 8, 2026 has 23 hours in New York).
+	assert.equal(at("2026-12-23T04:00:00Z", undefined, undefined, "America/New_York"), "Yesterday");
+	assert.equal(at("2026-03-08T04:30:00Z", "2026-03-09T03:30:00Z", undefined, "America/New_York"), "Yesterday");
+	assert.equal(at("2026-12-18T10:00:00Z", undefined, "en-GB"), "18 Dec");
+	for (const bad of ["", "x", "2026-99-99"]) assert.equal(at(bad), "");
 });
 
 test("a plan names its thread without the thread's date (F7)", () => {

@@ -617,7 +617,8 @@ test("M10a T12: no agent starts on open: the latest conversation is selected as 
 	const list = read("./ThreadList.tsx");
 	assert.doesNotMatch(app, /startHome|homeStart|homeTried|StartHome|authStatus\(home\.cli\)/);
 	assert.ok(app.includes("if (opened && selectedOnOpen.current !== opened) {"));
-	assert.ok(app.includes('const latest = next.threads.filter((t) => t.mode === "home").sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))[0];'));
+	assert.ok(app.includes('const homes = next.threads.filter((t) => t.mode === "home").sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt));'));
+	assert.ok(app.includes("const latest = homes.find((t) => t.id === openOn.current) ?? homes[0];"), "or the one clicked on the open screen");
 	assert.ok(app.includes("if (latest && current.current.activeKey === undefined) setActiveKey(latest.id);"));
 	// The only start is the bare composer's: no window path starts an agent without a message.
 	assert.equal(app.split("window.lokkit.startSession(").length, 2);
@@ -824,6 +825,34 @@ test("M9b T8 (M10b): a conversation's rows: answers reach the planner's own sess
 	assert.ok(app.includes("), [connected, state.models, state.buildCap, approving, approveError, questionErrors, answered]);"));
 	// Hooks before the window's early return.
 	assert.ok(app.indexOf("const renderWork = useCallback(") < app.indexOf("if (!project) return <OpenProject"));
+});
+
+test("open screen: Recents' rules: its sizes, the alert's block, and a readable hint on the primary button", () => {
+	assert.match(rule(".hint"), /color: var\(--ink-muted\);/);
+	assert.match(rule('.button-primary:not([aria-disabled="true"]) .hint'), /color: var\(--on-action\);/);
+	assert.match(rule(".open-project"), /max-width: var\(--size-open\);\s*max-height: 100%;[\s\S]*overflow-y: auto;/);
+	assert.match(rule(".open-project .recent-list"), /width: var\(--size-recents\);\s*margin-left: calc\(-1 \* var\(--space-3\)\);/);
+	assert.match(rule(".recent-head h2,\n.recent-head p,\n.recent-name"), /overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;/);
+	assert.match(rule(".thread-count.recent-ready"), /color: var\(--build\);\s*background: var\(--build-tint\);/);
+	assert.match(rule(".review-refused.open-alert"), /gap: var\(--space-1\);/);
+	// Its glass turns solid with the rest: the card, its rows (the ThreadList's) and its buttons.
+	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
+	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
+	assert.match(reduced, /\.open-project,\s*\.thread-rename \{\s*background: var\(--surface-solid\);/);
+	assert.match(reduced, /\.thread-item\[data-selected\],\s*\.thread-item:hover,[^}]*background: var\(--surface-solid-raised\);/);
+});
+
+test("open screen: a refusal keeps its title, the list is read again, and a clicked conversation opens once", () => {
+	const flow = app.slice(app.indexOf("async function readRecents()"), app.indexOf("/**\n\t * The model and effort from the session's next turn"));
+	assert.ok(flow.includes("if (current.current.opening !== undefined) return;"), "one at a time");
+	assert.ok(flow.includes('if (!current.current.project && (result.status === "error" || result.status === "elsewhere")) await readRecents();'));
+	assert.ok(flow.indexOf("await readRecents()") < flow.indexOf("setOpening(undefined)"));
+	assert.ok(app.includes("alert={refusedFolder && refusedFolder.error === error ? { title: `Lokkit can't open “${refusedFolder.name}”`, text: refusedFolder.reason }"), "a later message has no title");
+	// The page keeps the choice: main gets only the key.
+	assert.ok(app.includes("onOpenRecent={(key, conversation) => void openProject(conversation ?? key, () => window.lokkit.openRecent(key), conversation)}"));
+	assert.match(app, /const latest = homes\.find\(\(t\) => t\.id === openOn\.current\) \?\? homes\[0\];\s*openOn\.current = undefined;/);
+	// The saved projects are read before the open screen is drawn, so it never shows empty first.
+	assert.match(app, /if \(!open\) await readRecents\(\);\s*setProject\(open\);/);
 });
 
 test("open screen: the window draws only its background until main has said which project it has", async (t) => {

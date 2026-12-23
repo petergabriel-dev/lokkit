@@ -183,6 +183,22 @@ export function when(iso: string, format: Intl.DateTimeFormat = WHEN): string {
 	return Number.isNaN(date.getTime()) ? "" : format.format(date);
 }
 
+/** How long ago, for the open screen: minutes for the last hour, hours today, then "Yesterday" and the day. "" when it isn't a date. */
+export function ago(iso: string, now: Date, locale?: string, timeZone?: string): string {
+	const date = new Date(iso);
+	if (Number.isNaN(date.getTime())) return "";
+	const minutes = Math.floor((now.getTime() - date.getTime()) / 60_000);
+	const words = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+	if (minutes < 1) return "Just now"; // a clock set back gives a future time
+	if (minutes < 60) return words(minutes, "minute");
+	// Calendar days in the user's time zone; Swedish dates are written 2026-12-18.
+	const day = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone });
+	const [then, today] = [day.format(date), day.format(now)];
+	if (then === today) return words(Math.floor(minutes / 60), "hour");
+	if (Date.parse(today) - Date.parse(then) === 86_400_000) return "Yesterday";
+	return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", ...(then.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }), timeZone }).format(date);
+}
+
 interface ThreadNaming {
 	cli: Cli;
 	mode: Mode | "discuss" | "code";

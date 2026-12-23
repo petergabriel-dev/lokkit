@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, ModelOption, OfferResult, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
+import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, ModelOption, OfferResult, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
+import type { RecentProjects } from "../main/opening.ts";
 import type { OfferProps } from "./Offer.tsx";
+import { OpenProject, PICKING } from "./OpenProject.tsx";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, savedChat, settleProposals, withHistory, type ChatState } from "./chat.ts";
 import { addAttachments, attachedLine, collectFiles, draftOf, IMAGE_TYPES, LINK_DROPPED, messageText, type ComposerAction, type DraftAttachment, type DroppedItem, type ObjectItem } from "./attach.ts";
@@ -31,27 +33,6 @@ interface ReviewState {
 	/** What the last Merge did. */
 	notice?: string;
 	busy?: "merge" | "changes";
-}
-
-interface OpenProjectProps {
-	busy: boolean;
-	error?: string;
-	onOpen(): void;
-}
-
-function OpenProject({ busy, error, onOpen }: OpenProjectProps) {
-	return (
-		<main className="open-project">
-			<h1>Open a project</h1>
-			<p className="muted">Lokkit runs Claude Code and Codex with full access, and tells them not to change the project when planning.</p>
-			<div>
-				<button type="button" className="button button-primary" disabled={busy} aria-busy={busy} aria-keyshortcuts="Meta+O" onClick={onOpen}>
-					Open Project… <span className="hint" aria-hidden="true">⌘O</span>
-				</button>
-			</div>
-			{error && <p className="error" role="alert">{error}</p>}
-		</main>
-	);
 }
 
 /** M10b: the worker the WorkerModal shows: a planner by its thread (a session id), or a Build. */
@@ -86,7 +67,12 @@ const START_KEY = "start";
 export function App() {
 	// Undefined until main has said which project this window has, if any.
 	const [project, setProject] = useState<ProjectInfo | null>();
-	const [opening, setOpening] = useState(false);
+	// The open screen: the saved projects, once read; what main is opening (OpenProject's `busy`); the folder it refused
+	// last, whose message is `error`; and the conversation the user picked there, until the project's state arrives.
+	const [recents, setRecents] = useState<RecentProjects>();
+	const [opening, setOpening] = useState<string>();
+	const [refusedFolder, setRefusedFolder] = useState<{ name: string; reason: string; error: string }>();
+	const openOn = useRef<string>(undefined);
 	const [error, setError] = useState<string>();
 	const [sessions, setSessions] = useState<SessionView[]>([]);
 	const [activeKey, setActiveKey] = useState<string>();
@@ -412,16 +398,31 @@ export function App() {
 		return accepted;
 	}
 
-	async function openProject() {
-		if (current.current.opening) return;
-		setOpening(true);
+	/** Reads the open screen's list; one that can't be read again keeps the last one shown, with the reason. */
+	async function readRecents() {
+		const next = await window.lokkit.recentProjects();
+		setRecents((shown) => (next.error !== undefined && shown ? { ...shown, error: next.error } : next));
+	}
+
+	/** Opens a project one of main's ways. `busy` is what was pressed; `conversation`, the one to open it on. */
+	async function openProject(busy = PICKING, ask: () => Promise<OpenProjectResult> = window.lokkit.openProject, conversation?: string) {
+		if (current.current.opening !== undefined) return;
+		setOpening(busy);
 		setError(undefined);
 		try {
-			const result = await window.lokkit.openProject();
-			if (result.status === "opened") setProject(result.project);
-			if (result.status === "error") setError(result.error);
+			const result = await ask();
+			if (result.status === "opened") {
+				openOn.current = conversation;
+				setProject(result.project);
+			}
+			if (result.status === "error") {
+				setError(result.error);
+				setRefusedFolder(result.refused && { ...result.refused, error: result.error });
+			}
+			// A folder may have gone, or a located project's state moved to another window's.
+			if (!current.current.project && (result.status === "error" || result.status === "elsewhere")) await readRecents();
 		} finally {
-			setOpening(false);
+			setOpening(undefined);
 		}
 	}
 
@@ -951,7 +952,10 @@ export function App() {
 		const opened = current.current.project?.path ?? null;
 		if (opened && selectedOnOpen.current !== opened) {
 			selectedOnOpen.current = opened;
-			const latest = next.threads.filter((t) => t.mode === "home").sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))[0];
+			const homes = next.threads.filter((t) => t.mode === "home").sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt));
+			// The one clicked on the open screen, if it's still there; used once.
+			const latest = homes.find((t) => t.id === openOn.current) ?? homes[0];
+			openOn.current = undefined;
 			if (latest && current.current.activeKey === undefined) setActiveKey(latest.id);
 		}
 		const seen = seenPlans.current;
@@ -1097,7 +1101,10 @@ export function App() {
 	}, [focusStart]);
 
 	useEffect(() => {
-		void window.lokkit.getProject().then(setProject);
+		void window.lokkit.getProject().then(async (open) => {
+			if (!open) await readRecents();
+			setProject(open);
+		});
 		// M9a: which agents are signed in, read once; Sign in… and a signed-out start update it.
 		for (const cli of ["claude", "codex"] as const) void window.lokkit.authStatus(cli).then((status) => connect(cli, status.signedIn, status.missing === true), () => {});
 		const unsubscribe = [
@@ -1308,7 +1315,11 @@ export function App() {
 
 	// Only the background until then, so a reopened project never flashes the open screen.
 	if (project === undefined) return null;
-	if (!project) return <OpenProject busy={opening} error={error} onOpen={() => void openProject()} />;
+	if (!project) return <OpenProject recents={recents ?? { projects: [] }} busy={opening}
+		alert={refusedFolder && refusedFolder.error === error ? { title: `Lokkit can't open “${refusedFolder.name}”`, text: refusedFolder.reason }
+			: error !== undefined ? { text: error } : recents?.error !== undefined ? { text: recents.error } : undefined}
+		onOpen={() => void openProject()} onOpenRecent={(key, conversation) => void openProject(conversation ?? key, () => window.lokkit.openRecent(key), conversation)}
+		onLocate={(key) => void openProject(key, () => window.lokkit.locateProject(key))} />;
 
 	const rows = threadRows(sessions, state, started.current, needs);
 	const activeRow = rows.find((row) => row.id === activeKey);
