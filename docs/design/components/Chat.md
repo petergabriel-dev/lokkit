@@ -656,6 +656,7 @@ Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names
 ### WorkRow
 
 - **Preview (L22):** the planner's last reply as plain words: Markdown marks (headings, emphasis, code, list and quote marks, table rules, link targets) are left out, then cut as above.
+- **An untitled planner's name (L38, added 2026-12-23):** its agent, "Plan" and when it started, as "Codex · Plan · Dec 10, 2:32 PM", in its row and its WorkerModal. It doesn't change while the planner works.
 - **After a restart (L24, L29):** a saved planner started by this conversation, whose plan has no Build yet, has one row here, "Closed", with Open and Reply. Its place is with the conversation's open work. It counts as nothing that needs the user, and it never shows in another conversation. Reply resumes it once with the text as its message; a refusal keeps the text in the box.
 
 ### CommitOfferCard

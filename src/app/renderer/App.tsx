@@ -16,7 +16,7 @@ import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
 import { checkoutWait, CLI_LABELS, conversationName, planThreadName, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import {
-	gatherWork, needsCount, NO_WORK, othersNeedingYou, placeWork, pruneAnswered, returnAction, workAnnouncement, workByConversation, workItems,
+	gatherWork, needsCount, NO_WORK, othersNeedingYou, placeWork, pruneAnswered, returnAction, savedLabel, workAnnouncement, workByConversation, workItems,
 	isAnswered as isAnsweredIn, type Answered, type WorkerTab, type WorkItem, type WorkPlacement,
 } from "./work.ts";
 import { WorkRow, workStateWords } from "./Work.tsx";
@@ -1439,7 +1439,7 @@ export function App() {
 				...(refused ? { error: refused } : {}),
 				key: item?.key ?? `planner-thread:${thread}`, kind: "planner", panel,
 				state: item ? workStateWords(item) : session ? "Ended" : "Closed",
-				title: item?.label ?? (record ? threadLabel({ cli: record.cli, mode: record.mode, lastActiveAt: record.lastActiveAt, ...(record.title !== undefined ? { title: record.title } : {}) }) : "Planner"),
+				title: item?.label ?? (record ? savedLabel(record) : "Planner"),
 				...(conversationTitle(record?.startedBy ?? session?.startedBy) !== undefined ? { conversation: conversationTitle(record?.startedBy ?? session?.startedBy)! } : {}),
 			};
 		}

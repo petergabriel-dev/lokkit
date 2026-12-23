@@ -209,7 +209,8 @@ function buildItem(build: BuildView, plans: readonly PlanRecord[]): WorkItem {
 }
 
 type SavedThread = ProjectStateView["threads"][number];
-const savedLabel = (record: SavedThread): string => threadLabel({ cli: record.cli, mode: record.mode, lastActiveAt: record.lastActiveAt, ...(record.title !== undefined ? { title: record.title } : {}) });
+/** A saved planner's name. L38: with no title it's dated by its start, which stays the same while it works. */
+export const savedLabel = (record: SavedThread): string => threadLabel({ cli: record.cli, mode: record.mode, lastActiveAt: record.createdAt, ...(record.title !== undefined ? { title: record.title } : {}) });
 
 /** L29: a saved planner whose latest plan, if it has one, no Build builds or revises to. */
 function isUnbuilt(thread: string, state: Pick<ProjectStateView, "builds" | "plans">): boolean {

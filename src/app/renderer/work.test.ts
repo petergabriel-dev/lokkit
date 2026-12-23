@@ -4,6 +4,7 @@ import { test } from "node:test";
 import type { BuildView, ChatRow, ProjectStateView } from "../main/policy.ts";
 import type { PlanRecord } from "../main/store.ts";
 import { applyChatEvent, chatFrom, EMPTY_CHAT, withHistory, type ChatState } from "./chat.ts";
+import { when } from "./labels.ts";
 import type { SessionView } from "./SessionPanel.tsx";
 import { canOpen, canReply, gatherWork, interleave, isAnswered, pruneAnswered, needsCount, needsYou, NO_WORK, othersNeedingYou, pendingQuestions, plainWords, placeWork, replyPreview, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
 
@@ -576,6 +577,17 @@ test("M10b T11: an answered row stays answered while it works quietly, and its e
 	const pruned = pruneAnswered(answered, [ask("q2")]);
 	assert.equal(pruned.has("planner:a"), false, "asked again: the entry goes");
 	assert.equal(isAnswered(working, pruned), false);
+});
+
+test("L38: an untitled planner is named by when it started, so its name stays while it works, ends and is reopened; a title still wins", () => {
+	const label = (status: SessionView["status"] | undefined, lastActiveAt: string, title?: string) => {
+		const saved = [{ id: "a", cli: "codex" as const, mode: "plan" as const, startedBy: "C", createdAt: "2026-12-16T09:00:00.000Z", lastActiveAt, ...(title ? { title } : {}) }];
+		return (only(workItems(status ? [planner("a", status)] : [], {}, project([], [], saved), "C"), "planner:a") as Extract<WorkItem, { kind: "planner" }>).label;
+	};
+	const name = label("working", "2026-12-16T09:00:00.000Z");
+	assert.equal(name, `Codex · Plan · ${when("2026-12-16T09:00:00.000Z")}`);
+	for (const status of ["working", "idle", "exited", undefined] as const) assert.equal(label(status, "2026-12-18T15:30:00.000Z"), name, String(status));
+	assert.equal(label("idle", "2026-12-18T15:30:00.000Z", "Shape the cap"), "Shape the cap");
 });
 
 test("L31: a planner that ended and is resumed by a Reply keeps its one row: the new tab is the same thread", () => {
