@@ -94,6 +94,7 @@ const GLASS_PAIRS: [string, number, string | undefined][] = [
 	["--planner", 4.5, "--planner-tint"],
 	["--build", 4.5, "--build-tint"],
 	["--attention", 4.5, "--attention-tint"],
+	["--attention", 4.5, undefined],
 	["--focus", 3, undefined],
 	["--control-stroke", 3, undefined],
 ];
@@ -122,6 +123,20 @@ test("M10d T3: every Clear Glass pair meets WCAG 2.2 AA on its worst composited 
 		const r = contrast(rgba(tokens, "--on-action"), rgba(tokens, "--action"));
 		t.diagnostic(`| \`--on-action\` on \`--action\` (${theme}) | ${r.toFixed(2)} |`);
 		assert.ok(r >= 4.5, `${theme}: --on-action on --action is ${r.toFixed(2)}`);
+	}
+});
+
+test("open screen: First run has no card, so its text and focus ring meet WCAG 2.2 AA on the bare field, light and dark", (t) => {
+	for (const [fg, min] of [["--ink", 4.5], ["--ink-muted", 4.5], ["--danger", 4.5], ["--focus", 3]] as const) {
+		const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
+			const [ratio, field] = ["--ambient-base", "--ambient-pool-cool", "--ambient-pool-glow"]
+				.map((name) => [contrast(rgba(tokens, fg), rgba(tokens, name)), name] as const)
+				.sort((a, b) => a[0] - b[0])[0]!;
+			assert.ok(ratio >= min, `${theme}: ${fg} on ${field} is ${ratio.toFixed(2)}, needs ${min}`);
+			return `${ratio.toFixed(2)} (\`${field}\`)`;
+		});
+		// The README's bare-field table is copied from these lines.
+		t.diagnostic(`| \`${fg}\`${min === 3 ? " (3:1)" : ""} | ${cells.join(" | ")} |`);
 	}
 });
 

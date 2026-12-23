@@ -29,8 +29,8 @@
   - `--focus` is the focus ring.
   - State is always said in words; colour only repeats the word.
 - **Type:** the macOS system font (`--font-sans`) and SF Mono (`--font-mono`), with no font files. Seven roles, each a `font` shorthand token:
-  - `--type-display` (28/34, 600): once, the empty project's greeting, "What are we working on?".
-  - `--type-heading` (20/26, 600): the modal title.
+  - `--type-display` (28/34, 600): once per view, for an empty view's title: the empty project's greeting, "What are we working on?", and First run's "Open a project".
+  - `--type-heading` (20/26, 600): the modal title, and Recents' title.
   - `--type-title` (15/20, 600): column titles, the conversation's name, dialog titles.
   - `--type-body` (13/20, 400): transcript text and body copy.
   - `--type-body-strong` (13/20, 600): names, row titles and button labels.
@@ -52,7 +52,7 @@
   - Fills fade over `--duration-fade` (150 ms) with `--ease-out`. The modal and the dialogs fade in and lift 8 px over `--duration-modal` (200 ms). Under `prefers-reduced-motion` nothing moves.
 - **Reduce transparency:** under `@media (prefers-reduced-transparency: reduce)`, which follows macOS's setting, columns, buttons and fields become `--surface-solid`, and what you act on (strong, modal and float panes, the selected conversation, a hovered button) becomes `--surface-solid-raised`. Inset panes stay clear: they already sit on a solid pane. The primary button stays `--action`; quiet and disabled buttons stay transparent.
 - **Theme:** light and dark follow macOS through `prefers-color-scheme`, with no script, no in-app switch, no transparent window and no vibrancy. The glass sits on Lokkit's own field.
-- **Screens with no board:** the [SetupCommandDialog](components/SetupCommandDialog.md), [McpServersDialog](components/McpServersDialog.md), [DefaultsDialog](components/DefaultsDialog.md) and [OpenProject](components/OpenProject.md) are derived: the dialogs take the WorkerModal's modal pane over `--scrim`, their fields the Composer's strong field, their buttons the Button; OpenProject is a glass pane on the field. No token or component exists for them alone.
+- **Screens with no board:** the [SetupCommandDialog](components/SetupCommandDialog.md), [McpServersDialog](components/McpServersDialog.md) and [DefaultsDialog](components/DefaultsDialog.md) are derived: they take the WorkerModal's modal pane over `--scrim`, their fields the Composer's strong field, their buttons the Button. No token or component exists for them alone.
 - **Verification viewports** (a desktop app): 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency. M10d's visual check against the boards is the live check (§24 of the [live-session checklist](../checklists/live-sessions.md)).
 
 ### Signal, retired (M10d)
@@ -97,6 +97,7 @@ The centre column's chat view, from M7 (2026-12-14), kept in Clear Glass. It rep
   - Shadows: `--shadow-glass`, `--shadow-modal`.
 - `--blur-glass` stays 0. `--size-composer-max` is the tallest the Composer's field grows before it scrolls (M7).
 - `--size-thumb` (28 px) is an attachment's thumbnail, `--size-preview` (320 px) its preview's long side, and `--size-menu-max` (240 px) the tallest the @ list grows before it scrolls (M11a).
+- `--size-open` (800 px) is Recents' card, `--size-recents` (280 px) its list, `--size-alert` (480 px) the widest First run's alert grows, and `--size-button-large` (36 px) First run's one button ([OpenProject](components/OpenProject.md), 2026-12-23).
 - Signal's names (`--color-*`, `--text-xs` to `--text-lg`, `--radius-1`, `--radius-2`, `--space-inset`, `--font-ui`) were deleted in M10d; see [Signal, retired](#signal-retired-m10d).
 
 ### Legibility rules for clear glass
@@ -130,9 +131,19 @@ Each field is taken at `--ambient-base` and at each pool's centre, and a column'
 | `--planner` on `--planner-tint` | 5.03 (the modal over a primary button) | 5.16 (a strong fill on a column on pool-cool) |
 | `--build` on `--build-tint` | 4.78 (the modal over a primary button) | 5.40 (a strong fill on a column on pool-cool) |
 | `--attention` on `--attention-tint` | 4.98 (the modal over a primary button) | 5.65 (a strong fill on a column on pool-cool) |
+| `--attention` | 5.92 (the modal over a primary button) | 6.77 (a strong fill on a column on pool-cool) |
 | `--focus` (3:1) | 4.57 (the modal over a primary button) | 6.00 (a strong fill on a column on pool-cool) |
 | `--control-stroke` (3:1) | 3.38 (the modal over a primary button) | 3.79 (a strong fill on a column on pool-cool) |
 | `--on-action` on `--action` | 17.22 | 17.41 |
+
+First run has no card, so its text sits on the bare field (2026-12-23). Each cell is the worst ratio and the field colour it falls on, copied from the same test's output:
+
+| Pair on the bare field | Light | Dark |
+|---|---|---|
+| `--ink` | 13.01 (`--ambient-pool-cool`) | 14.41 (`--ambient-pool-cool`) |
+| `--ink-muted` | 5.27 (`--ambient-pool-cool`) | 8.67 (`--ambient-pool-cool`) |
+| `--danger` | 4.68 (`--ambient-pool-cool`) | 8.34 (`--ambient-pool-cool`) |
+| `--focus` (3:1) | 4.60 (`--ambient-pool-cool`) | 9.79 (`--ambient-pool-cool`) |
 
 Under Reduce transparency (rule 5), on `--surface-solid` / `--surface-solid-raised`: `--ink` 16.64 / 18.18 light, 14.56 / 12.98 dark; `--ink-muted` 6.74 / 7.36 light, 8.76 / 7.81 dark; `--danger` 5.98 / 6.54 light, 8.43 / 7.52 dark.
 
@@ -140,7 +151,7 @@ Every pair passes with Clear Glass's own values; none was changed. Signal's pair
 
 ## Components
 
-- [OpenProject](components/OpenProject.md): the empty window, before a project is open.
+- [OpenProject](components/OpenProject.md): the window before a project is open: First run, or Recents when Lokkit has saved projects (2026-12-23).
 - [ThreadList](components/ThreadList.md): the project's conversations in the left column (M3; conversations only since M10b).
 - [SessionPanel](components/SessionPanel.md): a conversation's header, version warning and chat view, and PastThreadPanel for one that isn't running (M3).
 - [Chat](components/Chat.md): the chat view's Transcript, Composer and QuestionCard (M7); each conversation's WorkRow and ApproveBuildCard (M9b); the CommitOfferCard (M10c); attachments and the @ list (M11a); inline pills, the object preview and the grouped `@` and `/` lists (M11b); commands and snippets in `/`, the CommandPrompt and a command's row (M11c).
