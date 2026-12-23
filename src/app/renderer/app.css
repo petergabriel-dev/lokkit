@@ -1656,7 +1656,8 @@ body {
 }
 
 .review-diff:focus-visible,
-.review-note:focus-visible {
+.review-note:focus-visible,
+.review-refused [tabindex="-1"]:focus-visible {
 	outline: 2px solid var(--focus);
 	outline-offset: 2px;
 }

@@ -3155,12 +3155,12 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 | LV12 | VoiceOver: a pill's button, a command that fails, Save and Reload in a snippet. | Its kind and name once; each outcome once; the focus is kept. | **Not run.** Unverified. |
 | LV13 | L15, L16, L18, L20, L23, L26, L28 and L31 once more. | As in §28. | **Pass** for all eight. |
 
-**New findings of this run.** None is one of the 34. L35, L36 and L39 are fixed in code; the others are open:
+**New findings of this run.** None is one of the 34. L35, L36, L37 and L39 are fixed in code; the others are open:
 
 | ID | From | Finding | Where |
 |---|---|---|---|
 | L35 | older | A message typed while Claude Code's question waits stays behind that question, and nothing says so: Claude waits for the card and the user for a reply. With Codex the wait ends by itself after up to 5 minutes. Holding the message is deliberate. **Fixed in code (2026-12-23), by your decision to say so:** "This message waits for your answer to the question above." under the message, until the question ends. `chat.test.ts` and `codex.test.ts` "L35"; `following.js`; screenshots in light and dark. Unverified in the app. | LV3, `claude.ts` (`send`), `traps.md` |
 | L36 | older, minor | An empty message from Codex is drawn as an empty row, which leaves a gap. **Fixed in code (2026-12-23):** a message with no words has no row, from a saved log too. `chat.test.ts` "L36". Unverified in the app. | LV3, `codex.ts:586` |
-| L37 | older, minor | After Commit in the merge refusal takes the last offer, its button goes and the focus falls to the page. | LV5, `BuildReview.tsx` |
+| L37 | older, minor | After Commit in the merge refusal takes the last offer, its button goes and the focus falls to the page. **Fixed in code (2026-12-23):** the focus goes to the line that says how it ended. `offers.js`. Unverified in the app. | LV5, `BuildReview.tsx` |
 | L38 | older, minor | An untitled planner is named by the time of its last activity, so its name changes while it works. | LV2, `labels.ts:201` |
 | L39 | older | A message typed in a planner's Chat tab while its question is open takes that question off the planner's row and out of "needs you", though the planner still waits for the answer. Its Chat tab still shows the card. Found in the code, not seen in the app. **Fixed in code (2026-12-23):** the question stays on the row, and in the count, until it ends. `work.test.ts` "L39"; `following.js`. Unverified in the app. | `work.ts` (`pendingQuestions` looked only after the last user row) |

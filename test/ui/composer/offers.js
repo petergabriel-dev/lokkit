@@ -83,12 +83,21 @@ async page => {
   const listed = () => refused.locator(".offer-row").evaluateAll((rows) => rows.map((row) => `${row.querySelector(".offer-row-name").textContent}: ${row.querySelector(".offer-row-files").textContent} ${row.querySelector(".offer-row-side").textContent}`));
   check("each file once", [await listed(), await refused.locator(".offer-row-changed").allTextContents(), await refused.locator(".review-files").count()], [["login: b.ts Commit", "header: a.ts Commit"], ["Changed after this offer: b.ts."], 0]);
   await page.evaluate(({ LOGIN }) => { window.lk.answers.commitOffer = () => { const sha = "1234567".padEnd(40, "0"); window.lk.set("o-00000000000b", { state: "committed", commit: { sha, branch: "main", files: ["b.ts"] } }); window.lk.set("o-00000000000a", { changed: undefined, taken: [{ path: "b.ts", conversation: "login", sha }] }); return { ok: true }; }; }, { LOGIN });
-  await refused.getByRole("group", { name: /^login/ }).getByRole("button", { name: "Commit" }).click();
+  await refused.getByRole("group", { name: /^login/ }).getByRole("button", { name: "Commit" }).press("Enter");
   await wait();
   check("one committed from the refusal", await listed(), ["login: b.ts Committed 1234567 · on main", "header: a.ts Commit"]);
-  // a.ts committed with git, outside Lokkit: no dead Commit.
-  await set({ clean: ["a.ts"] });
+  // L37: its button went: the focus is on its row, not the page nor another Commit; Tab goes on to the next.
+  const at = () => page.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent.trim());
+  const sent = await page.evaluate(() => window.lk.count("commitOffer"));
+  await page.keyboard.press("Enter"); await wait();
+  check("focus on the committed row; another Enter sends nothing", [await at(), await page.evaluate(() => window.lk.count("commitOffer")) - sent], ["login: 1 file", 0]);
+  await page.keyboard.press("Tab");
+  check("Tab goes to the next Commit", [await at(), await page.evaluate(() => document.activeElement.closest(".offer-row")?.getAttribute("aria-label"))], ["Commit", "header: 1 file"]);
+  // a.ts committed with git, outside Lokkit: Commit finds nothing left, and there's no dead button.
+  await page.evaluate(() => { window.lk.answers.commitOffer = () => { window.lk.set("o-00000000000a", { clean: ["a.ts"] }); return { ok: false, error: "That offer has nothing left to commit." }; }; });
+  await page.keyboard.press("Enter");
   await wait();
+  check("the last one: focus on the line that says so", await at(), "Everything is committed now. Merge again when you're ready.");
   check("committed elsewhere: no button, and done", [await refused.getByRole("button").count(), await refused.locator(".review-refused-line").last().textContent()], [0, "Everything is committed now. Merge again when you're ready."]);
   await page.keyboard.press("Escape");
   await wait();

@@ -246,13 +246,31 @@ export function MergeRefusedOffers({ files, offers }: { files: readonly string[]
 	const all = offers?.offers ?? [];
 	for (const offer of all) if (isOpen(offer)) seen.current.add(offer.id);
 	const { rows, loose, done } = refusalOffers(all, files, seen.current);
+	const block = useRef<HTMLDivElement>(null);
+	// L37: a Commit that settles its offer takes its own button away. The focus it leaves on the page goes to the line
+	// that says how it ended, never to another offer's Commit, which a second press of the key would send.
+	const pressed = useRef<string>(undefined);
+	useEffect(() => {
+		const id = pressed.current;
+		if (id === undefined || all.some((o) => o.id === id && isOpen(o))) return;
+		pressed.current = undefined;
+		if (document.activeElement !== document.body) return;
+		const lines = block.current?.querySelectorAll<HTMLElement>(done ? ".review-refused-line:last-child" : ".offer-row");
+		const line = lines?.[done ? 0 : rows.findIndex((row) => row.offer.id === id)] ?? block.current?.querySelector<HTMLElement>(".review-refused-title");
+		if (!line) return;
+		line.tabIndex = -1;
+		line.focus();
+	});
 	return (
-		<div className="review-refused" role="alert">
+		<div className="review-refused" role="alert" ref={block}>
 			<p className="review-refused-title">{MERGE_REFUSED_TITLE}</p>
 			<p className="review-refused-line">{MERGE_REFUSED_LINE}</p>
 			{done ? <p className="review-refused-line">{ALL_COMMITTED}</p> : rows.map(({ offer, files: listed }) => {
 				const props = offers ? offerCardProps(offers, offer.id) : undefined;
-				return props && <OfferRow key={offer.id} {...props} files={listed} />;
+				return props && <OfferRow key={offer.id} {...props} files={listed} onCommit={(id, message) => {
+					pressed.current = id;
+					props.onCommit(id, message);
+				}} />;
 			})}
 			{!done && loose.length > 0 && (
 				<>

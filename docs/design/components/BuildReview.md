@@ -190,4 +190,5 @@ Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names
 - **No dead Commit (L25):** an offer whose files are all committed or clean shows its settled state without a button.
 - **Changed files (L25):** a row whose files changed after the offer says "Changed after this offer: <files>." in `--ink-muted`, and its Commit behaves as the card's ([Chat](Chat.md#28-fixes-2026-12-22), "CommitOfferCard"): the first press commits nothing and asks for a fresh look.
 - **States:** pending, changed, waiting, committing, declined (still listed, with Commit), committed, empty, refused.
+- **Focus after Commit (L37, added 2026-12-23):** when a Commit settles its offer and its button goes, the focus moves to what says how it ended: the offer's row, or "Everything is committed now. Merge again when you're ready." after the last. It never moves to another offer's Commit, and it stays where it is if the user has moved it. The 2 px `--focus` ring, offset 2 px.
 - **Focus ring (L32):** the action area's and the tab panel's scroll edges leave room for the whole 2 px ring and its 2 px offset, on Refresh and on every other control there.
