@@ -678,7 +678,7 @@ Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names
 - **Dropped link (L17):** a drop that carries a web link and no file changes nothing in the draft and says "Lokkit can't attach a link. Paste it into the message instead." under the field, with `role="alert"`.
 - **Foot (L9):** Send, and Stop beside it, stay at the lower right at every width. When the pickers don't fit on one line they wrap among themselves, to the left of Send.
 - **Pill names (L8, L13):** a pill's button is named by its kind and its name, each once: "skill review", "conversation Fix the login". A conversation's detail doesn't repeat "conversation".
-- **Read with the field (L44, added 2026-12-23):** the button's label is the only source of an object pill's name for a screen reader; the visible name and status inside it are `aria-hidden`, and the status stays in its description. The look is unchanged.
+- **Read with the field (L44, accepted 2026-12-23):** a screen reader that enters the field hears an object pill's name twice, from the button's label and from its visible text. Hiding the visible text with `aria-hidden` was tried and reverted: VoiceOver then read the field without the pill at all (§28.4 of the [live-session checklist](../../checklists/live-sessions.md)). Hearing it twice is better than not at all. The pill's own button is read once.
 - **Sent text (L14):** an object reads `@plan <name>`, `@conversation <name>` or `@build <name>` in the message's row and on the clipboard. Typing `@thread ` or `@conversation ` narrows the list to conversations. Messages already saved aren't rewritten.
 
 ### Copy

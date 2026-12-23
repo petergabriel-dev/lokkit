@@ -666,8 +666,7 @@ export function InlinePill({ part, unavailable = false, onPreview }: { part: Exc
 			{/* L8: the button says its kind itself, as it can be focused on its own; read with the field, the kind is said once. */}
 			<span className="inline-pill-kind" aria-hidden="true">{OBJECT_WORDS[snapshot.kind]}</span><span aria-hidden="true">{" · "}</span>
 			<button type="button" className="inline-pill-open" aria-label={`${OBJECT_WORDS[snapshot.kind]} ${snapshot.name}`} aria-description={snapshot.status} onClick={(event) => onPreview?.(event.currentTarget)}>
-				{/* L44: read with the field, the label and this text would both say the name. */}
-				<span aria-hidden="true"><span className="inline-pill-name">{snapshot.name}</span>{" · "}{snapshot.status}</span>
+				<span className="inline-pill-name">{snapshot.name}</span>{" · "}{snapshot.status}
 			</button>
 		</span>
 	);

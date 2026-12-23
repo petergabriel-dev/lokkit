@@ -991,7 +991,7 @@ test("M11b T6: an inline pill is one unit, its kind first in words; a skill is t
 	assert.match(render(InlinePill, { part: { type: "skill", skill: { ...SKILL, source: "lokkit" } } }), /<span class="inline-pill-kind">Lokkit<\/span><\/span>$/);
 	assert.match(render(InlinePill, { part: { type: "skill", skill: SKILL }, unavailable: true }), / · <span class="inline-pill-off">unavailable<\/span><\/span>$/);
 	const object = render(InlinePill, { part: { type: "object", snapshot: SNAP } });
-	assert.equal(object, '<span class="inline-pill" contentEditable="false" data-pill="" title="Fix &lt;b&gt;login&lt;/b&gt;"><span class="inline-pill-kind" aria-hidden="true">conversation</span><span aria-hidden="true"> · </span><button type="button" class="inline-pill-open" aria-label="conversation Fix &lt;b&gt;login&lt;/b&gt;" aria-description="conversation · running"><span aria-hidden="true"><span class="inline-pill-name">Fix &lt;b&gt;login&lt;/b&gt;</span> · conversation · running</span></button></span>');
+	assert.equal(object, '<span class="inline-pill" contentEditable="false" data-pill="" title="Fix &lt;b&gt;login&lt;/b&gt;"><span class="inline-pill-kind" aria-hidden="true">conversation</span><span aria-hidden="true"> · </span><button type="button" class="inline-pill-open" aria-label="conversation Fix &lt;b&gt;login&lt;/b&gt;" aria-description="conversation · running"><span class="inline-pill-name">Fix &lt;b&gt;login&lt;/b&gt;</span> · conversation · running</button></span>');
 	assert.match(render(InlinePill, { part: { type: "object", snapshot: { ...SNAP, kind: "build" as const } } }), /inline-pill-kind" aria-hidden="true">Build<.*aria-label="Build Fix /);
 });
 
