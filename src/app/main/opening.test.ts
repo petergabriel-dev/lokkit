@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -227,4 +227,40 @@ test("locate: against a real store, both cancels keep the old state, and a succe
 	const again = setup({ picks: [info("src").path], answers });
 	assert.equal((await again.opening.locate(again.window, key)).status, "error");
 	assert.deepEqual(again.did, []);
+});
+
+test("launch: the last project opens the first window, unless there is none, its folder is gone or refused, or the request fails", async (t) => {
+	const logged = t.mock.method(console, "error", () => {});
+	const last = (answer: unknown) => setup({ answers: { "last:get": answer } }).opening.last();
+	assert.deepEqual(await last({ ok: true, path: info("src").path }), info("src"));
+	assert.equal(await last({ ok: true }), undefined, "nothing saved");
+	assert.equal(await last({ ok: true, path: join(REPO, "no-such-folder") }), undefined, "moved or deleted");
+	assert.equal(await last({ ok: true, path: realpathSync(tmpdir()) }), undefined, "refused by checkProject");
+	assert.equal(logged.mock.callCount(), 0, "none of these is a failure");
+	assert.equal(await last({ ok: false, error: "no store" }), undefined);
+	assert.equal(await setup().opening.last(), undefined, "the request itself fails");
+	assert.equal(logged.mock.callCount(), 2);
+	assert.match(String(logged.mock.calls[0]!.arguments[0]), /couldn't find the last project: no store/);
+});
+
+test("launch: a project window's path is saved as the last project; a failure is logged and goes no further", async (t) => {
+	const logged = t.mock.method(console, "error", () => {});
+	const fx = setup({ answers: { "last:set": { ok: true } } });
+	await fx.opening.remember(info("src"));
+	assert.deepEqual(fx.asked, [["last:set", { path: info("src").path }]]);
+	assert.equal(logged.mock.callCount(), 0);
+	await setup({ answers: { "last:set": { ok: false, error: "disk full" } } }).opening.remember(info("src"));
+	await setup().opening.remember(info("src"));
+	assert.equal(logged.mock.callCount(), 2);
+	// main saves it whenever a window gets a project or a project window is focused, and reopens it only at start.
+	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
+	const bind = main.slice(main.indexOf("function bindProject("), main.indexOf("\n}\n", main.indexOf("function bindProject(")));
+	assert.ok(bind.includes("void opening.remember(project);"));
+	assert.ok(main.includes("if (state?.project && !quitting) void opening.remember(state.project);"));
+	assert.equal(main.split("opening.last()").length, 2);
+	assert.ok(main.indexOf("await startServer()") < main.indexOf("createWindow(await opening.last());"));
+	// The Dock icon, a second start and ⌘O with no window still open one with no project.
+	assert.ok(main.includes("if (BrowserWindow.getAllWindows().length === 0) createWindow();"));
+	assert.ok(main.includes("} else if (app.isReady()) {\n\t\t\tcreateWindow();"));
+	assert.ok(main.includes('else if (command.type === "open-project") createWindow();'));
 });

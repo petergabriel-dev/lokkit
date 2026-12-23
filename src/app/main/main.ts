@@ -176,9 +176,10 @@ function ownerClosed(owner: number, final: boolean): void {
 function bindProject(state: WindowState, project: ProjectInfo): void {
 	state.project = project;
 	state.win.setTitle(`${project.name} — Lokkit`);
+	void opening.remember(project);
 }
 
-function createWindow(project: ProjectInfo | null = null): void {
+function createWindow(project?: ProjectInfo): void {
 	const win = new BrowserWindow(windowOptions(PRELOAD));
 	const state: WindowState = { id: win.id, win, project: null };
 	windows.set(state.id, state);
@@ -512,7 +513,8 @@ function start(): void {
 			return;
 		}
 		setAppMenu();
-		createWindow();
+		// Only this first window reopens the last project; its agents start only when the user sends (invariant 1).
+		createWindow(await opening.last());
 		app.on("activate", () => {
 			if (BrowserWindow.getAllWindows().length === 0) createWindow();
 		});
@@ -521,6 +523,8 @@ function start(): void {
 	// Focusing any Lokkit window clears the badge.
 	app.on("browser-window-focus", (_event, win) => {
 		const state = windows.get(win.id);
+		// The project to reopen is the one last looked at. Not while quitting: windows closing pass the focus on.
+		if (state?.project && !quitting) void opening.remember(state.project);
 		// M9c: a return to this project after it changed while Lokkit was in the background.
 		const awayMs = notifier.focus(state?.project?.path);
 		if (state && awayMs !== undefined) send(state.id, "menu:command", { type: "returned", awayMs } satisfies MenuCommand);

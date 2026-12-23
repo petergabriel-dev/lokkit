@@ -475,6 +475,22 @@ test("api: recent:list gives the open screen its projects with ~ paths, and rece
 	assert.ok(!(WINDOW_METHODS as readonly string[]).some((m) => m.startsWith("recent:")));
 });
 
+test("api: last:get and last:set keep the project to reopen, start no agent, and are refused before init and for a bad path", async (t) => {
+	const { dir, home, userData, electron, launches } = setup(t);
+	assert.deepEqual(await electron.request("last:get"), { ok: false, error: REFUSED });
+	assert.deepEqual(await electron.request("last:set", { path: "/x" }), { ok: false, error: REFUSED });
+	await electron.request("init", { userData });
+	assert.deepEqual(await electron.request("last:get"), { ok: true });
+	const a = await project(dir, home, userData, "a");
+	assert.deepEqual(await electron.request("last:get"), { ok: true, path: a.path }, "with none saved, the most recently active");
+	assert.deepEqual(await electron.request("last:set", { path: "/only/read" }), { ok: true });
+	assert.deepEqual(await electron.request("last:get"), { ok: true, path: "/only/read" });
+	for (const bad of [undefined, null, {}, { path: 3 }]) assert.deepEqual(await electron.request("last:set", bad), { ok: false, error: REFUSED });
+	assert.deepEqual(await electron.request("last:set", { path: "not/absolute" }), { ok: false, error: "That isn't a project's path." });
+	assert.deepEqual(await electron.request("last:get"), { ok: true, path: "/only/read" });
+	assert.equal(launches.length, 0, "invariant 1: reopening starts no agent");
+});
+
 test("M8b: session:set-model reaches the owner's session, and a bad payload gets refused('session:set-model')", async (t) => {
 	const { userData, electron, call, until, events } = setup(t);
 	await electron.request("init", { userData });

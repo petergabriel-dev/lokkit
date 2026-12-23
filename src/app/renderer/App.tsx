@@ -84,7 +84,8 @@ export function selectionAfterClose(closed: Pick<SessionView, "id" | "mode">, re
 const START_KEY = "start";
 
 export function App() {
-	const [project, setProject] = useState<ProjectInfo | null>(null);
+	// Undefined until main has said which project this window has, if any.
+	const [project, setProject] = useState<ProjectInfo | null>();
 	const [opening, setOpening] = useState(false);
 	const [error, setError] = useState<string>();
 	const [sessions, setSessions] = useState<SessionView[]>([]);
@@ -1305,6 +1306,8 @@ export function App() {
 			onApprove={(planId, choice) => void approveBuild(planId, choice, false)} />
 	), [connected, state.models, state.buildCap, approving, approveError, questionErrors, answered]);
 
+	// Only the background until then, so a reopened project never flashes the open screen.
+	if (project === undefined) return null;
 	if (!project) return <OpenProject busy={opening} error={error} onOpen={() => void openProject()} />;
 
 	const rows = threadRows(sessions, state, started.current, needs);

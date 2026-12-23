@@ -48,6 +48,32 @@ export class Opening<W extends OpeningWindow> {
 		this.#calls = calls;
 	}
 
+	/**
+	 * The project to open the first window on: the last one, if its folder still passes checkProject. Otherwise
+	 * undefined: the open screen then shows it selected, with its reason once the user tries it. Never throws.
+	 */
+	async last(): Promise<ProjectInfo | undefined> {
+		try {
+			const last = await this.#calls.request("last:get") as { ok: true; path?: string } | { ok: false; error: string };
+			if (!last.ok) throw new Error(last.error);
+			const checked = last.path === undefined ? undefined : checkProject(last.path);
+			return checked?.ok ? infoOf(checked.path) : undefined;
+		} catch (error) {
+			console.error(`lokkit: couldn't find the last project: ${errorText(error)}`);
+			return undefined;
+		}
+	}
+
+	/** Saves the project as the last one: it came into a window, or its window was focused. Nothing waits for it. */
+	async remember(project: ProjectInfo): Promise<void> {
+		try {
+			const saved = await this.#calls.request("last:set", { path: project.path }) as { ok: true } | { ok: false; error: string };
+			if (!saved.ok) throw new Error(saved.error);
+		} catch (error) {
+			console.error(`lokkit: couldn't save the last project: ${errorText(error)}`);
+		}
+	}
+
 	/** `project:open`: the folder dialog. The one way that also works from a window with a project. */
 	async pick(window: W): Promise<OpenProjectResult> {
 		const path = await this.#calls.pickFolder(window, "Open Project");

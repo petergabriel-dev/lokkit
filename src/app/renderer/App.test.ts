@@ -826,6 +826,17 @@ test("M9b T8 (M10b): a conversation's rows: answers reach the planner's own sess
 	assert.ok(app.indexOf("const renderWork = useCallback(") < app.indexOf("if (!project) return <OpenProject"));
 });
 
+test("open screen: the window draws only its background until main has said which project it has", async (t) => {
+	const { render } = await import("./render.ts");
+	const { App } = await import("./App.tsx");
+	assert.ok(app.includes("const [project, setProject] = useState<ProjectInfo | null>();"), "undefined: not known yet, unlike null");
+	Object.assign(globalThis, { window: { innerWidth: 1280 } });
+	t.after(() => void Reflect.deleteProperty(globalThis, "window"));
+	assert.equal(render(App, {}), "");
+	const unknown = app.indexOf("if (project === undefined) return null;");
+	assert.ok(app.indexOf("const renderWork = useCallback(") < unknown && unknown < app.indexOf("if (!project) return <OpenProject"), "after every hook");
+});
+
 test("M9b row 76, M10a T12: a closed conversation stays selected as its saved row; a Build stays selected; another tab hands over to its neighbour", async () => {
 	await import("./render.ts");
 	const { selectionAfterClose } = await import("./App.tsx");

@@ -802,6 +802,24 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		}
 	});
 
+	// The project to reopen at launch: read once, before the first window, and saved as project windows open and gain focus.
+	peer.handle("last:get", () => {
+		if (!ready) return { ok: false, error: REFUSED };
+		const path = ready.store.lastProject();
+		return { ok: true, ...(path !== undefined ? { path } : {}) };
+	});
+
+	peer.handle("last:set", (value) => {
+		const { path } = (value ?? {}) as { path?: unknown };
+		if (!ready || typeof path !== "string") return { ok: false, error: REFUSED };
+		try {
+			ready.store.setLastProject(path);
+			return { ok: true };
+		} catch (error) {
+			return { ok: false, error: errorText(error) };
+		}
+	});
+
 	// The open screen's list, and the path one of its keys stands for: the page only ever names the key.
 	peer.handle("recent:list", () => {
 		if (!ready) return { ok: false, error: REFUSED };
