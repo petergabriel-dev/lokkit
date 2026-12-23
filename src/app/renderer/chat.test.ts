@@ -148,7 +148,10 @@ test("the Composer's states render: default, working with Stop, closed, ended an
 	const working = render(Composer, { ...base, status: "working" });
 	assert.match(working, />Stop<\/button><button[^>]*>Send</, "Stop, then Send");
 	assert.match(working, /role="textbox"[^>]*contentEditable="true"/, "the field stays usable while the agent works");
-	for (const status of ["starting", "ended", "error"] as const) assert.match(render(Composer, { ...base, status }), /role="textbox"[^>]*contentEditable="false" aria-disabled="true"/, status);
+	for (const status of ["starting", "error"] as const) assert.match(render(Composer, { ...base, status }), /role="textbox"[^>]*contentEditable="false" aria-disabled="true"/, status);
+	// L46: ended, it is read-only and can hold the focus; otherwise it is no extra Tab stop.
+	assert.match(render(Composer, { ...base, status: "ended" }), /role="textbox"[^>]*contentEditable="false" tabindex="0" aria-readonly="true"/i);
+	for (const status of ["starting", "idle", "error"] as const) assert.doesNotMatch(render(Composer, { ...base, status }), /role="textbox"[^>]*(tabindex|aria-readonly)/i, status);
 	assert.match(render(Composer, { ...base, status: "ended" }), /<p class="chat-muted">This conversation has ended\.<\/p><\/div>/);
 	assert.doesNotMatch(render(Composer, { ...base, status: "error" }), /has ended/);
 	const failed = render(Composer, { ...base, error: "Lokkit couldn't send it." });

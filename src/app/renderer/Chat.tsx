@@ -1269,7 +1269,10 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 		if (closed || !resumed.current) return;
 		resumed.current = false;
 		const at = document.activeElement;
-		if (!at || at === document.body) field.current?.focus();
+		const element = field.current;
+		if (!element || (at && at !== document.body)) return;
+		element.focus();
+		placeCaret(element, Math.min(lastCaret.current, draftLength(latest.current)));
 	}, [closed]);
 	const resume = ended?.resume;
 	const showPills = attachments !== undefined && (attached.length > 0 || saving > 0 || attachments.dragging === true);
@@ -1281,6 +1284,8 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
 		// A pill's own button keeps its keys.
 		if (event.target !== event.currentTarget) return;
+		// L46: a read-only field takes none, Undo included.
+		if (closed) return;
 		const composingKey = event.nativeEvent.isComposing || event.keyCode === 229;
 		if (!composingKey && (event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "z") {
 			event.preventDefault();
@@ -1349,7 +1354,10 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 					aria-placeholder={shownPlaceholder}
 					contentEditable={!closed}
 					suppressContentEditableWarning
-					aria-disabled={closed || undefined}
+					// L46: ended, it is read-only and still focusable, so a session that ends mid-word leaves the focus where it was.
+					tabIndex={status === "ended" ? 0 : undefined}
+					aria-readonly={status === "ended" || undefined}
+					aria-disabled={(closed && status !== "ended") || undefined}
 					data-empty={draft.length === 0 && !composing ? "" : undefined}
 					aria-invalid={problem ? true : undefined}
 					aria-describedby={problem ? errorId : undefined}

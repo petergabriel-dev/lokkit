@@ -27,6 +27,20 @@ async page => {
   await wait();
   const centre = page.locator(".centre main:not([hidden])");
   check("ended, with Resume at once", [await centre.locator(".panel-status").textContent(), await centre.locator(".chat-composer-ended").textContent()], [" · ended", "This conversation has ended.Resume"]);
+  // L46: the focus and its ring stay on the field, read-only now: no key changes the draft, sends or resumes. Tab goes on to Resume.
+  const input = centre.getByRole("textbox");
+  const ring = () => centre.locator(".chat-composer").evaluate((el) => getComputedStyle(el).outlineStyle);
+  check("ended while typing: focus and ring on the field, read-only", [await focus(), await ring(), await input.getAttribute("contenteditable"), await input.getAttribute("aria-readonly"), await input.getAttribute("aria-disabled")], ["field", "solid", "false", "true", null]);
+  const asks = async () => [await count("send"), await count("resumeThread")];
+  const had = await asks();
+  await page.keyboard.type("xy z");
+  for (const key of ["Enter", "Backspace", "Meta+z", "Control+z", "Meta+Shift+z", "Meta+a", "Meta+x", "Meta+v", "Escape"]) await page.keyboard.press(key);
+  await lk(() => { const data = new DataTransfer(); data.setData("text/plain", "pasted"); document.querySelector('.centre main:not([hidden]) [role="textbox"]').dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })); });
+  await wait();
+  check("no key changes the draft, sends or resumes", [await input.textContent(), await focus(), await asks()], ["half typed", "field", had]);
+  const stops = [];
+  for (let i = 0; i < 6 && stops.at(-1) !== "Resume"; i++) { await page.keyboard.press("Tab"); stops.push(await focus()); }
+  check("Tab goes on to Resume", [stops.at(-1), stops.includes("body")], ["Resume", false]);
   await lk(() => { window.lk.answers.resumeThread = { ok: false, error: "No agent." }; });
   await centre.getByRole("button", { name: "Resume" }).focus();
   await page.keyboard.press("Enter");
@@ -36,6 +50,11 @@ async page => {
   await page.keyboard.press("Enter");
   await wait(250);
   check("resumed: same draft, focus in the field, transcript once", [await centre.getByRole("textbox").textContent(), await focus(), await centre.getByText("The header is fixed.").count(), await centre.getByRole("alert").count()], ["half typed", "field", 1, 0]);
+
+  await page.keyboard.type("!");
+  const typed = await input.textContent();
+  await page.keyboard.press("Backspace");
+  check("and the caret at its end", [typed, await input.textContent(), await input.getAttribute("aria-readonly")], ["half typed!", "half typed", null]);
 
   // Reply to the closed planner: refused, the text stays; then resumed once with the text.
   const row = page.getByRole("group", { name: /^Planner: Plan the header/ });

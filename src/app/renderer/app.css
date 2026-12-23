@@ -2286,7 +2286,8 @@ body {
 	pointer-events: none;
 }
 
-.chat-composer-input[aria-disabled="true"] {
+.chat-composer-input[aria-disabled="true"],
+.chat-composer-input[aria-readonly="true"] {
 	color: var(--ink-muted);
 }
 
