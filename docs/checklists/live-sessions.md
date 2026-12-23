@@ -3234,4 +3234,4 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 
 **After the run:** Reduce transparency, Reduce motion, the appearance and `voiceOverOnOffKey` read as before it; VoiceOver had again left that key at 1, and its switch in System Settings set it back. No process of the test copy was left, and all 59 files under your Lokkit's `projects/` had the same SHA-256 as before.
 
-**Test data, kept until you ask for its deletion:** `~/Library/Application Support/Lokkit-live-41`, `~/.lokkit-spike/live-41`, and the worktree of its unmerged Build ("Add two.txt") under `~/.lokkit/worktrees/46d8ce563e9abec4d3a899c0f48dd827`.
+**Test data, deleted on 2026-12-23 at your request:** `~/Library/Application Support/Lokkit-live-41`, `~/.lokkit-spike/live-41`, and the worktree of its unmerged Build ("Add two.txt") under `~/.lokkit/worktrees/46d8ce563e9abec4d3a899c0f48dd827`.
