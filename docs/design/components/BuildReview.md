@@ -54,7 +54,7 @@ The header shows the title alone, with how the Build will merge on a line that w
   - **Error:** with `role="alert"`.
 - **Content:** the header shows the plan title only. A summary line under it, which wraps, carries "<base> ← <branch>", the commit count and how it will merge, including "Lokkit will rebuild the decisions index" and any duplicate decision numbers.
 - **Tokens:** those the component uses now.
-- **Layout per breakpoint:** the action area is at most 40% of the column's height and scrolls on its own; the Request changes field is two rows. The same at every viewport.
+- **Layout per breakpoint:** the action area is at most 40% of the column's height and scrolls on its own; the Request changes field is two rows. The same at every viewport. *Superseded by the §28 fixes (L43), below.*
 - **Motion:** none.
 - **Accessibility:** buttons are native; the merge note is text, not colour; results go through the existing `aria-live` regions.
 - **Agent text** (invariant 10): titles render only as React text.
@@ -85,7 +85,7 @@ The review in the Signal direction. Frozen in M5 plan B, task 3 (2026-12-12), fo
   - **Empty:** "No commits yet.".
   - **Error:** `.review-error` as `role="alert"`.
 - **Tokens:** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-mode-build`, `--color-mode-build-tint`, `--color-warning-bg`, `--color-warning-text`, `--color-danger-text`, `--color-focus`, `--font-ui`, `--font-mono`, `--text-xs`, `--text-sm`, `--text-md`, `--space-1` to `--space-3`, `--space-inset`, `--radius-1` and `--size-header`. *Superseded by M10d (Clear Glass), below.*
-- **Layout per breakpoint:** the centre column at every viewport. The action area takes at most 40% of the column and scrolls on its own (row 54); long lines wrap, and diffs scroll sideways inside themselves.
+- **Layout per breakpoint:** the centre column at every viewport. The action area takes at most 40% of the column and scrolls on its own (row 54); long lines wrap, and diffs scroll sideways inside themselves. *The action area's height and scroll are superseded by the §28 fixes (L43), below.*
 - **Motion:** none.
 - **Accessibility:** unchanged: `main` labelled "Review: <title>", the `aria-live` notice, native buttons; agent text and diff lines stay text only (invariant 10).
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
@@ -124,7 +124,7 @@ Frozen in the M10b plan (`m10b-window`), task 1, for task 10. Matches the board 
 - **Variants:** ready (Merge enabled); not ready (Merge disabled, with its reason); waiting for the checkout (M10a); merged or discarded (read-only: no actions, the final state in words)
 - **States:** as today
 - **Tokens (by name):** as today
-- **Layout per breakpoint:** the modal's width; the commits list scrolls inside the tab panel; the actions stay at its foot
+- **Layout per breakpoint:** the modal's width; the commits list scrolls inside the tab panel; the actions stay at its foot *Superseded by the §28 fixes (L43), below.*
 - **Motion:** none
 - **Accessibility:** as today; Merge's confirmation is the native sheet, the only dialog above the modal
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
@@ -192,4 +192,7 @@ Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names
 - **States:** pending, changed, waiting, committing, declined (still listed, with Commit), committed, empty, refused.
 - **Focus after Commit (L37, added 2026-12-23):** when a Commit settles its offer and its button goes, the focus moves to what says how it ended: the offer's row, or "Everything is committed now. Merge again when you're ready." after the last. It never moves to another offer's Commit, and it stays where it is if the user has moved it. The 2 px `--focus` ring, offset 2 px.
 - **Reload when all is committed (L40, added 2026-12-23):** when the last open offer settles and no refused file is left, the review reloads by itself, once, as Refresh does. If it allows the merge now, the refusal goes and Merge is enabled; the focus the refusal held goes to Merge. Nothing merges without the press and the native confirmation. If it's refused again, the block lists what is left, and the focus goes to Refresh. Files in no offer still need Refresh after the commit with git.
-- **Focus ring (L32):** the action area's and the tab panel's scroll edges leave room for the whole 2 px ring and its 2 px offset, on Refresh and on every other control there.
+- **Refresh keeps the focus (L42, added 2026-12-23):** a Refresh the user presses leaves the focus on Refresh, whether the reload allows the merge, refuses it or fails. While the review loads or a request runs, the button looks disabled, says so with `aria-disabled`, keeps the focus and does nothing. A second press never reaches Merge. The reload Lokkit makes by itself still follows L40.
+- **One scroll (L43, added 2026-12-23):** the Review tab scrolls as a whole. The actions follow the commits at their full height, with no cap and no scroll of their own, so the refusal's box shows in full and nothing empty sits under the buttons. In a long review, Merge is reached by scrolling to the end.
+- **A settled row's name (L45, added 2026-12-23):** a row's accessible name is "<conversation>: <n> files". Once its offer is committed, or has nothing left to commit, the outcome follows, in the words the transcript announces: "login: 1 file. Committed 1234567 on main." The visible text is unchanged.
+- **Focus ring (L32):** the tab panel's scroll edges leave room for the whole 2 px ring and its 2 px offset, on Refresh and on every other control there.

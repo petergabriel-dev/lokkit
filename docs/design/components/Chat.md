@@ -648,6 +648,7 @@ Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names
 
 - **Open:** as above.
 - **Answered:** the chosen labels, as above.
+- **Marks (L41, added 2026-12-23):** an answered card marks the options that were chosen, wherever it is drawn: live, from a saved transcript, or in a planner's row. An answer that is none of the options marks Other and shows its text there. A question with no answer marks nothing. The inputs stay disabled.
 - **Answered in chat (L19):** the user typed a message, and the agent got it in place of the options. The inputs are disabled, nothing is selected, Submit is gone, and one line in the answered line's style reads "Answered in chat". It shows only when Lokkit knows the message ended that question, by the question's id: never guessed from a later message.
 - **Withdrawn:** ended with no answer. By Stop: "Not answered: stopped", as above. When the agent moved on or its session ended: "Not answered".
 - **Not on record:** a saved transcript from before this fix can't say how a question ended. Its card takes no answer and says "How this ended isn't on record."
@@ -671,11 +672,13 @@ Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names
 ### Composer
 
 - **Ended (L1):** as soon as the agent's process ends, by itself or with an error, the line reads "This conversation has ended." (in a planner, "This planner has ended.") with a "Resume" Button beside it. The typed draft and its pills stay and can be sent after Resume. While resuming, the button reads "Resuming…" with `aria-busy`; a refusal shows under it with `role="alert"` and keeps the button. With no message sent yet there is nothing to resume, so there is no button. A Build's Resume stays in the [WorkerModal](WorkerModal.md)'s header.
+- **Focus when it ends (L46, added 2026-12-23):** if the field has the focus when the session ends, it keeps it, with its ring. The field is then read-only (`aria-readonly`), looks as the disabled field does, and stays a Tab stop, with Resume after it. Typing, Return, Undo, Redo, Cut and Paste change nothing in the draft; Copy works. The focus never moves to Resume by itself, so a key pressed mid-word can't resume the session. `starting` and `error` disable the field as before.
 - **One line under the field (L10):** what blocks Send now comes before an earlier refusal. Editing the draft, changing its attachments or switching the agent clears the earlier refusal.
 - **Skill question (L12):** after Cancel, focus is back in the field with the caret where it was, in the bare composer too.
 - **Dropped link (L17):** a drop that carries a web link and no file changes nothing in the draft and says "Lokkit can't attach a link. Paste it into the message instead." under the field, with `role="alert"`.
 - **Foot (L9):** Send, and Stop beside it, stay at the lower right at every width. When the pickers don't fit on one line they wrap among themselves, to the left of Send.
 - **Pill names (L8, L13):** a pill's button is named by its kind and its name, each once: "skill review", "conversation Fix the login". A conversation's detail doesn't repeat "conversation".
+- **Read with the field (L44, added 2026-12-23):** the button's label is the only source of an object pill's name for a screen reader; the visible name and status inside it are `aria-hidden`, and the status stays in its description. The look is unchanged.
 - **Sent text (L14):** an object reads `@plan <name>`, `@conversation <name>` or `@build <name>` in the message's row and on the clipboard. Typing `@thread ` or `@conversation ` narrows the list to conversations. Messages already saved aren't rewritten.
 
 ### Copy
