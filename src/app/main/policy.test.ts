@@ -11,7 +11,7 @@ import {
 	CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, START_MODES, parseCodexServers,
 	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, MAX_THREAD_TITLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
 	tomlKey, windowOptions, type Form, type Mode,
-	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
+	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, relinkConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
 	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
@@ -746,6 +746,14 @@ test("invariants 1 and 10: confirmations put Cancel first in line, and show agen
 		"After the merge, two decision records would share the number ADR-0019. Renumber one afterwards.",
 		"The Build's session ends first. After the merge, Lokkit removes the Build's worktree and branch.",
 	]);
+	// Re-link: today's words with no unmerged Build, and one sentence more with some.
+	const relink = "Its plans, threads and notes join this project's, and Lokkit forgets the old folder. Claude Code threads started in the old folder may not resume here.";
+	assert.deepEqual(relinkConfirmation("/old/app", "new", 0), { message: "Move the saved state of /old/app into new?", detail: relink, confirm: "Re-link" });
+	assert.equal(relinkConfirmation("/old/app", "new", 1).detail, `${relink} 1 unmerged Build can't be resumed or merged after the move; its branch stays in the repository.`);
+	assert.equal(relinkConfirmation("/old/app", "new", 2).detail, `${relink} 2 unmerged Builds can't be resumed or merged after the move; their branches stay in the repository.`);
+	assert.equal(relinkConfirmation("/old/a\nb", "c\nd", 0).message, "Move the saved state of /old/a b into c d?", "a name stays on one line");
+	const { defaultId, cancelId, buttons } = confirmOptions(relinkConfirmation("/old/app", "new", 1));
+	assert.deepEqual([buttons, defaultId, cancelId], [["Re-link", "Cancel"], 1, 1]);
 	assert.match(discardConfirmation("T", 0).detail, /^Lokkit deletes its 0 commits, .* This can't be undone\.$/);
 	assert.match(discardConfirmation("T", 1).detail, /^Lokkit deletes its 1 commit, /);
 	assert.match(setupConfirmation("make setup").detail, /^make setup\n\nLokkit runs it in every new Build worktree, outside any sandbox/);
@@ -792,14 +800,14 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	].join("\n")));
 	assert.ok(main.includes("for (const method of WINDOW_METHODS) {"));
 	// M11a: main answers the picker and the thumbnail itself, each only for its own page's sender.
-	// The open screen's three too: their window has no project to forward them with.
-	for (const own of ["attachment:pick", "attachment:thumb", "snippets:reveal", "project:recent", "project:open-recent", "project:open-dropped"]) {
+	// The open screen's four too: their window has no project to forward them with.
+	for (const own of ["attachment:pick", "attachment:thumb", "snippets:reveal", "project:recent", "project:open-recent", "project:open-dropped", "project:locate"]) {
 		const at = main.indexOf(`ipcMain.handle("${own}"`);
 		assert.ok(at > 0 && main.split(`"${own}"`).length === 2, `${own} is handled once`);
 		assert.match(main.slice(at, main.indexOf("\n\t}));", at)), /senderWindow\(event\)/, own);
 		assert.ok(!(WINDOW_METHODS as readonly string[]).includes(own), own);
 	}
-	for (const [own, call] of [["recent", "recent(state, payload)"], ["open-recent", "openRecent(state, payload)"], ["open-dropped", "openDropped(state, payload)"]] as const) {
+	for (const [own, call] of [["recent", "recent(state, payload)"], ["open-recent", "openRecent(state, payload)"], ["open-dropped", "openDropped(state, payload)"], ["locate", "locate(state, payload)"]] as const) {
 		const at = main.indexOf(`ipcMain.handle("project:${own}"`);
 		const body = main.slice(at, main.indexOf("\n\t}));", at));
 		assert.match(body, /=> guard</, own);
@@ -808,11 +816,16 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	// The page names a saved project by its key; a dropped folder's path goes from the preload to main.
 	assert.ok(read("preload/preload.ts").includes('openRecent: (key: string): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-recent", { key })'));
 	assert.ok(read("preload/preload.ts").includes('openDropped: (file: File): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-dropped", { path: pathFor(file) })'));
+	// Locate and File → Re-link… share one confirmation, shown by main's own confirm(), before the one relink:apply.
+	assert.ok(main.includes("confirm: (state, confirmation) => confirm(state.id, confirmation),") && main.includes("await opening.relink(state, orphan, state.project)"));
+	assert.ok(!main.includes("relink:apply") && !main.includes("relinkConfirmation"));
 	// Every path is checked in the one place that opens it.
 	const opener = read("main/opening.ts");
 	assert.equal(opener.match(/#calls\.bind\(/g)?.length, 1);
 	assert.ok(opener.indexOf("checkProject(path)") < opener.indexOf("#calls.bind("), "checked, then opened");
 	assert.ok(!main.includes("checkProject("), "main opens nothing itself");
+	assert.equal(opener.split('"relink:apply"').length, 2);
+	assert.ok(opener.indexOf("#calls.confirm(") < opener.indexOf('"relink:apply"'), "confirmed, then moved");
 	// M11c: Show in Finder opens the one snippets folder, a real folder only; the window sends nothing.
 	const reveal = main.slice(main.indexOf('ipcMain.handle("snippets:reveal"'), main.indexOf("\n\t}));", main.indexOf('ipcMain.handle("snippets:reveal"')));
 	assert.ok(reveal.includes("payload !== undefined") && reveal.includes('join(await realpath(USER_DATA), "snippets")') && reveal.includes("lstat(folder)") && reveal.includes("shell.openPath(folder)"), reveal);

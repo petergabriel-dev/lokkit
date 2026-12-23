@@ -220,6 +220,7 @@ const opening = new Opening<WindowState>({
 		const choice = await dialog.showOpenDialog(state.win, { title, properties: ["openDirectory"] });
 		return choice.canceled || choice.filePaths.length !== 1 ? undefined : choice.filePaths[0];
 	},
+	confirm: (state, confirmation) => confirm(state.id, confirmation),
 	request: (method, params) => server!.request(method, params),
 });
 
@@ -320,15 +321,12 @@ async function relinkProject(state: WindowState): Promise<void> {
 		await dialog.showMessageBox(win, { type: "info", message: "Open the project first.", detail: "Then choose File → Re-link Moved Project… to bring its saved plans, threads and notes from its old folder." });
 		return;
 	}
-	let orphans: Orphan[];
-	try {
-		const listed = await server!.request("relink:list") as { ok: true; orphans: Orphan[] } | { ok: false; error: string };
-		if (!listed.ok) throw new Error(listed.error);
-		orphans = listed.orphans;
-	} catch (error) {
-		await dialog.showMessageBox(win, { type: "error", message: "Lokkit can't list moved projects.", detail: errorText(error) });
+	const listed = await opening.orphans();
+	if (!listed.ok) {
+		await dialog.showMessageBox(win, { type: "error", message: "Lokkit can't list moved projects.", detail: listed.error });
 		return;
 	}
+	const { orphans } = listed;
 	if (orphans.length === 0) {
 		await dialog.showMessageBox(win, { type: "info", message: "No moved projects.", detail: "Lokkit has no saved state for a project folder that no longer exists." });
 		return;
@@ -341,23 +339,10 @@ async function relinkProject(state: WindowState): Promise<void> {
 }
 
 async function confirmRelink(state: WindowState, orphan: Orphan): Promise<void> {
-	const project = state.project;
-	if (!project || state.win.isDestroyed()) return;
-	const { response } = await dialog.showMessageBox(state.win, {
-		type: "question",
-		buttons: ["Re-link", "Cancel"],
-		defaultId: 1,
-		cancelId: 1,
-		message: `Move the saved state of ${orphan.path} into ${project.name}?`,
-		detail: `Its plans, threads and notes join this project's, and Lokkit forgets the old folder. Claude Code threads started in the old folder may not resume here.`,
-	});
-	if (response !== 0 || state.win.isDestroyed() || state.project?.path !== project.path) return;
-	try {
-		const moved = await server!.request("relink:apply", { key: orphan.key, project: project.path }) as { ok: true } | { ok: false; error: string };
-		if (!moved.ok) throw new Error(moved.error);
-	} catch (error) {
-		await dialog.showMessageBox(state.win, { type: "error", message: "Lokkit couldn't re-link that project.", detail: errorText(error) });
-	}
+	if (!state.project || state.win.isDestroyed()) return;
+	const moved = await opening.relink(state, orphan, state.project);
+	if (moved === "canceled" || moved.ok || state.win.isDestroyed()) return;
+	await dialog.showMessageBox(state.win, { type: "error", message: "Lokkit couldn't re-link that project.", detail: moved.error });
 }
 
 /** M11a: a file's first bytes, enough for imageInfo to say whether it's an image. */
@@ -397,7 +382,7 @@ function registerIpc(): void {
 		return state ? opening.pick(state) : { status: "error", error: REFUSED };
 	}));
 
-	// The open screen: the saved projects, and opening one by its key or a dropped folder. Answered here, not
+	// The open screen: the saved projects, opening one by its key or a dropped folder, and locating a moved one. Answered here, not
 	// through WINDOW_METHODS: the window has no project yet. opening.ts checks each payload.
 	ipcMain.handle("project:recent", (event, payload: unknown) => guard<RecentProjects>((error) => ({ projects: [], error }), () => {
 		const state = senderWindow(event);
@@ -412,6 +397,11 @@ function registerIpc(): void {
 	ipcMain.handle("project:open-dropped", (event, payload: unknown) => guard<OpenProjectResult>((error) => ({ status: "error", error }), () => {
 		const state = senderWindow(event);
 		return state ? opening.openDropped(state, payload) : { status: "error", error: REFUSED };
+	}));
+
+	ipcMain.handle("project:locate", (event, payload: unknown) => guard<OpenProjectResult>((error) => ({ status: "error", error }), () => {
+		const state = senderWindow(event);
+		return state ? opening.locate(state, payload) : { status: "error", error: REFUSED };
 	}));
 
 	ipcMain.handle("project:get", (event) => guard<ProjectInfo | null>(() => null, () => senderWindow(event)?.project ?? null));

@@ -37,6 +37,8 @@ const api = {
 	openRecent: (key: string): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-recent", { key }),
 	/** Opens a dropped folder: its path is read here and goes straight to main. */
 	openDropped: (file: File): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-dropped", { path: pathFor(file) }),
+	/** A saved project whose folder is gone: main asks where it is now, confirms, moves its state there and opens it. */
+	locateProject: (key: string): Promise<OpenProjectResult> => ipcRenderer.invoke("project:locate", { key }),
 	/** This window's project, or null. */
 	getProject: (): Promise<ProjectInfo | null> => ipcRenderer.invoke("project:get"),
 	/** M10a: starts a conversation with its first message, on a model and effort if given. M11a: with the paths attached to it. */

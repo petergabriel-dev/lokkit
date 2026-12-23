@@ -1,10 +1,12 @@
 import { strict as assert } from "node:assert";
-import { realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Opening } from "./opening.ts";
 import { REFUSED, type ProjectInfo } from "./policy.ts";
+import { projectKey, Store } from "./store.ts";
 
 // Real folders that aren't temp: checkProject refuses temp folders.
 const REPO = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)));
@@ -18,12 +20,13 @@ interface FakeWindow {
 }
 
 /** An Opening over fake windows and a fake server. `did` records each call that changes something, in order. */
-function setup(options: { picks?: (string | undefined)[]; answers?: Record<string, unknown> } = {}) {
+function setup(options: { picks?: (string | undefined)[]; answers?: Record<string, unknown>; confirm?: (window: FakeWindow) => boolean } = {}) {
 	const did: string[] = [];
 	const window: FakeWindow = { name: "first", project: null };
 	const windows: FakeWindow[] = [window];
 	const picks = [...(options.picks ?? [])];
 	const asked: [string, unknown][] = [];
+	const confirmed: string[] = [];
 	const opening = new Opening<FakeWindow>({
 		windows: () => windows,
 		closed: (w) => w.closed === true,
@@ -34,13 +37,18 @@ function setup(options: { picks?: (string | undefined)[]; answers?: Record<strin
 		},
 		create: (project) => void did.push(`create ${project.name}`),
 		pickFolder: async () => picks.shift(),
+		confirm: async (w, { message, detail }) => {
+			confirmed.push(`${message} ${detail}`);
+			return options.confirm?.(w) ?? true;
+		},
 		request: async (method, params) => {
 			asked.push([method, params]);
+			if (method === "relink:apply") did.push("relink");
 			if (!(method in (options.answers ?? {}))) throw new Error(`no answer for ${method}`);
 			return options.answers![method];
 		},
 	});
-	return { opening, window, windows, did, asked };
+	return { opening, window, windows, did, asked, confirmed };
 }
 
 const saved = (path: string) => ({ "recent:path": { ok: true, path } });
@@ -130,4 +138,93 @@ test("opening: a key the server doesn't know opens nothing; the list passes thro
 	assert.deepEqual(await listed.opening.recent(listed.window, undefined), { projects: [project], selected: KEY });
 	const failed = setup({ answers: { "recent:list": { ok: false, error: "no" } } });
 	assert.deepEqual(await failed.opening.recent(failed.window, undefined), { projects: [], error: "no" });
+});
+
+const moved = (extra: Record<string, unknown> = {}) => ({ "relink:list": { ok: true, orphans: [{ key: KEY, path: "/old/app", plans: 1, threads: 2, builds: 1 }] }, "relink:apply": { ok: true }, ...extra });
+
+test("locate: pick, check, confirm, move the state, then open, in that order", async () => {
+	const fx = setup({ picks: [info("src").path], answers: moved() });
+	assert.deepEqual(await fx.opening.locate(fx.window, { key: KEY }), { status: "opened", project: info("src") });
+	assert.deepEqual(fx.did, ["relink", "bind first src"]);
+	assert.deepEqual(fx.asked, [["relink:list", undefined], ["relink:apply", { key: KEY, project: info("src").path }]]);
+	assert.equal(fx.confirmed.length, 1);
+	assert.match(fx.confirmed[0]!, /^Move the saved state of \/old\/app into src\? .* 1 unmerged Build can't be resumed or merged after the move/);
+	// A folder already open in another window: its state joins that project there, and that window comes forward.
+	const open = setup({ picks: [info("src").path], answers: moved() });
+	open.windows.push({ name: "second", project: info("src") });
+	assert.deepEqual(await open.opening.locate(open.window, { key: KEY }), { status: "elsewhere" });
+	assert.deepEqual([open.did, open.window.project], [["relink", "focus second"], null]);
+});
+
+test("locate: Cancel at the picker or the confirmation, or a window closed meanwhile, changes nothing", async () => {
+	const picker = setup({ picks: [undefined], answers: moved() });
+	const confirmation = setup({ picks: [info("src").path], answers: moved(), confirm: () => false });
+	const closed = setup({ picks: [info("src").path], answers: moved(), confirm: (w) => (w.closed = true) });
+	const taken = setup({ picks: [info("src").path], answers: moved(), confirm: (w) => ((w.project = info("docs")), true) });
+	for (const [fx, asks] of [[picker, 0], [confirmation, 1], [closed, 1], [taken, 1]] as const) {
+		assert.deepEqual(await fx.opening.locate(fx.window, { key: KEY }), { status: "canceled" });
+		assert.equal(fx.confirmed.length, asks);
+		assert.deepEqual(fx.did, [], "nothing moved, nothing opened");
+	}
+});
+
+test("locate: a refused choice, a key that isn't an orphan and a failed re-link open nothing and say why", async () => {
+	const refused = setup({ picks: [join(REPO, "package.json")], answers: moved() });
+	assert.deepEqual(await refused.opening.locate(refused.window, { key: KEY }), {
+		status: "error", error: "Lokkit can't open “package.json”: It isn't a folder.", refused: { name: "package.json", reason: "It isn't a folder." },
+	});
+	assert.deepEqual([refused.confirmed, refused.did], [[], []]);
+	const found = setup({ picks: [info("src").path], answers: moved({ "relink:list": { ok: true, orphans: [] } }) });
+	assert.deepEqual(await found.opening.locate(found.window, { key: KEY }), { status: "error", error: "That project's folder isn't missing any more, or Lokkit no longer has it saved." });
+	assert.deepEqual([found.confirmed, found.did], [[], []]);
+	const unlisted = setup({ picks: [info("src").path], answers: moved({ "relink:list": { ok: false, error: "no list" } }) });
+	assert.deepEqual(await unlisted.opening.locate(unlisted.window, { key: KEY }), { status: "error", error: "no list" });
+	const failed = setup({ picks: [info("src").path], answers: moved({ "relink:apply": { ok: false, error: "Lokkit can't copy plan p-1 (EACCES)." } }) });
+	assert.deepEqual(await failed.opening.locate(failed.window, { key: KEY }), { status: "error", error: "Lokkit can't copy plan p-1 (EACCES)." });
+	assert.deepEqual([failed.did, failed.window.project], [["relink"], null], "tried, and nothing opened");
+	// A request that throws, as when the server is gone, is an error too.
+	const gone = setup({ picks: [info("src").path], answers: { "relink:list": moved()["relink:list"] } });
+	assert.deepEqual(await gone.opening.locate(gone.window, { key: KEY }), { status: "error", error: "no answer for relink:apply" });
+	assert.equal(gone.window.project, null);
+});
+
+test("locate: a bad payload, or a window with a project, is refused before anything is asked", async () => {
+	const fx = setup({ picks: [info("src").path], answers: moved() });
+	for (const bad of [undefined, KEY, {}, { key: "x" }, { key: KEY, project: info("src").path }]) assert.deepEqual(await fx.opening.locate(fx.window, bad), { status: "error", error: REFUSED });
+	fx.window.project = info("docs");
+	assert.deepEqual(await fx.opening.locate(fx.window, { key: KEY }), { status: "error", error: REFUSED });
+	assert.deepEqual([fx.asked, fx.confirmed, fx.did], [[], [], []]);
+	// File → Re-link Moved Project…: the same confirmation and move, for a window that has a project.
+	const orphan = moved()["relink:list"].orphans[0]!;
+	assert.deepEqual(await fx.opening.relink(fx.window, orphan, info("docs")), { ok: true });
+	assert.match(fx.confirmed[0]!, /^Move the saved state of \/old\/app into docs\?/);
+	assert.deepEqual(fx.asked, [["relink:apply", { key: KEY, project: info("docs").path }]]);
+});
+
+test("locate: against a real store, both cancels keep the old state, and a success opens with the old conversations", async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "lokkit-locate-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const store = new Store(root);
+	const old = "/no/such/lokkit/app";
+	const id = "11111111-1111-4111-8111-111111111111";
+	store.upsertThread(old, { id, cli: "claude", mode: "home", title: "Auth refactor", createdAt: "2026-12-10T12:00:00.000Z", lastActiveAt: "2026-12-10T12:00:00.000Z" });
+	const answers = {
+		get "relink:list"() { return { ok: true, orphans: store.orphans() }; },
+		get "relink:apply"() { return { ok: true, state: store.relink(projectKey(old), info("src").path) }; },
+	};
+	const key = { key: projectKey(old) };
+	for (const options of [{ picks: [undefined] }, { picks: [info("src").path], confirm: () => false }]) {
+		const fx = setup({ ...options, answers });
+		assert.deepEqual(await fx.opening.locate(fx.window, key), { status: "canceled" });
+		assert.equal(store.snapshot(old).threads.length, 1);
+		assert.deepEqual(store.snapshot(info("src").path).threads, []);
+	}
+	const fx = setup({ picks: [info("src").path], answers });
+	assert.deepEqual(await fx.opening.locate(fx.window, key), { status: "opened", project: info("src") });
+	assert.deepEqual(store.snapshot(info("src").path).threads.map((x) => x.title), ["Auth refactor"]);
+	assert.deepEqual(store.orphans(), []);
+	// The key is gone with the old folder, so a second try is refused.
+	const again = setup({ picks: [info("src").path], answers });
+	assert.equal((await again.opening.locate(again.window, key)).status, "error");
+	assert.deepEqual(again.did, []);
 });

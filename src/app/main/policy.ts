@@ -845,6 +845,15 @@ export function discardConfirmation(title: string, commits: number): Confirmatio
 	};
 }
 
+/** Moving a moved project's saved state into the folder it's in now. `builds`: its active Builds, whose worktrees keep the old path. */
+export function relinkConfirmation(from: string, to: string, builds: number): Confirmation {
+	return {
+		message: `Move the saved state of ${shown(from, 1024)} into ${shown(to, 1024)}?`,
+		detail: `Its plans, threads and notes join this project's, and Lokkit forgets the old folder. Claude Code threads started in the old folder may not resume here.${builds === 0 ? "" : ` ${count(builds, "unmerged Build")} can't be resumed or merged after the move; ${builds === 1 ? "its branch stays" : "their branches stay"} in the repository.`}`,
+		confirm: "Re-link",
+	};
+}
+
 /** Switching a Build to the planner's revision: both plans, and the tasks kept, added and removed, as the preflight read them. */
 export function revisionConfirmation(pre: RevisionPreflight): Confirmation {
 	const list = (heading: string, names: TaskNames) => names.count === 0 ? [] : [

@@ -2,8 +2,8 @@
 // dropped on it. All three end in one `openChecked`, which keeps one window per project. No Electron
 // here: main.ts passes the windows, the dialogs and the server's requests in, so this runs under plain Node.
 import { basename } from "node:path";
-import { checkProject, parseDroppedPath, parseProjectKey, REFUSED, type OpenProjectResult, type ProjectInfo } from "./policy.ts";
-import type { RecentProject } from "./store.ts";
+import { checkProject, parseDroppedPath, parseProjectKey, REFUSED, relinkConfirmation, type Confirmation, type OpenProjectResult, type ProjectInfo, type ProjectRefusal } from "./policy.ts";
+import type { Orphan, RecentProject } from "./store.ts";
 
 /** The open screen's list, as `project:recent` answers it. `error`: why it couldn't be read. */
 export interface RecentProjects {
@@ -30,11 +30,16 @@ export interface OpeningCalls<W extends OpeningWindow> {
 	create(project: ProjectInfo): void;
 	/** The folder dialog; undefined when the user cancels. */
 	pickFolder(window: W, title: string): Promise<string | undefined>;
+	/** A native dialog on the window; true only for its confirm button. */
+	confirm(window: W, confirmation: Confirmation): Promise<boolean>;
 	/** A request to the server process. */
 	request(method: string, params?: unknown): Promise<unknown>;
 }
 
 const refusal = (): OpenProjectResult => ({ status: "error", error: REFUSED });
+const refusedFolder = ({ name, reason, message }: ProjectRefusal): OpenProjectResult => ({ status: "error", error: message, refused: { name, reason } });
+const infoOf = (path: string): ProjectInfo => ({ path, name: basename(path) });
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export class Opening<W extends OpeningWindow> {
 	readonly #calls: OpeningCalls<W>;
@@ -72,12 +77,56 @@ export class Opening<W extends OpeningWindow> {
 		return path === "" ? { status: "error", error: "Drop a folder from Finder." } : this.#openChecked(window, path);
 	}
 
+	/**
+	 * `project:locate`: `{ key }` of a saved project whose folder is gone. The user picks where it is now and
+	 * confirms, its state moves there, and then it opens: in that order the window's first state is complete.
+	 */
+	async locate(window: W, payload: unknown): Promise<OpenProjectResult> {
+		const key = parseProjectKey(payload);
+		if (window.project || key === null) return refusal();
+		const listed = await this.orphans();
+		if (!listed.ok) return { status: "error", error: listed.error };
+		const orphan = listed.orphans.find((o) => o.key === key);
+		if (!orphan) return { status: "error", error: "That project's folder isn't missing any more, or Lokkit no longer has it saved." };
+		const path = await this.#calls.pickFolder(window, "Locate Folder");
+		if (path === undefined || this.#calls.closed(window)) return { status: "canceled" };
+		const checked = checkProject(path);
+		if (!checked.ok) return refusedFolder(checked);
+		const moved = await this.relink(window, orphan, infoOf(checked.path));
+		if (moved === "canceled") return { status: "canceled" };
+		return moved.ok ? this.#openChecked(window, checked.path) : { status: "error", error: moved.error };
+	}
+
+	/** Saved projects whose folder no longer exists. */
+	async orphans(): Promise<{ ok: true; orphans: Orphan[] } | { ok: false; error: string }> {
+		try {
+			return await this.#calls.request("relink:list") as { ok: true; orphans: Orphan[] } | { ok: false; error: string };
+		} catch (error) {
+			return { ok: false, error: errorText(error) };
+		}
+	}
+
+	/**
+	 * Moves an orphan's saved state into `project`, once the user confirms in a native dialog (invariant 10).
+	 * Locate Folder… and File → Re-link Moved Project… share it.
+	 */
+	async relink(window: W, orphan: Orphan, project: ProjectInfo): Promise<{ ok: true } | { ok: false; error: string } | "canceled"> {
+		const before = window.project?.path;
+		if (!await this.#calls.confirm(window, relinkConfirmation(orphan.path, project.name, orphan.builds))) return "canceled";
+		if (this.#calls.closed(window) || window.project?.path !== before) return "canceled";
+		try {
+			return await this.#calls.request("relink:apply", { key: orphan.key, project: project.path }) as { ok: true } | { ok: false; error: string };
+		} catch (error) {
+			return { ok: false, error: errorText(error) };
+		}
+	}
+
 	/** Checks the folder, then opens it: here, or where it already is, or in a new window when this one has a project. */
 	#openChecked(window: W, path: string): OpenProjectResult {
 		if (this.#calls.closed(window)) return { status: "canceled" };
 		const checked = checkProject(path);
-		if (!checked.ok) return { status: "error", error: checked.message, refused: { name: checked.name, reason: checked.reason } };
-		const project: ProjectInfo = { path: checked.path, name: basename(checked.path) };
+		if (!checked.ok) return refusedFolder(checked);
+		const project = infoOf(checked.path);
 		// One window per project: focus the window that already has it.
 		const existing = [...this.#calls.windows()].find((w) => w.project?.path === project.path);
 		if (existing === window) return { status: "opened", project };
