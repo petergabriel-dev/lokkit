@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { BuildView, ChatRow, ProjectStateView } from "../main/policy.ts";
 import type { PlanRecord } from "../main/store.ts";
-import { chatFrom, EMPTY_CHAT, type ChatState } from "./chat.ts";
+import { applyChatEvent, chatFrom, EMPTY_CHAT, withHistory, type ChatState } from "./chat.ts";
 import type { SessionView } from "./SessionPanel.tsx";
 import { canOpen, canReply, gatherWork, interleave, isAnswered, pruneAnswered, needsCount, needsYou, NO_WORK, othersNeedingYou, pendingQuestions, plainWords, placeWork, replyPreview, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
 
@@ -27,12 +27,29 @@ const only = (items: readonly WorkItem[], key: string) => {
 	return item;
 };
 
-test("M9b T5: pending questions are unanswered question rows after the last user row, only while waiting; withdrawn and answered ones aren't", () => {
-	const rows = chat(question("old"), user("u1"), agent("a1", "Let me ask."), question("q1"), question("q2", { Pick: "A" }));
-	assert.deepEqual(pendingQuestions(rows, "waiting").map((q) => q.id), ["q1"], "q2 is answered, old is before the last user row");
+test("M9b T5, L39: pending questions are the question rows with no end, only while waiting; a message typed meanwhile ends none", () => {
+	const rows = chat(user("u1"), agent("a1", "Let me ask."), question("q1"), question("q2", { Pick: "A" }), { ...question("q3"), withdrawn: true } as ChatRow, { ...question("q4"), ended: "chat" } as ChatRow);
+	assert.deepEqual(pendingQuestions(rows, "waiting").map((q) => q.id), ["q1"], "q2 is answered, q3 stopped, q4 answered in chat");
 	for (const status of ["working", "idle", "exited", "starting"] as const) assert.deepEqual(pendingQuestions(rows, status), [], `${status}: withdrawn or settled`);
 	assert.deepEqual(pendingQuestions(undefined, "waiting"), []);
-	assert.deepEqual(pendingQuestions(chat(question("q"), user("u")), "waiting"), [], "a question before the user's next message is over");
+	// The user's message waits behind the question: only the question's own end takes it off.
+	const typed = chat(user("u1"), question("q1"), user("u2"));
+	assert.deepEqual(pendingQuestions(typed, "waiting").map((q) => q.id), ["q1"]);
+	for (const end of [{ how: "answered", answers: { "Which?": "A" } }, { how: "chat" }, { how: "stopped" }, { how: "withdrawn" }] as const) assert.deepEqual(pendingQuestions(applyChatEvent(typed, { type: "settled", id: "q1", ...end }), "waiting"), [], end.how);
+	// A log from before L19 has no end for its question: a resumed planner that asks again offers only the new one.
+	assert.deepEqual(pendingQuestions(withHistory(typed, chat(question("q9"))), "waiting").map((q) => q.id), ["q9"]);
+});
+
+test("L39: a planner whose question is open still needs the user after a message typed in its Chat tab, and its row doesn't move; answered, it leaves", () => {
+	const items = (...rows: ChatRow[]) => workItems([planner("a", "waiting")], { a: chat(user("u1"), ...rows) }, project(), "C");
+	const asking = items(question("q1"));
+	const typed = items(question("q1"), user("u2"));
+	const item = only(typed, "planner:a") as Extract<WorkItem, { kind: "planner" }>;
+	assert.deepEqual([item.state, item.questions.map((q) => q.id), item.attention], ["asking", ["q1"], "ask:q1"]);
+	assert.equal(needsCount(typed, new Map()), 1);
+	const placed = placeWork(NO_WORK, "C", asking, 1);
+	assert.equal(placeWork(placed, "C", typed, 5).placed[0]!.at, 1);
+	assert.equal(needsCount(items(question("q1", { "Which?": "A" }), user("u2")), new Map()), 0);
 });
 
 test("M9b T5: a reply's preview is the last agent row after the last user row: 3 lines, at most 240 characters, with … when cut", () => {

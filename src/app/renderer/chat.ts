@@ -114,7 +114,8 @@ export function settleProposals(state: ChatState): ChatState {
 	return { rows: state.rows.map((r) => (open(r) ? { ...r, settled: true as const } : r)), hidden: state.hidden };
 }
 
-const isOpenQuestion = (r: ChatRow): r is Extract<ChatRow, { kind: "question" }> => r.kind === "question" && r.answers === undefined && !r.withdrawn && !r.ended;
+/** A question the agent still waits on: no answer, and no other end on record (L19). */
+export const isOpenQuestion = (r: ChatRow): r is Extract<ChatRow, { kind: "question" }> => r.kind === "question" && r.answers === undefined && !r.withdrawn && !r.ended;
 
 /** L35: the user's messages sent while a question of the agent's is open, by id: they wait behind it, and aren't its answer. */
 export function waitingMessages(rows: readonly ChatRow[]): ReadonlySet<string> {

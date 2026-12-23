@@ -4,7 +4,7 @@
 // covers it: no React and no I/O.
 import type { ChatRow, ProjectStateView } from "../main/policy.ts";
 import type { PlanRecord } from "../main/store.ts";
-import { endsStopped, type ChatState } from "./chat.ts";
+import { endsStopped, isOpenQuestion, type ChatState } from "./chat.ts";
 import { AWAY_MINUTES, buildState, isAwayMinutes, planThreadName, threadLabel, type BuildState } from "./labels.ts";
 import type { SessionView } from "./SessionPanel.tsx";
 
@@ -104,10 +104,10 @@ function sinceLastUser(rows: readonly ChatRow[]): ChatRow[] {
 	return out.reverse();
 }
 
-/** Question rows that haven't ended, after the last user row, only while the session is waiting. */
+/** Question rows that haven't ended, only while the session is waiting. L39: a message the user typed since ends none. */
 export function pendingQuestions(chat: ChatState | undefined, status: SessionView["status"]): QuestionRow[] {
 	if (status !== "waiting" || !chat) return [];
-	return sinceLastUser(chat.rows).filter((r): r is QuestionRow => r.kind === "question" && r.answers === undefined && !r.withdrawn && !r.ended);
+	return chat.rows.filter(isOpenQuestion);
 }
 
 /** A planner's latest plan: the newest its thread saved, cleared ones too (they show Restore). */

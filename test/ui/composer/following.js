@@ -101,5 +101,13 @@ async page => {
   check("a row that needs you: the view stays, the marker shows", [await top(), await marker.count()], [0, 1]);
   await marker.press("Enter", { timeout: 3000 }).catch(() => {}); await wait();
   check("choosing it shows the row", [await top() > 0, await marker.count(), await pane.locator(".chat-work").last().evaluate((el) => { const r = el.firstElementChild.getBoundingClientRect(), p = el.closest(".chat-transcript").getBoundingClientRect(); return r.bottom <= p.bottom + 1; })], [true, 0, true]);
+
+  // L39: a message typed in the planner's own chat while its question is open: the row keeps the question until it ends.
+  const PLANNER = "123e4567-e89b-42d3-a456-426614174002";
+  const asks = async () => [await pane.locator(".chat-work .work-state").last().textContent(), await pane.locator(".chat-work .chat-question").count()];
+  await page.evaluate((p) => window.lk.emit(p, { type: "user", id: "pu", text: "By the way" }), PLANNER); await wait();
+  check("a message typed to the planner: its row still asks", await asks(), ["Asking you", 1]);
+  await page.evaluate((p) => { window.lk.emit(p, { type: "settled", id: "pq", how: "answered", answers: { "Which plan?": "A" } }); window.lk.emit(p, { type: "status", status: "working" }); }, PLANNER); await wait();
+  check("answered: its row stops asking", await asks(), ["Planning…", 0]);
   return out.join("\n");
 }
