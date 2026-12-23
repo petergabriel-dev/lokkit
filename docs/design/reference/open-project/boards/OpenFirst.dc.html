@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lokkit · Open a project · first run</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/lokkitglass/tokens.css">
+<link rel="stylesheet" href="ds/lokkitglass/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div data-theme="{{theme}}" style="position: relative; width: 1440px; height: 900px; overflow: hidden; font-family: var(--font-sans); font-size: 13px; line-height: 20px; color: var(--ink)">
+<sc-if value="{{choosing}}" hint-placeholder-val="{{true}}">
+<main class="lk-ambient" style="width: 100%; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-8); padding: var(--space-6)" onDragOver="{{onDragOver}}" onDragLeave="{{rest}}" onDrop="{{onDrop}}">
+
+<div aria-hidden="true" style="position: relative; width: 340px; height: 250px">
+<div style="position: absolute; left: 30px; top: 82px; width: 280px; height: 160px; box-sizing: border-box; border-radius: 0 var(--radius-xl) var(--radius-xl) var(--radius-xl); background: var(--surface-solid-raised); border: 1px solid var(--glass-stroke)"></div>
+<div style="position: absolute; left: 30px; top: 62px; width: 112px; height: 21px; box-sizing: border-box; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: var(--surface-solid-raised); border: 1px solid var(--glass-stroke); border-bottom: 0"></div>
+
+<div style="position: absolute; left: 52px; top: 44px; width: 132px; height: 150px; box-sizing: border-box; padding: var(--space-3); border-radius: var(--radius-md); border: 1px solid var(--glass-stroke); background: var(--surface-solid); box-shadow: var(--shadow-glass); display: flex; flex-direction: column; gap: 9px; transform: {{cardA}}; transition: {{ease}}">
+<span style="width: 44px; height: 6px; border-radius: 3px; background: var(--ink)"></span>
+<span style="width: 100%; height: 4px; border-radius: 2px; background: var(--ink-muted); opacity: 0.5"></span>
+<span style="width: 78%; height: 4px; border-radius: 2px; background: var(--ink-muted); opacity: 0.5"></span>
+<span style="width: 90%; height: 4px; border-radius: 2px; background: var(--ink-muted); opacity: 0.5"></span>
+<span style="width: 60%; height: 4px; border-radius: 2px; background: var(--ink-muted); opacity: 0.5"></span>
+</div>
+
+<div style="position: absolute; left: 156px; top: 44px; width: 132px; height: 150px; box-sizing: border-box; padding: var(--space-3); border-radius: var(--radius-md); border: 1px solid var(--build); background: linear-gradient(var(--build-tint), var(--build-tint)), var(--surface-solid); box-shadow: var(--shadow-glass); display: flex; flex-direction: column; gap: 9px; transform: {{cardC}}; transition: {{ease}}">
+<span style="width: 38px; height: 6px; border-radius: 3px; background: var(--build)"></span>
+<span style="width: 100%; height: 4px; border-radius: 2px; background: var(--build); opacity: 0.6"></span>
+<span style="width: 72%; height: 4px; border-radius: 2px; background: var(--build); opacity: 0.6"></span>
+<span style="width: 86%; height: 4px; border-radius: 2px; background: var(--build); opacity: 0.3"></span>
+<span style="width: 64%; height: 4px; border-radius: 2px; background: var(--build); opacity: 0.3"></span>
+</div>
+
+<div style="position: absolute; left: 104px; top: 24px; width: 132px; height: 160px; box-sizing: border-box; padding: var(--space-3); border-radius: var(--radius-md); border: 1px solid var(--planner); background: linear-gradient(var(--planner-tint), var(--planner-tint)), var(--surface-solid); box-shadow: var(--shadow-glass); display: flex; flex-direction: column; gap: 9px; transform: {{cardB}}; transition: {{ease}}">
+<span style="width: 52px; height: 6px; border-radius: 3px; background: var(--planner)"></span>
+<sc-for list="{{lines}}" as="l" hint-placeholder-count="5">
+<span style="display: flex; align-items: center; gap: 7px"><span style="width: 7px; height: 7px; box-sizing: border-box; border-radius: 2px; border: 1px solid var(--planner); flex-shrink: 0"></span><span style="width: {{l.w}}; height: 4px; border-radius: 2px; background: var(--planner); opacity: 0.5"></span></span>
+</sc-for>
+</div>
+
+<div style="position: absolute; left: 18px; top: 128px; width: 304px; height: 120px; box-sizing: border-box; border-radius: var(--radius-xl); border: 1px solid var(--glass-edge); background: linear-gradient(135deg, var(--glass-edge), transparent 42%), var(--glass-fill-strong); box-shadow: var(--shadow-modal)"></div>
+</div>
+
+<div style="display: flex; flex-direction: column; align-items: center; gap: var(--space-2); text-align: center">
+<h1 class="lk-display">Open a project</h1>
+<p class="lk-muted" style="margin: 0; font-size: 15px; line-height: 20px">Choose a folder, or drop one here.</p>
+</div>
+<button class="lk-btn lk-btn--primary" style="min-height: 36px; padding: 0 var(--space-4)" aria-keyshortcuts="Meta+O" onClick="{{open}}" onMouseEnter="{{lift}}" onMouseLeave="{{rest}}" onFocus="{{lift}}" onBlur="{{rest}}">{{openLabel}} <span aria-hidden="true" style="font-weight: 400">⌘O</span></button>
+</main>
+</sc-if>
+<sc-if value="{{opened}}" hint-placeholder-val="{{false}}">
+<dc-import name="Start" theme="{{theme}}" scene="empty" hint-size="1440px,900px"></dc-import>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { up: false, opening: false, opened: false }; }
+  componentWillUnmount() { clearTimeout(this.t); }
+  still() { return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches; }
+  set(up) { if (this.state.up !== up && !this.state.opening) this.setState({ up }); }
+  open() {
+    if (this.state.opening) return;
+    this.setState({ opening: true, up: true });
+    this.t = setTimeout(() => this.setState({ opened: true }), 700);
+  }
+  renderVals() {
+    const s = this.state, still = this.still(), up = s.up && !still;
+    return {
+      theme: this.props.theme ?? "dark", choosing: !s.opened, opened: s.opened,
+      ease: still ? "none" : "transform 200ms cubic-bezier(0.2, 0, 0, 1)",
+      cardA: up ? "translate(-10px, -12px) rotate(-12deg)" : "rotate(-8deg)",
+      cardB: up ? "translateY(-18px)" : "none",
+      cardC: up ? "translate(10px, -12px) rotate(12deg)" : "rotate(8deg)",
+      lines: ["72%", "56%", "80%", "48%", "66%"].map((w) => ({ w })),
+      openLabel: s.opening ? "Opening…" : "Open Project…",
+      open: () => this.open(), lift: () => this.set(true), rest: () => this.set(false),
+      onDragOver: (e) => { e.preventDefault(); this.set(true); },
+      onDrop: (e) => { e.preventDefault(); this.open(); }
+    };
+  }
+}
+</script>
+</body>
+</html>
