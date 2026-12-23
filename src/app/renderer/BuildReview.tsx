@@ -43,6 +43,7 @@ export function CheckoutWaitBlock({ title, line, cancel, onCancel, buttonRef }: 
 }
 
 const MAX_NOTE = 2000;
+const NO_FILES: readonly string[] = [];
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 // A Build's commits, task by task, with Merge and Request changes. Commit titles, file names, diffs,
@@ -59,6 +60,16 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 		if (waits && fromMerge.current) cancel.current?.focus();
 		if (!waits) fromMerge.current = false;
 	}, [waits]);
+	// L40: Merge is off until a review allows it, so once the last offer is committed the review reloads by itself. The
+	// refusal goes with it: the focus it held goes to Merge, which still asks before it merges, or to Refresh.
+	const merge = useRef<HTMLButtonElement>(null);
+	const refresh = useRef<HTMLButtonElement>(null);
+	const reloading = useRef(false);
+	useEffect(() => {
+		if (loading || !reloading.current) return;
+		reloading.current = false;
+		if (document.activeElement === document.body) (merge.current?.disabled ? refresh : merge).current?.focus();
+	}, [loading]);
 	const active = build.status === "active";
 	const refused = review && "refused" in review.merge ? review.merge : undefined;
 	const setup = review?.setup && (review.setup.timedOut || review.setup.exit !== 0) ? review.setup : undefined;
@@ -130,7 +141,10 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 							<textarea className="review-note" rows={2} maxLength={MAX_NOTE} value={note} disabled={!build.ready || busy !== undefined}
 								onChange={(event) => setNote(event.target.value)} />
 						</label>
-						{refused?.uncommitted && <MergeRefusedOffers files={refused.files ?? []} offers={offers} />}
+						{refused?.uncommitted && <MergeRefusedOffers files={refused.files ?? NO_FILES} offers={offers} onAllCommitted={() => {
+							reloading.current = true;
+							onRefresh();
+						}} />}
 						{refused && !refused.uncommitted && (
 							<div className="muted review-reason">
 								{refused.refused}
@@ -148,13 +162,13 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 							<button type="button" className="button button-small" disabled={!canRequest || waits} aria-busy={busy === "changes"} onClick={() => onRequestChanges(note.trim())}>
 								{busy === "changes" ? "Sending…" : "Request changes"}
 							</button>
-							<button type="button" className="button button-small button-primary" disabled={!canMerge || waits} aria-busy={busy === "merge" && !waits} onClick={() => {
+							<button type="button" className="button button-small button-primary" ref={merge} disabled={!canMerge || waits} aria-busy={busy === "merge" && !waits} onClick={() => {
 								fromMerge.current = true;
 								if (review) onMerge(review.head);
 							}}>
 								{busy === "merge" && !waits ? "Merging…" : "Merge"}
 							</button>
-							<button type="button" className="button button-small" disabled={loading || busy !== undefined} onClick={onRefresh}>Refresh</button>
+							<button type="button" className="button button-small" ref={refresh} disabled={loading || busy !== undefined} onClick={onRefresh}>Refresh</button>
 						</>
 					)}
 				</div>

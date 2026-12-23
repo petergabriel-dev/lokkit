@@ -94,11 +94,25 @@ async page => {
   await page.keyboard.press("Tab");
   check("Tab goes to the next Commit", [await at(), await page.evaluate(() => document.activeElement.closest(".offer-row")?.getAttribute("aria-label"))], ["Commit", "header: 1 file"]);
   // a.ts committed with git, outside Lokkit: Commit finds nothing left, and there's no dead button.
-  await page.evaluate(() => { window.lk.answers.commitOffer = () => { window.lk.set("o-00000000000a", { clean: ["a.ts"] }); return { ok: false, error: "That offer has nothing left to commit." }; }; });
+  const settle = () => page.evaluate(() => { window.lk.answers.commitOffer = () => { window.lk.set("o-00000000000a", { clean: ["a.ts"] }); return { ok: false, error: "That offer has nothing left to commit." }; }; window.lk.answers.reviewBuild = () => new Promise((resolve) => (window.lk.reviewDone = resolve)); });
+  await settle();
+  const reviews = await page.evaluate(() => window.lk.count("reviewBuild"));
   await page.keyboard.press("Enter");
   await wait();
   check("the last one: focus on the line that says so", await at(), "Everything is committed now. Merge again when you're ready.");
   check("committed elsewhere: no button, and done", [await refused.getByRole("button").count(), await refused.locator(".review-refused-line").last().textContent()], [0, "Everything is committed now. Merge again when you're ready."]);
+  // L40: the review reloads by itself, once. Still refused, for the same file changed again: it's listed, and not called committed.
+  const reload = (merge) => page.evaluate((merge) => window.lk.reviewDone({ ok: true, review: { ...window.lk.review.review, merge } }), merge);
+  const asked = async () => (await page.evaluate(() => window.lk.count("reviewBuild"))) - reviews;
+  const merge = page.getByRole("button", { name: "Merge", exact: true });
+  check("reloading", [await asked(), await merge.isDisabled()], [1, true]);
+  await reload({ refused: "Merge refused.", files: ["a.ts"], uncommitted: true }); await wait();
+  check("still refused: the file listed, no second reload, focus on Refresh", [await refused.locator(".review-files li").allTextContents(), await refused.getByText("Everything is committed now").count(), await asked(), await at()], [["a.ts"], 0, 1, "Refresh"]);
+  // Offered again and committed: the review allows the merge now. Focus on Merge; nothing merged without a press.
+  await set({ clean: undefined }); await settle(); await wait();
+  await refused.getByRole("button", { name: "Commit" }).press("Enter"); await wait();
+  await reload({ kind: "ff", regenerate: false, duplicateAdrs: [] }); await wait();
+  check("allowed: the refusal gone, Merge on and focused, nothing merged", [await refused.count(), await merge.isEnabled(), await at(), await asked(), await page.evaluate(() => window.lk.count("mergeBuild"))], [0, true, "Merge", 2, 0]);
   await page.keyboard.press("Escape");
   await wait();
   check("the card agrees", [await card.getByRole("button").count(), await card.locator(".offer-state").textContent(), await card.locator(".offer-taken-line").allTextContents()], [0, "Nothing left to commit", ["b.ts already went in with login's commit 1234567.", "a.ts has nothing left to commit."]]);

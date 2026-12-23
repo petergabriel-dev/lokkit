@@ -3155,7 +3155,7 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 | LV12 | VoiceOver: a pill's button, a command that fails, Save and Reload in a snippet. | Its kind and name once; each outcome once; the focus is kept. | **Not run.** Unverified. |
 | LV13 | L15, L16, L18, L20, L23, L26, L28 and L31 once more. | As in §28. | **Pass** for all eight. |
 
-**New findings of this run.** None is one of the 34. All five are fixed in code, unverified in the app:
+**New findings of this run.** None is one of the 34. All five are fixed in code, unverified in the app, and so is L40, found while fixing them:
 
 | ID | From | Finding | Where |
 |---|---|---|---|
@@ -3164,3 +3164,4 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 | L37 | older, minor | After Commit in the merge refusal takes the last offer, its button goes and the focus falls to the page. **Fixed in code (2026-12-23):** the focus goes to the line that says how it ended. `offers.js`. Unverified in the app. | LV5, `BuildReview.tsx` |
 | L38 | older, minor | An untitled planner is named by the time of its last activity, so its name changes while it works. **Fixed in code (2026-12-23):** it's named by when it started. `work.test.ts` "L38". Unverified in the app. | LV2, `labels.ts:201` |
 | L39 | older | A message typed in a planner's Chat tab while its question is open takes that question off the planner's row and out of "needs you", though the planner still waits for the answer. Its Chat tab still shows the card. Found in the code, not seen in the app. **Fixed in code (2026-12-23):** the question stays on the row, and in the count, until it ends. `work.test.ts` "L39"; `following.js`. Unverified in the app. | `work.ts` (`pendingQuestions` looked only after the last user row) |
+| L40 | older, minor | Once every offer is committed, the refused merge says "Merge again when you're ready.", but Merge stays off until Refresh. A committed file that changes again before that still counts as committed there. Found in the code, not seen in the app. **Fixed in code (2026-12-23):** the review reloads by itself, and a new refusal starts over. `offers.js`. Unverified in the app. | `BuildReview.tsx`, `Offer.tsx` |

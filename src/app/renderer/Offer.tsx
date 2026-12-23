@@ -241,8 +241,14 @@ export function refusalOffers(offers: readonly OfferView[], files: readonly stri
 }
 
 /** M10c: the merge refused for uncommitted changes, with the project's open offers to commit from the review. */
-export function MergeRefusedOffers({ files, offers }: { files: readonly string[]; offers: OfferProps | undefined }) {
+export function MergeRefusedOffers({ files, offers, onAllCommitted }: { files: readonly string[]; offers: OfferProps | undefined; onAllCommitted(): void }) {
 	const seen = useRef(new Set<string>());
+	// L40: a reloaded review that is still refused starts over: a file it lists isn't committed, whatever went in before.
+	const from = useRef(files);
+	if (from.current !== files) {
+		from.current = files;
+		seen.current = new Set();
+	}
 	const all = offers?.offers ?? [];
 	for (const offer of all) if (isOpen(offer)) seen.current.add(offer.id);
 	const { rows, loose, done } = refusalOffers(all, files, seen.current);
@@ -261,6 +267,12 @@ export function MergeRefusedOffers({ files, offers }: { files: readonly string[]
 		line.tabIndex = -1;
 		line.focus();
 	});
+	// L40: once each time the last offer settles, after the focus has moved above. Never for a block that starts with nothing open.
+	const open = useRef(false);
+	useEffect(() => {
+		if (done && open.current) onAllCommitted();
+		open.current = !done;
+	}, [done]);
 	return (
 		<div className="review-refused" role="alert" ref={block}>
 			<p className="review-refused-title">{MERGE_REFUSED_TITLE}</p>
