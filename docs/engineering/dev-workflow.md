@@ -40,6 +40,25 @@ The Electron process starts the server, `out/main/server.js`, on its own binary 
 - **Signals:** the server takes `SIGUSR1` like the app, so check both: `kill -USR1 <server pid>`, then the listener check.
 - **Debugging it:** it refuses to run with an inspector open, and without the app's channel (`node out/main/server.js` alone exits 1). Test its methods with `api.test.ts` instead, which needs no Electron.
 
+### A separate test copy
+
+For live checks that must not touch your own Lokkit's data. Used for §28.3 of the [live-session checklist](../checklists/live-sessions.md).
+
+- **Start it** from Terminal.app, never from a Lokkit session, after quitting your own Lokkit. `env -i` keeps an agent's variables out:
+
+  ```sh
+  cd <path-to-lokkit> && npx electron-vite build
+  env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" SHELL="$SHELL" TMPDIR="$TMPDIR" LANG=en_US.UTF-8 \
+    PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    OPENUI_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 \
+    node_modules/electron/dist/Electron.app/Contents/MacOS/Electron . \
+    --user-data-dir="$HOME/Library/Application Support/Lokkit-live-<n>"
+  ```
+
+- **Its own:** projects, plans, conversations, snippets and `mcp.sock`. Keep the folder's name short ([traps](traps.md)).
+- **Still shared:** the agents' sign-ins and settings, and `~/.lokkit/worktrees/`. Open only fixture repositories in it.
+- **Find its processes** with `pgrep -f Lokkit-live-<n>`. Take the SHA-256 of every file under your own `Lokkit/projects/` before and after, and compare.
+
 ### Lokkit's state (M3)
 
 - **Where:** `~/Library/Application Support/Lokkit/` (Electron's `userData`). `npm start` names it `lokkit`; on a case-insensitive disk, as on this Mac, that's the same folder, so a dev run and the packaged app share state.

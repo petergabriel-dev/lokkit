@@ -987,3 +987,17 @@
 - **What goes wrong:** a page can refuse a `<dialog>`'s Escape only so many times without a new click or key press, and Escape itself doesn't count. On a fresh page the third Escape in a row still sent `cancel`, but `preventDefault()` did nothing: the dialog closed while React still had it open. The SnippetsDialog then stayed hidden with unsaved edits in it, and no menu item could show it again.
 - **What to do:** a dialog that can refuse to close handles `onClose` too, and calls `showModal()` again while it should be open, then restores focus. A dialog whose `onCancel` always closes it in the parent doesn't need this. Test with several Escapes in a row on a fresh page: after many clicks more of them can be refused, and the bug hides.
 - **Source:** `src/app/renderer/SnippetsDialog.tsx`, `src/app/renderer/Chat.tsx` (`CommandPrompt`); `test/ui/composer/escape.js`, `snippets.js` ("running prompt outlasts Escape").
+
+### VoiceOver is read from its caption panel, and stays switched on after it quits
+
+- **What goes wrong:**
+  - The caption panel's text isn't in VoiceOver's accessibility tree, and AppleScript's "last phrase" hangs.
+  - An announcement waits until VoiceOver has read the focused field. With the Composer focused that took about 14 s, so an 11 s listen missed "/compact failed." and looked like a failure.
+  - After VoiceOver quits, `voiceOverOnOffKey` (`com.apple.universalaccess`) can still read 1, with its switch in System Settings on. It may then start again at the next login (not tested).
+  - A shell can't write that domain: `defaults write` answers "Could not write domain".
+- **What to do:**
+  - Start `/System/Library/CoreServices/VoiceOver.app` and press "Use VoiceOver" in its first dialog.
+  - Capture only the panel's window (600×110 points, owner VoiceOver) with `screencapture -x -o -l <window id>`, several times a second for 30 s, and read the pictures with text recognition.
+  - Reach a pill's button with the VoiceOver cursor: ⌃⌥⇧↓ into the field, then ⌃⌥←. Tab skips it.
+  - Afterwards, turn off the switch in System Settings → Accessibility → VoiceOver, and check with `defaults read com.apple.universalaccess voiceOverOnOffKey`. Reduce transparency is set the same way, under Display.
+- **Source:** §28.3 of the [live-session checklist](../checklists/live-sessions.md) (LV12, GL8), macOS 26.6.2.

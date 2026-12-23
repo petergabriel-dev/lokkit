@@ -483,6 +483,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - **Snippets:** repeated Escape could hide the dialog with unsaved edits; a failed rename dropped the snippet from the list; a click on a deleted snippet said nothing; with no project the dialog opened later; accented and non-Latin names weren't found after `/`.
   - **Commands:** Enter while `/` was loading sent the text; the time limit left a Codex command's processes running and blocked Stop; a planner's reply to a message held behind a command wasn't reported; a same-named command added mid-session wasn't noticed; a conversation closed mid-command kept "running…".
 - **Live check:** §27 of the [live-session checklist][live], CM1–CM10 and SN1–SN10. It runs after all the milestones.
+- **Live check of the §28 fixes (2026-12-23):** §28.3 of the [live-session checklist][live], on `main` at `eaaff99`. L35 to L40, VoiceOver, Reduce transparency and the light theme pass in the app. Still open: L36 live, and six minor findings, L41 to L46.
 - **Still open:**
   - Every app check in §27 is unverified, including each agent's output in a command row, Codex `/review` in a real repository, and TextEdit editing a snippet.
   - Codex `/review` covers uncommitted changes only. Its other targets (base branch, commit, custom) and `thread/goal/*` weren't probed, so they aren't offered. The CommandPrompt `Chat.md` froze has a choice argument for such a target; the built prompt takes text arguments only, since no verified command needs a choice.
