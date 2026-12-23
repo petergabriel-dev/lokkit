@@ -419,7 +419,19 @@
 
 - **What goes wrong:** Lokkit keys a project's state by its path. After a move, File → Re-link Moved Project… brings its plans, threads and notes, but Claude Code files each conversation under the folder it ran in (`~/.claude/projects/<folder>`), so `claude --resume <id>` from the new folder may not find it. Not checked live.
 - **What to do:** treat Resume of a re-linked Claude thread as unverified. The re-link dialog says so; the thread's plans and notes are kept either way ([ADR-0015](decisions/ADR-0015-threads-notes-resume-and-relink.md)).
-- **Source:** `src/app/main/main.ts:254`; `docs/checklists/live-sessions.md`, §9.2 K1–K3.
+- **Source:** `relinkConfirmation` in `src/app/main/policy.ts`; `docs/checklists/live-sessions.md`, §9.2 K1–K3.
+
+### A moved project's unmerged Builds can't go on
+
+- **What goes wrong:** a git worktree holds the absolute path of its repository. Once the project's folder moves, git in a Build's worktree fails with "fatal: not a git repository", so the Build can't be resumed or merged. Its `lokkit/b-…` branch survives in the repository.
+- **What to do:** merge or discard Builds before moving a project. The confirmation of Locate Folder… and of File → Re-link Moved Project… says how many are affected. Lokkit doesn't repair the worktree; the work already committed is on the branch.
+- **Source:** checked with git in a temp repository, 2026-12-23 and 24; `relinkConfirmation` in `src/app/main/policy.ts`; `Orphan.builds` in `src/app/main/store.ts`.
+
+### Renaming a project's folder only in letter case opens it empty
+
+- **What goes wrong:** Lokkit keys a project by its real path, letter case included. On a Mac's usual case-insensitive disk, after `Site` becomes `site` the saved path still exists, but `checkProject` resolves it to `site`, which has another key. The project then opens with no conversations, at launch and from Recents too. Re-link doesn't list the old state, because its folder "still exists".
+- **What to do:** rename the folder back to its old spelling. The saved state is untouched. To keep the new spelling, rename it to a different name first, open that and re-link, and then do the same again to the new spelling.
+- **Source:** checked on APFS, 2026-12-24; `checkProject` in `src/app/main/policy.ts` (`realpathSync.native`), `projectKey` and `orphans` in `src/app/main/store.ts`.
 
 ### Claude Code listens on `127.0.0.1` in every session
 

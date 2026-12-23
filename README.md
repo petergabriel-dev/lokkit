@@ -29,7 +29,10 @@ lokkit docs check
 
 ## First start
 
-- **Open a project:** File → Open Project…, then choose a git repository's top folder.
+- **Open a project:** click Open Project… (⌘O), or drop a folder on the window, and choose a git repository's top folder.
+  - **Next time**, Lokkit reopens the project you last looked at, on its newest conversation. No agent starts until you send a message or resume.
+  - **Recents:** a window with no project lists up to 6 projects you've used. Double-click one, or press Return, to open it; click one of its conversations to open it there.
+  - **If you moved or renamed a project's folder**, Recents says "Folder not found". Locate Folder… moves its conversations, plans and notes to where the folder is now. Merge or discard its Builds before you move a project: an unmerged Build can't be resumed or merged afterwards, though its branch stays in the repository.
 - **Your PATH:** an app opened from the Dock or Finder doesn't get your shell's PATH. So at start Lokkit asks your login shell for it once, with a 5-second limit. If that fails, Lokkit keeps the PATH it was given. If it then can't find `claude` or `codex`, the error says so and names the PATH it searched. Set `LOKKIT_CLAUDE_BIN` or `LOKKIT_CODEX_BIN` to the CLI's full path to choose one yourself.
 - **Sign in:** if Claude Code or Codex isn't signed in, its session panel says so and shows Sign in…. That runs the CLI's own login command, which normally sends you to your browser; once you finish signing in there, the session starts. If the login can't start from Lokkit, the panel shows the command to run in Terminal and Check again.
 - **Sessions:** each session is a chat. You type in the composer at the bottom, and the agent's replies, tool calls and questions appear above it. Stop ends the current turn.
