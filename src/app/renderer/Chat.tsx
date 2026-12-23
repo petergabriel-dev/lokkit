@@ -1537,6 +1537,26 @@ export function questionAnswers(questions: readonly ChatQuestion[], picks: reado
 	return answers;
 }
 
+/**
+ * L41: the pick a saved answer came from (questionAnswers, read back), so a card drawn again marks what was chosen; what
+ * is no option's label was typed in Other. ponytail: the longest label wins, so where labels overlap ("A", "B" and
+ * "A, B") a mark can be wrong; saving the labels apart would settle it. The "Answered:" line is always right.
+ */
+export function answeredPick(question: ChatQuestion, answer: string | undefined): Pick {
+	if (!answer) return NO_PICK;
+	const labels = question.options.map((o) => o.label).sort((a, b) => b.length - a.length);
+	if (!question.multiSelect) return labels.includes(answer) ? { chosen: [answer], other: null } : { chosen: [], other: answer };
+	const chosen: string[] = [];
+	let rest = answer;
+	for (;;) {
+		const label = labels.find((l) => !chosen.includes(l) && (rest === l || rest.startsWith(`${l}, `)));
+		if (label === undefined) return { chosen, other: rest };
+		chosen.push(label);
+		if (rest === label) return { chosen, other: null };
+		rest = rest.slice(label.length + 2);
+	}
+}
+
 export interface QuestionCardProps {
 	id: string;
 	questions: readonly ChatQuestion[];
@@ -1577,7 +1597,7 @@ export function QuestionCard({ id, questions, answers, withdrawn = false, ended,
 			{questions.map((q, i) => {
 				const group = `${name}-${i}`;
 				// Ended some other way: what was half picked isn't what happened.
-				const pick = ended && !answered ? NO_PICK : picks[i]!;
+				const pick = answered ? answeredPick(q, answers[q.question]) : ended ? NO_PICK : picks[i]!;
 				const type = q.multiSelect ? "checkbox" : "radio";
 				return (
 					<fieldset key={i} className="chat-question-set" disabled={closed || sending}>

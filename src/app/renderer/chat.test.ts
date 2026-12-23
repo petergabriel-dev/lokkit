@@ -8,7 +8,7 @@ import { textDraft } from "./draft.ts";
 import { atGroups, slashGroups, type ComposerAction } from "./attach.ts";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, MAX_ROWS, savedChat, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
 
-const { AgentText, AttachmentPills, Composer, MentionList, SentMessage, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, questionAnswers, Transcript } = await import("./Chat.tsx");
+const { AgentText, AttachmentPills, Composer, MentionList, SentMessage, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, answeredPick, questionAnswers, Transcript } = await import("./Chat.tsx");
 const noop = () => {};
 
 test("the reducer appends deltas to their agent row, replaces it with the whole text, and updates tools by id", () => {
@@ -200,6 +200,25 @@ test("the QuestionCard answered shows the answers with its inputs disabled; a re
 	const transcript = render(Transcript, { rows: [{ kind: "question", id: "ask-1", questions: [COLOUR] }], mode: "plan", status: "waiting", onAnswer: noop, questionErrors: { "ask-1": "Refused." } });
 	assert.match(transcript, /<div class="chat-row"><div class="chat-question">/, "the Transcript renders the card");
 	assert.match(transcript, /role="alert">Refused\.</);
+});
+
+test("L41: an answered card marks what was chosen, from its saved answers: options, Other with its text, labels with a comma; nothing when a question has no answer", () => {
+	const LISTS = { question: "Which lists?", header: "", multiSelect: true, options: [{ label: "Fruit", description: "" }, { label: "Fruit, dried", description: "" }, { label: "Nuts", description: "" }] };
+	const marks = (question: typeof COLOUR, answers: Record<string, string>) => {
+		const html = render(QuestionCard, { id: "ask-1", questions: [question], answers, onAnswer: noop });
+		assert.match(html, /<fieldset class="chat-question-set" disabled="">/);
+		const chosen = [...html.matchAll(/<label class="chat-question-option"><input type="\w+"([^>]*)>.*?<span class="chat-question-label">([^<]*)<\/span>/g)].filter((m) => m[1]!.includes('checked=""')).map((m) => m[2]);
+		return [...chosen, html.match(/class="chat-question-other"[^>]* value="([^"]*)"/)![1]];
+	};
+	assert.deepEqual(marks(COLOUR, { "Which colour?": "Blue" }), ["Blue", ""]);
+	assert.deepEqual(marks(COLOUR, { "Which colour?": "Green, or Blue" }), ["Other", "Green, or Blue"], "one choice is never split");
+	assert.deepEqual(marks(SIZES, { "Which sizes?": "L, S" }), ["S", "L", ""], "in any order");
+	assert.deepEqual(marks(SIZES, { "Which sizes?": "S, L, XL, or so" }), ["S", "L", "Other", "XL, or so"]);
+	assert.deepEqual(marks(SIZES, { "Which sizes?": "Small" }), ["Other", "Small"], "a label's first letter isn't the label");
+	assert.deepEqual(marks(LISTS, { "Which lists?": "Fruit, dried, Nuts" }), ["Fruit, dried", "Nuts", ""]);
+	assert.deepEqual(marks(COLOUR, {}), [""], "no answer, no mark");
+	// Every pick comes back as it was sent.
+	for (const pick of [{ chosen: ["S"], other: null }, { chosen: ["M", "L"], other: "XL" }, { chosen: [], other: "None" }]) assert.deepEqual(answeredPick(SIZES, questionAnswers([SIZES], [pick])!["Which sizes?"]), pick);
 });
 
 // ── Row 77: a stopped turn in the session's own tab ──
