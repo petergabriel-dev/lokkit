@@ -802,6 +802,23 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		}
 	});
 
+	// The open screen's list, and the path one of its keys stands for: the page only ever names the key.
+	peer.handle("recent:list", () => {
+		if (!ready) return { ok: false, error: REFUSED };
+		try {
+			return { ok: true, ...ready.store.recentProjects(homedir()) };
+		} catch (error) {
+			return { ok: false, error: errorText(error) };
+		}
+	});
+
+	peer.handle("recent:path", (value) => {
+		const { key } = (value ?? {}) as { key?: unknown };
+		if (!ready || typeof key !== "string") return { ok: false, error: REFUSED };
+		const path = ready.store.savedPath(key);
+		return path === undefined ? { ok: false, error: "Lokkit no longer has that project saved." } : { ok: true, path };
+	});
+
 	peer.onClose(() => void shutdown());
 	return { peer, shutdown };
 }

@@ -450,7 +450,8 @@ export function isAllowedNavigation(url: string, indexUrl: string): boolean {
 
 // --- IPC: shared types and payload validators (invariant 10) --------------------------------------
 
-// The renderer sends only these values: no paths, flags or environment, so it can't change what a
+// The renderer sends only these values: no flags or environment, and to open a project no path (a saved
+// one is named by its key, and a dropped folder's path is read in the preload), so it can't change what a
 // launch is allowed to do (invariants 1 and 2). Main rejects anything else.
 
 export interface ProjectInfo {
@@ -940,6 +941,18 @@ function modelChoice(r: Record<string, unknown>): boolean {
 }
 const modelFields = (r: Record<string, unknown>): { model?: string; effort?: string } =>
 	({ ...(r.model !== undefined ? { model: r.model as string } : {}), ...(r.effort !== undefined ? { effort: r.effort as string } : {}) });
+
+/** `{ key }` naming a saved project: its state folder's name, never its path. */
+export function parseProjectKey(value: unknown): string | null {
+	const r = record(value, ["key"]);
+	return r && typeof r.key === "string" && /^[0-9a-f]{32}$/.test(r.key) ? r.key : null;
+}
+
+/** `{ path }` of a dropped file, as the preload read it: "" when it has none. checkProject decides whether it opens. */
+export function parseDroppedPath(value: unknown): string | null {
+	const r = record(value, ["path"]);
+	return r && typeof r.path === "string" && r.path.length <= 4096 ? r.path : null;
+}
 
 export function parseSessionId(value: unknown): string | null {
 	const r = record(value, ["id"]);

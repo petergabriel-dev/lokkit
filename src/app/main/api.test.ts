@@ -457,6 +457,24 @@ test("api: re-link lists saved state whose folder is gone and moves it into a pr
 	assert.equal(gone.store.snapshot(here).plans.length, 1);
 });
 
+test("api: recent:list gives the open screen its projects with ~ paths, and recent:path one path by key; both are refused before init", async (t) => {
+	const { dir, home, userData, electron } = setup(t);
+	assert.deepEqual(await electron.request("recent:list"), { ok: false, error: REFUSED });
+	assert.deepEqual(await electron.request("recent:path", { key: "x" }), { ok: false, error: REFUSED });
+	await electron.request("init", { userData });
+	assert.deepEqual(await electron.request("recent:list"), { ok: true, projects: [] });
+	const a = await project(dir, home, userData, "a");
+	const listed = await electron.request("recent:list") as { ok: true; projects: { key: string; name: string; path: string }[]; selected?: string };
+	assert.deepEqual(listed.projects.map((p) => [p.name, p.path]), [["a", a.path]]);
+	const { key } = listed.projects[0]!;
+	assert.equal(listed.selected, key);
+	assert.deepEqual(await electron.request("recent:path", { key }), { ok: true, path: a.path });
+	assert.deepEqual(await electron.request("recent:path", { key: "0".repeat(32) }), { ok: false, error: "Lokkit no longer has that project saved." });
+	for (const bad of [undefined, null, {}, { key: 3 }]) assert.deepEqual(await electron.request("recent:path", bad), { ok: false, error: REFUSED });
+	// Neither is a window method: a window can't reach them with a payload of its own.
+	assert.ok(!(WINDOW_METHODS as readonly string[]).some((m) => m.startsWith("recent:")));
+});
+
 test("M8b: session:set-model reaches the owner's session, and a bad payload gets refused('session:set-model')", async (t) => {
 	const { userData, electron, call, until, events } = setup(t);
 	await electron.request("init", { userData });

@@ -792,11 +792,27 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	].join("\n")));
 	assert.ok(main.includes("for (const method of WINDOW_METHODS) {"));
 	// M11a: main answers the picker and the thumbnail itself, each only for its own page's sender.
-	for (const own of ["attachment:pick", "attachment:thumb", "snippets:reveal"]) {
+	// The open screen's three too: their window has no project to forward them with.
+	for (const own of ["attachment:pick", "attachment:thumb", "snippets:reveal", "project:recent", "project:open-recent", "project:open-dropped"]) {
 		const at = main.indexOf(`ipcMain.handle("${own}"`);
 		assert.ok(at > 0 && main.split(`"${own}"`).length === 2, `${own} is handled once`);
 		assert.match(main.slice(at, main.indexOf("\n\t}));", at)), /senderWindow\(event\)/, own);
+		assert.ok(!(WINDOW_METHODS as readonly string[]).includes(own), own);
 	}
+	for (const [own, call] of [["recent", "recent(state, payload)"], ["open-recent", "openRecent(state, payload)"], ["open-dropped", "openDropped(state, payload)"]] as const) {
+		const at = main.indexOf(`ipcMain.handle("project:${own}"`);
+		const body = main.slice(at, main.indexOf("\n\t}));", at));
+		assert.match(body, /=> guard</, own);
+		assert.ok(body.includes(`return state ? opening.${call} : `) && body.includes("REFUSED"), body);
+	}
+	// The page names a saved project by its key; a dropped folder's path goes from the preload to main.
+	assert.ok(read("preload/preload.ts").includes('openRecent: (key: string): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-recent", { key })'));
+	assert.ok(read("preload/preload.ts").includes('openDropped: (file: File): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-dropped", { path: pathFor(file) })'));
+	// Every path is checked in the one place that opens it.
+	const opener = read("main/opening.ts");
+	assert.equal(opener.match(/#calls\.bind\(/g)?.length, 1);
+	assert.ok(opener.indexOf("checkProject(path)") < opener.indexOf("#calls.bind("), "checked, then opened");
+	assert.ok(!main.includes("checkProject("), "main opens nothing itself");
 	// M11c: Show in Finder opens the one snippets folder, a real folder only; the window sends nothing.
 	const reveal = main.slice(main.indexOf('ipcMain.handle("snippets:reveal"'), main.indexOf("\n\t}));", main.indexOf('ipcMain.handle("snippets:reveal"')));
 	assert.ok(reveal.includes("payload !== undefined") && reveal.includes('join(await realpath(USER_DATA), "snippets")') && reveal.includes("lstat(folder)") && reveal.includes("shell.openPath(folder)"), reveal);

@@ -7,13 +7,14 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, s
 import { spawn } from "node:child_process";
 import { lstat, open, realpath, stat } from "node:fs/promises";
 import inspector from "node:inspector";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-	ATTACHMENT_LIMITS, checkProject, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseSwitchMenu, parseThumb, refused, REFUSED, switchMenuItems, WINDOW_METHODS, windowOptions, withoutTelemetry,
+	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseSwitchMenu, parseThumb, refused, REFUSED, switchMenuItems, WINDOW_METHODS, windowOptions, withoutTelemetry,
 	type AttachmentKind, type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type WindowMethod,
 } from "./policy.ts";
 import { Notifier } from "./notify.ts";
+import { Opening, type RecentProjects } from "./opening.ts";
 import { Peer, processPort } from "./rpc.ts";
 import type { Orphan } from "./store.ts";
 // ponytail: readLoginPath lives in sessions.ts, so its chunk (and the Agent SDK it imports) still loads
@@ -32,7 +33,7 @@ const USER_DATA = app.getPath("userData");
 interface WindowState {
 	id: number;
 	win: BrowserWindow;
-	/** One project per window, chosen in main's folder dialog. The renderer never sends paths. */
+	/** One project per window, opened by opening.ts. The page never names a path: a saved project goes by its key, a drop through the preload. */
 	project: ProjectInfo | null;
 }
 
@@ -208,26 +209,19 @@ function senderWindow(event: IpcMainEvent | IpcMainInvokeEvent): WindowState | u
 	return win ? windows.get(win.id) : undefined;
 }
 
-async function openProject(state: WindowState): Promise<OpenProjectResult> {
-	const choice = await dialog.showOpenDialog(state.win, { title: "Open Project", properties: ["openDirectory"] });
-	if (choice.canceled || choice.filePaths.length !== 1 || state.win.isDestroyed()) return { status: "canceled" };
-	const checked = checkProject(choice.filePaths[0]!);
-	if (!checked.ok) return { status: "error", error: checked.message };
-	const project: ProjectInfo = { path: checked.path, name: basename(checked.path) };
-	// One window per project: focus the window that already has it.
-	const existing = [...windows.values()].find((w) => w.project?.path === project.path);
-	if (existing === state) return { status: "opened", project };
-	if (existing) {
-		existing.win.focus();
-		return { status: "elsewhere" };
-	}
-	if (state.project) {
-		createWindow(project);
-		return { status: "elsewhere" };
-	}
-	bindProject(state, project);
-	return { status: "opened", project };
-}
+// How a window gets its project: opening.ts holds the rules, and these are its windows, dialogs and requests.
+const opening = new Opening<WindowState>({
+	windows: () => windows.values(),
+	closed: (state) => state.win.isDestroyed(),
+	focus: (state) => state.win.focus(),
+	bind: bindProject,
+	create: createWindow,
+	pickFolder: async (state, title) => {
+		const choice = await dialog.showOpenDialog(state.win, { title, properties: ["openDirectory"] });
+		return choice.canceled || choice.filePaths.length !== 1 ? undefined : choice.filePaths[0];
+	},
+	request: (method, params) => server!.request(method, params),
+});
 
 // Every action has a menu path with an accelerator, so the keyboard can always leave a focused
 // field. Commands go to the focused window, whose renderer acts on its own sessions.
@@ -400,7 +394,24 @@ function registerIpc(): void {
 
 	ipcMain.handle("project:open", (event) => guard<OpenProjectResult>((error) => ({ status: "error", error }), () => {
 		const state = senderWindow(event);
-		return state ? openProject(state) : { status: "error", error: REFUSED };
+		return state ? opening.pick(state) : { status: "error", error: REFUSED };
+	}));
+
+	// The open screen: the saved projects, and opening one by its key or a dropped folder. Answered here, not
+	// through WINDOW_METHODS: the window has no project yet. opening.ts checks each payload.
+	ipcMain.handle("project:recent", (event, payload: unknown) => guard<RecentProjects>((error) => ({ projects: [], error }), () => {
+		const state = senderWindow(event);
+		return state ? opening.recent(state, payload) : { projects: [], error: REFUSED };
+	}));
+
+	ipcMain.handle("project:open-recent", (event, payload: unknown) => guard<OpenProjectResult>((error) => ({ status: "error", error }), () => {
+		const state = senderWindow(event);
+		return state ? opening.openRecent(state, payload) : { status: "error", error: REFUSED };
+	}));
+
+	ipcMain.handle("project:open-dropped", (event, payload: unknown) => guard<OpenProjectResult>((error) => ({ status: "error", error }), () => {
+		const state = senderWindow(event);
+		return state ? opening.openDropped(state, payload) : { status: "error", error: REFUSED };
 	}));
 
 	ipcMain.handle("project:get", (event) => guard<ProjectInfo | null>(() => null, () => senderWindow(event)?.project ?? null));

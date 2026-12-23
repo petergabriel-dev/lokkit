@@ -8,6 +8,7 @@ import type {
 	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
 	FileSearchResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, ThreadResult, WhatNowResult,
 } from "../main/policy.ts";
+import type { RecentProjects } from "../main/opening.ts";
 import type { Defaults } from "../main/store.ts";
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
@@ -18,9 +19,24 @@ function subscribe<T>(channel: string, callback: (payload: T) => void): () => vo
 	};
 }
 
+/** A dropped or pasted file's path on this Mac, or "" when it has none (a browser image, say). */
+function pathFor(file: File): string {
+	try {
+		return webUtils.getPathForFile(file);
+	} catch {
+		return "";
+	}
+}
+
 const api = {
 	/** Shows the folder dialog in main. Resolves "elsewhere" when the project opened in another window. */
 	openProject: (): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open"),
+	/** The saved projects for the open screen, newest first, and the last one's key. */
+	recentProjects: (): Promise<RecentProjects> => ipcRenderer.invoke("project:recent"),
+	/** Opens a saved project by its key: the page never names a path. */
+	openRecent: (key: string): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-recent", { key }),
+	/** Opens a dropped folder: its path is read here and goes straight to main. */
+	openDropped: (file: File): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-dropped", { path: pathFor(file) }),
 	/** This window's project, or null. */
 	getProject: (): Promise<ProjectInfo | null> => ipcRenderer.invoke("project:get"),
 	/** M10a: starts a conversation with its first message, on a model and effort if given. M11a: with the paths attached to it. */
@@ -51,13 +67,7 @@ const api = {
 	send: (id: string, text: string, attachments?: readonly string[]): Promise<boolean> =>
 		ipcRenderer.invoke("session:send", attachments?.length ? { id, text, attachments: [...attachments] } : { id, text }),
 	/** M11a: a dropped or pasted file's path on this Mac, or "" when it has none (a browser image, say). */
-	pathFor: (file: File): string => {
-		try {
-			return webUtils.getPathForFile(file);
-		} catch {
-			return "";
-		}
-	},
+	pathFor,
 	/** M11a: files and folders picked in the native dialog, each with its kind for the pill; empty when canceled. */
 	pickAttachments: (): Promise<{ path: string; kind: AttachmentKind }[]> => ipcRenderer.invoke("attachment:pick"),
 	/** M11a: an attached image's thumbnail as a data: URL, 56 px for a pill or 640 px for its preview; null when it isn't an image or is gone. */
