@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -273,8 +273,31 @@ test("invariant 2: checkProject refuses a path that Claude's sandbox would read 
 		mkdirSync(join(temp, name));
 		const r = checkProject(join(temp, name));
 		assert.equal(r.ok, false, name);
-		if (!r.ok) assert.match(r.message, /reads as a pattern/, name);
+		if (!r.ok) assert.equal(r.message, `Lokkit can't open “${name}”: Its path contains *, ?, [, ], { or }. Rename or move the folder.`);
 	}
+});
+
+test("open screen: each folder checkProject refuses carries its name and a reason, and a message made of both", (t) => {
+	const temp = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-refused-")));
+	t.after(() => rmSync(temp, { recursive: true, force: true }));
+	mkdirSync(join(temp, "a*b"));
+	const cases: [string, string, RegExp][] = [
+		["relative/app", "app", /^Lokkit needs its full path\.$/],
+		["/no/such/app", "app", /^It doesn't exist or can't be read\.$/],
+		[join(REPO, "package.json"), "package.json", /^It isn't a folder\.$/],
+		[join(temp, "a*b"), "a*b", /^Its path contains \*, \?, \[, \], \{ or \}\. Rename or move the folder\.$/],
+		[temp, basename(temp), /^It's in a temporary folder \(\/.+\)\. Choose a folder somewhere else\.$/],
+		["/private", "private", /^It contains a temporary folder \(\/.+\)\. Choose another folder\.$/],
+		["/", "/", /^It contains a temporary folder \(\/.+\)\. Choose another folder\.$/],
+	];
+	for (const [path, name, reason] of cases) {
+		const r = checkProject(path);
+		assert.ok(!r.ok, path);
+		assert.equal(r.name, name);
+		assert.match(r.reason, reason);
+		assert.equal(r.message, `Lokkit can't open “${name}”: ${r.reason}`);
+	}
+	assert.equal(checkProject(undefined as never).ok, false);
 });
 
 test("every docs and ADR tag in the Plan prompt passes check_plan, since planners copy the template", () => {

@@ -8,7 +8,7 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, isAbsolute, join, normalize, sep } from "node:path";
+import { basename, delimiter, isAbsolute, join, normalize, sep } from "node:path";
 import type { BuildReview, MergePreflight, RevisionPreflight, StartPreflight, TaskNames } from "./builds.ts";
 import type { PlanTask, SectionDiff } from "./plans.ts";
 import type { CommandInfo } from "./commands.ts";
@@ -331,27 +331,28 @@ export function isInside(path: string, root: string): boolean {
 
 export type ProjectCheck = { ok: true; path: string } | { ok: false; message: string };
 
+/** Why checkProject refused a folder: `name` and `reason` are the open screen's alert, `message` both in one line. */
+export type ProjectRefusal = { ok: false; name: string; reason: string; message: string };
+
 /** Resolves a chosen folder to its realpath, or explains why Lokkit won't open it. */
-export function checkProject(path: string): ProjectCheck {
-	if (typeof path !== "string" || !isAbsolute(path)) return { ok: false, message: "Lokkit needs an absolute folder path." };
+export function checkProject(path: string): { ok: true; path: string } | ProjectRefusal {
+	const refuse = (reason: string): ProjectRefusal => {
+		const name = basename(String(path)) || String(path); // "/" has no basename
+		return { ok: false, name, reason, message: `Lokkit can't open “${name}”: ${reason}` };
+	};
+	if (typeof path !== "string" || !isAbsolute(path)) return refuse("Lokkit needs its full path.");
 	let real: string;
 	try {
 		real = realpathSync.native(path);
 	} catch {
-		return { ok: false, message: `Lokkit can't open ${path}: it doesn't exist or can't be read.` };
+		return refuse("It doesn't exist or can't be read.");
 	}
-	if (!statSync(real).isDirectory()) return { ok: false, message: `Lokkit can't open ${real}: it isn't a folder.` };
+	if (!statSync(real).isDirectory()) return refuse("It isn't a folder.");
 	// Claude's sandbox reads these as a pattern in denyWrite, which might then miss the folder (review F8).
-	if (GLOB_CHARS.test(real)) {
-		return { ok: false, message: `Lokkit can't open ${real}: its path has *, ?, [, ], { or }, which Claude Code's sandbox reads as a pattern, so it might not protect the folder. Rename or move the folder.` };
-	}
+	if (GLOB_CHARS.test(real)) return refuse("Its path contains *, ?, [, ], { or }. Rename or move the folder.");
 	for (const root of tempRoots()) {
-		if (isInside(real, root)) {
-			return { ok: false, message: `Lokkit can't open a project inside a temporary folder (${root}): Agents can write there. Choose another folder.` };
-		}
-		if (isInside(root, real)) {
-			return { ok: false, message: `Lokkit can't open ${real}: it contains a temporary folder (${root}) that Agents can write to. Choose another folder.` };
-		}
+		if (isInside(real, root)) return refuse(`It's in a temporary folder (${root}). Choose a folder somewhere else.`);
+		if (isInside(root, real)) return refuse(`It contains a temporary folder (${root}). Choose another folder.`);
 	}
 	return { ok: true, path: real };
 }
@@ -461,7 +462,8 @@ export type OpenProjectResult =
 	| { status: "opened"; project: ProjectInfo }
 	| { status: "elsewhere" }
 	| { status: "canceled" }
-	| { status: "error"; error: string };
+	/** `refused`: the folder checkProject refused, for the open screen's alert; `error` says the same in one line. */
+	| { status: "error"; error: string; refused?: { name: string; reason: string } };
 
 export interface SessionInfo {
 	startedBy?: string;
