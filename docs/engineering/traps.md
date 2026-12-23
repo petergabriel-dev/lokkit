@@ -922,6 +922,12 @@
 - **Edit → Undo and Redo** need the same care (L16): Electron's roles undo the browser's history, which holds nothing of the Composer's. The menu sends `undo` or `redo` to the page, and `editStep` gives the focused field a `beforeinput` first. Don't put `role: "editMenu"` back.
 - **Source:** `Composer` and `editStep` in `src/app/renderer/Chat.tsx`; `test/ui/composer/edit.js`.
 
+### A percentage height cap still applies after its box moves into a scrolling panel
+
+- **What goes wrong:** `.review-actions` had `max-height: 40%` and its own scroll, from when the review filled the centre column. In the WorkerModal's panel, which scrolls as a whole, the review is as tall as its content, and Chromium still applies the 40% to that height. The space for the whole action area stays reserved, so in a short review the box was cut off over an empty band (103 px in the test). In a long review 40% is more than the actions need, so nothing shows (L43).
+- **What to do:** when a component moves from a pane of fixed height into one that scrolls, remove its percentage heights and inner scrolls. Test it with little content as well as much.
+- **Source:** `.review-actions` in `src/app/renderer/app.css`; `test/ui/composer/offers.js` ("one scroll, no empty band").
+
 ### Focus can't go back to a pill's button until the preview has left the page
 
 - **What goes wrong:** closing the object preview and focusing its pill's button in the same handler leaves focus on the page's body: the modal `<dialog>` is still in the top layer when `focus()` runs, and its removal takes focus with it.
