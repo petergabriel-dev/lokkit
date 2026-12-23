@@ -1147,7 +1147,7 @@ test("M10c T7: App gives every conversation's transcript, live or ended, the off
 test("M10c T8: a merge refused for uncommitted changes lists the open offers with Commit, the files in no offer, and, once all went in, Merge again; other refusals as today", async () => {
 	const { render } = await import("./render.ts");
 	const { BuildReview } = await import("./BuildReview.tsx");
-	const { refusalOffers, ALL_COMMITTED } = await import("./Offer.tsx");
+	const { OfferRow, refusalOffers, ALL_COMMITTED } = await import("./Offer.tsx");
 	const noop = () => {};
 	const build = { id: "b-0000000000a1", status: "active" as const, baseBranch: "main", branch: "lokkit/b-0000000000a1", ready: true };
 	const refusal = "Merge refused. Nothing was changed. The checkout has changes that aren't committed. Commit them here or in each conversation, or with git, then merge again.";
@@ -1189,6 +1189,13 @@ test("M10c T8: a merge refused for uncommitted changes lists the open offers wit
 	assert.match(settledRow, /<span class="offer-row-files">b\.ts<\/span>[^]*<span class="offer-row-changed">Changed after this offer: b\.ts\.<\/span>[^]*>Commit<\/button>/);
 	assert.doesNotMatch(settledRow, /Not in any offer/, "a clean file needs nothing");
 	assert.equal(ALL_COMMITTED, "Everything is committed now. Merge again when you're ready.");
+
+	// L45: a row's name says how its offer ended, as the transcript announces it; an open one's name says nothing more.
+	const label = (over: object) => render(OfferRow, { offer: { ...one, ...over } as never, files: ["a.ts"], onCommit: noop, onCancelWait: noop }).match(/role="group" aria-label="([^"]*)"/)![1];
+	assert.equal(label({}), "One: 1 file");
+	assert.equal(label({ state: "declined" }), "One: 1 file");
+	assert.equal(label({ state: "committed", commit: { sha: "3".repeat(40), branch: "main", files: ["a.ts"] } }), "One: 1 file. Committed 3333333 on main.");
+	assert.equal(label({ clean: ["a.ts", "b.ts"] }), "One: 1 file. Nothing left to commit.");
 
 	// Any other refusal shows as today.
 	const other = render(BuildReview, { ...props, review: review({ refused: "The project is on elsewhere, not main. Check out main, then merge.", files: [] }) });

@@ -104,7 +104,7 @@ async page => {
   const at = () => page.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent.trim());
   const sent = await page.evaluate(() => window.lk.count("commitOffer"));
   await page.keyboard.press("Enter"); await wait();
-  check("focus on the committed row; another Enter sends nothing", [await at(), await page.evaluate(() => window.lk.count("commitOffer")) - sent], ["login: 1 file", 0]);
+  check("focus on the committed row; another Enter sends nothing", [await at(), await page.evaluate(() => window.lk.count("commitOffer")) - sent], ["login: 1 file. Committed 1234567 on main.", 0]);
   await page.keyboard.press("Tab");
   check("Tab goes to the next Commit", [await at(), await page.evaluate(() => document.activeElement.closest(".offer-row")?.getAttribute("aria-label"))], ["Commit", "header: 1 file"]);
   // a.ts committed with git, outside Lokkit: Commit finds nothing left, and there's no dead button.

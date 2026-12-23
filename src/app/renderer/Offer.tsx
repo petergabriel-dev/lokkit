@@ -185,8 +185,10 @@ export function OfferRow({ offer, files, waiting, busy = false, error, onCommit,
 	const off = busy || waiting !== undefined;
 	const changed = isOpen(offer) ? (offer.changed ?? []).filter((path) => offerLeft(offer).includes(path)) : [];
 	const first = offer.message.split("\n", 1)[0]!;
+	// L45: the row takes the focus once its Commit is gone (L37), so its name says how it ended.
+	const ended = offerAnnouncement(offer);
 	return (
-		<div className="offer-row" role="group" aria-label={`${offer.name}: ${files.length} ${files.length === 1 ? "file" : "files"}`}>
+		<div className="offer-row" role="group" aria-label={`${offer.name}: ${files.length} ${files.length === 1 ? "file" : "files"}${ended ? `. ${ended}` : ""}`}>
 			<div className="offer-row-text">
 				<span className="offer-row-name">{offer.name}</span>
 				<span className="offer-row-files">{files.join(", ")}</span>
