@@ -35,6 +35,8 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 		case "text": {
 			const at = find(state.rows, "agent", event.id);
 			if (at === -1) {
+				// L36: Codex can end a message with no words (a log can hold one too): nothing to show, so no row and no gap.
+				if (event.type === "text" && event.text.trim() === "") return state;
 				const row: ChatRow = { kind: "agent", id: event.id, text: event.text };
 				// L3: replayed from the log, a reply goes before the row that appeared while it was being written.
 				const before = event.type === "text" && event.before !== undefined ? state.rows.findLastIndex((r) => r.id === event.before && r.kind !== "agent") : -1;

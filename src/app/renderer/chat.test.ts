@@ -528,7 +528,7 @@ test("M10b T7: no work row has a Merge, Discard or Resume control, and Work.tsx 
 
 // ── M9b T8: Home's transcript with its work rows ──
 
-const { NO_WORK, placeWork, workAnnouncement, workItems } = await import("./work.ts");
+const { NO_WORK, placeWork, replyPreview, workAnnouncement, workItems } = await import("./work.ts");
 
 test("M9b T8: Home's transcript draws each work row after the row count it was placed at; other rows unchanged", () => {
 	const rows = [{ kind: "user" as const, id: "u1", text: "hi" }, { kind: "agent" as const, id: "a1", text: "hello" }, { kind: "user" as const, id: "u2", text: "next" }];
@@ -1114,6 +1114,14 @@ test("L5: no control of the snippets dialog is ever `disabled`, which would drop
 });
 
 // ── §28: order on replay (L3) and how a question ended (L19) ──
+
+test("L36: a message with no words makes no row, live or from a log, and doesn't hide the reply before it; a streamed one keeps its row", () => {
+	const say = (id: string, text: string) => ({ type: "text" as const, id, text });
+	const rows = (...events: Parameters<typeof chatFrom>[0]) => chatFrom(events).rows.map((r) => (r.kind === "agent" ? `${r.id}:${r.text}` : r.kind));
+	assert.deepEqual(rows(say("a", "Red it is."), say("b", ""), say("c", " \n")), ["a:Red it is."]);
+	assert.equal(replyPreview(chatFrom([say("a", "Red it is."), say("b", "")]))?.text, "Red it is.");
+	assert.deepEqual(rows({ type: "delta", id: "d", text: "Hel" }, say("d", "Hello")), ["d:Hello"]);
+});
 
 test("L3: a replayed reply goes before the row it names; an unknown row, a row already there and a log from before keep the order given", () => {
 	const user = (id: string): ChatEvent => ({ type: "user", id, text: id });

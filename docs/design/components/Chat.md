@@ -641,6 +641,7 @@ Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names
   - A command's outcome has its own `role="status"` region, so "Session ended" can't replace it.
   - Outcomes: "Ran /<name>.", "/<name> failed." or "/<name> stopped.", each when the run ends. Picking a command announces no outcome.
 - **A message that waits (L35, added 2026-12-23):** a message sent while a question of the agent's is open doesn't answer it: it waits behind it. While it does, one line under the message's text and pills, in `--ink-muted` and `--type-caption` at weight 400, `--space-1` above it: "This message waits for your answer to the question above." It goes when the question ends, however it ends. Every message sent since the question has it; one sent before the question doesn't. Said once in the status region when it appears. Never in a saved transcript. No control: the card above takes the answer, and Stop still ends the turn.
+- **A message with no words (L36, added 2026-12-23):** Codex can end a message that is empty. It has no row, so it leaves no gap, live or in a saved transcript.
 - **Failed command row (L2):** the space above and below the row's text is equal, with and without output.
 
 ### QuestionCard
