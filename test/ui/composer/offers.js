@@ -113,6 +113,23 @@ async page => {
   await refused.getByRole("button", { name: "Commit" }).press("Enter"); await wait();
   await reload({ kind: "ff", regenerate: false, duplicateAdrs: [] }); await wait();
   check("allowed: the refusal gone, Merge on and focused, nothing merged", [await refused.count(), await merge.isEnabled(), await at(), await asked(), await page.evaluate(() => window.lk.count("mergeBuild"))], [0, true, "Merge", 2, 0]);
+  // L42: a Refresh the user presses keeps the focus, however the reload ends; a press while it loads asks for nothing, and none merges.
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+  await refresh.focus();
+  const before = await asked(), after = [];
+  for (const result of [{ merge: { refused: "Merge refused.", files: ["a.ts"], uncommitted: true } }, { error: "No git." }, { merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } }]) {
+    await page.evaluate(() => { window.lk.answers.reviewBuild = () => new Promise((resolve) => (window.lk.reviewDone = resolve)); });
+    await page.keyboard.press("Enter"); await wait();
+    const loading = [await refresh.getAttribute("aria-disabled"), (await at()).slice(0, 20)];
+    await page.keyboard.press("Enter"); await wait();
+    if (result.error) await page.evaluate((error) => window.lk.reviewDone({ ok: false, error }), result.error); else await reload(result.merge);
+    await wait();
+    after.push([...loading, (await at()).slice(0, 20), await merge.isEnabled(), await asked() - before]);
+  }
+  check("Refresh pressed: refused, failed, allowed: focus on Refresh, one request each", after, [["true", "Refresh", "Refresh", false, 1], ["true", "Refresh", "Refresh", false, 2], ["true", "Refresh", "Refresh", true, 3]]);
+  await page.evaluate(() => { window.lk.answers.reviewBuild = { ...window.lk.review, review: { ...window.lk.review.review, merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } } }; });
+  await page.keyboard.press("Enter"); await wait();
+  check("a second Return refreshes, never merges", [await asked() - before, await at(), await page.evaluate(() => window.lk.count("mergeBuild"))], [4, "Refresh", 0]);
   await page.keyboard.press("Escape");
   await wait();
   check("the card agrees", [await card.getByRole("button").count(), await card.locator(".offer-state").textContent(), await card.locator(".offer-taken-line").allTextContents()], [0, "Nothing left to commit", ["b.ts already went in with login's commit 1234567.", "a.ts has nothing left to commit."]]);

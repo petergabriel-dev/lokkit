@@ -75,6 +75,8 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 	const setup = review?.setup && (review.setup.timedOut || review.setup.exit !== 0) ? review.setup : undefined;
 	// Merge is of the commit shown here: nothing to send until a review has loaded and allows it.
 	const canMerge = active && review !== undefined && !refused && !loading && !busy;
+	// L42: Refresh isn't disabled while it can't run, which would drop the focus its press left there.
+	const off = loading || busy !== undefined;
 	const canRequest = active && build.ready && !busy && note.trim().length > 0;
 
 	return (
@@ -168,7 +170,7 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 							}}>
 								{busy === "merge" && !waits ? "Merging…" : "Merge"}
 							</button>
-							<button type="button" className="button button-small" ref={refresh} disabled={loading || busy !== undefined} onClick={onRefresh}>Refresh</button>
+							<button type="button" className="button button-small" ref={refresh} aria-disabled={off || undefined} onClick={() => !off && onRefresh()}>Refresh</button>
 						</>
 					)}
 				</div>
