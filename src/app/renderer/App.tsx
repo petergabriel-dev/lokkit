@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps,
 import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, ModelOption, OfferResult, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
 import type { RecentProjects } from "../main/opening.ts";
 import type { OfferProps } from "./Offer.tsx";
-import { OpenProject, PICKING } from "./OpenProject.tsx";
+import { droppedFolder, OpenProject, PICKING } from "./OpenProject.tsx";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, savedChat, settleProposals, withHistory, type ChatState } from "./chat.ts";
 import { addAttachments, attachedLine, collectFiles, draftOf, IMAGE_TYPES, LINK_DROPPED, messageText, type ComposerAction, type DraftAttachment, type DroppedItem, type ObjectItem } from "./attach.ts";
@@ -424,6 +424,14 @@ export function App() {
 		} finally {
 			setOpening(undefined);
 		}
+	}
+
+	/** A drop on First run: one folder opens; anything else says why not. Nothing while main is opening something. */
+	function dropProject(items: DroppedItem[]) {
+		if (current.current.opening !== undefined) return;
+		const dropped = droppedFolder(items);
+		if ("error" in dropped) setError(dropped.error);
+		else void openProject(PICKING, () => window.lokkit.openDropped(dropped.file));
 	}
 
 	/**
@@ -1319,7 +1327,7 @@ export function App() {
 		alert={refusedFolder && refusedFolder.error === error ? { title: `Lokkit can't open “${refusedFolder.name}”`, text: refusedFolder.reason }
 			: error !== undefined ? { text: error } : recents?.error !== undefined ? { text: recents.error } : undefined}
 		onOpen={() => void openProject()} onOpenRecent={(key, conversation) => void openProject(conversation ?? key, () => window.lokkit.openRecent(key), conversation)}
-		onLocate={(key) => void openProject(key, () => window.lokkit.locateProject(key))} />;
+		onLocate={(key) => void openProject(key, () => window.lokkit.locateProject(key))} onDrop={dropProject} />;
 
 	const rows = threadRows(sessions, state, started.current, needs);
 	const activeRow = rows.find((row) => row.id === activeKey);

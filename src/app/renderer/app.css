@@ -573,6 +573,216 @@ body {
 	border-top: 1px solid var(--glass-stroke);
 }
 
+/* First run: no card, the content on the field, centred; it scrolls if an alert makes it too tall. The whole window takes a drop. */
+.first-run {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: safe center;
+	gap: var(--space-8);
+	box-sizing: border-box;
+	height: 100%;
+	padding: var(--space-6);
+	overflow-y: auto;
+}
+
+.first-run > * {
+	flex: none;
+}
+
+.first-run-words {
+	display: grid;
+	gap: var(--space-2);
+	text-align: center;
+}
+
+.first-run-words h1 {
+	margin: 0;
+	font: var(--type-display);
+	letter-spacing: var(--tracking-display);
+}
+
+.first-run-words p {
+	margin: 0;
+	font: var(--type-title);
+	font-weight: 400;
+}
+
+.first-run > .button {
+	min-height: var(--size-button-large);
+	padding: 0 var(--space-4);
+}
+
+.first-run > .open-alert {
+	max-width: var(--size-alert);
+}
+
+/* The glass folder, 340 × 250 px, back to front in the markup's order. Its geometry is the board's and nothing else's,
+   so it stays here in local properties (OpenProject.md, "The picture"). */
+.folder {
+	position: relative;
+	width: 340px;
+	height: 250px;
+}
+
+.folder > div {
+	position: absolute;
+	top: var(--y);
+	left: var(--x);
+	box-sizing: border-box;
+	width: var(--w);
+	height: var(--h);
+	border: 1px solid var(--glass-stroke);
+}
+
+.folder .folder-back {
+	--x: 30px;
+	--y: 82px;
+	--w: 280px;
+	--h: 160px;
+	background: var(--surface-solid-raised);
+	border-radius: 0 var(--radius-xl) var(--radius-xl) var(--radius-xl);
+}
+
+.folder .folder-tab {
+	--x: 30px;
+	--y: 62px;
+	--w: 112px;
+	--h: 21px;
+	background: var(--surface-solid-raised);
+	border-bottom: 0;
+	border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.folder .folder-front {
+	--x: 18px;
+	--y: 128px;
+	--w: 304px;
+	--h: 120px;
+	background: linear-gradient(135deg, var(--glass-edge), transparent 42%), var(--glass-fill-strong);
+	border-color: var(--glass-edge);
+	border-radius: var(--radius-xl);
+	box-shadow: var(--shadow-modal);
+}
+
+.folder .folder-card {
+	--w: 132px;
+	--h: 150px;
+	display: flex;
+	flex-direction: column;
+	gap: 9px;
+	padding: var(--space-3);
+	background: var(--surface-solid);
+	border-radius: var(--radius-md);
+	box-shadow: var(--shadow-glass);
+	transform: var(--rest);
+	transition: transform var(--duration-modal) var(--ease-out);
+}
+
+.folder .folder-conversation {
+	--x: 52px;
+	--y: 44px;
+	--rest: rotate(-8deg);
+	--lift: translate(-10px, -12px) rotate(-12deg);
+	--line: var(--ink-muted);
+}
+
+.folder .folder-build {
+	--x: 156px;
+	--y: 44px;
+	--rest: rotate(8deg);
+	--lift: translate(10px, -12px) rotate(12deg);
+	--line: var(--build);
+	background: linear-gradient(var(--build-tint), var(--build-tint)), var(--surface-solid);
+	border-color: var(--build);
+}
+
+.folder .folder-plan {
+	--x: 104px;
+	--y: 24px;
+	--h: 160px;
+	--rest: none;
+	--lift: translateY(-18px);
+	--line: var(--planner);
+	background: linear-gradient(var(--planner-tint), var(--planner-tint)), var(--surface-solid);
+	border-color: var(--planner);
+}
+
+/* The cards lift and fan while the button is pointed at or focused with the keyboard, a drag is over the window, or a project opens. */
+.first-run:has(> .button:hover) .folder-card,
+.first-run:has(> .button:focus-visible) .folder-card,
+.first-run[data-lifted] .folder-card {
+	transform: var(--lift);
+}
+
+.folder-line {
+	width: var(--line-width);
+	height: 4px;
+	background: var(--line);
+	border-radius: 2px;
+	opacity: 0.5;
+}
+
+.folder-line:first-child {
+	--line-width: 44px;
+	height: 6px;
+	border-radius: 3px;
+	opacity: 1;
+}
+
+.folder-line:nth-child(2) { --line-width: 100%; }
+.folder-line:nth-child(3) { --line-width: 78%; }
+.folder-line:nth-child(4) { --line-width: 90%; }
+.folder-line:nth-child(5) { --line-width: 60%; }
+
+.folder-conversation .folder-line:first-child {
+	background: var(--ink);
+}
+
+.folder-build .folder-line:first-child { --line-width: 38px; }
+.folder-build .folder-line:nth-child(3) { --line-width: 72%; }
+.folder-build .folder-line:nth-child(4) { --line-width: 86%; }
+.folder-build .folder-line:nth-child(5) { --line-width: 64%; }
+.folder-build .folder-line:nth-child(n + 2) { opacity: 0.6; }
+.folder-build .folder-line:nth-child(n + 4) { opacity: 0.3; }
+
+/* The plan's tasks: each line after a small box. */
+.folder-plan .folder-line:first-child { --line-width: 52px; }
+.folder-plan .folder-line:nth-child(2) { --line-width: 72%; }
+.folder-plan .folder-line:nth-child(3) { --line-width: 56%; }
+.folder-plan .folder-line:nth-child(4) { --line-width: 80%; }
+.folder-plan .folder-line:nth-child(5) { --line-width: 48%; }
+.folder-plan .folder-line:nth-child(6) { --line-width: 66%; }
+
+.folder-plan .folder-line:nth-child(n + 2) {
+	display: flex;
+	align-items: center;
+	width: 100%;
+	height: 7px;
+	gap: 7px;
+	background: none;
+	border-radius: 0;
+	opacity: 1;
+}
+
+.folder-plan .folder-line:nth-child(n + 2)::before {
+	box-sizing: border-box;
+	width: 7px;
+	height: 7px;
+	border: 1px solid var(--line);
+	border-radius: 2px;
+	content: "";
+}
+
+.folder-plan .folder-line:nth-child(n + 2)::after {
+	width: var(--line-width);
+	height: 4px;
+	background: var(--line);
+	border-radius: 2px;
+	opacity: 0.5;
+	content: "";
+}
+
 /* --- WorkerModal (M10b) --- */
 
 /* Inset --space-6 from the window at every size, at most --size-modal wide and centred; header, tabs, then the panel
@@ -3030,6 +3240,7 @@ body {
 	}
 
 	.open-project,
+	.folder .folder-front,
 	.thread-rename {
 		background: var(--surface-solid);
 	}
@@ -3078,7 +3289,15 @@ body {
 	.worker-tab,
 	.pane-tab,
 	.pane-list > li,
-	.notes li {
+	.notes li,
+	.folder .folder-card {
 		transition: none;
+	}
+
+	/* First run's cards stay where they are. */
+	.first-run:has(> .button:hover) .folder-card,
+	.first-run:has(> .button:focus-visible) .folder-card,
+	.first-run[data-lifted] .folder-card {
+		transform: var(--rest);
 	}
 }

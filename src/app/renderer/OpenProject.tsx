@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { RecentProjects } from "../main/opening.ts";
 import type { RecentProject } from "../main/store.ts";
+import type { DroppedItem } from "./attach.ts";
+import { dropZone } from "./Chat.tsx";
 import { ago, plain } from "./labels.ts";
 
 /** `busy` while the folder dialog is open; otherwise it's the key or conversation id being opened. */
@@ -15,20 +17,50 @@ interface Props {
 	onOpen(): void;
 	onOpenRecent(key: string, conversation?: string): void;
 	onLocate(key: string): void;
+	/** What was dropped on First run; `droppedFolder` says what to do with it. */
+	onDrop(items: DroppedItem[]): void;
+}
+
+/** The one thing a drop may open, or why it opens nothing. Main says so when it's a file. */
+export function droppedFolder(items: readonly DroppedItem[]): { file: File } | { error: string } {
+	if (items.length > 1) return { error: "Drop one folder at a time." };
+	return items[0] ? { file: items[0].file } : { error: "Drop a folder from Finder." };
 }
 
 /** The window before a project is open. */
 export function OpenProject(props: Props) {
-	return props.recents.projects.length > 0 ? <Recents {...props} /> : <Empty {...props} />;
+	return props.recents.projects.length > 0 ? <Recents {...props} /> : <FirstRun {...props} />;
 }
 
-function Empty({ busy, alert, onOpen }: Props) {
+// No saved projects. Nothing is focused, or the cards would start lifted: the button's hover and focus lift them
+// in CSS, and only a drag and opening need `data-lifted`.
+function FirstRun({ busy, alert, onOpen, onDrop }: Props) {
+	const [dragging, setDragging] = useState(false);
 	return (
-		<main className="open-project">
-			<h1>Open a project</h1>
-			<div><PickButton primary busy={busy} onOpen={onOpen} /></div>
+		<main className="first-run" data-lifted={dragging || busy !== undefined || undefined} {...dropZone(onDrop, setDragging, () => onDrop([]))}>
+			<Folder />
+			<div className="first-run-words">
+				<h1>Open a project</h1>
+				<p className="muted">Choose a folder, or drop one here.</p>
+			</div>
+			<PickButton primary busy={busy} onOpen={onOpen} />
 			<OpenAlert alert={alert} />
 		</main>
+	);
+}
+
+/** A glass folder holding a conversation, a Build and a plan: a picture, back to front, drawn by app.css. */
+function Folder() {
+	const lines = (n: number) => Array.from({ length: n }, (_, i) => <span key={i} className="folder-line" />);
+	return (
+		<div className="folder" aria-hidden="true">
+			<div className="folder-back" />
+			<div className="folder-tab" />
+			<div className="folder-card folder-conversation">{lines(5)}</div>
+			<div className="folder-card folder-build">{lines(5)}</div>
+			<div className="folder-card folder-plan">{lines(6)}</div>
+			<div className="folder-front" />
+		</div>
 	);
 }
 

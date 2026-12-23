@@ -5,7 +5,7 @@ import type { RecentProject } from "../main/store.ts";
 import { ago } from "./labels.ts";
 import { render } from "./render.ts";
 
-const { OpenProject, PICKING } = await import("./OpenProject.tsx");
+const { droppedFolder, OpenProject, PICKING } = await import("./OpenProject.tsx");
 
 const OLD = "2020-12-18T12:00:00.000Z";
 const project = (name: string, extra: Partial<RecentProject> = {}): RecentProject => ({
@@ -16,7 +16,7 @@ const nothing = () => {};
 type Props = Parameters<typeof OpenProject>[0];
 const draw = (projects: RecentProject[], extra: Partial<Props> & { selected?: string } = {}) => {
 	const { selected, ...props } = extra;
-	return render(OpenProject, { recents: { projects, ...(selected !== undefined ? { selected } : {}) }, onOpen: nothing, onOpenRecent: nothing, onLocate: nothing, ...props });
+	return render(OpenProject, { recents: { projects, ...(selected !== undefined ? { selected } : {}) }, onOpen: nothing, onOpenRecent: nothing, onLocate: nothing, onDrop: nothing, ...props });
 };
 /** The visible words, tags left out. */
 const text = (html: string) => html.replace(/<[^>]*>/g, "|").replace(/\|+/g, "|");
@@ -102,11 +102,35 @@ test("the open screen: names, paths and titles are plain text, whole in their ti
 	assert.doesNotMatch(readFileSync(new URL("./OpenProject.tsx", import.meta.url), "utf8"), /Claude|Codex|dangerouslySet/);
 });
 
-test("with no saved projects: the title and the one primary button", () => {
+test("First run: the folder picture, the title, one line and the primary button; no card and nothing focused", () => {
 	const html = draw([]);
-	assert.match(html, /<h1>Open a project<\/h1>/);
+	assert.match(html, /^<main class="first-run"><div class="folder" aria-hidden="true">/);
+	assert.ok(!html.includes("open-project") && !/autofocus|tabindex|data-lifted|<img|<svg|style=/i.test(html));
+	assert.equal(text(html).replace(/^\|/, ""), "Open a project|Choose a folder, or drop one here.|Open Project… |⌘O|", "the picture has no words");
+	assert.equal(html.split("<h1>").length, 2);
 	assert.equal(buttons(html).length, 1);
-	assert.match(html, /class="button button-primary" aria-disabled="false" aria-keyshortcuts="Meta\+O">Open Project…/);
-	assert.match(draw([], { busy: PICKING }), /aria-disabled="true" aria-busy="true"[^>]*>Opening…<\/button>/);
-	assert.match(draw([], { alert: { text: "no" } }), /role="alert"/);
+	assert.match(html, /<button type="button" class="button button-primary" aria-disabled="false" aria-keyshortcuts="Meta\+O">/);
+	// Back to front: the back panel, its tab, the conversation, the Build, the plan, the clear front pane.
+	assert.deepEqual([...html.matchAll(/<div class="(?:folder-card )?folder-(\w+)">/g)].map((m) => m[1]), ["back", "tab", "conversation", "build", "plan", "front"]);
+});
+
+test("First run: opening lifts the cards and says so on the button; an alert sits under it", () => {
+	const busy = draw([], { busy: PICKING });
+	assert.match(busy, /<main class="first-run" data-lifted="true">/);
+	assert.match(busy, /aria-disabled="true" aria-busy="true"[^>]*>Opening…<\/button><\/main>$/);
+	assert.match(draw([], { alert: { title: "Lokkit can't open “scratch”", text: "It isn't a folder." } }), /<\/button><div class="review-refused open-alert" role="alert"><p class="review-refused-title">/);
+});
+
+test("First run: one dropped item opens, whatever it is; two or none say why not", () => {
+	const item = (name: string, directory = true) => ({ file: new File([], name), directory });
+	const one = item("app");
+	assert.deepEqual(droppedFolder([one]), { file: one.file });
+	const file = item("notes.txt", false);
+	assert.deepEqual(droppedFolder([file]), { file: file.file }, "main refuses a file, with its reason");
+	assert.deepEqual(droppedFolder([one, file]), { error: "Drop one folder at a time." });
+	assert.deepEqual(droppedFolder([]), { error: "Drop a folder from Finder." });
+	// D5: only First run takes a drop.
+	const source = readFileSync(new URL("./OpenProject.tsx", import.meta.url), "utf8");
+	assert.equal(source.split("{...dropZone(").length, 2);
+	assert.ok(source.indexOf("{...dropZone(") < source.indexOf("function Recents("));
 });

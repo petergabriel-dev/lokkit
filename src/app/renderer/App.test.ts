@@ -838,8 +838,28 @@ test("open screen: Recents' rules: its sizes, the alert's block, and a readable 
 	// Its glass turns solid with the rest: the card, its rows (the ThreadList's) and its buttons.
 	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
 	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
-	assert.match(reduced, /\.open-project,\s*\.thread-rename \{\s*background: var\(--surface-solid\);/);
+	assert.match(reduced, /\.open-project,[^}]*\.thread-rename \{\s*background: var\(--surface-solid\);/);
 	assert.match(reduced, /\.thread-item\[data-selected\],\s*\.thread-item:hover,[^}]*background: var\(--surface-solid-raised\);/);
+});
+
+test("open screen: First run's rules: no card, transform only, still under Reduce Motion, solid under Reduce transparency", () => {
+	assert.doesNotMatch(rule(".first-run"), /background|border:|shadow/);
+	assert.match(rule(".first-run"), /height: 100%;[\s\S]*overflow-y: auto;/, "the whole window takes the drop");
+	assert.match(rule(".first-run-words h1"), /font: var\(--type-display\);\s*letter-spacing: var\(--tracking-display\);/);
+	assert.match(rule(".first-run > .button"), /min-height: var\(--size-button-large\);/);
+	assert.match(rule(".first-run > .open-alert"), /max-width: var\(--size-alert\);/);
+	assert.match(rule(".folder .folder-card"), /transform: var\(--rest\);\s*transition: transform var\(--duration-modal\) var\(--ease-out\);/);
+	const lifted = ".first-run:has(> .button:hover) .folder-card,\n.first-run:has(> .button:focus-visible) .folder-card,\n.first-run[data-lifted] .folder-card";
+	assert.equal(rule(lifted).trim(), "transform: var(--lift);");
+	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
+	const still = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+	assert.match(still, /\.folder \.folder-card \{\s*transition: none;/);
+	assert.ok(still.replace(/\n\t+/g, "\n").includes(`${lifted} {\ntransform: var(--rest);`), "nothing moves");
+	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"), css.indexOf("@media (prefers-reduced-motion: reduce)"));
+	assert.match(reduced, /\.folder \.folder-front,[^}]*\{\s*background: var\(--surface-solid\);/);
+	// A drop goes through the same one-at-a-time opening, as the File itself.
+	const drop = app.slice(app.indexOf("function dropProject("), app.indexOf("/**\n\t * The model and effort from the session's next turn"));
+	assert.ok(drop.includes("if (current.current.opening !== undefined) return;") && drop.includes("window.lokkit.openDropped(dropped.file)"));
 });
 
 test("open screen: a refusal keeps its title, the list is read again, and a clicked conversation opens once", () => {
