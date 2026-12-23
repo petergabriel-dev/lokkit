@@ -33,8 +33,8 @@ test("the plan-change buttons, docs setup and MCP servers reach their actions", 
 test("M7: each panel is a Transcript over a Composer, fed by its session's own events, and keeps them while hidden", () => {
 	assert.ok(!/terminalSize|onData|screenReader|fitAddon/.test(panel + app), "no terminal left in the panel or the app");
 	assert.ok(panel.includes("<Transcript rows={rows}") && panel.includes("<Composer agent={label}"));
-	// Activating a panel focuses its Composer; inactive panels are hidden, not unmounted.
-	assert.ok(panel.includes("if (active) composer.current?.focus();"));
+	// Activating a panel focuses its Composer, unless its session has ended (L46); inactive panels are hidden, not unmounted.
+	assert.ok(panel.includes('if (active && session.status !== "exited") composer.current?.focus();'));
 	assert.ok(panel.includes("hidden={!active}"));
 	// One subscription for the page; events for a dropped session are discarded, the rest kept by id.
 	assert.ok(app.includes("window.lokkit.onEvent((id, event) => events.current(id, event))"));

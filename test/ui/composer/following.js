@@ -90,6 +90,16 @@ async page => {
   await page.evaluate((h) => window.lk.emit(h, { type: "settled", id: "w1", how: "answered", answers: { "Which?": "A" } }), HEADER); await wait();
   check("answered: the line goes", await waits.count(), 0);
 
+  // L41: a card answered here keeps the user's own marks, even where its saved text reads as another option.
+  await page.evaluate((h) => window.lk.emit(h, { type: "question", id: "m1", questions: [{ question: "Which ones?", header: "Pick", multiSelect: true, options: [{ label: "A", description: "" }, { label: "B", description: "" }] }] }), HEADER); await wait();
+  const many = cards.last();
+  await many.getByRole("checkbox", { name: "A" }).check();
+  await many.getByRole("checkbox", { name: "Other" }).check();
+  await many.getByRole("textbox").fill("B, but later");
+  await many.getByRole("button", { name: "Submit" }).click(); await wait();
+  await page.evaluate((h) => window.lk.emit(h, { type: "settled", id: "m1", how: "answered", answers: { "Which ones?": "A, B, but later" } }), HEADER); await wait();
+  check("answered here: the user's own marks", [await many.locator("input:checked").evaluateAll((all) => all.map((i) => i.closest("label").querySelector(".chat-question-label").textContent)), await many.getByRole("textbox").inputValue(), await many.locator(".chat-question-answer").textContent()], [["A", "Other"], "B, but later", "Answered: A, B, but later"]);
+
   // "needs you ↓" while scrolled up: the view stays; choosing it shows the row.
   await start();
   await page.evaluate(() => window.lk.opened("123e4567-e89b-42d3-a456-426614174002")); await wait();

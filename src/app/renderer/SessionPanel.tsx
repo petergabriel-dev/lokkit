@@ -416,8 +416,9 @@ export function SessionPanel({
 	useEffect(() => setNoticeShown(Boolean(session.notice)), [session.notice, session.noticeAt]);
 
 	// Activating a panel puts the cursor in its Composer (spec). F6 and ⇧F6 are menu accelerators, so they still leave it.
+	// L46: an ended one takes no words, so it only keeps a focus it already had.
 	useEffect(() => {
-		if (active) composer.current?.focus();
+		if (active && session.status !== "exited") composer.current?.focus();
 	}, [active]);
 
 	// L34: how many of the user's messages the server accepted here; a refused one leaves the reading position alone.

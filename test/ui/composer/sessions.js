@@ -115,6 +115,12 @@ async page => {
   await modal.getByRole("button", { name: "End planner" }).press("Enter");
   await wait();
   check("ended on Notes", [await focus(), await said()], ["Resume", ["Planner ended."]]);
+  // L46: the ended planner's field takes no focus by itself: the arrow keys stay on the tabs, through Chat and back.
+  await modal.getByRole("tab", { name: "Notes" }).focus();
+  const tabs = [];
+  for (const key of ["ArrowLeft", "ArrowLeft", "ArrowRight", "ArrowRight"]) { await page.keyboard.press(key); await wait(); tabs.push(await focus()); }
+  check("the arrow keys keep the focus on the tabs", [tabs[1], tabs[3]], ["Chat", "Notes"]);
+  await modal.locator(".worker-actions").getByRole("button", { name: "Resume" }).focus();
   await page.keyboard.press("Enter");
   await wait(250);
   check("resumed on Notes", [await focus(), await header()], ["Notes", ["End planner", "Close"]]);

@@ -1549,7 +1549,7 @@ export function questionAnswers(questions: readonly ChatQuestion[], picks: reado
 /**
  * L41: the pick a saved answer came from (questionAnswers, read back), so a card drawn again marks what was chosen; what
  * is no option's label was typed in Other. ponytail: the longest label wins, so where labels overlap ("A", "B" and
- * "A, B") a mark can be wrong; saving the labels apart would settle it. The "Answered:" line is always right.
+ * "A, B"), or Other's text starts with a label and a comma, a mark can be wrong; saving the labels apart would settle it. The "Answered:" line is always right.
  */
 export function answeredPick(question: ChatQuestion, answer: string | undefined): Pick {
 	if (!answer) return NO_PICK;
@@ -1606,7 +1606,9 @@ export function QuestionCard({ id, questions, answers, withdrawn = false, ended,
 			{questions.map((q, i) => {
 				const group = `${name}-${i}`;
 				// Ended some other way: what was half picked isn't what happened.
-				const pick = answered ? answeredPick(q, answers[q.question]) : ended ? NO_PICK : picks[i]!;
+				// L41: answered here, the picks are exact; anywhere else they are read back from the saved answer.
+				const mine = ready !== null && ready[q.question] === answers?.[q.question];
+				const pick = answered && !mine ? answeredPick(q, answers[q.question]) : ended && !answered ? NO_PICK : picks[i]!;
 				const type = q.multiSelect ? "checkbox" : "radio";
 				return (
 					<fieldset key={i} className="chat-question-set" disabled={closed || sending}>
