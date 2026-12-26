@@ -68,6 +68,7 @@ export const EXPECTED_VERSIONS: Readonly<Record<Cli, string>> = { claude: "2.1.3
 export const CLAUDE_TOOL_PLUGINS: readonly string[] = ["cc-plugin-easel@builtin"];
 
 export const CODEX_DISABLED_FEATURES: readonly string[] = ["hooks", "plugins", "apps", "memories", "multi_agent"];
+const CODEX_DISABLED_FLAGS: readonly string[] = CODEX_DISABLED_FEATURES.flatMap((feature) => ["--disable", feature]);
 /** How an agent starts Lokkit's MCP relay: passed in its options, never as a file. */
 export interface McpLaunch {
 	command: string;
@@ -1468,9 +1469,8 @@ export function codexLaunch(input: AgentInput): { command: string; args: string[
 		cwd, approvalPolicy: "never", sandbox: "danger-full-access", ...(model !== undefined ? { model } : {}),
 		config: { mcp_servers: servers, ...(effort !== undefined && form === "start" ? { model_reasoning_effort: effort } : {}) },
 	};
-	const flags = CODEX_DISABLED_FEATURES.flatMap((feature) => ["--disable", feature]);
 	return {
-		...wrapCommand(sandboxProfile([dataDir]), bin, ["app-server", ...flags]),
+		...wrapCommand(sandboxProfile([dataDir]), bin, ["app-server", ...CODEX_DISABLED_FLAGS]),
 		cwd,
 		env,
 		// A resumed thread keeps its first developer instructions (P10b), so only a new one carries the prompt.
@@ -1479,6 +1479,84 @@ export function codexLaunch(input: AgentInput): { command: string; args: string[
 }
 
 // Chat events: what a driver reports, capped and cleaned here before anything crosses IPC (invariant 10).
+
+// --- How much of each agent's plan limits is left (UsagePanel): read in a short process with no conversation ---
+
+/** One limit an agent reports. */
+export interface UsageLimit {
+	window: "5h" | "weekly" | "other";
+	/** "5 hours", "Weekly", "Weekly · Opus": Lokkit's words, and the provider's name for what it covers. */
+	label: string;
+	/** It covers one model or feature only. */
+	scoped?: true;
+	/** The whole percentage left, 0 to 100. Both providers report the share used. */
+	left: number;
+	/** When it resets, as an ISO time. */
+	resetsAt?: string;
+}
+/** An agent's limits, read at `at`, or why they couldn't be. Nothing else of an account's leaves the drivers (invariant 6). */
+export type UsageResult = { ok: true; limits: UsageLimit[]; at: string } | { ok: false; error: string };
+
+export const USAGE_LIMITS = { limits: 12, name: 40, timeoutMs: 10_000 } as const;
+
+/** What a usage read runs with: `cwd` is Lokkit's run folder, so no project's settings are read. */
+export interface UsageInput {
+	bin: string;
+	cwd: string;
+	dataDir: string;
+	env: Readonly<Record<string, string | undefined>>;
+}
+
+/** Claude Code's options for a usage read: the user's settings, for their sign-in, and no tool, MCP server, plugin of Lokkit's or saved session. */
+export function claudeUsageOptions({ bin, cwd, dataDir, env }: UsageInput): { options: Record<string, unknown>; profile: string } {
+	return {
+		profile: sandboxProfile([dataDir]),
+		options: {
+			pathToClaudeCodeExecutable: bin,
+			cwd,
+			env: childEnv(env),
+			settingSources: ["user"],
+			settings: CLAUDE_SETTINGS,
+			settingsDelivery: "initialize",
+			strictMcpConfig: true,
+			mcpServers: {},
+			mcpServersDelivery: "initialize",
+			tools: [],
+			persistSession: false,
+		},
+	};
+}
+
+/** How a usage read starts `codex app-server`. It opens no thread, so none of the user's MCP servers start. */
+export function codexUsageLaunch({ bin, cwd, dataDir, env }: UsageInput): { command: string; args: string[]; cwd: string; env: Record<string, string> } {
+	return { ...wrapCommand(sandboxProfile([dataDir]), bin, ["app-server", ...CODEX_DISABLED_FLAGS]), cwd, env: childEnv(env) };
+}
+
+/**
+ * One limit as the window gets it, or null when the provider didn't say how much is used. `name` is the
+ * provider's own text (invariant 10): one line of at most 40 characters; one with none left is no limit.
+ */
+export function usageLimit(window: UsageLimit["window"], length: string, used: unknown, resetsAt: unknown, name?: string): UsageLimit | null {
+	if (typeof used !== "number" || !Number.isFinite(used)) return null;
+	const scope = name === undefined ? undefined : Array.from(name.slice(0, 1024).replace(/[\p{C}\s]+/gu, " ").trim()).slice(0, USAGE_LIMITS.name).join("").trim();
+	if (scope === "") return null;
+	// Codex gives seconds since 1970, Claude Code an ISO time.
+	const resets = new Date(typeof resetsAt === "number" ? resetsAt * 1000 : typeof resetsAt === "string" ? resetsAt : Number.NaN);
+	return {
+		window,
+		label: scope === undefined ? length : `${length} · ${scope}`,
+		...(scope === undefined ? {} : { scoped: true as const }),
+		// 0 only when the limit is reached: a sliver left never rounds down to it.
+		left: used >= 100 ? 0 : Math.min(100, Math.max(1, Math.round(100 - used))),
+		...(Number.isNaN(resets.getTime()) ? {} : { resetsAt: resets.toISOString() }),
+	};
+}
+
+/** The limits to show: each label once, at most 12. */
+export function usageLimits(found: readonly (UsageLimit | null)[]): UsageLimit[] {
+	const labels = new Set<string>();
+	return found.filter((limit): limit is UsageLimit => limit !== null && !labels.has(limit.label) && Boolean(labels.add(limit.label))).slice(0, USAGE_LIMITS.limits);
+}
 
 export type AgentStatus = "starting" | "idle" | "working" | "waiting" | "ended" | "error";
 export const AGENT_STATUSES: readonly AgentStatus[] = ["starting", "idle", "working", "waiting", "ended", "error"];

@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,7 +7,7 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { getSessionMessages, query } from "@anthropic-ai/claude-agent-sdk";
-import { startClaude, summarize } from "./claude.ts";
+import { claudeLimits, readClaudeUsage, startClaude, summarize } from "./claude.ts";
 import { SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from "./policy.ts";
 
 // The Claude driver against a fake `query`: no test starts `claude`.
@@ -664,4 +665,101 @@ test("L19: each question's end is reported once by its id: answered with the ans
 	await session.close();
 	assert.deepEqual(ends().at(-1), { type: "settled", id: ids()[3], how: "withdrawn" }, "the session ended");
 	assert.equal(ends().length, 4);
+});
+
+// --- Usage: a short process of its own, against a fake SDK that starts a real, harmless process ---
+
+const PERSONAL = { session: { total_cost_usd: 4.2 }, subscription_type: "max", account: { email: "someone@example.com" } };
+const RATES = {
+	five_hour: { utilization: 28, utilization_precise: 28.4, resets_at: "2026-12-26T18:30:00Z" },
+	seven_day: { utilization: 6, resets_at: "2026-12-30T15:00:00Z" },
+	seven_day_oauth_apps: { utilization: 50, resets_at: null },
+	seven_day_opus: null,
+	seven_day_sonnet: { utilization: 81, resets_at: null },
+	model_scoped: [{ display_name: "Fable", utilization: 100, resets_at: "2026-12-30T15:00:00Z" }, { display_name: "Sonnet", utilization: 12, resets_at: null }, { display_name: "New", utilization: null, resets_at: null }, null],
+	extra_usage: { is_enabled: true, monthly_limit: 50, used_credits: 12, utilization: 24, currency: "USD" },
+};
+const USAGE_INPUT = { bin: "/usr/local/bin/claude", cwd: "/", dataDir: DATA, env: { PATH: "/usr/bin" } };
+
+/** `answer` is what the usage call gives, "hang" for never, or "missing" for an SDK without it. `program` is a shell script in the agent's place. */
+function usageRun(answer: unknown, { program = "exec /bin/sleep 60", ...deps }: { program?: string; timeoutMs?: number; signal?: AbortSignal } = {}) {
+	const seen = { prompts: 0, options: {} as Options, closed: 0, asked: [] as unknown[], spawned: [] as string[], child: undefined as ChildProcess | undefined };
+	const fakeQuery = ({ prompt, options }: { prompt: AsyncIterable<unknown>; options: Options }) => {
+		seen.options = options;
+		void (async () => {
+			for await (const _ of prompt) seen.prompts++;
+		})();
+		options.spawnClaudeCodeProcess({ command: options.pathToClaudeCodeExecutable, args: ["--print"], cwd: "/", env: options.env });
+		return {
+			close: () => void seen.closed++,
+			...(answer === "missing" ? {} : {
+				usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async (opts: unknown) => {
+					seen.asked.push(opts);
+					if (answer instanceof Error) throw answer;
+					return answer === "hang" ? new Promise(() => {}) : answer;
+				},
+			}),
+		};
+	};
+	const result = readClaudeUsage(USAGE_INPUT, {
+		...deps,
+		query: fakeQuery as unknown as typeof query,
+		spawn: ((command: string, args: string[], options: object) => {
+			seen.spawned = [command, ...args];
+			return (seen.child = spawn("/bin/sh", ["-c", program], options));
+		}) as never,
+	});
+	// macOS answers EPERM for a group whose last process has died and isn't collected yet.
+	const gone = () => assert.throws(() => process.kill(-seen.child!.pid!, 0), /ESRCH|EPERM/, "the read's process group has ended");
+	return { seen, result, gone };
+}
+
+test("usage: Claude Code's limits come back as what is left, and nothing of the account; no message is sent and the process ends", async () => {
+	const { seen, result, gone } = usageRun({ ...PERSONAL, rate_limits_available: true, rate_limits: RATES });
+	const answer = await result;
+	gone();
+	assert.ok(answer.ok);
+	assert.ok(!Number.isNaN(Date.parse(answer.at)));
+	assert.deepEqual(answer.limits, [
+		{ window: "5h", label: "5 hours", left: 72, resetsAt: "2026-12-26T18:30:00.000Z" },
+		{ window: "weekly", label: "Weekly", left: 94, resetsAt: "2026-12-30T15:00:00.000Z" },
+		{ window: "weekly", label: "Weekly · Sonnet", scoped: true, left: 19 },
+		{ window: "weekly", label: "Weekly · Fable", scoped: true, left: 0, resetsAt: "2026-12-30T15:00:00.000Z" },
+	]);
+	assert.deepEqual(Object.keys(answer).sort(), ["at", "limits", "ok"]);
+	assert.doesNotMatch(JSON.stringify(answer), /max|example|cost|credit|USD|extra/i, "invariant 6");
+	assert.deepEqual(seen.spawned, [SANDBOX_EXEC, "-p", sandboxProfile([DATA]), "/usr/local/bin/claude", "--print"], "invariant 2");
+	assert.deepEqual(seen.asked, [{ skipBehaviors: true }]);
+	assert.equal(seen.prompts, 0);
+	assert.equal(seen.closed, 1);
+	assert.deepEqual([seen.options.tools, seen.options.mcpServers, seen.options.persistSession, seen.options.plugins], [[], {}, false, undefined]);
+});
+
+test("usage: an account with no plan limits has none; an answer that isn't one is no answer", () => {
+	assert.deepEqual(claudeLimits({ ...PERSONAL, rate_limits_available: false, rate_limits: null }), []);
+	assert.deepEqual(claudeLimits({ rate_limits_available: true, rate_limits: { five_hour: null, seven_day: { utilization: null, resets_at: null }, model_scoped: "x" } }), []);
+	for (const bad of [null, undefined, "text", 7, [], {}, { rate_limits_available: "yes", rate_limits: RATES }, { rate_limits_available: true, rate_limits: null }]) assert.equal(claudeLimits(bad), null);
+});
+
+test("usage: a missing SDK method, a malformed answer, an error, an early exit, the time limit and an abort each fail in Lokkit's words, and end the process", async () => {
+	const failed = { ok: false, error: "Lokkit couldn't read Claude Code's limits." };
+	const abort = new AbortController();
+	const runs = {
+		missing: usageRun("missing"),
+		malformed: usageRun({ rate_limits: 3 }),
+		error: usageRun(new Error("someone@example.com is over the limit")),
+		exits: usageRun("hang", { program: "exit 3" }),
+		// It leaves a process of its own behind, in its group.
+		timeout: usageRun("hang", { program: "/bin/sleep 60 & exec /bin/sleep 60", timeoutMs: 100 }),
+		abort: usageRun("hang", { signal: abort.signal }),
+	};
+	abort.abort();
+	for (const [name, { result, gone, seen }] of Object.entries(runs)) {
+		assert.deepEqual(await result, failed, name);
+		gone();
+		assert.equal(seen.closed, 1, name);
+	}
+	const before = usageRun("hang", { signal: abort.signal });
+	assert.deepEqual(await before.result, failed);
+	assert.equal(before.seen.child, undefined, "an abort that came first starts nothing");
 });

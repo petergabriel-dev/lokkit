@@ -2,12 +2,15 @@
 // the data-folder rule (invariant 2, ADR-0022) with full access and approval never. Items become
 // chat events through policy.ts's chatEvent (invariant 10). Lokkit answers no request for
 // credentials: an auth-token refresh, like any request it doesn't know, gets an error (invariant 6).
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { sentText, userEvent } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import { checkArgs, codexCommands, COMMAND_REFUSALS, COMMAND_TIMEOUT_MS, commandSpec, type RunningCommand } from "./commands.ts";
-import { CHAT_LIMITS, chatEvent, codexLaunch, type AgentInput, type ChatEvent, type ModelOption, type QuestionEnd } from "./policy.ts";
+import {
+	CHAT_LIMITS, chatEvent, codexLaunch, codexUsageLaunch, usageLimit, usageLimits, USAGE_LIMITS,
+	type AgentInput, type ChatEvent, type ModelOption, type QuestionEnd, type UsageInput, type UsageLimit, type UsageResult,
+} from "./policy.ts";
 
 export interface CodexDeps {
 	/** Every event, already checked by chatEvent. */
@@ -291,11 +294,8 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		}
 	};
 
-	// stdout: one JSON message per line; a line that isn't JSON or is over MAX_LINE_BYTES is dropped.
-	let buffer: Buffer[] = [];
-	let size = 0;
-	let dropping = false;
-	const onLine = (line: string) => {
+	// One JSON message per line; a line that isn't JSON is dropped.
+	readLines(child.stdout, (line) => {
 		let message: Json;
 		try {
 			message = obj(JSON.parse(line));
@@ -314,26 +314,6 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 			}
 		} catch {
 			// A malformed message is dropped, never allowed to end the session (invariant 10).
-		}
-	};
-	child.stdout.on("data", (chunk: Buffer) => {
-		let start = 0;
-		for (let i = chunk.indexOf(10); i !== -1; i = chunk.indexOf(10, start)) {
-			const part = chunk.subarray(start, i);
-			if (!dropping && size + part.length <= MAX_LINE_BYTES) onLine(Buffer.concat([...buffer, part]).toString("utf8"));
-			buffer = [];
-			size = 0;
-			dropping = false;
-			start = i + 1;
-		}
-		const rest = chunk.subarray(start);
-		if (dropping || size + rest.length > MAX_LINE_BYTES) {
-			dropping = true;
-			buffer = [];
-			size = 0;
-		} else if (rest.length) {
-			buffer.push(rest);
-			size += rest.length;
 		}
 	});
 
@@ -549,6 +529,155 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 		},
 		exited,
 	};
+}
+
+/** Calls `onLine` with each line of the app-server's stdout; one over MAX_LINE_BYTES is dropped. */
+function readLines(stdout: ChildProcessWithoutNullStreams["stdout"], onLine: (line: string) => void): void {
+	let buffer: Buffer[] = [];
+	let size = 0;
+	let dropping = false;
+	stdout.on("data", (chunk: Buffer) => {
+		let start = 0;
+		for (let i = chunk.indexOf(10); i !== -1; i = chunk.indexOf(10, start)) {
+			const part = chunk.subarray(start, i);
+			if (!dropping && size + part.length <= MAX_LINE_BYTES) onLine(Buffer.concat([...buffer, part]).toString("utf8"));
+			buffer = [];
+			size = 0;
+			dropping = false;
+			start = i + 1;
+		}
+		const rest = chunk.subarray(start);
+		if (dropping || size + rest.length > MAX_LINE_BYTES) {
+			dropping = true;
+			buffer = [];
+			size = 0;
+		} else if (rest.length) {
+			buffer.push(rest);
+			size += rest.length;
+		}
+	});
+}
+
+/** What both agents' usage reads take: tests inject the time limit. */
+export interface UsageDeps {
+	/** Lokkit is quitting: the read ends now. */
+	signal?: AbortSignal;
+	timeoutMs?: number;
+}
+
+/**
+ * Runs one usage read: its limits, or a failure when it throws, takes over 10 s or is aborted. It never
+ * rejects, and the read's process group has ended when it answers. The error is Lokkit's own words: a
+ * provider's can name the account (invariant 6). `end` lets go of the read and gives its process, if one started.
+ */
+export async function readUsage(name: string, read: () => Promise<UsageLimit[]>, end: () => ChildProcess | undefined, { signal, timeoutMs = USAGE_LIMITS.timeoutMs }: UsageDeps): Promise<UsageResult> {
+	let timer: NodeJS.Timeout | undefined;
+	let stop: (() => void) | undefined;
+	let result: UsageResult;
+	try {
+		signal?.throwIfAborted();
+		const cut = new Promise<never>((_, reject) => {
+			stop = () => reject(new Error("stopped"));
+			timer = setTimeout(stop, timeoutMs);
+			signal?.addEventListener("abort", stop, { once: true });
+		});
+		result = { ok: true, limits: await Promise.race([read(), cut]), at: new Date().toISOString() };
+	} catch {
+		result = { ok: false, error: `Lokkit couldn't read ${name}'s limits.` };
+	}
+	clearTimeout(timer);
+	if (stop) signal?.removeEventListener("abort", stop);
+	await endGroup(end());
+	return result;
+}
+
+/** Ends a process and its group: SIGTERM, then SIGKILL after 3 s, and for whatever it left. Resolves once they have ended. */
+async function endGroup(child: ChildProcess | undefined): Promise<void> {
+	const group = child?.pid;
+	// Never 0 or 1: Lokkit's own group, and every process the user owns.
+	if (!child || group === undefined || group <= 1) return;
+	/** False once nothing in the group runs. */
+	const signal = (name: NodeJS.Signals): boolean => {
+		try {
+			return process.kill(-group, name);
+		} catch {
+			return false;
+		}
+	};
+	if (child.exitCode === null && child.signalCode === null) {
+		await new Promise<void>((resolve) => {
+			const timer = setTimeout(() => signal("SIGKILL"), CLOSE_GRACE_MS);
+			child.once("exit", () => {
+				clearTimeout(timer);
+				resolve();
+			});
+			signal("SIGTERM");
+		});
+	}
+	// What it left dies a moment after the signal; at most a second, so a read always answers.
+	for (let i = 0; i < 100 && signal("SIGKILL"); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+/** Codex's plan limits, from an app-server that opens no thread and ends with the answer. */
+export function readCodexUsage(input: UsageInput, deps: UsageDeps & Pick<CodexDeps, "spawn" | "version"> = {}): Promise<UsageResult> {
+	let child: ChildProcessWithoutNullStreams | undefined;
+	const read = () => new Promise<UsageLimit[]>((resolve, reject) => {
+		const { command, args, cwd, env } = codexUsageLaunch(input);
+		const server = (deps.spawn ?? spawn)(command, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true }) as ChildProcessWithoutNullStreams;
+		child = server;
+		server.on("error", reject);
+		server.on("exit", () => reject(new Error("Codex stopped")));
+		server.stdin.on("error", reject);
+		// stderr can carry account details; it's drained, never read.
+		server.stderr.resume();
+		const write = (message: Json) => server.stdin.write(`${JSON.stringify(message)}\n`);
+		readLines(server.stdout, (line) => {
+			let message: Json;
+			try {
+				message = obj(JSON.parse(line));
+			} catch {
+				return;
+			}
+			if (typeof message.method === "string") {
+				if (message.id !== undefined) write({ id: message.id, error: { code: -32601, message: `Lokkit doesn't handle ${message.method}` } });
+			} else if (message.id === 1) {
+				if (message.error !== undefined) return reject(new Error("Codex refused initialize"));
+				write({ method: "initialized" });
+				write({ id: 2, method: "account/rateLimits/read", params: { excludeResetCreditDetails: true } });
+			} else if (message.id === 2) {
+				// On an API key Codex refuses with this message (0.179.0): there is no plan, so no limits.
+				if (str(obj(message.error).message).startsWith("chatgpt authentication required")) return resolve([]);
+				const limits = message.error === undefined ? codexLimits(message.result) : null;
+				if (limits) resolve(limits);
+				else reject(new Error("Codex gave no limits"));
+			}
+		});
+		// Codex answers nothing before initialize.
+		write({ id: 1, method: "initialize", params: { clientInfo: { name: "lokkit", version: deps.version ?? "0.0.0" } } });
+	});
+	return readUsage("Codex", read, () => child, deps);
+}
+
+/** Codex's answer as limits: the `codex` bucket's first, then the others' under their names. Null when it isn't one. */
+export function codexLimits(answer: unknown): UsageLimit[] | null {
+	const { rateLimits, rateLimitsByLimitId } = obj(answer);
+	if (typeof rateLimits !== "object" || rateLimits === null) return null;
+	const buckets = Object.entries(obj(rateLimitsByLimitId));
+	const main = buckets.find(([id]) => id === "codex")?.[1] ?? rateLimits;
+	const windows = (bucket: Json, name?: string) => [bucket.primary, bucket.secondary].map(obj).map((w) => {
+		// Named by its length: which of the two is the 5-hour one isn't fixed.
+		const [window, length] = windowName(w.windowDurationMins);
+		return usageLimit(window, length, w.usedPercent, w.resetsAt, name);
+	});
+	return usageLimits([...windows(obj(main)), ...buckets.filter(([id]) => id !== "codex").flatMap(([id, bucket]) => windows(obj(bucket), str(obj(bucket).limitName) || id))]);
+}
+
+function windowName(minutes: unknown): [UsageLimit["window"], string] {
+	if (minutes === 300) return ["5h", "5 hours"];
+	if (minutes === 10_080) return ["weekly", "Weekly"];
+	if (typeof minutes !== "number" || !(minutes > 0)) return ["other", "Limit"];
+	const [size, unit] = minutes % 1440 === 0 ? [1440, "day"] : minutes % 60 === 0 ? [60, "hour"] : [1, "minute"];
+	return ["other", `${minutes / size} ${unit}${minutes === size ? "" : "s"}`];
 }
 
 /**

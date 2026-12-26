@@ -8,7 +8,11 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { sentText, userEvent, type SendExtras } from "./attachments.ts";
 import { checkArgs, claudeCommands, claudeCommandText, COMMAND_REFUSALS, COMMAND_TIMEOUT_MS, commandSpec, slashLeading, type CommandResult, type RunningCommand } from "./commands.ts";
-import { chatEvent, claudeOptions, wrapCommand, type AgentInput, type ChatEvent, type ModelOption, type QuestionEnd } from "./policy.ts";
+import { readUsage, type UsageDeps } from "./codex.ts";
+import {
+	chatEvent, claudeOptions, claudeUsageOptions, usageLimit, usageLimits, wrapCommand,
+	type AgentInput, type ChatEvent, type ModelOption, type QuestionEnd, type UsageInput, type UsageLimit, type UsageResult,
+} from "./policy.ts";
 
 /** What Lokkit holds of a running agent, Claude's or Codex's. */
 export interface DriverSession {
@@ -323,6 +327,56 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 		},
 		exited,
 	};
+}
+
+/** Claude Code's plan limits, from a process that gets no message and ends with the answer. */
+export function readClaudeUsage(input: UsageInput, deps: UsageDeps & Pick<ClaudeDeps, "query" | "spawn"> = {}): Promise<UsageResult> {
+	let child: ChildProcess | undefined;
+	let q: ReturnType<typeof query> | undefined;
+	const read = async () => {
+		const { options, profile } = claudeUsageOptions(input);
+		const failed = Promise.withResolvers<never>();
+		// The process also exits once the read is over, when nothing waits on this.
+		failed.promise.catch(() => {});
+		const spawnClaudeCodeProcess = (opts: SpawnOptions) => {
+			const wrapped = wrapCommand(profile, opts.command, opts.args);
+			// readUsage ends the whole group, so the SDK's own signal isn't passed on.
+			child = (deps.spawn ?? spawn)(wrapped.command, wrapped.args, { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+			child.once("error", failed.reject);
+			child.once("exit", () => failed.reject(new Error("Claude Code stopped")));
+			// stderr can carry account details; it's drained, never read.
+			child.stderr?.resume();
+			return child as ChildProcess & { stdin: NonNullable<ChildProcess["stdin"]>; stdout: NonNullable<ChildProcess["stdout"]> };
+		};
+		// The prompt never yields: no message is sent, so no model turn runs.
+		q = (deps.query ?? query)({ prompt: new Prompt(), options: { ...options, spawnClaudeCodeProcess, stderr: () => {} } as Options });
+		// The SDK marks this call experimental. If it goes or changes shape, the read fails and nothing else does.
+		const limits = claudeLimits(await Promise.race([q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), failed.promise]));
+		if (!limits) throw new Error("Claude Code gave no limits");
+		return limits;
+	};
+	const end = () => {
+		q?.close();
+		return child;
+	};
+	return readUsage("Claude Code", read, end, deps);
+}
+
+/** Claude Code's usage answer as limits; every key not named here is dropped. Null when it isn't one. */
+export function claudeLimits(answer: unknown): UsageLimit[] | null {
+	const { rate_limits_available: available, rate_limits: limits } = (answer ?? {}) as Block;
+	// An API key, Bedrock or Vertex: no plan limits apply.
+	if (available === false) return [];
+	if (available !== true || typeof limits !== "object" || limits === null) return null;
+	const { five_hour, seven_day, seven_day_opus, seven_day_sonnet, model_scoped } = limits as Block;
+	const row = (value: unknown, window: "5h" | "weekly", name?: string) => {
+		const { utilization, resets_at } = (value ?? {}) as Block;
+		return usageLimit(window, window === "5h" ? "5 hours" : "Weekly", utilization, resets_at, name);
+	};
+	return usageLimits([
+		row(five_hour, "5h"), row(seven_day, "weekly"), row(seven_day_opus, "weekly", "Opus"), row(seven_day_sonnet, "weekly", "Sonnet"),
+		...(Array.isArray(model_scoped) ? model_scoped.map((m) => row(m, "weekly", str((m as Block | null)?.display_name))) : []),
+	]);
 }
 
 /** The user's messages, as the SDK's streaming input. */

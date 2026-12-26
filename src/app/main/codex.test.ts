@@ -1,10 +1,10 @@
 import { strict as assert } from "node:assert";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { asyncCard, itemEvents, startCodex, type CodexDeps } from "./codex.ts";
+import { asyncCard, codexLimits, itemEvents, readCodexUsage, startCodex, type CodexDeps } from "./codex.ts";
 import { commandsBelow, endProcesses } from "./sessions.ts";
 import { CODEX_DISABLED_FEATURES, SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from "./policy.ts";
 
@@ -789,4 +789,101 @@ test("L19: Codex reports each question's end by its id; a message is the reply o
 	await session.close();
 	assert.deepEqual(ends().at(-1), [6, { how: "withdrawn" }], "the session ended");
 	assert.equal(ends().length, 7, "each once");
+});
+
+// --- Usage: a short app-server of its own, with no thread ---
+
+const FIVE = { usedPercent: 5, windowDurationMins: 300, resetsAt: 1_798_310_505 };
+const WEEK = { usedPercent: 81.6, windowDurationMins: 10_080, resetsAt: 1_798_855_937 };
+const bucket = (extra: object) => ({ limitId: "codex", limitName: null, primary: null, secondary: null, credits: { balance: "12.5" }, planType: "pro", ...extra });
+const RATE_ANSWER = {
+	accountId: "acct-123", rateLimitResetCredits: { availableCount: 2 }, rateLimits: bucket({ primary: FIVE, secondary: WEEK }),
+	rateLimitsByLimitId: { spark: bucket({ limitId: "spark", limitName: "GPT\nSpark", primary: WEEK }), codex: bucket({ primary: WEEK, secondary: FIVE }), extra: bucket({ limitId: "extra", secondary: FIVE }) },
+};
+
+// Says nothing before initialize, asks Lokkit something first, and writes down every line it's sent.
+const USAGE_SERVER = String.raw`
+const fs = require("node:fs");
+const [, , log, reply] = process.argv;
+const out = (m) => process.stdout.write(JSON.stringify(m) + "\n");
+process.stderr.write("someone@example.com\n");
+let ready = false;
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+	fs.appendFileSync(log, line + "\n");
+	const m = JSON.parse(line);
+	if (m.method === "initialize") return out({ id: m.id, result: { userAgent: "fake" } });
+	if (m.method === "initialized") { ready = true; process.stdout.write("not json\n"); out({ method: "remoteControl/status/changed", params: {} }); return out({ id: 2, method: "account/chatgptAuthTokens/refresh", params: {} }); }
+	if (m.method !== "account/rateLimits/read" || !ready || reply === "hang") return;
+	if (reply === "exit") process.exit(3);
+	out({ id: m.id, ...JSON.parse(reply) });
+});
+`;
+let usageRuns = 0;
+function usageRun(reply: unknown, deps: { timeoutMs?: number; signal?: AbortSignal } = {}) {
+	const file = join(dir, "usage-server.cjs");
+	writeFileSync(file, USAGE_SERVER);
+	const log = join(dir, `usage-${++usageRuns}.log`);
+	const seen = { spawned: [] as string[], child: undefined as ChildProcessWithoutNullStreams | undefined };
+	const result = readCodexUsage({ bin: "/usr/local/bin/codex", cwd: dir, dataDir: DATA, env: { PATH: "/usr/bin" } }, {
+		...deps,
+		spawn: (command, args, options) => {
+			seen.spawned = [command, ...args];
+			return (seen.child = spawn(process.execPath, [file, log, typeof reply === "string" ? reply : JSON.stringify(reply)], options));
+		},
+	});
+	// macOS answers EPERM for a group whose last process has died and isn't collected yet.
+	const gone = () => assert.throws(() => process.kill(-seen.child!.pid!, 0), /ESRCH|EPERM/, "the read's process group has ended");
+	return { seen, result, gone, sent: () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line)) };
+}
+
+test("usage: Codex's limits are named by their length, the codex bucket first; nothing of the account comes back, no thread opens and the process ends", async () => {
+	const { seen, result, gone, sent } = usageRun({ result: RATE_ANSWER });
+	const answer = await result;
+	gone();
+	assert.ok(answer.ok);
+	const [five, week] = [new Date(FIVE.resetsAt * 1000).toISOString(), new Date(WEEK.resetsAt * 1000).toISOString()];
+	assert.deepEqual(answer.limits, [
+		{ window: "weekly", label: "Weekly", left: 18, resetsAt: week },
+		{ window: "5h", label: "5 hours", left: 95, resetsAt: five },
+		{ window: "weekly", label: "Weekly · GPT Spark", scoped: true, left: 18, resetsAt: week },
+		{ window: "5h", label: "5 hours · extra", scoped: true, left: 95, resetsAt: five },
+	]);
+	assert.doesNotMatch(JSON.stringify(answer), /acct|pro|12\.5|credit|example/i, "invariant 6");
+	assert.deepEqual(seen.spawned, [SANDBOX_EXEC, "-p", sandboxProfile([DATA]), "/usr/local/bin/codex", "app-server", ...CODEX_DISABLED_FEATURES.flatMap((f) => ["--disable", f])], "invariant 2");
+	const messages = sent();
+	assert.deepEqual(messages.map((m) => m.method ?? "answer").slice(0, 3), ["initialize", "initialized", "account/rateLimits/read"]);
+	assert.ok(!messages.some((m) => /thread|turn/.test(m.method ?? "")));
+	for (const m of messages.slice(3)) assert.equal(m.error.code, -32601, "a request of Codex's gets an error");
+});
+
+test("usage: Codex's other lengths, a single bucket, and an answer that isn't one", () => {
+	const labels = (...minutes: unknown[]) => minutes.flatMap((m) => codexLimits({ rateLimits: { primary: { usedPercent: 1, windowDurationMins: m, resetsAt: null } }, rateLimitsByLimitId: null })!.map((l) => `${l.window} ${l.label}`));
+	assert.deepEqual(labels(300, 10_080, 43_200, 1440, 60, 720, 90, null, -1), ["5h 5 hours", "weekly Weekly", "other 30 days", "other 1 day", "other 1 hour", "other 12 hours", "other 90 minutes", "other Limit", "other Limit"]);
+	assert.deepEqual(codexLimits({ rateLimits: bucket({}) }), []);
+	for (const bad of [null, undefined, "text", [], {}, { rateLimits: null }, { rateLimits: 3 }]) assert.equal(codexLimits(bad), null);
+});
+
+test("usage: Codex on an API key has no limits; an error, a malformed answer, an early exit, the time limit and an abort fail in Lokkit's words, and end the process", async () => {
+	const error = (message: string) => ({ error: { code: -32600, message } });
+	const none = usageRun(error("chatgpt authentication required to read rate limits"));
+	const answer = await none.result;
+	assert.deepEqual(answer.ok && answer.limits, []);
+	none.gone();
+	const failed = { ok: false, error: "Lokkit couldn't read Codex's limits." };
+	const abort = new AbortController();
+	const runs = {
+		signedOut: usageRun(error("codex account authentication required to read rate limits")),
+		error: usageRun(error("someone@example.com: 401")),
+		malformed: usageRun({ result: { rateLimits: "none" } }),
+		exits: usageRun("exit"),
+		timeout: usageRun("hang", { timeoutMs: 300 }),
+		abort: usageRun("hang", { signal: abort.signal }),
+	};
+	abort.abort();
+	for (const [name, { result, gone }] of Object.entries(runs)) {
+		assert.deepEqual(await result, failed, name);
+		gone();
+	}
+	const missing = await readCodexUsage({ bin: "/x/codex", cwd: dir, dataDir: DATA, env: {} }, { spawn: (_c, _a, options) => spawn("/nowhere/codex", [], options) });
+	assert.deepEqual(missing, failed, "a program that can't start");
 });

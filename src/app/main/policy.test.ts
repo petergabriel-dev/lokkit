@@ -17,7 +17,7 @@ import {
 	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
-	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
+	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 	commandConfirmation, parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation,
 } from "./policy.ts";
 import { validatePlanDocsTags } from "./plans.ts";
@@ -1922,4 +1922,45 @@ test("L3, L19: chatEvent keeps a text's place and a question's end, exact and ca
 		{ type: "settled", id: "q", how: "answered", answers: ["A"] }, { type: "settled", id: "q", how: "answered", answers: { a: 1 } },
 		{ type: "settled", id: "q", how: "answered", answers: { a: "", b: "", c: "", d: "", e: "" } },
 	]) assert.equal(chatEvent(bad), null, JSON.stringify(bad));
+});
+
+const USAGE = { bin: "/usr/local/bin/agent", cwd: join(DATA, "run"), dataDir: DATA, env: { PATH: "/usr/bin", NODE_OPTIONS: "--inspect", CMUX_TOKEN: "t" } };
+
+test("invariants 1, 2 and 6: a usage read runs under the data-folder rule, in Lokkit's run folder, with no tool, MCP server, plugin or saved session", () => {
+	const { options, profile } = claudeUsageOptions(USAGE);
+	assert.equal(profile, sandboxProfile([DATA]));
+	assert.deepEqual(options, {
+		pathToClaudeCodeExecutable: USAGE.bin, cwd: USAGE.cwd, env: childEnv(USAGE.env), settingSources: ["user"],
+		settings: claudeOptions(claudeAgent("home", "start")).options.settings, settingsDelivery: "initialize",
+		strictMcpConfig: true, mcpServers: {}, mcpServersDelivery: "initialize", tools: [], persistSession: false,
+	});
+	assert.deepEqual(codexUsageLaunch(USAGE), {
+		command: SANDBOX_EXEC, cwd: USAGE.cwd, env: childEnv(USAGE.env),
+		args: ["-p", sandboxProfile([DATA]), USAGE.bin, "app-server", ...CODEX_DISABLED_FEATURES.flatMap((f) => ["--disable", f])],
+	});
+	assert.equal(childEnv(USAGE.env).CMUX_TOKEN, undefined);
+	for (const launch of [claudeUsageOptions, codexUsageLaunch]) assert.throws(() => launch({ ...USAGE, dataDir: "data" }), /can't protect/);
+});
+
+test("usage: what is left is 100 less what is used, rounded, and 0 only at 100% used", () => {
+	const left = (used: unknown) => usageLimit("5h", "5 hours", used, null)?.left;
+	assert.deepEqual([0, 28, 27.5, 81, 99.2, 99.9, 100, 140, -5, 0.4].map(left), [100, 72, 73, 19, 1, 1, 0, 0, 100, 100]);
+	for (const bad of [null, undefined, "28", Number.NaN, Number.POSITIVE_INFINITY, {}]) assert.equal(left(bad), undefined);
+});
+
+test("usage: a reset time is read from seconds or an ISO time; an invalid one is left out", () => {
+	const resets = (at: unknown) => usageLimit("weekly", "Weekly", 1, at);
+	assert.equal(resets(1_798_300_000)?.resetsAt, new Date(1_798_300_000_000).toISOString());
+	assert.equal(resets("2026-12-26T18:30:00+00:00")?.resetsAt, "2026-12-26T18:30:00.000Z");
+	for (const bad of [null, undefined, "soon", Number.NaN, 1e300, {}]) assert.deepEqual(resets(bad), { window: "weekly", label: "Weekly", left: 99 });
+});
+
+test("invariant 10: a provider's name is one clean line of at most 40 characters; the list is at most 12, each label once", () => {
+	const label = (name: string) => usageLimit("weekly", "Weekly", 1, null, name)?.label;
+	assert.equal(label("  Op\u0000us\n\u202E 4 "), "Weekly · Op us 4");
+	assert.equal(label("😀".repeat(60)), `Weekly · ${"😀".repeat(40)}`);
+	assert.equal(label("<b>x</b>"), "Weekly · <b>x</b>");
+	assert.equal(label(" \n\u200B"), undefined);
+	const many = Array.from({ length: 30 }, (_, i) => usageLimit("weekly", "Weekly", 1, null, `m${i >> 1}`));
+	assert.deepEqual(usageLimits([null, ...many]).map((l) => l.label), Array.from({ length: 12 }, (_, i) => `Weekly · m${i}`));
 });
