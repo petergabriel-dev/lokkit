@@ -1044,3 +1044,21 @@
 - **What goes wrong:** for each format it needs, `.icon` and `.icns`, `@electron/packager` takes the first icon it was given and tries that name with the other extension. With `Lokkit.icns` next to `Lokkit.icon`, passing only the `.icns` still builds the `.icon` in, and needs Xcode for it.
 - **What to do:** keep the names different (`Lokkit.icon`, `Lokkit-legacy.icns`) and pass both.
 - **Source:** `node_modules/@electron/packager/dist/platform.js` (`normalizeIconExtension`), 20.3.1; `scripts/package.ts` (`ICONS`); `test/package.test.ts`.
+
+### Codex's app-server answers nothing before `initialize`
+
+- **What goes wrong:** a request sent first, such as `account/rateLimits/read`, gets no useful answer, so a read waits for its time limit.
+- **What to do:** send `initialize`, wait for its answer, send `initialized`, then ask. No thread is needed for the plan limits. On an API key Codex refuses with "chatgpt authentication required…", which means no plan limits; when signed out it says "codex account authentication required…", which is a failure.
+- **Source:** live probes of Codex 0.179.0 on 2026-12-26; `src/app/main/codex.ts` (`readCodexUsage`); `codex.test.ts`.
+
+### Both providers report the share used, not what is left
+
+- **What goes wrong:** Claude Code's `utilization` and Codex's `usedPercent` count up to 100, as `/usage` and `/status` show them. The Usage panel shows what is left, so a number passed through unchanged would read the wrong way round.
+- **What to do:** go through `usageLimit` in `policy.ts`, the only place that turns one into the other. Name a Codex window by `windowDurationMins`, never by `primary` or `secondary`. Codex's `resetsAt` is in seconds, Claude Code's `resets_at` an ISO time.
+- **Source:** live probes of Claude Code 2.1.357 and Codex 0.179.0 on 2026-12-26; `policy.test.ts`.
+
+### Claude Code's usage call is experimental
+
+- **What goes wrong:** the Agent SDK names it `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET`. An SDK or CLI update can rename it, remove it or change its answer.
+- **What to do:** keep its one call in `readClaudeUsage`. A missing method or an unknown shape makes the row say "Couldn't read limits", and conversations go on. When you raise the pinned SDK version (0.3.346), check the method in `sdk.d.ts` and run U1 of the [live-session checklist](../checklists/live-sessions.md).
+- **Source:** `node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts`; `src/app/main/claude.ts`; `claude.test.ts`.

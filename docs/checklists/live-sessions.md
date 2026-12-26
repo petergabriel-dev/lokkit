@@ -3278,7 +3278,7 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 | ID | Step | Expected | Result |
 |---|---|---|---|
 | OP1 | Start with an empty data folder. | Welcome and agents (§31), with no flash of anything else. Continue, or Set up later, leads to First run. | Not run. |
-| OP2 | Open a project, start a conversation, quit, start again. | It reopens on that conversation. No `claude` or `codex` process starts. | Not run. |
+| OP2 | Open a project, start a conversation, quit, start again. | It reopens on that conversation, and no conversation starts: the row reads "Ended". A `claude` or `codex` process may run for a few seconds, because the Usage panel reads the plan limits. | Not run. |
 | OP3 | Open A and B, use A, click into B without typing, quit, start. | B reopens, and only B. | Not run. |
 | OP4 | Quit, rename the last project's folder, then start. | Recents, that project selected, "Folder not found". | Not run. |
 | OP5 | Locate Folder…, choose the renamed folder and confirm. | It opens with its conversations, plans and notes. | Not run. |
@@ -3312,3 +3312,20 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 | WP6 | Press Approve Build on the last card and confirm. | The confirmation names that plan, and the Build's plan is the text on the card. | Not run. | Not run. |
 | WP7 | Read the agent's own record of the thread. | One `save_plan` call has `text`; each later one has only `edits`. No message holds the plan, and `check_plan` wasn't called. | Not run. | Not run. |
 | WP8 | Have the Build propose a plan change after its first task, and let the planner revise. | `save_plan` has `edits` and the Build's plan as `basedOn`. The card says "Revision for a Build" with Approve revision…, and the finished task is kept. | Not run. | Not run. |
+
+## 32. The Usage panel
+
+- **Purpose:** check with the real agents what the tests check with fake ones: the numbers, that no process is left, a signed-out agent and VoiceOver.
+- **When:** before the Build of plan `p-a830c16bf056` merges. **Not run yet.**
+- **Written:** 2026-12-26.
+- **Rules:** §14's. Record only percentages and pass or fail: no account, organisation, plan, token or key in a Result.
+- **Data:** never your own: a fixture repository, and Lokkit started from Terminal.app with its own `--user-data-dir`, as in [dev-workflow](../engineering/dev-workflow.md). It has to be Terminal.app: the Build could not read under the data-folder rule, because sandboxes can't nest.
+- **Agents are shared:** a second data folder still uses your own sign-ins. For U3, use a new macOS user account with one agent signed in, or sign out only if you're ready to sign in again.
+- **Before it:** `ONLY=usage sh test/ui/composer/run.sh` from Terminal.app prints 21 PASS lines and no FAIL. The Build could run it in WebKit only.
+
+| ID | Step | Expected | Claude Code | Codex |
+|---|---|---|---|---|
+| U1 | Expand both rows. At the same moment, read `/usage` in Claude Code and `/status` in Codex, in Terminal. | Every limit they show is in the row. If they show the share used, the row shows 100 minus it; the two agree within 1 point, and so do the reset times. | Not run. | Not run. |
+| U2 | Note the `claude` and `codex` processes with `ps -axo pid,command` before starting Lokkit. Start it, start no conversation, wait for the numbers and 15 s more, and look again. Then start Lokkit and quit while a row says "Checking…", wait 15 s, and look again. | No process that wasn't there before, both times. | Not run. | Not run. |
+| U3 | Start with only the other agent signed in. Then sign this one in from Lokkit. | Only the signed-in agent has a row. This one's row appears after the sign-in and reads at once. | Not run. | Not run. |
+| U4 | With VoiceOver, move to the row, expand it and read on. | The row reads as "Claude Code, 5 hours, 72% left, resets in 2h 14m" with its own name and numbers, and says whether it's expanded. Each limit is read; the bars are skipped. | Not run. | Not run. |
