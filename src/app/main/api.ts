@@ -21,10 +21,10 @@ import {
 	parseCancelWait, parseOfferCommit, parseOfferDecline, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type FileSearchResult, type GitCheckResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
-	type DefaultsResult, type OfferResult, type OfferView, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type WhatNowResult, type WindowMethod,
+	type DefaultsResult, type OfferResult, type OfferView, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
-import { readLoginPath, Sessions, type StartDriver, type TokenSession } from "./sessions.ts";
+import { readLoginPath, Sessions, type ReadUsage, type StartDriver, type TokenSession } from "./sessions.ts";
 import { findSkills, skillHit } from "./skills.ts";
 import { Snippets } from "./snippets.ts";
 import { buildViews, conversationOf, foreignRef, objectSnapshot, projectKey, Store, StoreError, type ProjectState } from "./store.ts";
@@ -44,6 +44,8 @@ export interface ServeOptions {
 	skills: Skills;
 	/** Tests only: fake drivers. */
 	drivers?: Readonly<Record<"claude" | "codex", StartDriver>>;
+	/** Tests only: fake usage readers. */
+	usage?: Readonly<Record<"claude" | "codex", ReadUsage>>;
 	/** Tests only: where Build worktrees go, and the temp folders allowed there. */
 	worktrees?: { root: string; temps?: readonly string[] };
 	/** Tests only: where pasted images are saved. Otherwise `attachmentsRoot` of the user's home. */
@@ -275,6 +277,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				plannerDefault: (project) => store.snapshot(project).defaults?.planner,
 				pathNote: note,
 				...(options.drivers ? { drivers: options.drivers } : {}),
+				...(options.usage ? { usage: options.usage } : {}),
 				// M11b T4: project skills are used only after the owner's yes in a native dialog.
 				confirm,
 			});
@@ -590,6 +593,11 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		if (!status.missing || !request.again || !packaged) return status;
 		await readPathAgain();
 		return sessions.authStatus(request.cli);
+	}));
+
+	window("usage:get", ({ sessions }, { payload }) => guard<UsageResult>((error) => ({ ok: false, error }), () => {
+		const cli = parseAuthLogin(payload);
+		return cli ? sessions.usage(cli) : refused("usage:get") as UsageResult;
 	}));
 
 	window("auth:login", ({ sessions }, { owner, payload }) => guard((error) => ({ signedIn: false, error }), () => {

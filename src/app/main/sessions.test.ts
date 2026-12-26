@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,8 +10,9 @@ import { promisify } from "node:util";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import type { CommandSpec } from "./commands.ts";
-import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type ProjectStateView, type SessionInfo } from "./policy.ts";
-import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
+import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type ProjectStateView, type SessionInfo, type UsageInput, type UsageResult } from "./policy.ts";
+import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
+import { readCodexUsage } from "./codex.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
 import { buildHandoff, conversationRows } from "./handoff.ts";
 import { ITEMS_END, ITEMS_HEADER, skillId } from "./skills.ts";
@@ -91,7 +92,7 @@ interface Launch {
 	runAnswer: () => Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs }: { statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; failStart?: boolean; confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage }: { usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; failStart?: boolean; confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	writeFileSync(join(dir, "claude"), FAKE_AGENT("9.9.9 (Claude Code)"));
 	writeFileSync(join(dir, "codex"), FAKE_AGENT("codex-cli 0.175.0"));
@@ -249,6 +250,8 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		...(skillsFolder ? { skillsFolder } : {}),
 		...(commands ? { commands } : {}),
 		...(statusTimeoutMs !== undefined ? { statusTimeoutMs } : {}),
+		// No test reads a real agent's limits.
+		usage: usage ?? { claude: async () => assert.fail("no usage reader"), codex: async () => assert.fail("no usage reader") },
 	});
 	t.after(async () => {
 		await sessions.closeAll();
@@ -2944,4 +2947,94 @@ test("L21: Codex's /review is a conversation's only: a planner's list leaves it 
 	assert.deepEqual(await sessions.runCommand(1, planner, "codex.compact", {}), { ok: true });
 	assert.deepEqual(await sessions.runCommand(1, home.session.id, "codex.review", {}), { ok: true });
 	assert.deepEqual([last(planner).ran, last(home.session.id).ran].map((r) => r.map((x) => x.id)), [["codex.compact"], ["codex.review"]]);
+});
+
+// ── Usage: how much of each agent's plan limits is left ──
+
+/** Readers that answer when the test says so, and fail when they're aborted, as the real ones do. */
+function usageReaders() {
+	const reads: { cli: Cli; input: UsageInput; signal: AbortSignal; answer(result: UsageResult): void }[] = [];
+	const reader = (cli: Cli): ReadUsage => (input, { signal }) => new Promise((answer) => {
+		reads.push({ cli, input, signal: signal!, answer });
+		signal!.addEventListener("abort", () => answer({ ok: false, error: "aborted" }));
+	});
+	const started = async (n: number) => {
+		for (let i = 0; i < 500 && reads.length < n; i++) await pause(10);
+		assert.equal(reads.length, n);
+		return reads[n - 1]!;
+	};
+	return { reads, started, usage: { claude: reader("claude"), codex: reader("codex") } };
+}
+const LEFT = (left: number): UsageResult => ({ ok: true, at: "2026-12-26T12:00:00.000Z", limits: [{ window: "5h", label: "5 hours", left }] });
+
+test("usage: every window shares one read per agent and its answer for 30 s; a failed answer isn't kept", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+	const { reads, started, usage } = usageReaders();
+	const { dir, data, sessions } = setup(t, {}, { usage });
+	const asked = [sessions.usage("claude"), sessions.usage("claude"), sessions.usage("codex")];
+	await started(2);
+	assert.deepEqual(reads.map((r) => r.cli).sort(), ["claude", "codex"], "one process per agent");
+	const claude = reads.find((r) => r.cli === "claude")!;
+	assert.deepEqual([claude.input.bin, claude.input.cwd, claude.input.dataDir, claude.input.env.PATH], [join(dir, "claude"), join(dir, "run"), data, "/usr/bin:/bin"]);
+	claude.answer(LEFT(72));
+	reads.find((r) => r.cli === "codex")!.answer({ ok: false, error: "no" });
+	assert.deepEqual(await Promise.all(asked), [LEFT(72), LEFT(72), { ok: false, error: "no" }]);
+
+	t.mock.timers.setTime(1_800_000_029_999);
+	assert.deepEqual(await sessions.usage("claude"), LEFT(72));
+	assert.equal(reads.length, 2, "still the kept answer");
+	const again = sessions.usage("codex");
+	(await started(3)).answer(LEFT(5));
+	assert.deepEqual(await again, LEFT(5), "a failure is asked again at once");
+	t.mock.timers.setTime(1_800_000_030_000);
+	const later = sessions.usage("claude");
+	(await started(4)).answer(LEFT(60));
+	assert.deepEqual(await later, LEFT(60), "read again after 30 s");
+});
+
+test("usage: a finished sign-in drops the agent's kept answer and one being read, so another account's numbers never show", async (t) => {
+	const { reads, started, usage } = usageReaders();
+	const { sessions } = setup(t, {}, { usage });
+	const [claude, codex] = [sessions.usage("claude"), sessions.usage("codex")];
+	await started(2);
+	for (const read of reads) read.answer(LEFT(72));
+	await Promise.all([claude, codex]);
+
+	assert.deepEqual(await sessions.login("claude", () => {}), { signedIn: true });
+	assert.deepEqual(await sessions.usage("codex"), LEFT(72), "the other agent's stays");
+	const second = sessions.usage("claude");
+	const read = await started(3);
+	assert.equal(read.cli, "claude");
+	assert.deepEqual(await sessions.login("claude", () => {}), { signedIn: true });
+	assert.equal(read.signal.aborted, true);
+	const third = sessions.usage("claude");
+	assert.equal((await second).ok, false, "the old account's read gives no numbers");
+	(await started(4)).answer(LEFT(10));
+	assert.deepEqual(await third, LEFT(10));
+});
+
+test("usage: quitting ends a read's process and refuses later ones; an agent that isn't found starts nothing", async (t) => {
+	let child: ChildProcess | undefined;
+	const { reads, usage } = usageReaders();
+	const codex: ReadUsage = (input, deps) => readCodexUsage(input, { ...deps, spawn: (_c, _a, options) => {
+		const started = spawn("/bin/sleep", ["60"], options);
+		child = started;
+		return started;
+	} });
+	const { dir, sessions } = setup(t, {}, { usage: { claude: usage.claude, codex } });
+	// The channel makes it in the app; a read runs in it.
+	mkdirSync(join(dir, "run"));
+	rmSync(join(dir, "claude"));
+	const missing = await sessions.usage("claude");
+	assert.ok(!missing.ok && missing.error);
+	assert.equal(reads.length, 0);
+
+	const running = sessions.usage("codex");
+	await until(() => child?.pid !== undefined, "the read never started");
+	await sessions.closeAll();
+	assert.equal(child!.signalCode, "SIGTERM", "closeAll waits for it");
+	assert.equal((await running).ok, false);
+	child = undefined;
+	assert.deepEqual(await sessions.usage("codex"), { ok: false, error: "Lokkit stopped reading the limits." });
+	assert.equal(child, undefined, "nothing starts after quit");
 });

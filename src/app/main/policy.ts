@@ -698,6 +698,8 @@ export const REFUSED = "Lokkit refused that request.";
 export const WINDOW_METHODS = [
 	"session:start", "session:close", "session:send", "session:stop", "session:answer", "session:history", "session:set-model", "session:switch", "session:plan-handoff", "session:what-now",
 	"auth:status", "auth:login", "auth:cancel", "state:get",
+	// How much of an agent's plan limits is left. A read, and no tool reaches it.
+	"usage:get",
 	"plan:get", "plan:diff", "plan:clear", "plan:restore", "thread:rename", "thread:resume", "thread:log",
 	"build:approve", "build:resume", "build:review", "build:request-changes", "build:merge", "build:discard",
 	"build:deliver-plan-change", "build:approve-revision", "build:dismiss-plan-change",

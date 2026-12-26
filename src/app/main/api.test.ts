@@ -131,6 +131,13 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 		pluginDir: join(dir, "plugin"),
 		skills: [],
 		drivers: { claude: fake("claude"), codex: fake("codex") },
+		// No test reads a real agent's limits.
+		usage: {
+			claude: async () => ({ ok: true, at: "2026-12-26T12:00:00.000Z", limits: [{ window: "5h", label: "5 hours", left: 72 }] }),
+			codex: async () => {
+				throw new Error("boom");
+			},
+		},
 		worktrees: { root: join(dir, "worktrees"), temps: [] },
 		attachments: join(dir, "attachments"),
 	});
@@ -168,7 +175,7 @@ const alive = (pid: number) => {
 
 test("api: every window method is refused before init, and init opens the data folder and the socket once", async (t) => {
 	const { userData, electron, call } = setup(t);
-	for (const method of ["session:start", "session:send", "session:history", "auth:status", "auth:login", "auth:cancel", "state:get"] as const) {
+	for (const method of ["session:start", "session:send", "session:history", "auth:status", "auth:login", "auth:cancel", "usage:get", "state:get"] as const) {
 		assert.deepEqual(await call(method, 1, {}), refused(method), method);
 	}
 	const start = performance.now();
@@ -194,7 +201,7 @@ test("api: bad payloads and bad params are refused with each method's refusal, a
 	const { userData, electron, call, launches } = setup(t);
 	await electron.request("init", { userData });
 	const bad = { bogus: 1 };
-	for (const method of ["session:start", "session:close", "session:send", "session:answer", "session:history", "auth:status", "auth:login", "auth:cancel"] as const) {
+	for (const method of ["session:start", "session:close", "session:send", "session:answer", "session:history", "auth:status", "auth:login", "auth:cancel", "usage:get"] as const) {
 		assert.deepEqual(await call(method, 1, bad), refused(method), method);
 	}
 	assert.equal(await call("session:stop", 1, bad), undefined);
@@ -272,6 +279,16 @@ test("api: sign-in status and login, whose lines carry the owner", async (t) => 
 	assert.equal(await call("auth:cancel", 4, { cli: "codex" }), true, "another window may cancel it");
 	assert.deepEqual(await login, { signedIn: true }, "the status is read once more, and this CLI is signed in");
 	assert.equal(events.filter((e) => e.event === "auth:line").length, 1, "canceled before it started, so it never ran");
+});
+
+test("api: usage:get answers an agent's limits for exactly { cli }, in any window; a reader that throws is a failed answer", async (t) => {
+	const { userData, electron, call } = setup(t);
+	await electron.request("init", { userData });
+	const answer = { ok: true, at: "2026-12-26T12:00:00.000Z", limits: [{ window: "5h", label: "5 hours", left: 72 }] };
+	assert.deepEqual(await call("usage:get", 1, { cli: "claude" }), answer);
+	assert.deepEqual(await call("usage:get", 2, { cli: "claude" }, null), answer, "a window with no project");
+	assert.deepEqual(await call("usage:get", 1, { cli: "codex" }), { ok: false, error: "boom" });
+	for (const bad of [undefined, null, "claude", {}, { cli: "pi" }, { cli: "claude", fresh: true }, ["claude"]]) assert.deepEqual(await call("usage:get", 1, bad), refused("usage:get"), JSON.stringify(bad));
 });
 
 test("onboarding: git:check answers one need at a time, in order, and names folders without a path", async (t) => {

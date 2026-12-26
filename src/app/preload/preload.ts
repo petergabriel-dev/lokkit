@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "ele
 import type {
 	ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
-	FileSearchResult, GitCheckResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, ThreadResult, WhatNowResult,
+	FileSearchResult, GitCheckResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, ThreadResult, UsageResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { CommandName } from "../main/copy.ts";
 import type { RecentProjects } from "../main/opening.ts";
@@ -94,6 +94,8 @@ const api = {
 	signIn: (cli: Cli): Promise<LoginResult> => ipcRenderer.invoke("auth:login", { cli }),
 	/** Cancels the CLI's running login; signIn then answers. False when none is running. */
 	cancelSignIn: (cli: Cli): Promise<boolean> => ipcRenderer.invoke("auth:cancel", { cli }),
+	/** How much of the agent's plan limits is left, read now or in the last 30 seconds. */
+	getUsage: (cli: Cli): Promise<UsageResult> => ipcRenderer.invoke("usage:get", { cli }),
 	/** Copies a command Lokkit shows, by its name; false when it couldn't. */
 	copyCommand: (command: CommandName): Promise<boolean> => ipcRenderer.invoke("copy:command", { command }),
 	onAuthLine: (callback: (cli: Cli, text: string) => void): (() => void) =>

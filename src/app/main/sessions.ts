@@ -9,8 +9,8 @@ import { promisify } from "node:util";
 import { checkAttachments, fileName, type Checked, type SendExtras } from "./attachments.ts";
 import { authStatus, loginCommand, runLogin, STATUS_TIMEOUT_MS } from "./auth.ts";
 import { newToken } from "./channel.ts";
-import { startClaude, type DriverSession } from "./claude.ts";
-import { startCodex } from "./codex.ts";
+import { readClaudeUsage, startClaude, type DriverSession } from "./claude.ts";
+import { readCodexUsage, startCodex, type UsageDeps } from "./codex.ts";
 import { checkArgs, COMMAND_REFUSALS, commandInfo, COMMANDS, type CommandSpec } from "./commands.ts";
 import { buildHandoff } from "./handoff.ts";
 import {
@@ -18,7 +18,7 @@ import {
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
 	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
-	type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget,
+	type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
 } from "./policy.ts";
 import type { PlannerKind } from "./notify.ts";
 import type { ModelLists, ProposalContext } from "./proposals.ts";
@@ -122,6 +122,9 @@ export interface HandoffChoice {
 /** Starts an agent: claude.ts's startClaude or codex.ts's startCodex, or a test's fake. */
 export type StartDriver = (input: AgentInput, onEvent: (event: ChatEvent) => void) => DriverSession;
 
+/** Reads an agent's plan limits: claude.ts's readClaudeUsage or codex.ts's readCodexUsage, or a test's fake. */
+export type ReadUsage = (input: UsageInput, deps: Pick<UsageDeps, "signal">) => Promise<UsageResult>;
+
 export interface SessionOptions {
 	/** Mode prompts, passed at every launch (launchPrompt picks one). */
 	prompts: Readonly<Prompts>;
@@ -156,6 +159,8 @@ export interface SessionOptions {
 	statusTimeoutMs?: number;
 	/** The drivers; tests pass fakes. */
 	drivers?: Readonly<Record<Cli, StartDriver>>;
+	/** The usage readers; tests pass fakes. */
+	usage?: Readonly<Record<Cli, ReadUsage>>;
 	/**
 	 * M11b T4: the owner window's native dialog (api's confirmOver). Only `true` is yes; without it,
 	 * every question is no, so project skills are never used unasked.
@@ -174,6 +179,11 @@ export const COMMAND_GONE = "This conversation isn't running. Nothing ran.";
 export const SKILLS_CANCELED = "Canceled. Nothing was sent.";
 export const SKILL_CHANGED = "A skill's file changed before Lokkit could send it. Nothing was sent: send it again to review the change.";
 export const skillsUnavailable = (cli: Cli) => `A skill in this message isn't available to ${CLI_NAMES[cli]} here, or can't be read now. Remove it or pick it again. Nothing was sent.`;
+
+const USAGE_READERS: Readonly<Record<Cli, ReadUsage>> = { claude: readClaudeUsage, codex: readCodexUsage };
+/** How long an agent's limits are shared before they are read again. */
+export const USAGE_KEPT_MS = 30_000;
+const USAGE_STOPPED: UsageResult = { ok: false, error: "Lokkit stopped reading the limits." };
 
 const DRIVERS: Readonly<Record<Cli, StartDriver>> = {
 	claude: (input, onEvent) => startClaude(input, { onEvent }),
@@ -301,6 +311,8 @@ export class Sessions {
 	// Logins under way, by CLI.
 	/** Each running login: its answer, what cancels it, and its process once started. */
 	readonly #logins = new Map<Cli, { result: Promise<LoginResult>; cancel: AbortController; ran?: Promise<unknown> }>();
+	/** Each agent's limits: being read, or read at `at`. Memory only; a failed read isn't kept. */
+	readonly #usage = new Map<Cli, { result: Promise<UsageResult>; cancel: AbortController; at?: number }>();
 	#quitting = false;
 	readonly #locks = new Map<string, Checkout>();
 
@@ -1191,7 +1203,7 @@ export class Sessions {
 		await Promise.all([...this.#sessions.values()].filter((s) => s.owner === owner).map((s) => this.close(owner, s.id)));
 	}
 
-	/** Quit: end every session and login, and refuse new ones. */
+	/** Quit: end every session, login and usage read, and refuse new ones. */
 	async closeAll(): Promise<void> {
 		this.#quitting = true;
 		await Promise.all([
@@ -1199,6 +1211,10 @@ export class Sessions {
 			...[...this.#logins.values()].map((login) => {
 				login.cancel.abort();
 				return login.ran;
+			}),
+			...[...this.#usage.values()].map((read) => {
+				read.cancel.abort();
+				return read.result;
 			}),
 		]);
 	}
@@ -1301,9 +1317,47 @@ export class Sessions {
 			if (await authStatus(bin, cli, this.#options.env) === true) return { signedIn: true };
 			if (signal.aborted || !ran.started) return { signedIn: false, canceled: true };
 			return { signedIn: false, error: `Still not signed in to ${CLI_NAMES[cli]}${ran.exitCode ? ` (the login exited with code ${ran.exitCode})` : ""}.` };
-		})().finally(() => this.#logins.delete(cli));
+		})().finally(() => {
+			this.#logins.delete(cli);
+			// The account may be another one now: what was read, or is being read, of the last one's limits goes.
+			this.#usage.get(cli)?.cancel.abort();
+		});
 		this.#logins.set(cli, { result, cancel });
 		return result;
+	}
+
+	/**
+	 * How much of the CLI's plan limits is left. One read per agent at a time, for every window; its answer is
+	 * shared for 30 s, unless it failed or a sign-in ended since. It never rejects.
+	 */
+	usage(cli: Cli): Promise<UsageResult> {
+		const last = this.#usage.get(cli);
+		// The absolute value: a clock set back must not keep an answer for longer.
+		if (last && !last.cancel.signal.aborted && (last.at === undefined || Math.abs(Date.now() - last.at) < USAGE_KEPT_MS)) return last.result;
+		const cancel = new AbortController();
+		const { signal } = cancel;
+		const { env, dataDir, mcp, usage = USAGE_READERS } = this.#options;
+		const read = async (): Promise<UsageResult> => {
+			// One that was cut short ends first, so an agent never has two.
+			await last?.result;
+			if (this.#quitting) return USAGE_STOPPED;
+			try {
+				const answer = await usage[cli]({ bin: await this.#bin(cli), cwd: dirname(mcp.socket), dataDir, env }, { signal });
+				return signal.aborted ? USAGE_STOPPED : answer;
+			} catch (error) {
+				return { ok: false, error: message(error) };
+			}
+		};
+		const entry: { result: Promise<UsageResult>; cancel: AbortController; at?: number } = {
+			cancel,
+			result: read().then((answer) => {
+				if (answer.ok) entry.at = Date.now();
+				else if (this.#usage.get(cli) === entry) this.#usage.delete(cli);
+				return answer;
+			}),
+		};
+		this.#usage.set(cli, entry);
+		return entry.result;
 	}
 
 	/** Cancels the CLI's running login, for every window that waits on it. False when there is none. */
