@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { APP_ZIP, BUNDLE_ID, cliPackageJson, fuseConfig, ignorePath, packagerOptions } from "../scripts/package.ts";
+import { APP_ZIP, BUNDLE_ID, cliPackageJson, fuseConfig, ICONS, ignorePath, packagerOptions } from "../scripts/package.ts";
 
 test("packaging: asar off, the bundle id, darwin/arm64, the installed Electron, pruned, and no PTY helper step", () => {
 	const options = packagerOptions("/repo", "45.6.2", { "electron-v45.6.2-darwin-arm64.zip": "abc" });
@@ -15,6 +15,17 @@ test("packaging: asar off, the bundle id, darwin/arm64, the installed Electron, 
 	assert.equal(APP_ZIP, "Lokkit-darwin-arm64.zip");
 });
 
+test("packaging: the app icon is an .icns and an .icon, both in the repository, whose layers all exist", () => {
+	assert.deepEqual(packagerOptions("/repo", "45.6.2", {}).icon, ["/repo/assets/icon/Lokkit-legacy.icns", "/repo/assets/icon/Lokkit.icon"]);
+	const root = new URL("../", import.meta.url);
+	const [icns, icon] = ICONS;
+	assert.equal(readFileSync(new URL(icns, root)).subarray(0, 4).toString("latin1"), "icns");
+	const json = JSON.parse(readFileSync(new URL(`${icon}/icon.json`, root), "utf8")) as { groups: { layers: { "image-name": string }[] }[] };
+	const images = json.groups.flatMap((group) => group.layers.map((layer) => layer["image-name"]));
+	assert.equal(images.length, 2);
+	for (const image of images) assert.ok(existsSync(new URL(`${icon}/Assets/${image}`, root)), image);
+});
+
 test("packaging: the ignore keeps out/, the plugin, package.json and node_modules with the SDK's JavaScript, and drops the rest and the SDK's binaries", () => {
 	for (const kept of ["", "/out", "/out/main/main.js", "/out/main/mcp.js", "/out/main/server.js", "/src", "/src/app", "/src/app/plugin", "/src/app/plugin/skills/impeccable/SKILL.md",
 		"/package.json", "/node_modules", "/node_modules/react/package.json", "/node_modules/@anthropic-ai", "/node_modules/@anthropic-ai/claude-agent-sdk",
@@ -22,7 +33,7 @@ test("packaging: the ignore keeps out/, the plugin, package.json and node_module
 		assert.equal(ignorePath(kept), false, kept);
 	}
 	for (const dropped of ["/src/app/main/main.ts", "/src/app/renderer/App.tsx", "/src/docs/docs.ts", "/src/cli/lokkit.ts", "/src/app/plugins", "/docs", "/docs/engineering/invariants.md",
-		"/spike/m0/x.mjs", "/test/golden.test.ts", "/scripts/package.ts", "/dist", "/package-lock.json", "/.git", "/node_modules/.bin/tsc", "/node_modules/electron/index.js", "/outer",
+		"/spike/m0/x.mjs", "/test/golden.test.ts", "/scripts/package.ts", "/assets/icon/Lokkit-legacy.icns", "/dist", "/package-lock.json", "/.git", "/node_modules/.bin/tsc", "/node_modules/electron/index.js", "/outer",
 		"/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64", "/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude", "/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/package.json"]) {
 		assert.equal(ignorePath(dropped), true, dropped);
 	}
