@@ -174,3 +174,91 @@ The window before a project is open becomes two screens. **First run** shows whe
 - **Accessibility:** one h1; one button, the keyboard path for the drop; the picture is skipped; the alert is `role="alert"`.
 - **Reduce transparency:** the front pane → `--surface-solid`; the back panel and the cards are already solid.
 - **Verification viewports:** 900×600, 1280×800, 1440×900 and 1680×1050, in light, dark, Reduce transparency and Reduce Motion.
+
+## First launch: agents, then First run (2026-12-26)
+
+A new first screen, **Welcome and agents**, shows before First run while Lokkit has no saved project. It finds the agents, helps install or sign in to one, and says what they can do. Frozen in the plan `p-ce2d96d533b2` ("Onboarding for Claude Code and Codex, and the Keystone app icon"), task 2, from the approved boards.
+
+- **Reference:** [`reference/onboarding/`](../reference/onboarding/README.md): `boards/Onboarding.dc.html` holds the words, sizes and timings, `images/` every state. This section and the plan win where they differ. The boards' "Show more", Grok Build, OpenCode and Antigravity CLI are not built.
+- **What stands:** Recents, and First run's words, layout, button, drop and errors. First run's rule, nothing about agents or access, still holds for First run itself: agents are named only on the new screen, and there only in their own row, help and buttons.
+- **Order:** no project ever saved → Welcome and agents → First run. A saved project → Recents, as before. Nothing is stored: quitting before a project is opened shows the new screen again.
+
+### Welcome and agents
+
+- **File path:** `src/app/renderer/Agents.tsx`, chosen by `OpenProject.tsx`; styles in `src/app/renderer/app.css`.
+- **Base component:** new. Reuses the shared Button, First run's three folder cards, and `.panel-signin-lines` for a login's lines.
+- **Design delta:** the first window with nothing saved: First run → this screen, then First run. The folder's cards: fanned in a folder → the same three in a row, 160 px high, with no folder. Button, card colours and glass: unchanged.
+- **Props/types:** `{ agents: per agent, its status or none yet; logins; onSignIn(cli); onCancel(cli); onCheckAgain(cli); onCopy(command); onContinue() }`.
+- **Variants:** before a project; over an open project, from "Set up an agent" ([SessionPanel](SessionPanel.md#first-message-agents-suggestions-and-git-2026-12-26)). The same screen.
+- **Copy:**
+  - "Welcome to Lokkit" / "Discuss, plan and build with your own coding agents."
+  - Under the cards: Discuss "Talk the work through." · Plan "Agree the tasks first." · Build "Review it, then merge."
+  - The card: "Your agents" / "One is enough. You can add more later."
+  - The notice: "Agents have full access to your Mac" / "They run as you, and can change any file or run any command without asking first. Only Lokkit's own data is protected."
+- **A row's states:**
+
+  | State | Line | Line's colour | Right side | Opened below |
+  |---|---|---|---|---|
+  | Checking | Checking… | `--ink-muted` | | |
+  | Ready | the version, or "Found on this Mac" when it can't be read | `--ink-muted` | Signed in | |
+  | Signed out | Not signed in | muted, or `--attention` with no agent ready | Sign in… | |
+  | Signing in | Finish in your browser | as signed out | Cancel (quiet) | the login's lines |
+  | Didn't finish | Still not signed in | `--danger` | Sign in… | the login's lines |
+  | Can't start here | Sign-in couldn't start from Lokkit | `--danger` | Check again | "Run this in Terminal, then check again." and the sign-in command |
+  | Can't start here, checked again | Still not signed in | `--danger` | Check again | as above: the command stays |
+  | Not installed | Not found on this Mac | as signed out | How to install; open: Hide, Check again | "Paste this into Terminal. When it finishes, check again." and the install command |
+  | Still missing | Still not found | `--danger` | How to install; open: Hide, Check again | "Lokkit looked in every folder on your shell's PATH. Run this in a new Terminal window to see if it installed." and `<cli> --version` |
+
+- **The footer:**
+
+  | When | Line | Button |
+  |---|---|---|
+  | An agent is ready | Nothing starts until you send a message. | Continue, primary |
+  | None ready, all checked once | Your first message needs an agent. | Set up later |
+  | None ready, one not yet checked for the first time | none | Continue, disabled |
+
+- **States:**
+  - **Hover, focus-visible, active and disabled:** the shared Button's.
+  - **Loading:** while checking again the line reads "Checking…" and the pressed button stays, with `aria-disabled` and `aria-busy`.
+  - **Empty:** not possible: both agents always have a row.
+  - **Error:** the row's line in `--danger`.
+  - **Copy:** reads "Copied" for 1.6 s, or stays "Copy" if nothing was copied.
+- **Behaviour:**
+  - The first signed-out agent's Sign in… is primary only while no agent is ready or signing in.
+  - One help section is open at a time, scrolled into view. An agent that is found closes its help.
+  - A canceled sign-in goes back to "Not signed in".
+  - ⌘O works and skips this screen; a refused folder, or any message for the open screen, moves on to First run, which shows it. A dropped folder does nothing here.
+- **Tokens:** `--size-setup`, `--size-setup-small`, `--size-button`, `--size-button-large`, `--space-1` to `--space-8`, `--type-display`, `--tracking-display`, `--type-title`, `--type-body`, `--type-body-strong`, `--type-caption`, `--type-code-caption`, `--ink`, `--ink-muted`, `--attention`, `--danger`, `--action`, `--on-action`, `--focus`, `--code-ground`, `--glass-fill`, `--glass-sheen`, `--glass-stroke`, `--shadow-glass`, `--surface-solid`, `--radius-sm`, `--radius-md`, `--radius-lg`, `--duration-fade` and `--ease-out`.
+- **Layout per breakpoint:** two columns, centred both ways; the split is at 1,000 px wide.
+
+  | Window | Cards | Gap | Agent card |
+  |---|---|---|---|
+  | from 1,000 px | 0.9 of the folder's size, 396 px in all | 72 px | `--size-setup` (472 px) |
+  | below | 0.75, 330 px in all | 40 px | `--size-setup-small` (440 px) |
+
+  The left column's parts have fixed heights, so First run's cards know where they start: 110 px of words, the cards (160 px, scaled), 12 px, then 60 px of captions. This geometry is the board's and stays in local custom properties, as the folder's does. The agent card is never taller than the window less `--space-2` at each end; only its list scrolls, so the notice and the footer always show. A long command wraps inside its box.
+- **Motion:** `--duration-fade` on button fills only; none under `prefers-reduced-motion`.
+- **Accessibility:** an h1 "Welcome to Lokkit", an h2 "Your agents" and a list of agents. Each row's line is `role="status"`. A button's name includes its agent ("Sign in: Codex", "How to install Codex"). How to install and Hide carry `aria-expanded`. When a focused button is replaced, focus goes to the row's next button, or to Continue. The cards are `aria-hidden`.
+- **Reduce transparency:** the agent card → `--surface-solid`; buttons as the shared Button; the folder cards are already solid.
+- **Verification viewports:** 900×600, 1200×800, 1440×900 and 1680×1050, in light, dark and Reduce transparency.
+
+### First run, arriving from Welcome and agents
+
+- **File path:** `src/app/renderer/OpenProject.tsx`, `src/app/renderer/app.css`.
+- **Base component:** reuse FirstRun and its picture.
+- **Design delta:** arrival from Welcome and agents: none → the slide below. Everything else is unchanged (approved on 2026-12-23), and First run shown any other way doesn't move.
+- **Props/types:** FirstRun gains `arriving?: boolean`.
+- **Variants:** arriving; at rest.
+- **States:** unchanged. After the slide the cards lift over `--duration-modal`, as before.
+- **Motion:** triggered by Continue or "Set up later"; none of it under `prefers-reduced-motion`.
+
+  | Part | Property | Time |
+  |---|---|---|
+  | The three cards, from their row into the folder | `transform` | `--duration-slide`, `--ease-out` |
+  | Folder back, tab and front | `opacity` | `--duration-reveal` after `--delay-reveal`, `--ease-out` |
+  | Words and button, rising `--space-2` | `transform`, `opacity` | `--duration-modal`, `--ease-out` |
+
+- **Tokens:** `--duration-slide`, `--duration-reveal`, `--delay-reveal`, `--duration-modal`, `--ease-out` and `--space-2`.
+- **Layout per breakpoint:** unchanged. No script measures anything: both screens are centred, so the cards' start offsets are fixed, one set on each side of 1,000 px.
+- **Accessibility:** on arrival focus goes to the h1, which takes no Tab stop and no ring, so the screen is announced and the cards don't start lifted. The picture stays `aria-hidden`.
+- **Verification viewports:** 900×600, 1200×800, 1440×900 and 1680×1050, and Reduce Motion.
