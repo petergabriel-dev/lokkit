@@ -2,11 +2,11 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { BuildView, ChatRow, ProjectStateView } from "../main/policy.ts";
-import type { PlanRecord } from "../main/store.ts";
+import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { applyChatEvent, chatFrom, EMPTY_CHAT, withHistory, type ChatState } from "./chat.ts";
 import { when } from "./labels.ts";
 import type { SessionView } from "./SessionPanel.tsx";
-import { canOpen, canReply, gatherWork, interleave, isAnswered, pruneAnswered, needsCount, needsYou, NO_WORK, othersNeedingYou, pendingQuestions, plainWords, placeWork, replyPreview, workAnnouncement, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
+import { canOpen, canReply, gatherWork, groupPlans, interleave, isAnswered, pruneAnswered, needsCount, needsYou, notesByPlan, NO_WORK, othersNeedingYou, pendingQuestions, plainWords, placeWork, planConversation, plansNeedingYou, replyPreview, workAnnouncement, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
 
 const chat = (...rows: ChatRow[]): ChatState => ({ rows, hidden: 0 });
 const user = (id: string): ChatRow => ({ kind: "user", id, text: id });
@@ -696,4 +696,86 @@ test("a planner whose latest plan is a waiting draft reads plan ready and counts
 	const answered = placeWork(placed, "C", [after], 6);
 	assert.deepEqual([answered.placed.map((p) => p.at), workAnnouncement(placed, answered)], [[4], "A planner replied"], "it updates in place");
 	assert.equal(workAnnouncement(answered, placeWork(answered, "C", [second], 8)), "A plan is ready for you");
+});
+
+// ── Lokkit UI step 4: Plans and notes as one list ──
+
+const thread = (id: string, mode: "home" | "plan" | "build", startedBy?: string): ProjectStateView["threads"][number] => ({ id, cli: "codex", mode, createdAt: "2026-12-16T00:00:00.000Z", lastActiveAt: "2026-12-16T00:00:00.000Z", ...(startedBy ? { startedBy } : {}) });
+const day = (n: number) => `2026-12-${String(n).padStart(2, "0")}T00:00:00.000Z`;
+const note = (id: string, from: string, on: number): NoteRecord => ({ id, thread: from, type: "decision", text: id, createdAt: day(on) });
+
+test("the plans that need the user: a Build's, a requested one and a planner's latest, with a plain draft's words; none for a planner without a plan, or once answered", () => {
+	const draft = (id: string, from: string, on: number, extra: Partial<PlanRecord> = {}) => plan(id, { thread: from, status: "draft", createdAt: day(on), ...extra });
+	const state = project(
+		[build("ready", { ready: true }), build("busy"), build("change", { planChange: { reason: "r", at: "c", delivered: true, revision: "p-rev" } })],
+		[
+			draft("p-old", "asks", 1, { status: "cleared", replacedBy: "p-asks" }), draft("p-asks", "asks", 2), draft("p-waits", "waits", 1),
+			draft("p-want", "wants", 1, { buildRequest: { cli: "codex", at: "r" } }), draft("p-rev", "revises", 1), draft("p-quiet", "quiet", 1), draft("p-built", "again", 1, { status: "completed" }),
+		],
+	);
+	const sessions = [planner("asks", "waiting"), planner("waits", "idle"), planner("wants", "waiting"), planner("revises", "waiting"), planner("quiet", "working"), planner("again", "waiting"), planner("new", "waiting")];
+	const chats = Object.fromEntries(["asks", "wants", "revises", "again", "new"].map((id) => [id, chat(user("u"), question(`q-${id}`))]));
+	const all = workByConversation(sessions, chats, state);
+	const needing = plansNeedingYou(all, new Map(), state);
+	assert.deepEqual([...needing].sort(([a], [b]) => a.localeCompare(b)), [
+		["p-asks", "Asking you"], ["p-built", undefined], ["p-change", undefined], ["p-ready", undefined], ["p-rev", undefined], ["p-waits", "Plan ready"], ["p-want", undefined],
+	], "words only for a plain draft: a requested one, a Build's revision and a built plan keep their own");
+	// Answered: it leaves, as it leaves the conversation's count.
+	const answered = new Map(all.C!.filter((i) => i.key === "planner:asks" || i.key === "build:ready").map((i) => [i.key, i.attention]));
+	const left = plansNeedingYou(all, answered, state);
+	assert.deepEqual([left.has("p-asks"), left.has("p-ready"), left.has("p-waits")], [false, false, true]);
+	assert.equal(groupPlans(state, left).find((g) => g.group === "progress")!.plans.some((p) => p.id === "p-ready"), true, "answered and working again: in progress");
+	assert.equal(plansNeedingYou({}, new Map(), state).size, 0);
+});
+
+test("a conversation's count and its plans under Needs you agree, for every kind of item, answered ones too", () => {
+	const threads = [thread("a", "plan", "C"), thread("b", "plan", "D")];
+	const state = project(
+		[build("x", { ready: true }), build("y", { needsUser: { reason: "r", at: "t" }, conversation: "D" }), build("z", { live: false })],
+		[plan("p-a", { thread: "a", status: "draft" }), plan("p-r", { status: "draft", buildRequest: { cli: "codex", at: "r" } })], threads,
+	);
+	(state.plans as { id: string; conversation?: string }[]).find((p) => p.id === "p-y")!.conversation = "D";
+	const all = workByConversation([planner("a", "idle"), { ...planner("b", "waiting"), startedBy: "D" }], { b: chat(user("u"), question("q")) }, state);
+	const agree = (answered: ReadonlyMap<string, string>) => {
+		const needs = groupPlans(state, plansNeedingYou(all, answered, state)).find((g) => g.group === "needs")?.plans ?? [];
+		return ["C", "D"].map((c) => [needsCount(all[c]!, answered), needs.filter((p) => planConversation(p, threads) === c).length]);
+	};
+	// D's planner asks before it has a plan: it counts, and its row in the chat shows it (D11).
+	assert.deepEqual(agree(new Map()), [[3, 3], [2, 1]]);
+	const ready = only(all.C!, "build:x");
+	assert.deepEqual(agree(new Map([[ready.key, ready.attention]])), [[2, 2], [2, 1]]);
+});
+
+test("the groups: Needs you, In progress, Drafts, Done, Cleared, without the empty ones; the conversation in view first, then the newest", () => {
+	const p = (id: string, status: PlanRecord["status"], on: number, conversation: string) => ({ ...plan(id, { status, createdAt: day(on) }), conversation });
+	const state = {
+		threads: [thread("old", "plan", "C")],
+		plans: [
+			p("d1", "draft", 1, "C"), p("d2", "draft", 2, "D"), p("d3", "draft", 3, "C"), p("d4", "draft", 4, "D"),
+			p("done", "completed", 1, "C"), p("gone", "cleared", 1, "C"), p("run", "active", 1, "C"), p("need", "active", 1, "D"),
+			plan("adopted", { thread: "old", status: "draft", createdAt: day(2) }),
+		],
+	};
+	const groups = (needing: ReadonlyMap<string, undefined>, view?: string) => groupPlans(state, needing, view).map((g) => [g.group, ...g.plans.map((q) => q.id)]);
+	assert.deepEqual(groups(new Map([["need", undefined]]), "C"), [["needs", "need"], ["progress", "run"], ["drafts", "d3", "adopted", "d1", "d4", "d2"], ["done", "done"], ["cleared", "gone"]]);
+	assert.deepEqual(groups(new Map()), [["progress", "run", "need"], ["drafts", "d4", "d3", "d2", "adopted", "d1"], ["done", "done"], ["cleared", "gone"]], "no conversation in view: the newest");
+	assert.deepEqual(groupPlans({ plans: [], threads: [] }, new Map(), "C"), []);
+	assert.equal(state.plans[0]!.id, "d1", "the state's own list isn't sorted");
+});
+
+test("a note's plan: its Build's, else its planner's latest, moving when a revision replaces it; the rest without one, this conversation's first", () => {
+	const threads = [thread("pl", "plan", "C"), thread("empty", "plan", "D"), thread("C", "home"), thread("D", "home"), thread("th-b", "build")];
+	const notes = [note("n1", "pl", 1), note("n2", "th-b", 2), note("n3", "pl", 3), note("own", "C", 1), note("theirs", "D", 5), note("lost", "gone", 6), note("early", "empty", 4), note("late", "C", 2)];
+	const first = plan("p-1", { thread: "pl", status: "draft", createdAt: day(1) });
+	const state = (...plans: PlanRecord[]) => ({ ...project([build("b")], plans, threads), notes });
+	const ids = (of: ReadonlyMap<string, NoteRecord[]>) => Object.fromEntries([...of].map(([id, list]) => [id, list.map((n) => n.id)]));
+	const one = notesByPlan(state(first), "C");
+	assert.deepEqual(ids(one.of), { "p-1": ["n3", "n1"], "p-b": ["n2"] }, "newest first");
+	assert.deepEqual(one.loose.map((l) => [l.note.id, l.conversation]), [["late", "C"], ["own", "C"], ["lost", undefined], ["theirs", "D"], ["early", "D"]]);
+	// A revision replaces the draft: its notes move to it.
+	const two = notesByPlan(state({ ...first, status: "cleared", replacedBy: "p-2" }, plan("p-2", { thread: "pl", status: "draft", basedOn: "p-1", createdAt: day(4) })), "C");
+	assert.deepEqual(ids(two.of), { "p-2": ["n3", "n1"], "p-b": ["n2"] });
+	// No conversation in view: only the newest first. A Build whose plan is gone keeps its conversation.
+	assert.deepEqual(notesByPlan(state(first)).loose.map((l) => l.note.id), ["lost", "theirs", "early", "late", "own"]);
+	assert.deepEqual(notesByPlan({ notes: [note("n", "th-b", 1)], plans: [], builds: [build("b")], threads }).loose.map((l) => l.conversation), ["C"]);
 });

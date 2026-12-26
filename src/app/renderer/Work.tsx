@@ -10,11 +10,7 @@ import { MAX_MESSAGE_BYTES, QuestionCard } from "./Chat.tsx";
 import { IconButton } from "./Icon.tsx";
 import { BUILD_STATE_WORDS } from "./labels.ts";
 import { ApproveBuild, TaskBar, type BuildChoice } from "./PlansPane.tsx";
-import { canOpen, canReply, needsYou, type PlannerState, type WorkerTab, type WorkItem } from "./work.ts";
-
-export const PLANNER_STATE_WORDS: Readonly<Record<PlannerState, string>> = {
-	planning: "Planning…", asking: "Asking you", "plan ready": "Plan ready", replied: "Replied", idle: "Idle", ended: "Ended", closed: "Closed",
-};
+import { canOpen, canReply, needsYou, PLANNER_STATE_WORDS, type WorkerTab, type WorkItem } from "./work.ts";
 
 export interface WorkRowProps {
 	item: WorkItem;

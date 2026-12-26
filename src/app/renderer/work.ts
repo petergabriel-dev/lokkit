@@ -3,7 +3,7 @@
 // writes them, never an agent; they're never logged or sent to Home's agent. Pure, so `npm test`
 // covers it: no React and no I/O.
 import type { ChatRow, ProjectStateView } from "../main/policy.ts";
-import type { PlanRecord } from "../main/store.ts";
+import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { endsStopped, isOpenQuestion, type ChatState } from "./chat.ts";
 import { AWAY_MINUTES, buildState, isAwayMinutes, planThreadName, threadLabel, type BuildState } from "./labels.ts";
 import type { SessionView } from "./SessionPanel.tsx";
@@ -13,6 +13,9 @@ export type QuestionRow = Extract<ChatRow, { kind: "question" }>;
 
 /** A planner's one state, in the row's words: Planning…, Asking you, Plan ready, Replied, Idle, Ended, Closed. */
 export type PlannerState = "planning" | "asking" | "plan ready" | "replied" | "idle" | "ended" | "closed";
+export const PLANNER_STATE_WORDS: Readonly<Record<PlannerState, string>> = {
+	planning: "Planning…", asking: "Asking you", "plan ready": "Plan ready", replied: "Replied", idle: "Idle", ended: "Ended", closed: "Closed",
+};
 
 /**
  * Each item's `attention` is what it wants from the user: when it changes to a new non-empty value
@@ -374,6 +377,75 @@ export function othersNeedingYou(all: Readonly<Record<string, readonly WorkItem[
 		for (const item of items) if (item.key !== open && needsYou(item) && !isAnswered(item, answered)) out.push({ conversation, item });
 	}
 	return out;
+}
+
+type Threads = ProjectStateView["threads"];
+type Plan = ProjectStateView["plans"][number];
+
+/**
+ * The plans that need the user, from the same items the conversations' counts count, so the two can't disagree
+ * (PlansPane.md "Lokkit UI"). Each with the words that replace "Draft" when it is a plain draft whose planner waits. A
+ * planner that asks before it has a plan has none here (D11): its row in the chat shows it.
+ */
+export function plansNeedingYou(all: Readonly<Record<string, readonly WorkItem[]>>, answered: Answered, { plans, builds }: Pick<ProjectStateView, "plans" | "builds">): ReadonlyMap<string, string | undefined> {
+	const out = new Map<string, string | undefined>();
+	for (const { item } of othersNeedingYou(all, answered)) {
+		if (item.kind === "planner") {
+			const plan = latestPlan(plans, item.session ?? undefined);
+			if (plan) out.set(plan.id, plan === waitingDraft(item.session, { plans, builds }) ? PLANNER_STATE_WORDS[item.state] : out.get(plan.id));
+			continue;
+		}
+		const id = item.kind === "approve" ? item.plan : builds.find((b) => b.id === item.build)?.plan;
+		if (id !== undefined) out.set(id, out.get(id));
+	}
+	return out;
+}
+
+export type PlanGroup = "needs" | "progress" | "drafts" | "done" | "cleared";
+const GROUPS: readonly PlanGroup[] = ["needs", "progress", "drafts", "done", "cleared"];
+const GROUP_OF: Readonly<Record<PlanRecord["status"], PlanGroup>> = { active: "progress", draft: "drafts", completed: "done", cleared: "cleared" };
+
+/** The conversation in view first, then the newest. */
+const newestFirst = <T extends { createdAt: string }>(items: readonly T[], here: (item: T) => boolean): T[] =>
+	[...items].sort((a, b) => Number(here(b)) - Number(here(a)) || b.createdAt.localeCompare(a.createdAt));
+
+/** A plan's conversation: its own, or its planner's. */
+export const planConversation = (plan: Plan, threads: Threads): string | undefined => plan.conversation ?? threads.find((t) => t.id === plan.thread)?.startedBy;
+
+/** Plans and notes' groups in their order, without the empty ones: what needs the user first, whatever its status. */
+export function groupPlans({ plans, threads }: Pick<ProjectStateView, "plans" | "threads">, needing: ReadonlyMap<string, unknown>, conversation?: string): { group: PlanGroup; plans: Plan[] }[] {
+	const sorted = newestFirst(plans, (p) => conversation !== undefined && planConversation(p, threads) === conversation);
+	return GROUPS.map((group) => ({ group, plans: sorted.filter((p) => (needing.has(p.id) ? "needs" : GROUP_OF[p.status]) === group) })).filter((g) => g.plans.length > 0);
+}
+
+export interface LooseNote {
+	note: NoteRecord;
+	/** The conversation that saved it, or whose worker did; none once its thread is gone. */
+	conversation?: string;
+}
+
+/**
+ * Which plan each note belongs to; a note names only the thread that saved it. A Build's go to the Build's plan, a
+ * planner's to its latest plan, so they move when a revision replaces it. The rest belong to no plan.
+ */
+export function notesByPlan({ notes, plans, builds, threads }: Pick<ProjectStateView, "notes" | "plans" | "builds" | "threads">, conversation?: string): { of: ReadonlyMap<string, NoteRecord[]>; loose: LooseNote[] } {
+	const of = new Map<string, NoteRecord[]>();
+	const loose: LooseNote[] = [];
+	for (const note of newestFirst(notes, () => false)) {
+		const thread = threads.find((t) => t.id === note.thread);
+		const build = builds.find((b) => b.thread === note.thread);
+		const plan = build ? plans.find((p) => p.id === build.plan) : thread?.mode === "plan" ? latestPlan(plans, thread.id) : undefined;
+		if (plan) {
+			const list = of.get(plan.id);
+			if (list) list.push(note);
+			else of.set(plan.id, [note]);
+			continue;
+		}
+		const from = build?.conversation ?? thread?.startedBy ?? (thread?.mode === "home" ? thread.id : undefined);
+		loose.push({ note, ...(from !== undefined ? { conversation: from } : {}) });
+	}
+	const here = (n: LooseNote) => conversation !== undefined && n.conversation === conversation;
+	return { of, loose: [...loose.filter(here), ...loose.filter((n) => !here(n))] };
 }
 
 /** Open work is added to Home; ended work only updates a row already there. L29: a saved planner with no Build yet is open work. */
