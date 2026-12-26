@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lokkit onboarding</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/lokkitglass/tokens.css">
+<link rel="stylesheet" href="ds/lokkitglass/components/bundle.css">
+<link rel="stylesheet" href="lokkit.css">
+<link rel="stylesheet" href="onboarding.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div data-theme="{{theme}}" data-transparency="{{transparency}}" class="lk-ambient" style="position: relative; width: {{rootW}}px; height: {{rootH}}px; box-sizing: border-box; padding: var(--space-2); display: flex; gap: var(--space-2); font-family: var(--font-sans); font-size: 13px; line-height: 20px; color: var(--ink); overflow: hidden">
+
+<sc-if value="{{hasPic}}" hint-placeholder-val="{{true}}">
+<div class="lx-pic ob-pic" data-spread="{{spread}}" data-lift="{{lifted}}" data-settled="{{settled}}" aria-hidden="true" style="transform: {{picAt}}"><div class="lx-pic__back"></div><div class="lx-pic__tab"></div>
+<div class="lx-sheet lx-sheet--conv"><i style="width: 62%"></i><i></i><i style="width: 84%"></i><i style="width: 70%"></i><i style="width: 90%"></i></div>
+<div class="lx-sheet lx-sheet--build"><i style="width: 54%"></i><i></i><i style="width: 76%"></i><i style="width: 88%"></i><i style="width: 60%"></i></div>
+<div class="lx-sheet lx-sheet--plan"><i style="width: 70%"></i><b></b><b></b><b></b><b></b><b></b></div>
+<div class="lx-pic__front"></div></div>
+</sc-if>
+
+<sc-if value="{{isAgents}}" hint-placeholder-val="{{true}}">
+<main class="ob-stage">
+<div style="position: absolute; left: {{leftX}}px; top: {{leftY}}px; width: {{leftW}}px; display: grid; gap: var(--space-2)">
+<h1 class="lk-display">Welcome to Lokkit</h1>
+<p style="margin: 0; font-size: 15px; line-height: 20px; color: var(--ink-muted); max-width: 40ch">Discuss, plan and build with your own coding agents.</p>
+</div>
+<div class="ob-steps" style="left: {{leftX}}px; top: {{stepsY}}px; width: {{leftW}}px; column-gap: {{stepGap}}px">
+<div><p class="lk-strong">Discuss</p><p class="lk-muted">Talk the work through.</p></div>
+<div><p class="lk-strong">Plan</p><p class="lk-muted">Agree the tasks first.</p></div>
+<div><p class="lk-strong">Build</p><p class="lk-muted">Review it, then merge.</p></div>
+</div>
+<div style="position: absolute; left: {{cardX}}px; top: 0; bottom: 0; width: {{cardW}}px; display: flex; align-items: center">
+<section class="lk-glass ob-card" aria-labelledby="ob-agents" style="width: 100%">
+<div><h2 class="lk-title" id="ob-agents">Your agents</h2><p class="lk-muted">{{agentsLine}}</p></div>
+<ul class="ob-agents" id="ob-list" ref="{{setList}}">
+<sc-for list="{{agents}}" as="a" hint-placeholder-count="2">
+<li data-agent="{{a.name}}">
+<div class="ob-agent">
+<div style="min-width: 0"><div class="lk-strong">{{a.name}}</div><div class="ob-agent__sub" role="status" style="color: {{a.color}}">{{a.sub}}</div></div>
+<div class="lk-row" style="flex-wrap: nowrap; flex: none"><sc-if value="{{a.right}}" hint-placeholder-val="{{false}}"><span class="lk-caption">{{a.right}}</span></sc-if><sc-for list="{{a.actions}}" as="b" hint-placeholder-count="1"><button class="{{b.cls}}" aria-label="{{b.aria}}" aria-expanded="{{b.expanded}}" onClick="{{b.go}}">{{b.label}}</button></sc-for></div>
+</div>
+<sc-if value="{{a.more}}" hint-placeholder-val="{{false}}">
+<div class="ob-more"><p>{{a.moreText}}</p>
+<div class="ob-code"><code>{{a.code}}</code><button class="lk-btn lk-btn--quiet" onClick="{{a.copy}}">{{a.copyLabel}}</button></div>
+</div>
+</sc-if>
+</li>
+</sc-for>
+</ul>
+<sc-if value="{{hasMore}}" hint-placeholder-val="{{false}}"><button class="lk-btn lk-btn--quiet ob-moreagents" aria-expanded="{{moreOpen}}" aria-controls="ob-list" onClick="{{toggleMore}}">{{moreLabel}}</button></sc-if>
+<div><p class="lk-strong">Agents have full access to your Mac</p><p>They run as you, and can change any file or run any command without asking first. Only Lokkit's own data is protected.</p></div>
+<div class="ob-foot"><span class="lk-muted">{{footLine}}</span><button class="{{nextCls}}" disabled="{{nextOff}}" style="flex: none" onClick="{{next}}">{{nextLabel}}</button></div>
+</section>
+</div>
+</main>
+</sc-if>
+
+<sc-if value="{{isProject}}" hint-placeholder-val="{{false}}">
+<main class="ob-stage" aria-labelledby="ob-open">
+<div class="ob-in" style="position: absolute; left: 0; right: 0; top: {{wordsY}}px; display: grid; gap: var(--space-8); justify-items: center">
+<div style="display: grid; gap: var(--space-2); text-align: center"><h1 class="lk-display" id="ob-open">Open a project</h1><p style="margin: 0; font-size: 15px; line-height: 20px; color: var(--ink-muted)">Choose a folder, or drop one here.</p></div>
+<button class="lk-btn lk-btn--primary ob-large" style="gap: var(--space-2)" onMouseEnter="{{lift}}" onMouseLeave="{{drop}}" onFocus="{{lift}}" onBlur="{{drop}}" onClick="{{openProject}}">{{openLabel}}<sc-if value="{{openIdle}}" hint-placeholder-val="{{true}}"><span aria-hidden="true" style="font-weight: 400">⌘O</span></sc-if></button>
+</div>
+</main>
+</sc-if>
+
+<sc-if value="{{isApp}}" hint-placeholder-val="{{false}}">
+<nav class="lk-glass" aria-label="Conversations" style="display: flex; flex-direction: column; min-height: 0; overflow: hidden; width: 248px; box-sizing: border-box; flex-shrink: 0; padding: var(--space-3) var(--space-2); gap: var(--space-2)">
+<h2 class="lk-title" style="padding: 0 var(--space-3)">Conversations</h2>
+<div style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0">
+<sc-if value="{{talking}}" hint-placeholder-val="{{false}}"><button class="lk-conv" aria-current="true"><span class="lk-conv__name">{{convName}}</span><span class="lk-conv__meta">{{agent}}</span></button></sc-if>
+<sc-for list="{{past}}" as="p" hint-placeholder-count="0"><button class="lk-conv lk-conv--past"><span class="lk-conv__name">{{p.name}}</span><span class="lk-conv__meta">Just now</span></button></sc-for>
+<sc-if value="{{noConvs}}" hint-placeholder-val="{{true}}"><p class="lk-muted" style="margin: 0; padding: 0 var(--space-3)">No conversations yet. Your first message starts one.</p></sc-if>
+</div>
+<button class="lk-btn" style="justify-content: center" onClick="{{newConv}}">+ New conversation</button>
+</nav>
+
+<main class="lk-glass" style="display: flex; flex-direction: column; min-height: 0; overflow: hidden; flex: 1; min-width: 0; position: relative; justify-content: {{justify}}">
+<sc-if value="{{starting}}" hint-placeholder-val="{{true}}">
+<div class="ob-in" style="padding: 0 {{padX}} var(--space-1); width: 100%; max-width: 760px; margin: 0 auto; box-sizing: border-box"><h1 class="lk-display">What are we working on?</h1></div>
+</sc-if>
+<sc-if value="{{talking}}" hint-placeholder-val="{{false}}">
+<header style="padding: var(--space-3) {{padX}}; border-bottom: 1px solid var(--glass-stroke); display: flex; align-items: center; gap: var(--space-3); min-height: 32px"><h1 class="lk-title cx-cut">{{convName}}</h1><span class="lk-caption lk-muted" style="white-space: nowrap">{{agent}} · full access: claims the checkout before editing; you commit</span></header>
+<div style="flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2) {{padX}} var(--space-4); display: flex; flex-direction: column; gap: var(--space-3)">
+<div class="lk-turn lk-turn--user">{{said}}</div>
+<sc-if value="{{working}}" hint-placeholder-val="{{false}}"><div class="lk-caption lk-muted" role="status">working…</div></sc-if>
+<sc-if value="{{answered}}" hint-placeholder-val="{{false}}"><div class="lk-turn">{{answer}}</div></sc-if>
+<sc-if value="{{suggest}}" hint-placeholder-val="{{false}}">
+<section class="lk-glass lk-glass--inset lx-card" aria-label="Suggestion"><div class="lk-row"><span class="lk-badge lk-badge--quiet">Suggestion</span></div><p>Plan this before anything changes. A planner writes the tasks, and a Build starts only when you approve them.</p>
+<sc-if value="{{planOpen}}" hint-placeholder-val="{{true}}"><div class="lk-row"><button class="lk-btn" onClick="{{startPlan}}">Plan</button></div></sc-if>
+<sc-if value="{{planned}}" hint-placeholder-val="{{false}}"><p class="lk-muted">Planning started with {{agent}}.</p></sc-if></section>
+</sc-if>
+</div>
+</sc-if>
+<div style="padding: var(--space-3) {{padX}} var(--space-4); display: grid; gap: var(--space-2); width: 100%; max-width: {{wrapMax}}; margin: 0 auto; box-sizing: border-box">
+<div class="lk-glass lk-glass--strong lk-composer">
+<textarea ref="{{setField}}" class="lk-composer__field ob-field" rows="2" aria-label="{{fieldLabel}}" placeholder="{{placeholder}}" value="{{draft}}" onChange="{{onDraft}}" onKeyDown="{{onKey}}"></textarea>
+<div class="lk-composer__bar">
+<div class="lk-row"><button class="lk-btn lk-btn--quiet">Attach…</button><select class="lk-picker cx-select" style="width: auto" aria-label="Agent" value="{{agent}}" onChange="{{onAgent}}"><sc-for list="{{agentOptions}}" as="o" hint-placeholder-count="2"><option value="{{o.value}}">{{o.label}}</option></sc-for></select><select class="lk-picker cx-select" style="width: auto" aria-label="Model"><option>Default model</option></select><select class="lk-picker cx-select" style="width: auto" aria-label="Effort"><option>Default effort</option></select></div>
+<button class="lk-btn lk-btn--primary" disabled="{{sendOff}}" onClick="{{send}}">Send</button>
+</div>
+</div>
+<sc-if value="{{starting}}" hint-placeholder-val="{{true}}">
+<p class="lk-muted" style="margin: 0; padding: 0 var(--space-3)">Starts on the project's default. Nothing is created until you send.</p>
+<sc-if value="{{noAgent}}" hint-placeholder-val="{{false}}">
+<div class="lk-alert lk-alert--attention" role="status" style="margin-top: var(--space-3)"><span class="lk-alert__title">No agent is ready</span><span>Your first message needs one. What you type here is kept.</span><div class="lk-alert__actions"><button class="lk-btn" onClick="{{backToAgents}}">Set up an agent</button></div></div>
+</sc-if>
+<sc-if value="{{starters}}" hint-placeholder-val="{{true}}">
+<div class="ob-start" style="margin-top: var(--space-4)"><h2 class="lk-caption lk-muted" style="margin: 0 0 var(--space-1); padding: 0 var(--space-3)">Or begin with one of these</h2>
+<sc-for list="{{starterList}}" as="t" hint-placeholder-count="3"><button class="lx-line" onClick="{{t.pick}}"><span class="cx-cut">{{t.label}}</span><span class="ob-kind">{{t.kind}}</span></button></sc-for></div>
+</sc-if>
+<sc-if value="{{hasGit}}" hint-placeholder-val="{{false}}">
+<section class="lk-glass lk-glass--inset ob-note" aria-labelledby="ob-git" style="margin-top: var(--space-4)">
+<h2 class="lk-strong" id="ob-git" style="margin: 0; font-size: 13px; line-height: 20px">{{gitTitle}}</h2><p>{{gitText}}</p>
+<sc-if value="{{gitCode}}" hint-placeholder-val="{{false}}"><div class="ob-code"><code>{{gitCode}}</code><button class="lk-btn lk-btn--quiet" onClick="{{gitCopy}}">{{gitCopyLabel}}</button></div></sc-if>
+<div class="lk-row"><button class="lk-btn" onClick="{{gitGo}}">{{gitButton}}</button><button class="lk-btn lk-btn--quiet" onClick="{{gitHide}}">Not now</button></div>
+</section>
+</sc-if>
+<sc-if value="{{gitDone}}" hint-placeholder-val="{{false}}"><p class="lk-muted" role="status" style="margin: var(--space-4) 0 0; padding: 0 var(--space-3)">This project is ready for Builds.</p></sc-if>
+</sc-if>
+</div>
+</main>
+
+<sc-if value="{{pane}}" hint-placeholder-val="{{true}}">
+<aside class="lk-glass" aria-label="Plans and notes" style="display: flex; flex-direction: column; width: 340px; box-sizing: border-box; flex-shrink: 0; padding: var(--space-3) var(--space-4) var(--space-4); gap: var(--space-3)">
+<h2 class="lk-title" style="min-height: 28px; display: flex; align-items: center">Plans and notes</h2>
+<div class="lk-tabs" role="tablist" style="padding: 0; margin-top: calc(-1 * var(--space-2))"><button class="lk-tab" style="padding-left: 0; margin-right: var(--space-2)" role="tab" aria-selected="true">Plans</button><button class="lk-tab" role="tab" aria-selected="false">Notes</button></div>
+<p class="lk-muted" style="margin: 0">No plans yet.</p>
+</aside>
+</sc-if>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scene":{"editor":"enum","options":["one","checking","both","out","waiting","failed","terminal","missing","install","still","project","start","picked","nogit","nocommit","identity","inside","noagent","reply","many","more","manynone","ownlogin","moreinstall","grok","grokinstall","groksignin","grokready"],"default":"one"},"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"size":{"editor":"enum","options":["full","min"],"default":"full"},"transparency":{"editor":"enum","options":["normal","reduced"],"default":"normal"},"$preview":{"width":1440,"height":900}}'>
+const CLAUDE = "Claude Code", CODEX = "Codex";
+// Lokkit runs only the first two today. Grok Build is next. The last two are examples.
+const GROK = "Grok Build", OPENCODE = "OpenCode", AGY = "Antigravity CLI", LATER = [GROK, OPENCODE, AGY];
+const INFO = {
+  [CLAUDE]: { version: "2.1.346", login: "claude auth login", install: "curl -fsSL https://claude.ai/install.sh | bash", check: "claude --version" },
+  [CODEX]: { version: "0.175.0", login: "codex login", install: "curl -fsSL https://chatgpt.com/codex/install.sh | sh", check: "codex --version" },
+  [GROK]: { version: "2.0.0", login: "grok login", install: "curl -fsSL https://x.ai/cli/unified/install.sh | bash", check: "grok --version" },
+  // own: this agent signs in from its own screen in Terminal, so Lokkit can't start it.
+  [OPENCODE]: { version: "2.6.7", login: "opencode", own: "Run this in Terminal, type /connect to sign in, then check again.", install: "curl -fsSL https://opencode.ai/v2/install | bash", check: "opencode --version" },
+  [AGY]: { version: "1.1.12", login: "agy", own: "Run this in Terminal and sign in, then check again.", install: "curl -fsSL https://antigravity.google/cli/install.sh | bash", check: "agy --version" }
+};
+// Each agent: ready, checking, out, waiting, failed, terminal, missing, still.
+const AGENTS = {
+  one: ["ready", "out"], checking: ["checking", "checking"], both: ["ready", "ready"], out: ["out", "out"], waiting: ["waiting", "out"], failed: ["failed", "out"],
+  terminal: ["terminal", "out"], missing: ["missing", "missing"], install: ["missing", "missing"], still: ["still", "missing"], noagent: ["missing", "out"],
+  many: ["ready", "out", "missing", "missing", "missing"], more: ["ready", "out", "missing", "missing", "missing"], moreinstall: ["ready", "out", "missing", "missing", "missing"], manynone: ["missing", "missing", "missing", "missing", "missing"], ownlogin: ["missing", "missing", "missing", "out", "missing"],
+  grok: ["ready", "out", "missing"], grokinstall: ["ready", "out", "missing"], groksignin: ["ready", "out", "waiting"], grokready: ["ready", "out", "ready"]
+};
+const STARTERS = [
+  { label: "Explain how this project is put together", kind: "Discuss", text: "Explain how this project is put together, and where to start reading." },
+  { label: "Find one small thing worth fixing", kind: "Discuss", text: "Find one small thing worth fixing, and tell me about it before you change anything." },
+  { label: "Plan a change", kind: "Plan", text: "plan " }
+];
+const GIT = {
+  nogit: { title: "Builds need git", text: "This folder isn't a git repository. You can talk and plan here now. Before your first Build, run this in the folder, then make a first commit.", code: "git init", button: "Check again" },
+  nocommit: { title: "Builds need a first commit", text: "This repository has no commits yet. You can talk and plan here now. Before your first Build, make a first commit.", button: "Check again" },
+  identity: { title: "Git doesn't know your name yet", text: "Lokkit commits each finished task as you. Before your first Build, set the name and email git should use.", code: "git config --global user.name \"Your Name\"\ngit config --global user.email \"you@example.com\"", button: "Check again" },
+  inside: { title: "Builds run from the top folder", text: "“web” is inside the repository “tides”. You can talk and plan here, but a Build needs the repository's top folder.", button: "Open tides" }
+};
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    const scene = this.props.scene ?? "one", st = AGENTS[scene] || ["ready", "ready"];
+    const s = { view: AGENTS[scene] && scene !== "noagent" ? "agents" : scene === "project" ? "project" : "app", st: Object.fromEntries([CLAUDE, CODEX].concat(LATER).slice(0, st.length).map((n, i) => [n, st[i]])), more: scene === "more" || scene === "moreinstall", open: scene === "install" || scene === "still" ? CLAUDE : scene === "ownlogin" || scene === "moreinstall" ? OPENCODE : scene === "grokinstall" ? GROK : "", copied: "", lifted: false, settled: false, opening: false, opened: false,
+      agent: CLAUDE, draft: "", said: "", past: [], working: false, planned: false, git: GIT[scene] ? scene : "", gitBusy: false, gitDone: false };
+    if (scene === "picked") s.draft = STARTERS[0].text;
+    if (s.view === "app") s.opened = true;
+    if (scene === "reply") s.said = STARTERS[0].text;
+    this.timers = []; this.state = s; this.base = Component.first(s.st);
+  }
+  componentWillUnmount() { this.timers.forEach(clearTimeout); }
+  later(ms, fn) { this.timers.push(setTimeout(fn, ms)); }
+  set(name, value) { this.setState({ st: { ...this.state.st, [name]: value } }); }
+  ready() { return Object.values(this.state.st).includes("ready"); }
+  copy(id, text) { try { navigator.clipboard.writeText(text).catch(() => {}); } catch (e) { /* the label still answers */ } this.setState({ copied: id }); this.later(1600, () => this.setState({ copied: "" })); }
+  signIn(name) { this.set(name, "waiting"); this.later(2200, () => { if (this.state.st[name] === "waiting") this.set(name, "ready"); }); }
+  check(name) { const was = this.state.st[name]; this.set(name, "checking"); this.later(900, () => { this.set(name, was === "terminal" || was === "out" ? "ready" : "out"); this.setState({ open: "" }); }); }
+  // Up to four agents: all show. With five or more, those on this Mac come first and the rest wait behind "Show more". With none on this Mac, the first two show.
+  // The rows picked at launch keep their place, so nothing jumps while an agent is being checked.
+  static first(st) { const names = Object.keys(st), on = names.filter((n) => !["missing", "still"].includes(st[n])); return names.length < 5 ? names : on.length ? on : names.slice(0, 2); }
+  found() { const st = this.state.st, on = Component.first(st); return Object.keys(st).filter((n) => this.base.includes(n) || (on.includes(n) && !["missing", "still"].includes(st[n]))); }
+  toggle(name) {
+    this.setState({ open: this.state.open === name ? "" : name });
+    this.later(0, () => { const ul = this.list, li = ul && [...ul.children].find((x) => x.dataset.agent === name); if (!li) return; const over = li.offsetTop + li.offsetHeight - ul.offsetTop - ul.clientHeight; if (over > ul.scrollTop) ul.scrollTop = over; });
+  }
+  agentRow(name) {
+    const s = this.state, st = s.st[name], info = INFO[name], open = s.open === name, ready = this.ready();
+    const lead = !ready && !Object.values(s.st).includes("waiting") && name === Object.keys(s.st).find((n) => ["out", "failed"].includes(s.st[n]));
+    const btn = (label, go, cls, expanded) => ({ label, go, cls: "lk-btn" + (cls || ""), aria: label.replace("…", "") + (/install|Hide/.test(label) ? "" : ": ") + (/install|Hide/.test(label) ? " " : "") + name, expanded });
+    const needs = ready ? "var(--ink-muted)" : "var(--attention)", muted = "var(--ink-muted)";
+    const own = !!info.own, sign = btn(own && open ? "Hide" : "Sign in…", () => own ? this.toggle(name) : this.signIn(name), lead && !(own && open) ? " lk-btn--primary" : "", own ? (open ? "true" : "false") : undefined);
+    const how = btn(open ? "Hide" : "How to install", () => this.toggle(name), "", open ? "true" : "false"), again = btn("Check again", () => this.check(name));
+    const row = { ready: { sub: info.version, color: muted, right: "Signed in", actions: [] }, checking: { sub: "Checking…", color: muted, actions: [] }, out: { sub: "Not signed in", color: needs, actions: own && open ? [sign, again] : [sign], more: own && open && info.own, code: info.login },
+      waiting: { sub: "Finish in your browser", color: needs, actions: [btn("Cancel", () => this.set(name, "out"), " lk-btn--quiet")] },
+      failed: { sub: "Still not signed in", color: "var(--danger)", actions: [sign] },
+      terminal: { sub: "Sign-in couldn't start from Lokkit", color: "var(--danger)", actions: [again], more: "Run this in Terminal, then check again.", code: info.login },
+      missing: { sub: "Not found on this Mac", color: needs, actions: open ? [how, again] : [how], more: open && "Paste this into Terminal. When it finishes, check again.", code: info.install },
+      still: { sub: "Still not found", color: "var(--danger)", actions: open ? [how, again] : [how], more: open && "Lokkit looked in every folder on your shell's PATH. Run this in a new Terminal window to see if it installed.", code: info.check } }[st];
+    return { name, right: "", ...row, moreText: row.more || "", more: !!row.more, copyLabel: s.copied === name ? "Copied" : "Copy", copy: () => this.copy(name, row.code) };
+  }
+  gitVals() {
+    const s = this.state, g = GIT[s.git];
+    if (!g) return { hasGit: false, gitCode: "" };
+    return { hasGit: true, gitTitle: g.title, gitText: g.text, gitCode: g.code || "", gitCopy: () => this.copy("git", g.code), gitCopyLabel: s.copied === "git" ? "Copied" : "Copy", gitButton: s.gitBusy ? "Checking…" : g.button, gitHide: () => this.setState({ git: "" }),
+      gitGo: () => { if (s.git === "inside") return this.setState({ git: "", gitDone: true }); this.setState({ gitBusy: true }); this.later(700, () => this.setState(s.git === "nogit" ? { gitBusy: false, git: "nocommit" } : { gitBusy: false, git: "", gitDone: true })); } };
+  }
+  send() {
+    const said = this.state.draft.trim(); if (!said || /^plan$/i.test(said) || !this.ready()) return;
+    this.setState({ said, draft: "", working: true, planned: false }); this.later(1300, () => this.setState({ working: false }));
+  }
+  renderVals() {
+    const s = this.state, min = (this.props.size ?? "full") === "min", ready = this.ready(), checking = Object.values(s.st).every((x) => x === "checking");
+    const W = min ? 900 : 1440, H = min ? 600 : 900, k = min ? 0.75 : 0.9, sheets = 440 * k, tall = 160 * k;
+    const cardW = min ? 440 : 472, gap = min ? 40 : 72, leftX = Math.round((W - sheets - gap - cardW) / 2), leftH = 34 + 8 + 40 + 28 + tall + 12 + 60, leftY = Math.round((H - leftH) / 2), sheetY = leftY + 110, picY = Math.round((H - 412) / 2);
+    const plan = /^plan\b/i.test(s.said), talking = !!s.said, stText = { ready: "", checking: "", out: " (not signed in)", waiting: " (not signed in)", failed: " (not signed in)", terminal: " (not signed in)", missing: " (not found)", still: " (not found)" };
+    const name = plan ? "Plan a change" : s.said === STARTERS[0].text ? "How the project fits together" : s.said.slice(0, 40);
+    const starterDraft = !s.draft || STARTERS.some((t) => t.text === s.draft);
+    const leave = () => { this.setState({ view: s.opened ? "app" : "project", agent: Object.keys(s.st).find((n) => s.st[n] === "ready") || CLAUDE }); this.later(520, () => this.setState({ settled: true })); };
+    const found = this.found(), all = Object.keys(s.st), rest = all.length - found.length, shown = s.more ? this.base.concat(all.filter((n) => !this.base.includes(n))) : found;
+    return {
+      theme: this.props.theme ?? "dark", transparency: this.props.transparency ?? "normal", rootW: W, rootH: H, padX: min ? "var(--space-4)" : "var(--space-6)",
+      isAgents: s.view === "agents", isProject: s.view === "project", isApp: s.view === "app", hasPic: s.view !== "app", spread: s.view === "agents" ? "true" : "false", lifted: s.lifted || s.opening ? "true" : "false", settled: s.settled ? "true" : "false",
+      picAt: s.view === "agents" ? `translate(${leftX}px, ${sheetY}px) scale(${k})` : `translate(${(W - 340) / 2}px, ${picY}px) scale(1)`,
+      leftX, leftY, leftW: sheets, stepsY: sheetY + tall + 12, stepGap: 22 * k, cardX: leftX + sheets + gap, cardW, wordsY: picY + 282,
+      agentsLine: "One is enough. You can add more later.", agents: shown.map((n) => this.agentRow(n)), setList: (el) => { this.list = el; },
+      hasMore: rest > 0, moreOpen: s.more ? "true" : "false", moreLabel: s.more ? "Show fewer" : `Show ${rest} more`, toggleMore: () => this.setState({ more: !s.more, open: "" }),
+      footLine: checking ? "" : ready ? "Nothing starts until you send a message." : "Your first message needs an agent.", nextLabel: ready || checking ? "Continue" : "Set up later", nextOff: checking, nextCls: "lk-btn ob-large" + (ready ? " lk-btn--primary" : ""), next: leave,
+      lift: () => this.setState({ lifted: true, settled: true }), drop: () => this.setState({ lifted: false }), openIdle: !s.opening, openLabel: s.opening ? "Opening…" : "Open Project…", openProject: () => { if (s.opening) return; this.setState({ opening: true }); this.later(600, () => this.setState({ opening: false, view: "app", opened: true })); },
+      starting: !talking, talking, justify: talking ? "flex-start" : "center", wrapMax: talking ? "none" : "760px", pane: !min, agent: s.agent, agentOptions: found.map((n) => ({ value: n, label: n + stText[s.st[n]] })), onAgent: (e) => this.setState({ agent: e.target.value }),
+      fieldLabel: talking ? "Message to " + s.agent : "Message to a new conversation", placeholder: talking ? "Write to this conversation, or say “plan …”" : "Describe the work, or say “plan …”", draft: s.draft, onDraft: (e) => this.setState({ draft: e.target.value }), setField: (el) => { this.field = el; },
+      onKey: (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); this.send(); } }, sendOff: !s.draft.trim() || /^plan$/i.test(s.draft.trim()) || !ready || s.working, send: () => this.send(),
+      noAgent: !ready, backToAgents: () => this.setState({ view: "agents", settled: false }), starters: starterDraft && !s.past.length, past: s.past, noConvs: !talking && !s.past.length, starterList: STARTERS.map((t) => ({ ...t, pick: () => { this.setState({ draft: t.text }); this.later(0, () => { const f = this.field; if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); } }); } })),
+      ...this.gitVals(), gitDone: s.gitDone,
+      convName: name, said: s.said, working: s.working, answered: !s.working && !plan, suggest: talking && !s.working && plan, planOpen: !s.planned, planned: s.planned, startPlan: () => this.setState({ planned: true }),
+      answer: s.said === STARTERS[0].text ? "Tides is a tide-table app in three parts: src/stations finds the station, src/tides works out the times, and src/alerts decides what to send. Start with src/alerts/schedule.ts. It's short, and it shows how the other two are used." : "Got it. I'll read what's there first, then tell you what I'd do before I change anything.",
+      newConv: () => this.setState({ said: "", draft: "", working: false, past: talking ? [{ name }].concat(s.past) : s.past })
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,170 @@
+/* Lokkit Clear Glass — component styles. Values come from tokens.css; nothing here sets a colour of its own. */
+
+body { margin: 0; font-family: var(--font-sans); font-size: 13px; line-height: 20px; color: var(--ink); background: var(--ambient-base); -webkit-font-smoothing: antialiased; }
+
+/* The field: the quiet ground every pane floats on. Two broad pools, nothing busy. */
+.lk-ambient {
+	background:
+		radial-gradient(70% 90% at 10% 0%, var(--ambient-pool-cool), transparent 70%),
+		radial-gradient(60% 80% at 100% 100%, var(--ambient-pool-glow), transparent 70%),
+		var(--ambient-base);
+	color: var(--ink);
+}
+.lk-pad { padding: var(--space-6); }
+.lk-row { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+.lk-stack { display: flex; flex-direction: column; gap: var(--space-2); }
+
+/* Glass: clear, never frosted. Visible by its lit top edge, its hairline and a faint sheen. */
+.lk-glass {
+	background: linear-gradient(135deg, var(--glass-sheen), transparent 45%), var(--glass-fill);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-glass);
+	-webkit-backdrop-filter: blur(var(--blur-glass));
+	backdrop-filter: blur(var(--blur-glass));
+}
+.lk-glass--strong { background: var(--glass-fill-strong); }
+/* Inset: a pane inside a pane. Edge and hairline only, no fill and no sheen, so the text ground stays one layer deep. */
+.lk-glass--inset { background: transparent; }
+.lk-glass--modal { background: linear-gradient(135deg, var(--glass-sheen), transparent 45%), var(--glass-fill-modal); border-radius: var(--radius-xl); box-shadow: var(--shadow-modal); }
+/* Float: a pane that sits over content (the needs-you bubble, menus) carries the field with it, so nothing reads through behind its text. */
+.lk-glass--float { background: linear-gradient(135deg, var(--glass-sheen), transparent 45%), linear-gradient(var(--glass-fill-modal), var(--glass-fill-modal)), var(--ambient-base); box-shadow: var(--shadow-modal); }
+
+/* Text */
+.lk-muted { color: var(--ink-muted); }
+.lk-caption { font-size: 12px; line-height: 16px; font-weight: 600; }
+.lk-strong { font-weight: 600; }
+.lk-title { font-size: 15px; line-height: 20px; font-weight: 600; margin: 0; }
+.lk-heading { font-size: 20px; line-height: 26px; font-weight: 600; margin: 0; }
+.lk-display { font-size: 28px; line-height: 34px; font-weight: 600; letter-spacing: -0.01em; margin: 0; }
+.lk-code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
+
+/* Focus: one ring everywhere */
+.lk-btn:focus-visible, .lk-conv:focus-visible, .lk-tab:focus-visible, .lk-field:focus-visible, .lk-picker:focus-visible, .lk-link:focus-visible {
+	outline: 2px solid var(--focus); outline-offset: 2px;
+}
+
+/* Button */
+.lk-btn {
+	font: inherit; font-size: 13px; font-weight: 600; line-height: 20px;
+	min-height: var(--size-button); padding: 0 var(--space-3);
+	border-radius: var(--radius-md); border: 1px solid var(--glass-stroke);
+	background: var(--glass-fill); color: var(--ink); box-shadow: var(--shadow-glass);
+	cursor: pointer; display: inline-flex; align-items: center; gap: var(--space-1);
+	transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+.lk-btn:hover { background: var(--glass-fill-strong); }
+.lk-btn--primary { background: var(--action); color: var(--on-action); border-color: transparent; }
+.lk-btn--primary:hover { background: var(--action); }
+.lk-btn--quiet { background: transparent; border-color: transparent; box-shadow: none; color: var(--ink-muted); }
+.lk-btn--quiet:hover { background: var(--glass-fill); color: var(--ink); }
+.lk-btn--danger { color: var(--danger); }
+.lk-btn[disabled] { cursor: default; color: var(--ink-muted); background: transparent; box-shadow: none; }
+.lk-link { font: inherit; color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+
+/* Badge: a kind or a count, always in words */
+.lk-badge { display: inline-flex; align-items: center; gap: var(--space-1); font-size: 12px; line-height: 16px; font-weight: 600; padding: 2px var(--space-2); border-radius: var(--radius-pill); white-space: nowrap; }
+.lk-badge--planner { color: var(--planner); background: var(--planner-tint); }
+.lk-badge--build { color: var(--build); background: var(--build-tint); }
+.lk-badge--attention { color: var(--attention); background: var(--attention-tint); }
+.lk-badge--quiet { color: var(--ink-muted); background: var(--glass-fill); }
+
+/* Conversation row (left column) */
+.lk-conv {
+	font: inherit; color: inherit; text-align: left; width: 100%;
+	display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 var(--space-2);
+	min-height: var(--size-row); padding: var(--space-1) var(--space-3);
+	border-radius: var(--radius-md); border: 1px solid transparent; background: transparent; cursor: pointer;
+}
+.lk-conv:hover { background: var(--glass-fill); }
+.lk-conv[aria-current="true"] { background: var(--glass-fill-strong); border-color: var(--glass-stroke); box-shadow: var(--shadow-glass); }
+.lk-conv__name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lk-conv__meta { grid-column: 1; font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+.lk-conv__count { grid-column: 2; grid-row: 1 / span 2; }
+.lk-conv--past .lk-conv__name { font-weight: 400; color: var(--ink-muted); }
+
+/* Worker row (inside a conversation's transcript) */
+.lk-worker { padding: var(--space-3) var(--space-4); display: grid; gap: var(--space-2); }
+.lk-worker__head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.lk-worker__title { font-weight: 600; }
+.lk-worker__state { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink-muted); }
+.lk-worker--needs { border-color: var(--attention); }
+.lk-worker--needs .lk-worker__state { color: var(--attention); }
+.lk-worker__body { color: var(--ink); }
+.lk-worker__actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.lk-worker--answered .lk-worker__state { color: var(--ink-muted); }
+
+/* Reply box and fields */
+.lk-reply { display: grid; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-md); }
+.lk-reply__label { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink-muted); }
+.lk-field {
+	font: inherit; color: var(--ink); width: 100%; box-sizing: border-box; resize: none;
+	background: var(--glass-fill-strong); border: 1px solid var(--control-stroke); border-radius: var(--radius-sm);
+	padding: var(--space-2) var(--space-3); min-height: 36px;
+}
+.lk-field::placeholder { color: var(--ink-muted); }
+
+/* Composer */
+.lk-composer { padding: var(--space-3); border-radius: var(--radius-xl); display: grid; gap: var(--space-2); }
+.lk-composer__field { font: inherit; color: var(--ink); background: transparent; border: 0; resize: none; min-height: 44px; max-height: var(--size-composer-max); padding: var(--space-1); outline: none; }
+.lk-composer__field::placeholder { color: var(--ink-muted); }
+.lk-composer:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.lk-composer__bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.lk-picker {
+	font: inherit; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink-muted);
+	min-height: var(--size-button); padding: 0 var(--space-3); border-radius: var(--radius-md);
+	border: 1px solid var(--glass-stroke); background: transparent; cursor: pointer;
+}
+.lk-picker:hover { color: var(--ink); background: var(--glass-fill); }
+
+/* Transcript rows (Worklog: flat rows, hairlines, no bubbles) */
+.lk-turn { padding: var(--space-3) 0; border-bottom: 1px solid var(--glass-stroke); max-width: 88ch; }
+.lk-turn--user { border-left: 2px solid var(--control-stroke); padding-left: var(--space-3); }
+.lk-tool { font-family: var(--font-mono); font-size: 12px; line-height: 16px; color: var(--ink-muted); background: var(--code-ground); border-radius: var(--radius-sm); padding: var(--space-1) var(--space-2); }
+.lk-marker { display: inline-flex; align-items: center; gap: var(--space-1); }
+
+/* Worker modal */
+.lk-scrim { background: var(--scrim); display: grid; place-items: center; padding: 48px; }
+.lk-modal { width: min(100%, var(--size-modal)); padding: 0; overflow: hidden; display: grid; grid-template-rows: auto auto 1fr; }
+.lk-modal__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); padding: var(--space-6) var(--space-6) var(--space-3); }
+.lk-modal__titlebox { display: grid; gap: var(--space-1); }
+.lk-modal__tools { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.lk-tabs { display: flex; gap: var(--space-1); padding: 0 var(--space-6); border-bottom: 1px solid var(--glass-stroke); }
+.lk-tab { font: inherit; font-weight: 600; color: var(--ink-muted); background: transparent; border: 0; border-bottom: 2px solid transparent; padding: var(--space-2) var(--space-3); cursor: pointer; margin-bottom: -1px; }
+.lk-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+.lk-modal__body { padding: var(--space-4) var(--space-6) var(--space-6); }
+
+/* Needs-you bubble (inside the modal header) */
+.lk-bubble { padding: var(--space-3); border-radius: var(--radius-lg); display: grid; gap: var(--space-2); min-width: 280px; }
+.lk-bubble__item { display: grid; gap: 2px; padding: var(--space-2); border-radius: var(--radius-sm); background: var(--glass-fill); }
+
+/* Alert: something was refused or can't go on. Said in words first; the colour only marks it. */
+.lk-alert { display: grid; gap: var(--space-1); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); border: 1px solid var(--danger); background: transparent; }
+.lk-alert__title { font-weight: 600; color: var(--danger); }
+.lk-alert__list { margin: 0; padding-left: var(--space-4); font-family: var(--font-mono); font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+.lk-alert__actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-1); }
+.lk-alert--attention { border-color: var(--attention); background: var(--attention-tint); }
+.lk-alert--attention .lk-alert__title { color: var(--attention); }
+
+/* Reduced transparency: panes and controls turn solid. What you act on is one step raised.
+   Inset panes stay clear: they already sit on a solid pane.
+   The media query follows the system setting; data-transparency="reduced" on any ancestor forces it (mockups, tests). */
+@media (prefers-reduced-transparency: reduce) {
+	.lk-glass:not(.lk-glass--inset), .lk-field, .lk-btn { background: var(--surface-solid); }
+	.lk-glass.lk-glass--strong, .lk-glass.lk-glass--modal, .lk-glass.lk-glass--float, .lk-btn.lk-glass--float, .lk-conv[aria-current="true"], .lk-btn:hover { background: var(--surface-solid-raised); }
+	.lk-bubble__item { background: var(--surface-solid); }
+	.lk-btn.lk-btn--primary { background: var(--action); }
+	.lk-btn.lk-btn--quiet, .lk-btn[disabled] { background: transparent; }
+	.lk-btn.lk-btn--quiet:hover { background: var(--surface-solid-raised); }
+}
+[data-transparency="reduced"] .lk-glass:not(.lk-glass--inset), [data-transparency="reduced"] .lk-field, [data-transparency="reduced"] .lk-btn { background: var(--surface-solid); }
+[data-transparency="reduced"] .lk-glass.lk-glass--strong, [data-transparency="reduced"] .lk-glass.lk-glass--modal, [data-transparency="reduced"] .lk-glass.lk-glass--float, [data-transparency="reduced"] .lk-btn.lk-glass--float, [data-transparency="reduced"] .lk-conv[aria-current="true"], [data-transparency="reduced"] .lk-btn:hover { background: var(--surface-solid-raised); }
+[data-transparency="reduced"] .lk-bubble__item { background: var(--surface-solid); }
+[data-transparency="reduced"] .lk-btn.lk-btn--primary { background: var(--action); }
+[data-transparency="reduced"] .lk-btn.lk-btn--quiet, [data-transparency="reduced"] .lk-btn[disabled] { background: transparent; }
+[data-transparency="reduced"] .lk-btn.lk-btn--quiet:hover { background: var(--surface-solid-raised); }
+
+/* Reduced motion: nothing moves */
+@media (prefers-reduced-motion: reduce) {
+	.lk-btn, .lk-conv { transition: none; }
+}

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Lokkit">
+  <defs>
+    <radialGradient id="lokkit-light-cool" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="900">
+      <stop stop-color="#d3dbe5"/>
+      <stop offset="1" stop-color="#d3dbe5" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lokkit-light-glow" gradientUnits="userSpaceOnUse" cx="1024" cy="1024" r="900">
+      <stop stop-color="#f7f9fb"/>
+      <stop offset="1" stop-color="#f7f9fb" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g id="background">
+    <path fill="#e4e9ef" d="M0 0H1024V1024H0Z"/>
+    <path fill="url(#lokkit-light-cool)" d="M0 0H1024V1024H0Z"/>
+    <path fill="url(#lokkit-light-glow)" d="M0 0H1024V1024H0Z"/>
+  </g>
+  <g id="arch" fill="#0e1621">
+    <path d="M373.38 267.42A9 9 0 0 0 360.85 262.65A330 330 0 0 0 182 556V823A9 9 0 0 0 191 832H335A9 9 0 0 0 344 823V556A168 168 0 0 1 421.97 414.16A9 9 0 0 0 425.55 403.34Z"/>
+    <path d="M650.62 267.42A9 9 0 0 1 663.15 262.65A330 330 0 0 1 842 556V823A9 9 0 0 1 833 832H689A9 9 0 0 1 680 823V556A168 168 0 0 0 602.03 414.16A9 9 0 0 1 598.45 403.34Z"/>
+  </g>
+  <path id="keystone" fill="#1558c9" d="M387.34 205.51A372 372 0 0 1 636.66 205.51A9 9 0 0 1 642.05 217.21L575.35 390.97A9 9 0 0 1 564.15 396.3A168 168 0 0 0 459.85 396.3A9 9 0 0 1 448.65 390.97L381.95 217.21A9 9 0 0 1 387.34 205.51Z"/>
+</svg>

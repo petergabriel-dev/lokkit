@@ -1,0 +1,47 @@
+/* Lokkit onboarding: only what lokkit.css doesn't have. Values come from Clear Glass's tokens. */
+.ob-stage { position: absolute; inset: 0; }
+.ob-pic { position: absolute; left: 0; top: 0; z-index: 1; transform-origin: 0 0; transition: transform 480ms cubic-bezier(0.2, 0, 0, 1); pointer-events: none; }
+.ob-pic .lx-sheet { transition: transform 480ms cubic-bezier(0.2, 0, 0, 1), height 480ms cubic-bezier(0.2, 0, 0, 1); }
+.ob-pic[data-settled="true"] .lx-sheet { transition-duration: 200ms; }
+.ob-pic .lx-pic__back, .ob-pic .lx-pic__tab, .ob-pic .lx-pic__front { transition: opacity 320ms cubic-bezier(0.2, 0, 0, 1) 120ms; }
+.ob-pic[data-spread="true"] .lx-pic__back, .ob-pic[data-spread="true"] .lx-pic__tab, .ob-pic[data-spread="true"] .lx-pic__front { opacity: 0; transition-delay: 0ms; }
+/* The same three sheets the folder holds, stood in a row: Discuss, Plan, Build. */
+.ob-pic[data-spread="true"] .lx-sheet { height: 160px; }
+.ob-pic[data-spread="true"] .lx-sheet--conv { transform: translate(-52px, -44px); }
+.ob-pic[data-spread="true"] .lx-sheet--plan { transform: translate(50px, -24px); }
+.ob-pic[data-spread="true"] .lx-sheet--build { transform: translate(152px, -44px); }
+.ob-in { animation: ob-in 200ms cubic-bezier(0.2, 0, 0, 1); }
+@keyframes ob-in { from { opacity: 0; transform: translateY(8px); } }
+.ob-steps { position: absolute; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ob-steps p { margin: 0; }
+.ob-card { box-sizing: border-box; padding: var(--space-6); display: grid; gap: var(--space-4); }
+.ob-card p { margin: 0; }
+.ob-agents { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--glass-stroke); }
+.ob-agents > li { padding: var(--space-3) 0; border-bottom: 1px solid var(--glass-stroke); display: grid; gap: var(--space-3); }
+.ob-agent { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: 36px; }
+.ob-agent__sub { font-size: 12px; line-height: 16px; font-weight: 600; }
+.ob-more { display: grid; gap: var(--space-2); }
+.ob-code { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3); background: var(--code-ground); border-radius: var(--radius-sm); }
+.ob-code code { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; white-space: pre-wrap; user-select: all; }
+.ob-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+.ob-large { min-height: 36px; padding: 0 var(--space-4); }
+.ob-field { resize: none; width: 100%; box-sizing: border-box; }
+.ob-note { padding: var(--space-3) var(--space-4); display: grid; gap: var(--space-2); }
+.ob-note p { margin: 0; max-width: 66ch; }
+.lx-line .ob-kind { color: var(--ink-muted); font-size: 12px; line-height: 16px; font-weight: 600; }
+.ob-start .lx-line { width: 100%; margin: 0; }
+@media (prefers-reduced-motion: reduce) { .ob-pic, .ob-pic .lx-sheet, .ob-pic .lx-pic__back, .ob-pic .lx-pic__tab, .ob-pic .lx-pic__front { transition: none; } .ob-in { animation: none; } }
+/* The sheets as the approved First run draws them: a title in ink, quieter lines, real lines beside the plan's boxes. */
+.ob-pic .lx-sheet i:not(:first-child) { opacity: 0.55; }
+.ob-pic .lx-sheet--conv i:first-child { background: var(--ink); }
+.ob-pic .lx-sheet b { box-shadow: none; position: relative; flex: none; }
+.ob-pic .lx-sheet b::after { content: ""; position: absolute; left: 13px; top: 1.5px; width: 76px; height: 4px; border-radius: 2px; background: currentColor; opacity: 0.55; }
+.ob-pic .lx-sheet b:nth-of-type(2)::after { width: 58px; }
+.ob-pic .lx-sheet b:nth-of-type(3)::after { width: 85px; }
+.ob-pic .lx-sheet b:nth-of-type(4)::after { width: 50px; }
+.ob-pic .lx-sheet b:nth-of-type(5)::after { width: 70px; }
+/* More agents: the list scrolls when the card would be taller than the window. The notice and buttons never move out of view. */
+.ob-card { max-height: calc(100% - 2 * var(--space-2)); display: flex; flex-direction: column; align-items: stretch; }
+.ob-card > * { flex: none; }
+.ob-card > .ob-agents { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; position: relative; }
+.ob-moreagents { align-self: flex-start; margin: calc(-1 * var(--space-2)) 0 0 calc(-1 * var(--space-3)); }
