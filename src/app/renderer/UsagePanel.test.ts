@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { UsageLimit } from "../main/policy.ts";
+import type { Cli, UsageLimit, UsageResult } from "../main/policy.ts";
 import type { AgentUsage } from "./UsagePanel.tsx";
 import { render } from "./render.ts";
 
-const { glanceLimit, leftWords, resetWords, UsageRows } = await import("./UsagePanel.tsx");
+const { glanceLimit, leftWords, resetWords, usageDue, UsagePanel, usageReads, UsageRows } = await import("./UsagePanel.tsx");
 
 const NOW = new Date("2026-12-26T12:00:00.000Z");
 const later = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString();
@@ -127,4 +127,89 @@ test("usage: the panel is column glass, half the column at most; its rows' hover
 	const [solid, still] = ["@media (prefers-reduced-transparency: reduce)", "@media (prefers-reduced-motion: reduce)"].map((at) => css.indexOf(at));
 	assert.match(css.slice(solid, still), /\.usage-summary:hover,\s*\.usage-summary:active,\s*\.usage-bar \{\s*background: var\(--surface-solid-raised\);/);
 	assert.match(css.slice(still), /\.usage-summary,[^}]*\{\s*transition: none;/);
+});
+
+const T0 = NOW.getTime();
+const MIN = 60_000;
+
+test("usage: an agent is read at once, then after 5 minutes, a turn or a passed reset, never twice in a minute, never hidden", () => {
+	const last = { asked: T0, turns: 2, at: NOW.toISOString(), limits: [HOURS, { ...WEEK, resetsAt: later(3) }] };
+	const due = (minutes: number, over: Partial<typeof last> = {}, turns = 2) => usageDue({ ...last, ...over }, turns, T0 + minutes * MIN, true);
+	assert.equal(usageDue(undefined, 0, T0, true), true, "newly connected");
+	assert.deepEqual([1, 2.99].map((m) => due(m)), [false, false], "nothing happened");
+	assert.deepEqual([4.99, 5].map((m) => due(m, { limits: [] })), [false, true], "5 minutes");
+	assert.deepEqual([0.99, 1].map((m) => due(m, {}, 3)), [false, true], "a turn ended");
+	assert.equal(due(3), true, "any shown limit's reset passed");
+	assert.deepEqual([0.9, 1].map((m) => due(m, { limits: [{ ...HOURS, resetsAt: later(0.5) }] })), [false, true], "the floor holds for a reset too");
+	assert.equal(due(2, { limits: [{ ...HOURS, resetsAt: later(-1) }] }), false, "one already past when it was read isn't read for each minute");
+	assert.equal(due(2, { limits: [{ ...HOURS, resetsAt: "soon" }, OPUS] }), false, "no time to pass");
+	assert.equal(usageDue(undefined, 0, T0, false), false, "a hidden window reads nothing");
+	assert.equal(usageDue(last, 9, T0 + 60 * MIN, false), false);
+});
+
+/** The panel's reads over answers the test gives by hand. */
+function reading() {
+	const asked: { cli: Cli; answer(result: UsageResult): Promise<void>; fail(): Promise<void> }[] = [];
+	let drawn = 0;
+	const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
+	const reads = usageReads((cli) => new Promise((resolve, reject) => {
+		asked.push({ cli, answer: (result) => (resolve(result), settled()), fail: () => (reject(new Error("closed")), settled()) });
+	}), () => { drawn++; });
+	return { asked, reads, drawn: () => drawn };
+}
+const ok = (...limits: UsageLimit[]): UsageResult => ({ ok: true, limits, at: NOW.toISOString() });
+
+test("usage: a late answer after a sign-out is ignored, and signing in again reads at once", async () => {
+	const { asked, reads, drawn } = reading();
+	reads.check(["claude", "codex"], {}, T0, true);
+	assert.deepEqual(asked.map(({ cli }) => cli), ["claude", "codex"]);
+	reads.check(["codex"], {}, T0 + 1, true);
+	await asked[0]!.answer(ok(HOURS));
+	assert.equal(drawn(), 0);
+	assert.deepEqual(reads.agents(["codex"]).map(({ cli }) => cli), ["codex"], "its row is gone");
+	reads.check(["claude", "codex"], {}, T0 + 2, true);
+	assert.deepEqual(asked.map(({ cli }) => cli), ["claude", "codex", "claude"], "at once, and Codex isn't read again");
+	assert.equal(reads.agents(["claude"])[0]!.limits, undefined, "never the last account's numbers");
+
+	// Signed out and in again before the first answer: that answer is still the last account's.
+	const again = reading();
+	again.reads.check(["claude"], {}, T0, true);
+	again.reads.check([], {}, T0 + 1, true);
+	again.reads.check(["claude"], {}, T0 + 2, true);
+	await again.asked[0]!.answer(ok(HOURS));
+	assert.equal(again.reads.agents(["claude"])[0]!.limits, undefined);
+	await again.asked[1]!.answer(ok(WEEK));
+	assert.deepEqual(again.reads.agents(["claude"])[0]!.limits, [WEEK]);
+});
+
+test("usage: a failed read keeps the last numbers and their time; Try again reads at once; a turn during a read counts for the next", async () => {
+	const { asked, reads } = reading();
+	const row = () => reads.agents(["codex"])[0]!;
+	reads.check(["codex"], { codex: 1 }, T0, true);
+	assert.deepEqual([row().limits, row().failed], [undefined, undefined], "Checking…");
+	await asked[0]!.answer({ ok: false, error: "no" });
+	assert.equal(row().failed, true);
+	reads.retry("codex", { codex: 1 }, T0 + 5);
+	assert.equal(row().failed, undefined, "Checking… again");
+	assert.equal(asked.length, 2, "inside the minute");
+	reads.check(["codex"], { codex: 2 }, T0 + 6, true);
+	assert.equal(asked.length, 2, "the floor");
+	await asked[1]!.answer(ok(HOURS));
+	reads.check(["codex"], { codex: 2 }, T0 + 5 + MIN, true);
+	assert.equal(asked.length, 3, "the turn that ended during the last read");
+	assert.deepEqual(row().limits, [HOURS], "the numbers stay while it reads");
+	await asked[2]!.fail();
+	assert.deepEqual([row().limits, row().at, row().failed], [[HOURS], NOW.toISOString(), true]);
+	reads.check(["codex"], { codex: 2 }, T0 + 5 + 6 * MIN, true);
+	await asked[3]!.answer(ok(WEEK));
+	assert.deepEqual([row().limits, row().failed], [[WEEK], false]);
+});
+
+test("usage: the panel draws a row for each connected agent, and nothing with none", () => {
+	assert.equal(render(UsagePanel, { connected: [], turns: {} }), "");
+	assert.equal(shown(render(UsagePanel, { connected: ["claude", "codex"], turns: {} })), "Usage|Claude Code|Checking…|Codex|Checking…");
+	// The tick redraws the panel alone, and its timer and listener go with it.
+	const source = readFileSync(new URL("./UsagePanel.tsx", import.meta.url), "utf8");
+	assert.match(source, /return \(\) => \{\s*window\.clearTimeout\(timer\);\s*window\.removeEventListener\("focus", focused\);/);
+	assert.equal(source.match(/addEventListener|setInterval/g)?.length, 1);
 });

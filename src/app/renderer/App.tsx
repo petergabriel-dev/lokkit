@@ -22,6 +22,7 @@ import { SnippetsDialog, type SnippetsApi } from "./SnippetsDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
 import { checkoutWait, CLI_LABELS, CLIS, conversationName, planThreadName, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
+import { UsagePanel } from "./UsagePanel.tsx";
 import {
 	gatherWork, needsCount, NO_WORK, othersNeedingYou, placeWork, pruneAnswered, returnAction, savedLabel, workAnnouncement, workByConversation, workItems,
 	isAnswered as isAnsweredIn, type Answered, type WorkerTab, type WorkItem, type WorkPlacement,
@@ -194,6 +195,8 @@ export function App() {
 	const dropped = useRef(new Set<string>());
 	// Each session's last state from its agent, so a tab added after it arrived starts in it.
 	const agentStatus = useRef(new Map<string, AgentStatus>());
+	// How many turns of each agent have ended in this window: the Usage panel reads its limits again after one.
+	const [turns, setTurns] = useState<Partial<Record<Cli, number>>>({});
 	// Each session's last model list (M8b), so a tab that learns its id after the list arrived still gets it.
 	const reported = useRef(new Map<string, ModelOption[]>());
 
@@ -238,7 +241,12 @@ export function App() {
 			return setSessions((list) => list.map((s) => (s.id === id ? { ...s, models, model, effort } : s)));
 		}
 		if (event.type !== "status") return addEvent(id, event);
+		const was = agentStatus.current.get(id);
 		agentStatus.current.set(id, event.status);
+		if ((was === "working" || was === "waiting") && event.status !== "working" && event.status !== "waiting") {
+			const cli = current.current.sessions.find((s) => s.id === id)?.cli;
+			if (cli) setTurns((all) => ({ ...all, [cli]: (all[cli] ?? 0) + 1 }));
+		}
 		// Why the agent stopped; the exit event that follows ends the tab.
 		if (event.status === "error" && event.error) notice(id, "error", event.error);
 		const next = fromAgent(event.status);
@@ -1576,8 +1584,11 @@ export function App() {
 		}} />}
 		<div className="app" hidden={settingUp} data-threads={threadsOpen || undefined} data-plans={(plansOpen && !plansOverlay) || undefined}>
 			{threadsOpen && (
-				<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey} onNew={newConversation}
-					onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)} />
+				<div className="left">
+					<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey} onNew={newConversation}
+						onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)} />
+					<UsagePanel connected={connected} turns={turns} />
+				</div>
 			)}
 			{/* M11a: with the bare composer shown, the whole column takes a drop; a conversation's panel takes its own. */}
 			<div className="centre" {...(!activeRow && project ? dropFor(START_KEY) : {})}>

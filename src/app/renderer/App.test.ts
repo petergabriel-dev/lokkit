@@ -1663,3 +1663,13 @@ test("a \"Plan saved\" notice draws its plan's card live and from a saved log; a
 	}
 	assert.equal(render(Transcript, { rows: chatFrom(events).rows, mode: "plan" as const, status: "idle" as const, onAnswer: () => {} }).match(/chat-notice/g)!.length, 3, "without plans, plain lines");
 });
+
+test("usage: the left column holds Conversations over the Usage panel, and hides both; a turn's end counts for its agent", () => {
+	const column = app.slice(app.indexOf("{threadsOpen && ("), app.indexOf('<div className="centre"'));
+	assert.match(column, /^\{threadsOpen && \(\s*<div className="left">\s*<ThreadList [\s\S]*?\/>\s*<UsagePanel connected=\{connected\} turns=\{turns\} \/>\s*<\/div>\s*\)\}/);
+	const css = read("./app.css");
+	assert.match(css, /\n\.left \{\s*display: flex;\s*flex-direction: column;\s*gap: var\(--space-2\);\s*min-width: 0;\s*min-height: 0;/);
+	assert.match(css, /\n\.left > \.threads \{\s*flex: 1;/, "alone, it fills the column");
+	assert.ok(app.includes('if ((was === "working" || was === "waiting") && event.status !== "working" && event.status !== "waiting") {'));
+	assert.ok(app.includes("if (cli) setTurns((all) => ({ ...all, [cli]: (all[cli] ?? 0) + 1 }));"));
+});

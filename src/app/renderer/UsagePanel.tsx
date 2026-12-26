@@ -1,4 +1,5 @@
-import type { Cli, UsageLimit } from "../main/policy.ts";
+import { useEffect, useRef, useState } from "react";
+import type { Cli, UsageLimit, UsageResult } from "../main/policy.ts";
 import { ago, CLI_LABELS } from "./labels.ts";
 
 // The Usage panel (UsagePanel.md): how much of each connected agent's plan limit is left, and when it resets.
@@ -16,6 +17,9 @@ export interface AgentUsage {
 /** A limit under this many percent left is low. */
 const LOW = 20;
 const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
+/** An agent's limits are read again after this long, whatever happens. */
+const REFRESH_MS = 5 * MINUTE_MS;
 
 /** The limit a collapsed row shows: the 5-hour one, else the weekly one, else the first; one model's never stands in for all. */
 export function glanceLimit(limits: readonly UsageLimit[]): UsageLimit | undefined {
@@ -46,6 +50,94 @@ export function resetWords(iso: string | undefined, now: Date, locale?: string, 
 const Bar = ({ left }: { left: number }) => <meter className="usage-bar" aria-hidden="true" min={0} max={100} low={LOW} optimum={100} value={left} />;
 
 const Left = ({ left }: { left: number }) => <span className="usage-left" data-low={left < LOW || undefined}>{leftWords(left)}</span>;
+
+/** One agent's limits, and when this window last asked for them. */
+interface UsageRead extends Omit<AgentUsage, "cli"> {
+	asked: number;
+	/** How many of the agent's turns had ended by then. */
+	turns: number;
+}
+
+/**
+ * Whether to read an agent now, asked at each check (a minute tick, a focus, an agent connecting): at once with no
+ * read yet, then at most once a minute: after 5 minutes, a turn's end, or a shown reset time that has passed since.
+ * A hidden window reads nothing.
+ */
+export function usageDue(last: Pick<UsageRead, "asked" | "turns" | "limits" | "at"> | undefined, turns: number, now: number, visible: boolean): boolean {
+	if (!visible) return false;
+	if (!last) return true;
+	const since = now - last.asked;
+	if (since < MINUTE_MS) return false;
+	const read = Date.parse(last.at ?? "");
+	return since >= REFRESH_MS || turns > last.turns || (last.limits ?? []).some(({ resetsAt }) => {
+		const reset = Date.parse(resetsAt ?? "");
+		return read < reset && reset <= now;
+	});
+}
+
+type Turns = Partial<Record<Cli, number>>;
+
+/** The panel's answers and its reads. `changed` runs when there is something new to draw. */
+export function usageReads(read: (cli: Cli) => Promise<UsageResult>, changed: () => void) {
+	const reads = new Map<Cli, UsageRead>();
+	async function ask(cli: Cli, turns: number, now: number) {
+		const own: UsageRead = { ...reads.get(cli), asked: now, turns };
+		reads.set(cli, own);
+		const answer = await read(cli).catch(() => ({ ok: false as const }));
+		// Signed out since, or read again: this answer may be another account's, or older.
+		if (reads.get(cli) !== own) return;
+		if (answer.ok) Object.assign(own, { limits: answer.limits, at: answer.at, failed: false });
+		else own.failed = true;
+		changed();
+	}
+	return {
+		check(connected: readonly Cli[], turns: Turns, now: number, visible: boolean) {
+			for (const cli of reads.keys()) if (!connected.includes(cli)) reads.delete(cli);
+			for (const cli of connected) if (usageDue(reads.get(cli), turns[cli] ?? 0, now, visible)) void ask(cli, turns[cli] ?? 0, now);
+		},
+		/** Try again: at once, from "Checking…". */
+		retry(cli: Cli, turns: Turns, now: number) {
+			reads.delete(cli);
+			void ask(cli, turns[cli] ?? 0, now);
+			changed();
+		},
+		agents: (connected: readonly Cli[]): AgentUsage[] => connected.map((cli) => ({ cli, ...reads.get(cli) })),
+	};
+}
+
+interface UsagePanelProps {
+	/** The agents signed in. With none, nothing is drawn. */
+	connected: readonly Cli[];
+	/** How many turns of each agent have ended in this window. */
+	turns: Turns;
+}
+
+export function UsagePanel({ connected, turns }: UsagePanelProps) {
+	const [now, setNow] = useState(() => new Date());
+	const [reads] = useState(() => usageReads((cli) => window.lokkit.getUsage(cli), () => setNow(new Date())));
+	const check = useRef(() => {});
+	check.current = () => {
+		reads.check(connected, turns, Date.now(), document.visibilityState === "visible");
+		setNow(new Date());
+	};
+	useEffect(() => check.current(), [connected]);
+	useEffect(() => {
+		let timer = window.setTimeout(tick, MINUTE_MS);
+		// Set again after each check, so a tick is never a few milliseconds short of the one-minute floor.
+		function tick() {
+			check.current();
+			timer = window.setTimeout(tick, MINUTE_MS);
+		}
+		const focused = () => check.current();
+		window.addEventListener("focus", focused);
+		return () => {
+			window.clearTimeout(timer);
+			window.removeEventListener("focus", focused);
+		};
+	}, []);
+	if (!connected.length) return null;
+	return <UsageRows agents={reads.agents(connected)} now={now} onRetry={(cli) => reads.retry(cli, turns, Date.now())} />;
+}
 
 interface UsageRowsProps {
 	agents: readonly AgentUsage[];
