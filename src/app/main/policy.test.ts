@@ -362,10 +362,30 @@ test("the Plan prompt carries the frontend, design-direction and reference rules
 });
 
 test("Plan saves and records through Lokkit's tools", () => {
-	for (const tool of ["check_plan", "save_plan", "get_notes", "add_notes"]) assert.ok(PLAN.includes(`\`${tool}\``), `Plan names ${tool}`);
+	for (const tool of ["save_plan", "get_notes", "add_notes"]) assert.ok(PLAN.includes(`\`${tool}\``), `Plan names ${tool}`);
 	for (const [name, text] of [["home", HOME], ["plan", PLAN]] as const) {
 		assert.ok(!text.includes("can't save plans yet"), `${name} still says plans can't be saved`);
 	}
+});
+
+test("the Plan prompt has the plan written once, with save_plan, and revised with edits", () => {
+	const lines = readPrompt("plan.md").split("\n");
+	const final = lines.find((line) => line.startsWith("When the user confirms the approach"))!;
+	const has = (text: string, ...parts: string[]) => { for (const part of parts) assert.ok(text.includes(part), part); };
+	has(final,
+		"call Lokkit's `save_plan` tool with its full `text` straight away",
+		"Never print the plan in the conversation, send it to `check_plan` first, or ask whether to save it",
+		"calling `save_plan` again with `edits` only",
+		"close with a short message, not a question: what to check in the plan, and that the user can approve it in this chat or ask for changes",
+		"send only the change, as `edits`",
+		"Print the plan in the conversation only if `save_plan` can't be reached",
+		"Only when the user asks in words for the Build, call Lokkit's `request_build` tool");
+	// A Build's revision: edits on the Build's own plan, so its finished tasks aren't written again.
+	const revision = lines.find((line) => line.startsWith("A Build's agent can propose"))!;
+	has(revision, "pass the Build's plan id as `basedOn`, and `edits` that change only what comes after the finished tasks", "each finished task stays word for word", "put it back exactly as it was with `edits`");
+	has(readPrompt("plan-template.md"), "Write it once, as the `text` of Lokkit's `save_plan` tool");
+	// What made the agent write the whole plan again: the check first, the plan in chat, the question before the save.
+	assert.doesNotMatch(PLAN, /Run (Lokkit's )?`check_plan`|print the plan in the conversation and|Output the plan in the conversation|whether to save it\. Only|Only when they confirm|once the user confirms|Write the whole revised plan/);
 });
 
 test("the Build prompt is what a Build launch carries, and the planner knows request_build", () => {
@@ -403,7 +423,7 @@ test("each M4b tool appears in the prompt of each mode that can call it, and in 
 	}
 	// The planner's part in a plan change: the first message it is opened with, get_plan, the finished tasks kept, basedOn, the user's approval.
 	for (const text of [PLAN]) {
-		for (const part of ["A Build proposes a change to your plan.", "Call `get_plan` with no id", "copied word for word", "passing the Build's plan id as `basedOn`", "waits for their approval in Lokkit"]) {
+		for (const part of ["A Build proposes a change to your plan.", "Call `get_plan` with no id", "each finished task stays word for word", "pass the Build's plan id as `basedOn`", "waits for their approval in Lokkit"]) {
 			assert.ok(text.includes(part), part);
 		}
 	}

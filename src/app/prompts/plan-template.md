@@ -1,6 +1,6 @@
 # Structured Plan Template
 
-When the user confirms the approach and asks you to produce the final plan, follow this structure exactly. Output the plan in the conversation, then save it with Lokkit's `save_plan` tool once the user confirms — do not write it to a file.
+When the user confirms the approach and asks you to produce the final plan, follow this structure exactly. Write it once, as the `text` of Lokkit's `save_plan` tool: Lokkit shows it to the user in the conversation, so don't print it there or write it to a file.
 
 ---
 
