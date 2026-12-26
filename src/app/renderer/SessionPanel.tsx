@@ -1,10 +1,12 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type Ref } from "react";
-import type { AgentStatus, BuildView, ChatEvent, ChatRow, Cli, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type Ref, type RefObject } from "react";
+import type { CommandName } from "../main/copy.ts";
+import type { AgentStatus, BuildView, ChatEvent, ChatRow, Cli, GitCheckResult, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
+import { CommandBox } from "./Agents.tsx";
 import { savedChat } from "./chat.ts";
 import type { ProposalAction } from "../main/proposals.ts";
 import { Composer, Transcript, type ComposerAttachments, type ComposerMentions, type ComposerObjects, type ComposerCommands, type ComposerSkills, type ComposerSnippets, type FieldHandle, type Thumbs, type TranscriptPlans, type TranscriptWork } from "./Chat.tsx";
 import type { ComposerAction } from "./attach.ts";
-import type { Draft } from "./draft.ts";
+import { draftPlain, hasRefs, type Draft } from "./draft.ts";
 import type { OfferProps } from "./Offer.tsx";
 import { agentOption, CHECKOUT_LABELS, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
 
@@ -32,15 +34,61 @@ export function PlansToggle({ shown, onToggle }: { shown: boolean; onToggle(): v
 /** M10a: the bare composer's help line. */
 export const START_HELP = "Starts on the project's default. Nothing is created until you send.";
 
+/** What a first message can begin with. Picking one only fills the field (invariant 1). */
+export const SUGGESTIONS = [
+	{ label: "Explain how this project is put together", tag: "Discuss", text: "Explain how this project is put together, and where to start reading." },
+	{ label: "Find one small thing worth fixing", tag: "Discuss", text: "Find one small thing worth fixing, and tell me about it before you change anything." },
+	{ label: "Plan a change", tag: "Plan", text: "plan " },
+] as const;
+
+/** The draft is empty or still what a suggestion put there. */
+export const isSuggestion = (draft: Draft): boolean => !hasRefs(draft) && (draftPlain(draft) === "" || SUGGESTIONS.some((s) => s.text === draftPlain(draft)));
+
+/** "plan" and nothing else, which as a first message says nothing to plan. */
+export const planAlone = (draft: Draft, attached: number): boolean => attached === 0 && !hasRefs(draft) && draftPlain(draft).trim().toLowerCase() === "plan";
+
+export type GitView = Omit<Extract<GitCheckResult, { ok: true }>, "ok">;
+
+/** Why this project can't take a Build yet, one case at a time, and what to do about it. */
+function GitNote({ git, busy, action, onCheck, onHide, onOpenTop, onCopy }: { git: GitView; busy: boolean; action: Ref<HTMLButtonElement>; onCheck(): void; onHide(): void; onOpenTop(): void; onCopy(command: CommandName): Promise<boolean> }) {
+	// The folder's and the repository's names are untrusted: plain text (invariant 10).
+	const top = plain(git.top ?? "");
+	const [title, text, command]: [string, string, CommandName?] = git.need === "tools"
+		? ["Builds need git", "Git isn't installed on this Mac. You can talk and plan here now. Before your first Build, run this in Terminal, then check again.", "git-install"]
+		: git.need === "repository" ? ["Builds need git", "This folder isn't a git repository. You can talk and plan here now. Before your first Build, run this in the folder, then make a first commit.", "git-init"]
+		: git.need === "top" ? ["Builds run from the top folder", `“${plain(git.folder ?? "")}” is inside the repository “${top}”. You can talk and plan here, but a Build needs the repository's top folder.`]
+		: git.need === "commit" ? ["Builds need a first commit", "This repository has no commits yet. You can talk and plan here now. Before your first Build, make a first commit."]
+		: ["Git doesn't know your name yet", "Lokkit commits each finished task as you. Before your first Build, set the name and email git should use.", "git-identity"];
+	return (
+		<section className="git-note" aria-labelledby="git-note-title">
+			<h3 id="git-note-title">{title}</h3>
+			<p>{text}</p>
+			{command && <CommandBox command={command} label={title} onCopy={onCopy} />}
+			<div className="git-note-actions">
+				{git.need === "top" ? <button ref={action} type="button" className="button" onClick={onOpenTop}><span>Open {top}</span></button>
+					: <button ref={action} type="button" className="button" aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={() => !busy && onCheck()}>{busy ? "Checking…" : "Check again"}</button>}
+				<button type="button" className="button button-quiet" onClick={onHide}>Not now</button>
+			</div>
+		</section>
+	);
+}
+
 /**
  * The centre's empty view (M10a, SessionPanel.md "StartConversation"): a title, the composer with its picker,
  * and a help line. Nothing starts until Send; the window keeps the draft, so a refusal leaves it in the field
- * with the reason under it. `signIn` is today's sign-in panel, shown when the picked agent is signed out.
+ * with the reason under it. `signIn` is today's sign-in panel, shown when the picked agent is signed out and another
+ * is ready. The column scrolls when it's taller than the window.
  */
-export function StartConversation({ choice, models, connected, missing, busy = false, error, draft, onDraft, onEdited, onChoice, onSend, signIn, fieldRef, plansShown, onTogglePlans, attachments, mentions, skills, objects, actions, snippets, onSaveSnippet }: {
-	choice: AgentChoice; models: ProjectStateView["models"]; connected: readonly Cli[]; missing?: readonly Cli[]; busy?: boolean; error?: string;
+export function StartConversation({ choice, models, connected, missing, checking, busy = false, error, draft, onDraft, onEdited, onChoice, onSend, signIn, noAgent = false, onSetUp, suggestions = false, onSuggest, git, gitBusy = false, onGitCheck, onGitHide, onOpenTop, onCopy, fieldRef, plansShown, onTogglePlans, attachments, mentions, skills, objects, actions, snippets, onSaveSnippet }: {
+	choice: AgentChoice; models: ProjectStateView["models"]; connected: readonly Cli[]; missing?: readonly Cli[]; checking?: readonly Cli[]; busy?: boolean; error?: string;
 	draft: Draft; onDraft(next: Draft): void; onEdited?(): void; onChoice(choice: AgentChoice): void; onSend(draft: Draft): void;
-	signIn?: ReactNode; fieldRef?: Ref<FieldHandle>;
+	signIn?: ReactNode; fieldRef?: RefObject<FieldHandle | null>;
+	/** Every agent was checked and none is ready: Send stays off, and the note leads to Welcome and agents. */
+	noAgent?: boolean; onSetUp?(): void;
+	/** The project has no conversations, and the field holds nothing of the user's own. */
+	suggestions?: boolean; onSuggest?(text: string): void;
+	/** What a Build needs first, or, after a note, that nothing is missing. */
+	git?: GitView; gitBusy?: boolean; onGitCheck?(): void; onGitHide?(): void; onOpenTop?(): void; onCopy?(command: CommandName): Promise<boolean>;
 	/** M10b: the library's show/hide toggle. */
 	plansShown?: boolean; onTogglePlans?(): void;
 	/** M11a: the bare composer's attachments, which App keeps with the draft. */
@@ -55,16 +103,57 @@ export function StartConversation({ choice, models, connected, missing, busy = f
 	snippets?: ComposerSnippets;
 	onSaveSnippet?(text: string): void;
 }) {
+	// Check again's answer took the pressed button away: focus goes to the new note's button, or to the field. Focus the
+	// user moved meanwhile stays.
+	const checked = useRef(false);
+	const gitAction = useRef<HTMLButtonElement>(null);
+	useEffect(() => {
+		if (gitBusy || !checked.current) return;
+		checked.current = false;
+		if (document.activeElement && document.activeElement !== document.body) return;
+		(gitAction.current ?? fieldRef?.current)?.focus();
+	}, [gitBusy]);
 	return (
-		<section className="start-conversation" aria-labelledby="start-conversation-title">
-			{onTogglePlans && <div className="start-conversation-bar"><PlansToggle shown={plansShown ?? false} onToggle={onTogglePlans} /></div>}
-			<h2 className="start-conversation-title" id="start-conversation-title">What are we working on?</h2>
-			<Composer agent="a new conversation" placeholder="Describe the work, or say “plan …”" status={busy ? "starting" : "idle"} busy={busy}
-				error={error} draft={draft} onDraft={onDraft} {...(onEdited ? { onEdited } : {})} onSend={(next) => onSend(next)} onStop={() => {}} {...(fieldRef ? { fieldRef } : {})} {...(attachments ? { attachments } : {})} {...(mentions ? { mentions } : {})} {...(skills ? { skills } : {})} {...(objects ? { objects } : {})} {...(actions ? { actions } : {})} {...(snippets ? { snippets } : {})} {...(onSaveSnippet ? { onSaveSnippet } : {})}
-				picker={<AgentPicker {...choice} models={models} connected={connected} {...(missing ? { missing } : {})} disabled={busy} reason="The conversation is starting." onChange={onChoice} />} />
-			<p className="start-conversation-help">{START_HELP}</p>
-			{signIn}
-		</section>
+		<div className="start-conversation-scroll">
+			<section className="start-conversation" aria-labelledby="start-conversation-title">
+				{onTogglePlans && <div className="start-conversation-bar"><PlansToggle shown={plansShown ?? false} onToggle={onTogglePlans} /></div>}
+				<h2 className="start-conversation-title" id="start-conversation-title">What are we working on?</h2>
+				<Composer agent="a new conversation" placeholder="Describe the work, or say “plan …”" status={busy ? "starting" : "idle"} busy={busy} hold={noAgent || planAlone(draft, attachments?.attached.length ?? 0)}
+					error={error} draft={draft} onDraft={onDraft} {...(onEdited ? { onEdited } : {})} onSend={(next) => onSend(next)} onStop={() => {}} {...(fieldRef ? { fieldRef } : {})} {...(attachments ? { attachments } : {})} {...(mentions ? { mentions } : {})} {...(skills ? { skills } : {})} {...(objects ? { objects } : {})} {...(actions ? { actions } : {})} {...(snippets ? { snippets } : {})} {...(onSaveSnippet ? { onSaveSnippet } : {})}
+					picker={<AgentPicker {...choice} models={models} connected={connected} {...(missing ? { missing } : {})} {...(checking ? { checking } : {})} disabled={busy} reason="The conversation is starting." onChange={onChoice} />} />
+				<p className="start-conversation-help">{START_HELP}</p>
+				{signIn ?? (noAgent && onSetUp && (
+					<div className="checkout-wait" role="status">
+						<p className="checkout-wait-title">No agent is ready</p>
+						<p className="checkout-wait-line">Your first message needs one. What you type here is kept.</p>
+						<button type="button" className="button" onClick={onSetUp}>Set up an agent</button>
+					</div>
+				))}
+				{suggestions && onSuggest && (
+					<div className="suggestions">
+						<h3>Or begin with one of these</h3>
+						{SUGGESTIONS.map((s) => (
+							<button key={s.label} type="button" className="suggestion" onClick={() => onSuggest(s.text)}>
+								<span className="suggestion-label">{s.label}</span>
+								<span className="suggestion-tag">{s.tag}</span>
+							</button>
+						))}
+					</div>
+				)}
+				{git?.need && onGitCheck && onGitHide && onOpenTop && onCopy && (
+					<GitNote key={git.need} git={git} busy={gitBusy} action={gitAction} onOpenTop={onOpenTop} onCopy={onCopy}
+						onCheck={() => {
+							checked.current = true;
+							onGitCheck();
+						}}
+						onHide={() => {
+							onGitHide();
+							fieldRef?.current?.focus();
+						}} />
+				)}
+				{git?.ready && <p className="start-conversation-help" role="status">This project is ready for Builds.</p>}
+			</section>
+		</div>
 	);
 }
 
@@ -153,8 +242,8 @@ export function SessionPicker({ models, model, effort, disabled, reason, labels 
  * effort, each with its agent's default first. An agent that isn't signed in still shows, marked so: Send leads
  * to its sign-in. One whose program wasn't found is marked so instead (L30): Send says why it can't start. A new agent drops the model, which belongs to the other agent's list.
  */
-export function AgentPicker({ cli, model, effort, models, connected, missing, disabled = false, reason, onChange }: AgentChoice & {
-	models: ProjectStateView["models"]; connected: readonly Cli[]; missing?: readonly Cli[]; disabled?: boolean; reason?: string; onChange(choice: AgentChoice): void;
+export function AgentPicker({ cli, model, effort, models, connected, missing, checking, disabled = false, reason, onChange }: AgentChoice & {
+	models: ProjectStateView["models"]; connected: readonly Cli[]; missing?: readonly Cli[]; checking?: readonly Cli[]; disabled?: boolean; reason?: string; onChange(choice: AgentChoice): void;
 }) {
 	return (
 		<>
@@ -163,7 +252,7 @@ export function AgentPicker({ cli, model, effort, models, connected, missing, di
 				<select className="picker-select" value={cli} disabled={disabled} title={disabled ? reason : undefined}
 					onChange={(e) => onChange({ cli: e.target.value === "codex" ? "codex" : "claude" })}>
 					{(["claude", "codex"] as const).map((c) => (
-						<option key={c} value={c}>{agentOption(c, connected, missing)}</option>
+						<option key={c} value={c}>{agentOption(c, connected, missing, checking)}</option>
 					))}
 				</select>
 			</label>
@@ -176,6 +265,8 @@ export function AgentPicker({ cli, model, effort, models, connected, missing, di
 /** A CLI's login in this window: its lines, and how it ended. */
 export interface LoginView {
 	busy: boolean;
+	/** Busy with Check again, not with a login. */
+	checking?: boolean;
 	/** The login's output, cleaned in main: plain text, URLs not links. */
 	lines: string[];
 	error?: string;
@@ -218,7 +309,7 @@ export function SignIn({ cli, login, onSignIn, onCheckSignIn, other, onSwitchAge
 					{login.lines.map((line, i) => <p key={i} className="chat-row chat-notice">{line}</p>)}
 				</div>
 			)}
-			{login?.error && <p className="error" role="alert">{login.error}</p>}
+			{login?.error && !busy && <p className="error" role="alert">{login.error}</p>}
 		</div>
 	);
 }
@@ -360,6 +451,8 @@ interface Props extends PlanChangeActions {
 	connected?: readonly Cli[];
 	/** L30: the agents whose program wasn't found. */
 	missing?: readonly Cli[];
+	/** The agents not yet checked for the first time. */
+	checking?: readonly Cli[];
 	/** L1: continues this session once it has ended; without it, nothing is saved to resume. */
 	resume?: { busy: boolean; error?: string; onResume(): void };
 	plannerDefault?: { cli: Cli; model?: string; effort?: string };
@@ -397,7 +490,7 @@ export function headerName(name: string): string {
 	return text.length > 60 ? `${text.slice(0, 59)}…` : text;
 }
 
-export function SessionPanel({
+export function SessionPanel({ checking,
 	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
 	savedModels, connected, missing, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers, plans,
 	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, onSaveSnippet, onField, drop, ...planActions
@@ -516,7 +609,7 @@ export function SessionPanel({
 							// Only an idle conversation switches agents or sets its model and effort (Composer and picker spec).
 							...(session.status !== "exited" ? {
 								picker: <AgentPicker cli={session.cli} model={session.model} effort={session.effort}
-									models={{ ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) }} connected={connected ?? []} {...(missing ? { missing } : {})}
+									models={{ ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) }} connected={connected ?? []} {...(missing ? { missing } : {})} {...(checking ? { checking } : {})}
 									disabled={session.status !== "idle"} reason={session.status === "working" || session.status === "waiting" ? "Wait for the turn to end." : "Wait for the session to start."}
 									onChange={(choice) => {
 										if (session.status !== "idle") return;

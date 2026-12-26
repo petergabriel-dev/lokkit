@@ -295,6 +295,17 @@ export function loginShell(env: Readonly<Record<string, string | undefined>>): s
 	return env.SHELL && isAbsolute(env.SHELL) ? env.SHELL : "/bin/zsh";
 }
 
+/**
+ * The PATH Lokkit searches: `path`, ending with `<home>/.local/bin` unless that's already on it. Claude Code's
+ * installer puts `claude` there and doesn't change PATH; Codex's uses the same folder. Last, so it never comes
+ * before a program the user's own PATH finds.
+ */
+export function searchPath(path: string | undefined, home: string): string {
+	const local = join(home, ".local", "bin");
+	const dirs = (path || "/usr/bin:/bin").split(delimiter);
+	return dirs.some((dir) => dir === local || dir === `${local}${sep}`) ? dirs.join(delimiter) : [...dirs, local].join(delimiter);
+}
+
 /** The PATH from the last marked line, or why there's none: no line, or a value that's empty or holds control characters. */
 export function parseLoginPath(output: string): { path: string } | { error: string } {
 	const line = output.split("\n").filter((l) => l.startsWith(LOGIN_PATH_MARKER)).at(-1);
@@ -492,17 +503,26 @@ export const AUTH_COMMANDS: Readonly<Record<Cli, { status: readonly string[]; lo
 	codex: { status: ["login", "status"], login: ["login"] },
 };
 
-/** What `auth:status` answers: nothing but whether the CLI is signed in (invariant 6), and whether its program wasn't found (L30). */
+/**
+ * What `auth:status` answers: whether the CLI is signed in, by its status command's exit code alone, and its
+ * version from `--version` (invariant 6: nothing the status command prints is read).
+ */
 export interface AuthStatus {
 	signedIn: boolean;
+	/** The program wasn't found (L30). */
 	missing?: true;
+	/** The status command couldn't run or took over 10 s, so `signedIn` is only a guess. */
+	unknown?: true;
+	/** As x.y.z, when it could be read. */
+	version?: string;
 }
 
 /**
  * What `auth:login` answers once the login exits: whether the CLI is now signed in, and why not as
- * plain text; or, when the login couldn't start without a terminal, the command to run in Terminal.
+ * plain text, or that it was canceled; or, when the login couldn't start without a terminal, the command
+ * to run in Terminal.
  */
-export type LoginResult = { signedIn: boolean; error?: string } | { terminal: string };
+export type LoginResult = { signedIn: boolean; error?: string; canceled?: true } | { terminal: string };
 
 /** The most login lines a window gets, and the longest. */
 export const LOGIN_LIMITS = { lines: 200, line: 500 } as const;
@@ -613,6 +633,13 @@ export interface OfferView {
 	clean?: string[];
 }
 
+/**
+ * What `git:check` answers: ready for a Build, or the one thing it needs first. Neither when HEAD is detached,
+ * which only approving a Build refuses. `folder` and `top`, with need "top", are the project's and the
+ * repository's folder names, as untrusted text: never a path (ADR-0036).
+ */
+export type GitCheckResult = StoreResult<{ ready: boolean; need?: "tools" | "repository" | "top" | "commit" | "identity"; folder?: string; top?: string }>;
+
 /** M10c: what offer:commit and offer:decline answer. `canceled`: the user canceled the commit's wait. */
 export type OfferResult = { ok: true } | { ok: false; error: string; canceled?: true };
 
@@ -669,12 +696,14 @@ export const REFUSED = "Lokkit refused that request.";
  */
 export const WINDOW_METHODS = [
 	"session:start", "session:close", "session:send", "session:stop", "session:answer", "session:history", "session:set-model", "session:switch", "session:plan-handoff", "session:what-now",
-	"auth:status", "auth:login", "state:get",
+	"auth:status", "auth:login", "auth:cancel", "state:get",
 	"plan:get", "plan:diff", "plan:clear", "plan:restore", "thread:rename", "thread:resume", "thread:log",
 	"build:approve", "build:resume", "build:review", "build:request-changes", "build:merge", "build:discard",
 	"build:deliver-plan-change", "build:approve-revision", "build:dismiss-plan-change",
 	"docs:init", "setup-command:set", "mcp-servers:get", "mcp-servers:set", "defaults:set", "checkout:cancel-wait",
 	"offer:commit", "offer:decline",
+	// Onboarding: whether the project can take a Build, and the first thing it needs.
+	"git:check",
 	// M11a: a pasted image saved to the attachments cache, and the project's files for the @ list.
 	"attachment:save-image", "files:search",
 	// M11b: the skills the agent can be asked to use, for the / list; a Lokkit object as it is now, for the @ list.
@@ -691,6 +720,7 @@ export function refused(method: WindowMethod): unknown {
 		case "session:send":
 		case "session:answer":
 		case "checkout:cancel-wait":
+		case "auth:cancel":
 			return false;
 		case "session:history":
 		case "thread:log":
@@ -2085,7 +2115,14 @@ export function parseAnswer(value: unknown): { id: string; questionId: string; a
 	return { id: r.id, questionId: r.questionId, answers: Object.fromEntries(entries) as Record<string, string> };
 }
 
-/** `auth:login`: `{ cli }`. */
+/** `auth:status`: `{ cli }`, or `{ cli, again: true }` for Check again, which may read the login shell's PATH again. */
+export function parseAuthStatus(value: unknown): { cli: Cli; again: boolean } | null {
+	const r = record(value, ["cli"]) ?? record(value, ["cli", "again"]);
+	if (!r || !CLIS.includes(r.cli as Cli) || ("again" in r && r.again !== true)) return null;
+	return { cli: r.cli as Cli, again: "again" in r };
+}
+
+/** `auth:login` and `auth:cancel`: `{ cli }`. */
 export function parseAuthLogin(value: unknown): Cli | null {
 	const r = record(value, ["cli"]);
 	return r && CLIS.includes(r.cli as Cli) ? (r.cli as Cli) : null;

@@ -191,6 +191,13 @@ body {
 
 /* M10a: StartConversation, the centre's empty view: a title, the composer with its picker, and a help line,
    in one column as wide as the transcript's maximum (88ch). The composer's own band is dropped here. */
+.start-conversation-scroll {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+}
+
 .start-conversation {
 	display: flex;
 	flex-direction: column;
@@ -217,6 +224,96 @@ body {
 .start-conversation-help {
 	margin: 0;
 	color: var(--ink-muted);
+}
+
+/* What a first message can begin with: rows, each cut before its tag. */
+.suggestions h3 {
+	margin: 0 0 var(--space-1);
+	padding: 0 var(--space-3);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.suggestion {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	box-sizing: border-box;
+	width: 100%;
+	min-height: var(--size-header);
+	padding: 0 var(--space-3);
+	font: var(--type-body);
+	text-align: left;
+	color: var(--ink);
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-md);
+	transition: background-color var(--duration-fade) var(--ease-out);
+}
+
+.suggestion:hover,
+.suggestion:active {
+	background: var(--glass-fill);
+}
+
+.suggestion:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.suggestion-label {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.suggestion-tag {
+	flex: none;
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+/* What a Build needs first: an inset pane, clear inside. */
+.git-note {
+	display: grid;
+	grid-template-columns: 100%;
+	gap: var(--space-2);
+	padding: var(--space-3) var(--space-4);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+}
+
+.git-note h3,
+.git-note > p {
+	margin: 0;
+	max-width: 66ch;
+	overflow-wrap: anywhere;
+}
+
+.git-note h3 {
+	font: var(--type-body-strong);
+}
+
+.git-note-actions {
+	display: flex;
+	gap: var(--space-2);
+}
+
+/* A repository's name is as long as it likes. */
+.git-note-actions .button {
+	min-width: 0;
+}
+
+.git-note-actions .button span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.git-note-actions .button-quiet {
+	flex: none;
 }
 
 /* --- ThreadList --- */
@@ -781,6 +878,274 @@ body {
 	border-radius: 2px;
 	opacity: 0.5;
 	content: "";
+}
+
+/* Arriving from Welcome and agents: each card starts where it stood there. Both screens are centred in the window, so the way from
+   one to the other is the same at every size, and only the two layouts there make it differ (OpenProject.md). */
+.first-run[data-arriving] .folder-card {
+	animation: folder-slide var(--duration-slide) var(--ease-out);
+}
+
+.first-run[data-arriving] .folder-conversation {
+	--from: translate(-303.5px, 106px) scale(0.75, 0.8);
+}
+
+.first-run[data-arriving] .folder-build {
+	--from: translate(-176.5px, 106px) scale(0.75, 0.8);
+}
+
+.first-run[data-arriving] .folder-plan {
+	--from: translate(-240px, 121px) scale(0.75);
+}
+
+@media (min-width: 1000px) {
+	.first-run[data-arriving] .folder-conversation {
+		--from: translate(-358.6px, 106px) scale(0.9, 0.96);
+	}
+
+	.first-run[data-arriving] .folder-build {
+		--from: translate(-185.4px, 106px) scale(0.9, 0.96);
+	}
+
+	.first-run[data-arriving] .folder-plan {
+		--from: translate(-272px, 121px) scale(0.9);
+	}
+}
+
+.first-run[data-arriving] .folder-back,
+.first-run[data-arriving] .folder-tab,
+.first-run[data-arriving] .folder-front {
+	animation: folder-reveal var(--duration-reveal) var(--ease-out) var(--delay-reveal) backwards;
+}
+
+.first-run[data-arriving] .first-run-words,
+.first-run[data-arriving] > .button {
+	animation: first-run-rise var(--duration-modal) var(--ease-out);
+}
+
+/* It has the focus only to be announced. */
+.first-run-words h1:focus,
+.setup-words h1:focus {
+	outline: none;
+}
+
+/* No end frame: each part ends where it is by then, lifted if the button is already pointed at. */
+@keyframes folder-slide {
+	from {
+		transform: var(--from);
+	}
+}
+
+@keyframes folder-reveal {
+	from {
+		opacity: 0;
+	}
+}
+
+@keyframes first-run-rise {
+	from {
+		opacity: 0;
+		transform: translateY(var(--space-2));
+	}
+}
+
+/* Welcome and agents (OpenProject.md): what Lokkit does on the left, the agents' card on the right, centred together. The left
+   column's parts have fixed heights, so First run's cards know where these start. That geometry is the board's and stays here. */
+.setup {
+	--scale: 0.75;
+	display: grid;
+	grid-template-rows: 100%;
+	grid-template-columns: calc(440px * var(--scale)) var(--size-setup-small);
+	column-gap: 40px;
+	align-items: center;
+	justify-content: center;
+	height: 100%;
+}
+
+@media (min-width: 1000px) {
+	.setup {
+		--scale: 0.9;
+		column-gap: 72px;
+		grid-template-columns: calc(440px * var(--scale)) var(--size-setup);
+	}
+}
+
+.setup p {
+	margin: 0;
+}
+
+.setup-intro {
+	display: grid;
+	grid-template-rows: 110px calc(160px * var(--scale) + 12px) 60px;
+	/* As wide as the scaled cards, not as the cards' own size. */
+	grid-template-columns: 100%;
+}
+
+.setup-words {
+	display: grid;
+	gap: var(--space-2);
+	align-content: start;
+}
+
+.setup-words h1 {
+	margin: 0;
+	font: var(--type-display);
+	letter-spacing: var(--tracking-display);
+}
+
+.setup-words p {
+	max-width: 40ch;
+	font: var(--type-title);
+	font-weight: 400;
+}
+
+/* First run's three cards, stood in a row with no folder, in the order of the words under them. */
+.folder-row {
+	width: 440px;
+	height: 160px;
+	transform: scale(var(--scale));
+	transform-origin: 0 0;
+}
+
+.folder-row .folder-card {
+	--y: 0;
+	--h: 160px;
+	--rest: none;
+}
+
+.folder-row .folder-conversation {
+	--x: 0;
+}
+
+.folder-row .folder-plan {
+	--x: 154px;
+}
+
+.folder-row .folder-build {
+	--x: 308px;
+}
+
+.setup-steps {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	column-gap: calc(22px * var(--scale));
+}
+
+.setup-step {
+	font: var(--type-body-strong);
+}
+
+/* Never taller than the window: only the list scrolls, so the notice and the footer always show. */
+.setup-card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+	box-sizing: border-box;
+	max-height: calc(100% - 2 * var(--space-2));
+	padding: var(--space-6);
+	background: linear-gradient(135deg, var(--glass-sheen), transparent 45%), var(--glass-fill);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-glass);
+}
+
+.setup-card > * {
+	flex: none;
+}
+
+.setup-card h2 {
+	margin: 0;
+	font: var(--type-title);
+}
+
+.setup-card > .setup-agents {
+	flex: 0 1 auto;
+	min-height: 0;
+	/* Room for a focused button's ring, which a scrolling list would clip. */
+	margin: 0 calc(-1 * var(--space-1));
+	padding: 0 var(--space-1);
+	overflow-y: auto;
+	list-style: none;
+}
+
+.setup-agents > li {
+	display: grid;
+	gap: var(--space-3);
+	padding: var(--space-3) 0;
+	border-bottom: 1px solid var(--glass-stroke);
+}
+
+.setup-agents > li:first-child {
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.setup-agent {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-4);
+	min-height: 36px;
+}
+
+.setup-actions {
+	display: flex;
+	flex: none;
+	gap: var(--space-2);
+}
+
+.setup-line,
+.setup-signed-in {
+	font: var(--type-caption);
+}
+
+.setup-line {
+	color: var(--ink-muted);
+}
+
+.setup-line[data-tone="needs"] {
+	color: var(--attention);
+}
+
+.setup-line[data-tone="danger"] {
+	color: var(--danger);
+}
+
+.setup-help {
+	display: grid;
+	gap: var(--space-2);
+}
+
+/* A command to run in Terminal: it wraps, and a click in it selects it all. */
+.command-box {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+	background: var(--code-ground);
+	border-radius: var(--radius-sm);
+}
+
+.command-box code {
+	flex: 1;
+	min-width: 0;
+	font: var(--type-code-caption);
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+	-webkit-user-select: all;
+	user-select: all;
+}
+
+.setup-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-4);
+}
+
+.setup-foot .button {
+	flex: none;
+	min-height: var(--size-button-large);
+	padding: 0 var(--space-4);
 }
 
 /* --- WorkerModal (M10b) --- */
@@ -3313,6 +3678,7 @@ body {
 	}
 
 	.open-project,
+	.setup-card,
 	.folder .folder-front,
 	.thread-rename {
 		background: var(--surface-solid);
@@ -3320,6 +3686,8 @@ body {
 
 	.chat-composer,
 	.picker-select:hover:not(:disabled),
+	.suggestion:hover,
+	.suggestion:active,
 	.chat-question-option:hover {
 		background: var(--surface-solid-raised);
 	}
@@ -3355,6 +3723,7 @@ body {
 /* Nothing moves. */
 @media (prefers-reduced-motion: reduce) {
 	.button,
+	.suggestion,
 	.thread-item,
 	.thread-close,
 	.chat-tool-line,
@@ -3365,6 +3734,13 @@ body {
 	.notes li,
 	.folder .folder-card {
 		transition: none;
+	}
+
+	/* First run is just there. */
+	.first-run[data-arriving] .folder > div,
+	.first-run[data-arriving] .first-run-words,
+	.first-run[data-arriving] > .button {
+		animation: none;
 	}
 
 	/* First run's cards stay where they are. */

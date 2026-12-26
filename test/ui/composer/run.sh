@@ -16,16 +16,22 @@ sleep 1
 # playwright-cli keeps its logs in the folder it runs from: out/, never the checkout.
 cd "$root/out/ui-composer"
 page="http://127.0.0.1:$port/index.html"
+# matrix <name> <query>: runs <name>.js on a fresh page.
+matrix() {
+	[ -z "${ONLY:-}" ] || [ "$ONLY" = "$1" ] || return 0
+	playwright-cli -s=m11c goto "about:blank" >/dev/null
+	playwright-cli -s=m11c goto "$page$2" >/dev/null
+	result=$(playwright-cli -s=m11c run-code "$(cat "$here/$1.js")" | sed -n 2p | sed 's/^"//; s/"$//; s/\\n/\
+/g; s/\\"/"/g')
+	printf '── %s\n%s\n' "$1" "$result"
+	case "$result" in *FAIL*) failed=1 ;; *PASS*) ;; *) failed=1 ;; esac
+}
 playwright-cli -s=m11c open "about:blank" >/dev/null
 failed=0
 for run in "held|#held" "own|" "lists|" "working|?status=working" "snippets|" "slow|?slow" "dialog|?dialog" "escape|?dialog" "edit|?edit" "sessions|?app" "offers|?app" "following|?app" "commands|?app" "foot|?app" "open|?app&open=saved" "plan|?app"; do
 	name=${run%%|*}
-	[ -z "${ONLY:-}" ] || [ "$ONLY" = "$name" ] || continue
-	playwright-cli -s=m11c goto "about:blank" >/dev/null
-	playwright-cli -s=m11c goto "$page${run#*|}" >/dev/null
-	result=$(playwright-cli -s=m11c run-code "$(cat "$here/$name.js")" | sed -n 2p | sed 's/^"//; s/"$//; s/\\n/\
-/g; s/\\"/"/g')
-	printf '── %s\n%s\n' "$name" "$result"
-	case "$result" in *FAIL*) failed=1 ;; *PASS*) ;; *) failed=1 ;; esac
+	matrix "$name" "${run#*|}"
 done
+# Its own line, for Welcome and agents and the first message.
+matrix setup "?app&open=none"
 exit "$failed"

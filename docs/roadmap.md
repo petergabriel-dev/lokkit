@@ -508,6 +508,22 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - A project opened but never used isn't in Recents. It still reopens at launch.
   - A project on a dead network share can hold up the launch, as it already could an open.
 
+### First launch — Welcome and agents, the first message and the app icon
+
+- **State: built on 2026-12-26, not merged, and not yet seen running in the app.** A Lokkit Build of plan `p-ce2d96d533b2`, 16 tasks. In the Build, typecheck is clean and `npm test` fails only where the session blocks `ps`: three tests in `sessions.test.ts`, MF-M7-1 in `codex.test.ts` and one setup test in `spike/m0`.
+- **Built** ([ADR-0037][adr37]):
+  - Welcome and agents, before First run while no project was ever saved: each agent's state, how to install it, Sign in… and Cancel, and Check again.
+  - An agent installed while Lokkit is open is found by Check again, without a restart. The search also ends with `~/.local/bin`.
+  - On the first message: Set up an agent when none is ready, which keeps the draft and never sends it; three suggestions; and what the folder still needs before a Build.
+  - The Keystone app icon, light and dark. Packaging now needs macOS 26 and Xcode 26 ([ADR-0020][adr20]).
+- **Checked in the Build:** the three steps in WebKit on fixtures, `setup.js`'s 55 checks and the boards' four sizes. WebKit isn't the app's browser.
+- **Unverified:** Chromium, a real install and sign-in, the clipboard, VoiceOver and the Dock. To check, from Terminal.app: `sh test/ui/composer/run.sh`, `shots-open.js`, and §31 of the [live-session checklist][live], FL1–FL14.
+- **Still open:** the KEYSTONE trademark check, before Lokkit is published.
+- **Next: Grok Build**, a third agent ("Show more" on Welcome and agents comes with it). Three points to settle first:
+  - how Lokkit tells that it's signed in, since its command reference lists no status command, and Lokkit reads no credential file ([invariant 6](engineering/invariants.md));
+  - whether old Cursor accounts work;
+  - how Lokkit talks to it: `grok agent stdio` is listed, and nothing was tried.
+
 ## Deferred to verify
 
 Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed; nothing to decide) or Dropped (no longer needed). M0 settled rows 1–11 on 2026-12-09; the step names in their Status point into the [M0 checklist][m0]. Rows 25–31 came out of M0. M1 settled rows 12–13 the same day. M2 settled rows 14 and 25–30 on 2026-12-10, and added rows 32–35; its step names point into the [live-session checklist][live]. M2's review fixes added rows 36–39 the same day. M3 settled rows 15, 16 and 34, and added rows 40–46, on 2026-12-10; its step names point into §9 of the live-session checklist. M3's findings added row 47 the same day. M4's discussion and the M4a plan (2026-12-10) split M4 into M4a and M4b, reworded rows 17, 20, 31, 35, 39 and 42, moved row 23 to M4a, dropped row 46 and added rows 48–50. M4a settled rows 17, 23, 31, 35, 39 and 48–50 on 2026-12-11, some in part, and added rows 51–56; its step names point into §10 of the live-session checklist. The M4b plan (2026-12-11) added rows 57–60, the launch questions it probes before building scratch worktrees, and moved row 56 from design to M4b. M4b settled rows 42, 47, 52 and 54–60, and row 51 in part, on 2026-12-12, and added rows 61–69 from its live check's findings; its step names point into §11 of the live-session checklist. On 2026-12-12 you moved row 61 and row 51's remainder to M5, assigned rows 62–64 and 66–69 to M5 and row 65 to M6. M5's plan A settled rows 18 and 19 the same day, from §12.1 and §12.1b of the live-session checklist, and fixed rows 43, 62, 63 and 67–69 in code. On 2026-12-12 row 21 was closed against row 56, which M4b verified, and M6 took rows 44 and 51's remainder (M5F1); M6's step names point into §13 of the live-session checklist.
@@ -645,5 +661,6 @@ Status is Open, Verified, Failed (superseding ADR), Decided, Recorded (observed;
 [adr34]: engineering/decisions/ADR-0034-skills-and-lokkit-objects-in-a-message.md
 [adr35]: engineering/decisions/ADR-0035-native-agent-commands-and-personal-snippets.md
 [adr36]: engineering/decisions/ADR-0036-lokkit-reopens-the-last-project-and-the-page-opens-one-by-key.md
+[adr37]: engineering/decisions/ADR-0037-first-launch-sets-up-agents.md
 [live]: checklists/live-sessions.md
 [m0]: ../spike/m0/CHECKLIST.md

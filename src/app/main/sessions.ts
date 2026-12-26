@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname } from "node:path";
 import { promisify } from "node:util";
 import { checkAttachments, fileName, type Checked, type SendExtras } from "./attachments.ts";
-import { authStatus, loginCommand, runLogin } from "./auth.ts";
+import { authStatus, loginCommand, runLogin, STATUS_TIMEOUT_MS } from "./auth.ts";
 import { newToken } from "./channel.ts";
 import { startClaude, type DriverSession } from "./claude.ts";
 import { startCodex } from "./codex.ts";
@@ -125,7 +125,7 @@ export type StartDriver = (input: AgentInput, onEvent: (event: ChatEvent) => voi
 export interface SessionOptions {
 	/** Mode prompts, passed at every launch (launchPrompt picks one). */
 	prompts: Readonly<Prompts>;
-	/** The main process environment: PATH, LOKKIT_*_BIN, and the base of each child's environment. */
+	/** The server's environment: PATH, LOKKIT_*_BIN, and the base of each child's environment. Read at each use: its PATH may change. */
 	env: Readonly<Record<string, string | undefined>>;
 	events: SessionEvents;
 	/** M9a: the project's planner default, which Home's cards offer; set only by the user. */
@@ -150,8 +150,10 @@ export interface SessionOptions {
 	worktrees?: { root: string; temps?: readonly string[] };
 	/** The project's MCP allowlist (row 43), read from the store at each launch. Without it, none. */
 	mcpAllowlist?: (project: string) => readonly string[];
-	/** Why the login shell's PATH couldn't be read at start, for a CLI that isn't found (M6). */
+	/** Why the login shell's PATH couldn't be read the last time, for a CLI that isn't found (M6). */
 	pathNote?: () => string | undefined;
+	/** Tests only: how long a status check may take, in place of STATUS_TIMEOUT_MS. */
+	statusTimeoutMs?: number;
 	/** The drivers; tests pass fakes. */
 	drivers?: Readonly<Record<Cli, StartDriver>>;
 	/**
@@ -297,7 +299,8 @@ export class Sessions {
 	// Bumped when a window closes or reloads, so a start begun before that never launches (review F4).
 	readonly #generations = new Map<number, number>();
 	// Logins under way, by CLI.
-	readonly #logins = new Map<Cli, Promise<LoginResult>>();
+	/** Each running login: its answer, what cancels it, and its process once started. */
+	readonly #logins = new Map<Cli, { result: Promise<LoginResult>; cancel: AbortController; ran?: Promise<unknown> }>();
 	#quitting = false;
 	readonly #locks = new Map<string, Checkout>();
 
@@ -1188,10 +1191,16 @@ export class Sessions {
 		await Promise.all([...this.#sessions.values()].filter((s) => s.owner === owner).map((s) => this.close(owner, s.id)));
 	}
 
-	/** Quit: end every session and refuse new ones. */
+	/** Quit: end every session and login, and refuse new ones. */
 	async closeAll(): Promise<void> {
 		this.#quitting = true;
-		await Promise.all([...this.#sessions.values()].map((s) => this.close(s.owner, s.id)));
+		await Promise.all([
+			...[...this.#sessions.values()].map((s) => this.close(s.owner, s.id)),
+			...[...this.#logins.values()].map((login) => {
+				login.cancel.abort();
+				return login.ran;
+			}),
+		]);
 	}
 
 	get size(): number {
@@ -1250,7 +1259,10 @@ export class Sessions {
 		return pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined, this.#options.pathNote?.());
 	}
 
-	/** Whether the CLI is signed in, for Check again. Unknown reads as not signed in; a program that isn't found reads as missing (L30). */
+	/**
+	 * Whether the CLI is signed in, and its version. A program that isn't found reads as missing (L30); one whose
+	 * status can't be read, as not signed in and `unknown`. Both are asked at once, so it answers within one limit.
+	 */
 	async authStatus(cli: Cli): Promise<AuthStatus> {
 		let bin: string;
 		try {
@@ -1258,34 +1270,47 @@ export class Sessions {
 		} catch {
 			return { signedIn: false, missing: true };
 		}
-		try {
-			return { signedIn: await authStatus(bin, cli, this.#options.env) === true };
-		} catch {
-			return { signedIn: false };
-		}
+		const { env, statusTimeoutMs = STATUS_TIMEOUT_MS } = this.#options;
+		const [signedIn, version] = await Promise.all([authStatus(bin, cli, env, statusTimeoutMs).catch(() => null), readVersion(bin, env, statusTimeoutMs)]);
+		return { signedIn: signedIn === true, ...(signedIn === null ? { unknown: true } : {}), ...(version !== null ? { version } : {}) };
 	}
 
 	/**
 	 * Runs the CLI's own login, sending its cleaned lines to `onLine`, then reads the status again. One
-	 * login per CLI at a time: a second request waits for the first, and its window gets no lines.
+	 * login per CLI at a time: a second request waits for the first, and its window gets no lines. A canceled
+	 * one still counts as signed in when the status says so: the user may have just finished in the browser.
 	 */
 	login(cli: Cli, onLine: (text: string) => void): Promise<LoginResult> {
 		const running = this.#logins.get(cli);
-		if (running) return running;
-		const login = (async (): Promise<LoginResult> => {
+		if (running) return running.result;
+		if (this.#quitting) return Promise.resolve({ signedIn: false, canceled: true });
+		const cancel = new AbortController();
+		const { signal } = cancel;
+		const result = (async (): Promise<LoginResult> => {
 			let bin: string;
 			try {
 				bin = await this.#bin(cli);
 			} catch (error) {
 				return { signedIn: false, error: message(error) };
 			}
-			const ran = await runLogin(bin, cli, this.#options.env, onLine);
-			if (!ran.started) return { terminal: loginCommand(cli) };
+			const run = runLogin(bin, cli, this.#options.env, onLine, signal);
+			this.#logins.get(cli)!.ran = run;
+			const ran = await run;
+			if (this.#quitting) return { signedIn: false, canceled: true };
+			if (!ran.started && !signal.aborted) return { terminal: loginCommand(cli) };
 			if (await authStatus(bin, cli, this.#options.env) === true) return { signedIn: true };
+			if (signal.aborted || !ran.started) return { signedIn: false, canceled: true };
 			return { signedIn: false, error: `Still not signed in to ${CLI_NAMES[cli]}${ran.exitCode ? ` (the login exited with code ${ran.exitCode})` : ""}.` };
 		})().finally(() => this.#logins.delete(cli));
-		this.#logins.set(cli, login);
-		return login;
+		this.#logins.set(cli, { result, cancel });
+		return result;
+	}
+
+	/** Cancels the CLI's running login, for every window that waits on it. False when there is none. */
+	cancelLogin(cli: Cli): boolean {
+		const login = this.#logins.get(cli);
+		login?.cancel.abort();
+		return login !== undefined;
 	}
 
 	/** A message into the running session: the conversation now exists, so the thread is saved. */
@@ -1891,7 +1916,7 @@ async function taggedGroup(pid: number, tag: string): Promise<number | undefined
 }
 
 /**
- * The packaged app's PATH, read once at start (M6): `<shell> -lic` prints a marked line with $PATH,
+ * The packaged app's PATH, read at start (M6) and on Check again for an agent that isn't found: `<shell> -lic` prints a marked line with $PATH,
  * with stdin closed and only HOME, USER and SHELL in its environment. Past `timeoutMs` its process
  * group is ended. It never throws: a failure gives the reason, and the app keeps the PATH it has.
  */
@@ -1978,9 +2003,9 @@ function message(error: unknown): string {
 }
 
 /** The CLI's version, or null. A mismatch or an unreadable version warns; it never blocks. */
-async function readVersion(bin: string, env: Readonly<Record<string, string | undefined>>): Promise<string | null> {
+async function readVersion(bin: string, env: Readonly<Record<string, string | undefined>>, timeout = 30_000): Promise<string | null> {
 	try {
-		const { stdout, stderr } = await run(bin, ["--version"], { env: childEnv(env), timeout: 30_000, maxBuffer: 1 << 20 });
+		const { stdout, stderr } = await run(bin, ["--version"], { env: childEnv(env), timeout, maxBuffer: 1 << 20 });
 		return parseVersion(stdout) ?? parseVersion(stderr);
 	} catch {
 		return null;

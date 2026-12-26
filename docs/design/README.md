@@ -1,7 +1,7 @@
 # Lokkit design
 
-- **Status:** Clear Glass, from M10d (2026-12-20). It replaces Signal, the M5 redesign picked by the project owner on 2026-12-12 from plan B's prototype, which had replaced Quiet Native, the M2 placeholder (2026-12-09). The chat style Worklog (M7, 2026-12-14) stays, inside Clear Glass. M9a added Home and the Defaults dialog (2026-12-16) and M9b Home's work rows, the mirrored question, the Approve Build card and the Agent select (2026-12-16), with no redesign. M10a turned Home into conversations, with the bare composer and the checkout claim (2026-12-19). M11a added attachments and the @ list (2026-12-21), inside Clear Glass with no new colour. M11b adds inline skill and object pills, the object preview and the grouped `@` and `/` lists (2026-12-21), with no new token. M11c adds the agent's own commands and the user's snippets to the `/` list, the CommandPrompt, a command's transcript row and the SnippetsDialog (2026-12-21), with no new token. M10b laid out the prototype's window in Signal (2026-12-19): the Conversations list with needs-you counts, worker rows with Reply, the WorkerModal, and Plans and notes as a read-only library that hides below 1,200 px. M10c added the CommitOfferCard and the merge refusal's offers. M10d draws all of it in Clear Glass, in light, dark and Reduce transparency, with no change to copy or behaviour.
-- **Source:** the M10d plan (`m10d-clear-glass`), Redesign target and tasks 1–3, from the Lokkit Clear Glass design system and the prototype boards in the [workflow redesign](../research/workflow-redesign/README.md) (`clear-glass/`, `prototype/boards/`). Before it: M5 plan B (`p-3a25b7cb78de`, Signal); the M7 plan (`m7-chat-view`, Worklog); the M9a plan (`m9a-home`), tasks 1 and 8–10; the M9b plan (`m9b-home-work`), tasks 1 and 6–8; the M10a plan (`m10a-conversations`); the M10b plan (`m10b-window`), task 1.
+- **Status:** Clear Glass, from M10d (2026-12-20). It replaces Signal, the M5 redesign picked by the project owner on 2026-12-12 from plan B's prototype, which had replaced Quiet Native, the M2 placeholder (2026-12-09). The chat style Worklog (M7, 2026-12-14) stays, inside Clear Glass. M9a added Home and the Defaults dialog (2026-12-16) and M9b Home's work rows, the mirrored question, the Approve Build card and the Agent select (2026-12-16), with no redesign. M10a turned Home into conversations, with the bare composer and the checkout claim (2026-12-19). M11a added attachments and the @ list (2026-12-21), inside Clear Glass with no new colour. M11b adds inline skill and object pills, the object preview and the grouped `@` and `/` lists (2026-12-21), with no new token. M11c adds the agent's own commands and the user's snippets to the `/` list, the CommandPrompt, a command's transcript row and the SnippetsDialog (2026-12-21), with no new token. M10b laid out the prototype's window in Signal (2026-12-19): the Conversations list with needs-you counts, worker rows with Reply, the WorkerModal, and Plans and notes as a read-only library that hides below 1,200 px. M10c added the CommitOfferCard and the merge refusal's offers. M10d draws all of it in Clear Glass, in light, dark and Reduce transparency, with no change to copy or behaviour. First launch (2026-12-26) adds Welcome and agents before First run, the cards' slide into First run's folder, and the first message's suggestions and notes, with no new colour or type token.
+- **Source:** the M10d plan (`m10d-clear-glass`), Redesign target and tasks 1–3, from the Lokkit Clear Glass design system and the prototype boards in the [workflow redesign](../research/workflow-redesign/README.md) (`clear-glass/`, `prototype/boards/`). Before it: M5 plan B (`p-3a25b7cb78de`, Signal); the M7 plan (`m7-chat-view`, Worklog); the M9a plan (`m9a-home`), tasks 1 and 8–10; the M9b plan (`m9b-home-work`), tasks 1 and 6–8; the M10a plan (`m10a-conversations`); the M10b plan (`m10b-window`), task 1. First launch: the plan `p-ce2d96d533b2`, from the approved boards in [`reference/onboarding/`](reference/onboarding/README.md).
 - **Tokens:** [`src/app/renderer/tokens.css`](../../src/app/renderer/tokens.css), declared in [`manifest.json`](manifest.json). Contrast is checked by [`tokens.test.ts`](../../src/app/renderer/tokens.test.ts).
 
 ## Surface
@@ -29,7 +29,7 @@
   - `--focus` is the focus ring.
   - State is always said in words; colour only repeats the word.
 - **Type:** the macOS system font (`--font-sans`) and SF Mono (`--font-mono`), with no font files. Seven roles, each a `font` shorthand token:
-  - `--type-display` (28/34, 600): once per view, for an empty view's title: the empty project's greeting, "What are we working on?", and First run's "Open a project".
+  - `--type-display` (28/34, 600): once per view, for an empty view's title: the empty project's greeting, "What are we working on?", First run's "Open a project", and "Welcome to Lokkit" on Welcome and agents.
   - `--type-heading` (20/26, 600): the modal title, and Recents' title.
   - `--type-title` (15/20, 600): column titles, the conversation's name, dialog titles.
   - `--type-body` (13/20, 400): transcript text and body copy.
@@ -50,6 +50,7 @@
   - Focus is one ring: 2 px solid `--focus`, offset 2 px, on every control. The composer takes it as a whole (`:focus-within`).
   - Hover raises a pane from `--glass-fill` to `--glass-fill-strong`. Selection adds `--shadow-glass` and the hairline.
   - Fills fade over `--duration-fade` (150 ms) with `--ease-out`. The modal and the dialogs fade in and lift 8 px over `--duration-modal` (200 ms). Under `prefers-reduced-motion` nothing moves.
+  - One entrance, from Welcome and agents to First run (2026-12-26), in three steps: the three cards slide into the folder over `--duration-slide` (480 ms), the folder fades in over `--duration-reveal` (320 ms) after `--delay-reveal` (120 ms), and the words and button rise `--space-2` over `--duration-modal`. `transform` and `opacity` only.
 - **Reduce transparency:** under `@media (prefers-reduced-transparency: reduce)`, which follows macOS's setting, columns, buttons and fields become `--surface-solid`, and what you act on (strong, modal and float panes, the selected conversation, a hovered button) becomes `--surface-solid-raised`. Inset panes stay clear: they already sit on a solid pane. The primary button stays `--action`; quiet and disabled buttons stay transparent.
 - **Theme:** light and dark follow macOS through `prefers-color-scheme`, with no script, no in-app switch, no transparent window and no vibrancy. The glass sits on Lokkit's own field.
 - **Screens with no board:** the [SetupCommandDialog](components/SetupCommandDialog.md), [McpServersDialog](components/McpServersDialog.md) and [DefaultsDialog](components/DefaultsDialog.md) are derived: they take the WorkerModal's modal pane over `--scrim`, their fields the Composer's strong field, their buttons the Button. No token or component exists for them alone.
@@ -98,6 +99,7 @@ The centre column's chat view, from M7 (2026-12-14), kept in Clear Glass. It rep
 - `--blur-glass` stays 0. `--size-composer-max` is the tallest the Composer's field grows before it scrolls (M7).
 - `--size-thumb` (28 px) is an attachment's thumbnail, `--size-preview` (320 px) its preview's long side, and `--size-menu-max` (240 px) the tallest the @ list grows before it scrolls (M11a).
 - `--size-open` (800 px) is Recents' card, `--size-recents` (280 px) its list, `--size-alert` (480 px) the widest First run's alert grows, and `--size-button-large` (36 px) First run's one button ([OpenProject](components/OpenProject.md), 2026-12-23).
+- `--size-setup` (472 px) is Welcome and agents' card, and `--size-setup-small` (440 px) the same card below a window width of 1,000 px. `--duration-slide`, `--duration-reveal` and `--delay-reveal` time the cards' slide into First run's folder ([OpenProject](components/OpenProject.md#first-launch-agents-then-first-run-2026-12-26), 2026-12-26).
 - Signal's names (`--color-*`, `--text-xs` to `--text-lg`, `--radius-1`, `--radius-2`, `--space-inset`, `--font-ui`) were deleted in M10d; see [Signal, retired](#signal-retired-m10d).
 
 ### Legibility rules for clear glass
@@ -136,7 +138,7 @@ Each field is taken at `--ambient-base` and at each pool's centre, and a column'
 | `--control-stroke` (3:1) | 3.38 (the modal over a primary button) | 3.79 (a strong fill on a column on pool-cool) |
 | `--on-action` on `--action` | 17.22 | 17.41 |
 
-First run has no card, so its text sits on the bare field (2026-12-23). Each cell is the worst ratio and the field colour it falls on, copied from the same test's output:
+First run has no card, so its text sits on the bare field (2026-12-23), as do the words beside Welcome and agents' card (2026-12-26). Each cell is the worst ratio and the field colour it falls on, copied from the same test's output:
 
 | Pair on the bare field | Light | Dark |
 |---|---|---|
@@ -151,9 +153,9 @@ Every pair passes with Clear Glass's own values; none was changed. Signal's pair
 
 ## Components
 
-- [OpenProject](components/OpenProject.md): the window before a project is open: First run, or Recents when Lokkit has saved projects (2026-12-23).
+- [OpenProject](components/OpenProject.md): the window before a project is open: Recents when Lokkit has saved projects (2026-12-23); otherwise Welcome and agents, then First run (2026-12-26).
 - [ThreadList](components/ThreadList.md): the project's conversations in the left column (M3; conversations only since M10b).
-- [SessionPanel](components/SessionPanel.md): a conversation's header, version warning and chat view, and PastThreadPanel for one that isn't running (M3).
+- [SessionPanel](components/SessionPanel.md): a conversation's header, version warning and chat view, and PastThreadPanel for one that isn't running (M3); the first message's suggestions, no-agent note and git notes (2026-12-26).
 - [Chat](components/Chat.md): the chat view's Transcript, Composer and QuestionCard (M7); each conversation's WorkRow and ApproveBuildCard (M9b); the CommitOfferCard (M10c); attachments and the @ list (M11a); inline pills, the object preview and the grouped `@` and `/` lists (M11b); commands and snippets in `/`, the CommandPrompt and a command's row (M11c).
 - [PlansPane](components/PlansPane.md): saved plans, their tasks and lineage, and discussion notes: the right column, a read-only library since M10b.
 - [BuildReview](components/BuildReview.md): a Build's commits, task by task, with Merge and Request changes: the WorkerModal's Review tab since M10b.

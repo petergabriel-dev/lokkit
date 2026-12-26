@@ -5,7 +5,7 @@ import type { RecentProject } from "../main/store.ts";
 import { ago } from "./labels.ts";
 import { render } from "./render.ts";
 
-const { droppedFolder, OpenProject, PICKING } = await import("./OpenProject.tsx");
+const { droppedFolder, FirstRun, OpenProject, PICKING } = await import("./OpenProject.tsx");
 
 const OLD = "2020-12-18T12:00:00.000Z";
 const project = (name: string, extra: Partial<RecentProject> = {}): RecentProject => ({
@@ -102,6 +102,19 @@ test("the open screen: names, paths and titles are plain text, whole in their ti
 	assert.doesNotMatch(readFileSync(new URL("./OpenProject.tsx", import.meta.url), "utf8"), /Claude|Codex|dangerouslySet/);
 });
 
+test("the open screen: with nothing saved, Welcome and agents comes first; a message shows First run; saved projects show Recents", () => {
+	const setup: Props["setup"] = { agents: {}, logins: {}, onSignIn: nothing, onCancel: nothing, onCheckAgain: nothing, onCopy: async () => true };
+	assert.match(draw([], { setup }), /^<main class="setup">/);
+	assert.match(draw([], { setup, busy: PICKING }), /^<main class="setup">/, "⌘O's dialog is open: canceled, it stays");
+	const refused = draw([], { setup, alert: { title: "Lokkit can't open “scratch”", text: "It isn't a folder." } });
+	assert.match(refused, /^<main class="first-run">[\s\S]*role="alert"/);
+	for (const extra of [{ setup }, { setup, alert: { text: "x" } }]) assert.match(draw([project("app")], extra), /^<main class="open-project">/);
+	const source = readFileSync(new URL("./OpenProject.tsx", import.meta.url), "utf8");
+	// It stays past the first screen once a message was shown, or Continue was pressed; neither is stored.
+	assert.ok(source.includes('if (props.alert && !welcomed) setWelcomed("message");') && source.includes('onContinue={() => setWelcomed("continued")}'));
+	assert.doesNotMatch(readFileSync(new URL("./Agents.tsx", import.meta.url), "utf8"), /dropZone|onDrop/, "a dropped folder does nothing there");
+});
+
 test("First run: the folder picture, the title, one line and the primary button; no card and nothing focused", () => {
 	const html = draw([]);
 	assert.match(html, /^<main class="first-run"><div class="folder" aria-hidden="true">/);
@@ -112,6 +125,20 @@ test("First run: the folder picture, the title, one line and the primary button;
 	assert.match(html, /<button type="button" class="button button-primary" aria-disabled="false" aria-keyshortcuts="Meta\+O">/);
 	// Back to front: the back panel, its tab, the conversation, the Build, the plan, the clear front pane.
 	assert.deepEqual([...html.matchAll(/<div class="(?:folder-card )?folder-(\w+)">/g)].map((m) => m[1]), ["back", "tab", "conversation", "build", "plan", "front"]);
+});
+
+test("First run: only an arrival from Welcome and agents carries the entrance, and its title takes the focus with no Tab stop", () => {
+	const props = { onOpen: nothing, onDrop: nothing, busy: undefined };
+	const arriving = render(FirstRun, { ...props, arriving: true });
+	assert.match(arriving, /^<main class="first-run" data-arriving="true"><div class="folder" aria-hidden="true">/);
+	assert.match(arriving, /<h1 tabindex="-1">Open a project<\/h1>/);
+	assert.ok(!arriving.includes("data-lifted"));
+	assert.equal(render(FirstRun, props), draw([]), "shown any other way: First run as approved");
+	assert.equal(arriving.replace(' data-arriving="true"', "").replace(' tabindex="-1"', ""), draw([]), "and nothing else differs");
+	assert.doesNotMatch(draw([], { alert: { text: "x" } }), /data-arriving/, "a message isn't an arrival");
+	const source = readFileSync(new URL("./OpenProject.tsx", import.meta.url), "utf8");
+	assert.ok(source.includes('arriving={welcomed === "continued"}') && source.includes("if (arriving) title.current?.focus();"));
+	assert.doesNotMatch(source, /getBoundingClientRect|offsetTop|\.animate\(/, "no script measures or moves anything");
 });
 
 test("First run: opening lifts the cards and says so on the button; an alert sits under it", () => {

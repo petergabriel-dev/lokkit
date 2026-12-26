@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { RecentProjects } from "../main/opening.ts";
 import type { RecentProject } from "../main/store.ts";
+import { Agents, FolderCards, type AgentsProps } from "./Agents.tsx";
 import type { DroppedItem } from "./attach.ts";
 import { dropZone } from "./Chat.tsx";
 import { ago, plain } from "./labels.ts";
@@ -17,6 +18,8 @@ interface Props {
 	onOpen(): void;
 	onOpenRecent(key: string, conversation?: string): void;
 	onLocate(key: string): void;
+	/** Welcome and agents, which comes before First run; without it, First run shows at once. */
+	setup?: Omit<AgentsProps, "onContinue" | "overProject">;
 	/** What was dropped on First run; `droppedFolder` says what to do with it. */
 	onDrop(items: DroppedItem[]): void;
 }
@@ -27,20 +30,30 @@ export function droppedFolder(items: readonly DroppedItem[]): { file: File } | {
 	return items[0] ? { file: items[0].file } : { error: "Drop a folder from Finder." };
 }
 
-/** The window before a project is open. */
+/** The window before a project is open: the saved projects, or with none, Welcome and agents, then First run. */
 export function OpenProject(props: Props) {
-	return props.recents.projects.length > 0 ? <Recents {...props} /> : <FirstRun {...props} />;
+	// Past Welcome and agents, and how: its cards slide into First run's folder only when the user went on from it.
+	const [welcomed, setWelcomed] = useState<"continued" | "message">();
+	// First run shows this screen's messages, and stays when the next try clears one.
+	if (props.alert && !welcomed) setWelcomed("message");
+	if (props.recents.projects.length > 0) return <Recents {...props} />;
+	return props.setup && !welcomed ? <Agents {...props.setup} onContinue={() => setWelcomed("continued")} /> : <FirstRun {...props} arriving={welcomed === "continued"} />;
 }
 
 // No saved projects. Nothing is focused, or the cards would start lifted: the button's hover and focus lift them
-// in CSS, and only a drag and opening need `data-lifted`.
-function FirstRun({ busy, alert, onOpen, onDrop }: Props) {
+// in CSS, and only a drag and opening need `data-lifted`. `arriving` from Welcome and agents, the cards slide in from
+// where they stood there (app.css), and the title takes the focus, so the new screen is announced.
+export function FirstRun({ busy, alert, onOpen, onDrop, arriving }: Pick<Props, "busy" | "alert" | "onOpen" | "onDrop"> & { arriving?: boolean }) {
 	const [dragging, setDragging] = useState(false);
+	const title = useRef<HTMLHeadingElement>(null);
+	useEffect(() => {
+		if (arriving) title.current?.focus();
+	}, [arriving]);
 	return (
-		<main className="first-run" data-lifted={dragging || busy !== undefined || undefined} {...dropZone(onDrop, setDragging, () => onDrop([]))}>
+		<main className="first-run" data-arriving={arriving || undefined} data-lifted={dragging || busy !== undefined || undefined} {...dropZone(onDrop, setDragging, () => onDrop([]))}>
 			<Folder />
 			<div className="first-run-words">
-				<h1>Open a project</h1>
+				<h1 ref={title} tabIndex={arriving ? -1 : undefined}>Open a project</h1>
 				<p className="muted">Choose a folder, or drop one here.</p>
 			</div>
 			<PickButton primary busy={busy} onOpen={onOpen} />
@@ -51,14 +64,11 @@ function FirstRun({ busy, alert, onOpen, onDrop }: Props) {
 
 /** A glass folder holding a conversation, a Build and a plan: a picture, back to front, drawn by app.css. */
 function Folder() {
-	const lines = (n: number) => Array.from({ length: n }, (_, i) => <span key={i} className="folder-line" />);
 	return (
 		<div className="folder" aria-hidden="true">
 			<div className="folder-back" />
 			<div className="folder-tab" />
-			<div className="folder-card folder-conversation">{lines(5)}</div>
-			<div className="folder-card folder-build">{lines(5)}</div>
-			<div className="folder-card folder-plan">{lines(6)}</div>
+			<FolderCards />
 			<div className="folder-front" />
 		</div>
 	);

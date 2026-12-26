@@ -3236,6 +3236,35 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 
 **Test data, deleted on 2026-12-23 at your request:** `~/Library/Application Support/Lokkit-live-41`, `~/.lokkit-spike/live-41`, and the worktree of its unmerged Build ("Add two.txt") under `~/.lokkit/worktrees/46d8ce563e9abec4d3a899c0f48dd827`.
 
+## 31. First launch: agents, the first message and the icon
+
+- **Purpose:** check in the packaged app what the tests check with fake agents and fixtures: a real install and sign-in, the clipboard, real folders, VoiceOver and the Dock.
+- **When:** before the Build of plan `p-ce2d96d533b2` merges. **Not run yet.**
+- **Written:** 2026-12-26. FL1–FL9 come from the [approved handoff](../design/reference/onboarding/README.md), section 5; FL10–FL14 from the plan. It sits before §29 because another Build added §30 on the same day.
+- **Rules:** §14's. Record no account, organisation, token or key in a Result.
+- **Data:** never your own. Quit your own Lokkit, then start the packaged app from Terminal.app with its own data folder: `dist/Lokkit-darwin-arm64/Lokkit.app/Contents/MacOS/Lokkit --user-data-dir="$HOME/Library/Application Support/Lokkit-live-<n>"`. For an empty one, use a new name. Open only fixture folders, outside temporary folders.
+- **Agents are shared:** a second data folder still uses your own installed agents and their sign-ins. Do FL1–FL4 in a new macOS user account, so nothing of yours is removed or signed out.
+- **Before it:** `sh test/ui/composer/run.sh` from Terminal.app prints no FAIL.
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| FL1 | With no agent installed, install one with the command shown, then press Check again without restarting. | It is found. | Not run. |
+| FL2 | Signed out: Sign in…, then finish in the browser. | The row turns to Signed in, and nothing else starts. | Not run. |
+| FL3 | Sign in…, Cancel, then Sign in… again. | The second one starts straight away. | Not run. |
+| FL4 | Set up later, open a project, type a draft, Set up an agent, sign in, Continue. | The draft is there and wasn't sent. No `claude` or `codex` session runs. | Not run. |
+| FL5 | Pick each suggestion. | Each fills the field, and no agent process starts until Send. | Not run. |
+| FL6 | Open a folder without a repository, one with no commits, a repository's subfolder, and a repository with no git name or email. Fix each, then Check again. | Each shows its own note, and Check again moves on, or says "This project is ready for Builds." | Not run. |
+| FL7 | With a project saved, close every window, then click the Dock icon. | Recents. Welcome and agents never shows. | Not run. |
+| FL8 | Press each Copy, and paste into a text editor. | Exactly the command shown. | Not run. |
+| FL9 | All three steps at 900×600: light, Reduce transparency, Reduce Motion, keyboard only, VoiceOver. | They match the boards in `docs/design/reference/onboarding/`, nothing is cut off or moves, and every row, state and button is read. | Not run. |
+| FL10 | In a repository's subfolder, press "Open <top folder>". Press it again. | The top folder opens in its own window. The second time, that window comes forward. | Not run. |
+| FL11 | On Welcome and agents, press ⌘O and choose a folder in `/private/tmp`. | First run shows, with the alert and its reason. | Not run. |
+| FL12 | Type a draft in one conversation without sending it. In a new one, with no agent ready, press Set up an agent, then Set up later. Go back to the first. | Its draft is still there. | Not run. |
+| FL13 | Look at the packaged app in the Dock and the app switcher, in light and in dark. | The Keystone icon, in its light and its dark version. | Not run. |
+| FL14 | While a sign-in runs, quit Lokkit. | No `claude auth login` or `codex login` process is left. | Not run. |
+
+**Not covered here:** the "Git isn't installed on this Mac" note needs a Mac without Apple's developer tools. It is unit-tested only, with the missing tools faked (`git.test.ts`).
+
 ## 29. Open a project: First run, Recents and reopening
 
 - **Purpose:** check in the app what the tests check with fake windows and dialogs, and what no test reaches: the launch, Finder drops, the native dialogs, the look and VoiceOver.
@@ -3248,7 +3277,7 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| OP1 | Start with an empty data folder. | First run, with no flash of anything else. | Not run. |
+| OP1 | Start with an empty data folder. | Welcome and agents (§31), with no flash of anything else. Continue, or Set up later, leads to First run. | Not run. |
 | OP2 | Open a project, start a conversation, quit, start again. | It reopens on that conversation. No `claude` or `codex` process starts. | Not run. |
 | OP3 | Open A and B, use A, click into B without typing, quit, start. | B reopens, and only B. | Not run. |
 | OP4 | Quit, rename the last project's folder, then start. | Recents, that project selected, "Folder not found". | Not run. |
@@ -3257,7 +3286,7 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 | OP7 | Close every window, then click the Dock icon. | Recents. | Not run. |
 | OP8 | In Recents, use only the keyboard: ↓, then Return. | The second project opens. | Not run. |
 | OP9 | Click the third conversation in the preview. | The project opens on that one. | Not run. |
-| OP10 | On First run, drop a folder. Start again with an empty data folder and drop a file, then two folders. | The folder opens. The file: "It isn't a folder." Two folders: "Drop one folder at a time." | Not run. |
+| OP10 | On First run (after Welcome and agents), drop a folder. Start again with an empty data folder and drop a file, then two folders. | The folder opens. The file: "It isn't a folder." Two folders: "Drop one folder at a time." | Not run. |
 | OP11 | On First run, drag a folder slowly across the picture. | The cards stay up, with no flicker. | Not run. |
 | OP12 | Open a folder in `/private/tmp` from each screen. | The alert, with its title and reason. | Not run. |
 | OP13 | Both screens at 900×600 and 1440×900: light, dark, Reduce Motion, Reduce transparency. | They match the boards in `docs/design/reference/open-project/`, and nothing is clipped. | Not run. |

@@ -16,15 +16,15 @@ import { Git, GitError, type Where } from "./git.ts";
 import { notificationBody, plannerBody, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
-	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseAuthLogin, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
+	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
 	parseCancelWait, parseOfferCommit, parseOfferDecline, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
-	type ApproveResult, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
-	type FileSearchResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
+	type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
+	type FileSearchResult, type GitCheckResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type DefaultsResult, type OfferResult, type OfferView, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
-import { Sessions, type StartDriver, type TokenSession } from "./sessions.ts";
+import { readLoginPath, Sessions, type StartDriver, type TokenSession } from "./sessions.ts";
 import { findSkills, skillHit } from "./skills.ts";
 import { Snippets } from "./snippets.ts";
 import { buildViews, conversationOf, foreignRef, objectSnapshot, projectKey, Store, StoreError, type ProjectState } from "./store.ts";
@@ -118,12 +118,29 @@ export function confirmOver(peer: Peer): (owner: number, confirmation: Confirmat
 /** Serves the protocol on `port`. `shutdown` ends every session and closes the socket, once. */
 export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<void> } {
 	const peer = new Peer(options.port);
-	const { env } = options;
+	// One object for git, Builds, Sessions, skills and the setup command: an agent found by Check again is found by all of them.
+	const home = options.env.HOME || homedir();
+	const env: Record<string, string | undefined> = { ...options.env, PATH: searchPath(options.env.PATH, home) };
+	let packaged = false;
+	let reading: Promise<void> | undefined;
 	let ready: Ready | undefined;
 	let starting = false;
 	let pathNote: string | undefined;
 	let stopping: Promise<void> | undefined;
 	const confirm = confirmOver(peer);
+
+	/**
+	 * Reads the login shell's PATH again, for a program installed since the last read. A failure keeps the PATH and
+	 * becomes the "not found" note; a success clears it. Two at once share one shell. Running sessions keep theirs.
+	 */
+	function readPathAgain(): Promise<void> {
+		return reading ??= readLoginPath(loginShell(env), env).then((read) => {
+			if ("path" in read) env.PATH = searchPath(read.path, home);
+			pathNote = "path" in read ? undefined : read.error;
+		}).finally(() => {
+			reading = undefined;
+		});
+	}
 
 	/** A project's saved state for its windows, or the reason it can't be read. */
 	function projectState(project: string | undefined): ProjectStateView {
@@ -182,13 +199,14 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	}
 
 	async function init(value: unknown): Promise<InitResult> {
-		const params = value as { userData?: unknown; pathNote?: unknown } | null;
-		if (ready || starting || typeof params?.userData !== "string" || (params.pathNote !== undefined && typeof params.pathNote !== "string")) {
+		const params = value as { userData?: unknown; pathNote?: unknown; packaged?: unknown } | null;
+		if (ready || starting || typeof params?.userData !== "string" || (params.pathNote !== undefined && typeof params.pathNote !== "string") || (params.packaged !== undefined && typeof params.packaged !== "boolean")) {
 			return { ok: false, error: "Lokkit refused that request." };
 		}
 		starting = true;
 		const { userData } = params;
 		pathNote = params.pathNote as string | undefined;
+		packaged = params.packaged === true;
 		const note = () => pathNote;
 		try {
 			// The one folder no agent can write (invariant 2, ADR-0022). Seatbelt matches real paths, so it's resolved.
@@ -417,6 +435,14 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	// M11a: the @ list. The files of the window's project, or of one of its own sessions' folders (a
 	// Build's worktree, by its recorded git directory). A read only: no path comes from the window.
 	const fileLists = new Map<string, { at: number; files: Promise<string[]> }>();
+	// The first-message screen's git note. The window gets the two folders' names, never a path.
+	window("git:check", ({ git }, { project, payload }) => guard<GitCheckResult>((error) => ({ ok: false, error }), async () => {
+		if (payload !== undefined) return refused("git:check") as GitCheckResult;
+		if (project === undefined) return { ok: false, error: "Open a project first." };
+		const { root, ...needs } = await git.buildNeeds(project);
+		return { ok: true, ...needs, ...(root !== undefined ? { folder: basename(project), top: basename(root) } : {}) };
+	}));
+
 	window("files:search", ({ sessions, store, git }, { owner, project, payload }) => guard<FileSearchResult>((error) => ({ ok: false, error }), async () => {
 		const request = parseFileSearch(payload);
 		if (!request) return refused("files:search") as FileSearchResult;
@@ -554,17 +580,27 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		}
 	}));
 
-	// Sign-in (ADR-0021): the CLI's own status and login. A window gets only yes or no and cleaned
-	// text lines, never a token, an email or an organisation (invariant 6).
-	window("auth:status", ({ sessions }, { payload }) => guard(() => ({ signedIn: false }), () => {
-		const cli = parseAuthLogin(payload);
-		return cli ? sessions.authStatus(cli) : { signedIn: false };
+	// Sign-in (ADR-0021): the CLI's own status and login. A window gets only yes or no, the version and cleaned
+	// text lines, never a token, an email or an organisation (invariant 6). Check again (`again`) on an agent that
+	// isn't found reads the login shell's PATH again first, in the packaged app only: `npm start` keeps its own.
+	window("auth:status", ({ sessions }, { payload }) => guard<AuthStatus>(() => ({ signedIn: false, unknown: true }), async () => {
+		const request = parseAuthStatus(payload);
+		if (!request) return refused("auth:status") as AuthStatus;
+		const status = await sessions.authStatus(request.cli);
+		if (!status.missing || !request.again || !packaged) return status;
+		await readPathAgain();
+		return sessions.authStatus(request.cli);
 	}));
 
 	window("auth:login", ({ sessions }, { owner, payload }) => guard((error) => ({ signedIn: false, error }), () => {
 		const cli = parseAuthLogin(payload);
 		if (!cli) return refused("auth:login");
 		return sessions.login(cli, (text) => peer.emit("auth:line", { owner, cli, text }));
+	}));
+	// Any window may cancel: a login is the CLI's, one at a time, and `auth:login` answers every window waiting on it.
+	window("auth:cancel", ({ sessions }, { payload }) => guard(() => false, () => {
+		const cli = parseAuthLogin(payload);
+		return cli ? sessions.cancelLogin(cli) : false;
 	}));
 
 	// Read once when a window opens a project. L25: its commit offers are then checked against the checkout, behind the answer; a change is pushed.
@@ -838,6 +874,18 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		if (!ready || typeof key !== "string") return { ok: false, error: REFUSED };
 		const path = ready.store.savedPath(key);
 		return path === undefined ? { ok: false, error: "Lokkit no longer has that project saved." } : { ok: true, path };
+	});
+
+	// The top folder of the repository a project is inside, for the Electron process alone to open.
+	peer.handle("project:top", async (value) => {
+		const { project } = (value ?? {}) as { project?: unknown };
+		if (!ready || typeof project !== "string") return { ok: false, error: REFUSED };
+		try {
+			const repo = await ready.git.repoState(project);
+			return !repo.ok && repo.reason === "not-the-root" ? { ok: true, path: repo.root } : { ok: false, error: "This project isn't inside a repository any more, or it is the top folder now." };
+		} catch (error) {
+			return { ok: false, error: errorText(error) };
+		}
 	});
 
 	peer.onClose(() => void shutdown());

@@ -3,7 +3,7 @@
 // so Lokkit opens no TCP or UDP listener (invariant 7). Every window's renderer is sandboxed, can't
 // navigate or open windows, and gets no permissions. Every IPC message is checked: it must come from
 // the app's own page, carry a valid payload, and touch only its own window's sessions (invariant 10).
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, webContents, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, webContents, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { spawn } from "node:child_process";
 import { lstat, open, realpath, stat } from "node:fs/promises";
 import inspector from "node:inspector";
@@ -13,6 +13,7 @@ import {
 	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseSwitchMenu, parseThumb, refused, REFUSED, switchMenuItems, WINDOW_METHODS, windowOptions, withoutTelemetry,
 	type AttachmentKind, type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type WindowMethod,
 } from "./policy.ts";
+import { parseCopy } from "./copy.ts";
 import { Notifier } from "./notify.ts";
 import { Opening, type RecentProjects } from "./opening.ts";
 import { Peer, processPort } from "./rpc.ts";
@@ -151,7 +152,7 @@ async function startServer(): Promise<string | undefined> {
 	child.on("error", (error) => lost(`couldn't run: ${errorText(error)}`));
 	child.on("exit", (code, signal) => lost(`ended unexpectedly (${signal ?? `exit code ${code}`})`));
 	try {
-		const result = await peer.request("init", { userData: USER_DATA, ...(loginPathNote !== undefined ? { pathNote: loginPathNote } : {}) }) as { ok: boolean; error?: string };
+		const result = await peer.request("init", { userData: USER_DATA, packaged: app.isPackaged, ...(loginPathNote !== undefined ? { pathNote: loginPathNote } : {}) }) as { ok: boolean; error?: string };
 		return result.ok ? undefined : result.error ?? "the server refused to start";
 	} catch (error) {
 		return errorText(error);
@@ -405,6 +406,12 @@ function registerIpc(): void {
 		return state ? opening.locate(state, payload) : { status: "error", error: REFUSED };
 	}));
 
+	// From the git note: opens the top folder of this window's project's repository, in its own window.
+	ipcMain.handle("project:open-top", (event, payload: unknown) => guard<OpenProjectResult>((error) => ({ status: "error", error }), () => {
+		const state = senderWindow(event);
+		return state ? opening.openTop(state, payload) : { status: "error", error: REFUSED };
+	}));
+
 	ipcMain.handle("project:get", (event) => guard<ProjectInfo | null>(() => null, () => senderWindow(event)?.project ?? null));
 
 	// M11a (ADR-0033): files and folders to attach, picked in a native dialog. The paths go back to the
@@ -442,6 +449,14 @@ function registerIpc(): void {
 		if (!info?.isDirectory()) return { ok: false, error: "The snippets folder isn't there yet. Save a snippet first." };
 		const failed = await shell.openPath(folder);
 		return failed ? { ok: false, error: "Finder couldn't open the snippets folder." } : { ok: true };
+	}));
+
+	// A command Lokkit shows, copied by its name: web permissions stay refused, and the page never sends the text.
+	ipcMain.handle("copy:command", (event, payload: unknown) => guard<boolean>(() => false, async () => {
+		const text = parseCopy(payload);
+		if (!senderWindow(event) || text === null) return false;
+		await clipboard.writeText(text);
+		return true;
 	}));
 
 	// Every other window request goes to the server, which checks its payload with policy.ts's parser
@@ -491,8 +506,9 @@ function start(): void {
 	registerIpc();
 
 	// A packaged app started from the Dock or Finder gets launchd's short PATH, without the user's
-	// own folders, where claude and codex usually are. So it reads the login shell's PATH once, before
-	// the first window; the server inherits it, for Sessions, Builds and the setup command. `npm start` doesn't.
+	// own folders, where claude and codex usually are. So it reads the login shell's PATH before the first
+	// window; the server inherits it, for Sessions, Builds and the setup command, and reads it again itself on
+	// Check again (api.ts). `npm start` doesn't.
 	const loginPath = app.isPackaged ? readLoginPath(loginShell(process.env), process.env) : undefined;
 
 	void app.whenReady().then(async () => {

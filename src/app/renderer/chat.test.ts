@@ -4,11 +4,14 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { render } from "./render.ts";
 import type { ChatEvent } from "../main/policy.ts";
+import type { SkillHit } from "../main/skills.ts";
+import type { GitView } from "./SessionPanel.tsx";
 import { textDraft } from "./draft.ts";
 import { atGroups, slashGroups, type ComposerAction } from "./attach.ts";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, MAX_ROWS, savedChat, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
 
 const { AgentText, AttachmentPills, Composer, MentionList, SentMessage, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, answeredPick, questionAnswers, Transcript } = await import("./Chat.tsx");
+const { isSuggestion, planAlone, StartConversation, SUGGESTIONS } = await import("./SessionPanel.tsx");
 const noop = () => {};
 
 test("the reducer appends deltas to their agent row, replaces it with the whole text, and updates tools by id", () => {
@@ -832,6 +835,83 @@ const PILLS = [
 	{ kind: "image" as const, path: "/Users/me/Screen Shot.png", name: "Screen Shot.png" },
 ];
 const attachments = (extra: Record<string, unknown> = {}) => ({ attached: [], onAttached: noop, onAttach: noop, onFiles: noop, ...extra });
+
+test("onboarding: hold keeps Send and Return off and the field editable, whatever is typed or attached", () => {
+	const props = { agent: "a new conversation", status: "idle" as const, onSend: noop, onStop: noop, onDraft: noop, draft: [{ type: "text" as const, text: "fix it" }] };
+	assert.match(render(Composer, props), /button-primary">Send<\/button>/);
+	for (const extra of [{}, { attachments: attachments({ attached: PILLS }) }]) {
+		const held = render(Composer, { ...props, ...extra, hold: true });
+		assert.match(held, /button-primary" disabled="">Send<\/button>/);
+		assert.match(held, /contentEditable="true"/);
+		assert.ok(held.includes("fix it") && !held.includes('role="alert"'));
+	}
+	// Return and the button share one send, which stops here; there's no second way to onSend.
+	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
+	assert.ok(source.includes("const canSend = complete && !hold;") && source.includes("const send = () => {\n\t\tif (!canSend || pending || flying.current) return;"));
+	assert.equal(source.match(/\bonSend\(/g)?.length, 2, "its type and that one call");
+});
+
+const start = { choice: { cli: "claude" as const }, models: {}, connected: ["claude" as const], draft: [], onDraft: noop, onChoice: noop, onSend: noop };
+const gitProps = { ...start, onGitCheck: noop, onGitHide: noop, onOpenTop: noop, onCopy: async () => true };
+const words = (html: string) => html.replace(/<[^>]*>/g, "|").replace(/\|+/g, "|").replaceAll("&#x27;", "'").replaceAll("&quot;", '"');
+
+test("first message: the three suggestions, as native buttons under their heading", () => {
+	assert.ok(!render(StartConversation, start).includes("Or begin with"));
+	const html = render(StartConversation, { ...start, suggestions: true, onSuggest: noop });
+	assert.match(html, /until you send\.<\/p><div class="suggestions"><h3>Or begin with one of these<\/h3><button type="button" class="suggestion">/);
+	assert.ok(words(html).endsWith("|Or begin with one of these|Explain how this project is put together|Discuss|Find one small thing worth fixing|Discuss|Plan a change|Plan|"));
+	assert.deepEqual(SUGGESTIONS.map((s) => s.text), [
+		"Explain how this project is put together, and where to start reading.",
+		"Find one small thing worth fixing, and tell me about it before you change anything.",
+		"plan ",
+	]);
+	for (const text of ["", ...SUGGESTIONS.map((s) => s.text)]) assert.ok(isSuggestion(textDraft(text)), text);
+	for (const text of ["plan", "plan x", " ", "Explain"]) assert.ok(!isSuggestion(textDraft(text)), text);
+	assert.ok(!isSuggestion([{ type: "skill", skill: { id: "s", name: "a" } as SkillHit }]));
+});
+
+test("first message: only \"plan\", in any case, isn't sent from this field; a conversation's Composer sends it", () => {
+	const sendOff = /button-primary" disabled="">Send<\/button>/;
+	for (const text of ["plan", "Plan", " PLAN \n", "plan "]) assert.match(render(StartConversation, { ...start, draft: textDraft(text) }), sendOff, text);
+	for (const text of ["plan a", "planning"]) assert.doesNotMatch(render(StartConversation, { ...start, draft: textDraft(text) }), sendOff, text);
+	assert.doesNotMatch(render(StartConversation, { ...start, draft: textDraft("plan"), attachments: attachments({ attached: PILLS }) }), sendOff, "with something attached there's something to plan");
+	assert.doesNotMatch(render(Composer, { agent: "Claude Code", status: "idle", onSend: noop, onStop: noop, draft: textDraft("plan"), onDraft: noop }), sendOff);
+	assert.ok(planAlone(textDraft("plan"), 0) && !planAlone(textDraft("plan"), 1) && !planAlone([...textDraft("plan "), { type: "skill", skill: { id: "s", name: "a" } as SkillHit }], 0));
+});
+
+test("first message: each git note in the approved words, one at a time, with its command and buttons", () => {
+	const note = (git: GitView, extra = {}) => {
+		const html = render(StartConversation, { ...gitProps, git, ...extra });
+		assert.equal(html.split("git-note\"").length - 1, git.need ? 1 : 0);
+		return html.slice(html.indexOf('<section class="git-note"'));
+	};
+	const last = "|Check again|Not now|";
+	const said: [GitView, string][] = [
+		[{ ready: false, need: "tools" }, `|Builds need git|Git isn't installed on this Mac. You can talk and plan here now. Before your first Build, run this in Terminal, then check again.|xcode-select --install|Copy${last}`],
+		[{ ready: false, need: "repository" }, `|Builds need git|This folder isn't a git repository. You can talk and plan here now. Before your first Build, run this in the folder, then make a first commit.|git init|Copy${last}`],
+		[{ ready: false, need: "top", folder: "web", top: "tides" }, "|Builds run from the top folder|“web” is inside the repository “tides”. You can talk and plan here, but a Build needs the repository's top folder.|Open tides|Not now|"],
+		[{ ready: false, need: "commit" }, `|Builds need a first commit|This repository has no commits yet. You can talk and plan here now. Before your first Build, make a first commit.${last}`],
+		[{ ready: false, need: "identity" }, `|Git doesn't know your name yet|Lokkit commits each finished task as you. Before your first Build, set the name and email git should use.|git config --global user.name "Your Name"\ngit config --global user.email "you@example.com"|Copy${last}`],
+	];
+	for (const [git, expected] of said) assert.equal(words(note(git)), expected);
+	assert.match(note({ ready: false, need: "commit" }), /^<section class="git-note" aria-labelledby="git-note-title"><h3 id="git-note-title">/);
+	assert.match(note({ ready: false, need: "commit" }, { gitBusy: true }), /<button type="button" class="button" aria-disabled="true" aria-busy="true">Checking…<\/button>/);
+	assert.match(render(StartConversation, { ...gitProps, git: { ready: true } }), /<p class="start-conversation-help" role="status">This project is ready for Builds\.<\/p><\/section><\/div>$/);
+	assert.ok(!render(StartConversation, gitProps).includes("git-note") && !render(StartConversation, { ...gitProps, git: { ready: false } }).includes("ready for Builds"), "a detached HEAD says nothing");
+});
+
+test("first message, invariant 10: a folder's and a repository's names are plain text, however long, and carry no markup", () => {
+	const top = `${"tides-".repeat(40)}<img src=x>\u0007`;
+	const html = render(StartConversation, { ...gitProps, git: { ready: false, need: "top", folder: "<b>web</b>", top } });
+	assert.doesNotMatch(html, /<img|<b>|\u0007/);
+	assert.ok(html.includes("&lt;b&gt;web&lt;/b&gt;") && html.includes(`<span>Open ${"tides-".repeat(40)}&lt;img src=x&gt; </span>`));
+});
+
+test("first message: the notes come in order: no agent, suggestions, git", () => {
+	const html = render(StartConversation, { ...gitProps, noAgent: true, onSetUp: noop, suggestions: true, onSuggest: noop, git: { ready: false, need: "commit" } });
+	const at = ["No agent is ready", "Or begin with one of these", "Builds need a first commit"].map((text) => html.indexOf(text));
+	assert.ok(at[0]! > 0 && at[0]! < at[1]! && at[1]! < at[2]!);
+});
 
 test("M11a T7: Send is on with text or with an attachment, and off while a pasted image saves", () => {
 	assert.equal(composerState("idle", "", undefined, 1).canSend, true);

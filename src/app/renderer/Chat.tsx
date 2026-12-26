@@ -711,6 +711,8 @@ export function SnapshotPreview({ snapshot, onClose }: { snapshot: ObjectSnapsho
 /** M11b: the Composer's field, as its owner focuses it. */
 export interface FieldHandle {
 	focus(): void;
+	/** Replaces the draft with `text`, as one step Undo takes back, and puts the caret at its end. */
+	fill(text: string): void;
 	/** M11c: Save as Snippet's text: the selection, or the whole draft when nothing is selected; pills left out. */
 	snippetText(): string;
 }
@@ -766,6 +768,8 @@ export interface ComposerProps {
 	onEdited?(): void;
 	/** M10a: a start is pending: Send reads "Starting…". */
 	busy?: boolean;
+	/** The message can't go anywhere yet: Send and Return do nothing, and the field stays editable. */
+	hold?: boolean;
 	/** M11a: the @ list's search. Without it, @ is plain text. */
 	mentions?: ComposerMentions;
 	/** M11b: the active agent's skills. */
@@ -828,7 +832,7 @@ export function editStep(way: "undo" | "redo"): void {
 	if (document.activeElement?.dispatchEvent(step)) document.execCommand(way);
 }
 
-export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, onEdited, busy = false, attachments, mentions, skills, unavailable, objects, actions: given, snippets, commands, ended, onSaveSnippet }: ComposerProps) {
+export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, onEdited, busy = false, hold = false, attachments, mentions, skills, unavailable, objects, actions: given, snippets, commands, ended, onSaveSnippet }: ComposerProps) {
 	const [own, setOwn] = useState<Draft>(EMPTY_DRAFT);
 	const draft = held ?? own;
 	const latest = useRef(draft);
@@ -953,7 +957,8 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	const offLine = offName?.type === "skill" ? `${offName.skill.name} isn't available to ${skills?.agent ?? agent}. Remove it or pick it again to send.` : undefined;
 	// Why an object's pick failed: it left the project. Cleared by the next edit.
 	const [pickError, setPickError] = useState<string>();
-	const { closed, working, canSend, problem } = composerState(status, draft, offLine ?? error ?? pickError ?? attachments?.error, attached.length, saving > 0, off.size);
+	const { closed, working, canSend: complete, problem } = composerState(status, draft, offLine ?? error ?? pickError ?? attachments?.error, attached.length, saving > 0, off.size);
+	const canSend = complete && !hold;
 	// L10: another agent, or other attachments: what was refused before says nothing about the message as it is now.
 	const who = skills?.agent ?? agent;
 	const attachedKey = attached.map((a) => a.path).join("\0");
@@ -996,7 +1001,14 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 		}
 		if (element.ownerDocument.activeElement === element) placeCaret(element, Math.min(at, draftLength(latest.current)));
 	}, [placed, epoch]);
+	const fill = useRef<(text: string) => void>(() => {});
+	fill.current = (text) => {
+		if (closed) return;
+		refocus.current = true;
+		apply({ draft: [...textDraft(text)], caret: text.length }, "other", lastCaret.current);
+	};
 	useImperativeHandle(fieldRef, () => ({
+		fill: (text) => fill.current(text),
 		focus: () => {
 			const element = field.current;
 			if (!element) return;

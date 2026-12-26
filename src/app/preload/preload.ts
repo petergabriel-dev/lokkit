@@ -6,8 +6,9 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "ele
 import type {
 	ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
-	FileSearchResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, ThreadResult, WhatNowResult,
+	FileSearchResult, GitCheckResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, ThreadResult, WhatNowResult,
 } from "../main/policy.ts";
+import type { CommandName } from "../main/copy.ts";
 import type { RecentProjects } from "../main/opening.ts";
 import type { Defaults } from "../main/store.ts";
 
@@ -39,6 +40,8 @@ const api = {
 	openDropped: (file: File): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-dropped", { path: pathFor(file) }),
 	/** A saved project whose folder is gone: main asks where it is now, confirms, moves its state there and opens it. */
 	locateProject: (key: string): Promise<OpenProjectResult> => ipcRenderer.invoke("project:locate", { key }),
+	/** Opens the top folder of the repository this window's project is inside, in its own window. A refusal says why. */
+	openTopFolder: (): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-top"),
 	/** This window's project, or null. */
 	getProject: (): Promise<ProjectInfo | null> => ipcRenderer.invoke("project:get"),
 	/** M10a: starts a conversation with its first message, on a model and effort if given. M11a: with the paths attached to it. */
@@ -85,10 +88,14 @@ const api = {
 	// M10b: a saved thread's log, read-only (an ended conversation or worker); null when it isn't this project's.
 	threadLog: (id: string): Promise<ChatEvent[] | null> => ipcRenderer.invoke("thread:log", { id }),
 	close: (id: string): Promise<boolean> => ipcRenderer.invoke("session:close", { id }),
-	/** Whether the CLI is signed in, as its own status command says. */
-	authStatus: (cli: Cli): Promise<AuthStatus> => ipcRenderer.invoke("auth:status", { cli }),
+	/** Whether the CLI is signed in, as its own status command says, and its version. `again`: Check again, which looks for a program installed since. */
+	authStatus: (cli: Cli, again = false): Promise<AuthStatus> => ipcRenderer.invoke("auth:status", again ? { cli, again } : { cli }),
 	/** Starts the CLI's own login; resolves when it exits. Its lines arrive through onAuthLine. */
 	signIn: (cli: Cli): Promise<LoginResult> => ipcRenderer.invoke("auth:login", { cli }),
+	/** Cancels the CLI's running login; signIn then answers. False when none is running. */
+	cancelSignIn: (cli: Cli): Promise<boolean> => ipcRenderer.invoke("auth:cancel", { cli }),
+	/** Copies a command Lokkit shows, by its name; false when it couldn't. */
+	copyCommand: (command: CommandName): Promise<boolean> => ipcRenderer.invoke("copy:command", { command }),
 	onAuthLine: (callback: (cli: Cli, text: string) => void): (() => void) =>
 		subscribe<{ cli: Cli; text: string }>("auth:line", ({ cli, text }) => callback(cli, text)),
 	/** Each chat event of this window's sessions, checked and capped in main (invariant 10). */
@@ -158,6 +165,8 @@ const api = {
 	saveImage: (bytes: Uint8Array): Promise<SaveImageResult> => ipcRenderer.invoke("attachment:save-image", { bytes }),
 	/** M11a: the files and folders of the project, or of session `id`'s own folder, that match `query`: at most 50. */
 	searchFiles: (query: string, id?: string): Promise<FileSearchResult> => ipcRenderer.invoke("files:search", id === undefined ? { query } : { query, id }),
+	/** Whether this window's project can take a Build, and the first thing it needs: folder names only, never a path. */
+	gitCheck: (): Promise<GitCheckResult> => ipcRenderer.invoke("git:check"),
 	/** M11b: the skills an agent can be asked to use: session `id`'s, or `cli`'s in the window's project. Labels and opaque ids only. */
 	listSkills: (target: { cli: Cli } | { id: string }): Promise<SkillListResult> => ipcRenderer.invoke("skills:list", target),
 	/** M11b: a plan, conversation or Build of the window's project as it is now, for a pill and its preview. */

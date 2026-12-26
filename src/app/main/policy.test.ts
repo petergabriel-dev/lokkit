@@ -9,7 +9,7 @@ import {
 	HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, type PlannerKick, type MenuCommand,
 	checkProject, childEnv, NO_TELEMETRY, withoutTelemetry, CLIS, CODEX_DISABLED_FEATURES,
 	CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, START_MODES, parseCodexServers,
-	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, MAX_THREAD_TITLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
+	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, searchPath, parseAuthStatus, MAX_THREAD_TITLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
 	tomlKey, windowOptions, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, relinkConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
@@ -820,14 +820,14 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	].join("\n")));
 	assert.ok(main.includes("for (const method of WINDOW_METHODS) {"));
 	// M11a: main answers the picker and the thumbnail itself, each only for its own page's sender.
-	// The open screen's four too: their window has no project to forward them with.
-	for (const own of ["attachment:pick", "attachment:thumb", "snippets:reveal", "project:recent", "project:open-recent", "project:open-dropped", "project:locate"]) {
+	// The open screen's four too: their window has no project to forward them with. open-top opens a window.
+	for (const own of ["attachment:pick", "attachment:thumb", "snippets:reveal", "copy:command", "project:recent", "project:open-recent", "project:open-dropped", "project:locate", "project:open-top"]) {
 		const at = main.indexOf(`ipcMain.handle("${own}"`);
 		assert.ok(at > 0 && main.split(`"${own}"`).length === 2, `${own} is handled once`);
 		assert.match(main.slice(at, main.indexOf("\n\t}));", at)), /senderWindow\(event\)/, own);
 		assert.ok(!(WINDOW_METHODS as readonly string[]).includes(own), own);
 	}
-	for (const [own, call] of [["recent", "recent(state, payload)"], ["open-recent", "openRecent(state, payload)"], ["open-dropped", "openDropped(state, payload)"], ["locate", "locate(state, payload)"]] as const) {
+	for (const [own, call] of [["recent", "recent(state, payload)"], ["open-recent", "openRecent(state, payload)"], ["open-dropped", "openDropped(state, payload)"], ["locate", "locate(state, payload)"], ["open-top", "openTop(state, payload)"]] as const) {
 		const at = main.indexOf(`ipcMain.handle("project:${own}"`);
 		const body = main.slice(at, main.indexOf("\n\t}));", at));
 		assert.match(body, /=> guard</, own);
@@ -839,6 +839,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	// Locate and File → Re-link… share one confirmation, shown by main's own confirm(), before the one relink:apply.
 	assert.ok(main.includes("confirm: (state, confirmation) => confirm(state.id, confirmation),") && main.includes("await opening.relink(state, orphan, state.project)"));
 	assert.ok(!main.includes("relink:apply") && !main.includes("relinkConfirmation"));
+	assert.ok(read("preload/preload.ts").includes('openTopFolder: (): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-top")'), "the page names no folder");
 	// Every path is checked in the one place that opens it.
 	const opener = read("main/opening.ts");
 	assert.equal(opener.match(/#calls\.bind\(/g)?.length, 1);
@@ -968,6 +969,10 @@ test("M6: the login shell's PATH: the last marked line, never an empty or contro
 	for (const bad of [`${LOGIN_PATH_MARKER}\n`, `${LOGIN_PATH_MARKER}/usr/bin\r\n`, `${LOGIN_PATH_MARKER}/usr/bin\u001b[0m\n`]) {
 		assert.deepEqual(parseLoginPath(bad), { error: "the PATH it printed was empty or held control characters" }, JSON.stringify(bad));
 	}
+	// The search always ends with ~/.local/bin, once, and never puts it before the user's own folders.
+	assert.equal(searchPath("/opt/homebrew/bin:/usr/bin", "/Users/me"), "/opt/homebrew/bin:/usr/bin:/Users/me/.local/bin");
+	for (const has of ["/Users/me/.local/bin:/usr/bin", "/usr/bin:/Users/me/.local/bin", "/Users/me/.local/bin/:/usr/bin"]) assert.equal(searchPath(has, "/Users/me"), has);
+	for (const none of [undefined, ""]) assert.equal(searchPath(none, "/Users/me"), "/usr/bin:/bin:/Users/me/.local/bin", "git is still found");
 	const dir = mkdtempSync(join(tmpdir(), "lokkit-pickbin-note-"));
 	try {
 		await assert.rejects(pickBin("claude", dir), (error: Error) => error.message === "No real `claude` found on PATH (cmux shims skipped). Set LOKKIT_CLAUDE_BIN.");
@@ -1181,7 +1186,7 @@ test("invariant 6: a login line reaches a window as plain text, without an accou
 	assert.equal(loginLine("x".repeat(LOGIN_LIMITS.line + 50))!.length, LOGIN_LIMITS.line);
 });
 
-test("invariant 6 and the IPC rules: session:send, session:answer and auth:login take exact keys only, so no flag reaches a login", () => {
+test("invariant 6 and the IPC rules: session:send, session:answer, auth:login and auth:cancel take exact keys only, so no flag reaches a login", () => {
 	assert.deepEqual(parseSend({ id: UUID, text: "hi\nthere\t!" }), { id: UUID, text: "hi\nthere\t!" });
 	for (const bad of [{ id: UUID }, { id: UUID, text: "  \n " }, { id: UUID, text: "a\u0007" }, { id: "x", text: "hi" }, { id: UUID, text: "x".repeat(MAX_INPUT_BYTES + 1) }, { id: UUID, text: "hi", cols: 80 }]) {
 		assert.equal(parseSend(bad), null, JSON.stringify(bad).slice(0, 60));
@@ -1202,20 +1207,23 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 	assert.deepEqual(AUTH_COMMANDS, { claude: { status: ["auth", "status"], login: ["auth", "login"] }, codex: { status: ["login", "status"], login: ["login"] } }, "no flags");
 	assert.equal(parseAuthLogin({ cli: "claude" }), "claude");
 	assert.equal(parseAuthLogin({ cli: "codex" }), "codex");
-	for (const bad of [{ cli: "pi" }, { cli: "claude", flags: "--x" }, {}, null]) assert.equal(parseAuthLogin(bad), null);
+	for (const bad of [{ cli: "pi" }, { cli: "claude", flags: "--x" }, { cli: "claude", again: true }, {}, null]) assert.equal(parseAuthLogin(bad), null);
+	assert.deepEqual(parseAuthStatus({ cli: "claude" }), { cli: "claude", again: false });
+	assert.deepEqual(parseAuthStatus({ cli: "codex", again: true }), { cli: "codex", again: true });
+	for (const bad of [{ cli: "pi" }, { cli: "claude", again: false }, { cli: "claude", again: "true" }, { cli: "claude", again: true, path: "/x" }, { again: true }, {}, null, ["claude"]]) assert.equal(parseAuthStatus(bad), null, JSON.stringify(bad));
 });
 
 test("M8a: refused(method) is each window request's refusal from before the server process, for every method main forwards", () => {
 	// M10a: no mode switch (T6), and checkout:cancel-wait (T10). M10b: thread:log (T3). M10c: offer:commit and offer:decline (T6).
 	// M11a: attachment:save-image and files:search (T2). M11b: skills:list (T2) and object:snapshot (T3).
-	// M11c T5: commands:list and commands:run, and the five snippets:* requests.
-	assert.equal(WINDOW_METHODS.length, 48);
-	assert.equal(new Set(WINDOW_METHODS).size, 48);
+	// M11c T5: commands:list and commands:run, and the five snippets:* requests. Onboarding: auth:cancel and git:check.
+	assert.equal(WINDOW_METHODS.length, 50);
+	assert.equal(new Set(WINDOW_METHODS).size, 50);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
 	const special: Record<string, unknown> = {
-		"session:close": false, "session:send": false, "session:answer": false, "session:history": null, "thread:log": null, "checkout:cancel-wait": false,
+		"session:close": false, "session:send": false, "session:answer": false, "session:history": null, "thread:log": null, "checkout:cancel-wait": false, "auth:cancel": false,
 		"auth:status": { signedIn: false }, "auth:login": { signedIn: false, error: REFUSED }, "state:get": { ...EMPTY_PROJECT_STATE, error: REFUSED },
 	};
 	for (const method of WINDOW_METHODS) assert.deepEqual(refused(method), method in special ? special[method] : { ok: false, error: REFUSED }, method);
@@ -1436,8 +1444,8 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	assert.deepEqual(Object.keys(ALLOWED).sort(), ["build", "home", "plan"]);
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
 	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads;
-	// M11c T5 commands:list, commands:run and snippets:*; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 48);
+	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; still no mode switch.
+	assert.equal(WINDOW_METHODS.length, 50);
 	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 

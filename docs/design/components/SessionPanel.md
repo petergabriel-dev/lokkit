@@ -259,7 +259,7 @@ Removed: StartHome, Switch to Plan and the Code band. Opening selects the latest
 - **Design delta (redesign):** the centre's empty view: a title and two agent buttons → a title, a composer and a help line; open work list under it → removed (open work shows in its own conversation); colour, type, radius and spacing → unchanged (Signal) *Superseded by M10d (Clear Glass), below.*
 - **Props/types:** `StartConversation { choice: { cli; model?; effort? }; models; connected; busy?: boolean; error?: string; draft: string; onDraft(text); onChoice(choice); onSend(text) }`. `AgentPicker { cli; model?; effort?; models; connected; disabled?: boolean; reason?: string; onChange(choice) }`. `Composer` gains `placeholder?: string`, `picker?: ReactNode`, `value?` and `onChange?` for a kept draft
 - **Variants:** bare (no conversation yet); a live conversation's composer uses the same `Composer` with its picker
-- **States:** default (field empty, Send disabled); hover and active as today's buttons and selects; focus-visible 2 px `--color-focus`; disabled (picker and field while starting); loading ("Starting…" on Send, `aria-busy`); empty (no signed-in agent: the picker lists both, each "(not signed in)" or, since the §28 fixes, "(not found)", and Send still works and leads to sign-in); error (the refusal under the composer, `role="alert"`, the draft kept) *Superseded by M10d (Clear Glass), below.*
+- **States:** default (field empty, Send disabled); hover and active as today's buttons and selects; focus-visible 2 px `--color-focus`; disabled (picker and field while starting); loading ("Starting…" on Send, `aria-busy`); empty (no signed-in agent: the picker lists both, each "(not signed in)" or, since the §28 fixes, "(not found)", and Send still works and leads to sign-in: *superseded with no agent signed in, see [First message](#first-message-agents-suggestions-and-git-2026-12-26)*); error (the refusal under the composer, `role="alert"`, the draft kept) *Superseded by M10d (Clear Glass), below.*
 - **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-danger-text`, `--font-ui`, `--text-sm`, `--space-1` to `--space-4`, `--radius-1`, `--size-row`, `--size-composer-max` *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** one column, centred in the centre column, as wide as the column up to the transcript's own maximum; title above, the composer with the picker at its lower left and Send at its lower right, the help line below. The same at 900×600, 1200×800, 1280×800 and 1680×1050; below a 480 px centre column the picker wraps, and Send stays at the lower right (§28 fixes, below)
 - **Motion:** none; nothing to reduce
@@ -362,3 +362,71 @@ Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names
 - **AgentPicker (L30):** an agent whose program isn't found reads "<agent> (not found)"; one found and signed out reads "<agent> (not signed in)", as before. Sending with a missing agent says why it can't start, as before, and never offers sign-in.
 - **AgentPicker (L9):** the pickers wrap among themselves; Send never moves to the left.
 - **SignIn:** unchanged, for a signed-out agent only.
+
+## First message: agents, suggestions and git (2026-12-26)
+
+What StartConversation adds for a first message: a note when no agent is ready, three suggestions, and a note when the project can't take a Build. Frozen in the plan `p-ce2d96d533b2`, task 2, from the approved boards in [`reference/onboarding/`](../reference/onboarding/README.md). The title, the composer, the picker and the help line don't change.
+
+- **Superseded above:** M10a's "Send still works and leads to sign-in" when **no** agent is signed in: Send is now off, and the note leads to [Welcome and agents](OpenProject.md#welcome-and-agents). With another agent ready and the picked one signed out, Send still leads to the SignIn panel, as before.
+- **Order under the help line:** the no-agent note (or the SignIn panel), the suggestions, the git note, with `--space-3` between parts.
+- **Layout per breakpoint:** one column as before. It scrolls when it is taller than the window, so the title is never cut off at 900×600.
+- **Verification viewports:** 900×600, 1200×800, 1440×900 and 1680×1050, in light, dark and Reduce transparency.
+
+### No agent is ready
+
+- **File path:** `src/app/renderer/SessionPanel.tsx` (`StartConversation`), `src/app/renderer/Chat.tsx` (`Composer`), `src/app/renderer/App.tsx`.
+- **Base component:** reuse StartConversation and Composer; the note reuses the attention Alert's rules (`.checkout-wait`).
+- **Design delta:** no agent signed in: Send leads to sign-in → Send off, with the note under the help line.
+- **Copy:** "No agent is ready" / "Your first message needs one. What you type here is kept." / "Set up an agent".
+- **Props/types:** StartConversation gains `noAgent?: boolean` and `onSetUp()`; Composer gains `hold?: boolean`, which keeps Send and Return off while the field stays editable.
+- **Variants:** with and without the note.
+- **States:**
+  - **Default:** the note shows once every agent has been checked and none is ready.
+  - **Hover, focus-visible and active:** the shared Button's.
+  - **Disabled:** Send, while held.
+  - **Loading:** no note while an agent is still being checked. A status check that couldn't run shows no note either, and leaves Send on.
+  - **Empty:** the draft may be empty.
+  - **Error:** the refusal under the field, as before. The note hides while the SignIn panel shows.
+- **Behaviour:** "Set up an agent" opens Welcome and agents over the project. Continue comes back to the same draft, attachments and picker, with focus in the field. Nothing is sent: only Send starts an agent ([invariant 1](../../engineering/invariants.md)).
+- **Tokens:** `--attention`, `--attention-tint`, `--ink`, `--ink-muted`, `--radius-md`, `--space-1` to `--space-4`, `--type-body`, `--type-body-strong`, `--size-button` and `--focus`.
+- **Motion:** none.
+- **Accessibility:** the note is `role="status"`; "Set up an agent" is a native button; focus goes to Welcome and agents' h1, then back to the field on Continue.
+
+### Suggestions and the git note
+
+- **File path:** `src/app/renderer/SessionPanel.tsx`, `src/app/renderer/App.tsx`, `src/app/renderer/app.css`.
+- **Base component:** new Suggestions and GitNote inside StartConversation; reuse Button and Welcome and agents' command box.
+- **Design delta:** under the help line: nothing → the suggestions, then the git note.
+- **Props/types:** `{ suggestions: boolean; onSuggest(text); git?: { need?; folder?; top?; ready }; gitBusy?: boolean; onGitCheck(); onGitHide(); onOpenTop(); onCopy(command) }`.
+- **Suggestions**, under "Or begin with one of these". They show while the project has no conversations and the field is empty or still holds a suggestion, with nothing attached. Picking one fills the field, puts the caret at its end, and sends nothing.
+
+  | Row | Tag | Fills the field with |
+  |---|---|---|
+  | Explain how this project is put together | Discuss | Explain how this project is put together, and where to start reading. |
+  | Find one small thing worth fixing | Discuss | Find one small thing worth fixing, and tell me about it before you change anything. |
+  | Plan a change | Plan | `plan ` |
+
+  "plan" alone, in any case and with nothing attached, isn't sent from this field.
+- **GitNote's variants**, one at a time, in this order. Each has "Not now", quiet, which puts the notes away until the window closes.
+
+  | Case | Title | Text | Command | Button |
+  |---|---|---|---|---|
+  | No tools | Builds need git | Git isn't installed on this Mac. You can talk and plan here now. Before your first Build, run this in Terminal, then check again. | `xcode-select --install` | Check again |
+  | Not a repository | Builds need git | This folder isn't a git repository. You can talk and plan here now. Before your first Build, run this in the folder, then make a first commit. | `git init` | Check again |
+  | Inside a repository | Builds run from the top folder | “web” is inside the repository “tides”. You can talk and plan here, but a Build needs the repository's top folder. | | Open tides |
+  | No commits | Builds need a first commit | This repository has no commits yet. You can talk and plan here now. Before your first Build, make a first commit. | | Check again |
+  | No name or email | Git doesn't know your name yet | Lokkit commits each finished task as you. Before your first Build, set the name and email git should use. | `git config --global user.name "Your Name"` and `git config --global user.email "you@example.com"` | Check again |
+  | Ready, after a note | | This project is ready for Builds. | | |
+
+- **States:**
+  - **Default:** as the boards.
+  - **Hover and active:** `--glass-fill` on a suggestion row; buttons as the shared Button.
+  - **Focus-visible:** the 2 px `--focus` ring.
+  - **Disabled and loading:** Check again reads "Checking…", with `aria-disabled` and `aria-busy`.
+  - **Empty:** neither shows.
+  - **Error:** a check that failed shows no note. A refused top folder shows in the window's alert.
+- **Tokens:** `--glass-stroke`, `--glass-fill`, `--code-ground`, `--ink`, `--ink-muted`, `--radius-sm`, `--radius-md`, `--radius-lg`, `--space-1` to `--space-4`, `--size-header`, `--size-button`, `--type-body`, `--type-body-strong`, `--type-caption`, `--type-code-caption`, `--focus`, `--duration-fade` and `--ease-out`.
+- **Layout per breakpoint:** the column's full width. A suggestion row is at least `--size-header` high, its text cut with an ellipsis before its tag. The git note is an inset pane: transparent, with a 1 px `--glass-stroke`; its text is at most 66ch.
+- **Motion:** `--duration-fade` on row fills only; none under `prefers-reduced-motion`.
+- **Accessibility:** the suggestions are native buttons under an h3; the note is a section named by its h3; "This project is ready for Builds." is `role="status"`. Focus stays on Check again while it runs, then moves to the new note's button or the field. The folder's and the repository's names are untrusted plain text ([invariant 10](../../engineering/invariants.md)).
+- **Reduce transparency:** a hovered suggestion row → `--surface-solid-raised`; the inset note stays clear.

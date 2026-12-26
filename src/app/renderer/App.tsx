@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import type { AgentStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, ModelOption, OfferResult, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
+import { flushSync } from "react-dom";
+import type { AgentStatus, AuthStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, ModelOption, OfferResult, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
 import type { RecentProjects } from "../main/opening.ts";
+import type { CommandName } from "../main/copy.ts";
+import { Agents, type AgentStatuses } from "./Agents.tsx";
 import type { OfferProps } from "./Offer.tsx";
 import { droppedFolder, OpenProject, PICKING } from "./OpenProject.tsx";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
@@ -12,11 +15,12 @@ import { proposalAction, type ProposalAction } from "../main/proposals.ts";
 import { isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
 import { PlanCard } from "./PlanCard.tsx";
 import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type PlansChoice } from "./PlansPane.tsx";
+import { isSuggestion, planAlone, type GitView } from "./SessionPanel.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { SnippetsDialog, type SnippetsApi } from "./SnippetsDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
-import { checkoutWait, CLI_LABELS, conversationName, planThreadName, threadLabel } from "./labels.ts";
+import { checkoutWait, CLI_LABELS, CLIS, conversationName, planThreadName, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import {
 	gatherWork, needsCount, NO_WORK, othersNeedingYou, placeWork, pruneAnswered, returnAction, savedLabel, workAnnouncement, workByConversation, workItems,
@@ -99,10 +103,12 @@ export function App() {
 	// Each CLI's login in this window (M7 task 12).
 	const [logins, setLogins] = useState<Partial<Record<Cli, LoginView>>>({});
 	const loggingIn = useRef(new Set<Cli>());
-	// M9a: the agents signed in, as their own status commands said: what Home's PlanHandoff card offers.
-	const [connected, setConnected] = useState<readonly Cli[]>([]);
-	// L30: the agents whose program wasn't found, by the same read.
-	const [missing, setMissing] = useState<readonly Cli[]>([]);
+	// Each agent's status, as its own status command last said; none until it's first checked. Worked out from it: the
+	// agents signed in (M9a: what Home's PlanHandoff card offers), those not found (L30), and those still being checked.
+	const [agents, setAgents] = useState<AgentStatuses>({});
+	const { connected, missing, checking } = useMemo(() => ({
+		connected: CLIS.filter((cli) => agents[cli]?.signedIn), missing: CLIS.filter((cli) => agents[cli]?.missing), checking: CLIS.filter((cli) => !agents[cli]),
+	}), [agents]);
 	// M10a: the bare composer: its kept draft, the agent picked for it (none: the project's default), its pending
 	// start and refusal, and the agent whose sign-in sends the draft once. Which project has had its latest conversation
 	// selected on open; what the status region says.
@@ -112,6 +118,12 @@ export function App() {
 	const starting = useRef(false);
 	const sendAfterSignIn = useRef<Cli | null>(null);
 	const startField = useRef<FieldHandle>(null);
+	// What the project needs before a Build, for the first-message screen: asked once, when that screen first shows, and
+	// again on Check again. "Not now" puts it away until the window closes.
+	const [git, setGit] = useState<{ view?: GitView; busy: boolean; hidden: boolean }>({ busy: false, hidden: false });
+	const gitAsked = useRef(false);
+	// Welcome and agents shows over the open project, which stays mounted behind it with its drafts and sessions.
+	const [settingUp, setSettingUp] = useState(false);
 	// M11c: each conversation Composer's field, by session key, for the File menu's Save as Snippet…; and the
 	// SnippetsDialog: open, the text it opens with (Save as Snippet), a request count (a new one while open),
 	// and the Composer it came from, which gets focus back.
@@ -129,10 +141,9 @@ export function App() {
 	const [dragging, setDragging] = useState<string | null>(null);
 	// M9a: File → Defaults….
 	const [defaultsOpen, setDefaultsOpen] = useState(false);
-	const connect = (cli: Cli, on: boolean, gone = false) => {
-		setConnected((all) => (on ? (all.includes(cli) ? all : [...all, cli].sort()) : all.filter((c) => c !== cli)));
-		setMissing((all) => (all.includes(cli) === gone ? all : gone ? [...all, cli] : all.filter((c) => c !== cli)));
-	};
+	const know = (cli: Cli, status: AuthStatus) => setAgents((all) => ({ ...all, [cli]: status }));
+	/** A login or a start said whether the agent is signed in; its version is still the one read before. */
+	const connect = (cli: Cli, signedIn: boolean) => setAgents(({ [cli]: was, ...rest }) => ({ ...rest, [cli]: { signedIn, ...(was?.version ? { version: was.version } : {}) } }));
 	const [state, setState] = useState<ProjectStateView>(EMPTY_STATE);
 	const [threadsOpen, setThreadsOpen] = useState(true);
 	// M10b: the library shows by the window's width and the user's last show or hide (PlansPane.tsx plansVisible).
@@ -152,8 +163,8 @@ export function App() {
 	});
 	// M10a: the bare composer starts on the project's conversation default, or the first signed-in agent.
 	const choice: AgentChoice = pick ?? state.defaults?.home ?? { cli: connected[0] ?? "claude" };
-	const current = useRef({ project, opening, sessions, activeKey, state, chats, draft, choice, modal });
-	current.current = { project, opening, sessions, activeKey, state, chats, draft, choice, modal };
+	const current = useRef({ project, opening, agents, sessions, activeKey, state, chats, draft, choice, modal, settingUp });
+	current.current = { project, opening, agents, sessions, activeKey, state, chats, draft, choice, modal, settingUp };
 	// When each session started: the time in an unnamed thread's label until it's saved.
 	const started = useRef(new Map<string, string>());
 	// Past threads being resumed, and why a resume failed, by thread id.
@@ -526,40 +537,66 @@ export function App() {
 	const patchLogin = (cli: Cli, change: Partial<LoginView>) =>
 		setLogins((all) => ({ ...all, [cli]: { busy: false, lines: [], ...all[cli], ...change } }));
 
+	const endLogin = (cli: Cli) => setLogins(({ [cli]: _done, ...rest }) => rest);
+
 	/** Signed in: a bare composer's start that found this agent signed out is sent again, once, with the kept draft (M10a). */
 	function signedIn(cli: Cli) {
 		connect(cli, true);
-		setLogins(({ [cli]: _done, ...rest }) => rest);
+		endLogin(cli);
 		if (sendAfterSignIn.current !== cli) return;
 		sendAfterSignIn.current = null;
 		setStart({});
 		const kept = current.current.draft;
-		if (draftHasContent(kept) || (attachedNow.current[START_KEY]?.length ?? 0) > 0) void startConversation(kept);
+		const paths = attachedNow.current[START_KEY]?.length ?? 0;
+		if ((draftHasContent(kept) || paths > 0) && !planAlone(kept, paths)) void startConversation(kept);
 	}
 
 	// Sign in…: main starts the CLI's own login; its lines arrive meanwhile, and the status is read again when it exits.
 	async function signIn(cli: Cli) {
 		if (loggingIn.current.has(cli)) return;
 		loggingIn.current.add(cli);
-		patchLogin(cli, { busy: true, lines: [], error: undefined });
+		patchLogin(cli, { busy: true, checking: false, lines: [], error: undefined });
 		try {
 			const result = await window.lokkit.signIn(cli);
 			if ("terminal" in result) patchLogin(cli, { busy: false, terminal: result.terminal });
 			else if (result.signedIn) signedIn(cli);
+			else if (result.canceled) endLogin(cli);
 			else patchLogin(cli, { busy: false, error: result.error ?? `Still not signed in to ${CLI_LABELS[cli]}.` });
 		} finally {
 			loggingIn.current.delete(cli);
 		}
 	}
 
-	// Check again, after signing in from Terminal.
-	async function checkSignIn(cli: Cli) {
+	/** Asks what a Build needs. A check that failed shows no note; a project that was ready all along says nothing. */
+	async function checkGit(again: boolean) {
+		setGit((g) => ({ ...g, busy: true }));
+		const result = await window.lokkit.gitCheck().catch(() => undefined);
+		setGit((g) => ({ ...g, busy: false, view: result?.ok && (result.need || again) ? result : undefined }));
+	}
+
+	/** The no-agent note's "Set up an agent". */
+	function openSetup() {
+		// Before anything else: a sign-in there must never send the kept draft. Only Send starts an agent (invariant 1).
+		sendAfterSignIn.current = null;
+		setStart({});
+		setSettingUp(true);
+		for (const cli of CLIS) if (!current.current.agents[cli]?.signedIn) void checkSignIn(cli, true);
+	}
+
+	// Check again, after installing the agent or signing in from Terminal. What it said before stays until the answer.
+	// `afresh`: Lokkit asks by itself, so an agent that still isn't ready isn't told "still".
+	async function checkSignIn(cli: Cli, afresh = false) {
 		if (loggingIn.current.has(cli)) return;
 		loggingIn.current.add(cli);
-		patchLogin(cli, { busy: true, error: undefined });
+		const wasMissing = current.current.agents[cli]?.missing;
+		patchLogin(cli, { busy: true, checking: true });
 		try {
-			if ((await window.lokkit.authStatus(cli)).signedIn) signedIn(cli);
-			else patchLogin(cli, { busy: false, error: `Still not signed in to ${CLI_LABELS[cli]}.` });
+			const status = await window.lokkit.authStatus(cli, true);
+			know(cli, status);
+			if (status.signedIn) signedIn(cli);
+			// Installed since: what's left is to sign in.
+			else if (afresh || (wasMissing && !status.missing)) endLogin(cli);
+			else patchLogin(cli, { busy: false, checking: false, error: status.missing ? `${CLI_LABELS[cli]} still isn't found on this Mac.` : `Still not signed in to ${CLI_LABELS[cli]}.` });
 		} finally {
 			loggingIn.current.delete(cli);
 		}
@@ -1030,6 +1067,9 @@ export function App() {
 	}
 
 	function onCommand(command: MenuCommand) {
+		// A menu command leaves Welcome and agents first: a dialog opened in the hidden app would block the page and show
+		// nothing. "returned" isn't one: it's Lokkit's own word that the user is back, as from signing in in the browser.
+		if (current.current.settingUp && command.type !== "undo" && command.type !== "redo" && command.type !== "returned") flushSync(() => setSettingUp(false));
 		// L28: the Session menu acts on what the user sees: the open worker, never the conversation hidden behind it.
 		const active = current.current.modal ? openWorkerSession()?.key : current.current.activeKey;
 		switch (command.type) {
@@ -1114,8 +1154,8 @@ export function App() {
 			if (!open) await readRecents();
 			setProject(open);
 		});
-		// M9a: which agents are signed in, read once; Sign in… and a signed-out start update it.
-		for (const cli of ["claude", "codex"] as const) void window.lokkit.authStatus(cli).then((status) => connect(cli, status.signedIn, status.missing === true), () => {});
+		// M9a: which agents are signed in, read once; Sign in…, Check again and a signed-out start update it.
+		for (const cli of CLIS) void window.lokkit.authStatus(cli).then((status) => know(cli, status), () => know(cli, { signedIn: false, unknown: true }));
 		const unsubscribe = [
 			window.lokkit.onMenuCommand((command) => commands.current(command)),
 			window.lokkit.onEvent((id, event) => events.current(id, event)),
@@ -1161,6 +1201,13 @@ export function App() {
 		return off;
 	}, [project]);
 
+
+	const atStart = Boolean(project) && state !== EMPTY_STATE && activeKey === undefined;
+	useEffect(() => {
+		if (!atStart || gitAsked.current) return;
+		gitAsked.current = true;
+		void checkGit(false);
+	}, [atStart]);
 
 	// M9b: Home's work rows (ADR-0029): the items from the window's own state, and where they sit in the Home
 	// tab's transcript. UI only: nothing here is logged or sent to Home's agent. The same items and placement
@@ -1339,7 +1386,11 @@ export function App() {
 
 	// Only the background until then, so a reopened project never flashes the open screen.
 	if (project === undefined) return null;
-	if (!project) return <OpenProject recents={recents ?? { projects: [] }} busy={opening}
+	const agentSetup = {
+		agents, logins, onSignIn: (cli: Cli) => void signIn(cli), onCancel: (cli: Cli) => void window.lokkit.cancelSignIn(cli), onCheckAgain: (cli: Cli) => void checkSignIn(cli),
+		onCopy: (command: CommandName) => window.lokkit.copyCommand(command),
+	};
+	if (!project) return <OpenProject recents={recents ?? { projects: [] }} busy={opening} setup={agentSetup}
 		alert={refusedFolder && refusedFolder.error === error ? { title: `Lokkit can't open “${refusedFolder.name}”`, text: refusedFolder.reason }
 			: error !== undefined ? { text: error } : recents?.error !== undefined ? { text: recents.error } : undefined}
 		onOpen={() => void openProject()} onOpenRecent={(key, conversation) => void openProject(conversation ?? key, () => window.lokkit.openRecent(key), conversation)}
@@ -1416,7 +1467,7 @@ export function App() {
 				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps} plans={renderPlan}
 				onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}
 				build={build} onStopBuild={(key) => void closeSession(key)} onReview={(id) => openWorker({ kind: "build", build: id }, "review")}
-				login={logins[session.cli]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
+				login={logins[session.cli]} checking={checking} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
 				{...(build ? planActions(build) : {})} {...(homeWork && session.key === host?.key ? { work: homeWork } : {})}
 				{...(session.mode === "home" ? { plansShown: plansOpen, onTogglePlans: () => setPlansOpen((open) => !open) } : {})} />
 		);
@@ -1514,8 +1565,16 @@ export function App() {
 		};
 	}
 
+	// Every agent was checked and none is ready. One whose check couldn't run may be, so it doesn't count: Send finds out.
+	const noAgent = CLIS.every((cli) => agents[cli] && !agents[cli].signedIn && !agents[cli].unknown);
+
 	return (
-		<div className="app" data-threads={threadsOpen || undefined} data-plans={(plansOpen && !plansOverlay) || undefined}>
+		<>
+		{settingUp && <Agents {...agentSetup} overProject onContinue={() => {
+			setSettingUp(false);
+			setFocusStart((n) => n + 1);
+		}} />}
+		<div className="app" hidden={settingUp} data-threads={threadsOpen || undefined} data-plans={(plansOpen && !plansOverlay) || undefined}>
 			{threadsOpen && (
 				<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey} onNew={newConversation}
 					onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)} />
@@ -1525,8 +1584,11 @@ export function App() {
 				{error && <p className="error app-alert" role="alert">{error}</p>}
 				{/* M10a: with nothing selected, the bare composer: the first message starts a conversation. */}
 				{!activeRow && (
-					<StartConversation choice={choice} models={state.models} connected={connected} missing={missing} busy={start.busy} error={start.error}
-						draft={draft} onDraft={setDraft} onEdited={() => edited(START_KEY)} onChoice={setPick} onSend={(sent) => void startConversation(sent)} fieldRef={startField}
+					<StartConversation choice={choice} models={state.models} connected={connected} missing={missing} checking={checking} busy={start.busy} error={start.error}
+						draft={draft} onDraft={setDraft} onEdited={() => edited(START_KEY)} onChoice={setPick} onSend={(sent) => void startConversation(sent)} fieldRef={startField} noAgent={noAgent} onSetUp={openSetup}
+						suggestions={state !== EMPTY_STATE && !state.error && rows.length === 0 && isSuggestion(draft) && !attached[START_KEY]?.length} onSuggest={(text) => startField.current?.fill(text)}
+						{...(git.view && !git.hidden ? { git: git.view } : {})} gitBusy={git.busy} onGitCheck={() => void checkGit(true)} onGitHide={() => setGit((g) => ({ ...g, hidden: true }))}
+						onOpenTop={() => void openProject(PICKING, () => window.lokkit.openTopFolder())} onCopy={agentSetup.onCopy}
 						attachments={attachmentsFor(START_KEY)} mentions={mentionsFor()} skills={skillsFor({ cli: choice.cli }, choice.cli)}
 						objects={objects} actions={actionsFor(START_KEY, false)} snippets={snippets} onSaveSnippet={(text) => saveAsSnippet(START_KEY, text)}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
@@ -1551,7 +1613,7 @@ export function App() {
 			</WorkerModal>
 			<SnippetsDialog open={snippetsUi.open} {...(snippetsUi.text !== undefined ? { initialText: snippetsUi.text } : {})} request={snippetsUi.request} snippets={snippetsApi} onClose={closeSnippets} />
 			<SetupCommandDialog open={setup.open} value={state.setupCommand ?? ""} error={setup.error} onSave={saveSetupCommand} onClose={() => setSetup({ open: false })} />
-			<DefaultsDialog open={defaultsOpen} defaults={state.defaults ?? {}} lists={state.models ?? {}} connected={connected} missing={missing} onSave={saveDefaults} onClose={() => setDefaultsOpen(false)} />
+			<DefaultsDialog open={defaultsOpen} defaults={state.defaults ?? {}} lists={state.models ?? {}} connected={connected} missing={missing} checking={checking} onSave={saveDefaults} onClose={() => setDefaultsOpen(false)} />
 			<McpServersDialog open={mcp.open} servers={mcp.servers} allowed={mcp.allowed} error={mcp.error} onSave={saveMcpAllowlist} onClose={() => setMcp({ open: false, allowed: [] })} />
 			{plansOpen && (
 				// M10b: the read-only library. A plan opens its planner's Plan tab; "Open its Build" opens the Build; no Approve here.
@@ -1565,5 +1627,6 @@ export function App() {
 					docsWaiting={checkoutWait(state.checkout, { docs: true })} onCancelSetup={() => void window.lokkit.cancelDocsWait()} />
 			)}
 		</div>
+		</>
 	);
 }

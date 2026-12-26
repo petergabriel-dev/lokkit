@@ -21,6 +21,10 @@ const ROOT = join(import.meta.dirname, "..");
 export const DIST = "dist";
 export const BUNDLE_ID = "dev.lokkit.app";
 export const APP_ZIP = "Lokkit-darwin-arm64.zip";
+// The app icon. The .icon has the light and dark versions, for macOS 26 and newer; packager compiles
+// it with Xcode's actool, so packaging needs macOS 26 and Xcode 26 or newer. The .icns is the light
+// icon for older macOS. Their names differ on purpose: packager also picks up a same-named sibling.
+export const ICONS = ["assets/icon/Lokkit-legacy.icns", "assets/icon/Lokkit.icon"];
 
 // What the app needs at run time, relative to the repository: the built code, the plugin, which
 // main.ts reads from ../../src/app/plugin, package.json, and production node_modules (prune drops
@@ -55,6 +59,7 @@ export function packagerOptions(root: string, electronVersion: string, checksums
 		// Off: the plugin folder and the relay are run or read as real files (ADR-0020).
 		asar: false,
 		appBundleId: BUNDLE_ID,
+		icon: ICONS.map((icon) => join(root, icon)),
 		electronVersion,
 		download: { checksums },
 		prune: true,
