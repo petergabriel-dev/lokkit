@@ -274,6 +274,30 @@ export function validatePlanDocsTags(planText: string): DocsTagFinding[] {
 	return results;
 }
 
+// --- edits -----------------------------------------------------------------------------------------
+
+/** One change to a plan's text: `old`, exactly as it stands there and only once, becomes `new`. */
+export interface PlanEdit {
+	old: string;
+	new: string;
+}
+
+/**
+ * The edits applied in order, all or none: each `old` must be in the text, as edited so far, exactly once.
+ * By position and never `String.replace`, which would read `$&` in a plan as a pattern.
+ */
+export function applyEdits(text: string, edits: readonly PlanEdit[]): { ok: true; text: string } | { ok: false; error: string } {
+	for (const [i, edit] of edits.entries()) {
+		const refuse = (why: string) => ({ ok: false as const, error: `Edit ${i + 1} of ${edits.length}: ${why}` });
+		if (edit.old === "") return refuse("its old text is empty.");
+		const at = text.indexOf(edit.old);
+		if (at === -1) return refuse("its old text isn't in the plan. It must match exactly, after the edits before it.");
+		if (text.indexOf(edit.old, at + 1) !== -1) return refuse("its old text is in the plan more than once. Include more of the text around it.");
+		text = text.slice(0, at) + edit.new + text.slice(at + edit.old.length);
+	}
+	return { ok: true, text };
+}
+
 // --- diff ------------------------------------------------------------------------------------------
 
 export type SectionChange = "same" | "changed" | "added" | "removed";

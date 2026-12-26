@@ -13,7 +13,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
-import { carryOver, checkPlan, type PlanTask } from "./plans.ts";
+import { applyEdits, carryOver, checkPlan, type PlanEdit, type PlanTask } from "./plans.ts";
 import type { NotifyKind } from "./notify.ts";
 import { AWAY_MINUTES, conversationName, isAwayMinutes } from "../renderer/labels.ts";
 import { chatEvent, EFFORT, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOWLIST, MODEL_ID, PART_LIMITS, type BuildView, type ChatEvent, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
@@ -329,9 +329,13 @@ export function projectKey(path: string): string {
 	return createHash("sha256").update(path, "utf8").digest("hex").slice(0, 32);
 }
 
+const refusedKey = (project: string, thread: string) => `${project}\u0000${thread}`;
+
 export class Store {
 	readonly #root: string;
 	readonly #options: StoreOptions;
+	/** Each thread's last text a plan check refused, so it's fixed with edits. In memory only: a restart loses it. */
+	readonly #refused = new Map<string, { text: string; basedOn?: string }>();
 
 	constructor(root: string, options: StoreOptions = {}) {
 		this.#root = root;
@@ -346,15 +350,24 @@ export class Store {
 	/**
 	 * Saves a plan as a draft of `thread`. Text identical to a plan that isn't cleared returns that
 	 * plan and writes nothing. Otherwise the body is written once, and the thread's earlier draft is
-	 * cleared, pointing at the new one. With no `basedOn`, the new plan is based on that draft.
+	 * cleared, pointing at the new one. With no `basedOn`, the new plan is based on that draft. Text the
+	 * plan checks or the finished-task rule refuse is kept for `editPlan`.
 	 */
 	savePlan(project: string, thread: string, text: string, basedOn?: string): { plan: PlanRecord; saved: boolean } {
 		requireId(thread, "thread");
 		const check = checkPlan(text);
-		if (check.errors.length) throw new StoreError("The plan can't be saved:", check.errors);
+		const held = refusedKey(project, thread);
+		const refuse = (message: string, details: string[]) => {
+			this.#refused.set(held, { text, ...(basedOn !== undefined ? { basedOn } : {}) });
+			return new StoreError(message, details);
+		};
+		if (check.errors.length) throw refuse("The plan can't be saved:", check.errors);
 		const state = this.#read(project);
 		const same = state.plans.find((p) => p.sha256 === check.sha256 && p.status !== "cleared");
-		if (same) return { plan: same, saved: false };
+		if (same) {
+			this.#refused.delete(held);
+			return { plan: same, saved: false };
+		}
 		if (basedOn !== undefined && !state.plans.some((p) => p.id === basedOn)) throw new StoreError(`There's no plan ${JSON.stringify(basedOn)} in this project to base the new plan on.`);
 		if (state.plans.length >= MAX_PLANS) throw new StoreError(`This project already has ${MAX_PLANS} plans, Lokkit's limit.`);
 		// A revision without a named base is based on the thread's draft it replaces (F3).
@@ -365,7 +378,7 @@ export class Store {
 			: state.builds.find((b) => b.status === "active" && b.planChange && (b.plan === base || b.planChange.revision === base));
 		if (waiting) {
 			const problems = this.#carryOverProblems(project, state, waiting, check.tasks);
-			if (problems.length) throw new StoreError(`This revision can't replace Build ${waiting.id}'s plan: it must start with the Build's finished tasks, unchanged and in order. Nothing was saved.`, problems);
+			if (problems.length) throw refuse(`This revision can't replace Build ${waiting.id}'s plan: it must start with the Build's finished tasks, unchanged and in order. Nothing was saved.`, problems);
 		}
 		let id: string;
 		do id = `p-${randomBytes(6).toString("hex")}`; while (state.plans.some((p) => p.id === id));
@@ -384,8 +397,26 @@ export class Store {
 		state.plans.push(plan);
 		if (waiting?.planChange) waiting.planChange.revision = id;
 		this.#write(project, state);
+		this.#refused.delete(held);
 		if (waiting) this.#buildEvent(project, waiting.id, "revision");
 		return { plan, saved: true };
+	}
+
+	/**
+	 * Saves a new version of a plan from edits to its text, through savePlan, so every check runs and the
+	 * earlier file stays as it was (invariant 9). The text edited is the plan `basedOn` names, else this
+	 * thread's refused text, else its draft. `edited` is that plan's id; none means the refused text.
+	 */
+	editPlan(project: string, thread: string, edits: readonly PlanEdit[], basedOn?: string): { plan: PlanRecord; saved: boolean; edited?: string } {
+		requireId(thread, "thread");
+		const refused = basedOn === undefined ? this.#refused.get(refusedKey(project, thread)) : undefined;
+		const edited = refused ? undefined : basedOn ?? this.#read(project).plans.find((p) => p.thread === thread && p.status === "draft")?.id;
+		if (!refused && edited === undefined) {
+			throw new StoreError("There's no text to edit: this thread has no draft, and text Lokkit refused is lost when Lokkit restarts. Send the whole plan as text, or name the plan to edit with basedOn.");
+		}
+		const result = applyEdits(refused?.text ?? this.getPlan(project, edited!).text, edits);
+		if (!result.ok) throw new StoreError(`${result.error} Nothing was saved. The edits were for ${refused ? "the text Lokkit refused before" : `plan ${edited}`}.`);
+		return { ...this.savePlan(project, thread, result.text, refused ? refused.basedOn : edited), ...(edited !== undefined ? { edited } : {}) };
 	}
 
 	/** A plan, its text and the tasks and warnings in it. The text must still match its hash. */

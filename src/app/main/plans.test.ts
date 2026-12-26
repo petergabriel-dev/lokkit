@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { carryOver, checkPlan, diffPlans, MAX_PLAN_BYTES, MAX_PLAN_TASKS, parsePlanTasks, planTitle, validatePlanDocsTags } from "./plans.ts";
+import { applyEdits, carryOver, checkPlan, diffPlans, MAX_PLAN_BYTES, MAX_PLAN_TASKS, parsePlanTasks, planTitle, validatePlanDocsTags } from "./plans.ts";
 
 const TASK = "- [ ] Do the thing\n  - **Given** a **When** b **Then** c\n";
 const plan = (tasks = TASK, title = "# A plan") =>
@@ -154,4 +154,37 @@ test("carryOver: a revision keeps the finished tasks first, unchanged and in ord
 		{ task: one!.id, title: "one", problem: "out of order" }, { task: two!.id, title: "two", problem: "out of order" },
 	]);
 	assert.deepEqual(carryOver(finished, tasks("- [ ] new", "- [ ] one", "  - **Verification Gate:** tests pass", "- [ ] two")).map((p) => p.problem), ["out of order", "out of order"], "nothing goes before them");
+});
+
+test("applyEdits: one or several in order, each old text exactly once, all or none", () => {
+	assert.deepEqual(applyEdits("one two three", [{ old: "two", new: "2" }]), { ok: true, text: "one 2 three" });
+	// A later edit sees the text the earlier ones made.
+	assert.deepEqual(applyEdits("one two three", [{ old: "two", new: "four five" }, { old: "five three", new: "six" }]), { ok: true, text: "one four six" });
+	assert.deepEqual(applyEdits("one two three", [{ old: " two", new: "" }]), { ok: true, text: "one three" }, "an empty new text removes");
+	const refused = (text: string, edits: { old: string; new: string }[]) => {
+		const result = applyEdits(text, edits);
+		assert.ok(!result.ok);
+		return result.error;
+	};
+	assert.match(refused("one two", [{ old: "one", new: "1" }, { old: "one", new: "x" }]), /^Edit 2 of 2: its old text isn't in the plan/);
+	assert.match(refused("one one", [{ old: "one", new: "1" }]), /^Edit 1 of 1: its old text is in the plan more than once/);
+	assert.match(refused("aaa", [{ old: "aa", new: "b" }]), /more than once/, "matches that overlap count too");
+	assert.match(refused("one", [{ old: "", new: "b" }]), /^Edit 1 of 1: its old text is empty/);
+});
+
+test("applyEdits: $& and $1 are text, in the old and the new", () => {
+	assert.deepEqual(applyEdits("cost (a) $1.", [{ old: "(a) $1", new: "$& $1 $$ $`" }]), { ok: true, text: "cost $& $1 $$ $`." });
+});
+
+test("applyEdits: 100 edits on a 256 KiB plan take under 50 ms", () => {
+	const marks = Array.from({ length: 100 }, (_, i) => `<mark ${i}>`);
+	const chunk = "x".repeat(Math.floor(MAX_PLAN_BYTES / 100) - 12);
+	const text = marks.map((mark) => `${chunk}\n${mark}`).join("");
+	assert.ok(text.length > MAX_PLAN_BYTES * 0.99);
+	const edits = marks.map((old, i) => ({ old, new: `[done ${i}]` }));
+	const start = performance.now();
+	const result = applyEdits(text, edits);
+	const took = performance.now() - start;
+	assert.ok(result.ok && result.text.endsWith("[done 99]") && !result.text.includes("<mark"));
+	assert.ok(took < 50, `${took} ms`);
 });

@@ -94,6 +94,69 @@ test("invariant 9: a body changed on disk fails the read; the file is never repa
 	assert.throws(() => store.getPlan(project, id), /can't read the text/);
 });
 
+test("invariant 9: editPlan saves the edited text as a new version and leaves the earlier file as it was", (t) => {
+	const { project, store, dir } = setup(t);
+	const first = store.savePlan(project, A, plan("one")).plan;
+	const body = join(dir, "plans", `${first.id}.md`);
+	const before = { bytes: readFileSync(body), mtime: statSync(body).mtimeMs };
+	const second = store.editPlan(project, A, [{ old: "# Plan one", new: "# Plan $& two" }, { old: "- [ ] then more\n", new: "" }]);
+	assert.equal(second.saved, true);
+	assert.equal(second.edited, first.id);
+	assert.equal(second.plan.basedOn, first.id);
+	assert.equal(second.plan.taskCount, 1);
+	assert.equal(store.getPlan(project, second.plan.id).text, plan("one").replace("# Plan one", () => "# Plan $& two").replace("- [ ] then more\n", ""));
+	assert.deepEqual(readFileSync(body), before.bytes);
+	assert.equal(statSync(body).mtimeMs, before.mtime);
+	const [old] = store.snapshot(project).plans;
+	assert.equal(old!.status, "cleared");
+	assert.equal(old!.replacedBy, second.plan.id);
+
+	// A named plan wins over the draft, whichever thread saved it.
+	const other = store.savePlan(project, B, plan("other")).plan;
+	const third = store.editPlan(project, A, [{ old: "# Plan other", new: "# Plan third" }], other.id);
+	assert.equal(third.edited, other.id);
+	assert.equal(third.plan.basedOn, other.id);
+	assert.equal(store.snapshot(project).plans.find((p) => p.id === other.id)!.status, "draft");
+});
+
+test("editPlan: a refusal names its edit and the text it was for, and writes nothing", (t) => {
+	const { project, store, changes, dir } = setup(t);
+	assert.throws(() => store.editPlan(project, A, [{ old: "a", new: "b" }]), /no text to edit.*lost when Lokkit restarts.*Send the whole plan/);
+	const { id } = store.savePlan(project, A, plan()).plan;
+	const before = { files: readdirSync(join(dir, "plans")), changes: changes.length, state: readFileSync(join(dir, "state.json"), "utf8") };
+	assert.throws(() => store.editPlan(project, A, [{ old: "# Plan", new: "# A plan" }, { old: "missing", new: "x" }]), new RegExp(`Edit 2 of 2: its old text isn't.*Nothing was saved.*plan ${id}`));
+	assert.throws(() => store.editPlan(project, A, [{ old: "do it", new: "x" }]), /Edit 1 of 1: .*more than once/);
+	assert.throws(() => store.editPlan(project, A, [{ old: "- [ ] then more", new: "[DOCS]" }]), /\[DOCS\]/, "the plan checks run on the edited text");
+	assert.throws(() => store.editPlan(project, A, [{ old: "# Plan", new: "# A plan" }], "p-000000000000"), /p-000000000000/);
+	assert.deepEqual({ files: readdirSync(join(dir, "plans")), changes: changes.length, state: readFileSync(join(dir, "state.json"), "utf8") }, before);
+});
+
+test("text a plan check refused is fixed with edits, apart for each thread, and dropped once saved", (t) => {
+	const { root, project, store } = setup(t);
+	const draft = store.savePlan(project, A, plan("saved")).plan;
+	const bad = (name: string) => plan(name).replace("## Section 4 — Tasks", "## Tasks");
+	assert.throws(() => store.savePlan(project, A, bad("a"), draft.id), /Section 4/);
+	assert.throws(() => store.savePlan(project, B, bad("b")), /Section 4/);
+	// A failed edit keeps the refused text.
+	assert.throws(() => store.editPlan(project, A, [{ old: "# Plan b", new: "x" }]), /the text Lokkit refused before/);
+	const fix = [{ old: "## Tasks", new: "## Section 4 — Tasks" }];
+	const a = store.editPlan(project, A, fix);
+	assert.equal(a.edited, undefined);
+	assert.equal(a.plan.basedOn, draft.id, "with the base it came with");
+	assert.equal(store.getPlan(project, a.plan.id).text, plan("a"));
+	const b = store.editPlan(project, B, fix);
+	assert.equal(store.getPlan(project, b.plan.id).text, plan("b"));
+	assert.equal(b.plan.basedOn, undefined);
+	// Dropped: the next edits are for the draft. A whole text saved drops it too.
+	assert.equal(store.editPlan(project, A, [{ old: "# Plan a", new: "# Plan a2" }]).edited, a.plan.id);
+	assert.throws(() => store.savePlan(project, B, bad("c")), /Section 4/);
+	assert.equal(store.savePlan(project, B, plan("b")).saved, false);
+	assert.equal(store.editPlan(project, B, [{ old: "# Plan b", new: "# Plan b2" }]).edited, b.plan.id);
+	// Only in memory: another server doesn't have it.
+	assert.throws(() => store.savePlan(project, "33333333-3333-4333-8333-333333333333", bad("d")), /Section 4/);
+	assert.throws(() => new Store(root).editPlan(project, "33333333-3333-4333-8333-333333333333", fix), /no text to edit/);
+});
+
 test("a revision replaces only its own thread's draft; other threads keep theirs", (t) => {
 	const { project, store } = setup(t);
 	const a1 = store.savePlan(project, A, plan("one")).plan;
@@ -799,6 +862,23 @@ test("without a plan change waiting, a revision of a Build's plan is an ordinary
 	const draft = store.savePlan(project, A, tasksPlan("Anything", TWO), saved.id).plan;
 	assert.equal(draft.status, "draft");
 	assert.equal(store.snapshot(project).builds[0]!.planChange, undefined);
+});
+
+test("a Build's revision by edits keeps the finished tasks; one that breaks them is refused, kept, and fixed by edits", (t) => {
+	const { project, store, build, saved, one, files } = changing(t);
+	const before = files();
+	assert.throws(() => store.editPlan(project, A, [{ old: "- [ ] one", new: "- [ ] uno" }, { old: "- [ ] three", new: "- [ ] four" }], saved.id),
+		(error: unknown) => error instanceof StoreError && /can't replace Build/.test(error.message) && error.details[0] === `one (${one.id}): missing from the revision`);
+	assert.deepEqual(files(), before, "nothing written");
+	assert.equal(store.snapshot(project).builds[0]!.planChange!.revision, undefined);
+	// The refused text is what the next edits change, still based on the Build's plan.
+	const fixed = store.editPlan(project, A, [{ old: "- [ ] uno", new: "- [ ] one" }]);
+	assert.equal(fixed.edited, undefined);
+	assert.equal(fixed.plan.basedOn, saved.id);
+	assert.equal(store.snapshot(project).builds[0]!.planChange!.revision, fixed.plan.id);
+	const text = store.getPlan(project, fixed.plan.id).text;
+	assert.ok(text.includes("- [ ] four") && !text.includes("- [ ] three"));
+	assert.equal(files()[`${saved.id}.md`], before[`${saved.id}.md`], "invariant 9: the Build's plan is as saved");
 });
 
 test("invariant 9: a switch changes no plan file", (t) => {
