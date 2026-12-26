@@ -8,7 +8,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { Cli, ProjectStateView } from "../main/policy.ts";
 import { MAX_MESSAGE_BYTES, QuestionCard } from "./Chat.tsx";
 import { BUILD_STATE_WORDS } from "./labels.ts";
-import { ApproveBuild, type BuildChoice } from "./PlansPane.tsx";
+import { ApproveBuild, TaskBar, type BuildChoice } from "./PlansPane.tsx";
 import { canOpen, canReply, needsYou, type PlannerState, type WorkerTab, type WorkItem } from "./work.ts";
 
 export const PLANNER_STATE_WORDS: Readonly<Record<PlannerState, string>> = {
@@ -135,8 +135,13 @@ export function WorkRow(props: WorkRowProps) {
 		setChanging(true);
 		void result.finally(() => setChanging(false));
 	};
+	// One question with one choice: Reply sits beside Submit and takes Other's place. Several questions, or a multiple choice, keep Other.
+	const asked = item.kind === "planner" && item.state === "asking" ? item.questions.flatMap((q) => q.questions) : [];
+	const own = asked.length === 1 && !asked[0]!.multiSelect;
 	const reply = canReply(item) && (
-		<button ref={replyButton} type="button" className="button button-small" aria-expanded={replying} onClick={() => setReplying(true)}>Reply</button>
+		<button ref={replyButton} type="button" className={own ? "button button-small button-quiet" : "button button-small"} aria-expanded={replying} onClick={() => setReplying(true)}>
+			{own ? "Reply in your own words" : "Reply"}
+		</button>
 	);
 	const replyBox = replying && <ReplyBox kind={kind} title={title} onSend={(text) => props.onReply(item, text)} onClose={closeReply} />;
 	const state = <span className="work-state" data-answered={answered || undefined}>{words}</span>;
@@ -159,6 +164,7 @@ export function WorkRow(props: WorkRowProps) {
 								{reply}
 							</span>
 						</div>
+						{item.state !== "discarded" && <TaskBar done={item.done} total={item.total} />}
 						{replyBox}
 					</div>
 				</div>
@@ -185,9 +191,9 @@ export function WorkRow(props: WorkRowProps) {
 								<p className="work-from">From {item.label}</p>
 								{item.questions.map((q) => (
 									<QuestionCard key={q.id} id={q.id} questions={q.questions} answers={q.answers} error={props.questionErrors?.[q.id]}
-										onAnswer={(id, answers) => props.onAnswer(session, id, answers)} />
+										onAnswer={(id, answers) => props.onAnswer(session, id, answers)} {...(own && reply ? { reply } : {})} />
 								))}
-								{reply}
+								{!own && reply}
 							</div>
 						)}
 						{item.preview !== undefined && <p className="work-preview">{item.preview}</p>}

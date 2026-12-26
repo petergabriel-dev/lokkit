@@ -485,7 +485,7 @@ test("M10b T7: a row that needs the user has the warning border and its state ch
 	assert.match(rule('.work-state[data-answered]'), /color: var\(--ink-muted\);/);
 });
 
-test("M10b T7: a planner row: Planner chip, each state in words; asking keeps From <label> and its QuestionCard, then Reply under them; replied shows the preview as plain text", () => {
+test("M10b T7: a planner row: Planner chip, each state in words; asking keeps From <label> and its QuestionCard, with Reply in Other's place; replied shows the preview as plain text", () => {
 	const words = { planning: "Planning…", asking: "Asking you", "plan ready": "Plan ready", replied: "Replied", idle: "Idle", ended: "Ended", closed: "Closed" };
 	for (const [state, text] of Object.entries(words)) {
 		const html = render(work.WorkRow, { ...rowProps, item: plannerRow({ state }) });
@@ -496,10 +496,18 @@ test("M10b T7: a planner row: Planner chip, each state in words; asking keeps Fr
 	const asking = render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "asking", questions: [q] }), questionErrors: { q1: "Lokkit couldn't send your answer: the agent isn't waiting for it." } });
 	assert.match(asking, /<div class="work-body"><p class="work-from">From Shape \*\*the\*\* cap<\/p><div class="chat-question">/);
 	assert.match(asking, /Which &lt;b&gt;cap&lt;\/b&gt;\?/);
-	const unnamed = (html: string) => html.replace(/ name="[^"]*"/g, "");
-	assert.ok(unnamed(asking).includes(unnamed(render(QuestionCard, { id: "q1", questions: q.questions, onAnswer: noop, error: "Lokkit couldn't send your answer: the agent isn't waiting for it." }))), "the same QuestionCard, with its error as an alert");
-	assert.match(asking, /<\/div><button type="button" class="button button-small" aria-expanded="false">Reply<\/button><\/div>/, "Reply after the QuestionCard, in the body");
-	assert.deepEqual(buttons(asking).filter((b) => b === "Open" || b === "Reply"), ["Open", "Reply"]);
+	assert.match(asking, /role="alert">Lokkit couldn&#x27;t send your answer: the agent isn&#x27;t waiting for it\./, "its error as an alert");
+	assert.match(asking, /<div class="chat-question-actions"><button[^>]*>Submit<\/button><button type="button" class="button button-small button-quiet" aria-expanded="false">Reply in your own words<\/button><\/div>/, "Reply beside Submit");
+	assert.doesNotMatch(asking, /Other/, "one question with one choice: Reply takes Other's place");
+	// One Reply answers every pending question with the same text, so several questions, or a multiple choice, keep Other.
+	const second = { ...q.questions[0]!, question: "Which hem?" };
+	for (const questions of [[{ ...q, questions: [q.questions[0]!, second] }], [q, { ...q, id: "q2", questions: [second] }], [{ ...q, questions: [{ ...second, multiSelect: true }] }]]) {
+		const html = render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "asking", questions }) });
+		assert.match(html, /chat-question-other/);
+		assert.match(html, /<\/div><button type="button" class="button button-small" aria-expanded="false">Reply<\/button><\/div>/, "Reply under the cards");
+		assert.doesNotMatch(html, /Reply in your own words/);
+	}
+	assert.match(render(QuestionCard, { id: "q1", questions: q.questions, onAnswer: noop }), /chat-question-other/, "a chat's own card keeps Other");
 	const replied = render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "replied", preview: "Saved **the** plan.\n<a href=x>link</a>…" }) });
 	assert.match(replied, /<p class="work-preview">Saved \*\*the\*\* plan\.\n&lt;a href=x&gt;link&lt;\/a&gt;…<\/p>/);
 	assert.doesNotMatch(replied, /<a |<strong>/);
@@ -1262,4 +1270,11 @@ test("L19: only a question's own end closes its card, an answer shown stays, and
 	assert.deepEqual(state(applyChatEvent(ended, { type: "notice", id: "n", level: "info", text: STOPPED_NOTICE })), ["answered", "chat", "stopped", "stopped"], "a Stop ends only what was open");
 	assert.deepEqual(state(withHistory(ended, EMPTY_CHAT)), ["answered", "chat", "stopped", "unknown"]);
 	assert.deepEqual(state(withHistory(chatFrom([ask("q9")]), chatFrom([ask("q9")]))), ["open"], "one this session asked stays open");
+});
+
+test("a Build row's bar: one mark per task, done ones filled, hidden from screen readers; none on a discarded Build or one without tasks", () => {
+	const bar = (extra: object) => /<div class="task-bar" aria-hidden="true">(.*?)<\/div>/.exec(render(work.WorkRow, { ...rowProps, item: buildRow(extra) }))?.[1];
+	assert.equal(bar({ done: 2, total: 3 }), '<i data-done="true"></i><i data-done="true"></i><i></i>');
+	assert.equal(bar({ state: "discarded" }), undefined);
+	assert.equal(bar({ done: 0, total: 0 }), undefined);
 });

@@ -34,15 +34,26 @@ async page => {
   }, n);
 
   await load("usage=ok,low");
-  check("collapsed: the 5-hour limit, its bar and its reset", [await row(0), await bars(0), await amber(0)], ["Claude Code 72% left Resets in 2h 14m", [72], false]);
-  check("low: in words, and in amber", [await row(1), await bars(1), await amber(1)], ["Codex Low · 18% left Resets in 2h 14m", [18], true]);
+  check("collapsed: the 5-hour limit, its bar and its reset", [await row(0), await bars(0), await amber(0)], ["Claude Code 72% left 5 hours · resets in 2h 14m", [72], false]);
+  check("low: in words, and in amber", [await row(1), await bars(1), await amber(1)], ["Codex Low · 18% left 5 hours · resets in 2h 14m", [18], true]);
   await page.locator(".usage-summary").first().click(); await wait();
   check("expanded: every limit, and the summary keeps the name", [(await row(0)).replace(/Resets \w+day, [\d: ]+(AM|PM)?/g, "Resets later"), await bars(0), await open()],
     ["Claude Code 5 hours 72% left Resets in 2h 14m Weekly 94% left Resets later Weekly · Opus 40% left Resets later", [72, 94, 40], [true, false]]);
 
   await load("usage=reached,none");
-  check("limit reached", [await row(0), await bars(0), await amber(0)], ["Claude Code Limit reached Resets in 2h 14m", [0], true]);
+  check("limit reached", [await row(0), await bars(0), await amber(0)], ["Claude Code Limit reached 5 hours · resets in 2h 14m", [0], true]);
   check("no limits: nothing to expand", [await row(1), await bars(1), await page.locator(".usage-details").count()], ["Codex No limits reported", [], 1]);
+
+  // One model's limit counts only for the conversation that uses the model.
+  await load("usage=near,ok");
+  check("another model's low limit isn't shown", await row(0), "Claude Code 72% left 5 hours · resets in 2h 14m");
+  await page.evaluate(() => { window.lk.state.threads[0].model = "opus"; window.lk.push(); });
+  await page.locator(".threads .thread").first().click(); await wait();
+  check("in use, it adds one line", [await row(0), await bars(0), await amber(0)], ["Claude Code 72% left 5 hours · resets in 2h 14m Weekly · Opus : 18% left", [72], false]);
+  await page.locator(".usage-summary").first().click(); await wait();
+  check("expanded, the line goes", await page.locator(".usage-near").first().evaluate((el) => el.checkVisibility()), false);
+  await load("usage=weekly,ok");
+  check("a used-up weekly limit takes the row", [(await row(0)).replace(/resets \w+, [\d: ]+(AM|PM)?/, "resets later"), await bars(0), await amber(0)], ["Claude Code Limit reached Weekly · resets later", [0], true]);
 
   await load("usage=failed,ok");
   check("failed, with Try again", [await row(0), await reads()], ["Claude Code Couldn't read limits Try again", [1, 1]]);
@@ -50,7 +61,7 @@ async page => {
   await page.getByRole("button", { name: "Try again: Claude Code" }).press("Enter"); await wait();
   check("Try again reads at once, and the focus stays on its row", [await row(0), await focused(), await reads()], ["Claude Code Checking…", "Claude Code", [2, 1]]);
   await wait(400);
-  check("and its limits show", await row(0), "Claude Code 72% left Resets in 2h 14m");
+  check("and its limits show", await row(0), "Claude Code 72% left 5 hours · resets in 2h 14m");
 
   await load("signedout=claude,codex");
   const fills = () => page.evaluate(() => { const [column, list] = [".left", ".threads"].map((s) => document.querySelector(s).getBoundingClientRect().height); return column === list; });
@@ -105,12 +116,12 @@ async page => {
   await load("usage=ok,ok");
   await page.evaluate(() => { window.lk.usage.claude = "failed"; });
   await page.clock.fastForward(61_000); await wait();
-  check("a minute later nothing is read again", [await reads(), await row(0)], [[1, 1], "Claude Code 72% left Resets in 2h 13m"]);
+  check("a minute later nothing is read again", [await reads(), await row(0)], [[1, 1], "Claude Code 72% left 5 hours · resets in 2h 13m"]);
   await page.getByRole("button", { name: "Resume" }).click(); await wait(200);
   const id = await page.evaluate(() => window.lk.state.threads[0].id);
   for (const status of ["working", "idle"]) await page.evaluate(([id, status]) => window.lk.emit(id, { type: "status", status }), [id, status]);
   await page.clock.fastForward(61_000); await wait();
-  check("a turn's end reads its agent alone; failed, the old numbers stay with their age", [await reads(), await row(0)], [[2, 1], "Claude Code 72% left Resets in 2h 12m Updated 2 minutes ago"]);
+  check("a turn's end reads its agent alone; failed, the old numbers stay with their age", [await reads(), await row(0)], [[2, 1], "Claude Code 72% left 5 hours · resets in 2h 12m Updated 2 minutes ago"]);
   for (let i = 0; i < 3; i++) { await page.clock.fastForward(61_000); await wait(50); }
   check("5 minutes on, the other agent is read again", await reads(), [2, 2]);
   return out.join("\n");

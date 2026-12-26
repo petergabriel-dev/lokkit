@@ -2,10 +2,10 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Cli, UsageLimit, UsageResult } from "../main/policy.ts";
-import type { AgentUsage } from "./UsagePanel.tsx";
+import type { AgentUsage, Using } from "./UsagePanel.tsx";
 import { render } from "./render.ts";
 
-const { glanceLimit, leftWords, resetWords, usageDue, UsagePanel, usageReads, UsageRows } = await import("./UsagePanel.tsx");
+const { glanceLimits, leftWords, limitApplies, resetWords, usageDue, UsagePanel, usageReads, UsageRows } = await import("./UsagePanel.tsx");
 
 const NOW = new Date("2026-12-26T12:00:00.000Z");
 const later = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString();
@@ -13,7 +13,11 @@ const HOURS: UsageLimit = { window: "5h", label: "5 hours", left: 72, resetsAt: 
 const WEEK: UsageLimit = { window: "weekly", label: "Weekly", left: 94, resetsAt: later(23 * 60) };
 const OPUS: UsageLimit = { window: "weekly", label: "Weekly · Opus", scoped: true, left: 18 };
 
+const OPUS_5: Using["model"] = { id: "opus", label: "Opus 5.5" };
+
 const draw = (...agents: AgentUsage[]) => render(UsageRows, { agents, now: NOW, onRetry: () => {} });
+/** The same, with a model in use. */
+const drawWith = (using: Using, ...agents: AgentUsage[]) => render(UsageRows, { agents, now: NOW, using, onRetry: () => {} });
 /** What a screen reader says, in order: no hidden words, one space between elements. */
 const said = (html: string) => html.replace(/<(span|meter)[^>]*aria-hidden="true"[^>]*>[^<]*<\/\1>/g, "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").replace(/ ,/g, ",").trim();
 /** What the screen shows: no words that only a screen reader gets. */
@@ -23,8 +27,8 @@ const under = (html: string) => /<\/summary>(.*?)<\/details>/.exec(html)![1]!;
 
 test("usage: a collapsed row shows the agent, what is left, a bar and the reset time, and reads as one line", () => {
 	const html = draw({ cli: "claude", limits: [WEEK, HOURS, OPUS], at: NOW.toISOString() });
-	assert.equal(shown(summary(html)), "Claude Code|72% left|Resets in 2h 14m");
-	assert.equal(said(summary(html)), "Claude Code, 5 hours, 72% left, Resets in 2h 14m");
+	assert.equal(shown(summary(html)), "Claude Code|72% left|5 hours|·|resets in 2h 14m");
+	assert.equal(said(summary(html)), "Claude Code, 5 hours, 72% left, resets in 2h 14m");
 	assert.match(html, /^<section class="usage" aria-labelledby="usage-title"><h2 class="usage-title" id="usage-title">Usage<\/h2>/);
 	assert.match(summary(html), /<meter class="usage-bar" aria-hidden="true" min="0" max="100" low="20" optimum="100" value="72">/);
 	assert.doesNotMatch(html, /<details[^>]*open|aria-live|role="(status|alert)"|style=/, "collapsed at first, no live region");
@@ -42,7 +46,8 @@ test("usage: expanded, every limit is listed in the agent's order, and the summa
 	assert.equal(shown(row.slice(0, row.indexOf('<span class="usage-glance'))), "Claude Code");
 });
 
-test("usage: a row shows the whole 5-hour limit, else the whole weekly one, else the first, and names any but the first kind", () => {
+test("usage: a row shows the whole 5-hour limit, else the whole weekly one, else the first, and names it", () => {
+	const glanceLimit = (limits: UsageLimit[]) => glanceLimits(limits).limit;
 	const hoursOpus: UsageLimit = { ...HOURS, label: "5 hours · Opus", scoped: true, left: 3 };
 	const month: UsageLimit = { window: "other", label: "30 days", left: 50, resetsAt: later(60) };
 	assert.equal(glanceLimit([OPUS, WEEK, HOURS]), HOURS);
@@ -54,8 +59,47 @@ test("usage: a row shows the whole 5-hour limit, else the whole weekly one, else
 	assert.equal(said(row(WEEK, OPUS)), "Codex, Weekly, 94% left, resets in 23h");
 	assert.equal(shown(row(OPUS)), "Codex|Low · 18% left|Weekly · Opus", "no reset time: the name alone");
 	assert.equal(said(row(OPUS)), "Codex, Weekly · Opus, Low · 18% left");
-	assert.equal(shown(row({ ...HOURS, resetsAt: undefined })), "Codex|72% left", "no reset line");
+	assert.equal(shown(row({ ...HOURS, resetsAt: undefined })), "Codex|72% left|5 hours", "no reset time: the name alone");
 	assert.equal(shown(row(hoursOpus)), "Codex|Low · 3% left|5 hours · Opus|·|resets in 2h 14m");
+	assert.match(shown(row({ ...WEEK, resetsAt: "2026-12-29T08:00:00.000Z" })), /^Codex\|94% left\|Weekly\|·\|resets (Mon|Tue), /, "a short weekday, so the line fits");
+});
+
+test("usage: one model's limit counts only while that model is in use, whatever the agent and the names", () => {
+	const of = (name: string): UsageLimit => ({ window: "weekly", label: `Weekly · ${name}`, scoped: true, left: 5 });
+	const model = (label: string, id = "x") => ({ id, label });
+	assert.equal(limitApplies(WEEK), true, "one for every model always does");
+	assert.deepEqual([undefined, model("Opus 5.5"), model("Best", "claude-opus-5-5"), model("Sonnet"), model("Opusculum")].map((m) => limitApplies(of("Opus"), m)), [false, true, true, false, false]);
+	assert.deepEqual([model("GPT-6 Codex Mini"), model("GPT-6 Codex"), model("GPT-60 Codex Mini")].map((m) => limitApplies(of("gpt-6-codex-mini"), m)), [true, false, false], "a provider's own spelling");
+	assert.equal(limitApplies(of("***"), model("***")), false, "a name with no letters matches nothing");
+});
+
+test("usage: another limit under 20% adds a line and leaves the row alone; a used-up one takes the row", () => {
+	const low = { ...WEEK, left: 19 }, gone = { ...WEEK, left: 0 }, opusGone = { ...OPUS, left: 0, resetsAt: later(6000) };
+	const hoursGone = { ...HOURS, left: 0 };
+	assert.deepEqual(glanceLimits([HOURS, WEEK, OPUS]), { limit: HOURS }, "no model in use");
+	assert.deepEqual(glanceLimits([HOURS, WEEK, OPUS], OPUS_5), { limit: HOURS, near: OPUS });
+	assert.deepEqual(glanceLimits([HOURS, { ...WEEK, left: 20 }]), { limit: HOURS }, "20 isn't low");
+	assert.deepEqual(glanceLimits([HOURS, low, OPUS], OPUS_5), { limit: HOURS, near: OPUS }, "one line, the lowest");
+	assert.deepEqual(glanceLimits([HOURS, gone, OPUS], OPUS_5), { limit: gone }, "and no line beside it");
+	assert.deepEqual(glanceLimits([HOURS, WEEK, opusGone]), { limit: HOURS }, "another model's stops nothing");
+	assert.deepEqual(glanceLimits([HOURS, gone, opusGone], OPUS_5), { limit: opusGone }, "the last to reset");
+	assert.deepEqual(glanceLimits([hoursGone, gone]), { limit: gone });
+	assert.deepEqual(glanceLimits([hoursGone, low]), { limit: hoursGone, near: low });
+	// The 5-hour one is used up and resets last: it keeps the row, and the other used-up one is left out, never "0% left".
+	const hoursLast = { ...hoursGone, resetsAt: later(300) }, goneFirst = { ...gone, resetsAt: later(60) };
+	assert.deepEqual(glanceLimits([hoursLast, goneFirst]), { limit: hoursLast });
+	assert.deepEqual(glanceLimits([hoursLast, goneFirst, OPUS], OPUS_5), { limit: hoursLast, near: OPUS }, "one that is low but not used up still shows");
+
+	const using: Using = { cli: "claude", model: OPUS_5 };
+	const html = drawWith(using, { cli: "claude", limits: [HOURS, WEEK, OPUS] });
+	assert.equal(shown(summary(html)), "Claude Code|72% left|5 hours|·|resets in 2h 14m|Weekly · Opus|: 18% left");
+	assert.equal(said(summary(html)), "Claude Code, 5 hours, 72% left, resets in 2h 14m, Weekly · Opus : 18% left");
+	assert.equal(summary(html).split("<meter").length - 1, 1, "one bar");
+	assert.doesNotMatch(drawWith(using, { cli: "claude", limits: [hoursLast, goneFirst] }), /usage-near|0% left/);
+	assert.doesNotMatch(drawWith({ ...using, cli: "codex" }, { cli: "claude", limits: [HOURS, OPUS] }), /usage-near/, "only the agent in use has a model");
+	assert.equal(shown(summary(drawWith(using, { cli: "claude", limits: [HOURS, { ...gone, resetsAt: undefined }] }))), "Claude Code|Limit reached|Weekly");
+	const css = readFileSync(new URL("./app.css", import.meta.url), "utf8");
+	assert.match(css, /\.usage-near \{[^}]*color: var\(--attention\);/);
 });
 
 test("usage: under 20% left is low, in words and in amber; at 0 the limit is reached", () => {
@@ -94,7 +138,7 @@ test("usage: loading, no limits and both failures say so; only a failure with no
 	assert.doesNotMatch(plain.loading + plain.empty, /<button/);
 
 	const old = (minutes: number) => row({ limits: [HOURS], at: later(-minutes), failed: true });
-	assert.equal(shown(summary(old(12))), "Claude Code|72% left|Resets in 2h 14m", "the numbers stay");
+	assert.equal(shown(summary(old(12))), "Claude Code|72% left|5 hours|·|resets in 2h 14m", "the numbers stay");
 	assert.match(old(12), /<\/details><p class="usage-updated">Updated 12 minutes ago<\/p>/, "in sight whether the row is open or not");
 	assert.match(old(0), /Updated just now</);
 	assert.doesNotMatch(old(12), /<button/);
@@ -103,7 +147,7 @@ test("usage: loading, no limits and both failures say so; only a failure with no
 
 test("usage: each agent has its own row, in the order given; a panel can hold one", () => {
 	const html = draw({ cli: "claude", limits: [HOURS] }, { cli: "codex" });
-	assert.equal(shown(html).replace(/5 hours.*?14m\|/, ""), "Usage|Claude Code|72% left|Resets in 2h 14m|Codex|Checking…");
+	assert.equal(shown(html), "Usage|Claude Code|72% left|5 hours|·|resets in 2h 14m|5 hours|72% left|Resets in 2h 14m|Codex|Checking…");
 	assert.equal(draw({ cli: "codex" }).split('class="usage-agent"').length - 1, 1);
 });
 
@@ -125,7 +169,8 @@ test("usage: the panel is column glass, half the column at most; its rows' hover
 	assert.match(own, /\.usage-label \{[^}]*text-overflow: ellipsis;/);
 	assert.doesNotMatch(own, /#[0-9a-f]{3,8}\b|rgb|hsl|animation/i);
 	const [solid, still] = ["@media (prefers-reduced-transparency: reduce)", "@media (prefers-reduced-motion: reduce)"].map((at) => css.indexOf(at));
-	assert.match(css.slice(solid, still), /\.usage-summary:hover,\s*\.usage-summary:active,\s*\.usage-bar \{\s*background: var\(--surface-solid-raised\);/);
+	assert.match(css.slice(solid, still), /\.usage-summary:hover,\s*\.usage-summary:active \{\s*background: var\(--surface-solid-raised\);/);
+	assert.match(own, /\.usage-bar \{[^}]*background: var\(--glass-stroke\);/, "a track that shows on light glass too");
 	assert.match(css.slice(still), /\.usage-summary,[^}]*\{\s*transition: none;/);
 });
 

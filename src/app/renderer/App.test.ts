@@ -1263,7 +1263,7 @@ test("M10b T12: the library: Plans and notes; each plan reads <state> · <conver
 	const html = render(PlansPane, { state: state as never, onOpenPlan: noop, onOpenBuild: noop });
 	assert.match(html, /^<aside class="pane" aria-label="Plans and notes"><h2 class="pane-title">Plans and notes<\/h2><div class="pane-tabs" role="tablist"/);
 	assert.match(html, /<span class="pane-row-title">Plan &lt;p-draft&gt;<\/span><span class="pane-row-meta">Build requested · Codex · Header work<\/span>/);
-	assert.match(html, /<span class="pane-row-meta">Building · 1\/3 · Header work<\/span><\/button><button type="button" class="pane-link pane-build">Open its Build<\/button>/);
+	assert.match(html, /<span class="pane-row-meta">Building · 1\/3 · Header work<\/span><\/button><div class="task-bar" aria-hidden="true"><i data-done="true"><\/i><i><\/i><i><\/i><\/div><button type="button" class="pane-link pane-build">Open its Build<\/button>/);
 	assert.doesNotMatch(html, /p-gone|Approve|Clear|Restore|revision/);
 	assert.match(html, /aria-pressed="false">Show cleared \(1\)<\/button>/);
 	assert.match(render(PlansPane, { state: { ...EMPTY_PROJECT_STATE }, onOpenPlan: noop, onOpenBuild: noop }), /No plans yet\./);
@@ -1396,6 +1396,23 @@ test("M10c T8: a merge refused for uncommitted changes lists the open offers wit
 });
 
 // ── M11a T7: the Composer's attachments ──
+
+test("review commits fold: the first is open, or none when the merge is refused; each title is its button", async () => {
+	const { BuildReview } = await import("./BuildReview.tsx");
+	const { render } = await import("./render.ts");
+	const noop = () => {};
+	const commit = (sha: string, title: string) => ({ sha, title, kind: "task" as const, files: [{ status: "M", path: `${title}.ts` }], diff: "+a", truncated: false });
+	const open = (refused: string | undefined) => render(BuildReview, {
+		build: { id: "b1", status: "active", ready: true, base: "main" } as never, title: "Plan", loading: false,
+		review: { commits: [commit("aaaaaaa1", "One"), commit("bbbbbbb1", "Two")], base: "main", merge: refused ? { refused } : { kind: "ff", regenerate: false, duplicateAdrs: [] }, uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] } } as never,
+		offers: { offers: [], busy: {}, errors: {}, onCommit: noop, onDecline: noop, onCancelWait: noop },
+		onRefresh: noop, onMerge: noop, onRequestChanges: noop, onCancelMerge: noop,
+	} as never);
+	assert.deepEqual([...open(undefined).matchAll(/review-commit-toggle" aria-expanded="(true|false)"/g)].map((m) => m[1]), ["true", "false"]);
+	assert.match(open(undefined), /aria-label="Diff of One"/);
+	assert.doesNotMatch(open(undefined), /aria-label="Diff of Two"/);
+	assert.deepEqual([...open("The checkout has changes.").matchAll(/review-commit-toggle" aria-expanded="(true|false)"/g)].map((m) => m[1]), ["false", "false"]);
+});
 
 test("M11a T7: the bare composer's pills go with its draft: a refused start keeps them, success and the sign-in resend carry them", () => {
 	const startFn = app.slice(app.indexOf("async function startConversation(sent: Draft) {"), app.indexOf("function newConversation()"));
@@ -1666,7 +1683,8 @@ test("a \"Plan saved\" notice draws its plan's card live and from a saved log; a
 
 test("usage: the left column holds Conversations over the Usage panel, and hides both; a turn's end counts for its agent", () => {
 	const column = app.slice(app.indexOf("{threadsOpen && ("), app.indexOf('<div className="centre"'));
-	assert.match(column, /^\{threadsOpen && \(\s*<div className="left">\s*<ThreadList [\s\S]*?\/>\s*<UsagePanel connected=\{connected\} turns=\{turns\} \/>\s*<\/div>\s*\)\}/);
+	assert.match(column, /^\{threadsOpen && \(\s*<div className="left">\s*<ThreadList [\s\S]*?\/>\s*<UsagePanel connected=\{connected\} turns=\{turns\} using=\{using\} \/>\s*<\/div>\s*\)\}/);
+	assert.ok(app.includes("const { cli: usedCli, model: usedModel } = activeRow ?? choice;"), "the conversation in view, else the new one's choice");
 	const css = read("./app.css");
 	assert.match(css, /\n\.left \{\s*display: flex;\s*flex-direction: column;\s*gap: var\(--space-2\);\s*min-width: 0;\s*min-height: 0;/);
 	assert.match(css, /\n\.left > \.threads \{\s*flex: 1;/, "alone, it fills the column");

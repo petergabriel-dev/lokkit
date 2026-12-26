@@ -9,7 +9,7 @@ import type { AgentStatus, Attachment, ChatQuestion, ChatRow, Cli, CommandListRe
 import type { SkillHit } from "../main/skills.ts";
 import type { ModelLists, ProposalAction } from "../main/proposals.ts";
 import {
-	ACTION_LABELS, activeHit, atGroups, atMatches, baseName, droppedItems, inserted, isLinkDrop, MORE_MATCH, needsConfirming, NO_SLASH, NOTHING_MATCHES, OBJECT_WORDS, commandEnded, sharedNote, slashGroups, SNIPPET_TOO_LONG, snippetGone, SOURCE_WORDS, stepHit,
+	ACTION_LABELS, activeHit, atGroups, firstFew, groupHeading, shownHits, atMatches, baseName, droppedItems, inserted, isLinkDrop, MORE_MATCH, needsConfirming, NO_SLASH, NOTHING_MATCHES, OBJECT_WORDS, commandEnded, sharedNote, slashGroups, SNIPPET_TOO_LONG, snippetGone, SOURCE_WORDS, stepHit,
 	type ComposerAction, type DraftAttachment, type DroppedItem, type GroupState, type MentionGroup, type MentionHit, type ObjectItem, type SnippetItem,
 } from "./attach.ts";
 import {
@@ -615,23 +615,32 @@ const optionId = (list: string, index: number) => `${list}-${index}`;
  * Composer, its options in named groups. Focus stays in the field, which names the active option; each
  * option reads "<label>, <detail>".
  */
-export function MentionList({ id, trigger, groups, more, active, onActive, onPick, shared }: {
+export function MentionList({ id, trigger, groups, more, active, onActive, onPick, shared, few }: {
 	id: string; trigger: "@" | "/"; groups: readonly MentionGroup[]; more: boolean; active: string; onActive(id: string): void; onPick(hit: MentionHit): void;
 	/** M11c: the shared-name line, last; with it no option is active until the user moves. */
 	shared?: string;
+	/** The most options each group shows; left out, all of them. */
+	few?: number;
 }) {
+	const pane = useRef<HTMLDivElement>(null);
+	// The bare composer sits mid-window: the list never grows past the room above it.
+	useLayoutEffect(() => {
+		const element = pane.current;
+		const composer = element?.offsetParent;
+		if (element && composer) element.style.maxHeight = `min(var(--size-menu-max), ${Math.floor(composer.getBoundingClientRect().top) - 24}px)`;
+	});
 	let index = 0;
 	const empty = groups.every((group) => group.hits.length === 0 && !group.note);
 	return (
-		<div className="mention-list">
+		<div ref={pane} className="mention-list">
 			{!empty && (
 				<div id={id} className="mention-options" role="listbox" aria-label={trigger === "@" ? "Files and Lokkit items" : "Snippets, commands, skills and actions"}>
 					{groups.map((group, g) => (
 						<div key={group.label} className="mention-group" role="group" aria-labelledby={`${id}-g${g}`}>
-							<p id={`${id}-g${g}`} className="mention-heading" role="presentation">{group.label}</p>
+							<p id={`${id}-g${g}`} className="mention-heading" role="presentation">{groupHeading(group, few)}</p>
 							{/* M11c: a group's own state is text inside it, never an option; the other groups stay usable. */}
 							{group.status && group.note && <p className="mention-line">{group.note}</p>}
-							{group.hits.map((hit) => {
+							{shownHits(group, few).map((hit) => {
 								const at = index++;
 								return (
 									<div key={hit.id} id={optionId(id, at)} className="mention-option" role="option" aria-selected={hit.id === active} aria-label={hit.name}
@@ -647,7 +656,7 @@ export function MentionList({ id, trigger, groups, more, active, onActive, onPic
 				</div>
 			)}
 			{empty && <p className="mention-line">{trigger === "@" ? NOTHING_MATCHES : NO_SLASH}</p>}
-			{more && <p className="mention-line">{MORE_MATCH}</p>}
+			{more && few === undefined && <p className="mention-line">{MORE_MATCH}</p>}
 			{shared && <p className="mention-line">{shared}</p>}
 		</div>
 	);
@@ -1131,12 +1140,14 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 			...(commands ? { commands: { agent: commands.agent, state: commandList?.key === commandKey ? commandList.state : (idle ? "loading" : "idle-only") } } : {}),
 		});
 	const listOpen = list !== null;
-	const hits = list ? list.groups.flatMap((group) => group.hits) : [];
+	const few = open?.trigger === "/" && open.query === "" ? firstFew(window.innerHeight) : undefined;
+	const all = list ? list.groups.flatMap((group) => group.hits) : [];
+	const hits = list ? list.groups.flatMap((group) => shownHits(group, few)) : [];
 	// M11c: in a / list, a first option that shares its name is never active by itself (attach.ts activeHit).
 	const slashList = open?.trigger === "/";
-	const current = activeHit(hits, active, slashList);
+	const current = activeHit(hits, active, slashList, all);
 	const activeIndex = current ? hits.indexOf(current) : -1;
-	const shared = slashList && !current ? sharedNote(hits) : undefined;
+	const shared = slashList && !current ? sharedNote(hits, all) : undefined;
 	useEffect(() => {
 		if (activeIndex >= 0) document.getElementById(optionId(listId, activeIndex))?.scrollIntoView?.({ block: "nearest" });
 	}, [activeIndex, hits.length]);
@@ -1353,7 +1364,7 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	const shownPlaceholder = placeholder ?? `Message ${agent}…`;
 	return (
 		<div ref={root} className={attachments?.dragging ? "chat-composer chat-composer-dragging" : "chat-composer"}>
-			{list && open && <MentionList id={listId} trigger={open.trigger} groups={list.groups} more={list.more} active={current?.id ?? ""} onActive={setActive} onPick={pick} {...(shared ? { shared } : {})} />}
+			{list && open && <MentionList id={listId} trigger={open.trigger} groups={list.groups} more={list.more} active={current?.id ?? ""} onActive={setActive} onPick={pick} {...(shared ? { shared } : {})} {...(few !== undefined ? { few } : {})} />}
 			{(atOn || slashOn) && (
 				<p className="visually-hidden" role="status">
 					{list && open
@@ -1596,13 +1607,15 @@ export interface QuestionCardProps {
 	onAnswer(id: string, answers: Record<string, string>): void;
 	/** Why the answer was refused; shown under the card. */
 	error?: string;
+	/** A worker's row: its Reply, beside Submit and in place of Other. */
+	reply?: ReactNode;
 }
 
 /** L19: a question's last line when its card's options didn't answer it, in Lokkit's words. */
 const QUESTION_ENDS = { chat: "Answered in chat", withdrawn: "Not answered", unknown: "How this ended isn't on record." } as const;
 const NO_PICK: Pick = { chosen: [], other: null };
 
-export function QuestionCard({ id, questions, answers, withdrawn = false, ended, onAnswer, error }: QuestionCardProps) {
+export function QuestionCard({ id, questions, answers, withdrawn = false, ended, onAnswer, error, reply }: QuestionCardProps) {
 	const name = useId();
 	const [picks, setPicks] = useState<Pick[]>(() => questions.map(() => ({ chosen: [], other: null })));
 	const [sending, setSending] = useState(false);
@@ -1644,26 +1657,31 @@ export function QuestionCard({ id, questions, answers, withdrawn = false, ended,
 								</span>
 							</label>
 						))}
-						<label className="chat-question-option">
-							<input type={type} name={group} checked={pick.other !== null} onChange={(event) => chooseOther(i, event.target.checked)} />
-							<span className="chat-question-label">Other</span>
-							<input
-								type="text"
-								className="chat-question-other"
-								aria-label={`Other answer to: ${q.question}`}
-								value={pick.other ?? ""}
-								onChange={(event) => typeOther(i, event.target.value)}
-							/>
-						</label>
+						{reply === undefined && (
+							<label className="chat-question-option">
+								<input type={type} name={group} checked={pick.other !== null} onChange={(event) => chooseOther(i, event.target.checked)} />
+								<span className="chat-question-label">Other</span>
+								<input
+									type="text"
+									className="chat-question-other"
+									aria-label={`Other answer to: ${q.question}`}
+									value={pick.other ?? ""}
+									onChange={(event) => typeOther(i, event.target.value)}
+								/>
+							</label>
+						)}
 						{answered && <p className="chat-question-answer">Answered: {answers[q.question] ?? "no answer"}</p>}
 					</fieldset>
 				);
 			})}
 			{!answered && (withdrawn || ended) && <p className="chat-question-answer">{withdrawn ? "Not answered: stopped" : QUESTION_ENDS[ended!]}</p>}
 			{!closed && (
-				<button type="button" className="button button-small" disabled={!ready || sending} onClick={submit}>
-					{sending ? "Sending…" : "Submit"}
-				</button>
+				<div className="chat-question-actions">
+					<button type="button" className="button button-small" disabled={!ready || sending} onClick={submit}>
+						{sending ? "Sending…" : "Submit"}
+					</button>
+					{reply}
+				</div>
 			)}
 			{error && (
 				<p className="chat-question-error error" role="alert">

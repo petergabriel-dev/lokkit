@@ -123,25 +123,24 @@ WCAG 2.2 AA: 4.5:1 for text and the role colours; 3:1 for the focus ring and con
 - a column over the field;
 - a column plus `--glass-fill-strong` (the selected row, the composer, a field);
 - a button;
-- the modal over a primary button under `--scrim`;
-- the bubble (`--glass-fill-modal` over `--ambient-base`);
+- a modal or float pane (`--glass-fill-modal` over `--ambient-base`), and a modal's sheen on it (since 2026-12-27; until then the modal was measured over a primary button under `--scrim`, which it no longer shows);
 - `--surface-solid` and `--surface-solid-raised` (Reduce transparency).
 
-Each field is taken at `--ambient-base` and at each pool's centre, and a column's sheen counts as a ground too. It also checks legibility rule 4 (show-through under 1.3:1) and rule 5's floors. This table is copied from its output (M10d task 3, 2026-12-21); each cell is the worst ratio and the ground it falls on.
+Each field is taken at `--ambient-base` and at each pool's centre, and a column's sheen counts as a ground too. It also checks legibility rule 4 (since 2026-12-27, that `.dialog`'s last layer is the opaque field colour) and rule 5's floors. This table is copied from its output (2026-12-27); each cell is the worst ratio and the ground it falls on.
 
 | Pair | Light | Dark |
 |---|---|---|
-| `--ink` | 12.95 (the modal over a primary button) | 8.84 (a strong fill on a column on pool-cool) |
-| `--ink-muted` | 5.24 (the modal over a primary button) | 5.32 (a strong fill on a column on pool-cool) |
-| `--danger` | 4.66 (the modal over a primary button) | 5.12 (a strong fill on a column on pool-cool) |
-| `--ink` on `--code-ground` | 15.95 (the modal over a primary button) | 11.84 (a strong fill on a column on pool-cool) |
-| `--ink-muted` on `--code-ground` | 6.46 (the modal over a primary button) | 7.12 (a strong fill on a column on pool-cool) |
-| `--planner` on `--planner-tint` | 5.03 (the modal over a primary button) | 5.16 (a strong fill on a column on pool-cool) |
-| `--build` on `--build-tint` | 4.78 (the modal over a primary button) | 5.40 (a strong fill on a column on pool-cool) |
-| `--attention` on `--attention-tint` | 4.98 (the modal over a primary button) | 5.65 (a strong fill on a column on pool-cool) |
-| `--attention` | 5.92 (the modal over a primary button) | 6.77 (a strong fill on a column on pool-cool) |
-| `--focus` (3:1) | 4.57 (the modal over a primary button) | 6.00 (a strong fill on a column on pool-cool) |
-| `--control-stroke` (3:1) | 3.38 (the modal over a primary button) | 3.79 (a strong fill on a column on pool-cool) |
+| `--ink` | 14.45 (a column on pool-cool) | 8.84 (a strong fill on a column on pool-cool) |
+| `--ink-muted` | 5.85 (a column on pool-cool) | 5.32 (a strong fill on a column on pool-cool) |
+| `--danger` | 5.20 (a column on pool-cool) | 5.12 (a strong fill on a column on pool-cool) |
+| `--ink` on `--code-ground` | 16.62 (a column on pool-cool) | 11.84 (a strong fill on a column on pool-cool) |
+| `--ink-muted` on `--code-ground` | 6.73 (a column on pool-cool) | 7.12 (a strong fill on a column on pool-cool) |
+| `--planner` on `--planner-tint` | 5.58 (a column on pool-cool) | 5.16 (a strong fill on a column on pool-cool) |
+| `--build` on `--build-tint` | 5.30 (a column on pool-cool) | 5.40 (a strong fill on a column on pool-cool) |
+| `--attention` on `--attention-tint` | 5.52 (a column on pool-cool) | 5.65 (a strong fill on a column on pool-cool) |
+| `--attention` | 6.61 (a column on pool-cool) | 6.77 (a strong fill on a column on pool-cool) |
+| `--focus` (3:1) | 5.10 (a column on pool-cool) | 6.00 (a strong fill on a column on pool-cool) |
+| `--control-stroke` (3:1) | 3.77 (a column on pool-cool) | 3.79 (a strong fill on a column on pool-cool) |
 | `--on-action` on `--action` | 17.22 | 17.41 |
 
 First run has no card, so its text sits on the bare field (2026-12-23), as do the words beside Welcome and agents' card (2026-12-26). Each cell is the worst ratio and the field colour it falls on, copied from the same test's output:

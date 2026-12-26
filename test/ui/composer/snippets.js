@@ -12,7 +12,8 @@ async page => {
   const wait = (ms = 80) => page.waitForTimeout(ms);
   const clear = async () => { await page.keyboard.press("Meta+a"); await page.keyboard.press("Backspace"); await wait(30); };
   await page.locator('[role="textbox"]').click();
-  // The four groups, in order.
+  // The four groups, in order, at a height that shows three of each.
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.keyboard.type("/");
   await wait();
   check("/ groups", await headings(), "Snippets|Claude Code commands|Skills|Actions");

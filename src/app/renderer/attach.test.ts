@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { ACTION_LABELS, activeHit, atGroups, atMatches, MAX_GROUP, sharedNote, slashGroups, slashMatches, stepHit } from "./attach.ts";
+import { firstFew, groupHeading, shownHits, ACTION_LABELS, activeHit, atGroups, atMatches, MAX_GROUP, sharedNote, slashGroups, slashMatches, stepHit } from "./attach.ts";
 import { addAttachments, ATTACH_ONLY, attachedLine, baseName, collectFiles, draftOf, droppedItems, filesMatch, insertMention, kindHint, MAX_ATTACHMENTS, MAX_MENTION_QUERY, mentionAt, messageText, pillLabel, TOO_MANY, type AttachIo } from "./attach.ts";
 
 const io = (paths: Record<string, string>, saved: string[] = []): AttachIo & { saves: Uint8Array[] } => {
@@ -238,4 +238,21 @@ test("M11c T8, Section 1: filtering the / list over 200 cached snippets, the com
 	assert.ok(p95 < 50, `p95 ${p95} ms`);
 	// Each group is capped, so a long library never floods the list.
 	assert.ok(slashGroups("snippet", SKILLS, [], { snippets }).groups[0]!.hits.length <= MAX_GROUP);
+});
+
+test("only / typed: the first few of each group, a heading that counts, and a name shared with a hidden item still never picks itself", () => {
+	assert.deepEqual([firstFew(600), firstFew(800)], [2, 3]);
+	const hits = (n: number) => slashGroups("", Array.from({ length: n }, (_, i) => ({ ...SKILLS[0]!, name: `skill-${i}`, path: `/s/${i}` })), []).groups[0]!;
+	assert.equal(shownHits(hits(23), 3).length, 3);
+	assert.equal(groupHeading(hits(23), 3), "Skills · 3 of 23");
+	assert.equal(groupHeading(hits(3), 3), "Skills", "nothing held back");
+	assert.equal(groupHeading(hits(23)), "Skills", "once more is typed, the whole group");
+	assert.equal(groupHeading(hits(MAX_GROUP + 10), 3), `Skills · 3 of ${MAX_GROUP + 10}`, "all that match, not the 50 kept");
+	const all = slashGroups("", [0, 1, 2, 3].map((i) => ({ ...SKILLS[0]!, name: i === 3 ? "s0" : `s${i}`, path: `/s/${i}` })), []).groups[0]!.hits;
+	const first = all[0]!, twin = all.filter((hit) => hit.name === first.name);
+	const shown = all.filter((hit) => hit === first || !twin.includes(hit));
+	assert.ok(twin.length > 1);
+	assert.equal(activeHit(shown, "", true, all), undefined);
+	assert.match(sharedNote(shown, all) ?? "", /^2 items are named .*\. Keep typing to see them all\.$/);
+	assert.match(sharedNote(all) ?? "", /Choose one with ↑ or ↓\.$/);
 });

@@ -7,7 +7,7 @@
 // `checking`, `signedout` and `missing` name the agents that start so ("claude,codex"), or they're ready; window.lk.agents
 // is what the next check finds. A sign-in waits for signed() or its Cancel. `git` is what git:check answers: "tools",
 // "repository", "top", "commit", "identity", "failed", or ready. `empty` leaves the project without conversations.
-// `usage` is what each agent's limits are, Claude Code's then Codex's, of "ok", "low", "reached", "none", "failed" and "long"
+// `usage` is what each agent's limits are, Claude Code's then Codex's, of "ok", "near", "weekly", "low", "reached", "none", "failed" and "long"
 // ("ok,ok" without it); window.lk.usage is what the next read finds.
 import type { AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
@@ -59,6 +59,7 @@ function usageOf(kind: string | undefined): UsageResult {
 	const week = limit("weekly", "Weekly", 94, 70);
 	const limits: Record<string, UsageLimit[]> = {
 		ok: [limit("5h", "5 hours", 72, HOURS), week, limit("weekly", "Weekly · Opus", 40, 70, true)],
+		near: [limit("5h", "5 hours", 72, HOURS), week, limit("weekly", "Weekly · Opus", 18, 70, true)], weekly: [limit("5h", "5 hours", 72, HOURS), limit("weekly", "Weekly", 0, 70)],
 		low: [limit("5h", "5 hours", 18, HOURS), week], reached: [limit("5h", "5 hours", 0, HOURS), week], none: [],
 		long: [limit("weekly", `Weekly · ${"W".repeat(40)}`, 18, 70, true)],
 	};

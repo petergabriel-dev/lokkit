@@ -75,10 +75,10 @@ function grounds(tokens: Record<string, string>): Record<string, Rgba> {
 		out[`a column's sheen on ${at}`] = over(t("--glass-sheen"), column);
 		out[`a strong fill on a column on ${at}`] = over(t("--glass-fill-strong"), column);
 		out[`a button on a column on ${at}`] = over(t("--glass-fill"), column);
-		out[`the modal over a column on ${at}`] = over(t("--glass-fill-modal"), over(t("--scrim"), column));
 	}
-	out["the modal over a primary button"] = over(t("--glass-fill-modal"), over(t("--scrim"), t("--action")));
-	out["a float pane (the bubble)"] = over(t("--glass-fill-modal"), t("--ambient-base"));
+	const raised = over(t("--glass-fill-modal"), t("--ambient-base"));
+	out["a modal or float pane"] = raised;
+	out["a modal's sheen"] = over(t("--glass-sheen"), raised);
 	out["--surface-solid"] = t("--surface-solid");
 	out["--surface-solid-raised"] = t("--surface-solid-raised");
 	return out;
@@ -140,17 +140,11 @@ test("open screen: First run has no card, so its text and focus ring meet WCAG 2
 	}
 });
 
-test("M10d T3: legibility rule 4: a primary button behind the modal shows through under 1.3:1", (t) => {
-	for (const [theme, tokens] of [["light", light], ["dark", dark]] as const) {
-		const g = (name: string) => rgba(tokens, name);
-		for (const field of ["--ambient-base", "--ambient-pool-cool", "--ambient-pool-glow"]) {
-			const plain = over(g("--glass-fill-modal"), over(g("--scrim"), over(g("--glass-fill"), g(field))));
-			const button = over(g("--glass-fill-modal"), over(g("--scrim"), g("--action")));
-			const r = contrast(plain, button);
-			t.diagnostic(`${theme}, on ${field}: ${r.toFixed(2)}`);
-			assert.ok(r < 1.3, `${theme}: the primary button shows through the modal at ${r.toFixed(2)} on ${field}`);
-		}
-	}
+test("legibility rule 4: a modal pane carries the field, so nothing behind it shows through its text", () => {
+	const app = readFileSync(new URL("./app.css", import.meta.url), "utf8");
+	const rule = /\n\.dialog \{([^}]*)\}/.exec(app)?.[1] ?? "";
+	assert.match(rule, /background: [^;]*var\(--ambient-base\);/);
+	for (const tokens of [light, dark]) assert.equal(rgba(tokens, "--ambient-base")[3], 1, "the last layer is opaque");
 });
 
 test("M10d T3: legibility rule 5: under Reduce transparency every text token holds 4.5:1 on surface-solid and 6.4:1 on surface-solid-raised", (t) => {

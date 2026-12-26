@@ -77,6 +77,9 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 	const canMerge = active && review !== undefined && !refused && !loading && !busy;
 	// L42: Refresh isn't disabled while it can't run, which would drop the focus its press left there.
 	const off = loading || busy !== undefined;
+	// One commit open at a time, the first to begin with; none when the merge is refused, so the refusal is near.
+	const [picked, setPicked] = useState<string | null>();
+	const shown = picked === undefined ? (refused ? null : review?.commits[0]?.sha ?? null) : picked;
 	const canRequest = active && build.ready && !busy && note.trim().length > 0;
 
 	return (
@@ -120,18 +123,29 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 							</div>
 						)}
 						{review.commits.length === 0 && <p className="muted">No commits yet.</p>}
-						{review.commits.map((commit) => (
-							<section key={commit.sha} className="review-commit" aria-labelledby={`commit-${commit.sha}`}>
-								<h2 id={`commit-${commit.sha}`}>
-									{commit.title} <span className="muted review-sha">{commit.kind === "changes" ? "changes · " : ""}{commit.sha.slice(0, 7)}</span>
-								</h2>
-								{commit.files.length > 0
-									? <ul className="review-files">{commit.files.map((file) => <li key={file.path}>{file.status} {file.path}</li>)}</ul>
-									: <p className="muted">No files changed.</p>}
-								{commit.diff && <pre className="review-diff" tabIndex={0} aria-label={`Diff of ${commit.title}`}>{commit.diff}</pre>}
-								{commit.truncated && <p className="muted">{commit.diff ? "Diff truncated." : "Diff left out: truncated at the size limit."}</p>}
-							</section>
-						))}
+						{review.commits.map((commit) => {
+							const open = commit.sha === shown;
+							return (
+								<section key={commit.sha} className="review-commit" aria-labelledby={`commit-${commit.sha}`}>
+									<h2 id={`commit-${commit.sha}`}>
+										<button type="button" className="review-commit-toggle" aria-expanded={open} onClick={() => setPicked(open ? null : commit.sha)}>
+											<span className="review-commit-title">{commit.title}</span>
+											<span className="review-sha">{commit.kind === "changes" ? "changes · " : ""}{commit.sha.slice(0, 7)}</span>
+											<span className="review-commit-show" aria-hidden="true">{open ? "Hide" : "Show"}</span>
+										</button>
+									</h2>
+									{open && (
+										<>
+											{commit.files.length > 0
+												? <ul className="review-files">{commit.files.map((file) => <li key={file.path}>{file.status} {file.path}</li>)}</ul>
+												: <p className="muted">No files changed.</p>}
+											{commit.diff && <pre className="review-diff" tabIndex={0} aria-label={`Diff of ${commit.title}`}>{commit.diff}</pre>}
+											{commit.truncated && <p className="muted">{commit.diff ? "Diff truncated." : "Diff left out: truncated at the size limit."}</p>}
+										</>
+									)}
+								</section>
+							);
+						})}
 					</>
 				)}
 			</div>

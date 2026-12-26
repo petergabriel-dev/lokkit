@@ -8,6 +8,18 @@ async page => {
   const listOpen = () => page.evaluate(() => !!document.querySelector(".mention-list"));
   const clear = async () => { await page.keyboard.press("Meta+a"); await page.keyboard.press("Backspace"); };
   await page.locator('[role="textbox"]').click();
+  // Only "/": a short window shows two of each group and says how many there are; one more letter lists every match.
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.keyboard.type("/");
+  await page.waitForTimeout(80);
+  check("/ groups, short window", await headings(), "Snippets|Claude Code commands|Skills · 2 of 3|Actions · 2 of 3");
+  check("/ announced, short window", await page.evaluate(() => document.querySelector('[role="status"]').textContent), "8 matches");
+  await page.keyboard.type("r");
+  await page.waitForTimeout(80);
+  check("/r lists every match", /·/.test(await headings()), false);
+  await clear();
+  // A taller window shows three of each, which here is all of them.
+  await page.setViewportSize({ width: 1280, height: 800 });
   // "/" opens the list: M11c's Snippets and commands, then skills (every copy with its source) and actions.
   await page.keyboard.type("/");
   await page.waitForTimeout(80);

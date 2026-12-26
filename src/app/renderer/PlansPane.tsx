@@ -180,6 +180,12 @@ interface ListProps {
 	onOpenBuild(buildId: string): void;
 }
 
+/** A Build's tasks, one mark each, done ones filled. The words beside it say the same, so it is hidden from screen readers. */
+export function TaskBar({ done, total }: { done: number; total: number }) {
+	if (total < 1) return null;
+	return <div className="task-bar" aria-hidden="true">{Array.from({ length: total }, (_, i) => <i key={i} data-done={i < done || undefined} />)}</div>;
+}
+
 /** M10b: each plan's title, then "<state> · <conversation>", and "Open its Build" when it has one; cleared plans apart. */
 function PlanList({ plans, builds, conversationOf, onOpen, onOpenBuild }: ListProps) {
 	const [showCleared, setShowCleared] = useState(false);
@@ -199,6 +205,7 @@ function PlanList({ plans, builds, conversationOf, onOpen, onOpenBuild }: ListPr
 									<span className="pane-row-title">{p.title}</span>
 									<span className="pane-row-meta">{meta(p)}</span>
 								</button>
+								{build?.status === "active" && !build.ready && <TaskBar done={build.done} total={build.total} />}
 								{build && <button type="button" className="pane-link pane-build" onClick={() => onOpenBuild(build.id)}>Open its Build</button>}
 							</li>
 						);

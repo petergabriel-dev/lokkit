@@ -124,6 +124,6 @@ async page => {
     });
     for (const [name, bad] of got) { names.add(name); if (bad) cut.push(`${name} at ${height}`); }
   }
-  check("no focus ring cut off in Review", [cut, names.has("Refresh"), names.has("Diff of Task 0")], [[], true, true]);
+  check("no focus ring cut off in Review", [cut, names.has("Refresh"), names.has("Diff of Task 0")], [[], true, false]);
   return out.join("\n");
 }

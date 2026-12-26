@@ -22,7 +22,7 @@ import { SnippetsDialog, type SnippetsApi } from "./SnippetsDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
 import { checkoutWait, CLI_LABELS, CLIS, conversationName, planThreadName, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
-import { UsagePanel } from "./UsagePanel.tsx";
+import { UsagePanel, type Using } from "./UsagePanel.tsx";
 import {
 	gatherWork, needsCount, NO_WORK, othersNeedingYou, placeWork, pruneAnswered, returnAction, savedLabel, workAnnouncement, workByConversation, workItems,
 	isAnswered as isAnsweredIn, type Answered, type WorkerTab, type WorkItem, type WorkPlacement,
@@ -1407,6 +1407,9 @@ export function App() {
 	const rows = threadRows(sessions, state, started.current, needs);
 	const activeRow = rows.find((row) => row.id === activeKey);
 	const past = activeRow && !activeRow.live ? activeRow : undefined;
+	// What the Usage panel counts one model's limits for: the conversation in view, or the new one's choice.
+	const { cli: usedCli, model: usedModel } = activeRow ?? choice;
+	const using: Using = { cli: usedCli, ...(usedModel !== undefined ? { model: state.models?.[usedCli]?.find((m) => m.id === usedModel) ?? { id: usedModel, label: usedModel } } : {}) };
 	// A session's Build: a Build's own panel, in the WorkerModal.
 	const buildOf = (thread: string | null | undefined) => (thread ? state.builds.find((b) => b.thread === thread) : undefined);
 	// A Build panel's plan-change buttons; each resolves with the refusal its line shows.
@@ -1587,7 +1590,7 @@ export function App() {
 				<div className="left">
 					<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey} onNew={newConversation}
 						onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)} />
-					<UsagePanel connected={connected} turns={turns} />
+					<UsagePanel connected={connected} turns={turns} using={using} />
 				</div>
 			)}
 			{/* M11a: with the bare composer shown, the whole column takes a drop; a conversation's panel takes its own. */}

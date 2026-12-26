@@ -211,6 +211,12 @@ export const NO_SKILLS = "No skills or actions match.";
 export const MORE_MATCH = "More match. Keep typing.";
 /** The most options a group shows; past it, the more line. */
 export const MAX_GROUP = 50;
+/** With only / typed, the most each group shows: all four groups fit the pane, so Actions stays in view. */
+export const firstFew = (windowHeight: number): number => (windowHeight < 760 ? 2 : 3);
+/** A group's options as the list shows them, and its heading, which says when some are held back. */
+export const shownHits = (group: MentionGroup, few?: number): readonly MentionHit[] => (few === undefined ? group.hits : group.hits.slice(0, few));
+export const groupHeading = (group: MentionGroup, few?: number): string =>
+	(few !== undefined && group.hits.length > few ? `${group.label} · ${few} of ${group.total ?? group.hits.length}` : group.label);
 export const atMatches = (n: number) => (n === 1 ? "1 match" : `${n} matches`);
 export const slashMatches = (n: number) => `${n} skills and actions`;
 
@@ -255,6 +261,8 @@ export interface MentionGroup {
 	note?: string;
 	/** M11c: why a group has no options yet: still loading, failed, or (Commands) the agent is busy. */
 	status?: "loading" | "error" | "idle-only";
+	/** How many match in all, when MAX_GROUP cut the hits. */
+	total?: number;
 }
 export interface MentionGroups {
 	groups: MentionGroup[];
@@ -265,7 +273,8 @@ const has = (text: string, query: string) => text.toLocaleLowerCase().includes(q
 const OBJECT_GROUPS: readonly [ObjectKind, string][] = [["plan", "Plans"], ["thread", "Conversations"], ["build", "Builds"]];
 
 function capped(label: string, hits: MentionHit[]): [MentionGroup, boolean] {
-	return [{ label, hits: hits.slice(0, MAX_GROUP) }, hits.length > MAX_GROUP];
+	const cut = hits.length > MAX_GROUP;
+	return [{ label, hits: hits.slice(0, MAX_GROUP), ...(cut ? { total: hits.length } : {}) }, cut];
 }
 
 /**
@@ -312,7 +321,7 @@ export const SNIPPETS_FAILED = "Couldn't list snippets.";
 export const commandsLabel = (agent: string) => `${agent} commands`;
 export const commandsFailed = (agent: string) => `Couldn't list ${agent}'s commands.`;
 export const commandsIdleOnly = (agent: string) => `Commands run when ${agent} is idle.`;
-export const sharedLine = (n: number, name: string) => `${n} items are named ${name}. Choose one with ↑ or ↓.`;
+export const sharedLine = (n: number, name: string, hidden = false) => `${n} items are named ${name}. ${hidden ? "Keep typing to see them all." : "Choose one with ↑ or ↓."}`;
 export const snippetGone = (name: string) => `${name} was deleted or changed. Open the list again.`;
 export const SNIPPET_TOO_LONG = "That snippet would make this message longer than 64 KB.";
 export const inserted = (name: string) => `Inserted ${name}.`;
@@ -348,17 +357,17 @@ export function sharing(hits: readonly MentionHit[], hit: MentionHit): number {
  * shares its name with another (Chat.md "A shared name never picks itself"): then none, and Enter
  * neither picks nor sends. Recomputed on each answer, so a late one that makes the first shared clears it.
  */
-export function activeHit(hits: readonly MentionHit[], moved: string, slash: boolean): MentionHit | undefined {
+export function activeHit(hits: readonly MentionHit[], moved: string, slash: boolean, all = hits): MentionHit | undefined {
 	const chosen = moved ? hits.find((hit) => hit.id === moved) : undefined;
 	if (chosen) return chosen;
 	const first = hits[0];
-	return first && slash && sharing(hits, first) > 1 ? undefined : first;
+	return first && slash && sharing(all, first) > 1 ? undefined : first;
 }
 /** The shared-name line for the list's first option, when it shares its name. */
-export function sharedNote(hits: readonly MentionHit[]): string | undefined {
+export function sharedNote(hits: readonly MentionHit[], all = hits): string | undefined {
 	const first = hits[0];
-	const n = first ? sharing(hits, first) : 0;
-	return n > 1 ? sharedLine(n, hitName(first!)) : undefined;
+	const n = first ? sharing(all, first) : 0;
+	return n > 1 ? sharedLine(n, hitName(first!), sharing(hits, first!) < n) : undefined;
 }
 /** The next active option for ↑ or ↓: with none active, ↓ goes to the first and ↑ to the last. */
 export function stepHit(hits: readonly MentionHit[], index: number, way: "up" | "down"): MentionHit | undefined {

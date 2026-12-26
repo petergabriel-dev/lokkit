@@ -662,6 +662,21 @@ body {
 	display: block;
 }
 
+/* Another limit that is nearly used up: its name gives way, what is left never does. */
+.usage-near {
+	display: flex;
+	font: var(--type-caption);
+	color: var(--attention);
+}
+
+.usage-near .usage-label {
+	color: inherit;
+}
+
+.usage-near-left {
+	flex: none;
+}
+
 /* Beside its reset time while they fit; a longer one has the line to itself. */
 .usage-reset .usage-label {
 	display: inline-block;
@@ -692,7 +707,7 @@ body {
 	margin: var(--space-1) 0;
 	overflow: hidden;
 	appearance: none;
-	background: var(--glass-fill-strong);
+	background: var(--glass-stroke);
 	border: 0;
 	border-radius: var(--radius-pill);
 }
@@ -1505,6 +1520,8 @@ body {
 .worker-panel,
 .review-body {
 	scroll-padding: var(--space-4);
+	/* The note's second line, its padding and its ring sit below the caret's line. */
+	scroll-padding-bottom: calc(var(--space-8) + var(--space-1));
 }
 
 .worker-panel {
@@ -1744,6 +1761,10 @@ body {
 	color: var(--ink);
 	background: none;
 	border: 0;
+}
+
+.pane-list > li > .task-bar {
+	margin: 0 var(--space-4) var(--space-2);
 }
 
 .pane-list > li > .pane-link {
@@ -2151,7 +2172,7 @@ body {
 	padding: var(--space-6);
 	font: var(--type-body);
 	color: var(--ink);
-	background: linear-gradient(135deg, var(--glass-sheen), transparent 45%), var(--glass-fill-modal);
+	background: linear-gradient(135deg, var(--glass-sheen), transparent 45%), linear-gradient(var(--glass-fill-modal), var(--glass-fill-modal)), var(--ambient-base);
 	border: 1px solid var(--glass-stroke);
 	border-radius: var(--radius-xl);
 	box-shadow: var(--shadow-modal);
@@ -2528,6 +2549,33 @@ body {
 	padding: var(--space-3) var(--space-4);
 	border: 1px solid var(--glass-stroke);
 	border-radius: var(--radius-lg);
+}
+
+/* A commit's title is its button: folded, only this line shows. */
+.review-commit-toggle {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto auto;
+	gap: var(--space-3);
+	align-items: baseline;
+	width: 100%;
+	min-height: var(--size-control);
+	padding: 0;
+	font: inherit;
+	text-align: left;
+	color: inherit;
+	background: none;
+	border: 0;
+	border-radius: var(--radius-sm);
+}
+
+.review-commit-toggle:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.review-commit-show {
+	font: var(--type-caption);
+	color: var(--ink-muted);
 }
 
 .review-sha,
@@ -3413,6 +3461,30 @@ body {
 	margin-left: auto;
 }
 
+/* A Build's tasks, one mark each: --build when done, the hairline's colour until then. */
+.task-bar {
+	display: flex;
+	gap: var(--space-1);
+	margin-top: var(--space-2);
+}
+
+.task-bar i {
+	flex: 1;
+	height: var(--space-1);
+	background: var(--glass-stroke);
+	border-radius: var(--radius-pill);
+}
+
+.task-bar i[data-done] {
+	background: var(--build);
+}
+
+.chat-question-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
 /* "Build requested": a state word, in --attention. */
 .work-label {
 	flex: none;
@@ -3918,8 +3990,7 @@ body {
 	.thread-item:hover,
 	.thread-close:hover,
 	.usage-summary:hover,
-	.usage-summary:active,
-	.usage-bar {
+	.usage-summary:active {
 		background: var(--surface-solid-raised);
 	}
 }
