@@ -1,0 +1,960 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lokkit</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/lokkitglass/tokens.css">
+<link rel="stylesheet" href="ds/lokkitglass/components/bundle.css">
+<link rel="stylesheet" href="lokkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div ref="{{setRoot}}" data-theme="{{theme}}" data-transparency="{{transparency}}" class="lk-ambient" style="position: relative; width: {{rootW}}px; height: {{rootH}}px; box-sizing: border-box; padding: var(--space-2); display: flex; gap: var(--space-2); font-family: var(--font-sans); font-size: 13px; line-height: 20px; color: var(--ink); overflow: hidden">
+
+<sc-if value="{{isFirst}}" hint-placeholder-val="{{false}}">
+<section aria-labelledby="lx-first" style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-8)">
+<div class="lx-pic" data-lift="{{lifted}}" aria-hidden="true"><div class="lx-pic__back"></div><div class="lx-pic__tab"></div>
+<div class="lx-sheet lx-sheet--conv"><i style="width: 62%"></i><i></i><i style="width: 84%"></i><i style="width: 70%"></i><i style="width: 90%"></i></div>
+<div class="lx-sheet lx-sheet--build"><i style="width: 54%"></i><i></i><i style="width: 76%"></i><i style="width: 88%"></i><i style="width: 60%"></i></div>
+<div class="lx-sheet lx-sheet--plan"><i style="width: 70%"></i><b></b><b></b><b></b><b></b><b></b></div>
+<div class="lx-pic__front"></div></div>
+<div style="display: grid; gap: var(--space-2); text-align: center"><h1 class="lk-display" id="lx-first">Open a project</h1><p style="margin: 0; font-size: 15px; line-height: 20px; color: var(--ink-muted)">Choose a folder, or drop one here.</p></div>
+<div style="display: grid; gap: var(--space-4); justify-items: center">
+<button class="lk-btn lk-btn--primary" style="min-height: 36px; padding: 0 var(--space-4); gap: var(--space-2)" onMouseEnter="{{lift}}" onMouseLeave="{{drop}}" onFocus="{{lift}}" onBlur="{{drop}}" onClick="{{openProject}}">Open Project…<span aria-hidden="true" style="font-weight: 400">⌘O</span></button>
+<sc-if value="{{firstError}}" hint-placeholder-val="{{false}}"><div class="lk-alert" role="alert" style="width: 420px; box-sizing: border-box"><span class="lk-alert__title">Lokkit can't open “tides.zip”</span><span>It isn't a folder.</span></div></sc-if>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{isRecents}}" hint-placeholder-val="{{false}}">
+<section class="lk-glass" aria-labelledby="lx-recents" style="width: min(800px, 100%); box-sizing: border-box; margin: auto; padding: var(--space-6); display: grid; gap: var(--space-4)">
+<h1 class="lk-heading" id="lx-recents">Open a project</h1>
+<div style="display: grid; grid-template-columns: 280px minmax(0, 1fr); min-height: 274px">
+<div role="list" aria-label="Recent projects" style="display: flex; flex-direction: column; gap: 2px; margin-left: calc(-1 * var(--space-3)); padding-right: var(--space-4)">
+<sc-for list="{{projects}}" as="p" hint-placeholder-count="3"><button class="lk-conv" aria-current="{{p.sel}}" onClick="{{p.pick}}" onDoubleClick="{{p.open}}"><span class="lk-conv__name">{{p.name}}</span><span class="lk-conv__meta" style="color: {{p.metaColor}}">{{p.when}}</span></button></sc-for>
+</div>
+<div style="border-left: 1px solid var(--glass-stroke); padding-left: var(--space-6); display: flex; flex-direction: column; gap: var(--space-4); min-width: 0">
+<div style="display: grid; gap: var(--space-1)"><div class="lk-row" style="flex-wrap: nowrap"><h2 class="lk-title cx-cut">{{proj.name}}</h2><sc-if value="{{proj.badge}}" hint-placeholder-val="{{false}}"><span class="lk-badge lk-badge--build">{{proj.badge}}</span></sc-if></div><span class="cx-mono cx-cut lk-muted" style="font-size: 12px">{{proj.path}}</span></div>
+<sc-if value="{{proj.found}}" hint-placeholder-val="{{false}}">
+<div style="display: grid; gap: var(--space-1)"><h3 class="lk-caption lk-muted" style="margin: 0">Recent conversations</h3>
+<sc-for list="{{proj.convs}}" as="c" hint-placeholder-count="3"><button class="lx-line" onClick="{{proj.open}}"><span class="cx-cut">{{c.name}}</span><span class="lk-caption lk-muted">{{c.when}}</span></button></sc-for>
+<sc-if value="{{proj.none}}" hint-placeholder-val="{{false}}"><p class="lk-muted" style="margin: 0">No conversations yet.</p></sc-if></div>
+<div style="margin-top: auto"><button class="lk-btn lk-btn--primary" onClick="{{proj.open}}">{{proj.openLabel}}<span aria-hidden="true" style="font-weight: 400; margin-left: var(--space-1)">↩</span></button></div>
+</sc-if>
+<sc-if value="{{proj.missing}}" hint-placeholder-val="{{false}}">
+<div style="display: grid; gap: var(--space-1)"><span class="lk-strong" style="color: var(--attention)">Folder not found</span><p style="margin: 0; max-width: 48ch">It may have been moved, renamed or deleted. If you moved it, locate it to bring back its conversations, plans and notes.</p></div>
+<div style="margin-top: auto"><button class="lk-btn lk-btn--primary" onClick="{{proj.locate}}">Locate Folder…</button></div>
+</sc-if>
+</div>
+</div>
+<div style="border-top: 1px solid var(--glass-stroke); padding-top: var(--space-4)"><button class="lk-btn" onClick="{{openProject}}">Open Project…<span aria-hidden="true" class="lk-muted" style="font-weight: 400; margin-left: var(--space-1)">⌘O</span></button></div>
+</section>
+</sc-if>
+<sc-if value="{{isApp}}" hint-placeholder-val="{{false}}">
+<div class="us-column">
+<nav class="lk-glass" aria-label="Conversations" style="display: flex; flex-direction: column; min-height: 0; overflow: hidden; flex: 1; padding: var(--space-3) var(--space-2); gap: var(--space-2)">
+<div class="ch-bar"><h2 class="lk-title">Conversations</h2><button class="lk-btn lk-btn--quiet ch-ic ch-down ch-end" aria-label="New conversation" data-tip="New conversation"  onClick="{{newConv}}"><i class="ic" data-i="square-pen" aria-hidden="true"></i></button></div>
+<div style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none">
+<sc-for list="{{convs}}" as="c" hint-placeholder-count="3"><button class="{{c.cls}}" aria-current="{{c.sel}}" onClick="{{c.pick}}"><span class="lk-conv__name">{{c.name}}</span><span class="lk-conv__meta">{{c.meta}}</span><sc-if value="{{c.needs}}" hint-placeholder-val="{{false}}"><span class="lk-conv__count"><span class="lk-badge lk-badge--attention">{{c.needs}}</span></span></sc-if></button></sc-for>
+<sc-if value="{{noConvs}}" hint-placeholder-val="{{false}}"><p class="lk-muted" style="margin: 0; padding: 0 var(--space-3)">No conversations yet. Your first message starts one.</p></sc-if>
+</div>
+</nav>
+<sc-if value="{{hasUsage}}" hint-placeholder-val="{{false}}"><section class="lk-glass us-panel" aria-labelledby="us-title"><h2 class="lk-title" id="us-title">Usage</h2><ul class="us-list"><sc-for list="{{usage}}" as="u" hint-placeholder-count="2"><li><sc-if value="{{u.has}}" hint-placeholder-val="{{false}}"><button class="us-row" aria-expanded="{{u.open}}" onClick="{{u.toggle}}"><span class="us-item"><span class="us-line"><span class="lk-strong">{{u.name}}</span><sc-if value="{{u.closed}}" hint-placeholder-val="{{false}}"><span class="ch-sr">, {{u.g.label}}, </span><span class="us-left" data-low="{{u.g.low}}">{{u.g.left}}</span></sc-if></span><sc-if value="{{u.closed}}" hint-placeholder-val="{{false}}"><span class="us-bar" data-low="{{u.g.low}}" aria-hidden="true"><i style="width: {{u.g.width}}"></i></span><sc-if value="{{u.g.line}}" hint-placeholder-val="{{false}}"><span class="us-cap">{{u.g.line}}</span><sc-if value="{{u.near}}" hint-placeholder-val="{{false}}"><span class="us-cap us-near">{{u.near}}</span></sc-if></sc-if></sc-if></span></button><sc-if value="{{u.isOpen}}" hint-placeholder-val="{{false}}"><ul class="us-limits"><sc-for list="{{u.limits}}" as="l" hint-placeholder-count="2"><li><span class="us-line"><span class="us-cap cx-cut" title="{{l.label}}">{{l.label}}</span><span class="us-left" data-low="{{l.low}}">{{l.left}}</span></span><span class="us-bar" data-low="{{l.low}}" aria-hidden="true"><i style="width: {{l.width}}"></i></span><sc-if value="{{l.resets}}" hint-placeholder-val="{{false}}"><span class="us-cap">Resets {{l.resets}}</span></sc-if></li></sc-for></ul></sc-if></sc-if><sc-if value="{{u.plain}}" hint-placeholder-val="{{false}}"><p class="us-line us-plain"><span class="lk-strong">{{u.name}}</span><span class="us-cap">{{u.plain}}</span></p></sc-if><sc-if value="{{u.updated}}" hint-placeholder-val="{{false}}"><p class="us-cap us-updated">Updated {{u.updated}}</p></sc-if><sc-if value="{{u.retry}}" hint-placeholder-val="{{false}}"><button class="lk-btn us-retry" aria-label="Try again: {{u.name}}" onClick="{{u.again}}">Try again</button></sc-if></li></sc-for></ul></section></sc-if>
+</div>
+
+<main class="lk-glass" style="display: flex; flex-direction: column; min-height: 0; overflow: hidden; flex: 1; min-width: 0; position: relative; justify-content: {{mainJustify}}">
+<sc-if value="{{starting}}" hint-placeholder-val="{{false}}">
+<div style="padding: 0 {{padX}} var(--space-1); width: 100%; max-width: 760px; margin: 0 auto; box-sizing: border-box"><h1 class="lk-display">What are we working on?</h1></div>
+</sc-if>
+<sc-if value="{{talking}}" hint-placeholder-val="{{false}}">
+<header style="padding: var(--space-3) {{padX}}; border-bottom: 1px solid var(--glass-stroke); display: flex; align-items: center; gap: var(--space-3)">
+<h1 class="lk-title cx-cut">{{convName}}</h1>
+<sc-if value="{{checkout}}" hint-placeholder-val="{{false}}"><span class="lk-badge lk-badge--quiet">{{checkout}}</span></sc-if>
+<sc-if value="{{working}}" hint-placeholder-val="{{false}}"><span class="lk-caption lk-muted">working…</span></sc-if>
+<button class="lk-btn lk-btn--quiet ch-ic ch-down ch-end" style="margin-left: auto" aria-label="{{paneLabel}}" data-tip="{{paneLabel}}" aria-pressed="{{paneAttr}}" onClick="{{togglePane}}"><i class="ic" data-i="panel-right" aria-hidden="true"></i></button>
+</header>
+<div ref="{{setScroller}}" onScroll="{{onScroll}}" style="scrollbar-width: thin; flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2) max({{padX}}, calc((100% - 720px) / 2)) var(--space-4); display: flex; flex-direction: column; gap: var(--space-3)">
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="3">
+<sc-if value="{{r.isUser}}" hint-placeholder-val="{{false}}">
+<div class="lk-turn lk-turn--user" style="display: grid; gap: var(--space-2)"><span>{{r.text}}</span>
+<sc-if value="{{r.hasPills}}" hint-placeholder-val="{{false}}"><ul class="cx-pills" aria-label="Attachments"><sc-for list="{{r.pills}}" as="p" hint-placeholder-count="3"><li><span class="cx-pill cx-pill--sent"><i class="ic" data-i="{{p.kind}}" role="img" aria-label="{{p.kind}}"></i><span>{{p.name}}</span></span></li></sc-for></ul></sc-if>
+</div>
+</sc-if>
+<sc-if value="{{r.isAgent}}" hint-placeholder-val="{{false}}"><div class="lk-turn">{{r.text}}</div></sc-if>
+<sc-if value="{{r.isNotice}}" hint-placeholder-val="{{false}}"><div class="lk-caption lk-muted">{{r.text}}</div></sc-if>
+<sc-if value="{{r.isHeading}}" hint-placeholder-val="{{false}}"><h2 class="lk-strong" style="margin: var(--space-2) 0 0; font-size: 13px; line-height: 20px">What now?</h2></sc-if>
+<sc-if value="{{r.isTool}}" hint-placeholder-val="{{false}}"><div class="cx-tool ch-tool"><i class="ic" data-i="{{r.icon}}" aria-hidden="true"></i><span class="ch-verb">{{r.verb}}</span><span class="cx-cut">{{r.arg}}</span><span class="ch-end-state"><sc-if value="{{r.okay}}" hint-placeholder-val="{{false}}"><i class="ic" data-i="check" aria-hidden="true"></i><span class="ch-sr">done</span></sc-if><sc-if value="{{r.notOkay}}" hint-placeholder-val="{{false}}">·&nbsp;{{r.how}}</sc-if></span></div></sc-if>
+<sc-if value="{{r.isCommand}}" hint-placeholder-val="{{false}}">
+<div style="display: grid; gap: var(--space-1); justify-items: start">
+<sc-if value="{{r.hasOut}}" hint-placeholder-val="{{false}}"><button class="cx-tool" aria-expanded="{{r.openAttr}}" onClick="{{r.toggle}}">{{r.name}} · {{r.state}} · {{r.toggleLabel}}</button></sc-if>
+<sc-if value="{{r.noOut}}" hint-placeholder-val="{{false}}"><div class="cx-tool">{{r.name}} · {{r.state}}<sc-if value="{{r.hasReason}}" hint-placeholder-val="{{false}}"><span style="color: var(--danger)"> {{r.reason}}</span></sc-if></div></sc-if>
+<sc-if value="{{r.showOut}}" hint-placeholder-val="{{false}}"><pre class="cx-out">{{r.out}}</pre></sc-if>
+</div>
+</sc-if>
+<sc-if value="{{r.isSuggest}}" hint-placeholder-val="{{false}}">
+<section class="lk-glass lk-glass--inset lx-card" aria-label="Suggestion">
+<div class="lk-row"><span class="lk-badge lk-badge--quiet">Suggestion</span></div>
+<p>{{r.reason}}</p>
+<sc-if value="{{r.live}}" hint-placeholder-val="{{false}}"><div class="lk-row"><span class="lk-caption lk-muted">Plan with</span><button class="lk-picker ch-pick " data-pick="suggest" aria-haspopup="dialog" aria-expanded="{{suggestOpen}}" aria-label="Agent, model and effort: {{suggestLabel}}"  onClick="{{suggestPick}}"><span class="cx-cut">{{suggestLabel}}</span><i class="ic" data-i="chevron-down" aria-hidden="true"></i></button></div>
+<div class="lk-row"><button class="lk-btn" onClick="{{r.plan}}">Plan</button><button class="lk-btn lk-btn--quiet" onClick="{{r.dismiss}}">Dismiss</button></div></sc-if>
+<sc-if value="{{r.record}}" hint-placeholder-val="{{false}}"><p class="lk-muted">{{r.record}}</p></sc-if>
+</section>
+</sc-if>
+<sc-if value="{{r.isSignin}}" hint-placeholder-val="{{false}}">
+<div class="lk-alert lk-alert--attention" role="alert" style="max-width: 88ch; box-sizing: border-box"><span class="lk-alert__title">Not signed in to {{r.agent}}.</span><span>Your message is kept. It goes out once you're signed in.</span><div class="lk-alert__actions"><button class="lk-btn" onClick="{{r.signIn}}">Sign in…</button><button class="lk-btn" onClick="{{r.other}}">Switch to {{r.otherAgent}}</button></div></div>
+</sc-if>
+<sc-if value="{{r.isOffer}}" hint-placeholder-val="{{false}}">
+<section class="lk-glass lk-glass--inset lx-card" aria-label="Commit offer">
+<div class="lk-row"><span class="lk-badge lk-badge--quiet">Commit</span><span class="lk-strong">{{r.count}}</span><span class="lk-caption lk-muted">{{r.stateText}}</span></div>
+<ul class="lx-files"><sc-for list="{{r.files}}" as="f" hint-placeholder-count="3"><li>{{f}}</li></sc-for></ul>
+<sc-if value="{{r.open}}" hint-placeholder-val="{{false}}"><label class="cx-label">Commit message, written by the conversation<textarea class="lk-field" rows="1" value="{{r.message}}" onChange="{{r.onMessage}}"></textarea></label></sc-if>
+<sc-if value="{{r.waits}}" hint-placeholder-val="{{false}}"><div class="lk-alert lk-alert--attention" role="status"><span class="lk-alert__title">Commit waits for the checkout</span><span>Launch 2.4 is editing the checkout. The commit goes in when its turn ends; nothing has changed yet.</span><div class="lk-alert__actions"><button class="lk-btn" onClick="{{r.cancel}}">Cancel</button></div></div></sc-if>
+<sc-if value="{{r.canCommit}}" hint-placeholder-val="{{false}}"><div class="lk-row"><button class="lk-btn lk-btn--primary" onClick="{{r.commit}}">Commit</button><button class="lk-btn lk-btn--quiet" onClick="{{r.notNow}}">Not now</button></div></sc-if>
+<sc-if value="{{r.declined}}" hint-placeholder-val="{{false}}"><div class="lk-row"><span style="flex: 1">{{r.message}}</span><button class="lk-btn" onClick="{{r.commit}}">Commit</button></div></sc-if>
+</section>
+</sc-if>
+<sc-if value="{{r.isWorker}}" hint-placeholder-val="{{false}}">
+<article class="{{r.cls}}" role="group" aria-label="{{r.aria}}">
+<div class="lk-worker__head"><sc-if value="{{r.isBuild}}" hint-placeholder-val="{{false}}"><span class="lk-badge lk-badge--build">Build</span></sc-if><sc-if value="{{r.isPlanner}}" hint-placeholder-val="{{false}}"><span class="lk-badge lk-badge--planner">Planner</span></sc-if><sc-if value="{{r.isRequest}}" hint-placeholder-val="{{false}}"><span class="lk-caption" style="color: {{r.requestColor}}">Build requested</span></sc-if><span class="lk-worker__title cx-cut">{{r.title}}</span><span class="lk-worker__state">{{r.words}}</span>
+<span class="lk-worker__actions" style="margin-left: auto; flex-wrap: nowrap"><sc-for list="{{r.actions}}" as="a" hint-placeholder-count="3"><sc-if value="{{a.icon}}" hint-placeholder-val="{{false}}"><button class="lk-btn lk-btn--quiet ch-ic" aria-label="{{a.label}}" data-tip="{{a.label}}" onClick="{{a.go}}"><i class="ic" data-i="{{a.icon}}" aria-hidden="true"></i></button></sc-if><sc-if value="{{a.word}}" hint-placeholder-val="{{false}}"><button class="{{a.cls}}" onClick="{{a.go}}">{{a.label}}</button></sc-if></sc-for></span></div>
+<sc-if value="{{r.steps}}" hint-placeholder-val="{{false}}"><div class="lx-steps" aria-hidden="true"><sc-for list="{{r.steps}}" as="s" hint-placeholder-count="3"><i data-on="{{s.on}}"></i></sc-for></div></sc-if>
+<sc-if value="{{r.line}}" hint-placeholder-val="{{false}}"><p class="lx-p lk-muted">{{r.line}}</p></sc-if>
+<sc-if value="{{r.asking}}" hint-placeholder-val="{{false}}">
+<fieldset class="cx-set" style="display: grid; gap: var(--space-1)"><legend style="font-weight: 400; margin-bottom: var(--space-2)"><span class="lk-badge lk-badge--quiet" style="margin-right: var(--space-2)">{{r.q.header}}</span>{{r.q.text}}</legend>
+<sc-for list="{{r.q.options}}" as="o" hint-placeholder-count="3"><label class="lx-opt"><input type="radio" name="{{r.q.name}}" checked="{{o.on}}" onChange="{{o.pick}}"><span>{{o.label}}</span><span class="lk-muted">{{o.note}}</span></label></sc-for>
+</fieldset>
+<div class="lk-row"><button class="lk-btn" disabled="{{r.q.off}}" onClick="{{r.q.submit}}">Submit</button><button class="lk-btn lk-btn--quiet" onClick="{{r.reply}}">Reply in your own words</button></div>
+</sc-if>
+<sc-if value="{{r.isRequest}}" hint-placeholder-val="{{false}}">
+<div class="lk-row"><span class="lk-caption lk-muted">Build with</span><button class="lk-picker ch-pick " data-pick="build" aria-haspopup="dialog" aria-expanded="{{buildOpen}}" aria-label="Agent, model and effort: {{buildLabel}}"  onClick="{{buildPick}}"><span class="cx-cut">{{buildLabel}}</span><i class="ic" data-i="chevron-down" aria-hidden="true"></i></button></div>
+<div class="lk-row"><button class="lk-btn lk-btn--primary" onClick="{{r.approve}}">Approve Build</button><span class="lk-muted">Suggested by the planner: Sonnet · medium</span></div>
+</sc-if>
+<sc-if value="{{r.replying}}" hint-placeholder-val="{{false}}">
+<div class="lk-glass lk-glass--inset lk-reply"><label class="lk-reply__label" for="lx-reply">{{r.replyLabel}}</label><textarea id="lx-reply" class="lk-field" rows="2" value="{{r.replyText}}" onChange="{{r.onReply}}"></textarea><div class="lk-row"><button class="lk-btn" disabled="{{r.replyOff}}" onClick="{{r.sendReply}}">{{r.sendLabel}}</button><button class="lk-btn lk-btn--quiet" onClick="{{r.cancelReply}}">Cancel</button></div></div>
+</sc-if>
+</article>
+</sc-if>
+</sc-for>
+</div>
+<sc-if value="{{marker}}" hint-placeholder-val="{{false}}"><button class="lk-glass lk-glass--float lx-marker" onClick="{{toMarker}}">needs you ↓</button></sc-if>
+</sc-if>
+<div style="padding: var(--space-3) {{padX}} var(--space-4); display: grid; gap: var(--space-2); width: 100%; max-width: {{wrapMax}}; margin: 0 auto; box-sizing: border-box">
+<sc-if value="{{ended}}" hint-placeholder-val="{{false}}"><div style="display: flex; align-items: center; justify-content: space-between; gap: var(--space-3)"><span class="lk-muted">This conversation has ended.</span><button class="lk-btn" onClick="{{resume}}">Resume</button></div></sc-if>
+<div style="position: relative">
+<sc-if value="{{menuOpen}}" hint-placeholder-val="{{false}}">
+<div class="cx-menu" style="max-height: {{menuMax}}" role="listbox" aria-label="{{menuLabel}}" ref="{{setMenu}}">
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+<div role="group" aria-label="{{g.label}}">
+<p class="cx-menu__head">{{g.label}}</p>
+<sc-if value="{{g.hasNote}}" hint-placeholder-val="{{false}}"><p class="cx-menu__line" style="font-weight: 400">{{g.note}}</p></sc-if>
+<sc-for list="{{g.hits}}" as="h" hint-placeholder-count="3"><button class="cx-option" role="option" tabindex="-1" aria-selected="{{h.sel}}" onMouseDown="{{h.pick}}" onMouseEnter="{{h.over}}"><span class="{{h.labelCls}}">{{h.label}}</span><span class="cx-option__detail">{{h.detail}}</span></button></sc-for>
+</div>
+</sc-for>
+<sc-if value="{{noMatch}}" hint-placeholder-val="{{false}}"><p class="cx-menu__line">{{noMatchText}}</p></sc-if>
+<sc-if value="{{shared}}" hint-placeholder-val="{{false}}"><p class="cx-menu__line" style="color: var(--ink); border-top: 1px solid var(--glass-stroke); margin-top: var(--space-1); padding-top: var(--space-2)">{{sharedText}}</p></sc-if>
+</div>
+</sc-if>
+<div class="lk-glass lk-glass--strong lk-composer" style="outline: {{composerOutline}}; outline-offset: 2px">
+<sc-if value="{{hasRow}}" hint-placeholder-val="{{false}}">
+<ul class="cx-pills" aria-label="Attachments">
+<sc-for list="{{att}}" as="a" hint-placeholder-count="3"><li class="cx-pill" title="{{a.path}}"><sc-if value="{{a.isImage}}" hint-placeholder-val="{{false}}"><svg class="cx-thumb" aria-hidden="true" viewBox="0 0 28 28"><rect width="28" height="28" fill="#e9edf2"></rect><rect x="6" y="5" width="16" height="18" rx="2" fill="#ffffff"></rect><rect x="8" y="8" width="7" height="2" fill="#0e1621"></rect><rect x="8" y="12" width="12" height="2" fill="#d3dbe5"></rect><rect x="8" y="16" width="10" height="1.5" fill="#b3261e"></rect></svg></sc-if><sc-if value="{{a.plain}}" hint-placeholder-val="{{false}}"><i class="ic" data-i="{{a.kind}}" role="img" aria-label="{{a.kind}}"></i></sc-if><span>{{a.name}}</span><sc-if value="{{a.canRemove}}" hint-placeholder-val="{{true}}"><button class="cx-remove" aria-label="{{a.removeLabel}}" data-tip="Remove" onClick="{{a.remove}}"><i class="ic" data-i="x" aria-hidden="true"></i></button></sc-if></li></sc-for>
+<sc-if value="{{dragging}}" hint-placeholder-val="{{false}}"><li class="lk-caption lk-muted" style="padding: var(--space-1) var(--space-2)">Drop to attach</li></sc-if>
+</ul>
+</sc-if>
+<div class="cx-field" role="textbox" aria-multiline="true" aria-label="{{fieldLabel}}" onClick="{{focusField}}">
+<sc-if value="{{isEmpty}}" hint-placeholder-val="{{true}}"><span class="cx-placeholder">{{placeholder}}</span></sc-if>
+<sc-for list="{{parts}}" as="t" hint-placeholder-count="1"><sc-if value="{{t.isText}}" hint-placeholder-val="{{true}}"><span>{{t.text}}</span></sc-if><sc-if value="{{t.isSkill}}" hint-placeholder-val="{{false}}"><span class="cx-inline"><span class="cx-kind">skill · </span>{{t.name}}<span class="cx-kind"> · </span><span style="color: {{t.srcColor}}">{{t.src}}</span></span></sc-if><sc-if value="{{t.isObj}}" hint-placeholder-val="{{false}}"><button class="cx-inline" onClick="{{t.open}}"><span class="cx-kind">{{t.kind}} · </span>{{t.name}}<span class="cx-kind"> · {{t.status}}</span></button></sc-if></sc-for><span class="cx-edit" ref="{{setEdit}}" onInput="{{onInput}}" onKeyDown="{{onKey}}"></span>
+</div>
+<div class="lk-composer__bar">
+<div class="lk-row" style="min-width: 0; flex-wrap: nowrap"><button class="lk-btn lk-btn--quiet ch-ic " aria-label="Attach files" data-tip="Attach files"  onClick="{{attach}}"><i class="ic" data-i="paperclip" aria-hidden="true"></i></button><button class="lk-picker ch-pick ch-bare" data-pick="chat" aria-haspopup="dialog" aria-expanded="{{chatOpen}}" aria-label="Agent, model and effort: {{chatLabel}}" disabled="{{pickOff}}" title="{{pickWhy}}" onClick="{{chatPick}}"><span class="cx-cut">{{chatLabel}}</span><i class="ic" data-i="chevron-down" aria-hidden="true"></i></button></div>
+<div class="lk-row"><sc-if value="{{working}}" hint-placeholder-val="{{false}}"><button class="lk-btn ch-ic ch-round ch-end" aria-label="Stop" data-tip="Stop" onClick="{{stop}}"><i class="ic" data-i="square" aria-hidden="true"></i></button></sc-if><button class="lk-btn lk-btn--primary ch-ic ch-round ch-end" aria-label="Send" data-tip="Send" disabled="{{sendOff}}" onClick="{{send}}"><i class="ic" data-i="arrow-up" aria-hidden="true"></i></button></div>
+</div>
+</div>
+</div>
+<sc-if value="{{hasError}}" hint-placeholder-val="{{false}}"><p class="cx-error" role="alert">{{error}}</p></sc-if>
+<sc-if value="{{starting}}" hint-placeholder-val="{{false}}"><p class="lk-muted" style="margin: 0; padding: 0 var(--space-3)">Starts on the project's default. Nothing is created until you send.</p></sc-if>
+</div>
+</main>
+
+<sc-if value="{{paneShown}}" hint-placeholder-val="{{false}}">
+<aside class="{{paneCls}}" aria-label="Plans and notes" style="display: flex; flex-direction: column; min-height: 0; overflow: hidden; width: 340px; box-sizing: border-box; flex-shrink: 0; padding: var(--space-3) var(--space-4) var(--space-4); gap: var(--space-3); {{paneFloat}}">
+<div style="display: flex; align-items: center; justify-content: space-between; min-height: 28px"><h2 class="lk-title">Plans and notes</h2><sc-if value="{{paneOver}}" hint-placeholder-val="{{false}}"><button class="lk-btn lk-btn--quiet ch-ic ch-down ch-end" aria-label="Hide plans and notes" data-tip="Hide plans and notes"  onClick="{{togglePane}}"><i class="ic" data-i="x" aria-hidden="true"></i></button></sc-if></div>
+<div class="ch-lib"><sc-for list="{{groups2}}" as="g" hint-placeholder-count="3"><section class="ch-group"><sc-if value="{{g.fixed}}" hint-placeholder-val="{{false}}"><h3 class="ch-group__head">{{g.name}}<span class="ch-count">{{g.count}}</span></h3></sc-if><sc-if value="{{g.folds}}" hint-placeholder-val="{{false}}"><h3 class="ch-group__head"><button class="ch-fold" aria-expanded="{{g.shown}}" onClick="{{g.toggle}}"><i class="ic" data-i="chevron-right" aria-hidden="true"></i>{{g.name}}<span class="ch-count">{{g.count}}</span></button></h3></sc-if><sc-if value="{{g.showPlans}}" hint-placeholder-val="{{false}}"><ul class="lk-glass lk-glass--inset ch-plans"><sc-for list="{{g.plans}}" as="p" hint-placeholder-count="3"><li class="ch-plan"><div class="ch-plan__top"><button class="ch-plan__open" onClick="{{p.open}}"><span class="lk-strong">{{p.name}}</span><span class="lk-caption lk-muted"><span class="{{p.stateCls}}">{{p.status}}</span> · {{p.conv}}</span></button><sc-if value="{{p.hasBuild}}" hint-placeholder-val="{{false}}"><button class="lk-btn lk-btn--quiet ch-ic ch-down ch-end" aria-label="Open its Build" data-tip="Open its Build"  onClick="{{p.openBuild}}"><i class="ic" data-i="hammer" aria-hidden="true"></i></button></sc-if></div><sc-if value="{{p.steps}}" hint-placeholder-val="{{false}}"><div class="lx-steps" aria-hidden="true"><sc-for list="{{p.steps}}" as="s" hint-placeholder-count="3"><i data-on="{{s.on}}"></i></sc-for></div></sc-if><sc-if value="{{p.notesLabel}}" hint-placeholder-val="{{false}}"><button class="ch-fold ch-fold--notes" aria-expanded="{{p.shown}}" aria-label="{{p.notesName}}" onClick="{{p.toggle}}"><i class="ic" data-i="chevron-right" aria-hidden="true"></i>{{p.notesLabel}}</button></sc-if><sc-if value="{{p.notesOpen}}" hint-placeholder-val="{{false}}"><ul class="ch-notes"><sc-for list="{{p.notes}}" as="n" hint-placeholder-count="3"><li class="ch-note"><span class="lk-caption lk-muted">{{n.meta}}</span><span>{{n.text}}</span></li></sc-for></ul></sc-if></li></sc-for></ul></sc-if><sc-if value="{{g.showNotes}}" hint-placeholder-val="{{false}}"><ul class="lk-glass lk-glass--inset ch-notes ch-notes--loose"><sc-for list="{{g.notes}}" as="n" hint-placeholder-count="3"><li class="ch-note"><span class="lk-caption lk-muted">{{n.meta}}</span><span>{{n.text}}</span></li></sc-for></ul></sc-if></section></sc-for><sc-if value="{{noPlans}}" hint-placeholder-val="{{false}}"><p class="lk-muted" style="margin: 0">No plans or notes yet.</p></sc-if></div>
+</aside>
+</sc-if>
+</sc-if>
+
+<sc-if value="{{modalOpen}}" hint-placeholder-val="{{false}}">
+<div class="lk-scrim" style="position: absolute; inset: 0; z-index: 8; padding: var(--space-6)">
+<section class="lk-glass lk-glass--modal lk-modal" role="dialog" aria-modal="true" aria-labelledby="lx-worker" style="height: {{modalH}}; position: relative; grid-template-rows: auto auto minmax(0, 1fr) auto">
+<header class="lk-modal__head">
+<div class="lk-modal__titlebox" style="min-width: 0"><div class="lk-row"><sc-if value="{{m.isBuild}}" hint-placeholder-val="{{false}}"><span class="lk-badge lk-badge--build">Build</span></sc-if><sc-if value="{{m.isPlanner}}" hint-placeholder-val="{{false}}"><span class="lk-badge lk-badge--planner">Planner</span></sc-if><span class="lk-caption">{{m.words}}</span><span class="lk-caption lk-muted">· from {{m.conv}}</span></div><h2 class="lk-heading cx-cut" id="lx-worker">{{m.title}}</h2></div>
+<div class="lk-modal__tools" style="flex-wrap: nowrap"><sc-for list="{{m.tools}}" as="t" hint-placeholder-count="3"><button class="{{t.cls}}" onClick="{{t.go}}">{{t.label}}</button></sc-for>
+<sc-if value="{{m.others}}" hint-placeholder-val="{{false}}"><button class="lx-others" aria-expanded="{{m.bubbleAttr}}" onClick="{{m.toggleBubble}}"><span class="lk-badge lk-badge--attention">{{m.others}}</span></button></sc-if>
+<button class="lk-btn lk-btn--quiet ch-ic ch-down ch-end" aria-label="Close" data-tip="Close"  onClick="{{closeModal}}"><i class="ic" data-i="x" aria-hidden="true"></i></button></div>
+</header>
+<sc-if value="{{m.bubble}}" hint-placeholder-val="{{false}}"><div class="lk-glass lk-glass--float lk-bubble" style="position: absolute; top: 60px; right: var(--space-6); z-index: 2; width: 320px; box-sizing: border-box"><sc-for list="{{m.waiting}}" as="w" hint-placeholder-count="3"><div class="lk-bubble__item"><span class="lk-strong">{{w.title}}</span><span class="lk-caption lk-muted">{{w.line}}</span></div></sc-for></div></sc-if>
+<div class="lk-tabs" role="tablist"><sc-for list="{{m.tabs}}" as="t" hint-placeholder-count="3"><button class="lk-tab" role="tab" aria-selected="{{t.sel}}" onClick="{{t.pick}}">{{t.label}}</button></sc-for></div>
+<div class="lk-modal__body" role="tabpanel" style="min-height: 0; overflow-y: auto; scrollbar-width: thin; display: flex; flex-direction: column; gap: var(--space-3)">
+<sc-if value="{{m.chat}}" hint-placeholder-val="{{false}}"><sc-for list="{{m.log}}" as="r" hint-placeholder-count="3"><sc-if value="{{r.isUser}}" hint-placeholder-val="{{false}}"><div class="lk-turn lk-turn--user">{{r.text}}</div></sc-if><sc-if value="{{r.isAgent}}" hint-placeholder-val="{{false}}"><div class="lk-turn">{{r.text}}</div></sc-if><sc-if value="{{r.isTool}}" hint-placeholder-val="{{false}}"><div class="cx-tool ch-tool"><i class="ic" data-i="{{r.icon}}" aria-hidden="true"></i><span class="ch-verb">{{r.verb}}</span><span class="cx-cut">{{r.arg}}</span><span class="ch-end-state"><sc-if value="{{r.okay}}" hint-placeholder-val="{{false}}"><i class="ic" data-i="check" aria-hidden="true"></i><span class="ch-sr">done</span></sc-if><sc-if value="{{r.notOkay}}" hint-placeholder-val="{{false}}">·&nbsp;{{r.how}}</sc-if></span></div></sc-if><sc-if value="{{r.isNotice}}" hint-placeholder-val="{{false}}"><div class="lk-caption lk-muted">{{r.text}}</div></sc-if><sc-if value="{{r.isWarn}}" hint-placeholder-val="{{false}}"><div class="lk-alert lk-alert--attention"><span class="lk-alert__title">Needs you</span><span>{{r.text}}</span></div></sc-if></sc-for></sc-if>
+<sc-if value="{{m.plan}}" hint-placeholder-val="{{false}}">
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-8); align-items: start">
+<div style="display: grid; gap: var(--space-3); max-width: 66ch"><sc-for list="{{m.body}}" as="b" hint-placeholder-count="3"><section style="display: grid; gap: var(--space-1)"><h3 class="lk-strong" style="margin: 0; font-size: 13px">{{b.h}}</h3><p class="lx-p">{{b.p}}</p></section></sc-for></div>
+<div style="display: grid; gap: var(--space-2)"><h3 class="lk-caption lk-muted" style="margin: 0">{{m.taskHead}}</h3><ol class="lx-tasks"><sc-for list="{{m.tasks}}" as="t" hint-placeholder-count="3"><li><span>{{t.title}}</span></li></sc-for></ol></div>
+</div>
+</sc-if>
+<sc-if value="{{m.tasksTab}}" hint-placeholder-val="{{false}}">
+<sc-if value="{{m.change}}" hint-placeholder-val="{{false}}">
+<div class="lk-alert lk-alert--attention"><span class="lk-alert__title">Plan change</span><span>The scheduler can't tell a storm warning from a normal alert, so the summary would hold back both. I need a task that tags warnings first.</span></div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4)"><sc-for list="{{m.revision}}" as="c" hint-placeholder-count="3"><section style="display: grid; gap: var(--space-2); align-content: start"><h3 class="lk-caption lk-muted" style="margin: 0">{{c.head}}</h3><sc-for list="{{c.items}}" as="i" hint-placeholder-count="3"><p class="lx-p">{{i}}</p></sc-for></section></sc-for></div>
+<div class="lk-row"><button class="lk-btn lk-btn--primary" onClick="{{m.approveRevision}}">Approve revision…</button><button class="lk-btn lk-btn--quiet" onClick="{{m.dismissRevision}}">Dismiss</button></div>
+</sc-if>
+<sc-if value="{{m.noChange}}" hint-placeholder-val="{{false}}"><ol class="lx-tasks"><sc-for list="{{m.tasks}}" as="t" hint-placeholder-count="3"><li><span>{{t.title}}</span><span class="{{t.cls}}">{{t.state}}</span></li></sc-for></ol></sc-if>
+</sc-if>
+<sc-if value="{{m.notesTab}}" hint-placeholder-val="{{false}}"><sc-for list="{{m.notes}}" as="n" hint-placeholder-count="3"><div class="lk-glass lk-glass--inset lx-plan"><span class="lk-caption lk-muted">{{n.type}}</span><span>{{n.text}}</span></div></sc-for></sc-if>
+<sc-if value="{{m.review}}" hint-placeholder-val="{{false}}">
+<div style="display: grid; gap: var(--space-1)"><p class="lx-p">Task by task, oldest first. Merging takes the reviewed commits into main.</p><p class="lx-p lk-caption lk-muted">{{m.summary}}</p></div>
+<sc-if value="{{m.noCommits}}" hint-placeholder-val="{{false}}"><p class="lx-p lk-muted">No commits yet.</p></sc-if>
+<sc-for list="{{m.commits}}" as="c" hint-placeholder-count="3"><section class="lk-glass lk-glass--inset lx-card" style="max-width: none"><button class="lx-commit" aria-expanded="{{c.attr}}" onClick="{{c.toggle}}"><span class="lk-strong cx-cut">{{c.title}}</span><span class="cx-mono lk-muted" style="font-size: 12px">{{c.sha}}</span><span class="lk-caption lk-muted">{{c.label}}</span></button><sc-if value="{{c.open}}" hint-placeholder-val="{{false}}"><ul class="lx-files"><sc-for list="{{c.files}}" as="f" hint-placeholder-count="3"><li>{{f}}</li></sc-for></ul><pre class="lx-diff" tabindex="0" aria-label="Diff"><sc-for list="{{c.diff}}" as="d" hint-placeholder-count="3"><span class="{{d.cls}}">{{d.t}}</span></sc-for></pre></sc-if></section></sc-for>
+<sc-if value="{{m.canReview}}" hint-placeholder-val="{{false}}"><div class="lx-actions">
+<sc-if value="{{m.refused}}" hint-placeholder-val="{{false}}">
+<div class="lk-alert" role="alert"><span class="lk-alert__title">Merge refused. Nothing was changed.</span><span>The checkout has changes that aren't committed. Commit them here or in each conversation, or with git, then merge again.</span>
+<sc-for list="{{m.offers}}" as="o" hint-placeholder-count="3"><div class="lx-offer"><div style="display: grid; min-width: 0"><span class="lk-strong">{{o.name}}</span><span class="cx-mono lk-muted cx-cut" style="font-size: 12px">{{o.files}}</span><span class="cx-cut">{{o.message}}</span></div><sc-if value="{{o.open}}" hint-placeholder-val="{{false}}"><button class="lk-btn" onClick="{{o.commit}}">Commit</button></sc-if><sc-if value="{{o.done}}" hint-placeholder-val="{{false}}"><span class="lk-caption lk-muted">{{o.done}}</span></sc-if></div></sc-for></div>
+</sc-if>
+<label class="cx-label">Request changes<textarea class="lk-field" rows="1" value="{{m.note}}" onChange="{{m.onNote}}"></textarea></label><div class="lk-row"><button class="lk-btn lk-btn--primary" disabled="{{m.mergeOff}}" onClick="{{m.merge}}">Merge</button><button class="lk-btn" disabled="{{m.changesOff}}" onClick="{{m.sendChanges}}">Request changes</button><button class="lk-btn lk-btn--quiet">Refresh</button></div>
+</div></sc-if>
+</sc-if>
+</div>
+<footer class="lx-foot" style="display: {{m.footDisplay}}">
+<sc-if value="{{m.canWrite}}" hint-placeholder-val="{{false}}"><div class="lk-glass lk-glass--strong lk-composer" style="grid-template-columns: minmax(0, 1fr) auto; align-items: end"><textarea class="lk-composer__field" style="min-height: 28px" rows="1" placeholder="{{m.placeholder}}" value="{{m.draft}}" onChange="{{m.onDraft}}"></textarea><button class="lk-btn lk-btn--primary ch-ic ch-round ch-end" aria-label="Send" data-tip="Send" disabled="{{m.sendOff}}" onClick="{{m.send}}"><i class="ic" data-i="arrow-up" aria-hidden="true"></i></button></div></sc-if>
+<sc-if value="{{m.over}}" hint-placeholder-val="{{false}}"><span class="lk-muted">{{m.over}}</span></sc-if>
+</footer>
+</section>
+</div>
+</sc-if>
+<sc-if value="{{dialogOpen}}" hint-placeholder-val="{{false}}">
+<div class="lk-scrim" style="position: absolute; inset: 0; z-index: 10; padding: var(--space-6)">
+
+<sc-if value="{{d.preview}}" hint-placeholder-val="{{false}}">
+<section class="lk-glass lk-glass--modal cx-dialog" role="dialog" aria-modal="true" aria-labelledby="cx-t1">
+<h2 id="cx-t1" class="lk-title">Plan: Quiet hours</h2>
+<p class="lk-caption lk-muted">As of 14:02, 25 Dec.</p>
+<div class="lk-glass lk-glass--inset" style="padding: var(--space-3) var(--space-4); white-space: pre-line; border-radius: var(--radius-md)">Plan "Quiet hours" by Planner, from the conversation Tide alerts.
+Status: asking you. 5 tasks, none started.
+1. Add quiet hours to alert settings
+2. Hold alerts that fall inside them
+3. Send one summary when they end
+4. Handle midnight, clock changes and travel
+5. Cover the schedule with tests</div>
+<p class="lk-muted">Lokkit sends this to the agent as data, as it was then. Pick it again to refresh.</p>
+<div class="cx-actions"><button class="lk-btn" onClick="{{close}}">Close</button></div>
+</section>
+</sc-if>
+
+<sc-if value="{{d.prompt}}" hint-placeholder-val="{{false}}">
+<section class="lk-glass lk-glass--modal cx-dialog" role="dialog" aria-modal="true" aria-labelledby="cx-t2">
+<h2 id="cx-t2" class="lk-title">Run /compact</h2>
+<p class="lk-muted">Summarize the conversation so far to free up context.</p>
+<label class="cx-label">Instructions<input class="lk-field" value="{{promptText}}" onChange="{{onPrompt}}"></label>
+<p class="lk-muted">Optional. What the summary should keep, in one line.</p>
+<div class="cx-actions"><button class="lk-btn" onClick="{{close}}">Cancel</button><button class="lk-btn lk-btn--primary" onClick="{{runCompact}}">Run</button></div>
+</section>
+</sc-if>
+
+<sc-if value="{{d.snips}}" hint-placeholder-val="{{false}}">
+<section class="lk-glass lk-glass--modal cx-dialog" role="dialog" aria-modal="true" aria-labelledby="cx-t3">
+<h2 id="cx-t3" class="lk-title">Snippets</h2>
+<div style="display: flex; align-items: center; justify-content: space-between; gap: var(--space-2)"><span class="cx-mono lk-muted" style="font-size: 12px; line-height: 16px; overflow-wrap: anywhere">Saved in ~/Library/Application Support/Lokkit/snippets</span><button class="lk-btn lk-btn--quiet" style="flex: none">Show in Finder</button></div>
+<sc-if value="{{hasSnips}}" hint-placeholder-val="{{true}}">
+<ul class="cx-list" aria-label="Snippets"><sc-for list="{{snips}}" as="s" hint-placeholder-count="4"><li><button class="cx-listrow" onClick="{{s.open}}">{{s.name}}</button></li></sc-for></ul>
+<div style="display: grid; gap: var(--space-1)"><h3 class="lk-caption lk-muted" style="margin: 0">Not loaded</h3><p class="lk-muted" style="font-size: 12px; line-height: 16px"><span class="cx-mono">release-checklist.md</span> It's empty.</p><p class="lk-muted" style="font-size: 12px; line-height: 16px"><span class="cx-mono">.old-review.md</span> Its name starts with a dot.</p></div>
+</sc-if>
+<sc-if value="{{noSnips}}" hint-placeholder-val="{{false}}"><p class="lk-muted">No snippets yet. Save one from a message with Save as Snippet…, or choose New Snippet…</p></sc-if>
+<div class="cx-actions"><button class="lk-btn" onClick="{{newSnip}}">New Snippet…</button><button class="lk-btn lk-btn--quiet" onClick="{{close}}">Close</button></div>
+</section>
+</sc-if>
+
+<sc-if value="{{d.edit}}" hint-placeholder-val="{{false}}">
+<section class="lk-glass lk-glass--modal cx-dialog" role="dialog" aria-modal="true" aria-labelledby="cx-t4">
+<div style="margin-left: calc(-1 * var(--space-3))"><button class="lk-btn lk-btn--quiet" onClick="{{snipBack}}">Back</button></div>
+<h2 id="cx-t4" class="lk-title">{{ed.title}}</h2>
+<sc-if value="{{ed.conflict}}" hint-placeholder-val="{{false}}"><div class="lk-alert lk-alert--attention" role="alert"><span>{{ed.saved}} changed outside Lokkit since you opened it.</span><div class="lk-alert__actions"><button class="lk-btn" onClick="{{ed.reload}}">Reload</button><button class="lk-btn" onClick="{{ed.copy}}">Save a Copy</button></div></div></sc-if>
+<label class="cx-label">Name<input class="lk-field" value="{{ed.name}}" onChange="{{ed.onName}}"></label>
+<sc-if value="{{ed.hasNameErr}}" hint-placeholder-val="{{false}}"><p class="cx-error lk-caption" role="alert">{{ed.nameErr}}</p></sc-if>
+<label class="cx-label">Text<textarea class="lk-field" rows="6" value="{{ed.text}}" onChange="{{ed.onText}}"></textarea></label>
+<p class="lk-muted">Insert it from / in any message. Names use letters, numbers, spaces, dots, dashes and underscores.</p>
+<sc-if value="{{ed.guard}}" hint-placeholder-val="{{false}}"><div class="cx-actions"><p style="flex: 1 1 100%" role="alert">Discard your changes to {{ed.guardName}}?</p><button class="lk-btn" onClick="{{ed.keep}}">Keep Editing</button><button class="lk-btn" onClick="{{ed.discard}}">Discard</button></div></sc-if>
+<sc-if value="{{ed.noGuard}}" hint-placeholder-val="{{true}}"><div class="cx-actions"><sc-if value="{{ed.isSaved}}" hint-placeholder-val="{{true}}"><button class="lk-btn lk-btn--danger" style="margin-right: auto" onClick="{{ed.del}}">Delete…</button></sc-if><button class="lk-btn" onClick="{{snipBack}}">Cancel</button><button class="lk-btn lk-btn--primary" disabled="{{ed.saveOff}}" onClick="{{ed.save}}">Save</button></div></sc-if>
+</section>
+</sc-if>
+
+<sc-if value="{{d.defaults}}" hint-placeholder-val="{{false}}">
+<section class="lk-glass lk-glass--modal cx-dialog" role="dialog" aria-modal="true" aria-labelledby="cx-t5">
+<h2 id="cx-t5" class="lk-title">Defaults</h2>
+<sc-for list="{{defRows}}" as="f" hint-placeholder-count="2">
+<fieldset class="cx-set"><legend>{{f.legend}}</legend><div class="cx-selects">
+<label class="cx-label">Agent<select class="lk-picker cx-select" value="{{f.agent}}" onChange="{{f.onAgent}}"><sc-for list="{{f.agents}}" as="o" hint-placeholder-count="2"><option value="{{o}}">{{o}}</option></sc-for></select></label>
+<label class="cx-label">Model<select class="lk-picker cx-select" value="{{f.model}}" disabled="{{f.modelOff}}" onChange="{{f.onModel}}"><sc-for list="{{f.models}}" as="o" hint-placeholder-count="2"><option value="{{o}}">{{o}}</option></sc-for></select></label>
+<label class="cx-label">Effort<select class="lk-picker cx-select" value="{{f.effort}}" disabled="{{f.effortOff}}" onChange="{{f.onEffort}}"><sc-for list="{{f.efforts}}" as="o" hint-placeholder-count="2"><option value="{{o}}">{{o}}</option></sc-for></select></label>
+</div></fieldset>
+</sc-for>
+<p class="lk-muted">A new conversation starts with these. A planner uses them unless you pick others on the card. Choosing on the card also updates Planner.</p>
+<fieldset class="cx-set" style="display: grid; gap: var(--space-2)"><legend>What now?</legend>
+<label class="cx-label">Away time (minutes)<input class="lk-field" style="width: 72px" inputmode="numeric" placeholder="5" value="{{away}}" onChange="{{onAway}}"></label>
+<sc-if value="{{awayBad}}" hint-placeholder-val="{{false}}"><p class="cx-error" role="alert">Enter a whole number of minutes from 1 to 240.</p></sc-if>
+<p class="lk-muted">After Lokkit has been in the background this long and something changed, a conversation gathers open work under What now? and suggests what's next. 1 to 240; 5 if empty.</p>
+</fieldset>
+<div class="cx-actions"><button class="lk-btn" onClick="{{close}}">Cancel</button><button class="lk-btn lk-btn--primary" disabled="{{defOff}}" onClick="{{saveDefaults}}">Save</button></div>
+</section>
+</sc-if>
+
+<sc-if value="{{d.mcp}}" hint-placeholder-val="{{false}}">
+<section class="lk-glass lk-glass--modal cx-dialog" role="dialog" aria-modal="true" aria-labelledby="cx-t6">
+<h2 id="cx-t6" class="lk-title">MCP servers for this project</h2>
+<div class="lk-alert lk-alert--attention" style="color: var(--attention)">Servers you tick run outside the agent's sandbox with your permissions, in conversations, planners and Builds, and can write wherever you can.</div>
+<sc-if value="{{hasServers}}" hint-placeholder-val="{{true}}">
+<fieldset class="cx-set" aria-label="MCP servers"><sc-for list="{{servers}}" as="v" hint-placeholder-count="4"><label class="cx-server"><input type="checkbox" checked="{{v.on}}" onChange="{{v.toggle}}"><span class="lk-strong cx-cut">{{v.name}}</span><span class="lk-muted cx-cut">{{v.clis}}</span><span class="lk-muted cx-mono cx-cut" style="font-size: 12px" title="{{v.cmd}}">{{v.cmd}}</span></label></sc-for></fieldset>
+</sc-if>
+<sc-if value="{{noServers}}" hint-placeholder-val="{{false}}"><p class="lk-muted">No MCP servers in your Claude Code or Codex user settings.</p></sc-if>
+<div class="cx-actions"><button class="lk-btn" onClick="{{close}}">Cancel</button><button class="lk-btn lk-btn--primary" disabled="{{mcpOff}}" onClick="{{close}}">Save</button></div>
+</section>
+</sc-if>
+
+<sc-if value="{{d.setup}}" hint-placeholder-val="{{false}}">
+<section class="lk-glass lk-glass--modal cx-dialog" role="dialog" aria-modal="true" aria-labelledby="cx-t7">
+<h2 id="cx-t7" class="lk-title">Build setup command</h2>
+<label class="cx-label">Command<input class="lk-field cx-mono" value="{{command}}" onChange="{{onCommand}}"></label>
+<p class="lk-muted">Runs in each new Build worktree, outside any sandbox. LOKKIT_PROJECT is your project's folder. Leave it empty to run no command.</p>
+<div class="cx-actions"><button class="lk-btn" onClick="{{close}}">Cancel</button><button class="lk-btn lk-btn--primary" disabled="{{setupOff}}" onClick="{{askSetup}}">Save</button></div>
+</section>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{pickOpen}}" hint-placeholder-val="{{false}}"><div class="ch-shade" onClick="{{pk.close}}"></div>
+<section class="lk-glass lk-glass--float ch-pop" role="dialog" aria-label="Agent, model and effort" data-pop="" style="{{pk.place}}" onKeyDown="{{pk.key}}">
+<div class="ch-cols">
+<div class="ch-col" role="radiogroup" aria-label="Agent"><p class="ch-head">Agent</p><sc-for list="{{pk.agents}}" as="o" hint-placeholder-count="3"><button class="ch-row" role="radio" aria-checked="{{o.on}}" onClick="{{o.go}}"><span class="ch-row__name"><span class="cx-cut">{{o.name}}</span><sc-if value="{{o.note}}" hint-placeholder-val="{{false}}"><span class="lk-caption {{o.noteCls}}">{{o.note}}</span></sc-if></span><sc-if value="{{o.tick}}" hint-placeholder-val="{{false}}"><i class="ic" data-i="check" aria-hidden="true"></i></sc-if></button></sc-for><sc-if value="{{pk.more}}" hint-placeholder-val="{{false}}"><button class="ch-row lk-muted" onClick="{{pk.showMore}}">{{pk.more}}</button></sc-if></div>
+<div class="ch-col" role="radiogroup" aria-label="Model"><p class="ch-head">Model</p><sc-for list="{{pk.models}}" as="o" hint-placeholder-count="3"><button class="ch-row" role="radio" aria-checked="{{o.on}}" onClick="{{o.go}}"><span class="ch-row__name"><span class="cx-cut">{{o.name}}</span><sc-if value="{{o.note}}" hint-placeholder-val="{{false}}"><span class="lk-caption {{o.noteCls}}">{{o.note}}</span></sc-if></span><sc-if value="{{o.tick}}" hint-placeholder-val="{{false}}"><i class="ic" data-i="check" aria-hidden="true"></i></sc-if></button></sc-for><sc-if value="{{pk.hint}}" hint-placeholder-val="{{false}}"><p class="ch-hint">{{pk.hint}}</p></sc-if></div>
+</div>
+<sc-if value="{{pk.hasEffort}}" hint-placeholder-val="{{false}}"><div class="ch-effort"><span class="ch-head">Effort</span><div class="ch-seg" role="radiogroup" aria-label="Effort"><sc-for list="{{pk.efforts}}" as="o" hint-placeholder-count="3"><button role="radio" aria-checked="{{o.on}}" onClick="{{o.go}}">{{o.name}}</button></sc-for></div></div></sc-if><sc-if value="{{pk.switching}}" hint-placeholder-val="{{false}}"><div class="ch-switch"><p>{{pk.switchLine}}</p><button class="lk-btn lk-btn--primary" onClick="{{pk.apply}}">{{pk.switchLabel}}</button></div></sc-if>
+</section>
+</sc-if>
+<sc-if value="{{sheetOpen}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; inset: 0; z-index: 20; display: flex; justify-content: center; align-items: flex-start; padding-top: var(--space-3)">
+<div role="alertdialog" aria-modal="true" aria-labelledby="cx-sheet" style="width: 320px; box-sizing: border-box; padding: var(--space-6) var(--space-4) var(--space-4); border-radius: var(--radius-lg); background: var(--surface-solid-raised); border: 1px solid var(--glass-stroke); box-shadow: var(--shadow-modal); display: grid; gap: var(--space-2); text-align: center">
+<h2 id="cx-sheet" style="margin: 0; font-size: 13px; line-height: 18px; font-weight: 700">{{sheet.title}}</h2>
+<p style="margin: 0; font-size: 12px; line-height: 16px; white-space: pre-line; overflow-wrap: anywhere">{{sheet.detail}}</p>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); margin-top: var(--space-2)"><button class="lk-btn" style="justify-content: center" onClick="{{sheet.yes}}">{{sheet.confirm}}</button><button class="lk-btn lk-btn--primary" style="justify-content: center" onClick="{{sheet.no}}">Cancel</button></div>
+</div>
+</div>
+</sc-if>
+
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme": {"editor": "enum", "options": ["dark", "light"], "default": "dark"}, "scene": {"editor": "enum", "options": ["live", "working", "plans", "plans-open", "picker", "picker-switch", "picker-out", "picker-many", "picker-build", "picker-start", "first", "first-lift", "first-error", "recents", "missing", "start", "signin", "discuss", "reply", "request", "approve", "building", "marker", "needs", "change", "offer", "offer-wait", "committed", "whatnow", "usage-open", "usage-sonnet", "usage-weekly", "picker-weekly", "usage-low", "usage-checking", "usage-failed", "usage-none", "planner-chat", "planner-plan", "planner-notes", "build-chat", "build-tasks", "build-change", "review", "merge", "refused", "others", "discard-build", "attach", "drag", "at", "slash", "shared", "groups", "pills", "preview", "prompt", "commands", "blocked", "ended", "snips", "snips-empty", "edit", "conflict", "discard", "delete", "defaults", "defaults-error", "mcp", "mcp-empty", "setup", "setup-confirm"], "default": "live"}, "size": {"editor": "enum", "options": ["full", "min"], "default": "full"}, "transparency": {"editor": "enum", "options": ["normal", "reduced"], "default": "normal"}, "$preview": {"width": 1440, "height": 900}}'>
+const CLAUDE = "Claude Code", CODEX = "Codex";
+const FILES = ["src/alerts/copy.ts", "src/alerts/schedule.ts", "src/alerts/settings.ts", "src/map/zoom.ts", "docs/alerts.md"];
+const FOLDERS = ["src/alerts/", "test/alerts/"];
+const SKILLS = [
+  ["break-ui", "Lokkit"], ["grill", "Lokkit"], ["prototype", "Lokkit"], ["animate", "Lokkit"], ["impeccable", "Lokkit"], ["release-notes", "personal"], ["review", "project"], ["web-debug", "Lokkit"], ["write-swift", "Lokkit"]
+];
+const WHERE = { personal: "personal · ~/.claude/skills", project: "project · .claude/skills", Lokkit: "Lokkit" };
+const ACTIONS = ["Attach Files…", "Defaults…", "MCP Servers…", "Build Setup Command…", "Save as Snippet…", "Show Plans and Notes"];
+const SNIPS = {
+  "handoff summary": "Summarize what changed, what's left and what you'd check first. Keep it under ten lines.",
+  "review": "Review this change for bugs first, then for clarity.\nList each finding with its file and line.\nSay so if there's nothing to fix.",
+  "small steps": "Work in small steps. After each one, run the tests and tell me what passed.",
+  "test first": "Write a failing test before the fix, and show me that it fails."
+};
+const MODELS = { [CLAUDE]: ["Default model", "Opus", "Sonnet"], [CODEX]: ["Default model", "GPT-5"], "Grok Build": ["Default model"] };
+const EFFORTS = ["Default effort", "low", "medium", "high"];
+const GROK = "Grok Build";
+const AGENTS = [{ name: CLAUDE }, { name: CODEX }, { name: GROK, note: "Not signed in" }];
+const MANY = AGENTS.concat([{ name: "OpenCode", note: "Not signed in" }, { name: "Antigravity CLI", note: "Not found" }, { name: "Another agent", note: "Not found" }]);
+// Usage: each connected agent's plan limits, as its own CLI reports them: [label, % left, resets, is it the 5-hour one].
+const LIMITS = { "Claude Code": [["5 hours", 72, "in 2h 14m", true], ["Weekly", 41, "Monday, 8 AM"], ["Weekly · Opus", 18, "Monday, 8 AM"]], Codex: [["5 hours", 88, "in 4h 2m", true], ["Weekly", 64, "Wednesday, 9 AM"]], "Grok Build": null };
+const leftWords = (n) => n <= 0 ? "Limit reached" : n < 20 ? "Low · " + n + "% left" : n + "% left";
+// The limits that apply, lowest first: every limit for all models, and one model's own only when that model is in use. With no model, only those for all models.
+const applies = (limits, model) => (limits || []).filter(([label]) => { const own = label.split(" · ")[1]; return !own || own === model; }).sort((a, b) => a[1] - b[1]);
+// What a closed row shows: the 5-hour limit, unless another limit that applies is used up and stops the work.
+const glance = (limits, model) => { const all = applies(limits, model); return all.find((l) => !l[3] && l[1] <= 0) || all.find((l) => l[3]) || all[0]; };
+// A limit other than the one shown that is nearly used up.
+const nearly = (limits, model) => { const shown = glance(limits, model); return shown && shown[1] <= 0 && !shown[3] ? null : applies(limits, model).find((l) => l !== shown && l[1] < 20); };
+const usageRow = (name, u, open, toggle, again, model) => {
+  const limits = (u.limits || []).map(([label, n, resets]) => ({ label, left: leftWords(n), low: n < 20 ? "true" : "false", width: n + "%", resets, line: label + (resets ? " · resets " + resets.replace(/([a-z]{3})[a-z]*day/i, "$1") : "") })), has = limits.length > 0;
+  return { name, has, limits, g: limits.find((l) => l.label === (glance(u.limits, model) || [])[0]) || limits[0] || {}, near: (nearly(u.limits, model) || []).slice(0, 2).join(": ").replace(/(\d+)$/, "$1% left"), isOpen: has && open, closed: has && !open, open: open ? "true" : "false", toggle, again, plain: has ? "" : u.checking ? "Checking…" : u.failed ? "Couldn't read limits" : "No limits reported", updated: has && u.failed ? "12 minutes ago" : "", retry: !has && !!u.failed };
+};
+const VERBS = { read: "file", edit: "pencil", bash: "square-terminal" };
+const toolRow = (text) => { const [head, how] = text.split(/ · (?=[^·]*$)/), at = head.indexOf(" "), verb = head.slice(0, at); return { icon: VERBS[verb] || "wrench", verb, arg: head.slice(at + 1), okay: how === "ok", notOkay: how !== "ok", how }; };
+const short = (v) => v.startsWith("Default") ? "Default" : v[0].toUpperCase() + v.slice(1);
+const pickText = ([a, m, e]) => m === "Default model" ? a + " · Default" : a + " · " + m + (e === "Default effort" ? "" : " · " + short(e));
+const SERVERS = [
+  ["context7", "Claude Code, Codex", "npx -y @upstash/context7-mcp"],
+  ["github", "Claude Code", "docker run -i --rm ghcr.io/github/github-mcp-server"],
+  ["playwright", "Claude Code, Codex", "npx @playwright/mcp@latest"],
+  ["postgres", "Codex", "npx -y @modelcontextprotocol/server-postgres"]
+];
+const CONTEXT_OUT = "Context window          200,000 tokens\nUsed                     61,400  (31%)\n  Messages               38,900\n  Tool output            14,200\n  Instructions            8,300\nFree                    138,600";
+
+const ASK = "People get tide alerts at 3 in the morning. Let them set quiet hours. The alert text also has a typo.";
+const TIDES = [
+  { k: "user", text: ASK, pills: [{ kind: "folder", name: "alerts" }] },
+  { k: "tool", text: "edit src/alerts/copy.ts · ok" },
+  { k: "agent", text: "The typo is fixed in src/alerts/copy.ts. Quiet hours touch the settings, the scheduler and the tests, so they need a plan of their own." }
+];
+const SUGGEST = { k: "suggest", reason: "Plan quiet hours for tide alerts: a setting, a hold in the scheduler, and what happens to the alerts it holds.", live: true, pick: [CLAUDE, "Opus", "high"] };
+const OTHER = {
+  launch: [{ k: "user", text: "Get the store listing and the changelog ready for 2.4." }, { k: "agent", text: "I'm editing CHANGELOG.md and store/listing.md in the project now. The screenshots are next." }, { k: "tool", text: "edit store/listing.md · running" }],
+  map: [{ k: "user", text: "Zooming the map skips whole levels on a trackpad." }, { k: "agent", text: "The wheel handler rounds every small movement up to a full level. The plan adds the movements up first." }, { k: "worker", id: "zoom" }],
+  pricing: [{ k: "user", text: "Shorten the pricing page. Nobody reads the comparison table." }, { k: "agent", text: "Done. The table is now three lines under each plan, and the page is about half as long." }]
+};
+const CONVS = [
+  { id: "tides", name: "Tide alerts" }, { id: "launch", name: "Launch 2.4", meta: "Editing the checkout" }, { id: "map", name: "Map zoom", meta: "Codex · GPT-5" }, { id: "pricing", name: "Pricing page", meta: "Ended", past: true }
+];
+const task = (title, sha, files, diff) => ({ title, sha, files, diff });
+const WORKERS = {
+  quiet: { conv: "tides", title: "Quiet hours", stage: "asking", done: 0,
+    question: { header: "Held alerts", text: "What should happen to an alert that falls inside quiet hours?", options: [["Send one summary after", "A single message when quiet hours end"], ["Deliver it silently", "No sound; it waits on the lock screen"], ["Drop it", "It only shows in the app"]] },
+    body: [
+      { h: "Goal", p: "A person sets quiet hours once. No tide alert makes a sound inside them, and nothing important is lost." },
+      { h: "How it works", p: "The scheduler checks quiet hours just before it sends. A held alert goes to a queue, and the queue becomes one summary when quiet hours end." },
+      { h: "Out of scope", p: "Separate quiet hours per station, and quiet hours that follow the phone's own Focus setting." },
+      { h: "How we'll know", p: "Tests cover a night that crosses midnight, a clock change, and a person who travels while alerts are held." }
+    ],
+    tasks: [
+      task("Add quiet hours to alert settings", "4c1e09a", ["M src/alerts/settings.ts", "M src/alerts/settings.test.ts"], " export interface AlertSettings {\n   stations: string[];\n+  quiet?: { from: string; to: string };\n }"),
+      task("Hold alerts that fall inside them", "b72f3d1", ["M src/alerts/schedule.ts", "A src/alerts/held.ts"], "-  await send(alert);\n+  if (inQuietHours(alert.at, settings.quiet)) return hold(alert);\n+  await send(alert);"),
+      task("Send one summary when they end", "e05a86c", ["A src/alerts/summary.ts", "M src/alerts/schedule.ts"], "+export function summary(held: Alert[]): Message {\n+  return { title: `${held.length} tides while you slept`, lines: held.map(line) };\n+}"),
+      task("Handle midnight, clock changes and travel", "19d7b4e", ["M src/alerts/held.ts"], "-  return at >= from && at < to;\n+  return from <= to ? at >= from && at < to : at >= from || at < to;"),
+      task("Cover the schedule with tests", "a3308fc", ["A test/alerts/quiet.test.ts"], "+test(\"holds an alert at 03:10 when quiet hours are 22:00 to 07:00\", () => {\n+  expect(inQuietHours(\"03:10\", night)).toBe(true);\n+});")
+    ],
+    log: [{ k: "notice", text: "Planning started from Tide alerts." }, { k: "agent", text: "I've read the scheduler and the settings. Alerts are sent the moment they're due, so there's nowhere to hold one yet." }, { k: "tool", text: "read src/alerts/schedule.ts · ok" }, { k: "agent", text: "One thing changes the plan: what should happen to an alert that falls inside quiet hours?" }],
+    notes: [{ type: "Decision", text: "Held alerts become one summary, not a burst of old ones.", when: "Today, 14:02" }, { type: "Constraint", text: "Quiet hours use the phone's time zone, not the station's.", when: "Today, 13:55" }] },
+  search: { conv: "tides", title: "Station search", stage: "building", done: 3,
+    body: [{ h: "Goal", p: "Find a station by name, by town or by what's nearest, without a connection." }, { h: "How it works", p: "The station list ships with the app. Search runs on it directly, so results appear while you type." }],
+    tasks: [
+      task("Ship the station list with the app", "70be2c4", ["A data/stations.json"], "+[{ \"id\": \"mnl-01\", \"name\": \"Manila Harbor\", \"town\": \"Manila\" }]"),
+      task("Match on name and town", "c94d1f8", ["A src/stations/search.ts"], "+export const find = (q: string) => stations.filter((s) => matches(s, q));"),
+      task("Rank the nearest first", "5fa0e33", ["M src/stations/search.ts"], "-  return hits;\n+  return hits.sort(byDistance(here));"),
+      task("Add the search screen"), task("Remember recent stations"), task("Cover search with tests")
+    ],
+    log: [{ k: "notice", text: "Build started with Claude Code · Sonnet." }, { k: "agent", text: "The station list and matching are in. Next is the search screen." }, { k: "tool", text: "bash npm test -- stations · ok" }, { k: "tool", text: "edit src/screens/Search.tsx · running" }], notes: [{ type: "Decision", text: "The station list ships with the app, so search works offline.", when: "Yesterday, 17:40" }] },
+  zoom: { conv: "map", title: "Smoother map zoom", stage: "ready", done: 3,
+    body: [{ h: "Goal", p: "The map zooms as far as your fingers move, on a trackpad and with a wheel." }],
+    tasks: [
+      task("Add up small wheel movements", "d18c7a2", ["M src/map/zoom.ts"], "-  level += Math.sign(delta);\n+  travelled += delta;\n+  level = start + travelled / STEP;"),
+      task("Keep the point under the pointer still", "6e42b90", ["M src/map/zoom.ts", "M src/map/view.ts"], "+  view.center = around(pointer, view.center, scale);"),
+      task("Test trackpad and wheel input", "f7710de", ["A test/map/zoom.test.ts"], "+test(\"a slow pinch never skips a level\", () => { /* … */ });")
+    ],
+    log: [{ k: "agent", text: "All three tasks are done and the tests pass." }], notes: [{ type: "Lesson", text: "The map tests need a fixed window size, or zoom levels round differently.", when: "22 Dec, 15:18" }] }
+};
+const LIBRARY = [
+  { id: "quiet" }, { id: "search" }, { id: "zoom" },
+  { key: "offline", name: "Offline tides", group: "draft", status: "Draft", conv: "tides", notes: [{ type: "Question", text: "How many days of tides should a phone keep?", when: "Yesterday, 11:20" }] },
+  { key: "share", name: "Share a tide", group: "done", status: "Merged 23 Dec", conv: "launch", notes: [{ type: "Decision", text: "A shared tide is a picture, so it opens without the app.", when: "22 Dec, 10:05" }] },
+  { key: "widget", name: "Widget for the lock screen", group: "cleared", status: "Cleared", conv: "launch", notes: [] }, { key: "colours", name: "Tide chart colours", group: "cleared", status: "Cleared", conv: "tides", notes: [] }
+];
+// Notes from a conversation itself: no planner saved them, so no plan holds them.
+const LOOSE = [{ type: "Preference", text: "Release notes: one line for each change, no version history.", when: "Yesterday, 09:12", conv: "launch" }, { type: "Requirement", text: "Everything must work without a connection.", when: "21 Dec, 16:30", conv: "tides" }];
+const GROUPS = [["needs", "Needs you"], ["progress", "In progress"], ["draft", "Drafts"], ["done", "Done", true], ["cleared", "Cleared", true]];
+const PROJECTS = [
+  { name: "tidepool", when: "2 hours ago", path: "~/Projects/tidepool", badge: "1 Build ready to review", convs: [["Tide alerts", "2 hours ago"], ["Launch 2.4", "Yesterday"], ["Map zoom", "Yesterday"]] },
+  { name: "field-recorder", when: "Yesterday", path: "~/Projects/field-recorder", badge: "", convs: [["Noise floor on long takes", "Yesterday"], ["Export to WAV", "19 Dec"]] },
+  { name: "recipes-site", when: "Folder not found", path: "~/Desktop/recipes-site", missing: true, convs: [] },
+  { name: "invoice-parser", when: "12 Dec", path: "~/Work/invoice-parser", badge: "", convs: [] }
+];
+const NEEDS = ["asking", "requested", "needs", "change", "ready"];
+const isBuild = (w) => ["building", "paused", "needs", "change", "ready", "merged", "discarded"].includes(w.stage);
+const WORDS = { planning: "Planning…", asking: "Asking you", requested: "Build requested", building: "Building", paused: "Paused", needs: "Needs you", change: "Plan change", ready: "Ready to review", merged: "Merged", discarded: "Discarded", ended: "Ended" };
+const words = (w) => w.answered ? "answered" : WORDS[w.stage] + (["building", "paused", "needs", "change"].includes(w.stage) ? " · " + w.done + "/" + w.tasks.length : "");
+const needsYou = (w) => NEEDS.includes(w.stage) && !w.answered;
+const steps = (w) => isBuild(w) && w.stage !== "discarded" ? w.tasks.map((t, i) => ({ on: i < w.done ? "true" : "false" })) : null;
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    const scene = props.scene || "live", full = (props.size || "full") === "full";
+    this.timers = [];
+    const workers = Object.fromEntries(Object.entries(WORKERS).map(([id, w]) => [id, { ...w, id }]));
+    const s = {
+      pk: null, folds: {}, use: {}, limits: { [CLAUDE]: { limits: LIMITS[CLAUDE] }, [CODEX]: { limits: LIMITS[CODEX] } }, view: "app", project: 0, lifted: false, conv: "tides", starting: false, fresh: false, workers, modal: null, bubble: false, openCommit: 0, note: "", draft: "",
+      agent: CLAUDE, model: "Opus", effort: "high", parts: [], tail: "", att: [], drag: false, sel: -1, moved: false, shut: false, ended: false, working: false, error: "",
+      dialog: "", sheet: "", rows: [], pane: false, marker: false, imageOpen: false, openCmd: true, promptText: "", groupsBroken: false,
+      buildPick: [CLAUDE, "Sonnet", "medium"], offers: [{ name: "Tide alerts", files: "src/alerts/copy.ts", message: "“Fix the typo in the tide alert”" }, { name: "Launch 2.4", files: "CHANGELOG.md, store/listing.md", message: "“Write the 2.4 changelog and store listing”" }],
+      snips: { ...SNIPS }, ed: null, def: { home: [CLAUDE, "Opus", "high"], planner: ["Not set", "Default model", "Default effort"] }, defDirty: false, away: "",
+      ticks: { context7: true, playwright: true }, mcpDirty: false, noServers: false, savedCommand: "npm ci", command: "npm ci"
+    };
+    const W = (id, p) => { s.workers[id] = { ...s.workers[id], ...p }; };
+    const row = (id) => ({ k: "worker", id });
+    const notice = { k: "notice", text: "Planning started with Claude Code · Opus." };
+    const offer = { k: "offer", state: "open", files: ["src/alerts/copy.ts"], message: "Fix the typo in the tide alert" };
+    const modal = (id, tab) => { s.modal = { id, tab }; };
+    s.rows = TIDES.concat([row("search"), notice, row("quiet")]);
+    if (scene.startsWith("first")) { s.view = "first"; s.lifted = scene === "first-lift"; s.firstError = scene === "first-error"; }
+    if (scene === "recents" || scene === "missing") { s.view = "recents"; s.project = scene === "missing" ? 2 : 0; }
+    if (scene === "start") Object.assign(s, this.emptyProject(s));
+    if (["signin", "discuss", "committed"].includes(scene) || scene.startsWith("offer")) W("quiet", { stage: "none" });
+    if (scene === "signin") s.rows = [TIDES[0], { k: "signin" }];
+    if (scene === "discuss") s.rows = TIDES.concat([SUGGEST]);
+    if (scene === "reply") W("quiet", { reply: "One summary, but storm warnings always come through at once." });
+    if (scene === "request" || scene === "approve") { W("quiet", { stage: "requested" }); if (scene === "approve") s.sheet = "approve"; }
+    if (scene === "building" || scene === "build-chat" || scene === "build-tasks") W("quiet", { stage: "building", done: 2 });
+    if (scene === "marker") { s.marker = true; s.rows = TIDES.concat([{ k: "user", text: "While that's planned, why did we send the alert text through two templates?" }, { k: "agent", text: "One is for the lock screen and one is for the app. The lock screen cuts anything past two lines, so its version leaves out the station's full name and the tide height in feet." }, { k: "tool", text: "read src/alerts/copy.ts · ok" }, { k: "agent", text: "They share the same words otherwise. A single template with a short form would do the same job, and a typo could then only happen once. It's a small change in one file, so I can make it here after the plan is settled." }, row("search"), notice, row("quiet")]); }
+    if (scene === "needs") W("quiet", { stage: "needs", done: 2, line: "The tests need a TIDES_API_KEY. I can't find one in this worktree." });
+    if (scene === "change" || scene === "build-change") W("quiet", { stage: "change", done: 2, line: "Storm warnings need their own tag before the summary can leave them out." });
+    if (scene.startsWith("offer") || scene === "committed") s.rows = TIDES.concat([{ ...offer, state: scene === "offer" ? "open" : scene === "committed" ? "committed" : "waits" }]);
+    if (scene === "whatnow") { W("quiet", { stage: "ready", done: 5 }); W("search", { stage: "needs", done: 4, line: "Two stations share the name San Juan. Should the town show next to every result?" }); s.rows = TIDES.concat([{ k: "heading" }, row("search"), row("quiet"), { k: "agent", text: "Station search is stuck on a small question, so answer that first. Quiet hours is done and waits for your review." }]); }
+    if (scene.startsWith("planner-")) modal("quiet", scene.slice(8));
+    if (scene === "build-chat") modal("quiet", "chat");
+    if (scene === "build-tasks" || scene === "build-change") modal("quiet", "tasks");
+    if (["review", "merge", "refused", "others", "discard-build"].includes(scene)) { W("quiet", { stage: "ready", done: 5 }); modal("quiet", "review"); }
+    if (scene === "merge") s.sheet = "merge";
+    if (scene === "discard-build") s.sheet = "discardBuild";
+    if (scene === "refused") { s.refused = true; s.openCommit = -1; }
+    if (scene === "others") { W("search", { stage: "needs", done: 4 }); s.bubble = true; }
+    const text = (t) => ({ k: "text", text: t });
+    const plan = { k: "obj", kind: "plan", name: "Quiet hours", status: "Asking you" };
+    const skill = { k: "skill", name: "review", src: "project" };
+    const open = (name) => { s.dialog = "edit"; s.ed = { saved: name, name, text: s.snips[name], base: s.snips[name] }; };
+    if (scene === "attach") { s.att = [{ kind: "folder", name: "alerts", path: "src/alerts" }, { kind: "file", name: "schedule.ts", path: "src/alerts/schedule.ts" }, { kind: "image", name: "alert-typo.png", path: "~/Desktop/alert-typo.png" }]; s.tail = "The error in this screenshot has a typo. Fix it, and check the rest of the folder for the same word."; }
+    if (scene === "drag") { s.drag = true; s.att = [{ kind: "file", name: "schedule.ts", path: "src/alerts/schedule.ts" }]; s.tail = "Compare these two"; }
+    if (scene === "at") s.tail = "Start from @alert";
+    if (scene === "slash") s.tail = "/";
+    if (scene === "shared") s.tail = "/review";
+    if (scene === "groups") { s.tail = "/"; s.groupsBroken = true; s.working = true; s.rows = s.rows.concat([{ k: "tool", text: "bash npm test -- alerts · running" }]); }
+    if (scene === "pills" || scene === "preview") { s.parts = [text("Use "), skill, text(" on what we have so far, then tell me if "), plan]; s.tail = " still makes sense."; }
+    if (scene === "preview") s.dialog = "preview";
+    if (scene === "prompt") { s.tail = "/compact"; s.shut = true; s.dialog = "prompt"; s.promptText = "Keep the decision about held alerts"; }
+    if (scene === "commands") s.rows = TIDES.concat([{ k: "cmd", name: "/context", state: "done", out: CONTEXT_OUT }, { k: "cmd", name: "/usage", state: "failed", reason: "The session ended before the command finished." }, { k: "cmd", name: "/compact", state: "running…" }]);
+    if (scene === "blocked") { s.agent = CODEX; s.model = "GPT-5"; s.parts = [text("Use "), { ...skill, off: true }]; s.tail = " on the alert changes."; }
+    if (scene === "ended") { s.ended = true; s.tail = "Also check alerts that were held while the phone was off."; }
+    if (scene === "snips") s.dialog = "snips";
+    if (scene === "snips-empty") { s.dialog = "snips"; s.snips = {}; }
+    if (scene === "edit") open("review");
+    if (scene === "conflict") { open("review"); s.ed.text += "\nEnd with what you didn't check."; s.ed.conflict = true; }
+    if (scene === "discard") { open("review"); s.ed.text += "\nEnd with what you didn't check."; s.ed.guard = true; }
+    if (scene === "delete") { open("review"); s.sheet = "delete"; }
+    if (scene === "defaults") s.dialog = "defaults";
+    if (scene === "defaults-error") { s.dialog = "defaults"; s.def.planner = [CODEX, "GPT-5", "medium"]; s.defDirty = true; s.away = "300"; }
+    if (scene === "mcp") s.dialog = "mcp";
+    if (scene === "mcp-empty") { s.dialog = "mcp"; s.noServers = true; }
+    if (scene === "setup") s.dialog = "setup";
+    if (scene === "setup-confirm") { s.dialog = "setup"; s.command = "npm ci && cp \"$LOKKIT_PROJECT/.env\" .env"; s.sheet = "setup"; }
+    if (scene.startsWith("picker")) {
+      const at = scene === "picker-build" ? "build" : "chat", now = at === "build" ? s.buildPick : [s.agent, s.model, s.effort];
+      if (at === "build") W("quiet", { stage: "requested" });
+      if (scene === "picker-start") Object.assign(s, this.emptyProject(s));
+      s.pk = { at, pick: scene === "picker-switch" ? [CODEX, "GPT-5", "medium"] : scene === "picker-out" ? [GROK, "Default model", "Default effort"] : now, many: scene === "picker-many" };
+    }
+    const U = (a, b) => { s.limits = { ...(a && { [CLAUDE]: a }), ...(b && { [CODEX]: b }) }; };
+    if (scene === "usage-open") s.use = { [CLAUDE]: true, [CODEX]: true };
+    if (scene === "usage-low") U({ limits: [["5 hours", 12, "in 48m", true], ["Weekly", 41, "Monday, 8 AM"], ["Weekly · Opus", 18, "Monday, 8 AM"]] }, { limits: [["5 hours", 0, "in 1h 20m", true], ["Weekly", 23, "Wednesday, 9 AM"]] });
+    if (scene === "usage-sonnet") s.model = "Sonnet";
+    if (scene === "usage-weekly" || scene === "picker-weekly") U({ limits: [["5 hours", 72, "in 2h 14m", true], ["Weekly", 0, "Monday, 8 AM"], ["Weekly · Opus", 18, "Monday, 8 AM"]] }, s.limits[CODEX]);
+    if (scene === "usage-checking") U({ checking: true }, { checking: true });
+    if (scene === "usage-failed") U({ limits: LIMITS[CLAUDE], failed: true }, { failed: true });
+    if (scene === "usage-none") U({ limits: [] }, { limits: LIMITS[CODEX].slice(1) });
+    if (scene === "signin") U(null, s.limits[CODEX]);
+    if (scene === "plans-open") s.folds = { quiet: true, loose: true };
+    if (scene.startsWith("plans")) s.pane = true;
+    if (scene === "working") { s.working = true; s.rows = TIDES.concat([{ k: "user", text: "Check the other templates for the same typo." }, { k: "tool", text: "read src/alerts/schedule.ts · ok" }, { k: "tool", text: "bash npm test -- alerts · running" }]); W("quiet", { stage: "none" }); }
+    this.state = s;
+  }
+  current(at) { const s = this.state; return at === "build" ? s.buildPick : at === "suggest" ? (s.rows.find((r) => r.k === "suggest" && r.live) || { pick: [CLAUDE, "Opus", "high"] }).pick : [s.agent, s.model, s.effort]; }
+  put(at, pick) {
+    const s = this.state, [agent, model, effort] = pick;
+    if (at === "build") this.setState({ buildPick: pick });
+    else if (at === "suggest") this.setState({ rows: s.rows.map((r) => r.k === "suggest" && r.live ? { ...r, pick } : r) });
+    else this.setState({ agent, model, effort, parts: s.parts.map((p) => p.k === "skill" && p.src === "project" ? { ...p, off: agent !== CLAUDE } : p) });
+  }
+  openPick(at) { this.setState({ pk: this.state.pk && this.state.pk.at === at ? null : { at, pick: this.current(at) } }, () => { this.placePick(); const el = this.root && this.root.querySelector('.ch-pop [aria-checked="true"]'); if (el) el.focus({ preventScroll: true }); }); }
+  placePick() {
+    const pk = this.state.pk, root = this.root, el = pk && root && root.querySelector('[data-pick="' + pk.at + '"]'); if (!el) return;
+    const r = root.getBoundingClientRect(), b = el.getBoundingClientRect(), k = root.offsetWidth / (r.width || 1), box = pk.at === "chat" && el.closest(".lk-composer"), top = ((box ? box.getBoundingClientRect() : b).top - r.top) * k, bottom = (b.bottom - r.top) * k, H = root.offsetHeight, up = top > H - bottom;
+    const place = "left: " + Math.round(Math.min((b.left - r.left) * k, root.offsetWidth - 428)) + "px; " + (up ? "bottom: " + Math.round(H - top + 6) : "top: " + Math.round(bottom + 6)) + "px; max-height: " + Math.round((up ? top : H - bottom) - 16) + "px";
+    if (place !== pk.place) this.setState({ pk: { ...pk, place } });
+  }
+  pickVals() {
+    const s = this.state, pk = s.pk, open = (at) => pk && pk.at === at ? "true" : "false";
+    const base = { setRoot: (el) => { this.root = el; }, pickOpen: !!pk, chatOpen: open("chat"), suggestOpen: open("suggest"), buildOpen: open("build"), chatPick: () => this.openPick("chat"), suggestPick: () => this.openPick("suggest"), buildPick: () => this.openPick("build"),
+      chatLabel: s.conv === "map" && !s.starting ? "Codex · GPT-5" : pickText(this.current("chat")), suggestLabel: pickText(this.current("suggest")), buildLabel: pickText(s.buildPick), pickOff: s.working || s.ended || (s.conv === "launch" && !s.starting), pickWhy: s.working || s.conv === "launch" ? "Wait for the turn to end." : "", pk: {} };
+    if (!pk) return base;
+    const [agent, model, effort] = pk.pick, now = this.current(pk.at), live = pk.at === "chat" && !s.starting, moving = live && agent !== now[0];
+    // In a started conversation another agent is only looked at until its Switch button is pressed. Everything else applies at once.
+    const set = (pick) => { this.setState({ pk: { ...this.state.pk, pick } }); if (!(live && pick[0] !== now[0])) this.put(pk.at, pick); };
+    const all = pk.many ? MANY : AGENTS, shown = pk.many && !pk.all ? all.slice(0, 3) : all;
+    // An agent shows the limit its Usage row shows. A model shows its own limit only when that is nearly or fully used.
+    const left = (name, mdl) => { const lim = (s.limits[name] || {}).limits; return mdl ? applies(lim, mdl).find((l) => l[0].includes(" · ") && l[1] < 20) : glance(lim); };
+    const opt = (name, on, go, note, lim) => ({ name, note: note || (!lim ? "" : lim[1] <= 0 ? "Limit reached" : lim[0].split(" · ")[0] + " · " + lim[1] + "% left"), noteCls: lim && lim[1] < 20 ? "ch-needs" : "lk-muted", on: on ? "true" : "false", tick: on, go });
+    const lim = (s.limits[agent] || {}).limits, tight = glance(lim, model), used = tight && tight[1] <= 0 ? tight : null, near = nearly(lim);
+    const out = (all.find((a) => a.name === agent) || {}).note, models = MODELS[agent] || ["Default model"], close = () => { this.setState({ pk: null }); setTimeout(() => { const el = this.root && this.root.querySelector('[data-pick="' + pk.at + '"]'); if (el) el.focus({ preventScroll: true }); }, 30); };
+    return { ...base, pk: {
+      place: pk.place || "visibility: hidden", close, key: (e) => {
+        if (e.key === "Escape") { e.preventDefault(); close(); return; }
+        const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key], group = e.target.closest('[role="radiogroup"]'); if (!step || !group) return;
+        e.preventDefault(); const list = [...group.querySelectorAll("button")], to = list[(list.indexOf(e.target) + step + list.length) % list.length]; to.focus(); if (to.getAttribute("role") === "radio") to.click();
+      },
+      agents: shown.map((a) => opt(a.name, a.name === agent, () => set(a.name === now[0] ? now : [a.name, "Default model", "Default effort"]), a.note, left(a.name))), more: shown.length < all.length ? "Show " + (all.length - shown.length) + " more" : "", showMore: () => this.setState({ pk: { ...pk, all: true } }, () => this.placePick()),
+      models: models.map((m) => opt(short(m), m === model, () => set([agent, m, m === "Default model" ? "Default effort" : effort]), "", left(agent, m))), hint: used ? used[0].replace("5 hours", "5-hour") + " limit reached. Resets " + used[2] + "." : near ? near[0] + ": " + near[1] + "% left. Resets " + near[2] + "." : out === "Not found" ? "Lokkit can't find it on this Mac." : out ? "Its models show once you sign in." : "",
+      hasEffort: model !== "Default model", efforts: EFFORTS.map((f) => opt(short(f), f === effort, () => set([agent, model, f]))),
+      switching: moving, switchLine: "This starts a fresh " + agent + " session, with a handoff from this conversation.", switchLabel: "Switch to " + agent, apply: () => { this.put("chat", pk.pick); close(); }
+    } };
+  }
+  emptyProject(s) { return { view: "app", starting: true, fresh: true, solo: true, rows: [], firstError: false, workers: Object.fromEntries(Object.entries(s.workers).map(([id, w]) => [id, { ...w, stage: "none" }])) }; }
+  later(ms, fn) { this.timers.push(setTimeout(fn, ms)); }
+  setW(id, patch) { this.setState({ workers: { ...this.state.workers, [id]: { ...this.state.workers[id], ...patch } } }); }
+  addRow(row) { this.setState({ rows: this.state.rows.concat([row]) }); this.bottom(); }
+  agentName() { const s = this.state; return s.agent + (s.model === "Default model" ? "" : " · " + s.model); }
+  picks(pick, set, labels) {
+    const [agent, model, effort] = pick;
+    return [
+      { label: labels[0], value: agent, options: [CLAUDE, CODEX], set: (e) => set([e.target.value, "Default model", "Default effort"]) },
+      { label: labels[1], value: model, options: MODELS[agent], set: (e) => set([agent, e.target.value, e.target.value === "Default model" ? "Default effort" : effort]) },
+      { label: labels[2], value: effort, options: model === "Default model" ? EFFORTS.slice(0, 1) : EFFORTS, set: (e) => set([agent, model, e.target.value]) }
+    ];
+  }
+  open(id, tab) { this.setState({ modal: { id, tab }, bubble: false, note: "", draft: "", openCommit: 0 }); }
+  plan(row, pick) {
+    this.setState({ rows: this.state.rows.map((r) => r === row ? { ...r, live: false, pick } : r).concat([{ k: "notice", text: "Planning started with " + pick[0] + (pick[1] === "Default model" ? "." : " · " + pick[1] + ".") }, { k: "worker", id: "quiet" }]) });
+    this.setW("quiet", { stage: "planning", done: 0 }); this.bottom();
+    this.later(1600, () => { this.setW("quiet", { stage: "asking" }); this.bottom(); });
+  }
+  answer(id) {
+    const w = this.state.workers[id];
+    this.setW(id, { answered: true, reply: undefined, line: "" });
+    this.later(1300, () => {
+      if (isBuild(w)) { this.setW(id, { answered: false, stage: "building" }); this.build(id); return; }
+      this.setW(id, { answered: false, stage: "planning" });
+      this.later(1500, () => { this.setW(id, { stage: "requested" }); this.bottom(); });
+    });
+  }
+  build(id) {
+    this.later(1000, () => {
+      const w = this.state.workers[id]; if (w.stage !== "building") return;
+      const done = w.done + 1;
+      this.setW(id, done >= w.tasks.length ? { done, stage: "ready" } : { done });
+      if (done < w.tasks.length) this.build(id); else this.bottom();
+    });
+  }
+  send() {
+    if (this.sendOff()) return;
+    const s = this.state;
+    const said = (s.parts.map((p) => p.k === "text" ? p.text : p.k === "skill" ? "/" + p.name : "@" + p.kind.toLowerCase() + " " + p.name).join("") + s.tail).trim();
+    const user = { k: "user", text: said, pills: s.att }, first = s.starting;
+    this.update({ rows: first ? [user] : s.rows.concat([user]), starting: false, fresh: false, conv: "tides", parts: [], tail: "", att: [], shut: false, working: true }, true);
+    this.bottom();
+    this.later(1300, () => {
+      const more = first ? [TIDES[2], SUGGEST] : /^plan\b/i.test(said) ? [{ ...SUGGEST, reason: "Plan this: " + said.replace(/^plan\s*/i, "") }] : [{ k: "agent", text: "Got it. I'll read those first, then say what I'd change." }];
+      this.setState({ working: false, rows: this.state.rows.concat(more) }); this.bottom();
+    });
+  }
+  mySheets() {
+    const s = this.state, no = () => this.setState({ sheet: "" }), w = s.modal ? s.workers[s.modal.id] : s.workers.quiet, pick = s.buildPick;
+    const n = (c, one) => c + " " + one + (c === 1 ? "" : "s");
+    return {
+      approve: { title: "Start a Build of “" + s.workers.quiet.title + "”?", detail: "5 tasks, built by " + pick[0] + ".\nModel: " + (pick[1] === "Default model" ? "Agent default." : pick[1] + ", effort " + pick[2] + ".") + "\nBase branch: main\nSetup command: npm ci\n\nThe agent works through the tasks without stopping, and Lokkit commits each one on a branch of its own. Nothing reaches main until you review the Build and merge it.", confirm: "Start Build", no,
+        yes: () => { this.setState({ sheet: "" }); this.setW("quiet", { stage: "building", done: 0, line: "" }); this.build("quiet"); } },
+      merge: { title: "Merge “" + w.title + "” into main?", detail: n(w.tasks.length, "commit") + ". Fast-forward.\n\nThe Build's session ends first. After the merge, Lokkit removes the Build's worktree and branch.", confirm: "Merge", no,
+        yes: () => { this.setState({ sheet: "" }); this.setW(w.id, { stage: "merged" }); if (w.conv === "tides") this.addRow({ k: "notice", text: "Merged “" + w.title + "” into main." }); } },
+      discardBuild: { title: "Discard the Build of “" + w.title + "”?", detail: "Lokkit deletes its " + n(w.done, "commit") + ", its worktree with anything uncommitted in it, and its branch. The plan becomes a draft again. This can't be undone.", confirm: "Discard Build", no,
+        yes: () => { this.setState({ sheet: "" }); this.setW(w.id, { stage: "discarded" }); } },
+      revision: { title: "Switch the Build to “Quiet hours, with storm warnings”?", detail: "It replaces “Quiet hours”. 2 finished tasks keep their commits.\n\nAdded (1):\n• Tag storm warnings\n\nThe Build's session restarts and carries on from the first unfinished task. The old plan stays saved, cleared.", confirm: "Approve Revision", no,
+        yes: () => { const q = s.workers.quiet; this.setState({ sheet: "" }); this.setW("quiet", { stage: "building", line: "", tasks: q.tasks.slice(0, 2).concat([task("Tag storm warnings", "c0b5a11", ["M src/alerts/types.ts"], "+  storm?: true;")], q.tasks.slice(2)) }); this.build("quiet"); } }
+    };
+  }
+  workerRow(w) {
+    const s = this.state, needs = needsYou(w), ICON = { Open: "maximize-2", Reply: "reply" }, btn = (label, go, main) => ({ label, go, icon: ICON[label] || "", word: !ICON[label], cls: main ? "lk-btn" : "lk-btn lk-btn--quiet" });
+    const build = isBuild(w), request = w.stage === "requested", asking = w.stage === "asking" && !w.answered, replying = w.reply !== undefined;
+    const reply = () => this.setW(w.id, { reply: "" }), actions = [];
+    if (request) actions.push(btn("Read the plan", () => this.open(w.id, "plan")), btn("Open", () => this.open(w.id, "chat")));
+    else if (w.stage === "change") actions.push(btn("Dismiss", () => this.setW(w.id, { stage: "building", line: "" })), btn("Show changes", () => this.open(w.id, "tasks")), btn("Approve revision…", () => this.setState({ sheet: "revision" }), true));
+    else if (w.stage === "ready") actions.push(btn("Reply", reply), btn("Open review", () => this.open(w.id, "review"), true));
+    else { actions.push(btn("Open", () => this.open(w.id, "chat"))); if (!asking && !["merged", "discarded"].includes(w.stage)) actions.push(btn("Reply", reply, true)); }
+    const q = w.question, kind = build ? "Build" : "Planner";
+    return {
+      isWorker: true, title: w.title, words: request ? w.tasks.length + " tasks" : words(w), isBuild: build, isPlanner: !build && !request, isRequest: request, requestColor: "var(--attention)",
+      cls: "lk-glass lk-glass--inset lk-worker" + (needs ? " lk-worker--needs" : ""), aria: (request ? "Build requested: " : kind + ": ") + w.title + ", " + words(w), actions, steps: request ? null : steps(w), line: w.line || "",
+      asking: asking && !replying, q: q ? { header: q.header, text: q.text, name: "q-" + w.id, off: w.choice === undefined, submit: () => this.answer(w.id), options: q.options.map((o, i) => ({ label: o[0], note: o[1], on: w.choice === i, pick: () => this.setW(w.id, { choice: i }) })) } : {},
+      reply, replying, replyLabel: "Reply to " + kind + " · " + w.title, replyText: w.reply || "", onReply: (e) => this.setW(w.id, { reply: e.target.value }), replyOff: !(w.reply || "").trim(), sendReply: () => this.answer(w.id), sendLabel: build ? "Send to Build" : "Send to planner", cancelReply: () => this.setW(w.id, { reply: undefined }),
+      selects: this.picks(s.buildPick, (buildPick) => this.setState({ buildPick }), ["Agent", "Build model", "Build effort"]), approve: () => this.setState({ sheet: "approve" })
+    };
+  }
+  rowVals(r) {
+    const s = this.state, swap = (p) => this.setState({ rows: this.state.rows.map((x) => x === r ? { ...r, ...p } : x) });
+    if (r.k === "worker") return this.workerRow(s.workers[r.id]);
+    if (r.k === "suggest") return { isSuggest: true, reason: r.reason, live: r.live, record: r.live ? "" : r.gone ? "Dismissed." : "Plan with " + r.pick.filter((p) => !p.startsWith("Default")).join(" · "), selects: this.picks(r.pick, (pick) => swap({ pick }), ["Agent", "Model", "Effort"]), plan: () => this.plan(r, r.pick), dismiss: () => swap({ live: false, gone: true }) };
+    if (r.k === "signin") { const other = s.agent === CLAUDE ? CODEX : CLAUDE, go = (p) => () => { this.setState({ ...p, rows: s.rows.filter((x) => x !== r), working: true }); this.later(1300, () => { this.setState({ working: false, rows: this.state.rows.concat([TIDES[2], SUGGEST]) }); this.bottom(); }); }; return { isSignin: true, agent: s.agent, otherAgent: other, signIn: go({}), other: go({ agent: other, model: "Default model", effort: "Default effort" }) }; }
+    if (r.k === "offer") {
+      const st = r.state, commit = () => { swap({ state: "committed" }); };
+      return { isOffer: true, count: r.files.length + " changed file" + (r.files.length === 1 ? "" : "s"), stateText: st === "committed" ? "Committed 8d21f0c · on main" : "Not committed", files: r.files, message: r.message, onMessage: (e) => swap({ message: e.target.value }), open: st === "open" || st === "waits", waits: st === "waits", canCommit: st === "open", declined: st === "declined", commit, notNow: () => swap({ state: "declined" }), cancel: () => swap({ state: "open" }) };
+    }
+    return {
+      isUser: r.k === "user", isAgent: r.k === "agent", isNotice: r.k === "notice", isTool: r.k === "tool", ...(r.k === "tool" ? toolRow(r.text) : {}), isHeading: r.k === "heading", isCommand: r.k === "cmd", text: r.text, hasPills: !!(r.pills && r.pills.length), pills: r.pills || [],
+      name: r.name, state: r.state, hasOut: !!r.out, noOut: !r.out, showOut: !!r.out && s.openCmd, out: r.out, openAttr: s.openCmd ? "true" : "false", toggleLabel: s.openCmd ? "Hide output" : "Show output", toggle: () => this.setState({ openCmd: !s.openCmd }), hasReason: !!r.reason, reason: r.reason
+    };
+  }
+  modalVals() {
+    const s = this.state; if (!s.modal) return {};
+    const w = s.workers[s.modal.id], build = isBuild(w), over = ["merged", "discarded", "ended"].includes(w.stage), q = (label, go, cls) => ({ label, go, cls: "lk-btn" + (cls || "") });
+    const list = build ? [["chat", "Chat"], ["tasks", "Plan & tasks"], ["review", "Review"]] : [["chat", "Chat"], ["plan", "Plan"], ["notes", "Notes"]];
+    let tab = s.modal.tab; if (!list.some((t) => t[0] === tab)) tab = build ? "tasks" : "plan";
+    const waiting = Object.values(s.workers).filter((o) => o.id !== w.id && needsYou(o));
+    const tools = [];
+    if (build && !over) { if (w.stage === "paused") tools.push(q("Resume", () => { this.setW(w.id, { stage: "building" }); this.build(w.id); })); else if (w.stage === "building") tools.push(q("Stop", () => this.setW(w.id, { stage: "paused" }))); tools.push(q("Discard", () => this.setState({ sheet: "discardBuild" }), " lk-btn--danger")); }
+    if (!build) tools.push(over ? q("Resume", () => this.setW(w.id, { stage: "planning" })) : q("End planner", () => this.setW(w.id, { stage: "ended" })));
+    const log = (build && w.id === "quiet" ? [{ k: "notice", text: "Build started with Claude Code · Sonnet." }, { k: "agent", text: "Quiet hours are in the settings, and the scheduler now checks them before it sends." }, { k: "tool", text: "bash npm test -- alerts · ok" }, { k: "notice", text: "Committed “Hold alerts that fall inside them” · b72f3d1" }, { k: "tool", text: "edit src/alerts/summary.ts · running" }] : w.log).concat(w.said || []);
+    if (w.stage === "needs") log.push({ k: "warn", text: w.line || "Two stations share the name San Juan. Should the town show next to every result?" });
+    const ready = build && w.stage === "ready", refused = !!s.refused && ready;
+    const commits = w.tasks.slice(0, w.done).filter((t) => t.sha);
+    const can = tab === "chat" && !over, review = tab === "review";
+    const endLine = w.stage === "merged" ? "Merged into main. The worktree and its branch are gone." : w.stage === "discarded" ? "Discarded. The plan is a draft again." : "This planner has ended.";
+    return {
+      isBuild: build, isPlanner: !build, words: words(w), conv: CONVS.find((c) => c.id === w.conv).name, title: w.title, tools, others: waiting.length ? waiting.length + (waiting.length === 1 ? " other needs you" : " others need you") : "", bubble: s.bubble && waiting.length > 0, bubbleAttr: s.bubble ? "true" : "false", toggleBubble: () => this.setState({ bubble: !s.bubble }),
+      waiting: waiting.map((o) => ({ title: o.title, line: CONVS.find((c) => c.id === o.conv).name + " · " + (isBuild(o) ? "Build" : "Planner") + " · " + words(o) })),
+      tabs: list.map(([id, label]) => ({ label, sel: id === tab ? "true" : "false", pick: () => this.setState({ modal: { id: w.id, tab: id } }) })),
+      chat: tab === "chat", plan: tab === "plan", notesTab: tab === "notes", tasksTab: tab === "tasks", review, notes: w.notes, body: w.body,
+      log: log.map((r) => ({ text: r.text, isUser: r.k === "user", isAgent: r.k === "agent", isTool: r.k === "tool", ...(r.k === "tool" ? toolRow(r.text) : {}), isNotice: r.k === "notice", isWarn: r.k === "warn" })),
+      taskHead: w.tasks.length + " tasks", tasks: w.tasks.map((t, i) => ({ title: t.title, state: i < w.done ? "✓ " + t.sha : i === w.done && w.stage === "building" ? "Working on it" : "", cls: i < w.done ? "lx-done cx-mono" : "lk-caption lk-muted" })),
+      change: w.stage === "change", noChange: w.stage !== "change", revision: [{ head: "Kept (5)", items: w.tasks.map((t) => t.title) }, { head: "Added (1)", items: ["Tag storm warnings"] }, { head: "Removed (0)", items: ["None."] }], approveRevision: () => this.setState({ sheet: "revision" }), dismissRevision: () => this.setW(w.id, { stage: "building", line: "" }),
+      summary: "main ← lokkit/" + w.title.toLowerCase().replace(/ /g, "-") + " · " + commits.length + (commits.length === 1 ? " commit" : " commits") + (ready ? " · fast-forward" : " so far"), noCommits: !commits.length,
+      commits: commits.map((t, i) => ({ title: t.title, sha: t.sha, files: t.files, open: s.openCommit === i, attr: s.openCommit === i ? "true" : "false", label: s.openCommit === i ? "Hide" : "Show", toggle: () => this.setState({ openCommit: s.openCommit === i ? -1 : i }), diff: t.diff.split("\n").map((l) => ({ t: l, cls: l[0] === "+" ? "add" : l[0] === "-" ? "del" : "" })) })),
+      refused, offers: s.offers.map((o) => ({ ...o, open: !o.done, commit: () => { const offers = this.state.offers.map((x) => x.name === o.name ? { ...x, done: "Committed " + (o.name === "Launch 2.4" ? "5be90a4" : "8d21f0c") + " · on main" } : x); this.setState({ offers }); if (offers.every((x) => x.done)) this.later(900, () => this.setState({ refused: false })); } })),
+      canReview: review && ready, mergeOff: refused, merge: () => this.setState({ sheet: "merge" }), note: s.note, onNote: (e) => this.setState({ note: e.target.value }), changesOff: !s.note.trim(), sendChanges: () => { this.setState({ note: "", modal: { id: w.id, tab: "chat" } }); this.setW(w.id, { stage: "building", done: w.tasks.length - 1, said: (w.said || []).concat([{ k: "user", text: s.note }]) }); this.build(w.id); },
+      canWrite: can, placeholder: "Message the " + (build ? "Build" : "planner"), draft: s.draft, onDraft: (e) => this.setState({ draft: e.target.value }), sendOff: !s.draft.trim(), send: () => { this.setState({ draft: "" }); this.setW(w.id, { said: (w.said || []).concat([{ k: "user", text: s.draft.trim() }]) }); if (needsYou(w)) this.answer(w.id); },
+      over: over ? endLine : "", footDisplay: can || over ? "grid" : "none"
+    };
+  }
+  renderVals() {
+    const s = this.state, min = (this.props.size ?? "full") === "min", v = this.composerVals(), sheets = this.mySheets();
+    const p = PROJECTS[s.project], enter = () => this.setState({ view: "app" });
+    const count = (id) => Object.values(s.workers).filter((w) => w.conv === id && needsYou(w)).length;
+    const rows = s.conv === "tides" ? s.rows : OTHER[s.conv];
+    const convs = s.fresh ? [] : s.solo ? CONVS.slice(0, 1) : CONVS;
+    const app = s.view === "app", over = min && s.pane;
+    return {
+      ...v, isFirst: s.view === "first", isRecents: s.view === "recents", isApp: app, lifted: s.lifted ? "true" : "false", lift: () => this.setState({ lifted: true }), drop: () => this.setState({ lifted: false }), firstError: !!s.firstError, openProject: () => this.setState(this.emptyProject(s)),
+      projects: PROJECTS.map((x, i) => ({ name: x.name, when: x.when, metaColor: x.missing ? "var(--attention)" : "var(--ink-muted)", sel: i === s.project ? "true" : "false", pick: () => this.setState({ project: i }), open: x.missing ? () => {} : enter })),
+      proj: { name: p.name, path: p.path, badge: p.badge, found: !p.missing, missing: !!p.missing, none: !p.convs.length, convs: p.convs.map((c) => ({ name: c[0], when: c[1] })), openLabel: "Open " + p.name, open: enter, locate: () => this.setState({ project: 0 }) },
+      convs: convs.map((c) => { const n = count(c.id); return { name: c.name, meta: c.meta || this.agentName(), cls: "lk-conv" + (c.past ? " lk-conv--past" : ""), sel: c.id === s.conv && !s.starting ? "true" : "false", needs: n ? (n === 1 ? "1 needs you" : n + " need you") : "", pick: () => this.setState({ conv: c.id, starting: false, ended: !!c.past, marker: false }) }; }), noConvs: !convs.length,
+      newConv: () => this.update({ starting: true, rows: [], ended: false, parts: [], tail: "", att: [] }, true),
+      starting: s.starting, talking: !s.starting, mainJustify: s.starting ? "center" : "flex-start", wrapMax: s.starting ? "760px" : "768px", placeholder: s.starting ? "Describe the work, or say “plan …”" : "Write to this conversation, or say “plan …”", menuMax: min ? "300px" : "384px",
+      convName: CONVS.find((c) => c.id === s.conv).name, agentLabel: s.conv === "map" ? "Codex · GPT-5" : this.agentName(), checkout: s.conv === "launch" ? "Holds the checkout" : "", working: s.working || (s.conv === "launch" && !s.starting),
+      rows: rows.map((r) => this.rowVals(r)), marker: s.marker && s.conv === "tides", toMarker: () => { this.setState({ marker: false }); this.bottom(); },
+      onScroll: (e) => { const el = e.currentTarget; if (this.state.marker && this.seen && el.scrollHeight - el.scrollTop - el.clientHeight < 8) this.setState({ marker: false }); this.seen = true; },
+      paneShown: s.pane, paneAttr: s.pane ? "true" : "false", paneOver: over, paneCls: over ? "lk-glass lk-glass--float" : "lk-glass", paneFloat: over ? "position: absolute; top: 8px; right: 8px; bottom: 8px; z-index: 4" : "",
+      ...this.libraryVals(), ...this.usageVals(),
+      modalOpen: app && !!s.modal, modalH: min ? "100%" : "min(760px, 100%)", m: this.modalVals(), closeModal: () => this.setState({ modal: null, bubble: false }),
+      sheetOpen: !!s.sheet, sheet: sheets[s.sheet] || v.sheet
+    };
+  }
+  componentDidMount() {
+    setTimeout(() => this.placePick(), 60); setTimeout(() => this.placePick(), 500); this.syncEdit(); if (this.scroller && !this.state.marker) this.scroller.scrollTop = this.scroller.scrollHeight; }
+  usageVals() {
+    const s = this.state, names = Object.keys(s.limits), put = (n, u) => this.setState({ limits: { ...this.state.limits, [n]: u } });
+    return { hasUsage: names.length > 0, usage: names.map((n) => usageRow(n, s.limits[n], !!s.use[n], () => this.setState({ use: { ...s.use, [n]: !s.use[n] } }), () => { put(n, { checking: true }); this.later(1200, () => put(n, { limits: LIMITS[n] })); }, n === s.agent ? s.model : "")) };
+  }
+  libraryVals() {
+    const s = this.state, open = s.folds, flip = (k) => () => this.setState({ folds: { ...open, [k]: !open[k] } }), convName = (id) => CONVS.find((c) => c.id === id).name;
+    const meta = (n, conv) => [n.type, conv && convName(conv), n.when].filter(Boolean).join(" · "), mine = (x) => x.conv === s.conv ? 0 : 1;
+    const all = LIBRARY.filter((x) => x.id ? s.workers[x.id].stage !== "none" : !s.solo).map((x) => {
+      const w = x.id && s.workers[x.id]; if (!w) return { ...x, stateCls: "", steps: null, hasBuild: x.group === "done", open: () => {}, openBuild: () => {} };
+      return { key: x.id, name: w.title, conv: w.conv, notes: w.notes, status: words(w), stateCls: needsYou(w) ? "ch-needs" : "", steps: ["building", "needs", "change", "paused"].includes(w.stage) ? steps(w) : null, hasBuild: isBuild(w) && w.stage !== "discarded",
+        group: needsYou(w) ? "needs" : w.stage === "merged" ? "done" : w.stage === "discarded" || w.stage === "ended" ? "draft" : "progress", open: () => this.open(w.id, isBuild(w) ? "tasks" : "plan"), openBuild: () => this.open(w.id, w.stage === "ready" ? "review" : "chat") };
+    }).sort((a, b) => mine(a) - mine(b)).map((x) => { const n = x.notes.length, on = !!open[x.key]; return { ...x, conv: convName(x.conv), shown: on ? "true" : "false", notesOpen: on && n > 0, notesLabel: n ? n + (n === 1 ? " note" : " notes") : "", notesName: n + (n === 1 ? " note" : " notes") + " on " + x.name, toggle: flip(x.key), notes: x.notes.map((q) => ({ text: q.text, meta: meta(q) })) }; });
+    const groups = GROUPS.map(([id, name, folds]) => { const plans = all.filter((x) => x.group === id), on = !folds || !!open[id]; return { name, count: plans.length, folds: !!folds, fixed: !folds, shown: on ? "true" : "false", toggle: flip(id), plans, showPlans: on, showNotes: false }; }).filter((g) => g.count);
+    const loose = s.solo ? [] : [...LOOSE].sort((a, b) => mine(a) - mine(b));
+    if (loose.length) groups.push({ name: "Notes without a plan", count: loose.length, folds: true, fixed: false, shown: open.loose ? "true" : "false", toggle: flip("loose"), showPlans: false, showNotes: !!open.loose, notes: loose.map((q) => ({ text: q.text, meta: meta(q, q.conv) })) });
+    return { groups2: groups, noPlans: !groups.length };
+  }
+  componentWillUnmount() { clearTimeout(this.t); (this.timers || []).forEach(clearTimeout); }
+  syncEdit(caret) {
+    const el = this.edit; if (!el) return;
+    if (el.textContent !== this.state.tail) el.textContent = this.state.tail;
+    if (caret) { el.focus(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const w = getSelection(); w.removeAllRanges(); w.addRange(r); }
+  }
+  update(patch, caret) { this.setState(patch, () => this.syncEdit(caret)); }
+  token() {
+    const t = this.state.tail;
+    let m = /(^|\s)@(plan|thread|conversation|build) (\S*)$/.exec(t);
+    if (m) return { trigger: "@", only: m[2] === "thread" ? "conversation" : m[2], q: m[3], at: m.index + m[1].length };
+    m = /(^|\s)([@/])(\S*)$/.exec(t);
+    return m ? { trigger: m[2], q: m[3], at: m.index + m[1].length } : null;
+  }
+  groups(tok) {
+    const s = this.state, q = tok.q.toLowerCase(), has = (x) => x.toLowerCase().includes(q), out = [];
+    const add = (label, hits, note) => { if (hits.length || note) out.push({ label, hits, note }); };
+    if (tok.trigger === "@") {
+      if (!tok.only) {
+        add("Files", FILES.filter(has).map((f) => ({ type: "path", label: f, detail: "file", mono: true })));
+        add("Folders", FOLDERS.filter(has).map((f) => ({ type: "path", label: f, detail: "folder", mono: true })));
+      }
+      const obj = (kind, list) => list.filter((o) => has(o.name)).map((o) => ({ type: "obj", kind, label: o.name, detail: o.status }));
+      if (!tok.only || tok.only === "plan") add("Plans", obj("plan", Object.values(s.workers).filter((w) => w.stage !== "none").map((w) => ({ name: w.title, status: words(w) }))));
+      if (!tok.only || tok.only === "conversation") add("Conversations", obj("conversation", CONVS.map((c) => ({ name: c.name, status: c.id === s.conv ? "This conversation" : c.meta }))));
+      if (!tok.only || tok.only === "build") add("Builds", obj("Build", Object.values(s.workers).filter(isBuild).map((w) => ({ name: w.title, status: words(w) }))));
+      return out;
+    }
+    if (s.groupsBroken) add("Snippets", [], "Couldn't list snippets.");
+    else add("Snippets", Object.keys(s.snips).sort().filter(has).map((n) => ({ type: "snip", label: n, detail: "snippet" })));
+    if (s.working) add(s.agent + " commands", [], "Commands run when " + s.agent + " is idle.");
+    else {
+      const cmds = s.agent === CLAUDE
+        ? [["context", "Show how much of the context window this conversation uses."], ["usage", "Show this session's cost and your plan's usage."], ["compact", "Summarize the conversation so far to free up context."]]
+        : [["compact", "Summarize the conversation so far to free up context."], ["review", "Review the uncommitted changes in this project, read-only."]];
+      add(s.agent + " commands", cmds.filter((c) => has(c[0])).map((c) => ({ type: "cmd", name: c[0], label: "/" + c[0], detail: c[1], mono: true })));
+    }
+    if (s.groupsBroken) add("Skills", [], "Loading…");
+    else add("Skills", SKILLS.filter((k) => has(k[0]) && !(s.agent === CODEX && k[1] === "project")).map((k) => ({ type: "skill", label: k[0], src: k[1], detail: WHERE[k[1]] })));
+    add("Actions", ACTIONS.filter(has).map((a) => ({ type: "act", label: a, detail: "" })));
+    // With nothing typed yet, every group shows its first few, so none hides the next.
+    const most = this.props.size === "min" ? 2 : 3;
+    if (!q) for (const g of out) if (g.hits.length > most) { g.label += " · " + most + " of " + g.hits.length; g.hits = g.hits.slice(0, most); }
+    return out;
+  }
+  menu() {
+    const s = this.state, tok = s.shut || s.ended || s.dialog === "preview" ? null : this.token();
+    if (!tok) return null;
+    const groups = this.groups(tok), flat = groups.flatMap((g) => g.hits);
+    const name = (h) => h.name || h.label;
+    const twins = flat.length ? flat.filter((h) => name(h) === name(flat[0])) : [];
+    const shared = twins.length > 1;
+    const sel = s.moved ? Math.min(s.sel, flat.length - 1) : shared ? -1 : 0;
+    return { tok, groups, flat, shared, twin: shared ? name(flat[0]) : "", twins: twins.length, sel };
+  }
+  pick(h, tok) {
+    const s = this.state, before = s.tail.slice(0, tok.at), base = { sel: -1, moved: false, error: "" };
+    const pill = (p) => this.update({ ...base, parts: s.parts.concat(before ? [{ k: "text", text: before }] : [], [p]), tail: " " }, true);
+    if (h.type === "path") return this.update({ ...base, tail: before + "@" + h.label + " " }, true);
+    if (h.type === "obj") return pill({ k: "obj", kind: h.kind, name: h.label, status: h.detail });
+    if (h.type === "skill") return pill({ k: "skill", name: h.label, src: h.src });
+    if (h.type === "snip") return this.update({ ...base, tail: before + s.snips[h.label], shut: true }, true);
+    if (h.type === "cmd") {
+      if (h.name === "compact" && s.agent === CLAUDE) return this.update({ ...base, shut: true, dialog: "prompt", promptText: "" });
+      return this.run(h.name, before);
+    }
+    const next = { ...base, tail: before };
+    if (h.label === "Attach Files…") next.att = this.moreFiles();
+    if (h.label === "Show Plans and Notes") next.pane = true;
+    if (h.label === "Defaults…") next.dialog = "defaults";
+    if (h.label === "Build Setup Command…") next.dialog = "setup";
+    if (h.label === "MCP Servers…") next.dialog = "mcp";
+    if (h.label === "Save as Snippet…") { next.dialog = "edit"; next.ed = { saved: "", name: "", text: (s.parts.filter((p) => p.k === "text").map((p) => p.text).join("") + before).trim(), base: "" }; }
+    this.update(next, !next.dialog);
+  }
+  moreFiles() {
+    const pool = [{ kind: "file", name: "copy.ts", path: "src/alerts/copy.ts" }, { kind: "folder", name: "alerts", path: "src/alerts" }, { kind: "image", name: "alert-typo.png", path: "~/Desktop/alert-typo.png" }];
+    const next = pool.find((p) => !this.state.att.some((a) => a.path === p.path));
+    return next ? this.state.att.concat([next]) : this.state.att;
+  }
+  run(name, before) {
+    const row = { k: "cmd", name: "/" + name, state: "running…" };
+    this.update({ tail: before, rows: this.state.rows.concat([row]), dialog: "", working: true, sel: -1, moved: false, shut: false }, true);
+    this.bottom();
+    clearTimeout(this.t);
+    this.t = setTimeout(() => {
+      const out = name === "context" ? CONTEXT_OUT : "";
+      this.setState({ working: false, rows: this.state.rows.map((r) => r === row ? { ...row, state: "done", out } : r) }); this.bottom();
+    }, 1100);
+  }
+  bottom() { setTimeout(() => { if (this.scroller) this.scroller.scrollTop = this.scroller.scrollHeight; }, 30); }
+  isBlocked() { return this.state.parts.some((p) => p.off); }
+  sendOff() { const s = this.state; return s.ended || this.isBlocked() || !(s.tail.trim() || s.parts.length || s.att.length); }
+  key(e) {
+    const m = this.menu(), s = this.state;
+    if (s.ended) { if (!e.metaKey) e.preventDefault(); return; }
+    if (m && m.flat.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault();
+      const n = m.flat.length, step = e.key === "ArrowDown" ? 1 : -1;
+      const sel = m.sel < 0 ? (step > 0 ? 0 : n - 1) : (m.sel + step + n) % n;
+      this.setState({ sel, moved: true }, () => { const o = this.menuEl && this.menuEl.querySelector('[aria-selected="true"]'); if (o) { const t = o.offsetTop, b = t + o.offsetHeight, v = this.menuEl; if (t < v.scrollTop) v.scrollTop = t - 24; else if (b > v.scrollTop + v.clientHeight) v.scrollTop = b - v.clientHeight + 8; } });
+      return;
+    }
+    if (m && m.flat.length && (e.key === "Enter" || e.key === "Tab")) { e.preventDefault(); if (m.sel >= 0) this.pick(m.flat[m.sel], m.tok); return; }
+    if (m && e.key === "Escape") { e.preventDefault(); this.setState({ shut: true }); return; }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); this.send(); return; }
+    if (e.key === "Backspace" && !s.tail && s.parts.length) {
+      e.preventDefault();
+      const last = s.parts[s.parts.length - 1];
+      this.update({ parts: s.parts.slice(0, -1), tail: last.k === "text" ? last.text : "" }, true);
+    }
+  }
+  setDef(role, i, value) {
+    const row = this.state.def[role].slice(); row[i] = value;
+    if (i === 0) { row[1] = "Default model"; row[2] = "Default effort"; }
+    if (i === 1 && value === "Default model") row[2] = "Default effort";
+    this.setState({ def: { ...this.state.def, [role]: row }, defDirty: true });
+  }
+  edVals() {
+    const s = this.state, e = s.ed || { name: "", text: "", base: "", saved: "" };
+    const set = (p) => this.setState({ ed: { ...this.state.ed, ...p } });
+    const name = e.name.trim(), dirty = name !== e.saved || e.text !== e.base;
+    const bad = !name ? "" : name.length > 64 ? "A name is at most 64 characters." : !/^[\p{L}\p{N}_-][\p{L}\p{N} ._-]*$/u.test(name) ? "Use letters, numbers, spaces, dots, dashes and underscores, not starting with a dot." : name !== e.saved && s.snips[name] !== undefined ? "A snippet named " + name + " already exists." : "";
+    const store = (n) => { const snips = { ...s.snips }; if (n === name && e.saved) delete snips[e.saved]; snips[n] = e.text; this.setState({ snips, ed: { saved: n, name: n, text: e.text, base: e.text } }); };
+    return {
+      ...e, title: e.saved || "New Snippet", isSaved: !!e.saved, guard: !!e.guard, noGuard: !e.guard, conflict: !!e.conflict, dirty,
+      guardName: e.saved || name || "this snippet", nameErr: bad, hasNameErr: !!bad, saveOff: !name || !e.text.trim() || !!bad || !dirty || !!e.conflict,
+      onName: (x) => set({ name: x.target.value }), onText: (x) => set({ text: x.target.value }),
+      save: () => store(name), keep: () => set({ guard: false }), discard: () => this.setState({ dialog: "snips", ed: null }),
+      reload: () => { const t = SNIPS.review + "\nCheck the tests too."; this.setState({ snips: { ...s.snips, [e.saved]: t }, ed: { saved: e.saved, name: e.saved, text: t, base: t } }); },
+      copy: () => { let n = e.saved + " copy", i = 2; while (s.snips[n] !== undefined) n = e.saved + " copy " + i++; this.setState({ snips: { ...s.snips, [n]: e.text }, ed: { saved: n, name: n, text: e.text, base: e.text } }); },
+      del: () => this.setState({ sheet: "delete" })
+    };
+  }
+  composerVals() {
+    const s = this.state, min = (this.props.size ?? "full") === "min", m = this.menu(), ed = this.edVals();
+    const close = () => this.update({ dialog: "", ed: null, sheet: "" }, true);
+    const blocked = s.parts.find((p) => p.off);
+    let i = -1;
+    const groups = m ? m.groups.map((g) => ({ label: g.label, note: g.note || "", hasNote: !!g.note, hits: g.hits.map((h) => { const n = ++i; return { label: h.label, detail: h.detail, sel: n === m.sel ? "true" : "false", labelCls: "cx-option__label" + (h.mono ? " cx-mono" : ""), pick: (e) => { e.preventDefault(); this.pick(h, m.tok); }, over: () => { if (this.state.sel !== n || !this.state.moved) this.setState({ sel: n, moved: true }); } }; }) })) : [];
+    const defRow = (role, legend) => { const r = s.def[role], unset = r[0] === "Not set"; return { legend, agent: r[0], model: r[1], effort: r[2], agents: unset ? ["Not set", CLAUDE, CODEX] : [CLAUDE, CODEX], models: MODELS[r[0]] || ["Default model"], efforts: EFFORTS, modelOff: unset, effortOff: unset || r[1] === "Default model", onAgent: (e) => this.setDef(role, 0, e.target.value), onModel: (e) => this.setDef(role, 1, e.target.value), onEffort: (e) => this.setDef(role, 2, e.target.value) }; };
+    const awayBad = s.away !== "" && !(/^\d+$/.test(s.away) && +s.away >= 1 && +s.away <= 240);
+    const sheets = {
+      "delete": { title: "Delete the snippet " + ed.saved + "?", detail: "Lokkit keeps its file in the snippets folder's .deleted folder.", confirm: "Delete", yes: () => { const snips = { ...s.snips }; delete snips[ed.saved]; this.setState({ snips, sheet: "", dialog: "snips", ed: null }); }, no: () => this.setState({ sheet: "" }) },
+      setup: { title: s.command.trim() ? "Save this setup command?" : "Remove the setup command?", detail: s.command.trim() ? s.command.trim() + "\n\nLokkit runs it in every new Build worktree, outside any sandbox, before the agent works there." : "New Build worktrees will start without one.", confirm: s.command.trim() ? "Save" : "Remove", yes: () => this.setState({ sheet: "", dialog: "", savedCommand: s.command.trim() }), no: () => this.setState({ sheet: "" }) }
+    };
+    const error = blocked ? blocked.name + " isn't available to " + s.agent + ". Remove it or pick it again to send." : s.error;
+    const names = Object.keys(s.snips).sort();
+    return {
+      theme: this.props.theme ?? "dark", transparency: this.props.transparency ?? "normal", rootW: min ? 900 : 1440, rootH: min ? 600 : 900, padX: min ? "var(--space-4)" : "var(--space-6)",
+      agentLabel: s.agent === CLAUDE ? "Claude Code · Opus" : "Codex · GPT-5", working: s.working,
+      paneShown: s.pane, paneLabel: s.pane ? "Hide plans and notes" : "Show plans and notes", togglePane: () => this.setState({ pane: !s.pane }), 
+      setScroller: (el) => { this.scroller = el; }, setMenu: (el) => { this.menuEl = el; },
+      setEdit: (el) => { this.edit = el; if (el) { el.contentEditable = "plaintext-only"; if (el.textContent !== this.state.tail) el.textContent = this.state.tail; } },
+      imageOpen: s.imageOpen, imageOpenAttr: s.imageOpen ? "true" : "false", toggleImage: () => this.setState({ imageOpen: !s.imageOpen }),
+      ended: s.ended, resume: () => this.update({ ended: false }, true),
+      menuOpen: !!m, menuLabel: m && m.tok.trigger === "@" ? "Files, plans, conversations and Builds" : "Snippets, commands, skills and actions", groups,
+      noMatch: !!m && !m.groups.length, noMatchText: m && m.tok.trigger === "@" ? "Nothing matches." : "No snippets, commands, skills or actions match.",
+      shared: !!m && m.shared && !s.moved, sharedText: m ? m.twins + " items are named " + m.twin + ". Choose one with ↑ or ↓." : "",
+      composerOutline: s.drag ? "2px solid var(--control-stroke)" : "", dragging: s.drag, hasRow: s.drag || s.att.length > 0,
+      att: s.att.map((a) => ({ ...a, isImage: a.kind === "image", plain: a.kind !== "image", canRemove: true, removeLabel: "Remove " + a.name, remove: () => this.setState({ att: this.state.att.filter((x) => x !== a) }) })),
+      attach: () => this.setState({ att: this.moreFiles(), drag: false }),
+      fieldLabel: "Message to " + s.agent, focusField: (e) => { if (e.target.closest("button") || e.target === this.edit) return; this.syncEdit(true); },
+      isEmpty: !s.parts.length && !s.tail,
+      parts: s.parts.map((p) => ({ ...p, isText: p.k === "text", isSkill: p.k === "skill", isObj: p.k === "obj", src: p.off ? "unavailable" : p.src, srcColor: p.off ? "var(--danger)" : "var(--ink-muted)", open: () => this.setState({ dialog: "preview" }) })),
+      onInput: (e) => this.setState({ tail: e.currentTarget.textContent, sel: -1, moved: false, shut: false }), onKey: (e) => this.key(e),
+      ...this.pickVals(),
+      stop: () => { clearTimeout(this.t); this.setState({ working: false, rows: s.rows.map((r) => r.k === "cmd" && r.state === "running…" ? { ...r, state: "stopped" } : r) }); },
+      sendOff: this.sendOff(), send: () => this.send(), hasError: !!error, error,
+      dialogOpen: !!s.dialog, close, d: { preview: s.dialog === "preview", prompt: s.dialog === "prompt", snips: s.dialog === "snips", edit: s.dialog === "edit", defaults: s.dialog === "defaults", mcp: s.dialog === "mcp", setup: s.dialog === "setup" },
+      promptText: s.promptText, onPrompt: (e) => this.setState({ promptText: e.target.value }), runCompact: () => { const t = this.state.tail.replace(/\/\S*$/, ""); this.run("compact", t); },
+      hasSnips: names.length > 0, noSnips: !names.length, snips: names.map((n) => ({ name: n, open: () => this.setState({ dialog: "edit", ed: { saved: n, name: n, text: s.snips[n], base: s.snips[n] } }) })),
+      newSnip: () => this.setState({ dialog: "edit", ed: { saved: "", name: "", text: "", base: "" } }),
+      snipBack: () => { if (ed.dirty && (ed.name || ed.text)) this.setState({ ed: { ...s.ed, guard: true } }); else this.setState({ dialog: "snips", ed: null }); }, ed,
+      defRows: [defRow("home", "Conversations"), defRow("planner", "Planner")], away: s.away, onAway: (e) => this.setState({ away: e.target.value, defDirty: true }), awayBad, defOff: !s.defDirty || awayBad, saveDefaults: () => this.update({ dialog: "", defDirty: false }, true),
+      hasServers: !s.noServers, noServers: s.noServers, servers: SERVERS.map((v) => ({ name: v[0], clis: v[1], cmd: v[2], on: !!s.ticks[v[0]], toggle: () => this.setState({ ticks: { ...s.ticks, [v[0]]: !s.ticks[v[0]] }, mcpDirty: true }) })), mcpOff: !s.mcpDirty,
+      command: s.command, onCommand: (e) => this.setState({ command: e.target.value }), setupOff: s.command.trim() === s.savedCommand, askSetup: () => this.setState({ sheet: "setup" }),
+      sheetOpen: !!s.sheet, sheet: sheets[s.sheet] || {}
+    };
+  }
+}
+</script>
+</body>
+</html>
