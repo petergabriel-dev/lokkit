@@ -183,3 +183,48 @@ test("a selected and a hovered row on a float pane: every colour on them meets W
 		}
 	}
 });
+
+test("project tabs: the strip's text, pills and focus ring meet WCAG 2.2 AA on the bare field, a hovered tab and the selected tab, light and dark", (t) => {
+	// Tabs sit on the field, not on a column: a hovered tab is --glass-fill over it, the selected one --glass-fill-strong.
+	// Under Reduce transparency they are --surface-solid and --surface-solid-raised, which the pairs above already cover.
+	const PAIRS: [string, number, string | undefined][] = [
+		["--ink", 4.5, undefined],
+		["--ink-muted", 4.5, undefined],
+		["--attention", 4.5, "--attention-tint"],
+		["--build", 4.5, "--build-tint"],
+		["--focus", 3, undefined],
+	];
+	const strip = (tokens: Record<string, string>) => {
+		const g = (name: string) => rgba(tokens, name);
+		const out: Record<string, Rgba> = {};
+		for (const field of ["--ambient-base", "--ambient-pool-cool", "--ambient-pool-glow"]) {
+			const at = field.replace("--ambient-", "");
+			out[`the field at ${at}`] = g(field);
+			out[`a hovered tab on ${at}`] = over(g("--glass-fill"), g(field));
+			out[`the selected tab on ${at}`] = over(g("--glass-fill-strong"), g(field));
+		}
+		return out;
+	};
+	for (const [fg, min, layer] of PAIRS) {
+		const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
+			const [ratio, ground] = Object.entries(strip(tokens))
+				.map(([name, on]) => [contrast(rgba(tokens, fg), layer ? over(rgba(tokens, layer), on) : on), name] as const)
+				.sort((a, b) => a[0] - b[0])[0]!;
+			assert.ok(ratio >= min, `${theme}: ${fg}${layer ? ` on ${layer}` : ""} on ${ground} is ${ratio.toFixed(2)}, needs ${min}`);
+			return `${ratio.toFixed(2)} (${ground})`;
+		});
+		// The README's strip table is copied from these lines.
+		t.diagnostic(`| \`${fg}\`${layer ? ` on \`${layer}\`` : ""}${min === 3 ? " (3:1)" : ""} | ${cells.join(" | ")} |`);
+	}
+	// The list's "Finished" word, in --build on its float pane (the other words there are covered above).
+	const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
+		const g = (name: string) => rgba(tokens, name);
+		const pane = over(g("--glass-fill-modal"), g("--ambient-base"));
+		const [ratio, ground] = Object.entries({ "a float pane": pane, "its sheen": over(g("--glass-sheen"), pane), "--surface-solid-raised": g("--surface-solid-raised") })
+			.map(([name, on]) => [contrast(g("--build"), on), name] as const)
+			.sort((a, b) => a[0] - b[0])[0]!;
+		assert.ok(ratio >= 4.5, `${theme}: --build on ${ground} is ${ratio.toFixed(2)}, needs 4.5`);
+		return `${ratio.toFixed(2)} (${ground})`;
+	});
+	t.diagnostic(`| \`--build\` on the list | ${cells.join(" | ")} |`);
+});

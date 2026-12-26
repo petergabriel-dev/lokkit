@@ -110,6 +110,12 @@
 	--size-icon: 16px;
 	--size-icon-line: 14px;
 	--size-icon-small: 12px;
+	/* The project strip (ProjectTabs.md): its height, a tab's height, narrowest and widest, and the space kept for the window buttons. */
+	--size-strip: 40px;
+	--size-tab: 30px;
+	--size-tab-min: 136px;
+	--size-tab-max: 212px;
+	--size-window-buttons: 76px;
 	--blur-glass: 0px;
 	--font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
 	--type-display: 600 28px/34px var(--font-sans);
@@ -126,6 +132,8 @@
 	--duration-slide: 480ms;
 	--duration-reveal: 320ms;
 	--delay-reveal: 120ms;
+	/* One turn of a tab's working ring (ProjectTabs.md). */
+	--duration-spin: 1100ms;
 }
 
 /* @semantic */

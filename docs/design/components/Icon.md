@@ -9,6 +9,7 @@ Icons for everyday controls, the button that holds one, and its tooltip. Frozen 
   - `Icon { name: IconName; size?: "button" | "line" | "small" }`.
   - `IconButton { icon: IconName; name: string; tone?: "quiet" | "primary"; round?: boolean; small?: boolean }`, and the native button's props.
   - `IconName` is one of 17: `arrow-up`, `check`, `chevron-down`, `chevron-right`, `file`, `folder`, `hammer`, `maximize-2`, `panel-right`, `paperclip`, `pencil`, `reply`, `square`, `square-pen`, `square-terminal`, `wrench`, `x`.
+  - *Since 2026-12-27 ([ProjectTabs](ProjectTabs.md)):* also `plus` (Feather-derived, so it joins that licence's list) and `loader-circle`, from [`reference/project-tabs/icons/`](../reference/project-tabs/icons/): 19 in all.
 
 ## Icon
 
@@ -56,6 +57,7 @@ Icons for everyday controls, the button that holds one, and its tooltip. Frozen 
 | Open, on a worker's row | `maximize-2` | Open |
 | Reply, on a worker's row | `reply` | Reply |
 | Open its Build, in Plans and notes | `hammer` | Open its Build |
+| Open another project, in the strip (2026-12-27, [ProjectTabs](ProjectTabs.md)) | `plus` | Open another project |
 
 While a send is pending the button keeps `aria-busy`, and "Starting…" or "Sending…" is its name.
 
@@ -66,6 +68,7 @@ In place of words that aren't buttons:
 | An attachment's kind | `file`, `folder`, line size | An image keeps its thumbnail. The kind stays as hidden text. |
 | A tool's line | `file` for a read, `pencil` for an edit, `square-terminal` for a command, else `wrench` | The tool's name stays as hidden text, or in view beside `wrench` (D9). |
 | A tool that finished | `check` | "ok" is hidden text. "running" and "failed" stay words, never an icon. |
+| A project tab while an agent works (2026-12-27, [ProjectTabs](ProjectTabs.md)) | `loader-circle`, the working ring, turning | In place of `folder`. "working" is in the tab's accessible name. Still under Reduce motion. |
 
 `chevron-down` is the agent picker's, `chevron-right` a fold's arrow, and `check` also a chosen option's.
 

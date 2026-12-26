@@ -262,3 +262,13 @@ A new first screen, **Welcome and agents**, shows before First run while Lokkit 
 - **Layout per breakpoint:** unchanged. No script measures anything: both screens are centred, so the cards' start offsets are fixed, one set on each side of 1,000 px.
 - **Accessibility:** on arrival focus goes to the h1, which takes no Tab stop and no ring, so the screen is announced and the cards don't start lifted. The picture stays `aria-hidden`.
 - **Verification viewports:** 900×600, 1200×800, 1440×900 and 1680×1050, and Reduce Motion.
+
+## Project tabs (2026-12-27)
+
+From the project tabs plan (`p-6c648de9f7ce`), task 2, and the handoff in [`reference/project-tabs/`](../reference/project-tabs/README.md) (`images/2-open-another.png`). See [ProjectTabs](ProjectTabs.md).
+
+- **Where:** the open screen lives in an "Open a project" tab, the one tab with no project; there is at most one. + and ⌘O from a project select it, or make it. Closing the last tab leaves one. Opening a project from it binds that tab; opening a project that already has a tab selects that tab and removes this one.
+- **Welcome and agents** shows the strip with only the window buttons: no tabs, no + and no Projects button, until it leaves.
+- **Height:** the page area is at least 900×560 (the 900×600 window less the 40 px strip). Every screen here (Recents, First run, Welcome and agents, and the first-message screen) scrolls inside when it doesn't fit; the page itself never scrolls.
+- **The field** is drawn once, by the strip's page. This page is see-through over it.
+- Everything else here is unchanged.
