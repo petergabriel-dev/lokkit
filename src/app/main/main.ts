@@ -3,7 +3,7 @@
 // so Lokkit opens no TCP or UDP listener (invariant 7). Every window's renderer is sandboxed, can't
 // navigate or open windows, and gets no permissions. Every IPC message is checked: it must come from
 // the app's own page, carry a valid payload, and touch only its own window's sessions (invariant 10).
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, webContents, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, webContents, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { spawn } from "node:child_process";
 import { lstat, open, realpath, stat } from "node:fs/promises";
 import inspector from "node:inspector";
@@ -13,6 +13,7 @@ import {
 	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseSwitchMenu, parseThumb, refused, REFUSED, switchMenuItems, WINDOW_METHODS, windowOptions, withoutTelemetry,
 	type AttachmentKind, type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type WindowMethod,
 } from "./policy.ts";
+import { parseCopy } from "./copy.ts";
 import { Notifier } from "./notify.ts";
 import { Opening, type RecentProjects } from "./opening.ts";
 import { Peer, processPort } from "./rpc.ts";
@@ -442,6 +443,14 @@ function registerIpc(): void {
 		if (!info?.isDirectory()) return { ok: false, error: "The snippets folder isn't there yet. Save a snippet first." };
 		const failed = await shell.openPath(folder);
 		return failed ? { ok: false, error: "Finder couldn't open the snippets folder." } : { ok: true };
+	}));
+
+	// A command Lokkit shows, copied by its name: web permissions stay refused, and the page never sends the text.
+	ipcMain.handle("copy:command", (event, payload: unknown) => guard<boolean>(() => false, async () => {
+		const text = parseCopy(payload);
+		if (!senderWindow(event) || text === null) return false;
+		await clipboard.writeText(text);
+		return true;
 	}));
 
 	// Every other window request goes to the server, which checks its payload with policy.ts's parser

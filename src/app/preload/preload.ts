@@ -8,6 +8,7 @@ import type {
 	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
 	FileSearchResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, ThreadResult, WhatNowResult,
 } from "../main/policy.ts";
+import type { CommandName } from "../main/copy.ts";
 import type { RecentProjects } from "../main/opening.ts";
 import type { Defaults } from "../main/store.ts";
 
@@ -91,6 +92,8 @@ const api = {
 	signIn: (cli: Cli): Promise<LoginResult> => ipcRenderer.invoke("auth:login", { cli }),
 	/** Cancels the CLI's running login; signIn then answers. False when none is running. */
 	cancelSignIn: (cli: Cli): Promise<boolean> => ipcRenderer.invoke("auth:cancel", { cli }),
+	/** Copies a command Lokkit shows, by its name; false when it couldn't. */
+	copyCommand: (command: CommandName): Promise<boolean> => ipcRenderer.invoke("copy:command", { command }),
 	onAuthLine: (callback: (cli: Cli, text: string) => void): (() => void) =>
 		subscribe<{ cli: Cli; text: string }>("auth:line", ({ cli, text }) => callback(cli, text)),
 	/** Each chat event of this window's sessions, checked and capped in main (invariant 10). */

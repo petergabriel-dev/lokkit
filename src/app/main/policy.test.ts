@@ -801,7 +801,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.ok(main.includes("for (const method of WINDOW_METHODS) {"));
 	// M11a: main answers the picker and the thumbnail itself, each only for its own page's sender.
 	// The open screen's four too: their window has no project to forward them with.
-	for (const own of ["attachment:pick", "attachment:thumb", "snippets:reveal", "project:recent", "project:open-recent", "project:open-dropped", "project:locate"]) {
+	for (const own of ["attachment:pick", "attachment:thumb", "snippets:reveal", "copy:command", "project:recent", "project:open-recent", "project:open-dropped", "project:locate"]) {
 		const at = main.indexOf(`ipcMain.handle("${own}"`);
 		assert.ok(at > 0 && main.split(`"${own}"`).length === 2, `${own} is handled once`);
 		assert.match(main.slice(at, main.indexOf("\n\t}));", at)), /senderWindow\(event\)/, own);
