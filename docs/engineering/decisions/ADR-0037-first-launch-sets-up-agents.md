@@ -39,7 +39,7 @@ Docs:
 
 - `docs/design/components/OpenProject.md`, `docs/design/components/SessionPanel.md`, `docs/design/README.md`, `docs/design/reference/onboarding/`
 - `docs/engineering/architecture.md` (Sessions 1, 2 and 6; the PATH; The window), `conventions.md` (layout, IPC, tests), `traps.md` (the last four)
-- `README.md`, `docs/roadmap.md` ("First launch"), `docs/checklists/live-sessions.md` (§30)
+- `README.md`, `docs/roadmap.md` ("First launch"), `docs/checklists/live-sessions.md` (§31)
 
 Code:
 
@@ -52,7 +52,7 @@ Evidence:
 
 - `App.test.ts` ("invariant 1, onboarding: …", "invariant 1, first message: …"), `chat.test.ts` ("first message: …"), `Agents.test.ts`, `copy.test.ts`, `sessions.test.ts` (Cancel), `git.test.ts`, `api.test.ts`, `opening.test.ts`.
 - `test/ui/composer/setup.js` counts session starts across the three steps: 55 of 55 checks passed in WebKit on 2026-12-26. Chromium didn't start in the Build.
-- Not yet seen in the app: §30 of the live-session checklist hasn't been run.
+- Not yet seen in the app: §31 of the live-session checklist hasn't been run.
 
 ## Consequences
 

@@ -3236,39 +3236,11 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 
 **Test data, deleted on 2026-12-23 at your request:** `~/Library/Application Support/Lokkit-live-41`, `~/.lokkit-spike/live-41`, and the worktree of its unmerged Build ("Add two.txt") under `~/.lokkit/worktrees/46d8ce563e9abec4d3a899c0f48dd827`.
 
-## 29. Open a project: First run, Recents and reopening
-
-- **Purpose:** check in the app what the tests check with fake windows and dialogs, and what no test reaches: the launch, Finder drops, the native dialogs, the look and VoiceOver.
-- **When:** before the Build of plan `p-d4093453d188` merges. **Not run yet.**
-- **Written:** 2026-12-24. OP1–OP14 come from the [approved handoff](../design/reference/open-project/README.md), section 7; OP15 from the plan.
-- **Rules:** §14's. Record no account, organisation, token or key in a Result.
-- **Data:** never your own. Quit your own Lokkit and start this one from Terminal.app with its own `--user-data-dir`, as in [dev-workflow](../engineering/dev-workflow.md). For an empty data folder, use a new name. Open only fixture repositories, outside temporary folders.
-- **Before it:** `ONLY=open sh test/ui/composer/run.sh` from Terminal.app prints no FAIL.
-- **Also record:** how long the first window takes to appear with a last project and without one (target: at most 100 ms more).
-
-| ID | Step | Expected | Result |
-|---|---|---|---|
-| OP1 | Start with an empty data folder. | Welcome and agents (§30), with no flash of anything else. Continue, or Set up later, leads to First run. | Not run. |
-| OP2 | Open a project, start a conversation, quit, start again. | It reopens on that conversation. No `claude` or `codex` process starts. | Not run. |
-| OP3 | Open A and B, use A, click into B without typing, quit, start. | B reopens, and only B. | Not run. |
-| OP4 | Quit, rename the last project's folder, then start. | Recents, that project selected, "Folder not found". | Not run. |
-| OP5 | Locate Folder…, choose the renamed folder and confirm. | It opens with its conversations, plans and notes. | Not run. |
-| OP6 | Repeat OP4, then cancel at the folder dialog, and again at the confirmation. | Nothing changes: Recents still says "Folder not found", and Locate Folder… has the focus. | Not run. |
-| OP7 | Close every window, then click the Dock icon. | Recents. | Not run. |
-| OP8 | In Recents, use only the keyboard: ↓, then Return. | The second project opens. | Not run. |
-| OP9 | Click the third conversation in the preview. | The project opens on that one. | Not run. |
-| OP10 | On First run (after Welcome and agents), drop a folder. Start again with an empty data folder and drop a file, then two folders. | The folder opens. The file: "It isn't a folder." Two folders: "Drop one folder at a time." | Not run. |
-| OP11 | On First run, drag a folder slowly across the picture. | The cards stay up, with no flicker. | Not run. |
-| OP12 | Open a folder in `/private/tmp` from each screen. | The alert, with its title and reason. | Not run. |
-| OP13 | Both screens at 900×600 and 1440×900: light, dark, Reduce Motion, Reduce transparency. | They match the boards in `docs/design/reference/open-project/`, and nothing is clipped. | Not run. |
-| OP14 | VoiceOver through both screens. | Every row, state and button is read. The folder picture is skipped. | Not run. |
-| OP15 | Start a Build in a fixture project and leave it unmerged. Quit, rename the folder, start, Locate Folder… and choose it. Then the same with File → Re-link Moved Project…. | Both confirmations end "1 unmerged Build can't be resumed or merged after the move; its branch stays in the repository." Afterwards `git branch` still lists the `lokkit/b-…` branch. | Not run. |
-
-## 30. First launch: agents, the first message and the icon
+## 31. First launch: agents, the first message and the icon
 
 - **Purpose:** check in the packaged app what the tests check with fake agents and fixtures: a real install and sign-in, the clipboard, real folders, VoiceOver and the Dock.
 - **When:** before the Build of plan `p-ce2d96d533b2` merges. **Not run yet.**
-- **Written:** 2026-12-26. FL1–FL9 come from the [approved handoff](../design/reference/onboarding/README.md), section 5; FL10–FL14 from the plan.
+- **Written:** 2026-12-26. FL1–FL9 come from the [approved handoff](../design/reference/onboarding/README.md), section 5; FL10–FL14 from the plan. It sits before §29 because another Build added §30 on the same day.
 - **Rules:** §14's. Record no account, organisation, token or key in a Result.
 - **Data:** never your own. Quit your own Lokkit, then start the packaged app from Terminal.app with its own data folder: `dist/Lokkit-darwin-arm64/Lokkit.app/Contents/MacOS/Lokkit --user-data-dir="$HOME/Library/Application Support/Lokkit-live-<n>"`. For an empty one, use a new name. Open only fixture folders, outside temporary folders.
 - **Agents are shared:** a second data folder still uses your own installed agents and their sign-ins. Do FL1–FL4 in a new macOS user account, so nothing of yours is removed or signed out.
@@ -3292,3 +3264,31 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 | FL14 | While a sign-in runs, quit Lokkit. | No `claude auth login` or `codex login` process is left. | Not run. |
 
 **Not covered here:** the "Git isn't installed on this Mac" note needs a Mac without Apple's developer tools. It is unit-tested only, with the missing tools faked (`git.test.ts`).
+
+## 29. Open a project: First run, Recents and reopening
+
+- **Purpose:** check in the app what the tests check with fake windows and dialogs, and what no test reaches: the launch, Finder drops, the native dialogs, the look and VoiceOver.
+- **When:** before the Build of plan `p-d4093453d188` merges. **Not run yet.**
+- **Written:** 2026-12-24. OP1–OP14 come from the [approved handoff](../design/reference/open-project/README.md), section 7; OP15 from the plan.
+- **Rules:** §14's. Record no account, organisation, token or key in a Result.
+- **Data:** never your own. Quit your own Lokkit and start this one from Terminal.app with its own `--user-data-dir`, as in [dev-workflow](../engineering/dev-workflow.md). For an empty data folder, use a new name. Open only fixture repositories, outside temporary folders.
+- **Before it:** `ONLY=open sh test/ui/composer/run.sh` from Terminal.app prints no FAIL.
+- **Also record:** how long the first window takes to appear with a last project and without one (target: at most 100 ms more).
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| OP1 | Start with an empty data folder. | Welcome and agents (§31), with no flash of anything else. Continue, or Set up later, leads to First run. | Not run. |
+| OP2 | Open a project, start a conversation, quit, start again. | It reopens on that conversation. No `claude` or `codex` process starts. | Not run. |
+| OP3 | Open A and B, use A, click into B without typing, quit, start. | B reopens, and only B. | Not run. |
+| OP4 | Quit, rename the last project's folder, then start. | Recents, that project selected, "Folder not found". | Not run. |
+| OP5 | Locate Folder…, choose the renamed folder and confirm. | It opens with its conversations, plans and notes. | Not run. |
+| OP6 | Repeat OP4, then cancel at the folder dialog, and again at the confirmation. | Nothing changes: Recents still says "Folder not found", and Locate Folder… has the focus. | Not run. |
+| OP7 | Close every window, then click the Dock icon. | Recents. | Not run. |
+| OP8 | In Recents, use only the keyboard: ↓, then Return. | The second project opens. | Not run. |
+| OP9 | Click the third conversation in the preview. | The project opens on that one. | Not run. |
+| OP10 | On First run (after Welcome and agents), drop a folder. Start again with an empty data folder and drop a file, then two folders. | The folder opens. The file: "It isn't a folder." Two folders: "Drop one folder at a time." | Not run. |
+| OP11 | On First run, drag a folder slowly across the picture. | The cards stay up, with no flicker. | Not run. |
+| OP12 | Open a folder in `/private/tmp` from each screen. | The alert, with its title and reason. | Not run. |
+| OP13 | Both screens at 900×600 and 1440×900: light, dark, Reduce Motion, Reduce transparency. | They match the boards in `docs/design/reference/open-project/`, and nothing is clipped. | Not run. |
+| OP14 | VoiceOver through both screens. | Every row, state and button is read. The folder picture is skipped. | Not run. |
+| OP15 | Start a Build in a fixture project and leave it unmerged. Quit, rename the folder, start, Locate Folder… and choose it. Then the same with File → Re-link Moved Project…. | Both confirmations end "1 unmerged Build can't be resumed or merged after the move; its branch stays in the repository." Afterwards `git branch` still lists the `lokkit/b-…` branch. | Not run. |

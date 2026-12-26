@@ -7,8 +7,9 @@
 // `checking`, `signedout` and `missing` name the agents that start so ("claude,codex"), or they're ready; window.lk.agents
 // is what the next check finds. A sign-in waits for signed() or its Cancel. `git` is what git:check answers: "tools",
 // "repository", "top", "commit", "identity", "failed", or ready. `empty` leaves the project without conversations.
+import type { AuthStatus, Cli, GitCheckResult, LoginResult } from "../../../src/app/main/policy.ts";
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
-import type { AuthStatus, ChatEvent, Cli, GitCheckResult, LoginResult, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
+import type { ChatEvent, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { LokkitApi } from "../../../src/app/preload/preload.ts";
 import { App } from "../../../src/app/renderer/App.tsx";
 
@@ -93,14 +94,15 @@ function fixture() {
 		return { ok: true, session: info(id) };
 	};
 	const lk = {
-		state, logs, calls, answers, open, agents, git: params.get("git"), delay: 30,
+		state, logs, calls, answers, open, delay: 30,
+		push: () => say("state", structuredClone(state)),
+		agents, git: params.get("git"),
 		line: (cli: Cli, text: string) => say("auth", cli, text),
 		/** The person finished the sign-in in the browser. */
 		signed: (cli: Cli) => {
 			agents[cli] = { signedIn: true };
 			logins[cli]?.({ signedIn: true });
 		},
-		push: () => say("state", structuredClone(state)),
 		emit: (id: string, event: ChatEvent) => say("event", id, event),
 		exit: (id: string, code: number | null = 1) => {
 			open.delete(id);

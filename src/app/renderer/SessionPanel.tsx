@@ -488,9 +488,9 @@ export function headerName(name: string): string {
 	return text.length > 60 ? `${text.slice(0, 59)}…` : text;
 }
 
-export function SessionPanel({
+export function SessionPanel({ checking,
 	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
-	savedModels, connected, missing, checking, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers,
+	savedModels, connected, missing, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers,
 	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, onSaveSnippet, onField, drop, ...planActions
 }: Props) {
 	const composer = useRef<FieldHandle>(null);

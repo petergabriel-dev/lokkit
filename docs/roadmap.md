@@ -517,7 +517,7 @@ Split into M4a and M4b by the user on 2026-12-10, in the M4 discussion. The same
   - On the first message: Set up an agent when none is ready, which keeps the draft and never sends it; three suggestions; and what the folder still needs before a Build.
   - The Keystone app icon, light and dark. Packaging now needs macOS 26 and Xcode 26 ([ADR-0020][adr20]).
 - **Checked in the Build:** the three steps in WebKit on fixtures, `setup.js`'s 55 checks and the boards' four sizes. WebKit isn't the app's browser.
-- **Unverified:** Chromium, a real install and sign-in, the clipboard, VoiceOver and the Dock. To check, from Terminal.app: `sh test/ui/composer/run.sh`, `shots-open.js`, and §30 of the [live-session checklist][live], FL1–FL14.
+- **Unverified:** Chromium, a real install and sign-in, the clipboard, VoiceOver and the Dock. To check, from Terminal.app: `sh test/ui/composer/run.sh`, `shots-open.js`, and §31 of the [live-session checklist][live], FL1–FL14.
 - **Still open:** the KEYSTONE trademark check, before Lokkit is published.
 - **Next: Grok Build**, a third agent ("Show more" on Welcome and agents comes with it). Three points to settle first:
   - how Lokkit tells that it's signed in, since its command reference lists no status command, and Lokkit reads no credential file ([invariant 6](engineering/invariants.md));

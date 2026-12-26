@@ -12,8 +12,9 @@ import { addAttachments, attachedLine, collectFiles, draftOf, IMAGE_TYPES, LINK_
 import { dropZone, editStep, type ComposerAttachments, type ComposerMentions, type ComposerCommands, type ComposerObjects, type ComposerSkills, type ComposerSnippets, type FieldHandle } from "./Chat.tsx";
 import { draftHasContent, draftMessage, EMPTY_DRAFT, withoutSent, type Draft } from "./draft.ts";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
-import { isRunning, isSuggestion, PastThreadPanel, planAlone, SessionPanel, SignIn, StartConversation, type AgentChoice, type GitView, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
+import { isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
 import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type PlansChoice } from "./PlansPane.tsx";
+import { isSuggestion, planAlone, type GitView } from "./SessionPanel.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { SnippetsDialog, type SnippetsApi } from "./SnippetsDialog.tsx";
@@ -1367,13 +1368,12 @@ export function App() {
 			onApprove={(planId, choice) => void approveBuild(planId, choice, false)} />
 	), [connected, state.models, state.buildCap, approving, approveError, questionErrors, answered]);
 
+	// Only the background until then, so a reopened project never flashes the open screen.
+	if (project === undefined) return null;
 	const agentSetup = {
 		agents, logins, onSignIn: (cli: Cli) => void signIn(cli), onCancel: (cli: Cli) => void window.lokkit.cancelSignIn(cli), onCheckAgain: (cli: Cli) => void checkSignIn(cli),
 		onCopy: (command: CommandName) => window.lokkit.copyCommand(command),
 	};
-
-	// Only the background until then, so a reopened project never flashes the open screen.
-	if (project === undefined) return null;
 	if (!project) return <OpenProject recents={recents ?? { projects: [] }} busy={opening} setup={agentSetup}
 		alert={refusedFolder && refusedFolder.error === error ? { title: `Lokkit can't open “${refusedFolder.name}”`, text: refusedFolder.reason }
 			: error !== undefined ? { text: error } : recents?.error !== undefined ? { text: recents.error } : undefined}
@@ -1447,11 +1447,11 @@ export function App() {
 				{...(session.id ? { mentions: mentionsFor(session.id) } : {})}
 				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
 				onSwitchMenu={showSwitchMenu} onSetModel={(key, model, effort) => void setModel(key, model, effort)}
-				savedModels={state.models} connected={connected} missing={missing} checking={checking} {...(session.id && !build ? resumeFor(session, session.id) : {})} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
+				savedModels={state.models} connected={connected} missing={missing} {...(session.id && !build ? resumeFor(session, session.id) : {})} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
 				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps}
 				onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}
 				build={build} onStopBuild={(key) => void closeSession(key)} onReview={(id) => openWorker({ kind: "build", build: id }, "review")}
-				login={logins[session.cli]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
+				login={logins[session.cli]} checking={checking} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
 				{...(build ? planActions(build) : {})} {...(homeWork && session.key === host?.key ? { work: homeWork } : {})}
 				{...(session.mode === "home" ? { plansShown: plansOpen, onTogglePlans: () => setPlansOpen((open) => !open) } : {})} />
 		);
