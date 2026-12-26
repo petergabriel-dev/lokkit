@@ -79,10 +79,11 @@ function Option({ group, name, note, checked, onChoose, className = "", muted }:
 	);
 }
 
+// Divs, not paragraphs: the panels the pane opens in style theirs.
 function Group({ id, title, className, children, after }: { id: string; title: string; className: string; children: ReactNode; after?: ReactNode }) {
 	return (
 		<div className={className}>
-			<p className="agent-heading" id={id}>{title}</p>
+			<div className="agent-heading" id={id}>{title}</div>
 			<div role="radiogroup" aria-labelledby={id}>{children}</div>
 			{after}
 		</div>
@@ -129,8 +130,8 @@ export function AgentPane({ agents, lists, value, started, limitsOf, now, onChoo
 					))}
 				</Group>
 				<Group id={`${id}-model`} title="Model" className="agent-column" after={<>
-					{!models && <p className="agent-hint">{`Start a ${label} session once to list its models.`}</p>}
-					{notes.line && <p className="agent-hint">{notes.line}</p>}
+					{!models && <div className="agent-hint">{`Start a ${label} session once to list its models.`}</div>}
+					{notes.line && <div className="agent-hint">{notes.line}</div>}
 				</>}>
 					{defaults && <Option group={`${id}-model`} name="Default" checked={value.model === undefined} onChoose={() => onChoose({ cli })} />}
 					{models?.map((m) => <Option key={m.id} group={`${id}-model`} name={m.label} note={notes.model(m)} checked={m.id === value.model} onChoose={() => pick(m)} />)}
@@ -144,7 +145,7 @@ export function AgentPane({ agents, lists, value, started, limitsOf, now, onChoo
 			)}
 			{started && started.cli !== cli && (
 				<div className="agent-switch">
-					<p>{`This starts a fresh ${label} session, with a handoff from this conversation.`}</p>
+					<div>{`This starts a fresh ${label} session, with a handoff from this conversation.`}</div>
 					<button type="button" className="button button-primary" onClick={onSwitch}>{`Switch to ${label}`}</button>
 				</div>
 			)}
@@ -166,9 +167,11 @@ export interface AgentPickerProps {
 	reason?: string;
 	/** No border: in the composer. */
 	bare?: boolean;
+	/** The id of the words beside the button that describe it: "Build with". */
+	describedBy?: string;
 }
 
-export function AgentPicker({ agents, lists, value, onChange, onSwitch, disabled = false, reason, bare }: AgentPickerProps) {
+export function AgentPicker({ agents, lists, value, onChange, onSwitch, disabled = false, reason, bare, describedBy }: AgentPickerProps) {
 	const id = useId();
 	const pane = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
@@ -188,7 +191,7 @@ export function AgentPicker({ agents, lists, value, onChange, onSwitch, disabled
 	return (
 		<>
 			<button type="button" className={bare ? "button agent-picker agent-picker-bare" : "button agent-picker"} popoverTarget={id} aria-haspopup="dialog" aria-expanded={open}
-				aria-label={`Agent, model and effort: ${label}`} disabled={off} title={disabled ? reason : undefined}>
+				aria-label={`Agent, model and effort: ${label}`} aria-describedby={describedBy} disabled={off} title={disabled ? reason : undefined}>
 				<span className="agent-picker-label">{label}</span>
 				<Icon name="chevron-down" size="line" />
 			</button>

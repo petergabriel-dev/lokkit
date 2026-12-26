@@ -5,7 +5,7 @@ One button that opens one pane to choose the agent, its model and its effort, wi
 - **File path:** `src/app/renderer/AgentPicker.tsx`, with its rules in `src/app/renderer/app.css`.
 - **Base component:** new, in place of `AgentPicker` in `SessionPanel.tsx`; reuses [Icon](Icon.md) and `.button`.
 - **Design delta (redesign):** three native selects → one button and a two-column pane. Differences from the pictures: effort levels are written as the agent reports them.
-- **Props/types:** `AgentPicker { agents: PickerAgent[]; lists; value: AgentChoice; onChange(choice); onSwitch?(choice); disabled?; reason?; bare? }`; `PickerAgent { cli; label; note?; found }`. `onSwitch` marks a started conversation. Pure helpers: `pickLabel`, `pickNotes`, `splitAgents`.
+- **Props/types:** `AgentPicker { agents: PickerAgent[]; lists; value: AgentChoice; onChange(choice); onSwitch?(choice); disabled?; reason?; bare?; describedBy? }` (`describedBy`: the id of the caption beside it, "Plan with" or "Build with"); `PickerAgent { cli; label; note?; found }`. `onSwitch` marks a started conversation. Pure helpers: `pickLabel`, `pickNotes`, `splitAgents`.
 - **No name of an agent, model, level or limit is in the code.** They come from what the agent reports, and are plain text ([invariant 10](../../engineering/invariants.md)).
 
 ## Where (handoff 5.1)

@@ -283,7 +283,6 @@ body {
 
 .agent-heading,
 .agent-hint {
-	margin: 0;
 	padding: var(--space-1) var(--space-2);
 	font: var(--type-caption);
 	color: var(--ink-muted);
@@ -399,8 +398,7 @@ body {
 	padding: var(--space-3) var(--space-4);
 }
 
-.agent-switch p {
-	margin: 0;
+.agent-switch > div {
 	font: var(--type-caption);
 	font-weight: 400;
 	color: var(--ink-muted);
@@ -2078,14 +2076,20 @@ body {
 	padding-left: var(--space-4);
 }
 
-/* M8b: a Build's model and effort, on their own line above Approve Build; they wrap under each other
-   when the pane is too narrow. */
+/* "Build with" or "Plan with" and the picker, on their own line above the button that starts it; they wrap when the
+   pane is too narrow. */
 .plan-choice {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: var(--space-1) var(--space-3);
+	gap: var(--space-1) var(--space-2);
 	margin: var(--space-2) 0 0;
+}
+
+.chat-proposal-actions > .plan-choice {
+	flex: 1 0 100%;
+	min-width: 0;
+	margin: 0;
 }
 
 .plan-choice-note {
@@ -3881,25 +3885,6 @@ body {
 
 .chat-proposal-action + .chat-proposal-action::before {
 	content: "· ";
-}
-
-/* M9a: PlanHandoff's Agent, Model and Effort, each label above its select; the three wrap as one group. */
-.chat-handoff-fields {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: flex-end;
-	gap: var(--space-2);
-}
-
-.chat-handoff-field {
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-1);
-}
-
-/* With labels above the selects, the buttons sit on the selects' line. */
-.chat-proposal-actions:has(.chat-handoff-fields) {
-	align-items: flex-end;
 }
 
 .chat-proposal-note {

@@ -189,14 +189,7 @@ interface PickerProps {
 	effort?: string;
 	disabled: boolean;
 	reason?: string;
-	/** The selects' visible labels: "Model" and "Effort" in a session's header. */
-	labels?: readonly [string, string];
-	/**
-	 * "Agent default" and "Model default" are choices too, first in each list (beside Approve Build);
-	 * otherwise they only show while nothing is saved. A default comes back as undefined.
-	 */
-	defaults?: boolean;
-	onChange(model: string | undefined, effort: string | undefined): void;
+	onChange(model: string, effort: string | undefined): void;
 }
 
 /**
@@ -204,7 +197,7 @@ interface PickerProps {
  * selects showing the saved choice: a refused change leaves them on it. Labels are agent-written and
  * render as text only (invariant 10).
  */
-export function SessionPicker({ models, model, effort, disabled, reason, labels = ["Model", "Effort"], defaults = false, onChange }: PickerProps) {
+export function SessionPicker({ models, model, effort, disabled, reason, onChange }: PickerProps) {
 	const chosen = models?.find((m) => m.id === model);
 	const efforts = chosen?.efforts ?? [];
 	const level = effort !== undefined && efforts.includes(effort) ? effort : undefined;
@@ -212,23 +205,22 @@ export function SessionPicker({ models, model, effort, disabled, reason, labels 
 	return (
 		<>
 			<label className="picker">
-				<span className="picker-label">{labels[0]}</span>
+				<span className="picker-label">Model</span>
 				<select className="picker-select" value={chosen ? chosen.id : ""} disabled={off} title={disabled ? reason : undefined}
 					onChange={(e) => {
 						const next = models?.find((m) => m.id === e.target.value);
 						if (next) onChange(next.id, level !== undefined && next.efforts.includes(level) ? level : undefined);
-						else if (defaults && e.target.value === "") onChange(undefined, undefined);
 					}}>
-					{!models ? <option value="" disabled>Models…</option> : (defaults || !chosen) && <option value="" disabled={!defaults}>Agent default</option>}
+					{!models ? <option value="" disabled>Models…</option> : !chosen && <option value="" disabled>Agent default</option>}
 					{models?.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
 				</select>
 			</label>
 			{chosen && efforts.length > 0 && (
 				<label className="picker">
-					<span className="picker-label">{labels[1]}</span>
+					<span className="picker-label">Effort</span>
 					<select className="picker-select" value={level ?? ""} disabled={off} title={disabled ? reason : undefined}
-						onChange={(e) => (e.target.value ? onChange(chosen.id, e.target.value) : defaults && onChange(chosen.id, undefined))}>
-						{(defaults || level === undefined) && <option value="" disabled={!defaults}>Model default</option>}
+						onChange={(e) => onChange(chosen.id, e.target.value)}>
+						{level === undefined && <option value="" disabled>Model default</option>}
 						{efforts.map((value) => <option key={value} value={value}>{value}</option>)}
 					</select>
 				</label>
@@ -560,7 +552,7 @@ export function SessionPanel({ checking,
 					{!build && !conversation && onSetModel && session.status !== "error" && session.status !== "exited" && (
 						<SessionPicker models={session.models} model={session.model} effort={session.effort}
 							disabled={session.status !== "idle"} reason={session.status === "working" || session.status === "waiting" ? "Wait for the turn to end." : "Wait for the session to start."}
-							onChange={(model, effort) => model !== undefined && onSetModel(session.key, model, effort)} />
+							onChange={(model, effort) => onSetModel(session.key, model, effort)} />
 					)}
 					{/* M8b: last in the group. A native menu of the valid targets; enabled only while the session is idle. */}
 					{!build && !conversation && session.mode !== "build" && onSwitchMenu && session.status !== "error" && session.status !== "exited" && (

@@ -88,7 +88,7 @@ async page => {
   await button.click(); await wait();
   check("a started conversation: no Default model", await pane.locator(".agent-column").nth(1).locator(".agent-option-name").allTextContents(), ["Opus", "Haiku"]);
   await click("Codex"); await click("GPT"); await click("low");
-  check("another agent: nothing is sent, and the switch is there", [await picks(), await button.locator(".agent-picker-label").textContent(), await pane.locator(".agent-switch p").textContent()], [[], "Claude Code · Opus", "This starts a fresh Codex session, with a handoff from this conversation."]);
+  check("another agent: nothing is sent, and the switch is there", [await picks(), await button.locator(".agent-picker-label").textContent(), await pane.locator(".agent-switch > div").textContent()], [[], "Claude Code · Opus", "This starts a fresh Codex session, with a handoff from this conversation."]);
   await page.keyboard.press("Escape"); await wait(); await button.click(); await wait();
   check("closing drops the pick", [await picks(), await chosen(), await pane.locator(".agent-switch").count()], [[], ["Claude Code", "Opus", "Default"], 0]);
   await click("Codex"); await click("Claude Code");
@@ -126,6 +126,23 @@ async page => {
   await page.setViewportSize({ width: 900, height: 600 }); await wait();
   check("900×600: the label shortens, Attach and Send stay whole", await page.locator(".centre main:not([hidden]) .chat-composer").evaluate((el) => { const [label, attach, send, box] = [".agent-picker-label", '[aria-label="Attach files"]', '[aria-label="Send"]', ".agent-picker"].map((s) => el.querySelector(s)); return [label.scrollWidth > label.clientWidth, attach.offsetWidth, send.offsetWidth, attach.offsetTop === box.offsetTop, box.getBoundingClientRect().right <= send.getBoundingClientRect().left]; }), [true, 28, 28, true, true]);
   await page.setViewportSize({ width: 1280, height: 800 });
+
+  // A plan suggestion: choosing sends nothing; Plan sends what the picker shows.
+  await load();
+  await page.getByRole("button", { name: "Resume", exact: true }).first().click(); await wait(250);
+  await page.evaluate((id) => window.lk.emit(id, { type: "proposal", id: "p1", ui: 'root = ProposalCard("Ready to plan it.", [PlanHandoff("claude", "opus", "high")])', summary: "Suggestion: Plan with Claude Code" }), HEADER); await wait();
+  const suggestion = page.locator(".chat-proposal"), planned = suggestion.locator(".agent-picker");
+  const handoffs = () => last("planHandoff");
+  check("a suggestion: Plan with, on its own choice", [await planned.textContent(), await planned.evaluate((el) => document.getElementById(el.getAttribute("aria-describedby")).textContent)], ["Claude Code · Opus · high", "Plan with"]);
+  await planned.click(); await wait(); await click("low");
+  check("another effort sends nothing", [await planned.textContent(), await handoffs()], ["Claude Code · Opus · low", []]);
+  await page.keyboard.press("Escape"); await wait();
+  const plan = async () => { await page.evaluate(() => { window.lk.answers.planHandoff = { ok: false, error: "Not now." }; }); await suggestion.getByRole("button", { name: "Plan", exact: true }).click(); await wait(150); };
+  await plan();
+  await planned.click(); await wait(); await click("Codex"); await page.keyboard.press("Escape"); await wait();
+  check("nor does another agent, which has no switch line here", (await handoffs()).length, 1);
+  await plan();
+  check("Plan sends what it shows", await handoffs(), [[HEADER, "claude", "opus", "low"], [HEADER, "codex", null, null]]);
 
   // In the composer during a turn: Escape and Return are the pane's.
   await load();

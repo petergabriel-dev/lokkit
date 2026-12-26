@@ -17,7 +17,7 @@ const none = () => undefined;
 
 /** The pane as text: `(x)` a chosen option, `( )` another, `/` between lines, `[…]` an icon. */
 const pane = (props: object) => iconWords(render(AgentPane, { agents: both, lists, value: { cli: "claude" }, limitsOf: none, now, onChoose: none, ...props }))
-	.replace(/<input[^>]*?( checked="")?\/>/g, (_, checked) => (checked ? "(x) " : "( ) ")).replace(/<\/(p|label|button)>/g, " / ").replace(/<\/span><span class="agent-note"/g, ", <span").replace(/ aria-label="[^"]*"/g, "").replace(/<[^>]+>/g, "").trim();
+	.replace(/<input[^>]*?( checked="")?\/>/g, (_, checked) => (checked ? "(x) " : "( ) ")).replace(/<\/(div|label|button)>/g, " / ").replace(/<\/span><span class="agent-note"/g, ", <span").replace(/ aria-label="[^"]*"/g, "").replace(/<[^>]+>/g, "").replace(/(\s*\/)+(?=\s|$)/g, " /").trim();
 const button = (props: object) => iconWords(render(AgentPicker, { agents: both, lists, value: { cli: "claude" }, onChange: none, ...props }));
 
 test("the button: the agent, the model and the effort, with the defaults said or left out, and the same in its name", () => {
@@ -47,7 +47,7 @@ test("the pane: three groups of native radios, each named by its heading", () =>
 	assert.equal(pane({ value: { cli: "claude", model: "opus", effort: "high" } }),
 		"Agent / (x) Claude Code[check] / ( ) Codex / Model / ( ) Default / (x) Opus[check] / ( ) Haiku / Effort / ( ) Default / ( ) low / (x) high /");
 	const html = render(AgentPane, { agents: both, lists, value: { cli: "claude", model: "opus" }, limitsOf: none, now, onChoose: none });
-	const names = [...html.matchAll(/id="([^"]+)">(Agent|Model|Effort)<\/p><div role="radiogroup" aria-labelledby="([^"]+)"/g)];
+	const names = [...html.matchAll(/id="([^"]+)">(Agent|Model|Effort)<\/div><div role="radiogroup" aria-labelledby="([^"]+)"/g)];
 	assert.deepEqual(names.map(([, id, title, by]) => [title, id === by]), [["Agent", true], ["Model", true], ["Effort", true]]);
 	assert.equal(new Set([...html.matchAll(/type="radio" class="visually-hidden" name="([^"]+)"/g)].map((m) => m[1])).size, 3, "arrows stay in a group");
 	assert.doesNotMatch(html, /style=|disabled/);

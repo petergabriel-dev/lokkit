@@ -42,7 +42,7 @@ async page => {
   // A closed planner's saved log draws the same card, with its approval.
   await lk(([id, event]) => window.lk.logs[id].push(event), [PLANNER, notice(ONE, "Fix the header's height")]);
   await row.getByRole("button", { name: "Open" }).click(); await wait(250);
-  check("a saved log: the draft, open, with its approval", [await label(ONE), await isOpen(ONE), await card(ONE).getByRole("button").allTextContents()], ["Plan: Fix the header's height, Draft", true, ["Approve Build"]]);
+  check("a saved log: the draft, open, with its approval", [await label(ONE), await isOpen(ONE), await card(ONE).getByRole("button").allTextContents()], ["Plan: Fix the header's height, Draft", true, ["Claude Code · Default", "Approve Build"]]);
   await lk((id) => { window.lk.logs[id].pop(); }, PLANNER);
   await modal.getByRole("button", { name: "Resume" }).click(); await wait(300);
 
@@ -86,15 +86,31 @@ async page => {
   check("Space folds it", [await isOpen(ONE), await top()], [false, at]);
   await summary(TWO).focus();
   const stops = [];
-  for (let i = 0; i < 12 && stops.at(-1) !== "Approve Build"; i++) { await page.keyboard.press("Tab"); stops.push(await lk(() => { const el = document.activeElement; return el.closest(".plan-card") ? (el.tagName === "SELECT" ? "select" : el.tagName === "BUTTON" ? el.textContent : "scrolls") : "outside"; })); }
-  check("Tab goes through the card to its approval", [stops.at(-1), stops.includes("outside"), stops.indexOf("select") < stops.indexOf("Approve Build")], ["Approve Build", false, true]);
+  for (let i = 0; i < 12 && stops.at(-1) !== "Approve Build"; i++) { await page.keyboard.press("Tab"); stops.push(await lk(() => { const el = document.activeElement; return el.closest(".plan-card") ? (el.matches(".agent-picker") ? "picker" : el.tagName === "BUTTON" ? el.textContent : "scrolls") : "outside"; })); }
+  check("Tab goes through the card to its approval", [stops.at(-1), stops.includes("outside"), stops.at(-2)], ["Approve Build", false, "picker"]);
 
   // An approval sends this card's own plan; Cancel in Lokkit's confirmation says nothing.
   await lk(() => { window.lk.answers.approveBuild = () => new Promise((resolve) => setTimeout(() => resolve({ ok: false, error: "Canceled.", canceled: true }), 300)); });
-  await page.keyboard.press("Enter"); await page.keyboard.press("Enter"); const starting = await card(TWO).getByRole("button").textContent(); await shot("starting"); await wait(450);
+  await page.keyboard.press("Enter"); await page.keyboard.press("Enter"); const starting = await card(TWO).getByRole("button").last().textContent(); await shot("starting"); await wait(450);
   check("while it starts", starting, "Starting…");
-  check("one request, for this plan", (await sent("approveBuild")).map(([id]) => id), [TWO]);
-  check("canceled: as it was", [await card(TWO).getByRole("button").allTextContents(), await card(TWO).getByRole("alert").count()], [["Approve Build"], 0]);
+  check("one request, for this plan, with no agent: nothing was picked", await sent("approveBuild"), [[TWO, {}]]);
+  check("canceled: as it was", [await card(TWO).getByRole("button").allTextContents(), await card(TWO).getByRole("alert").count()], [["Claude Code · Default", "Approve Build"], 0]);
+
+  // The picker: choosing sends nothing; Approve Build sends what it shows. A new agent resets the model and effort.
+  const picker = card(TWO).locator(".agent-picker"), open = page.locator(".agent-pane:popover-open");
+  const pick = async (name) => { await open.getByRole("radio", { name }).press("Space"); await wait(50); };
+  const isModal = () => modal.evaluate((el) => el.open);
+  await picker.click(); await wait(); await shot("picker");
+  await pick(/^Opus/); await pick("high");
+  check("a model and an effort: shown, and nothing sent", [await picker.textContent(), (await sent("approveBuild")).length], ["Claude Code · Opus · high", 1]);
+  await page.keyboard.press("Escape"); await wait();
+  check("Escape closes only the picker", [await open.count(), await isModal(), await picker.evaluate((el) => el === document.activeElement)], [0, true, true]);
+  const cancel = () => lk(() => { window.lk.answers.approveBuild = { ok: false, error: "Canceled.", canceled: true }; });
+  await cancel(); await card(TWO).getByRole("button", { name: "Approve Build" }).click(); await wait();
+  check("Approve Build sends them, and no agent", (await sent("approveBuild"))[1], [TWO, { model: "opus", effort: "high" }]);
+  await picker.click(); await wait(); await pick(/^Codex/); await page.keyboard.press("Escape"); await wait();
+  await cancel(); await card(TWO).getByRole("button", { name: "Approve Build" }).click(); await wait();
+  check("another agent: sent, on its default", [await picker.textContent(), (await sent("approveBuild"))[2]], ["Codex · Default", [TWO, { cli: "codex" }]]);
 
   // Replaced before the click was handled: the refusal shows on the card, folded by then.
   const REFUSED = `Plan ${TWO} is cleared; only a draft can be built.`;

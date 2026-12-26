@@ -2,10 +2,10 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import type { BuildView, Cli, DiffResult, ModelOption, PlanResult, ProjectStateView } from "../main/policy.ts";
 import type { SectionDiff } from "../main/plans.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
+import { AgentPicker, pickerAgents } from "./AgentPicker.tsx";
 import { IconButton } from "./Icon.tsx";
 import { CLI_LABELS, conversationName, planStatus, planThreadName, when } from "./labels.ts";
 import { CheckoutWaitBlock } from "./BuildReview.tsx";
-import { SessionPicker } from "./SessionPanel.tsx";
 import { revisionOf } from "./work.ts";
 
 interface Props {
@@ -252,11 +252,11 @@ const AGENTS: readonly Cli[] = ["claude", "codex"];
 
 export interface ApproveBuildProps {
 	plan: PlanRecord;
-	/** The agent the planner asked for, else the planner's own: where the Agent select starts. */
+	/** The agent the planner asked for, else the planner's own: where the picker starts. */
 	agent?: Cli;
 	/** Each agent's last reported model list, from the project state (M8b). */
 	models?: ProjectStateView["models"];
-	/** The agents signed in: the Agent select's choices, with `agent`. */
+	/** The agents signed in: the picker's choices, with `agent`. */
 	connected: readonly Cli[];
 	/** The plan whose Build is starting, if any. */
 	approving?: string;
@@ -307,30 +307,20 @@ export function ApproveBuild({ plan, agent, models, connected, approving, error,
 	const ids = useId();
 	const [picked, setPicked] = useState<Cli>();
 	const [choice, setChoice] = useState<{ model?: string; effort?: string }>();
-	const { cli, agents, list, suggested, suggestedEffort, model, effort, send } = approveChoice({ plan, agent, models, connected, picked, choice });
+	const { cli, agents, suggested, suggestedEffort, model, effort, send } = approveChoice({ plan, agent, models, connected, picked, choice });
 	const off = approving !== undefined || buildCap !== undefined;
 	const capped = buildCap !== undefined;
 	return (
 		<>
 			{/* The agent, model and effort, before the button that starts it: the confirmation names them. */}
 			<div className="plan-choice">
-				<label className="picker">
-					<span className="picker-label">Agent</span>
-					<select className="picker-select" value={cli ?? ""} disabled={off || agents.length === 0}
-						onChange={(e) => {
-							const next = agents.find((c) => c === e.target.value);
-							if (!next) return;
-							// A new agent resets the model and effort to its defaults.
-							setPicked(next);
-							setChoice({});
-						}}>
-						{agents.length === 0 && <option value="" disabled>No agent signed in</option>}
-						{agents.map((c) => <option key={c} value={c}>{CLI_LABELS[c]}</option>)}
-					</select>
-				</label>
-				<SessionPicker models={list ?? []} model={model} effort={effort} labels={["Build model", "Build effort"]} defaults
-					disabled={off} onChange={(next, level) => setChoice({ ...(next !== undefined ? { model: next } : {}), ...(level !== undefined ? { effort: level } : {}) })} />
-				{!list && cli && <p className="muted plan-choice-note">Start a {CLI_LABELS[cli]} session once to list its models.</p>}
+				<span className="picker-label" id={`${ids}-with`}>Build with</span>
+				<AgentPicker agents={pickerAgents(connected, [], [], agents)} lists={models} value={{ cli: cli ?? AGENTS[0]!, ...(model !== undefined && { model }), ...(effort !== undefined && { effort }) }}
+					describedBy={`${ids}-with`} disabled={off} onChange={(next) => {
+						// A new agent resets the model and effort to its defaults. Only a picked agent goes with the request.
+						if (next.cli !== cli) setPicked(next.cli);
+						setChoice({ ...(next.model !== undefined ? { model: next.model } : {}), ...(next.effort !== undefined ? { effort: next.effort } : {}) });
+					}} />
 				{suggested && <p className="muted plan-choice-note">Suggested by the planner: {suggested.label}{suggestedEffort !== undefined ? ` · ${suggestedEffort}` : ""}</p>}
 			</div>
 			<p className="plan-actions">
@@ -361,7 +351,7 @@ export interface PlanDetailProps {
 	onApproveRevision?(buildId: string, planId: string): void;
 	/** The agent that would build it: the planner's request, or the planner's own (as builds.ts reads it). */
 	agent?: Cli;
-	/** The agents signed in, for the Agent select (M9b). */
+	/** The agents signed in, for the picker (M9b). */
 	connected?: readonly Cli[];
 	/** Each agent's last reported model list, from the project state (M8b). */
 	models?: ProjectStateView["models"];

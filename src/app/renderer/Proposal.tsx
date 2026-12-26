@@ -7,6 +7,7 @@ import { Renderer, useTriggerAction } from "@openuidev/react-lang";
 import { Component, createContext, useContext, useId, useMemo, useState, type ReactNode } from "react";
 import type { Cli } from "../main/policy.ts";
 import { actionLabel, COMPONENTS, handoffChoice, handoffSummary, proposalAction, proposalLibrary, proposalParses, type ActionComponent, type ModelLists, type ProposalAction } from "../main/proposals.ts";
+import { AgentPicker, pickerAgents } from "./AgentPicker.tsx";
 
 /** The action type each button reports through OpenUI; anything else is ignored. */
 const ACTION = "lokkit:proposal";
@@ -25,7 +26,7 @@ export interface ProposalCardProps {
 	cli: Cli;
 	/** Both agents' model lists, this session's own for its agent. */
 	lists: ModelLists;
-	/** M9a: the agents signed in, which a PlanHandoff's Agent select offers. */
+	/** M9a: the agents signed in, which a PlanHandoff's picker offers. */
 	connected?: readonly Cli[];
 	/** M9a: the project's planner default, a PlanHandoff's second prefill. */
 	plannerDefault?: Choice;
@@ -95,11 +96,9 @@ function action(name: ActionComponent) {
 	};
 }
 
-const AGENTS: Readonly<Record<Cli, string>> = { claude: "Claude Code", codex: "Codex" };
-
 /**
  * PlanHandoff's first values (Chat.md "PlanHandoff (M9a)"): the card's own, else the planner default,
- * else Home's own agent on its default model. Each select falls back to the next source when the
+ * else Home's own agent on its default model. Each part falls back to the next source when the
  * lists (or, for the agent, the signed-in agents) don't hold a value; none when no agent is signed in.
  */
 export function handoffPrefill(own: Partial<Choice>, card: { cli: Cli; connected: readonly Cli[]; lists: ModelLists; plannerDefault?: Choice }): Choice | null {
@@ -114,14 +113,11 @@ export function handoffPrefill(own: Partial<Choice>, card: { cli: Cli; connected
 	return { cli, model: model.id, ...(effort !== undefined ? { effort } : {}) };
 }
 
-/**
- * Home's handoff (M9a): Agent, Model and Effort selects, then Plan. Every option label is Lokkit's: an
- * agent's name, "Default model", "Default effort", and a model's label from Lokkit's saved list.
- */
+/** A conversation's handoff (M9a): "Plan with" and the agent picker, then Plan. Only Plan sends anything (invariant 1). */
 function PlanHandoff({ props }: Rendered) {
 	const card = useContext(Card);
 	const trigger = useTriggerAction();
-	const ids = { agent: useId(), model: useId(), effort: useId() };
+	const withId = useId();
 	const fields = Object.fromEntries(Object.entries(props).filter(([, value]) => value !== undefined && value !== null));
 	const checked = proposalAction({ kind: "plan-handoff", ...fields });
 	const own: Partial<Choice> = checked?.kind === "plan-handoff" ? checked : {};
@@ -132,60 +128,22 @@ function PlanHandoff({ props }: Rendered) {
 		const shown = choice ?? handoffChoice(own, card);
 		return <span className="chat-proposal-action">{handoffSummary(shown, card.lists)}</span>;
 	}
-	if (!choice) {
-		return (
-			<>
-				<span className="chat-proposal-note">Sign in to an agent to plan.</span>
-				<button type="button" className="button button-small" disabled>Plan</button>
-			</>
-		);
-	}
-	const list = card.lists[choice.cli] ?? [];
-	const model = list.find((m) => m.id === choice.model);
-	const efforts = model?.efforts ?? [];
-	const off = !card.pressable;
-	const describe = card.describedBy;
+	const off = !card.pressable || !choice;
 	const send = () => {
+		if (!choice) return;
+		const model = card.lists[choice.cli]?.find((m) => m.id === choice.model);
 		const params = { kind: "plan-handoff", cli: choice.cli, ...(model ? { model: model.id } : {}), ...(model && choice.effort !== undefined ? { effort: choice.effort } : {}) };
 		void trigger("Plan", undefined, { type: ACTION, params });
 	};
 	return (
 		<>
-			<div className="chat-handoff-fields">
-				<div className="chat-handoff-field">
-					<label className="picker-label" htmlFor={ids.agent}>Agent</label>
-					<select id={ids.agent} className="picker-select" value={choice.cli} disabled={off} aria-describedby={describe}
-						onChange={(e) => {
-							const cli = card.connected.find((c) => c === e.target.value);
-							if (cli) setChoice({ cli });
-						}}>
-						{card.connected.map((c) => <option key={c} value={c}>{AGENTS[c]}</option>)}
-					</select>
-				</div>
-				<div className="chat-handoff-field">
-					<label className="picker-label" htmlFor={ids.model}>Model</label>
-					<select id={ids.model} className="picker-select" value={model?.id ?? ""} disabled={off} aria-describedby={describe}
-						onChange={(e) => {
-							const next = list.find((m) => m.id === e.target.value);
-							setChoice({ cli: choice.cli, ...(next ? { model: next.id } : {}) });
-						}}>
-						<option value="">Default model</option>
-						{list.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-					</select>
-				</div>
-				<div className="chat-handoff-field">
-					<label className="picker-label" htmlFor={ids.effort}>Effort</label>
-					<select id={ids.effort} className="picker-select" value={choice.effort ?? ""} disabled={off || !model || efforts.length === 0} aria-describedby={describe}
-						onChange={(e) => {
-							const effort = efforts.find((level) => level === e.target.value);
-							setChoice({ cli: choice.cli, ...(model ? { model: model.id } : {}), ...(effort !== undefined ? { effort } : {}) });
-						}}>
-						<option value="">Default effort</option>
-						{efforts.map((level) => <option key={level} value={level}>{level}</option>)}
-					</select>
-				</div>
+			<div className="plan-choice">
+				<span className="picker-label" id={withId}>Plan with</span>
+				<AgentPicker agents={choice ? pickerAgents(card.connected, [], [], card.connected) : []} lists={card.lists} value={choice ?? { cli: card.cli }}
+					describedBy={card.describedBy ? `${withId} ${card.describedBy}` : withId} disabled={off} onChange={setChoice} />
+				{!choice && <span className="chat-proposal-note">Sign in to an agent to plan.</span>}
 			</div>
-			<button type="button" className="button button-small" disabled={off} aria-describedby={describe} onClick={send}>
+			<button type="button" className="button button-small" disabled={off} aria-describedby={card.describedBy} onClick={send}>
 				{actionLabel(checked, card.cli, card.lists)}
 			</button>
 		</>
