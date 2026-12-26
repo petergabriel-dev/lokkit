@@ -111,6 +111,18 @@ test("M10d T4: the field, glass columns and Button, never frosted, with Reduce t
 	assert.match(reduced, /\.button:hover:not\(:disabled\),\s*\.button:active:not\(:disabled\) \{\s*background: var\(--surface-solid-raised\);/);
 });
 
+test("icon buttons and tooltips: the sizes, the wait, the float pane, and solid under Reduce transparency", () => {
+	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
+	assert.match(rule(".icon"), /width: var\(--size-icon\);\s*height: var\(--size-icon\);/);
+	assert.match(rule(".button-icon"), /width: var\(--size-button\);\s*padding: 0;\s*interest-delay: 350ms 150ms;/);
+	assert.match(rule(".button-icon.button-small"), /width: var\(--size-control\);\s*border-radius: var\(--radius-sm\);/);
+	assert.match(rule(".button-icon.button-round"), /border-radius: var\(--radius-pill\);/);
+	assert.match(rule(".tooltip"), /position-area: top;\s*position-try-fallbacks: flip-block;[\s\S]*font: var\(--type-caption\);\s*color: var\(--ink\);[\s\S]*var\(--glass-fill-modal\)[^;]*var\(--ambient-base\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-sm\);\s*box-shadow: var\(--shadow-modal\);/);
+	assert.doesNotMatch(rule(".tooltip"), /transition|animation/);
+	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
+	assert.match(reduced, /\.button-quiet\.button-icon\[aria-pressed="true"\],\s*\.tooltip \{\s*background: var\(--surface-solid-raised\);/);
+});
+
 test("the panel header shows the CLI and mode in full: only the limits shorten, and the state wraps first", () => {
 	for (const who of [
 		'<span className="panel-who">{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span></span>',

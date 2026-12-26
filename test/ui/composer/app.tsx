@@ -1,7 +1,7 @@
 // §28: the whole window in Chromium, on a stand-in for the preload's `window.lokkit`: no agent, no Electron, no
 // server. `?app` draws it (main.tsx). window.lk holds the fixture: `state` with push() to send it, emit() for a chat
 // event, exit() for a process that ended by itself, menu() for a menu command, `calls` for every request the window
-// made, `texts` and `diffs` for its saved plans, and `answers` to steer a request's next answer (a value, or a function of its arguments).
+// made, icon() for one more icon button, `texts` and `diffs` for its saved plans, and `answers` to steer a request's next answer (a value, or a function of its arguments).
 // `?app&open=saved` (or `missing`, `long`, `none`) starts with no project: Recents with saved projects, with the last
 // one's folder gone, with six long names, or Welcome and agents and then First run.
 // `checking`, `signedout` and `missing` name the agents that start so ("claude,codex"), or they're ready; window.lk.agents
@@ -14,7 +14,9 @@ import type { RecentProjects } from "../../../src/app/main/opening.ts";
 import type { ChatEvent, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { SectionDiff } from "../../../src/app/main/plans.ts";
 import type { LokkitApi } from "../../../src/app/preload/preload.ts";
+import { createRoot } from "react-dom/client";
 import { App } from "../../../src/app/renderer/App.tsx";
+import { IconButton, type IconButtonProps } from "../../../src/app/renderer/Icon.tsx";
 
 declare global {
 	interface Window {
@@ -139,6 +141,14 @@ function fixture() {
 			say("opened", info(id));
 		},
 		count: (name: string) => calls.filter((call) => call.name === name).length,
+		/** Puts an icon button at the end of an element, or at a corner of the window. */
+		icon: (parent: string, props: IconButtonProps, corner?: string) => {
+			const host = document.createElement("span");
+			host.className = "icon-host";
+			if (corner) host.style.cssText = `position: fixed; z-index: 9; ${corner}`;
+			document.querySelector(parent)!.append(host);
+			createRoot(host).render(<IconButton {...props} />);
+		},
 	};
 	const own: Record<string, (...args: any[]) => unknown> = {
 		getProject: () => project,

@@ -126,6 +126,70 @@ body {
 	min-height: var(--size-control);
 }
 
+/* --- Icon --- */
+
+.icon {
+	flex: none;
+	width: var(--size-icon);
+	height: var(--size-icon);
+}
+
+.icon[data-size="line"] {
+	width: var(--size-icon-line);
+	height: var(--size-icon-line);
+}
+
+.icon[data-size="small"] {
+	width: var(--size-icon-small);
+	height: var(--size-icon-small);
+}
+
+/* A square button with an icon and no words; its tooltip waits 350 ms, and stays 150 ms so the pointer can reach it. */
+.button-icon {
+	flex: none;
+	justify-content: center;
+	width: var(--size-button);
+	padding: 0;
+	interest-delay: 350ms 150ms;
+}
+
+.button-icon.button-small {
+	width: var(--size-control);
+	border-radius: var(--radius-sm);
+}
+
+.button-icon.button-round {
+	border-radius: var(--radius-pill);
+}
+
+.button-quiet.button-icon[aria-pressed="true"] {
+	color: var(--ink);
+	background: var(--glass-fill);
+}
+
+.button-quiet.button-icon:hover:not(:disabled, [aria-disabled="true"]),
+.button-quiet.button-icon:active:not(:disabled, [aria-disabled="true"]) {
+	background: var(--glass-fill-strong);
+}
+
+/* A float pane in the top layer, so no scrolling pane clips it: above its button, or below without room. */
+.tooltip {
+	position-area: top;
+	position-try-fallbacks: flip-block;
+	box-sizing: border-box;
+	max-width: 40ch;
+	margin: var(--space-1);
+	padding: var(--space-1) var(--space-2);
+	inset: auto;
+	font: var(--type-caption);
+	color: var(--ink);
+	overflow-wrap: anywhere;
+	background: linear-gradient(var(--glass-fill-modal), var(--glass-fill-modal)), var(--ambient-base);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-sm);
+	box-shadow: var(--shadow-modal);
+}
+
 .hint {
 	font-weight: 400;
 	color: var(--ink-muted);
@@ -3946,7 +4010,11 @@ body {
 	}
 
 	.button-quiet:hover:not(:disabled),
-	.button-quiet:active:not(:disabled) {
+	.button-quiet:active:not(:disabled),
+	.button-quiet.button-icon:hover:not(:disabled, [aria-disabled="true"]),
+	.button-quiet.button-icon:active:not(:disabled, [aria-disabled="true"]),
+	.button-quiet.button-icon[aria-pressed="true"],
+	.tooltip {
 		background: var(--surface-solid-raised);
 	}
 
