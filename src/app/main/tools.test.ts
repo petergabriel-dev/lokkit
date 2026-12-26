@@ -11,7 +11,7 @@ import { TOOL_NAMES, TOOLS } from "../../mcp/tools.ts";
 import { ALL_DONE, Builds } from "./builds.ts";
 import { Git } from "./git.ts";
 import { worktreesRoot, type Mode, type SessionResult } from "./policy.ts";
-import { callTool, handlers, NOT_OWN_WORKER, OTHER_CONVERSATION, WORK_CAP, WORK_TEXT, type LiveConversation, type PlanSink, type ProposalSink, type ToolResult, type ToolSession, type WorkSink } from "./tools.ts";
+import { callTool, handlers, MAX_EDITS, NOT_OWN_WORKER, OTHER_CONVERSATION, WORK_CAP, WORK_TEXT, type LiveConversation, type PlanSink, type ProposalSink, type ToolResult, type ToolSession, type WorkSink } from "./tools.ts";
 import type { ProposalContext } from "./proposals.ts";
 import { MAX_PLAN_CHANGE_PROPOSAL, PLAN_CHANGE_WAITING, Store, StoreError } from "./store.ts";
 
@@ -95,6 +95,51 @@ test("save_plan, check_plan and get_plan", async (t) => {
 	assert.match(error(await call(A, "get_plan", { id: "p-000000000000" })), /no plan/);
 });
 
+test("save_plan takes exactly one of text and edits, saves the edits as a new version, and tells the chat once", async (t) => {
+	const { store, project, session } = setup(t);
+	const posted: unknown[] = [];
+	let refuse = false;
+	const save = (args: unknown, mode: Mode = "plan", id = A) => callTool(store, session(id, mode), "save_plan", args, undefined, undefined, undefined, undefined, undefined, {
+		planSaved: (sessionId, { id: plan, title }) => (posted.push([sessionId, plan, title]), refuse ? { ok: false, error: "gone" } : { ok: true }),
+	});
+	const edit = (old: string, next: string) => ({ old, new: next });
+	for (const args of [{}, { basedOn: "p-000000000000" }, { text: plan(), edits: [edit("a", "b")] }]) assert.match(error(await save(args)), /exactly one of text/);
+	for (const edits of [[], "x", [{ old: "a" }], [{ old: "a", new: "b", all: true }], [edit("", "b")], [{ old: 1, new: "b" }], [{ old: "a", new: null }], ["a"], Array.from({ length: MAX_EDITS + 1 }, () => edit("a", "b"))]) {
+		assert.ok(error(await save({ edits })), JSON.stringify(edits)?.slice(0, 60));
+	}
+	assert.match(error(await save({ edits: [edit("a", "b")] })), /no text to edit/);
+	assert.deepEqual(store.snapshot(project).plans, []);
+
+	const first = await save({ text: plan() });
+	const { id } = json(first).plan;
+	assert.equal(json(first).edited, undefined);
+	assert.match(first.content[1]!.text, /user sees the full plan.*don't repeat it.*edits only/);
+	const second = await save({ edits: [edit("# Plan do it", "# Plan done")] });
+	assert.equal(json(second).edited, id);
+	assert.equal(json(second).plan.basedOn, id);
+	assert.equal(store.getPlan(project, json(second).plan.id).text, plan().replace("# Plan do it", "# Plan done"));
+	assert.deepEqual(posted, [[A, id, "Plan do it"], [A, json(second).plan.id, "Plan done"]]);
+
+	// Refused text is kept, and the refusal asks for edits; what the edits changed is named.
+	const refused = error(await save({ text: plan("bad").replace("## Section 4 — Tasks", "## Tasks") }));
+	assert.match(refused, /Lokkit kept this text: call save_plan with edits only[\s\S]*Section 4/);
+	assert.equal(posted.length, 2, "a refusal posts nothing");
+	refuse = true;
+	const fixed = await save({ edits: [edit("## Tasks", "## Section 4 — Tasks")] });
+	assert.equal(json(fixed).edited, "the text Lokkit refused before");
+	assert.equal(json(fixed).saved, true, "the save stands when the notice can't be shown");
+	assert.match(fixed.content[1]!.text, /couldn't show it in this chat/);
+
+	// Nothing new, and a Build's session: no notice.
+	assert.equal(json(await save({ text: plan("bad") })).saved, false);
+	assert.equal(json(await save({ text: plan("in a build") }, "build", B)).saved, true);
+	assert.equal(posted.length, 3);
+	// The list takes what the handler takes.
+	const { properties, required } = TOOLS.find((tool) => tool.name === "save_plan")!.inputSchema;
+	assert.equal(required, undefined);
+	assert.equal((properties.edits as { maxItems: number }).maxItems, MAX_EDITS);
+});
+
 test("revisions, list_plans, clear and restore", async (t) => {
 	const { call } = setup(t);
 	const one = json(await call(A, "save_plan", { text: plan("one") })).plan;
@@ -170,7 +215,7 @@ test("bad arguments are error results, never throws", async (t) => {
 	for (const args of [[], "x", 5]) assert.match(error(await call(A, "get_plan", args)), /must be an object/);
 	// No arguments, or null, means none: MCP clients may send either.
 	assert.match(error(await call(A, "get_plan", null)), /no draft plan/);
-	assert.match(error(await call(A, "save_plan", {})), /Missing argument: text/);
+	assert.match(error(await call(A, "save_plan", {})), /exactly one of text/);
 	assert.match(error(await call(A, "save_plan", { text: 5 })), /text must be/);
 	assert.match(error(await call(A, "clear_plan", { id: "../../etc" })), /plan id/);
 	assert.match(error(await call(A, "docs_check", { x: 1 })), /Unknown argument/);
@@ -379,6 +424,8 @@ test("invariant 1: no tool reaches a Build's plan switch, its dismissal or its d
 	const source = readFileSync(join(import.meta.dirname, "tools.ts"), "utf8");
 	assert.doesNotMatch(source, /switchBuildPlan|clearPlanChange|markPlanChangeDelivered|switchPlan|dismissPlanChange/);
 	assert.match(source, /store\.savePlan\(/);
+	// Nor the approval: no Build is started or requested by saving.
+	assert.doesNotMatch(source, /approveBuild|approveRevision|createBuild|startBuild/);
 });
 
 test("propose_plan_change: refused outside a Build and while one waits; the planner's view in get_plan, save_plan and get_build", async (t) => {

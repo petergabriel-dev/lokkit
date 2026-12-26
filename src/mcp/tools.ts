@@ -24,10 +24,23 @@ const tool = (name: string, description: string, properties: Record<string, unkn
 
 export const TOOLS: readonly ToolDefinition[] = [
 	tool("save_plan",
-		"Save a plan in Lokkit after the user confirms it. A saved plan never changes: saving again makes a new plan, which replaces this thread's earlier draft. Text identical to a saved plan returns that plan. Refused if check_plan would report errors. Saving doesn't start a Build; only the user can, in Lokkit. A revision of a Build's plan while its agent's proposed change waits must start with the Build's finished tasks, word for word and in order; it then waits for the user's approval.",
-		{ text: PLAN_TEXT, basedOn: { ...PLAN_ID, description: "The id of a plan, from any thread, that this plan revises. Leave it out to revise this thread's own draft: Lokkit links that one itself." } }, ["text"]),
+		"Save a plan in Lokkit as this thread's draft, and show it to the user in full in this chat: don't print it yourself. Pass exactly one of text and edits. text is the whole plan, for the first save. edits change text Lokkit already has, and are how you revise: the plan basedOn names, else the text Lokkit last refused in this thread, else this thread's draft. They apply in order, all or none. A saved plan never changes: each save makes a new version, which replaces this thread's earlier draft. Text identical to a saved plan returns that plan. Refused with check_plan's errors; Lokkit then keeps the text, so fix it with edits. Saving doesn't start a Build; only the user can, in Lokkit. A revision of a Build's plan while its agent's proposed change waits must start with the Build's finished tasks, word for word and in order; it then waits for the user's approval.",
+		{
+			text: PLAN_TEXT,
+			edits: {
+				type: "array", minItems: 1, maxItems: 100, description: "Changes to the text Lokkit has, applied in order.",
+				items: {
+					type: "object", additionalProperties: false, required: ["old", "new"],
+					properties: {
+						old: { type: "string", minLength: 1, maxLength: 262_144, description: "Text exactly as it is in the plan, after the edits before this one. It must be there exactly once." },
+						new: { type: "string", maxLength: 262_144, description: "The text to put in its place; empty removes it." },
+					},
+				},
+			},
+			basedOn: { ...PLAN_ID, description: "The id of a plan, from any thread, that this plan revises, and that edits change. Leave it out to revise this thread's own draft: Lokkit links that one itself." },
+		}),
 	tool("check_plan",
-		"Check plan text without saving it: the errors that would refuse it, warnings, its size, and the tasks it would seed from Section 4.",
+		"Check plan text without saving it: the errors that would refuse it, warnings, its size, and the tasks it would seed from Section 4. save_plan makes the same checks, so don't send a plan here before saving it.",
 		{ text: PLAN_TEXT }, ["text"]),
 	tool("get_plan",
 		"Read a saved plan: its status, lineage, tasks and full text, and the CLI of the thread that saved it, with that thread's current mode. Without an id: a plan a Build's agent has proposed changing, when this thread wrote it, with the Build's finished tasks, its current task, the reason and the proposal; otherwise this thread's current draft.",

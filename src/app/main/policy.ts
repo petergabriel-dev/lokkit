@@ -1490,7 +1490,8 @@ export type ChatEvent =
 	/** How the question `id` ended (L19), from the driver that held it: never inferred from a later message. */
 	| { type: "settled"; id: string; how: "answered"; answers: Record<string, string> }
 	| { type: "settled"; id: string; how: Exclude<QuestionEnd, "answered"> }
-	| { type: "notice"; id: string; level: "info" | "error"; text: string }
+	/** `plan`: the plan this session just saved, which the window draws from the store in the notice's place. */
+	| { type: "notice"; id: string; level: "info" | "error"; text: string; plan?: string }
 	/** M11c: an agent command Lokkit ran natively, opened or updated by id: its name, state, output (plain text) and why it failed. */
 	| { type: "command"; id: string; name: string; state: CommandState; detail?: string; error?: string }
 	/**
@@ -1515,7 +1516,7 @@ export type ChatRow =
 	 * by the agent, or, in a saved transcript, not on record. With any of them the card takes no answer.
 	 */
 	| { kind: "question"; id: string; questions: ChatQuestion[]; answers?: Record<string, string>; withdrawn?: true; ended?: "chat" | "withdrawn" | "unknown" }
-	| { kind: "notice"; id: string; level: "info" | "error"; text: string }
+	| { kind: "notice"; id: string; level: "info" | "error"; text: string; plan?: string }
 	/** M11c: an agent command Lokkit ran: Lokkit's row, never the user's message. */
 	/** `replayed` (L6): from the log of a run before this one, so its end is never announced. */
 	| { kind: "command"; id: string; name: string; state: CommandState; detail?: string; error?: string; replayed?: true }
@@ -1633,7 +1634,8 @@ export function chatEvent(value: unknown): ChatEvent | null {
 			};
 		}
 		case "notice":
-			return id && (e.level === "info" || e.level === "error") && str(e.text) ? { type: "notice", id, level: e.level, text: chatText(e.text, CHAT_LIMITS.field, "…") } : null;
+			if (e.plan !== undefined && !(str(e.plan) && PLAN_ID.test(e.plan))) return null;
+			return id && (e.level === "info" || e.level === "error") && str(e.text) ? { type: "notice", id, level: e.level, text: chatText(e.text, CHAT_LIMITS.field, "…"), ...(e.plan !== undefined ? { plan: e.plan as string } : {}) } : null;
 		case "proposal":
 			// Refused, never cut or cleaned: a changed card is a different card. The summary is Lokkit's, one line.
 			if (!id || !str(e.ui) || !str(e.summary) || e.ui.trim() === "" || chatText(e.ui, MAX_PROPOSAL_UI) !== e.ui || /[\r\n]/.test(e.summary)) return null;

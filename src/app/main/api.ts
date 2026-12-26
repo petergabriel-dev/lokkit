@@ -290,6 +290,9 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 						if (result.ok && result.fresh) await offered.claimed(result.fresh.project, id);
 						return result.ok ? { ok: true, text: result.text } : result;
 					},
+				}, {
+					// save_plan's sink: the notice that names the saved plan, in the calling session's chat only.
+					planSaved: (id, plan) => sessions.postPlanSaved(id, plan),
 				}),
 			});
 			// Before any window: a session started without the channel would have tools that can't save.

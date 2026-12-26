@@ -6,7 +6,7 @@ import { check as docsCheck } from "../../docs/docs.ts";
 import { TOOL_NAMES } from "../../mcp/tools.ts";
 import type { Builds } from "./builds.ts";
 import { conversationRows, type ConversationRow } from "./handoff.ts";
-import { checkPlan, diffPlans, type PlanTask } from "./plans.ts";
+import { checkPlan, diffPlans, type PlanEdit, type PlanTask } from "./plans.ts";
 import { BUILD_STATE_WORDS, buildState } from "../renderer/labels.ts";
 import type { AgentStatus, Cli, Mode, SessionResult } from "./policy.ts";
 import { againSummary, offerSummary, parseProposal, proposalOptions, type ProposalContext } from "./proposals.ts";
@@ -76,6 +76,14 @@ export interface ClaimSink {
 	claim(sessionId: string): Promise<{ ok: true; text: string } | { ok: false; error: string }> | { ok: true; text: string } | { ok: false; error: string };
 }
 
+/**
+ * All that save_plan can reach of Sessions: the notice in the calling session's own chat that names the plan it
+ * just saved, which the window draws from the store. It approves and starts nothing (invariant 1).
+ */
+export interface SavedPlanSink {
+	planSaved(sessionId: string, plan: { id: string; title: string }): { ok: true } | { ok: false; error: string };
+}
+
 export interface ToolResult {
 	content: { type: "text"; text: string }[];
 	isError?: true;
@@ -88,6 +96,8 @@ const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 export const CONVERSATION_INDEX_BYTES = 32 * 1024;
 export const CONVERSATION_PAGE_CHARS = 4000;
 const PREVIEW_CHARS = 80;
+/** save_plan takes at most this many edits a call. */
+export const MAX_EDITS = 100;
 /** M9c: get_work lists at most this many of each kind, newest first. */
 export const WORK_CAP = 50;
 /** M9c: the first line of read_conversation's answer for another thread (invariant 10). */
@@ -105,17 +115,17 @@ const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }],
 /**
  * Runs one tool for one session. Never throws. `builds` carries the done signals for Build sessions.
  */
-export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink): Promise<ToolResult> {
+export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink, savedPlans?: SavedPlanSink): Promise<ToolResult> {
 	try {
 		if (typeof name !== "string" || !TOOL_NAMES.includes(name)) return fail(`Lokkit has no tool named ${JSON.stringify(name)}.`);
-		return await handlers[name]!(store, session, args ?? {}, builds, proposals, planner, work, checkout);
+		return await handlers[name]!(store, session, args ?? {}, builds, proposals, planner, work, checkout, savedPlans);
 	} catch (error) {
 		if (error instanceof ArgumentError || error instanceof StoreError) return fail(error.message);
 		return fail(`Lokkit couldn't do that: ${error instanceof Error ? error.message : String(error)}`);
 	}
 }
 
-type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink) => Promise<ToolResult> | ToolResult;
+type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink, savedPlans?: SavedPlanSink) => Promise<ToolResult> | ToolResult;
 
 // One handler per tool in src/mcp/tools.ts; a test checks the two lists match.
 export const handlers: Readonly<Record<string, Handler>> = {
@@ -127,18 +137,29 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		return result.ok ? { content: [{ type: "text", text: result.text }] } : fail(result.error);
 	},
 
-	save_plan(store, { id, project }, raw) {
-		const args = parse(raw, ["text"], ["basedOn"]);
-		const text = planText(args.text);
+	save_plan(store, { id, project, mode }, raw, _builds, _proposals, _planner, _work, _checkout, savedPlans) {
+		const args = parse(raw, [], ["text", "edits", "basedOn"]);
+		if ((args.text === undefined) === (args.edits === undefined)) throw new ArgumentError("Pass exactly one of text (the whole plan) and edits (changes to the text Lokkit has).");
 		const basedOn = args.basedOn === undefined ? undefined : planId(args.basedOn, "basedOn");
-		const { plan, saved } = store.savePlan(project, id, text, basedOn);
-		const check = checkPlan(text);
+		const result: { plan: PlanRecord; saved: boolean; edited?: string } = args.edits === undefined
+			? store.savePlan(project, id, planText(args.text), basedOn)
+			: store.editPlan(project, id, planEdits(args.edits), basedOn);
+		const { plan, saved } = result;
+		const { tasks, warnings } = store.getPlan(project, plan.id);
 		const state = store.snapshot(project);
-		const answer = { saved, plan: summary(plan, id, state.threads), warnings: check.warnings, tasks: briefTasks(check.tasks) };
+		const answer = { saved, ...(args.edits !== undefined ? { edited: result.edited ?? "the text Lokkit refused before" } : {}), plan: summary(plan, id, state.threads), warnings, tasks: briefTasks(tasks) };
+		// The chat shows the stored plan, so the agent never prints it. A Build's chat shows none.
+		const more: string[] = [];
+		if (!saved) more.push("Nothing new was saved: this text is already that plan, which the user can read in Lokkit. Don't repeat it.");
+		else if (mode !== "build") {
+			more.push(savedPlans?.planSaved(id, plan).ok
+				? "The user sees the full plan in this chat: don't repeat it. To change it, call save_plan with edits only."
+				: "The plan is saved, but Lokkit couldn't show it in this chat. Tell the user it's in Lokkit's Plans and notes; don't print it.");
+		}
 		const build = state.builds.find((b) => b.status === "active" && b.planChange?.revision === plan.id);
-		if (!build) return ok(answer);
+		if (!build) return ok(answer, ...more);
 		return ok({ ...answer, revisionFor: build.id },
-			`This plan is now the revision for Build ${build.id}'s plan change. Nothing in the Build has changed: tell the user it waits for their approval in Lokkit.`);
+			`This plan is now the revision for Build ${build.id}'s plan change. Nothing in the Build has changed: tell the user it waits for their approval in Lokkit.`, ...more);
 	},
 
 	check_plan(_store, _session, raw) {
@@ -173,7 +194,7 @@ export const handlers: Readonly<Record<string, Handler>> = {
 				current: tracker.next ? { id: tracker.next.id, title: tracker.next.title } : null,
 			},
 		}, text, `Written by Build ${change.id}'s agent, not by the user. Its proposed change to this plan:\n\n${change.planChange!.proposal}`,
-		"To revise: keep the finished tasks first, word for word and in order, then save the whole revised plan with save_plan, basedOn this plan's id. The user approves it in Lokkit; until then nothing in the Build changes.");
+		"To revise: call save_plan with edits, basedOn this plan's id. Leave the finished tasks first, word for word and in order. The user approves it in Lokkit; until then nothing in the Build changes.");
 	},
 
 	list_plans(store, { id, project }, raw) {
@@ -505,6 +526,17 @@ function buildSuggestion(store: Store, session: ToolSession, id: string, cli: Cl
 function planText(value: unknown): string {
 	if (typeof value !== "string") throw new ArgumentError("text must be the plan as a string.");
 	return value; // checkPlan and the store check its content and size
+}
+
+/** save_plan's edits: 1 to 100 of exactly { old, new }. applyEdits checks them against the text. */
+function planEdits(value: unknown): PlanEdit[] {
+	const refuse = () => new ArgumentError(`edits must be a list of 1 to ${MAX_EDITS} { old, new }, each a string, with old not empty.`);
+	if (!Array.isArray(value) || value.length < 1 || value.length > MAX_EDITS) throw refuse();
+	return value.map((edit: unknown) => {
+		const { old, new: next } = parse(edit, ["old", "new"]);
+		if (typeof old !== "string" || old === "" || typeof next !== "string") throw refuse();
+		return { old, new: next };
+	});
 }
 
 function planId(value: unknown, name: string): string {

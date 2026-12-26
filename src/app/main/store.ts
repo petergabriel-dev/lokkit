@@ -359,9 +359,9 @@ export class Store {
 		const held = refusedKey(project, thread);
 		const refuse = (message: string, details: string[]) => {
 			this.#refused.set(held, { text, ...(basedOn !== undefined ? { basedOn } : {}) });
-			return new StoreError(message, details);
+			return new StoreError(`${message} Lokkit kept this text: call save_plan with edits only, and without basedOn, to fix it.`, details);
 		};
-		if (check.errors.length) throw refuse("The plan can't be saved:", check.errors);
+		if (check.errors.length) throw refuse("The plan can't be saved.", check.errors);
 		const state = this.#read(project);
 		const same = state.plans.find((p) => p.sha256 === check.sha256 && p.status !== "cleared");
 		if (same) {

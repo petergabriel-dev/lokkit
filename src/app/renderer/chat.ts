@@ -73,7 +73,7 @@ export function applyChatEvent(state: ChatState, event: ChatEvent): ChatState {
 		case "notice": {
 			// A Stop withdraws the turn's unanswered questions: their cards take no answer (row 77).
 			const stopped = event.level === "info" && event.text === STOPPED_NOTICE;
-			return append(stopped ? withdrawQuestions(state) : state, { kind: "notice", id: event.id, level: event.level, text: event.text });
+			return append(stopped ? withdrawQuestions(state) : state, { kind: "notice", id: event.id, level: event.level, text: event.text, ...(event.plan ? { plan: event.plan } : {}) });
 		}
 		case "proposal":
 			// One clickable card at a time (M8c): a new one makes every earlier one a record.

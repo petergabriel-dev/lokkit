@@ -1358,6 +1358,20 @@ export class Sessions {
 		return { ok: true };
 	}
 
+	/**
+	 * Logs, then sends, the notice that names a plan this session just saved. The window draws the stored plan in
+	 * its place. All save_plan reaches here: it approves and starts nothing (invariant 1).
+	 */
+	postPlanSaved(id: string, plan: { id: string; title: string }): { ok: true } | { ok: false; error: string } {
+		const session = this.#sessions.get(id);
+		if (!session || !session.driver || session.ended) return { ok: false, error: "This session has ended, so Lokkit can't show its plan." };
+		if (session.mode === "build") return { ok: false, error: "A Build's chat shows no saved plan." };
+		const event = chatEvent({ type: "notice", id: `plan-${randomUUID()}`, level: "info", text: `Plan saved: ${plan.title} (${plan.id})`, plan: plan.id });
+		if (!event) return { ok: false, error: "Lokkit couldn't show that plan." };
+		this.#deliver(session, event);
+		return { ok: true };
+	}
+
 	#deliver(session: Session, sent: ChatEvent): void {
 		if (!this.#current(session)) return;
 		const event = placed(session, sent);

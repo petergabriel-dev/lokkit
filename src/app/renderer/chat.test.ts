@@ -89,6 +89,11 @@ test("invariant 10: HTML, links and images in agent text come out as text, with 
 	assert.match(render(AgentText, { text: "**bold** and `code`\n\n```\nfn()\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |" }), /<strong>bold<\/strong>.*<code>code<\/code>.*<pre><code>fn\(\)\n<\/code><\/pre>.*<table>/s);
 });
 
+test("a saved plan's notice keeps the plan's id, live and from a log", () => {
+	const event: ChatEvent = { type: "notice", id: "plan-1", level: "info", text: "Plan saved: T (p-0123456789ab)", plan: "p-0123456789ab" };
+	assert.deepEqual(chatFrom([event]).rows, [{ kind: "notice", id: "plan-1", level: "info", text: event.text, plan: event.plan }]);
+});
+
 test("the Transcript's states: empty, starting, working, hidden rows, tool rows, notices and the user's plain text", () => {
 	const base = { rows: [], mode: "home" as const, status: "idle" as const, onAnswer: noop };
 	const empty = render(Transcript, base);

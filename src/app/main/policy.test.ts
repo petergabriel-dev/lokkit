@@ -867,7 +867,9 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	const sink = api.slice(api.indexOf("callTool(store, session, tool, args, builds, {"), api.indexOf("}),", api.indexOf("callTool(store, session, tool, args, builds, {")));
 	// get_work's (M9c) reaches only the list of the project's running sessions: a read.
 	// claim_checkout's (M10a) reaches only the calling session's claim: a lock and nothing else.
-	assert.deepEqual(sink.match(/\bsessions\.\w+\(/g), ["sessions.proposalContext(", "sessions.postProposal(", "sessions.planHandoff(", "sessions.liveSessions(", "sessions.claim("]);
+	assert.deepEqual(sink.match(/\bsessions\.\w+\(/g), ["sessions.proposalContext(", "sessions.postProposal(", "sessions.planHandoff(", "sessions.liveSessions(", "sessions.claim(", "sessions.postPlanSaved("]);
+	// save_plan's reaches only the notice that names the plan it saved: never an approval.
+	assert.ok(sink.includes("planSaved: (id, plan) => sessions.postPlanSaved(id, plan),"));
 	assert.ok(sink.includes("handoff: (id, choice) => sessions.planHandoff(undefined, id, choice),"));
 	assert.ok(sink.includes("live: (project) => sessions.liveSessions(project),"));
 	// M10c: a fresh claim also fingerprints the checkout through offers.ts, and the tool reaches nothing else of it: never a commit.
@@ -1104,6 +1106,15 @@ test("invariant 10: chat events are capped and cleaned before IPC, and anything 
 		{ type: "status", status: "running" }, { type: "conversation", id: "not-a-uuid" }, { type: "notice", id: "n", level: "warn", text: "x" },
 		{ type: "question", id: "q", questions: [] }, { type: "question", id: "q", questions: [{ question: "Q?", options: [] }] },
 	]) assert.equal(chatEvent(bad), null, JSON.stringify(bad));
+});
+
+test("a notice may carry the id of the plan it says was saved; a malformed one is refused whole", () => {
+	const event = { type: "notice", id: "plan-1", level: "info", text: "Plan saved: T (p-0123456789ab)", plan: "p-0123456789ab" } as const;
+	assert.deepEqual(chatEvent(event), event);
+	assert.ok(isLogged(event));
+	for (const plan of ["p-1", "P-0123456789ab", "p-0123456789ab/..", "", 7, null, {}]) assert.equal(chatEvent({ ...event, plan }), null, JSON.stringify(plan));
+	const { plan: _, ...plain } = event;
+	assert.deepEqual(chatEvent(plain), plain, "a notice without one is as before");
 });
 
 test("M8c: a proposal event is logged, and refused whole (never cut or cleaned) when its card or summary is wrong", async () => {

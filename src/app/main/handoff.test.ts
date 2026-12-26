@@ -107,6 +107,14 @@ test("M8c: a proposal is a row whose text is Lokkit's summary, ranked with notic
 	}
 });
 
+test("a saved plan is one notice line in the record, with its title and id, never its text", () => {
+	const events: LoggedEvent[] = [
+		{ type: "user", id: "u1", text: "plan it" },
+		{ type: "notice", id: "plan-1", level: "info", text: "Plan saved: The plan (p-0123456789ab)", plan: "p-0123456789ab" },
+	];
+	assert.match(buildHandoff(events, { from: "Claude Code" }).text, /^\[2\] notice: Plan saved: The plan \(p-0123456789ab\)$/m);
+});
+
 test("buildHandoff on 10,000 events takes under 100 ms and never returns more than 64 KiB", () => {
 	const events: LoggedEvent[] = [];
 	for (let i = 0; i < 10_000; i++) {

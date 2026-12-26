@@ -209,7 +209,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		},
 		events: {
 			event: (_owner, id, event) => {
-				if (event.type === "proposal") loggedFirst.push(store.readConversation(PROJECT, id).some((e) => e.type === "proposal" && e.id === event.id));
+				if (event.type === "proposal" || (event.type === "notice" && event.plan)) loggedFirst.push(store.readConversation(PROJECT, id).some((e) => e.type === event.type && e.id === event.id));
 				if (event.type === "user" && event.attachments) userLoggedFirst.push(store.readConversation(PROJECT, id).some((e) => e.type === "user" && e.id === event.id));
 				events.set(id, [...(events.get(id) ?? []), event]);
 			},
@@ -1488,6 +1488,24 @@ test("M8c: a proposal card is logged before the window gets it, changes nothing 
 	await until(() => sessions.proposalContext(other.session.id) === undefined, "the session never ended");
 	assert.equal(sessions.postProposal(other.session.id, card).ok, false);
 	assert.equal(store.readConversation(PROJECT, other.session.id).filter((e) => e.type === "proposal").length, 0);
+});
+
+test("a saved plan's notice is logged before the window gets it, carries the plan's id, and is replayed; never in a Build or an ended session", async (t) => {
+	const { sessions, last, events, store, loggedFirst } = setup(t);
+	const result = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(result.ok, JSON.stringify(result));
+	const { id } = result.session;
+	const saved = { id: "p-0123456789ab", title: "The plan" };
+	assert.deepEqual(sessions.postPlanSaved(id, saved), { ok: true });
+	const shown = events.get(id)!.at(-1)!;
+	assert.ok(shown.type === "notice" && shown.level === "info" && shown.plan === saved.id && shown.text === "Plan saved: The plan (p-0123456789ab)", JSON.stringify(shown));
+	assert.deepEqual(loggedFirst, [true], "in the log before the window got it");
+	assert.deepEqual(store.readConversation(PROJECT, id).at(-1), shown, "read back whole");
+	assert.deepEqual(last(id).sent, [], "the agent gets no message");
+	assert.equal(sessions.postPlanSaved(id, { ...saved, id: "p-1" }).ok, false, "a malformed id is refused");
+	await sessions.close(1, id);
+	assert.equal(sessions.postPlanSaved(id, saved).ok, false);
+	assert.equal(store.readConversation(PROJECT, id).filter((e) => e.type === "notice" && e.plan).length, 1);
 });
 
 test("M8c: a switch may carry the new agent's model from its saved list, checked before the old agent ends", async (t) => {
