@@ -94,7 +94,7 @@ test("MF11: the page itself never scrolls, and the grid's narrowest columns fit 
 test("M10d T4: the field, glass columns and Button, never frosted, with Reduce transparency and reduced motion", () => {
 	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
 	assert.match(rule("body"), /radial-gradient\([^;]*var\(--ambient-pool-cool\)[^;]*var\(--ambient-pool-glow\)[^;]*var\(--ambient-base\);/);
-	assert.match(rule(".threads,\n.centre,\n.pane"), /background: linear-gradient\(135deg, var\(--glass-sheen\), transparent 45%\), var\(--glass-fill\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);\s*box-shadow: var\(--shadow-glass\);/);
+	assert.match(rule(".threads,\n.usage,\n.centre,\n.pane"), /background: linear-gradient\(135deg, var\(--glass-sheen\), transparent 45%\), var\(--glass-fill\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);\s*box-shadow: var\(--shadow-glass\);/);
 	assert.match(rule(".button"), /min-height: var\(--size-button\);[\s\S]*font: var\(--type-body-strong\);[\s\S]*background: var\(--glass-fill\);[\s\S]*border-radius: var\(--radius-md\);/);
 	assert.match(rule(".button-small"), /min-height: var\(--size-control\);/, "24 px, the WCAG 2.2 minimum target");
 	assert.match(rule(".button:focus-visible"), /outline: 2px solid var\(--focus\);\s*outline-offset: 2px;/);
@@ -107,7 +107,7 @@ test("M10d T4: the field, glass columns and Button, never frosted, with Reduce t
 	// Reduce transparency: columns and buttons turn solid; what you act on is one step raised.
 	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
 	assert.ok(reduced.length > 0, "a Reduce transparency block");
-	assert.match(reduced, /\.threads,\s*\.centre,\s*\.pane,\s*\.button \{\s*background: var\(--surface-solid\);/);
+	assert.match(reduced, /\.threads,\s*\.usage,\s*\.centre,\s*\.pane,\s*\.button \{\s*background: var\(--surface-solid\);/);
 	assert.match(reduced, /\.button:hover:not\(:disabled\),\s*\.button:active:not\(:disabled\) \{\s*background: var\(--surface-solid-raised\);/);
 });
 
