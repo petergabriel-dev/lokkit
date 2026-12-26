@@ -703,6 +703,8 @@ export function SnapshotPreview({ snapshot, onClose }: { snapshot: ObjectSnapsho
 /** M11b: the Composer's field, as its owner focuses it. */
 export interface FieldHandle {
 	focus(): void;
+	/** Replaces the draft with `text`, as one step Undo takes back, and puts the caret at its end. */
+	fill(text: string): void;
 	/** M11c: Save as Snippet's text: the selection, or the whole draft when nothing is selected; pills left out. */
 	snippetText(): string;
 }
@@ -991,7 +993,14 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 		}
 		if (element.ownerDocument.activeElement === element) placeCaret(element, Math.min(at, draftLength(latest.current)));
 	}, [placed, epoch]);
+	const fill = useRef<(text: string) => void>(() => {});
+	fill.current = (text) => {
+		if (closed) return;
+		refocus.current = true;
+		apply({ draft: [...textDraft(text)], caret: text.length }, "other", lastCaret.current);
+	};
 	useImperativeHandle(fieldRef, () => ({
+		fill: (text) => fill.current(text),
 		focus: () => {
 			const element = field.current;
 			if (!element) return;

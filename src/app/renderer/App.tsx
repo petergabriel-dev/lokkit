@@ -12,7 +12,7 @@ import { addAttachments, attachedLine, collectFiles, draftOf, IMAGE_TYPES, LINK_
 import { dropZone, editStep, type ComposerAttachments, type ComposerMentions, type ComposerCommands, type ComposerObjects, type ComposerSkills, type ComposerSnippets, type FieldHandle } from "./Chat.tsx";
 import { draftHasContent, draftMessage, EMPTY_DRAFT, withoutSent, type Draft } from "./draft.ts";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
-import { isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
+import { isRunning, isSuggestion, PastThreadPanel, planAlone, SessionPanel, SignIn, StartConversation, type AgentChoice, type GitView, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
 import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type PlansChoice } from "./PlansPane.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
@@ -116,6 +116,10 @@ export function App() {
 	const starting = useRef(false);
 	const sendAfterSignIn = useRef<Cli | null>(null);
 	const startField = useRef<FieldHandle>(null);
+	// What the project needs before a Build, for the first-message screen: asked once, when that screen first shows, and
+	// again on Check again. "Not now" puts it away until the window closes.
+	const [git, setGit] = useState<{ view?: GitView; busy: boolean; hidden: boolean }>({ busy: false, hidden: false });
+	const gitAsked = useRef(false);
 	// Welcome and agents shows over the open project, which stays mounted behind it with its drafts and sessions.
 	const [settingUp, setSettingUp] = useState(false);
 	// M11c: each conversation Composer's field, by session key, for the File menu's Save as Snippet…; and the
@@ -541,7 +545,8 @@ export function App() {
 		sendAfterSignIn.current = null;
 		setStart({});
 		const kept = current.current.draft;
-		if (draftHasContent(kept) || (attachedNow.current[START_KEY]?.length ?? 0) > 0) void startConversation(kept);
+		const paths = attachedNow.current[START_KEY]?.length ?? 0;
+		if ((draftHasContent(kept) || paths > 0) && !planAlone(kept, paths)) void startConversation(kept);
 	}
 
 	// Sign in…: main starts the CLI's own login; its lines arrive meanwhile, and the status is read again when it exits.
@@ -558,6 +563,13 @@ export function App() {
 		} finally {
 			loggingIn.current.delete(cli);
 		}
+	}
+
+	/** Asks what a Build needs. A check that failed shows no note; a project that was ready all along says nothing. */
+	async function checkGit(again: boolean) {
+		setGit((g) => ({ ...g, busy: true }));
+		const result = await window.lokkit.gitCheck().catch(() => undefined);
+		setGit((g) => ({ ...g, busy: false, view: result?.ok && (result.need || again) ? result : undefined }));
 	}
 
 	/** The no-agent note's "Set up an agent". */
@@ -1188,6 +1200,13 @@ export function App() {
 	}, [project]);
 
 
+	const atStart = Boolean(project) && state !== EMPTY_STATE && activeKey === undefined;
+	useEffect(() => {
+		if (!atStart || gitAsked.current) return;
+		gitAsked.current = true;
+		void checkGit(false);
+	}, [atStart]);
+
 	// M9b: Home's work rows (ADR-0029): the items from the window's own state, and where they sit in the Home
 	// tab's transcript. UI only: nothing here is logged or sent to Home's agent. The same items and placement
 	// come back while nothing changed, so a Home delta re-renders no row.
@@ -1551,6 +1570,9 @@ export function App() {
 				{!activeRow && (
 					<StartConversation choice={choice} models={state.models} connected={connected} missing={missing} checking={checking} busy={start.busy} error={start.error}
 						draft={draft} onDraft={setDraft} onEdited={() => edited(START_KEY)} onChoice={setPick} onSend={(sent) => void startConversation(sent)} fieldRef={startField} noAgent={noAgent} onSetUp={openSetup}
+						suggestions={state !== EMPTY_STATE && !state.error && rows.length === 0 && isSuggestion(draft) && !attached[START_KEY]?.length} onSuggest={(text) => startField.current?.fill(text)}
+						{...(git.view && !git.hidden ? { git: git.view } : {})} gitBusy={git.busy} onGitCheck={() => void checkGit(true)} onGitHide={() => setGit((g) => ({ ...g, hidden: true }))}
+						onOpenTop={() => void openProject(PICKING, () => window.lokkit.openTopFolder())} onCopy={agentSetup.onCopy}
 						attachments={attachmentsFor(START_KEY)} mentions={mentionsFor()} skills={skillsFor({ cli: choice.cli }, choice.cli)}
 						objects={objects} actions={actionsFor(START_KEY, false)} snippets={snippets} onSaveSnippet={(text) => saveAsSnippet(START_KEY, text)}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}

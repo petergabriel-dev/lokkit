@@ -226,6 +226,96 @@ body {
 	color: var(--ink-muted);
 }
 
+/* What a first message can begin with: rows, each cut before its tag. */
+.suggestions h3 {
+	margin: 0 0 var(--space-1);
+	padding: 0 var(--space-3);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.suggestion {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	box-sizing: border-box;
+	width: 100%;
+	min-height: var(--size-header);
+	padding: 0 var(--space-3);
+	font: var(--type-body);
+	text-align: left;
+	color: var(--ink);
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-md);
+	transition: background-color var(--duration-fade) var(--ease-out);
+}
+
+.suggestion:hover,
+.suggestion:active {
+	background: var(--glass-fill);
+}
+
+.suggestion:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.suggestion-label {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.suggestion-tag {
+	flex: none;
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+/* What a Build needs first: an inset pane, clear inside. */
+.git-note {
+	display: grid;
+	grid-template-columns: 100%;
+	gap: var(--space-2);
+	padding: var(--space-3) var(--space-4);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+}
+
+.git-note h3,
+.git-note > p {
+	margin: 0;
+	max-width: 66ch;
+	overflow-wrap: anywhere;
+}
+
+.git-note h3 {
+	font: var(--type-body-strong);
+}
+
+.git-note-actions {
+	display: flex;
+	gap: var(--space-2);
+}
+
+/* A repository's name is as long as it likes. */
+.git-note-actions .button {
+	min-width: 0;
+}
+
+.git-note-actions .button span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.git-note-actions .button-quiet {
+	flex: none;
+}
+
 /* --- ThreadList --- */
 
 .threads {
@@ -3523,6 +3613,8 @@ body {
 
 	.chat-composer,
 	.picker-select:hover:not(:disabled),
+	.suggestion:hover,
+	.suggestion:active,
 	.chat-question-option:hover {
 		background: var(--surface-solid-raised);
 	}
@@ -3558,6 +3650,7 @@ body {
 /* Nothing moves. */
 @media (prefers-reduced-motion: reduce) {
 	.button,
+	.suggestion,
 	.thread-item,
 	.thread-close,
 	.chat-tool-line,

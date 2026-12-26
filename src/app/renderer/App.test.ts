@@ -647,7 +647,7 @@ test("M10a T12: a signed-out start keeps the message and sends it once after sig
 	assert.ok(startFn.includes("if (result.signedOut) {\n\t\t\t\tconnect(cli, false);\n\t\t\t\tsendAfterSignIn.current = cli;"));
 	const signed = app.slice(app.indexOf("function signedIn(cli: Cli) {"), app.indexOf("// Sign in…: main starts"));
 	assert.ok(signed.includes("if (sendAfterSignIn.current !== cli) return;\n\t\tsendAfterSignIn.current = null;"), "once");
-	assert.ok(signed.includes("const kept = current.current.draft;\n\t\tif (draftHasContent(kept) || (attachedNow.current[START_KEY]?.length ?? 0) > 0) void startConversation(kept);"));
+	assert.ok(signed.includes("const kept = current.current.draft;\n\t\tconst paths = attachedNow.current[START_KEY]?.length ?? 0;\n\t\tif ((draftHasContent(kept) || paths > 0) && !planAlone(kept, paths)) void startConversation(kept);"));
 	// Today's sign-in panel shows in the bare composer.
 	assert.ok(app.includes("signIn: <SignIn cli={start.signIn} login={logins[start.signIn]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}\n\t\t\t\t\t\t\t{...otherAgent(start.signIn)} onSwitchAgent={switchStartAgent} />"));
 });
@@ -920,6 +920,39 @@ test("invariant 1, onboarding: Welcome and agents over a project never sends the
 	// A menu command leaves it first, in the page too, so no dialog opens in the hidden app.
 	const command = app.slice(app.indexOf("function onCommand(command: MenuCommand) {"), app.indexOf("switch (command.type) {"));
 	assert.ok(command.includes('if (current.current.settingUp && command.type !== "undo" && command.type !== "redo" && command.type !== "returned") flushSync(() => setSettingUp(false));'));
+});
+
+test("invariant 1, first message: a suggestion only fills the field, and waits for a project whose saved state has no conversations", () => {
+	assert.ok(app.includes("onSuggest={(text) => startField.current?.fill(text)}"), "the field, never a start");
+	const chatSource = read("./Chat.tsx");
+	const fill = chatSource.slice(chatSource.indexOf("fill.current = (text) => {"), chatSource.indexOf("useImperativeHandle(fieldRef"));
+	assert.ok(fill.includes("if (closed) return;") && fill.includes('apply({ draft: [...textDraft(text)], caret: text.length }, "other", lastCaret.current);'));
+	assert.doesNotMatch(fill, /send|onSend/i);
+	assert.ok(app.includes("suggestions={state !== EMPTY_STATE && !state.error && rows.length === 0 && isSuggestion(draft) && !attached[START_KEY]?.length}"));
+});
+
+test("first message: git is asked once, when the screen first shows, and again only on Check again; Not now lasts; the top folder opens by the window's own request", () => {
+	assert.ok(app.includes("const atStart = Boolean(project) && state !== EMPTY_STATE && activeKey === undefined;"), "never for a project that opens on a conversation");
+	assert.ok(app.includes("if (!atStart || gitAsked.current) return;\n\t\tgitAsked.current = true;\n\t\tvoid checkGit(false);"));
+	assert.equal(app.match(/checkGit\(/g)?.length, 3, "its definition, that one, and Check again");
+	assert.ok(app.includes("view: result?.ok && (result.need || again) ? result : undefined"), "a failed check shows no note, and ready shows only after one");
+	assert.equal(app.match(/hidden: (true|false)/g)?.join(), "hidden: false,hidden: true", "nothing brings the notes back");
+	assert.ok(app.includes("onOpenTop={() => void openProject(PICKING, () => window.lokkit.openTopFolder())}"), "no path, and a refusal shows in the window's alert");
+	assert.ok(app.includes('{error && <p className="error app-alert" role="alert">{error}</p>}'));
+});
+
+test("first message: the suggestions' and the note's rules: ellipsis before the tag, a clear inset pane, one fade", () => {
+	const css = read("./app.css");
+	const rule = (selector: string) => css.slice(css.indexOf(`\n${selector} {`), css.indexOf("}", css.indexOf(`\n${selector} {`)));
+	assert.match(rule(".suggestion"), /min-height: var\(--size-header\);/);
+	assert.match(rule(".suggestion"), /transition: background-color var\(--duration-fade\) var\(--ease-out\);/);
+	assert.match(rule(".suggestion-label"), /min-width: 0;\s*overflow: hidden;\s*text-overflow: ellipsis;/);
+	assert.match(rule(".git-note"), /border: 1px solid var\(--glass-stroke\);/);
+	assert.doesNotMatch(rule(".git-note"), /background|shadow/);
+	assert.match(css, /\.suggestion:focus-visible \{\s*outline: 2px solid var\(--focus\);/);
+	const [solid, still] = ["@media (prefers-reduced-transparency: reduce)", "@media (prefers-reduced-motion: reduce)"].map((at) => css.indexOf(at));
+	assert.match(css.slice(solid, still), /\.suggestion:hover,\s*\.suggestion:active,[^}]*\{\s*background: var\(--surface-solid-raised\);/);
+	assert.match(css.slice(still), /\.suggestion,[^}]*\{\s*transition: none;/);
 });
 
 test("onboarding: Welcome and agents' rules: tokens only, the card within the window with only its list scrolling, and solid under Reduce transparency", () => {
@@ -1372,7 +1405,7 @@ test("M11a T7: the bare composer's pills go with its draft: a refused start keep
 	const cleared = startFn.indexOf("dropSent(START_KEY, paths);");
 	assert.ok(cleared > startFn.indexOf("if (result.ok) {") && cleared < startFn.indexOf("if (result.signedOut) {"));
 	const signed = app.slice(app.indexOf("function signedIn(cli: Cli) {"), app.indexOf("// Sign in…: main starts"));
-	assert.ok(signed.includes("if (draftHasContent(kept) || (attachedNow.current[START_KEY]?.length ?? 0) > 0) void startConversation(kept);"), "a draft of pills alone is sent once after sign-in too");
+	assert.ok(signed.includes("if ((draftHasContent(kept) || paths > 0) && !planAlone(kept, paths)) void startConversation(kept);"), "a draft of pills alone is sent once after sign-in too");
 	// M11b: a session's Send clears its pills once the server took the message; its paths go with it.
 	assert.ok(app.includes("const ok = await sendMessage(id, draft, paths);\n\t\t\t\t\tif (ok) dropSent(session.key, paths);"));
 	assert.ok(app.includes("await window.lokkit.send(id, messageText(message.text, paths.length), paths)"));
