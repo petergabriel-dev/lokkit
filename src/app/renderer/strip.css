@@ -1,0 +1,178 @@
+/* The window's own page: the strip, and the field behind every project (ProjectTabs.md). Colours, sizes and motion
+   come only from tokens.css; app.css brings the shared Button, Icon and Tooltip. */
+@import "./tokens.css";
+@import "./app.css";
+
+/* The field, drawn once across the whole window: project pages are see-through over it, so there is no seam. */
+html,
+body {
+	background:
+		radial-gradient(70% 90% at 10% 0%, var(--ambient-pool-cool), transparent 70%),
+		radial-gradient(60% 80% at 100% 100%, var(--ambient-pool-glow), transparent 70%),
+		var(--ambient-base);
+}
+
+/* --- Strip --- */
+
+/* The empty part moves the window; every tab and button doesn't. */
+.strip {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1);
+	box-sizing: border-box;
+	height: var(--size-strip);
+	padding: var(--space-1) var(--space-2) 0 0;
+	-webkit-app-region: drag;
+	app-region: drag;
+}
+
+/* macOS draws the window buttons here; in full screen it hides them. */
+.strip-buttons {
+	flex: none;
+	width: var(--size-window-buttons);
+}
+
+.strip[data-full-screen] .strip-buttons {
+	width: var(--space-4);
+}
+
+.strip-tabs {
+	display: flex;
+	flex: 0 1 auto;
+	gap: var(--space-1);
+	min-width: 0;
+	overflow: hidden;
+}
+
+.strip-add,
+.tab {
+	-webkit-app-region: no-drag;
+	app-region: no-drag;
+}
+
+/* --- Tab --- */
+
+/* It shrinks by flex between its narrowest and widest: the CSP refuses a style attribute. */
+.tab {
+	/* The board's inset before the mark. */
+	--tab-inset: 7px;
+	position: relative;
+	flex: 1 1 var(--size-tab-max);
+	box-sizing: border-box;
+	min-width: var(--size-tab-min);
+	max-width: var(--size-tab-max);
+	height: var(--size-tab);
+	color: var(--ink-muted);
+	border: 1px solid transparent;
+	border-radius: var(--radius-md);
+	transition: background-color var(--duration-fade) var(--ease-out);
+}
+
+.tab:hover {
+	color: var(--ink);
+	background: var(--glass-fill);
+}
+
+.tab[data-selected] {
+	color: var(--ink);
+	background: var(--glass-fill-strong);
+	border-color: var(--glass-stroke);
+	box-shadow: var(--shadow-glass);
+}
+
+.tab-main {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	box-sizing: border-box;
+	width: 100%;
+	height: 100%;
+	padding: 0 var(--space-1) 0 var(--tab-inset);
+	font: var(--type-body-strong);
+	color: inherit;
+	text-align: left;
+	background: none;
+	border: 0;
+	border-radius: inherit;
+}
+
+.tab-mark {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: var(--size-icon);
+	height: var(--size-icon);
+}
+
+.tab-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Over the mark, centred in the tab's height: shown on the selected tab, on hover, and with the keyboard on the tab. */
+.tab-close {
+	position: absolute;
+	inset-block-start: calc((var(--size-tab) - var(--size-control)) / 2 - 1px);
+	inset-inline-start: calc((var(--size-tab) - var(--size-control)) / 2 - 1px);
+	display: grid;
+	place-items: center;
+	width: var(--size-control);
+	height: var(--size-control);
+	padding: 0;
+	color: var(--ink-muted);
+	background: none;
+	border: 0;
+	border-radius: var(--radius-sm);
+	opacity: 0;
+	transition: background-color var(--duration-fade) var(--ease-out);
+}
+
+.tab-close:hover {
+	color: var(--ink);
+	background: var(--glass-fill-strong);
+}
+
+.tab:hover .tab-close,
+.tab[data-selected] .tab-close,
+.tab:has(.tab-main:focus-visible) .tab-close,
+.tab-close:focus-visible {
+	opacity: 1;
+}
+
+.tab:hover .tab-mark .icon,
+.tab[data-selected] .tab-mark .icon,
+.tab:has(.tab-main:focus-visible) .tab-mark .icon,
+.tab:has(.tab-close:focus-visible) .tab-mark .icon {
+	visibility: hidden;
+}
+
+/* A deliberate exception to the +2 px ring: tabs sit --space-1 apart, so the ring goes inside. */
+.tab-main:focus-visible,
+.tab-close:focus-visible,
+.strip .button:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+}
+
+/* --- Reduce transparency and reduced motion, for every rule above --- */
+
+@media (prefers-reduced-transparency: reduce) {
+	.tab:hover {
+		background: var(--surface-solid);
+	}
+
+	.tab[data-selected],
+	.tab-close:hover {
+		background: var(--surface-solid-raised);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tab,
+	.tab-close {
+		transition: none;
+	}
+}

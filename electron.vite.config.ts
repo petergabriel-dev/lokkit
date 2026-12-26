@@ -11,11 +11,12 @@ export default defineConfig({
 		build: { lib: { entry: { main: "src/app/main/main.ts", mcp: "src/mcp/server.ts", server: "src/app/main/server.ts" } } },
 	},
 	preload: {
-		// A sandboxed preload can't be an ES module.
-		build: { lib: { entry: "src/app/preload/preload.ts", formats: ["cjs"], fileName: () => "preload.cjs" } },
+		// A sandboxed preload can't be an ES module. Two, named: preload.cjs for project pages, strip.cjs for the strip and the overlay.
+		build: { lib: { entry: { preload: "src/app/preload/preload.ts", strip: "src/app/preload/strip.ts" }, formats: ["cjs"], fileName: (_format, name) => `${name}.cjs` } },
 	},
 	renderer: {
 		root: "src/app/renderer",
-		build: { rolldownOptions: { input: "src/app/renderer/index.html" } },
+		// Two pages: a project's (index.html), and the window's own strip and its overlay (strip.html).
+		build: { rolldownOptions: { input: { index: "src/app/renderer/index.html", strip: "src/app/renderer/strip.html" } } },
 	},
 });

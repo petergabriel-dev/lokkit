@@ -2,7 +2,7 @@
 
 Projects open as tabs in one Lokkit window. The strip replaces macOS's title bar; closing a tab hides its project and leaves its agents working. Frozen in the project tabs plan (`p-6c648de9f7ce`), task 2 (2026-12-27), for tasks 4, 10, 11 and 12. From the approved handoff in [`reference/project-tabs/`](../reference/project-tabs/README.md) (Clear Glass, matched as drawn; approved 2026-12-26): its sections 1, 2 and 6, `images/1`–`15`, and `boards/lokkit.css` (`tb-` classes) and `boards/Main.dc.html` (words and widths). The pictures' names, agents and times are samples.
 
-- **Pages:** the window's own page is `strip.html` (entry `strip.tsx`, styles `strip.css`, preload `strip.cjs`). It draws the strip and the window's field. Each project is its own view under the strip running `index.html`, see-through. The list and the note are drawn by a third, see-through view, `strip.html#overlay`, that exists only while one of them is open ([README](../README.md#layout)).
+- **Pages:** the window's own page is `strip.html` (entry `stripPage.tsx`, styles `strip.css`, preload `strip.cjs`). It draws the strip and the window's field. Each project is its own view under the strip running `index.html`, see-through. The list and the note are drawn by a third, see-through view, `strip.html#overlay`, that exists only while one of them is open ([README](../README.md#layout)).
 - **Text:** project names and agent labels are plain text ([invariant 10](../../engineering/invariants.md)). Agent labels come only from `CLI_LABELS`. Every other word is Lokkit's, below.
 
 ## Strip
@@ -92,7 +92,7 @@ From `boards/Main.dc.html`. Every number is named in `strip.ts` and here:
 
 ## ProjectsList
 
-- **File path:** `src/app/renderer/Overlay.tsx`, drawn by `strip.tsx` for `#overlay` (task 12).
+- **File path:** `src/app/renderer/Overlay.tsx`, drawn by `stripPage.tsx` for `#overlay` (task 12).
 - **Base component:** new; reuses Button, [Icon](Icon.md), and the float pane rows' look.
 - **Design delta:** no project list → a float pane at the top right, under the ProjectsButton.
 - **Props/types:** `{ list?: { closed: ClosedRow[]; open: OpenRow[]; recent: RecentRow[] }; note?: { kind: "working" | "needs"; name: string; id: number }; short: boolean }`.

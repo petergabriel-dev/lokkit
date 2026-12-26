@@ -12,8 +12,8 @@ const names = readdirSync(new URL(HANDOFF, import.meta.url)).filter((file) => fi
 /** The shapes of an SVG, with each one's attributes in one order: React and the files write them differently. */
 const shapes = (svg: string) => [...svg.matchAll(/<(path|rect|line|circle|polyline)\b([^>]*?)\/?>/g)].map(([, tag, rest]) => [tag, ...[...rest!.matchAll(/([\w-]+)="([^"]*)"/g)].map((a) => a[0]).sort()].join(" "));
 
-test("icons: all 17 are the handoff's shapes, inline, in the text's colour, and hidden from a screen reader", () => {
-	assert.equal(names.length, 17);
+test("icons: all 19 are the handoff's shapes, inline, in the text's colour, and hidden from a screen reader", () => {
+	assert.equal(names.length, 19);
 	for (const name of names) {
 		const html = render(Icon, { name });
 		assert.match(html, /^<svg class="icon" data-icon="[a-z0-9-]+" data-size="button" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">/, name);
@@ -27,7 +27,7 @@ test("icons: all 17 are the handoff's shapes, inline, in the text's colour, and 
 test("icons: both licences are in the file", () => {
 	const source = read("./Icon.tsx"), [isc, mit] = read(`${HANDOFF}LICENSE.txt`).split("\n---\n");
 	assert.ok(source.includes(isc!.trim()));
-	assert.ok(source.includes(mit!.split("(for the icons listed above)")[1]!.trim()), "six of them come from Feather, under MIT");
+	assert.ok(source.includes(mit!.split("(for the icons listed above)")[1]!.trim()), "seven of them come from Feather, under MIT");
 });
 
 test("icon buttons: a native button with its name, and a tooltip beside it that says the same", () => {

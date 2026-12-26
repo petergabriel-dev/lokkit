@@ -480,7 +480,7 @@ test("invariant 10: the renderer may navigate only to its own index.html", () =>
 	assert.equal(isAllowedNavigation(index, "https://example.com/index.html"), false);
 });
 
-test("invariant 10: the CSP allows only bundled scripts and styles and no network, and index.html carries it", () => {
+test("invariant 10: the CSP allows only bundled scripts and styles and no network, and index.html and strip.html carry it", () => {
 	const directives = new Map(CSP.split(";").map((d) => d.trim().split(/\s+/)).map(([name, ...values]) => [name!, values]));
 	assert.deepEqual(directives.get("default-src"), ["'none'"]);
 	assert.deepEqual(directives.get("script-src"), ["'self'"]);
@@ -488,9 +488,11 @@ test("invariant 10: the CSP allows only bundled scripts and styles and no networ
 	// No inline styles or scripts: the inline-style allowance went with the terminal (M7).
 	assert.deepEqual(directives.get("style-src"), ["'self'"]);
 	assert.ok(!/unsafe-eval|wasm-unsafe-eval|https?:|ws:|\*/.test(CSP), CSP);
-	const html = readFileSync(join(REPO, "src/app/renderer/index.html"), "utf8");
-	const meta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html);
-	assert.equal(meta?.[1], CSP, "index.html's CSP must match policy.ts");
+	for (const page of ["index.html", "strip.html"]) {
+		const html = readFileSync(join(REPO, "src/app/renderer", page), "utf8");
+		const meta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html);
+		assert.equal(meta?.[1], CSP, `${page}'s CSP must match policy.ts`);
+	}
 });
 
 test("invariant 7: no npm script starts a dev server or a debugging port", () => {
