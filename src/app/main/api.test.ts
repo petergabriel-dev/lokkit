@@ -68,7 +68,7 @@ interface Launch {
 	emit(event: ChatEvent): void;
 }
 
-function setup(t: TestContext) {
+function setup(t: TestContext, envExtra: (dir: string) => Record<string, string | undefined> = () => ({})) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lk-api-")));
 	// A home of its own, with a git identity for Builds.
 	const home = join(dir, "home");
@@ -124,6 +124,7 @@ function setup(t: TestContext) {
 		env: {
 			PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1", CLAUDE_CONFIG_DIR: join(dir, "claude-config"), CODEX_HOME: join(dir, "codex-home"),
 			LOKKIT_CLAUDE_BIN: join(dir, "claude"), LOKKIT_CODEX_BIN: join(dir, "codex"),
+			...envExtra(dir),
 		},
 		execPath: process.execPath,
 		relay: "/lokkit/out/main/mcp.js",
@@ -261,9 +262,97 @@ test("M8c: refused session:start from another conversation, and session:switch w
 test("api: sign-in status and login, whose lines carry the owner", async (t) => {
 	const { userData, electron, call, events } = setup(t);
 	await electron.request("init", { userData });
-	assert.deepEqual(await call("auth:status", 3, { cli: "claude" }), { signedIn: true });
+	assert.deepEqual(await call("auth:status", 3, { cli: "claude" }), { signedIn: true, version: "9.9.9" });
 	assert.deepEqual(await call("auth:login", 3, { cli: "codex" }), { signedIn: true });
 	assert.deepEqual(events.filter((e) => e.event === "auth:line").map((e) => e.payload), [{ owner: 3, cli: "codex", text: "Done" }]);
+});
+
+/** A setup with no agent on its PATH, and a login shell that logs each run and prints what `says` holds. */
+function bare(t: TestContext) {
+	const fx = setup(t, (dir) => ({ PATH: "/usr/bin:/bin", LOKKIT_CLAUDE_BIN: undefined, LOKKIT_CODEX_BIN: undefined, SHELL: join(dir, "shell") }));
+	const at = (name: string) => join(fx.dir, name);
+	writeFileSync(at("shell"), `#!/bin/sh\necho run >> '${at("shell-runs")}'\nsleep 0.2\n[ -f '${at("shell-says")}' ] || exit 3\nprintf 'LOKKIT_LOGIN_PATH=%s\\n' "$(cat '${at("shell-says")}')"\n`);
+	chmodSync(at("shell"), 0o755);
+	const install = (folder: string, name: string, script = FAKE_AGENT) => {
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(join(folder, name), script);
+		chmodSync(join(folder, name), 0o755);
+	};
+	return {
+		...fx, install,
+		says: (path: string) => writeFileSync(at("shell-says"), path),
+		runs: () => (existsSync(at("shell-runs")) ? readFileSync(at("shell-runs"), "utf8").trim().split("\n").length : 0),
+	};
+}
+const MISSING = { signedIn: false, missing: true };
+const FOUND = { signedIn: true, version: "9.9.9" };
+
+test("onboarding: Check again finds an agent installed in a new PATH folder, for its status, a Build's checks and git alike", async (t) => {
+	const { dir, home, userData, electron, call, install, says, runs } = bare(t);
+	await electron.request("init", { userData, packaged: true });
+	const { path, plan } = await project(dir, home, userData);
+	let asked = 0;
+	electron.handle("confirm", () => {
+		asked += 1;
+		return false;
+	});
+	assert.deepEqual(await call("auth:status", 1, { cli: "codex" }), MISSING);
+	assert.match(JSON.stringify(await call("build:approve", 1, { planId: plan.id }, path)), /No real `codex` found/);
+	// Its own folder, with a git that notes it ran. A plain status check never starts the login shell.
+	const folder = join(dir, "new-bin");
+	install(folder, "codex");
+	install(folder, "git", `#!/bin/sh\necho ran > '${join(dir, "git-ran")}'\nexec /usr/bin/git "$@"\n`);
+	says(`${folder}:/usr/bin:/bin`);
+	assert.deepEqual(await call("auth:status", 1, { cli: "codex" }), MISSING);
+	assert.equal(runs(), 0);
+
+	// Two windows at once share one shell.
+	assert.deepEqual(await Promise.all([call("auth:status", 1, { cli: "codex", again: true }), call("auth:status", 2, { cli: "claude", again: true })]), [FOUND, MISSING]);
+	assert.equal(runs(), 1);
+	assert.deepEqual(await call("auth:status", 1, { cli: "codex" }), FOUND, "the new PATH stays");
+	assert.deepEqual(await call("auth:status", 1, { cli: "codex", again: true }), FOUND);
+	assert.equal(runs(), 1, "a found agent needs no shell");
+	assert.ok(!existsSync(join(dir, "git-ran")));
+	assert.deepEqual(await call("build:approve", 1, { planId: plan.id }, path), { ok: false, error: "Canceled.", canceled: true });
+	assert.equal(asked, 1, "the Build's checks passed and the user was asked");
+	assert.ok(existsSync(join(dir, "git-ran")), "git runs from the new PATH too");
+});
+
+test("onboarding: an agent in ~/.local/bin is found with no PATH change, packaged or not", async (t) => {
+	for (const packaged of [true, false]) {
+		const { home, userData, electron, call, install, runs } = bare(t);
+		await electron.request("init", { userData, packaged });
+		assert.deepEqual(await call("auth:status", 1, { cli: "claude" }), MISSING);
+		install(join(home, ".local", "bin"), "claude");
+		assert.deepEqual(await call("auth:status", 1, { cli: "claude", again: true }), FOUND);
+		assert.equal(runs(), 0);
+	}
+});
+
+test("onboarding: a login shell that fails keeps the PATH and gives the new reason, a later read clears it, and npm start never runs it", async (t) => {
+	const { dir, home, userData, electron, call, install, says, runs } = bare(t);
+	await electron.request("init", { userData, packaged: true, pathNote: "the first reason" });
+	install(join(home, ".local", "bin"), "claude");
+	const why = async () => (await call("session:start", 1, { cli: "codex", message: "hi" }) as { error: string }).error;
+	assert.match(await why(), /\(the first reason\), so it searched only \/usr\/bin:\/bin:.*\/home\/\.local\/bin\.$/);
+	assert.deepEqual(await call("auth:status", 1, { cli: "codex", again: true }), MISSING);
+	assert.match(await why(), /shell exited with code 3\), so it searched only \/usr\/bin:\/bin:/);
+	assert.deepEqual(await call("auth:status", 1, { cli: "claude" }), FOUND, "the old PATH still works");
+	says(`${join(dir, "empty")}:/usr/bin:/bin`);
+	assert.deepEqual(await call("auth:status", 1, { cli: "codex", again: true }), MISSING);
+	assert.equal(await why(), "No real `codex` found on PATH (cmux shims skipped). Set LOKKIT_CODEX_BIN.");
+	assert.equal(runs(), 2);
+
+	for (const init of [{}, { packaged: false }]) {
+		const dev = bare(t);
+		await dev.electron.request("init", { userData: dev.userData, ...init });
+		dev.install(join(dev.dir, "new-bin"), "codex");
+		dev.says(`${join(dev.dir, "new-bin")}:/usr/bin:/bin`);
+		assert.deepEqual(await dev.call("auth:status", 1, { cli: "codex", again: true }), MISSING);
+		assert.equal(dev.runs(), 0);
+	}
+	const refusedInit = bare(t);
+	assert.deepEqual(await refusedInit.electron.request("init", { userData: refusedInit.userData, packaged: "yes" }), { ok: false, error: REFUSED });
 });
 
 test("api: owner:closed ends that window's sessions only", async (t) => {

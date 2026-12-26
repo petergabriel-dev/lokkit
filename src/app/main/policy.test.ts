@@ -9,7 +9,7 @@ import {
 	HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, type PlannerKick, type MenuCommand,
 	checkProject, childEnv, NO_TELEMETRY, withoutTelemetry, CLIS, CODEX_DISABLED_FEATURES,
 	CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, START_MODES, parseCodexServers,
-	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, MAX_THREAD_TITLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
+	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, searchPath, parseAuthStatus, MAX_THREAD_TITLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
 	tomlKey, windowOptions, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, relinkConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
@@ -946,6 +946,10 @@ test("M6: the login shell's PATH: the last marked line, never an empty or contro
 	for (const bad of [`${LOGIN_PATH_MARKER}\n`, `${LOGIN_PATH_MARKER}/usr/bin\r\n`, `${LOGIN_PATH_MARKER}/usr/bin\u001b[0m\n`]) {
 		assert.deepEqual(parseLoginPath(bad), { error: "the PATH it printed was empty or held control characters" }, JSON.stringify(bad));
 	}
+	// The search always ends with ~/.local/bin, once, and never puts it before the user's own folders.
+	assert.equal(searchPath("/opt/homebrew/bin:/usr/bin", "/Users/me"), "/opt/homebrew/bin:/usr/bin:/Users/me/.local/bin");
+	for (const has of ["/Users/me/.local/bin:/usr/bin", "/usr/bin:/Users/me/.local/bin", "/Users/me/.local/bin/:/usr/bin"]) assert.equal(searchPath(has, "/Users/me"), has);
+	for (const none of [undefined, ""]) assert.equal(searchPath(none, "/Users/me"), "/usr/bin:/bin:/Users/me/.local/bin", "git is still found");
 	const dir = mkdtempSync(join(tmpdir(), "lokkit-pickbin-note-"));
 	try {
 		await assert.rejects(pickBin("claude", dir), (error: Error) => error.message === "No real `claude` found on PATH (cmux shims skipped). Set LOKKIT_CLAUDE_BIN.");
@@ -1171,7 +1175,10 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 	assert.deepEqual(AUTH_COMMANDS, { claude: { status: ["auth", "status"], login: ["auth", "login"] }, codex: { status: ["login", "status"], login: ["login"] } }, "no flags");
 	assert.equal(parseAuthLogin({ cli: "claude" }), "claude");
 	assert.equal(parseAuthLogin({ cli: "codex" }), "codex");
-	for (const bad of [{ cli: "pi" }, { cli: "claude", flags: "--x" }, {}, null]) assert.equal(parseAuthLogin(bad), null);
+	for (const bad of [{ cli: "pi" }, { cli: "claude", flags: "--x" }, { cli: "claude", again: true }, {}, null]) assert.equal(parseAuthLogin(bad), null);
+	assert.deepEqual(parseAuthStatus({ cli: "claude" }), { cli: "claude", again: false });
+	assert.deepEqual(parseAuthStatus({ cli: "codex", again: true }), { cli: "codex", again: true });
+	for (const bad of [{ cli: "pi" }, { cli: "claude", again: false }, { cli: "claude", again: "true" }, { cli: "claude", again: true, path: "/x" }, { again: true }, {}, null, ["claude"]]) assert.equal(parseAuthStatus(bad), null, JSON.stringify(bad));
 });
 
 test("M8a: refused(method) is each window request's refusal from before the server process, for every method main forwards", () => {

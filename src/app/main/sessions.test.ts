@@ -91,7 +91,7 @@ interface Launch {
 	runAnswer: () => Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, failStart, confirm, skillsFolder, commands, saves }: { /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; failStart?: boolean; confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs }: { statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; failStart?: boolean; confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	writeFileSync(join(dir, "claude"), FAKE_AGENT("9.9.9 (Claude Code)"));
 	writeFileSync(join(dir, "codex"), FAKE_AGENT("codex-cli 0.175.0"));
@@ -248,6 +248,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		...(confirm ? { confirm } : {}),
 		...(skillsFolder ? { skillsFolder } : {}),
 		...(commands ? { commands } : {}),
+		...(statusTimeoutMs !== undefined ? { statusTimeoutMs } : {}),
 	});
 	t.after(async () => {
 		await sessions.closeAll();
@@ -1002,15 +1003,33 @@ test("a signed-out CLI starts nothing, and the result says so; a signed-in one s
 	writeFileSync(join(dir, "signedout"), "");
 	for (const cli of ["claude", "codex"] as const) {
 		assert.deepEqual(await sessions.start(1, PROJECT, { cli }), { ok: false, error: `Not signed in to ${cli === "claude" ? "Claude Code" : "Codex"}.`, signedOut: true });
-		assert.deepEqual(await sessions.authStatus(cli), { signedIn: false });
+		assert.deepEqual(await sessions.authStatus(cli), { signedIn: false, version: cli === "claude" ? "9.9.9" : "0.175.0" });
 	}
 	const build = await sessions.startBuild(1, PROJECT, target(dir), "start");
 	assert.ok(!build.ok && build.signedOut === true, JSON.stringify(build));
 	assert.deepEqual([sessions.size, launches.length], [0, 0], "nothing started");
 	rmSync(join(dir, "signedout"));
-	assert.deepEqual(await sessions.authStatus("claude"), { signedIn: true });
+	assert.deepEqual(await sessions.authStatus("claude"), { signedIn: true, version: "9.9.9" });
 	const started = await sessions.start(1, PROJECT, { cli: "claude" });
 	assert.ok(started.ok, JSON.stringify(started));
+});
+
+test("onboarding: a status answers the version when it can be read, and unknown when the status command can't run or takes too long", async (t) => {
+	const { dir, sessions } = setup(t, {}, { statusTimeoutMs: 1500 });
+	const fake = (script: string) => writeFileSync(join(dir, "claude"), script);
+	// A version that can't be read is left out; what the status prints is never read (invariant 6).
+	fake('#!/bin/sh\n[ "$1" = "--version" ] && { echo "no numbers"; exit 0; }\necho "someone@example.com 1.2.3"\nexit 0\n');
+	assert.deepEqual(await sessions.authStatus("claude"), { signedIn: true });
+	fake('#!/bin/sh\n[ "$1" = "--version" ] && { echo "1.2.3"; exit 0; }\nexec sleep 20\n');
+	const start = performance.now();
+	assert.deepEqual(await sessions.authStatus("claude"), { signedIn: false, unknown: true, version: "1.2.3" });
+	fake("#!/bin/sh\nexec sleep 20\n");
+	assert.deepEqual(await sessions.authStatus("claude"), { signedIn: false, unknown: true });
+	assert.ok(performance.now() - start < 6000, "both limits run at once");
+	fake("#!/no/such/interpreter\n");
+	assert.deepEqual(await sessions.authStatus("claude"), { signedIn: false, unknown: true });
+	rmSync(join(dir, "claude"));
+	assert.deepEqual(await sessions.authStatus("claude"), { signedIn: false, missing: true });
 });
 
 test("invariant 6: Sign in runs the CLI's own login with no flags and nothing on stdin, and a window sees only cleaned lines and a yes or no", async (t) => {

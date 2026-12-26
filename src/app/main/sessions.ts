@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname } from "node:path";
 import { promisify } from "node:util";
 import { checkAttachments, fileName, type Checked, type SendExtras } from "./attachments.ts";
-import { authStatus, loginCommand, runLogin } from "./auth.ts";
+import { authStatus, loginCommand, runLogin, STATUS_TIMEOUT_MS } from "./auth.ts";
 import { newToken } from "./channel.ts";
 import { startClaude, type DriverSession } from "./claude.ts";
 import { startCodex } from "./codex.ts";
@@ -125,7 +125,7 @@ export type StartDriver = (input: AgentInput, onEvent: (event: ChatEvent) => voi
 export interface SessionOptions {
 	/** Mode prompts, passed at every launch (launchPrompt picks one). */
 	prompts: Readonly<Prompts>;
-	/** The main process environment: PATH, LOKKIT_*_BIN, and the base of each child's environment. */
+	/** The server's environment: PATH, LOKKIT_*_BIN, and the base of each child's environment. Read at each use: its PATH may change. */
 	env: Readonly<Record<string, string | undefined>>;
 	events: SessionEvents;
 	/** M9a: the project's planner default, which Home's cards offer; set only by the user. */
@@ -150,8 +150,10 @@ export interface SessionOptions {
 	worktrees?: { root: string; temps?: readonly string[] };
 	/** The project's MCP allowlist (row 43), read from the store at each launch. Without it, none. */
 	mcpAllowlist?: (project: string) => readonly string[];
-	/** Why the login shell's PATH couldn't be read at start, for a CLI that isn't found (M6). */
+	/** Why the login shell's PATH couldn't be read the last time, for a CLI that isn't found (M6). */
 	pathNote?: () => string | undefined;
+	/** Tests only: how long a status check may take, in place of STATUS_TIMEOUT_MS. */
+	statusTimeoutMs?: number;
 	/** The drivers; tests pass fakes. */
 	drivers?: Readonly<Record<Cli, StartDriver>>;
 	/**
@@ -1250,7 +1252,10 @@ export class Sessions {
 		return pickBin(cli, env.PATH ?? "", env[`LOKKIT_${cli.toUpperCase()}_BIN`] || undefined, this.#options.pathNote?.());
 	}
 
-	/** Whether the CLI is signed in, for Check again. Unknown reads as not signed in; a program that isn't found reads as missing (L30). */
+	/**
+	 * Whether the CLI is signed in, and its version. A program that isn't found reads as missing (L30); one whose
+	 * status can't be read, as not signed in and `unknown`. Both are asked at once, so it answers within one limit.
+	 */
 	async authStatus(cli: Cli): Promise<AuthStatus> {
 		let bin: string;
 		try {
@@ -1258,11 +1263,9 @@ export class Sessions {
 		} catch {
 			return { signedIn: false, missing: true };
 		}
-		try {
-			return { signedIn: await authStatus(bin, cli, this.#options.env) === true };
-		} catch {
-			return { signedIn: false };
-		}
+		const { env, statusTimeoutMs = STATUS_TIMEOUT_MS } = this.#options;
+		const [signedIn, version] = await Promise.all([authStatus(bin, cli, env, statusTimeoutMs).catch(() => null), readVersion(bin, env, statusTimeoutMs)]);
+		return { signedIn: signedIn === true, ...(signedIn === null ? { unknown: true } : {}), ...(version !== null ? { version } : {}) };
 	}
 
 	/**
@@ -1877,7 +1880,7 @@ async function taggedGroup(pid: number, tag: string): Promise<number | undefined
 }
 
 /**
- * The packaged app's PATH, read once at start (M6): `<shell> -lic` prints a marked line with $PATH,
+ * The packaged app's PATH, read at start (M6) and on Check again for an agent that isn't found: `<shell> -lic` prints a marked line with $PATH,
  * with stdin closed and only HOME, USER and SHELL in its environment. Past `timeoutMs` its process
  * group is ended. It never throws: a failure gives the reason, and the app keeps the PATH it has.
  */
@@ -1964,9 +1967,9 @@ function message(error: unknown): string {
 }
 
 /** The CLI's version, or null. A mismatch or an unreadable version warns; it never blocks. */
-async function readVersion(bin: string, env: Readonly<Record<string, string | undefined>>): Promise<string | null> {
+async function readVersion(bin: string, env: Readonly<Record<string, string | undefined>>, timeout = 30_000): Promise<string | null> {
 	try {
-		const { stdout, stderr } = await run(bin, ["--version"], { env: childEnv(env), timeout: 30_000, maxBuffer: 1 << 20 });
+		const { stdout, stderr } = await run(bin, ["--version"], { env: childEnv(env), timeout, maxBuffer: 1 << 20 });
 		return parseVersion(stdout) ?? parseVersion(stderr);
 	} catch {
 		return null;

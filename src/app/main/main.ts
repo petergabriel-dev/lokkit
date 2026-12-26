@@ -151,7 +151,7 @@ async function startServer(): Promise<string | undefined> {
 	child.on("error", (error) => lost(`couldn't run: ${errorText(error)}`));
 	child.on("exit", (code, signal) => lost(`ended unexpectedly (${signal ?? `exit code ${code}`})`));
 	try {
-		const result = await peer.request("init", { userData: USER_DATA, ...(loginPathNote !== undefined ? { pathNote: loginPathNote } : {}) }) as { ok: boolean; error?: string };
+		const result = await peer.request("init", { userData: USER_DATA, packaged: app.isPackaged, ...(loginPathNote !== undefined ? { pathNote: loginPathNote } : {}) }) as { ok: boolean; error?: string };
 		return result.ok ? undefined : result.error ?? "the server refused to start";
 	} catch (error) {
 		return errorText(error);
@@ -491,8 +491,9 @@ function start(): void {
 	registerIpc();
 
 	// A packaged app started from the Dock or Finder gets launchd's short PATH, without the user's
-	// own folders, where claude and codex usually are. So it reads the login shell's PATH once, before
-	// the first window; the server inherits it, for Sessions, Builds and the setup command. `npm start` doesn't.
+	// own folders, where claude and codex usually are. So it reads the login shell's PATH before the first
+	// window; the server inherits it, for Sessions, Builds and the setup command, and reads it again itself on
+	// Check again (api.ts). `npm start` doesn't.
 	const loginPath = app.isPackaged ? readLoginPath(loginShell(process.env), process.env) : undefined;
 
 	void app.whenReady().then(async () => {

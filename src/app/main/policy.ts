@@ -295,6 +295,17 @@ export function loginShell(env: Readonly<Record<string, string | undefined>>): s
 	return env.SHELL && isAbsolute(env.SHELL) ? env.SHELL : "/bin/zsh";
 }
 
+/**
+ * The PATH Lokkit searches: `path`, ending with `<home>/.local/bin` unless that's already on it. Claude Code's
+ * installer puts `claude` there and doesn't change PATH; Codex's uses the same folder. Last, so it never comes
+ * before a program the user's own PATH finds.
+ */
+export function searchPath(path: string | undefined, home: string): string {
+	const local = join(home, ".local", "bin");
+	const dirs = (path || "/usr/bin:/bin").split(delimiter);
+	return dirs.some((dir) => dir === local || dir === `${local}${sep}`) ? dirs.join(delimiter) : [...dirs, local].join(delimiter);
+}
+
 /** The PATH from the last marked line, or why there's none: no line, or a value that's empty or holds control characters. */
 export function parseLoginPath(output: string): { path: string } | { error: string } {
 	const line = output.split("\n").filter((l) => l.startsWith(LOGIN_PATH_MARKER)).at(-1);
@@ -492,10 +503,18 @@ export const AUTH_COMMANDS: Readonly<Record<Cli, { status: readonly string[]; lo
 	codex: { status: ["login", "status"], login: ["login"] },
 };
 
-/** What `auth:status` answers: nothing but whether the CLI is signed in (invariant 6), and whether its program wasn't found (L30). */
+/**
+ * What `auth:status` answers: whether the CLI is signed in, by its status command's exit code alone, and its
+ * version from `--version` (invariant 6: nothing the status command prints is read).
+ */
 export interface AuthStatus {
 	signedIn: boolean;
+	/** The program wasn't found (L30). */
 	missing?: true;
+	/** The status command couldn't run or took over 10 s, so `signedIn` is only a guess. */
+	unknown?: true;
+	/** As x.y.z, when it could be read. */
+	version?: string;
 }
 
 /**
@@ -2081,6 +2100,13 @@ export function parseAnswer(value: unknown): { id: string; questionId: string; a
 	if (entries.length === 0 || entries.length > CHAT_LIMITS.questions) return null;
 	if (!entries.every(([key, answer]) => isUserText(key) && Buffer.byteLength(key, "utf8") <= CHAT_LIMITS.field && isUserText(answer))) return null;
 	return { id: r.id, questionId: r.questionId, answers: Object.fromEntries(entries) as Record<string, string> };
+}
+
+/** `auth:status`: `{ cli }`, or `{ cli, again: true }` for Check again, which may read the login shell's PATH again. */
+export function parseAuthStatus(value: unknown): { cli: Cli; again: boolean } | null {
+	const r = record(value, ["cli"]) ?? record(value, ["cli", "again"]);
+	if (!r || !CLIS.includes(r.cli as Cli) || ("again" in r && r.again !== true)) return null;
+	return { cli: r.cli as Cli, again: "again" in r };
 }
 
 /** `auth:login`: `{ cli }`. */

@@ -119,6 +119,16 @@ test("invariant 3: GIT_* in the app's environment never reaches git", async (t) 
 	assert.equal(state.branch, "main");
 });
 
+test("onboarding: git runs with the environment as it is at each call, still without GIT_*", async (t) => {
+	const fx = await ready(t);
+	const env: Record<string, string | undefined> = { PATH: join(fx.root, "nowhere"), HOME: fx.home };
+	const git = new Git(env);
+	await assert.rejects(git.head(fx.project), /couldn't run/);
+	env.PATH = process.env.PATH;
+	env.GIT_DIR = join(fx.root, "other", ".git");
+	assert.equal(await git.head(fx.project), await fx.raw(fx.project, "rev-parse", "HEAD"));
+});
+
 test("invariant 3: a worktree whose .git file is rewritten to a hostile git directory is ignored", async (t) => {
 	const fx = await ready(t);
 	const tree = await fx.build();

@@ -85,8 +85,8 @@ const api = {
 	// M10b: a saved thread's log, read-only (an ended conversation or worker); null when it isn't this project's.
 	threadLog: (id: string): Promise<ChatEvent[] | null> => ipcRenderer.invoke("thread:log", { id }),
 	close: (id: string): Promise<boolean> => ipcRenderer.invoke("session:close", { id }),
-	/** Whether the CLI is signed in, as its own status command says. */
-	authStatus: (cli: Cli): Promise<AuthStatus> => ipcRenderer.invoke("auth:status", { cli }),
+	/** Whether the CLI is signed in, as its own status command says, and its version. `again`: Check again, which looks for a program installed since. */
+	authStatus: (cli: Cli, again = false): Promise<AuthStatus> => ipcRenderer.invoke("auth:status", again ? { cli, again } : { cli }),
 	/** Starts the CLI's own login; resolves when it exits. Its lines arrive through onAuthLine. */
 	signIn: (cli: Cli): Promise<LoginResult> => ipcRenderer.invoke("auth:login", { cli }),
 	onAuthLine: (callback: (cli: Cli, text: string) => void): (() => void) =>

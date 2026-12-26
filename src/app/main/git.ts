@@ -138,17 +138,12 @@ interface Run {
 }
 
 export class Git {
-	readonly #env: Record<string, string>;
+	readonly #parent: Readonly<Record<string, string | undefined>>;
 	readonly #timeoutMs: number;
 
-	/** `env` is the app's environment: PATH finds git, HOME finds the user's own git config. */
+	/** `env` is the app's environment: PATH finds git, HOME finds the user's own git config. Read on each call: its PATH may change. */
 	constructor(env: Readonly<Record<string, string | undefined>>, options: { timeoutMs?: number } = {}) {
-		const clean: Record<string, string> = {};
-		for (const [name, value] of Object.entries(env)) {
-			// GIT_DIR, GIT_WORK_TREE, GIT_CONFIG_*, GIT_EXTERNAL_DIFF, GIT_SSH_COMMAND and the rest.
-			if (value !== undefined && !name.startsWith("GIT_")) clean[name] = value;
-		}
-		this.#env = { ...clean, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" };
+		this.#parent = env;
 		this.#timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
 	}
 
@@ -454,6 +449,15 @@ export class Git {
 		});
 	}
 
+	#env(): Record<string, string> {
+		const clean: Record<string, string> = {};
+		for (const [name, value] of Object.entries(this.#parent)) {
+			// GIT_DIR, GIT_WORK_TREE, GIT_CONFIG_*, GIT_EXTERNAL_DIFF, GIT_SSH_COMMAND and the rest.
+			if (value !== undefined && !name.startsWith("GIT_")) clean[name] = value;
+		}
+		return { ...clean, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" };
+	}
+
 	#run(where: Where, args: readonly string[], options: RunOptions = {}): Promise<Run> {
 		// A Build: the recorded git directory and the work tree, never discovery from the folder.
 		const [cwd, place] = typeof where === "string" ? [where, []] : [where.worktree, ["--git-dir", where.gitDir, "--work-tree", where.worktree]];
@@ -461,7 +465,7 @@ export class Git {
 		const cap = options.truncateAt ?? GIT_OUTPUT_CAP;
 		const what = `git ${args[0]}`;
 		return new Promise((resolve, reject) => {
-			const child = execFile("git", [...SAFE, ...place, ...args], { cwd, env: this.#env, timeout: this.#timeoutMs, maxBuffer: cap, encoding: "utf8", windowsHide: true },
+			const child = execFile("git", [...SAFE, ...place, ...args], { cwd, env: this.#env(), timeout: this.#timeoutMs, maxBuffer: cap, encoding: "utf8", windowsHide: true },
 				(error: ExecFileException | null, stdout: string, stderr: string) => {
 					if (!error) return resolve({ stdout, code: 0, truncated: false });
 					if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
