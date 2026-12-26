@@ -213,11 +213,13 @@ function senderWindow(event: IpcMainEvent | IpcMainInvokeEvent): WindowState | u
 
 // How a window gets its project: opening.ts holds the rules, and these are its windows, dialogs and requests.
 const opening = new Opening<WindowState>({
-	windows: () => windows.values(),
-	closed: (state) => state.win.isDestroyed(),
+	tabs: () => windows.values(),
+	gone: (state) => state.win.isDestroyed(),
 	focus: (state) => state.win.focus(),
 	bind: bindProject,
 	create: createWindow,
+	// ponytail: until the window holds tabs (plan task 5), the empty window whose project opened elsewhere closes.
+	remove: (state) => state.win.close(),
 	pickFolder: async (state, title) => {
 		const choice = await dialog.showOpenDialog(state.win, { title, properties: ["openDirectory"] });
 		return choice.canceled || choice.filePaths.length !== 1 ? undefined : choice.filePaths[0];

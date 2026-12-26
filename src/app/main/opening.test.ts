@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { Opening } from "./opening.ts";
 import { REFUSED, type ProjectInfo } from "./policy.ts";
 import { projectKey, Store } from "./store.ts";
+import { Tabs, type Tab } from "./tabs.ts";
 
 // Real folders that aren't temp: checkProject refuses temp folders.
 const REPO = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)));
@@ -16,10 +17,11 @@ const KEY = "0123456789abcdef0123456789abcdef";
 interface FakeWindow {
 	name: string;
 	project: ProjectInfo | null;
+	/** Dropped, or its window destroyed. */
 	closed?: boolean;
 }
 
-/** An Opening over fake windows and a fake server. `did` records each call that changes something, in order. */
+/** An Opening over fake tabs and a fake server. `did` records each call that changes something, in order. */
 function setup(options: { picks?: (string | undefined)[]; answers?: Record<string, unknown>; confirm?: (window: FakeWindow) => boolean } = {}) {
 	const did: string[] = [];
 	const window: FakeWindow = { name: "first", project: null };
@@ -28,14 +30,15 @@ function setup(options: { picks?: (string | undefined)[]; answers?: Record<strin
 	const asked: [string, unknown][] = [];
 	const confirmed: string[] = [];
 	const opening = new Opening<FakeWindow>({
-		windows: () => windows,
-		closed: (w) => w.closed === true,
+		tabs: () => windows,
+		gone: (w) => w.closed === true,
 		focus: (w) => void did.push(`focus ${w.name}`),
 		bind: (w, project) => {
 			w.project = project;
 			did.push(`bind ${w.name} ${project.name}`);
 		},
 		create: (project) => void did.push(`create ${project.name}`),
+		remove: (w) => void did.push(`remove ${w.name}`),
 		pickFolder: async () => picks.shift(),
 		confirm: async (w, { message, detail }) => {
 			confirmed.push(`${message} ${detail}`);
@@ -53,7 +56,7 @@ function setup(options: { picks?: (string | undefined)[]; answers?: Record<strin
 
 const saved = (path: string) => ({ "recent:path": { ok: true, path } });
 
-test("opening: the picker, a recent and a drop open a checked folder in the window that has no project", async () => {
+test("opening: the picker, a recent and a drop open a checked folder in the tab that has no project", async () => {
 	const ways = [
 		() => { const fx = setup({ picks: [info("src").path] }); return [fx, fx.opening.pick(fx.window)] as const; },
 		() => { const fx = setup({ answers: saved(info("src").path) }); return [fx, fx.opening.openRecent(fx.window, { key: KEY })] as const; },
@@ -69,7 +72,7 @@ test("opening: the picker, a recent and a drop open a checked folder in the wind
 	assert.deepEqual(canceled.did, []);
 });
 
-test("opening: one window per project: another window that has it comes forward, and this one stays as it is", async () => {
+test("opening: one tab per project: the tab that has it is selected, and the empty tab it was asked from goes", async () => {
 	for (const run of [
 		(fx: ReturnType<typeof setup>) => fx.opening.pick(fx.window),
 		(fx: ReturnType<typeof setup>) => fx.opening.openRecent(fx.window, { key: KEY }),
@@ -78,10 +81,10 @@ test("opening: one window per project: another window that has it comes forward,
 		const fx = setup({ picks: [info("src").path], answers: saved(info("src").path) });
 		fx.windows.push({ name: "second", project: info("src") });
 		assert.deepEqual(await run(fx), { status: "elsewhere" });
-		assert.deepEqual(fx.did, ["focus second"]);
+		assert.deepEqual(fx.did, ["focus second", "remove first"]);
 		assert.equal(fx.window.project, null);
 	}
-	// From a window with a project, the picker opens another in a new window, and the same one where it is.
+	// From a tab with a project, the picker opens another in a new tab, and the same one where it is.
 	const fx = setup({ picks: [info("docs").path, info("src").path] });
 	fx.window.project = info("src");
 	assert.deepEqual(await fx.opening.pick(fx.window), { status: "elsewhere" });
@@ -89,7 +92,50 @@ test("opening: one window per project: another window that has it comes forward,
 	assert.deepEqual(fx.did, ["create docs"]);
 });
 
-test("opening: a refused folder opens nothing and says its name and reason; a closed window opens nothing", async () => {
+test("opening, on real tabs: a project open in a tab, a closed one, a new one, and an existing project opened from the empty tab", async () => {
+	let views = 100;
+	const tabs = new Tabs<number>({ createView: () => views++, contentsId: (view) => view });
+	const opening = new Opening<Tab<number>>({
+		tabs: () => tabs.all(),
+		gone: (tab) => tabs.get(tab.id) !== tab,
+		focus: (tab) => void tabs.select(tab.id),
+		bind: (tab, project) => void (tab.project = project),
+		create: (project) => void tabs.select(tabs.add(project).id),
+		remove: (tab) => void tabs.remove(tab.id),
+		pickFolder: async () => undefined,
+		confirm: async () => true,
+		request: async (_method, params) => ({ ok: true, path: (params as { key: string }).key === KEY ? info("src").path : info("docs").path }),
+	});
+	const names = () => tabs.strip().map((t) => `${t.id}:${t.project?.name ?? "open a project"}${t === tabs.selected() ? "*" : ""}`);
+	const empty = tabs.select(tabs.add(null).id)!;
+	// A tab with no project is bound.
+	assert.deepEqual(await opening.openRecent(empty, { key: KEY }), { status: "opened", project: info("src") });
+	assert.deepEqual(names(), ["1:src*"]);
+	// From a project tab, a new project gets a new selected tab.
+	assert.deepEqual(await opening.openTop(empty, undefined), { status: "elsewhere" });
+	assert.deepEqual(names(), ["1:src", "2:docs*"]);
+	// A project open in a tab is selected, and opens nowhere else.
+	tabs.select(1);
+	assert.deepEqual(await opening.openTop(tabs.get(1)!, undefined), { status: "elsewhere" });
+	assert.deepEqual(names(), ["1:src", "2:docs*"]);
+	tabs.select(1);
+	// A closed one comes back, selected, at the end of the strip.
+	tabs.get(2)!.open = false;
+	assert.deepEqual(await opening.openTop(tabs.get(1)!, undefined), { status: "elsewhere" });
+	assert.deepEqual(names(), ["1:src", "2:docs*"]);
+	// An existing project opened from the "Open a project" tab selects its tab, and the empty tab goes.
+	const asked = tabs.add(null);
+	tabs.select(asked.id);
+	assert.deepEqual(names(), ["1:src", "2:docs", "3:open a project*"]);
+	assert.deepEqual(await opening.openRecent(asked, { key: KEY }), { status: "elsewhere" });
+	assert.deepEqual(names(), ["1:src*", "2:docs"]);
+	assert.equal(tabs.get(asked.id), undefined);
+	// That tab is gone, so a late answer for it opens nothing.
+	assert.deepEqual(await opening.openRecent(asked, { key: KEY }), { status: "canceled" });
+	assert.deepEqual(tabs.all().map((t) => t.id), [1, 2]);
+});
+
+test("opening: a refused folder opens nothing and says its name and reason; a dropped tab opens nothing", async () => {
 	const file = join(REPO, "package.json");
 	const refused = { status: "error", error: "Lokkit can't open “package.json”: It isn't a folder.", refused: { name: "package.json", reason: "It isn't a folder." } };
 	const dropped = setup();
@@ -108,7 +154,7 @@ test("opening: a refused folder opens nothing and says its name and reason; a cl
 test("onboarding: open-top opens the project's repository from its top folder, asked of the server, through the same check", async () => {
 	const top = (path: string) => ({ "project:top": { ok: true, path } });
 	const web = info("src");
-	// A window with a project keeps it: the top folder gets a new window, or the one that has it comes forward.
+	// A tab with a project keeps it: the top folder gets a new tab, or the one that has it is selected.
 	const fresh = setup({ answers: top(REPO) });
 	fresh.window.project = web;
 	assert.deepEqual(await fresh.opening.openTop(fresh.window, undefined), { status: "elsewhere" });
@@ -153,7 +199,7 @@ test("opening: a drop with no path says where to drop from; a bad payload is ref
 	assert.deepEqual([fx.asked, fx.did], [[], []]);
 });
 
-test("opening: a window that already has a project is refused all three", async () => {
+test("opening: a tab that already has a project is refused all three", async () => {
 	const fx = setup({ answers: { ...saved(info("src").path), "recent:list": { ok: true, projects: [] } } });
 	fx.window.project = info("docs");
 	assert.deepEqual(await fx.opening.openRecent(fx.window, { key: KEY }), { status: "error", error: REFUSED });
@@ -183,14 +229,14 @@ test("locate: pick, check, confirm, move the state, then open, in that order", a
 	assert.deepEqual(fx.asked, [["relink:list", undefined], ["relink:apply", { key: KEY, project: info("src").path }]]);
 	assert.equal(fx.confirmed.length, 1);
 	assert.match(fx.confirmed[0]!, /^Move the saved state of \/old\/app into src\? .* 1 unmerged Build can't be resumed or merged after the move/);
-	// A folder already open in another window: its state joins that project there, and that window comes forward.
+	// A folder already open in another tab: its state joins that project there, that tab is selected, and the empty one goes.
 	const open = setup({ picks: [info("src").path], answers: moved() });
 	open.windows.push({ name: "second", project: info("src") });
 	assert.deepEqual(await open.opening.locate(open.window, { key: KEY }), { status: "elsewhere" });
-	assert.deepEqual([open.did, open.window.project], [["relink", "focus second"], null]);
+	assert.deepEqual([open.did, open.window.project], [["relink", "focus second", "remove first"], null]);
 });
 
-test("locate: Cancel at the picker or the confirmation, or a window closed meanwhile, changes nothing", async () => {
+test("locate: Cancel at the picker or the confirmation, or a tab dropped meanwhile, changes nothing", async () => {
 	const picker = setup({ picks: [undefined], answers: moved() });
 	const confirmation = setup({ picks: [info("src").path], answers: moved(), confirm: () => false });
 	const closed = setup({ picks: [info("src").path], answers: moved(), confirm: (w) => (w.closed = true) });
@@ -222,13 +268,13 @@ test("locate: a refused choice, a key that isn't an orphan and a failed re-link 
 	assert.equal(gone.window.project, null);
 });
 
-test("locate: a bad payload, or a window with a project, is refused before anything is asked", async () => {
+test("locate: a bad payload, or a tab with a project, is refused before anything is asked", async () => {
 	const fx = setup({ picks: [info("src").path], answers: moved() });
 	for (const bad of [undefined, KEY, {}, { key: "x" }, { key: KEY, project: info("src").path }]) assert.deepEqual(await fx.opening.locate(fx.window, bad), { status: "error", error: REFUSED });
 	fx.window.project = info("docs");
 	assert.deepEqual(await fx.opening.locate(fx.window, { key: KEY }), { status: "error", error: REFUSED });
 	assert.deepEqual([fx.asked, fx.confirmed, fx.did], [[], [], []]);
-	// File → Re-link Moved Project…: the same confirmation and move, for a window that has a project.
+	// File → Re-link Moved Project…: the same confirmation and move, for a tab that has a project.
 	const orphan = moved()["relink:list"].orphans[0]!;
 	assert.deepEqual(await fx.opening.relink(fx.window, orphan, info("docs")), { ok: true });
 	assert.match(fx.confirmed[0]!, /^Move the saved state of \/old\/app into docs\?/);
