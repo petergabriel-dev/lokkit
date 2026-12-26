@@ -158,5 +158,28 @@ async page => {
     const pane = el.querySelector(".chat-transcript"), c = el.querySelector(".chat-composer").getBoundingClientRect(), p = pane.getBoundingClientRect();
     return [getComputedStyle(pane).paddingLeft, Math.round(p.width - c.width), p.width > 800];
   }), ["0px", 24, true]);
+  // The longest names Lokkit allows, as one word each: the name, the picker's label and a tool's name shorten, and nothing leaves the pane.
+  await page.setViewportSize({ width: 900, height: 600 });
+  const url = page.url(); await page.goto("about:blank"); await page.goto(url); await wait(200);
+  await page.evaluate((H) => {
+    const { lk } = window, W = (n) => "W".repeat(n);
+    Object.assign(lk.state.threads[0], { title: W(80), model: "long" });
+    lk.state.models.claude = [{ id: "long", label: W(80), efforts: [] }];
+    lk.state.plans = [{ id: "p-0123456789ab", thread: "th", title: W(120), status: "draft", sha256: "x", bytes: 1, taskCount: 1, createdAt: "2026-12-22T10:00:00.000Z", conversation: H, buildRequest: { cli: "claude", at: "2026-12-22T10:00:00.000Z", model: "long" } }];
+    lk.logs[H] = [{ type: "user", id: "u1", text: "Go" }, { type: "tool", id: "t1", name: `mcp__${W(80)}__x`, summary: W(120), state: "failed" }];
+    lk.push();
+  }, HEADER);
+  await page.locator(".threads .thread").nth(1).click(); await wait(); await page.locator(".threads .thread").first().click(); await wait(200);
+  const longNames = () => page.evaluate(() => {
+    const main = document.querySelector(".centre main:not([hidden])"), edge = main.getBoundingClientRect().right;
+    const past = [...main.querySelectorAll(".panel-who, .panel-name, .panel-state, .plan-choice, .agent-picker, .chat-tool-name, .chat-tool-state")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > edge).map((el) => el.className);
+    const cut = (s) => { const el = main.querySelector(s); return el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis"; };
+    const pane = main.querySelector(".chat-transcript");
+    return [past, pane.scrollWidth <= pane.clientWidth, [".panel-name", ".plan-choice .agent-picker-label", ".chat-tool-name"].map(cut)];
+  });
+  const fits = [[], true, [true, true, true]];
+  check("the longest names shorten, in an ended conversation", await longNames(), fits);
+  await page.getByRole("button", { name: "Resume", exact: true }).first().click(); await wait(250);
+  check("and in a live one", await longNames(), fits);
   return out.join("\n");
 }

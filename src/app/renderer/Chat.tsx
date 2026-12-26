@@ -9,7 +9,7 @@ import type { AgentStatus, Attachment, ChatQuestion, ChatRow, Cli, CommandListRe
 import type { SkillHit } from "../main/skills.ts";
 import type { ModelLists, ProposalAction } from "../main/proposals.ts";
 import {
-	ACTION_LABELS, activeHit, atGroups, firstFew, groupHeading, shownHits, atMatches, baseName, droppedItems, inserted, isLinkDrop, MORE_MATCH, needsConfirming, NO_SLASH, NOTHING_MATCHES, OBJECT_WORDS, commandEnded, sharedNote, slashGroups, SNIPPET_TOO_LONG, snippetGone, SOURCE_WORDS, stepHit,
+	activeHit, atGroups, firstFew, groupHeading, shownHits, atMatches, baseName, droppedItems, inserted, isLinkDrop, MORE_MATCH, needsConfirming, NO_SLASH, NOTHING_MATCHES, OBJECT_WORDS, commandEnded, sharedNote, slashGroups, SNIPPET_TOO_LONG, snippetGone, SOURCE_WORDS, stepHit,
 	type ComposerAction, type DraftAttachment, type DroppedItem, type GroupState, type MentionGroup, type MentionHit, type ObjectItem, type SnippetItem,
 } from "./attach.ts";
 import {

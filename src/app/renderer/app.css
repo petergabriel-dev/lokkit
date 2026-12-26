@@ -1686,7 +1686,11 @@ body {
 }
 
 .worker-from {
+	min-width: 0;
+	overflow: hidden;
 	color: var(--ink-muted);
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .worker-title {
@@ -2094,8 +2098,7 @@ body {
 .pane:focus-visible,
 .pane-row:focus-visible,
 .pane-fold:focus-visible,
-.pane-link:focus-visible,
-.pane-scope select:focus-visible {
+.pane-link:focus-visible {
 	outline: 2px solid var(--focus);
 	outline-offset: 2px;
 }
@@ -2127,6 +2130,7 @@ body {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--space-1) var(--space-2);
+	max-width: 100%;
 	margin: var(--space-2) 0 0;
 }
 
@@ -2139,6 +2143,7 @@ body {
 .plan-choice-note {
 	flex-basis: 100%;
 	margin: 0;
+	overflow-wrap: anywhere;
 	font: var(--type-caption);
 	font-weight: 400;
 }
@@ -2179,17 +2184,6 @@ body {
 
 .plan-section {
 	font-weight: 600;
-}
-
-.pane-scope {
-	display: flex;
-	align-items: center;
-	gap: var(--space-2);
-	margin-bottom: var(--space-2);
-}
-
-.pane-scope select {
-	font: inherit;
 }
 
 .notes h2 {
@@ -2247,6 +2241,7 @@ body {
 	flex: 1 1 0;
 	align-items: baseline;
 	min-width: auto;
+	max-width: 100%;
 	overflow: visible;
 	white-space: nowrap;
 }
@@ -2255,8 +2250,20 @@ body {
 	flex: none;
 }
 
+/* A conversation's name shortens once it fills the line; the agent after it never does. */
+.panel-who:has(> .panel-name) {
+	display: flex;
+	flex: 0 1 auto;
+	align-items: baseline;
+	min-width: 0;
+	white-space: pre;
+}
+
 /* M10d: the conversation's name leads, as a column title; the agent, version and limits are caption. */
 .panel-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 	font: var(--type-title);
 	color: var(--ink);
 }
@@ -2280,13 +2287,6 @@ body {
 	gap: var(--space-1) var(--space-2);
 	max-width: 100%;
 	margin-left: auto;
-}
-
-.panel-title {
-	display: flex;
-	flex: 1;
-	min-width: 0;
-	white-space: nowrap;
 }
 
 .panel-what {
@@ -2472,18 +2472,6 @@ body {
 
 .past-bar p {
 	margin: 0;
-}
-
-.past-title {
-	font: var(--type-title);
-	color: var(--ink);
-}
-
-.past-actions {
-	display: flex;
-	flex-wrap: wrap;
-	justify-content: center;
-	gap: var(--space-2);
 }
 
 /* --- SetupCommandDialog --- */
@@ -3165,7 +3153,11 @@ body {
 }
 
 .chat-tool-name {
-	flex: none;
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	font-weight: 600;
 }
 

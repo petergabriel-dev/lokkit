@@ -4,7 +4,7 @@ import type { SectionDiff } from "../main/plans.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { AgentPicker, pickerAgents } from "./AgentPicker.tsx";
 import { Icon, IconButton } from "./Icon.tsx";
-import { CLI_LABELS, conversationName, planStatus, planThreadName, when } from "./labels.ts";
+import { conversationName, planStatus, planThreadName, when } from "./labels.ts";
 import { CheckoutWaitBlock } from "./BuildReview.tsx";
 import { groupPlans, notesByPlan, planConversation, revisionOf, type PlanGroup } from "./work.ts";
 
