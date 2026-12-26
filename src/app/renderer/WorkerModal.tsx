@@ -10,6 +10,7 @@ import type { PlanTask } from "../main/plans.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { Transcript, type Thumbs, type TranscriptPlans } from "./Chat.tsx";
 import { savedChat } from "./chat.ts";
+import { IconButton } from "./Icon.tsx";
 import { NoteGroups, PlanDetail, type PlanDetailProps } from "./PlansPane.tsx";
 import { latestPlan, type WorkerTab } from "./work.ts";
 
@@ -127,7 +128,7 @@ export function WorkerModal({ open, kind, state, conversation, title, tab, other
 							)}
 						</span>
 					)}
-					<button type="button" className="button button-small button-quiet" onClick={onClose}>Close</button>
+					<IconButton icon="x" name="Close" onClick={onClose} />
 				</div>
 			</header>
 			{error && <p className="error worker-error" role="alert">{error}</p>}

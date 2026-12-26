@@ -291,7 +291,7 @@ export function App() {
 		}
 	}
 
-	/** M11a: Attach… and File → Attach Files…: the native dialog, for the Composer `key`. */
+	/** M11a: Attach and File → Attach Files…: the native dialog, for the Composer `key`. */
 	async function pickFor(key: string) {
 		const picked = await window.lokkit.pickAttachments();
 		if (picked.length) attachTo(key, picked.map(({ path, kind }) => draftOf(path, kind)));
@@ -721,7 +721,7 @@ export function App() {
 		}
 	}
 
-	/** M10a: File → New Session and "+ New conversation": nothing selected, so the bare composer shows, its field focused. */
+	/** M10a: File → New Session and New conversation: nothing selected, so the bare composer shows, its field focused. */
 	function newConversation() {
 		setActiveKey(undefined);
 		setFocusStart((n) => n + 1);

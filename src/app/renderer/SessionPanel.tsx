@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragE
 import type { CommandName } from "../main/copy.ts";
 import type { AgentStatus, BuildView, ChatEvent, ChatRow, Cli, GitCheckResult, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
 import { CommandBox } from "./Agents.tsx";
+import { IconButton } from "./Icon.tsx";
 import { savedChat } from "./chat.ts";
 import type { ProposalAction } from "../main/proposals.ts";
 import { Composer, Transcript, type ComposerAttachments, type ComposerMentions, type ComposerObjects, type ComposerCommands, type ComposerSkills, type ComposerSnippets, type FieldHandle, type Thumbs, type TranscriptPlans, type TranscriptWork } from "./Chat.tsx";
@@ -22,12 +23,10 @@ export const homeAlive = (session: Pick<SessionView, "mode" | "status">): boolea
 /** M10a: an agent and, optionally, a model and an effort from that agent's list. */
 export type AgentChoice = { cli: Cli; model?: string; effort?: string };
 
-/** M10b: the conversation header's toggle for the library, a native button with its words and aria-pressed. */
+/** M10b: the conversation header's toggle for the library, an icon with its words as its name, and aria-pressed. */
 export function PlansToggle({ shown, onToggle }: { shown: boolean; onToggle(): void }) {
 	return (
-		<button type="button" className="button button-small button-quiet panel-toggle" aria-pressed={shown} onClick={onToggle}>
-			{shown ? "Hide plans and notes" : "Show plans and notes"}
-		</button>
+		<IconButton icon="panel-right" name={shown ? "Hide plans and notes" : "Show plans and notes"} className="panel-toggle" aria-pressed={shown} onClick={onToggle} />
 	);
 }
 

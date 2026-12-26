@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createElement } from "react";
-import { render } from "./render.ts";
+import { iconWords, render as draw } from "./render.ts";
 import type { ChatEvent } from "../main/policy.ts";
 import type { SkillHit } from "../main/skills.ts";
 import type { GitView } from "./SessionPanel.tsx";
@@ -10,7 +10,10 @@ import { textDraft } from "./draft.ts";
 import { atGroups, slashGroups, type ComposerAction } from "./attach.ts";
 import { answerQuestion, applyChatEvent, chatFrom, EMPTY_CHAT, endsStopped, MAX_ROWS, savedChat, settleProposals, STOPPED_NOTICE, withHistory } from "./chat.ts";
 
-const { AgentText, AttachmentPills, Composer, MentionList, SentMessage, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, answeredPick, questionAnswers, Transcript } = await import("./Chat.tsx");
+/** Drawn with each icon as its name in brackets. */
+const render: typeof draw = (component, props) => iconWords(draw(component, props));
+
+const { AgentText, AttachmentPills, Composer, MentionList, SentMessage, composerKey, composerState, MAX_MESSAGE_BYTES, QuestionCard, answeredPick, questionAnswers, toolIcon, Transcript } = await import("./Chat.tsx");
 const { isSuggestion, planAlone, StartConversation, SUGGESTIONS } = await import("./SessionPanel.tsx");
 const noop = () => {};
 
@@ -115,7 +118,7 @@ test("the Transcript's states: empty, starting, working, hidden rows, tool rows,
 	assert.match(html, /chat-mode-build/);
 	assert.match(html, /Earlier rows hidden/);
 	assert.match(html, /<div class="chat-row chat-user">\*\*not bold\*\* &lt;b&gt;x&lt;\/b&gt;\nline two<\/div>/);
-	assert.match(html, /<button type="button" class="chat-tool-line chat-tool-failed" aria-expanded="false"><span class="chat-tool-name">Bash<\/span><span class="chat-tool-summary">ls -la<\/span><span class="chat-tool-state">failed<\/span><\/button>/);
+	assert.match(html, /<button type="button" class="chat-tool-line chat-tool-failed" aria-expanded="false">\[square-terminal\]<span class="visually-hidden">Bash<\/span><span class="chat-tool-summary">ls -la<\/span><span class="chat-tool-state">failed<\/span><\/button>/);
 	assert.match(html, /<p class="chat-row chat-notice error" role="alert">It broke\.<\/p>/);
 	assert.match(html, /<p class="chat-row chat-notice chat-muted">Stopped\.<\/p>/);
 	assert.match(html, /working…<\/p><\/div>/, "working… is the last line");
@@ -146,15 +149,24 @@ test("the Composer's rules: blank and over 64 KiB can't be sent; starting, ended
 	assert.equal(composerState("idle", "", "Lokkit couldn't send it.").problem, "Lokkit couldn't send it.");
 });
 
+test("tool lines: an icon stands for a tool Lokkit knows, a wrench stands beside any other name; only ok becomes a check", () => {
+	assert.deepEqual(["Read", "Edit", "Write", "NotebookEdit", "Bash", "Shell", "WebFetch", "read", "constructor", ""].map(toolIcon), ["file", "pencil", "pencil", "pencil", "square-terminal", "square-terminal", "wrench", "wrench", "wrench", "wrench"]);
+	const line = (name: string, state: "ok" | "running" | "failed") => render(Transcript, { rows: [{ kind: "tool", id: "t", name, summary: "src/a.ts", state }], hidden: 0, mode: "home", status: "idle", onAnswer: noop } as never).match(/<button[^>]*class="chat-tool-line.*?<\/button>/)![0].replace(/^<button[^>]*>|<\/button>$/g, "");
+	assert.equal(line("Edit", "ok"), '[pencil]<span class="visually-hidden">Edit</span><span class="chat-tool-summary">src/a.ts</span>[check]<span class="visually-hidden">ok</span>');
+	assert.equal(line("Read", "running"), '[file]<span class="visually-hidden">Read</span><span class="chat-tool-summary">src/a.ts</span><span class="chat-tool-state">running</span>');
+	// A tool's name comes from the agent: plain text (invariant 10).
+	assert.equal(line('<img src=x onerror="boom()">', "failed"), '[wrench]<span class="chat-tool-name">&lt;img src=x onerror=&quot;boom()&quot;&gt;</span><span class="chat-tool-summary">src/a.ts</span><span class="chat-tool-state">failed</span>');
+});
+
 test("the Composer's states render: default, working with Stop, closed, ended and error", () => {
 	const base = { agent: "Claude Code", status: "idle" as const, onSend: noop, onStop: noop };
 	const idle = render(Composer, base);
 	assert.ok(idle.includes('<div class="chat-composer-input" role="textbox" aria-multiline="true" aria-label="Message to Claude Code" aria-placeholder="Message Claude Code…" contentEditable="true" data-empty=""><br data-tail=""/></div>'));
-	assert.match(idle, /<button type="button" class="button button-small button-primary" disabled="">Send<\/button>/, "Send is disabled while blank");
-	assert.doesNotMatch(idle, />Stop</);
+	assert.match(idle, /<button type="button" disabled="" class="button button-primary button-icon button-round">\[arrow-up\] Send<\/button>/, "Send is disabled while blank");
+	assert.doesNotMatch(idle, /\[square\] Stop</);
 	assert.doesNotMatch(idle, /role="alert"/);
 	const working = render(Composer, { ...base, status: "working" });
-	assert.match(working, />Stop<\/button><button[^>]*>Send</, "Stop, then Send");
+	assert.match(working, /\[square\] Stop<\/button><button[^>]*>\[arrow-up\] Send</, "Stop, then Send");
 	assert.match(working, /role="textbox"[^>]*contentEditable="true"/, "the field stays usable while the agent works");
 	for (const status of ["starting", "error"] as const) assert.match(render(Composer, { ...base, status }), /role="textbox"[^>]*contentEditable="false" aria-disabled="true"/, status);
 	// L46: ended, it is read-only and can hold the focus; otherwise it is no extra Tab stop.
@@ -452,15 +464,15 @@ const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([^<]*)<\/butt
 test("M10b T7: a Build row: its chip, title and state in words; Open and Reply; Open review when ready; Approve revision…, Show changes and Dismiss on a plan change", () => {
 	const building = render(work.WorkRow, { ...rowProps, item: buildRow() });
 	assert.match(building, /^<div class="chat-row"><div class="work-card" data-mode="build" role="group" aria-label="Build: Add the &lt;cap&gt;, Building · 2\/7"><div class="work-line"><span class="mode-word">Build<\/span><span class="work-title">Add the &lt;cap&gt;<\/span><span class="work-state">Building · 2\/7<\/span>/);
-	assert.deepEqual(buttons(building), ["Open", "Reply"]);
+	assert.deepEqual(buttons(building), ["[maximize-2] Open", "[reply] Reply"]);
 	const words = { paused: "Paused", "needs you": "Needs you", "plan change": "Plan change", "ready to review": "Ready to review", merged: "Merged", discarded: "Discarded" };
 	for (const [state, text] of Object.entries(words)) assert.match(render(work.WorkRow, { ...rowProps, item: buildRow({ state }) }), new RegExp(`<span class="work-state">${text} · 2/7</span>`), state);
-	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: buildRow({ state: "ready to review", done: 7 }) })), ["Open", "Open review", "Reply"]);
-	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: buildRow({ state: "plan change", revision: "p-1" }) })), ["Open", "Approve revision…", "Show changes", "Dismiss", "Reply"]);
+	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: buildRow({ state: "ready to review", done: 7 }) })), ["[maximize-2] Open", "Open review", "[reply] Reply"]);
+	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: buildRow({ state: "plan change", revision: "p-1" }) })), ["[maximize-2] Open", "Approve revision…", "Show changes", "Dismiss", "[reply] Reply"]);
 	// Approve revision… only while a revision waits.
-	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: buildRow({ state: "plan change" }) })), ["Open", "Dismiss", "Reply"]);
-	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: buildRow({ state: "paused" }) })), ["Open", "Reply"], "Reply resumes a paused Build");
-	for (const state of ["merged", "discarded"]) assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: buildRow({ state }) })), ["Open"], `no Reply on a ${state} Build`);
+	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: buildRow({ state: "plan change" }) })), ["[maximize-2] Open", "Dismiss", "[reply] Reply"]);
+	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: buildRow({ state: "paused" }) })), ["[maximize-2] Open", "[reply] Reply"], "Reply resumes a paused Build");
+	for (const state of ["merged", "discarded"]) assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: buildRow({ state }) })), ["[maximize-2] Open"], `no Reply on a ${state} Build`);
 });
 
 test("M10b T7: a row that needs the user has the warning border and its state chip; answered reads answered, muted, with the plain border; replied and paused aren't flagged", () => {
@@ -504,7 +516,7 @@ test("M10b T7: a planner row: Planner chip, each state in words; asking keeps Fr
 	for (const questions of [[{ ...q, questions: [q.questions[0]!, second] }], [q, { ...q, id: "q2", questions: [second] }], [{ ...q, questions: [{ ...second, multiSelect: true }] }]]) {
 		const html = render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "asking", questions }) });
 		assert.match(html, /chat-question-other/);
-		assert.match(html, /<\/div><button type="button" class="button button-small" aria-expanded="false">Reply<\/button><\/div>/, "Reply under the cards");
+		assert.match(html, /<\/div><button type="button" aria-expanded="false" class="button button-quiet button-icon">\[reply\] Reply<\/button><\/div>/, "Reply under the cards");
 		assert.doesNotMatch(html, /Reply in your own words/);
 	}
 	assert.match(render(QuestionCard, { id: "q1", questions: q.questions, onAnswer: noop }), /chat-question-other/, "a chat's own card keeps Other");
@@ -512,11 +524,11 @@ test("M10b T7: a planner row: Planner chip, each state in words; asking keeps Fr
 	assert.match(replied, /<p class="work-preview">Saved \*\*the\*\* plan\.\n&lt;a href=x&gt;link&lt;\/a&gt;…<\/p>/);
 	assert.doesNotMatch(replied, /<a |<strong>/);
 	// Open and Reply: not while starting; an ended or closed planner only if saved (Reply resumes it).
-	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: plannerRow() })), ["Open", "Reply"]);
+	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: plannerRow() })), ["[maximize-2] Open", "[reply] Reply"]);
 	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: plannerRow({ session: null }) })), []);
 	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "closed", saved: false }) })), []);
-	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "ended", saved: false }) })), ["Open"]);
-	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "closed", saved: true }) })), ["Open", "Reply"]);
+	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "ended", saved: false }) })), ["[maximize-2] Open"]);
+	assert.deepEqual(buttons(render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "closed", saved: true }) })), ["[maximize-2] Open", "[reply] Reply"]);
 });
 
 test("M10b T7: the Reply box: its label, a textarea, Send to planner or Send to Build and Cancel; Sending… while busy; the text stays with the reason on failure", () => {
@@ -544,10 +556,10 @@ test("M10b T7: the Build requested card: Build requested, the title, its tasks, 
 	const item = { kind: "approve" as const, key: "approve:p", plan: record.id, title: record.title, request: record.buildRequest, record, attention: "request:t" };
 	const models = { codex: [{ id: "gpt-b", label: "GPT B", efforts: [] }] };
 	const card = render(work.WorkRow, { ...rowProps, item, models });
-	assert.match(card, /<div class="work-card" data-mode="build" data-needs="true" role="group" aria-label="Build requested: Add the &lt;cap&gt;"><div class="work-line"><span class="work-label">Build requested<\/span><span class="work-title">Add the &lt;cap&gt;<\/span><span class="work-state">3 tasks<\/span><span class="work-actions"><button type="button" class="button button-small button-quiet">Read the plan<\/button><button type="button" class="button button-small button-quiet">Open<\/button><\/span><\/div><div class="work-body"><div class="plan-choice">/);
+	assert.match(card, /<div class="work-card" data-mode="build" data-needs="true" role="group" aria-label="Build requested: Add the &lt;cap&gt;"><div class="work-line"><span class="work-label">Build requested<\/span><span class="work-title">Add the &lt;cap&gt;<\/span><span class="work-state">3 tasks<\/span><span class="work-actions"><button type="button" class="button button-small button-quiet">Read the plan<\/button><button type="button" class="button button-quiet button-icon">\[maximize-2\] Open<\/button><\/span><\/div><div class="work-body"><div class="plan-choice">/);
 	assert.match(card, /<option value="codex" selected="">Codex<\/option>/);
 	assert.match(card, /<option value="gpt-b" selected="">GPT B<\/option>/);
-	assert.deepEqual(buttons(card), ["Read the plan", "Open", "Approve Build"]);
+	assert.deepEqual(buttons(card), ["Read the plan", "[maximize-2] Open", "Approve Build"]);
 	assert.match(render(work.WorkRow, { ...rowProps, item: { ...item, record: { ...record, taskCount: 1 } } }), /<span class="work-state">1 task<\/span>/);
 	assert.match(render(work.WorkRow, { ...rowProps, item, approving: record.id }), /aria-busy="true">Starting…<\/button>/);
 	assert.match(render(work.WorkRow, { ...rowProps, item, buildCap: "Three Builds are open." }), /class="muted plan-cap">Three Builds are open\.<\/p>/);
@@ -562,7 +574,7 @@ test("M10b T7: no work row has a Merge, Discard or Resume control, and Work.tsx 
 	];
 	for (const item of items) {
 		const html = render(work.WorkRow, { ...rowProps, item } as never);
-		for (const label of buttons(html)) assert.ok(["Open", "Open review", "Approve revision…", "Show changes", "Dismiss", "Reply", "Read the plan", "Approve Build"].includes(label!), `${item.key}: ${label}`);
+		for (const label of buttons(html)) assert.ok(["[maximize-2] Open", "Open review", "Approve revision…", "Show changes", "Dismiss", "[reply] Reply", "Read the plan", "Approve Build"].includes(label!), `${item.key}: ${label}`);
 		assert.doesNotMatch(html, />(Merge|Discard|Resume)…?</, item.key);
 	}
 	const source = readFileSync(new URL("./Work.tsx", import.meta.url), "utf8").replace(/^\s*\/\/.*$/gm, "");
@@ -846,10 +858,10 @@ const attachments = (extra: Record<string, unknown> = {}) => ({ attached: [], on
 
 test("onboarding: hold keeps Send and Return off and the field editable, whatever is typed or attached", () => {
 	const props = { agent: "a new conversation", status: "idle" as const, onSend: noop, onStop: noop, onDraft: noop, draft: [{ type: "text" as const, text: "fix it" }] };
-	assert.match(render(Composer, props), /button-primary">Send<\/button>/);
+	assert.match(render(Composer, props), /button-primary button-icon button-round">\[arrow-up\] Send<\/button>/);
 	for (const extra of [{}, { attachments: attachments({ attached: PILLS }) }]) {
 		const held = render(Composer, { ...props, ...extra, hold: true });
-		assert.match(held, /button-primary" disabled="">Send<\/button>/);
+		assert.match(held, /disabled="" class="button button-primary button-icon button-round">\[arrow-up\] Send<\/button>/);
 		assert.match(held, /contentEditable="true"/);
 		assert.ok(held.includes("fix it") && !held.includes('role="alert"'));
 	}
@@ -879,7 +891,7 @@ test("first message: the three suggestions, as native buttons under their headin
 });
 
 test("first message: only \"plan\", in any case, isn't sent from this field; a conversation's Composer sends it", () => {
-	const sendOff = /button-primary" disabled="">Send<\/button>/;
+	const sendOff = /disabled="" class="button button-primary button-icon button-round">\[arrow-up\] Send<\/button>/;
 	for (const text of ["plan", "Plan", " PLAN \n", "plan "]) assert.match(render(StartConversation, { ...start, draft: textDraft(text) }), sendOff, text);
 	for (const text of ["plan a", "planning"]) assert.doesNotMatch(render(StartConversation, { ...start, draft: textDraft(text) }), sendOff, text);
 	assert.doesNotMatch(render(StartConversation, { ...start, draft: textDraft("plan"), attachments: attachments({ attached: PILLS }) }), sendOff, "with something attached there's something to plan");
@@ -933,20 +945,20 @@ test("M11a T7: Send is on with text or with an attachment, and off while a paste
 test("M11a T7: the Composer's variants: no pills, pills, dragging; Attach… beside the picker or before Send", () => {
 	const base = { agent: "Claude Code", status: "idle" as const, onSend: noop, onStop: noop };
 	// No attachments given: the Composer is exactly as before.
-	assert.doesNotMatch(render(Composer, base), /Attach…|attachment/);
-	// No pills: no row, Attach… a quiet small button before Send; Send off.
+	assert.doesNotMatch(render(Composer, base), /Attach files|attachment/);
+	// No pills: no row, Attach a quiet icon button before Send; Send off.
 	const none = render(Composer, { ...base, attachments: attachments() });
 	assert.doesNotMatch(none, /attachment-pills/);
-	assert.match(none, /<button type="button" class="button button-small button-quiet">Attach…<\/button><div class="chat-composer-buttons">/);
-	assert.match(none, /disabled="">Send</);
-	// With a picker, Attach… sits left of it.
-	assert.match(render(Composer, { ...base, picker: createElement("span", { className: "p" }, "picker"), attachments: attachments() }), /<div class="chat-composer-picker"><button[^>]*>Attach…<\/button><span class="p">picker<\/span><\/div>/);
+	assert.match(none, /<button type="button" class="button button-quiet button-icon">\[paperclip\] Attach files<\/button><div class="chat-composer-buttons">/);
+	assert.match(none, /disabled="" class="button button-primary button-icon button-round">\[arrow-up\] Send</);
+	// With a picker, Attach sits left of it.
+	assert.match(render(Composer, { ...base, picker: createElement("span", { className: "p" }, "picker"), attachments: attachments() }), /<div class="chat-composer-picker"><button[^>]*>\[paperclip\] Attach files<\/button><span class="p">picker<\/span><\/div>/);
 	// Pills: a labelled list above the field, each kind · name with its path as title, Remove by name; Send on.
 	const pills = render(Composer, { ...base, attachments: attachments({ attached: PILLS }) });
 	assert.match(pills, /^<div class="chat-composer"><ul class="attachment-pills" aria-label="Attachments">/);
-	assert.match(pills, /<li class="attachment-pill" title="\/Users\/me\/app\/src"><span class="attachment-words"><span class="attachment-kind">folder<\/span> · <span class="attachment-name">src<\/span><\/span><button type="button" class="attachment-remove" aria-label="Remove src">Remove<\/button><\/li>/);
-	assert.match(pills, /aria-label="Remove Screen Shot\.png"/);
-	assert.match(pills, /<button type="button" class="button button-small button-primary">Send<\/button>/, "Send on with pills and no text");
+	assert.match(pills, /<li class="attachment-pill" title="\/Users\/me\/app\/src">\[folder\]<span class="visually-hidden">folder · <\/span><span class="attachment-words"><span class="attachment-name">src<\/span><\/span><button type="button" title="" class="button button-quiet button-icon button-small attachment-remove">\[x\] Remove src<\/button><\/li>/);
+	assert.match(pills, /\[x\] Remove Screen Shot\.png</);
+	assert.match(pills, /<button type="button" class="button button-primary button-icon button-round">\[arrow-up\] Send<\/button>/, "Send on with pills and no text");
 	// Without thumbs, an image pill draws no image: the words stand alone.
 	assert.doesNotMatch(pills, /<img/);
 	// Dragging: the rule round the pane and "Drop to attach" in the row.
@@ -958,10 +970,10 @@ test("M11a T7: the Composer's states: saving, closed, and a refused attachment",
 	const base = { agent: "Claude Code", status: "idle" as const, onSend: noop, onStop: noop };
 	const saving = render(Composer, { ...base, draft: textDraft("look"), attachments: attachments({ saving: 1 }) });
 	assert.match(saving, /<li class="attachment-pill" aria-busy="true"><span class="attachment-words"><span class="attachment-kind">image<\/span> · saving…<\/span><\/li>/);
-	assert.match(saving, /disabled="">Send</, "Send waits for the save");
-	// Closed: Attach… off and no Remove; the pills still show.
+	assert.match(saving, /disabled="" class="button button-primary button-icon button-round">\[arrow-up\] Send</, "Send waits for the save");
+	// Closed: Attach off and no Remove; the pills still show.
 	const closed = render(Composer, { ...base, status: "starting", attachments: attachments({ attached: PILLS }) });
-	assert.match(closed, /<button type="button" class="button button-small button-quiet" disabled="">Attach…<\/button>/);
+	assert.match(closed, /<button type="button" disabled="" class="button button-quiet button-icon">\[paperclip\] Attach files<\/button>/);
 	assert.doesNotMatch(closed, /attachment-remove/);
 	assert.match(closed, /attachment-pill/);
 	// A refused attachment: one alert line under the field, the draft kept.
@@ -1005,10 +1017,10 @@ test("M11a T8: applyChatEvent keeps a user event's attachments, and a reopened l
 test("M11a T8: the variants: file and folder are text, image a button, missing words only, no text shows the pills alone", () => {
 	const html = render(SentMessage, { text: "", attachments: SENT, thumbs });
 	assert.match(html, /^<div class="chat-row chat-user"><ul class="attachment-pills"/, "no text: no text line");
-	assert.match(html, /<li class="attachment-pill" title="\/Users\/me\/app\/src"><span class="attachment-words"><span class="attachment-kind">folder<\/span> · <span class="attachment-name">src<\/span><\/span><\/li>/);
+	assert.match(html, /<li class="attachment-pill" title="\/Users\/me\/app\/src">\[folder\]<span class="visually-hidden">folder · <\/span><span class="attachment-words"><span class="attachment-name">src<\/span><\/span><\/li>/);
 	assert.match(html, /<li class="attachment-pill" title="\/Users\/me\/app\/notes\.md">/);
-	assert.match(html, /<li class="attachment-item"><button type="button" class="attachment-pill attachment-open" title="\/Users\/me\/Shot\.png" aria-expanded="false"><span class="attachment-words"><span class="attachment-kind">image<\/span> · <span class="attachment-name">Shot\.png<\/span><\/span><\/button><\/li>/, "loading: the words until the thumbnail arrives");
-	assert.match(html, /<li class="attachment-pill attachment-missing" title="\/Users\/me\/gone\.txt"><span class="attachment-words"><span class="attachment-kind">file<\/span> · <span class="attachment-name">gone\.txt<\/span> · <span>missing<\/span><\/span><\/li>/);
+	assert.match(html, /<li class="attachment-item"><button type="button" class="attachment-pill attachment-open" title="\/Users\/me\/Shot\.png" aria-expanded="false"><span class="visually-hidden">image · <\/span><span class="attachment-words"><span class="attachment-name">Shot\.png<\/span><\/span><\/button><\/li>/, "loading: the words until the thumbnail arrives");
+	assert.match(html, /<li class="attachment-pill attachment-missing" title="\/Users\/me\/gone\.txt">\[file\]<span class="visually-hidden">file · <\/span><span class="attachment-words"><span class="attachment-name">gone\.txt<\/span> · <span>missing<\/span><\/span><\/li>/);
 	assert.doesNotMatch(html, /Remove|attachment-preview/);
 	// Expanded: the preview under the row, its alt the file name once drawn.
 	const open = render(SentMessage, { text: "x", attachments: SENT, thumbs, open: "/Users/me/Shot.png" });
@@ -1021,7 +1033,7 @@ test("M11a T8: the variants: file and folder are text, image a button, missing w
 test("M11a T8: no thumbs, no image and no button; Chat.tsx draws exactly one img, only from a data: image URL", () => {
 	const html = render(SentMessage, { text: "x", attachments: SENT, open: "/Users/me/Shot.png" });
 	assert.doesNotMatch(html, /<img|<button|attachment-preview/);
-	assert.match(html, /<li class="attachment-pill" title="\/Users\/me\/Shot\.png"><span class="attachment-words"><span class="attachment-kind">image<\/span>/);
+	assert.match(html, /<li class="attachment-pill" title="\/Users\/me\/Shot\.png">\[file\]<span class="visually-hidden">image · <\/span>/);
 	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
 	assert.equal((source.match(/<img\b/g) ?? []).length, 1);
 	assert.ok(source.includes('return src.startsWith("data:image/") ? <img className={`attachment-thumb attachment-thumb-${size}`} src={src} alt={alt} /> : null;'));
@@ -1117,11 +1129,11 @@ test("M11b T6: the Composer draws its draft in order, flags an unavailable skill
 	const draft = [{ type: "text" as const, text: "Use " }, { type: "skill" as const, skill: SKILL }, { type: "text" as const, text: " on " }, { type: "object" as const, snapshot: SNAP }];
 	const html = render(Composer, { ...base, draft });
 	assert.match(html, /contentEditable="true">Use <span class="inline-pill"[^>]*>.*?project<\/span><\/span> on <span class="inline-pill"[^>]*>.*?<\/button><\/span><br data-tail=""\/><\/div>/);
-	assert.match(html, /<button type="button" class="button button-small button-primary">Send<\/button>/);
+	assert.match(html, /<button type="button" class="button button-primary button-icon button-round">\[arrow-up\] Send<\/button>/);
 	assert.doesNotMatch(html, /data-empty/);
 	const off = render(Composer, { ...base, draft, unavailable: [SKILL.id], skills: { agent: "Codex", list: async () => ({ ok: true as const, skills: [] }) } });
 	assert.match(off, /<span class="inline-pill-off">unavailable<\/span>/);
-	assert.match(off, /disabled="" title="review isn&#x27;t available to Codex\. Remove it or pick it again to send\.">Send<\/button>/);
+	assert.match(off, /disabled="" title="review isn&#x27;t available to Codex\. Remove it or pick it again to send\." class="button button-primary button-icon button-round">\[arrow-up\] Send<\/button>/);
 	assert.match(off, /role="alert">review isn&#x27;t available to Codex\. Remove it or pick it again to send\.<\/p>/);
 	// L10: what blocks Send now comes before an earlier refusal, which shows when nothing does.
 	assert.match(render(Composer, { ...base, draft, unavailable: [SKILL.id], error: "Canceled. Nothing was sent." }), /role="alert">review isn&#x27;t available to Claude Code\. Remove/);

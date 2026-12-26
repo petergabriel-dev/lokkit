@@ -19,6 +19,7 @@ import {
 import { when } from "./labels.ts";
 import { snippetSource } from "./snippetForm.ts";
 import { endsStopped, waitingMessages } from "./chat.ts";
+import { Icon, IconButton, type IconName } from "./Icon.tsx";
 import { OfferAgain, OfferSlot, offerAnnouncement, offerState, type OfferProps } from "./Offer.tsx";
 import { ProposalCard } from "./Proposal.tsx";
 import { interleave, newlyNeedingYou, type PlacedWork, type WorkItem } from "./work.ts";
@@ -361,15 +362,27 @@ function Row({ row, onAnswer, error, status, cards, offers, thumbs, plans, onSiz
 const MESSAGE_WAITS = "This message waits for your answer to the question above.";
 const MessageWaits = () => <p className="chat-muted chat-waits">{MESSAGE_WAITS}</p>;
 
+/** A tool's icon, by the tool's own name; one Lokkit has none for is a wrench beside its name (D9). */
+export function toolIcon(name: string): IconName {
+	switch (name) {
+		case "Read": return "file";
+		case "Edit": case "Write": case "NotebookEdit": return "pencil";
+		case "Bash": case "Shell": return "square-terminal";
+		default: return "wrench";
+	}
+}
+
 function ToolRow({ row }: { row: Extract<ChatRow, { kind: "tool" }> }) {
 	const [open, setOpen] = useState(false);
 	const output = [row.diff, row.detail].filter(Boolean).join("\n\n");
+	const icon = toolIcon(row.name);
 	return (
 		<div className="chat-tool">
 			<button type="button" className={`chat-tool-line chat-tool-${row.state}`} aria-expanded={open} onClick={() => setOpen(!open)}>
-				<span className="chat-tool-name">{row.name}</span>
+				<Icon name={icon} size="line" />
+				<span className={icon === "wrench" ? "chat-tool-name" : "visually-hidden"}>{row.name}</span>
 				<span className="chat-tool-summary">{row.summary}</span>
-				<span className="chat-tool-state">{row.state}</span>
+				{row.state === "ok" ? <><Icon name="check" size="line" /><span className="visually-hidden">ok</span></> : <span className="chat-tool-state">{row.state}</span>}
 			</button>
 			{open && <pre className="chat-code">{output || "No output."}</pre>}
 		</div>
@@ -495,22 +508,41 @@ export function SentMessage({ text, attachments, thumbs, open: initial, waits }:
 	);
 }
 
+/** An attachment's kind: its thumbnail, or an icon (`src` null: it has no thumbnail; undefined: not yet), and the word as hidden text. */
+function Kind({ kind, src }: { kind: Attachment["kind"]; src: string | null | undefined }) {
+	return (
+		<>
+			{src ? <ThumbImage src={src} size="pill" alt="" /> : src === null && <Icon name={kind === "folder" ? "folder" : "file"} size="line" />}
+			<span className="visually-hidden">{`${kind} · `}</span>
+		</>
+	);
+}
+
+/** The Composer's: it asks for the thumbnail itself. */
+function DraftKind({ item, thumbs }: { item: DraftAttachment; thumbs?: Thumbs }) {
+	const asked = item.kind === "image" ? thumbs : undefined;
+	const src = useThumb(asked, item.path, "pill");
+	return <Kind kind={item.kind} src={asked ? src : null} />;
+}
+
 function SentPill({ item, thumbs, open, onToggle }: { item: Attachment; thumbs?: Thumbs; open: boolean; onToggle(): void }) {
 	const button = item.kind === "image" && !item.missing && thumbs !== undefined;
 	const src = useThumb(button ? thumbs : undefined, item.path, "pill");
 	const missing = item.missing === true || (button && src === null);
 	const words = (
-		<span className="attachment-words">
-			<span className="attachment-kind">{item.kind}</span>{" · "}<span className="attachment-name">{baseName(item.path)}</span>
-			{missing && <>{" · "}<span>missing</span></>}
-		</span>
+		<>
+			<Kind kind={item.kind} src={missing || !button ? null : src} />
+			<span className="attachment-words">
+				<span className="attachment-name">{baseName(item.path)}</span>
+				{missing && <>{" · "}<span>missing</span></>}
+			</span>
+		</>
 	);
 	if (missing) return <li className="attachment-pill attachment-missing" title={item.path}>{words}</li>;
 	if (!button) return <li className="attachment-pill" title={item.path}>{words}</li>;
 	return (
 		<li className="attachment-item">
 			<button type="button" className="attachment-pill attachment-open" title={item.path} aria-expanded={open} onClick={onToggle}>
-				{src && <ThumbImage src={src} size="pill" alt="" />}
 				{words}
 			</button>
 		</li>
@@ -519,7 +551,7 @@ function SentPill({ item, thumbs, open, onToggle }: { item: Attachment; thumbs?:
 
 /**
  * M11a: the Composer's pills (Chat.md "Composer: pills, Attach…, paste and drop"): inset, each its
- * kind and name in words, its full path in `title`, an image's thumbnail first; Remove by name.
+ * kind's icon or an image's thumbnail, then its name; its full path in `title`; Remove by name.
  */
 export function AttachmentPills({ items, thumbs, onRemove, saving = 0, dragging = false }: {
 	items: readonly DraftAttachment[]; thumbs?: Thumbs; onRemove?(index: number): void; saving?: number; dragging?: boolean;
@@ -528,15 +560,10 @@ export function AttachmentPills({ items, thumbs, onRemove, saving = 0, dragging 
 		<ul className="attachment-pills" aria-label="Attachments">
 			{items.map((item, i) => (
 				<li key={item.path} className="attachment-pill" title={item.path}>
-					{item.kind === "image" && thumbs && <Thumb path={item.path} size="pill" alt="" thumbs={thumbs} />}
-					<span className="attachment-words">
-						<span className="attachment-kind">{item.kind}</span>{" · "}<span className="attachment-name">{item.name}</span>
-					</span>
-					{onRemove && (
-						<button type="button" className="attachment-remove" aria-label={`Remove ${item.name}`} onClick={() => onRemove(i)}>
-							Remove
-						</button>
-					)}
+					<DraftKind item={item} {...(thumbs ? { thumbs } : {})} />
+					<span className="attachment-words"><span className="attachment-name">{item.name}</span></span>
+					{/* The empty title keeps the pill's path from showing beside the button's own tooltip. */}
+					{onRemove && <IconButton icon="x" name={`Remove ${item.name}`} small className="attachment-remove" title="" onClick={() => onRemove(i)} />}
 				</li>
 			))}
 			{Array.from({ length: saving }, (_, i) => (
@@ -583,7 +610,7 @@ export function dropZone(onFiles: (items: DroppedItem[]) => void, onDragging: (o
 export interface ComposerAttachments {
 	attached: readonly DraftAttachment[];
 	onAttached(next: DraftAttachment[]): void;
-	/** Attach…: the native dialog, through the owner. */
+	/** Attach: the native dialog, through the owner. */
 	onAttach(): void;
 	/** Pasted files and images. */
 	onFiles(items: DroppedItem[]): void;
@@ -1306,11 +1333,7 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	}, [closed]);
 	const resume = ended?.resume;
 	const showPills = attachments !== undefined && (attached.length > 0 || saving > 0 || attachments.dragging === true);
-	const attach = attachments && (
-		<button type="button" className="button button-small button-quiet" disabled={closed} onClick={attachments.onAttach}>
-			Attach…
-		</button>
-	);
+	const attach = attachments && <IconButton icon="paperclip" name="Attach files" disabled={closed} onClick={attachments.onAttach} />;
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
 		// A pill's own button keeps its keys.
 		if (event.target !== event.currentTarget) return;
@@ -1351,14 +1374,9 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	};
 	const buttons = (
 		<div className="chat-composer-buttons">
-			{working && (
-				<button type="button" className="button button-small" onClick={onStop}>
-					Stop
-				</button>
-			)}
-			<button type="button" className="button button-small button-primary" disabled={!canSend || pending} aria-busy={busy || pending || undefined} title={!canSend && problem ? problem : undefined} onClick={send}>
-				{busy ? "Starting…" : pending ? "Sending…" : "Send"}
-			</button>
+			{working && <IconButton icon="square" name="Stop" round className="chat-stop" onClick={onStop} />}
+			<IconButton icon="arrow-up" name={busy ? "Starting…" : pending ? "Sending…" : "Send"} tone="primary" round
+				disabled={!canSend || pending} aria-busy={busy || pending || undefined} title={!canSend && problem ? problem : undefined} onClick={send} />
 		</div>
 	);
 	const shownPlaceholder = placeholder ?? `Message ${agent}…`;

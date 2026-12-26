@@ -162,6 +162,10 @@ body {
 	border-radius: var(--radius-pill);
 }
 
+.button-icon.button-round:disabled {
+	border-color: var(--glass-stroke);
+}
+
 .button-quiet.button-icon[aria-pressed="true"] {
 	color: var(--ink);
 	background: var(--glass-fill);
@@ -409,24 +413,21 @@ body {
 	padding: var(--space-3) var(--space-4);
 }
 
-/* M10a: the list's heading, and "+ New conversation" at its foot, which stays put while the list scrolls. */
+/* M10a: the list's heading, with New conversation at its right; both stay put while the list scrolls. */
+.threads-head,
+.pane-head {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: space-between;
+	min-height: var(--size-button);
+	padding: var(--space-3) var(--space-3) var(--space-1) var(--space-4);
+}
+
 .threads-title {
 	margin: 0;
-	padding: var(--space-4) var(--space-4) var(--space-2);
 	font: var(--type-title);
 	color: var(--ink);
-}
-
-.threads-foot {
-	flex: none;
-	padding: var(--space-2);
-}
-
-/* M10d: a full-width glass Button at the column's foot. */
-.threads-new {
-	justify-content: center;
-	width: 100%;
-	min-height: var(--size-button);
 }
 
 /* M10a: a conversation's checkout words; M10d: muted on line 2, as the boards show them. */
@@ -1658,7 +1659,6 @@ body {
 
 .pane-title {
 	margin: 0;
-	padding: var(--space-3) var(--space-4) var(--space-2);
 	font: var(--type-title);
 }
 
@@ -1795,8 +1795,16 @@ body {
 	border-radius: var(--radius-lg);
 }
 
-.pane-row:has(+ .pane-link) {
-	padding-bottom: var(--space-1);
+/* A plan with a Build: its button sits at the right of the row, the task bar under both. */
+.pane-list > li:has(> .pane-build) {
+	display: grid;
+	grid-template-columns: 1fr auto;
+}
+
+.pane-list > li > .pane-build {
+	grid-area: 1 / 2;
+	align-self: center;
+	margin-right: var(--space-3);
 }
 
 .pane-row-title {
@@ -1812,7 +1820,7 @@ body {
 	padding: var(--space-3) var(--space-4);
 }
 
-/* "Open its Build" and "Open": underlined text links, never under the 24 px target. */
+/* A plan's links ("Open", "Based on …"): underlined text links, never under the 24 px target. */
 .pane-link {
 	display: inline-flex;
 	align-items: center;
@@ -1828,11 +1836,8 @@ body {
 }
 
 .pane-list > li > .task-bar {
+	grid-column: 1 / -1;
 	margin: 0 var(--space-4) var(--space-2);
-}
-
-.pane-list > li > .pane-link {
-	margin-left: var(--space-4);
 }
 
 .pane-cleared-row > .pane-link {
@@ -2999,9 +3004,16 @@ body {
 	gap: var(--space-2);
 }
 
-/* Send and Stop at the Button's height, not the small one's. */
-.chat-composer-buttons .button {
-	min-height: var(--size-button);
+/* A filled square on glass, as every Stop is a Button. */
+.chat-stop {
+	background: var(--glass-fill);
+	border-color: var(--glass-stroke);
+}
+
+.chat-stop > .icon {
+	width: var(--size-icon-small);
+	height: var(--size-icon-small);
+	fill: currentColor;
 }
 
 .chat-composer-line {
@@ -3074,7 +3086,8 @@ body {
 	white-space: nowrap;
 }
 
-.attachment-kind {
+.attachment-kind,
+.attachment-pill > .icon {
 	color: var(--ink-muted);
 }
 
@@ -3096,27 +3109,6 @@ body {
 	width: var(--size-thumb);
 	height: var(--size-thumb);
 	margin-left: calc(-1 * var(--space-1));
-}
-
-/* Remove is a word, at the 24 px minimum target. */
-.attachment-remove {
-	min-width: var(--size-control);
-	min-height: var(--size-control);
-	padding: 0 var(--space-1);
-	font: var(--type-caption);
-	color: var(--ink-muted);
-	background: transparent;
-	border: 0;
-	border-radius: var(--radius-pill);
-}
-
-.attachment-remove:hover {
-	color: var(--ink);
-}
-
-.attachment-remove:focus-visible {
-	outline: 2px solid var(--focus);
-	outline-offset: 2px;
 }
 
 .attachment-drop {

@@ -6,10 +6,10 @@ async page => {
   const wait = (ms = 120) => page.waitForTimeout(ms);
   const lk = (fn, arg) => page.evaluate(fn, arg);
   const count = (name) => lk((n) => window.lk.count(n), name);
-  const focus = () => lk(() => { const at = document.activeElement; return at.getAttribute("role") === "textbox" ? "field" : at === document.body ? "body" : at.textContent.trim(); });
+  const focus = () => lk(() => { const at = document.activeElement; return at.getAttribute("role") === "textbox" ? "field" : at === document.body ? "body" : at.ariaLabel ?? at.textContent.trim(); });
   const rows = () => lk(() => [...document.querySelectorAll(".centre main:not([hidden]) .work-card")].map((row) => row.getAttribute("aria-label")));
   const modal = page.locator("dialog.worker-modal");
-  const header = () => lk(() => [...document.querySelectorAll(".worker-actions button")].map((b) => b.textContent));
+  const header = () => lk(() => [...document.querySelectorAll(".worker-actions button")].map((b) => b.ariaLabel ?? b.textContent));
   const said = () => lk(() => [...document.querySelectorAll('dialog.worker-modal [role="status"]')].map((s) => s.textContent).filter(Boolean));
   await wait(200);
 

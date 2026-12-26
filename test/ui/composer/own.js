@@ -9,14 +9,14 @@ async page => {
   await page.keyboard.type("first part");
   await page.keyboard.press("Enter");
   await page.waitForTimeout(30);
-  check("pending: Sending…", await send.textContent(), "Sending…");
+  check("pending: Sending…", await send.getAttribute("aria-label"), "Sending…");
   check("pending: aria-busy", await send.getAttribute("aria-busy"), "true");
   check("pending: field still editable", await page.evaluate(() => document.querySelector('[role="textbox"]').isContentEditable), true);
   await page.keyboard.type(" and more");
   await page.evaluate(() => window.ack(true));
   await page.waitForTimeout(50);
   check("ack: only the sent part cleared", await text(), " and more");
-  check("ack: Send back", await send.textContent(), "Send");
+  check("ack: Send back", await send.getAttribute("aria-label"), "Send");
   // A refusal keeps everything.
   await page.keyboard.press("Enter");
   await page.evaluate(() => window.ack(false));

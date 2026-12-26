@@ -549,9 +549,9 @@ test("M10b T6: a conversation's row: a count chip only above 0, read last as \"<
 	for (const selector of [".thread-count", '.thread-item[data-mode="home"] .thread', ".thread-item"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|animation/i, selector);
 });
 
-test("M10a T13: a conversation that holds or waits for the checkout says so on its second line; + New conversation sits at the foot and the empty text names the first message", async () => {
+test("M10a T13: a conversation that holds or waits for the checkout says so on its second line; New conversation sits beside the heading and the empty text names the first message", async () => {
 	const { threadRows } = await import("./rows.ts");
-	const { render } = await import("./render.ts");
+	const { iconWords, render } = await import("./render.ts");
 	const { ThreadList, conversationLine } = await import("./ThreadList.tsx");
 	const { state, tab } = await listFixture();
 	const held = { ...state, checkout: { holder: { thread: "conv-a", name: "Header work" }, waiting: ["conv-b"], merges: [] } };
@@ -566,26 +566,27 @@ test("M10a T13: a conversation that holds or waits for the checkout says so on i
 	assert.equal(conversationLine({ ...base, live: "starting" }), "starting…");
 	assert.equal(conversationLine({ ...base, live: "error" }), "failed");
 	const noop = () => {};
-	const html = render(ThreadList, { threads: rows, onSelect: noop, onClose: noop, onRename: noop, onNew: noop });
-	assert.match(html, /^<nav class="threads" aria-label="Conversations"><h2 class="threads-title">Conversations<\/h2>/);
+	const html = iconWords(render(ThreadList, { threads: rows, onSelect: noop, onClose: noop, onRename: noop, onNew: noop }));
+	const head = '<nav class="threads" aria-label="Conversations"><div class="threads-head"><h2 class="threads-title">Conversations</h2><button type="button" class="button button-quiet button-icon threads-new">[square-pen] New conversation</button></div>';
+	assert.ok(html.startsWith(head), html.slice(0, 400));
 	// A conversation: its name alone on line 1 (no mode chip), its checkout words on line 2.
 	assert.match(html, /<span class="thread-line"><span class="thread-label">Header work<\/span><\/span><span class="thread-sub"><span class="visually-hidden">, <\/span><span class="thread-checkout">Holds the checkout<\/span><\/span>/);
 	// M10b: no worker rows; workers are rows in their conversation.
 	assert.doesNotMatch(html, /data-child|data-mode="plan"|data-mode="build"/);
-	assert.ok(html.endsWith('<div class="threads-foot"><button type="button" class="button button-small threads-new">+ New conversation</button></div></nav>'));
-	const empty = render(ThreadList, { threads: [], onSelect: noop, onClose: noop, onRename: noop, onNew: noop });
+	assert.ok(html.endsWith("</ul></nav>"), "no foot under the list");
+	const empty = iconWords(render(ThreadList, { threads: [], onSelect: noop, onClose: noop, onRename: noop, onNew: noop }));
+	assert.ok(empty.startsWith(head));
 	assert.match(empty, /<p class="muted threads-empty">No conversations yet\. Your first message starts one\.<\/p>/);
-	assert.match(empty, /threads-new">\+ New conversation<\/button>/);
 	const list = read("./ThreadList.tsx");
 	assert.ok(list.includes('document.querySelector<HTMLElement>(".threads-new")'), "F6 lands on the button when the list is empty");
 	assert.ok(app.includes("onSelect={setActiveKey} onNew={newConversation}"));
-	for (const selector of [".threads-title", ".threads-foot", ".threads-new", ".thread-checkout"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
-	assert.match(rule(".threads-new"), /width: 100%;\s*min-height: var\(--size-button\);/);
+	for (const selector of [".threads-title", ".threads-head,\n.pane-head", ".thread-checkout"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
 });
 type SessionStatusT = "starting" | "idle" | "working" | "waiting" | "switching" | "exited" | "error";
 
 test("M10a T12: StartConversation: its title, field, picker on the project's default, help line, and its starting and refused states with the draft kept", async () => {
-	const { render } = await import("./render.ts");
+	const { iconWords, render: draw } = await import("./render.ts");
+	const render: typeof draw = (component, props) => iconWords(draw(component, props));
 	const { StartConversation, START_HELP } = await import("./SessionPanel.tsx");
 	const noop = () => {};
 	const models = { codex: [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }] };
@@ -598,19 +599,19 @@ test("M10a T12: StartConversation: its title, field, picker on the project's def
 	assert.match(idle, /<option value="">Agent default<\/option><option value="gpt-6" selected="">GPT-6<\/option>/);
 	assert.match(idle, /<option value="">Model default<\/option><option value="low">low<\/option><option value="high" selected="">high<\/option>/);
 	// Empty field: Send disabled; the help line under the composer; no open work list.
-	assert.match(idle, /<button type="button" class="button button-small button-primary" disabled="">Send<\/button><\/div><\/div><\/div><p class="start-conversation-help">/);
+	assert.match(idle, /<button type="button" disabled="" class="button button-primary button-icon button-round">\[arrow-up\] Send<\/button><\/div><\/div><\/div><p class="start-conversation-help">/);
 	assert.ok(idle.endsWith(`<p class="start-conversation-help">${START_HELP.replace(/'/g, "&#x27;")}</p></section></div>`));
 	assert.doesNotMatch(idle, /Open work|start-home/);
 	// Starting: field, picker and Send disabled, Send reads Starting…; refused: the reason under the composer, the draft kept.
 	const header = [{ type: "text" as const, text: "fix the header" }];
 	const busy = render(StartConversation, { ...props, draft: header, busy: true });
 	assert.match(busy, /<div class="chat-composer-input" role="textbox" aria-multiline="true" aria-label="Message to a new conversation" aria-placeholder="[^"]*" contentEditable="false" aria-disabled="true">fix the header<br data-tail=""\/><\/div>/);
-	assert.match(busy, /disabled="" aria-busy="true">Starting…<\/button>/);
+	assert.match(busy, /disabled="" aria-busy="true" class="[^"]*">\[arrow-up\] Starting…<\/button>/);
 	assert.equal([...busy.matchAll(/<select class="picker-select" disabled="" title="The conversation is starting\.">/g)].length, 3);
 	const refused = render(StartConversation, { ...props, draft: header, error: "The agent didn't start." });
 	assert.match(refused, />fix the header<br data-tail=""\/><\/div>/);
 	assert.match(refused, /<p id="[^"]+" class="chat-composer-line error" role="alert">The agent didn&#x27;t start\.<\/p><\/div><p class="start-conversation-help">/);
-	assert.match(refused, /<button type="button" class="button button-small button-primary">Send<\/button>/);
+	assert.match(refused, /<button type="button" class="button button-primary button-icon button-round">\[arrow-up\] Send<\/button>/);
 	for (const selector of [".start-conversation", ".start-conversation-title", ".start-conversation-help", ".chat-composer-foot", ".chat-composer-picker"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
 	assert.match(rule(".start-conversation"), /max-width: 88ch;/);
 	assert.match(rule(".start-conversation-scroll"), /flex: 1;\s*min-height: 0;\s*overflow-y: auto;/, "taller than the window, it scrolls, and the title is never cut off");
@@ -619,7 +620,7 @@ test("M10a T12: StartConversation: its title, field, picker on the project's def
 	assert.match(rule(".chat-composer-picker"), /flex: 1;[\s\S]*flex-wrap: wrap;[\s\S]*min-width: 0;/);
 	// The live composer keeps its own placeholder and its Send.
 	const { Composer } = await import("./Chat.tsx");
-	assert.match(render(Composer, { agent: "Codex", status: "idle", onSend: noop, onStop: noop }), /placeholder="Message Codex…"[\s\S]*>Send<\/button><\/div><\/div><\/div>$/);
+	assert.match(render(Composer, { agent: "Codex", status: "idle", onSend: noop, onStop: noop }), /placeholder="Message Codex…"[\s\S]*>\[arrow-up\] Send<\/button><\/div><\/div><\/div>$/);
 	// The window: with nothing selected, the bare composer on the project's conversation default, else the first signed-in agent.
 	assert.ok(app.includes('const choice: AgentChoice = pick ?? state.defaults?.home ?? { cli: connected[0] ?? "claude" };'));
 	assert.ok(app.includes("{!activeRow && (\n\t\t\t\t\t<StartConversation choice={choice} models={state.models} connected={connected} missing={missing} checking={checking} busy={start.busy} error={start.error}"));
@@ -902,11 +903,11 @@ test("onboarding: no agent ready: the note shows with Set up an agent and Send i
 	const props = { choice: { cli: "claude" as const }, models: {}, connected: [], draft: [{ type: "text" as const, text: "fix it" }], onDraft: noop, onChoice: noop, onSend: noop, onSetUp: noop };
 	const none = render(StartConversation, { ...props, noAgent: true });
 	assert.match(none, /<p class="start-conversation-help">[^<]*<\/p><div class="checkout-wait" role="status"><p class="checkout-wait-title">No agent is ready<\/p><p class="checkout-wait-line">Your first message needs one\. What you type here is kept\.<\/p><button type="button" class="button">Set up an agent<\/button><\/div><\/section>/);
-	assert.match(none, /button-primary" disabled="">Send<\/button>/);
+	assert.match(none, /disabled="" interestfor="[^"]+" aria-label="Send" class="button button-primary/);
 	assert.match(none, /contentEditable="true"/, "the field stays editable");
 	const some = render(StartConversation, props);
 	assert.ok(!some.includes("No agent is ready"));
-	assert.match(some, /button-primary">Send<\/button>/);
+	assert.match(some, /<button type="button" interestfor="[^"]+" aria-label="Send" class="button button-primary/);
 	const panel = render(StartConversation, { ...props, noAgent: true, signIn: "SIGN-IN" });
 	assert.ok(panel.includes("SIGN-IN") && !panel.includes("No agent is ready"));
 	// Only once every agent was checked, and a check that couldn't run counts as neither.
@@ -1259,7 +1260,7 @@ test("M10b T12: plansVisible: shown at 1,200 px and wider with no choice, hidden
 });
 
 test("M10b T12: the library: Plans and notes; each plan reads <state> · <conversation> with Open its Build; no Approve, Clear, Restore or revision; all notes with their conversation; cleared plans apart", async () => {
-	const { render } = await import("./render.ts");
+	const { iconWords, render } = await import("./render.ts");
 	const { PlansPane } = await import("./PlansPane.tsx");
 	const { EMPTY_PROJECT_STATE } = await import("../main/policy.ts");
 	const noop = () => {};
@@ -1272,15 +1273,15 @@ test("M10b T12: the library: Plans and notes; each plan reads <state> · <conver
 		builds: [{ id: "b1", plan: "p-built", thread: "bt", cli: "codex" as const, status: "active" as const, baseBranch: "main", branch: "b", done: 1, total: 3, ticks: [], ready: false, live: true, conversation: "conv" }],
 		notes: [{ id: "n1", thread: "plan-t", type: "decision" as const, text: "Cap at <3>", createdAt: at }],
 	};
-	const html = render(PlansPane, { state: state as never, onOpenPlan: noop, onOpenBuild: noop });
-	assert.match(html, /^<aside class="pane" aria-label="Plans and notes"><h2 class="pane-title">Plans and notes<\/h2><div class="pane-tabs" role="tablist"/);
+	const html = iconWords(render(PlansPane, { state: state as never, onOpenPlan: noop, onOpenBuild: noop }));
+	assert.match(html, /^<aside class="pane" aria-label="Plans and notes"><div class="pane-head"><h2 class="pane-title">Plans and notes<\/h2><\/div><div class="pane-tabs" role="tablist"/);
 	assert.match(html, /<span class="pane-row-title">Plan &lt;p-draft&gt;<\/span><span class="pane-row-meta">Build requested · Codex · Header work<\/span>/);
-	assert.match(html, /<span class="pane-row-meta">Building · 1\/3 · Header work<\/span><\/button><div class="task-bar" aria-hidden="true"><i data-done="true"><\/i><i><\/i><i><\/i><\/div><button type="button" class="pane-link pane-build">Open its Build<\/button>/);
+	assert.match(html, /<span class="pane-row-meta">Building · 1\/3 · Header work<\/span><\/button><div class="task-bar" aria-hidden="true"><i data-done="true"><\/i><i><\/i><i><\/i><\/div><button type="button" class="button button-quiet button-icon pane-build">\[hammer\] Open its Build<\/button>/);
 	assert.doesNotMatch(html, /p-gone|Approve|Clear|Restore|revision/);
 	assert.match(html, /aria-pressed="false">Show cleared \(1\)<\/button>/);
 	assert.match(render(PlansPane, { state: { ...EMPTY_PROJECT_STATE }, onOpenPlan: noop, onOpenBuild: noop }), /No plans yet\./);
-	const overlay = render(PlansPane, { state: state as never, onOpenPlan: noop, onOpenBuild: noop, overlay: true, onClose: noop });
-	assert.match(overlay, /^<aside class="pane" data-overlay="true" aria-label="Plans and notes">/);
+	const overlay = iconWords(render(PlansPane, { state: state as never, onOpenPlan: noop, onOpenBuild: noop, overlay: true, onClose: noop }));
+	assert.match(overlay, /^<aside class="pane" data-overlay="true" aria-label="Plans and notes"><div class="pane-head"><h2 class="pane-title">Plans and notes<\/h2><button type="button" class="button button-quiet button-icon">\[x\] Hide plans and notes<\/button><\/div>/);
 	// Notes: every note, grouped, with its conversation (the static render opens on Plans, so check the group directly).
 	const { NoteGroups } = await import("./PlansPane.tsx");
 	assert.match(render(NoteGroups, { notes: state.notes, conversationOf: () => "Header work" }), /<span class="note-text">Cap at &lt;3&gt;<\/span><span class="muted note-time">[^<]* · Header work<\/span>/);
@@ -1292,10 +1293,10 @@ test("M10b T12: the library: Plans and notes; each plan reads <state> · <conver
 });
 
 test("M10b T12: the header toggle, the View menu's Show or Hide Plans and Notes (⌥⌘2), and ⇧F6 showing then focusing", async () => {
-	const { render } = await import("./render.ts");
+	const { iconWords, render } = await import("./render.ts");
 	const { PlansToggle } = await import("./SessionPanel.tsx");
-	assert.equal(render(PlansToggle, { shown: true, onToggle: () => {} }), '<button type="button" class="button button-small button-quiet panel-toggle" aria-pressed="true">Hide plans and notes</button>');
-	assert.equal(render(PlansToggle, { shown: false, onToggle: () => {} }), '<button type="button" class="button button-small button-quiet panel-toggle" aria-pressed="false">Show plans and notes</button>');
+	assert.equal(iconWords(render(PlansToggle, { shown: true, onToggle: () => {} })), '<button type="button" aria-pressed="true" class="button button-quiet button-icon panel-toggle">[panel-right] Hide plans and notes</button>');
+	assert.equal(iconWords(render(PlansToggle, { shown: false, onToggle: () => {} })), '<button type="button" aria-pressed="false" class="button button-quiet button-icon panel-toggle">[panel-right] Show plans and notes</button>');
 	const main = read("../main/main.ts");
 	assert.ok(main.includes('{ label: "Show or Hide Plans and Notes", accelerator: "Alt+CmdOrCtrl+2", click: toFocused({ type: "toggle-plans" }) }'));
 	assert.ok(!main.includes("Toggle Plans & Notes"));
@@ -1455,17 +1456,15 @@ test("M11a T7: ⇧⌘A opens the dialog for the active Composer; a drop outside 
 	assert.ok(app.includes("thumbs: window.lokkit.thumb,"));
 });
 
-test("M11a T7: pills are inset and never a fill; nothing moves; Remove and the drag rule use the tokens", () => {
+test("M11a T7: pills are inset and never a fill; nothing moves; the icons and the drag rule use the tokens", () => {
 	const css = read("./app.css");
 	assert.match(rule(".attachment-pill"), /min-height: var\(--size-control\);[\s\S]*font: var\(--type-caption\);[\s\S]*color: var\(--ink\);[\s\S]*border: 1px solid var\(--glass-stroke\);[\s\S]*border-radius: var\(--radius-pill\);/);
-	for (const selector of [".attachment-pills", ".attachment-pill", ".attachment-remove", ".attachment-drop"]) {
+	for (const selector of [".attachment-pills", ".attachment-pill", ".attachment-drop"]) {
 		assert.doesNotMatch(rule(selector), /background: (?!transparent)|transition|animation/, selector);
 	}
-	assert.match(rule(".attachment-kind"), /color: var\(--ink-muted\);/);
+	assert.match(rule(".attachment-kind,\n.attachment-pill > .icon"), /color: var\(--ink-muted\);/);
 	assert.match(rule(".attachment-name"), /max-width: 28ch;[\s\S]*text-overflow: ellipsis;/);
 	assert.match(rule(".attachment-thumb-pill"), /width: var\(--size-thumb\);\s*height: var\(--size-thumb\);/);
-	assert.match(rule(".attachment-remove"), /min-width: var\(--size-control\);\s*min-height: var\(--size-control\);/);
-	assert.match(rule(".attachment-remove:focus-visible"), /outline: 2px solid var\(--focus\);/);
 	assert.match(rule(".chat-composer-dragging"), /outline: 2px solid var\(--control-stroke\);/);
 	// Nothing for Reduce transparency to change: no pill fill exists.
 	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));

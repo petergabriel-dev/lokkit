@@ -7,6 +7,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { Cli, ProjectStateView } from "../main/policy.ts";
 import { MAX_MESSAGE_BYTES, QuestionCard } from "./Chat.tsx";
+import { IconButton } from "./Icon.tsx";
 import { BUILD_STATE_WORDS } from "./labels.ts";
 import { ApproveBuild, TaskBar, type BuildChoice } from "./PlansPane.tsx";
 import { canOpen, canReply, needsYou, type PlannerState, type WorkerTab, type WorkItem } from "./work.ts";
@@ -109,7 +110,7 @@ export function ReplyBox({ kind, title, onSend, onClose }: ReplyBoxProps) {
 	);
 }
 
-// A row's actions are quiet Buttons (M10d); Reply is a Button.
+// A row's actions are quiet Buttons (M10d); Open and Reply are icons.
 const button = (label: string, onClick: () => void, disabled = false) => (
 	<button type="button" className="button button-small button-quiet" disabled={disabled} onClick={onClick}>{label}</button>
 );
@@ -138,11 +139,10 @@ export function WorkRow(props: WorkRowProps) {
 	// One question with one choice: Reply sits beside Submit and takes Other's place. Several questions, or a multiple choice, keep Other.
 	const asked = item.kind === "planner" && item.state === "asking" ? item.questions.flatMap((q) => q.questions) : [];
 	const own = asked.length === 1 && !asked[0]!.multiSelect;
-	const reply = canReply(item) && (
-		<button ref={replyButton} type="button" className={own ? "button button-small button-quiet" : "button button-small"} aria-expanded={replying} onClick={() => setReplying(true)}>
-			{own ? "Reply in your own words" : "Reply"}
-		</button>
-	);
+	const reply = canReply(item) && (own
+		? <button ref={replyButton} type="button" className="button button-small button-quiet" aria-expanded={replying} onClick={() => setReplying(true)}>Reply in your own words</button>
+		: <IconButton ref={replyButton} icon="reply" name="Reply" aria-expanded={replying} onClick={() => setReplying(true)} />);
+	const open = <IconButton icon="maximize-2" name="Open" onClick={() => props.onOpen(item)} />;
 	const replyBox = replying && <ReplyBox kind={kind} title={title} onSend={(text) => props.onReply(item, text)} onClose={closeReply} />;
 	const state = <span className="work-state" data-answered={answered || undefined}>{words}</span>;
 
@@ -156,7 +156,7 @@ export function WorkRow(props: WorkRowProps) {
 							<span className="work-title">{item.title}</span>
 							{state}
 							<span className="work-actions">
-								{button("Open", () => props.onOpen(item))}
+								{open}
 								{item.state === "ready to review" && button("Open review", () => props.onOpen(item, "review"))}
 								{item.revision !== undefined && button("Approve revision…", change(() => props.onApproveRevision(item.build, item.revision!)), changing)}
 								{item.revision !== undefined && button("Show changes", () => props.onOpen(item, "tasks"))}
@@ -180,7 +180,7 @@ export function WorkRow(props: WorkRowProps) {
 							{state}
 							{(canOpen(item) || reply) && (
 								<span className="work-actions">
-									{canOpen(item) && button("Open", () => props.onOpen(item))}
+									{canOpen(item) && open}
 									{/* An asking row's Reply sits under its questions. */}
 									{item.state !== "asking" && reply}
 								</span>
@@ -212,7 +212,7 @@ export function WorkRow(props: WorkRowProps) {
 							{state}
 							<span className="work-actions">
 								{button("Read the plan", () => props.onOpen(item, "plan"))}
-								{button("Open", () => props.onOpen(item))}
+								{open}
 							</span>
 						</div>
 						<div className="work-body">

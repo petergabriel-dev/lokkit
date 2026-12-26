@@ -71,14 +71,17 @@ async page => {
   await load("usage=ok,ok");
   await page.locator(".threads-new").focus();
   const stops = [];
-  for (let i = 0; i < 3; i++) { await page.keyboard.press("Tab"); stops.push(await page.evaluate(() => [document.activeElement.className, Boolean(document.activeElement.closest(".left"))])); }
-  check("Tab goes from + New conversation to each agent, then out of the column", [stops[0], stops[1], stops[2][1]], [["usage-summary", true], ["usage-summary", true], false]);
+  for (let i = 0; i < 4; i++) { await page.keyboard.press("Tab"); stops.push(await page.evaluate(() => [document.activeElement.className, Boolean(document.activeElement.closest(".left"))])); }
+  check("Tab goes from New conversation to the rows, each agent, then out of the column", [stops[0], stops[1], stops[2], stops[3][1]], [["thread", true], ["usage-summary", true], ["usage-summary", true], false]);
   await page.locator(".usage-summary").first().focus();
   const states = [];
   for (const key of ["Enter", "Enter", "Space", "Space"]) { await page.keyboard.press(key); states.push((await open())[0]); }
   check("Return and Space expand and collapse", states, [true, false, true, false]);
   await page.evaluate(() => window.lk.menu({ type: "focus-threads" })); await wait();
   check("F6 goes to the conversations", await page.evaluate(() => document.activeElement.classList.contains("thread")), true);
+  await load("empty&usage=ok,ok");
+  await page.evaluate(() => window.lk.menu({ type: "focus-threads" })); await wait();
+  check("with none, F6 goes to New conversation", await page.evaluate(() => document.activeElement.ariaLabel), "New conversation");
   await page.evaluate(() => window.lk.menu({ type: "toggle-threads" })); await wait();
   check("hiding Conversations hides Usage", await page.locator(".left, .usage").count(), 0);
 
@@ -98,14 +101,14 @@ async page => {
   check("what is left is never cut", await page.locator(".usage-left").evaluateAll((all) => all.filter((el) => el.checkVisibility()).every((el) => el.scrollWidth <= el.clientWidth || getComputedStyle(el).display === "inline")), true);
   const room = await page.evaluate(() => {
     const box = (el) => el.getBoundingClientRect();
-    const [column, list, foot, usage] = [".left", ".threads", ".threads-new", ".usage"].map((s) => box(document.querySelector(s)));
+    const [column, list, add, usage] = [".left", ".threads", ".threads-new", ".usage"].map((s) => box(document.querySelector(s)));
     const rows = [...document.querySelectorAll(".threads .thread")].filter((el) => {
       const r = box(el);
-      return r.top >= list.top && r.bottom <= foot.top && document.elementFromPoint(r.left + 20, r.top + 4)?.closest(".thread") === el && document.elementFromPoint(r.left + 20, r.bottom - 4)?.closest(".thread") === el;
+      return r.top >= add.bottom && r.bottom <= list.bottom && document.elementFromPoint(r.left + 20, r.top + 4)?.closest(".thread") === el && document.elementFromPoint(r.left + 20, r.bottom - 4)?.closest(".thread") === el;
     }).length;
-    return { rows: rows >= 3, foot: foot.bottom <= list.bottom && foot.bottom < usage.top, half: usage.height <= column.height / 2, page: document.documentElement.scrollHeight <= innerHeight };
+    return { rows: rows >= 3, add: add.top >= list.top && list.bottom < usage.top, half: usage.height <= column.height / 2, page: document.documentElement.scrollHeight <= innerHeight };
   });
-  check("+ New conversation and three rows stay in sight at 900×600", room, { rows: true, foot: true, half: true, page: true });
+  check("New conversation and three rows stay in sight at 900×600", room, { rows: true, add: true, half: true, page: true });
   const last = page.locator(".usage-limits > li").last();
   await last.scrollIntoViewIfNeeded();
   check("the panel scrolls to its last limit", await last.evaluate((el) => el.getBoundingClientRect().bottom <= document.querySelector(".usage").getBoundingClientRect().bottom), true);

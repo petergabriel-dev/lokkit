@@ -2,7 +2,10 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createElement } from "react";
-import { render } from "./render.ts";
+import { iconWords, render as draw } from "./render.ts";
+
+/** Drawn with each icon as its name in brackets. */
+const render: typeof draw = (component, props) => iconWords(draw(component, props));
 
 const modal = await import("./WorkerModal.tsx");
 const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
@@ -21,7 +24,7 @@ const base = { open: true, kind: "planner" as const, state: "Asking you", conver
 test("M10b T9: the modal's header: the kind chip, the state in words, · from <conversation>, the title; Close; no count when nothing else needs you", () => {
 	const html = render(modal.WorkerModal, { ...base, children: createElement("p", null, "panel") });
 	assert.match(html, /^<dialog class="dialog worker-modal" data-kind="planner" aria-labelledby="([^"]+)-title"><header class="worker-header"><div class="worker-heading"><p class="worker-line"><span class="mode-word">Planner<\/span><span class="worker-state">Asking you<\/span><span class="worker-from">· from Header work<\/span><\/p><h2 id="\1-title" class="worker-title">Shape &lt;the&gt; cap<\/h2>/);
-	assert.deepEqual(buttons(html), ["Close", "Chat", "Plan", "Notes"]);
+	assert.deepEqual(buttons(html), ["[x] Close", "Chat", "Plan", "Notes"]);
 	assert.doesNotMatch(html, /worker-count/);
 	assert.match(html, /<div class="worker-panel" role="tabpanel"[^>]*><p>panel<\/p><\/div><\/dialog>$/);
 	// Closed: no panel content.
@@ -177,5 +180,5 @@ test("L29: a planner's header action: End planner while it runs, Ending…, Resu
 	for (const props of [{}, { busy: "end" }, { running: false }]) assert.doesNotMatch(actions(props), / disabled=/, "focus stays on it");
 	assert.match(actions({}), /<span class="visually-hidden" role="status"><\/span>/, "nothing is said until it ends");
 	const html = render(modal.WorkerModal, { ...base, actions: createElement(modal.PlannerActions, { running: true, resumable: true, onEnd: noop, onResume: noop }), children: null });
-	assert.deepEqual(buttons(html).slice(0, 2), ["End planner", "Close"]);
+	assert.deepEqual(buttons(html).slice(0, 2), ["End planner", "[x] Close"]);
 });

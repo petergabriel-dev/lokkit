@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Cli, Mode } from "../main/policy.ts";
+import { IconButton } from "./Icon.tsx";
 import { CHECKOUT_LABELS, CLI_LABELS, conversationName } from "./labels.ts";
 import type { SessionStatus } from "./SessionPanel.tsx";
 
@@ -31,7 +32,7 @@ interface Props {
 	onSelect(id: string): void;
 	onClose(id: string): void;
 	onRename(id: string, title: string): void;
-	/** M10a: "+ New conversation": the bare composer, its field focused. */
+	/** M10a: New conversation: the bare composer, its field focused. */
 	onNew(): void;
 }
 
@@ -51,7 +52,7 @@ export function conversationLine(thread: ThreadRow): string {
 	return thread.model ? `${CLI_LABELS[thread.cli]} · ${thread.model}` : CLI_LABELS[thread.cli];
 }
 
-/** Focuses the list's current row, or (M10a) "+ New conversation" when the list is empty (F6). */
+/** Focuses the list's current row, or (M10a) New conversation when the list is empty (F6). */
 export function focusThreads(): void {
 	(document.querySelector<HTMLElement>('.thread[tabindex="0"]') ?? document.querySelector<HTMLElement>(".threads-new"))?.focus();
 }
@@ -97,7 +98,10 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 
 	return (
 		<nav className="threads" aria-label="Conversations">
-			<h2 className="threads-title">Conversations</h2>
+			<div className="threads-head">
+				<h2 className="threads-title">Conversations</h2>
+				<IconButton icon="square-pen" name="New conversation" className="threads-new" onClick={onNew} />
+			</div>
 			{error && <p className="error threads-error" role="alert">{error}</p>}
 			{threads.length === 0 && !error && <p className="muted threads-empty">No conversations yet. Your first message starts one.</p>}
 			<ul className="thread-list" ref={list} onKeyDown={onKeyDown} hidden={threads.length === 0}>
@@ -131,9 +135,6 @@ export function ThreadList({ threads, activeId, error, onSelect, onClose, onRena
 					);
 				})}
 			</ul>
-			<div className="threads-foot">
-				<button type="button" className="button button-small threads-new" onClick={onNew}>+ New conversation</button>
-			</div>
 		</nav>
 	);
 }

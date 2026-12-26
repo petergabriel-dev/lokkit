@@ -71,7 +71,7 @@ export type IconName = keyof typeof PATHS;
 /** Drawn in the text's colour: 16 px in a button, 14 px in a line or pill, 12 px when small. */
 export function Icon({ name, size = "button" }: { name: IconName; size?: "button" | "line" | "small" }) {
 	return (
-		<svg className="icon" data-size={size} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+		<svg className="icon" data-icon={name} data-size={size} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
 			{PATHS[name]}
 		</svg>
 	);

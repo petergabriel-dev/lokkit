@@ -19,7 +19,7 @@ async page => {
   await page.evaluate((skills) => { window.lk.skills = (list) => { window.lk.answers.listSkills = () => { window.lk.skills(list); return list; }; }; window.lk.skills(skills); }, skills);
 
   // L12, L10: the bare composer. A canceled skill question, then an edit; an agent switch.
-  await page.getByRole("button", { name: "+ New conversation" }).click();
+  await page.getByRole("button", { name: "New conversation" }).click();
   await wait();
   await field.click();
   await page.keyboard.type("Fix it now");
@@ -69,7 +69,7 @@ async page => {
   check("an edit takes it away there too", await line(), "");
   // L9: at every size, the three pickers and Send at the lower right.
   const foot = () => shown.evaluate((el) => {
-    const box = el.getBoundingClientRect(), send = [...el.querySelectorAll("button")].find((b) => /Send/.test(b.textContent)).getBoundingClientRect();
+    const box = el.getBoundingClientRect(), send = [...el.querySelectorAll("button")].find((b) => b.ariaLabel === "Send").getBoundingClientRect();
     const last = [...el.querySelectorAll(".chat-composer-picker select")].map((s) => s.getBoundingClientRect());
     const pad = parseFloat(getComputedStyle(el).paddingRight) + 1;
     return [last.length, Math.round(box.right - pad - send.right), send.bottom >= Math.max(...last.map((r) => r.bottom)) - 1, last.every((r) => r.right <= send.left), el.scrollWidth <= el.clientWidth];

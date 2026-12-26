@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import type { BuildView, Cli, DiffResult, ModelOption, PlanResult, ProjectStateView } from "../main/policy.ts";
 import type { SectionDiff } from "../main/plans.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
+import { IconButton } from "./Icon.tsx";
 import { CLI_LABELS, conversationName, planStatus, planThreadName, when } from "./labels.ts";
 import { CheckoutWaitBlock } from "./BuildReview.tsx";
 import { SessionPicker } from "./SessionPanel.tsx";
@@ -122,17 +123,23 @@ export function PlansPane({ state, onOpenPlan, onOpenBuild, overlay = false, onC
 		setTab(TABS[next]!.id);
 		tabs.current?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
 	};
+	const close = () => {
+		onClose?.();
+		(opener.current as HTMLElement | null)?.focus?.();
+	};
 	const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
 		if (!overlay || event.key !== "Escape" || !onClose) return;
 		event.preventDefault();
-		onClose();
-		(opener.current as HTMLElement | null)?.focus?.();
+		close();
 	};
 	const noop = async () => undefined;
 
 	return (
 		<aside className="pane" data-overlay={overlay || undefined} aria-label="Plans and notes" onKeyDown={onKeyDown}>
-			<h2 className="pane-title">Plans and notes</h2>
+			<div className="pane-head">
+				<h2 className="pane-title">Plans and notes</h2>
+				{overlay && onClose && <IconButton icon="x" name="Hide plans and notes" onClick={close} />}
+			</div>
 			<div className="pane-tabs" role="tablist" aria-label="Plans and notes" ref={tabs} onKeyDown={onTabKey}>
 				{TABS.map((t) => (
 					<button key={t.id} type="button" role="tab" id={`pane-tab-${t.id}`} className="pane-tab" aria-selected={tab === t.id}
@@ -206,7 +213,7 @@ function PlanList({ plans, builds, conversationOf, onOpen, onOpenBuild }: ListPr
 									<span className="pane-row-meta">{meta(p)}</span>
 								</button>
 								{build?.status === "active" && !build.ready && <TaskBar done={build.done} total={build.total} />}
-								{build && <button type="button" className="pane-link pane-build" onClick={() => onOpenBuild(build.id)}>Open its Build</button>}
+								{build && <IconButton icon="hammer" name="Open its Build" className="pane-build" onClick={() => onOpenBuild(build.id)} />}
 							</li>
 						);
 					})}

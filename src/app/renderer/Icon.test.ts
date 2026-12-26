@@ -16,7 +16,7 @@ test("icons: all 17 are the handoff's shapes, inline, in the text's colour, and 
 	assert.equal(names.length, 17);
 	for (const name of names) {
 		const html = render(Icon, { name });
-		assert.match(html, /^<svg class="icon" data-size="button" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">/, name);
+		assert.match(html, /^<svg class="icon" data-icon="[a-z0-9-]+" data-size="button" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">/, name);
 		assert.ok(shapes(html).length > 0, name);
 		assert.deepEqual(shapes(html), shapes(read(`${HANDOFF}${name}.svg`)), name);
 		assert.doesNotMatch(html, /style=|href|<use|<title/, name);
@@ -41,7 +41,7 @@ test("icon buttons: every variant and state", () => {
 	const button = (props: object) => render(IconButton, { icon: "x", name: "Close", ...props }).match(/^<button[^>]*>/)![0];
 	assert.match(button({ tone: "primary", round: true }), /class="button button-primary button-icon button-round"/);
 	assert.match(button({ small: true }), /class="button button-quiet button-icon button-small"/);
-	assert.match(render(IconButton, { icon: "x", name: "Close", small: true }), /<svg class="icon" data-size="small"/);
+	assert.match(render(IconButton, { icon: "x", name: "Close", small: true }), /<svg class="icon" data-icon="x" data-size="small"/);
 	assert.match(button({ className: "mine" }), /class="button button-quiet button-icon mine"/);
 	assert.match(button({ disabled: true, title: "Wait for the turn to end." }), /disabled="" title="Wait for the turn to end\."/);
 	assert.match(button({ name: "Sending…", "aria-busy": true }), /aria-busy="true"[^>]*aria-label="Sending…"/);

@@ -22,3 +22,9 @@ registerHooks({
 export function render<P extends object>(component: FunctionComponent<P>, props: P): string {
 	return renderToStaticMarkup(createElement(component, props));
 }
+
+/** The same HTML with each icon as its name in brackets, and an icon button as `<button …>[icon] name</button>`, without its tooltip. */
+export function iconWords(html: string): string {
+	return html.replace(/<svg class="icon" data-icon="([^"]+)".*?<\/svg>/g, "[$1]")
+		.replace(/<button([^>]*?) interestfor="[^"]*" aria-label="([^"]*)"([^>]*)>(\[[^\]]+\])<\/button><span id="[^"]*" popover="hint" class="tooltip" aria-hidden="true">.*?<\/span>/g, "<button$1$3>$4 $2</button>");
+}

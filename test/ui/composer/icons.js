@@ -19,24 +19,23 @@ async page => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await wait(200);
   await page.getByRole("button", { name: "Resume", exact: true }).first().click(); await wait(250);
-  const composer = ".centre main:not([hidden]) .chat-composer";
-  await icon(composer, { icon: "paperclip", name: "Icon in the field" });
-  await icon(composer, { icon: "x", name: "Small one", small: true });
-  await icon(composer, { icon: "hammer", name: "Not now", disabled: true, title: "Wait for the turn to end." });
+  await page.evaluate(() => { window.lk.answers.pickAttachments = [{ kind: "file", path: "/project/a.ts", name: "a.ts" }]; });
+  await button("Attach files").click(); await wait(200);
+  await icon(".centre main:not([hidden]) .chat-composer", { icon: "hammer", name: "Not now", disabled: true, title: "Wait for the turn to end." });
 
   const size = (name) => button(name).evaluate((el) => [el.offsetWidth, el.offsetHeight, el.querySelector("svg").getBoundingClientRect().width]);
-  check("28 px with a 16 px icon; small, 24 px with 12 px", [await size("Icon in the field"), await size("Small one")], [[28, 28, 16], [24, 24, 12]]);
+  check("28 px with a 16 px icon; small, 24 px with 12 px", [await size("Attach files"), await size("Remove a.ts")], [[28, 28, 16], [24, 24, 12]]);
 
   await away();
-  await button("Icon in the field").hover();
+  await button("Attach files").hover();
   await wait(200);
   check("200 ms: no tooltip yet", await tips(), []);
   await wait(300);
-  check("500 ms: the button's name", await tips(), ["Icon in the field"]);
-  const [b, t] = [await button("Icon in the field").boundingBox(), await box(".tooltip:popover-open")];
+  check("500 ms: the button's name", await tips(), ["Attach files"]);
+  const [b, t] = [await button("Attach files").boundingBox(), await box(".tooltip:popover-open")];
   check("above the button, 4 px away, in the window", [Math.round(b.y - t.bottom), inside(t)], [4, true]);
   await page.mouse.move((t.left + t.right) / 2, (t.top + t.bottom) / 2, { steps: 6 }); await wait(500);
-  check("the pointer on the tooltip keeps it", await tips(), ["Icon in the field"]);
+  check("the pointer on the tooltip keeps it", await tips(), ["Attach files"]);
   await away();
   check("away from both, it hides", await tips(), []);
 
@@ -44,29 +43,29 @@ async page => {
   check("disabled: the title keeps the reason, no tooltip", [await tips(), await button("Not now").getAttribute("title")], [[], "Wait for the turn to end."]);
   await away();
 
-  await button("Small one").focus(); await page.keyboard.press("Shift+Tab"); await wait(500);
-  check("the keyboard on it shows it, with the ring", [await tips(), await button("Icon in the field").evaluate((el) => [el === document.activeElement, getComputedStyle(el).outlineWidth])], [["Icon in the field"], [true, "2px"]]);
-  await page.keyboard.press("Tab"); await wait(500);
-  check("the next button's tooltip takes its place", await tips(), ["Small one"]);
+  await button("Remove a.ts").focus(); await page.keyboard.press("Tab"); await page.keyboard.press("Tab"); await wait(500);
+  check("the keyboard on it shows it, with the ring", [await tips(), await button("Attach files").evaluate((el) => [el === document.activeElement, getComputedStyle(el).outlineWidth])], [["Attach files"], [true, "2px"]]);
+  await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Shift+Tab"); await wait(500);
+  check("the next button's tooltip takes its place", await tips(), ["Remove a.ts"]);
 
   // A screen reader hears the name once: the tooltip isn't a description too.
   const cdp = await page.context().newCDPSession(page);
   const { nodes } = await cdp.send("Accessibility.getFullAXTree");
-  const seen = nodes.filter((n) => n.name?.value === "Small one" && !n.ignored).map((n) => [n.role.value, n.description?.value ?? ""]);
+  const seen = nodes.filter((n) => n.name?.value === "Remove a.ts" && !n.ignored).map((n) => [n.role.value, n.description?.value ?? ""]);
   check("one name, no description", seen, [["button", ""]]);
 
   // A turn is running and the focus is in the field: Escape would stop it.
   await field.click(); await away();
   await page.evaluate((id) => window.lk.emit(id, { type: "status", status: "working" }), HEADER); await wait();
-  await button("Icon in the field").hover(); await wait(500);
-  check("a turn, the focus in the field, a tooltip", [await tips(), await field.evaluate((el) => el === document.activeElement)], [["Icon in the field"], true]);
+  await button("Attach files").hover(); await wait(500);
+  check("a turn, the focus in the field, a tooltip", [await tips(), await field.evaluate((el) => el === document.activeElement)], [["Attach files"], true]);
   await page.keyboard.press("Escape"); await wait();
   check("Escape hides only the tooltip", [await tips(), await stops()], [[], 0]);
   await page.keyboard.press("Escape"); await wait();
   check("the next one stops the turn", await stops(), 1);
-  await away(); await button("Small one").focus(); await page.keyboard.press("Shift+Tab"); await wait(500);
+  await away(); await field.focus(); await page.keyboard.press("Tab"); await wait(500);
   await page.keyboard.press("Escape"); await wait();
-  check("on the button itself, too", [await tips(), await stops(), await button("Icon in the field").evaluate((el) => el === document.activeElement)], [[], 1, true]);
+  check("on the button itself, too", [await tips(), await stops(), await button("Attach files").evaluate((el) => el === document.activeElement)], [[], 1, true]);
 
   // At the window's edges.
   const long = "Remove a file with quite a long name, whose words go on past any sensible width of a tooltip.ts";
@@ -82,10 +81,9 @@ async page => {
   // The worker window: Escape would close it.
   const worker = page.locator("dialog.worker-modal");
   await page.getByRole("group", { name: /^Planner: Plan the header/ }).getByRole("button", { name: "Open", exact: true }).click(); await wait(250);
-  await icon("dialog.worker-modal .worker-actions", { icon: "maximize-2", name: "Icon in the window" });
   const isOpen = () => worker.evaluate((el) => el.open);
-  await button("Icon in the window").hover(); await wait(500);
-  check("in the worker window, a tooltip", [await tips(), await isOpen()], [["Icon in the window"], true]);
+  await button("Close").hover(); await wait(500);
+  check("in the worker window, a tooltip", [await tips(), await isOpen()], [["Close"], true]);
   await page.keyboard.press("Escape"); await wait();
   check("Escape leaves the window open", [await tips(), await isOpen()], [[], true]);
   await page.keyboard.press("Escape"); await wait(200);
