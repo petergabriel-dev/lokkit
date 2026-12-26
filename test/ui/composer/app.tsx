@@ -3,9 +3,12 @@
 // event, exit() for a process that ended by itself, menu() for a menu command, `calls` for every request the window
 // made, and `answers` to steer a request's next answer (a value, or a function of its arguments).
 // `?app&open=saved` (or `missing`, `long`, `none`) starts with no project: Recents with saved projects, with the last
-// one's folder gone, with six long names, or First run.
+// one's folder gone, with six long names, or Welcome and agents and then First run.
+// `checking`, `signedout` and `missing` name the agents that start so ("claude,codex"), or they're ready; window.lk.agents
+// is what the next check finds. A sign-in waits for signed() or its Cancel. `git` is what git:check answers: "tools",
+// "repository", "top", "commit", "identity", "failed", or ready. `empty` leaves the project without conversations.
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
-import type { ChatEvent, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
+import type { AuthStatus, ChatEvent, Cli, GitCheckResult, LoginResult, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { LokkitApi } from "../../../src/app/preload/preload.ts";
 import { App } from "../../../src/app/renderer/App.tsx";
 
@@ -46,7 +49,7 @@ export function recents(kind: string): RecentProjects {
 function fixture() {
 	const params = new URLSearchParams(location.search);
 	const state: ProjectStateView = {
-		threads: [
+		threads: params.has("empty") ? [] : [
 			{ id: HEADER, cli: "claude", mode: "home", title: "Fix the header", createdAt: at(1), lastActiveAt: at(40), claudeSessionId: HEADER },
 			{ id: LOGIN, cli: "codex", mode: "home", title: "Fix the login", createdAt: at(2), lastActiveAt: at(30), codexThreadId: LOGIN },
 			{ id: PLANNER, cli: "claude", mode: "plan", title: "Plan the header", createdAt: at(3), lastActiveAt: at(20), claudeSessionId: PLANNER, startedBy: HEADER },
@@ -70,6 +73,12 @@ function fixture() {
 	const calls: { name: string; args: unknown[] }[] = [];
 	const answers: Record<string, unknown> = {};
 	const open = new Set<string>();
+	const has = (name: string, cli: Cli) => (params.get(name) ?? "").split(",").includes(cli);
+	const first = (cli: Cli): AuthStatus | null => (has("checking", cli) ? null : has("missing", cli) ? { signedIn: false, missing: true } : has("signedout", cli) ? { signedIn: false } : { signedIn: true, version: cli === "claude" ? "2.1.346" : "0.151.0" });
+	const agents: Record<Cli, AuthStatus | null> = { claude: first("claude"), codex: first("codex") };
+	const logins: Partial<Record<Cli, (result: LoginResult) => void>> = {};
+	const gitCase = (need: string | null): GitCheckResult => (need === "failed" ? { ok: false, error: "The fixture's check failed." } : need === null || need === "ready" ? { ok: true, ready: true }
+		: { ok: true, ready: false, need: need as "top", ...(need === "top" ? { folder: "web", top: "tides" } : {}) });
 	const kind = params.get("open");
 	let project: ProjectInfo | null = kind === null ? { path: "/project", name: "project" } : null;
 	const opened = (): OpenProjectResult => ({ status: "opened", project: (project = { path: "/project", name: "project" }) });
@@ -84,7 +93,13 @@ function fixture() {
 		return { ok: true, session: info(id) };
 	};
 	const lk = {
-		state, logs, calls, answers, open, delay: 30,
+		state, logs, calls, answers, open, agents, git: params.get("git"), delay: 30,
+		line: (cli: Cli, text: string) => say("auth", cli, text),
+		/** The person finished the sign-in in the browser. */
+		signed: (cli: Cli) => {
+			agents[cli] = { signedIn: true };
+			logins[cli]?.({ signedIn: true });
+		},
 		push: () => say("state", structuredClone(state)),
 		emit: (id: string, event: ChatEvent) => say("event", id, event),
 		exit: (id: string, code: number | null = 1) => {
@@ -106,7 +121,16 @@ function fixture() {
 		openDropped: opened,
 		locateProject: opened,
 		getState: () => structuredClone(state),
-		authStatus: (cli: string) => (params.get("missing") === cli ? { signedIn: false, missing: true } : { signedIn: params.get("signedout") !== cli }),
+		// None yet: the check goes on until the script says what it finds.
+		authStatus: async (cli: Cli) => {
+			while (!agents[cli]) await new Promise((resolve) => setTimeout(resolve, 10));
+			return { ...agents[cli] };
+		},
+		signIn: (cli: Cli) => new Promise<LoginResult>((resolve) => { logins[cli] = resolve; }),
+		cancelSignIn: (cli: Cli) => logins[cli]?.({ signedIn: false, canceled: true }),
+		copyCommand: () => true,
+		gitCheck: () => gitCase(lk.git),
+		openTopFolder: (): OpenProjectResult => ({ status: "elsewhere" }),
 		threadLog: (id: string) => structuredClone(logs[id] ?? null),
 		history: (id: string) => structuredClone(logs[id] ?? null),
 		resumeThread: resume,

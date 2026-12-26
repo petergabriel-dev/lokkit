@@ -6,6 +6,8 @@ async page => {
   const wait = (ms = 100) => page.waitForTimeout(ms);
   const index = page.url().split("?")[0];
   const load = async (kind) => { await page.goto("about:blank"); await page.goto(`${index}?app&open=${kind}`); await wait(200); };
+  // First run comes after Welcome and agents (setup.js); its cards slide in, and then they're at rest.
+  const firstRun = async () => { await load("none"); await page.locator(".setup-foot button").click(); await wait(700); };
   const answer = (name, value) => page.evaluate(([name, value]) => { window.lk.answers[name] = value; }, [name, value]);
   const count = (name) => page.evaluate((name) => window.lk.count(name), name);
   const row = (name) => page.locator(".recent-list button").filter({ hasText: name });
@@ -91,10 +93,10 @@ async page => {
   check("with an alert too", await fits(), [[], true, true, true, 6]);
 
   // First run.
-  await load("none");
+  await firstRun();
   const cards = () => page.evaluate(() => [...document.querySelectorAll(".folder-card")].map((el) => getComputedStyle(el).transform));
   const rest = await cards();
-  check("First run: nothing focused, the plan at rest", [await page.evaluate(() => document.activeElement.tagName), rest[2]], ["BODY", "none"]);
+  check("First run: its title focused, the plan at rest", [await page.evaluate(() => document.activeElement.tagName), rest[2]], ["H1", "none"]);
   await page.keyboard.press("Tab"); await wait(300);
   const lifted = await cards();
   check("keyboard focus lifts every card", lifted.map((t, i) => t !== rest[i]), [true, true, true]);
@@ -137,7 +139,7 @@ async page => {
   check("one folder opens", [await opened(), await count("openDropped")], [1, 2]);
 
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await load("none");
+  await firstRun();
   const still = await cards();
   await page.locator(".first-run > button").hover(); await wait();
   const hovered = await cards();
