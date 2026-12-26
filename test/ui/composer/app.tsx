@@ -1,11 +1,12 @@
 // §28: the whole window in Chromium, on a stand-in for the preload's `window.lokkit`: no agent, no Electron, no
 // server. `?app` draws it (main.tsx). window.lk holds the fixture: `state` with push() to send it, emit() for a chat
 // event, exit() for a process that ended by itself, menu() for a menu command, `calls` for every request the window
-// made, and `answers` to steer a request's next answer (a value, or a function of its arguments).
+// made, `texts` and `diffs` for its saved plans, and `answers` to steer a request's next answer (a value, or a function of its arguments).
 // `?app&open=saved` (or `missing`, `long`, `none`) starts with no project: Recents with saved projects, with the last
 // one's folder gone, with six long names, or First run.
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
 import type { ChatEvent, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
+import type { SectionDiff } from "../../../src/app/main/plans.ts";
 import type { LokkitApi } from "../../../src/app/preload/preload.ts";
 import { App } from "../../../src/app/renderer/App.tsx";
 
@@ -83,8 +84,12 @@ function fixture() {
 		if (message !== undefined) logs[id]!.push({ type: "user", id: `u${logs[id]!.length}`, text: message });
 		return { ok: true, session: info(id) };
 	};
+	// Saved plans' text and changes, by plan id.
+	const texts: Record<string, string> = {};
+	const diffs: Record<string, SectionDiff[]> = {};
+	const plan = (id: string) => state.plans.find((p) => p.id === id);
 	const lk = {
-		state, logs, calls, answers, open, delay: 30,
+		state, logs, calls, answers, open, texts, diffs, delay: 30,
 		push: () => say("state", structuredClone(state)),
 		emit: (id: string, event: ChatEvent) => say("event", id, event),
 		exit: (id: string, code: number | null = 1) => {
@@ -119,6 +124,8 @@ function fixture() {
 		searchFiles: () => ({ ok: true, more: false, hits: [] }),
 		pickAttachments: () => [],
 		thumb: () => null,
+		getPlan: (id: string) => (plan(id) && id in texts ? { ok: true, plan: structuredClone(plan(id)), text: texts[id], tasks: [], warnings: [] } : { ok: false, error: `The fixture has no plan ${id}.` }),
+		diffPlan: (id: string) => (id in diffs ? { ok: true, plan: structuredClone(plan(id)), base: structuredClone(plan(plan(id)!.basedOn!)), sections: diffs[id] } : { ok: false, error: `The fixture has no changes for ${id}.` }),
 	};
 	const events: Record<string, string> = { onMenuCommand: "menu", onEvent: "event", onOpened: "opened", onAuthLine: "auth", onExit: "exit", onState: "state" };
 	const lokkit = new Proxy({}, {
