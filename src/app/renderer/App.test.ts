@@ -1208,7 +1208,7 @@ test("M10a T15: a waiting docs setup shows the same block with Cancel setup", as
 	assert.equal(checkoutWait({ ...checkout, docs: undefined }, { docs: true }), undefined);
 	assert.deepEqual(checkoutWait({ holder: { lokkit: "merge" }, waiting: [], merges: [], docs: true }, { docs: true })?.line, "Lokkit is merging a Build. This setup starts when it ends; nothing has changed yet.");
 	const state = { ...EMPTY_PROJECT_STATE, docsMissing: true, checkout };
-	const html = render(PlansPane, { state, onOpenPlan: noop, onOpenBuild: noop, onInitDocs: noop, docsBusy: true, docsWaiting, onCancelSetup: noop });
+	const html = render(PlansPane, { state, needing: new Map(), onOpenPlan: noop, onOpenBuild: noop, onInitDocs: noop, docsBusy: true, docsWaiting, onCancelSetup: noop });
 	assert.match(html, /<p class="checkout-wait-title">Docs setup waits for the checkout<\/p><p class="checkout-wait-line">Importer is editing\. This setup starts when the checkout is free; nothing has changed yet\.<\/p><button type="button" class="button button-small">Cancel setup<\/button>/);
 	assert.doesNotMatch(html, /Setting up…/);
 	assert.ok(app.includes("docsWaiting={checkoutWait(state.checkout, { docs: true })} onCancelSetup={() => void window.lokkit.cancelDocsWait()}"));
@@ -1253,14 +1253,14 @@ test("M10a T16: a return gathers and asks only the selected conversation, when i
 
 // ── M10b T12: the library ──
 
-test("M10b T12: plansVisible: shown at 1,200 px and wider with no choice, hidden below; a choice wins until the window crosses 1,200 px", async () => {
+test("plansVisible: hidden at every width until the user shows it; crossing 1,200 px hides it again", async () => {
 	const { plansVisible, PLANS_WIDE } = await import("./PlansPane.tsx");
 	assert.equal(PLANS_WIDE, 1200);
 	const table: [number, Parameters<typeof plansVisible>[1], boolean][] = [
-		[1680, undefined, true], [1200, undefined, true], [1199, undefined, false], [900, undefined, false],
-		[1680, { shown: false, wide: true }, false], [1200, { shown: false, wide: true }, false], [1100, { shown: false, wide: true }, false],
-		[900, { shown: true, wide: false }, true], [1199, { shown: true, wide: false }, true], [1300, { shown: true, wide: false }, true],
-		[1300, { shown: false, wide: false }, true],
+		[1680, undefined, false], [1200, undefined, false], [1199, undefined, false], [900, undefined, false],
+		[1680, { shown: true, wide: true }, true], [1200, { shown: true, wide: true }, true], [1199, { shown: true, wide: true }, false],
+		[900, { shown: true, wide: false }, true], [1199, { shown: true, wide: false }, true], [1200, { shown: true, wide: false }, false],
+		[1680, { shown: false, wide: true }, false], [1100, { shown: false, wide: true }, false], [1300, { shown: false, wide: false }, false],
 	];
 	for (const [width, choice, shown] of table) assert.equal(plansVisible(width, choice), shown, `${width} ${JSON.stringify(choice)}`);
 	// App: the overlay below 1,200 px, no grid column for it, and the toggle in the header, the menu and ⇧F6.
@@ -1273,37 +1273,57 @@ test("M10b T12: plansVisible: shown at 1,200 px and wider with no choice, hidden
 	assert.match(rule(".pane[data-overlay]"), /var\(--glass-fill-modal\)[\s\S]*var\(--ambient-base\);\s*box-shadow: var\(--shadow-modal\);/);
 });
 
-test("M10b T12: the library: Plans and notes; each plan reads <state> · <conversation> with Open its Build; no Approve, Clear, Restore or revision; all notes with their conversation; cleared plans apart", async () => {
+test("the library: groups with their counts, each plan's state and conversation, its Build's bar and button, and its notes folded; nothing to press but opening", async () => {
 	const { iconWords, render } = await import("./render.ts");
 	const { PlansPane } = await import("./PlansPane.tsx");
 	const { EMPTY_PROJECT_STATE } = await import("../main/policy.ts");
 	const noop = () => {};
 	const at = "2026-12-19T00:00:00.000Z";
 	const plan = (id: string, extra: object = {}) => ({ id, thread: "plan-t", title: `Plan <${id}>`, status: "draft" as const, sha256: "a".repeat(64), bytes: 1, taskCount: 3, createdAt: at, ...extra });
+	const note = (id: string, thread: string) => ({ id, thread, type: "decision" as const, text: "Cap at <3>", createdAt: at });
 	const state = {
 		...EMPTY_PROJECT_STATE,
-		threads: [{ id: "conv", cli: "codex" as const, mode: "home" as const, title: "Header work", createdAt: at, lastActiveAt: at }, { id: "plan-t", cli: "codex" as const, mode: "plan" as const, startedBy: "conv", createdAt: at, lastActiveAt: at }],
-		plans: [plan("p-draft", { buildRequest: { cli: "codex", at } }), plan("p-built", { status: "active" }), plan("p-gone", { status: "cleared" })],
+		threads: [{ id: "conv", cli: "codex" as const, mode: "home" as const, title: "Header <b>work</b>", createdAt: at, lastActiveAt: at }, { id: "plan-t", cli: "codex" as const, mode: "plan" as const, startedBy: "conv", createdAt: at, lastActiveAt: at }],
+		plans: [plan("p-draft", { buildRequest: { cli: "codex", at } }), plan("p-built", { status: "active", createdAt: "2026-12-18T00:00:00.000Z" }), plan("p-gone", { status: "cleared", createdAt: "2026-12-17T00:00:00.000Z" })],
 		builds: [{ id: "b1", plan: "p-built", thread: "bt", cli: "codex" as const, status: "active" as const, baseBranch: "main", branch: "b", done: 1, total: 3, ticks: [], ready: false, live: true, conversation: "conv" }],
-		notes: [{ id: "n1", thread: "plan-t", type: "decision" as const, text: "Cap at <3>", createdAt: at }],
+		notes: [note("n1", "plan-t"), note("n2", "plan-t"), note("n3", "conv"), note("n4", "bt")],
 	};
-	const html = iconWords(render(PlansPane, { state: state as never, onOpenPlan: noop, onOpenBuild: noop }));
-	assert.match(html, /^<aside class="pane" aria-label="Plans and notes"><div class="pane-head"><h2 class="pane-title">Plans and notes<\/h2><\/div><div class="pane-tabs" role="tablist"/);
-	assert.match(html, /<span class="pane-row-title">Plan &lt;p-draft&gt;<\/span><span class="pane-row-meta">Build requested · Codex · Header work<\/span>/);
-	assert.match(html, /<span class="pane-row-meta">Building · 1\/3 · Header work<\/span><\/button><div class="task-bar" aria-hidden="true"><i data-done="true"><\/i><i><\/i><i><\/i><\/div><button type="button" class="button button-quiet button-icon pane-build">\[hammer\] Open its Build<\/button>/);
-	assert.doesNotMatch(html, /p-gone|Approve|Clear|Restore|revision/);
-	assert.match(html, /aria-pressed="false">Show cleared \(1\)<\/button>/);
-	assert.match(render(PlansPane, { state: { ...EMPTY_PROJECT_STATE }, onOpenPlan: noop, onOpenBuild: noop }), /No plans yet\./);
-	const overlay = iconWords(render(PlansPane, { state: state as never, onOpenPlan: noop, onOpenBuild: noop, overlay: true, onClose: noop }));
-	assert.match(overlay, /^<aside class="pane" data-overlay="true" aria-label="Plans and notes"><div class="pane-head"><h2 class="pane-title">Plans and notes<\/h2><button type="button" class="button button-quiet button-icon">\[x\] Hide plans and notes<\/button><\/div>/);
-	// Notes: every note, grouped, with its conversation (the static render opens on Plans, so check the group directly).
-	const { NoteGroups } = await import("./PlansPane.tsx");
-	assert.match(render(NoteGroups, { notes: state.notes, conversationOf: () => "Header work" }), /<span class="note-text">Cap at &lt;3&gt;<\/span><span class="muted note-time">[^<]* · Header work<\/span>/);
+	const props = { state: state as never, needing: new Map<string, string | undefined>(), onOpenPlan: noop, onOpenBuild: noop };
+	const html = iconWords(render(PlansPane, props));
+	assert.match(html, /^<aside class="pane" aria-label="Plans and notes" tabindex="-1"><div class="pane-head"><h2 class="pane-title">Plans and notes<\/h2><\/div><div class="pane-body">/);
+	assert.doesNotMatch(html, /role="tab|<h2 class="(?!pane-title)/, "no tabs");
+	// Each group is a section named by its heading; the last two fold, and start folded.
+	const words = (piece: string) => piece.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+	assert.deepEqual([...html.matchAll(/<section class="pane-group" aria-labelledby="([^"]+)"><h3>(.*?)<\/h3>/g)].map((m) => [words(m[2]!), m[2]!.includes(`<span id="${m[1]}">`), m[2]!.match(/aria-expanded="(\w+)"/)?.[1]]),
+		[["In progress 1", true, undefined], ["Drafts 1", true, undefined], ["[chevron-right]Cleared 1", true, "false"], ["[chevron-right]Notes without a plan 1", true, "false"]]);
+	assert.match(html, /<span class="pane-row-title">Plan &lt;p-draft&gt;<\/span><span class="pane-row-meta"><span class="pane-row-state">Build requested · Codex<\/span> · Header &lt;b&gt;work&lt;\/b&gt;<\/span>/);
+	assert.match(html, /<span class="pane-row-state">Building · 1\/3<\/span> · [^<]*<\/span><\/button><button type="button" class="button button-quiet button-icon pane-build">\[hammer\] Open its Build<\/button><div class="task-bar" aria-hidden="true"><i data-done="true"><\/i><i><\/i><i><\/i><\/div><button type="button" class="pane-fold" aria-expanded="false" aria-label="1 note on Plan &lt;p-built&gt;">\[chevron-right\]1 note<\/button><\/li>/);
+	assert.match(html, /aria-label="2 notes on Plan &lt;p-draft&gt;">\[chevron-right\]2 notes</);
+	assert.doesNotMatch(html, /p-gone|Cap at|Approve|>Clear<|Restore|Merge|<b>/, "folded: not drawn; and no action on a plan");
+	// A plan that needs the user: first, whatever its status, its state in the attention colour and in its planner's words.
+	const needs = iconWords(render(PlansPane, { ...props, needing: new Map([["p-draft", "Asking you"], ["p-built", undefined]]) }));
+	assert.match(needs, /<h3><span id="[^"]+">Needs you<\/span> <span class="pane-count">2<\/span><\/h3>/);
+	assert.match(needs, /<span class="pane-row-state" data-needs="true">Asking you<\/span>/);
+	assert.match(needs, /<span class="pane-row-state" data-needs="true">Building · 1\/3<\/span>/);
+	assert.doesNotMatch(needs, />In progress<|>Drafts</, "an empty group isn't drawn");
+	assert.match(render(PlansPane, { ...props, state: { ...EMPTY_PROJECT_STATE } }), /<p class="muted pane-message">No plans or notes yet\.<\/p>/);
+	assert.match(render(PlansPane, { ...props, state: { ...EMPTY_PROJECT_STATE, error: "Can't read <it>." } }), /<p class="error pane-message" role="alert">Can&#x27;t read &lt;it&gt;\.<\/p>/);
+	const overlay = iconWords(render(PlansPane, { ...props, overlay: true, onClose: noop }));
+	assert.match(overlay, /^<aside class="pane" data-overlay="true" aria-label="Plans and notes" tabindex="-1"><div class="pane-head"><h2 class="pane-title">Plans and notes<\/h2><button type="button" class="button button-quiet button-icon">\[x\] Hide plans and notes<\/button><\/div>/);
 	const pane = read("./PlansPane.tsx");
 	assert.ok(pane.includes('if (id !== undefined && threads.get(state.plans.find((p) => p.id === id)?.thread ?? "")?.mode === "plan") return onOpenPlan(id);'), "a planner's plan opens its WorkerModal");
 	assert.ok(pane.includes("onClear={noop} onRestore={noop} readOnly />"), "a plan without a planner reads in place, read-only");
 	assert.ok(app.includes('if (plan) openWorker({ kind: "planner", thread: plan.thread, plan: plan.id }, "plan");'));
 	assert.ok(app.includes('onOpenBuild={(buildId) => openWorker({ kind: "build", build: buildId })}'));
+	assert.ok(app.includes("const needingPlans = useMemo(() => plansNeedingYou(allWork, answered, state), [allWork, answered, state]);"), "from what the conversations' counts count");
+	// The rules: one card per group, hairlines between its plans, and a fold's arrow that is still under Reduce Motion.
+	assert.match(rule(".pane-list,\n.pane-loose"), /border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);/);
+	assert.match(rule(".pane-list > li + li"), /border-top: 1px solid var\(--glass-stroke\);/);
+	assert.match(rule(".pane-row-state[data-needs]"), /color: var\(--attention\);/);
+	assert.match(rule(".pane-fold"), /min-height: var\(--size-control\);/);
+	const css = read("./app.css");
+	assert.match(css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)")), /\.pane-fold > \.icon,[^{]*\{\s*transition: none;/);
+	assert.doesNotMatch(css, /pane-tab|pane-cleared/);
 });
 
 test("M10b T12: the header toggle, the View menu's Show or Hide Plans and Notes (⌥⌘2), and ⇧F6 showing then focusing", async () => {

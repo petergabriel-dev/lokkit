@@ -1,15 +1,19 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { BuildView, Cli, DiffResult, ModelOption, PlanResult, ProjectStateView } from "../main/policy.ts";
 import type { SectionDiff } from "../main/plans.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { AgentPicker, pickerAgents } from "./AgentPicker.tsx";
-import { IconButton } from "./Icon.tsx";
+import { Icon, IconButton } from "./Icon.tsx";
 import { CLI_LABELS, conversationName, planStatus, planThreadName, when } from "./labels.ts";
 import { CheckoutWaitBlock } from "./BuildReview.tsx";
-import { revisionOf } from "./work.ts";
+import { groupPlans, notesByPlan, planConversation, revisionOf, type PlanGroup } from "./work.ts";
 
 interface Props {
 	state: ProjectStateView;
+	/** The plans that need the user (work.ts `plansNeedingYou`), each with its words when they replace "Draft". */
+	needing: ReadonlyMap<string, string | undefined>;
+	/** The conversation in view: its plans and notes come first. */
+	conversation?: string;
 	/** M10b: opens the plan's planner in the WorkerModal, on Plan. Called only for a plan whose thread is a planner's. */
 	onOpenPlan(planId: string): void;
 	/** M10b: opens the plan's Build in the WorkerModal. */
@@ -29,32 +33,26 @@ interface Props {
 	docsWaiting?: { name: string; line: string };
 	/** M10a: Cancel setup: the window sends checkout:cancel-wait for the docs setup. */
 	onCancelSetup?(): void;
-	/** Opens this plan when it changes. `at` makes the same plan open again. */
-	show?: { plan: string; at: number };
 }
 
-/** M10b: the width at and above which the library is a column, and below which it's hidden until opened. */
+/** M10b: the width at and above which the library is a column; below it, it lies over the conversation. */
 export const PLANS_WIDE = 1200;
 
 /** M10b: the user's last show or hide, with the side of 1,200 px it was made on. */
 export type PlansChoice = { shown: boolean; wide: boolean } | undefined;
 
-/**
- * M10b: whether the library shows. With no choice: shown at 1,200 px and wider, hidden below. A choice wins at any
- * width until the window crosses 1,200 px again.
- */
-export function plansVisible(width: number, choice: PlansChoice): boolean {
-	const wide = width >= PLANS_WIDE;
-	return choice !== undefined && choice.wide === wide ? choice.shown : wide;
-}
+/** Whether the library shows: only once the user opened it on this side of 1,200 px (D12). Not saved, so a window starts without it. */
+export const plansVisible = (width: number, choice: PlansChoice): boolean => choice !== undefined && choice.wide === width >= PLANS_WIDE && choice.shown;
 
-type Tab = "plans" | "notes";
-const TABS: { id: Tab; label: string }[] = [{ id: "plans", label: "Plans" }, { id: "notes", label: "Notes" }];
-const ORDER: Record<PlanRecord["status"], number> = { draft: 0, active: 1, completed: 2, cleared: 3 };
+const GROUP_HEADINGS: Record<PlanGroup, string> = { needs: "Needs you", progress: "In progress", drafts: "Drafts", done: "Done", cleared: "Cleared" };
 const NOTE_TYPES = ["requirement", "decision", "constraint", "question", "preference", "implementation", "lesson"] as const satisfies readonly NoteRecord["type"][];
 const NOTE_HEADINGS: Record<NoteRecord["type"], string> = {
 	requirement: "Requirements", decision: "Decisions", constraint: "Constraints", question: "Questions",
 	preference: "Preferences", implementation: "Implementation", lesson: "Lessons",
+};
+const NOTE_WORDS: Record<NoteRecord["type"], string> = {
+	requirement: "Requirement", decision: "Decision", constraint: "Constraint", question: "Question",
+	preference: "Preference", implementation: "Implementation", lesson: "Lesson",
 };
 const CHANGE: Record<SectionDiff["change"], string> = { same: "same", changed: "changed", added: "added", removed: "removed" };
 
@@ -68,33 +66,36 @@ function PlanStatus({ plan, builds }: { plan: PlanRecord; builds: BuildView[] })
 	return plan.status === "active" ? <span className="plan-progress">{words}</span> : <>{words}</>;
 }
 
-/** Focuses the pane's selected tab (⇧F6). */
+/** Focuses the first plan's row, else the first fold, else the pane (⇧F6). */
 export function focusPlans(): void {
-	document.querySelector<HTMLElement>('.pane-tab[aria-selected="true"]')?.focus();
+	const pane = document.querySelector<HTMLElement>(".pane");
+	(pane?.querySelector<HTMLElement>(".pane-row") ?? pane?.querySelector<HTMLElement>(".pane-fold") ?? pane)?.focus();
 }
 
-// M10b: a read-only library of every plan and note in the project; it follows no selection. Every action on a plan
-// lives in its planner's WorkerModal or on its Build's row: no Approve, Clear, Restore or revision here.
+// A read-only library of every plan and note in the project, as one list in groups (PlansPane.md "Lokkit UI"). Every
+// action on a plan lives in its planner's WorkerModal or on its Build's row: no Approve, Clear, Restore or revision here.
 // Agent text (titles, plan bodies, notes) is rendered only as React text: never markup, never a link (invariant 10).
-export function PlansPane({ state, onOpenPlan, onOpenBuild, overlay = false, onClose, onInitDocs, docsBusy, docsError, docsNotice, docsWaiting, onCancelSetup, show }: Props) {
-	const [tab, setTab] = useState<Tab>("plans");
+export function PlansPane({ state, needing, conversation, onOpenPlan, onOpenBuild, overlay = false, onClose, onInitDocs, docsBusy, docsError, docsNotice, docsWaiting, onCancelSetup }: Props) {
 	// A plan with no planner (an old or adopted thread) opens read-only here, as before.
 	const [planId, setPlanId] = useState<string>();
-	const tabs = useRef<HTMLDivElement>(null);
+	// What is unfolded: a group's name, or a plan's id for its notes. Not saved.
+	const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+	const pane = useRef<HTMLElement>(null);
 	const scroller = useRef<HTMLDivElement>(null);
 	const opener = useRef<Element | null>(null);
 	useEffect(() => {
 		if (overlay) opener.current = document.activeElement;
 	}, [overlay]);
 
+	const groups = useMemo(() => groupPlans(state, needing, conversation), [state, needing, conversation]);
+	const notes = useMemo(() => notesByPlan(state, conversation), [state, conversation]);
 	const threads = new Map(state.threads.map((t) => [t.id, t]));
 	const threadName = (id: string): string => planThreadName(threads.get(id));
-	/** A plan's or note's conversation: its planner's, or its own when it carries one. */
-	const conversationOf = (thread: string | undefined, own?: string): string | undefined => {
-		const id = own ?? (thread === undefined ? undefined : threads.get(thread)?.startedBy);
+	const nameOf = (id: string | undefined): string | undefined => {
 		const record = id === undefined ? undefined : threads.get(id);
-		return record ? conversationName(record) : undefined;
+		return record && conversationName(record);
 	};
+	const toggle = (key: string) => setUnfolded((all) => new Set(all.has(key) ? [...all].filter((k) => k !== key) : [...all, key]));
 
 	const openPlan = (id: string | undefined) => {
 		if (id !== undefined && threads.get(state.plans.find((p) => p.id === id)?.thread ?? "")?.mode === "plan") return onOpenPlan(id);
@@ -102,12 +103,19 @@ export function PlansPane({ state, onOpenPlan, onOpenBuild, overlay = false, onC
 		scroller.current?.scrollTo({ top: 0 });
 	};
 
+	// "← Plans": the focus goes back to the plan's row, in its unfolded group.
+	const back = useRef<string>(undefined);
+	const closePlan = () => {
+		back.current = planId;
+		const group = groups.find((g) => g.plans.some((p) => p.id === planId))?.group;
+		if (group) setUnfolded((all) => new Set([...all, group]));
+		setPlanId(undefined);
+	};
 	useEffect(() => {
-		if (!show) return;
-		setTab("plans");
-		openPlan(show.plan);
-		// openPlan is recreated each render; only a new request opens a plan.
-	}, [show?.plan, show?.at]);
+		if (planId !== undefined || back.current === undefined) return;
+		pane.current?.querySelector<HTMLElement>(`[data-plan-id="${CSS.escape(back.current)}"]`)?.focus();
+		back.current = undefined;
+	}, [planId]);
 
 	// A plan that's no longer in the state closes its detail.
 	const plan = state.plans.find((p) => p.id === planId);
@@ -115,14 +123,6 @@ export function PlansPane({ state, onOpenPlan, onOpenBuild, overlay = false, onC
 		if (planId !== undefined && !plan) setPlanId(undefined);
 	}, [planId, plan]);
 
-	const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
-		const index = TABS.findIndex((t) => t.id === tab);
-		const next = { ArrowRight: (index + 1) % TABS.length, ArrowLeft: (index - 1 + TABS.length) % TABS.length, Home: 0, End: TABS.length - 1 }[event.key];
-		if (next === undefined) return;
-		event.preventDefault();
-		setTab(TABS[next]!.id);
-		tabs.current?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
-	};
 	const close = () => {
 		onClose?.();
 		(opener.current as HTMLElement | null)?.focus?.();
@@ -135,23 +135,15 @@ export function PlansPane({ state, onOpenPlan, onOpenBuild, overlay = false, onC
 	const noop = async () => undefined;
 
 	return (
-		<aside className="pane" data-overlay={overlay || undefined} aria-label="Plans and notes" onKeyDown={onKeyDown}>
+		<aside ref={pane} className="pane" data-overlay={overlay || undefined} aria-label="Plans and notes" tabIndex={-1} onKeyDown={onKeyDown}>
 			<div className="pane-head">
 				<h2 className="pane-title">Plans and notes</h2>
 				{overlay && onClose && <IconButton icon="x" name="Hide plans and notes" onClick={close} />}
 			</div>
-			<div className="pane-tabs" role="tablist" aria-label="Plans and notes" ref={tabs} onKeyDown={onTabKey}>
-				{TABS.map((t) => (
-					<button key={t.id} type="button" role="tab" id={`pane-tab-${t.id}`} className="pane-tab" aria-selected={tab === t.id}
-						aria-controls={`pane-panel-${t.id}`} tabIndex={tab === t.id ? 0 : -1} onClick={() => setTab(t.id)}>
-						{t.label}
-					</button>
-				))}
-			</div>
-			<div className="pane-body" ref={scroller} role="tabpanel" id={`pane-panel-${tab}`} aria-labelledby={`pane-tab-${tab}`}>
+			<div className="pane-body" ref={scroller}>
 				{state.error && <p className="error pane-message" role="alert">{state.error}</p>}
-				{tab === "plans" && (plan
-					? <PlanDetail key={plan.id} plan={plan} plans={state.plans} builds={state.builds} threadName={threadName} onOpen={openPlan} onClear={noop} onRestore={noop} readOnly />
+				{plan
+					? <PlanDetail key={plan.id} plan={plan} plans={state.plans} builds={state.builds} threadName={threadName} onOpen={(id) => (id === undefined ? closePlan() : openPlan(id))} onClear={noop} onRestore={noop} readOnly />
 					: (
 						<>
 							{state.docsMissing && (
@@ -168,23 +160,58 @@ export function PlansPane({ state, onOpenPlan, onOpenBuild, overlay = false, onC
 							)}
 							{docsError && <p className="error pane-message" role="alert">{docsError}</p>}
 							<p className="muted pane-message pane-notice" aria-live="polite">{docsNotice}</p>
-							<PlanList plans={state.plans} builds={state.builds} conversationOf={conversationOf} onOpen={openPlan} onOpenBuild={onOpenBuild} />
+							{groups.length === 0 && notes.loose.length === 0 && <p className="muted pane-message">No plans or notes yet.</p>}
+							{groups.map(({ group, plans }) => (
+								<Group key={group} title={GROUP_HEADINGS[group]} count={plans.length} {...(group === "done" || group === "cleared" ? { open: unfolded.has(group), onToggle: () => toggle(group) } : {})}>
+									<ul className="pane-list">
+										{plans.map((p) => (
+											<PlanRow key={p.id} plan={p} builds={state.builds} needs={needing.has(p.id)} words={needing.get(p.id)} conversation={nameOf(planConversation(p, state.threads))}
+												notes={notes.of.get(p.id) ?? []} open={unfolded.has(p.id)} onToggle={() => toggle(p.id)} onOpen={openPlan} onOpenBuild={onOpenBuild} />
+										))}
+									</ul>
+								</Group>
+							))}
+							{notes.loose.length > 0 && (
+								<Group title="Notes without a plan" count={notes.loose.length} open={unfolded.has("loose")} onToggle={() => toggle("loose")}>
+									<ul className="pane-notes pane-loose">{notes.loose.map(({ note, conversation: from }) => <Note key={note.id} note={note} conversation={nameOf(from)} />)}</ul>
+								</Group>
+							)}
 						</>
-					))}
-				{tab === "notes" && (state.notes.length
-					? <NoteGroups notes={state.notes} conversationOf={(n) => conversationOf(n.thread)} />
-					: <p className="muted pane-message">No notes yet.</p>)}
+					)}
 			</div>
 		</aside>
 	);
 }
 
-interface ListProps {
-	plans: ProjectStateView["plans"];
-	builds: BuildView[];
-	conversationOf(thread: string | undefined, own?: string): string | undefined;
-	onOpen(id: string): void;
-	onOpenBuild(buildId: string): void;
+/** A button that shows or hides what follows it. */
+function Fold({ open, onToggle, name, children }: { open: boolean; onToggle(): void; name?: string; children: ReactNode }) {
+	return (
+		<button type="button" className="pane-fold" aria-expanded={open} aria-label={name} onClick={onToggle}>
+			<Icon name="chevron-right" size="line" />
+			{children}
+		</button>
+	);
+}
+
+/** A group under its heading and count; with `onToggle`, the heading folds it. */
+function Group({ title, count, open = true, onToggle, children }: { title: string; count: number; open?: boolean; onToggle?(): void; children: ReactNode }) {
+	const id = useId();
+	const words = <><span id={id}>{title}</span> <span className="pane-count">{count}</span></>;
+	return (
+		<section className="pane-group" aria-labelledby={id}>
+			<h3>{onToggle ? <Fold open={open} onToggle={onToggle}>{words}</Fold> : words}</h3>
+			{open && children}
+		</section>
+	);
+}
+
+function Note({ note, conversation }: { note: NoteRecord; conversation?: string }) {
+	return (
+		<li>
+			<span className="note-time">{[NOTE_WORDS[note.type], conversation, when(note.createdAt)].filter(Boolean).join(" · ")}</span>
+			<span className="note-text">{note.text}</span>
+		</li>
+	);
 }
 
 /** A Build's tasks, one mark each, done ones filled. The words beside it say the same, so it is hidden from screen readers. */
@@ -193,51 +220,39 @@ export function TaskBar({ done, total }: { done: number; total: number }) {
 	return <div className="task-bar" aria-hidden="true">{Array.from({ length: total }, (_, i) => <i key={i} data-done={i < done || undefined} />)}</div>;
 }
 
-/** M10b: each plan's title, then "<state> · <conversation>", and "Open its Build" when it has one; cleared plans apart. */
-function PlanList({ plans, builds, conversationOf, onOpen, onOpenBuild }: ListProps) {
-	const [showCleared, setShowCleared] = useState(false);
-	const cleared = plans.filter((p) => p.status === "cleared").sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-	const shown = plans.filter((p) => p.status !== "cleared").sort((a, b) => ORDER[a.status] - ORDER[b.status] || b.createdAt.localeCompare(a.createdAt));
-	const meta = (p: ListProps["plans"][number]) => [planStatus(p, buildOf(builds, p), revisionOf(builds, p) !== undefined), conversationOf(p.thread, p.conversation)].filter(Boolean).join(" · ");
+interface RowProps {
+	plan: PlanRecord;
+	builds: BuildView[];
+	needs: boolean;
+	/** In place of "Draft", while its planner waits for the user. */
+	words?: string;
+	conversation?: string;
+	notes: readonly NoteRecord[];
+	/** Its notes show. */
+	open: boolean;
+	onToggle(): void;
+	onOpen(id: string): void;
+	onOpenBuild(buildId: string): void;
+}
+
+/** A plan's title, then "<state> · <conversation>", its Build's bar and button, and its notes, folded. */
+function PlanRow({ plan, builds, needs, words, conversation, notes, open, onToggle, onOpen, onOpenBuild }: RowProps) {
+	const build = buildOf(builds, plan);
+	const count = `${notes.length} ${notes.length === 1 ? "note" : "notes"}`;
 	return (
-		<>
-			{shown.length === 0 && <p className="muted pane-message">No plans yet.</p>}
-			{shown.length > 0 && (
-				<ul className="pane-list">
-					{shown.map((p) => {
-						const build = buildOf(builds, p);
-						return (
-							<li key={p.id}>
-								<button type="button" className="pane-row" data-plan-id={p.id} onClick={() => onOpen(p.id)}>
-									<span className="pane-row-title">{p.title}</span>
-									<span className="pane-row-meta">{meta(p)}</span>
-								</button>
-								{build?.status === "active" && !build.ready && <TaskBar done={build.done} total={build.total} />}
-								{build && <IconButton icon="hammer" name="Open its Build" className="pane-build" onClick={() => onOpenBuild(build.id)} />}
-							</li>
-						);
-					})}
-				</ul>
-			)}
-			{cleared.length > 0 && (
-				<>
-					<button type="button" className="button button-small" aria-pressed={showCleared} onClick={() => setShowCleared((v) => !v)}>
-						{showCleared ? `Hide cleared (${cleared.length})` : `Show cleared (${cleared.length})`}
-					</button>
-					{showCleared && (
-						<ul className="pane-list pane-cleared" aria-label="Cleared plans">
-							{cleared.map((p) => (
-								<li key={p.id} className="pane-cleared-row">
-									<span className="pane-row-title">{p.title}</span>
-									<span className="pane-row-meta">{meta(p)}</span>
-									<button type="button" className="pane-link" onClick={() => onOpen(p.id)}>Open</button>
-								</li>
-							))}
-						</ul>
-					)}
-				</>
-			)}
-		</>
+		<li>
+			<button type="button" className="pane-row" data-plan-id={plan.id} onClick={() => onOpen(plan.id)}>
+				<span className="pane-row-title">{plan.title}</span>
+				<span className="pane-row-meta">
+					<span className="pane-row-state" data-needs={needs || undefined}>{words ?? planStatus(plan, build, revisionOf(builds, plan) !== undefined)}</span>
+					{conversation && ` · ${conversation}`}
+				</span>
+			</button>
+			{build && <IconButton icon="hammer" name="Open its Build" className="pane-build" onClick={() => onOpenBuild(build.id)} />}
+			{build?.status === "active" && !build.ready && <TaskBar done={build.done} total={build.total} />}
+			{notes.length > 0 && <Fold open={open} onToggle={onToggle} name={`${count} on ${plan.title}`}>{count}</Fold>}
+			{open && notes.length > 0 && <ul className="pane-notes">{notes.map((note) => <Note key={note.id} note={note} />)}</ul>}
+		</li>
 	);
 }
 
@@ -523,8 +538,8 @@ export function Changes({ diff }: { diff: DiffResult | undefined }) {
 	);
 }
 
-/** M10b: notes grouped by type, as the library shows them; the WorkerModal's Notes tab uses it too. */
-export function NoteGroups({ notes, conversationOf }: { notes: readonly NoteRecord[]; conversationOf?(note: NoteRecord): string | undefined }) {
+/** M10b: a planner's notes grouped by type, in the WorkerModal's Notes tab. */
+export function NoteGroups({ notes }: { notes: readonly NoteRecord[] }) {
 	return (
 		<>
 			{NOTE_TYPES.map((type) => {
@@ -537,7 +552,7 @@ export function NoteGroups({ notes, conversationOf }: { notes: readonly NoteReco
 							{group.map((n) => (
 								<li key={n.id}>
 									<span className="note-text">{n.text}</span>
-									<span className="muted note-time">{[when(n.createdAt), conversationOf?.(n)].filter(Boolean).join(" · ")}</span>
+									<span className="muted note-time">{when(n.createdAt)}</span>
 								</li>
 							))}
 						</ul>

@@ -24,7 +24,7 @@ import { checkoutWait, CLI_LABELS, CLIS, conversationName, planThreadName, threa
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
 import {
-	gatherWork, needsCount, NO_WORK, othersNeedingYou, placeWork, pruneAnswered, returnAction, savedLabel, workAnnouncement, workByConversation, workItems,
+	gatherWork, needsCount, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, workAnnouncement, workByConversation, workItems,
 	isAnswered as isAnsweredIn, type Answered, type WorkerTab, type WorkItem, type WorkPlacement,
 } from "./work.ts";
 import { WorkRow, workStateWords } from "./Work.tsx";
@@ -147,7 +147,7 @@ export function App() {
 	const connect = (cli: Cli, signedIn: boolean) => setAgents(({ [cli]: was, ...rest }) => ({ ...rest, [cli]: { signedIn, ...(was?.version ? { version: was.version } : {}) } }));
 	const [state, setState] = useState<ProjectStateView>(EMPTY_STATE);
 	const [threadsOpen, setThreadsOpen] = useState(true);
-	// M10b: the library shows by the window's width and the user's last show or hide (PlansPane.tsx plansVisible).
+	// The library is hidden until the user shows it, and again when the window crosses 1,200 px (PlansPane.tsx plansVisible).
 	const [width, setWidth] = useState(() => window.innerWidth);
 	const [plansChoice, setPlansChoice] = useState<PlansChoice>();
 	useEffect(() => {
@@ -1257,6 +1257,8 @@ export function App() {
 	const allWork = useMemo(() => (allWorkRef.current = workByConversation(sessions, chats, state, allWorkRef.current)), [sessions, chats, state]);
 	useEffect(() => setAnswered((all) => pruneAnswered(all, Object.values(allWork).flat())), [allWork]);
 	const needs = useMemo(() => Object.fromEntries(Object.entries(allWork).map(([c, list]) => [c, needsCount(list, answered)])), [allWork, answered]);
+	// The same items, as plans: so Plans and notes and the conversations' counts can't disagree.
+	const needingPlans = useMemo(() => plansNeedingYou(allWork, answered, state), [allWork, answered, state]);
 	const markAnswered = (item: WorkItem) => setAnswered((all) => new Map(all).set(item.key, item.attention));
 
 	// M10b: saved logs (thread:log), read again each time one comes into view: the selected ended conversation, and
@@ -1631,7 +1633,7 @@ export function App() {
 			<McpServersDialog open={mcp.open} servers={mcp.servers} allowed={mcp.allowed} error={mcp.error} onSave={saveMcpAllowlist} onClose={() => setMcp({ open: false, allowed: [] })} />
 			{plansOpen && (
 				// M10b: the read-only library. A plan opens its planner's Plan tab; "Open its Build" opens the Build; no Approve here.
-				<PlansPane state={state} overlay={plansOverlay} onClose={() => setPlansOpen(false)}
+				<PlansPane state={state} needing={needingPlans} {...(conversation !== undefined ? { conversation } : {})} overlay={plansOverlay} onClose={() => setPlansOpen(false)}
 					onOpenPlan={(planId) => {
 						const plan = state.plans.find((p) => p.id === planId);
 						if (plan) openWorker({ kind: "planner", thread: plan.thread, plan: plan.id }, "plan");
