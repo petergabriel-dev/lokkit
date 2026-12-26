@@ -466,6 +466,12 @@ test("M10b T7: a row that needs the user has the warning border and its state ch
 	for (const state of ["", "paused", "merged"]) assert.ok(!flagged(render(work.WorkRow, { ...rowProps, item: buildRow({ state }) })), state || "building");
 	assert.ok(flagged(render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "asking" }) })));
 	assert.ok(!flagged(render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "replied", preview: "x" }) })));
+	// Plan ready looks as asking does, with the reply's excerpt as plain text in place of a question; replied to, it's quiet.
+	const ready = render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "plan ready", preview: "Check **task 2**.", attention: "plan:p-1" }) });
+	assert.ok(flagged(ready));
+	assert.match(ready, /<p class="work-preview">Check \*\*task 2\*\*\.<\/p>/);
+	assert.doesNotMatch(ready, /work-body|chat-question/);
+	assert.ok(!flagged(render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "plan ready", preview: "x", attention: "reply:r" }) })));
 	const answered = render(work.WorkRow, { ...rowProps, item: plannerRow({ state: "asking" }), answered: true });
 	assert.ok(!flagged(answered));
 	assert.match(answered, /aria-label="Planner: Shape \*\*the\*\* cap, answered"/);
@@ -477,7 +483,7 @@ test("M10b T7: a row that needs the user has the warning border and its state ch
 });
 
 test("M10b T7: a planner row: Planner chip, each state in words; asking keeps From <label> and its QuestionCard, then Reply under them; replied shows the preview as plain text", () => {
-	const words = { planning: "Planning…", asking: "Asking you", replied: "Replied", idle: "Idle", ended: "Ended", closed: "Closed" };
+	const words = { planning: "Planning…", asking: "Asking you", "plan ready": "Plan ready", replied: "Replied", idle: "Idle", ended: "Ended", closed: "Closed" };
 	for (const [state, text] of Object.entries(words)) {
 		const html = render(work.WorkRow, { ...rowProps, item: plannerRow({ state }) });
 		assert.match(html, new RegExp(`role="group" aria-label="Planner: Shape \\*\\*the\\*\\* cap, ${text}"`), state);

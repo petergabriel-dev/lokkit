@@ -12,7 +12,7 @@ import { ApproveBuild, type BuildChoice } from "./PlansPane.tsx";
 import { canOpen, canReply, needsYou, type PlannerState, type WorkerTab, type WorkItem } from "./work.ts";
 
 export const PLANNER_STATE_WORDS: Readonly<Record<PlannerState, string>> = {
-	planning: "Planning…", asking: "Asking you", replied: "Replied", idle: "Idle", ended: "Ended", closed: "Closed",
+	planning: "Planning…", asking: "Asking you", "plan ready": "Plan ready", replied: "Replied", idle: "Idle", ended: "Ended", closed: "Closed",
 };
 
 export interface WorkRowProps {
@@ -190,7 +190,7 @@ export function WorkRow(props: WorkRowProps) {
 								{reply}
 							</div>
 						)}
-						{item.state === "replied" && item.preview !== undefined && <p className="work-preview">{item.preview}</p>}
+						{item.preview !== undefined && <p className="work-preview">{item.preview}</p>}
 						{replyBox}
 					</div>
 				</div>

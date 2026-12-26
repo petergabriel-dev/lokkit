@@ -6,7 +6,7 @@ import type { PlanRecord } from "../main/store.ts";
 import { applyChatEvent, chatFrom, EMPTY_CHAT, withHistory, type ChatState } from "./chat.ts";
 import { when } from "./labels.ts";
 import type { SessionView } from "./SessionPanel.tsx";
-import { canOpen, canReply, gatherWork, interleave, isAnswered, pruneAnswered, needsCount, needsYou, NO_WORK, othersNeedingYou, pendingQuestions, plainWords, placeWork, replyPreview, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
+import { canOpen, canReply, gatherWork, interleave, isAnswered, pruneAnswered, needsCount, needsYou, NO_WORK, othersNeedingYou, pendingQuestions, plainWords, placeWork, replyPreview, workAnnouncement, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
 
 const chat = (...rows: ChatRow[]): ChatState => ({ rows, hidden: 0 });
 const user = (id: string): ChatRow => ({ kind: "user", id, text: id });
@@ -648,4 +648,52 @@ test("L24, L29: after a restart a saved planner with no Build yet is one Closed 
 	placed = placeWork(placed, "C", workItems([], {}, project([build("b", { plan: "p-1" })], [plan("p-1", { thread: "mine" })], [savedPlanner("mine", "C")]), "C", items), 6);
 	const row = placed.placed.find((p) => p.item.key === "planner:mine")!.item as Extract<WorkItem, { kind: "planner" }>;
 	assert.deepEqual([row.state, row.unbuilt], ["closed", undefined]);
+});
+
+// ── "Plan ready": a planner whose draft waits for the user ──
+
+test("a planner whose latest plan is a waiting draft reads plan ready and counts, once per version, until the user replies, approves or clears it", () => {
+	type Planner = Extract<WorkItem, { kind: "planner" }>;
+	const saved = (id: string): ChatRow => ({ kind: "notice", id: `plan-${id}`, level: "info", text: `Plan saved: ${id}`, plan: id });
+	const draft = (id: string, extra: Partial<PlanRecord> = {}) => plan(id, { thread: "a", status: "draft", ...extra });
+	const row = (rows: ChatRow[], plans: PlanRecord[], builds: BuildView[] = [], status: SessionView["status"] = "idle") =>
+		only(workItems([planner("a", status)], { a: chat(...rows) }, project(builds, plans), "C"), "planner:a") as Planner;
+	const first = [user("u"), saved("p-1"), agent("r1", "Check task **2**.")];
+
+	const ready = row(first, [draft("p-1")]);
+	assert.deepEqual([ready.state, ready.attention, ready.preview, needsYou(ready), workRank(ready)], ["plan ready", "plan:p-1", "Check task 2.", true, 4]);
+	assert.equal(row([user("u"), saved("p-1")], [draft("p-1")]).state, "plan ready", "with no closing message");
+	assert.equal(row([user("u"), agent("r", "I saved your plan, it's ready.")], []).state, "replied", "never from the agent's words");
+	assert.equal(row(first, [draft("p-1")], [], "working").state, "planning");
+
+	// What isn't waiting on this row: a requested Build and a Build's revision have their own, and approved or cleared is done.
+	const revised = build("x", { planChange: { reason: "r", at: "c", delivered: true, revision: "p-1" } });
+	for (const [words, item] of [
+		["requested", row(first, [draft("p-1", { buildRequest: { cli: "codex", at: "r" } })])],
+		["a Build's revision", row(first, [draft("p-1")], [revised])],
+		["approved", row(first, [draft("p-1", { status: "active" })])],
+		["cleared", row(first, [draft("p-1", { status: "cleared" })])],
+	] as const) assert.deepEqual([item.state, item.attention, needsYou(item)], ["replied", "reply:r1", false], words);
+
+	const asking = row([...first, question("q")], [draft("p-1")], [], "waiting");
+	assert.deepEqual([asking.state, asking.attention], ["asking", "ask:q"], "an open question comes first");
+
+	// A reply, from the row or typed in the planner's own chat: it no longer counts, and what the planner answers is a reply.
+	assert.equal(needsCount([ready], new Map([[ready.key, ready.attention]])), 0);
+	const replied = [...first, user("why?"), agent("r2", "Because.")];
+	const after = row(replied, [draft("p-1")]);
+	assert.deepEqual([after.state, after.attention, after.preview, needsYou(after), workRank(after)], ["plan ready", "reply:r2", "Because.", false, 6]);
+
+	const second = row([...replied, user("change it"), saved("p-2"), agent("r3", "Changed.")], [draft("p-1", { status: "cleared", replacedBy: "p-2" }), draft("p-2", { createdAt: "2026-12-17T00:00:00.000Z" })]);
+	assert.deepEqual([second.state, second.attention, needsYou(second)], ["plan ready", "plan:p-2", true]);
+	assert.equal(needsCount([second], new Map([[ready.key, ready.attention]])), 1, "a new version counts again");
+
+	// Its row moves and is announced once, in Lokkit's words.
+	const working = placeWork(NO_WORK, "C", [row([user("u")], [], [], "working")], 1);
+	const placed = placeWork(working, "C", [ready], 4);
+	assert.deepEqual([placed.placed.map((p) => p.at), workAnnouncement(working, placed)], [[4], "A plan is ready for you"]);
+	assert.equal(workAnnouncement(placed, placeWork(placed, "C", [ready], 6)), undefined);
+	const answered = placeWork(placed, "C", [after], 6);
+	assert.deepEqual([answered.placed.map((p) => p.at), workAnnouncement(placed, answered)], [[4], "A planner replied"], "it updates in place");
+	assert.equal(workAnnouncement(answered, placeWork(answered, "C", [second], 8)), "A plan is ready for you");
 });

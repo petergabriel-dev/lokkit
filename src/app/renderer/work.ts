@@ -11,8 +11,8 @@ import type { SessionView } from "./SessionPanel.tsx";
 type BuildView = ProjectStateView["builds"][number];
 export type QuestionRow = Extract<ChatRow, { kind: "question" }>;
 
-/** A planner's one state, in the row's words: Planning…, Asking you, Replied, Idle, Ended, Closed. */
-export type PlannerState = "planning" | "asking" | "replied" | "idle" | "ended" | "closed";
+/** A planner's one state, in the row's words: Planning…, Asking you, Plan ready, Replied, Idle, Ended, Closed. */
+export type PlannerState = "planning" | "asking" | "plan ready" | "replied" | "idle" | "ended" | "closed";
 
 /**
  * Each item's `attention` is what it wants from the user: when it changes to a new non-empty value
@@ -34,7 +34,7 @@ export type WorkItem =
 		label: string; state: PlannerState;
 		/** Pending questions, while asking. */
 		questions: QuestionRow[];
-		/** While replied: the first 3 lines of its last reply, at most 240 characters. */
+		/** While replied or plan ready: the first 3 lines of its last reply, at most 240 characters. */
 		preview?: string;
 		/** L24, L29: ended or closed, saved, and its latest plan has no Build yet: its conversation still lists it as open work. */
 		unbuilt?: true;
@@ -222,22 +222,43 @@ function isUnbuilt(thread: string, state: Pick<ProjectStateView, "builds" | "pla
 const closedPlanner = (record: SavedThread): WorkItem =>
 	({ kind: "planner", key: `planner:${record.id}`, session: record.id, saved: true, label: savedLabel(record), state: "closed", questions: [], unbuilt: true, attention: "" });
 
+// The attention of a planner whose draft waits, before the plan's id.
+const PLAN_READY = "plan:";
+
+/** Its latest plan, while that's a draft waiting for the user: a requested Build and a Build's revision have rows of their own. */
+function waitingDraft(thread: string | null, state: Pick<ProjectStateView, "builds" | "plans">): PlanRecord | undefined {
+	const plan = latestPlan(state.plans, thread ?? undefined);
+	return plan?.status === "draft" && !plan.buildRequest && !revisionOf(state.builds, plan) ? plan : undefined;
+}
+
+/** Whether the user has written to the planner since it saved this plan, from its row or in its own chat. */
+function repliedSince(chat: ChatState | undefined, plan: string): boolean {
+	const saved = chat?.rows.findLastIndex((r) => r.kind === "notice" && r.plan === plan) ?? -1;
+	return saved >= 0 && chat!.rows.slice(saved).some((r) => r.kind === "user");
+}
+
 function plannerItem(session: SessionView, chat: ChatState | undefined, project: Pick<ProjectStateView, "builds" | "plans" | "threads">): WorkItem {
 	const record = session.id === null ? undefined : project.threads.find((t) => t.id === session.id);
 	const label = record ? savedLabel(record) : planThreadName({ cli: session.cli, mode: session.mode });
 	const questions = pendingQuestions(chat, session.status);
 	// A turn the user stopped ends on the drivers' "Stopped." notice: idle, not a reply (row 75).
 	const preview = session.status === "idle" && !(chat && endsStopped(chat.rows)) ? replyPreview(chat) : undefined;
+	const draft = session.status === "idle" ? waitingDraft(session.id, project) : undefined;
 	const state: PlannerState =
 		session.status === "exited" || session.status === "error" ? "ended"
 		: questions.length ? "asking"
+		: draft ? "plan ready"
 		: preview ? "replied"
 		: session.status === "idle" ? "idle"
 		: "planning";
-	const attention = state === "asking" ? `ask:${questions.map((q) => q.id).join(",")}` : state === "replied" ? `reply:${preview!.id}` : "";
+	// A draft asks for the user until they reply; then the planner's answer is a reply, and its next version asks again.
+	const attention = state === "asking" ? `ask:${questions.map((q) => q.id).join(",")}`
+		: draft && !repliedSince(chat, draft.id) ? `${PLAN_READY}${draft.id}`
+		: preview ? `reply:${preview.id}`
+		: "";
 	return {
 		kind: "planner", key: `planner:${session.id ?? session.key}`, session: session.id, saved: record !== undefined, label, state, questions,
-		...(state === "replied" ? { preview: preview!.text } : {}), ...(state === "ended" && record && isUnbuilt(record.id, project) ? { unbuilt: true as const } : {}), attention,
+		...(preview ? { preview: preview.text } : {}), ...(state === "ended" && record && isUnbuilt(record.id, project) ? { unbuilt: true as const } : {}), attention,
 	};
 }
 
@@ -281,13 +302,13 @@ export function workItems(
 }
 
 /**
- * M10b: what needs the user, and so moves its row and counts on its conversation: a planner asking, a Build
- * that needs you, has a plan change (a revision waiting included) or is ready to review, and a Build request.
- * Replied and paused update in place and count nothing.
+ * M10b: what needs the user, and so moves its row and counts on its conversation: a planner asking, or with
+ * a draft the user hasn't replied to; a Build that needs you, has a plan change (a revision waiting included)
+ * or is ready to review; and a Build request. Replied and paused update in place and count nothing.
  */
 export function needsYou(item: WorkItem): boolean {
 	if (item.kind === "approve") return true;
-	if (item.kind === "planner") return item.state === "asking";
+	if (item.kind === "planner") return item.state === "asking" || item.attention.startsWith(PLAN_READY);
 	return item.state === "needs you" || item.state === "plan change" || item.state === "ready to review";
 }
 
@@ -361,11 +382,11 @@ const isOpen = (item: WorkItem): boolean =>
 
 /**
  * M9c: what wants the user first, under "What now?": asking, needs you, plan change, ready to review,
- * Build requested, paused, replied, then building or planning, then idle.
+ * Build requested or plan ready, paused, replied, then building or planning, then idle.
  */
 export function workRank(item: WorkItem): number {
 	if (item.kind === "approve") return 4;
-	if (item.kind === "planner") return item.state === "asking" ? 0 : item.state === "replied" ? 6 : item.state === "planning" ? 7 : 8;
+	if (item.kind === "planner") return item.state === "asking" ? 0 : needsYou(item) ? 4 : item.state === "replied" || item.state === "plan ready" ? 6 : item.state === "planning" ? 7 : 8;
 	switch (item.state) {
 		case "needs you": return 1;
 		case "plan change": return 2;
@@ -524,7 +545,7 @@ export function workAnnouncement(previous: WorkPlacement, next: WorkPlacement): 
 	for (const { item } of next.placed) {
 		if (item.attention === "" || before.get(item.key) === item.attention) continue;
 		const words = item.kind === "approve" ? "Build requested"
-			: item.kind === "planner" ? (item.state === "asking" ? "A planner is asking you something" : item.state === "replied" ? "A planner replied" : undefined)
+			: item.kind === "planner" ? (item.state === "asking" ? "A planner is asking you something" : needsYou(item) ? "A plan is ready for you" : "A planner replied")
 			: item.state === "needs you" ? "Build needs you" : item.state === "ready to review" ? "Build ready to review" : undefined;
 		if (words) said = words;
 	}
