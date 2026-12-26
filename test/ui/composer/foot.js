@@ -125,5 +125,35 @@ async page => {
     for (const [name, bad] of got) { names.add(name); if (bad) cut.push(`${name} at ${height}`); }
   }
   check("no focus ring cut off in Review", [cut, names.has("Refresh"), names.has("Diff of Task 0")], [[], true, false]);
+
+  // The centred column: messages at most 720 px, the message box 768, the scrollbar at the pane's edge; the worker window as wide as ever.
+  await page.keyboard.press("Escape"); await wait();
+  const main = page.locator(".centre main:not([hidden])");
+  const column = () => main.evaluate((el) => {
+    const box = (e) => e.getBoundingClientRect(), round = (n) => Math.round(n), panel = box(el);
+    const pane = el.querySelector(".chat-transcript"), row = pane.querySelector(".chat-row"), r = box(row), pad = parseFloat(getComputedStyle(row).paddingLeft), c = box(el.querySelector(".chat-composer"));
+    const off = (b) => Math.abs((b.left + b.right) / 2 - (panel.left + panel.right) / 2) <= 1;
+    return { text: round((pane.clientWidth - 2 * parseFloat(getComputedStyle(pane).paddingLeft) - 2 * pad)), starts: round(r.left + pad - panel.left), composer: round(c.width), side: round(c.left - panel.left), centred: off(c), scrollbar: round(panel.right - box(pane).right) };
+  });
+  const list = async () => { await field.click(); await page.keyboard.press("Meta+a"); await page.keyboard.type("/"); await wait(200); const got = await main.evaluate((el) => { const [l, c] = [".mention-list", ".chat-composer"].map((s) => el.querySelector(s).getBoundingClientRect()); return Math.abs(l.left - c.left) <= 1.5 && Math.abs(l.right - c.right) <= 1.5; }); await page.keyboard.press("Escape"); await page.keyboard.press("Backspace"); return got; };
+  await page.setViewportSize({ width: 1680, height: 1050 }); await wait();
+  const wide = await main.evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  check("1680: 720 px of messages and a 768 px box, centred, the scrollbar at the edge", await column(), { text: 720, starts: Math.round((wide - 720) / 2), composer: 768, side: Math.round((wide - 768) / 2), centred: true, scrollbar: 0 });
+  check("the / list lines up with the box", await list(), true);
+  await page.setViewportSize({ width: 900, height: 600 }); await wait();
+  const narrow = await main.evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  check("900: as wide as the pane, 12 px at the sides", await column(), { text: narrow - 24, starts: 12, composer: narrow - 24, side: 12, centred: true, scrollbar: 0 });
+  await page.setViewportSize({ width: 1680, height: 1050 });
+  await page.evaluate((h) => window.lk.exit(h, 0), HEADER); await wait();
+  await page.locator(".threads .thread").filter({ hasText: "Fix the login" }).click(); await wait(200);
+  const bar = await page.locator(".past-bar p").first().boundingBox(), centre = await page.locator(".centre").boundingBox();
+  check("an ended conversation's bar starts where the box would", Math.round(bar.x - (centre.x + (centre.width - 768) / 2)), 4);
+  await page.evaluate(() => { const { threads } = window.lk.state; threads.find((t) => t.mode === "plan").startedBy = threads.find((t) => t.title === "Fix the login").id; window.lk.push(); }); await wait();
+  await page.getByRole("group", { name: /^Planner: Plan the header/ }).getByRole("button", { name: "Open", exact: true }).click(); await wait(200);
+  await page.locator("dialog.worker-modal").getByRole("button", { name: "Resume" }).click(); await wait(250);
+  check("the worker window's column isn't narrowed", await page.locator("dialog.worker-modal").evaluate((el) => {
+    const pane = el.querySelector(".chat-transcript"), c = el.querySelector(".chat-composer").getBoundingClientRect(), p = pane.getBoundingClientRect();
+    return [getComputedStyle(pane).paddingLeft, Math.round(p.width - c.width), p.width > 800];
+  }), ["0px", 24, true]);
   return out.join("\n");
 }

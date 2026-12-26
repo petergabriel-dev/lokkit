@@ -2201,7 +2201,7 @@ body {
 .past-message {
 	flex: 1;
 	margin: 0;
-	padding: var(--space-3);
+	padding: var(--space-3) max(var(--space-3), (100% - var(--size-transcript)) / 2);
 }
 
 .past-bar {
@@ -2210,7 +2210,8 @@ body {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--space-2);
-	padding: var(--space-3) var(--space-4);
+	/* Its words start where the composer's would. */
+	padding: var(--space-3) max(var(--space-4), (100% - var(--size-composer)) / 2 + var(--space-1));
 	color: var(--ink-muted);
 	border-top: 1px solid var(--glass-stroke);
 }
@@ -2791,6 +2792,12 @@ body {
 	padding: var(--space-2) var(--space-3);
 }
 
+/* In the main window the conversation is one centred column, its text at most --size-transcript wide: each row keeps
+   its own --space-3. The transcript itself stays full width, so its scrollbar is at the pane's edge. */
+.centre .chat-transcript {
+	padding-inline: max(0px, (100% - var(--size-transcript)) / 2 - var(--space-3));
+}
+
 .chat-muted {
 	color: var(--ink-muted);
 }
@@ -2958,6 +2965,13 @@ body {
 	border: 1px solid var(--glass-stroke);
 	border-radius: var(--radius-xl);
 	box-shadow: var(--shadow-glass);
+}
+
+.centre > .panel > .chat-composer {
+	box-sizing: border-box;
+	width: calc(100% - 2 * var(--space-3));
+	max-width: var(--size-composer);
+	margin-inline: auto;
 }
 
 .chat-composer:has(.chat-composer-input:focus-visible) {

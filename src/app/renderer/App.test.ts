@@ -795,6 +795,7 @@ test("M10b T11: an ended conversation in the centre: its header, the saved trans
 	const log = [{ type: "user" as const, id: "u", text: "Shape the <cap>" }, { type: "text" as const, id: "a", text: "Done." }];
 	const html = render(PastThreadPanel, { ...base, log });
 	assert.match(html, /^<main class="panel" data-mode="home" aria-label="Header work">/);
+	assert.match(html, /<span class="panel-name">Header work<\/span> · Codex<\/span>/, "no picker, so the header names the agent");
 	assert.match(html, /Shape the &lt;cap&gt;/);
 	assert.doesNotMatch(html, /<textarea/);
 	assert.match(html, /<div class="past-bar"><p class="muted">This conversation has ended\.<\/p><button type="button" class="button button-small" aria-busy="false">Resume<\/button><\/div><\/main>$/);
@@ -1096,21 +1097,27 @@ test("M9c T7: the Defaults dialog's What now? row: Away time with its help, the 
 	assert.match(rule(".defaults-away:focus-visible"), /outline-offset: 2px;/);
 });
 
-test("M10a T14: a conversation's header shows its name, agent and limits, and the checkout chip in words when it holds or waits; a planner's and a Build's are unchanged", async () => {
+test("M10a T14: a conversation's header shows its name and limits, its agent once it has no picker, and the checkout chip in words when it holds or waits; a planner's and a Build's are unchanged", async () => {
 	const { render } = await import("./render.ts");
 	const { SessionPanel, headerName } = await import("./SessionPanel.tsx");
 	const noop = () => {};
 	const session = { key: "s1", id: "c1", cli: "codex" as const, mode: "home" as const, status: "idle" as const, version: "0.175.0", expectedVersion: "0.175.0" };
 	const props = { session, label: "Importer", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSignIn: noop, onCheckSignIn: noop, onSwitchMenu: noop, onSetModel: noop, name: "Importer\u0007" };
 	const free = render(SessionPanel, props);
-	// "<name> · <agent> <version> · limits", no mode chip; the name as plain text.
-	assert.match(free, /<span class="panel-who"><span class="panel-name">Importer <\/span> · Codex 0\.175\.0<\/span><span class="panel-limits"> · full access: claims the checkout before editing; you commit<\/span>/);
+	// "<name> · limits", no mode chip; the name as plain text. The picker names the agent (D10).
+	assert.match(free, /<span class="panel-who"><span class="panel-name">Importer <\/span><\/span><span class="panel-limits"> · full access: claims the checkout before editing; you commit<\/span>/);
 	assert.doesNotMatch(free, /mode-word|panel-checkout|Switch…/);
 	// The header's selects moved to the composer: the only selects are the composer's picker.
 	assert.doesNotMatch(free.slice(0, free.indexOf("chat-transcript")), /<select/);
 	const holds = render(SessionPanel, { ...props, checkout: "holds" });
 	assert.match(holds, /<span class="panel-status" aria-live="polite"> · <span class="panel-checkout">Holds the checkout<\/span><\/span>/);
 	assert.match(render(SessionPanel, { ...props, checkout: "waits" }), /<span class="panel-checkout">Waiting for the checkout<\/span>/);
+	// No picker once it ended or failed, so the header keeps the agent; and it is never empty.
+	const { name: _, ...unnamed } = props;
+	for (const status of ["exited", "error"] as const) assert.match(render(SessionPanel, { ...props, session: { ...session, status } }), /<span class="panel-name">Importer <\/span> · Codex 0\.175\.0<\/span>/, status);
+	assert.match(render(SessionPanel, unnamed), /<span class="panel-who">Codex 0\.175\.0<\/span>/);
+	// The version warning's line doesn't change.
+	assert.match(render(SessionPanel, { ...props, session: { ...session, version: "0.176.0" } }), /role="status">Codex 0\.176\.0 differs from the last verified 0\.175\.0\./);
 	// At most 60 characters, on one line.
 	assert.equal(headerName("x".repeat(80)), `${"x".repeat(59)}…`);
 	assert.equal(headerName("a\nb"), "a b");
