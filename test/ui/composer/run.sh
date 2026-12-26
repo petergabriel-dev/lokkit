@@ -32,6 +32,7 @@ for run in "held|#held" "own|" "lists|" "working|?status=working" "snippets|" "s
 	name=${run%%|*}
 	matrix "$name" "${run#*|}"
 done
-# Its own line, for Welcome and agents and the first message.
+# Their own lines: Welcome and agents with the first message, and the Usage panel.
 matrix setup "?app&open=none"
+matrix usage "?app"
 exit "$failed"

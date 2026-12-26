@@ -7,7 +7,9 @@
 // `checking`, `signedout` and `missing` name the agents that start so ("claude,codex"), or they're ready; window.lk.agents
 // is what the next check finds. A sign-in waits for signed() or its Cancel. `git` is what git:check answers: "tools",
 // "repository", "top", "commit", "identity", "failed", or ready. `empty` leaves the project without conversations.
-import type { AuthStatus, Cli, GitCheckResult, LoginResult } from "../../../src/app/main/policy.ts";
+// `usage` is what each agent's limits are, Claude Code's then Codex's, of "ok", "low", "reached", "none", "failed" and "long"
+// ("ok,ok" without it); window.lk.usage is what the next read finds.
+import type { AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
 import type { RecentProjects } from "../../../src/app/main/opening.ts";
 import type { ChatEvent, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { SectionDiff } from "../../../src/app/main/plans.ts";
@@ -48,6 +50,21 @@ export function recents(kind: string): RecentProjects {
 	};
 }
 
+/** An agent's plan limits, by their name in `?usage=`. "long" has only one model's limit, its name as long as Lokkit lets it be. */
+function usageOf(kind: string | undefined): UsageResult {
+	const now = Date.now();
+	const limit = (window: UsageLimit["window"], label: string, left: number, hours: number, scoped?: true): UsageLimit => ({ window, label, left, resetsAt: new Date(now + hours * 3_600_000).toISOString(), ...(scoped && { scoped }) });
+	// 2h 14m and a half, so the words don't change while a check runs.
+	const HOURS = 134.5 / 60;
+	const week = limit("weekly", "Weekly", 94, 70);
+	const limits: Record<string, UsageLimit[]> = {
+		ok: [limit("5h", "5 hours", 72, HOURS), week, limit("weekly", "Weekly · Opus", 40, 70, true)],
+		low: [limit("5h", "5 hours", 18, HOURS), week], reached: [limit("5h", "5 hours", 0, HOURS), week], none: [],
+		long: [limit("weekly", `Weekly · ${"W".repeat(40)}`, 18, 70, true)],
+	};
+	return kind === "failed" ? { ok: false, error: "The fixture's read failed." } : { ok: true, limits: limits[kind ?? "ok"]!, at: new Date(now).toISOString() };
+}
+
 function fixture() {
 	const params = new URLSearchParams(location.search);
 	const state: ProjectStateView = {
@@ -79,6 +96,8 @@ function fixture() {
 	const first = (cli: Cli): AuthStatus | null => (has("checking", cli) ? null : has("missing", cli) ? { signedIn: false, missing: true } : has("signedout", cli) ? { signedIn: false } : { signedIn: true, version: cli === "claude" ? "2.1.346" : "0.151.0" });
 	const agents: Record<Cli, AuthStatus | null> = { claude: first("claude"), codex: first("codex") };
 	const logins: Partial<Record<Cli, (result: LoginResult) => void>> = {};
+	const [claude, codex] = (params.get("usage") ?? "ok,ok").split(",");
+	const usage: Record<Cli, string | undefined> = { claude, codex };
 	const gitCase = (need: string | null): GitCheckResult => (need === "failed" ? { ok: false, error: "The fixture's check failed." } : need === null || need === "ready" ? { ok: true, ready: true }
 		: { ok: true, ready: false, need: need as "top", ...(need === "top" ? { folder: "web", top: "tides" } : {}) });
 	const kind = params.get("open");
@@ -101,7 +120,7 @@ function fixture() {
 	const lk = {
 		state, logs, calls, answers, open, texts, diffs, delay: 30,
 		push: () => say("state", structuredClone(state)),
-		agents, git: params.get("git"),
+		agents, usage, git: params.get("git"),
 		line: (cli: Cli, text: string) => say("auth", cli, text),
 		/** The person finished the sign-in in the browser. */
 		signed: (cli: Cli) => {
@@ -133,6 +152,7 @@ function fixture() {
 			while (!agents[cli]) await new Promise((resolve) => setTimeout(resolve, 10));
 			return { ...agents[cli] };
 		},
+		getUsage: (cli: Cli) => usageOf(usage[cli]),
 		signIn: (cli: Cli) => new Promise<LoginResult>((resolve) => { logins[cli] = resolve; }),
 		cancelSignIn: (cli: Cli) => logins[cli]?.({ signedIn: false, canceled: true }),
 		copyCommand: () => true,
