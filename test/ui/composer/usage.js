@@ -127,5 +127,12 @@ async page => {
   check("a turn's end reads its agent alone; failed, the old numbers stay with their age", [await reads(), await row(0)], [[2, 1], "Claude Code 72% left 5 hours · resets in 2h 12m Updated 2 minutes ago"]);
   for (let i = 0; i < 3; i++) { await page.clock.fastForward(61_000); await wait(50); }
   check("5 minutes on, the other agent is read again", await reads(), [2, 2]);
+  // Hidden, the reads go on; shown again, the numbers are there with no new read.
+  await page.evaluate(() => { window.lk.usage.claude = "ok"; window.lk.menu({ type: "toggle-threads" }); }); await wait();
+  for (let i = 0; i < 5; i++) { await page.clock.fastForward(61_000); await wait(50); }
+  const hidden = await reads();
+  check("with Conversations hidden, the reads go on", [await page.locator(".usage").count(), hidden.map((n) => n > 2)], [0, [true, true]]);
+  await page.evaluate(() => window.lk.menu({ type: "toggle-threads" })); await wait(20);
+  check("shown again, the numbers are there with no new read", [(await row(0)).slice(0, 20), await reads()], ["Claude Code 72% left", hidden]);
   return out.join("\n");
 }

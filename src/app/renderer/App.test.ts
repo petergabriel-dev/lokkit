@@ -1701,7 +1701,9 @@ test("a \"Plan saved\" notice draws its plan's card live and from a saved log; a
 
 test("usage: the left column holds Conversations over the Usage panel, and hides both; a turn's end counts for its agent", () => {
 	const column = app.slice(app.indexOf("{threadsOpen && ("), app.indexOf('<div className="centre"'));
-	assert.match(column, /^\{threadsOpen && \(\s*<div className="left">\s*<ThreadList [\s\S]*?\/>\s*<UsagePanel connected=\{connected\} turns=\{turns\} using=\{using\} \/>\s*<\/div>\s*\)\}/);
+	assert.match(column, /^\{threadsOpen && \(\s*<div className="left">\s*<ThreadList [\s\S]*?\/>\s*<UsagePanel using=\{using\} \/>\s*<\/div>\s*\)\}/);
+	// The reads are the window's: around all of it, so hiding the column doesn't stop them.
+	assert.match(app, /return \(\s*<UsageProvider connected=\{connected\} turns=\{turns\}>\s*\{settingUp && [\s\S]*\{threadsOpen && \([\s\S]*<WorkerModal [\s\S]*<\/UsageProvider>\s*\);\s*\}\s*$/);
 	assert.ok(app.includes("const { cli: usedCli, model: usedModel } = activeRow ?? choice;"), "the conversation in view, else the new one's choice");
 	const css = read("./app.css");
 	assert.match(css, /\n\.left \{\s*display: flex;\s*flex-direction: column;\s*gap: var\(--space-2\);\s*min-width: 0;\s*min-height: 0;/);

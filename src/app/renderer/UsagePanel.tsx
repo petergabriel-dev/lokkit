@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Cli, ModelOption, UsageLimit, UsageResult } from "../main/policy.ts";
 import { ago, CLI_LABELS } from "./labels.ts";
 
@@ -102,7 +102,7 @@ export function usageDue(last: Pick<UsageRead, "asked" | "turns" | "limits" | "a
 
 type Turns = Partial<Record<Cli, number>>;
 
-/** The panel's answers and its reads. `changed` runs when there is something new to draw. */
+/** The window's answers and its reads. `changed` runs when there is something new to draw. */
 export function usageReads(read: (cli: Cli) => Promise<UsageResult>, changed: () => void) {
 	const reads = new Map<Cli, UsageRead>();
 	async function ask(cli: Cli, turns: number, now: number) {
@@ -130,15 +130,32 @@ export function usageReads(read: (cli: Cli) => Promise<UsageResult>, changed: ()
 	};
 }
 
-interface UsagePanelProps {
-	/** The agents signed in. With none, nothing is drawn. */
+/** What the panel and the agent pickers show: the signed-in agents' limits, and the time they are told against. */
+interface Usage {
+	agents: readonly AgentUsage[];
+	now: Date;
+	/** Try again: reads an agent at once. */
+	retry(cli: Cli): void;
+}
+
+const UsageContext = createContext<Usage>({ agents: [], now: new Date(), retry: () => {} });
+
+/** The window's usage; no agents without a provider. */
+export const useUsage = (): Usage => useContext(UsageContext);
+
+interface UsageProviderProps {
+	/** The agents signed in. */
 	connected: readonly Cli[];
 	/** How many turns of each agent have ended in this window. */
 	turns: Turns;
-	using?: Using;
+	children: ReactNode;
 }
 
-export function UsagePanel({ connected, turns, using }: UsagePanelProps) {
+/**
+ * Reads the limits for as long as the window shows a project, whatever is on screen. It passes `children` through, so
+ * a tick or an answer redraws only what calls useUsage(), never the app around it.
+ */
+export function UsageProvider({ connected, turns, children }: UsageProviderProps) {
 	const [now, setNow] = useState(() => new Date());
 	const [reads] = useState(() => usageReads((cli) => window.lokkit.getUsage(cli), () => setNow(new Date())));
 	const check = useRef(() => {});
@@ -161,8 +178,13 @@ export function UsagePanel({ connected, turns, using }: UsagePanelProps) {
 			window.removeEventListener("focus", focused);
 		};
 	}, []);
-	if (!connected.length) return null;
-	return <UsageRows agents={reads.agents(connected)} now={now} using={using} onRetry={(cli) => reads.retry(cli, turns, Date.now())} />;
+	return <UsageContext value={{ agents: reads.agents(connected), now, retry: (cli) => reads.retry(cli, turns, Date.now()) }}>{children}</UsageContext>;
+}
+
+/** With no agent signed in, nothing is drawn. */
+export function UsagePanel({ using }: { using?: Using }) {
+	const { agents, now, retry } = useUsage();
+	return agents.length ? <UsageRows agents={agents} now={now} using={using} onRetry={retry} /> : null;
 }
 
 interface UsageRowsProps {

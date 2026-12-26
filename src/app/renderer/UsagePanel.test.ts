@@ -1,11 +1,12 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
-import { test } from "node:test";
+import { mock, test } from "node:test";
+import { act, createElement, type ReactNode } from "react";
 import type { Cli, UsageLimit, UsageResult } from "../main/policy.ts";
 import type { AgentUsage, Using } from "./UsagePanel.tsx";
 import { render } from "./render.ts";
 
-const { glanceLimits, leftWords, limitApplies, resetWords, usageDue, UsagePanel, usageReads, UsageRows } = await import("./UsagePanel.tsx");
+const { glanceLimits, leftWords, limitApplies, resetWords, usageDue, UsagePanel, UsageProvider, usageReads, UsageRows, useUsage } = await import("./UsagePanel.tsx");
 
 const NOW = new Date("2026-12-26T12:00:00.000Z");
 const later = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString();
@@ -251,10 +252,127 @@ test("usage: a failed read keeps the last numbers and their time; Try again read
 });
 
 test("usage: the panel draws a row for each connected agent, and nothing with none", () => {
-	assert.equal(render(UsagePanel, { connected: [], turns: {} }), "");
-	assert.equal(shown(render(UsagePanel, { connected: ["claude", "codex"], turns: {} })), "Usage|Claude Code|Checking…|Codex|Checking…");
-	// The tick redraws the panel alone, and its timer and listener go with it.
+	const panel = (connected: Cli[]) => render(UsageProvider, { connected, turns: {}, children: createElement(UsagePanel, {}) });
+	assert.equal(panel([]), "");
+	assert.equal(shown(panel(["claude", "codex"])), "Usage|Claude Code|Checking…|Codex|Checking…");
+	assert.equal(render(UsagePanel, {}), "", "without a provider, no agents");
+	// The provider's timer and listener go with it.
 	const source = readFileSync(new URL("./UsagePanel.tsx", import.meta.url), "utf8");
 	assert.match(source, /return \(\) => \{\s*window\.clearTimeout\(timer\);\s*window\.removeEventListener\("focus", focused\);/);
 	assert.equal(source.match(/addEventListener|setInterval/g)?.length, 1);
+});
+
+/**
+ * A window around the provider, with a clock the test moves. Nothing in it draws an element, so React needs no more of
+ * the DOM than a container to listen on.
+ */
+async function windowed() {
+	mock.timers.enable({ apis: ["setTimeout", "Date"], now: T0 });
+	const events = new EventTarget(), document = Object.assign(new EventTarget(), { visibilityState: "visible", nodeType: 9 });
+	const asked: Cli[] = [];
+	let answer: (cli: Cli) => Promise<UsageResult> = async () => ok(HOURS);
+	const window = Object.assign(events, {
+		document, event: undefined, HTMLIFrameElement: class {}, setTimeout: (run: () => void, ms: number) => setTimeout(run, ms), clearTimeout: (id: number) => clearTimeout(id),
+		lokkit: { getUsage: (cli: Cli) => (asked.push(cli), answer(cli)) },
+	});
+	Object.assign(globalThis, { window, document, IS_REACT_ACT_ENVIRONMENT: true });
+	const { createRoot } = await import("react-dom/client");
+	const container = Object.assign(new EventTarget(), { nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: document, textContent: "" });
+	const root = createRoot(container as unknown as Element);
+	const drawn = { app: 0, usage: 0 };
+	let usage!: ReturnType<typeof useUsage>;
+	const App = (): ReactNode => { drawn.app++; return null; };
+	// Stands in for the panel, gone while Conversations is hidden.
+	const Panel = (): ReactNode => { drawn.usage++; usage = useUsage(); return null; };
+	const show = (connected: readonly Cli[], turns: Partial<Record<Cli, number>> = {}, threads = true) => act(async () => root.render(
+		createElement(UsageProvider, { connected, turns, children: [createElement(App, { key: "app" }), threads && createElement(Panel, { key: "panel" })] }),
+	));
+	return {
+		asked, drawn, document, show, usage: () => usage, answers: (next: typeof answer) => { answer = next; },
+		pass: async (ms: number) => { for (let left = ms; left > 0; left -= 1_000) await act(async () => mock.timers.tick(Math.min(left, 1_000))); },
+		focus: () => act(async () => void events.dispatchEvent(new Event("focus"))),
+		retry: (cli: Cli) => act(async () => usage.retry(cli)),
+		close: async () => {
+			await act(async () => root.unmount());
+			mock.timers.reset();
+			for (const name of ["window", "document", "IS_REACT_ACT_ENVIRONMENT"]) delete (globalThis as Record<string, unknown>)[name];
+		},
+	};
+}
+
+test("usage: the reads are the window's: they go on with Conversations hidden, at most once a minute, and a tick redraws only what shows them", async () => {
+	const both: Cli[] = ["claude", "codex"], w = await windowed();
+	try {
+		await w.show(both);
+		assert.deepEqual(w.asked, both, "at once");
+		assert.deepEqual(w.usage().agents.map(({ limits }) => limits), [[HOURS], [HOURS]]);
+
+		// A tick redraws the panel, and nothing else under the provider.
+		const { app, usage } = w.drawn;
+		await w.pass(MIN);
+		assert.equal(w.drawn.app, app, "the app's own markup isn't drawn again");
+		assert.ok(w.drawn.usage > usage);
+		assert.equal(w.usage().now.getTime(), T0 + MIN);
+
+		// Hidden: 5 minutes after the last read they're read again. Shown again, the numbers are there and nothing is read.
+		await w.show(both, {}, false);
+		await w.pass(4 * MIN);
+		assert.equal(w.asked.length, 4, "the reads go on");
+		await w.show(both);
+		assert.deepEqual([w.usage().agents[0]!.limits, w.asked.length], [[HOURS], 4]);
+
+		// Focus after focus, and a turn's end each time: still one read a minute for the one agent whose turn ended.
+		w.asked.length = 0;
+		for (let i = 1; i <= 12; i++) {
+			await w.show(both, { claude: i }, i % 2 === 0);
+			await w.focus();
+			await w.pass(10_000);
+		}
+		assert.deepEqual(w.asked, ["claude", "claude"], "2 minutes, 12 turns, 12 focus events");
+	} finally {
+		await w.close();
+	}
+});
+
+test("usage: a hidden window reads nothing; a passed reset, Try again, a sign-out and a new sign-in", async () => {
+	const w = await windowed();
+	try {
+		w.answers(async () => ok({ ...HOURS, resetsAt: later(2.5) }));
+		await w.show(["claude"]);
+		w.document.visibilityState = "hidden";
+		await w.pass(20 * MIN);
+		await w.focus();
+		assert.equal(w.asked.length, 1);
+		w.document.visibilityState = "visible";
+		await w.focus();
+		assert.equal(w.asked.length, 2, "back in sight, it is long due");
+		await w.show(["claude"]);
+
+		// A reset that passes between ticks is read at the next one, before 5 minutes are up.
+		w.answers(async () => ({ ok: true, limits: [{ ...HOURS, resetsAt: new Date(Date.now() + 1.5 * MIN).toISOString() }], at: new Date().toISOString() }));
+		await w.retry("claude");
+		assert.equal(w.asked.length, 3, "Try again reads at once, inside the minute");
+		w.answers(async () => ok(WEEK));
+		await w.pass(3 * MIN);
+		assert.equal(w.asked.length, 4);
+		assert.deepEqual(w.usage().agents[0]!.limits, [WEEK]);
+
+		// Signed out while a read is on its way: its numbers go, and the answer changes nothing.
+		let late!: (result: UsageResult) => void;
+		w.answers(() => new Promise((resolve) => { late = resolve; }));
+		await w.retry("claude");
+		await w.show([]);
+		assert.deepEqual(w.usage().agents, []);
+		w.answers(async () => ({ ok: false, error: "no" }));
+		await w.show(["claude"]);
+		assert.equal(w.asked.length, 6, "a new sign-in reads at once");
+		late(ok(HOURS));
+		await w.pass(1_000);
+		assert.deepEqual([w.usage().agents[0]!.limits, w.usage().agents[0]!.failed], [undefined, true], "never the last account's numbers");
+	} finally {
+		await w.close();
+	}
+	const count = w.asked.length;
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(w.asked.length, count, "closed, nothing reads");
 });

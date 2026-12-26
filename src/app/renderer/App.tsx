@@ -22,7 +22,7 @@ import { SnippetsDialog, type SnippetsApi } from "./SnippetsDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
 import { checkoutWait, CLI_LABELS, CLIS, conversationName, planThreadName, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
-import { UsagePanel, type Using } from "./UsagePanel.tsx";
+import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
 import {
 	gatherWork, needsCount, NO_WORK, othersNeedingYou, placeWork, pruneAnswered, returnAction, savedLabel, workAnnouncement, workByConversation, workItems,
 	isAnswered as isAnsweredIn, type Answered, type WorkerTab, type WorkItem, type WorkPlacement,
@@ -195,7 +195,7 @@ export function App() {
 	const dropped = useRef(new Set<string>());
 	// Each session's last state from its agent, so a tab added after it arrived starts in it.
 	const agentStatus = useRef(new Map<string, AgentStatus>());
-	// How many turns of each agent have ended in this window: the Usage panel reads its limits again after one.
+	// How many turns of each agent have ended in this window: UsageProvider reads its limits again after one.
 	const [turns, setTurns] = useState<Partial<Record<Cli, number>>>({});
 	// Each session's last model list (M8b), so a tab that learns its id after the list arrived still gets it.
 	const reported = useRef(new Map<string, ModelOption[]>());
@@ -1580,7 +1580,7 @@ export function App() {
 	const noAgent = CLIS.every((cli) => agents[cli] && !agents[cli].signedIn && !agents[cli].unknown);
 
 	return (
-		<>
+		<UsageProvider connected={connected} turns={turns}>
 		{settingUp && <Agents {...agentSetup} overProject onContinue={() => {
 			setSettingUp(false);
 			setFocusStart((n) => n + 1);
@@ -1590,7 +1590,7 @@ export function App() {
 				<div className="left">
 					<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey} onNew={newConversation}
 						onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)} />
-					<UsagePanel connected={connected} turns={turns} using={using} />
+					<UsagePanel using={using} />
 				</div>
 			)}
 			{/* M11a: with the bare composer shown, the whole column takes a drop; a conversation's panel takes its own. */}
@@ -1641,6 +1641,6 @@ export function App() {
 					docsWaiting={checkoutWait(state.checkout, { docs: true })} onCancelSetup={() => void window.lokkit.cancelDocsWait()} />
 			)}
 		</div>
-		</>
+		</UsageProvider>
 	);
 }
