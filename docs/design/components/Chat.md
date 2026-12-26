@@ -685,3 +685,58 @@ Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names
 
 - "Lokkit asked this conversation what's next." (was "Lokkit asked Home what's next."; L27)
 - "Started from a record of your conversation, which is unchanged." (was "your Home conversation"; L27)
+
+## The plan in chat and "Plan ready" (2026-12-26)
+
+Frozen in the plan "Write each plan once, show it from storage, and revise it with edits" (`p-881f3d6e557d`), task 1 (2026-12-26). Not a redesign: no new token, no motion. Everything not named here stays as above.
+
+### PlanCard
+
+A saved plan in the chat of the planner that saved it. `Transcript` draws it for a notice row that carries a plan's id ("Plan saved: <title> (<id>)"), live or from a saved log. The text is the stored plan, read by its id, never the agent's words in the chat.
+
+- **File path:** `src/app/renderer/PlanCard.tsx`, drawn by `Transcript` through a render prop that `App.tsx` supplies, as `work` is, so `Chat.tsx` doesn't import `PlansPane.tsx`; rules in `app.css`.
+- **Base component:** new, in the inset-glass card frame of [CommitOfferCard](#m10c-commitoffercard-2026-12-20) as M10d drew it. Reuses `ApproveBuild` and `Changes` (`PlansPane.tsx`), `AgentText`, `planStatus`, `revisionOf` and a native `<details>`.
+- **Design delta:** not a redesign.
+- **Props/types:** the plan's record (`PlanRecord`), the project's Builds, `ApproveBuild`'s props, `onApproveRevision(buildId, planId)`, and `onSized()`, called when the content's height changes.
+- **Order:** the header (the "Plan" chip, the title, the status in words), which is the `<details>`' summary; then, open: the changes, when it revises another plan; the full plan as Markdown; the approval.
+- **Variants:**
+  - **Draft:** open, with Approve Build at its end.
+  - **Draft that revises another plan:** open; "Changes from <title>" first, then the full plan, then Approve Build.
+  - **Revision for a Build:** the same, with "Approve revision…" in place of Approve Build.
+  - **Building or completed:** folded, the status in `planStatus`'s words; no approval.
+  - **Replaced:** folded, "Replaced by a newer version"; no approval.
+  - **Cleared:** folded, "Cleared"; no approval.
+- **Folding:** a draft that stops being the draft folds by itself, and one restored opens. A folded card can be opened to read its text; it reads nothing until then.
+- **States:**
+  - **Default:** as the variant.
+  - **Hover and active:** the controls as Button; the summary has none of its own but the pointer.
+  - **Focus-visible:** the 2 px `--focus` ring, offset 2 px, on the summary and every control.
+  - **Disabled:** the approval while a Build starts or at the Build cap, with the reason as visible text.
+  - **Loading:** "Loading…" in `--ink-muted` for the text and for the changes; "Starting…" on Approve Build, "Approving…" on Approve revision…, each with `aria-busy`.
+  - **Empty:** a plan that isn't in the project's state shows the plain notice line.
+  - **Error:** the reason in `--danger` with `role="alert"`: the text or the changes can't be read, or the approval was refused (also when the draft was replaced before the click).
+- **Approval:** sends the card's own plan id through the window's `build:approve` or `build:approve-revision`; the native confirmation is unchanged (invariants 1 and 10).
+- **Tokens:** `--glass-stroke`, `--radius-lg`, `--space-2`, `--space-3`, `--space-4`, `--ink`, `--ink-muted`, `--planner`, `--planner-tint`, `--danger`, `--focus`, `--type-body`, `--type-body-strong`, `--type-caption`, `--type-code`, `--size-control`, plus those of the parts it reuses.
+- **Layout per breakpoint:** a full-width transcript row, at most 88ch, `--space-3` `--space-4` padding. The header wraps when narrow and is at least `--size-control` high. Wide code and tables scroll inside the card, never the transcript. The approval controls wrap before they shrink. The same at every viewport.
+- **Following:** when the text loads or a card folds, a transcript that follows stays at its last row; one that doesn't keeps its reading position ([§28 fixes](#28-fixes-2026-12-22), Following).
+- **Motion:** none, so nothing changes under `prefers-reduced-motion`.
+- **Accessibility:** `role="group"` labelled "Plan: <title>, <status>"; the native summary opens and folds with Enter and Space; Tab order follows the reading order; the status is in words, never colour alone; pointer targets at least 24 px.
+- **Agent text** (invariant 10): the plan is agent-written. Its title is plain React text and its text goes through `AgentText` only: no raw HTML, no link, no image. Every status and label is Lokkit's.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark.
+
+### WorkRow: "Plan ready"
+
+An idle planner whose latest plan is a draft waiting for the user reads "Plan ready", so a finished plan still gets the user's attention now that the planner doesn't ask before it saves.
+
+- **File path:** `src/app/renderer/work.ts` (the state), `src/app/renderer/Work.tsx` (its words).
+- **Base component:** reuse [WorkRow](#m10b-workrow-with-open-reply-and-answered-2026-12-19).
+- **Design delta:** not a redesign; one new state word.
+- **Props/types:** `PlannerState` gains `"plan ready"`.
+- **When it shows:** the planner is idle, and its latest plan is a draft with no Build request that isn't a Build's revision. From the window's own state, never the agent's words. An open question still reads "Asking you". It counts as needing the user until they approve, clear or reply; a later version counts again.
+- **Variants:** the planner row only.
+- **States:** as the "Asking you" row (the `--attention` border and state word), with the reply's preview in `--ink-muted` in place of a question; answered as any row; hover, focus-visible, active, disabled, loading, empty and error unchanged.
+- **Tokens:** `--attention`, `--glass-stroke`, `--ink-muted`.
+- **Layout per breakpoint:** unchanged.
+- **Motion:** none.
+- **Accessibility:** the state is in the group's label, "Planner: <label>, Plan ready"; the transcript's status region says once "A plan is ready for you".
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050.
