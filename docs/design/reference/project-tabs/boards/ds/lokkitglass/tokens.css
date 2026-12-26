@@ -1,0 +1,95 @@
+/* Lokkit Clear Glass — generated from tokens.json */
+
+:root, [data-theme="dark"] {
+	--ambient-base: #0d1015;
+	--ambient-pool-cool: #1a2333;
+	--ambient-pool-glow: #231f1a;
+	--glass-fill: rgba(255,255,255,0.06);
+	--glass-fill-strong: rgba(255,255,255,0.10);
+	--glass-fill-modal: rgba(255,255,255,0.08);
+	--glass-sheen: rgba(255,255,255,0.04);
+	--glass-edge: rgba(255,255,255,0.22);
+	--glass-stroke: rgba(255,255,255,0.10);
+	--scrim: rgba(4,6,10,0.92);
+	--surface-solid: #1b2230;
+	--surface-solid-raised: #232b3a;
+	--code-ground: rgba(0,0,0,0.28);
+	--ink: #f2f5f8;
+	--ink-muted: #b8c1cd;
+	--control-stroke: #98a3b3;
+	--focus: #9fd1ff;
+	--action: var(--ink);
+	--on-action: #0d1015;
+	--planner: #d4c6ff;
+	--planner-tint: rgba(212,198,255,0.08);
+	--build: #86e6b2;
+	--build-tint: rgba(134,230,178,0.08);
+	--attention: #f6d488;
+	--attention-tint: rgba(246,212,136,0.08);
+	--danger: #ffa59c;
+	--shadow-glass: 0 1px 0 0 rgba(255,255,255,0.22) inset, 0 12px 32px -14px rgba(0,0,0,0.60);
+	--shadow-modal: 0 1px 0 0 rgba(255,255,255,0.26) inset, 0 32px 80px -20px rgba(0,0,0,0.75);
+}
+
+[data-theme="light"] {
+	--ambient-base: #e4e9ef;
+	--ambient-pool-cool: #d3dbe5;
+	--ambient-pool-glow: #f7f9fb;
+	--glass-fill: rgba(255,255,255,0.30);
+	--glass-fill-strong: rgba(255,255,255,0.50);
+	--glass-fill-modal: rgba(255,255,255,0.84);
+	--glass-sheen: rgba(255,255,255,0.45);
+	--glass-edge: rgba(255,255,255,0.95);
+	--glass-stroke: rgba(14,22,33,0.10);
+	--scrim: rgba(14,22,33,0.30);
+	--surface-solid: #f3f5f8;
+	--surface-solid-raised: #ffffff;
+	--code-ground: rgba(255,255,255,0.60);
+	--ink: #0e1621;
+	--ink-muted: #4a5768;
+	--control-stroke: #687485;
+	--focus: #1558c9;
+	--action: var(--ink);
+	--on-action: #f7f9fb;
+	--planner: #5a2db5;
+	--planner-tint: rgba(90,45,181,0.12);
+	--build: #0f5d34;
+	--build-tint: rgba(15,93,52,0.12);
+	--attention: #6d4600;
+	--attention-tint: rgba(109,70,0,0.12);
+	--danger: #b3261e;
+	--shadow-glass: 0 1px 0 0 rgba(255,255,255,0.95) inset, 0 12px 32px -16px rgba(31,45,61,0.28);
+	--shadow-modal: 0 1px 0 0 rgba(255,255,255,1) inset, 0 32px 80px -24px rgba(14,22,33,0.35);
+}
+
+:root {
+	--space-1: 4px;
+	--space-2: 8px;
+	--space-3: 12px;
+	--space-4: 16px;
+	--space-6: 24px;
+	--space-8: 32px;
+	--radius-sm: 6px;
+	--radius-md: 10px;
+	--radius-lg: 14px;
+	--radius-xl: 20px;
+	--radius-pill: 999px;
+	--size-control: 24px;
+	--size-button: 28px;
+	--size-row: 44px;
+	--size-sidebar: 248px;
+	--size-pane: 340px;
+	--size-composer-max: 200px;
+	--size-modal: 920px;
+	--blur-glass: 0px;
+	--font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+	--font-mono: "SF Mono", ui-monospace, Menlo, monospace;
+}
+
+.display { font-family: var(--font-sans); font-size: 28px; line-height: 34px; font-weight: 600; letter-spacing: -0.01em; }
+.heading { font-family: var(--font-sans); font-size: 20px; line-height: 26px; font-weight: 600; }
+.title { font-family: var(--font-sans); font-size: 15px; line-height: 20px; font-weight: 600; }
+.body-strong { font-family: var(--font-sans); font-size: 13px; line-height: 20px; font-weight: 600; }
+.body { font-family: var(--font-sans); font-size: 13px; line-height: 20px; font-weight: 400; }
+.caption { font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 600; }
+.code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; font-weight: 400; }
