@@ -19,7 +19,7 @@ interface Props {
 	onOpenRecent(key: string, conversation?: string): void;
 	onLocate(key: string): void;
 	/** Welcome and agents, which comes before First run; without it, First run shows at once. */
-	setup?: Omit<AgentsProps, "onContinue">;
+	setup?: Omit<AgentsProps, "onContinue" | "overProject">;
 	/** What was dropped on First run; `droppedFolder` says what to do with it. */
 	onDrop(items: DroppedItem[]): void;
 }

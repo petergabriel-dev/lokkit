@@ -191,6 +191,13 @@ body {
 
 /* M10a: StartConversation, the centre's empty view: a title, the composer with its picker, and a help line,
    in one column as wide as the transcript's maximum (88ch). The composer's own band is dropped here. */
+.start-conversation-scroll {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+}
+
 .start-conversation {
 	display: flex;
 	flex-direction: column;
@@ -827,7 +834,8 @@ body {
 }
 
 /* It has the focus only to be announced. */
-.first-run-words h1:focus {
+.first-run-words h1:focus,
+.setup-words h1:focus {
 	outline: none;
 }
 

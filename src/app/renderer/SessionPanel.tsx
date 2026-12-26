@@ -35,12 +35,15 @@ export const START_HELP = "Starts on the project's default. Nothing is created u
 /**
  * The centre's empty view (M10a, SessionPanel.md "StartConversation"): a title, the composer with its picker,
  * and a help line. Nothing starts until Send; the window keeps the draft, so a refusal leaves it in the field
- * with the reason under it. `signIn` is today's sign-in panel, shown when the picked agent is signed out.
+ * with the reason under it. `signIn` is today's sign-in panel, shown when the picked agent is signed out and another
+ * is ready. The column scrolls when it's taller than the window.
  */
-export function StartConversation({ choice, models, connected, missing, checking, busy = false, error, draft, onDraft, onEdited, onChoice, onSend, signIn, fieldRef, plansShown, onTogglePlans, attachments, mentions, skills, objects, actions, snippets, onSaveSnippet }: {
+export function StartConversation({ choice, models, connected, missing, checking, busy = false, error, draft, onDraft, onEdited, onChoice, onSend, signIn, noAgent = false, onSetUp, fieldRef, plansShown, onTogglePlans, attachments, mentions, skills, objects, actions, snippets, onSaveSnippet }: {
 	choice: AgentChoice; models: ProjectStateView["models"]; connected: readonly Cli[]; missing?: readonly Cli[]; checking?: readonly Cli[]; busy?: boolean; error?: string;
 	draft: Draft; onDraft(next: Draft): void; onEdited?(): void; onChoice(choice: AgentChoice): void; onSend(draft: Draft): void;
 	signIn?: ReactNode; fieldRef?: Ref<FieldHandle>;
+	/** Every agent was checked and none is ready: Send stays off, and the note leads to Welcome and agents. */
+	noAgent?: boolean; onSetUp?(): void;
 	/** M10b: the library's show/hide toggle. */
 	plansShown?: boolean; onTogglePlans?(): void;
 	/** M11a: the bare composer's attachments, which App keeps with the draft. */
@@ -56,15 +59,23 @@ export function StartConversation({ choice, models, connected, missing, checking
 	onSaveSnippet?(text: string): void;
 }) {
 	return (
-		<section className="start-conversation" aria-labelledby="start-conversation-title">
-			{onTogglePlans && <div className="start-conversation-bar"><PlansToggle shown={plansShown ?? false} onToggle={onTogglePlans} /></div>}
-			<h2 className="start-conversation-title" id="start-conversation-title">What are we working on?</h2>
-			<Composer agent="a new conversation" placeholder="Describe the work, or say “plan …”" status={busy ? "starting" : "idle"} busy={busy}
-				error={error} draft={draft} onDraft={onDraft} {...(onEdited ? { onEdited } : {})} onSend={(next) => onSend(next)} onStop={() => {}} {...(fieldRef ? { fieldRef } : {})} {...(attachments ? { attachments } : {})} {...(mentions ? { mentions } : {})} {...(skills ? { skills } : {})} {...(objects ? { objects } : {})} {...(actions ? { actions } : {})} {...(snippets ? { snippets } : {})} {...(onSaveSnippet ? { onSaveSnippet } : {})}
-				picker={<AgentPicker {...choice} models={models} connected={connected} {...(missing ? { missing } : {})} {...(checking ? { checking } : {})} disabled={busy} reason="The conversation is starting." onChange={onChoice} />} />
-			<p className="start-conversation-help">{START_HELP}</p>
-			{signIn}
-		</section>
+		<div className="start-conversation-scroll">
+			<section className="start-conversation" aria-labelledby="start-conversation-title">
+				{onTogglePlans && <div className="start-conversation-bar"><PlansToggle shown={plansShown ?? false} onToggle={onTogglePlans} /></div>}
+				<h2 className="start-conversation-title" id="start-conversation-title">What are we working on?</h2>
+				<Composer agent="a new conversation" placeholder="Describe the work, or say “plan …”" status={busy ? "starting" : "idle"} busy={busy} hold={noAgent}
+					error={error} draft={draft} onDraft={onDraft} {...(onEdited ? { onEdited } : {})} onSend={(next) => onSend(next)} onStop={() => {}} {...(fieldRef ? { fieldRef } : {})} {...(attachments ? { attachments } : {})} {...(mentions ? { mentions } : {})} {...(skills ? { skills } : {})} {...(objects ? { objects } : {})} {...(actions ? { actions } : {})} {...(snippets ? { snippets } : {})} {...(onSaveSnippet ? { onSaveSnippet } : {})}
+					picker={<AgentPicker {...choice} models={models} connected={connected} {...(missing ? { missing } : {})} {...(checking ? { checking } : {})} disabled={busy} reason="The conversation is starting." onChange={onChoice} />} />
+				<p className="start-conversation-help">{START_HELP}</p>
+				{signIn ?? (noAgent && onSetUp && (
+					<div className="checkout-wait" role="status">
+						<p className="checkout-wait-title">No agent is ready</p>
+						<p className="checkout-wait-line">Your first message needs one. What you type here is kept.</p>
+						<button type="button" className="button" onClick={onSetUp}>Set up an agent</button>
+					</div>
+				))}
+			</section>
+		</div>
 	);
 }
 

@@ -822,6 +822,21 @@ const PILLS = [
 ];
 const attachments = (extra: Record<string, unknown> = {}) => ({ attached: [], onAttached: noop, onAttach: noop, onFiles: noop, ...extra });
 
+test("onboarding: hold keeps Send and Return off and the field editable, whatever is typed or attached", () => {
+	const props = { agent: "a new conversation", status: "idle" as const, onSend: noop, onStop: noop, onDraft: noop, draft: [{ type: "text" as const, text: "fix it" }] };
+	assert.match(render(Composer, props), /button-primary">Send<\/button>/);
+	for (const extra of [{}, { attachments: attachments({ attached: PILLS }) }]) {
+		const held = render(Composer, { ...props, ...extra, hold: true });
+		assert.match(held, /button-primary" disabled="">Send<\/button>/);
+		assert.match(held, /contentEditable="true"/);
+		assert.ok(held.includes("fix it") && !held.includes('role="alert"'));
+	}
+	// Return and the button share one send, which stops here; there's no second way to onSend.
+	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
+	assert.ok(source.includes("const canSend = complete && !hold;") && source.includes("const send = () => {\n\t\tif (!canSend || pending || flying.current) return;"));
+	assert.equal(source.match(/\bonSend\(/g)?.length, 2, "its type and that one call");
+});
+
 test("M11a T7: Send is on with text or with an attachment, and off while a pasted image saves", () => {
 	assert.equal(composerState("idle", "", undefined, 1).canSend, true);
 	assert.equal(composerState("idle", " \n", undefined, 2).canSend, true);

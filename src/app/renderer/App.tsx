@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { AgentStatus, AuthStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, ModelOption, OfferResult, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
 import type { RecentProjects } from "../main/opening.ts";
 import type { CommandName } from "../main/copy.ts";
-import type { AgentStatuses } from "./Agents.tsx";
+import { Agents, type AgentStatuses } from "./Agents.tsx";
 import type { OfferProps } from "./Offer.tsx";
 import { droppedFolder, OpenProject, PICKING } from "./OpenProject.tsx";
 import { BuildReview, type ReviewData } from "./BuildReview.tsx";
@@ -115,6 +116,8 @@ export function App() {
 	const starting = useRef(false);
 	const sendAfterSignIn = useRef<Cli | null>(null);
 	const startField = useRef<FieldHandle>(null);
+	// Welcome and agents shows over the open project, which stays mounted behind it with its drafts and sessions.
+	const [settingUp, setSettingUp] = useState(false);
 	// M11c: each conversation Composer's field, by session key, for the File menu's Save as Snippet…; and the
 	// SnippetsDialog: open, the text it opens with (Save as Snippet), a request count (a new one while open),
 	// and the Composer it came from, which gets focus back.
@@ -154,8 +157,8 @@ export function App() {
 	});
 	// M10a: the bare composer starts on the project's conversation default, or the first signed-in agent.
 	const choice: AgentChoice = pick ?? state.defaults?.home ?? { cli: connected[0] ?? "claude" };
-	const current = useRef({ project, opening, agents, sessions, activeKey, state, chats, draft, choice, modal });
-	current.current = { project, opening, agents, sessions, activeKey, state, chats, draft, choice, modal };
+	const current = useRef({ project, opening, agents, sessions, activeKey, state, chats, draft, choice, modal, settingUp });
+	current.current = { project, opening, agents, sessions, activeKey, state, chats, draft, choice, modal, settingUp };
 	// When each session started: the time in an unnamed thread's label until it's saved.
 	const started = useRef(new Map<string, string>());
 	// Past threads being resumed, and why a resume failed, by thread id.
@@ -557,8 +560,18 @@ export function App() {
 		}
 	}
 
+	/** The no-agent note's "Set up an agent". */
+	function openSetup() {
+		// Before anything else: a sign-in there must never send the kept draft. Only Send starts an agent (invariant 1).
+		sendAfterSignIn.current = null;
+		setStart({});
+		setSettingUp(true);
+		for (const cli of CLIS) if (!current.current.agents[cli]?.signedIn) void checkSignIn(cli, true);
+	}
+
 	// Check again, after installing the agent or signing in from Terminal. What it said before stays until the answer.
-	async function checkSignIn(cli: Cli) {
+	// `afresh`: Lokkit asks by itself, so an agent that still isn't ready isn't told "still".
+	async function checkSignIn(cli: Cli, afresh = false) {
 		if (loggingIn.current.has(cli)) return;
 		loggingIn.current.add(cli);
 		const wasMissing = current.current.agents[cli]?.missing;
@@ -568,7 +581,7 @@ export function App() {
 			know(cli, status);
 			if (status.signedIn) signedIn(cli);
 			// Installed since: what's left is to sign in.
-			else if (wasMissing && !status.missing) endLogin(cli);
+			else if (afresh || (wasMissing && !status.missing)) endLogin(cli);
 			else patchLogin(cli, { busy: false, checking: false, error: status.missing ? `${CLI_LABELS[cli]} still isn't found on this Mac.` : `Still not signed in to ${CLI_LABELS[cli]}.` });
 		} finally {
 			loggingIn.current.delete(cli);
@@ -1040,6 +1053,9 @@ export function App() {
 	}
 
 	function onCommand(command: MenuCommand) {
+		// A menu command leaves Welcome and agents first: a dialog opened in the hidden app would block the page and show
+		// nothing. "returned" isn't one: it's Lokkit's own word that the user is back, as from signing in in the browser.
+		if (current.current.settingUp && command.type !== "undo" && command.type !== "redo" && command.type !== "returned") flushSync(() => setSettingUp(false));
 		// L28: the Session menu acts on what the user sees: the open worker, never the conversation hidden behind it.
 		const active = current.current.modal ? openWorkerSession()?.key : current.current.activeKey;
 		switch (command.type) {
@@ -1514,8 +1530,16 @@ export function App() {
 		};
 	}
 
+	// Every agent was checked and none is ready. One whose check couldn't run may be, so it doesn't count: Send finds out.
+	const noAgent = CLIS.every((cli) => agents[cli] && !agents[cli].signedIn && !agents[cli].unknown);
+
 	return (
-		<div className="app" data-threads={threadsOpen || undefined} data-plans={(plansOpen && !plansOverlay) || undefined}>
+		<>
+		{settingUp && <Agents {...agentSetup} overProject onContinue={() => {
+			setSettingUp(false);
+			setFocusStart((n) => n + 1);
+		}} />}
+		<div className="app" hidden={settingUp} data-threads={threadsOpen || undefined} data-plans={(plansOpen && !plansOverlay) || undefined}>
 			{threadsOpen && (
 				<ThreadList threads={rows} activeId={activeRow?.id} error={state.error} onSelect={setActiveKey} onNew={newConversation}
 					onClose={(key) => void closeSession(key)} onRename={(id, title) => void renameThread(id, title)} />
@@ -1526,7 +1550,7 @@ export function App() {
 				{/* M10a: with nothing selected, the bare composer: the first message starts a conversation. */}
 				{!activeRow && (
 					<StartConversation choice={choice} models={state.models} connected={connected} missing={missing} checking={checking} busy={start.busy} error={start.error}
-						draft={draft} onDraft={setDraft} onEdited={() => edited(START_KEY)} onChoice={setPick} onSend={(sent) => void startConversation(sent)} fieldRef={startField}
+						draft={draft} onDraft={setDraft} onEdited={() => edited(START_KEY)} onChoice={setPick} onSend={(sent) => void startConversation(sent)} fieldRef={startField} noAgent={noAgent} onSetUp={openSetup}
 						attachments={attachmentsFor(START_KEY)} mentions={mentionsFor()} skills={skillsFor({ cli: choice.cli }, choice.cli)}
 						objects={objects} actions={actionsFor(START_KEY, false)} snippets={snippets} onSaveSnippet={(text) => saveAsSnippet(START_KEY, text)}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
@@ -1565,5 +1589,6 @@ export function App() {
 					docsWaiting={checkoutWait(state.checkout, { docs: true })} onCancelSetup={() => void window.lokkit.cancelDocsWait()} />
 			)}
 		</div>
+		</>
 	);
 }

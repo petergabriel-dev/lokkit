@@ -579,7 +579,7 @@ test("M10a T12: StartConversation: its title, field, picker on the project's def
 	const models = { codex: [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }] };
 	const props = { choice: { cli: "codex" as const, model: "gpt-6", effort: "high" }, models, connected: ["codex" as const], draft: [] as const, onDraft: noop, onChoice: noop, onSend: noop };
 	const idle = render(StartConversation, props);
-	assert.match(idle, /^<section class="start-conversation" aria-labelledby="start-conversation-title"><h2 class="start-conversation-title" id="start-conversation-title">What are we working on\?<\/h2><div class="chat-composer">/);
+	assert.match(idle, /^<div class="start-conversation-scroll"><section class="start-conversation" aria-labelledby="start-conversation-title"><h2 class="start-conversation-title" id="start-conversation-title">What are we working on\?<\/h2><div class="chat-composer">/);
 	assert.ok(idle.includes('aria-label="Message to a new conversation" aria-placeholder="Describe the work, or say “plan …”"'));
 	// The picker: the project's default selected; an agent not signed in is listed, marked; the agent's own default first.
 	assert.match(idle, /<div class="chat-composer-foot"><div class="chat-composer-picker"><label class="picker"><span class="picker-label">Agent<\/span><select class="picker-select"><option value="claude">Claude Code \(not signed in\)<\/option><option value="codex" selected="">Codex<\/option><\/select><\/label>/);
@@ -587,7 +587,7 @@ test("M10a T12: StartConversation: its title, field, picker on the project's def
 	assert.match(idle, /<option value="">Model default<\/option><option value="low">low<\/option><option value="high" selected="">high<\/option>/);
 	// Empty field: Send disabled; the help line under the composer; no open work list.
 	assert.match(idle, /<button type="button" class="button button-small button-primary" disabled="">Send<\/button><\/div><\/div><\/div><p class="start-conversation-help">/);
-	assert.ok(idle.endsWith(`<p class="start-conversation-help">${START_HELP.replace(/'/g, "&#x27;")}</p></section>`));
+	assert.ok(idle.endsWith(`<p class="start-conversation-help">${START_HELP.replace(/'/g, "&#x27;")}</p></section></div>`));
 	assert.doesNotMatch(idle, /Open work|start-home/);
 	// Starting: field, picker and Send disabled, Send reads Starting…; refused: the reason under the composer, the draft kept.
 	const header = [{ type: "text" as const, text: "fix the header" }];
@@ -601,6 +601,7 @@ test("M10a T12: StartConversation: its title, field, picker on the project's def
 	assert.match(refused, /<button type="button" class="button button-small button-primary">Send<\/button>/);
 	for (const selector of [".start-conversation", ".start-conversation-title", ".start-conversation-help", ".chat-composer-foot", ".chat-composer-picker"]) assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i, selector);
 	assert.match(rule(".start-conversation"), /max-width: 88ch;/);
+	assert.match(rule(".start-conversation-scroll"), /flex: 1;\s*min-height: 0;\s*overflow-y: auto;/, "taller than the window, it scrolls, and the title is never cut off");
 	assert.match(rule(".chat-composer-foot"), /align-items: flex-end;[\s\S]*justify-content: space-between;/, "L9: Send stays at the lower right");
 	assert.doesNotMatch(rule(".chat-composer-foot"), /flex-wrap/);
 	assert.match(rule(".chat-composer-picker"), /flex: 1;[\s\S]*flex-wrap: wrap;[\s\S]*min-width: 0;/);
@@ -870,16 +871,55 @@ test("onboarding: one record per agent, from which the signed-in, missing and ch
 	assert.equal(agentOption("codex", [], [], ["codex"]), "Codex", "no mark while it's being checked");
 	assert.equal(app.match(/checking=\{checking\}/g)?.length, 3, "every picker");
 	// Check again asks for a new search, and tells not found from not signed in; an agent installed since starts over.
-	const check = app.slice(app.indexOf("async function checkSignIn(cli: Cli) {"), app.indexOf("async function switchSession("));
+	const check = app.slice(app.indexOf("async function checkSignIn(cli: Cli, afresh = false) {"), app.indexOf("async function switchSession("));
 	assert.ok(check.includes("await window.lokkit.authStatus(cli, true)"));
 	assert.ok(check.indexOf("know(cli, status);") < check.indexOf("if (status.signedIn) signedIn(cli);"));
-	assert.ok(check.includes("else if (wasMissing && !status.missing) endLogin(cli);"));
+	assert.ok(check.includes("else if (afresh || (wasMissing && !status.missing)) endLogin(cli);"));
 	assert.ok(check.includes("error: status.missing ? `${CLI_LABELS[cli]} still isn't found on this Mac.` : `Still not signed in to ${CLI_LABELS[cli]}.`"));
 	assert.ok(!check.includes("terminal:"), "the command for Terminal stays");
 	// Cancel: the login's own answer puts the row back to Not signed in, with no error.
 	assert.ok(app.includes("else if (result.canceled) endLogin(cli);"));
 	assert.ok(app.includes("onCancel: (cli: Cli) => void window.lokkit.cancelSignIn(cli)") && app.includes("onCopy: (command: CommandName) => window.lokkit.copyCommand(command),"));
 	assert.ok(app.includes("busy={opening} setup={agentSetup}"));
+});
+
+test("onboarding: no agent ready: the note shows with Set up an agent and Send is off; the sign-in panel takes its place", async () => {
+	const { render } = await import("./render.ts");
+	const { StartConversation } = await import("./SessionPanel.tsx");
+	const noop = () => {};
+	const props = { choice: { cli: "claude" as const }, models: {}, connected: [], draft: [{ type: "text" as const, text: "fix it" }], onDraft: noop, onChoice: noop, onSend: noop, onSetUp: noop };
+	const none = render(StartConversation, { ...props, noAgent: true });
+	assert.match(none, /<p class="start-conversation-help">[^<]*<\/p><div class="checkout-wait" role="status"><p class="checkout-wait-title">No agent is ready<\/p><p class="checkout-wait-line">Your first message needs one\. What you type here is kept\.<\/p><button type="button" class="button">Set up an agent<\/button><\/div><\/section>/);
+	assert.match(none, /button-primary" disabled="">Send<\/button>/);
+	assert.match(none, /contentEditable="true"/, "the field stays editable");
+	const some = render(StartConversation, props);
+	assert.ok(!some.includes("No agent is ready"));
+	assert.match(some, /button-primary">Send<\/button>/);
+	const panel = render(StartConversation, { ...props, noAgent: true, signIn: "SIGN-IN" });
+	assert.ok(panel.includes("SIGN-IN") && !panel.includes("No agent is ready"));
+	// Only once every agent was checked, and a check that couldn't run counts as neither.
+	assert.ok(app.includes("const noAgent = CLIS.every((cli) => agents[cli] && !agents[cli].signedIn && !agents[cli].unknown);"));
+	assert.ok(app.includes("noAgent={noAgent} onSetUp={openSetup}"));
+});
+
+test("invariant 1, onboarding: Welcome and agents over a project never sends the draft and never unmounts the app", () => {
+	const open = app.slice(app.indexOf("function openSetup() {"), app.indexOf("// Check again, after installing"));
+	const lines = open.split("\n").slice(1).map((l) => l.trim()).filter((l) => l && !l.startsWith("//"));
+	assert.equal(lines[0], "sendAfterSignIn.current = null;", "before anything else");
+	assert.equal(lines[1], "setStart({});", "and the last refusal");
+	assert.equal(lines[2], "setSettingUp(true);");
+	assert.ok(open.includes("if (!current.current.agents[cli]?.signedIn) void checkSignIn(cli, true);"), "those that aren't ready are checked again");
+	// The one way from a sign-in to a start needs sendAfterSignIn, which only a refused Send sets.
+	const signed = app.slice(app.indexOf("function signedIn(cli: Cli) {"), app.indexOf("// Sign in…: main starts"));
+	assert.ok(signed.indexOf("if (sendAfterSignIn.current !== cli) return;") < signed.indexOf("startConversation("));
+	assert.deepEqual(app.match(/sendAfterSignIn\.current = \w+;/g), ["sendAfterSignIn.current = null;", "sendAfterSignIn.current = null;", "sendAfterSignIn.current = cli;", "sendAfterSignIn.current = null;"]);
+	assert.equal(app.match(/startConversation\(/g)?.length, 3, "its definition, that one, and the Composer's Send");
+	// The app stays mounted, hidden; Continue only closes the screen and puts the caret back.
+	assert.ok(app.includes('<div className="app" hidden={settingUp} data-threads='));
+	assert.ok(app.includes("{settingUp && <Agents {...agentSetup} overProject onContinue={() => {\n\t\t\tsetSettingUp(false);\n\t\t\tsetFocusStart((n) => n + 1);\n\t\t}} />}"));
+	// A menu command leaves it first, in the page too, so no dialog opens in the hidden app.
+	const command = app.slice(app.indexOf("function onCommand(command: MenuCommand) {"), app.indexOf("switch (command.type) {"));
+	assert.ok(command.includes('if (current.current.settingUp && command.type !== "undo" && command.type !== "redo" && command.type !== "returned") flushSync(() => setSettingUp(false));'));
 });
 
 test("onboarding: Welcome and agents' rules: tokens only, the card within the window with only its list scrolling, and solid under Reduce transparency", () => {

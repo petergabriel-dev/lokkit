@@ -17,6 +17,8 @@ export interface AgentsProps {
 	/** Copies a shown command, by its name; false when nothing was copied. */
 	onCopy(command: CommandName): Promise<boolean>;
 	onContinue(): void;
+	/** Over an open project, from "Set up an agent": the title takes the focus, so the screen is announced. */
+	overProject?: boolean;
 }
 
 const STEPS = [["Discuss", "Talk the work through."], ["Plan", "Agree the tasks first."], ["Build", "Review it, then merge."]] as const;
@@ -28,15 +30,19 @@ const COPIED_MS = 1600;
  * Welcome and agents (OpenProject.md): what Lokkit does, each agent's state, and the access agents get. Lokkit
  * only shows an install command, never runs it, and an agent's own login does the signing in (invariant 6).
  */
-export function Agents({ agents, logins, onSignIn, onCancel, onCheckAgain, onCopy, onContinue }: AgentsProps) {
+export function Agents({ agents, logins, onSignIn, onCancel, onCheckAgain, onCopy, onContinue, overProject }: AgentsProps) {
 	// The one agent whose install help is open. It shows only while that agent isn't found.
 	const [open, setOpen] = useState<Cli>();
 	const list = useRef<HTMLUListElement>(null);
 	const next = useRef<HTMLButtonElement>(null);
+	const title = useRef<HTMLHeadingElement>(null);
 	// The row that has the focus. When its focused button goes away, the focus moves to the row's next one, or to Continue.
 	const held = useRef<Cli>(undefined);
 	const row = (cli: Cli) => list.current?.querySelector<HTMLElement>(`[data-agent="${cli}"]`);
 
+	useEffect(() => {
+		if (overProject) title.current?.focus();
+	}, [overProject]);
 	useEffect(() => {
 		if (open) row(open)?.scrollIntoView({ block: "nearest" });
 	}, [open]);
@@ -52,7 +58,7 @@ export function Agents({ agents, logins, onSignIn, onCancel, onCheckAgain, onCop
 		<main className="setup">
 			<div className="setup-intro">
 				<div className="setup-words">
-					<h1>Welcome to Lokkit</h1>
+					<h1 ref={title} tabIndex={overProject ? -1 : undefined}>Welcome to Lokkit</h1>
 					<p className="muted">Discuss, plan and build with your own coding agents.</p>
 				</div>
 				<div className="folder folder-row" aria-hidden="true"><FolderCards /></div>
@@ -90,7 +96,7 @@ export function Agents({ agents, logins, onSignIn, onCancel, onCheckAgain, onCop
 	);
 }
 
-interface RowProps extends Omit<AgentsProps, "agents" | "logins" | "onContinue"> {
+interface RowProps extends Omit<AgentsProps, "agents" | "logins" | "onContinue" | "overProject"> {
 	cli: Cli;
 	status: AuthStatus | undefined;
 	login: LoginView | undefined;

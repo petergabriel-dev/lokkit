@@ -39,6 +39,14 @@ test("Welcome and agents: the approved words, one h1 and h2, a named card, and a
 	assert.doesNotMatch(html, /style=|<svg|<img|Show more|Grok/);
 });
 
+test("Welcome and agents over an open project is the same screen, with a title that can take focus", () => {
+	const props = { agents: { claude: READY, codex: OUT }, logins: {}, onSignIn: nothing, onCancel: nothing, onCheckAgain: nothing, onCopy: async () => true, onContinue: nothing };
+	const over = render(Agents, { ...props, overProject: true });
+	assert.equal(over.replace('<h1 tabindex="-1">', "<h1>").replace('<h1 tabIndex="-1">', "<h1>"), render(Agents, props));
+	assert.match(over, /<h1 tab[iI]ndex="-1">Welcome to Lokkit<\/h1>/);
+	assert.match(readFileSync(new URL("./Agents.tsx", import.meta.url), "utf8"), /if \(overProject\) title\.current\?\.focus\(\);/);
+});
+
 test("Welcome and agents: every row state's line, tone, buttons and help", () => {
 	const none = { claude: undefined, codex: undefined };
 	const rows: [string, AuthStatus | undefined, LoginView | undefined, AuthStatus | undefined, [string, string], string[]][] = [

@@ -758,6 +758,8 @@ export interface ComposerProps {
 	onEdited?(): void;
 	/** M10a: a start is pending: Send reads "Starting…". */
 	busy?: boolean;
+	/** The message can't go anywhere yet: Send and Return do nothing, and the field stays editable. */
+	hold?: boolean;
 	/** M11a: the @ list's search. Without it, @ is plain text. */
 	mentions?: ComposerMentions;
 	/** M11b: the active agent's skills. */
@@ -820,7 +822,7 @@ export function editStep(way: "undo" | "redo"): void {
 	if (document.activeElement?.dispatchEvent(step)) document.execCommand(way);
 }
 
-export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, onEdited, busy = false, attachments, mentions, skills, unavailable, objects, actions: given, snippets, commands, ended, onSaveSnippet }: ComposerProps) {
+export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, onEdited, busy = false, hold = false, attachments, mentions, skills, unavailable, objects, actions: given, snippets, commands, ended, onSaveSnippet }: ComposerProps) {
 	const [own, setOwn] = useState<Draft>(EMPTY_DRAFT);
 	const draft = held ?? own;
 	const latest = useRef(draft);
@@ -945,7 +947,8 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	const offLine = offName?.type === "skill" ? `${offName.skill.name} isn't available to ${skills?.agent ?? agent}. Remove it or pick it again to send.` : undefined;
 	// Why an object's pick failed: it left the project. Cleared by the next edit.
 	const [pickError, setPickError] = useState<string>();
-	const { closed, working, canSend, problem } = composerState(status, draft, offLine ?? error ?? pickError ?? attachments?.error, attached.length, saving > 0, off.size);
+	const { closed, working, canSend: complete, problem } = composerState(status, draft, offLine ?? error ?? pickError ?? attachments?.error, attached.length, saving > 0, off.size);
+	const canSend = complete && !hold;
 	// L10: another agent, or other attachments: what was refused before says nothing about the message as it is now.
 	const who = skills?.agent ?? agent;
 	const attachedKey = attached.map((a) => a.path).join("\0");
