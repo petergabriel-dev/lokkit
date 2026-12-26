@@ -633,6 +633,13 @@ export interface OfferView {
 	clean?: string[];
 }
 
+/**
+ * What `git:check` answers: ready for a Build, or the one thing it needs first. Neither when HEAD is detached,
+ * which only approving a Build refuses. `folder` and `top`, with need "top", are the project's and the
+ * repository's folder names, as untrusted text: never a path (ADR-0036).
+ */
+export type GitCheckResult = StoreResult<{ ready: boolean; need?: "tools" | "repository" | "top" | "commit" | "identity"; folder?: string; top?: string }>;
+
 /** M10c: what offer:commit and offer:decline answer. `canceled`: the user canceled the commit's wait. */
 export type OfferResult = { ok: true } | { ok: false; error: string; canceled?: true };
 
@@ -695,6 +702,8 @@ export const WINDOW_METHODS = [
 	"build:deliver-plan-change", "build:approve-revision", "build:dismiss-plan-change",
 	"docs:init", "setup-command:set", "mcp-servers:get", "mcp-servers:set", "defaults:set", "checkout:cancel-wait",
 	"offer:commit", "offer:decline",
+	// Onboarding: whether the project can take a Build, and the first thing it needs.
+	"git:check",
 	// M11a: a pasted image saved to the attachments cache, and the project's files for the @ list.
 	"attachment:save-image", "files:search",
 	// M11b: the skills the agent can be asked to use, for the / list; a Lokkit object as it is now, for the @ list.

@@ -11,9 +11,9 @@
 // - a commit goes only to the branch the caller names, and a merge that would conflict changes nothing.
 import { execFile, type ExecFileException } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { constants, createReadStream } from "node:fs";
 import { access, lstat, readlink } from "node:fs/promises";
-import { isAbsolute, join, sep } from "node:path";
+import { delimiter, isAbsolute, join, sep } from "node:path";
 
 /** A Build's worktree with the git directory Lokkit recorded when it made it, before any agent ran. */
 export interface BuildTree {
@@ -50,7 +50,9 @@ export interface CommitInfo {
 }
 
 export type RepoState =
-	| { ok: false; reason: "not-a-repo" | "not-the-root" }
+	| { ok: false; reason: "not-a-repo" }
+	/** Inside a repository; `root` is its top folder. */
+	| { ok: false; reason: "not-the-root"; root: string }
 	| {
 		ok: true;
 		gitDir: string;
@@ -63,6 +65,14 @@ export type RepoState =
 		/** user.name and user.email are both set, so git can commit. */
 		identity: boolean;
 	};
+
+/** Why a project can't take a Build, the first that applies; no `need` and not `ready`: HEAD is detached. */
+export interface BuildNeeds {
+	ready: boolean;
+	need?: "tools" | "repository" | "top" | "commit" | "identity";
+	/** With `top`: the repository's top folder. */
+	root?: string;
+}
 
 export type MergeCheck = { kind: "ff" } | { kind: "merge" } | { kind: "conflict"; files: string[] };
 export type MergeResult = { kind: "ff" | "merge"; commit: string; regenerated?: true } | { kind: "conflict"; files: string[] };
@@ -89,6 +99,9 @@ export class GitError extends Error {
 }
 
 export const GIT_TIMEOUT_MS = 120_000;
+/** Apple's git without its developer tools only opens an install window, and `xcode-select -p` says whether they're there. */
+const APPLE = { git: "/usr/bin/git", select: "/usr/bin/xcode-select" };
+const SELECT_TIMEOUT_MS = 5000;
 export const GIT_OUTPUT_CAP = 4 * 1024 * 1024;
 /** The most diff text kept for one commit; a longer diff is cut and marked truncated. */
 export const DIFF_CAP = 256 * 1024;
@@ -140,11 +153,13 @@ interface Run {
 export class Git {
 	readonly #parent: Readonly<Record<string, string | undefined>>;
 	readonly #timeoutMs: number;
+	readonly #apple: typeof APPLE;
 
-	/** `env` is the app's environment: PATH finds git, HOME finds the user's own git config. Read on each call: its PATH may change. */
-	constructor(env: Readonly<Record<string, string | undefined>>, options: { timeoutMs?: number } = {}) {
+	/** `env` is the app's environment: PATH finds git, HOME finds the user's own git config. Read on each call: its PATH may change. `apple` is for tests. */
+	constructor(env: Readonly<Record<string, string | undefined>>, options: { timeoutMs?: number; apple?: typeof APPLE } = {}) {
 		this.#parent = env;
 		this.#timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
+		this.#apple = options.apple ?? APPLE;
 	}
 
 	// --- reading ---------------------------------------------------------------------------------
@@ -154,7 +169,7 @@ export class Git {
 		const found = await this.#run(project, ["rev-parse", "--show-toplevel", "--absolute-git-dir"], { ok: [0, 128] });
 		if (found.code !== 0) return { ok: false, reason: "not-a-repo" };
 		const [root, gitDir] = found.stdout.split("\n");
-		if (root !== project || !gitDir) return { ok: false, reason: "not-the-root" };
+		if (root !== project || !gitDir) return { ok: false, reason: "not-the-root", root };
 		const changes = (await this.#statusEntries(project, ["--untracked-files=no"])).map((entry) => entry.path);
 		const name = await this.#run(project, ["config", "--get", "user.name"], { ok: [0, 1] });
 		const email = await this.#run(project, ["config", "--get", "user.email"], { ok: [0, 1] });
@@ -164,6 +179,43 @@ export class Git {
 			head: await this.#revParse(project, "HEAD"),
 			identity: name.stdout.trim() !== "" && email.stdout.trim() !== "",
 		};
+	}
+
+	/** Whether the project can take a Build, and if not, the first thing it needs. Approving a Build checks again. */
+	async buildNeeds(project: string): Promise<BuildNeeds> {
+		if (!await this.#hasTools()) return { ready: false, need: "tools" };
+		let repo: RepoState;
+		try {
+			repo = await this.repoState(project);
+		} catch (error) {
+			// The tools were moved or removed since they were chosen.
+			if (error instanceof GitError && /^xcrun: error/m.test(error.stderr)) return { ready: false, need: "tools" };
+			throw error;
+		}
+		if (!repo.ok) return repo.reason === "not-a-repo" ? { ready: false, need: "repository" } : { ready: false, need: "top", root: repo.root };
+		if (repo.head === null) return { ready: false, need: "commit" };
+		if (!repo.identity) return { ready: false, need: "identity" };
+		return { ready: repo.branch !== null };
+	}
+
+	/** Whether PATH's git can run. Apple's own is never run without its tools: that would open their install window. */
+	async #hasTools(): Promise<boolean> {
+		let found: string | undefined;
+		for (const dir of (this.#parent.PATH ?? "").split(delimiter).filter(isAbsolute)) {
+			const path = join(dir, "git");
+			if (await access(path, constants.X_OK).then(() => true, () => false)) {
+				found = path;
+				break;
+			}
+		}
+		if (found !== this.#apple.git) return found !== undefined;
+		return new Promise((resolve, reject) => {
+			const child = execFile(this.#apple.select, ["-p"], { env: this.#env(), timeout: SELECT_TIMEOUT_MS }, (error) => {
+				if (error?.killed) reject(new GitError(`xcode-select took longer than ${SELECT_TIMEOUT_MS / 1000} seconds`, null, ""));
+				else resolve(!error);
+			});
+			child.stdin?.end();
+		});
 	}
 
 	/** The commit HEAD is at. Throws when there is none. */

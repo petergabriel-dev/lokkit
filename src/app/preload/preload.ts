@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "ele
 import type {
 	ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
-	FileSearchResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, ThreadResult, WhatNowResult,
+	FileSearchResult, GitCheckResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, ThreadResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { CommandName } from "../main/copy.ts";
 import type { RecentProjects } from "../main/opening.ts";
@@ -163,6 +163,8 @@ const api = {
 	saveImage: (bytes: Uint8Array): Promise<SaveImageResult> => ipcRenderer.invoke("attachment:save-image", { bytes }),
 	/** M11a: the files and folders of the project, or of session `id`'s own folder, that match `query`: at most 50. */
 	searchFiles: (query: string, id?: string): Promise<FileSearchResult> => ipcRenderer.invoke("files:search", id === undefined ? { query } : { query, id }),
+	/** Whether this window's project can take a Build, and the first thing it needs: folder names only, never a path. */
+	gitCheck: (): Promise<GitCheckResult> => ipcRenderer.invoke("git:check"),
 	/** M11b: the skills an agent can be asked to use: session `id`'s, or `cli`'s in the window's project. Labels and opaque ids only. */
 	listSkills: (target: { cli: Cli } | { id: string }): Promise<SkillListResult> => ipcRenderer.invoke("skills:list", target),
 	/** M11b: a plan, conversation or Build of the window's project as it is now, for a pill and its preview. */

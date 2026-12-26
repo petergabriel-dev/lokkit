@@ -274,6 +274,32 @@ test("api: sign-in status and login, whose lines carry the owner", async (t) => 
 	assert.equal(events.filter((e) => e.event === "auth:line").length, 1, "canceled before it started, so it never ran");
 });
 
+test("onboarding: git:check answers one need at a time, in order, and names folders without a path", async (t) => {
+	const { dir, home, userData, electron, call } = setup(t);
+	assert.deepEqual(await call("git:check", 1), refused("git:check"), "before init");
+	await electron.request("init", { userData });
+	const top = join(dir, "tides");
+	const web = join(top, "apps", "web <b>");
+	mkdirSync(web, { recursive: true });
+	const git = (...args: string[]) => run("git", args, { cwd: top, env: { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1" } });
+	const check = async (path: string) => {
+		const answer = await call("git:check", 1, undefined, path);
+		assert.ok(!JSON.stringify(answer).includes("/"), "no path");
+		return answer;
+	};
+	assert.deepEqual(await check(top), { ok: true, ready: false, need: "repository" });
+	await git("init", "-q");
+	assert.deepEqual(await check(web), { ok: true, ready: false, need: "top", folder: "web <b>", top: "tides" });
+	assert.deepEqual(await check(top), { ok: true, ready: false, need: "commit" });
+	await git("commit", "-q", "--allow-empty", "-m", "base");
+	assert.deepEqual(await check(top), { ok: true, ready: true });
+	writeFileSync(join(home, ".gitconfig"), "");
+	assert.deepEqual(await check(top), { ok: true, ready: false, need: "identity" });
+	assert.deepEqual(await call("git:check", 1, {}, top), refused("git:check"), "it takes no payload");
+	assert.deepEqual(await call("git:check", 1, undefined, null), { ok: false, error: "Open a project first." });
+	assert.equal((await call("git:check", 1, undefined, join(dir, "gone")) as { ok: boolean }).ok, false);
+});
+
 /** A setup with no agent on its PATH, and a login shell that logs each run and prints what `says` holds. */
 function bare(t: TestContext) {
 	const fx = setup(t, (dir) => ({ PATH: "/usr/bin:/bin", LOKKIT_CLAUDE_BIN: undefined, LOKKIT_CODEX_BIN: undefined, SHELL: join(dir, "shell") }));

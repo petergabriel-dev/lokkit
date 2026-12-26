@@ -93,7 +93,7 @@ test("repoState reports the branch, HEAD, tracked changes and whether git can co
 	assert.equal(anonymous.identity, false);
 
 	mkdirSync(join(fx.project, "sub"));
-	assert.deepEqual(await fx.git.repoState(join(fx.project, "sub")), { ok: false, reason: "not-the-root" });
+	assert.deepEqual(await fx.git.repoState(join(fx.project, "sub")), { ok: false, reason: "not-the-root", root: fx.project });
 	assert.deepEqual(await fx.git.repoState(fx.home), { ok: false, reason: "not-a-repo" });
 
 	// A repository with no commit yet: a branch, and no HEAD to build from.
@@ -127,6 +127,61 @@ test("onboarding: git runs with the environment as it is at each call, still wit
 	env.PATH = process.env.PATH;
 	env.GIT_DIR = join(fx.root, "other", ".git");
 	assert.equal(await git.head(fx.project), await fx.raw(fx.project, "rev-parse", "HEAD"));
+});
+
+test("onboarding: buildNeeds names the first thing a project needs before a Build", async (t) => {
+	const fx = fixture(t);
+	const needs = (dir: string, git = fx.git) => git.buildNeeds(dir);
+	assert.deepEqual(await needs(fx.project), { ready: false, need: "repository" });
+	await fx.raw(fx.project, "init", "-q");
+	// Inside a repository comes before its missing first commit, and the first commit before the name.
+	mkdirSync(join(fx.project, "apps", "web"), { recursive: true });
+	assert.deepEqual(await needs(join(fx.project, "apps", "web")), { ready: false, need: "top", root: fx.project });
+	const empty = join(fx.root, "empty-home");
+	mkdirSync(empty);
+	const anonymous = new Git({ PATH: process.env.PATH, HOME: empty, XDG_CONFIG_HOME: empty });
+	assert.deepEqual(await needs(fx.project, anonymous), { ready: false, need: "commit" });
+	fx.write(fx.project, "a.txt", "one\n");
+	await fx.raw(fx.project, "add", "-A");
+	await fx.raw(fx.project, "commit", "-q", "-m", "base");
+	assert.deepEqual(await needs(fx.project, anonymous), { ready: false, need: "identity" });
+	assert.deepEqual(await needs(fx.project), { ready: true });
+	fx.write(fx.project, "a.txt", "changed\n");
+	assert.deepEqual(await needs(fx.project), { ready: true }, "uncommitted changes don't matter here");
+	await fx.raw(fx.project, "checkout", "-q", "--detach");
+	assert.deepEqual(await needs(fx.project), { ready: false }, "detached: no case, and not ready");
+	await assert.rejects(needs(join(fx.root, "gone")), GitError, "a check that fails names no case");
+});
+
+test("onboarding: no developer tools is told without running Apple's git; no git, and an xcrun error, read the same", async (t) => {
+	const fx = await ready(t);
+	const script = (path: string, body: string) => {
+		fx.write(dirname(path), path.slice(dirname(path).length + 1), `#!/bin/sh\n${body}\n`);
+		chmodSync(path, 0o755);
+		return path;
+	};
+	const bin = join(fx.root, "apple");
+	const apple = { git: fx.trap(join(bin, "git")), select: join(fx.root, "select") };
+	const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: fx.home };
+	const git = new Git(env, { apple });
+	const MISSING = { ready: false, need: "tools" };
+	script(apple.select, `echo "$*" >> '${fx.root}/asked'; exit 2`);
+	assert.deepEqual(await git.buildNeeds(fx.project), MISSING);
+	assert.equal(readFileSync(join(fx.root, "asked"), "utf8"), "-p\n");
+	assert.ok(!existsSync(fx.marker), "Apple's git never ran");
+	// The tools are there: git runs, and here says they were moved.
+	script(apple.select, "echo /Library/Developer/CommandLineTools");
+	script(apple.git, 'echo "xcrun: error: invalid active developer path (/x), missing xcrun at: /x/usr/bin/xcrun" >&2; exit 1');
+	assert.deepEqual(await git.buildNeeds(fx.project), MISSING);
+	script(apple.git, 'echo "error: something else" >&2; exit 1');
+	await assert.rejects(git.buildNeeds(fx.project), /something else/);
+	// Another git first on PATH: xcode-select isn't asked.
+	rmSync(join(fx.root, "asked"));
+	script(apple.select, `echo asked >> '${fx.root}/asked'; exit 2`);
+	assert.deepEqual(await new Git({ ...env, PATH: process.env.PATH }, { apple }).buildNeeds(fx.project), { ready: true });
+	assert.ok(!existsSync(join(fx.root, "asked")));
+	// No git at all.
+	assert.deepEqual(await new Git({ ...env, PATH: join(fx.root, "nowhere") }, { apple }).buildNeeds(fx.project), MISSING);
 });
 
 test("invariant 3: a worktree whose .git file is rewritten to a hostile git directory is ignored", async (t) => {
@@ -436,7 +491,8 @@ test("git.ts is the app's only way to run git: no shell, no synchronous call, no
 	const source = readFileSync(join(here, "git.ts"), "utf8");
 	assert.ok(!/from "electron"/.test(source));
 	assert.ok(!/execSync|execFileSync|spawnSync|shell:\s*true|\bexec\(/.test(source));
-	assert.equal(source.match(/execFile\(/g)?.length, 1, "one wrapper");
+	assert.deepEqual(source.match(/execFile\([^,]+,/g), ["execFile(this.#apple.select,", 'execFile("git",'], "one wrapper for git, and xcode-select");
+	assert.ok(source.includes('{ git: "/usr/bin/git", select: "/usr/bin/xcode-select" }'));
 	// git worktree move rewrites the moved worktree's .git file, which an agent may have made a link.
 	assert.ok(!/"worktree",\s*"move"/.test(source), "no git worktree move");
 	for (const flag of ["core.hooksPath=/dev/null", "core.fsmonitor=false", "worktree.useRelativePaths=false", "--no-ext-diff", "--no-textconv", "--no-verify", "--no-gpg-sign", "--allow-empty", "GIT_TERMINAL_PROMPT"]) assert.ok(source.includes(flag), flag);

@@ -20,7 +20,7 @@ import {
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
 	parseCancelWait, parseOfferCommit, parseOfferDecline, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
-	type FileSearchResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
+	type FileSearchResult, type GitCheckResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type DefaultsResult, type OfferResult, type OfferView, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
@@ -432,6 +432,14 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	// M11a: the @ list. The files of the window's project, or of one of its own sessions' folders (a
 	// Build's worktree, by its recorded git directory). A read only: no path comes from the window.
 	const fileLists = new Map<string, { at: number; files: Promise<string[]> }>();
+	// The first-message screen's git note. The window gets the two folders' names, never a path.
+	window("git:check", ({ git }, { project, payload }) => guard<GitCheckResult>((error) => ({ ok: false, error }), async () => {
+		if (payload !== undefined) return refused("git:check") as GitCheckResult;
+		if (project === undefined) return { ok: false, error: "Open a project first." };
+		const { root, ...needs } = await git.buildNeeds(project);
+		return { ok: true, ...needs, ...(root !== undefined ? { folder: basename(project), top: basename(root) } : {}) };
+	}));
+
 	window("files:search", ({ sessions, store, git }, { owner, project, payload }) => guard<FileSearchResult>((error) => ({ ok: false, error }), async () => {
 		const request = parseFileSearch(payload);
 		if (!request) return refused("files:search") as FileSearchResult;
