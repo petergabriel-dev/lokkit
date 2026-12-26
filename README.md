@@ -11,7 +11,7 @@ This build is local only: nothing is published to an app store or to npm. You ge
 
 - A Mac with Apple silicon.
 - Node 22.18 or newer, for the CLI.
-- Claude Code and Codex, installed. Each uses your own account, and Lokkit never sees your password or token (see Sign in, below).
+- Claude Code or Codex. One is enough, and Lokkit helps you install it and sign in. Each uses your own account, and Lokkit never sees your password or token (see Your agents, below).
 - Lokkit is checked with Claude Code 2.1.346 and Codex 0.175.0. With other versions it still runs, and the session panel warns of the difference.
 
 ## Install the app
@@ -29,12 +29,16 @@ lokkit docs check
 
 ## First start
 
-- **Open a project:** click Open Project… (⌘O), or drop a folder on the window, and choose a git repository's top folder.
+- **Your agents:** the first time, Lokkit shows whether it found Claude Code and Codex, and whether each is signed in.
+  - **How to install** shows the command to run in Terminal. Lokkit never runs it. Afterwards, press Check again; there's no need to restart Lokkit.
+  - **Sign in…** runs the agent's own login command, which normally opens your browser. Cancel ends it. If the login can't start from Lokkit, the row shows the command to run in Terminal and Check again.
+  - **Set up later** skips this. When you write your first message with no agent ready, "Set up an agent" brings it back and keeps what you typed.
+- **Open a project:** click Open Project… (⌘O), or drop a folder on the window, and choose a folder. You can talk and plan in any folder. A Build needs a git repository's top folder with at least one commit, and a git name and email; Lokkit says what is missing.
   - **Next time**, Lokkit reopens the project you last looked at, on its newest conversation. No agent starts until you send a message or resume.
   - **Recents:** a window with no project lists up to 6 projects you've used. Double-click one, or press Return, to open it; click one of its conversations to open it there.
   - **If you moved or renamed a project's folder**, Recents says "Folder not found". Locate Folder… moves its conversations, plans and notes to where the folder is now. Merge or discard its Builds before you move a project: an unmerged Build can't be resumed or merged afterwards, though its branch stays in the repository.
-- **Your PATH:** an app opened from the Dock or Finder doesn't get your shell's PATH. So at start Lokkit asks your login shell for it once, with a 5-second limit. If that fails, Lokkit keeps the PATH it was given. If it then can't find `claude` or `codex`, the error says so and names the PATH it searched. Set `LOKKIT_CLAUDE_BIN` or `LOKKIT_CODEX_BIN` to the CLI's full path to choose one yourself.
-- **Sign in:** if Claude Code or Codex isn't signed in, its session panel says so and shows Sign in…. That runs the CLI's own login command, which normally sends you to your browser; once you finish signing in there, the session starts. If the login can't start from Lokkit, the panel shows the command to run in Terminal and Check again.
+- **Your PATH:** an app opened from the Dock or Finder doesn't get your shell's PATH. So at start Lokkit asks your login shell for it, with a 5-second limit, and asks again when you press Check again for an agent it can't find. If that fails, Lokkit keeps the PATH it had. It also looks in `~/.local/bin`, where Claude Code's installer puts it. If it then can't find `claude` or `codex`, the error says so and names the PATH it searched. Set `LOKKIT_CLAUDE_BIN` or `LOKKIT_CODEX_BIN` to the CLI's full path to choose one yourself.
+- **Signed out later:** if the agent you picked isn't signed in when you send a message, Lokkit says so and shows Sign in…. Once you finish signing in, the message is sent.
 - **Sessions:** each session is a chat. You type in the composer at the bottom, and the agent's replies, tool calls and questions appear above it. Stop ends the current turn.
 - **What agents can change:** in every mode an agent has full access to your Mac as your user, without asking, except Lokkit's own data folder (below). Discuss and Plan agents are told not to change the project, but nothing enforces it. Start Lokkit from the Dock, the Finder or Terminal.app, not from inside another sandboxed tool, or sessions won't start.
 - **Notifications:** while no Lokkit window is in front, a Build that needs you, is ready to review, stops, or waits on a plan change shows a notification and bounces the Dock icon. macOS may ask whether Lokkit can send notifications. The Dock badge shows only if you allow them.
@@ -53,6 +57,8 @@ From Terminal.app, in this repository:
 OPENUI_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 npm ci
 npm run package
 ```
+
+Packaging needs macOS 26 and Xcode 26, selected with `xcode-select`, to make the app's icon.
 
 The two variables stop a dependency, OpenUI's `@openuidev/lang-core`, from reporting the install to its makers ([dev-workflow](docs/engineering/dev-workflow.md)).
 

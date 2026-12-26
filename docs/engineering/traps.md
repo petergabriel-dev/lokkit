@@ -580,6 +580,7 @@
 
 - **History (M7, 2026-12-14):** the Build sandbox went in M7. A browser can still fail to start inside a session, because sandboxes can't nest ("Sandboxed tools can't start inside another Seatbelt sandbox").
 - **What goes wrong:** under Lokkit's Build limits, neither CLI could start a local server (bind refused, `nice(5) failed`) or open `playwright-cli` (`EPERM` on `~/Library/Caches/ms-playwright/daemon`). With the daemon folder moved into temp, Chrome still aborted, since the sandbox refused its profile and crash reporter, and WebKit printed nothing for 120 s.
+- **Since (2026-12-26):** in a Build session under the data-folder rule, Chromium still doesn't start ("Target crashed"), but a server on `127.0.0.1` and `playwright-cli open --browser webkit` both work. WebKit isn't the app's browser: there a click doesn't focus a button and Tab skips buttons, so some checks fail that pass in Chromium. Use it as an early look, and still report `unverified:`.
 - **Why:** the Build sandbox allows no local port binding and no writes outside the worktree and temp. The user chose on 2026-12-12 not to loosen it.
 - **What to do:** a frontend task in a Build tries `playwright-cli` once, then ticks with `unverified: <reason>`; the visual check happens at the user's review ([ADR-0007](decisions/ADR-0007-workflow-content-and-skills.md)). The same blocks apply to node-pty, socket and some git tests run inside a Build or scratch sandbox: report them as sandbox failures and run `npm test` from Terminal.app.
 - **Source:** `docs/checklists/live-sessions.md`, §12.1b B1–B4; §12.2 (43 sandbox-only test failures).
@@ -1019,3 +1020,27 @@
   - Reach a pill's button with the VoiceOver cursor: ⌃⌥⇧↓ into the field, then ⌃⌥←. Tab skips it.
   - Afterwards, turn off the switch in System Settings → Accessibility → VoiceOver, and check with `defaults read com.apple.universalaccess voiceOverOnOffKey`. Reduce transparency is set the same way, under Display.
 - **Source:** §28.3 of the [live-session checklist](../checklists/live-sessions.md) (LV12, GL8), macOS 26.6.2.
+
+### Claude Code's installer doesn't put `claude` on PATH
+
+- **What goes wrong:** the installer puts `claude` at `~/.local/bin/claude` and doesn't change PATH. On a new Mac a login shell has no `~/.local/bin` on its PATH, so Lokkit could read the shell's PATH again and still not find it. Codex's installer uses the same folder, but edits `~/.zprofile`.
+- **What to do:** keep `~/.local/bin` at the end of the PATH Lokkit searches (`searchPath`), and don't take "not on PATH" to mean "not installed".
+- **Source:** Claude Code's install troubleshooting page (read 2026-12-26); `src/app/main/policy.ts` (`searchPath`); `api.test.ts`.
+
+### Apple's `git` can open an install window
+
+- **What goes wrong:** `/usr/bin/git` is on every Mac, but without the developer tools it's only a stand-in, and running it opens Apple's window to install them. A background check would then open a window nobody asked for. Likely, not tested: no Mac without the tools was at hand.
+- **What to do:** when `git` on PATH is Apple's own, ask `xcode-select -p` first, and don't run git if that fails. `Git.buildNeeds` does.
+- **Source:** `src/app/main/git.ts` (`#hasTools`); `git.test.ts`, with the missing tools faked.
+
+### A modal dialog inside a hidden element freezes the page
+
+- **What goes wrong:** `showModal()` works inside an element with `hidden`. The dialog is open but has no size, and everything outside it is inert, so nothing on the page can be clicked or focused. Welcome and agents over a project hides the app, where the menu's dialogs live.
+- **What to do:** show the app before anything opens a dialog in it. `onCommand` in `App.tsx` closes that screen first, with `flushSync`, for every menu command but Undo and Redo.
+- **Source:** checked in WebKit on 2026-12-26; `src/app/renderer/App.tsx` (`onCommand`); `test/ui/composer/setup.js` ("Defaults… leaves it, for its dialog").
+
+### Packager also picks up an icon file with the same name
+
+- **What goes wrong:** for each format it needs, `.icon` and `.icns`, `@electron/packager` takes the first icon it was given and tries that name with the other extension. With `Lokkit.icns` next to `Lokkit.icon`, passing only the `.icns` still builds the `.icon` in, and needs Xcode for it.
+- **What to do:** keep the names different (`Lokkit.icon`, `Lokkit-legacy.icns`) and pass both.
+- **Source:** `node_modules/@electron/packager/dist/platform.js` (`normalizeIconExtension`), 20.3.1; `scripts/package.ts` (`ICONS`); `test/package.test.ts`.
