@@ -64,7 +64,12 @@ export interface TranscriptProps {
 	sent?: number;
 	/** M10c: the project's commit offers, for a proposal row that names one, live or saved. */
 	offers?: OfferProps;
+	/** Draws the stored plan a notice names, live or saved. Without it, or without that plan, the notice is a plain line. */
+	plans?: TranscriptPlans;
 }
+
+/** App's plan card for a plan's id; nothing when the project doesn't have it. `onSized`: its height changed by itself. */
+export type TranscriptPlans = (planId: string, onSized: () => void) => ReactNode;
 
 /** Home's work rows (M9b): where they sit, how App draws one, and what the status region says once. */
 export interface TranscriptWork {
@@ -99,7 +104,7 @@ export interface ProposalProps {
 	onDismiss(cardId: string): void;
 }
 
-export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionErrors = NO_ERRORS, cards, work, offers, thumbs, sent = 0 }: TranscriptProps) {
+export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionErrors = NO_ERRORS, cards, work, offers, thumbs, plans, sent = 0 }: TranscriptProps) {
 	const scroller = useRef<HTMLDivElement>(null);
 	// L11: whether the view follows its last row: a state, not a measurement. Only the user's own scrolling up stops it.
 	const following = useRef(true);
@@ -287,7 +292,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 					// draws no box (display: contents); the marker finds the row by it.
 					<div key={`work:${entry.item.key}`} className="chat-work" data-work={entry.item.key}>{drawn.get(entry.item.key)}</div>
 				) : (
-					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} onAnswer={onAnswer} error={entry.row.kind === "question" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} offers={offers} thumbs={thumbs}
+					<Row key={`${entry.row.kind}:${entry.row.id}`} row={entry.row} onAnswer={onAnswer} error={entry.row.kind === "question" ? questionErrors[entry.row.id] : undefined} status={status} cards={cards} offers={offers} thumbs={thumbs} plans={plans} onSized={pin}
 						{...(waits.has(entry.row.id) ? { waits: true } : {})}
 						{...(entry.row.kind === "proposal" && entry.row.offer && cardRows.get(entry.row.offer) !== entry.row.id ? { repeat: true } : {})} />
 				))}
@@ -304,7 +309,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 	);
 }
 
-function Row({ row, onAnswer, error, status, cards, offers, thumbs, repeat, waits }: { repeat?: true; waits?: true; row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps; thumbs?: Thumbs }) {
+function Row({ row, onAnswer, error, status, cards, offers, thumbs, plans, onSized, repeat, waits }: { plans?: TranscriptPlans; onSized(): void; repeat?: true; waits?: true; row: ChatRow; onAnswer: TranscriptProps["onAnswer"]; error?: string; status: AgentStatus; cards?: ProposalProps; offers?: OfferProps; thumbs?: Thumbs }) {
 	switch (row.kind) {
 		case "user":
 			return row.attachments?.length
@@ -339,7 +344,9 @@ function Row({ row, onAnswer, error, status, cards, offers, thumbs, repeat, wait
 						onAction={(id, action) => cards?.onAction(id, action)} onDismiss={(id) => cards?.onDismiss(id)} />
 				</div>
 			);
-		case "notice":
+		case "notice": {
+			const plan = row.plan !== undefined ? plans?.(row.plan, onSized) : undefined;
+			if (plan) return <div className="chat-row">{plan}</div>;
 			return row.level === "error" ? (
 				<p className="chat-row chat-notice error" role="alert">
 					{row.text}
@@ -347,6 +354,7 @@ function Row({ row, onAnswer, error, status, cards, offers, thumbs, repeat, wait
 			) : (
 				<p className="chat-row chat-notice chat-muted">{row.text}</p>
 			);
+		}
 	}
 }
 

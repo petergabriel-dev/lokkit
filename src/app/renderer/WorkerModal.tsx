@@ -8,7 +8,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 import type { BuildView, ChatEvent, PlanResult } from "../main/policy.ts";
 import type { PlanTask } from "../main/plans.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
-import { Transcript, type Thumbs } from "./Chat.tsx";
+import { Transcript, type Thumbs, type TranscriptPlans } from "./Chat.tsx";
 import { savedChat } from "./chat.ts";
 import { NoteGroups, PlanDetail, type PlanDetailProps } from "./PlansPane.tsx";
 import { latestPlan, type WorkerTab } from "./work.ts";
@@ -159,13 +159,13 @@ export function WaitingList({ items }: { items: readonly WaitingItem[] }) {
  * A closed or ended worker's saved transcript, read-only (the window's thread:log): no composer, the `ended` line
  * in its place. `events` is undefined while it loads, null when Lokkit has no saved record.
  */
-export function SavedLog({ events, ended, thumbs }: { events: readonly ChatEvent[] | null | undefined; ended: string; thumbs?: Thumbs }) {
+export function SavedLog({ events, ended, thumbs, plans }: { events: readonly ChatEvent[] | null | undefined; ended: string; thumbs?: Thumbs; plans?: TranscriptPlans }) {
 	if (events === undefined) return <p className="muted worker-message" aria-live="polite">Loading…</p>;
 	if (events === null) return <p className="muted worker-message">Lokkit has no saved record of this worker.</p>;
 	const chat = savedChat(events);
 	return (
 		<div className="worker-log">
-			<Transcript rows={chat.rows} hidden={chat.hidden} mode="plan" status="ended" onAnswer={() => {}} {...(thumbs ? { thumbs } : {})} />
+			<Transcript rows={chat.rows} hidden={chat.hidden} mode="plan" status="ended" onAnswer={() => {}} {...(plans ? { plans } : {})} {...(thumbs ? { thumbs } : {})} />
 			<p className="muted worker-ended">{ended}</p>
 		</div>
 	);

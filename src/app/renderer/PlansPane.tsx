@@ -58,7 +58,7 @@ const NOTE_HEADINGS: Record<NoteRecord["type"], string> = {
 const CHANGE: Record<SectionDiff["change"], string> = { same: "same", changed: "changed", added: "added", removed: "removed" };
 
 /** A plan's Build: the one that's running or merged; a discarded Build left its plan a draft. */
-const buildOf = (builds: BuildView[], plan: PlanRecord): BuildView | undefined =>
+export const buildOf = (builds: BuildView[], plan: PlanRecord): BuildView | undefined =>
 	plan.status === "active" || plan.status === "completed" ? builds.find((b) => b.plan === plan.id && b.status !== "discarded") : undefined;
 
 /** A plan's status in words, with its Build's (labels.ts `planStatus`). */
@@ -236,7 +236,7 @@ export interface BuildChoice {
 
 const AGENTS: readonly Cli[] = ["claude", "codex"];
 
-interface ApproveBuildProps {
+export interface ApproveBuildProps {
 	plan: PlanRecord;
 	/** The agent the planner asked for, else the planner's own: where the Agent select starts. */
 	agent?: Cli;
@@ -499,7 +499,8 @@ export function PlanDetail({ plan, plans, builds, threadName, onOpen, onClear, o
 	);
 }
 
-function Changes({ diff }: { diff: DiffResult | undefined }) {
+/** How a plan differs from the one it's based on, section by section: here and in the plan's card in the chat. */
+export function Changes({ diff }: { diff: DiffResult | undefined }) {
 	if (!diff) return <p className="muted" aria-live="polite">Loading…</p>;
 	if (!diff.ok) return <p className="error" role="alert">{diff.error}</p>;
 	return (

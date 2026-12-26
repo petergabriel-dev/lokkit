@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragE
 import type { AgentStatus, BuildView, ChatEvent, ChatRow, Cli, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
 import { savedChat } from "./chat.ts";
 import type { ProposalAction } from "../main/proposals.ts";
-import { Composer, Transcript, type ComposerAttachments, type ComposerMentions, type ComposerObjects, type ComposerCommands, type ComposerSkills, type ComposerSnippets, type FieldHandle, type Thumbs, type TranscriptWork } from "./Chat.tsx";
+import { Composer, Transcript, type ComposerAttachments, type ComposerMentions, type ComposerObjects, type ComposerCommands, type ComposerSkills, type ComposerSnippets, type FieldHandle, type Thumbs, type TranscriptPlans, type TranscriptWork } from "./Chat.tsx";
 import type { ComposerAction } from "./attach.ts";
 import type { Draft } from "./draft.ts";
 import type { OfferProps } from "./Offer.tsx";
@@ -367,6 +367,8 @@ interface Props extends PlanChangeActions {
 	proposalErrors?: Readonly<Record<string, string>>;
 	/** M10c: the project's commit offers and App's handlers, for a conversation's offer cards. */
 	offers?: OfferProps;
+	/** Draws the stored plan a "Plan saved" notice names. */
+	plans?: TranscriptPlans;
 	/** A click on a proposal card's action, already checked by proposalAction. Without it, cards are records. */
 	onProposal?(key: string, cardId: string, action: ProposalAction): Promise<void>;
 	onDismissProposal?(key: string, cardId: string): void;
@@ -397,7 +399,7 @@ export function headerName(name: string): string {
 
 export function SessionPanel({
 	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
-	savedModels, connected, missing, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers,
+	savedModels, connected, missing, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers, plans,
 	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, onSaveSnippet, onField, drop, ...planActions
 }: Props) {
 	const composer = useRef<FieldHandle>(null);
@@ -506,7 +508,7 @@ export function SessionPanel({
 							...(connected ? { connected } : {}), ...(plannerDefault ? { plannerDefault } : {}),
 							...(proposalErrors ? { errors: proposalErrors } : {}),
 							onAction: (cardId, action) => onProposal(session.key, cardId, action), onDismiss: (cardId) => onDismissProposal(session.key, cardId),
-						} : undefined} {...(session.mode === "home" && work ? { work } : {})} {...(session.mode === "home" && offers ? { offers } : {})} />
+						} : undefined} {...(session.mode === "home" && work ? { work } : {})} {...(session.mode === "home" && offers ? { offers } : {})} {...(plans ? { plans } : {})} />
 					<Composer agent={label} status={chatStatus} error={sendError} {...(onEdited ? { onEdited: () => onEdited(session.key) } : {})} fieldRef={field}
 						ended={{ line: session.mode === "plan" ? "This planner has ended." : "This conversation has ended.", ...(resume && !build ? { resume } : {}) }}
 						{...(conversation ? {
@@ -571,6 +573,7 @@ interface PastProps {
 	onTogglePlans?(): void;
 	/** M10c: the project's commit offers: an ended conversation's offer is still committed from its card. */
 	offers?: OfferProps;
+	plans?: TranscriptPlans;
 	/** M11a: a sent image's thumbnail and preview. */
 	thumbs?: Thumbs;
 }
@@ -579,7 +582,7 @@ interface PastProps {
  * M10b: the centre for an ended conversation (workers open in the WorkerModal): its header, its saved transcript read-only with its workers' live rows,
  * and a bar at the end: "This conversation has ended." with Resume.
  */
-export function PastThreadPanel({ thread, label: name, busy, error, onResume, log, work, plansShown, onTogglePlans, offers, thumbs }: PastProps) {
+export function PastThreadPanel({ thread, label: name, busy, error, onResume, log, work, plansShown, onTogglePlans, offers, plans, thumbs }: PastProps) {
 	const chat = useMemo(() => (log ? savedChat(log) : undefined), [log]);
 	return (
 		<main className="panel" data-mode="home" aria-label={name}>
@@ -591,7 +594,7 @@ export function PastThreadPanel({ thread, label: name, busy, error, onResume, lo
 				</span>
 			</div>
 			{chat ? (
-				<Transcript rows={chat.rows} hidden={chat.hidden} mode="home" status="ended" onAnswer={() => {}} {...(work ? { work } : {})} {...(offers ? { offers } : {})} {...(thumbs ? { thumbs } : {})} />
+				<Transcript rows={chat.rows} hidden={chat.hidden} mode="home" status="ended" onAnswer={() => {}} {...(work ? { work } : {})} {...(offers ? { offers } : {})} {...(plans ? { plans } : {})} {...(thumbs ? { thumbs } : {})} />
 			) : (
 				<p className="muted past-message">{log === null ? "Lokkit has no saved record of this conversation." : "Loading the conversation…"}</p>
 			)}

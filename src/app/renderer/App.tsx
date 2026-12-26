@@ -10,6 +10,7 @@ import { dropZone, editStep, type ComposerAttachments, type ComposerMentions, ty
 import { draftHasContent, draftMessage, EMPTY_DRAFT, withoutSent, type Draft } from "./draft.ts";
 import { proposalAction, type ProposalAction } from "../main/proposals.ts";
 import { isRunning, PastThreadPanel, SessionPanel, SignIn, StartConversation, type AgentChoice, type LoginView, type SessionStatus, type SessionView } from "./SessionPanel.tsx";
+import { PlanCard } from "./PlanCard.tsx";
 import { focusPlans, PlansPane, PLANS_WIDE, plansVisible, type BuildChoice, type PlansChoice } from "./PlansPane.tsx";
 import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
@@ -1321,6 +1322,21 @@ export function App() {
 			onApprove={(planId, choice) => void approveBuild(planId, choice, false)} />
 	), [connected, state.models, state.buildCap, approving, approveError, questionErrors, answered]);
 
+	// The stored plan a "Plan saved" notice names, in its planner's chat. Its key folds or opens it as it stops or starts being the draft.
+	const renderPlan = useCallback((planId: string, onSized: () => void) => {
+		const plan = state.plans.find((p) => p.id === planId);
+		if (!plan) return undefined;
+		return (
+			<PlanCard key={`${plan.id}:${plan.status === "draft"}`} plan={plan} builds={state.builds} agent={plan.buildRequest?.cli ?? state.threads.find((t) => t.id === plan.thread)?.cli}
+				models={state.models} connected={connected} approving={approving} error={approveError?.plan === plan.id ? approveError.text : undefined} buildCap={state.buildCap} onSized={onSized}
+				onApprove={(id, choice) => void approveBuild(id, choice, false)}
+				onApproveRevision={(buildId, id) => {
+					const build = current.current.state.builds.find((b) => b.id === buildId);
+					if (build) void approveRevision(build, id);
+				}} />
+		);
+	}, [state, connected, approving, approveError]);
+
 	// Only the background until then, so a reopened project never flashes the open screen.
 	if (project === undefined) return null;
 	if (!project) return <OpenProject recents={recents ?? { projects: [] }} busy={opening}
@@ -1397,7 +1413,7 @@ export function App() {
 				onAnswer={(id, questionId, answers) => void answer(id, questionId, answers)}
 				onSwitchMenu={showSwitchMenu} onSetModel={(key, model, effort) => void setModel(key, model, effort)}
 				savedModels={state.models} connected={connected} missing={missing} {...(session.id && !build ? resumeFor(session, session.id) : {})} {...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}
-				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps}
+				proposalErrors={session.id ? proposalErrors[session.id] : undefined} onProposal={onProposal} offers={offerProps} plans={renderPlan}
 				onDismissProposal={(_key, _cardId) => session.id && settleCards(session.id)}
 				build={build} onStopBuild={(key) => void closeSession(key)} onReview={(id) => openWorker({ kind: "build", build: id }, "review")}
 				login={logins[session.cli]} onSignIn={(cli) => void signIn(cli)} onCheckSignIn={(cli) => void checkSignIn(cli)}
@@ -1451,7 +1467,7 @@ export function App() {
 					approving={approving} approveError={approveError?.text} buildCap={state.buildCap}
 					agent={plan?.buildRequest?.cli ?? record?.cli} models={state.models} connected={connected} />
 			) : tab === "notes" ? <PlannerNotes notes={state.notes} thread={thread} />
-				: session ? panelFor(session, true) : <SavedLog events={logs[thread]} ended="This planner has ended." thumbs={window.lokkit.thumb} />;
+				: session ? panelFor(session, true) : <SavedLog events={logs[thread]} ended="This planner has ended." plans={renderPlan} thumbs={window.lokkit.thumb} />;
 			return {
 				actions: (
 					<PlannerActions key={thread} running={running} resumable={resumableThread(thread)} blocked={session?.status === "switching"}
@@ -1521,7 +1537,7 @@ export function App() {
 				{/* M10b: the centre shows conversations only, live or ended; a worker's panel is the WorkerModal's Chat tab. */}
 				{past && (
 					<PastThreadPanel key={past.id} thread={past} label={conversationName(past)} busy={resuming[past.id]?.busy ?? false}
-						log={pastLog} {...(homeWork ? { work: homeWork } : {})} offers={offerProps} thumbs={window.lokkit.thumb}
+						log={pastLog} {...(homeWork ? { work: homeWork } : {})} offers={offerProps} thumbs={window.lokkit.thumb} plans={renderPlan}
 						plansShown={plansOpen} onTogglePlans={() => setPlansOpen((open) => !open)}
 						error={resuming[past.id]?.error} onResume={(id) => void resumeThread(id)} />
 				)}

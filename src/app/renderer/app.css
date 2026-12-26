@@ -2711,7 +2711,8 @@ body {
 .chat-question,
 .work-card,
 .chat-proposal,
-.offer-card {
+.offer-card,
+.plan-card {
 	box-sizing: border-box;
 	max-width: 88ch;
 	padding: var(--space-3) var(--space-4);
@@ -2798,7 +2799,8 @@ body {
    (above), the kind a Badge in Planner's or Build's colours. One line, its height from the card's padding and its
    --size-button buttons: the chip, the title (it shrinks to 12ch, with an ellipsis), the state, then the buttons,
    which wrap to a second line before the title gets any narrower. A question, a preview or Approve Build sits under. */
-.work-card .mode-word {
+.work-card .mode-word,
+.plan-card .mode-word {
 	color: var(--planner);
 	background: var(--planner-tint);
 }
@@ -3037,6 +3039,77 @@ body {
 
 .defaults-away:focus-visible {
 	outline-offset: 2px;
+}
+
+/* A saved plan in its planner's chat (docs/design/components/Chat.md, "PlanCard"). The native summary keeps its
+   disclosure mark; the header beside it wraps when narrow. */
+.plan-card {
+	overflow-wrap: anywhere;
+}
+
+.plan-card summary {
+	border-radius: var(--radius-sm);
+	cursor: pointer;
+}
+
+.plan-card summary:focus-visible,
+.plan-card .chat-prose:focus-visible,
+.plan-card .chat-prose pre:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+.plan-card-head {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1) var(--space-2);
+	box-sizing: border-box;
+	width: calc(100% - var(--space-4));
+	min-height: var(--size-control);
+	vertical-align: middle;
+}
+
+.plan-card-title {
+	min-width: 0;
+	font: var(--type-body-strong);
+}
+
+.plan-card-status {
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink-muted);
+}
+
+.plan-card-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+	padding-top: var(--space-3);
+}
+
+.plan-card-body p,
+.plan-card h3 {
+	margin: 0 0 var(--space-2);
+}
+
+.plan-card .plan-changes > h3 {
+	font: var(--type-body-strong);
+}
+
+/* A table wider than the card scrolls here; code scrolls in its own box. */
+.plan-card .chat-prose {
+	overflow-x: auto;
+}
+
+.plan-card-approve {
+	padding-top: var(--space-2);
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.plan-card > .error,
+.plan-card-approve .plan-actions {
+	margin: var(--space-2) 0 0;
 }
 
 /* M10c: a conversation's commit offer (docs/design/components/Chat.md, "M10c: CommitOfferCard"): the WorkRow

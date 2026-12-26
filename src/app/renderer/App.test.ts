@@ -430,7 +430,7 @@ test("M8c T8: a card's click is checked, then goes to the window's own handlers;
 	const css = [".chat-proposal", ".chat-question-header,\n.chat-proposal-label,\n.offer-chip", ".chat-proposal-reason", ".chat-proposal-actions", ".chat-proposal-note", ".chat-proposal-error"].map(rule).join("\n");
 	assert.doesNotMatch(css, /#[0-9a-f]{3,6}\b|rgb|hsl|transition|animation/i);
 	// M10d: every transcript card is inset glass, still at most 88ch.
-	const card = rule(".chat-question,\n.work-card,\n.chat-proposal,\n.offer-card");
+	const card = rule(".chat-question,\n.work-card,\n.chat-proposal,\n.offer-card,\n.plan-card");
 	assert.match(card, /max-width: 88ch;/);
 	assert.match(card, /background: none;\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);/);
 	assert.match(rule(".chat-proposal-actions"), /flex-wrap: wrap;/);
@@ -1408,4 +1408,130 @@ test("L33: the MCP servers dialog's warning names conversations, planners and Bu
 	const [{ McpServersDialog }, { render }] = await Promise.all([import("./McpServersDialog.tsx"), import("./render.ts")]);
 	const html = render(McpServersDialog, { open: true, servers: [], allowed: [], onSave: () => {}, onClose: () => {} });
 	assert.ok(html.includes("Servers you tick run outside the agent&#x27;s sandbox with your permissions, in conversations, planners and Builds, and can write wherever you can."));
+});
+
+const PLAN_A = { id: "p-aaaaaaaaaaaa", thread: "t1", title: "Add the picker", status: "draft" as const, sha256: "a".repeat(64), bytes: 10, taskCount: 2, createdAt: "2026-12-26T00:00:00.000Z" };
+
+test("PlanCard: a draft opens with its stored text and Approve Build at its end; each variant and state in words", async () => {
+	const { render } = await import("./render.ts");
+	const { PlanCardView } = await import("./PlanCard.tsx");
+	const noop = () => {};
+	const body = { ok: true as const, plan: PLAN_A, text: "# Add the picker\n\nThe **whole** plan.\n", tasks: [], warnings: [] };
+	const base = { plan: PLAN_A, builds: [], agent: "claude" as const, connected: ["claude"] as const, models: {}, open: true, body, diff: undefined, onApprove: noop, onApproveRevision: noop };
+	const group = (html: string) => html.match(/role="group" aria-label="([^"]+)"/)![1];
+
+	const draft = render(PlanCardView, base);
+	assert.equal(group(draft), "Plan: Add the picker, Draft");
+	assert.match(draft, /<details open=""><summary><span class="plan-card-head"><span class="mode-word">Plan<\/span><span class="plan-card-title">Add the picker<\/span><span class="plan-card-status">Draft<\/span><\/span><\/summary>/);
+	assert.ok(draft.indexOf("<strong>whole</strong>") < draft.indexOf("Approve Build</button>"), "the approval is at its end");
+	assert.doesNotMatch(draft, /Changes from|Loading…/);
+
+	// A revision: its changes first, then the full plan, then the approval.
+	const old = { ...PLAN_A, id: "p-bbbbbbbbbbbb", title: "The first try", status: "cleared" as const, replacedBy: PLAN_A.id };
+	const revision = { ...PLAN_A, basedOn: old.id };
+	const diff = { ok: true as const, base: old, plan: revision, sections: [{ heading: "## Section 4 — Tasks", change: "changed" as const, lines: ["- old", "+ new"] }] };
+	const revised = render(PlanCardView, { ...base, plan: revision, diff });
+	const order = ["Changes from The first try", "+ new", "<strong>whole</strong>", "Approve Build</button>"].map((part) => revised.indexOf(part));
+	assert.ok(order.every((at, i) => at > (order[i - 1] ?? -1)), JSON.stringify(order));
+
+	// A Build's revision: Approve revision…, never Approve Build.
+	const build = { id: "b-aaaaaaaaaaaa", plan: old.id, status: "active", done: 1, total: 2, ready: false, ticks: [], planChange: { reason: "x", delivered: true, revision: PLAN_A.id } } as never;
+	const forBuild = { ...base, plan: revision, diff, builds: [build] };
+	const waiting = render(PlanCardView, forBuild);
+	assert.equal(group(waiting), "Plan: Add the picker, Revision for a Build · waiting for your approval");
+	assert.match(waiting, /<button type="button" class="button button-small button-primary">Approve revision…<\/button>/);
+	assert.doesNotMatch(waiting, /Approve Build/);
+	assert.match(render(PlanCardView, { ...forBuild, approving: PLAN_A.id }), /disabled="" aria-busy="true">Approving…/);
+	assert.match(render(PlanCardView, { ...forBuild, error: "It changed." }), /<p class="error" role="alert">It changed\.<\/p>/);
+
+	// Every other version is folded, says why in words, and can't be approved, folded or opened.
+	const active = { id: "b-cccccccccccc", plan: PLAN_A.id, status: "active", done: 1, total: 2, ready: false, live: true, ticks: [] } as never;
+	for (const [plan, builds, words] of [
+		[{ ...PLAN_A, status: "active" as const }, [active], "Building · 1/2"],
+		[{ ...PLAN_A, status: "completed" as const }, [], "Completed"],
+		[old, [], "Replaced by a newer version"],
+		[{ ...PLAN_A, status: "cleared" as const }, [], "Cleared"],
+	] as const) {
+		const folded = render(PlanCardView, { ...base, plan, builds: [...builds], open: false, body: undefined });
+		assert.equal(group(folded), `Plan: ${plan.title}, ${words}`);
+		assert.match(folded, /<details><summary>/, words);
+		assert.doesNotMatch(folded, /plan-card-body|Loading…/, words);
+		assert.doesNotMatch(render(PlanCardView, { ...base, plan, builds: [...builds] }), /<button/, `${words}, opened`);
+	}
+	// The draft was replaced before the click: the refusal shows on the folded card.
+	assert.match(render(PlanCardView, { ...base, plan: old, open: false, error: "Plan p-bbbbbbbbbbbb is cleared; only a draft can be built." }), /<\/details><p class="error" role="alert">Plan p-bbbbbbbbbbbb is cleared/);
+
+	// Loading, a read that failed, starting, and the Build cap with its reason as text.
+	assert.match(render(PlanCardView, { ...base, body: undefined }), /<p class="muted" aria-live="polite">Loading…<\/p>/);
+	assert.match(render(PlanCardView, { ...base, body: { ok: false, error: "It changed on disk." } }), /<p class="error" role="alert">It changed on disk\.<\/p>/);
+	assert.match(render(PlanCardView, { ...base, approving: PLAN_A.id }), /disabled="" aria-busy="true">Starting…/);
+	assert.match(render(PlanCardView, { ...base, buildCap: "Three Builds are open." }), /class="muted plan-cap">Three Builds are open\.</);
+	assert.match(render(PlanCardView, { ...base, error: "No." }), /<p class="error" role="alert">No\.<\/p>/);
+});
+
+test("invariant 10: a plan's text and title in its card stay text: no raw HTML, link or image", async () => {
+	const { render } = await import("./render.ts");
+	const { PlanCardView } = await import("./PlanCard.tsx");
+	const bad = '<img src="x" onerror="alert(1)"> <script>alert(1)</script> <button>Approve Build</button> [md](https://example.com/y) ![i](https://example.com/i.png)';
+	const plan = { ...PLAN_A, title: bad };
+	const html = render(PlanCardView, {
+		plan, builds: [], connected: [], open: true, body: { ok: true, plan, text: `# T\n\n${bad}\n`, tasks: [], warnings: [] }, diff: undefined, onApprove: () => {}, onApproveRevision: () => {},
+	});
+	assert.doesNotMatch(html, /<(a|img|script)\b|\s(href|src|onerror)="/i);
+	assert.equal(html.match(/<button/g)!.length, 1, "Lokkit's own Approve Build only");
+	assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+});
+
+test("invariants 1 and 9: the card approves the exact plan it shows, through the window's own requests, and reads the stored text only while open", async () => {
+	const { PlanCardView } = await import("./PlanCard.tsx");
+	await import("./render.ts");
+	const { ApproveBuild } = await import("./PlansPane.tsx");
+	type Element = { type: unknown; props: Record<string, unknown> };
+	const walk = (node: unknown): Element[] => (Array.isArray(node) ? node.flatMap(walk) : node && typeof node === "object" && "props" in node ? [node as Element, ...walk((node as Element).props.children)] : []);
+	const sent: unknown[] = [];
+	const base = {
+		plan: PLAN_A, connected: ["claude"] as const, open: true, body: undefined, diff: undefined,
+		onApprove: (...args: unknown[]) => void sent.push(["build", ...args]), onApproveRevision: (...args: unknown[]) => void sent.push(["revision", ...args]),
+	};
+	const approve = walk(PlanCardView({ ...base, builds: [] })).find((e) => e.type === ApproveBuild)!;
+	assert.equal((approve.props.plan as typeof PLAN_A).id, PLAN_A.id);
+	(approve.props.onApprove as (id: string, choice: object) => void)(PLAN_A.id, {});
+	const build = { id: "b-aaaaaaaaaaaa", plan: "p-bbbbbbbbbbbb", status: "active", planChange: { reason: "x", delivered: true, revision: PLAN_A.id } } as never;
+	const button = walk(PlanCardView({ ...base, builds: [build] })).find((e) => e.type === "button")!;
+	(button.props.onClick as () => void)();
+	assert.deepEqual(sent, [["build", PLAN_A.id, {}], ["revision", "b-aaaaaaaaaaaa", PLAN_A.id]]);
+
+	const source = read("./PlanCard.tsx");
+	assert.deepEqual([...new Set(source.match(/window\.lokkit\.\w+/g))], ["window.lokkit.getPlan", "window.lokkit.diffPlan"], "it only reads");
+	assert.match(source, /useEffect\(\(\) => \{\s*if \(!open\) return;[\s\S]*?window\.lokkit\.getPlan/, "a folded card asks for no text");
+	assert.ok(source.includes("memo(AgentText)"), "drawn once per version");
+	// App draws it for a planner's live chat, its saved log, and a past conversation, with the same handlers as the Plan tab.
+	assert.equal(app.match(/plans=\{renderPlan\}/g)!.length, 3);
+	assert.ok(app.includes("onApprove={(id, choice) => void approveBuild(id, choice, false)}") && app.includes("if (build) void approveRevision(build, id);"));
+	assert.doesNotMatch(read("./Chat.tsx"), /from "\.\/(PlansPane|PlanCard)\.tsx"/);
+});
+
+test("a \"Plan saved\" notice draws its plan's card live and from a saved log; a plan the project doesn't have, or an ordinary notice, is a plain line", async () => {
+	const { render } = await import("./render.ts");
+	const { createElement } = await import("react");
+	const { Transcript } = await import("./Chat.tsx");
+	const { SavedLog } = await import("./WorkerModal.tsx");
+	const { chatFrom } = await import("./chat.ts");
+	const { PlanCard } = await import("./PlanCard.tsx");
+	const events = [
+		{ type: "notice" as const, id: "plan-1", level: "info" as const, text: `Plan saved: Add the picker (${PLAN_A.id})`, plan: PLAN_A.id },
+		{ type: "notice" as const, id: "plan-2", level: "info" as const, text: "Plan saved: Gone (p-ffffffffffff)", plan: "p-ffffffffffff" },
+		{ type: "notice" as const, id: "n3", level: "info" as const, text: "Plan saved: just words" },
+	];
+	const plans = (id: string) => (id === PLAN_A.id ? createElement(PlanCard, { plan: PLAN_A, builds: [], connected: [], onApprove: () => {}, onApproveRevision: () => {} }) : undefined);
+	const live = render(Transcript, { rows: chatFrom(events).rows, mode: "plan" as const, status: "idle" as const, onAnswer: () => {}, plans });
+	const saved = render(SavedLog, { events, ended: "This planner has ended.", plans });
+	const card = live.match(/<div class="chat-row"><div><div class="plan-card"[\s\S]*?<\/details><\/div><\/div><\/div>/)![0].replace(/id="[^"]*"/g, "");
+	for (const html of [live, saved]) {
+		assert.equal(html.match(/class="plan-card"/g)!.length, 1);
+		assert.ok(html.replace(/id="[^"]*"/g, "").includes(card), "the same card");
+		assert.match(html, /<p class="chat-row chat-notice chat-muted">Plan saved: Gone \(p-ffffffffffff\)<\/p>/);
+		assert.match(html, /<p class="chat-row chat-notice chat-muted">Plan saved: just words<\/p>/);
+	}
+	assert.equal(render(Transcript, { rows: chatFrom(events).rows, mode: "plan" as const, status: "idle" as const, onAnswer: () => {} }).match(/chat-notice/g)!.length, 3, "without plans, plain lines");
 });
