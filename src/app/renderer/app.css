@@ -783,6 +783,74 @@ body {
 	content: "";
 }
 
+/* Arriving from Welcome and agents: each card starts where it stood there. Both screens are centred in the window, so the way from
+   one to the other is the same at every size, and only the two layouts there make it differ (OpenProject.md). */
+.first-run[data-arriving] .folder-card {
+	animation: folder-slide var(--duration-slide) var(--ease-out);
+}
+
+.first-run[data-arriving] .folder-conversation {
+	--from: translate(-303.5px, 106px) scale(0.75, 0.8);
+}
+
+.first-run[data-arriving] .folder-build {
+	--from: translate(-176.5px, 106px) scale(0.75, 0.8);
+}
+
+.first-run[data-arriving] .folder-plan {
+	--from: translate(-240px, 121px) scale(0.75);
+}
+
+@media (min-width: 1000px) {
+	.first-run[data-arriving] .folder-conversation {
+		--from: translate(-358.6px, 106px) scale(0.9, 0.96);
+	}
+
+	.first-run[data-arriving] .folder-build {
+		--from: translate(-185.4px, 106px) scale(0.9, 0.96);
+	}
+
+	.first-run[data-arriving] .folder-plan {
+		--from: translate(-272px, 121px) scale(0.9);
+	}
+}
+
+.first-run[data-arriving] .folder-back,
+.first-run[data-arriving] .folder-tab,
+.first-run[data-arriving] .folder-front {
+	animation: folder-reveal var(--duration-reveal) var(--ease-out) var(--delay-reveal) backwards;
+}
+
+.first-run[data-arriving] .first-run-words,
+.first-run[data-arriving] > .button {
+	animation: first-run-rise var(--duration-modal) var(--ease-out);
+}
+
+/* It has the focus only to be announced. */
+.first-run-words h1:focus {
+	outline: none;
+}
+
+/* No end frame: each part ends where it is by then, lifted if the button is already pointed at. */
+@keyframes folder-slide {
+	from {
+		transform: var(--from);
+	}
+}
+
+@keyframes folder-reveal {
+	from {
+		opacity: 0;
+	}
+}
+
+@keyframes first-run-rise {
+	from {
+		opacity: 0;
+		transform: translateY(var(--space-2));
+	}
+}
+
 /* Welcome and agents (OpenProject.md): what Lokkit does on the left, the agents' card on the right, centred together. The left
    column's parts have fixed heights, so First run's cards know where these start. That geometry is the board's and stays here. */
 .setup {
@@ -3492,6 +3560,13 @@ body {
 	.notes li,
 	.folder .folder-card {
 		transition: none;
+	}
+
+	/* First run is just there. */
+	.first-run[data-arriving] .folder > div,
+	.first-run[data-arriving] .first-run-words,
+	.first-run[data-arriving] > .button {
+		animation: none;
 	}
 
 	/* First run's cards stay where they are. */

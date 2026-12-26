@@ -900,6 +900,23 @@ test("onboarding: Welcome and agents' rules: tokens only, the card within the wi
 	assert.match(reduced, /\.setup-card,[^}]*\{\s*background: var\(--surface-solid\);/);
 });
 
+test("onboarding: the slide into First run's folder moves by transform and opacity only, on tokens, and not at all under Reduce Motion", () => {
+	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
+	for (const name of ["folder-slide", "folder-reveal", "first-run-rise"]) {
+		const frames = css.slice(css.indexOf(`@keyframes ${name} {`), css.indexOf("\n}\n", css.indexOf(`@keyframes ${name} {`)));
+		assert.deepEqual([...new Set([...frames.matchAll(/([a-z-]+):/g)].map((m) => m[1]))].filter((p) => p !== "transform" && p !== "opacity"), [], name);
+		assert.doesNotMatch(frames, /\bto \{/, "it ends where the part is");
+	}
+	assert.equal(rule(".first-run[data-arriving] .folder-card").trim(), "animation: folder-slide var(--duration-slide) var(--ease-out);");
+	assert.ok(css.includes(".first-run[data-arriving] .folder-front {\n\tanimation: folder-reveal var(--duration-reveal) var(--ease-out) var(--delay-reveal) backwards;"));
+	assert.ok(css.includes(".first-run[data-arriving] > .button {\n\tanimation: first-run-rise var(--duration-modal) var(--ease-out);"));
+	const still = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+	assert.ok(css.slice(0, css.indexOf("@media (prefers-reduced-motion: reduce)")).match(/animation:/g)!.length >= 3);
+	assert.match(still, /\.first-run\[data-arriving\] \.folder > div,\s*\.first-run\[data-arriving\] \.first-run-words,\s*\.first-run\[data-arriving\] > \.button \{\s*animation: none;/);
+	// One set of start offsets on each side of 1,000 px, as Welcome and agents has two layouts.
+	assert.equal(css.match(/--from: translate/g)?.length, 6);
+});
+
 test("open screen: a refusal keeps its title, the list is read again, and a clicked conversation opens once", () => {
 	const flow = app.slice(app.indexOf("async function readRecents()"), app.indexOf("/**\n\t * The model and effort from the session's next turn"));
 	assert.ok(flow.includes("if (current.current.opening !== undefined) return;"), "one at a time");
