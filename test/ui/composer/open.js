@@ -51,7 +51,8 @@ async page => {
   const state = () => page.evaluate(() => [document.activeElement.textContent.trim(), document.activeElement.getAttribute("aria-disabled"), document.querySelectorAll('.open-project button:not([aria-disabled="true"])').length]);
   check("while the dialog is open", await state(), ["Opening…", "true", 0]);
   await wait(400);
-  check("canceled: the focus is still there", await state(), ["Open Project… ⌘O", "false", 7]);
+  // Four projects, three conversations, Open and Open Project….
+  check("canceled: the focus is still there", await state(), ["Open Project… ⌘O", "false", 9]);
 
   // A refusal, from a row: its alert, the list read again, the focus and the selection kept; the next attempt clears it.
   await load("saved");

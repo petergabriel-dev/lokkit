@@ -3,6 +3,8 @@
 # Electron, no Lokkit server. Each matrix runs on a fresh page and prints a PASS or FAIL line per check;
 # the exit status is 1 if any check failed or a matrix didn't run. From a plain terminal (traps.md:
 # Chromium can't start inside another sandbox): sh test/ui/composer/run.sh, or ONLY=edit sh … for one matrix.
+# NESTED=1, inside a Lokkit session, turns Chromium's own sandbox off (nested.json). Only for this fixture page, which
+# is Lokkit's own code on 127.0.0.1: never open anything else with it.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
@@ -26,7 +28,8 @@ matrix() {
 	printf '── %s\n%s\n' "$1" "$result"
 	case "$result" in *FAIL*) failed=1 ;; *PASS*) ;; *) failed=1 ;; esac
 }
-playwright-cli -s=m11c open "about:blank" >/dev/null
+if [ -n "${NESTED:-}" ]; then playwright-cli -s=m11c open "about:blank" --config "$here/nested.json" >/dev/null
+else playwright-cli -s=m11c open "about:blank" >/dev/null; fi
 failed=0
 for run in "held|#held" "own|" "lists|" "working|?status=working" "snippets|" "slow|?slow" "dialog|?dialog" "escape|?dialog" "edit|?edit" "sessions|?app" "offers|?app" "following|?app" "commands|?app" "foot|?app" "open|?app&open=saved" "plan|?app"; do
 	name=${run%%|*}
