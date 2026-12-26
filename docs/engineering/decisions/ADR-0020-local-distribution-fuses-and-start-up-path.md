@@ -39,6 +39,14 @@ From the M6 decisions of 2026-12-12 (roadmap, M6 section) and probes 2a–2e ([l
 - **`PLUGIN_DIR` moved to `server.ts`.** It sits in `out/main/` too, so the path is unchanged. The login-PATH read stays in the Electron process and goes to the server in `init`, with `pathNote`.
 - **To verify, added:** the packaged app's server process, in the [live-session checklist](../../checklists/live-sessions.md) §15.
 
+**Amended for first launch (2026-12-26; [ADR-0037](ADR-0037-first-launch-sets-up-agents.md)):**
+
+- **The app has an icon**, the Keystone. `packagerOptions` passes both files in `ICONS` (`scripts/package.ts`): `assets/icon/Lokkit.icon`, with the light, dark and tinted versions, which packager compiles into `Assets.car`; and `assets/icon/Lokkit-legacy.icns`, the light one for older macOS. Their names stay different, because packager also picks up a same-named sibling ([traps](../traps.md)). `npm start` keeps Electron's icon. There's still no dmg or version bump.
+- **Packaging needs macOS 26 and Xcode 26**, selected with `xcode-select`: the `.icon` is compiled with Xcode's `actool`. Without them, taking the `.icon` out of `ICONS` leaves the light `.icns` and needs no Xcode.
+- **The login shell's PATH isn't read only once.** Check again on an agent that isn't found (`auth:status` with `again: true`, packaged app only) makes the server read it again (`readPathAgain` in `src/app/main/api.ts`), so an agent installed while Lokkit is open is found without a restart. The read at start is as before. If the new read fails, the old PATH stays and `pathNote` gives the new reason. Git, Builds, Sessions, skills and the setup command share the one environment object it changes; a running session keeps its own.
+- **The PATH Lokkit searches always ends with `~/.local/bin`** (`searchPath` in `src/app/main/policy.ts`), in `npm start` too, unless it's already on it: Claude Code's installer puts `claude` there and doesn't change PATH.
+- **To verify, added:** the icon in the Dock, and an agent installed while the packaged app is open ([live-session checklist](../../checklists/live-sessions.md) §30, FL1 and FL13). In the Build, `npm run package` finished, `Assets.car` was there, `CFBundleIconName` read `Icon`, `codesign -v --deep` passed and the fuses read as before.
+
 ## To verify
 
 - From Terminal.app: `npm run package`, then the app from a double-click finds `claude` and `codex`, and runs one Lokkit tool call in each CLI; `/skills` lists the `lokkit:` skills (M6 merge gate steps 5 and 6). Built in the Build sandbox once: the zip was made, `codesign -v --deep` passed and the fuses read as set; `npm pack` needed the user's npm cache, so the tarball was made there with a temp cache only.
@@ -74,6 +82,7 @@ Code:
 - `scripts/package.ts`: `SDK_BINARIES` (M7)
 - `src/app/main/server.ts`: `PLUGIN_DIR`, the inspector guard (M8a)
 - `electron.vite.config.ts`: the `server` entry (M8a)
+- `assets/icon/`; `scripts/package.ts`: `ICONS`; `src/app/main/api.ts`: `readPathAgain`; `src/app/main/policy.ts`: `searchPath` (first launch)
 
 ## Consequences
 
