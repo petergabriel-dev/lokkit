@@ -13,6 +13,7 @@ readWhen: touching usage:get, Sessions.usage, readClaudeUsage, readCodexUsage, U
 - **Lokkit asks the user's own `claude` and `codex`.** Claude Code answers through the Agent SDK's usage method, Codex through `account/rateLimits/read` on `codex app-server`.
 - **Each read is a short process of its own:** no conversation, message, model turn, tool or MCP server, in Lokkit's run folder and under the data-folder rule ([ADR-0022](ADR-0022-full-access-except-lokkits-app-data-folder.md)). Its process group ends with the answer, after 10 s, or when Lokkit quits.
 - **Reads happen on demand:** when a signed-in agent's row first shows, then at most once a minute in a visible window, after 5 minutes, a turn's end or a passed reset time. Windows share an answer for 30 seconds.
+  - *Updated 2026-12-27:* reads start when an agent connects, and go on while Conversations is hidden, because `UsageProvider` now owns them for the whole window; showing Conversations again reads nothing. The agent picker shows the same numbers and never reads. Every limit on reading above stays.
 - **Answers stay in memory.** Nothing is saved, and a sign-in drops that agent's answer.
 - **Only the limits leave the drivers:** the percentage left, Lokkit's label with the provider's model name, and the reset time. No account, plan type, spend or credit does, and a failure is Lokkit's own sentence.
 - **Only a window can ask** (`usage:get`). No MCP tool reaches it.
@@ -33,8 +34,8 @@ No invariant's wording changes: [invariants](../invariants.md) 1 (the tool list)
 
 Docs:
 
-- `docs/design/components/UsagePanel.md`, `docs/design/README.md`
-- `docs/engineering/architecture.md` (Sessions 7; The window), `conventions.md` (layout, tests), `traps.md` (the last three)
+- `docs/design/components/UsagePanel.md`, `docs/design/components/AgentPicker.md`, `docs/design/README.md`
+- `docs/engineering/architecture.md` (Sessions 7; The window), `conventions.md` (layout, tests), `traps.md` ("Codex's app-server answers nothing before `initialize`", "Both providers report the share used, not what is left", "Claude Code's usage call is experimental")
 - `docs/checklists/live-sessions.md` (§32; OP2 in §29)
 
 Code:
@@ -42,13 +43,13 @@ Code:
 - `src/app/main/policy.ts`: `UsageLimit`, `UsageResult`, `USAGE_LIMITS`, `claudeUsageOptions`, `codexUsageLaunch`, `usageLimit`, `usageLimits`, `WINDOW_METHODS`
 - `src/app/main/claude.ts`: `readClaudeUsage`, `claudeLimits`; `src/app/main/codex.ts`: `readUsage`, `readCodexUsage`, `codexLimits`
 - `src/app/main/sessions.ts`: `usage`; `api.ts`: `usage:get`; `src/app/preload/preload.ts`: `getUsage`
-- `src/app/renderer/UsagePanel.tsx`; `App.tsx` (the left column, `turns`); `app.css`
+- `src/app/renderer/UsagePanel.tsx`: `UsageProvider` (the reads and the clock), `useUsage`, `usageDue`, `usageReads`; `AgentPicker.tsx` (`pickNotes`, which only shows them); `App.tsx` (the provider, `turns`); `app.css`
 
 Evidence:
 
 - `policy.test.ts`, `claude.test.ts`, `codex.test.ts`, `sessions.test.ts`, `api.test.ts` and `UsagePanel.test.ts`, all with fake agents.
 - Live reads of both agents on 2026-12-26 (Claude Code 2.1.357 through SDK 0.3.346, Codex 0.179.0), without the sandbox wrapper: about 1 to 2 s each, and no process left.
-- `test/ui/composer/usage.js`: 21 of 21 checks passed in WebKit on 2026-12-26. Chromium didn't start in the Build.
+- `test/ui/composer/usage.js`: 21 of 21 checks passed in WebKit on 2026-12-26. Chromium didn't start in the Build. *Updated 2026-12-27:* 28 of 28 in Chromium, the reads while Conversations is hidden included; `picker.js` checks that opening the picker reads nothing.
 - Not yet seen in the app: §32 of the live-session checklist hasn't been run.
 
 ## Consequences
