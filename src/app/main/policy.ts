@@ -519,9 +519,10 @@ export interface AuthStatus {
 
 /**
  * What `auth:login` answers once the login exits: whether the CLI is now signed in, and why not as
- * plain text; or, when the login couldn't start without a terminal, the command to run in Terminal.
+ * plain text, or that it was canceled; or, when the login couldn't start without a terminal, the command
+ * to run in Terminal.
  */
-export type LoginResult = { signedIn: boolean; error?: string } | { terminal: string };
+export type LoginResult = { signedIn: boolean; error?: string; canceled?: true } | { terminal: string };
 
 /** The most login lines a window gets, and the longest. */
 export const LOGIN_LIMITS = { lines: 200, line: 500 } as const;
@@ -688,7 +689,7 @@ export const REFUSED = "Lokkit refused that request.";
  */
 export const WINDOW_METHODS = [
 	"session:start", "session:close", "session:send", "session:stop", "session:answer", "session:history", "session:set-model", "session:switch", "session:plan-handoff", "session:what-now",
-	"auth:status", "auth:login", "state:get",
+	"auth:status", "auth:login", "auth:cancel", "state:get",
 	"plan:get", "plan:diff", "plan:clear", "plan:restore", "thread:rename", "thread:resume", "thread:log",
 	"build:approve", "build:resume", "build:review", "build:request-changes", "build:merge", "build:discard",
 	"build:deliver-plan-change", "build:approve-revision", "build:dismiss-plan-change",
@@ -710,6 +711,7 @@ export function refused(method: WindowMethod): unknown {
 		case "session:send":
 		case "session:answer":
 		case "checkout:cancel-wait":
+		case "auth:cancel":
 			return false;
 		case "session:history":
 		case "thread:log":
@@ -2109,7 +2111,7 @@ export function parseAuthStatus(value: unknown): { cli: Cli; again: boolean } | 
 	return { cli: r.cli as Cli, again: "again" in r };
 }
 
-/** `auth:login`: `{ cli }`. */
+/** `auth:login` and `auth:cancel`: `{ cli }`. */
 export function parseAuthLogin(value: unknown): Cli | null {
 	const r = record(value, ["cli"]);
 	return r && CLIS.includes(r.cli as Cli) ? (r.cli as Cli) : null;

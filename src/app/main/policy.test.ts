@@ -1154,7 +1154,7 @@ test("invariant 6: a login line reaches a window as plain text, without an accou
 	assert.equal(loginLine("x".repeat(LOGIN_LIMITS.line + 50))!.length, LOGIN_LIMITS.line);
 });
 
-test("invariant 6 and the IPC rules: session:send, session:answer and auth:login take exact keys only, so no flag reaches a login", () => {
+test("invariant 6 and the IPC rules: session:send, session:answer, auth:login and auth:cancel take exact keys only, so no flag reaches a login", () => {
 	assert.deepEqual(parseSend({ id: UUID, text: "hi\nthere\t!" }), { id: UUID, text: "hi\nthere\t!" });
 	for (const bad of [{ id: UUID }, { id: UUID, text: "  \n " }, { id: UUID, text: "a\u0007" }, { id: "x", text: "hi" }, { id: UUID, text: "x".repeat(MAX_INPUT_BYTES + 1) }, { id: UUID, text: "hi", cols: 80 }]) {
 		assert.equal(parseSend(bad), null, JSON.stringify(bad).slice(0, 60));
@@ -1184,14 +1184,14 @@ test("invariant 6 and the IPC rules: session:send, session:answer and auth:login
 test("M8a: refused(method) is each window request's refusal from before the server process, for every method main forwards", () => {
 	// M10a: no mode switch (T6), and checkout:cancel-wait (T10). M10b: thread:log (T3). M10c: offer:commit and offer:decline (T6).
 	// M11a: attachment:save-image and files:search (T2). M11b: skills:list (T2) and object:snapshot (T3).
-	// M11c T5: commands:list and commands:run, and the five snippets:* requests.
-	assert.equal(WINDOW_METHODS.length, 48);
-	assert.equal(new Set(WINDOW_METHODS).size, 48);
+	// M11c T5: commands:list and commands:run, and the five snippets:* requests. Onboarding: auth:cancel.
+	assert.equal(WINDOW_METHODS.length, 49);
+	assert.equal(new Set(WINDOW_METHODS).size, 49);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
 	const special: Record<string, unknown> = {
-		"session:close": false, "session:send": false, "session:answer": false, "session:history": null, "thread:log": null, "checkout:cancel-wait": false,
+		"session:close": false, "session:send": false, "session:answer": false, "session:history": null, "thread:log": null, "checkout:cancel-wait": false, "auth:cancel": false,
 		"auth:status": { signedIn: false }, "auth:login": { signedIn: false, error: REFUSED }, "state:get": { ...EMPTY_PROJECT_STATE, error: REFUSED },
 	};
 	for (const method of WINDOW_METHODS) assert.deepEqual(refused(method), method in special ? special[method] : { ok: false, error: REFUSED }, method);
@@ -1412,8 +1412,8 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	assert.deepEqual(Object.keys(ALLOWED).sort(), ["build", "home", "plan"]);
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
 	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads;
-	// M11c T5 commands:list, commands:run and snippets:*; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 48);
+	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel; still no mode switch.
+	assert.equal(WINDOW_METHODS.length, 49);
 	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 

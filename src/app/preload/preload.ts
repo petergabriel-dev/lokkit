@@ -89,6 +89,8 @@ const api = {
 	authStatus: (cli: Cli, again = false): Promise<AuthStatus> => ipcRenderer.invoke("auth:status", again ? { cli, again } : { cli }),
 	/** Starts the CLI's own login; resolves when it exits. Its lines arrive through onAuthLine. */
 	signIn: (cli: Cli): Promise<LoginResult> => ipcRenderer.invoke("auth:login", { cli }),
+	/** Cancels the CLI's running login; signIn then answers. False when none is running. */
+	cancelSignIn: (cli: Cli): Promise<boolean> => ipcRenderer.invoke("auth:cancel", { cli }),
 	onAuthLine: (callback: (cli: Cli, text: string) => void): (() => void) =>
 		subscribe<{ cli: Cli; text: string }>("auth:line", ({ cli, text }) => callback(cli, text)),
 	/** Each chat event of this window's sessions, checked and capped in main (invariant 10). */

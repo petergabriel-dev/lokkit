@@ -168,7 +168,7 @@ const alive = (pid: number) => {
 
 test("api: every window method is refused before init, and init opens the data folder and the socket once", async (t) => {
 	const { userData, electron, call } = setup(t);
-	for (const method of ["session:start", "session:send", "session:history", "auth:status", "auth:login", "state:get"] as const) {
+	for (const method of ["session:start", "session:send", "session:history", "auth:status", "auth:login", "auth:cancel", "state:get"] as const) {
 		assert.deepEqual(await call(method, 1, {}), refused(method), method);
 	}
 	const start = performance.now();
@@ -194,7 +194,7 @@ test("api: bad payloads and bad params are refused with each method's refusal, a
 	const { userData, electron, call, launches } = setup(t);
 	await electron.request("init", { userData });
 	const bad = { bogus: 1 };
-	for (const method of ["session:start", "session:close", "session:send", "session:answer", "session:history", "auth:status", "auth:login"] as const) {
+	for (const method of ["session:start", "session:close", "session:send", "session:answer", "session:history", "auth:status", "auth:login", "auth:cancel"] as const) {
 		assert.deepEqual(await call(method, 1, bad), refused(method), method);
 	}
 	assert.equal(await call("session:stop", 1, bad), undefined);
@@ -265,6 +265,13 @@ test("api: sign-in status and login, whose lines carry the owner", async (t) => 
 	assert.deepEqual(await call("auth:status", 3, { cli: "claude" }), { signedIn: true, version: "9.9.9" });
 	assert.deepEqual(await call("auth:login", 3, { cli: "codex" }), { signedIn: true });
 	assert.deepEqual(events.filter((e) => e.event === "auth:line").map((e) => e.payload), [{ owner: 3, cli: "codex", text: "Done" }]);
+	// Cancel: no login is running; one asked for at the same moment ends for the window that waits on it.
+	assert.equal(await call("auth:cancel", 3, { cli: "codex" }), false);
+	assert.equal(await call("auth:cancel", 3, { cli: "codex", flags: "--x" }), false);
+	const login = call("auth:login", 3, { cli: "codex" });
+	assert.equal(await call("auth:cancel", 4, { cli: "codex" }), true, "another window may cancel it");
+	assert.deepEqual(await login, { signedIn: true }, "the status is read once more, and this CLI is signed in");
+	assert.equal(events.filter((e) => e.event === "auth:line").length, 1, "canceled before it started, so it never ran");
 });
 
 /** A setup with no agent on its PATH, and a login shell that logs each run and prints what `says` holds. */

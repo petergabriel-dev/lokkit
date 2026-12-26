@@ -586,6 +586,11 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		if (!cli) return refused("auth:login");
 		return sessions.login(cli, (text) => peer.emit("auth:line", { owner, cli, text }));
 	}));
+	// Any window may cancel: a login is the CLI's, one at a time, and `auth:login` answers every window waiting on it.
+	window("auth:cancel", ({ sessions }, { payload }) => guard(() => false, () => {
+		const cli = parseAuthLogin(payload);
+		return cli ? sessions.cancelLogin(cli) : false;
+	}));
 
 	// Read once when a window opens a project. L25: its commit offers are then checked against the checkout, behind the answer; a change is pushed.
 	window("state:get", ({ offers }, { project }) => guard((error) => ({ ...EMPTY_PROJECT_STATE, error }), () => {

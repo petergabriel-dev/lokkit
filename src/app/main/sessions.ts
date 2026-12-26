@@ -299,7 +299,8 @@ export class Sessions {
 	// Bumped when a window closes or reloads, so a start begun before that never launches (review F4).
 	readonly #generations = new Map<number, number>();
 	// Logins under way, by CLI.
-	readonly #logins = new Map<Cli, Promise<LoginResult>>();
+	/** Each running login: its answer, what cancels it, and its process once started. */
+	readonly #logins = new Map<Cli, { result: Promise<LoginResult>; cancel: AbortController; ran?: Promise<unknown> }>();
 	#quitting = false;
 	readonly #locks = new Map<string, Checkout>();
 
@@ -1190,10 +1191,16 @@ export class Sessions {
 		await Promise.all([...this.#sessions.values()].filter((s) => s.owner === owner).map((s) => this.close(owner, s.id)));
 	}
 
-	/** Quit: end every session and refuse new ones. */
+	/** Quit: end every session and login, and refuse new ones. */
 	async closeAll(): Promise<void> {
 		this.#quitting = true;
-		await Promise.all([...this.#sessions.values()].map((s) => this.close(s.owner, s.id)));
+		await Promise.all([
+			...[...this.#sessions.values()].map((s) => this.close(s.owner, s.id)),
+			...[...this.#logins.values()].map((login) => {
+				login.cancel.abort();
+				return login.ran;
+			}),
+		]);
 	}
 
 	get size(): number {
@@ -1270,25 +1277,40 @@ export class Sessions {
 
 	/**
 	 * Runs the CLI's own login, sending its cleaned lines to `onLine`, then reads the status again. One
-	 * login per CLI at a time: a second request waits for the first, and its window gets no lines.
+	 * login per CLI at a time: a second request waits for the first, and its window gets no lines. A canceled
+	 * one still counts as signed in when the status says so: the user may have just finished in the browser.
 	 */
 	login(cli: Cli, onLine: (text: string) => void): Promise<LoginResult> {
 		const running = this.#logins.get(cli);
-		if (running) return running;
-		const login = (async (): Promise<LoginResult> => {
+		if (running) return running.result;
+		if (this.#quitting) return Promise.resolve({ signedIn: false, canceled: true });
+		const cancel = new AbortController();
+		const { signal } = cancel;
+		const result = (async (): Promise<LoginResult> => {
 			let bin: string;
 			try {
 				bin = await this.#bin(cli);
 			} catch (error) {
 				return { signedIn: false, error: message(error) };
 			}
-			const ran = await runLogin(bin, cli, this.#options.env, onLine);
-			if (!ran.started) return { terminal: loginCommand(cli) };
+			const run = runLogin(bin, cli, this.#options.env, onLine, signal);
+			this.#logins.get(cli)!.ran = run;
+			const ran = await run;
+			if (this.#quitting) return { signedIn: false, canceled: true };
+			if (!ran.started && !signal.aborted) return { terminal: loginCommand(cli) };
 			if (await authStatus(bin, cli, this.#options.env) === true) return { signedIn: true };
+			if (signal.aborted || !ran.started) return { signedIn: false, canceled: true };
 			return { signedIn: false, error: `Still not signed in to ${CLI_NAMES[cli]}${ran.exitCode ? ` (the login exited with code ${ran.exitCode})` : ""}.` };
 		})().finally(() => this.#logins.delete(cli));
-		this.#logins.set(cli, login);
-		return login;
+		this.#logins.set(cli, { result, cancel });
+		return result;
+	}
+
+	/** Cancels the CLI's running login, for every window that waits on it. False when there is none. */
+	cancelLogin(cli: Cli): boolean {
+		const login = this.#logins.get(cli);
+		login?.cancel.abort();
+		return login !== undefined;
 	}
 
 	/** A message into the running session: the conversation now exists, so the thread is saved. */

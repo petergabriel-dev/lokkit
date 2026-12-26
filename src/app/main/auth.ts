@@ -8,6 +8,8 @@ import { AUTH_COMMANDS, childEnv, LOGIN_LIMITS, loginLine, type Cli } from "./po
 export const STATUS_TIMEOUT_MS = 10_000;
 /** How long a login may wait for the user to finish in the browser. */
 export const LOGIN_TIMEOUT_MS = 10 * 60_000;
+/** How long a login that was told to end has before it's killed. */
+const LOGIN_GRACE_MS = 2000;
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -29,10 +31,12 @@ export function authStatus(bin: string, cli: Cli, env: Env, timeoutMs = STATUS_T
 /**
  * Runs the CLI's own login and calls `onLine` with each line a window may see (loginLine), at most
  * LOGIN_LIMITS.lines. Resolves when it exits, or `started: false` when it couldn't be started.
- * Past the time limit its process group is ended.
+ * On `signal` (Cancel, or Lokkit quitting) or past the time limit its process group gets SIGTERM, then
+ * SIGKILL after 2 s; a signal that came first starts nothing.
  */
-export function runLogin(bin: string, cli: Cli, env: Env, onLine: (text: string) => void, timeoutMs = LOGIN_TIMEOUT_MS): Promise<{ started: false } | { started: true; exitCode: number | null }> {
+export function runLogin(bin: string, cli: Cli, env: Env, onLine: (text: string) => void, signal: AbortSignal, timeoutMs = LOGIN_TIMEOUT_MS): Promise<{ started: false } | { started: true; exitCode: number | null }> {
 	return new Promise((resolve) => {
+		if (signal.aborted) return resolve({ started: false });
 		const child = spawn(bin, [...AUTH_COMMANDS[cli].login], { env: childEnv(env), stdio: ["ignore", "pipe", "pipe"], detached: true });
 		let sent = 0;
 		const reader = () => {
@@ -57,19 +61,41 @@ export function runLogin(bin: string, cli: Cli, env: Env, onLine: (text: string)
 		const err = reader();
 		child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
 		child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
-		const timer = setTimeout(() => {
+		// The login's own group only; never 0 or 1, which are Lokkit's own group and every process the user owns.
+		const kill = (name: NodeJS.Signals) => {
+			if (child.pid === undefined || child.pid <= 1) return;
 			try {
-				process.kill(-child.pid!, "SIGTERM");
+				process.kill(-child.pid, name);
 			} catch {
 				// already gone
 			}
-		}, timeoutMs);
-		child.on("error", () => {
+		};
+		let grace: NodeJS.Timeout | undefined;
+		const end = () => {
+			if (grace) return;
+			kill("SIGTERM");
+			grace = setTimeout(() => {
+				kill("SIGKILL");
+				// A program that left the group can still hold the pipes open; `close` doesn't wait for it.
+				child.stdout.destroy();
+				child.stderr.destroy();
+			}, LOGIN_GRACE_MS);
+		};
+		const timer = setTimeout(end, timeoutMs);
+		signal.addEventListener("abort", end, { once: true });
+		const settled = () => {
 			clearTimeout(timer);
+			clearTimeout(grace);
+			signal.removeEventListener("abort", end);
+		};
+		child.on("error", () => {
+			settled();
 			resolve({ started: false });
 		});
 		child.on("close", (code) => {
-			clearTimeout(timer);
+			settled();
+			// Ended early: anything it left in its group goes with it.
+			if (grace) kill("SIGKILL");
 			out.push("", true);
 			err.push("", true);
 			resolve({ started: true, exitCode: code });

@@ -1015,7 +1015,7 @@ test("a signed-out CLI starts nothing, and the result says so; a signed-in one s
 });
 
 test("onboarding: a status answers the version when it can be read, and unknown when the status command can't run or takes too long", async (t) => {
-	const { dir, sessions } = setup(t, {}, { statusTimeoutMs: 1500 });
+	const { dir, sessions } = setup(t, {}, { statusTimeoutMs: 3000 });
 	const fake = (script: string) => writeFileSync(join(dir, "claude"), script);
 	// A version that can't be read is left out; what the status prints is never read (invariant 6).
 	fake('#!/bin/sh\n[ "$1" = "--version" ] && { echo "no numbers"; exit 0; }\necho "someone@example.com 1.2.3"\nexit 0\n');
@@ -1025,7 +1025,7 @@ test("onboarding: a status answers the version when it can be read, and unknown 
 	assert.deepEqual(await sessions.authStatus("claude"), { signedIn: false, unknown: true, version: "1.2.3" });
 	fake("#!/bin/sh\nexec sleep 20\n");
 	assert.deepEqual(await sessions.authStatus("claude"), { signedIn: false, unknown: true });
-	assert.ok(performance.now() - start < 6000, "both limits run at once");
+	assert.ok(performance.now() - start < 8900, "both limits run at once: one after the other takes 9 s");
 	fake("#!/no/such/interpreter\n");
 	assert.deepEqual(await sessions.authStatus("claude"), { signedIn: false, unknown: true });
 	rmSync(join(dir, "claude"));
@@ -1071,6 +1071,92 @@ test("Sign in: a login that can't start here gives the command to run in Termina
 	assert.deepEqual([a, b], [{ signedIn: true }, { signedIn: true }]);
 	assert.ok(first.length > 0);
 	assert.deepEqual(second, [], "the second request joins the first login");
+});
+
+test("onboarding: Cancel ends a login's own group, reads the status once more and answers every window; Sign in then starts again", async (t) => {
+	const { dir, sessions } = setup(t);
+	writeFileSync(join(dir, "signedout"), "");
+	const log = () => readFileSync(join(dir, "log"), "utf8").split("\n").filter(Boolean);
+	// A login that waits, as for the browser. `trap`: what it does on SIGTERM. It has a child in its group.
+	const fake = (trap: string) => {
+		writeFileSync(join(dir, "log"), "");
+		writeFileSync(join(dir, "codex"), `#!/bin/sh
+D="${dir}"
+if [ "$1" = "--version" ]; then echo 1.2.3; exit 0; fi
+if [ "$*" = "login status" ]; then echo status >> "$D/log"; [ ! -f "$D/signedout" ]; exit $?; fi
+${trap}
+sleep 60 &
+echo "login $$ $! $#" >> "$D/log"
+echo "ready $$"
+while true; do sleep 0.1; done
+`);
+	};
+	const alive = (pid: number) => {
+		try {
+			process.kill(pid, 0);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	const running = () => {
+		let ready!: () => void;
+		const started = new Promise<void>((resolve) => ready = resolve);
+		return { login: sessions.login("codex", (text) => text.startsWith("ready") && ready()), started };
+	};
+	const pids = () => log().filter((line) => line.startsWith("login")).at(-1)!.split(" ").slice(1, 3).map(Number);
+
+	assert.equal(sessions.cancelLogin("codex"), false, "nothing to cancel");
+	fake(`trap 'echo term >> "$D/log"; exit' TERM`);
+	const first = running();
+	const second = sessions.login("codex", () => {});
+	await first.started;
+	assert.equal(sessions.cancelLogin("claude"), false, "the other agent's login only");
+	assert.equal(sessions.cancelLogin("codex"), true);
+	assert.deepEqual(await Promise.all([first.login, second]), [{ signedIn: false, canceled: true }, { signedIn: false, canceled: true }], "both windows, with no error");
+	assert.deepEqual(log().slice(1), ["term", "status"], "SIGTERM was enough, and the status is read once more");
+	assert.deepEqual(pids().map(alive), [false, false], "its group is gone");
+	assert.match(log()[0]!, / 1$/, "no flags");
+
+	// Sign in again starts a new one straight away. This one ignores SIGTERM, so it's killed after 2 s.
+	fake("trap '' TERM");
+	const stubborn = running();
+	await stubborn.started;
+	const start = performance.now();
+	sessions.cancelLogin("codex");
+	sessions.cancelLogin("codex");
+	assert.deepEqual(await stubborn.login, { signedIn: false, canceled: true });
+	const took = performance.now() - start;
+	assert.ok(took > 1900 && took < 6000, `${took} ms`);
+	assert.deepEqual(pids().map(alive), [false, false]);
+
+	// The user finished in the browser just before: signed in counts.
+	fake("");
+	const finished = running();
+	await finished.started;
+	rmSync(join(dir, "signedout"));
+	sessions.cancelLogin("codex");
+	assert.deepEqual(await finished.login, { signedIn: true });
+
+	// Canceled before its process started: it never does.
+	writeFileSync(join(dir, "signedout"), "");
+	fake("");
+	const early = sessions.login("codex", () => {});
+	assert.equal(sessions.cancelLogin("codex"), true);
+	assert.deepEqual(await early, { signedIn: false, canceled: true });
+	assert.deepEqual(log(), ["status"]);
+
+	// Quitting ends a running login and starts none.
+	fake("trap '' TERM");
+	const quit = running();
+	await quit.started;
+	await sessions.closeAll();
+	assert.deepEqual(pids().map(alive), [false, false], "gone before closeAll answers");
+	assert.deepEqual(await quit.login, { signedIn: false, canceled: true });
+	assert.deepEqual(await sessions.login("codex", () => {}), { signedIn: false, canceled: true });
+	assert.equal(log().filter((line) => line.startsWith("login")).length, 1);
+	const source = readFileSync(fileURLToPath(new URL("./auth.ts", import.meta.url)), "utf8");
+	assert.ok(source.includes("if (child.pid === undefined || child.pid <= 1) return;"), "never group 0 or 1");
 });
 
 test("sessions.ts imports no Electron", () => {
