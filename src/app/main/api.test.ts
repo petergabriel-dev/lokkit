@@ -277,6 +277,7 @@ test("api: sign-in status and login, whose lines carry the owner", async (t) => 
 test("onboarding: git:check answers one need at a time, in order, and names folders without a path", async (t) => {
 	const { dir, home, userData, electron, call } = setup(t);
 	assert.deepEqual(await call("git:check", 1), refused("git:check"), "before init");
+	assert.deepEqual(await electron.request("project:top", { project: dir }), { ok: false, error: REFUSED });
 	await electron.request("init", { userData });
 	const top = join(dir, "tides");
 	const web = join(top, "apps", "web <b>");
@@ -296,6 +297,10 @@ test("onboarding: git:check answers one need at a time, in order, and names fold
 	writeFileSync(join(home, ".gitconfig"), "");
 	assert.deepEqual(await check(top), { ok: true, ready: false, need: "identity" });
 	assert.deepEqual(await call("git:check", 1, {}, top), refused("git:check"), "it takes no payload");
+	// The Electron process alone learns the top folder, and only of a project inside one.
+	assert.deepEqual(await electron.request("project:top", { project: web }), { ok: true, path: top });
+	for (const project of [top, dir, join(dir, "gone")]) assert.equal((await electron.request("project:top", { project }) as { ok: boolean }).ok, false, project);
+	for (const bad of [undefined, null, {}, { project: 3 }]) assert.deepEqual(await electron.request("project:top", bad), { ok: false, error: REFUSED });
 	assert.deepEqual(await call("git:check", 1, undefined, null), { ok: false, error: "Open a project first." });
 	assert.equal((await call("git:check", 1, undefined, join(dir, "gone")) as { ok: boolean }).ok, false);
 });

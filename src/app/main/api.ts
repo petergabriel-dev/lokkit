@@ -873,6 +873,18 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return path === undefined ? { ok: false, error: "Lokkit no longer has that project saved." } : { ok: true, path };
 	});
 
+	// The top folder of the repository a project is inside, for the Electron process alone to open.
+	peer.handle("project:top", async (value) => {
+		const { project } = (value ?? {}) as { project?: unknown };
+		if (!ready || typeof project !== "string") return { ok: false, error: REFUSED };
+		try {
+			const repo = await ready.git.repoState(project);
+			return !repo.ok && repo.reason === "not-the-root" ? { ok: true, path: repo.root } : { ok: false, error: "This project isn't inside a repository any more, or it is the top folder now." };
+		} catch (error) {
+			return { ok: false, error: errorText(error) };
+		}
+	});
+
 	peer.onClose(() => void shutdown());
 	return { peer, shutdown };
 }

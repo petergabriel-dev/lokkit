@@ -1,5 +1,5 @@
-// How a window gets its project: picked in the folder dialog, chosen from the open screen's list, or
-// dropped on it. All three end in one `openChecked`, which keeps one window per project. No Electron
+// How a window gets its project: picked in the folder dialog, chosen from the open screen's list, dropped
+// on it, or the top folder of an open project's repository. All of them end in one `openChecked`, which keeps one window per project. No Electron
 // here: main.ts passes the windows, the dialogs and the server's requests in, so this runs under plain Node.
 import { basename } from "node:path";
 import { checkProject, parseDroppedPath, parseProjectKey, REFUSED, relinkConfirmation, type Confirmation, type OpenProjectResult, type ProjectInfo, type ProjectRefusal } from "./policy.ts";
@@ -101,6 +101,13 @@ export class Opening<W extends OpeningWindow> {
 		const path = parseDroppedPath(payload);
 		if (window.project || path === null) return refusal();
 		return path === "" ? { status: "error", error: "Drop a folder from Finder." } : this.#openChecked(window, path);
+	}
+
+	/** `project:open-top`: no payload. The top folder of the repository this window's project is inside; only the server and this know its path. */
+	async openTop(window: W, payload: unknown): Promise<OpenProjectResult> {
+		if (!window.project || payload !== undefined) return refusal();
+		const found = await this.#calls.request("project:top", { project: window.project.path }) as { ok: true; path: string } | { ok: false; error: string };
+		return found.ok ? this.#openChecked(window, found.path) : { status: "error", error: found.error };
 	}
 
 	/**

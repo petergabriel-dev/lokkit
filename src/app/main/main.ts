@@ -406,6 +406,12 @@ function registerIpc(): void {
 		return state ? opening.locate(state, payload) : { status: "error", error: REFUSED };
 	}));
 
+	// From the git note: opens the top folder of this window's project's repository, in its own window.
+	ipcMain.handle("project:open-top", (event, payload: unknown) => guard<OpenProjectResult>((error) => ({ status: "error", error }), () => {
+		const state = senderWindow(event);
+		return state ? opening.openTop(state, payload) : { status: "error", error: REFUSED };
+	}));
+
 	ipcMain.handle("project:get", (event) => guard<ProjectInfo | null>(() => null, () => senderWindow(event)?.project ?? null));
 
 	// M11a (ADR-0033): files and folders to attach, picked in a native dialog. The paths go back to the

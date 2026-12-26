@@ -800,14 +800,14 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	].join("\n")));
 	assert.ok(main.includes("for (const method of WINDOW_METHODS) {"));
 	// M11a: main answers the picker and the thumbnail itself, each only for its own page's sender.
-	// The open screen's four too: their window has no project to forward them with.
-	for (const own of ["attachment:pick", "attachment:thumb", "snippets:reveal", "copy:command", "project:recent", "project:open-recent", "project:open-dropped", "project:locate"]) {
+	// The open screen's four too: their window has no project to forward them with. open-top opens a window.
+	for (const own of ["attachment:pick", "attachment:thumb", "snippets:reveal", "copy:command", "project:recent", "project:open-recent", "project:open-dropped", "project:locate", "project:open-top"]) {
 		const at = main.indexOf(`ipcMain.handle("${own}"`);
 		assert.ok(at > 0 && main.split(`"${own}"`).length === 2, `${own} is handled once`);
 		assert.match(main.slice(at, main.indexOf("\n\t}));", at)), /senderWindow\(event\)/, own);
 		assert.ok(!(WINDOW_METHODS as readonly string[]).includes(own), own);
 	}
-	for (const [own, call] of [["recent", "recent(state, payload)"], ["open-recent", "openRecent(state, payload)"], ["open-dropped", "openDropped(state, payload)"], ["locate", "locate(state, payload)"]] as const) {
+	for (const [own, call] of [["recent", "recent(state, payload)"], ["open-recent", "openRecent(state, payload)"], ["open-dropped", "openDropped(state, payload)"], ["locate", "locate(state, payload)"], ["open-top", "openTop(state, payload)"]] as const) {
 		const at = main.indexOf(`ipcMain.handle("project:${own}"`);
 		const body = main.slice(at, main.indexOf("\n\t}));", at));
 		assert.match(body, /=> guard</, own);
@@ -819,6 +819,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	// Locate and File → Re-link… share one confirmation, shown by main's own confirm(), before the one relink:apply.
 	assert.ok(main.includes("confirm: (state, confirmation) => confirm(state.id, confirmation),") && main.includes("await opening.relink(state, orphan, state.project)"));
 	assert.ok(!main.includes("relink:apply") && !main.includes("relinkConfirmation"));
+	assert.ok(read("preload/preload.ts").includes('openTopFolder: (): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-top")'), "the page names no folder");
 	// Every path is checked in the one place that opens it.
 	const opener = read("main/opening.ts");
 	assert.equal(opener.match(/#calls\.bind\(/g)?.length, 1);

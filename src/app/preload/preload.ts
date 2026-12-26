@@ -40,6 +40,8 @@ const api = {
 	openDropped: (file: File): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-dropped", { path: pathFor(file) }),
 	/** A saved project whose folder is gone: main asks where it is now, confirms, moves its state there and opens it. */
 	locateProject: (key: string): Promise<OpenProjectResult> => ipcRenderer.invoke("project:locate", { key }),
+	/** Opens the top folder of the repository this window's project is inside, in its own window. A refusal says why. */
+	openTopFolder: (): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-top"),
 	/** This window's project, or null. */
 	getProject: (): Promise<ProjectInfo | null> => ipcRenderer.invoke("project:get"),
 	/** M10a: starts a conversation with its first message, on a model and effort if given. M11a: with the paths attached to it. */

@@ -105,6 +105,40 @@ test("opening: a refused folder opens nothing and says its name and reason; a cl
 	for (const fx of [dropped, recent, picked]) assert.deepEqual([fx.did, fx.window.project], [[], null]);
 });
 
+test("onboarding: open-top opens the project's repository from its top folder, asked of the server, through the same check", async () => {
+	const top = (path: string) => ({ "project:top": { ok: true, path } });
+	const web = info("src");
+	// A window with a project keeps it: the top folder gets a new window, or the one that has it comes forward.
+	const fresh = setup({ answers: top(REPO) });
+	fresh.window.project = web;
+	assert.deepEqual(await fresh.opening.openTop(fresh.window, undefined), { status: "elsewhere" });
+	assert.deepEqual(fresh.did, [`create ${REPO.split("/").at(-1)}`]);
+	assert.deepEqual(fresh.asked, [["project:top", { project: web.path }]]);
+	assert.equal(fresh.window.project, web);
+	const open = setup({ answers: top(info("docs").path) });
+	open.window.project = web;
+	open.windows.push({ name: "second", project: info("docs") });
+	assert.deepEqual(await open.opening.openTop(open.window, undefined), { status: "elsewhere" });
+	assert.deepEqual(open.did, ["focus second"]);
+	// A top folder checkProject refuses opens nothing and gives its reason: here "/", which holds the temp folders.
+	const root = setup({ answers: top("/") });
+	root.window.project = web;
+	const refused = await root.opening.openTop(root.window, undefined);
+	assert.equal(refused.status, "error");
+	assert.match((refused as { refused: { reason: string } }).refused.reason, /^It contains a temporary folder/);
+	assert.deepEqual([root.did, root.window.project], [[], web]);
+	// No project, or any payload, is refused before the server is asked; the server's own refusal is passed on.
+	const none = setup({ answers: top(REPO) });
+	assert.deepEqual(await none.opening.openTop(none.window, undefined), { status: "error", error: REFUSED });
+	none.window.project = web;
+	for (const payload of [{}, null, { path: REPO }, "x"]) assert.deepEqual(await none.opening.openTop(none.window, payload), { status: "error", error: REFUSED });
+	assert.deepEqual([none.asked, none.did], [[], []]);
+	const gone = setup({ answers: { "project:top": { ok: false, error: "This project isn't inside a repository any more, or it is the top folder now." } } });
+	gone.window.project = web;
+	assert.deepEqual(await gone.opening.openTop(gone.window, undefined), { status: "error", error: "This project isn't inside a repository any more, or it is the top folder now." });
+	assert.deepEqual(gone.did, []);
+});
+
 test("opening: a drop with no path says where to drop from; a bad payload is refused before the server is asked", async () => {
 	const fx = setup({ answers: { ...saved(info("src").path), "recent:list": { ok: true, projects: [] } } });
 	assert.deepEqual(await fx.opening.openDropped(fx.window, { path: "" }), { status: "error", error: "Drop a folder from Finder." });
