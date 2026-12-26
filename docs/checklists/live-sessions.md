@@ -3321,7 +3321,7 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 - **Rules:** §14's. Record only percentages and pass or fail: no account, organisation, plan, token or key in a Result.
 - **Data:** never your own: a fixture repository, and Lokkit started from Terminal.app with its own `--user-data-dir`, as in [dev-workflow](../engineering/dev-workflow.md). It has to be Terminal.app: the Build could not read under the data-folder rule, because sandboxes can't nest.
 - **Agents are shared:** a second data folder still uses your own sign-ins. For U3, use a new macOS user account with one agent signed in, or sign out only if you're ready to sign in again.
-- **Before it:** `ONLY=usage sh test/ui/composer/run.sh` from Terminal.app prints 21 PASS lines and no FAIL. The Build could run it in WebKit only.
+- **Before it:** `ONLY=usage sh test/ui/composer/run.sh` from Terminal.app prints 28 PASS lines and no FAIL (21 until 2026-12-27). The Build of `p-a830c16bf056` could run it in WebKit only; `NESTED=1` now runs it in Chromium inside a session.
 
 | ID | Step | Expected | Claude Code | Codex |
 |---|---|---|---|---|
@@ -3329,3 +3329,24 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 | U2 | Note the `claude` and `codex` processes with `ps -axo pid,command` before starting Lokkit. Start it, start no conversation, wait for the numbers and 15 s more, and look again. Then start Lokkit and quit while a row says "Checking…", wait 15 s, and look again. | No process that wasn't there before, both times. | Not run. | Not run. |
 | U3 | Start with only the other agent signed in. Then sign this one in from Lokkit. | Only the signed-in agent has a row. This one's row appears after the sign-in and reads at once. | Not run. | Not run. |
 | U4 | With VoiceOver, move to the row, expand it and read on. | The row reads as "Claude Code, 5 hours, 72% left, resets in 2h 14m" with its own name and numbers, and says whether it's expanded. Each limit is read; the bars are skipped. | Not run. | Not run. |
+
+## 33. Lokkit UI: icons, the agent picker, and Plans and notes
+
+- **Purpose:** check on a Mac, with the real app and agents, what the Build of plan `p-2e712184b8fb` could only check on fixtures.
+- **When:** before that Build merges. **Not run yet.**
+- **Written:** 2026-12-27.
+- **Rules:** §14's. Record only pass or fail, percentages and the names of models and limits: no account, organisation, plan, token or key in a Result.
+- **Data:** never your own, as in §32: a fixture repository, and Lokkit started from Terminal.app with its own `--user-data-dir` ([dev-workflow](../engineering/dev-workflow.md)).
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| M1 | From Terminal.app, run `npm test`, then `sh test/ui/composer/run.sh`. | No failure and no FAIL line. The Build's own run had five tests that fail inside a Lokkit session, where `ps` is blocked; they should pass here. | Not run. |
+| M2 | Type `/` in a conversation and in an empty project, at 900×600 and at full size. | The whole list stays inside the window. | Not run. |
+| M3 | Answer a planner's single question with an option, and another with "Reply in your own words". Then have it ask two at once. | Both answers arrive. The two at once each still have Other. | Not run. |
+| M4 | Open and fold commits in a review with Tab and Return. | One commit is open at a time, and the focus stays on its button. | Not run. |
+| M5 | Sign in to every agent, switch between conversations on different models, and watch the closed Usage rows. Expand them and write down each model limit's name. | A model's low limit shows only in a conversation that uses the model. Each name matches a model in that agent's list. | Not run. |
+| M6 | Reach every icon with Tab, with VoiceOver on. | Each shows its name, and VoiceOver says it once. | Not run. |
+| M7 | Open the picker in the composer, on a Build request, and in the planner's window. Press Escape in each. | Only the picker closes, and the focus is back on its button. | Not run. |
+| M8 | In a started conversation, pick another agent and press Escape. | Nothing has changed: the same agent answers the next message. | Not run. |
+| M9 | Open Plans and notes with plans that wait for you. | For each plan under "Needs you", the conversation it names counts it too. | Not run. |
+| M10 | Turn on Reduce transparency, in light and in dark, and look at a dialog, the picker, Plans and notes, and the Usage bars. | Each is solid and readable, and the bars' empty part shows. | Not run. |

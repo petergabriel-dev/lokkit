@@ -582,7 +582,8 @@
 - **What goes wrong:** under Lokkit's Build limits, neither CLI could start a local server (bind refused, `nice(5) failed`) or open `playwright-cli` (`EPERM` on `~/Library/Caches/ms-playwright/daemon`). With the daemon folder moved into temp, Chrome still aborted, since the sandbox refused its profile and crash reporter, and WebKit printed nothing for 120 s.
 - **Since (2026-12-26):** in a Build session under the data-folder rule, Chromium still doesn't start ("Target crashed"), but a server on `127.0.0.1` and `playwright-cli open --browser webkit` both work. WebKit isn't the app's browser: there a click doesn't focus a button and Tab skips buttons, so some checks fail that pass in Chromium. Use it as an early look, and still report `unverified:`.
 - **Why:** the Build sandbox allows no local port binding and no writes outside the worktree and temp. The user chose on 2026-12-12 not to loosen it.
-- **What to do:** a frontend task in a Build tries `playwright-cli` once, then ticks with `unverified: <reason>`; the visual check happens at the user's review ([ADR-0007](decisions/ADR-0007-workflow-content-and-skills.md)). The same blocks apply to node-pty, socket and some git tests run inside a Build or scratch sandbox: report them as sandbox failures and run `npm test` from Terminal.app.
+- **Answer (2026-12-27):** Chromium does start when its own sandbox is off: `NESTED=1 sh test/ui/composer/run.sh` opens it with `nested.json`, and every matrix runs in a Build. Only for Lokkit's own fixture page on `127.0.0.1` ([dev-workflow](dev-workflow.md)). The two lines above describe a browser started any other way.
+- **What to do:** use `NESTED=1` for Lokkit's own window. *Until 2026-12-27, and still for any other page:* a frontend task in a Build tries `playwright-cli` once, then ticks with `unverified: <reason>`; the visual check happens at the user's review ([ADR-0007](decisions/ADR-0007-workflow-content-and-skills.md)). The same blocks apply to node-pty, socket and some git tests run inside a Build or scratch sandbox: report them as sandbox failures and run `npm test` from Terminal.app.
 - **Source:** `docs/checklists/live-sessions.md`, §12.1b B1–B4; §12.2 (43 sandbox-only test failures).
 
 ### Your `pi-extensions` skills have the same 23 names as Lokkit's
@@ -1062,3 +1063,27 @@
 - **What goes wrong:** the Agent SDK names it `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET`. An SDK or CLI update can rename it, remove it or change its answer.
 - **What to do:** keep its one call in `readClaudeUsage`. A missing method or an unknown shape makes the row say "Couldn't read limits", and conversations go on. When you raise the pinned SDK version (0.3.346), check the method in `sdk.d.ts` and run U1 of the [live-session checklist](../checklists/live-sessions.md).
 - **Source:** `node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts`; `src/app/main/claude.ts`; `claude.test.ts`.
+
+### Escape with the pointer on an icon still reaches the field
+
+- **What goes wrong:** a tooltip has to hide on Escape. With the pointer on an icon and the focus in the message field, the key goes to the field, where Escape stops the agent; in the worker window it closes the window. A handler on the button never sees it.
+- **What to do:** keep the one `keydown` listener on the window, in the capture phase (`onTooltipKey`). While a tooltip is open it hides it and stops the key there; the next Escape does what it always does. It lets an Escape that ends an IME composition through.
+- **Source:** `src/app/renderer/Icon.tsx`; `Icon.test.ts`; `test/ui/composer/icons.js` ("Escape hides only the tooltip", "Escape leaves the window open").
+
+### The strong fill can't be seen on a light float pane
+
+- **What goes wrong:** `--glass-fill-strong` marks what is selected on a column. In light mode a float pane is almost white already, so the same fill there is white on white, and the selected row looks like the others.
+- **What to do:** on a float pane use `--float-selected` and `--float-hover`, which darken in light mode and lighten in dark. The chosen row also has a check and a heavier weight, so it never rests on the fill alone.
+- **Source:** `src/app/renderer/tokens.css`; `.agent-option` in `src/app/renderer/app.css`; `tokens.test.ts`.
+
+### A note has no plan id
+
+- **What goes wrong:** a note carries only the `thread` that saved it, so nothing in the note says which plan it belongs to.
+- **What to do:** use `notesByPlan` in `work.ts`: a Build's thread gives that Build's plan; a planner's gives its latest plan, so the notes move with a revision; any other note is listed under "Notes without a plan", with its conversation's name.
+- **Source:** `src/app/renderer/work.ts`; `work.test.ts`.
+
+### A model limit's name may match no model
+
+- **What goes wrong:** a limit for one model carries the provider's own name for it, which may not be the label or id in that agent's model list. The limit then never counts for the model in use, and shows only in the expanded Usage row.
+- **What to do:** leave it so: it's the safe way to fail. `limitApplies` compares the words of the name with the model's label and id. Don't add a list of names; M5 in §33 of the [live-session checklist](../checklists/live-sessions.md) writes down the real ones.
+- **Source:** `src/app/renderer/UsagePanel.tsx` (`limitApplies`); `UsagePanel.test.ts`.

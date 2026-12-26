@@ -29,6 +29,16 @@ The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron 
 - **Checking for leftover processes:** a few seconds after quitting, the AP10 command should print `none`: no Lokkit process and no session process is left. For a process that detached from its session, use RF7 in the checklist.
 - **Checking SIGUSR1:** with Lokkit running, no session needed, run `kill -USR1 "$(pgrep -o -f node_modules/electron/dist/Electron.app)"`. The oldest match is the Electron process, which starts before its helpers. Since M8a, signal the server too (below). The AP6 command should then still print only `(end lsof)`. Before the fix, the signal opened `127.0.0.1:9229` (review F7). The test "invariant 7: main takes SIGUSR1" guards the listener.
 
+### The browser checks (`test/ui/composer/`)
+
+The window's own checks in Chromium, on fixtures: no agent, no Electron, no Lokkit server. They aren't part of `npm test`.
+
+- **All of them:** `sh test/ui/composer/run.sh` from Terminal.app. It prints one PASS or FAIL line per check and exits 1 on any FAIL. **One matrix:** `ONLY=library sh test/ui/composer/run.sh`.
+- **Inside a Lokkit session, a Build included:** `NESTED=1 sh test/ui/composer/run.sh`. It starts Chromium with `nested.json`, which turns Chromium's own sandbox off, because it can't nest in Lokkit's rule ([traps](traps.md)). Only for this fixture page, which is Lokkit's own code on `127.0.0.1`: never open another page that way.
+- **One run at a time:** runs share `out/ui-composer`, a port and a browser session.
+- **What it needs:** `playwright-cli` and Chrome, both already installed. A Build never installs them.
+- **What it can't show:** VoiceOver, native menus and dialogs, notifications and real agents. Those are in the [live-session checklist](../checklists/live-sessions.md).
+
 ### The server process (M8a)
 
 The Electron process starts the server, `out/main/server.js`, on its own binary as Node, before the first window ([ADR-0023](decisions/ADR-0023-a-server-process-owns-lokkits-state-and-agents.md)).
