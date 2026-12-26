@@ -172,3 +172,20 @@ test("M10d T3: compositing itself: half-white over black, and an opaque colour h
 	assert.deepEqual(over([10, 20, 30, 1], [200, 200, 200, 1]), [10, 20, 30, 1]);
 	assert.deepEqual(rgba({ "--a": "var(--b)", "--b": "rgb(1 2 3 / 0.5)" }, "--a"), [1, 2, 3, 0.5]);
 });
+
+test("a selected and a hovered row on a float pane: every colour on them meets WCAG 2.2 AA, light and dark, Reduce transparency included", (t) => {
+	for (const fill of ["--float-selected", "--float-hover"]) {
+		for (const [fg, min] of [["--ink", 4.5], ["--ink-muted", 4.5], ["--attention", 4.5], ["--danger", 4.5], ["--focus", 3], ["--control-stroke", 3]] as const) {
+			const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
+				const g = (name: string) => rgba(tokens, name);
+				const pane = over(g("--glass-fill-modal"), g("--ambient-base"));
+				const under = { "a float pane": pane, "its sheen": over(g("--glass-sheen"), pane), "--surface-solid-raised": g("--surface-solid-raised") };
+				const [ratio, ground] = Object.entries(under).map(([name, on]) => [contrast(g(fg), over(g(fill), on)), name] as const).sort((a, b) => a[0] - b[0])[0]!;
+				assert.ok(ratio >= min, `${theme}: ${fg} on ${fill} over ${ground} is ${ratio.toFixed(2)}, needs ${min}`);
+				return `${ratio.toFixed(2)} (${ground})`;
+			});
+			// The README's table for these two fills is copied from these lines.
+			t.diagnostic(`| \`${fg}\` on \`${fill}\`${min === 3 ? " (3:1)" : ""} | ${cells.join(" | ")} |`);
+		}
+	}
+});

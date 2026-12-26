@@ -49,6 +49,8 @@
 	--black-a75: rgb(0 0 0 / 0.75);
 	--steel-990-a92: rgb(4 6 10 / 0.92);
 	--steel-900-a28: rgb(31 45 61 / 0.28);
+	--steel-950-a05: rgb(14 22 33 / 0.05);
+	--steel-950-a07: rgb(14 22 33 / 0.07);
 	--steel-950-a10: rgb(14 22 33 / 0.10);
 	--steel-950-a30: rgb(14 22 33 / 0.30);
 	--steel-950-a35: rgb(14 22 33 / 0.35);
@@ -88,7 +90,7 @@
 	/* M11a: an attachment's thumbnail, its preview's long side, and the tallest the @ list grows. */
 	--size-thumb: 28px;
 	--size-preview: 320px;
-	--size-menu-max: 240px;
+	--size-menu-max: 392px;
 	/* The open screen (docs/design/components/OpenProject.md): Recents' card, its list, First run's alert and its button. */
 	--size-open: 800px;
 	--size-recents: 280px;
@@ -97,6 +99,17 @@
 	/* Welcome and agents' card (OpenProject.md), and the same card in a window under 1,000 px wide. */
 	--size-setup: 472px;
 	--size-setup-small: 440px;
+	/* The centred column (SessionPanel.md): its messages, and its message box. */
+	--size-transcript: 720px;
+	--size-composer: 768px;
+	/* The agent picker (AgentPicker.md): its pane, the pane's agents column, and one option. */
+	--size-picker: 420px;
+	--size-picker-agents: 184px;
+	--size-option: 32px;
+	/* An icon (Icon.md): in a button, in a line or pill, and in a small button. */
+	--size-icon: 16px;
+	--size-icon-line: 14px;
+	--size-icon-small: 12px;
 	--blur-glass: 0px;
 	--font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
 	--type-display: 600 28px/34px var(--font-sans);
@@ -127,6 +140,9 @@
 	--glass-fill-strong: var(--white-a50);
 	--glass-fill-modal: var(--white-a84);
 	--glass-sheen: var(--white-a45);
+	/* A selected or hovered row on a float pane, where the strong fill would be white on white. */
+	--float-selected: var(--steel-950-a07);
+	--float-hover: var(--steel-950-a05);
 	--glass-edge: var(--white-a95);
 	--glass-stroke: var(--steel-950-a10);
 	--scrim: var(--steel-950-a30);
@@ -160,6 +176,8 @@
 		--glass-fill-strong: var(--white-a10);
 		--glass-fill-modal: var(--white-a08);
 		--glass-sheen: var(--white-a04);
+		--float-selected: var(--white-a10);
+		--float-hover: var(--white-a06);
 		--glass-edge: var(--white-a22);
 		--glass-stroke: var(--white-a10);
 		--scrim: var(--steel-990-a92);
