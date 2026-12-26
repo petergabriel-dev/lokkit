@@ -3263,3 +3263,23 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 | OP13 | Both screens at 900×600 and 1440×900: light, dark, Reduce Motion, Reduce transparency. | They match the boards in `docs/design/reference/open-project/`, and nothing is clipped. | Not run. |
 | OP14 | VoiceOver through both screens. | Every row, state and button is read. The folder picture is skipped. | Not run. |
 | OP15 | Start a Build in a fixture project and leave it unmerged. Quit, rename the folder, start, Locate Folder… and choose it. Then the same with File → Re-link Moved Project…. | Both confirmations end "1 unmerged Build can't be resumed or merged after the move; its branch stays in the repository." Afterwards `git branch` still lists the `lokkit/b-…` branch. | Not run. |
+
+## 30. A plan written once, shown in the chat and revised with edits
+
+- **Purpose:** check with real agents that the full plan text is sent once, and that what the card shows is what gets built.
+- **When:** before the Build of plan `p-881f3d6e557d` merges, or in the first app after it. **Not run yet.**
+- **Written:** 2026-12-26. Run WP1 to WP8 once with a Claude Code planner and once with a Codex planner.
+- **Rules:** §14's. Record no account, organisation, token or key in a Result.
+- **Data:** never your own: a fixture repository, and Lokkit started from Terminal.app with its own `--user-data-dir`, as in [dev-workflow](../engineering/dev-workflow.md).
+- **Before it:** `sh test/ui/composer/run.sh` from Terminal.app prints no FAIL, and the `plan-*.png` screenshots in `out/ui-composer/shots` match [Chat.md](../design/components/Chat.md), "The plan in chat". The Build could run this in WebKit only, not in Chromium.
+
+| ID | Step | Expected | Claude Code | Codex |
+|---|---|---|---|---|
+| WP1 | Start a planner, agree on a small plan and ask for it. | The plan appears once, in full, on a card marked "Draft" with Approve Build at its end. The agent doesn't print it or ask to save it, and closes with a short message. | Not run. | Not run. |
+| WP2 | Close the planner's window and look at its row. | "Plan ready", with the start of the closing message. The conversation counts 1 that needs you. | Not run. | Not run. |
+| WP3 | Ask for a small change. | A new card lists the changes, then the full plan. The first folds to "Replaced by a newer version". | Not run. | Not run. |
+| WP4 | Ask for a second change. | As WP3; the row asks again. | Not run. | Not run. |
+| WP5 | Ask a question about the plan, with no change. | An answer and no new card. The row doesn't count. | Not run. | Not run. |
+| WP6 | Press Approve Build on the last card and confirm. | The confirmation names that plan, and the Build's plan is the text on the card. | Not run. | Not run. |
+| WP7 | Read the agent's own record of the thread. | One `save_plan` call has `text`; each later one has only `edits`. No message holds the plan, and `check_plan` wasn't called. | Not run. | Not run. |
+| WP8 | Have the Build propose a plan change after its first task, and let the planner revise. | `save_plan` has `edits` and the Build's plan as `basedOn`. The card says "Revision for a Build" with Approve revision…, and the finished task is kept. | Not run. | Not run. |

@@ -67,6 +67,17 @@ readWhen: changing plan saving or validation, task seeding, ticks, plan statuses
 - An eighteenth tool, `propose`, for Discuss, Plan and Code sessions. Without arguments it returns what this session may propose; with `ui` it checks a card and shows it in the session's window. It changes nothing: only the user's click acts. A Build is refused.
 - `request_build` may carry `model` and `effort`, from the saved model list of the agent that will build. They are saved on the plan's build request and only prefill the selects beside Approve Build; a model or effort outside that list is refused with the tool's error. The Build still gets its model only from the window's approve request.
 
+**Amended 2026-12-26 (decided with the user; plan `p-881f3d6e557d`): a plan is written once, shown from storage and revised with edits.** The agent used to output the whole plan three times: to `check_plan`, in the chat and to `save_plan`.
+
+- **A finished plan is saved at once,** as the thread's draft, with no question first. The planner no longer prints it or sends it to `check_plan`.
+- **`save_plan` takes exactly one of `text` and `edits`** (1 to 100 `{ old, new }`). Each `old` must be in the text exactly once; edits apply in order, all or none, and make a new version. The body of a saved plan still never changes ([invariant 9](../invariants.md)). They change the plan `basedOn` names, else the text last refused in the thread, else its draft.
+- **Refused text is kept in memory** for its thread, so it's fixed with edits. A restart of the server loses it, and the refusal then says to send the whole text.
+- **The user reads and approves in the planner's chat.** A new save posts a notice with the plan's id, and the window draws the stored text there, with Approve Build at its end. A revision shows its changes first, and the version it replaces folds to one line. Approval is the window's request and the native confirmation, as before ([invariant 1](../invariants.md)). No tool was added: twenty-one.
+- **A Build's revision is edits too,** with the Build's plan as `basedOn`, so finished tasks stay as they were ([ADR-0018](ADR-0018-plan-changes-mid-build-through-a-planner-revision.md)).
+- **"Plan ready"** marks a planner whose draft waits, and counts as needing the user until they approve, clear or reply; a new version counts again.
+- **Rejected: a mutable draft file** that the agent edits with its own tools. Agents can't write Lokkit's data folder ([invariant 2](../invariants.md)), a file in the project would be a change made while planning, and the text the user reads could change before they approve it.
+- Tested with fakes, static renders and a browser on fixtures. The live check with both agents is §30 of the [live-session checklist](../../checklists/live-sessions.md), **not run yet**.
+
 ## Why
 
 - The rules are carried from `pi-extensions`, where they are in use:
@@ -96,7 +107,8 @@ Code:
 
 - Good: a plan made with one agent can be built with the other, because neither agent session holds it.
 - Good: task progress always points at a reviewed commit.
-- Bad/risk: changing a saved plan means saving a new one.
+- Bad/risk: changing a saved plan means saving a new one. *Eased (2026-12-26):* the agent sends only the edits.
+- Bad/risk (2026-12-26): an agent may still print the plan, or lose the exact text after a context summary. The prompt and each `save_plan` answer say not to print it, a failed edit changes nothing, and `get_plan` gives the text back.
 - Bad/risk: the storage location and MCP tool schemas are still open. *Settled in M3 (2026-12-10)*, by [ADR-0014](ADR-0014-state-in-app-data-reached-over-unix-socket.md) and the ten tools above.
 - Bad/risk (M3, 2026-12-10): a same-thread revision shows "Show changes" only when the agent passes `basedOn` (§9.2, finding F3). *Resolved (2026-12-10):* the store now links it (see Revisions above).
 - Bad/risk (M3, 2026-12-10): a plan's title is its first heading of any level, so a plan with no `# ` title is listed by a `##` heading (§9.2, finding F4). *Mitigated (2026-12-10):* `check_plan` and `save_plan` warn when a plan has no `# ` title, and the Plan prompt asks for one.
