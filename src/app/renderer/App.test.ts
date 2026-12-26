@@ -451,7 +451,7 @@ test("M9a T8: a PlanHandoff click is checked twice, sends the one handoff reques
 	assert.ok(app.includes("return { ...all, [id]: result && !result.ok ? { ...rest, [cardId]: result.error } : rest };"));
 	// The selects offer the agents signed in, and the planner default from the project's state.
 	assert.ok(app.includes("{...(state.defaults?.planner ? { plannerDefault: state.defaults.planner } : {})}"));
-	assert.ok(app.includes("window.lokkit.authStatus(cli).then((status) => connect(cli, status.signedIn, status.missing === true)"));
+	assert.ok(app.includes("window.lokkit.authStatus(cli).then((status) => know(cli, status), () => know(cli, { signedIn: false, unknown: true }))"));
 	assert.ok(app.includes("connect(cli, true);"), "a sign-in adds the agent");
 	assert.doesNotMatch(proposal, /window\.lokkit/, "the card sends nothing itself");
 	assert.doesNotMatch(proposal, /style=|style:|dangerouslySetInnerHTML/);
@@ -609,7 +609,7 @@ test("M10a T12: StartConversation: its title, field, picker on the project's def
 	assert.match(render(Composer, { agent: "Codex", status: "idle", onSend: noop, onStop: noop }), /placeholder="Message Codex…"[\s\S]*>Send<\/button><\/div><\/div><\/div>$/);
 	// The window: with nothing selected, the bare composer on the project's conversation default, else the first signed-in agent.
 	assert.ok(app.includes('const choice: AgentChoice = pick ?? state.defaults?.home ?? { cli: connected[0] ?? "claude" };'));
-	assert.ok(app.includes("{!activeRow && (\n\t\t\t\t\t<StartConversation choice={choice} models={state.models} connected={connected} missing={missing} busy={start.busy} error={start.error}"));
+	assert.ok(app.includes("{!activeRow && (\n\t\t\t\t\t<StartConversation choice={choice} models={state.models} connected={connected} missing={missing} checking={checking} busy={start.busy} error={start.error}"));
 	assert.ok(app.includes('<p className="visually-hidden" role="status">{said}</p>'));
 });
 
@@ -860,6 +860,44 @@ test("open screen: First run's rules: no card, transform only, still under Reduc
 	// A drop goes through the same one-at-a-time opening, as the File itself.
 	const drop = app.slice(app.indexOf("function dropProject("), app.indexOf("/**\n\t * The model and effort from the session's next turn"));
 	assert.ok(drop.includes("if (current.current.opening !== undefined) return;") && drop.includes("window.lokkit.openDropped(dropped.file)"));
+});
+
+test("onboarding: one record per agent, from which the signed-in, missing and checking lists come; no answer yet is checking", async () => {
+	assert.ok(app.includes("const [agents, setAgents] = useState<AgentStatuses>({});"));
+	assert.ok(app.includes("connected: CLIS.filter((cli) => agents[cli]?.signedIn), missing: CLIS.filter((cli) => agents[cli]?.missing), checking: CLIS.filter((cli) => !agents[cli]),"));
+	assert.doesNotMatch(app, /setConnected|setMissing/);
+	const { agentOption } = await import("./labels.ts");
+	assert.equal(agentOption("codex", [], [], ["codex"]), "Codex", "no mark while it's being checked");
+	assert.equal(app.match(/checking=\{checking\}/g)?.length, 3, "every picker");
+	// Check again asks for a new search, and tells not found from not signed in; an agent installed since starts over.
+	const check = app.slice(app.indexOf("async function checkSignIn(cli: Cli) {"), app.indexOf("async function switchSession("));
+	assert.ok(check.includes("await window.lokkit.authStatus(cli, true)"));
+	assert.ok(check.indexOf("know(cli, status);") < check.indexOf("if (status.signedIn) signedIn(cli);"));
+	assert.ok(check.includes("else if (wasMissing && !status.missing) endLogin(cli);"));
+	assert.ok(check.includes("error: status.missing ? `${CLI_LABELS[cli]} still isn't found on this Mac.` : `Still not signed in to ${CLI_LABELS[cli]}.`"));
+	assert.ok(!check.includes("terminal:"), "the command for Terminal stays");
+	// Cancel: the login's own answer puts the row back to Not signed in, with no error.
+	assert.ok(app.includes("else if (result.canceled) endLogin(cli);"));
+	assert.ok(app.includes("onCancel: (cli: Cli) => void window.lokkit.cancelSignIn(cli)") && app.includes("onCopy: (command: CommandName) => window.lokkit.copyCommand(command),"));
+	assert.ok(app.includes("busy={opening} setup={agentSetup}"));
+});
+
+test("onboarding: Welcome and agents' rules: tokens only, the card within the window with only its list scrolling, and solid under Reduce transparency", () => {
+	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
+	assert.match(rule(".setup"), /--scale: 0\.75;[\s\S]*var\(--size-setup-small\);\s*column-gap: 40px;/);
+	assert.match(css, /@media \(min-width: 1000px\) \{\s*\.setup \{\s*--scale: 0\.9;\s*column-gap: 72px;[^}]*var\(--size-setup\);/);
+	assert.match(rule(".setup-intro"), /grid-template-columns: 100%;/, "the captions are as wide as the scaled cards");
+	assert.match(rule(".setup-card"), /max-height: calc\(100% - 2 \* var\(--space-2\)\);/);
+	assert.match(rule(".setup-card > *"), /flex: none;/);
+	assert.match(rule(".setup-card > .setup-agents"), /flex: 0 1 auto;\s*min-height: 0;[\s\S]*overflow-y: auto;/);
+	assert.match(rule(".command-box code"), /overflow-wrap: anywhere;\s*white-space: pre-wrap;[\s\S]*user-select: all;/);
+	assert.match(rule('.setup-line[data-tone="needs"]'), /var\(--attention\)/);
+	assert.match(rule('.setup-line[data-tone="danger"]'), /var\(--danger\)/);
+	const block = css.slice(css.indexOf(".setup {"), css.indexOf(".open-project {") > css.indexOf(".setup {") ? css.indexOf(".open-project {") : css.indexOf("@media (prefers-reduced-transparency"));
+	const own = [...block.matchAll(/\n(\.(?:setup|folder-row|command-box)[^{]*)\{([^}]*)\}/g)].map((m) => m[2]).join("\n");
+	assert.doesNotMatch(own, /#[0-9a-f]{3,8}\b|rgb|hsl|transition|animation/i);
+	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"), css.indexOf("@media (prefers-reduced-motion: reduce)"));
+	assert.match(reduced, /\.setup-card,[^}]*\{\s*background: var\(--surface-solid\);/);
 });
 
 test("open screen: a refusal keeps its title, the list is read again, and a clicked conversation opens once", () => {
@@ -1372,7 +1410,7 @@ test("L30: an agent whose program wasn't found reads (not found), one signed out
 	const html = render(AgentPicker, { cli: "claude", models: {}, connected: ["codex"], missing: ["claude"], onChange: () => {} });
 	assert.match(html, /<option value="claude" selected="">Claude Code \(not found\)<\/option><option value="codex">Codex<\/option>/);
 	const dialog = read("./DefaultsDialog.tsx");
-	assert.ok(dialog.includes("{agentOption(c, connected, missing)}"));
+	assert.ok(dialog.includes("{agentOption(c, connected, missing, checking)}"));
 	// Only a signed-out start offers sign-in; a missing program's refusal has none.
 	assert.ok(app.includes("...(result.signedOut ? { signIn: cli } : {})"));
 });

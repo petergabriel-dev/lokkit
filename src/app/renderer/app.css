@@ -783,6 +783,205 @@ body {
 	content: "";
 }
 
+/* Welcome and agents (OpenProject.md): what Lokkit does on the left, the agents' card on the right, centred together. The left
+   column's parts have fixed heights, so First run's cards know where these start. That geometry is the board's and stays here. */
+.setup {
+	--scale: 0.75;
+	display: grid;
+	grid-template-rows: 100%;
+	grid-template-columns: calc(440px * var(--scale)) var(--size-setup-small);
+	column-gap: 40px;
+	align-items: center;
+	justify-content: center;
+	height: 100%;
+}
+
+@media (min-width: 1000px) {
+	.setup {
+		--scale: 0.9;
+		column-gap: 72px;
+		grid-template-columns: calc(440px * var(--scale)) var(--size-setup);
+	}
+}
+
+.setup p {
+	margin: 0;
+}
+
+.setup-intro {
+	display: grid;
+	grid-template-rows: 110px calc(160px * var(--scale) + 12px) 60px;
+	/* As wide as the scaled cards, not as the cards' own size. */
+	grid-template-columns: 100%;
+}
+
+.setup-words {
+	display: grid;
+	gap: var(--space-2);
+	align-content: start;
+}
+
+.setup-words h1 {
+	margin: 0;
+	font: var(--type-display);
+	letter-spacing: var(--tracking-display);
+}
+
+.setup-words p {
+	max-width: 40ch;
+	font: var(--type-title);
+	font-weight: 400;
+}
+
+/* First run's three cards, stood in a row with no folder, in the order of the words under them. */
+.folder-row {
+	width: 440px;
+	height: 160px;
+	transform: scale(var(--scale));
+	transform-origin: 0 0;
+}
+
+.folder-row .folder-card {
+	--y: 0;
+	--h: 160px;
+	--rest: none;
+}
+
+.folder-row .folder-conversation {
+	--x: 0;
+}
+
+.folder-row .folder-plan {
+	--x: 154px;
+}
+
+.folder-row .folder-build {
+	--x: 308px;
+}
+
+.setup-steps {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	column-gap: calc(22px * var(--scale));
+}
+
+.setup-step {
+	font: var(--type-body-strong);
+}
+
+/* Never taller than the window: only the list scrolls, so the notice and the footer always show. */
+.setup-card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+	box-sizing: border-box;
+	max-height: calc(100% - 2 * var(--space-2));
+	padding: var(--space-6);
+	background: linear-gradient(135deg, var(--glass-sheen), transparent 45%), var(--glass-fill);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-glass);
+}
+
+.setup-card > * {
+	flex: none;
+}
+
+.setup-card h2 {
+	margin: 0;
+	font: var(--type-title);
+}
+
+.setup-card > .setup-agents {
+	flex: 0 1 auto;
+	min-height: 0;
+	/* Room for a focused button's ring, which a scrolling list would clip. */
+	margin: 0 calc(-1 * var(--space-1));
+	padding: 0 var(--space-1);
+	overflow-y: auto;
+	list-style: none;
+}
+
+.setup-agents > li {
+	display: grid;
+	gap: var(--space-3);
+	padding: var(--space-3) 0;
+	border-bottom: 1px solid var(--glass-stroke);
+}
+
+.setup-agents > li:first-child {
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.setup-agent {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-4);
+	min-height: 36px;
+}
+
+.setup-actions {
+	display: flex;
+	flex: none;
+	gap: var(--space-2);
+}
+
+.setup-line,
+.setup-signed-in {
+	font: var(--type-caption);
+}
+
+.setup-line {
+	color: var(--ink-muted);
+}
+
+.setup-line[data-tone="needs"] {
+	color: var(--attention);
+}
+
+.setup-line[data-tone="danger"] {
+	color: var(--danger);
+}
+
+.setup-help {
+	display: grid;
+	gap: var(--space-2);
+}
+
+/* A command to run in Terminal: it wraps, and a click in it selects it all. */
+.command-box {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+	background: var(--code-ground);
+	border-radius: var(--radius-sm);
+}
+
+.command-box code {
+	flex: 1;
+	min-width: 0;
+	font: var(--type-code-caption);
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+	-webkit-user-select: all;
+	user-select: all;
+}
+
+.setup-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-4);
+}
+
+.setup-foot .button {
+	flex: none;
+	min-height: var(--size-button-large);
+	padding: 0 var(--space-4);
+}
+
 /* --- WorkerModal (M10b) --- */
 
 /* Inset --space-6 from the window at every size, at most --size-modal wide and centred; header, tabs, then the panel
@@ -3240,6 +3439,7 @@ body {
 	}
 
 	.open-project,
+	.setup-card,
 	.folder .folder-front,
 	.thread-rename {
 		background: var(--surface-solid);

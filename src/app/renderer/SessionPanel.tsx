@@ -37,8 +37,8 @@ export const START_HELP = "Starts on the project's default. Nothing is created u
  * and a help line. Nothing starts until Send; the window keeps the draft, so a refusal leaves it in the field
  * with the reason under it. `signIn` is today's sign-in panel, shown when the picked agent is signed out.
  */
-export function StartConversation({ choice, models, connected, missing, busy = false, error, draft, onDraft, onEdited, onChoice, onSend, signIn, fieldRef, plansShown, onTogglePlans, attachments, mentions, skills, objects, actions, snippets, onSaveSnippet }: {
-	choice: AgentChoice; models: ProjectStateView["models"]; connected: readonly Cli[]; missing?: readonly Cli[]; busy?: boolean; error?: string;
+export function StartConversation({ choice, models, connected, missing, checking, busy = false, error, draft, onDraft, onEdited, onChoice, onSend, signIn, fieldRef, plansShown, onTogglePlans, attachments, mentions, skills, objects, actions, snippets, onSaveSnippet }: {
+	choice: AgentChoice; models: ProjectStateView["models"]; connected: readonly Cli[]; missing?: readonly Cli[]; checking?: readonly Cli[]; busy?: boolean; error?: string;
 	draft: Draft; onDraft(next: Draft): void; onEdited?(): void; onChoice(choice: AgentChoice): void; onSend(draft: Draft): void;
 	signIn?: ReactNode; fieldRef?: Ref<FieldHandle>;
 	/** M10b: the library's show/hide toggle. */
@@ -61,7 +61,7 @@ export function StartConversation({ choice, models, connected, missing, busy = f
 			<h2 className="start-conversation-title" id="start-conversation-title">What are we working on?</h2>
 			<Composer agent="a new conversation" placeholder="Describe the work, or say “plan …”" status={busy ? "starting" : "idle"} busy={busy}
 				error={error} draft={draft} onDraft={onDraft} {...(onEdited ? { onEdited } : {})} onSend={(next) => onSend(next)} onStop={() => {}} {...(fieldRef ? { fieldRef } : {})} {...(attachments ? { attachments } : {})} {...(mentions ? { mentions } : {})} {...(skills ? { skills } : {})} {...(objects ? { objects } : {})} {...(actions ? { actions } : {})} {...(snippets ? { snippets } : {})} {...(onSaveSnippet ? { onSaveSnippet } : {})}
-				picker={<AgentPicker {...choice} models={models} connected={connected} {...(missing ? { missing } : {})} disabled={busy} reason="The conversation is starting." onChange={onChoice} />} />
+				picker={<AgentPicker {...choice} models={models} connected={connected} {...(missing ? { missing } : {})} {...(checking ? { checking } : {})} disabled={busy} reason="The conversation is starting." onChange={onChoice} />} />
 			<p className="start-conversation-help">{START_HELP}</p>
 			{signIn}
 		</section>
@@ -153,8 +153,8 @@ export function SessionPicker({ models, model, effort, disabled, reason, labels 
  * effort, each with its agent's default first. An agent that isn't signed in still shows, marked so: Send leads
  * to its sign-in. One whose program wasn't found is marked so instead (L30): Send says why it can't start. A new agent drops the model, which belongs to the other agent's list.
  */
-export function AgentPicker({ cli, model, effort, models, connected, missing, disabled = false, reason, onChange }: AgentChoice & {
-	models: ProjectStateView["models"]; connected: readonly Cli[]; missing?: readonly Cli[]; disabled?: boolean; reason?: string; onChange(choice: AgentChoice): void;
+export function AgentPicker({ cli, model, effort, models, connected, missing, checking, disabled = false, reason, onChange }: AgentChoice & {
+	models: ProjectStateView["models"]; connected: readonly Cli[]; missing?: readonly Cli[]; checking?: readonly Cli[]; disabled?: boolean; reason?: string; onChange(choice: AgentChoice): void;
 }) {
 	return (
 		<>
@@ -163,7 +163,7 @@ export function AgentPicker({ cli, model, effort, models, connected, missing, di
 				<select className="picker-select" value={cli} disabled={disabled} title={disabled ? reason : undefined}
 					onChange={(e) => onChange({ cli: e.target.value === "codex" ? "codex" : "claude" })}>
 					{(["claude", "codex"] as const).map((c) => (
-						<option key={c} value={c}>{agentOption(c, connected, missing)}</option>
+						<option key={c} value={c}>{agentOption(c, connected, missing, checking)}</option>
 					))}
 				</select>
 			</label>
@@ -176,6 +176,8 @@ export function AgentPicker({ cli, model, effort, models, connected, missing, di
 /** A CLI's login in this window: its lines, and how it ended. */
 export interface LoginView {
 	busy: boolean;
+	/** Busy with Check again, not with a login. */
+	checking?: boolean;
 	/** The login's output, cleaned in main: plain text, URLs not links. */
 	lines: string[];
 	error?: string;
@@ -218,7 +220,7 @@ export function SignIn({ cli, login, onSignIn, onCheckSignIn, other, onSwitchAge
 					{login.lines.map((line, i) => <p key={i} className="chat-row chat-notice">{line}</p>)}
 				</div>
 			)}
-			{login?.error && <p className="error" role="alert">{login.error}</p>}
+			{login?.error && !busy && <p className="error" role="alert">{login.error}</p>}
 		</div>
 	);
 }
@@ -360,6 +362,8 @@ interface Props extends PlanChangeActions {
 	connected?: readonly Cli[];
 	/** L30: the agents whose program wasn't found. */
 	missing?: readonly Cli[];
+	/** The agents not yet checked for the first time. */
+	checking?: readonly Cli[];
 	/** L1: continues this session once it has ended; without it, nothing is saved to resume. */
 	resume?: { busy: boolean; error?: string; onResume(): void };
 	plannerDefault?: { cli: Cli; model?: string; effort?: string };
@@ -397,7 +401,7 @@ export function headerName(name: string): string {
 
 export function SessionPanel({
 	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
-	savedModels, connected, missing, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers,
+	savedModels, connected, missing, checking, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers,
 	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, onSaveSnippet, onField, drop, ...planActions
 }: Props) {
 	const composer = useRef<FieldHandle>(null);
@@ -514,7 +518,7 @@ export function SessionPanel({
 							// Only an idle conversation switches agents or sets its model and effort (Composer and picker spec).
 							...(session.status !== "exited" ? {
 								picker: <AgentPicker cli={session.cli} model={session.model} effort={session.effort}
-									models={{ ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) }} connected={connected ?? []} {...(missing ? { missing } : {})}
+									models={{ ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) }} connected={connected ?? []} {...(missing ? { missing } : {})} {...(checking ? { checking } : {})}
 									disabled={session.status !== "idle"} reason={session.status === "working" || session.status === "waiting" ? "Wait for the turn to end." : "Wait for the session to start."}
 									onChange={(choice) => {
 										if (session.status !== "idle") return;
