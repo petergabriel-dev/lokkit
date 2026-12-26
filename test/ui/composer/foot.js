@@ -6,6 +6,9 @@ async page => {
   const wait = (ms = 100) => page.waitForTimeout(ms);
   const shown = page.locator(".centre main:not([hidden]) .chat-composer, .start-conversation .chat-composer");
   const field = shown.getByRole("textbox");
+  const picker = shown.locator(".agent-picker");
+  // Another agent for the new conversation, then back out of the pane.
+  const agent = async (name) => { await picker.click(); await page.locator(".agent-pane:popover-open .agent-option").filter({ hasText: name }).click(); await page.keyboard.press("Escape"); await wait(50); };
   const line = async () => (await shown.locator(".chat-composer-line.error").allTextContents()).join("|");
   const caret = () => page.evaluate(() => { const s = getSelection(); return `${document.activeElement?.getAttribute("role")} ${s.anchorNode?.textContent} ${s.anchorOffset}`; });
   const drop = (types) => shown.evaluate((el, types) => {
@@ -34,16 +37,16 @@ async page => {
   await refuse();
   await shown.getByRole("button", { name: "Send" }).click(); await wait(150);
   check("sent with the button: focus in the field", [await line(), await caret()], ["Canceled. Nothing was sent.", "textbox Fix it! now 7"]);
-  await shown.locator("select").first().selectOption({ label: "Codex" }); await wait();
+  await agent("Codex"); await wait();
   check("another agent: the refusal goes", await line(), "");
   // L10, SK8: a skill the picked agent lacks says so, over an earlier refusal.
-  await shown.locator("select").first().selectOption({ label: "Claude Code" }); await wait();
+  await agent("Claude Code"); await wait();
   await field.click(); await page.keyboard.press("End"); await page.keyboard.type(" /check"); await wait(150); await page.keyboard.press("Enter"); await wait();
   await page.evaluate(() => { window.lk.answers.startParts = { ok: false, error: "Canceled. Nothing was sent.", canceled: true }; });
   await page.keyboard.press("Enter"); await wait(150);
   check("refused with a skill", [await line(), (await caret()).split(" ")[0]], ["Canceled. Nothing was sent.", "textbox"]);
   await page.evaluate(() => window.lk.skills({ ok: true, skills: [] }));
-  await shown.locator("select").first().selectOption({ label: "Codex" }); await wait(200);
+  await agent("Codex"); await wait(200);
   check("the reason Send is off", [await line(), await shown.getByRole("button", { name: "Send" }).isDisabled()], ["check-it isn't available to Codex. Remove it or pick it again to send.", true]);
 
   // L17: a link.
@@ -55,7 +58,7 @@ async page => {
   await page.keyboard.type("s"); await wait();
   check("an edit takes it away", await line(), "");
 
-  // A conversation with Claude Code's three pickers.
+  // A conversation, with Claude Code's model and effort in the picker.
   await page.locator(".thread-item, .threads button").filter({ hasText: "Fix the header" }).first().click(); await wait();
   await page.getByRole("button", { name: "Resume", exact: true }).click(); await wait(250);
   await page.evaluate((h) => window.lk.emit(h, { type: "models", models: [{ id: "opus", label: "Opus with a longer name", efforts: ["low", "high"] }], model: "opus", effort: "high" }), HEADER); await wait();
@@ -67,23 +70,23 @@ async page => {
   check("refused", await line(), "Lokkit couldn't send that message: the session isn't running.");
   await page.keyboard.type("!"); await wait();
   check("an edit takes it away there too", await line(), "");
-  // L9: at every size, the three pickers and Send at the lower right.
+  // L9: at every size, one picker, and Send at the lower right; Attach and Send stay whole.
   const foot = () => shown.evaluate((el) => {
     const box = el.getBoundingClientRect(), send = [...el.querySelectorAll("button")].find((b) => b.ariaLabel === "Send").getBoundingClientRect();
-    const last = [...el.querySelectorAll(".chat-composer-picker select")].map((s) => s.getBoundingClientRect());
+    const last = [...el.querySelectorAll(".chat-composer-picker .button")].map((s) => s.getBoundingClientRect());
     const pad = parseFloat(getComputedStyle(el).paddingRight) + 1;
     return [last.length, Math.round(box.right - pad - send.right), send.bottom >= Math.max(...last.map((r) => r.bottom)) - 1, last.every((r) => r.right <= send.left), el.scrollWidth <= el.clientWidth];
   });
   for (const [width, height] of [[900, 600], [1200, 800], [1280, 800]]) {
     await page.setViewportSize({ width, height }); await wait();
-    check(`Send at the lower right, ${width}`, await foot(), [3, 0, true, true, true]);
+    check(`Send at the lower right, ${width}`, await foot(), [2, 0, true, true, true]);
   }
   await page.evaluate((h) => window.lk.emit(h, { type: "status", status: "working" }), HEADER); await wait();
-  check("beside Stop", await foot(), [3, 0, true, true, true]);
+  check("beside Stop", await foot(), [2, 0, true, true, true]);
   await page.evaluate((h) => window.lk.emit(h, { type: "status", status: "idle" }), HEADER); await wait();
   for (const width of [375, 768]) {
     await shown.evaluate((el, w) => { el.style.width = `${w}px`; el.style.boxSizing = "border-box"; }, width); await wait();
-    check(`Send at the lower right, component ${width}`, await foot(), [3, 0, true, true, true]);
+    check(`Send at the lower right, component ${width}`, await foot(), [2, 0, true, true, true]);
   }
   await shown.evaluate((el) => { el.style.width = ""; el.style.boxSizing = ""; });
 

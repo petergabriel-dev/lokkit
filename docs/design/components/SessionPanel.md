@@ -440,7 +440,7 @@ Frozen in the Lokkit UI plan (`p-2e712184b8fb`), task 3 (2026-12-27), from the h
 - **The Plans and notes button:** `panel-right`, named "Show plans and notes" or "Hide plans and notes", with `aria-pressed` ([Icon](Icon.md)). In the bare composer too.
 - **The picker:** the bare [AgentPicker](AgentPicker.md) beside the paperclip, in the conversation and the new conversation, in place of the three selects. Tab goes from the field to Attach, the picker, then Send.
   - **New conversation:** a choice is what the first message starts with. An agent that isn't ready can be chosen and shows the sign-in panel, as before.
-  - **Started, idle:** a model or effort applies from the next turn. Another agent switches only with "Switch to ‹agent›"; if the button is then off, the focus goes to the message field.
+  - **Started, idle:** a model or effort applies from the next turn. Another agent switches only with "Switch to ‹agent›"; if the button is then off, the focus goes to the message field once the switch ends and the field opens again.
   - **Working, waiting or starting:** off, with the reasons it had.
 - **SessionPicker** stays in a planner's own header and in the DefaultsDialog.
 - **The centred column:** [Chat](Chat.md#lokkit-ui-2026-12-27). An ended conversation's bar lines up with where the composer would be.

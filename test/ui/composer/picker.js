@@ -15,7 +15,7 @@ async page => {
   const put = async (props, parent = "body", corner = "top: 120px; left: 300px") => {
     await page.evaluate((args) => window.lk.picker(...args), [parent, { agents, lists, value: { cli: "claude", model: "opus" }, ...props }, corner]); await wait(150);
   };
-  const button = page.locator(".agent-picker");
+  const button = page.locator(".agent-picker").last();
   const pane = page.locator(".agent-pane:popover-open");
   const isOpen = () => pane.count();
   const picks = () => page.evaluate(() => window.lk.picks.splice(0));
@@ -96,6 +96,36 @@ async page => {
   await click("Codex"); await click("GPT");
   await pane.getByRole("button", { name: "Switch to Codex" }).click(); await wait();
   check("only the button switches, and closes the pane", [await picks(), await isOpen()], [[["switch", { cli: "codex", model: "gpt" }]], 0]);
+
+  // The window's own: a new conversation starts with exactly the choice.
+  const field = page.locator('.centre main:not([hidden]) .chat-composer [role="textbox"], .start-conversation [role="textbox"]');
+  const last = (name) => page.evaluate((name) => window.lk.calls.filter((c) => c.name === name).map((c) => c.args), name);
+  await load();
+  await page.getByRole("button", { name: "New conversation" }).click(); await wait();
+  await button.click(); await wait(); await click("Opus"); await click("high"); await page.keyboard.press("Escape"); await wait();
+  await field.click(); await page.keyboard.type("Fix it"); await page.keyboard.press("Tab"); await page.keyboard.press("Tab");
+  check("Tab: the field, Attach, the picker, then Send", [await focused(), await (async () => { await page.keyboard.press("Tab"); return page.evaluate(() => document.activeElement.ariaLabel); })()], ["Claude Code · Opus · high", "Send"]);
+  await page.keyboard.press("Enter"); await wait();
+  check("the first message starts with that choice", (await last("startSession")).map((args) => args.slice(0, 3)), [["claude", "Fix it", { model: "opus", effort: "high" }]]);
+
+  // A started one: a model is set at once; another agent only with its button, and the focus goes to the field.
+  await load();
+  await page.getByRole("button", { name: "Resume", exact: true }).first().click(); await wait(250);
+  await page.evaluate((id) => { window.lk.answers.setModel = (_, model, effort) => ({ ok: true, session: { id, cli: "claude", mode: "home", model, effort } }); }, HEADER);
+  await button.click(); await wait(); await click("Opus"); await wait(150);
+  check("a model is set at once, and the pane stays", [await last("setModel"), await isOpen(), await button.locator(".agent-picker-label").textContent()], [[[HEADER, "opus", null]], 1, "Claude Code · Opus"]);
+  await page.evaluate((id) => { window.lk.answers.switchSession = async (_, to) => { await new Promise((go) => { window.lk.go = go; }); return { ok: true, session: { id, cli: to.cli, mode: "home", model: to.model } }; }; }, HEADER);
+  await click("Codex"); await click("GPT");
+  check("another agent sends nothing yet", await last("switchSession"), []);
+  await pane.getByRole("button", { name: "Switch to Codex" }).click(); await wait(150);
+  check("Switch to Codex: the agent and its model, the button off with its reason", [await last("switchSession"), await button.isDisabled(), await button.getAttribute("title"), await isOpen()], [[[HEADER, { cli: "codex", model: "gpt" }]], true, "Wait for the session to start.", 0]);
+  await page.evaluate(() => window.lk.go()); await wait(150);
+  check("switched: the focus is in the field, which opened again", [await button.isDisabled(), await button.locator(".agent-picker-label").textContent(), await field.evaluate((el) => el === document.activeElement)], [false, "Codex · GPT", true]);
+  // A long name at the smallest window: the label gives way, never Attach or Send.
+  await page.evaluate(() => { window.lk.state.models.codex[0].label = "A model with a name that goes on and on, far past what a button beside Attach has the room for"; window.lk.push(); });
+  await page.setViewportSize({ width: 900, height: 600 }); await wait();
+  check("900×600: the label shortens, Attach and Send stay whole", await page.locator(".centre main:not([hidden]) .chat-composer").evaluate((el) => { const [label, attach, send, box] = [".agent-picker-label", '[aria-label="Attach files"]', '[aria-label="Send"]', ".agent-picker"].map((s) => el.querySelector(s)); return [label.scrollWidth > label.clientWidth, attach.offsetWidth, send.offsetWidth, attach.offsetTop === box.offsetTop, box.getBoundingClientRect().right <= send.getBoundingClientRect().left]; }), [true, 28, 28, true, true]);
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   // In the composer during a turn: Escape and Return are the pane's.
   await load();

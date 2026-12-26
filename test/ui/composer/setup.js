@@ -141,7 +141,8 @@ async page => {
   // Another agent is ready: the picked one's own sign-in panel, and its sign-in sends the draft once.
   await load("empty&signedout=claude");
   await page.evaluate(() => { window.lk.answers.startSession = { ok: false, error: "Claude Code isn't signed in.", signedOut: true }; });
-  await page.locator(".start-conversation select").first().selectOption("claude");
+  await page.locator(".start-conversation .agent-picker").click(); await wait();
+  await page.getByRole("radio", { name: "Claude Code, Not signed in" }).press("Space"); await page.keyboard.press("Escape"); await wait();
   await field.click(); await page.keyboard.type("Fix it"); await page.keyboard.press("Enter"); await wait();
   check("with another agent ready, Send asks, and its own panel shows", [await starts(), await note.count(), await typed()], [1, 0, "Fix it"]);
   await page.getByRole("button", { name: "Sign in…" }).click(); await wait();

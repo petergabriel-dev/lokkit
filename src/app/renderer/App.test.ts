@@ -256,8 +256,8 @@ test("M8b T6: SessionPicker shows the saved model and effort, its loading, empty
 	assert.match(hostile, /&lt;img src=x onerror=alert\(1\)&gt;/);
 	assert.doesNotMatch(hostile, /<img/);
 
-	// In the panel: while running; none once the session has ended; a Build shows text.
-	const session = { key: "s1", id: "123e4567-e89b-42d3-a456-426614174000", cli: "claude" as const, mode: "home" as const, status: "idle" as const, models, model: "opus", effort: "high" };
+	// In a planner's header: while running; none once the session has ended; a Build shows text.
+	const session = { key: "s1", id: "123e4567-e89b-42d3-a456-426614174000", cli: "claude" as const, mode: "plan" as const, status: "idle" as const, models, model: "opus", effort: "high" };
 	const props = { session, label: "Claude Code · Discuss", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSetModel: noop, onSignIn: noop, onCheckSignIn: noop };
 	const live = render(SessionPanel, props);
 	assert.match(live, /picker-select/);
@@ -608,10 +608,10 @@ test("M10a T12: StartConversation: its title, field, picker on the project's def
 	const idle = render(StartConversation, props);
 	assert.match(idle, /^<div class="start-conversation-scroll"><section class="start-conversation" aria-labelledby="start-conversation-title"><h2 class="start-conversation-title" id="start-conversation-title">What are we working on\?<\/h2><div class="chat-composer">/);
 	assert.ok(idle.includes('aria-label="Message to a new conversation" aria-placeholder="Describe the work, or say “plan …”"'));
-	// The picker: the project's default selected; an agent not signed in is listed, marked; the agent's own default first.
-	assert.match(idle, /<div class="chat-composer-foot"><div class="chat-composer-picker"><label class="picker"><span class="picker-label">Agent<\/span><select class="picker-select"><option value="claude">Claude Code \(not signed in\)<\/option><option value="codex" selected="">Codex<\/option><\/select><\/label>/);
-	assert.match(idle, /<option value="">Agent default<\/option><option value="gpt-6" selected="">GPT-6<\/option>/);
-	assert.match(idle, /<option value="">Model default<\/option><option value="low">low<\/option><option value="high" selected="">high<\/option>/);
+	// The picker: one button that says the project's default.
+	assert.match(idle, /<div class="chat-composer-foot"><div class="chat-composer-picker"><button type="button" class="button agent-picker agent-picker-bare"[^>]* aria-label="Agent, model and effort: Codex · GPT-6 · high">/);
+	assert.match(render(StartConversation, { ...props, choice: { cli: "codex" as const } }), /<span class="agent-picker-label">Codex · Default<\/span>/);
+	assert.doesNotMatch(idle, /<select/);
 	// Empty field: Send disabled; the help line under the composer; no open work list.
 	assert.match(idle, /<button type="button" disabled="" class="button button-primary button-icon button-round">\[arrow-up\] Send<\/button><\/div><\/div><\/div><p class="start-conversation-help">/);
 	assert.ok(idle.endsWith(`<p class="start-conversation-help">${START_HELP.replace(/'/g, "&#x27;")}</p></section></div>`));
@@ -621,7 +621,7 @@ test("M10a T12: StartConversation: its title, field, picker on the project's def
 	const busy = render(StartConversation, { ...props, draft: header, busy: true });
 	assert.match(busy, /<div class="chat-composer-input" role="textbox" aria-multiline="true" aria-label="Message to a new conversation" aria-placeholder="[^"]*" contentEditable="false" aria-disabled="true">fix the header<br data-tail=""\/><\/div>/);
 	assert.match(busy, /disabled="" aria-busy="true" class="[^"]*">\[arrow-up\] Starting…<\/button>/);
-	assert.equal([...busy.matchAll(/<select class="picker-select" disabled="" title="The conversation is starting\.">/g)].length, 3);
+	assert.match(busy, /class="button agent-picker agent-picker-bare"[^>]* disabled="" title="The conversation is starting\."/);
 	const refused = render(StartConversation, { ...props, draft: header, error: "The agent didn't start." });
 	assert.match(refused, />fix the header<br data-tail=""\/><\/div>/);
 	assert.match(refused, /<p id="[^"]+" class="chat-composer-line error" role="alert">The agent didn&#x27;t start\.<\/p><\/div><p class="start-conversation-help">/);
@@ -631,7 +631,8 @@ test("M10a T12: StartConversation: its title, field, picker on the project's def
 	assert.match(rule(".start-conversation-scroll"), /flex: 1;\s*min-height: 0;\s*overflow-y: auto;/, "taller than the window, it scrolls, and the title is never cut off");
 	assert.match(rule(".chat-composer-foot"), /align-items: flex-end;[\s\S]*justify-content: space-between;/, "L9: Send stays at the lower right");
 	assert.doesNotMatch(rule(".chat-composer-foot"), /flex-wrap/);
-	assert.match(rule(".chat-composer-picker"), /flex: 1;[\s\S]*flex-wrap: wrap;[\s\S]*min-width: 0;/);
+	assert.match(rule(".chat-composer-picker"), /flex: 1;[\s\S]*min-width: 0;/, "the picker's label is what shortens");
+	assert.doesNotMatch(rule(".chat-composer-picker"), /flex-wrap/);
 	// The live composer keeps its own placeholder and its Send.
 	const { Composer } = await import("./Chat.tsx");
 	assert.match(render(Composer, { agent: "Codex", status: "idle", onSend: noop, onStop: noop }), /placeholder="Message Codex…"[\s\S]*>\[arrow-up\] Send<\/button><\/div><\/div><\/div>$/);
@@ -1156,16 +1157,17 @@ test("M10a T14: a conversation's composer carries the picker and its placeholder
 	const props = { session, label: "Importer", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSignIn: noop, onCheckSignIn: noop, connected: ["codex" as const] };
 	const idle = render(SessionPanel, props);
 	assert.ok(idle.includes('placeholder="Write to this conversation, or say “plan …”"'));
-	assert.match(idle, /<div class="chat-composer-foot"><div class="chat-composer-picker"><label class="picker"><span class="picker-label">Agent<\/span><select class="picker-select">/);
-	assert.match(idle, /<option value="gpt-6" selected="">GPT-6<\/option>/);
-	// Working: the picker is disabled, with the reason as its title.
-	const working = render(SessionPanel, { ...props, session: { ...session, status: "working" as const } });
-	assert.equal([...working.matchAll(/<select class="picker-select" disabled="" title="Wait for the turn to end\.">/g)].length, 3);
+	assert.match(idle, /<div class="chat-composer-foot"><div class="chat-composer-picker"><button type="button" class="button agent-picker agent-picker-bare"[^>]* aria-label="Agent, model and effort: Codex · GPT-6 · high">/);
+	// Working or starting: the picker is off, with the reason as its title.
+	for (const [status, reason] of [["working", "Wait for the turn to end."], ["waiting", "Wait for the turn to end."], ["starting", "Wait for the session to start."], ["switching", "Wait for the session to start."]] as const) {
+		assert.ok(render(SessionPanel, { ...props, session: { ...session, status } }).includes(`disabled="" title="${reason}"><span class="agent-picker-label">`), status);
+	}
 	// Ended: no picker.
 	assert.doesNotMatch(render(SessionPanel, { ...props, session: { ...session, status: "exited" as const } }), /chat-composer-picker/);
 	// The picker's change: another agent is today's switch, a model today's set-model; nothing unless idle.
 	const panel = read("./SessionPanel.tsx");
-	assert.ok(panel.includes("if (session.status !== \"idle\") return;\n\t\t\t\t\t\t\t\t\t\tif (choice.cli !== session.cli) onSwitch?.(session.key, choice);\n\t\t\t\t\t\t\t\t\t\telse if (choice.model !== undefined) onSetModel?.(session.key, choice.model, choice.effort);"));
+	assert.ok(panel.includes('onChange={(choice) => session.status === "idle" && choice.model !== undefined && onSetModel?.(session.key, choice.model, choice.effort)}'));
+	assert.match(panel, /onSwitch=\{\(choice\) => \{\s*if \(session\.status !== "idle"\) return;\s*switched\.current = true;\s*onSwitch\?\.\(session\.key, choice\);/);
 	assert.ok(app.includes("onSwitch={(key, target) => void switchSession(key, target)}"));
 	assert.ok(app.includes("onSetModel={(key, model, effort) => void setModel(key, model, effort)}"));
 	// switchSession and setModel still refuse a session that isn't idle.
@@ -1541,13 +1543,11 @@ test("M11c review: with no project, Snippets… and Save as Snippet… say to op
 
 // ── §28 task 6: L1, L29, L30 ──
 
-test("L30: an agent whose program wasn't found reads (not found), one signed out (not signed in), in the picker and the defaults", async () => {
-	const { render } = await import("./render.ts");
-	const { AgentPicker } = await import("./SessionPanel.tsx");
+test("L30: an agent whose program wasn't found reads (not found), one signed out (not signed in), in the defaults; the picker says the same in its own note", async () => {
+	const { pickerAgents } = await import("./AgentPicker.tsx");
 	const { agentOption } = await import("./labels.ts");
 	assert.deepEqual([agentOption("claude", [], ["claude"]), agentOption("claude", []), agentOption("codex", ["codex"], ["claude"])], ["Claude Code (not found)", "Claude Code (not signed in)", "Codex"]);
-	const html = render(AgentPicker, { cli: "claude", models: {}, connected: ["codex"], missing: ["claude"], onChange: () => {} });
-	assert.match(html, /<option value="claude" selected="">Claude Code \(not found\)<\/option><option value="codex">Codex<\/option>/);
+	assert.deepEqual(pickerAgents(["codex"], ["claude"]).map((a) => a.note), ["Not found", undefined]);
 	const dialog = read("./DefaultsDialog.tsx");
 	assert.ok(dialog.includes("{agentOption(c, connected, missing, checking)}"));
 	// Only a signed-out start offers sign-in; a missing program's refusal has none.

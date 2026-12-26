@@ -2277,7 +2277,7 @@ body {
 	color: var(--ink-muted);
 }
 
-/* M10d: the Composer's picker: clear, a hairline, raised to glass when hovered. The open menu stays native. */
+/* Clear, a hairline, raised to glass when hovered. The open menu stays native. */
 .picker-select {
 	box-sizing: border-box;
 	max-width: 16ch;
@@ -3252,8 +3252,8 @@ body {
 	margin: 0;
 }
 
-/* M10a: with a picker, it sits at the composer's lower left and Send at its lower right, at every width (L9): pickers
-   that don't fit on one line wrap among themselves, beside Send. */
+/* M10a: with a picker, it sits at the composer's lower left and Send at its lower right, at every width (L9): the
+   picker's label is what shortens. */
 .chat-composer-foot {
 	display: flex;
 	align-items: flex-end;
@@ -3265,7 +3265,6 @@ body {
 .chat-composer-picker {
 	display: flex;
 	flex: 1;
-	flex-wrap: wrap;
 	align-items: center;
 	min-width: 0;
 	gap: var(--space-2);

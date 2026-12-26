@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type Ref, type RefObject } from "react";
 import type { CommandName } from "../main/copy.ts";
 import type { AgentStatus, BuildView, ChatEvent, ChatRow, Cli, GitCheckResult, Mode, ModelOption, ProjectStateView } from "../main/policy.ts";
+import { AgentPicker, pickerAgents } from "./AgentPicker.tsx";
 import { CommandBox } from "./Agents.tsx";
 import { IconButton } from "./Icon.tsx";
 import { savedChat } from "./chat.ts";
@@ -9,7 +10,7 @@ import { Composer, Transcript, type ComposerAttachments, type ComposerMentions, 
 import type { ComposerAction } from "./attach.ts";
 import { draftPlain, hasRefs, type Draft } from "./draft.ts";
 import type { OfferProps } from "./Offer.tsx";
-import { agentOption, CHECKOUT_LABELS, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
+import { CHECKOUT_LABELS, CLI_LABELS, MODE_LABELS, MODE_LIMITS, plain, planChangeLine, setupWarning } from "./labels.ts";
 
 /** A tab's state: the agent's own (idle, working, waiting) while it runs, else Lokkit's. */
 export type SessionStatus = "starting" | "idle" | "working" | "waiting" | "exited" | "switching" | "error";
@@ -119,7 +120,7 @@ export function StartConversation({ choice, models, connected, missing, checking
 				<h2 className="start-conversation-title" id="start-conversation-title">What are we working on?</h2>
 				<Composer agent="a new conversation" placeholder="Describe the work, or say “plan …”" status={busy ? "starting" : "idle"} busy={busy} hold={noAgent || planAlone(draft, attachments?.attached.length ?? 0)}
 					error={error} draft={draft} onDraft={onDraft} {...(onEdited ? { onEdited } : {})} onSend={(next) => onSend(next)} onStop={() => {}} {...(fieldRef ? { fieldRef } : {})} {...(attachments ? { attachments } : {})} {...(mentions ? { mentions } : {})} {...(skills ? { skills } : {})} {...(objects ? { objects } : {})} {...(actions ? { actions } : {})} {...(snippets ? { snippets } : {})} {...(onSaveSnippet ? { onSaveSnippet } : {})}
-					picker={<AgentPicker {...choice} models={models} connected={connected} {...(missing ? { missing } : {})} {...(checking ? { checking } : {})} disabled={busy} reason="The conversation is starting." onChange={onChoice} />} />
+					picker={<AgentPicker bare agents={pickerAgents(connected, missing, checking)} lists={models} value={choice} disabled={busy} reason="The conversation is starting." onChange={onChoice} />} />
 				<p className="start-conversation-help">{START_HELP}</p>
 				{signIn ?? (noAgent && onSetUp && (
 					<div className="checkout-wait" role="status">
@@ -232,31 +233,6 @@ export function SessionPicker({ models, model, effort, disabled, reason, labels 
 					</select>
 				</label>
 			)}
-		</>
-	);
-}
-
-/**
- * M10a (SessionPanel.md "StartConversation"): the agent select, then SessionPicker for that agent's model and
- * effort, each with its agent's default first. An agent that isn't signed in still shows, marked so: Send leads
- * to its sign-in. One whose program wasn't found is marked so instead (L30): Send says why it can't start. A new agent drops the model, which belongs to the other agent's list.
- */
-export function AgentPicker({ cli, model, effort, models, connected, missing, checking, disabled = false, reason, onChange }: AgentChoice & {
-	models: ProjectStateView["models"]; connected: readonly Cli[]; missing?: readonly Cli[]; checking?: readonly Cli[]; disabled?: boolean; reason?: string; onChange(choice: AgentChoice): void;
-}) {
-	return (
-		<>
-			<label className="picker">
-				<span className="picker-label">Agent</span>
-				<select className="picker-select" value={cli} disabled={disabled} title={disabled ? reason : undefined}
-					onChange={(e) => onChange({ cli: e.target.value === "codex" ? "codex" : "claude" })}>
-					{(["claude", "codex"] as const).map((c) => (
-						<option key={c} value={c}>{agentOption(c, connected, missing, checking)}</option>
-					))}
-				</select>
-			</label>
-			<SessionPicker models={models?.[cli]} model={model} effort={effort} disabled={disabled} reason={reason} defaults
-				onChange={(m, e) => onChange({ cli, ...(m !== undefined ? { model: m, ...(e !== undefined ? { effort: e } : {}) } : {}) })} />
 		</>
 	);
 }
@@ -479,7 +455,7 @@ interface Props extends PlanChangeActions {
 	name?: string;
 	/** M10a: a conversation that holds or waits for the project's checkout: the chip after the limits. */
 	checkout?: "holds" | "waits";
-	/** M10a: the composer's picker chose another agent: today's switch. */
+	/** The composer's picker: "Switch to <agent>" was pressed, with the model and effort picked for it. */
 	onSwitch?(key: string, target: AgentChoice): void;
 }
 
@@ -514,6 +490,16 @@ export function SessionPanel({ checking,
 	useEffect(() => {
 		if (active && session.status !== "exited") composer.current?.focus();
 	}, [active]);
+
+	// A switch turns the picker's button off, and the focus with it. The field is closed until the switch ends: then the
+	// focus goes there, unless the user moved it meanwhile.
+	const switched = useRef(false);
+	useEffect(() => {
+		if (!switched.current || session.status === "switching") return;
+		switched.current = false;
+		const at = document.activeElement;
+		if (!at || at === document.body || at.matches(":disabled")) composer.current?.focus();
+	}, [session.status]);
 
 	// L34: how many of the user's messages the server accepted here; a refused one leaves the reading position alone.
 	const [sent, setSent] = useState(0);
@@ -611,13 +597,15 @@ export function SessionPanel({ checking,
 							placeholder: "Write to this conversation, or say “plan …”",
 							// Only an idle conversation switches agents or sets its model and effort (Composer and picker spec).
 							...(session.status !== "exited" ? {
-								picker: <AgentPicker cli={session.cli} model={session.model} effort={session.effort}
-									models={{ ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) }} connected={connected ?? []} {...(missing ? { missing } : {})} {...(checking ? { checking } : {})}
+								picker: <AgentPicker bare agents={pickerAgents(connected ?? [], missing, checking)}
+									lists={{ ...savedModels, ...(session.models ? { [session.cli]: session.models } : {}) }}
+									value={{ cli: session.cli, ...(session.model !== undefined && { model: session.model, ...(session.effort !== undefined && { effort: session.effort }) }) }}
 									disabled={session.status !== "idle"} reason={session.status === "working" || session.status === "waiting" ? "Wait for the turn to end." : "Wait for the session to start."}
-									onChange={(choice) => {
+									onChange={(choice) => session.status === "idle" && choice.model !== undefined && onSetModel?.(session.key, choice.model, choice.effort)}
+									onSwitch={(choice) => {
 										if (session.status !== "idle") return;
-										if (choice.cli !== session.cli) onSwitch?.(session.key, choice);
-										else if (choice.model !== undefined) onSetModel?.(session.key, choice.model, choice.effort);
+										switched.current = true;
+										onSwitch?.(session.key, choice);
 									}} />,
 							} : {}),
 						} : {})}
