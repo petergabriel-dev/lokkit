@@ -16,6 +16,7 @@ export interface AgentUsage {
 
 /** A limit under this many percent left is low. */
 const LOW = 20;
+export const isLow = (left: number): boolean => left < LOW;
 const DAY_MS = 86_400_000;
 const MINUTE_MS = 60_000;
 /** An agent's limits are read again after this long, whatever happens. */

@@ -123,6 +123,20 @@ test("icon buttons and tooltips: the sizes, the wait, the float pane, and solid 
 	assert.match(reduced, /\.button-quiet\.button-icon\[aria-pressed="true"\],\s*\.tooltip \{\s*background: var\(--surface-solid-raised\);/);
 });
 
+test("agent picker: a float pane beside its button that never leaves the window, the ring inside a row, and solid under Reduce transparency", () => {
+	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
+	assert.match(rule(".agent-pane"), /position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;\s*position-try-order: most-height;[\s\S]*width: var\(--size-picker\);\s*max-height: calc\(100% - 2 \* var\(--space-1\)\);[\s\S]*overflow: hidden auto;[\s\S]*var\(--glass-fill-modal\)[^;]*var\(--ambient-base\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);\s*box-shadow: var\(--shadow-modal\);/);
+	assert.match(rule(".agent-picker-label"), /overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;/);
+	assert.match(rule(".agent-option:has(:checked)"), /font: var\(--type-body-strong\);[\s\S]*background: var\(--float-selected\);/);
+	assert.match(css, /\.agent-option:has\(:focus-visible\),\s*\.agent-more:focus-visible \{\s*outline: 2px solid var\(--focus\);\s*outline-offset: -2px;/);
+	assert.match(rule(".agent-note[data-low]"), /color: var\(--attention\);/);
+	const block = css.slice(css.indexOf(".agent-picker {"), css.indexOf(".agent-switch .button {"));
+	assert.doesNotMatch(block, /transition|animation|#[0-9a-f]{3}|rgb/i);
+	const reduced = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"));
+	assert.match(reduced, /\.agent-picker\[aria-expanded="true"\] \{\s*background: var\(--surface-solid-raised\);/);
+	assert.match(reduced, /\.agent-pane,[\s\S]*?\{\s*background: var\(--surface-solid-raised\);/);
+});
+
 test("the panel header shows the CLI and mode in full: only the limits shorten, and the state wraps first", () => {
 	for (const who of [
 		'<span className="panel-who">{label}{session.version ? ` ${session.version}` : ""} · <span className="mode-word">{MODE_LABELS[session.mode]}</span></span>',

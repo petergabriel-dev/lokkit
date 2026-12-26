@@ -204,6 +204,212 @@ body {
 	color: var(--on-action);
 }
 
+/* --- AgentPicker --- */
+
+/* The button: one line, and the label is what gives way. */
+.agent-picker {
+	min-width: 0;
+	max-width: 100%;
+	padding: 0 var(--space-2);
+	font: var(--type-caption);
+	font-weight: 600;
+	color: var(--ink-muted);
+	background: transparent;
+	box-shadow: none;
+}
+
+.agent-picker-bare {
+	border-color: transparent;
+}
+
+.agent-picker:hover:not(:disabled),
+.agent-picker:active:not(:disabled),
+.agent-picker[aria-expanded="true"] {
+	color: var(--ink);
+	background: var(--glass-fill);
+}
+
+.agent-picker-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The pane: a float pane in the top layer beside its button, on the side with more room, scrolling inside. */
+.agent-pane {
+	position-area: block-start span-inline-end;
+	position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+	position-try-order: most-height;
+	inset: auto;
+	box-sizing: border-box;
+	width: var(--size-picker);
+	max-height: calc(100% - 2 * var(--space-1));
+	margin: var(--space-1);
+	padding: 0;
+	overflow: hidden auto;
+	font: var(--type-body);
+	color: var(--ink);
+	background: linear-gradient(var(--glass-fill-modal), var(--glass-fill-modal)), var(--ambient-base);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-modal);
+}
+
+.agent-pane:popover-open {
+	display: flex;
+	flex-direction: column;
+}
+
+.agent-columns {
+	display: grid;
+	flex: 1 1 auto;
+	grid-template-columns: var(--size-picker-agents) minmax(0, 1fr);
+	/* A heading and two options at least; under that, the whole pane scrolls. */
+	min-height: calc(3 * var(--size-option));
+}
+
+.agent-column {
+	box-sizing: border-box;
+	min-height: 0;
+	padding: var(--space-2);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+
+.agent-column + .agent-column {
+	border-left: 1px solid var(--glass-stroke);
+}
+
+.agent-heading,
+.agent-hint {
+	margin: 0;
+	padding: var(--space-1) var(--space-2);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.agent-heading {
+	font-weight: 600;
+}
+
+.agent-hint {
+	font-weight: 400;
+	overflow-wrap: anywhere;
+}
+
+.agent-option,
+.agent-more {
+	position: relative;
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	width: 100%;
+	min-height: var(--size-option);
+	padding: var(--space-1) var(--space-2);
+	font: var(--type-body);
+	color: var(--ink);
+	text-align: left;
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-sm);
+}
+
+.agent-option[data-muted],
+.agent-more {
+	color: var(--ink-muted);
+}
+
+.agent-option:hover,
+.agent-option:active,
+.agent-more:hover,
+.agent-more:active {
+	background: var(--float-hover);
+}
+
+.agent-option:has(:checked) {
+	font: var(--type-body-strong);
+	color: var(--ink);
+	background: var(--float-selected);
+}
+
+/* Inside the row, so the pane's edge never cuts it. */
+.agent-option:has(:focus-visible),
+.agent-more:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+}
+
+.agent-option-words {
+	display: grid;
+	min-width: 0;
+}
+
+.agent-option-name,
+.agent-note {
+	overflow-wrap: anywhere;
+}
+
+.agent-note {
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink-muted);
+}
+
+.agent-note[data-low] {
+	color: var(--attention);
+}
+
+.agent-efforts,
+.agent-switch {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	padding: var(--space-2);
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.agent-efforts > [role="radiogroup"] {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	min-width: 0;
+}
+
+.agent-effort {
+	width: auto;
+	min-height: var(--size-button);
+	padding: 0 var(--space-3);
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink-muted);
+}
+
+.agent-effort:has(:checked) {
+	font: var(--type-caption);
+	font-weight: 600;
+}
+
+.agent-switch {
+	gap: var(--space-4);
+	padding: var(--space-3) var(--space-4);
+}
+
+.agent-switch p {
+	margin: 0;
+	font: var(--type-caption);
+	font-weight: 400;
+	color: var(--ink-muted);
+}
+
+.agent-switch .button {
+	flex: none;
+}
+
 /* --- App shell --- */
 
 /* Threads, the selected thread, then plans and notes. Each side column opens and closes from the View menu. */
@@ -4048,9 +4254,18 @@ body {
 		background: var(--surface-solid);
 	}
 
+	.agent-picker {
+		background: transparent;
+	}
+
+	.agent-picker[aria-expanded="true"] {
+		background: var(--surface-solid-raised);
+	}
+
 	.dialog,
 	.worker-bubble,
 	.mention-list,
+	.agent-pane,
 	.pane[data-overlay],
 	.pane-list > li:has(> .pane-row:hover) {
 		background: var(--surface-solid-raised);

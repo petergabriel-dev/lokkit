@@ -14,8 +14,11 @@ import type { RecentProjects } from "../../../src/app/main/opening.ts";
 import type { ChatEvent, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { SectionDiff } from "../../../src/app/main/plans.ts";
 import type { LokkitApi } from "../../../src/app/preload/preload.ts";
+import { useState } from "react";
 import { createRoot } from "react-dom/client";
+import { AgentPicker, type AgentPickerProps } from "../../../src/app/renderer/AgentPicker.tsx";
 import { App } from "../../../src/app/renderer/App.tsx";
+import { UsageProvider } from "../../../src/app/renderer/UsagePanel.tsx";
 import { IconButton, type IconButtonProps } from "../../../src/app/renderer/Icon.tsx";
 
 declare global {
@@ -31,6 +34,29 @@ export const OTHER = "123e4567-e89b-42d3-a456-426614174003";
 const at = (minute: number) => `2026-12-22T09:${String(minute).padStart(2, "0")}:00.000Z`;
 
 type Listener = (...args: any[]) => void;
+
+/** A root of its own at the end of an element, or at a corner of the window. */
+function place(parent: string, corner?: string) {
+	const host = document.createElement("span");
+	if (corner) host.style.cssText = `position: fixed; z-index: 9; ${corner}`;
+	document.querySelector(parent)!.append(host);
+	return createRoot(host);
+}
+
+const BOTH: Cli[] = ["claude", "codex"];
+
+function PickerHarness({ started, value: first, ...props }: Omit<AgentPickerProps, "onChange" | "onSwitch"> & { started?: boolean }) {
+	const [value, setValue] = useState(first);
+	const [off, setOff] = useState(false);
+	const { picks } = (window as any).lk;
+	(window as any).lk.pickerOff = setOff;
+	return (
+		<UsageProvider connected={BOTH} turns={{}}>
+			<AgentPicker {...props} value={value} disabled={props.disabled || off} onChange={(choice) => { picks.push(["change", choice]); setValue(choice); }}
+				{...(started ? { onSwitch: (choice) => { picks.push(["switch", choice]); setValue(choice); } } : {})} />
+		</UsageProvider>
+	);
+}
 
 /** The open screen's saved projects, by `?open=`. Their keys are their place in the list, as 32 hex characters. */
 export function recents(kind: string): RecentProjects {
@@ -142,13 +168,10 @@ function fixture() {
 		},
 		count: (name: string) => calls.filter((call) => call.name === name).length,
 		/** Puts an icon button at the end of an element, or at a corner of the window. */
-		icon: (parent: string, props: IconButtonProps, corner?: string) => {
-			const host = document.createElement("span");
-			host.className = "icon-host";
-			if (corner) host.style.cssText = `position: fixed; z-index: 9; ${corner}`;
-			document.querySelector(parent)!.append(host);
-			createRoot(host).render(<IconButton {...props} />);
-		},
+		icon: (parent: string, props: IconButtonProps, corner?: string) => place(parent, corner).render(<IconButton {...props} />),
+		/** The same for an agent picker: `picks` holds what it answered. `started` makes it a started conversation's. */
+		picks: [] as unknown[],
+		picker: (parent: string, props: Omit<AgentPickerProps, "onChange" | "onSwitch"> & { started?: boolean }, corner?: string) => place(parent, corner).render(<PickerHarness {...props} />),
 	};
 	const own: Record<string, (...args: any[]) => unknown> = {
 		getProject: () => project,
