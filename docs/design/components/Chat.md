@@ -84,7 +84,7 @@ An agent's question, answered in the chat. `Transcript` renders it for a `questi
 - **Design delta (redesign):** new; replaces the CLI's own question screen in the terminal.
 - **Props/types:** `{ id: string; questions: { question: string; header: string; multiSelect: boolean; options: { label: string; description: string }[] }[]; answers?: Record<string, string>; onAnswer(id: string, answers: Record<string, string>): void }`. At most 4 questions of 4 options each reach the page.
 - **Variants:**
-  - Single choice (radios) or multiple choice (checkboxes), each with an "Other" text field.
+  - Single choice (radios) or multiple choice (checkboxes), each with an "Other" text field. *Superseded on 2026-12-27: a planner's single question with one choice has Reply in its place, [below](#lokkit-ui-2026-12-27).*
   - Open or answered.
 - **States:**
   - **Default.**
@@ -139,7 +139,7 @@ Home's card for handing the discussion off to a Plan conversation: the agent, mo
 - **Design delta:** not a redesign; a new action inside the existing card.
 - **Props/types:** from the card's context: `live`, `pressable`, `lists: ModelLists`, plus `connected: readonly Cli[]` (the agents signed in) and `plannerDefault?: { cli; model?; effort? }` (the project's planner default). From the action: `cli?`, `model?`, `effort?`. The click sends `{ kind: "plan-handoff", cli, model?, effort? }`.
 - **Variants:**
-  - **Clickable (live):** the "Suggestion" label, the reason, then three labelled selects (Agent, Model, Effort) in one row that wraps, then the Plan button, then Dismiss.
+  - **Clickable (live):** the "Suggestion" label, the reason, then three labelled selects (Agent, Model, Effort) in one row that wraps, then the Plan button, then Dismiss. *Superseded on 2026-12-27: the selects are one AgentPicker, [below](#lokkit-ui-2026-12-27).*
   - **Record (not live):** the label, the reason, and "Plan with <agent> · <model> · <effort>" as plain text, leaving out a part that wasn't chosen; no controls.
 - **Prefill:** the action's own values; else the project's planner default; else Home's own agent with "Default model". An agent, model or effort the lists don't hold is never preselected: the select falls back to the next source.
 - **Agent select:** only the agents in `connected`. Changing it resets Model to "Default model" and Effort to the model's default.
@@ -280,7 +280,7 @@ Frozen in the M10b plan (`m10b-window`), task 1, for tasks 4, 7, 8 and 11. Match
   - an answered row: → its state reads "answered" in `--color-text-muted`, and its border returns to `--color-border` *Superseded by M10d (Clear Glass), below.*
   - a Build with a revision waiting: "Open plan" → "Approve revision…", "Show changes", "Dismiss" (moved from the session panel's plan-change lines); Approve revision… asks in the native confirmation as before
 - **Reply box:** opens inside the row, under its line: a label "Reply to Planner · <title>" or "Reply to Build · <title>", a textarea (same limits as the Composer: at most 64 KiB), then "Send to planner" or "Send to Build", and "Cancel". Sending to a running worker goes to its own session; to a paused Build or a closed saved planner it resumes the worker with the text as its first message. While sending, the button reads "Sending…" with `aria-busy`. On failure the text stays and the reason shows under it in `--color-danger-text` with `role="alert"` ("Lokkit couldn't resume the planner: …" or "Lokkit couldn't send your reply: …"). On success the box closes and the row reads "answered". The conversation's agent gets nothing. *Superseded by M10d (Clear Glass), below.*
-- **Asking:** the row keeps "From <label>" and each pending QuestionCard, and Reply under them. Answering either way makes the row "answered". A Reply is the answer to every question shown, in the user's own words, as Other is (L23).
+- **Asking:** the row keeps "From <label>" and each pending QuestionCard, and Reply under them. Answering either way makes the row "answered". A Reply is the answer to every question shown, in the user's own words, as Other is (L23). *Superseded on 2026-12-27: with one question and one choice, Reply sits beside Submit, [below](#lokkit-ui-2026-12-27).*
 - **Place in the transcript (supersedes M9b):** a row moves to after the last row only when it turns into something that needs the user: asking, Build needs you, plan change, a revision waiting, Build requested, ready to review. Replied and paused update in place and add nothing to the count. A row never lands inside the conversation's running reply: while the conversation's turn runs, new and moved rows wait, then appear after the turn's last row when it ends. An answered row stays where it is until its worker needs the user again.
 - **"needs you ↓":** when a row turns into needs-you while the transcript is scrolled up (not within 8 px of the bottom), the view stays put and a "needs you ↓" button floats at the transcript's bottom edge, centred above the composer. Choosing it scrolls the row into view and hides the button; reaching the bottom hides it too. `--color-warning-bg`/`--color-warning-text`, `--radius-2`, `--text-xs` semibold, at least 24 px high. *Superseded by M10d (Clear Glass), below.*
 - **Props/types:** `WorkRowProps` loses `onOpenThread`, `onOpenReview`, `onOpenPlan`; gains `onOpen(item: WorkItem, tab?: WorkerTab): void`, `onReply(item: WorkItem, text: string): Promise<string | undefined>` (the refusal, or nothing), `onApproveRevision(buildId: string, planId: string): void`, `onDismiss(buildId: string): void`. `WorkRowProps` gains `answered?: boolean`, from `work.ts`'s `Answered` map (item key → the attention it had when answered), so the counts need no placement (amended in task 7).
@@ -382,7 +382,7 @@ Files, folders and images attached to a message, and the @ list of project files
 - **An @ pick is text, not a pill:** it stays in the sentence as `@<project-relative path>`, so word order is kept.
 - **The @ list is a float pane** (`--glass-fill-modal` over `--ambient-base`, 1 px `--glass-stroke`, `--shadow-modal`, `--radius-md`). The active option is marked by a 2 px `--control-stroke` rule on its left and `--ink`; the others are `--ink-muted`. Never a second fill.
 - **Motion:** none.
-- **Tokens added:** the size primitives `--size-thumb` (28 px), `--size-preview` (320 px) and `--size-menu-max` (240 px).
+- **Tokens added:** the size primitives `--size-thumb` (28 px), `--size-preview` (320 px) and `--size-menu-max` (240 px). *Superseded on 2026-12-27: 392 px, [below](#lokkit-ui-2026-12-27).*
 - **Not covered:** [WorkRow](#m10b-workrow-with-open-reply-and-answered-2026-12-19)'s Reply box stays text only.
 
 **Copy:**
@@ -402,7 +402,7 @@ A file, folder or image dropped on the chat column, pasted into the field or pic
 
 - **File path:** `src/app/renderer/Chat.tsx` (`Composer`, new `AttachmentPills`), new `src/app/renderer/attach.ts` (pure helpers: add with de-duplication and the 20 limit, kind hint from the dropped item, labels), `SessionPanel.tsx` and `App.tsx` (state, the drop zone, the menu command), `app.css`.
 - **Base component:** reuse `Composer`; new `AttachmentPills`; Attach… reuses the quiet Button.
-- **Design delta:** Composer pane → gains a pill row above the field, shown only when it has pills or a drag is over the column; foot → gains Attach… left of the picker; everything else unchanged (frozen in M10d).
+- **Design delta:** Composer pane → gains a pill row above the field, shown only when it has pills or a drag is over the column; foot → gains Attach… left of the picker; *Superseded on 2026-12-27: Attach is the paperclip, [below](#lokkit-ui-2026-12-27).* everything else unchanged (frozen in M10d).
 - **Props/types:** `Composer` gains `attached?: DraftAttachment[]`, `onAttached?(next)`, `onAttach?()`, `dragging?: boolean`; `onSend(text, paths)`. `DraftAttachment { kind; path; name }`. The owner holds the list (App for the bare composer, beside the draft; SessionPanel for a session), so a failed start keeps it and Send clears it.
 - **Variants:** no pills; pills; dragging ("Drop to attach" in the row, a 2 px `--control-stroke` outline on the pane).
 - **States:** default; hover and active as Button; focus-visible ring on each Remove and on Attach…; disabled with the field (`starting`, `ended`, `error`); loading (a pasted image saving: its pill reads "image · saving…", Send off until it ends); empty (no row); error (one line under the field, `role="alert"`, the copy above; the draft kept).
@@ -511,7 +511,7 @@ An object pill's button opens its snapshot, exactly as the agent will get it.
 
 ### MentionList: grouped `@` and `/` lists
 
-M11a's list, grouped, for both triggers. `@` lists files, folders, plans, conversations and Builds; `/` lists the active agent's skills and Lokkit's actions.
+M11a's list, grouped, for both triggers. `@` lists files, folders, plans, conversations and Builds; `/` lists the active agent's skills and Lokkit's actions. *Superseded on 2026-12-27: with only `/` typed, each group shows its first few, [below](#lokkit-ui-2026-12-27).*
 
 - **File path:** `src/app/renderer/Chat.tsx` (`MentionList`), `attach.ts`, `SessionPanel.tsx`, `App.tsx` and `WorkerModal.tsx` (each passes its sources and actions), `app.css`.
 - **Base component:** reuse `MentionList`, now taking groups.
@@ -563,7 +563,7 @@ The active agent's own commands and the user's snippets, picked from `/` in the 
 
 - **File path:** `src/app/renderer/Chat.tsx` (`MentionList`, `Composer`), `attach.ts` (`slashGroups`, the shared-name rule), `SessionPanel.tsx`, `App.tsx` and `WorkerModal.tsx` (each passes its providers), `app.css`.
 - **Base component:** reuse M11b's `MentionList`.
-- **Design delta:** `/` gains the Snippets and Commands groups before Skills, a per-group status line, and the shared-name line; the pane, its size, headings and active-option rule unchanged.
+- **Design delta:** `/` gains the Snippets and Commands groups before Skills, a per-group status line, and the shared-name line; the pane, its size, headings and active-option rule unchanged. *Superseded on 2026-12-27: the size and headings changed, [below](#lokkit-ui-2026-12-27).*
 - **Props/types:** `MentionList` gains on each group `status?: "loading" | "error" | "idle-only"` and `note?: string`; `active` may be `""` (no active option). `MentionHit` gains `snippet` (`name`, `revision`) and `command` (`id`, `name`, `args`, `confirm`), each with an opaque `id`, a `label` and a `detail`. `Composer` gains `snippets?: ComposerSnippets` (`list()`, `read(name)`), `commands?: ComposerCommands` (`list()`, `run(id, args)`) and `onSaveSnippet?(text)`.
 - **Variants:** all four groups; a group loading; a group failed; Commands while working; the shared-name list; each empty line; the more line.
 - **States:** default; hover as the active option; active the 2 px `--control-stroke` rule and `--ink`, the others `--ink-muted`; no active option (shared name): no rule anywhere; focus stays in the field; disabled with the field; loading: a group's "Loading…" line in `--ink-muted` and the other groups usable; empty and error as the variants, the error line in `--ink-muted` (it is one group's state, not the Composer's error).
@@ -648,7 +648,7 @@ Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names
 
 - **Open:** as above.
 - **Answered:** the chosen labels, as above.
-- **Marks (L41, added 2026-12-23):** an answered card marks the options that were chosen, wherever it is drawn: live, from a saved transcript, or in a planner's row. An answer that is none of the options marks Other and shows its text there. A question with no answer marks nothing. The inputs stay disabled.
+- **Marks (L41, added 2026-12-23):** an answered card marks the options that were chosen, wherever it is drawn: live, from a saved transcript, or in a planner's row. An answer that is none of the options marks Other and shows its text there. *Superseded on 2026-12-27: a card drawn without Other shows that text on its Answered line only, [below](#lokkit-ui-2026-12-27).* A question with no answer marks nothing. The inputs stay disabled.
 - **Answered in chat (L19):** the user typed a message, and the agent got it in place of the options. The inputs are disabled, nothing is selected, Submit is gone, and one line in the answered line's style reads "Answered in chat". It shows only when Lokkit knows the message ended that question, by the question's id: never guessed from a later message.
 - **Withdrawn:** ended with no answer. By Stop: "Not answered: stopped", as above. When the agent moved on or its session ended: "Not answered".
 - **Not on record:** a saved transcript from before this fix can't say how a question ended. Its card takes no answer and says "How this ended isn't on record."
@@ -740,3 +740,49 @@ An idle planner whose latest plan is a draft waiting for the user reads "Plan re
 - **Motion:** none.
 - **Accessibility:** the state is in the group's label, "Planner: <label>, Plan ready"; the transcript's status region says once "A plan is ready for you".
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050.
+
+## Lokkit UI (2026-12-27)
+
+Frozen in the Lokkit UI plan (`p-2e712184b8fb`), task 3 (2026-12-27), from the handoff in [`reference/lokkit-ui/`](../reference/lokkit-ui/README.md). Everything not named here stays as above.
+
+### MentionList: the first few of each group
+
+- **When:** only `/` is typed. Each group shows its first 3 options, or 2 in a window under 760 px high (D1), so all four groups fit without scrolling. One more character, or `@`, lists every match.
+- **Heading:** a shortened group says how many there are: "Skills · 3 of 23". The count announced is of the options shown.
+- **Shared names:** the shared-name rule looks at every match, not only those shown. When a hidden one shares the first option's name the line reads "2 items are named ‹name›. Keep typing to see them all."
+- **Height:** at most `--size-menu-max` (392 px), and never more than the room above the composer, so the list stays inside the window in an empty project too.
+
+### QuestionCard and WorkRow: Reply in your own words
+
+- **A planner's row with exactly one question, with one choice:** Other goes, and "Reply in your own words", a quiet Button, sits beside Submit. It opens the row's Reply box, as Reply does.
+- **Several questions, or a multiple choice, keep Other**, with Reply under the cards (D2): one Reply answers every pending question with the same text. A chat's own card, which has no Reply, keeps Other too.
+- **Props:** `QuestionCard { reply? }`.
+
+### WorkRow: the task bar
+
+- **TaskBar { done; total }:** a Build's row, unless it's discarded, has a thin bar under its line: one mark per task, `--space-1` high with `--space-1` between them, `--radius-pill`; a finished task in `--build`, the rest in `--glass-stroke`. No tasks: no bar.
+- It is `aria-hidden`: "Building · 3/6" beside it says the same, and stays.
+
+### Icons (step 2)
+
+The controls, icons, names and rules are [Icon](Icon.md)'s.
+
+- **Composer:** Attach is the paperclip, then the picker's button at the left; Stop (while a turn runs) and Send are round, at the right, always on one line. A send that is pending keeps `aria-busy` and is named "Starting…" or "Sending…".
+- **AttachmentPills and a sent message's pills:** `file` or `folder` in `--ink-muted` in place of the kind's word, which stays as hidden text; an image keeps its thumbnail. Remove is a small `x` named "Remove ‹name›".
+- **Tool lines:** the tool's icon in `--ink-muted` in place of its name, which stays as hidden text; a tool Lokkit has no icon for keeps its name in view beside `wrench` (D9). A finished tool ends in `check` with "ok" as hidden text; "running" and "failed" stay words. A command's row (CommandRow) doesn't change.
+- **WorkRow:** Open and Reply are icon buttons. Open review and Reply in your own words keep their words.
+
+### PlanHandoff and ApproveBuildCard: the picker (step 3)
+
+- **A live plan suggestion:** the reason, then "Plan with" (`--type-caption`, `--ink-muted`) and the bordered [AgentPicker](AgentPicker.md) on one line that wraps, then Plan and Dismiss. Only Plan sends the request. With no agent signed in: "Sign in to an agent to plan.", as before.
+- **ApproveBuildCard and PlanCard:** "Build with" and the picker, "Suggested by the planner: …" under them when there is one, then Approve Build ([PlansPane](PlansPane.md#lokkit-ui-2026-12-27)).
+- **Disabled:** on a card that isn't live, while starting and at the Build cap, as the selects were.
+
+### The centred column (step 2)
+
+- **In the main window** the transcript's rows are at most `--size-transcript` wide and the composer at most `--size-composer`, both centred, with `--space-3` at the sides below that. The transcript stays full width, so its scrollbar is at the pane's edge. The `@` and `/` lists line up with the composer.
+- **In the worker window** nothing changes.
+
+- **Tokens:** those above, plus `--size-transcript`, `--size-composer`, `--build`, `--size-icon-line`.
+- **Motion:** none added.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.

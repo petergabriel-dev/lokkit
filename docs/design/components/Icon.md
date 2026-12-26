@@ -1,0 +1,75 @@
+# Icon
+
+Icons for everyday controls, the button that holds one, and its tooltip. Frozen in the Lokkit UI plan (`p-2e712184b8fb`), task 3 (2026-12-27), for tasks 6 and 7. From the handoff's sections 4.1 and 4.2 ([`reference/lokkit-ui/`](../reference/lokkit-ui/README.md)) and its `chat.png`. It ends the rule "no icons"; there is still no emoji ([README](../README.md#accessibility-non-negotiable)).
+
+- **File path:** `src/app/renderer/Icon.tsx`, with its rules in `src/app/renderer/app.css`.
+- **Base component:** new `Icon`; new `IconButton` on `.button`.
+- **Design delta:** new; matches `chat.png`. Row heights, order and colours stay as they are.
+- **Props/types:**
+  - `Icon { name: IconName; size?: "button" | "line" | "small" }`.
+  - `IconButton { icon: IconName; name: string; tone?: "quiet" | "primary"; round?: boolean; small?: boolean }`, and the native button's props.
+  - `IconName` is one of 17: `arrow-up`, `check`, `chevron-down`, `chevron-right`, `file`, `folder`, `hammer`, `maximize-2`, `panel-right`, `paperclip`, `pencil`, `reply`, `square`, `square-pen`, `square-terminal`, `wrench`, `x`.
+
+## Icon
+
+- Inline SVG from the handoff's paths, `aria-hidden`, drawn in `currentColor` with a stroke width of 1.75. The icons' ISC licence text is in the file. No package.
+- **Sizes:** `button` `--size-icon` (16 px), `line` `--size-icon-line` (14 px), `small` `--size-icon-small` (12 px).
+- An icon says nothing by itself: a button's name, hidden text or the words beside it do.
+
+## IconButton
+
+- **Size:** `--size-button` (28 px) square at every window size; `small` is `--size-control` (24 px).
+- **Variants:** quiet (the default: transparent, `--ink-muted`); primary (`--action` with `--on-action`); round (`--radius-pill` in place of `--radius-md`; `small` uses `--radius-sm`).
+- **States:**
+  - **Default:** as its variant.
+  - **Hover:** `--glass-fill-strong` with `--ink`, as quiet buttons already have; after 350 ms, the tooltip.
+  - **Focus-visible:** the 2 px `--focus` ring, offset 2 px, with the tooltip.
+  - **Active:** as hover.
+  - **Pressed (`aria-pressed`):** `--glass-fill` with `--ink`.
+  - **Disabled:** as Button; the native `title` keeps the reason it has today.
+  - **Loading:** `aria-busy`, and `name` says what is happening ("Sending…").
+  - **Empty, error:** none.
+- **Accessibility:** a native `button` whose `aria-label` is `name`.
+
+## Tooltip
+
+- **Content:** the button's name, and nothing else.
+- **When:** the pointer rests on the button for 350 ms, or the keyboard focuses it. The pointer can move onto the tooltip and it stays; 150 ms after the pointer leaves both, it hides ([WCAG 1.4.13](https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus)).
+- **Escape** hides an open tooltip and does nothing else: the agent keeps working, and an open dialog or pane stays open, wherever the focus is. The next Escape does what it does without a tooltip.
+- **Place:** in the top layer, so no scrolling pane clips it: `--space-1` above the button, or below when there is no room above. It never leaves the window.
+- **Look:** a float pane: `--glass-fill-modal` over `--ambient-base`, 1 px `--glass-stroke`, `--shadow-modal`, `--radius-sm`, padded `--space-1` by `--space-2`, `--type-caption` in `--ink`.
+- **Motion:** none, only the wait. Nothing to reduce.
+- **Reduce transparency:** `--surface-solid-raised`.
+- **Hidden from screen readers' second reading:** it repeats the button's name, so it isn't announced as a description.
+
+## Which controls (handoff 4.1)
+
+| Control | Icon | Name |
+|---|---|---|
+| Attach, in every composer | `paperclip` | Attach files |
+| Send, also in a worker's chat | `arrow-up`, primary, round | Send |
+| Stop the turn, in a composer | `square`, filled, round | Stop |
+| New conversation, at the right of the "Conversations" heading | `square-pen` | New conversation |
+| Show or hide Plans and notes | `panel-right`, with `aria-pressed` | Show plans and notes; Hide plans and notes |
+| Close, in the worker window and on the narrow Plans and notes | `x` | Close; Hide plans and notes |
+| Remove an attachment | `x`, small | Remove ‹name› |
+| Open, on a worker's row | `maximize-2` | Open |
+| Reply, on a worker's row | `reply` | Reply |
+| Open its Build, in Plans and notes | `hammer` | Open its Build |
+
+While a send is pending the button keeps `aria-busy`, and "Starting…" or "Sending…" is its name.
+
+In place of words that aren't buttons:
+
+| Where | Icon | Rule |
+|---|---|---|
+| An attachment's kind | `file`, `folder`, line size | An image keeps its thumbnail. The kind stays as hidden text. |
+| A tool's line | `file` for a read, `pencil` for an edit, `square-terminal` for a command, else `wrench` | The tool's name stays as hidden text, or in view beside `wrench` (D9). |
+| A tool that finished | `check` | "ok" is hidden text. "running" and "failed" stay words, never an icon. |
+
+`chevron-down` is the agent picker's, `chevron-right` a fold's arrow, and `check` also a chosen option's.
+
+**Words stay on** Approve Build, Approve revision…, Merge, Request changes, Discard, Resume, End planner, Stop on a Build, Open review, Submit, Reply in your own words, Plan, Commit, Not now, Sign in…, Switch to ‹agent›, and every button inside a settings dialog (D8).
+
+- **Tokens:** `--size-button`, `--size-control`, `--size-icon`, `--size-icon-line`, `--size-icon-small`, `--radius-md`, `--radius-pill`, `--radius-sm`, `--ambient-base`, `--glass-fill`, `--glass-fill-strong`, `--glass-fill-modal`, `--glass-stroke`, `--shadow-modal`, `--surface-solid-raised`, `--action`, `--on-action`, `--ink`, `--ink-muted`, `--focus`, `--type-caption`, `--space-1` and `--space-2`.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.

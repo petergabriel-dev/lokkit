@@ -181,13 +181,15 @@ Every pair passes with Clear Glass's own values; none was changed. Signal's pair
 - [UsagePanel](components/UsagePanel.md): how much of each connected agent's plan limit is left, under Conversations in the left column (2026-12-26).
 - [SessionPanel](components/SessionPanel.md): a conversation's header, version warning and chat view, and PastThreadPanel for one that isn't running (M3); the first message's suggestions, no-agent note and git notes (2026-12-26).
 - [Chat](components/Chat.md): the chat view's Transcript, Composer and QuestionCard (M7); each conversation's WorkRow and ApproveBuildCard (M9b); the CommitOfferCard (M10c); attachments and the @ list (M11a); inline pills, the object preview and the grouped `@` and `/` lists (M11b); commands and snippets in `/`, the CommandPrompt and a command's row (M11c).
-- [PlansPane](components/PlansPane.md): saved plans, their tasks and lineage, and discussion notes: the right column, a read-only library since M10b.
+- [PlansPane](components/PlansPane.md): saved plans, their tasks and lineage, and discussion notes: the right column, a read-only library since M10b, one list hidden at the start since 2026-12-27.
 - [BuildReview](components/BuildReview.md): a Build's commits, task by task, with Merge and Request changes: the WorkerModal's Review tab since M10b.
 - [SetupCommandDialog](components/SetupCommandDialog.md): the project's setup command, run in each new Build worktree (M4a).
 - [McpServersDialog](components/McpServersDialog.md): the project's MCP server allowlist (M5).
 - [DefaultsDialog](components/DefaultsDialog.md): the project's default agent, model and effort for conversations and for planners (M9a).
 - [SnippetsDialog](components/SnippetsDialog.md): the user's personal snippets, listed, edited and saved from a message (M11c).
 - [WorkerModal](components/WorkerModal.md): a planner or Build opened over the window, with its tabs, header actions and the "others need you" bubble (M10b).
+- [Icon](components/Icon.md): the icons, the icon button and its tooltip, and which controls have one (2026-12-27).
+- [AgentPicker](components/AgentPicker.md): the button and pane that choose an agent, its model and its effort, and show what is left (2026-12-27).
 
 ## Accessibility (non-negotiable)
 

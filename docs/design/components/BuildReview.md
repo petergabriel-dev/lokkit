@@ -20,7 +20,7 @@ A Build's commits, task by task, with Merge and Request changes. It replaces the
 - **Content**, in order:
   - A header with the plan title, "<base> ← <branch>", the commit count, and either "Fast-forward" or "<base> has moved: Lokkit will make a merge commit".
   - Warnings for uncommitted files, docs check findings and a failed setup command, with its output tail.
-  - One section per commit: the task title, the short commit, the file list with status letters, and the diff as plain monospace text in a scrolling block, marked "truncated" when cut.
+  - One section per commit: the task title, the short commit, the file list with status letters, and the diff as plain monospace text in a scrolling block, marked "truncated" when cut. *Superseded on 2026-12-27: the commits fold, [below](#lokkit-ui-2026-12-27).*
   - A Request changes field, multi-line and at most 2,000 characters, with its button.
   - Merge.
   - Back to terminal.
@@ -196,3 +196,16 @@ Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names
 - **One scroll (L43, added 2026-12-23):** the Review tab scrolls as a whole. The actions follow the commits at their full height, with no cap and no scroll of their own, so the refusal's box shows in full and nothing empty sits under the buttons. In a long review, Merge is reached by scrolling to the end.
 - **A settled row's name (L45, added 2026-12-23):** a row's accessible name is "<conversation>: <n> files". Once its offer is committed, or has nothing left to commit, the outcome follows, in the words the transcript announces: "login: 1 file. Committed 1234567 on main." The visible text is unchanged.
 - **Focus ring (L32):** the tab panel's scroll edges leave room for the whole 2 px ring and its 2 px offset, on Refresh and on every other control there.
+
+## Lokkit UI (2026-12-27)
+
+Frozen in the Lokkit UI plan (`p-2e712184b8fb`), task 3 (2026-12-27), from the handoff in [`reference/lokkit-ui/`](../reference/lokkit-ui/README.md). Everything not named here stays as above.
+
+- **The commits fold.** A commit's title is a button with its short commit and "Show" or "Hide" at the right, in `--type-caption`, `--ink-muted`; under it, when open, its files and diff. One is open at a time (D3).
+- **At first** the first commit is open. When the merge is refused, all start folded, so the refusal is in view.
+- **Merge doesn't wait** for every commit to be opened, as before (D4). Its confirmation doesn't change.
+- **States:** the title's hover and active as its row; focus-visible the 2 px `--focus` ring, offset 2 px; loading, empty and error unchanged.
+- **Accessibility:** the title is a native button in the commit's heading, with `aria-expanded`; "Show" and "Hide" are `aria-hidden`. At least `--size-control` high.
+- **The dialog behind it is solid:** see [WorkerModal](WorkerModal.md#lokkit-ui-2026-12-27).
+- **Motion:** none.
+- **Verification viewports:** as above.

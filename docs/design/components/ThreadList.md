@@ -162,7 +162,7 @@ Live conversations in start order, then past ones newest first. Each is followed
 
 ## M10b: the Conversations list (2026-12-19)
 
-Frozen in the M10b plan (`m10b-window`), task 1, for tasks 5 and 6. The left column lists conversations only, live and past together, ordered by each conversation's own last activity (its messages and its agent's turns; a worker's event never reorders it). Workers leave the list: they show as rows in their conversation and open in the [WorkerModal](WorkerModal.md). Each row carries a count of the rows in that conversation that need the user. "+ New conversation" stays at the foot. Supersedes the M10a section's worker rows, its order (live first, then past) and the conversation's `--color-mode-home` rule.
+Frozen in the M10b plan (`m10b-window`), task 1, for tasks 5 and 6. The left column lists conversations only, live and past together, ordered by each conversation's own last activity (its messages and its agent's turns; a worker's event never reorders it). Workers leave the list: they show as rows in their conversation and open in the [WorkerModal](WorkerModal.md). Each row carries a count of the rows in that conversation that need the user. "+ New conversation" stays at the foot. *Superseded on 2026-12-27: it sits in the heading, [below](#lokkit-ui-2026-12-27).* Supersedes the M10a section's worker rows, its order (live first, then past) and the conversation's `--color-mode-home` rule.
 
 - **File path:** `src/app/renderer/ThreadList.tsx`, the rows from `src/app/renderer/rows.ts` (`threadRows`, moved out of `App.tsx`), `src/app/renderer/app.css`
 - **Base component:** restyle `ThreadList`
@@ -195,7 +195,7 @@ The Conversations list in Clear Glass, as the ConversationRow. Frozen in the M10
   - **Ended conversation:** muted row → the name at weight 400 in `--ink-muted`.
   - **Count chip:** `--color-warning-bg`, `--color-warning-text`, `--radius-2`, `--text-xs` → the attention Badge: `--attention` on `--attention-tint`, `--radius-pill`, `--type-caption`. Never cut.
   - **Rename field:** `--color-control-border` → the strong field: `--glass-fill-strong`, 1 px `--control-stroke`, `--radius-sm`.
-  - **"+ New conversation":** `.button` → a full-width glass Button at the foot.
+  - **"+ New conversation":** `.button` → a full-width glass Button at the foot. *Superseded on 2026-12-27: an icon button in the heading, [below](#lokkit-ui-2026-12-27).*
   - **Empty and error lines:** `--color-text-muted` and `--color-danger-text` → `--ink-muted` and `--danger`.
   - **Focus ring:** a 2 px inset `--color-focus` outline → the 2 px `--focus` ring, offset 2 px.
   - **Motion:** none → hover and selection fills fade over `--duration-fade` (150 ms) with `--ease-out`; none under `prefers-reduced-motion`. A row still moves by last activity without animation.
@@ -220,3 +220,13 @@ The Conversations list in Clear Glass, as the ConversationRow. Frozen in the M10
 Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names its finding in the [live-session checklist](../../checklists/live-sessions.md), section 28. Everything not named here stays as above. No new token, no motion.
 
 - **Order (L24):** a conversation's last activity is the time of its own last message or the end of its agent's last turn. It is saved when it happens, so the order is the same after a restart, whatever order the conversations were closed in. Opening, viewing, closing or resuming one, quitting, and anything its workers do don't change it.
+
+## Lokkit UI (2026-12-27)
+
+Frozen in the Lokkit UI plan (`p-2e712184b8fb`), task 3 (2026-12-27), from the handoff in [`reference/lokkit-ui/`](../reference/lokkit-ui/README.md). Everything not named here stays as above.
+
+- **New conversation:** `square-pen`, a quiet [IconButton](Icon.md) named "New conversation", at the right of the "Conversations" heading. The foot under the list is gone.
+- **Keyboard:** Tab goes from New conversation to the rows, then to [Usage](UsagePanel.md). F6 with an empty list still lands on New conversation. The empty text doesn't change.
+- **Everything else** (rows, counts, order, rename, close) is unchanged.
+- **Motion:** none.
+- **Verification viewports:** as above, with Reduce transparency.

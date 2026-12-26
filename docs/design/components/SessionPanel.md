@@ -263,7 +263,7 @@ Removed: StartHome, Switch to Plan and the Code band. Opening selects the latest
 - **Tokens (by name):** `--color-bg`, `--color-surface`, `--color-border`, `--color-control-border`, `--color-text`, `--color-text-muted`, `--color-focus`, `--color-danger-text`, `--font-ui`, `--text-sm`, `--space-1` to `--space-4`, `--radius-1`, `--size-row`, `--size-composer-max` *Superseded by M10d (Clear Glass), below.*
 - **Layout per breakpoint:** one column, centred in the centre column, as wide as the column up to the transcript's own maximum; title above, the composer with the picker at its lower left and Send at its lower right, the help line below. The same at 900×600, 1200×800, 1280×800 and 1680×1050; below a 480 px centre column the picker wraps, and Send stays at the lower right (§28 fixes, below)
 - **Motion:** none; nothing to reduce
-- **Accessibility:** `section` with `aria-labelledby` its `h2`; the field's label is "Message to a new conversation"; Agent, Model and Effort selects each have an accessible name; Enter sends, Shift+Enter adds a line; ⌘T and "+ New conversation" move focus to the field; the start and its refusal are announced in the window's status region; targets at least 24 × 24 px
+- **Accessibility:** `section` with `aria-labelledby` its `h2`; the field's label is "Message to a new conversation"; Agent, Model and Effort selects each have an accessible name; *Superseded on 2026-12-27: one AgentPicker, [below](#lokkit-ui-2026-12-27).* Enter sends, Shift+Enter adds a line; ⌘T and "+ New conversation" move focus to the field; the start and its refusal are announced in the window's status region; targets at least 24 × 24 px
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, light and dark
 
 ## M10a: a conversation's header (2026-12-19)
@@ -272,7 +272,7 @@ After limits: “Holds the checkout” or “Waiting for the checkout”, otherw
 
 - **File path:** `src/app/renderer/SessionPanel.tsx`, `src/app/renderer/Chat.tsx`, `src/app/renderer/App.tsx`, `src/app/renderer/app.css`
 - **Base component:** restyle `SessionPanel`'s header for a conversation; reuse `Composer` and `AgentPicker`
-- **Design delta (redesign):** header line: "<agent> <version> · Home · limits" → "<name> · <agent> <version> · limits"; header controls for a conversation: `SessionPicker` and Switch… → removed from the header, as `AgentPicker` in the composer; new: one checkout chip after the limits; composer placeholder: "Message <agent>…" → "Write to this conversation, or say “plan …”"; a planner's and a Build's header and composer → unchanged (their panel is M10b's); band colour, type and spacing → unchanged *Superseded by M10d (Clear Glass), below.*
+- **Design delta (redesign):** header line: "<agent> <version> · Home · limits" → "<name> · <agent> <version> · limits"; *Superseded on 2026-12-27: a live conversation's header drops the agent and version, [below](#lokkit-ui-2026-12-27).* header controls for a conversation: `SessionPicker` and Switch… → removed from the header, as `AgentPicker` in the composer; new: one checkout chip after the limits; composer placeholder: "Message <agent>…" → "Write to this conversation, or say “plan …”"; a planner's and a Build's header and composer → unchanged (their panel is M10b's); band colour, type and spacing → unchanged *Superseded by M10d (Clear Glass), below.*
 - **Props/types:** `SessionPanel` gains `checkout?: "holds" | "waits"` and `name?: string`; it passes `picker` and `placeholder` to `Composer` for a conversation only
 - **Variants:** conversation (free, holds, waits); planner and Build as today
 - **States:** default; hover; focus-visible; active; disabled (the picker while the conversation is starting, working or waiting, with the reason as its title, as `SessionPicker` does today); loading ("starting…"); empty ("Send a message to start." can no longer show for a conversation); error (today's error line)
@@ -289,7 +289,7 @@ Frozen in the M10b plan (`m10b-window`), task 1, for tasks 11, 12 and 13. Matche
 - **File path:** `src/app/renderer/SessionPanel.tsx` (`SessionPanel`, `PastThreadPanel`, `SignIn`), `src/app/renderer/App.tsx`, `src/app/renderer/app.css`
 - **Base component:** restyle `SessionPanel`'s conversation header, `PastThreadPanel` for a conversation, and `SignIn`
 - **Design delta (redesign):**
-  - conversation header: right side gains a quiet text button "Hide plans and notes" / "Show plans and notes" (`aria-pressed`), on live and past conversations and on the bare composer
+  - conversation header: right side gains a quiet text button "Hide plans and notes" / "Show plans and notes" (`aria-pressed`), on live and past conversations and on the bare composer *Superseded on 2026-12-27: an icon button with the same names, [below](#lokkit-ui-2026-12-27).*
   - conversation band: `--color-mode-home-tint` → `--color-surface` (conversations carry no colour); the "Home" chip is already gone (M10a) *Superseded by M10d (Clear Glass), below.*
   - a past conversation: a header, the counts and Resume → the same header and Resume, then its saved transcript, read-only (from the window's `thread:log`, the same Transcript with no composer), with its workers' live rows placed in it as in a live conversation. Resume keeps its place above the transcript's end, as a bar: "This conversation has ended." + "Resume". A conversation with no log shows "Lokkit has no saved record of this conversation." instead of the transcript.
   - Signed out: "Not signed in to <agent>." + "Sign in…" (+ "Check again") → adds "Switch to <other agent>" when that agent is signed in. In a started conversation it switches the conversation's agent (the existing switch, a fresh session with a handoff); in the bare composer it sets the picker to the other agent. When the other agent is signed out too, the switch is not shown.
@@ -319,7 +319,7 @@ The conversation's panel in Clear Glass. Frozen in the M10d plan (`m10d-clear-gl
   - **"Hide plans and notes" / "Show plans and notes":** a quiet Button.
   - **PastThreadPanel:** the title `--text-md` semibold → `--type-title`; "This conversation has ended." `--ink-muted`; Resume a Button.
   - **Signed out:** the error line with its buttons → the Alert in `--attention`: 1 px `--attention` border on `--attention-tint`, "Not signed in to <agent>." as its title in `--attention`; "Sign in…", "Check again" and "Switch to <other agent>" as Buttons. The login's output stays notice rows.
-  - **SessionPicker and AgentPicker selects:** the small controls' `--color-control-border`, `--color-surface`, `--radius-2` and `--text-xs` → the Composer's picker: transparent, 1 px `--glass-stroke`, `--radius-md`, `--type-caption`, `--ink-muted`, `--size-button` high; hover `--glass-fill` with `--ink`. The open menu stays native. Their labels `--type-caption`, `--ink-muted`.
+  - **SessionPicker and AgentPicker selects:** *(AgentPicker's superseded on 2026-12-27, [below](#lokkit-ui-2026-12-27); SessionPicker's stay)* the small controls' `--color-control-border`, `--color-surface`, `--radius-2` and `--text-xs` → the Composer's picker: transparent, 1 px `--glass-stroke`, `--radius-md`, `--type-caption`, `--ink-muted`, `--size-button` high; hover `--glass-fill` with `--ink`. The open menu stays native. Their labels `--type-caption`, `--ink-muted`.
   - **StartConversation:** the title "What are we working on?" `--text-lg` → `--type-display`; the composer is the Chat's Composer; the help line `--ink-muted`.
   - **Errors:** `--color-danger-text` → `--danger`, `role="alert"` and path-aware wrapping unchanged.
   - **Motion:** the band's crossfade on a mode change → none (there is no band); button fills fade as Button.
@@ -430,3 +430,21 @@ What StartConversation adds for a first message: a note when no agent is ready, 
 - **Motion:** `--duration-fade` on row fills only; none under `prefers-reduced-motion`.
 - **Accessibility:** the suggestions are native buttons under an h3; the note is a section named by its h3; "This project is ready for Builds." is `role="status"`. Focus stays on Check again while it runs, then moves to the new note's button or the field. The folder's and the repository's names are untrusted plain text ([invariant 10](../../engineering/invariants.md)).
 - **Reduce transparency:** a hovered suggestion row → `--surface-solid-raised`; the inset note stays clear.
+
+## Lokkit UI (2026-12-27)
+
+Frozen in the Lokkit UI plan (`p-2e712184b8fb`), task 3 (2026-12-27), from the handoff in [`reference/lokkit-ui/`](../reference/lokkit-ui/README.md). Everything not named here stays as above.
+
+- **Header of a live conversation (D10):** its name, its state, the limits text, the checkout chip and the Plans and notes button. No agent, model or version: the picker names the agent. The handoff's pictures leave out the limits text and the chip; both stay. A conversation with no name yet shows its agent, so the header is never empty.
+- **Header of an ended conversation:** it has no picker, so it keeps the agent. The version warning line doesn't change, and neither do a planner's and a Build's headers.
+- **The Plans and notes button:** `panel-right`, named "Show plans and notes" or "Hide plans and notes", with `aria-pressed` ([Icon](Icon.md)). In the bare composer too.
+- **The picker:** the bare [AgentPicker](AgentPicker.md) beside the paperclip, in the conversation and the new conversation, in place of the three selects. Tab goes from the field to Attach, the picker, then Send.
+  - **New conversation:** a choice is what the first message starts with. An agent that isn't ready can be chosen and shows the sign-in panel, as before.
+  - **Started, idle:** a model or effort applies from the next turn. Another agent switches only with "Switch to ‹agent›"; if the button is then off, the focus goes to the message field.
+  - **Working, waiting or starting:** off, with the reasons it had.
+- **SessionPicker** stays in a planner's own header and in the DefaultsDialog.
+- **The centred column:** [Chat](Chat.md#lokkit-ui-2026-12-27). An ended conversation's bar lines up with where the composer would be.
+- **States:** default, hover, focus-visible, active, disabled, loading, empty and error stay as above inside the column.
+- **Tokens:** `--size-transcript`, `--size-composer`, `--space-3`, plus Icon's and AgentPicker's.
+- **Motion:** none.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.

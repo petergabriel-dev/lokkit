@@ -41,7 +41,7 @@ The worker modal in Clear Glass. Frozen in the M10d plan (`m10d-clear-glass`), t
 - **File path:** `src/app/renderer/app.css` (the `.worker-modal` rules); `src/app/renderer/WorkerModal.tsx` only if a class is needed.
 - **Base component:** restyle WorkerModal: the pane, its backdrop, header, tabs, tab panel and the "others need you" bubble.
 - **Design delta (Signal → Clear Glass):**
-  - **Pane:** `--color-bg` with a 1 px `--color-border` → modal glass: `--glass-fill-modal` with `--glass-sheen`, 1 px `--glass-stroke`, `--shadow-modal`.
+  - **Pane:** `--color-bg` with a 1 px `--color-border` → modal glass: `--glass-fill-modal` with `--glass-sheen`, 1 px `--glass-stroke`, `--shadow-modal`. *Superseded on 2026-12-27: the pane is solid, [below](#lokkit-ui-2026-12-27).*
   - **Radius:** `--radius-2` → `--radius-xl`.
   - **Size:** inset `--space-6` on every side → `min(100%, --size-modal)` wide (920 px), centred; still inset `--space-6` from the window.
   - **Padding:** header and tab panel → `--space-6`.
@@ -51,7 +51,7 @@ The worker modal in Clear Glass. Frozen in the M10d plan (`m10d-clear-glass`), t
   - **State and "· from <conversation>":** `--color-text-muted` → `--type-caption`; the state `--ink`, the "from" part `--ink-muted`.
   - **Title:** `--text-md` semibold → `--type-heading`, one line, ellipsis.
   - **"<n> others need you":** a chip in `--color-warning-bg` and `--color-warning-text` → still a button, its words in the attention Badge (`--attention` on `--attention-tint`, `--radius-pill`, `--type-caption`), at least `--size-control` high.
-  - **Header actions:** Close a quiet Button; Stop and Resume Buttons; Discard the danger Button.
+  - **Header actions:** Close a quiet Button; *(superseded on 2026-12-27: an icon button, [below](#lokkit-ui-2026-12-27))* Stop and Resume Buttons; Discard the danger Button.
   - **Tabs:** `--color-text` with a 2 px `--color-text` rule → `--type-body-strong` in `--ink-muted`; the selected tab `--ink` with a 2 px `--ink` underline; a 1 px `--glass-stroke` hairline under the tablist.
   - **Tab panel:** no fill of its own; cards inside it (commits, notes, questions, the plan) are inset glass, as [Chat](Chat.md#m10d-clear-glass-2026-12-20).
   - **Bubble:** → a float pane: `--glass-fill-modal` over `--ambient-base` with the sheen, 1 px `--glass-stroke`, `--shadow-modal`, `--radius-lg`, `--space-3` padding. Each item on `--glass-fill` with `--radius-sm`; its state `--type-caption`.
@@ -80,3 +80,14 @@ Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names
 - **Hide or end:** ⌘W, Escape and Close hide the modal and end nothing, as above. Only End planner ends a planner.
 - **States:** live (End planner), ending, ended or closed with a saved conversation (Resume), resuming, refused, and closed with nothing saved (neither button).
 - **Accessibility:** both are native buttons of at least `--size-control`. "Planner ended." is announced once.
+
+## Lokkit UI (2026-12-27)
+
+Frozen in the Lokkit UI plan (`p-2e712184b8fb`), task 3 (2026-12-27), from the handoff in [`reference/lokkit-ui/`](../reference/lokkit-ui/README.md). Everything not named here stays as above.
+
+- **The pane is solid:** `--ambient-base` is its last background layer, under `--glass-fill-modal` and the sheen, as a float pane has. Nothing behind it reads through. The same for every dialog (`.dialog`); the `--scrim` stays.
+- **Close:** `x`, a quiet [IconButton](Icon.md) named "Close". End planner, Stop, Resume and Discard keep their words.
+- **A picker or tooltip inside it** is in the top layer: the first Escape closes only that, the next one the window.
+- **Its column** isn't centred: the conversation's widths are the main window's only.
+- **Motion:** unchanged.
+- **Verification viewports:** as above.

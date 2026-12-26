@@ -216,7 +216,7 @@ The agent that builds the plan, chosen with its model and effort, in one control
 - **File path:** `src/app/renderer/PlansPane.tsx` (`ApproveBuild`, exported, used by `PlanDetail` and by Home's card), rules in `app.css`.
 - **Base component:** the M8b `.plan-choice` block, its SessionPicker selects and the Approve Build button, moved into one component. The Agent select restyles the PlanHandoff card's Agent select (`.picker`).
 - **Design delta (M8c → M9b):**
-  - **The choice line:** "Build model", "Build effort" → "Agent", "Build model", "Build effort".
+  - **The choice line:** "Build model", "Build effort" → "Agent", "Build model", "Build effort". *Superseded on 2026-12-27: one AgentPicker, [below](#lokkit-ui-2026-12-27).*
   - **The building agent:** fixed by the planner's request → the Agent select, starting on it.
   - Approve Build, its native confirmation (which already names the agent), the cap reason, the suggestion line and the approve error are unchanged.
 - **Props/types:** `{ plan: PlanRecord; agent?: Cli; models?: ProjectStateView["models"]; connected: readonly Cli[]; approving?: string; error?: string; buildCap?: string; onApprove(planId: string, choice: { cli?: Cli; model?: string; effort?: string }): void }`.
@@ -255,18 +255,18 @@ The agent that builds the plan, chosen with its model and effort, in one control
 
 ## M10b: Plans and notes, the library (2026-12-19)
 
-Frozen in the M10b plan (`m10b-window`), task 1, for task 12. Matches the boards Main, PaneHidden, MinCollapse and Cleared. The right column becomes a read-only library of every plan and note in the project. It doesn't follow the selected conversation or worker. Every action on a plan moved to the planner's [WorkerModal](WorkerModal.md) Plan tab or the Build's row. Supersedes the sections above where they disagree.
+Frozen in the M10b plan (`m10b-window`), task 1, for task 12. Matches the boards Main, PaneHidden, MinCollapse and Cleared. The right column becomes a read-only library of every plan and note in the project. It doesn't follow the selected conversation or worker. *Superseded on 2026-12-27: the plans of the conversation in view come first in each group, [below](#lokkit-ui-2026-12-27).* Every action on a plan moved to the planner's [WorkerModal](WorkerModal.md) Plan tab or the Build's row. Supersedes the sections above where they disagree.
 
 - **File path:** `src/app/renderer/PlansPane.tsx`, `src/app/renderer/App.tsx` (visibility), `src/app/renderer/app.css`, `src/app/main/main.ts` (the View menu item)
 - **Base component:** restyle `PlansPane`
 - **Design delta (redesign):**
-  - heading: tabs only → "Plans and notes", then the "Plans" and "Notes" tabs
+  - heading: tabs only → "Plans and notes", then the "Plans" and "Notes" tabs *Superseded on 2026-12-27: there are no tabs, [below](#lokkit-ui-2026-12-27).*
   - a plan row: "<Status> · saved <date> · <thread> · <done>/<total> tasks" → title, then "<state> · <conversation>", where state is the Build's words when the plan has a Build (Building · 3/7, Ready to review, Merged…), else the plan's ("Draft", "Build requested", "Asking you", "Planning…"); then "Open its Build" when the plan has a Build
   - a plan's detail actions (Approve Build with its selects, Clear, Restore, Approve revision…, Dismiss) → removed; opening a plan row opens the planner's WorkerModal on Plan (its own planner, else a read-only detail in place as today with "← Plans")
-  - Notes: "This thread / All threads" select → removed; every note of the project, grouped by type as today, each with its conversation's name
-  - "Show cleared (n)": cleared plans mixed in → a separate read-only list under the toggle; each cleared plan links "Open" to its planner's Plan tab, where Restore lives
+  - Notes: "This thread / All threads" select → removed; every note of the project, grouped by type as today, each with its conversation's name *Superseded on 2026-12-27: each note is under its plan, [below](#lokkit-ui-2026-12-27).*
+  - "Show cleared (n)": cleared plans mixed in → a separate read-only list under the toggle; *Superseded on 2026-12-27: "Cleared" is a folded group, [below](#lokkit-ui-2026-12-27).* each cleared plan links "Open" to its planner's Plan tab, where Restore lives
   - narrow windows: a fixed column → hidden by default below 1,200 px; opened there it overlays the conversation's right side
-- **Visibility:** pure `plansVisible(width, choice)`: `choice` is the user's last show or hide (`undefined` until they choose). With no choice, shown at 1,200 px and wider, hidden below, re-evaluated on resize. A choice wins at any width until the window crosses 1,200 px again. "Hide plans and notes" / "Show plans and notes" in the conversation header, View → Show or Hide Plans and Notes (⌥⌘2) and ⇧F6 (show, then focus) set it.
+- **Visibility:** pure `plansVisible(width, choice)`: `choice` is the user's last show or hide (`undefined` until they choose). With no choice, shown at 1,200 px and wider, hidden below, re-evaluated on resize. *Superseded on 2026-12-27: with no choice it is hidden at every width, [below](#lokkit-ui-2026-12-27).* A choice wins at any width until the window crosses 1,200 px again. "Hide plans and notes" / "Show plans and notes" in the conversation header, View → Show or Hide Plans and Notes (⌥⌘2) and ⇧F6 (show, then focus) set it.
 - **Props/types:** `{ state: ProjectStateView; show?: { plan: string; at: number }; onOpenPlan(planId: string): void; onOpenBuild(buildId: string): void; overlay?: boolean; onClose?(): void }`; `activeThreadId`, `onApprove`, `onClear`, `onRestore` and the plan-change callbacks go
 - **Variants:** column (≥ 1,200 px); overlay (< 1,200 px, opened); Plans tab; Notes tab; cleared list shown or hidden
 - **States:** default; hover; focus-visible 2 px ring; active (selected tab); disabled none; loading (a plan detail loading, as today); empty ("No plans yet." / "No notes yet."); error (as today)
@@ -311,4 +311,54 @@ Plans and notes in Clear Glass. Frozen in the M10d plan (`m10d-clear-glass`), ta
 - **Reduce transparency:** the column → `--surface-solid`; the overlay (float) → `--surface-solid-raised`; a hovered card → `--surface-solid-raised`; the cards stay clear; buttons as Button.
 - **Boards:** Main, PaneHidden, MinCollapse, Cleared and Reduced, each with its `Light-*` twin. The overlay has no board of its own.
 - **The plan detail's body `pre`:** `--color-surface` with a `--color-border` box and `--radius-1` → no fill and no box: plan text on its pane, `--ink`, its font and wrapping unchanged (decided in the build, 2026-12-21: it is not code, and a box would add a fill layer, legibility rule 2).
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
+
+## Lokkit UI (2026-12-27)
+
+Frozen in the Lokkit UI plan (`p-2e712184b8fb`), task 3 (2026-12-27), from the handoff in [`reference/lokkit-ui/`](../reference/lokkit-ui/README.md). Everything not named here stays as above.
+
+### Approve Build: "Build with"
+
+- **The choice line:** "Build with" (`--type-caption`, `--ink-muted`) and the bordered [AgentPicker](AgentPicker.md), on one line that wraps; the caption describes the button. Under it, "Suggested by the planner: ‹model› · ‹effort›" when there is a suggestion. Then Approve Build, the cap reason and the error, unchanged.
+- It offers the signed-in agents plus the one the planner asked for. With none: "No agent signed in", disabled.
+- Choosing sends nothing. Only Approve Build sends the request, with the fields it had before; the native confirmation doesn't change.
+
+### Plans and notes: one list, hidden at the start (step 4)
+
+Matches `plans-and-notes.png`. Supersedes M10b's tabs, "follows no selection" and "shown at 1,200 px".
+
+- **Hidden** when a window opens, at every width. The header's button, ⌥⌘2, ⇧F6 and File → Set Up Engineering Docs… show it. Crossing 1,200 px hides it again (D12). The choice isn't saved. A new project finds the docs offer in the File menu, or once the pane is open.
+- **Groups**, in this order, each heading in `--type-caption`, `--ink-muted`, with its count; an empty group isn't drawn:
+
+| Group | Plans | At the start |
+|---|---|---|
+| Needs you | Any plan whose item the conversations' needs-you count includes | Open, can't fold |
+| In progress | Other active plans: Building, Paused, or answered and working again | Open, can't fold |
+| Drafts | Other drafts | Open, can't fold |
+| Done | Completed | Folded |
+| Cleared | Cleared, replaced versions included | Folded |
+| Notes without a plan | Notes with no plan (below) | Folded |
+
+- **Which plans need the user** (handoff 6.3) comes from what the conversation list counts, so the two can't disagree:
+
+| Item that needs the user and isn't answered | Its plan |
+|---|---|
+| A Build | The Build's plan |
+| A Build to approve | That plan |
+| A planner | Its latest plan; with none yet, it isn't in the list (D11): its row in the chat shows it |
+
+- **Order inside a group:** the plans of the conversation in view first, then the newest.
+- **A plan's row,** in the group's inset card (1 px `--glass-stroke`, `--radius-lg`), split by hairlines: the title (`--type-body-strong`, wraps), then "‹state› · ‹conversation›" (`--type-caption`, `--ink-muted`; the state in `--attention` when it needs the user). Then the [task bar](Chat.md#lokkit-ui-2026-12-27) while its Build runs, then "2 notes". A plan with a Build has the `hammer` button, "Open its Build".
+- **The state** is the plan's words as before. A plain draft whose planner waits for the user reads "Asking you" or "Plan ready" in place of "Draft".
+- **Pressing the row** opens the plan as before: its planner's window, or, with no planner, the plan in place with "← Plans".
+- **Which notes belong to a plan** (handoff 6.4): a note saved by a Build goes to the Build's plan; one saved by a planner to that planner's latest plan, so it moves when a revision replaces it; anything else is a note without a plan.
+- **A plan's notes** are under a fold button, "2 notes" (named "2 notes on ‹title›"); no notes, no button. A note reads "‹Type› · ‹when›" in `--type-caption`, `--ink-muted`, then its text, newest first. A note without a plan also names its conversation, this conversation's first.
+- **Read-only:** no Approve, Clear, Restore or Merge anywhere in the list. Titles and notes are plain text (invariant 10). What is folded isn't saved.
+- **`NoteGroups`** stays for the planner's Notes tab.
+- **States:** default; hover (the title underlined; a fold's text `--ink`); focus-visible (2 px `--focus`, offset 2 px); active as hover; folded and open; empty "No plans or notes yet."; error (`state.error`, as before); loading and disabled none.
+- **Focus:** ⇧F6 goes to the first plan's row, else the first fold button, else the pane. "← Plans" returns to the plan's row, opening its folded group first.
+- **Layout:** `--size-pane` wide; the list scrolls inside; long titles wrap and never widen the pane. From 1,200 px a column; below, a float pane over the chat with the `x`, "Hide plans and notes". Escape closes it there and returns the focus.
+- **Motion:** a fold's `chevron-right` turns a quarter over `--duration-fade` with `--ease-out`; it doesn't move under `prefers-reduced-motion`.
+- **Accessibility:** each group is a `section` named by its `h3`; folds are buttons with `aria-expanded`, at least `--size-control` high.
+- **Tokens:** `--size-pane`, `--glass-stroke`, `--radius-lg`, `--radius-sm`, `--ink`, `--ink-muted`, `--attention`, `--build`, `--focus`, `--size-control`, `--size-icon-line`, `--type-body`, `--type-body-strong`, `--type-caption`, `--space-1` to `--space-4`, `--duration-fade` and `--ease-out`.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
