@@ -319,7 +319,7 @@ Frozen in the Lokkit UI plan (`p-2e712184b8fb`), task 3 (2026-12-27), from the h
 
 ### Approve Build: "Build with"
 
-- **The choice line:** "Build with" (`--type-caption`, `--ink-muted`) and the bordered [AgentPicker](AgentPicker.md), on one line that wraps; the caption describes the button. Under it, "Suggested by the planner: ‹model› · ‹effort›" when there is a suggestion. Then Approve Build, the cap reason and the error, unchanged.
+- **The choice line:** "Build with" (`--type-caption`, `--ink-muted`) and the bordered [AgentPicker](AgentPicker.md), on one line that wraps; the caption describes the button. Under it, "Suggested by the planner: ‹model› · ‹effort›" when there is a suggestion. Then Approve Build, the cap reason and the error, unchanged. *The button's label and its layout in the worker window are superseded by the worker window (2026-12-27), [below](#worker-window-2026-12-27).*
 - It offers the signed-in agents plus the one the planner asked for. With none: "No agent signed in", disabled.
 - Choosing sends nothing. Only Approve Build sends the request, with the fields it had before; the native confirmation doesn't change.
 
@@ -362,3 +362,19 @@ Matches `plans-and-notes.png`. Supersedes M10b's tabs, "follows no selection" an
 - **Accessibility:** each group is a `section` named by its `h3`; folds are buttons with `aria-expanded`, at least `--size-control` high.
 - **Tokens:** `--size-pane`, `--glass-stroke`, `--radius-lg`, `--radius-sm`, `--ink`, `--ink-muted`, `--attention`, `--build`, `--focus`, `--size-control`, `--size-icon-line`, `--type-body`, `--type-body-strong`, `--type-caption`, `--space-1` to `--space-4`, `--duration-fade` and `--ease-out`.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
+
+## Worker window (2026-12-27)
+
+Frozen in the worker window plan (`p-e0c76082914d`), task 2 (2026-12-27), for tasks 7 and 8, from the handoff in [`reference/worker-window/`](../reference/worker-window/README.md) (pictures `07`, `08`, `10`, `11`, `16`, `19`).
+
+- **"Approve Build…"** wherever `ApproveBuild` appears: the window's Plan bar, `PlanCard` in the chat, the conversation's work row and the Plans pane (D7). "Starting…" while it runs. It opens the native confirmation, as before; `approveChoice` and what it sends are unchanged (invariants 1 and 9).
+- **The bar layout** (`bar?: boolean`, its other props unchanged): the cap's reason, "Suggested by the planner" and errors (`p.error`) above one line of "Build with", the picker and **Approve Build…** (primary). At every width the messages sit above and the action line is one row; at 900×600 the picker shrinks before the buttons wrap. In the window's foot bar, with no height cap and no scroll. Disabled for the cap, no tasks or no agent, with the reason linked by `aria-describedby`.
+- **The window's plan view** is `WorkerPlan` ([WorkerModal](WorkerModal.md#worker-window-2026-12-27)): it replaces `PlanDetail`'s use in the window. `PlanDetail` stays as the Plans pane's read-only view.
+- **Clear draft and Restore:** inline buttons → Clear draft in the window's "…" while the Plan tab shows a draft; Restore in the Plan tab's bar when the plan is cleared (D9).
+- **A plan change in the window:** Kept, Added and Removed lists with buttons inline → one sentence ("Adds N task(s). Removes N task(s). The N finished task(s) stay as they are.", each only when non-zero), with Dismiss and **Approve revision…** (primary) on the right; only Dismiss with no revised plan yet.
+- **Variants:** Build requested; approvable without a request; capped (reason, button off); starting; error; revision with its sentence; plan change without a revision; cleared (Restore).
+- **States:** default; hover (buttons as today); focus-visible (`--focus`); active; disabled (as above); loading ("Starting…", "Approving…", "Dismissing…"); empty (no bar); error (`p.error` in the bar).
+- **Tokens:** `--glass-stroke`, `--type-body`, `--type-caption`, `--ink-muted`, `--danger`, `--space-3`, `--space-4`, `--space-6`, plus AgentPicker's and Button's.
+- **Motion:** none new.
+- **Accessibility:** the buttons keep their words; a native confirmation follows Approve Build…, Approve revision… and Discard; the bar's text is plain.
+- **Verification viewports:** 900×600 and 1440×900, in light, dark and Reduce transparency.

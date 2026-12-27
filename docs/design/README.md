@@ -100,6 +100,7 @@ The centre column's chat view, from M7 (2026-12-14), kept in Clear Glass. It rep
   - Solid grounds: `--surface-solid` and `--surface-solid-raised`, for Reduce transparency only; `--code-ground` for code, tool lines and diffs.
   - Text and controls: `--ink`, `--ink-muted`, `--control-stroke` (field borders and the user's rule; `--glass-stroke` is for hairlines between areas), `--focus`, `--action`, `--on-action`.
   - Roles: `--planner`, `--planner-tint`, `--build`, `--build-tint`, `--attention`, `--attention-tint`, `--danger`.
+  - Diffs: `--diff-add-fill`, `--diff-add-mark`, `--diff-del-fill`, `--diff-del-mark`, `--build`'s and `--danger`'s bases at 11%, a mark laid over its line's fill ([DiffView](components/DiffView.md#contrast), 2026-12-27).
   - Shadows: `--shadow-glass`, `--shadow-modal`.
 - `--blur-glass` stays 0. `--size-composer-max` is the tallest the Composer's field grows before it scrolls (M7).
 - `--size-thumb` (28 px) is an attachment's thumbnail, `--size-preview` (320 px) its preview's long side, and `--size-menu-max` the tallest the `@` and `/` lists grow before they scroll (M11a): 240 px at first, 392 px since 2026-12-27, so the first few of the `/` list's four groups fit without scrolling.
@@ -107,6 +108,7 @@ The centre column's chat view, from M7 (2026-12-14), kept in Clear Glass. It rep
 - `--size-setup` (472 px) is Welcome and agents' card, and `--size-setup-small` (440 px) the same card below a window width of 1,000 px. `--duration-slide`, `--duration-reveal` and `--delay-reveal` time the cards' slide into First run's folder ([OpenProject](components/OpenProject.md#first-launch-agents-then-first-run-2026-12-26), 2026-12-26).
 - `--size-transcript` (720 px) and `--size-composer` (768 px) are the centred column. `--size-picker` (420 px), `--size-picker-agents` (184 px) and `--size-option` (32 px) are the agent picker's pane, its agents column and one option. `--size-icon` (16 px), `--size-icon-line` (14 px) and `--size-icon-small` (12 px) are an icon in a button, in a line or pill, and in a small button (2026-12-27).
 - `--size-strip` (40 px) is the strip, `--size-tab` (30 px) a tab's height, `--size-tab-min` (136 px) and `--size-tab-max` (212 px) its narrowest and widest, `--size-window-buttons` (76 px) the space kept for macOS's window buttons, and `--duration-spin` (1,100 ms) one turn of the working ring ([ProjectTabs](components/ProjectTabs.md), 2026-12-27). The strip's focus ring is inset 2 px, a deliberate exception to the +2 px rule, because tabs sit 4 px apart.
+- The worker window (2026-12-27, [WorkerModal](components/WorkerModal.md#worker-window-2026-12-27)): `--size-modal` 1120 px (was 920) and `--size-modal-height` 760 px; `--size-details` (320 px) the "…" pane; `--size-plan-side` (340 px) and `--size-plan-side-narrow` (272 px) the Plan tabs' task list; `--size-review-side` (300 px) and `--size-review-side-narrow` (240 px) Review's list, narrow in a content box of 900 px or less; `--size-reading` (66ch) a line of plan text; `--type-reading` (14/22) the plan's text and `--type-code-line` (12/18 mono) a diff's line.
 - Signal's names (`--color-*`, `--text-xs` to `--text-lg`, `--radius-1`, `--radius-2`, `--space-inset`, `--font-ui`) were deleted in M10d; see [Signal, retired](#signal-retired-m10d).
 
 ### Legibility rules for clear glass
@@ -198,7 +200,8 @@ Every pair passes with Clear Glass's own values; none was changed. Signal's pair
 - [McpServersDialog](components/McpServersDialog.md): the project's MCP server allowlist (M5).
 - [DefaultsDialog](components/DefaultsDialog.md): the project's default agent, model and effort for conversations and for planners (M9a).
 - [SnippetsDialog](components/SnippetsDialog.md): the user's personal snippets, listed, edited and saved from a message (M11c).
-- [WorkerModal](components/WorkerModal.md): a planner or Build opened over the window, with its tabs, header actions and the "others need you" bubble (M10b).
+- [WorkerModal](components/WorkerModal.md): a planner or Build opened over the window, with its tabs, header actions and the "others need you" bubble (M10b); one header with "…", the plan beside its tasks, and a bar at the foot since 2026-12-27.
+- [DiffView](components/DiffView.md): one file of a git diff, with numbers, signs, tints, changed words and Copy, shared by Review and later the chat (2026-12-27).
 - [Icon](components/Icon.md): the icons, the icon button and its tooltip, and which controls have one (2026-12-27).
 - [AgentPicker](components/AgentPicker.md): the button and pane that choose an agent, its model and its effort, and show what is left (2026-12-27).
 - [ProjectTabs](components/ProjectTabs.md): the strip, its tabs, the + button, the Projects button, the list of projects and the note after closing (2026-12-27).

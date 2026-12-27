@@ -4,7 +4,7 @@ M11c (2026-12-21). The user's personal snippets: short saved texts, one Markdown
 
 - **File path:** `src/app/renderer/SnippetsDialog.tsx`; the menu items in `src/app/main/main.ts`; the requests in `src/app/main/api.ts`; rules in `app.css`.
 - **Base component:** reuse DefaultsDialog: the native `<dialog>` shell with its [M10d look](DefaultsDialog.md#m10d-clear-glass-2026-12-20) (modal pane over `--scrim`, title, buttons, focus handling); fields are the strong field (`.dialog-input`); buttons are Button.
-- **Design delta:** new. One dialog with three views: the list, the editor and the conflict. It never grows past `--size-modal` wide.
+- **Design delta:** new. One dialog with three views: the list, the editor and the conflict. It is `.dialog`'s width, `min(520px, 100vw − 2 × --space-6)` *(corrected 2026-12-27: it never used `--size-modal`)*.
 - **Props/types:** `SnippetsDialog { open: boolean; initialText?: string; folder: string; snippets: SnippetsApi; onClose(): void }`, where `SnippetsApi` has `list(): Promise<{ ok: true; items: { name; revision }[]; invalid: string[] } | { ok: false; error }>`, `read(name)`, `create(name, text)`, `save(name, revision, text, newName?)`, `remove(name, revision)` and `reveal()`, each resolving to the server's answer. With `initialText` it opens on the editor for a new snippet.
 
 ## Views
@@ -41,11 +41,11 @@ M11c (2026-12-21). The user's personal snippets: short saved texts, one Markdown
 
 ## Tokens
 
-`--glass-fill-modal`, `--scrim`, `--shadow-modal`, `--glass-stroke`, `--glass-fill`, `--glass-fill-strong`, `--control-stroke`, `--attention`, `--attention-tint`, `--danger`, `--ink`, `--ink-muted`, `--focus`, `--type-title`, `--type-body`, `--type-body-strong`, `--type-caption`, `--font-mono`, `--radius-xl`, `--radius-md`, `--radius-sm`, `--space-1` to `--space-3`, `--space-6`, `--size-modal`, `--size-control`, `--size-button`, `--size-composer-max`, `--surface-solid`, `--surface-solid-raised`, plus Button's.
+`--glass-fill-modal`, `--scrim`, `--shadow-modal`, `--glass-stroke`, `--glass-fill`, `--glass-fill-strong`, `--control-stroke`, `--attention`, `--attention-tint`, `--danger`, `--ink`, `--ink-muted`, `--focus`, `--type-title`, `--type-body`, `--type-body-strong`, `--type-caption`, `--font-mono`, `--radius-xl`, `--radius-md`, `--radius-sm`, `--space-1` to `--space-3`, `--space-6`, `--size-control`, `--size-button`, `--size-composer-max`, `--surface-solid`, `--surface-solid-raised`, plus Button's.
 
 ## Layout per breakpoint
 
-One centred, scrollable column at most `--size-modal` wide and inside the window at every viewport; the list scrolls inside the pane; labels above fields; the foot's buttons on one line, wrapping when narrow. The same at 900×600, 1200×800, 1280×800 and 1680×1050.
+One centred, scrollable column, `.dialog`'s width and inside the window at every viewport; the list scrolls inside the pane; labels above fields; the foot's buttons on one line, wrapping when narrow. The same at 900×600, 1200×800, 1280×800 and 1680×1050.
 
 ## Accessibility
 

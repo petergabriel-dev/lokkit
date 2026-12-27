@@ -228,3 +228,25 @@ test("project tabs: the strip's text, pills and focus ring meet WCAG 2.2 AA on t
 	});
 	t.diagnostic(`| \`--build\` on the list | ${cells.join(" | ")} |`);
 });
+
+test("worker window: every colour on a diff's added and removed lines and on their changed words meets WCAG 2.2 AA, light and dark, Reduce transparency included", (t) => {
+	// A line's fill lies on --code-ground in the modal; a changed word's mark lies on its line's fill (DiffView.md).
+	for (const [fill, mark] of [["--diff-add-fill", "--diff-add-mark"], ["--diff-del-fill", "--diff-del-mark"]] as const) {
+		for (const [on, layers] of [[fill, [fill]], [mark, [fill, mark]]] as const) {
+			for (const fg of ["--ink", "--ink-muted", "--build", "--danger"]) {
+				const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
+					const g = (name: string) => rgba(tokens, name);
+					const pane = over(g("--glass-fill-modal"), g("--ambient-base"));
+					const under = { "the modal": pane, "its sheen": over(g("--glass-sheen"), pane), "--surface-solid-raised": g("--surface-solid-raised") };
+					const [ratio, ground] = Object.entries(under)
+						.map(([name, base]) => [contrast(g(fg), layers.reduce((acc, layer) => over(g(layer), acc), over(g("--code-ground"), base))), name] as const)
+						.sort((a, b) => a[0] - b[0])[0]!;
+					assert.ok(ratio >= 4.5, `${theme}: ${fg} on ${on} over ${ground} is ${ratio.toFixed(2)}, needs 4.5`);
+					return `${ratio.toFixed(2)} (${ground})`;
+				});
+				// DiffView.md's contrast table is copied from these lines.
+				t.diagnostic(`| \`${fg}\` on \`${on}\` | ${cells.join(" | ")} |`);
+			}
+		}
+	}
+});

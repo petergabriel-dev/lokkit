@@ -10,6 +10,7 @@ Icons for everyday controls, the button that holds one, and its tooltip. Frozen 
   - `IconButton { icon: IconName; name: string; tone?: "quiet" | "primary"; round?: boolean; small?: boolean }`, and the native button's props.
   - `IconName` is one of 17: `arrow-up`, `check`, `chevron-down`, `chevron-right`, `file`, `folder`, `hammer`, `maximize-2`, `panel-right`, `paperclip`, `pencil`, `reply`, `square`, `square-pen`, `square-terminal`, `wrench`, `x`.
   - *Since 2026-12-27 ([ProjectTabs](ProjectTabs.md)):* also `plus` (Feather-derived, so it joins that licence's list) and `loader-circle`, from [`reference/project-tabs/icons/`](../reference/project-tabs/icons/): 19 in all.
+  - *Since the worker window (2026-12-27, [DiffView](DiffView.md), [WorkerModal](WorkerModal.md#worker-window-2026-12-27)):* also `copy` (Lucide, from [`reference/chat-previews/icons/`](../reference/chat-previews/icons/)) and `ellipsis` (Lucide, from [`reference/worker-window/icons/`](../reference/worker-window/icons/); Feather drew it as `more-horizontal`, so it joins that licence's list): 21 in all.
 
 ## Icon
 
@@ -58,6 +59,9 @@ Icons for everyday controls, the button that holds one, and its tooltip. Frozen 
 | Reply, on a worker's row | `reply` | Reply |
 | Open its Build, in Plans and notes | `hammer` | Open its Build |
 | Open another project, in the strip (2026-12-27, [ProjectTabs](ProjectTabs.md)) | `plus` | Open another project |
+| Copy a file's new code, in a diff block (2026-12-27, [DiffView](DiffView.md)) | `copy`; `check` once copied | Copy new code; Copied; Couldn't copy |
+| Details and actions, in the worker window's header (2026-12-27, [WorkerModal](WorkerModal.md#worker-window-2026-12-27)) | `ellipsis`, with `aria-haspopup` | Details and actions |
+| Stop the turn, in the worker window's message box (2026-12-27) | `square`, filled, round | Stop this turn |
 
 While a send is pending the button keeps `aria-busy`, and "Starting…" or "Sending…" is its name.
 
@@ -72,7 +76,7 @@ In place of words that aren't buttons:
 
 `chevron-down` is the agent picker's, `chevron-right` a fold's arrow, and `check` also a chosen option's.
 
-**Words stay on** Approve Build, Approve revision…, Merge, Request changes, Discard, Resume, End planner, Stop on a Build, Open review, Submit, Reply in your own words, Plan, Commit, Not now, Sign in…, Switch to ‹agent›, and every button inside a settings dialog (D8).
+**Words stay on** Approve Build, Approve revision…, Merge, Request changes, Discard, Resume, End planner, Stop on a Build, Open review, Submit, Reply in your own words, Plan, Commit, Not now, Sign in…, Switch to ‹agent›, and every button inside a settings dialog (D8). *Since the worker window (2026-12-27): the words stay, now as Approve Build…, Merge…, Request changes…, Pause Build (was Stop on a Build), Discard Build…, Resume planner and Refresh changes. Those that moved behind "…" keep their words inside it, so ADR-0039's rule is met.*
 
 - **Tokens:** `--size-button`, `--size-control`, `--size-icon`, `--size-icon-line`, `--size-icon-small`, `--radius-md`, `--radius-pill`, `--radius-sm`, `--ambient-base`, `--glass-fill`, `--glass-fill-strong`, `--glass-fill-modal`, `--glass-stroke`, `--shadow-modal`, `--surface-solid-raised`, `--action`, `--on-action`, `--ink`, `--ink-muted`, `--focus`, `--type-caption`, `--space-1` and `--space-2`.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.

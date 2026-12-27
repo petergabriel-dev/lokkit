@@ -436,15 +436,37 @@ What StartConversation adds for a first message: a note when no agent is ready, 
 Frozen in the Lokkit UI plan (`p-2e712184b8fb`), task 3 (2026-12-27), from the handoff in [`reference/lokkit-ui/`](../reference/lokkit-ui/README.md). Everything not named here stays as above.
 
 - **Header of a live conversation (D10):** its name, its state, the limits text, the checkout chip and the Plans and notes button. No agent, model or version: the picker names the agent. The handoff's pictures leave out the limits text and the chip; both stay. A conversation with no name yet shows its agent, so the header is never empty.
-- **Header of an ended conversation:** it has no picker, so it keeps the agent. The version warning line doesn't change, and neither do a planner's and a Build's headers.
+- **Header of an ended conversation:** it has no picker, so it keeps the agent. The version warning line doesn't change, and neither do a planner's and a Build's headers. *A planner's and a Build's headers are superseded by the worker window (2026-12-27), [below](#worker-window-2026-12-27).*
 - **The Plans and notes button:** `panel-right`, named "Show plans and notes" or "Hide plans and notes", with `aria-pressed` ([Icon](Icon.md)). In the bare composer too.
 - **The picker:** the bare [AgentPicker](AgentPicker.md) beside the paperclip, in the conversation and the new conversation, in place of the three selects. Tab goes from the field to Attach, the picker, then Send.
   - **New conversation:** a choice is what the first message starts with. An agent that isn't ready can be chosen and shows the sign-in panel, as before.
   - **Started, idle:** a model or effort applies from the next turn. Another agent switches only with "Switch to ‹agent›"; if the button is then off, the focus goes to the message field once the switch ends and the field opens again.
   - **Working, waiting or starting:** off, with the reasons it had.
-- **SessionPicker** stays in a planner's own header and in the DefaultsDialog.
+- **SessionPicker** stays in a planner's own header and in the DefaultsDialog. *A planner's header is superseded by the worker window (2026-12-27), [below](#worker-window-2026-12-27): it has the bare AgentPicker in its message box. The DefaultsDialog keeps SessionPicker.*
 - **The centred column:** [Chat](Chat.md#lokkit-ui-2026-12-27). An ended conversation's bar lines up with where the composer would be.
 - **States:** default, hover, focus-visible, active, disabled, loading, empty and error stay as above inside the column.
 - **Tokens:** `--size-transcript`, `--size-composer`, `--space-3`, plus Icon's and AgentPicker's.
 - **Motion:** none.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
+
+## Worker window (2026-12-27)
+
+Frozen in the worker window plan (`p-e0c76082914d`), task 2 (2026-12-27), for task 6, from the handoff in [`reference/worker-window/`](../reference/worker-window/README.md) (pictures `09`, `12`). `SessionPanel` inside the [WorkerModal](WorkerModal.md#worker-window-2026-12-27)'s Chat tab. Conversations in the main window don't change.
+
+- **File path:** `src/app/renderer/SessionPanel.tsx` (window mode), `src/app/renderer/Chat.tsx` (`Composer`'s stop name only), with its rules in `app.css`.
+- **Base component:** restyle `SessionPanel` in window mode; reuse the bare [AgentPicker](AgentPicker.md).
+- **Design delta:**
+  - **Panel header** (`panel-who`, limits, choice, progress, status, Review, Stop Build, `SessionPicker`, Switch…) → none in the window. Agent, model, effort, version and limits are in the window's "…" Details; Review is a tab; Pause Build is in "…".
+  - **Under the tabs, still:** the version warning, `BuildLines` ("Read revision" still opens Plan & tasks), the session's error and `SignIn`.
+  - **Status words:** in the header → one quiet line (`--type-caption`, `--ink-muted`, `aria-live="polite"`) above the message box, only for a shown notice, "starting…", "restarting…", "switching to {x}…", "waiting for sign-in…" or "not signed in" (D15). Words the window's state already says ("working…", "idle", "waiting for you") aren't repeated.
+  - **Planner's model and effort:** header selects → the bare AgentPicker in the message box, wired to `onSetModel` and `onSwitch` as in a conversation, and off with its reason unless the session is idle (D8). A Build never gets a picker: its agent and model were chosen at approval.
+  - **Column:** the transcript 24 px wider than the composer → one column, `min(100%, --size-composer)` (768 px), centred; at 900×600 it fills the content width minus `--space-6` on each side.
+  - **Message box:** placeholders "Message the Build" and "Message the planner". The square is named and tooltipped "Stop this turn" in this window only; conversations keep "Stop". Send stays beside it.
+  - **With no live session:** the saved chat, and "This Build is paused. Resume it to continue." or "This planner has ended." in the window's bar.
+- **Props/types:** `SessionPanel` gets `inWindow?: boolean`; `Composer` gets `stopName?: string`, defaulting to "Stop".
+- **Variants:** Build live; Build saved (paused, merged, discarded); planner live; planner saved.
+- **States:** default; hover (the composer as today); focus-visible (`--focus`); active; disabled (the picker off unless idle, with its reason); loading ("Loading…" for a saved log); empty n/a; error (`p.panel-error`, `SignIn`).
+- **Tokens:** `--size-composer`, `--type-body`, `--type-caption`, `--ink`, `--ink-muted`, `--glass-stroke`, `--space-1`, `--space-3`, `--space-6`, plus AgentPicker's and Icon's.
+- **Motion:** none new.
+- **Accessibility:** the quiet line is `aria-live="polite"`; the stop button's name and tooltip are "Stop this turn"; the picker keeps AgentPicker's roles and keyboard.
+- **Verification viewports:** 900×600 and 1440×900, in light, dark and Reduce transparency.

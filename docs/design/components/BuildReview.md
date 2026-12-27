@@ -191,9 +191,9 @@ Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names
 - **Changed files (L25):** a row whose files changed after the offer says "Changed after this offer: <files>." in `--ink-muted`, and its Commit behaves as the card's ([Chat](Chat.md#28-fixes-2026-12-22), "CommitOfferCard"): the first press commits nothing and asks for a fresh look.
 - **States:** pending, changed, waiting, committing, declined (still listed, with Commit), committed, empty, refused.
 - **Focus after Commit (L37, added 2026-12-23):** when a Commit settles its offer and its button goes, the focus moves to what says how it ended: the offer's row, or "Everything is committed now. Merge again when you're ready." after the last. It never moves to another offer's Commit, and it stays where it is if the user has moved it. The 2 px `--focus` ring, offset 2 px.
-- **Reload when all is committed (L40, added 2026-12-23):** when the last open offer settles and no refused file is left, the review reloads by itself, once, as Refresh does. If it allows the merge now, the refusal goes and Merge is enabled; the focus the refusal held goes to Merge. Nothing merges without the press and the native confirmation. If it's refused again, the block lists what is left, and the focus goes to Refresh. Files in no offer still need Refresh after the commit with git.
-- **Refresh keeps the focus (L42, added 2026-12-23):** a Refresh the user presses leaves the focus on Refresh, whether the reload allows the merge, refuses it or fails. While the review loads or a request runs, the button looks disabled, says so with `aria-disabled`, keeps the focus and does nothing. A second press never reaches Merge. The reload Lokkit makes by itself still follows L40.
-- **One scroll (L43, added 2026-12-23):** the Review tab scrolls as a whole. The actions follow the commits at their full height, with no cap and no scroll of their own, so the refusal's box shows in full and nothing empty sits under the buttons. In a long review, Merge is reached by scrolling to the end.
+- **Reload when all is committed (L40, added 2026-12-23):** when the last open offer settles and no refused file is left, the review reloads by itself, once, as Refresh does. If it allows the merge now, the refusal goes and Merge is enabled; the focus the refusal held goes to Merge. Nothing merges without the press and the native confirmation. If it's refused again, the block lists what is left, and the focus goes to Refresh. Files in no offer still need Refresh after the commit with git. *"If it's refused again … the focus goes to Refresh" is superseded by the worker window (2026-12-27), [below](#worker-window-the-split-review-2026-12-27): the focus goes to the refusal's title.*
+- **Refresh keeps the focus (L42, added 2026-12-23):** a Refresh the user presses leaves the focus on Refresh, whether the reload allows the merge, refuses it or fails. While the review loads or a request runs, the button looks disabled, says so with `aria-disabled`, keeps the focus and does nothing. A second press never reaches Merge. The reload Lokkit makes by itself still follows L40. *Superseded by the worker window (2026-12-27), [below](#worker-window-the-split-review-2026-12-27): Refresh changes is in "…", and the focus goes back to "…" in every outcome. A second press still never reaches Merge.*
+- **One scroll (L43, added 2026-12-23):** the Review tab scrolls as a whole. The actions follow the commits at their full height, with no cap and no scroll of their own, so the refusal's box shows in full and nothing empty sits under the buttons. In a long review, Merge is reached by scrolling to the end. *Superseded for the bar only by the worker window (2026-12-27), [below](#worker-window-the-split-review-2026-12-27): the bar is fixed at the foot, outside the scroll, still with no height cap and no scroll of its own. The refusal and the changes scroll.*
 - **A settled row's name (L45, added 2026-12-23):** a row's accessible name is "<conversation>: <n> files". Once its offer is committed, or has nothing left to commit, the outcome follows, in the words the transcript announces: "login: 1 file. Committed 1234567 on main." The visible text is unchanged.
 - **Focus ring (L32):** the tab panel's scroll edges leave room for the whole 2 px ring and its 2 px offset, on Refresh and on every other control there.
 
@@ -201,11 +201,77 @@ Frozen in the §28 plan (`lokkit-live-26`), task 1 (2026-12-22). Each line names
 
 Frozen in the Lokkit UI plan (`p-2e712184b8fb`), task 3 (2026-12-27), from the handoff in [`reference/lokkit-ui/`](../reference/lokkit-ui/README.md). Everything not named here stays as above.
 
-- **The commits fold.** A commit's title is a button with its short commit and "Show" or "Hide" at the right, in `--type-caption`, `--ink-muted`; under it, when open, its files and diff. One is open at a time (D3).
-- **At first** the first commit is open. When the merge is refused, all start folded, so the refusal is in view.
+- **The commits fold.** A commit's title is a button with its short commit and "Show" or "Hide" at the right, in `--type-caption`, `--ink-muted`; under it, when open, its files and diff. One is open at a time (D3). *Superseded by the worker window (2026-12-27), [below](#worker-window-the-split-review-2026-12-27): the finished tasks are a list beside the picked task's changes.*
+- **At first** the first commit is open. When the merge is refused, all start folded, so the refusal is in view. *Superseded by the worker window (2026-12-27), [below](#worker-window-the-split-review-2026-12-27).*
 - **Merge doesn't wait** for every commit to be opened, as before (D4). Its confirmation doesn't change.
 - **States:** the title's hover and active as its row; focus-visible the 2 px `--focus` ring, offset 2 px; loading, empty and error unchanged.
 - **Accessibility:** the title is a native button in the commit's heading, with `aria-expanded`; "Show" and "Hide" are `aria-hidden`. At least `--size-control` high.
 - **The dialog behind it is solid:** see [WorkerModal](WorkerModal.md#lokkit-ui-2026-12-27).
 - **Motion:** none.
 - **Verification viewports:** as above.
+
+## Worker window: the split Review (2026-12-27)
+
+Frozen in the worker window plan (`p-e0c76082914d`), task 2 (2026-12-27), for tasks 9 and 10, from the handoff in [`reference/worker-window/`](../reference/worker-window/README.md) (pictures `01` to `06`, `15`, `17`, `18`, `20`). The finished tasks on the left, the picked task's changes on the right, and the decision in a bar at the foot. The window around it is [WorkerModal](WorkerModal.md#worker-window-2026-12-27); the diff blocks are [DiffView](DiffView.md). Everything not named here stays as above.
+
+### Two panes
+
+- **File path:** `src/app/renderer/BuildReview.tsx`, inside `WorkerBody`, with its rules in `app.css` (`.worker-split`, `.review-list`, `.review-pick`, `.review-changes`).
+- **Base component:** restyle BuildReview; reuse `DiffFileView`, `RawDiff`, `MergeRefusedOffers` and `CheckoutWaitBlock`.
+- **Design delta:**
+  - **Layout:** one column of folding commits → two panes, the list on the left with a 1 px `--glass-stroke` hairline, the changes on the right.
+  - **A commit's row:** title, sha and Show/Hide → title and "<n> files +a −d" (`--type-caption`, `--ink-muted`, tabular numbers), the picked row on `--float-selected` with its title semibold, hover `--float-hover`, `--radius-md`, padding `--space-2` `--space-3`.
+  - **Diff:** a raw `pre` that scrolls sideways → `DiffFileView` blocks, `--space-4` apart.
+  - **Intro and summary lines:** removed. The branch is in "…", the sentence in the bar.
+  - **Refusals:** in the action area at the end → at the top of the right pane.
+- **Left pane, "Finished tasks"** (`.review-list`): `--size-review-side-narrow` (240 px) in a content box of 900 px or less, `--size-review-side` (300 px) from 901 px. Padding `--space-4` `--space-3`. "N finished tasks" (`--type-caption`), then one button per commit with its title and "<n> files +a −d"; a commit made after Request changes has "changes" before its file count; "+a −d" is left out when the diff is cut; the picked one has `aria-current="true"`. While building, "N more tasks to go" follows (`--type-caption`, `--ink-muted`).
+- **Right pane, "Changes: <title>"** (`.review-changes`): padding `--space-4` at the sides in a content box of 900 px or less, `--space-6` from 901 px, `--space-4` on top and `--space-6` below. The task's title (`--type-title`) and its short commit (7 characters, `--type-code-caption`, `--ink-muted`) on one line, `--space-3` above the rest. At the top, in this order (D12): `MergeRefusedOffers`, other refusals (reason and files), `error`, then the warnings (uncommitted, left-out settings, docs findings, setup). Then one `DiffFileView` per file, or `RawDiff`.
+- **Picking:** only the picked commit is drawn, parsed once per sha in a module cache that holds only the review on screen. The first task is picked to begin with, also when the merge is refused. Picking another scrolls the right pane to its top, at once; so does a refusal. On reload the pick stays if its sha is still there; otherwise the first.
+- **Empty:** "Nothing to review yet" (`--type-title`) and "Each finished task shows up here with its changes." (`--ink-muted`), centred. A merged or discarded Build shows the server's "…there's nothing to review" in its place, not as an error.
+- **Variants:** ready; building ("N more tasks to go"); refused for uncommitted files; refused otherwise; nothing yet; merged or discarded.
+- **States:** default; hover (`--float-hover`); focus-visible (`--focus` inside each pane, with room for the ring, L32); active (`aria-current`); disabled n/a; loading ("Loading review…"); empty (as above); error (`role="alert"` at the top of the right pane).
+- **Accessibility:** both panes are focusable regions (`tabIndex={0}`) labelled "Finished tasks" and "Changes: <title>"; each task is a button with `aria-current`; the refusal's title can take focus (`tabIndex={-1}`).
+
+### The bar
+
+Only while the Build is active and ready (D4: no bar while it is still building). A sentence on the left, **Request changes…** and **Merge…** (primary) on the right (D7). `reviewSummary(review)` in `labels.ts` gives the sentence.
+
+| When | The bar says | Buttons |
+|---|---|---|
+| It will fast-forward | "N commits, ready to go into <base>" | Request changes…, Merge… |
+| <base> has moved | "N commits. <base> has moved, so Lokkit will make a merge commit." | Request changes…, Merge… |
+| The index gets rebuilt | adds "Lokkit will rebuild the decisions index." | as above |
+| Record numbers clash | adds "<ADRs> would be used by two decision records: renumber one afterwards." | as above |
+| Refused for uncommitted files | "Merge refused. Commit the changes above first." in `--danger`, semibold | Merge off |
+| Refused for anything else | "Can't merge yet. See why above." in `--danger`, semibold | Merge off |
+| Waiting for the checkout | today's `CheckoutWaitBlock` ("Merge waits for the checkout", Cancel merge, `role="status"`) above the buttons (D14) | both off |
+| Merged just now | "Merged as 1234567 (fast-forward)." and any warnings | none |
+
+- **Request changes… opens in the bar** (D3; `.worker-ask`, at most `--size-composer` wide and centred): "What should change?" (its label), the text box (`maxLength` 2000) with the focus in it, "The Build gets this and carries on." (its hint, `aria-describedby`), then **Cancel** and **Request changes** (off while the text is empty). Sent: the window goes to Chat and the note clears. Refused: the text stays, with the reason (`role="alert"`). Cancel: focus back to Request changes…, the text kept until the window closes; App holds the note in memory for each Build.
+- **Merge… sends `review.head`,** whichever task is picked. Main confirms natively with the same words (invariant 4).
+- **Refresh changes** is in "…", above the other actions, only on the Review tab (D13); `aria-disabled` while busy.
+- **Merge errors scroll with the changes** (D5); only the bar is fixed.
+- **Layout:** `.worker-bar`: the sentence on the left, the buttons on the right, never wrapping (`flex: none`); at 900×600 the sentence wraps first. No height cap and no scroll of its own (the percentage-cap trap).
+- **Props/types:** `BuildReview` gets `note: string`, `onNote(text)`, `asking: boolean` and `onAsk(open)` from App; the held note is keyed by Build id and cleared when the window closes. `reviewSummary(review) → string`.
+- **States:** default; hover (buttons as today); focus-visible (`--focus`); active; disabled (Merge off on a refusal or a wait, Request changes off while empty, Refresh changes `aria-disabled` while busy); loading ("Sending…", "Merging…", "Refreshing…"); empty (no bar while building); error (the `--danger` line, or the reason under the text box).
+- **Accessibility:** the sentence is plain text; the refusal line is words, not colour alone; Merge… and Request changes… keep their words.
+
+### Focus
+
+| After | Focus goes to |
+|---|---|
+| Request changes… | The text box. Cancel: back to Request changes… |
+| Refresh changes | "…", in every outcome (was L42) |
+| All offers committed, the reload allows the merge | Merge (L40) |
+| The same reload, still refused | The refusal's title (was Refresh) |
+| A merge that has to wait | Cancel merge, only if Merge had the focus |
+
+Return after a refresh never reaches Merge. Refused offers keep L25, L37 and L45.
+
+### Common
+
+- **Tokens:** `--size-review-side`, `--size-review-side-narrow`, `--size-composer`, `--float-selected`, `--float-hover`, `--glass-stroke`, `--type-title`, `--type-body`, `--type-body-strong`, `--type-caption`, `--type-code-caption`, `--build`, `--danger`, `--ink`, `--ink-muted`, `--radius-md`, `--space-2`, `--space-3`, `--space-4`, `--space-6`, plus DiffView's and Button's.
+- **Motion:** none. Scrolling to the top is instant.
+- **Reduce transparency:** the picked and hovered rows keep `--float-selected` and `--float-hover`, on the modal's `--surface-solid-raised` (measured in `tokens.test.ts`); the text box → `--surface-solid`; every new glass selector joins the block.
+- **Agent text** (invariant 10): titles, paths, diffs and reasons are React text only.
+- **Verification viewports:** 900×600 and 1440×900, in light, dark and Reduce transparency.
