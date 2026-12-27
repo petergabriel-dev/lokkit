@@ -1288,6 +1288,14 @@ test("M11c T6: the CommandPrompt: its title and description, each field labelled
 	assert.match(transcript, /<p class="chat-tool-line chat-command chat-tool-running"><span class="chat-tool-name">\/compact<\/span><span class="chat-tool-state">· running…<\/span><\/p>/);
 	assert.match(transcript, /chat-tool-failed"><span class="chat-tool-name">\/review<\/span><span class="chat-tool-state">· failed<\/span><span class="chat-command-error">· Codex refused \/review: busy\.<\/span>/);
 	assert.doesNotMatch(transcript, /<b>/, "output is never HTML");
+	// D15: open, the output is an "Output" block with Copy, wrapping lines, and HTML in it stays text.
+	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
+	assert.ok(source.includes('{open && <div className="preview chat-command-output"><Block label="Output" lines={linesOf(row.detail)} copy={{ name: "Copy output", text: row.detail }} /></div>}'));
+	const { Block } = await import("./Preview.tsx");
+	const output = render(Block, { label: "Output", lines: ["<b>12%</b> used", "\tnext"], copy: { name: "Copy output", text: "<b>12%</b> used\n\tnext" } });
+	assert.match(output, /<div class="preview-label"><span>Output<\/span><button type="button" class="button button-quiet button-icon">\[copy\] Copy output<\/button><span class="visually-hidden" role="status"><\/span><\/div>/);
+	assert.match(output, /<div class="preview-l"><code data-in="0">&lt;b&gt;12%&lt;\/b&gt; used<\/code><\/div><div class="preview-l"><code data-in="2">\tnext<\/code><\/div>/);
+	assert.doesNotMatch(output, /<b>|style=/);
 });
 
 test("L6, L7: a command's end is said in Lokkit's words, never at the pick; one from a log is marked, so it isn't said at all", async () => {

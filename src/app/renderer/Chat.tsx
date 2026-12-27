@@ -17,7 +17,8 @@ import {
 	positionAt, record, redo, replaceRange, sliceDraft, textDraft, triggerIn, undo, withoutSent, type Draft, type DraftPart, type Edit, type EditKind, type FieldUnit, type History,
 } from "./draft.ts";
 import { when } from "./labels.ts";
-import { CodePreview, ToolPreview } from "./Preview.tsx";
+import { Block, CodePreview, ToolPreview } from "./Preview.tsx";
+import { linesOf } from "./previewText.ts";
 import { snippetSource } from "./snippetForm.ts";
 import { endsStopped, waitingMessages } from "./chat.ts";
 import { Icon, IconButton, type IconName } from "./Icon.tsx";
@@ -380,7 +381,8 @@ function ToolRow({ row }: { row: Extract<ChatRow, { kind: "tool" }> }) {
 
 /**
  * M11c: a command Lokkit ran, drawn as a tool line (Chat.md "Transcript: a command's row"): "/<name> ·
- * <state>", the reason in --danger when it failed, and its output, when there is any, as plain text.
+ * <state>", the reason in --danger when it failed, and its output, when there is any, as plain text: since the chat
+ * previews (D15), an "Output" block that wraps, shows 14 of more than 16 lines, and copies in one click.
  */
 function CommandRow({ row }: { row: Extract<ChatRow, { kind: "command" }> }) {
 	const [open, setOpen] = useState(false);
@@ -399,7 +401,7 @@ function CommandRow({ row }: { row: Extract<ChatRow, { kind: "command" }> }) {
 				{line}
 			</button>
 			<span id={hint} className="visually-hidden">{open ? "Hide output" : "Show output"}</span>
-			{open && <pre className="chat-code">{row.detail}</pre>}
+			{open && <div className="preview chat-command-output"><Block label="Output" lines={linesOf(row.detail)} copy={{ name: "Copy output", text: row.detail }} /></div>}
 		</div>
 	);
 }

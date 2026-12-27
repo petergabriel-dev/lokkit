@@ -3185,6 +3185,11 @@ body {
 	background: var(--code-ground);
 }
 
+/* D15: its output is a preview block under the line. */
+.chat-command-output {
+	margin-top: var(--space-1);
+}
+
 /* The reason wraps: it is the only place it shows. */
 .chat-command-error {
 	min-width: 0;
