@@ -1651,8 +1651,11 @@ export type ChatEvent =
 	 * the row that appeared while this text was being written, so a replay puts the text before it, as it showed live.
 	 */
 	| { type: "text"; id: string; text: string; before?: string }
-	/** A tool call, opened or updated by id. */
-	| { type: "tool"; id: string; name: string; summary: string; state: ToolState; detail?: string; diff?: string }
+	/**
+	 * A tool call, opened or updated by id. `command`: the whole command, when its summary line doesn't show all of
+	 * it (a driver sets it on both the running and the finished event); saved logs from before it have none.
+	 */
+	| { type: "tool"; id: string; name: string; summary: string; state: ToolState; detail?: string; diff?: string; command?: string }
 	| { type: "question"; id: string; questions: ChatQuestion[] }
 	/** How the question `id` ended (L19), from the driver that held it: never inferred from a later message. */
 	| { type: "settled"; id: string; how: "answered"; answers: Record<string, string> }
@@ -1677,7 +1680,7 @@ export type ChatEvent =
 export type ChatRow =
 	| { kind: "user"; id: string; text: string; attachments?: Attachment[] }
 	| { kind: "agent"; id: string; text: string }
-	| { kind: "tool"; id: string; name: string; summary: string; state: ToolState; detail?: string; diff?: string }
+	| { kind: "tool"; id: string; name: string; summary: string; state: ToolState; detail?: string; diff?: string; command?: string }
 	/**
 	 * `withdrawn`: the user stopped the turn before answering (row 77). `ended` (L19): answered by a message, withdrawn
 	 * by the agent, or, in a saved transcript, not on record. With any of them the card takes no answer.
@@ -1707,9 +1710,18 @@ export function chatText(value: string, max: number, mark = ""): string {
 }
 
 /** One line of at most 200 characters, ending in an ellipsis when cut. */
-function summaryLine(value: string): string {
+export function summaryLine(value: string): string {
 	const line = chatText(value, CHAT_LIMITS.field).replace(/\s+/g, " ").trim();
 	return line.length <= CHAT_LIMITS.summary ? line : `${line.slice(0, CHAT_LIMITS.summary - 1)}…`;
+}
+
+/**
+ * A file path shown from the session's folder (D10): exactly `cwd` + `/` is dropped from its start. A trailing slash
+ * on `cwd` is ignored; the folder itself, a sibling such as `/p/ab` for `/p/a`, an outside path or an empty `cwd` stay whole.
+ */
+export function sessionPath(path: string, cwd: string): string {
+	const folder = cwd.replace(/\/+$/, "");
+	return folder !== "" && path.startsWith(`${folder}/`) && path.length > folder.length + 1 ? path.slice(folder.length + 1) : path;
 }
 
 const str = (value: unknown): value is string => typeof value === "string";
@@ -1774,11 +1786,12 @@ export function chatEvent(value: unknown): ChatEvent | null {
 			return id && str(e.text) ? { type: "text", id, text: chatText(e.text, CHAT_LIMITS.text, TRUNCATED), ...(str(e.before) && CHAT_ID.test(e.before) ? { before: e.before } : {}) } : null;
 		case "tool": {
 			if (!id || !str(e.name) || !str(e.summary) || !["running", "ok", "failed"].includes(e.state as string)) return null;
-			if ((e.detail !== undefined && !str(e.detail)) || (e.diff !== undefined && !str(e.diff))) return null;
+			if ((e.detail !== undefined && !str(e.detail)) || (e.diff !== undefined && !str(e.diff)) || (e.command !== undefined && !str(e.command))) return null;
 			return {
 				type: "tool", id, name: summaryLine(e.name), summary: summaryLine(e.summary), state: e.state as ToolState,
 				...(str(e.detail) ? { detail: chatText(e.detail, CHAT_LIMITS.detail, TRUNCATED) } : {}),
 				...(str(e.diff) ? { diff: chatText(e.diff, CHAT_LIMITS.detail, TRUNCATED) } : {}),
+				...(str(e.command) ? { command: chatText(e.command, CHAT_LIMITS.detail, TRUNCATED) } : {}),
 			};
 		}
 		case "question": {

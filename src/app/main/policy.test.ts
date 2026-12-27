@@ -17,7 +17,7 @@ import {
 	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
-	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
+	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, sessionPath, summaryLine, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 	commandConfirmation, parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation,
 } from "./policy.ts";
 import { validatePlanDocsTags } from "./plans.ts";
@@ -1192,15 +1192,37 @@ test("invariant 10: chat events are capped and cleaned before IPC, and anything 
 	assert.ok(tool.summary.startsWith("ls x") && tool.summary.endsWith("…") && !tool.summary.includes("\n"));
 	assert.ok(Buffer.byteLength(tool.detail!, "utf8") <= CHAT_LIMITS.detail && tool.detail!.endsWith("… truncated"));
 	assert.equal(tool.diff, "+a");
+	assert.equal(tool.command, undefined);
+	assert.ok(!("command" in tool), "an event without command comes out with no command key");
+	// The whole command (chat previews): cleaned and capped like detail, kept apart from the one-line summary.
+	const ran = chatEvent({ type: "tool", id: "toolu_2", name: "Bash", summary: "a b", state: "running", command: `a\u0007\r\n\tb${"z".repeat(CHAT_LIMITS.detail)}` });
+	assert.ok(ran?.type === "tool" && ran.command !== undefined);
+	assert.ok(ran.command.startsWith("a\n\tbz") && Buffer.byteLength(ran.command, "utf8") <= CHAT_LIMITS.detail && ran.command.endsWith("\n… truncated"));
+	assert.deepEqual(chatEvent({ type: "tool", id: "t", name: "Bash", summary: "s", state: "ok", command: "ls\n  -la" }), { type: "tool", id: "t", name: "Bash", summary: "s", state: "ok", command: "ls\n  -la" });
 	assert.deepEqual(chatEvent({ type: "status", status: "working" }), { type: "status", status: "working" });
 	assert.deepEqual(chatEvent({ type: "conversation", id: CODEX_THREAD }), { type: "conversation", id: CODEX_THREAD });
 	assert.deepEqual(chatEvent({ type: "notice", id: "n1", level: "error", text: "boom" }), { type: "notice", id: "n1", level: "error", text: "boom" });
 	for (const bad of [
 		null, [], "text", { type: "nope" }, { type: "delta", id: "has space", text: "x" }, { type: "delta", id: "x".repeat(129), text: "x" }, { type: "delta", id: "m" },
 		{ type: "tool", id: "t", name: "Bash", summary: "s", state: "done" }, { type: "tool", id: "t", name: "Bash", summary: "s", state: "ok", detail: 5 },
+		{ type: "tool", id: "t", name: "Bash", summary: "s", state: "ok", command: 5 }, { type: "tool", id: "t", name: "Bash", summary: "s", state: "ok", command: null },
 		{ type: "status", status: "running" }, { type: "conversation", id: "not-a-uuid" }, { type: "notice", id: "n", level: "warn", text: "x" },
 		{ type: "question", id: "q", questions: [] }, { type: "question", id: "q", questions: [{ question: "Q?", options: [] }] },
 	]) assert.equal(chatEvent(bad), null, JSON.stringify(bad));
+});
+
+test("chat previews: sessionPath drops exactly the session's folder and a slash; summaryLine is shared", () => {
+	assert.equal(sessionPath("/p/a/src/x.ts", "/p/a"), "src/x.ts");
+	assert.equal(sessionPath("/p/a/src/x.ts", "/p/a/"), "src/x.ts", "a trailing slash on cwd is ignored");
+	assert.equal(sessionPath("/p/a", "/p/a"), "/p/a", "the folder itself stays whole");
+	assert.equal(sessionPath("/p/a/", "/p/a"), "/p/a/");
+	assert.equal(sessionPath("/p/ab/x.ts", "/p/a"), "/p/ab/x.ts", "a sibling stays whole");
+	assert.equal(sessionPath("/q/x.ts", "/p/a"), "/q/x.ts", "an outside path stays whole");
+	assert.equal(sessionPath("/p/a/x.ts", ""), "/p/a/x.ts", "an empty cwd changes nothing");
+	assert.equal(sessionPath("src/x.ts", "/p/a"), "src/x.ts");
+	assert.equal(summaryLine("ls  -la\nx"), "ls -la x");
+	assert.equal(summaryLine("ls -la"), "ls -la");
+	assert.equal(summaryLine("x".repeat(300)).length, CHAT_LIMITS.summary);
 });
 
 test("a notice may carry the id of the plan it says was saved; a malformed one is refused whole", () => {
