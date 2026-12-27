@@ -1,7 +1,7 @@
 // A command, edit, read or other tool call in the chat as one closed row that opens in place (Chat.md, "Chat previews
 // (2026-12-27)"). The rules live in previewText.ts; this file only draws what they return. Everything an agent wrote
 // stays React text (invariant 10), and no element sets a style attribute: a line's hanging indent comes from data-in.
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatRow } from "../main/policy.ts";
 import { DiffView } from "./DiffView.tsx";
 import { Icon, IconButton, type IconName } from "./Icon.tsx";
@@ -45,6 +45,22 @@ export function copyText(text: string): boolean {
 	}
 }
 
+/** D16: the transcript's following, told when a row opens or shows all its lines. Outside a Transcript it does nothing. */
+export const Following = createContext<{ opened(): void }>({ opened: () => {} });
+
+/**
+ * After the user opens a row or shows all its lines, once the new height is laid out, tell the transcript. Never on
+ * mount: a plan's code starts open (D14) inside the same commit as the transcript's own follow, which must win.
+ */
+export function useOpened(open: boolean) {
+	const { opened } = useContext(Following);
+	const mounted = useRef(false);
+	useLayoutEffect(() => {
+		if (mounted.current && open) opened();
+		mounted.current = true;
+	}, [open]);
+}
+
 /** A row's one status region: a Copy inside it says "Copied" there, once. */
 const Said = createContext<(() => void) | null>(null);
 
@@ -74,6 +90,7 @@ export function CopyButton({ name, text }: { name: string; text: string }) {
 /** One part of an open row: an optional label with its own Copy, then wrapping lines or a diff, then "Show all N lines". */
 export function Block(block: PreviewBlock) {
 	const [all, setAll] = useState(false);
+	useOpened(all);
 	const tail = "lines" in block && block.tail === true;
 	const items: readonly unknown[] = "diff" in block ? block.diff : block.lines;
 	const shown = all ? { lines: items, total: items.length, cut: false } : visible(items, tail);
@@ -104,6 +121,7 @@ export function Block(block: PreviewBlock) {
 export function ToolPreview({ row }: { row: Extract<ChatRow, { kind: "tool" }> }) {
 	const [open, setOpen] = useState(false);
 	const [lineCut, setLineCut] = useState(false);
+	useOpened(open);
 	const [said, setSaid] = useState(0);
 	const line = useRef<HTMLSpanElement>(null);
 	const icon = toolIcon(row.name);
@@ -145,6 +163,7 @@ export function ToolPreview({ row }: { row: Extract<ChatRow, { kind: "tool" }> }
  */
 export function CodePreview({ code, open: startOpen = false }: { code: string; open?: boolean }) {
 	const [open, setOpen] = useState(startOpen);
+	useOpened(open);
 	const [said, setSaid] = useState(0);
 	const data = useMemo(() => codePreview(code), [code]);
 	const copy = code === "" ? null : <CopyButton name="Copy code" text={code} />;

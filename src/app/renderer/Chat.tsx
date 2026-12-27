@@ -17,7 +17,7 @@ import {
 	positionAt, record, redo, replaceRange, sliceDraft, textDraft, triggerIn, undo, withoutSent, type Draft, type DraftPart, type Edit, type EditKind, type FieldUnit, type History,
 } from "./draft.ts";
 import { when } from "./labels.ts";
-import { Block, CodePreview, ToolPreview } from "./Preview.tsx";
+import { Block, CodePreview, Following, ToolPreview, useOpened } from "./Preview.tsx";
 import { linesOf } from "./previewText.ts";
 import { snippetSource } from "./snippetForm.ts";
 import { endsStopped, waitingMessages } from "./chat.ts";
@@ -145,6 +145,17 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 		top.current = 0;
 		pin();
 	};
+	// D16: a row the user opened (or showed all of) that pushes the end out of view stops the following, so the next row
+	// can't pull the view away from it. One measurement, no scroll. Scrolling back to the end follows again (onScroll).
+	const [rowsFollowing] = useState(() => ({
+		opened() {
+			const el = scroller.current;
+			if (!el || !following.current || el.scrollHeight - el.scrollTop - el.clientHeight < 8) return;
+			setFollowing(el, false);
+			top.current = el.scrollTop;
+			height.current = el.scrollHeight;
+		},
+	}));
 	const [announcement, setAnnouncement] = useState("");
 	const previous = useRef(status);
 
@@ -289,6 +300,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 	const empty = rows.length === 0 && hidden === 0;
 	return (
 		<>
+			<Following.Provider value={rowsFollowing}>
 			<div className={`chat-transcript chat-mode-${mode}`} ref={scroller} onScroll={onScroll} tabIndex={0} aria-label="Conversation" role="region">
 				{hidden > 0 && <p className="chat-row chat-muted">Earlier rows hidden</p>}
 				{status === "starting" ? (
@@ -310,6 +322,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 				{status === "working" && <p className="chat-row chat-muted">working…</p>}
 				{marker !== undefined && <button type="button" className="work-marker" onClick={toMarked}>needs you ↓</button>}
 			</div>
+			</Following.Provider>
 			<div className="visually-hidden" role="status">
 				{announcement}
 			</div>
@@ -386,6 +399,7 @@ function ToolRow({ row }: { row: Extract<ChatRow, { kind: "tool" }> }) {
  */
 function CommandRow({ row }: { row: Extract<ChatRow, { kind: "command" }> }) {
 	const [open, setOpen] = useState(false);
+	useOpened(open);
 	const hint = useId();
 	const line = (
 		<>
