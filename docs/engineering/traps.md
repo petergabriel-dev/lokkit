@@ -373,7 +373,7 @@
 ### macOS's "Move focus to the menu bar" doesn't reach Lokkit
 
 - **What goes wrong:** Ctrl-F2 didn't focus the menu bar in Lokkit, from a terminal or from a tab, though it did in Finder on the same Mac. A menu item without its own shortcut then had no keyboard path: closing a session was mouse-only.
-- **What to do:** give every action a keyboard path that doesn't need the menu bar. Close Session is ⌘W, and Close Window moved to ⇧⌘W (`src/app/main/main.ts:132` and `:141`).
+- **What to do:** give every action a keyboard path that doesn't need the menu bar. Close Session is ⌘W. Close Window had ⇧⌘W until project tabs (2026-12-27); now ⇧⌘W is Close Tab, ⌥⇧⌘W is Stop Agents and Close, and Close Window, which only hides the window, has no shortcut (`setAppMenu` in `src/app/main/main.ts`). Not yet checked by hand: TB7 in §34 of the live-session checklist.
 - **Source:** `docs/checklists/live-sessions.md`, AP7.
 
 ### A session's start can resolve before React re-renders
@@ -571,10 +571,10 @@
 
 ### File-menu items do nothing while Lokkit isn't the active app
 
-- **What goes wrong:** under automation, File → Build Setup Command… was chosen through the accessibility API while another app was in front, and nothing happened. That item, like New Session and Open Project…, sends its command to the focused window, and Lokkit has none then.
-- **Open Project… is the exception:** with no focused window it opens a new, empty window instead of doing nothing. In §17, System Events brought Lokkit to the front with no window focused, and Open Project… from the menu opened a second window. By hand (2026-12-16), a click into the window and then ⌘O opened only the folder picker.
-- **What to do:** bring Lokkit to the front and focus its window before choosing a menu item from a script. A person who clicks the menu has already done so.
-- **Source:** `src/app/main/main.ts` (`toFocused`); `docs/checklists/live-sessions.md`, §10.2, "What differed", and §17.0.
+- **History (until project tabs, 2026-12-27):** under automation, File → Build Setup Command… was chosen through the accessibility API while another app was in front, and nothing happened: that item, like New Session, sent its command to the focused window, and Lokkit had none then. Open Project… with no focused window opened a second, empty window (§17.0).
+- **Since project tabs:** there is one window, and closing it hides it. A menu command goes to the selected tab of that window, focused or not, and shows a hidden window first (`toFocused`). Open Project… (⌘O) selects the "Open a project" tab, or makes one, and opens the folder picker there (`openFromEmpty`); it makes a window only when there is none. This is covered by tests only; TB12 in §34 of the live-session checklist hasn't been run.
+- **What to do:** a script should still bring Lokkit to the front before choosing a menu item, so that what it checks is on screen.
+- **Source:** `src/app/main/main.ts` (`toFocused`, `openFromEmpty`); `src/app/main/opening.test.ts`; `docs/checklists/live-sessions.md`, §10.2, "What differed", and §17.0.
 
 ### A Build can't serve a page or start a browser
 
@@ -1087,3 +1087,34 @@
 - **What goes wrong:** a limit for one model carries the provider's own name for it, which may not be the label or id in that agent's model list. The limit then never counts for the model in use, and shows only in the expanded Usage row.
 - **What to do:** leave it so: it's the safe way to fail. `limitApplies` compares the words of the name with the model's label and id. Don't add a list of names; M5 in §33 of the [live-session checklist](../checklists/live-sessions.md) writes down the real ones.
 - **Source:** `src/app/renderer/UsagePanel.tsx` (`limitApplies`); `UsagePanel.test.ts`.
+
+### `BrowserWindow.fromWebContents` gives every tab the same window
+
+- **History (project tabs, 2026-12-27):** each project is a `WebContentsView` in the one window.
+- **What goes wrong:** for any project view's page, `fromWebContents` returns the shared window. A sender check by window would pass every tab as the same owner, and one project could reach another's sessions ([invariant 10](invariants.md)).
+- **What to do:** look the tab up by `event.sender.id` (`senderTab`, `Tabs.bySender`). A test fails if `main.ts` names `fromWebContents`, `senderWindow` or `getAllWindows`.
+- **Source:** `docs/design/reference/project-tabs/README.md`, section 4; `src/app/main/main.ts` (`senderTab`); `src/app/main/policy.test.ts`.
+
+### A hidden page's timers slow down, and its frames stop
+
+- **What goes wrong:** in a hidden view, or a view in a hidden window, timers ran about once a second and `requestAnimationFrame` stopped. IPC to and from it still arrived.
+- **What to do:** a page reports its tab state from a React effect when the state changes, never from a timer or a frame (`tabReport` in `work.ts`, the report effect in `App.tsx`). Usage reads again when its page is shown (`whenShown` in `UsagePanel.tsx`).
+- **Source:** `docs/design/reference/project-tabs/README.md`, section 4; `src/app/renderer/App.test.ts`; `UsagePanel.test.ts`.
+
+### Hiding or loading a view leaves nothing focused
+
+- **What goes wrong:** hiding the view that had the focus left nothing focused, and loading a page in a new, hidden view took the focus from the view in use.
+- **What to do:** focus the selected view again after a select, a hide and a load, and only while the window is focused, so a tab that comes back doesn't take the keyboard (`focusSelected` in `src/app/main/main.ts`).
+- **Source:** `docs/design/reference/project-tabs/README.md`, section 4; `src/app/main/main.ts` (`focusSelected`).
+
+### Views keep their size when the window is resized
+
+- **What goes wrong:** a `WebContentsView` keeps the bounds it was given; resizing the window doesn't resize it.
+- **What to do:** set every shown view's bounds on `resize`, and when the selection or the full-screen state changes (`layout` in `src/app/main/main.ts`).
+- **Source:** `docs/design/reference/project-tabs/README.md`, section 4; `src/app/main/main.ts` (`layout`).
+
+### `removeChildView` leaves the view's page running
+
+- **What goes wrong:** removing a view from the window, or destroying the window, kept its page alive, with its scripts and IPC.
+- **What to do:** after `removeChildView`, call `webContents.close()` yourself (`closeView` and `closeOverlay` in `src/app/main/main.ts`). A test pins the pair.
+- **Source:** `docs/design/reference/project-tabs/README.md`, section 4; `src/app/main/policy.test.ts`.

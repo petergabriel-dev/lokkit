@@ -34,6 +34,7 @@ The code so far is the `lokkit docs` CLI and its docs module (M1), the Electron 
 The window's own checks in Chromium, on fixtures: no agent, no Electron, no Lokkit server. They aren't part of `npm test`.
 
 - **All of them:** `sh test/ui/composer/run.sh` from Terminal.app. It prints one PASS or FAIL line per check and exits 1 on any FAIL. **One matrix:** `ONLY=library sh test/ui/composer/run.sh`.
+- **Project tabs (2026-12-27):** the strip is `ONLY=strip sh test/ui/composer/run.sh` and the list and the note are `ONLY=overlay sh test/ui/composer/run.sh`. For their screenshots, open `?strip` with playwright-cli and run-code `shots-tabs.js`; the images go in `out/ui-composer/shots`. Neither has run yet: the Build that wrote them couldn't start a browser.
 - **Inside a Lokkit session, a Build included:** `NESTED=1 sh test/ui/composer/run.sh`. It starts Chromium with `nested.json`, which turns Chromium's own sandbox off, because it can't nest in Lokkit's rule ([traps](traps.md)). Only for this fixture page, which is Lokkit's own code on `127.0.0.1`: never open another page that way.
 - **One run at a time:** runs share `out/ui-composer`, a port and a browser session.
 - **What it needs:** `playwright-cli` and Chrome, both already installed. A Build never installs them.

@@ -3350,3 +3350,28 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 | M8 | In a started conversation, pick another agent and press Escape. | Nothing has changed: the same agent answers the next message. | Not run. |
 | M9 | Open Plans and notes with plans that wait for you. | For each plan under "Needs you", the conversation it names counts it too. | Not run. |
 | M10 | Turn on Reduce transparency, in light and in dark, and look at a dialog, the picker, Plans and notes, and the Usage bars. | Each is solid and readable, and the bars' empty part shows. | Not run. |
+
+## 34. Project tabs: one window, a tab per project, and closing hides
+
+- **Purpose:** check on a Mac, with the real app and agents, what the Build of plan `p-6c4fb11c2aad` could only check in tests and on fixtures. Neither Chromium nor Electron started in that Build.
+- **When:** before that Build merges. **Not run yet.**
+- **Written:** 2026-12-27.
+- **Rules:** §14's.
+- **Data:** never your own data folder: a fixture repository or two, and Lokkit started from Terminal.app with its own `--user-data-dir` ([dev-workflow](../engineering/dev-workflow.md)). TB1–TB9 are handoff §8's (`docs/design/reference/project-tabs/README.md`).
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| TB1 | Open two projects, each in its tab, and send a message in each. | Each reply lands in its own project's tab, never in the other. | Not run. |
+| TB2 | While one project's agent is working, close its tab with ⇧⌘W, and work in the other tab until it finishes. | The note says it keeps working. When it finishes, its tab comes back once, marked, without taking the focus from where you type. | Not run. |
+| TB3 | Close the tab of a project that needs you (a question or a confirm). | The note says so, and the project stays in the Projects list under its state until you go back to it. | Not run. |
+| TB4 | Close the window with its red button, then click the Dock icon. Repeat from full screen. | The window hides with its tabs and agents, and comes back as it was. From full screen it leaves full screen first. | Not run. |
+| TB5 | With an agent working, choose File → Stop Agents and Close (⌥⇧⌘W), then quit with ⌘Q, and run the AP10 command. | The tab closes with its agents ended, and AP10 prints `none`. | Not run. |
+| TB6 | Look at the strip in light and dark, then drag the window by the strip's empty part. | The window buttons line up with the strip, and the window moves. | Not run. |
+| TB7 | With VoiceOver on and the focus in the message box, press ⌃Tab, ⌃⇧Tab, ⌘1 and ⇧⌘W. | Each works from the message box, and VoiceOver says the selected project's name and state once. | Not run. |
+| TB8 | At 900×600 and full size, in light, dark, Reduce transparency and Reduce motion, look at the strip, the Projects list and the note. | No seam between the strip and the page, everything readable, and no movement under Reduce motion. | Not run. |
+| TB9 | Close the tab of a project whose agent works for more than 10 minutes. | When it finishes or needs you, its tab still comes back. | Not run. |
+| TB10 | In the Projects list, press Stop on a closed project that is working. | Its agents end, and it leaves the list's open part. | Not run. |
+| TB11 | Make a closed project's agent ask for a confirm. | Its tab is selected, and the window shown, before the dialog opens. | Not run. |
+| TB12 | Open a project with File → Open Recent, with ⌘O and with the strip's +. | Open Recent opens it in a tab. ⌘O and + reach the "Open a project" tab; ⌘O opens the folder picker there. | Not run. |
+| TB13 | With Usage open, hide the window for a few minutes, then show it. | Usage reads again when the window is shown. | Not run. |
+| TB14 | Right-click a tab and choose Close Other Tabs. | Every other tab closes as by Close Tab, with no note, and keeps its agents. | Not run. |
