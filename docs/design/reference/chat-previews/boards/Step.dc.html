@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lokkit · one command, edit or piece of code</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/lokkitglass/tokens.css">
+<link rel="stylesheet" href="ds/lokkitglass/components/bundle.css">
+<link rel="stylesheet" href="lokkit.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="{{frame}}"><div class="sp" data-open="{{openAttr}}" data-whole="{{wholeAttr}}">
+<div class="sp-head">
+<sc-if value="{{opens}}" hint-placeholder-val="{{true}}"><button class="sp-main" aria-expanded="{{openAttr}}" onClick="{{toggle}}"><i class="ic" data-i="{{icon}}" aria-hidden="true"></i><span class="ch-sr">{{verb}}</span><span class="sp-line" ref="{{setLine}}">{{line}}</span><span class="sp-meta"><sc-if value="{{plus}}" hint-placeholder-val="{{false}}"><span class="sp-plus">+{{plus}}</span></sc-if><sc-if value="{{minus}}" hint-placeholder-val="{{false}}"><span class="sp-minus">−{{minus}}</span></sc-if><sc-if value="{{count}}" hint-placeholder-val="{{false}}"><span>{{count}}</span></sc-if><sc-if value="{{okay}}" hint-placeholder-val="{{false}}"><i class="ic" data-i="check" aria-hidden="true"></i><span class="ch-sr">done</span></sc-if><sc-if value="{{running}}" hint-placeholder-val="{{false}}"><span>running</span></sc-if><sc-if value="{{failed}}" hint-placeholder-val="{{false}}"><span class="sp-failed">failed</span></sc-if><i class="ic sp-chev" data-i="chevron-down" aria-hidden="true"></i></span></button></sc-if>
+<sc-if value="{{whole}}" hint-placeholder-val="{{false}}"><div class="sp-main"><i class="ic" data-i="{{icon}}" aria-hidden="true"></i><span class="sp-line sp-line--all">{{line}}</span></div></sc-if>
+<button class="lk-btn lk-btn--quiet ch-ic ch-down ch-end sp-copy" data-done="{{copy.done}}" aria-label="{{copy.tip}}" data-tip="{{copy.tip}}" onClick="{{copy.go}}"><i class="ic" data-i="{{copy.icon}}" aria-hidden="true"></i></button>
+</div>
+<sc-if value="{{isOpen}}" hint-placeholder-val="{{false}}"><sc-for list="{{blocks}}" as="b" hint-placeholder-count="1"><div class="sp-block">
+<sc-if value="{{b.label}}" hint-placeholder-val="{{false}}"><div class="sp-label"><span>{{b.label}}</span><sc-if value="{{b.moreTop}}" hint-placeholder-val="{{false}}"><button class="lk-btn lk-btn--quiet sp-more--top" onClick="{{b.all}}">{{b.moreTop}}</button></sc-if><sc-if value="{{b.copies}}" hint-placeholder-val="{{true}}"><button class="lk-btn lk-btn--quiet ch-ic ch-down ch-end sp-copy" data-done="{{b.copy.done}}" aria-label="{{b.copy.tip}}" data-tip="{{b.copy.tip}}" onClick="{{b.copy.go}}"><i class="ic" data-i="{{b.copy.icon}}" aria-hidden="true"></i></button></sc-if></div></sc-if>
+<div class="sp-body"><sc-for list="{{b.lines}}" as="l" hint-placeholder-count="3"><div class="{{l.cls}}" data-m="{{l.m}}" style="--in: {{l.indent}}"><sc-if value="{{b.isDiff}}" hint-placeholder-val="{{false}}"><span class="sp-n">{{l.n}}</span><span class="sp-s">{{l.sign}}</span></sc-if><code>{{l.a}}<sc-if value="{{l.b}}" hint-placeholder-val="{{false}}"><mark>{{l.b}}</mark></sc-if>{{l.c}}</code></div></sc-for></div>
+<sc-if value="{{b.more}}" hint-placeholder-val="{{false}}"><button class="sp-more" onClick="{{b.all}}">{{b.more}}</button></sc-if>
+</div></sc-for></sc-if>
+<span class="ch-sr" role="status">{{said}}</span>
+</div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"row": {"editor": null}, "$preview": {"width": 720, "height": 420}}'>
+// An open row shows this many lines at once: the first ones, or the last ones of a command that failed, since that is where the error is.
+const FIRST = 14;
+const ICONS = { read: "file", edit: "pencil", bash: "square-terminal", code: "code" };
+const SAMPLE = { verb: "edit", line: "src/alerts/copy.ts", how: "ok", open: true, files: [{ path: "src/alerts/copy.ts", diff: "@@ 12\n export const high = (s: Station) =>\n-  `Hihg tide at ${s.name}`;\n+  `High tide at ${s.name}`;" }] };
+const indentOf = (t) => t.length - t.trimStart().length;
+// A diff's lines with their numbers. Where one line replaced another, the part that changed is marked.
+const readDiff = (diff) => {
+  let was = 1, now = 1; const out = [];
+  for (const raw of diff.split("\n")) {
+    if (raw.startsWith("@@")) { const at = Number(raw.slice(3)); if (out.length) out.push({ m: "gap", n: "", sign: "", a: at - now + " unchanged lines", indent: 0 }); was += at - now; now = at; continue; }
+    const t = raw.slice(1), m = raw[0] === "+" ? "add" : raw[0] === "-" ? "del" : "ctx";
+    out.push({ m, n: m === "del" ? was : now, sign: m === "add" ? "+" : m === "del" ? "−" : "", a: t, indent: indentOf(t) });
+    if (m !== "add") was++; if (m !== "del") now++;
+  }
+  for (let i = 0; i < out.length; i++) {
+    if (out[i].m !== "del") continue;
+    let d = i; while (out[d] && out[d].m === "del") d++;
+    let a = d; while (out[a] && out[a].m === "add") a++;
+    for (let k = 0; k < Math.min(d - i, a - d); k++) {
+      const x = out[i + k], y = out[d + k], p = x.a, q = y.a; let s = 0, e = 0;
+      while (s < Math.min(p.length, q.length) && p[s] === q[s]) s++;
+      while (e < Math.min(p.length, q.length) - s && p[p.length - 1 - e] === q[q.length - 1 - e]) e++;
+      while (s && /\w/.test(p[s - 1]) && (/\w/.test(p[s] || "") || /\w/.test(q[s] || ""))) s--;
+      while (e && /\w/.test(p[p.length - e]) && (/\w/.test(p[p.length - 1 - e] || "") || /\w/.test(q[q.length - 1 - e] || ""))) e--;
+      if (s + e < Math.max(p.length, q.length) * 0.4) continue;
+      for (const l of [x, y]) { const t = l.a; l.a = t.slice(0, s); l.b = t.slice(s, t.length - e); l.c = t.slice(t.length - e); }
+    }
+    i = a - 1;
+  }
+  return out;
+};
+const newCode = (diff) => diff.split("\n").filter((l) => l[0] === "+" || l[0] === " ").map((l) => l.slice(1)).join("\n");
+const textLines = (t) => t.split("\n").map((a) => ({ m: "", a, indent: indentOf(a) }));
+class Component extends DCLogic {
+  constructor(props) { super(props); const r = props.row || SAMPLE; this.state = { open: !!r.open, all: r.all ? { 0: true, 1: true, 2: true } : {}, done: "", cut: !!r.cut }; }
+  componentWillUnmount() { clearTimeout(this.timer); }
+  copier(key, tip, text) {
+    const done = this.state.done === key;
+    return { done: done ? "true" : "false", tip: done ? "Copied" : tip, icon: done ? "check" : "copy", go: () => {
+      try { navigator.clipboard.writeText(text).catch(() => {}); } catch (e) {}
+      clearTimeout(this.timer); this.setState({ done: key }); this.timer = setTimeout(() => this.setState({ done: "" }), 1600);
+    } };
+  }
+  renderVals() {
+    const r = this.props.row || SAMPLE, st = this.state, code = r.code, verb = code ? "code" : r.verb, blocks = [];
+    const add = (label, lines, tip, text, isDiff) => { const i = blocks.length, whole = st.all[i] || lines.length <= FIRST + 2, last = r.how === "failed", shown = whole ? lines : last ? lines.slice(-FIRST) : lines.slice(0, FIRST), more = whole ? "" : "Show all " + lines.length + " lines"; blocks.push({ label, isDiff: !!isDiff, lines: shown.map((l) => ({ b: "", c: "", ...l, cls: "sp-l" + (isDiff ? " sp-l--diff" : "") })), copy: this.copier("b" + i, tip, text), copies: label !== "Command", more: last ? "" : more, moreTop: last ? more : "", all: () => this.setState({ all: { ...st.all, [i]: true } }) }); };
+    let copy, plus = 0, minus = 0, count = "";
+    if (code) { const n = code.split("\n").length; count = n > 1 ? n + " lines" : ""; if (n > 1) add("", textLines(code), "Copy", code); copy = this.copier("top", "Copy code", code); }
+    else if (r.files) {
+      for (const f of r.files) { const d = readDiff(f.diff); plus += d.filter((l) => l.m === "add").length; minus += d.filter((l) => l.m === "del").length; add(r.files.length > 1 ? f.path : "", d, "Copy new code", newCode(f.diff), true); }
+      copy = this.copier("top", "Copy new code", r.files.map((f) => newCode(f.diff)).join("\n\n"));
+    } else {
+      const full = r.full || r.line, out = r.out || (r.how === "running" ? "No output yet." : "No output.");
+      if (r.verb === "bash" && (full.includes("\n") || st.cut)) add("Command", textLines(full), "Copy command", full);
+      add(r.verb === "bash" ? "Output" : "", textLines(out), "Copy output", out);
+      copy = r.verb === "bash" ? this.copier("top", "Copy command", full) : this.copier("top", "Copy text", out);
+    }
+    const line = code ? code.split("\n").find((l) => l.trim() && !l.startsWith("#!")) || "" : r.line, whole = !!code && !code.includes("\n");
+    return {
+      frame: this.props.row ? "" : "width: 720px; height: 420px; box-sizing: border-box; padding: 24px; background: var(--ambient-base)",
+      verb: code ? "Code" : r.verb, icon: ICONS[verb] || "wrench", line, whole, opens: !whole, wholeAttr: whole ? "true" : "false", isOpen: st.open && !whole, openAttr: st.open && !whole ? "true" : "false",
+      setLine: (el) => { this.el = el; }, toggle: () => this.setState({ open: !st.open, cut: st.cut || (!!this.el && this.el.scrollWidth > this.el.clientWidth) }),
+      plus: plus || "", minus: minus || "", count, okay: !code && r.how === "ok", running: r.how === "running", failed: r.how === "failed", copy, blocks, said: st.done ? "Copied" : ""
+    };
+  }
+}
+</script>
+</body>
+</html>
