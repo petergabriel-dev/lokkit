@@ -228,3 +228,36 @@ test("project tabs: the strip's text, pills and focus ring meet WCAG 2.2 AA on t
 	});
 	t.diagnostic(`| \`--build\` on the list | ${cells.join(" | ")} |`);
 });
+
+test("chat previews: a diff's lines, their marks and the sticky top line meet WCAG 2.2 AA on every ground, light and dark", (t) => {
+	// A diff line is its tint over --code-ground over the column (or a solid surface); a changed word adds its mark.
+	// The sticky top line is --glass-fill over --ambient-base. Each pair counts its worst ground.
+	const PAIRS: [string, string[]][] = [
+		["--ink", ["--code-ground", "--diff-add"]],
+		["--ink-muted", ["--code-ground", "--diff-add"]],
+		["--ink", ["--code-ground", "--diff-del"]],
+		["--ink-muted", ["--code-ground", "--diff-del"]],
+		["--ink", ["--code-ground", "--diff-add", "--diff-add-mark"]],
+		["--ink", ["--code-ground", "--diff-del", "--diff-del-mark"]],
+		["--build", ["--code-ground", "--diff-add"]],
+		["--danger", ["--code-ground", "--diff-del"]],
+	];
+	for (const [fg, layers] of PAIRS) {
+		const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
+			const [ratio, ground] = Object.entries(grounds(tokens))
+				.map(([name, on]) => [contrast(rgba(tokens, fg), layers.reduce((under, layer) => over(rgba(tokens, layer), under), on)), name] as const)
+				.sort((a, b) => a[0] - b[0])[0]!;
+			assert.ok(ratio >= 4.5, `${theme}: ${fg} on ${layers.join(" + ")} over ${ground} is ${ratio.toFixed(2)}, needs 4.5`);
+			return `${ratio.toFixed(2)} (${ground})`;
+		});
+		t.diagnostic(`| \`${fg}\` on ${layers.slice(1).map((l) => `\`${l}\``).join(" + ")} | ${cells.join(" | ")} |`);
+	}
+	for (const fg of ["--ink", "--ink-muted"]) {
+		const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
+			const ratio = contrast(rgba(tokens, fg), over(rgba(tokens, "--glass-fill"), rgba(tokens, "--ambient-base")));
+			assert.ok(ratio >= 4.5, `${theme}: ${fg} on the sticky top line is ${ratio.toFixed(2)}, needs 4.5`);
+			return ratio.toFixed(2);
+		});
+		t.diagnostic(`| \`${fg}\` on the sticky top line | ${cells.join(" | ")} |`);
+	}
+});

@@ -33,7 +33,7 @@ The conversation: the user's messages, the agent's text, tool calls, questions a
   - Fills the centre column and scrolls on its own.
   - Rows are full width with `--space-2` by `--space-3` padding, and a 1 px `--color-border` line between turns. *Superseded by M10d (Clear Glass), below.*
   - Prose is capped at 88ch, left-aligned.
-  - A tool row is one `--size-row` line: the name, the summary with an ellipsis, then "running", "ok" or "failed" in words. Its expanded detail is a `pre` on `--color-code-bg` that scrolls sideways. *Superseded by M10d (Clear Glass), below.*
+  - A tool row is one `--size-row` line: the name, the summary with an ellipsis, then "running", "ok" or "failed" in words. Its expanded detail is a `pre` on `--color-code-bg` that scrolls sideways. *Superseded by M10d (Clear Glass), below.* *Superseded by Chat previews (2026-12-27), below.*
   - The same at every viewport; at a 320 px centre only the summary shortens.
   - The view follows new rows only while it's already at the bottom. *Superseded by the §28 fixes, below.*
 - **Motion:** none; no token. Nothing to reduce under `prefers-reduced-motion`.
@@ -330,8 +330,8 @@ The chat view in Clear Glass, keeping the Worklog. Frozen in the M10d plan (`m10
     - **Hairlines between turns:** 1 px `--color-border` → 1 px `--glass-stroke`.
     - **The user's rule:** 2 px in the mode colour → 2 px `--control-stroke`, the same for every conversation and worker.
     - **Prose:** `--font-ui` `--text-sm` → `--type-body` in `--ink`, still capped at 88ch.
-    - **Tool line:** one `--size-row` (28 px) line → at least `--size-control` high, on `--code-ground` with `--radius-sm`, SF Mono 12/16 in `--ink-muted`.
-    - **Expanded output or diff:** a `pre` on `--color-code-bg` → on `--code-ground`, `--type-code`, `--radius-sm`; it still scrolls sideways.
+    - **Tool line:** one `--size-row` (28 px) line → at least `--size-control` high, on `--code-ground` with `--radius-sm`, SF Mono 12/16 in `--ink-muted`. *Superseded by Chat previews (2026-12-27), below.*
+    - **Expanded output or diff:** a `pre` on `--color-code-bg` → on `--code-ground`, `--type-code`, `--radius-sm`; it still scrolls sideways. *Superseded by Chat previews (2026-12-27), below.*
     - **Notices:** muted → `--ink-muted`; an error notice `--color-danger-text` → `--danger`.
   - **"needs you ↓" marker:** `--color-warning-bg` and `--color-warning-text`, `--radius-2`, `--text-xs` → a float glass pill: `--glass-fill-modal` over `--ambient-base`, `--shadow-modal`, `--radius-pill`, `--type-caption` in `--attention`; at least `--size-control` high.
   - **Composer:** a field docked above a 1 px `--color-border` line → a strong glass pane: `--glass-fill-strong` (no sheen), 1 px `--glass-stroke`, `--shadow-glass`, `--radius-xl`, `--space-3` padding. The textarea inside has no border or fill of its own; its placeholder `--ink-muted`. The focus ring goes on the pane (`:focus-within`). The picker: transparent, 1 px `--glass-stroke`, `--radius-md`, `--type-caption` in `--ink-muted`, `--size-button` high; hover `--glass-fill` with `--ink`. Send is the primary Button; Stop a Button; both `--size-button` high (were 24 px).
@@ -616,7 +616,7 @@ What a command did shows in the transcript as Lokkit's row, not as the user's me
 
 - **File path:** `src/app/renderer/Chat.tsx` (`Transcript`), `chat.ts` (the row), `app.css`.
 - **Base component:** reuse the tool line (M10d look).
-- **Design delta:** a new row kind drawn as a tool line: "/<name>" in `--font-mono`, then " · " and the state in words; its output, when there is any, expands below as a tool's output `pre` on `--code-ground`.
+- **Design delta:** a new row kind drawn as a tool line: "/<name>" in `--font-mono`, then " · " and the state in words; its output, when there is any, expands below as a tool's output `pre` on `--code-ground`. *Superseded by Chat previews (2026-12-27), below.*
 - **Variants:** running; done; done with output (collapsed or expanded); stopped; failed (the reason in `--danger` on the line).
 - **States:** default; hover `--glass-fill` on a row with output, as a tool line; focus-visible ring on its button; active as a tool line; disabled none; loading "running…" in `--ink-muted`; empty: a command with no output is a line with no button; error: "failed" and the reason in `--danger`, `role="alert"` once.
 - **Tokens:** the tool line's (M10d): `--code-ground`, `--glass-fill`, `--ink`, `--ink-muted`, `--danger`, `--focus`, `--font-mono`, `--type-code`, `--radius-sm`, `--size-control`.
@@ -769,7 +769,7 @@ The controls, icons, names and rules are [Icon](Icon.md)'s.
 
 - **Composer:** Attach is the paperclip, then the picker's button at the left; Stop (while a turn runs) and Send are round, at the right, always on one line. A send that is pending keeps `aria-busy` and is named "Starting…" or "Sending…".
 - **AttachmentPills and a sent message's pills:** `file` or `folder` in `--ink-muted` in place of the kind's word, which stays as hidden text; an image keeps its thumbnail. Remove is a small `x` named "Remove ‹name›".
-- **Tool lines:** the tool's icon in `--ink-muted` in place of its name, which stays as hidden text; a tool Lokkit has no icon for keeps its name in view beside `wrench` (D9). A finished tool ends in `check` with "ok" as hidden text; "running" and "failed" stay words. A command's row (CommandRow) doesn't change.
+- **Tool lines:** the tool's icon in `--ink-muted` in place of its name, which stays as hidden text; a tool Lokkit has no icon for keeps its name in view beside `wrench` (D9). A finished tool ends in `check` with "ok" as hidden text; "running" and "failed" stay words. A command's row (CommandRow) doesn't change. *Superseded by Chat previews (2026-12-27), below.*
 - **WorkRow:** Open and Reply are icon buttons. Open review and Reply in your own words keep their words.
 
 ### PlanHandoff and ApproveBuildCard: the picker (step 3)
@@ -786,3 +786,177 @@ The controls, icons, names and rules are [Icon](Icon.md)'s.
 - **Tokens:** those above, plus `--size-transcript`, `--size-composer`, `--build`, `--size-icon-line`.
 - **Motion:** none added.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
+
+## Chat previews (2026-12-27)
+
+Frozen in the chat previews plan (`p-8585ba6d6720`), task 2 (2026-12-27), for tasks 6–13, from the approved handoff in [`reference/chat-previews/`](../reference/chat-previews/README.md) (README approved by Peter 2026-12-27; D10–D16 approved by the user 2026-12-27). Every command, file edit, file read and code block in the chat is one closed row that opens in place, wraps instead of scrolling sideways, shows edits as a diff with real line numbers, and has a Copy button. It supersedes, where they differ: line 36 and the M10d tool line and expanded output ("still scrolls sideways"), the M11c command row's output `pre`, and the step-2 "Tool lines" bullet (its state counts, chevron and Copy). Build Review's `.review-diff` is out of scope; it will reuse `DiffView` later. Everything not named here stays as above.
+
+### Decisions
+
+- **D1:** a failed row starts closed, with "failed" in `--danger`.
+- **D2:** one-line code is shown whole, with no chevron.
+- **D3:** a closed code row shows its first line that isn't blank and doesn't start with `#!`.
+- **D4:** over 16 lines, an open block shows 14, then "Show all N lines".
+- **D5:** a failed command shows its last 14 lines, with "Show all" in the "Output" heading.
+- **D6:** an edit's Copy takes the new code, without signs.
+- **D7:** an open row's top line stays in view while the row scrolls past.
+- **D8:** changed words are marked only when at least 40% of the line is the same.
+- **D9:** Copy is always visible.
+- **D10:** paths are shown from the session's folder.
+- **D11:** Codex's exact shell wrapper is left out of the line and the copy.
+- **D12:** a cut command has no Copy.
+- **D13:** a failed edit shows no counts. Open, it shows the error first, then the edit it tried.
+- **D14:** code in a plan starts open.
+- **D15:** a command row (`/context` and Lokkit's other commands) keeps its row, and its output wraps and gets Copy.
+- **D16:** opening a row stops the following when the end is pushed out of view.
+
+### Copy
+
+| Where | Name | What is copied |
+|---|---|---|
+| Command | Copy command | The whole command |
+| Edit, or one of its files | Copy new code | Unchanged and added lines, without signs (D6) |
+| Code | Copy code | The code |
+| Read | Copy text | Its text |
+| Output, and other tools | Copy output | The output |
+
+- After a copy: the `check` icon in `--build` and the name "Copied" for 1.6 s; one `role="status"` per row says "Copied" once.
+- On failure: the icon stays and the name is "Couldn't copy". Nothing else changes.
+- There is no Copy when the text is empty or cut (D12).
+
+### Wrapping
+
+- `white-space: pre-wrap`, `overflow-wrap: anywhere`, `tab-size: 2`.
+- A line that doesn't fit continues at its indent + 2ch. A leading space counts 1 and a tab counts 2.
+- The indent comes from the line's `data-in` through CSS `attr(data-in type(<number>), 0)`, never a `style` attribute (the app's CSP is `style-src 'self'`).
+
+### Icon: `copy` and `code` (task 7)
+
+- **File path:** src/app/renderer/Icon.tsx
+- **Base component:** reuse `Icon`
+- **Design delta:** unchanged (two shapes added; size, stroke and colour as Icon.md)
+- **Props/types:** `IconName` gains `"copy" | "code"`
+- **Variants:** `line` size (14 px) in rows; `button` size in Copy
+- **States:** default only. Hover, focus-visible, active, disabled, loading, empty and error belong to the button that holds the icon.
+- **Tokens:** `--size-icon`, `--size-icon-line`
+- **Layout per breakpoint:** the same at every window size
+- **Motion:** none, so nothing to reduce under `prefers-reduced-motion`
+- **Accessibility:** `aria-hidden`; the name comes from the button or from hidden text
+- **Verification viewports:** static render test; seen in task 13 at 900×600, 1200×800, 1280×800 and 1680×1050
+
+### ToolPreview, Block, CopyButton and DiffView (task 8)
+
+- **File path:**
+  - `src/app/renderer/Preview.tsx`: `ToolPreview`, `Block`, `CopyButton`, `copyText`.
+  - `src/app/renderer/DiffView.tsx`: `DiffView`.
+  - `app.css`: the `preview-*` and `diff-*` rules.
+  - `Chat.tsx`: `ToolRow` renders `ToolPreview`.
+- **Base component:** replace `ToolRow`'s line and `pre.chat-code`; reuse `IconButton` for Copy; new `DiffView`.
+- **Design delta:**
+  - Width: `fit-content` → the message column's full width.
+  - Radius: `--radius-sm` → `--radius-md`.
+  - Type: `--type-code-caption` 12/16 → `--type-code-line` 12/18. Block labels and "Show all" use `--type-caption`; "N unchanged lines" uses `--type-note`.
+  - Colour: the whole line in `--ink-muted` → the line text in `--ink`; the icon and meta stay `--ink-muted`; `+n` is `--build`; `−n` and "failed" are `--danger`.
+  - Spacing: neighbouring rows are `--space-1` apart.
+  - Added: `chevron-down`, which turns 180° when open; the Copy `IconButton`; `+n −n` or "N lines".
+  - The open part: one sideways-scrolling `pre` → blocks of wrapping lines:
+    - `pre-wrap`, `overflow-wrap: anywhere`, `tab-size: 2`;
+    - a hanging indent of indent + 2ch through `attr(data-in type(<number>), 0)`;
+    - the diff grid: number 3ch, sign 1ch, then the code;
+    - "Show all N lines".
+  - The open top line: static → sticky at `top: 0`, `--glass-fill` over `--ambient-base`, with 1 px `--glass-stroke` under it and a `--space-half` inset.
+- **Props/types:**
+  - `ToolPreview { row }` (a tool `ChatRow`).
+  - `Block { label?; lines; copy?: { name; text }; tail?; diff? }`.
+  - `DiffView { lines: DiffLine[] }`: one file's lines from `readDiff`, with no knowledge of a row, so Build Review can reuse it.
+  - `CopyButton { name: string; text: string }`.
+- **Variants:**
+  - Command: the "Command" block appears only when `command` exists, or when the closed line is visibly cut at the moment it opens (`scrollWidth > clientWidth`). The "Output" block has its own Copy.
+  - Edit: one file; or several files, each with its path heading and its own Copy.
+  - Read; other.
+  - Failed: D1; a command's last 14 lines with "Show all" in the "Output" heading (D5); an edit with the error first and no counts (D13).
+  - Running: "running", and "No output yet."
+  - A cut command: no Copy anywhere (D12).
+  - A truncated diff: "… truncated" after its lines, and no counts.
+  - A tool with no icon of its own: its name beside the wrench (ADR-0039).
+- **States:**
+  - Default.
+  - Hover: the line button gets `--glass-fill`, its text `--ink`.
+  - Focus-visible: a 2 px `--focus` ring, offset −2 px, on the line and on "Show all"; `IconButton`'s own ring on Copy.
+  - Active: as hover.
+  - Disabled: none. A row with nothing to copy has no Copy.
+  - Loading: "running", and "No output yet."
+  - Empty: "No output."
+  - Error: "failed" in `--danger`.
+  - Copy failed: the icon stays, and the name is "Couldn't copy".
+  - Copied: the `check` icon in `--build` and the name "Copied" for 1.6 s. One `role="status"` per row says "Copied" once.
+- **Tokens:** `--code-ground`, `--radius-md`, `--radius-xs`, `--type-code-line`, `--type-caption`, `--type-note`, `--ink`, `--ink-muted`, `--build`, `--danger`, `--diff-add`, `--diff-add-mark`, `--diff-del`, `--diff-del-mark`, `--glass-fill`, `--glass-stroke`, `--ambient-base`, `--surface-solid-raised`, `--focus`, `--size-button`, `--size-control`, `--size-icon-line`, `--space-half`, `--space-1`, `--space-2`, `--space-3`, `--duration-fade`, `--ease-out`.
+- **Layout per breakpoint:** one column at every window of 900×600 or more. The row is the transcript column's width: at most `--size-transcript` in the main window, full width in the worker window. Nothing scrolls sideways; long lines wrap with the hanging indent.
+- **Motion:** the chevron rotates 180° on open and close, with `--duration-fade` and `--ease-out`. Under `prefers-reduced-motion` there is no transition (it joins the block at `app.css:4306`). There is no other motion.
+- **Accessibility:**
+  - The line is a native button with `aria-expanded`. Its name is the hidden tool name, the line and the state words ("ok" stays hidden text beside the check).
+  - Copy is a sibling `IconButton`, never inside the line's button.
+  - "Show all N lines" is a button.
+  - Line numbers and signs are `user-select: none` but stay in the accessibility tree. Changed words are `<mark>`.
+  - Focus stays on the line's button after it toggles.
+  - Under Reduce transparency the sticky top line is `--surface-solid-raised` (it joins the block at `app.css:4218`).
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency. The window's minimum is 900×600, so 375 and 768 don't apply.
+
+### CodePreview: code in replies and plans (task 9)
+
+- **File path:** `src/app/renderer/Preview.tsx` (`CodePreview`); `Chat.tsx` (`MARKDOWN`, `AgentText`); `PlanCard.tsx`.
+- **Base component:** replace the Markdown `pre` (`.chat-prose pre`).
+- **Design delta:**
+  - Before: a `pre` that is always open, with `overflow-x: auto`, `--type-code` 13/20 and `--radius-sm`.
+  - After: a closed preview row with `--type-code-line` 12/18, `--radius-md`, the `code` icon, the D3 line, "N lines", the chevron, and Copy "Copy code". Open, the lines wrap with the hanging indent. In a plan it starts open.
+- **Props/types:** `CodePreview { code: string; open?: boolean }`; `AgentText { text: string; codeOpen?: boolean }`.
+- **Variants:** one line (shown whole, with Copy only); several lines; over 16 lines; in a plan (open); streaming.
+- **States:**
+  - Default.
+  - Hover, focus-visible and active: as in task 8.
+  - Disabled: none.
+  - Loading: a streaming block's count grows.
+  - Empty: an empty block has no Copy.
+  - Error: none.
+  - Copied and copy failed: as in task 8.
+- **Tokens:** task 8's, without the `--diff-*` tokens.
+- **Layout per breakpoint:** as in task 8, inside the agent text's column.
+- **Motion:** as in task 8; under `prefers-reduced-motion` there is no transition.
+- **Accessibility:** as in task 8. A one-line block isn't a button and has no `aria-expanded`; its Copy is still a button.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
+
+### CommandRow: the output as a block (task 10)
+
+- **File path:** `src/app/renderer/Chat.tsx` (`CommandRow`), `Preview.tsx` (`Block`).
+- **Base component:** reuse `CommandRow`'s closed line; replace its output `pre`.
+- **Design delta:**
+  - The closed line is unchanged: D15 keeps the row, and `chat.test.ts:1217–1219` still hold.
+  - The output goes from a sideways-scrolling `pre` in `--type-code` to an "Output" block: its label in `--type-caption`, wrapping `--type-code-line` lines on `--code-ground`, Copy, and "Show all".
+- **Props/types:** unchanged (`row`, a command `ChatRow`).
+- **Variants:** with output (a button and the block); without output (a line with no button, as today); failed with a reason (as today).
+- **States:**
+  - Default, hover, focus-visible and active: as today's line.
+  - Disabled: none.
+  - Loading: "running…".
+  - Empty: no button.
+  - Error: "failed" and the reason in `--danger`.
+  - Copied and copy failed: as in task 8.
+- **Tokens:** task 8's, without the `--diff-*` tokens.
+- **Layout per breakpoint:** as in task 8.
+- **Motion:** none added; nothing to reduce under `prefers-reduced-motion`.
+- **Accessibility:** a button with `aria-expanded` and the "Show output" / "Hide output" description, as today. Copy is a sibling `IconButton` in the block's label row. "Copied" is announced once.
+- **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
+
+### Transcript: opening a row stops the following (D16, task 11)
+
+- **File path:** `src/app/renderer/Chat.tsx` (`Transcript`), `Preview.tsx`.
+- **Base component:** reuse `Transcript`.
+- **Design delta:** unchanged (behaviour only; nothing visual changes).
+- **Props/types:** no public props; an internal context `{ opened(): void }`, with a no-op default.
+- **Variants:** following, with the end pushed out → it stops; following, with the end still in view → it keeps following; not following → nothing happens.
+- **States:** default only; hover, focus-visible, active, disabled, loading, empty and error don't apply.
+- **Tokens:** none.
+- **Layout per breakpoint:** the same at every window size.
+- **Motion:** none, and no scroll jump; nothing to reduce under `prefers-reduced-motion`.
+- **Accessibility:** the view never moves away from the row the user just opened. The "needs you ↓" marker is unchanged.
+- **Verification viewports:** 900×600 and 1280×800.

@@ -60,7 +60,18 @@
 	--green-800-a12: rgb(15 93 52 / 0.12);
 	--amber-200-a08: rgb(246 212 136 / 0.08);
 	--amber-850-a12: rgb(109 70 0 / 0.12);
+	/* Chat previews (2026-12-27): a diff line's tint (11%) and its changed words (26%). */
+	--green-800-a11: rgb(15 93 52 / 0.11);
+	--green-800-a26: rgb(15 93 52 / 0.26);
+	--green-250-a11: rgb(134 230 178 / 0.11);
+	--green-250-a26: rgb(134 230 178 / 0.26);
+	--red-700-a11: rgb(179 38 30 / 0.11);
+	--red-700-a26: rgb(179 38 30 / 0.26);
+	--red-200-a11: rgb(255 165 156 / 0.11);
+	--red-200-a26: rgb(255 165 156 / 0.26);
 
+	/* An open preview row's top-line inset (Chat.md, Chat previews). */
+	--space-half: 2px;
 	--space-1: 4px;
 	--space-2: 8px;
 	--space-3: 12px;
@@ -79,6 +90,8 @@
 
 	/* --size-row is a conversation row (44); every other row is --size-button (28) or --size-control (24). */
 	--space-8: 32px;
+	/* A changed word's mark in a diff. */
+	--radius-xs: 3px;
 	--radius-sm: 6px;
 	--radius-md: 10px;
 	--radius-lg: 14px;
@@ -127,6 +140,9 @@
 	--type-caption: 600 12px/16px var(--font-sans);
 	--type-code: 400 13px/20px var(--font-mono);
 	--type-code-caption: 400 12px/16px var(--font-mono);
+	/* Chat previews: a line in an open row, and "N unchanged lines". */
+	--type-code-line: 400 12px/18px var(--font-mono);
+	--type-note: 400 12px/18px var(--font-sans);
 	--duration-modal: 200ms;
 	/* The cards' slide from Welcome and agents into First run's folder, and the folder's fade behind them. */
 	--duration-slide: 480ms;
@@ -170,6 +186,11 @@
 	--attention: var(--amber-850);
 	--attention-tint: var(--amber-850-a12);
 	--danger: var(--red-700);
+	/* A diff's added and removed lines, and their changed words (Chat.md, Chat previews). */
+	--diff-add: var(--green-800-a11);
+	--diff-add-mark: var(--green-800-a26);
+	--diff-del: var(--red-700-a11);
+	--diff-del-mark: var(--red-700-a26);
 	--shadow-glass: 0 1px 0 0 var(--glass-edge) inset, 0 12px 32px -16px var(--steel-900-a28);
 	--shadow-modal: 0 1px 0 0 var(--white) inset, 0 32px 80px -24px var(--steel-950-a35);
 }
@@ -204,6 +225,10 @@
 		--attention: var(--amber-200);
 		--attention-tint: var(--amber-200-a08);
 		--danger: var(--red-200);
+		--diff-add: var(--green-250-a11);
+		--diff-add-mark: var(--green-250-a26);
+		--diff-del: var(--red-200-a11);
+		--diff-del-mark: var(--red-200-a26);
 		--shadow-glass: 0 1px 0 0 var(--glass-edge) inset, 0 12px 32px -14px var(--black-a60);
 		--shadow-modal: 0 1px 0 0 var(--white-a26) inset, 0 32px 80px -20px var(--black-a75);
 	}
