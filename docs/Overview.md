@@ -129,7 +129,7 @@ The source is the user's `pi-extensions` package: `~/Documents/Projects/pi-exten
 
 - **The sandbox test suite passes** (changed by the user on 2026-12-14 with [ADR-0022](engineering/decisions/ADR-0022-full-access-except-lokkits-app-data-folder.md)):
   - No agent can write Lokkit's data folder.
-  - No agent can approve a Build or change Lokkit's state.
+  - No agent can approve or merge a Build except on the user's order, or change Lokkit's state except through its MCP tools.
   - *Until 2026-12-14 the first line read:* "Discuss and Plan agents can't write to the project" and "Build agents can't write outside their worktree".
 - Three to five real tasks have run end to end, at least one of them frontend.
 - A clean install with no Pi works from the README alone.

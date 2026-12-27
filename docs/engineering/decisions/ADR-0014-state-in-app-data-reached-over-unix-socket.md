@@ -28,6 +28,8 @@ readWhen: changing where or how plans, threads or notes are stored; changing the
   - **A per-project `.lokkit/` folder**, as the v1 [software spec](../../software-spec.md) proposed (§6.2).
   - **Files written by the MCP server**, with the app watching them.
 
+- **Amended on 2026-12-27 by [ADR-0041](ADR-0041-the-orchestrator-approves-and-merges-on-the-users-order.md)**: a conversation approves and merges on the user's order.
+
 ## Why
 
 - **The app data folder is outside every agent's writable places.** The Discuss and Plan sandboxes ([ADR-0003](ADR-0003-limits-set-at-launch-by-cli-flags-and-sandbox.md)) block a shell write there, and from M4, Build agents will write only their worktree ([ADR-0004](ADR-0004-builds-run-in-their-own-worktree.md)). A `.lokkit/` folder sits in the tree the agents work in: a Build agent could edit it directly, and keeping it out of reach would need hooks, which ADR-0003 rules out. It would also need a `.gitignore` so it's never committed, and it would be copied or missing in each worktree.
