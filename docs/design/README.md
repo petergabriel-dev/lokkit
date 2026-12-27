@@ -202,6 +202,7 @@ Every pair passes with Clear Glass's own values; none was changed. Signal's pair
 - [Icon](components/Icon.md): the icons, the icon button and its tooltip, and which controls have one (2026-12-27).
 - [AgentPicker](components/AgentPicker.md): the button and pane that choose an agent, its model and its effort, and show what is left (2026-12-27).
 - [ProjectTabs](components/ProjectTabs.md): the strip, its tabs, the + button, the Projects button, the list of projects and the note after closing (2026-12-27).
+- [OrderLine](components/OrderLine.md): what the user ordered a conversation to do with a plan or Build, under the worker window's header and on its row in the chat, with Cancel order (2026-12-27).
 
 ## Accessibility (non-negotiable)
 

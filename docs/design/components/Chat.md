@@ -786,3 +786,43 @@ The controls, icons, names and rules are [Icon](Icon.md)'s.
 - **Tokens:** those above, plus `--size-transcript`, `--size-composer`, `--build`, `--size-icon-line`.
 - **Motion:** none added.
 - **Verification viewports:** 900×600, 1200×800, 1280×800 and 1680×1050, in light, dark and Reduce transparency.
+
+## Orders (2026-12-27)
+
+Frozen in the Orders plan (`p-5f7496e2275b`), task 2 (2026-12-27), from the handoff's sections 6 and 6.2 ([`reference/orders/`](../reference/orders/README.md), pictures `07`–`11`, `14`, `19`). Everything not named here stays as above.
+
+### WorkRow: the order line
+
+- **Where:** an [OrderLine](OrderLine.md) is the last line inside a planner's, a Build's or a Build request's card: after the TaskBar, the preview or ApproveBuild, whichever is last. The Reply box opens under it.
+- **Without `said`:** the row shows no message beside the words, because the user's message is right above it. `waits` and `stopped` keep their own text. The message stays in the line's `title` and description.
+- **Matching:** a planner's row by `planner`, a Build request by `plan`, a Build's row by `buildId`.
+- **Focus:** after Cancel order or Open conversation removes the line, focus goes to the row's Open button.
+- **The state word** (`workStateWords`): a Build that is ready to review reads "Done" with an order in `open`, `next` or `checks`, and "Waiting for you" with one in `waits`; with a stopped order it stays "Ready to review". The count the row already adds is kept. `BUILD_STATE_WORDS` doesn't change.
+- **Needs you:** not for a ready Build whose order is `open`, `next` or `checks`, nor for a saved plan or Build request with such an order to build. Yes for `waits` and `stopped`, each with an attention of its own that holds the order's id, so a row the user answered earlier asks again.
+- **Rank:** `waits` and `stopped` rank with ready to review; a finished Build with an order in `open`, `next` or `checks` ranks with one that's building.
+- **Announcements:** the status region says once "An order is waiting for you" or "An order stopped". Nothing for a Build that finishes with an open order.
+- **Unchanged:** Merge and Discard never appear on a row. Approve Build, Merge and Request changes stay where they are, with or without an order.
+
+### Transcript: Lokkit's order notices
+
+Lokkit's own notices in the conversation, as its other notices: plain text, never an agent's words. ‹title› is the plan's title, ‹said› the user's message (one line, at most 200 characters), ‹sha7› the merged commit's first seven characters.
+
+| When | Notice |
+|---|---|
+| Order taken: build, plan saved | "Order: build “‹title›”. From your message: “‹said›”" |
+| Order taken: merge, Build finished | "Order: merge “‹title›”. From your message: “‹said›”" |
+| Order taken: merge, Build running | "Order: merge “‹title›” when it's done. From your message: “‹said›”" |
+| Order taken: build and merge, plan saved | "Order: build “‹title›” and merge it when it's done. From your message: “‹said›”" |
+| Order taken: build, before the plan | "Order: build this plan when it's saved. From your message: “‹said›”" |
+| Order taken: build and merge, before the plan | "Order: build this plan when it's saved, then merge it. From your message: “‹said›”" |
+| Build started | "Build of “‹title›” started on your order." |
+| Merged | "Merged “‹title›” as ‹sha7› on your order: “‹said›”", then the agent's note, if any, as agent text |
+| Stopped | "Order stopped: ‹reason›. Nothing was merged." For an order to build only, "Nothing was built." If something was built: "Order stopped: ‹reason›. “‹title›” was built, and nothing was merged." A reason that lacks a full stop gets one |
+| Canceled | "Order canceled." |
+| Lokkit wakes the conversation for a saved plan | "Lokkit asked this conversation to check the plan." |
+| Lokkit wakes the conversation for a finished Build | "Lokkit asked this conversation to check the Build." |
+
+- These reach a conversation only while its session is held; otherwise the order line and the notification carry the news.
+- The agent's merge note is the only agent text, shown as the agent's own line, plain.
+- **Tokens, motion:** the Transcript's notices, unchanged.
+- **Verification viewports:** 900 × 600 and 1440 × 900, dark and light, Reduce transparency and Reduce motion.

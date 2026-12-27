@@ -91,3 +91,16 @@ Frozen in the Lokkit UI plan (`p-2e712184b8fb`), task 3 (2026-12-27), from the h
 - **Its column** isn't centred: the conversation's widths are the main window's only.
 - **Motion:** unchanged.
 - **Verification viewports:** as above.
+
+## Orders (2026-12-27)
+
+Frozen in the Orders plan (`p-5f7496e2275b`), task 2 (2026-12-27), from the handoff in [`reference/orders/`](../reference/orders/README.md) (pictures `01`–`06`, `12`, `13`, `15`–`18`, `20`, `21`). Everything not named here stays as above; the worker-window redraw owns the rest.
+
+- **The order line:** an [OrderLine](OrderLine.md) between the header and the tabs, on every tab: header → `.worker-error` (the refusal first) → order line → tabs. Margins `0 var(--space-6) var(--space-2)`. No order, no line.
+- **The user's message:** the window shows “‹said›” beside the words, for every phase that has no text of its own (`open`, `next`, `checks`).
+- **Focus:** after Cancel order or Open conversation removes the line, focus goes to the selected tab. Open conversation also closes the window.
+- **The header's state word** (handoff 6.2): a Build that is ready to review reads "Done" with an order in `open`, `next` or `checks`, and "Waiting for you" with one in `waits`. With a stopped order it stays "Ready to review". Other states don't change.
+- **Native confirmations** on Approve Build, Merge and Discard are unchanged, with or without an order.
+- **Tokens:** OrderLine's, plus `--space-6` and `--space-2` for its margins.
+- **Motion:** OrderLine's only.
+- **Verification viewports:** 900 × 600 and 1440 × 900, dark and light, Reduce transparency and Reduce motion.
