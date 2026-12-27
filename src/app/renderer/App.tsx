@@ -1325,9 +1325,8 @@ export function App() {
 		setActiveKey(session?.key ?? id);
 		if (!session || !isRunning(session.status)) void resumeThread(id);
 	};
-	/** Orders: a row's order: a planner's by `planner`, a Build request's by `plan`, a Build's by `buildId`; the newest. */
-	const orderFor = (orders: readonly OrderView[], item: WorkItem): OrderView | undefined => orders.findLast((o) =>
-		item.kind === "build" ? o.buildId === item.build : item.kind === "planner" ? item.session !== null && o.planner === item.session : o.buildId === undefined && o.plan === item.plan);
+	/** Orders: a row's order, as `workItems` matched it (work.ts). */
+	const orderFor = (orders: readonly OrderView[], item: WorkItem): OrderView | undefined => (item.order ? orders.find((o) => o.id === item.order!.id) : undefined);
 	// M10b: a row's buttons open its worker in the WorkerModal, on the tab asked for; nothing moves in the centre.
 	const openWorker = (worker: ModalWorker, tab?: WorkerTab) => {
 		const selected = workerTab(worker.kind, tab);
@@ -1542,10 +1541,10 @@ export function App() {
 			const running = session !== undefined && session.status !== "exited" && session.status !== "error";
 			const refused = resuming[thread]?.error ?? (running ? undefined : session?.error);
 			const plan = latestPlan(state.plans, thread);
-			// Its order: by the planner, or by its plan (the plan window) when no Build has it yet.
-			const order = orders.findLast((o) => o.planner === thread || (o.buildId === undefined && o.plan !== undefined && o.plan === (worker.plan ?? plan?.id)));
+			// Its order: by the planner, or by its plan (the plan window), while no Build has it yet.
+			const order = orders.findLast((o) => o.buildId === undefined && (o.planner === thread || (o.plan !== undefined && o.plan === (worker.plan ?? plan?.id))));
 			const panel = tab === "plan" ? (
-				<PlannerPlan key={worker.plan ?? thread} initial={worker.plan} plans={state.plans} thread={thread} builds={state.builds} threadName={(id) => planThreadName(state.threads.find((t) => t.id === id))}
+				<PlannerPlan key={worker.plan ?? thread} initial={worker.plan} plans={state.plans} thread={thread} builds={state.builds} orders={state.orders} threadName={(id) => planThreadName(state.threads.find((t) => t.id === id))}
 					onClear={async (id) => {
 						const result = await window.lokkit.clearPlan(id);
 						return result.ok ? undefined : result.error;

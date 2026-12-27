@@ -1775,3 +1775,14 @@ test("Orders T13: the order line joins both blocks: solid ground (the attention 
 	assert.match(css, /@keyframes order-spin \{\s*to \{\s*transform: rotate\(360deg\);\s*\}\s*\}/);
 	assert.match(read("./strip.css"), /@keyframes tab-spin \{\s*to \{\s*transform: rotate\(360deg\);\s*\}\s*\}/);
 });
+
+test("Orders T14: the window's header and the rows say the order's word; a row's order line is the one workItems matched; the Plans pane says the same", () => {
+	const work = read("./Work.tsx");
+	assert.ok(work.includes("return `${buildWords(item.state, item.order?.phase)} · ${item.done}/${item.total}`;"), "the row's words");
+	const worker = app.slice(app.indexOf("function renderWorker("), app.indexOf("// Every agent was checked and none is ready."));
+	assert.equal(worker.match(/state: item \? workStateWords\(item\)/g)?.length, 2, "both headers: the row's own words");
+	assert.ok(app.includes("const orderFor = (orders: readonly OrderView[], item: WorkItem): OrderView | undefined => (item.order ? orders.find((o) => o.id === item.order!.id) : undefined);"));
+	const plans = read("./PlansPane.tsx");
+	assert.equal(plans.match(/planStatus\(plan, withOrder\(/g)?.length, 2, "the row and the plan's page");
+	assert.doesNotMatch(plans, /planStatus\(plan, (build|buildOf\(builds, plan\)),/);
+});

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { BuildView, ChatRow, ProjectStateView } from "../main/policy.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { applyChatEvent, chatFrom, EMPTY_CHAT, withHistory, type ChatState } from "./chat.ts";
-import { when } from "./labels.ts";
+import { buildWords, when } from "./labels.ts";
 import type { SessionView } from "./SessionPanel.tsx";
 import { canOpen, canReply, gatherWork, groupPlans, interleave, isAnswered, pruneAnswered, needsCount, needsYou, notesByPlan, NO_WORK, othersNeedingYou, pendingQuestions, plainWords, placeWork, planConversation, plansNeedingYou, replyPreview, TAB_COUNT_CAP, tabReport, workAnnouncement, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
 
@@ -835,4 +835,81 @@ test("tab report: only Lokkit's counts, booleans and CLI ids: no agent text, wha
 	const out = report([home("a", "error", { error: hostile, notice: hostile }), { ...home("b", "working"), switchingTo: hostile }], { c: 1 }, [build("b1", { needsUser: { reason: hostile, at: "x" } })]);
 	assert.deepEqual(Object.keys(out), ["needs", "failed", "working", "agents", "welcome"]);
 	assert.ok(!JSON.stringify(out).includes("img"));
+});
+
+// ── Orders T14: the rows with an order ──
+
+test("Orders T14: needsYou, workRank, attention and the state word for each phase, on a finished Build, a draft and a Build request", () => {
+	// The row's words, as Work.tsx's workStateWords says them (App.test checks it reads buildWords).
+	const workStateWords = (item: WorkItem) => (item.kind === "build" ? `${buildWords(item.state, item.order?.phase)} · ${item.done}/${item.total}` : "");
+	const view = (phase: string, target: object) => ({ id: "r-0123456789ab", phase, build: false, merge: true, conversation: "C", conversationId: "C", said: "go", ...target }) as NonNullable<ProjectStateView["orders"]>[number];
+	const ready = build("x", { done: 3, total: 3, ready: true, live: false });
+	const withOrder = (phase: string, target: object, builds: BuildView[], plans: PlanRecord[] = [], sessions: SessionView[] = [], chats = {}) =>
+		workItems(sessions, chats, { ...project(builds, plans), orders: [view(phase, target)] }, "C");
+	// A finished Build.
+	const rows = {
+		open: ["Done · 3/3", false, 7, ""],
+		next: ["Done · 3/3", false, 7, ""],
+		checks: ["Done · 3/3", false, 7, ""],
+		waits: ["Waiting for you · 3/3", true, 3, "order:r-0123456789ab:waits"],
+		stopped: ["Ready to review · 3/3", true, 3, "order:r-0123456789ab:stopped"],
+	};
+	for (const [phase, expected] of Object.entries(rows)) {
+		const item = only(withOrder(phase, { buildId: "x" }, [ready]), "build:x");
+		assert.deepEqual([workStateWords(item), needsYou(item), workRank(item), item.attention], expected, phase);
+		assert.deepEqual(item.order, { id: "r-0123456789ab", phase });
+	}
+	const plain = only(workItems([], {}, project([ready]), "C"), "build:x");
+	assert.deepEqual([workStateWords(plain), needsYou(plain), workRank(plain), plain.attention, plain.order], ["Ready to review · 3/3", true, 3, "ready to review", undefined], "no order: unchanged");
+	// A Build still building keeps its words; an order on another Build is not its own.
+	const building = only(withOrder("open", { buildId: "x" }, [build("x")]), "build:x");
+	assert.deepEqual([workStateWords(building), needsYou(building), workRank(building)], ["Building · 0/3", false, 7]);
+	assert.equal(only(withOrder("waits", { buildId: "y" }, [ready]), "build:x").order, undefined);
+
+	// A Build request with an order to build it.
+	const asked = plan("p-ask", { status: "draft", buildRequest: { cli: "claude", at: "t1" } });
+	for (const [phase, needs, rank, attention] of [["open", false, 4, ""], ["checks", false, 4, ""], ["waits", true, 3, "order:r-0123456789ab:waits"], ["stopped", true, 3, "order:r-0123456789ab:stopped"]] as const) {
+		const item = only(withOrder(phase, { build: true, merge: false, plan: "p-ask" }, [], [asked]), "approve:p-ask");
+		assert.deepEqual([needsYou(item), workRank(item), item.attention], [needs, rank, attention], `request ${phase}`);
+	}
+	// Once a Build has the order, the request's row isn't its own.
+	assert.equal(only(withOrder("open", { plan: "p-ask", buildId: "x" }, [], [asked]), "approve:p-ask").order, undefined);
+
+	// A saved draft whose planner waits, ordered by the planner or by the plan.
+	const saved: ChatRow = { kind: "notice", id: "plan-p-1", level: "info", text: "Plan saved", plan: "p-1" };
+	const draft = plan("p-1", { thread: "a", status: "draft" });
+	for (const target of [{ planner: "a" }, { plan: "p-1" }]) {
+		for (const [phase, needs, attention] of [["open", false, ""], ["next", false, ""], ["waits", true, "order:r-0123456789ab:waits"], ["stopped", true, "order:r-0123456789ab:stopped"]] as const) {
+			const item = only(withOrder(phase, { build: true, merge: false, ...target }, [], [draft], [planner("a", "idle")], { a: chat(user("u"), saved) }), "planner:a");
+			assert.deepEqual([item.kind === "planner" && item.state, needsYou(item), item.attention], ["plan ready", needs, attention], `${JSON.stringify(target)} ${phase}`);
+		}
+	}
+});
+
+test("Orders T14: an answered row asks again when its order waits or stops; announcements say so, and a Build that finishes under an order says nothing", () => {
+	const view = (phase: string) => ({ id: "r-0123456789ab", phase, build: false, merge: true, buildId: "x", conversation: "C", conversationId: "C", said: "go" }) as NonNullable<ProjectStateView["orders"]>[number];
+	const at = (builds: BuildView[], phase?: string) => workItems([], {}, { ...project(builds), ...(phase ? { orders: [view(phase)] } : {}) }, "C");
+	const running = at([build("x")], "open");
+	const done = at([build("x", { done: 3, total: 3, ready: true, live: false })], "open");
+	const checks = at([build("x", { done: 3, total: 3, ready: true, live: false })], "checks");
+	const waits = at([build("x", { done: 3, total: 3, ready: true, live: false })], "waits");
+	const stopped = at([build("x", { done: 3, total: 3, ready: true, live: false })], "stopped");
+
+	// The row answered earlier (as ready to review, say) asks again once its order waits, and again once it stops.
+	const answered = new Map([["build:x", only(at([build("x", { done: 3, total: 3, ready: true, live: false })]), "build:x").attention]]);
+	assert.equal(needsCount(waits, answered), 1);
+	const answeredWaits = new Map([["build:x", only(waits, "build:x").attention]]);
+	assert.equal(needsCount(waits, answeredWaits), 0);
+	assert.equal(needsCount(stopped, answeredWaits), 1, "stopped after waiting: asks again");
+	assert.equal(needsCount(done, new Map()), 0, "an open order: nothing to count");
+
+	const placed = placeWork(NO_WORK, "C", running, 1);
+	const finished = placeWork(placed, "C", done, 3);
+	assert.equal(workAnnouncement(placed, finished), undefined, "finishing under an open order says nothing");
+	assert.deepEqual(finished.placed.map((p) => p.at), [1], "and doesn't move");
+	assert.equal(workAnnouncement(finished, placeWork(finished, "C", checks, 4)), undefined);
+	const waiting = placeWork(finished, "C", waits, 5);
+	assert.deepEqual([workAnnouncement(finished, waiting), waiting.placed.map((p) => p.at)], ["An order is waiting for you", [5]]);
+	const stop = placeWork(waiting, "C", stopped, 7);
+	assert.deepEqual([workAnnouncement(waiting, stop), stop.placed.map((p) => p.at)], ["An order stopped", [7]]);
 });

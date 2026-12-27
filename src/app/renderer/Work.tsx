@@ -8,7 +8,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { Cli, OrderView, ProjectStateView } from "../main/policy.ts";
 import { MAX_MESSAGE_BYTES, QuestionCard } from "./Chat.tsx";
 import { IconButton } from "./Icon.tsx";
-import { BUILD_STATE_WORDS } from "./labels.ts";
+import { buildWords } from "./labels.ts";
 import { OrderLine } from "./OrderLine.tsx";
 import { ApproveBuild, TaskBar, type BuildChoice } from "./PlansPane.tsx";
 import { canOpen, canReply, needsYou, PLANNER_STATE_WORDS, type WorkerTab, type WorkItem } from "./work.ts";
@@ -49,7 +49,7 @@ export interface WorkRowProps {
 export function workStateWords(item: WorkItem): string {
 	switch (item.kind) {
 		case "build":
-			return `${BUILD_STATE_WORDS[item.state]} · ${item.done}/${item.total}`;
+			return `${buildWords(item.state, item.order?.phase)} · ${item.done}/${item.total}`;
 		case "planner":
 			return PLANNER_STATE_WORDS[item.state];
 		case "approve":
