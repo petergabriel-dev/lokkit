@@ -9,7 +9,7 @@ import {
 	HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, type PlannerKick, type MenuCommand,
 	checkProject, childEnv, NO_TELEMETRY, withoutTelemetry, CLIS, CODEX_DISABLED_FEATURES,
 	CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, START_MODES, parseCodexServers,
-	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, searchPath, parseAuthStatus, MAX_THREAD_TITLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
+	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, searchPath, parseAuthStatus, MAX_THREAD_TITLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
 	tomlKey, viewOptions, windowOptions, parseNoteAction, parseTabId, parseTabReport, MAX_TAB_COUNT, STRIP_HEIGHT, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, relinkConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
@@ -844,6 +844,16 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		assert.ok(!main.includes(`"${channel}"`), `${channel} is named in main.ts only through WINDOW_METHODS`);
 	}
 	assert.match(api, /const build = async [^\n]*\n\t\tif \(!valid\) return \{ ok: false, error: REFUSED \};\n\t\tif \(project === undefined\) return \{ ok: false, error: "Open a project first\." \};/);
+	// ADR-0041: order:cancel checks its payload, and cancels only an order of the window's own project; main names it only through WINDOW_METHODS.
+	{
+		const at = api.indexOf('window("order:cancel"');
+		assert.ok(at > 0 && api.indexOf('window("order:cancel"', at + 1) === -1, "order:cancel is handled once");
+		const body = api.slice(at, api.indexOf("\n\t}));", at));
+		assert.ok(body.includes("parseOrderCancel(payload)") && body.includes("if (id === null) return { ok: false, error: REFUSED };") && body.includes('if (project === undefined) return { ok: false, error: "Open a project first." };')
+			&& body.includes("orders.cancel(project, id)"), body);
+		assert.ok(!main.includes('"order:cancel"'));
+		assert.ok(WINDOW_METHODS.includes("order:cancel"));
+	}
 	// A window method is refused until init, for params main didn't shape, and after shutdown.
 	assert.ok(api.includes("if (!ready || !params || stopping) return refused(method);"));
 	// main passes a tab's request only after finding its tab by the sender's own id, with the owner and project from that tab, never the payload.
@@ -1308,8 +1318,8 @@ test("M8a: refused(method) is each window request's refusal from before the serv
 	// M10a: no mode switch (T6), and checkout:cancel-wait (T10). M10b: thread:log (T3). M10c: offer:commit and offer:decline (T6).
 	// M11a: attachment:save-image and files:search (T2). M11b: skills:list (T2) and object:snapshot (T3).
 	// M11c T5: commands:list and commands:run, and the five snippets:* requests. Onboarding: auth:cancel and git:check. The Usage panel: usage:get.
-	assert.equal(WINDOW_METHODS.length, 51);
-	assert.equal(new Set(WINDOW_METHODS).size, 51);
+	assert.equal(WINDOW_METHODS.length, 52);
+	assert.equal(new Set(WINDOW_METHODS).size, 52);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1541,7 +1551,7 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
 	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads;
 	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 51);
+	assert.equal(WINDOW_METHODS.length, 52);
 	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 
@@ -1636,6 +1646,10 @@ test("M10c T6: offer:commit takes exactly { id, message }, offer:decline exactly
 		assert.ok(WINDOW_METHODS.includes(method));
 		assert.deepEqual(refused(method), { ok: false, error: REFUSED });
 	}
+	// ADR-0041: order:cancel takes exactly { id } with an order's id; its refusal is the default.
+	assert.equal(parseOrderCancel({ id: "r-0123456789ab" }), "r-0123456789ab");
+	for (const bad of [undefined, null, {}, "r-0123456789ab", { id: "o-0123456789ab" }, { id: "r-0123456789AB" }, { id: "r-0123" }, { id: "r-0123456789ab", project: "/x" }, { id: 5 }]) assert.equal(parseOrderCancel(bad), null, JSON.stringify(bad));
+	assert.deepEqual(refused("order:cancel"), { ok: false, error: REFUSED });
 	const card = { type: "proposal", id: "p1", ui: 'root = ProposalCard("r", [CommitOffer(["a"], "m")])', summary: "Commit offer: 1 file. m" };
 	assert.deepEqual(chatEvent({ ...card, offer: id }), { ...card, offer: id });
 	// L25: files offered again, only with their offer, each a path an offer may hold.

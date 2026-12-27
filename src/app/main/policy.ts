@@ -632,7 +632,32 @@ export interface ProjectStateView {
 	buildCap?: string;
 	/** M10c: the project's commit offers, each with its conversation's name; absent when none. Agent-written: plain text. */
 	offers?: OfferView[];
+	/** ADR-0041: the project's orders the window shows, each with its phase, which main works out; absent when none. */
+	orders?: OrderView[];
 	error?: string;
+}
+
+/** Orders: where an order stands, as the order line draws it (OrderLine.md). The window never works one out. */
+export type OrderPhase = "open" | "next" | "checks" | "waits" | "stopped";
+
+/**
+ * ADR-0041: an order as a window draws it. `conversation` is the conversation's name, `conversationId` its thread;
+ * `said` is the user's own message line; `reason` is Lokkit's, or a one-line stop_order reason, plain text. `built`:
+ * a stopped order's Build was started.
+ */
+export interface OrderView {
+	id: string;
+	phase: OrderPhase;
+	build: boolean;
+	merge: boolean;
+	planner?: string;
+	plan?: string;
+	buildId?: string;
+	conversation: string;
+	conversationId: string;
+	said: string;
+	reason?: string;
+	built?: true;
 }
 
 /**
@@ -663,6 +688,9 @@ export type GitCheckResult = StoreResult<{ ready: boolean; need?: "tools" | "rep
 
 /** M10c: what offer:commit and offer:decline answer. `canceled`: the user canceled the commit's wait. */
 export type OfferResult = { ok: true } | { ok: false; error: string; canceled?: true };
+
+/** ADR-0041: what order:cancel answers. */
+export type OrderCancelResult = { ok: true } | { ok: false; error: string };
 
 /** M10c: a commit offer's id, as store.ts makes it. */
 export const OFFER_ID = /^o-[0-9a-f]{12}$/;
@@ -728,6 +756,8 @@ export const WINDOW_METHODS = [
 	"build:deliver-plan-change", "build:approve-revision", "build:dismiss-plan-change",
 	"docs:init", "setup-command:set", "mcp-servers:get", "mcp-servers:set", "defaults:set", "checkout:cancel-wait",
 	"offer:commit", "offer:decline",
+	// ADR-0041: the order line's Cancel order. No tool reaches it.
+	"order:cancel",
 	// Onboarding: whether the project can take a Build, and the first thing it needs.
 	"git:check",
 	// M11a: a pasted image saved to the attachments cache, and the project's files for the @ list.
@@ -1105,6 +1135,12 @@ export function parseOfferCommit(value: unknown): { id: string; message: string 
 export function parseOfferDecline(value: unknown): string | null {
 	const r = record(value, ["id"]);
 	return r && typeof r.id === "string" && OFFER_ID.test(r.id) ? r.id : null;
+}
+
+/** ADR-0041: `order:cancel` (Cancel order), exactly `{ id }`. */
+export function parseOrderCancel(value: unknown): string | null {
+	const r = record(value, ["id"]);
+	return r && typeof r.id === "string" && ORDER_ID.test(r.id) ? r.id : null;
 }
 
 /** `build:approve`. The window names a plan only: the Build's id, branch and folder are Lokkit's to choose. */

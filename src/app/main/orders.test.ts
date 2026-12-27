@@ -320,3 +320,40 @@ test("Orders T9: list gives the conversation's open orders, and those that ended
 	orders.end(project, H, { plan: two.id, why: "problem", reason: "Gone" });
 	assert.deepEqual(orders.list(project, H).map((o) => [o.id, o.state]), [[b.order.id, "stopped"]], "ended since the message");
 });
+
+test("Orders T11: views say checks while the conversation is on a merge, and notifications carry Lokkit's words only", (t) => {
+	const { project, store, say, draft } = fixture(t);
+	const notified: unknown[] = [];
+	const orders = new Orders({
+		store, now: () => new Date("2026-12-10T12:00:00Z"), notify: (...args) => void notified.push(args),
+		sessions: { orderMessage: () => ({ owner: 1, project, userTurns: 1, named: [], text: "merge it", said: "merge it" }), markOrder: () => {}, live: () => false, postNotice: () => {} },
+	});
+	const one = draft(P1, "Add search");
+	const build = store.createBuild(project, { id: "b-000000000001", plan: one.id, cli: "claude", baseBranch: "main", baseSha: "a".repeat(40), worktree: "/w/b-000000000001", gitDir: "/g/b-000000000001" }).build;
+	for (const [i, task] of store.tracker(project, build.id).tasks.entries()) store.tick(project, build.id, task.id, String(i + 1).repeat(40));
+	store.renameThread(project, H, "Ship search");
+	say(H);
+	const taken = orders.take(H, { what: "merge", plan: one.id });
+	assert.ok(taken.ok);
+	const phase = () => orders.views(store.snapshot(project)).map((v) => v.phase);
+	assert.deepEqual(phase(), ["checks"], "in the turn that took it");
+	assert.deepEqual(orders.views(store.snapshot(project))[0], { id: taken.order.id, phase: "checks", build: false, merge: true, plan: one.id, buildId: build.id, conversation: "Ship search", conversationId: H, said: "merge it" });
+	orders.fly(taken.order.id);
+	orders.acted(taken.order.id);
+	orders.idle(project, H, "home");
+	assert.deepEqual(phase(), ["checks"], "its merge still in flight after the turn");
+	// The ordered merge lands: the notification says so, with the plan's title and Lokkit's words.
+	store.finishMerge(project, build.id, "f".repeat(40));
+	orders.changed(project);
+	orders.landed(taken.order.id);
+	assert.deepEqual(notified, [[project, "Add search", "orderMerged"]]);
+	assert.deepEqual(phase(), [], "a done order isn't sent");
+	// A stop: the notification never carries the reason.
+	const two = draft(P2, "Fix login");
+	say(H);
+	const next = orders.take(H, { what: "build", plan: two.id });
+	assert.ok(next.ok);
+	orders.stop(project, next.order.id, "The tests fail in a secret way");
+	assert.deepEqual(notified.at(-1), [project, "Fix login", "orderStopped"]);
+	assert.deepEqual(orders.views(store.snapshot(project)).map((v) => [v.phase, v.reason, v.built]), [["stopped", "The tests fail in a secret way", undefined]]);
+});

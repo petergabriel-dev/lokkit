@@ -10,7 +10,7 @@ import { buildState, conversationName } from "../renderer/labels.ts";
 import { BuildActions } from "./actions.ts";
 import { FILE_LIST_MS, LIST_FAILED, NOT_A_REPOSITORY, saveImage, searchFiles } from "./attachments.ts";
 import { Offers } from "./offers.ts";
-import { Orders } from "./orders.ts";
+import { mergeOrdered, Orders } from "./orders.ts";
 import { Builds } from "./builds.ts";
 import { Channel } from "./channel.ts";
 import { Git, GitError, type Where } from "./git.ts";
@@ -19,10 +19,10 @@ import { diffPlans } from "./plans.ts";
 import {
 	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
-	parseCancelWait, parseOfferCommit, parseOfferDecline, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
+	parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseMcpAllowlist, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type FileSearchResult, type GitCheckResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
-	type DefaultsResult, type OfferResult, type OfferView, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
+	type DefaultsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import { readLoginPath, Sessions, type ReadUsage, type StartDriver, type TokenSession } from "./sessions.ts";
@@ -171,9 +171,10 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// The cap (M6): counted here, so the window never counts on its own. Builds.start checks it again.
 			const cap = buildCap(state.builds);
 			const offers = offerViews(state);
+			const orders = ready.orders.views(state);
 			return {
 				checkout: ready.sessions.checkout(project), threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(setupCommand !== undefined ? { setupCommand } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
-				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}),
+				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}),
 			};
 		} catch (error) {
 			return { ...EMPTY_PROJECT_STATE, error: errorText(error) };
@@ -192,6 +193,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				const state = ready.store.snapshot(project);
 				const build = buildViews(state).find((b) => b.id === buildId);
 				if (!build || (kind === "stopped" && buildState(build, false) !== "paused")) return;
+				// D8: a Build the user ordered merged isn't "ready" for them: the conversation checks it first.
+				if (kind === "ready" && mergeOrdered(state, buildId)) return;
 				const title = state.plans.find((p) => p.id === build.plan)?.title ?? "Untitled plan";
 				peer.emit("notify", { project, body: notificationBody(basename(project), title, kind) });
 			} catch (error) {
@@ -300,7 +303,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			});
 			// Builds: starting, merging and discarding go through `actions`, each behind the user's
 			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
-			orders = new Orders({ store, sessions });
+			orders = new Orders({ store, sessions, notify: (project, title, kind) => peer.emit("notify", { project, body: notificationBody(basename(project), title, kind) }) });
 			// ADR-0041: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
 			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders });
 			offers = new Offers({ store, git, sessions });
@@ -825,6 +828,16 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		}
 		pushState(project);
 		return { ok: true as const };
+	}));
+
+	// ADR-0041: the order line's Cancel order, for an order of the window's own project. No tool reaches it.
+	window("order:cancel", ({ orders }, { project, payload }) => guard((error): OrderCancelResult => ({ ok: false, error }), (): OrderCancelResult => {
+		const id = parseOrderCancel(payload);
+		if (id === null) return { ok: false, error: REFUSED };
+		if (project === undefined) return { ok: false, error: "Open a project first." };
+		const result = orders.cancel(project, id);
+		pushState(project);
+		return result;
 	}));
 
 	window("checkout:cancel-wait", ({ sessions, orders }, { project, payload }) => guard(() => false, () => {

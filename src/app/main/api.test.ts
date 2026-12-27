@@ -16,6 +16,7 @@ import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
 import { ATTACH_REFUSED, NOT_A_REPOSITORY } from "./attachments.ts";
 import { OFFER_CHANGED } from "./offers.ts";
+import { mergeOrdered, Orders } from "./orders.ts";
 import { projectKey, Store } from "./store.ts";
 
 // The server's side of the protocol, driven as the Electron process drives it, over ports joined in
@@ -1203,4 +1204,54 @@ test("M11c T8, Section 2: a sentence saved in project A, edited outside Lokkit, 
 	const stale = await call("snippets:save", 2, { name: "greeting", revision: saved.revision, text: "again" }, b.path) as { ok: boolean; conflict?: boolean };
 	assert.deepEqual([stale.ok, stale.conflict], [false, true]);
 	assert.ok(!existsSync(join(folder, "greeting.md")), "nothing recreated it");
+});
+
+test("Orders T11: order:cancel refuses a bad payload, a missing project and another project's order; it cancels the window's own and pushes state, which lists the orders", async (t) => {
+	const { dir, home, userData, electron, call, events } = setup(t);
+	await electron.request("init", { userData });
+	const { path, store, plan } = await project(dir, home, userData);
+	const other = await project(dir, home, userData, "other");
+	const conversation = "22222222-2222-4222-8222-222222222222";
+	for (const where of [path, other.path]) store.upsertThread(where, { id: conversation, cli: "claude", mode: "home", title: "Ship search", createdAt: "2026-12-20T00:00:00.000Z", lastActiveAt: "2026-12-20T00:00:00.000Z" });
+	const order = store.takeOrder(path, { conversation, build: true, merge: false, said: "build it", plan: plan.id });
+	const theirs = store.takeOrder(other.path, { conversation, build: true, merge: false, said: "build that", plan: other.plan.id });
+	const orders = async (where: string) => (await call("state:get", 1, undefined, where) as { orders?: unknown[] }).orders;
+	assert.deepEqual(await orders(path), [{ id: order.id, phase: "open", build: true, merge: false, plan: plan.id, conversation: "Ship search", conversationId: conversation, said: "build it" }]);
+	for (const bad of [undefined, {}, { id: "o-0123456789ab" }, { id: order.id, project: other.path }, order.id]) {
+		assert.deepEqual(await call("order:cancel", 1, bad, path), { ok: false, error: REFUSED }, JSON.stringify(bad));
+	}
+	assert.deepEqual(await call("order:cancel", 1, { id: order.id }, null), { ok: false, error: "Open a project first." });
+	assert.deepEqual(await call("order:cancel", 1, { id: theirs.id }, path), { ok: false, error: "That order is no longer kept." }, "another project's id");
+	assert.equal(store.snapshot(other.path).orders![0]!.state, "open");
+	const pushes = events.filter((e) => e.event === "state:changed" && e.payload.project === path).length;
+	assert.deepEqual(await call("order:cancel", 1, { id: order.id }, path), { ok: true });
+	assert.equal(store.snapshot(path).orders![0]!.state, "canceled");
+	assert.ok(events.filter((e) => e.event === "state:changed" && e.payload.project === path).length > pushes, "state pushed");
+	assert.equal(await orders(path), undefined, "a canceled order isn't sent");
+	assert.deepEqual(await call("order:cancel", 1, { id: order.id }, path), { ok: false, error: "That order has already ended." });
+});
+
+test("Orders T11: D8 and the stopped line: no \"ready\" for a Build ordered merged, and a stopped order is sent until the user acts", (t) => {
+	const base = mkdtempSync(join(tmpdir(), "lokkit-orders-view-"));
+	t.after(() => rmSync(base, { recursive: true, force: true }));
+	let clock = Date.parse("2026-12-20T00:00:00Z");
+	const store = new Store(join(base, "projects"), { now: () => new Date(clock += 1000) });
+	const conversation = "22222222-2222-4222-8222-222222222222";
+	store.upsertThread(PROJECT, { id: conversation, cli: "claude", mode: "home", createdAt: "2026-12-20T00:00:00.000Z", lastActiveAt: "x" });
+	store.upsertThread(PROJECT, { id: THREAD, cli: "codex", mode: "plan", createdAt: "2026-12-20T00:00:00.000Z", lastActiveAt: "x" });
+	const plan = store.savePlan(PROJECT, THREAD, PLAN_TEXT).plan;
+	const { build } = store.createBuild(PROJECT, { id: "b-0000000000c9", plan: plan.id, cli: "codex", baseBranch: "main", baseSha: "a".repeat(40), worktree: "/w/b-0000000000c9", gitDir: "/g/b-0000000000c9" });
+	assert.equal(mergeOrdered(store.snapshot(PROJECT), build.id), false);
+	const order = store.takeOrder(PROJECT, { conversation, build: false, merge: true, said: "merge it", plan: plan.id, buildId: build.id });
+	assert.equal(mergeOrdered(store.snapshot(PROJECT), build.id), true, "no ready notification while the order is open");
+	const views = new Orders({ store, sessions: { orderMessage: () => "x", markOrder: () => {}, live: () => false, postNotice: () => {} } });
+	store.setNeedsUser(PROJECT, build.id, "Which table?");
+	assert.equal(mergeOrdered(store.snapshot(PROJECT), build.id), false, "stopped: the Build is the user's again");
+	assert.deepEqual(views.views(store.snapshot(PROJECT)).map((v) => [v.id, v.phase, v.reason]), [[order.id, "stopped", "The Build needs you"]]);
+	// The user acts on the Build: a change request after the stop hides the line.
+	store.setPendingChange(PROJECT, build.id, "Use the users table");
+	assert.deepEqual(views.views(store.snapshot(PROJECT)), []);
+	// The api reads D8 before every "ready".
+	const api = readFileSync(fileURLToPath(new URL("./api.ts", import.meta.url)), "utf8");
+	assert.ok(api.includes('if (kind === "ready" && mergeOrdered(state, buildId)) return;'));
 });
