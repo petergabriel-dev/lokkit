@@ -20,15 +20,15 @@ import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { SnippetsDialog, type SnippetsApi } from "./SnippetsDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
-import { checkoutWait, CLI_LABELS, CLIS, conversationName, planThreadName, threadLabel } from "./labels.ts";
+import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, planThreadName, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
 import {
-	gatherWork, needsCount, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, tabReport, workAnnouncement, workByConversation, workItems,
+	gatherWork, needsCount, needsYou, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, tabReport, workAnnouncement, workByConversation, workItems,
 	isAnswered as isAnsweredIn, type Answered, type WorkerTab, type WorkItem, type WorkPlacement,
 } from "./work.ts";
 import { WorkRow, workStateWords } from "./Work.tsx";
-import { BuildActions, buildEndedLine, BuildTasksTab, latestPlan, PlannerActions, PlannerNotes, PlannerPlan, SavedLog, WorkerModal, workerTab, type WaitingItem } from "./WorkerModal.tsx";
+import { BuildActions, buildEndedLine, BuildResume, BuildTasksTab, latestPlan, PlannerActions, PlannerEnded, PlannerNotes, PlannerPlan, SavedLog, WorkerBody, WorkerModal, workerTab, type WaitingItem, type WorkerDetails } from "./WorkerModal.tsx";
 import { isResumable, threadRows } from "./rows.ts";
 
 /** A Build's review in this window, for its WorkerModal's Review tab: what was last loaded. */
@@ -1514,8 +1514,24 @@ export function App() {
 		kind: item.kind === "build" ? "Build" : item.kind === "planner" ? "Planner" : "Build requested", title: item.kind === "planner" ? item.label : item.title,
 	})) : [];
 
-	/** M10b: the open worker's header, tabs and panel; undefined when it's gone. */
-	function renderWorker(worker: ModalWorker, tab: WorkerTab): { key: string; kind: "planner" | "build"; state: string; title: string; conversation?: string; actions?: ReactNode; error?: string; panel: ReactNode } | undefined {
+	/** The "…" pane's Agent row: name, version, model and effort, from the live session, else the saved thread. */
+	const agentWords = (thread: string): string | undefined => {
+		const session = sessions.find((s) => s.id === thread);
+		const record = state.threads.find((t) => t.id === thread);
+		const cli = session?.cli ?? record?.cli;
+		if (!cli) return undefined;
+		const model = session ? session.model : record?.model;
+		const effort = session ? session.effort : record?.effort;
+		const label = model === undefined ? undefined : (session?.models ?? state.models?.[cli])?.find((m) => m.id === model)?.label ?? model;
+		return [`${CLI_LABELS[cli]}${session?.version ? ` ${session.version}` : ""}`, ...(label !== undefined ? [label] : []), ...(effort !== undefined ? [effort] : [])].join(" · ");
+	};
+	const detailsOf = (from: string | undefined, thread: string, rest: WorkerDetails): WorkerDetails => {
+		const agent = agentWords(thread);
+		return { ...(from !== undefined ? { from } : {}), ...(agent !== undefined ? { agent } : {}), ...rest };
+	};
+
+	/** M10b: the open worker's header, "…", tabs and panel; undefined when it's gone. */
+	function renderWorker(worker: ModalWorker, tab: WorkerTab): { key: string; kind: "planner" | "build"; state: string; attention: boolean; title: string; details: WorkerDetails; menu?: ReactNode; resume?: ReactNode; status?: ReactNode; error?: string; panel: ReactNode } | undefined {
 		const flat = Object.values(allWork).flat();
 		if (worker.kind === "planner") {
 			const thread = worker.thread;
@@ -1545,16 +1561,18 @@ export function App() {
 			) : tab === "notes" ? <PlannerNotes notes={state.notes} thread={thread} />
 				: session ? panelFor(session, true) : <SavedLog events={logs[thread]} ended="This planner has ended." plans={renderPlan} thumbs={window.lokkit.thumb} />;
 			return {
-				actions: (
+				menu: (
 					<PlannerActions key={thread} running={running} resumable={resumableThread(thread)} blocked={session?.status === "switching"}
 						{...(workerBusy[thread] === "end" ? { busy: "end" as const } : resuming[thread]?.busy ? { busy: "resume" as const } : {})}
+						{...(refused ? { error: refused } : {})}
 						onEnd={() => void endPlanner(thread)} onResume={() => void resumeThread(thread)} />
 				),
+				status: <PlannerEnded key={thread} running={running} />,
 				...(refused ? { error: refused } : {}),
 				key: item?.key ?? `planner-thread:${thread}`, kind: "planner", panel,
-				state: item ? workStateWords(item) : session ? "Ended" : "Closed",
+				state: item ? workStateWords(item) : session ? "Ended" : "Closed", attention: item ? needsYou(item) : false,
 				title: item?.label ?? (record ? savedLabel(record) : "Planner"),
-				...(conversationTitle(record?.startedBy ?? session?.startedBy) !== undefined ? { conversation: conversationTitle(record?.startedBy ?? session?.startedBy)! } : {}),
+				details: detailsOf(conversationTitle(record?.startedBy ?? session?.startedBy), thread, { access: MODE_LIMITS.plan }),
 			};
 		}
 		const build = state.builds.find((b) => b.id === worker.build);
@@ -1571,22 +1589,25 @@ export function App() {
 				onApproveRevision={(_id, planId) => void working(build.id, "approve", () => approveRevision(build, planId))}
 				onDismiss={() => void working(build.id, "dismiss", () => dismissPlanChange(build))} />
 		) : tab === "review" ? (
-			<BuildReview key={build.id} build={build} title={title} review={r?.review} loading={r?.loading ?? true} error={r?.error} notice={r?.notice} busy={r?.busy}
+			<WorkerBody><BuildReview key={build.id} build={build} title={title} review={r?.review} loading={r?.loading ?? true} error={r?.error} notice={r?.notice} busy={r?.busy}
 				onRefresh={() => void loadReview(build.id)} onMerge={(head) => void mergeBuild(build.id, head)} onRequestChanges={(note) => void requestChanges(build, note)}
-				waiting={checkoutWait(state.checkout, { build: build.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} offers={offerProps} />
+				waiting={checkoutWait(state.checkout, { build: build.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} offers={offerProps} /></WorkerBody>
 		) : running ? panelFor(session, true) : <SavedLog events={logs[build.thread]} ended={buildEndedLine(build.status)} thumbs={window.lokkit.thumb} />;
 		const resumingNowBusy = resuming[build.thread]?.busy === true;
+		const refused = resuming[build.thread]?.error;
 		return {
 			key, kind: "build", panel, title,
 			state: item ? workStateWords(item) : `${build.status === "merged" ? "Merged" : build.status === "discarded" ? "Discarded" : "Paused"} · ${build.done}/${build.total}`,
-			...(conversationTitle(build.conversation) !== undefined ? { conversation: conversationTitle(build.conversation)! } : {}),
-			actions: (
+			attention: item ? needsYou(item) : false,
+			details: detailsOf(conversationTitle(build.conversation), build.thread, { branch: build.branch, access: MODE_LIMITS.build }),
+			menu: (
 				<BuildActions build={{ status: build.status, live: running }} busy={resumingNowBusy ? "resume" : busy === "stop" || busy === "discard" ? busy : undefined}
+					{...(refused ? { error: refused } : {})}
 					onStop={() => session && void working(build.id, "stop", () => closeSession(session.key))}
-					onResume={() => void resumeThread(build.thread)}
 					onDiscard={() => void working(build.id, "discard", () => discardBuild(build))} />
 			),
-			...(resuming[build.thread]?.error ? { error: resuming[build.thread]!.error! } : {}),
+			...(build.status === "active" && !running ? { resume: <BuildResume busy={resumingNowBusy} off={busy === "discard"} onResume={() => void resumeThread(build.thread)} /> } : {}),
+			...(refused ? { error: refused } : {}),
 		};
 	}
 
@@ -1633,9 +1654,9 @@ export function App() {
 				)}
 				{sessions.filter((session) => session.mode === "home").map((session) => panelFor(session, session.key === activeKey))}
 			</div>
-			<WorkerModal open={workerModal !== undefined} kind={workerModal?.kind ?? "planner"} state={workerModal?.state ?? ""} title={workerModal?.title ?? ""}
-				{...(workerModal?.conversation !== undefined ? { conversation: workerModal.conversation } : {})} tab={modal?.tab ?? "chat"} others={others}
-				actions={workerModal?.actions} {...(workerModal?.error ? { error: workerModal.error } : {})}
+			<WorkerModal open={workerModal !== undefined} kind={workerModal?.kind ?? "planner"} state={workerModal?.state ?? ""} attention={workerModal?.attention ?? false} title={workerModal?.title ?? ""}
+				tab={modal?.tab ?? "chat"} others={others} details={workerModal?.details ?? {}} menu={workerModal?.menu} resume={workerModal?.resume} status={workerModal?.status}
+				{...(workerModal?.error ? { error: workerModal.error } : {})}
 				onTab={openWorkerTab} onClose={() => setModal(undefined)}>
 				{workerModal?.panel}
 			</WorkerModal>

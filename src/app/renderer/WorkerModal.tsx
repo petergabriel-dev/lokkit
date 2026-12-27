@@ -46,20 +46,37 @@ export function groupWaiting(items: readonly WaitingItem[]): WaitingItem[] {
 
 export { latestPlan };
 
+/** The "…" pane's details; a row with no value is left out. */
+export interface WorkerDetails {
+	/** The conversation that started it. */
+	from?: string;
+	/** Name, version, model and effort. */
+	agent?: string;
+	/** A Build's branch. */
+	branch?: string;
+	/** What it may change, in MODE_LIMITS' words. */
+	access?: string;
+}
+
 export interface WorkerModalProps {
 	open: boolean;
 	kind: WorkerKind;
 	/** The state in words: Planning…, Asking you, Building · 3/7, Paused… */
 	state: string;
-	/** The conversation that started it, for "· from <conversation>". */
-	conversation?: string;
+	/** The worker needs the user: its state in --attention. */
+	attention?: boolean;
 	title: string;
 	tab: WorkerTab;
 	/** The rows that need the user elsewhere: the count and the bubble. */
 	others: readonly WaitingItem[];
-	/** The header's actions, before the count: a Build's Stop, Resume and Discard; a planner's End planner or Resume. */
-	actions?: ReactNode;
-	/** A refusal, under the header. */
+	details: WorkerDetails;
+	/** The "…" pane's actions, only those that apply now: BuildActions or PlannerActions. */
+	menu?: ReactNode;
+	/** A paused Build's Resume, in the header. */
+	resume?: ReactNode;
+	/** Words said once, outside the pane (a hidden pane says nothing): PlannerEnded. */
+	status?: ReactNode;
+	/** A refusal, between the header and the tabs. */
 	error?: string;
 	/** The selected tab's panel. */
 	children: ReactNode;
@@ -67,9 +84,12 @@ export interface WorkerModalProps {
 	onClose(): void;
 }
 
-export function WorkerModal({ open, kind, state, conversation, title, tab, others, actions, error, children, onTab, onClose }: WorkerModalProps) {
+const DETAILS = [["From", "from"], ["Agent", "agent"], ["Branch", "branch"], ["Access", "access"]] as const;
+
+export function WorkerModal({ open, kind, state, attention, title, tab, others, details, menu, resume, status, error, children, onTab, onClose }: WorkerModalProps) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const tabs = useRef<HTMLDivElement>(null);
+	const pane = useRef<HTMLDivElement>(null);
 	const opener = useRef<Element | null>(null);
 	const [bubble, setBubble] = useState(false);
 	const ids = useId();
@@ -86,11 +106,16 @@ export function WorkerModal({ open, kind, state, conversation, title, tab, other
 			element.showModal();
 			tabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
 		} else if (!open && element.open) {
+			if (pane.current?.matches(":popover-open")) pane.current.hidePopover();
 			element.close();
 			(opener.current as HTMLElement | null)?.focus?.();
 		}
 	}, [open]);
 	useEffect(() => () => (opener.current as HTMLElement | null)?.focus?.(), []);
+	// Changing tab closes "…".
+	useEffect(() => {
+		if (pane.current?.matches(":popover-open")) pane.current.hidePopover();
+	}, [selected]);
 
 	const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
 		const index = list.findIndex((t) => t.id === selected);
@@ -102,24 +127,20 @@ export function WorkerModal({ open, kind, state, conversation, title, tab, other
 	};
 
 	const count = othersWords(others.length);
+	const rows = DETAILS.filter(([, key]) => details[key]);
 	return (
 		<dialog ref={dialog} className="dialog worker-modal" data-kind={kind} aria-labelledby={`${ids}-title`} onCancel={(event) => {
 			// Esc: the bubble first, then the modal; the parent closes it, so `open` stays the one source of truth.
+			// An open "…" is a popover in the top layer: the first Escape closes only it, before this.
 			event.preventDefault();
 			if (bubble) setBubble(false);
 			else onClose();
 		}}>
-			<header className="worker-header">
-				<div className="worker-heading">
-					<p className="worker-line">
-						<span className="mode-word">{kind === "planner" ? "Planner" : "Build"}</span>
-						<span className="worker-state">{state}</span>
-						{conversation !== undefined && <span className="worker-from">· from {conversation}</span>}
-					</p>
-					<h2 id={`${ids}-title`} className="worker-title">{title}</h2>
-				</div>
-				<div className="worker-actions">
-					{actions}
+			<header className="worker-head">
+				<span className="mode-word">{kind === "planner" ? "Planner" : "Build"}</span>
+				<h2 id={`${ids}-title`} className="worker-title">{title}</h2>
+				<span className="worker-state" data-attention={attention || undefined}>{state}</span>
+				<div className="worker-tools">
 					{count && (
 						<span className="worker-others">
 							<button type="button" className="worker-count" aria-expanded={bubble} aria-controls={`${ids}-bubble`} onClick={() => setBubble((v) => !v)}>{count}</button>
@@ -128,8 +149,17 @@ export function WorkerModal({ open, kind, state, conversation, title, tab, other
 							)}
 						</span>
 					)}
+					{resume}
+					<IconButton icon="ellipsis" name="Details and actions" className="worker-more-button" popoverTarget={`${ids}-more`} aria-haspopup="dialog" />
+					<div ref={pane} id={`${ids}-more`} popover="auto" className="worker-more" role="group" aria-label="Details and actions">
+						{rows.length > 0 && (
+							<dl>{rows.map(([term, key]) => <div key={key}><dt>{term}</dt><dd>{details[key]}</dd></div>)}</dl>
+						)}
+						{menu && <div className="worker-acts">{menu}</div>}
+					</div>
 					<IconButton icon="x" name="Close" onClick={onClose} />
 				</div>
+				{status}
 			</header>
 			{error && <p className="error worker-error" role="alert">{error}</p>}
 			<div className="worker-tabs" role="tablist" aria-label={kind === "planner" ? "Planner" : "Build"} ref={tabs} onKeyDown={onTabKey}>
@@ -147,6 +177,32 @@ export function WorkerModal({ open, kind, state, conversation, title, tab, other
 	);
 }
 
+/**
+ * A tab's content: a scrolling area, and an optional bar at its foot that stays in view, with no height cap and no
+ * scroll of its own (traps: a percentage height cap still applies). Each split tab scrolls each side itself.
+ */
+export function WorkerBody({ children, foot }: { children: ReactNode; foot?: ReactNode }) {
+	return (
+		<div className="worker-body">
+			<div className="worker-scroll">{children}</div>
+			{foot !== undefined && foot !== null && foot !== false && <div className="worker-foot">{foot}</div>}
+		</div>
+	);
+}
+
+/**
+ * After an action in "…": the pane closes and focus goes to "…", the header's Resume, or the message field, whichever
+ * is there, else "…". The open window is the one worker modal.
+ */
+export function settleFocus(to: "more" | "resume" | "field") {
+	const dialog = document.querySelector<HTMLDialogElement>("dialog.worker-modal[open]");
+	if (!dialog) return;
+	const pane = dialog.querySelector<HTMLElement>(".worker-more");
+	if (pane?.matches(":popover-open")) pane.hidePopover();
+	const target = to === "field" ? dialog.querySelector<HTMLElement>('[role="textbox"][contenteditable="true"]') : to === "resume" ? dialog.querySelector<HTMLElement>(".worker-resume") : null;
+	(target ?? dialog.querySelector<HTMLElement>(".worker-more-button"))?.focus();
+}
+
 /** The bubble's list: text only, grouped by conversation; no item is a button, and it switches nothing. */
 export function WaitingList({ items }: { items: readonly WaitingItem[] }) {
 	return (
@@ -157,25 +213,26 @@ export function WaitingList({ items }: { items: readonly WaitingItem[] }) {
 }
 
 /**
- * A closed or ended worker's saved transcript, read-only (the window's thread:log): no composer, the `ended` line
- * in its place. `events` is undefined while it loads, null when Lokkit has no saved record.
+ * A closed or ended worker's saved transcript, read-only (the window's thread:log): no composer, the `ended` line in
+ * the bar. `events` is undefined while it loads, null when Lokkit has no saved record.
  */
 export function SavedLog({ events, ended, thumbs, plans }: { events: readonly ChatEvent[] | null | undefined; ended: string; thumbs?: Thumbs; plans?: TranscriptPlans }) {
-	if (events === undefined) return <p className="muted worker-message" aria-live="polite">Loading…</p>;
-	if (events === null) return <p className="muted worker-message">Lokkit has no saved record of this worker.</p>;
+	if (events === undefined) return <WorkerBody><p className="muted worker-message" aria-live="polite">Loading…</p></WorkerBody>;
+	if (events === null) return <WorkerBody><p className="muted worker-message">Lokkit has no saved record of this worker.</p></WorkerBody>;
 	const chat = savedChat(events);
 	return (
-		<div className="worker-log">
-			<Transcript rows={chat.rows} hidden={chat.hidden} mode="plan" status="ended" onAnswer={() => {}} {...(plans ? { plans } : {})} {...(thumbs ? { thumbs } : {})} />
-			<p className="muted worker-ended">{ended}</p>
-		</div>
+		<WorkerBody foot={<p className="muted worker-ended">{ended}</p>}>
+			<div className="worker-log">
+				<Transcript rows={chat.rows} hidden={chat.hidden} mode="plan" status="ended" onAnswer={() => {}} {...(plans ? { plans } : {})} {...(thumbs ? { thumbs } : {})} />
+			</div>
+		</WorkerBody>
 	);
 }
 
 /** The planner's Notes tab: its own notes, grouped by type. */
 export function PlannerNotes({ notes, thread }: { notes: readonly NoteRecord[]; thread: string | undefined }) {
 	const own = thread === undefined ? [] : notes.filter((n) => n.thread === thread);
-	return own.length ? <div className="worker-body"><NoteGroups notes={own} /></div> : <p className="muted worker-message">No notes yet.</p>;
+	return <WorkerBody>{own.length ? <div className="worker-pad"><NoteGroups notes={own} /></div> : <p className="muted worker-message">No notes yet.</p>}</WorkerBody>;
 }
 
 /** A Build's Chat when its session isn't running: the line in place of the composer. */
@@ -184,68 +241,92 @@ export function buildEndedLine(status: BuildView["status"]): string {
 }
 
 type HeaderBuild = Pick<BuildView, "status" | "live">;
+type BuildBusy = "stop" | "resume" | "discard";
 
-/**
- * A Build's header actions, each only when it applies: Stop while its session runs (ends the session, which pauses
- * the Build; no confirmation), Resume while paused, Discard while active (main's native confirmation). A merged or
- * discarded Build has none. While one runs, all are disabled and it reads busy.
- */
-export function BuildActions({ build, busy, onStop, onResume, onDiscard }: { build: HeaderBuild; busy?: "stop" | "resume" | "discard"; onStop(): void; onResume(): void; onDiscard(): void }) {
-	if (build.status !== "active") return null;
-	const running = build.live === true;
-	const off = busy !== undefined;
-	const action = (id: "stop" | "resume" | "discard", label: string, busyLabel: string, run: () => void) => (
-		<button type="button" className={id === "discard" ? "button button-small button-danger" : "button button-small"} disabled={off} aria-busy={busy === id || undefined} onClick={run}>{busy === id ? busyLabel : label}</button>
-	);
+/** An action row in "…": a busy one reads busy; while any runs the others are off, by `aria-disabled` so focus stays. */
+function Act({ label, busyLabel, busy, off, danger, run }: { label: string; busyLabel: string; busy: boolean; off: boolean; danger?: boolean; run(): void }) {
 	return (
-		<>
-			{running ? action("stop", "Stop", "Stopping…", onStop) : action("resume", "Resume", "Resuming…", onResume)}
-			{action("discard", "Discard", "Discarding…", onDiscard)}
-		</>
+		<button type="button" className={danger ? "worker-act worker-act-danger" : "worker-act"} aria-disabled={off || undefined} aria-busy={busy || undefined}
+			onClick={() => !off && run()}>{busy ? busyLabel : label}</button>
 	);
 }
 
 /**
- * L29: a planner's one header action. End planner while its session runs (it ends that session and nothing else, with
- * no confirmation, since the planner can be resumed); Resume once it has ended or was closed with a saved conversation;
- * neither with nothing saved. A busy button stays in place and focusable, so a refusal leaves focus on it; `blocked`
- * holds End planner while the session restarts. Focus follows the user's own click: to Resume after End planner, to the
- * message field once the planner runs again. "Planner ended." is said here once, on every tab.
+ * A Build's actions in "…", each only when it applies: Pause Build while its session runs (ends the session, which
+ * pauses the Build; no confirmation), Discard Build… while active (main's native confirmation). A merged or discarded
+ * Build has none, and a paused one's Resume is in the header (BuildResume). Focus after each: Pause → Resume in the
+ * header; Resume → the message field (L29); Discard or a refusal → "…", with the pane closed.
  */
-export function PlannerActions({ running, resumable, busy, blocked = false, onEnd, onResume }: { running: boolean; resumable: boolean; busy?: "end" | "resume"; blocked?: boolean; onEnd(): void; onResume(): void }) {
-	const status = useRef<HTMLSpanElement>(null);
-	const button = useRef<HTMLButtonElement>(null);
+export function BuildActions({ build, busy, error, onStop, onDiscard }: { build: HeaderBuild; busy?: BuildBusy; error?: string; onStop(): void; onDiscard(): void }) {
+	const running = build.live === true;
+	const pending = useRef<BuildBusy | undefined>(undefined);
+	if (busy !== undefined) pending.current = busy;
+	useEffect(() => {
+		const was = pending.current;
+		if (was === undefined || busy !== undefined) return;
+		if (error !== undefined || was === "discard") settleFocus("more");
+		else if (was === "stop" && !running) settleFocus("resume");
+		else if (was === "resume" && running) settleFocus("field");
+		else return;
+		pending.current = undefined;
+	}, [busy, running, error]);
+	if (build.status !== "active") return null;
+	const off = busy !== undefined;
+	return (
+		<>
+			{running && <Act label="Pause Build" busyLabel="Pausing…" busy={busy === "stop"} off={off} run={onStop} />}
+			<Act label="Discard Build…" busyLabel="Discarding…" busy={busy === "discard"} off={off} danger run={onDiscard} />
+		</>
+	);
+}
+
+/** A paused Build's Resume, in the header; "Resuming…" while it starts. */
+export function BuildResume({ busy, off, onResume }: { busy: boolean; off: boolean; onResume(): void }) {
+	return (
+		<button type="button" className="button button-small worker-resume" aria-disabled={off || busy || undefined} aria-busy={busy || undefined}
+			onClick={() => !(off || busy) && onResume()}>{busy ? "Resuming…" : "Resume"}</button>
+	);
+}
+
+/**
+ * L29: a planner's action in "…". End planner while its session runs (it ends that session and nothing else, with no
+ * confirmation, since the planner can be resumed); Resume planner once it has ended or was closed with a saved
+ * conversation; neither with nothing saved. `blocked` holds End planner while the session restarts. Focus follows the
+ * user's own click: to "…" after End planner, to the message field once the planner runs again, to "…" on a refusal.
+ */
+export function PlannerActions({ running, resumable, busy, blocked = false, error, onEnd, onResume }: { running: boolean; resumable: boolean; busy?: "end" | "resume"; blocked?: boolean; error?: string; onEnd(): void; onResume(): void }) {
 	const was = useRef(running);
 	const clicked = useRef(false);
-	const [said, setSaid] = useState("");
 	useEffect(() => {
 		if (busy !== undefined) return;
 		const mine = clicked.current;
 		clicked.current = false;
+		if (mine && error !== undefined) return settleFocus("more");
+		if (was.current === running) return;
+		was.current = running;
+		if (mine) settleFocus(running ? "field" : "more");
+	}, [running, busy, error]);
+	if (!(running || resumable || busy !== undefined)) return null;
+	const off = busy !== undefined || (running && blocked);
+	return (
+		<Act label={running ? "End planner" : "Resume planner"} busyLabel={busy === "end" ? "Ending…" : "Resuming…"} busy={busy !== undefined} off={off}
+			run={() => {
+				clicked.current = true;
+				(running ? onEnd : onResume)();
+			}} />
+	);
+}
+
+/** "Planner ended." said once when a planner's session ends, on every tab; outside "…", which says nothing hidden. */
+export function PlannerEnded({ running }: { running: boolean }) {
+	const was = useRef(running);
+	const [said, setSaid] = useState("");
+	useEffect(() => {
 		if (was.current === running) return;
 		was.current = running;
 		setSaid(running ? "" : "Planner ended.");
-		if (!mine) return;
-		const dialog = status.current?.closest("dialog");
-		const next = running ? dialog?.querySelector<HTMLElement>('[role="textbox"][contenteditable="true"]') : button.current;
-		(next ?? dialog?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus();
-	}, [running, busy]);
-	const off = busy !== undefined || (running && blocked);
-	const run = running ? onEnd : onResume;
-	const label = busy === "end" ? "Ending…" : busy === "resume" ? "Resuming…" : running ? "End planner" : "Resume";
-	return (
-		<>
-			<span ref={status} className="visually-hidden" role="status">{said}</span>
-			{(running || resumable || busy !== undefined) && (
-				<button ref={button} type="button" className="button button-small" aria-disabled={off || undefined} aria-busy={busy !== undefined || undefined}
-					onClick={() => {
-						if (off) return;
-						clicked.current = true;
-						run();
-					}}>{label}</button>
-			)}
-		</>
-	);
+	}, [running]);
+	return <span className="visually-hidden" role="status">{said}</span>;
 }
 
 /** A revision's tasks against the Build's plan, by task id (stable for the same title): kept, added and removed. */
@@ -278,7 +359,7 @@ export function BuildTasks({ build, plan, revision, busy, onApproveRevision, onD
 	const revisionId = waiting?.revision;
 	const changes = plan?.ok && revision?.ok ? taskChanges(plan.tasks, revision.tasks) : undefined;
 	return (
-		<div className="worker-body">
+		<WorkerBody><div className="worker-pad">
 			{waiting && (
 				// The Build agent's reason is agent text: plain text only (invariant 10).
 				<section className="worker-revision" aria-label="Plan change">
@@ -331,7 +412,7 @@ export function BuildTasks({ build, plan, revision, busy, onApproveRevision, onD
 					) : <p className="muted">No tasks.</p>}
 				</>
 			)}
-		</div>
+		</div></WorkerBody>
 	);
 }
 
@@ -370,6 +451,6 @@ export function PlannerPlan({ plans, thread, initial, ...detail }: Omit<PlanDeta
 	// The plan the library opened, else the latest.
 	const [shown, setShown] = useState<string | undefined>(initial);
 	const plan = plans.find((p) => p.id === shown) ?? latestPlan(plans, thread);
-	if (!plan) return <p className="muted worker-message">{NO_PLAN_YET}</p>;
-	return <div className="worker-body"><PlanDetail key={plan.id} {...detail} plan={plan} plans={plans} onOpen={setShown} inModal /></div>;
+	if (!plan) return <WorkerBody><p className="muted worker-message">{NO_PLAN_YET}</p></WorkerBody>;
+	return <WorkerBody><div className="worker-pad"><PlanDetail key={plan.id} {...detail} plan={plan} plans={plans} onOpen={setShown} inModal /></div></WorkerBody>;
 }

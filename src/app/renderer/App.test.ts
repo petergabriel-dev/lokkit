@@ -748,6 +748,12 @@ test("M10b T11: a worker never takes the centre: rows open the WorkerModal on th
 	// One modal: the WorkerModal, closed by Close or Esc back to the conversation where it was.
 	assert.equal((app.match(/<WorkerModal /g) ?? []).length, 1);
 	assert.ok(app.includes("onTab={openWorkerTab} onClose={() => setModal(undefined)}>"));
+	// Worker window: one header; "…" holds the details and the actions, a paused Build's Resume is in the header.
+	assert.ok(app.includes("details={workerModal?.details ?? {}} menu={workerModal?.menu} resume={workerModal?.resume} status={workerModal?.status}"));
+	assert.ok(app.includes("details: detailsOf(conversationTitle(build.conversation), build.thread, { branch: build.branch, access: MODE_LIMITS.build }),"));
+	assert.ok(app.includes("details: detailsOf(conversationTitle(record?.startedBy ?? session?.startedBy), thread, { access: MODE_LIMITS.plan }),"), "Access for a planner too (D17)");
+	assert.ok(app.includes('...(build.status === "active" && !running ? { resume: <BuildResume busy={resumingNowBusy} off={busy === "discard"} onResume={() => void resumeThread(build.thread)} /> } : {}),'));
+	assert.doesNotMatch(app, /\bactions=\{workerModal|conversation=\{workerModal/);
 });
 
 test("L28: with the WorkerModal open the Session menu acts on its worker, and ⌘W closes the modal; nothing ends behind a dialog", () => {
@@ -756,6 +762,10 @@ test("L28: with the WorkerModal open the Session menu acts on its worker, and �
 	const close = handler.slice(handler.indexOf('case "close-session":'), handler.indexOf('case "undo":'));
 	assert.ok(close.indexOf('if (document.querySelector("dialog[open]:not(.worker-modal)")) return;') < close.indexOf("return current.current.modal ? setModal(undefined) : void (active && closeSession(active));"));
 	assert.ok(read("./WorkerModal.tsx").includes('className="dialog worker-modal"'), "the class it's told apart by");
+	// Worker window: Close, Escape and ⌘W only hide it. Only Pause Build in "…" ends a Build's session, and Discard Build…
+	// goes through discardBuild, which main confirms natively.
+	assert.deepEqual(app.match(/working\(build\.id, "(stop|discard)", \(\) => \w+\(/g), ['working(build.id, "stop", () => closeSession(', 'working(build.id, "discard", () => discardBuild(']);
+	assert.ok(app.includes("const result = await window.lokkit.discardBuild(build.id);"));
 	assert.equal((handler.match(/activeKey/g) ?? []).length, 1, "no other command reads the selection itself");
 	// L16: Edit → Undo and Redo go to the field with focus.
 	assert.ok(handler.includes('case "redo": return editStep(command.type);'));
@@ -1594,6 +1604,8 @@ test("L29: End planner ends only the planner asked for, once; ⌘W, Escape and C
 	assert.ok(end.includes('session.mode !== "plan"') && end.includes("ending.current.has(id)"));
 	assert.deepEqual(end.match(/window\.lokkit\.\w+\([^)]*\)/g), ["window.lokkit.close(id)"]);
 	assert.equal(app.split("endPlanner(").length, 3, "its definition and the button");
+	const menu = app.slice(app.indexOf("\t\t\t\tmenu: (\n\t\t\t\t\t<PlannerActions"), app.indexOf("status: <PlannerEnded"));
+	assert.ok(menu.includes("onEnd={() => void endPlanner(thread)}"), "the button is in \"…\"");
 	assert.ok(app.includes("onTab={openWorkerTab} onClose={() => setModal(undefined)}>"));
 });
 

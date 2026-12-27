@@ -30,10 +30,15 @@ test("icons: copy is the chat previews handoff's shape, under Lucide's licence (
 	assert.ok(read("./Icon.tsx").includes(read("../../../docs/design/reference/chat-previews/icons/LICENSE.txt").split("\n---\n")[0]!.trim()));
 });
 
+test("icons: ellipsis is the worker window handoff's shape, Feather's more-horizontal, so it joins that licence's list (WorkerModal.md)", () => {
+	assert.deepEqual(shapes(render(Icon, { name: "ellipsis" })), shapes(read("../../../docs/design/reference/worker-window/icons/ellipsis.svg")));
+	assert.ok(read("./Icon.tsx").includes("ellipsis (Feather's more-horizontal), plus, square and x come from the Feather project:"));
+});
+
 test("icons: both licences are in the file", () => {
 	const source = read("./Icon.tsx"), [isc, mit] = read(`${HANDOFF}LICENSE.txt`).split("\n---\n");
 	assert.ok(source.includes(isc!.trim()));
-	assert.ok(source.includes(mit!.split("(for the icons listed above)")[1]!.trim()), "seven of them come from Feather, under MIT");
+	assert.ok(source.includes(mit!.split("(for the icons listed above)")[1]!.trim()), "eight of them come from Feather, under MIT");
 });
 
 test("icon buttons: a native button with its name, and a tooltip beside it that says the same", () => {

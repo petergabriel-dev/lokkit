@@ -19,13 +19,15 @@ function rule(selector: string): string {
 	return match[1]!;
 }
 
-const base = { open: true, kind: "planner" as const, state: "Asking you", conversation: "Header work", title: "Shape <the> cap", tab: "chat" as const, others: [], onTab: noop, onClose: noop };
+const details = { from: "Header work", agent: "Claude Code 2.1.0 · Opus · high", access: "full access: told not to change the project" };
+const base = { open: true, kind: "planner" as const, state: "Asking you", title: "Shape <the> cap", tab: "chat" as const, others: [], details, onTab: noop, onClose: noop };
 
-test("M10b T9: the modal's header: the kind chip, the state in words, · from <conversation>, the title; Close; no count when nothing else needs you", () => {
+test("worker window: one header row: the badge, the title, the state in words (attention when it needs you); then \"…\" and Close; no count when nothing else needs you", () => {
 	const html = render(modal.WorkerModal, { ...base, children: createElement("p", null, "panel") });
-	assert.match(html, /^<dialog class="dialog worker-modal" data-kind="planner" aria-labelledby="([^"]+)-title"><header class="worker-header"><div class="worker-heading"><p class="worker-line"><span class="mode-word">Planner<\/span><span class="worker-state">Asking you<\/span><span class="worker-from">· from Header work<\/span><\/p><h2 id="\1-title" class="worker-title">Shape &lt;the&gt; cap<\/h2>/);
-	assert.deepEqual(buttons(html), ["[x] Close", "Chat", "Plan", "Notes"]);
-	assert.doesNotMatch(html, /worker-count/);
+	assert.match(html, /^<dialog class="dialog worker-modal" data-kind="planner" aria-labelledby="([^"]+)-title"><header class="worker-head"><span class="mode-word">Planner<\/span><h2 id="\1-title" class="worker-title">Shape &lt;the&gt; cap<\/h2><span class="worker-state">Asking you<\/span><div class="worker-tools">/);
+	assert.deepEqual(buttons(html), ["[ellipsis] Details and actions", "[x] Close", "Chat", "Plan", "Notes"]);
+	assert.match(render(modal.WorkerModal, { ...base, attention: true, children: null }), /<span class="worker-state" data-attention="true">Asking you<\/span>/);
+	assert.doesNotMatch(html, /worker-count|worker-from|worker-line/);
 	assert.match(html, /<div class="worker-panel" role="tabpanel"[^>]*><p>panel<\/p><\/div><\/dialog>$/);
 	// Closed: no panel content.
 	assert.match(render(modal.WorkerModal, { ...base, open: false, children: createElement("p", null, "panel") }), /role="tabpanel"[^>]*><\/div>/);
@@ -37,7 +39,7 @@ test("M10b T9: tabs: a planner's Chat · Plan · Notes, a Build's Chat · Plan &
 	assert.match(html, /role="tab" id="[^"]+-tab-plan" class="worker-tab" aria-selected="true" aria-controls="[^"]+-panel" tabindex="0">Plan</);
 	assert.match(html, /role="tab" id="[^"]+-tab-chat" class="worker-tab" aria-selected="false" aria-controls="[^"]+-panel" tabindex="-1">Chat</);
 	const build = render(modal.WorkerModal, { ...base, kind: "build", state: "Building · 3/7", tab: "review", children: null });
-	assert.deepEqual(buttons(build).slice(1), ["Chat", "Plan &amp; tasks", "Review"]);
+	assert.deepEqual(buttons(build).slice(2), ["Chat", "Plan &amp; tasks", "Review"]);
 	assert.match(build, /<span class="mode-word">Build<\/span>/);
 	assert.deepEqual([modal.workerTab("planner", "review"), modal.workerTab("build", "notes"), modal.workerTab("build", "tasks"), modal.workerTab("planner", undefined)], ["chat", "chat", "tasks", "chat"]);
 });
@@ -68,10 +70,11 @@ test("M10b T9: one native modal: showModal, focus to the selected tab, back to t
 	assert.deepEqual([...new Set(source.match(/window\.lokkit\.\w+/g))], ["window.lokkit.getPlan"]);
 	assert.doesNotMatch(source, /mergeBuild|discardBuild|approveBuild|dangerouslySetInnerHTML|style=/);
 	const dialog = rule(".dialog.worker-modal");
-	assert.match(dialog, /inset: var\(--space-6\);/);
-	// M10d: modal glass, at most --size-modal wide and centred, fading in and lifting as it opens; still while
-	// reduced motion asks.
+	// Worker window: inset --space-6, at most --size-modal wide and --size-modal-height high, centred, the same on every tab.
+	assert.match(dialog, /inset: 0;/);
+	assert.match(dialog, /margin: auto;/);
 	assert.match(dialog, /width: min\(100% - 2 \* var\(--space-6\), var\(--size-modal\)\);/);
+	assert.match(dialog, /height: min\(100% - 2 \* var\(--space-6\), var\(--size-modal-height\)\);/);
 	// The glass and motion are .dialog's, shared with every dialog; the modal's own rule out-ranks .dialog's width.
 	assert.match(dialog, /padding: 0;/);
 	assert.match(rule(".dialog"), /background: linear-gradient\(135deg, var\(--glass-sheen\), transparent 45%\), linear-gradient\(var\(--glass-fill-modal\), var\(--glass-fill-modal\)\), var\(--ambient-base\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-xl\);\s*box-shadow: var\(--shadow-modal\);/);
@@ -81,7 +84,7 @@ test("M10b T9: one native modal: showModal, focus to the selected tab, back to t
 	assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[^}]*\.dialog\[open\],[^{]*\{\s*transition: none;/);
 	assert.match(rule(".worker-tab[aria-selected=\"true\"]"), /box-shadow: inset 0 -2px 0 var\(--ink\);/);
 	for (const token of ["--attention", "--attention-tint", "--radius-pill", "--size-control"]) assert.ok(rule(".worker-count").includes(`var(${token})`), token);
-	for (const selector of [".dialog.worker-modal", ".worker-header", ".worker-count", ".worker-bubble", ".worker-tab", ".worker-panel", ".worker-title"]) {
+	for (const selector of [".dialog.worker-modal", ".worker-head", ".worker-count", ".worker-bubble", ".worker-more", ".worker-act", ".worker-tab", ".worker-panel", ".worker-title", ".worker-foot"]) {
 		assert.doesNotMatch(rule(selector), /#[0-9a-f]{3,6}\b|rgb\(|hsl|animation/i, selector);
 	}
 });
@@ -91,7 +94,7 @@ test("M10b T9: a planner's tabs: its saved log read-only with no composer; its l
 	const events = [{ type: "user" as const, id: "u", text: "Plan the cap" }, { type: "text" as const, id: "a", text: "Saved <b>it</b>." }];
 	const log = render(modal.SavedLog, { events, ended: "This planner has ended." });
 	assert.match(log, /Plan the cap/);
-	assert.match(log, /<p class="muted worker-ended">This planner has ended\.<\/p>/);
+	assert.match(log, /<div class="worker-foot"><p class="muted worker-ended">This planner has ended\.<\/p><\/div><\/div>$/, "the line is in the bar");
 	assert.doesNotMatch(log, /<textarea|<button/);
 	assert.match(render(modal.SavedLog, { events: undefined, ended: "x" }), /Loading…/);
 	assert.match(render(modal.SavedLog, { events: null, ended: "x" }), /Lokkit has no saved record of this worker\./);
@@ -120,16 +123,55 @@ test("M10b T9: a planner's tabs: its saved log read-only with no composer; its l
 const ok = (tasks: { id: string; title: string }[]) => ({ ok: true as const, plan: {} as never, text: "", tasks: tasks.map((t) => ({ ...t, metadata: {} as never })), warnings: [] });
 const build = (extra: object = {}) => ({ id: "b1", status: "active" as const, live: true, ticks: [{ task: "t1", commit: "abcdef1234" }], ...extra });
 
-test("M10b T10: header actions by status: Stop while running, Resume while paused, Discard while active; none when merged or discarded; busy disables all", () => {
-	const actions = (b: object, busy?: "stop" | "resume" | "discard") => buttons(render(modal.BuildActions, { build: build(b) as never, busy, onStop: noop, onResume: noop, onDiscard: noop }));
-	assert.deepEqual(actions({}), ["Stop", "Discard"]);
-	assert.deepEqual(actions({ live: false }), ["Resume", "Discard"]);
+test("worker window: \"…\" lists only the actions that apply: Pause Build and Discard Build… while running, Discard Build… while paused, none once merged or discarded; busy reads busy and turns the others off", () => {
+	const actions = (b: object, busy?: "stop" | "resume" | "discard") => buttons(render(modal.BuildActions, { build: build(b) as never, busy, onStop: noop, onDiscard: noop }));
+	assert.deepEqual(actions({}), ["Pause Build", "Discard Build…"]);
+	assert.deepEqual(actions({ live: false }), ["Discard Build…"], "Resume is in the header");
 	assert.deepEqual(actions({ status: "merged" }), []);
 	assert.deepEqual(actions({ status: "discarded", live: false }), []);
-	const busy = render(modal.BuildActions, { build: build() as never, busy: "stop", onStop: noop, onResume: noop, onDiscard: noop });
-	assert.match(busy, /disabled="" aria-busy="true">Stopping…<\/button><button[^>]*disabled="">Discard/);
+	const busy = render(modal.BuildActions, { build: build() as never, busy: "stop", onStop: noop, onDiscard: noop });
+	assert.match(busy, /<button type="button" class="worker-act" aria-disabled="true" aria-busy="true">Pausing…<\/button><button type="button" class="worker-act worker-act-danger" aria-disabled="true">Discard Build…<\/button>/);
+	assert.doesNotMatch(busy, / disabled=/, "focus stays on them");
+	assert.match(render(modal.BuildActions, { build: build() as never, busy: "discard", onStop: noop, onDiscard: noop }), />Discarding…</);
+	assert.deepEqual(actions({ live: false }, "resume"), ["Discard Build…"]);
+	assert.match(render(modal.BuildActions, { build: build({ live: false }) as never, busy: "resume", onStop: noop, onDiscard: noop }), /aria-disabled="true">Discard Build…/, "off while Resume runs");
+	// A paused Build's Resume, in the header.
+	assert.equal(render(modal.BuildResume, { busy: false, off: false, onResume: noop }), '<button type="button" class="button button-small worker-resume">Resume</button>');
+	assert.match(render(modal.BuildResume, { busy: true, off: false, onResume: noop }), /aria-disabled="true" aria-busy="true">Resuming…<\/button>/);
 	assert.deepEqual([modal.buildEndedLine("active"), modal.buildEndedLine("merged"), modal.buildEndedLine("discarded")],
 		["This Build is paused. Resume it to continue.", "This Build was merged.", "This Build was discarded."]);
+});
+
+test("worker window: \"…\" is a native auto popover named Details and actions, with the details as a dl (a row with no value left out, Access for a planner too) and the actions under them", () => {
+	const html = draw(modal.WorkerModal, { ...base, menu: createElement(modal.PlannerActions, { running: true, resumable: true, onEnd: noop, onResume: noop }), children: null });
+	const [, pane] = html.match(/popoverTarget="([^"]+)"/) ?? [];
+	assert.ok(pane, "the button is the pane's invoker");
+	assert.match(html, /<button type="button" popoverTarget="[^"]+" aria-haspopup="dialog" interestfor="[^"]+" aria-label="Details and actions" class="button button-quiet button-icon worker-more-button">/);
+	assert.match(html, new RegExp(`<div id="${pane}" popover="auto" class="worker-more" role="group" aria-label="Details and actions"><dl><div><dt>From</dt><dd>Header work</dd></div><div><dt>Agent</dt><dd>Claude Code 2.1.0 · Opus · high</dd></div><div><dt>Access</dt><dd>full access: told not to change the project</dd></div></dl><div class="worker-acts"><button type="button" class="worker-act">End planner</button></div></div>`));
+	assert.doesNotMatch(html, /Branch/, "a planner has no branch");
+	const buildHtml = draw(modal.WorkerModal, { ...base, kind: "build", details: { agent: "Codex", branch: "lokkit/b-1", access: "full access: told to stay in its worktree" }, children: null });
+	assert.match(buildHtml, /<dl><div><dt>Agent<\/dt><dd>Codex<\/dd><\/div><div><dt>Branch<\/dt><dd>lokkit\/b-1<\/dd><\/div><div><dt>Access<\/dt>/);
+	assert.doesNotMatch(buildHtml, /From|worker-acts/, "no value, no row; no actions, details only");
+	// Order on the right: the count, Resume, "…", Close.
+	const order = render(modal.WorkerModal, { ...base, others: [{ key: "a", conversation: "c", kind: "Build", title: "t", state: "s" }], resume: createElement(modal.BuildResume, { busy: false, off: false, onResume: noop }), children: null });
+	assert.deepEqual(buttons(order).slice(0, 4), ["1 other needs you", "Resume", "[ellipsis] Details and actions", "[x] Close"]);
+	// Changing tab closes it; a refused action and each focus step go through settleFocus.
+	const source = read("./WorkerModal.tsx");
+	assert.ok(source.includes("if (pane.current?.matches(\":popover-open\")) pane.current.hidePopover();\n\t}, [selected]);"));
+	assert.ok(source.includes('if (error !== undefined || was === "discard") settleFocus("more");'));
+	assert.ok(source.includes('else if (was === "stop" && !running) settleFocus("resume");'));
+	assert.ok(source.includes('else if (was === "resume" && running) settleFocus("field");'));
+	// The pane carries the field, and turns solid under Reduce transparency.
+	assert.match(rule(".worker-more"), /position-area: block-end span-inline-start;[\s\S]*width: var\(--size-details\);[\s\S]*var\(--ambient-base\);[\s\S]*border-radius: var\(--radius-lg\);/);
+	assert.match(read("./app.css"), /@media \(prefers-reduced-transparency: reduce\) \{[\s\S]*\.worker-more,[\s\S]*?\{\s*background: var\(--surface-solid-raised\);/);
+});
+
+test("worker window: WorkerBody is a scrolling area and a bar with no height cap or scroll of its own; the tab panel no longer scrolls", () => {
+	assert.equal(render(modal.WorkerBody, { children: createElement("p", null, "x") }), '<div class="worker-body"><div class="worker-scroll"><p>x</p></div></div>');
+	assert.equal(render(modal.WorkerBody, { children: "x", foot: createElement("b", null, "bar") }), '<div class="worker-body"><div class="worker-scroll">x</div><div class="worker-foot"><b>bar</b></div></div>');
+	assert.match(rule(".worker-scroll"), /overflow-y: auto;/);
+	assert.match(rule(".worker-panel"), /overflow: hidden;/);
+	assert.doesNotMatch(rule(".worker-foot"), /height|overflow/);
 });
 
 test("M10b T10: Plan & tasks: each task with ✓ and its commit when done; a waiting revision shows the reason, Kept, Added and Removed, Approve revision… and Dismiss", () => {
@@ -169,16 +211,21 @@ test("M10b T10: Review in the modal: a section with the intro line, Merge only w
 	assert.match(render(BuildReview, { ...props, waiting: { name: "Header work", line: "Header work is editing the checkout." }, onCancelMerge: noop }), /Merge waits for the checkout[\s\S]*Cancel merge/);
 });
 
-test("L29: a planner's header action: End planner while it runs, Ending…, Resume once ended and saved, Resuming…, and neither with nothing saved; busy never uses disabled", () => {
+test("L29: a planner's action in \"…\": End planner while it runs, Ending…, Resume planner once ended and saved, Resuming…, and neither with nothing saved; busy never uses disabled", () => {
 	const actions = (props: object) => render(modal.PlannerActions, { running: true, resumable: true, onEnd: noop, onResume: noop, ...props });
 	assert.deepEqual(buttons(actions({})), ["End planner"]);
-	assert.deepEqual(buttons(actions({ running: false })), ["Resume"]);
-	assert.deepEqual(buttons(actions({ running: false, resumable: false })), []);
+	assert.deepEqual(buttons(actions({ running: false })), ["Resume planner"]);
+	assert.equal(actions({ running: false, resumable: false }), "");
 	assert.match(actions({ busy: "end" }), /aria-disabled="true" aria-busy="true">Ending…<\/button>/);
 	assert.match(actions({ running: false, busy: "resume" }), /aria-disabled="true" aria-busy="true">Resuming…<\/button>/);
 	assert.match(actions({ blocked: true }), /aria-disabled="true">End planner<\/button>/);
 	for (const props of [{}, { busy: "end" }, { running: false }]) assert.doesNotMatch(actions(props), / disabled=/, "focus stays on it");
-	assert.match(actions({}), /<span class="visually-hidden" role="status"><\/span>/, "nothing is said until it ends");
-	const html = render(modal.WorkerModal, { ...base, actions: createElement(modal.PlannerActions, { running: true, resumable: true, onEnd: noop, onResume: noop }), children: null });
-	assert.deepEqual(buttons(html).slice(0, 2), ["End planner", "[x] Close"]);
+	// "Planner ended." is said outside the pane, which says nothing while hidden; nothing until it ends.
+	assert.equal(render(modal.PlannerEnded, { running: true }), '<span class="visually-hidden" role="status"></span>');
+	const html = render(modal.WorkerModal, { ...base, menu: createElement(modal.PlannerActions, { running: true, resumable: true, onEnd: noop, onResume: noop }), status: createElement(modal.PlannerEnded, { running: true }), children: null });
+	assert.match(html, /<\/div><span class="visually-hidden" role="status"><\/span><\/header>/);
+	// Focus: End planner → "…"; Resume planner → the message field; a refusal → "…".
+	const source = read("./WorkerModal.tsx");
+	assert.ok(source.includes('if (mine && error !== undefined) return settleFocus("more");'));
+	assert.ok(source.includes('if (mine) settleFocus(running ? "field" : "more");'));
 });

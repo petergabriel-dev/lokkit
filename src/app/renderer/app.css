@@ -1633,17 +1633,17 @@ body {
 
 /* --- WorkerModal (M10b) --- */
 
-/* Inset --space-6 from the window at every size, at most --size-modal wide and centred; header, tabs, then the panel
-   filling the rest and scrolling on its own. Its modal glass and its motion are .dialog's (below); this rule
-   out-ranks .dialog's width and padding. */
+/* Inset --space-6 from the window, at most --size-modal wide and --size-modal-height high, centred, the same size on
+   every tab: the header, the error row, the tabs, then the tab's own scrolling area and bar (WorkerBody). Its modal
+   glass and its motion are .dialog's (below); this rule out-ranks .dialog's width and padding. */
 .dialog.worker-modal {
 	position: fixed;
-	inset: var(--space-6);
+	inset: 0;
 	width: min(100% - 2 * var(--space-6), var(--size-modal));
-	height: auto;
+	height: min(100% - 2 * var(--space-6), var(--size-modal-height));
 	max-width: none;
 	max-height: none;
-	margin: 0 auto;
+	margin: auto;
 	padding: 0;
 }
 
@@ -1692,12 +1692,126 @@ body {
 	white-space: nowrap;
 }
 
+/* One row: the badge, the title (which shrinks first), the state, then the tools, which never wrap. */
+.worker-head {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--space-3);
+	min-width: 0;
+	padding: var(--space-4) var(--space-4) var(--space-2) var(--space-6);
+}
+
+.worker-head > .mode-word,
+.worker-state {
+	flex: none;
+}
+
 .worker-title {
-	margin: var(--space-1) 0 0;
+	flex: 0 1 auto;
+	min-width: 0;
+	margin: 0;
 	overflow: hidden;
 	font: var(--type-heading);
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+.worker-state {
+	font: var(--type-caption);
+	color: var(--ink-muted);
+	white-space: nowrap;
+}
+
+.worker-state[data-attention] {
+	color: var(--attention);
+}
+
+.worker-tools {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--space-2);
+	margin-left: auto;
+}
+
+/* "…": a float pane in the top layer under its button, like .agent-pane, so the first Escape closes only it. */
+.worker-more {
+	position-area: block-end span-inline-start;
+	position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+	inset: auto;
+	box-sizing: border-box;
+	width: var(--size-details);
+	max-height: calc(100% - 2 * var(--space-1));
+	margin: var(--space-1);
+	padding: 0;
+	overflow: hidden auto;
+	font: var(--type-body);
+	color: var(--ink);
+	background: linear-gradient(135deg, var(--glass-sheen), transparent 45%), linear-gradient(var(--glass-fill-modal), var(--glass-fill-modal)), var(--ambient-base);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-modal);
+}
+
+.worker-more dl {
+	display: grid;
+	gap: var(--space-2);
+	margin: 0;
+	padding: var(--space-3) var(--space-4);
+}
+
+.worker-more dl > div {
+	display: grid;
+	grid-template-columns: 64px minmax(0, 1fr);
+	gap: var(--space-3);
+}
+
+.worker-more dt {
+	color: var(--ink-muted);
+}
+
+.worker-more dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.worker-more dl + .worker-acts {
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.worker-acts {
+	display: grid;
+	padding: var(--space-2);
+}
+
+.worker-act {
+	min-height: var(--size-button);
+	padding: var(--space-1) var(--space-2);
+	font: var(--type-body);
+	color: var(--ink);
+	text-align: left;
+	background: transparent;
+	border: 0;
+	border-radius: var(--radius-sm);
+}
+
+.worker-act:hover:not([aria-disabled="true"]) {
+	background: var(--float-hover);
+}
+
+.worker-act[aria-disabled="true"] {
+	color: var(--ink-muted);
+}
+
+.worker-act-danger,
+.worker-act-danger[aria-disabled="true"] {
+	color: var(--danger);
+}
+
+.worker-act:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
 }
 
 .worker-actions {
@@ -1789,19 +1903,20 @@ body {
 
 /* L32: a control scrolled to for its focus stops short of the edge, so its ring (2 px, offset 2 px) shows whole. A text
    field is scrolled to by its caret's line, so its padding counts too. */
-.worker-panel,
+.worker-scroll,
 .review-body {
 	scroll-padding: var(--space-4);
 	/* The note's second line, its padding and its ring sit below the caret's line. */
 	scroll-padding-bottom: calc(var(--space-8) + var(--space-1));
 }
 
+/* No longer the scroller: each tab's WorkerBody scrolls, and a split tab each pane by itself. */
 .worker-panel {
 	display: flex;
 	flex: 1;
 	flex-direction: column;
 	min-height: 0;
-	overflow-y: auto;
+	overflow: hidden;
 	overflow-wrap: anywhere;
 }
 
@@ -1824,8 +1939,36 @@ body {
 	border-bottom: 1px solid var(--glass-stroke);
 }
 
-/* The Plan and Notes tabs: the library's plan detail and notes, padded as the panel. */
+/* A tab's content (WorkerBody): its scrolling area, then the bar, which stays in view. The bar has no height cap and
+   no scroll of its own: a percentage cap would still apply (traps). */
 .worker-body {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+}
+
+.worker-scroll {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+	overflow-y: auto;
+}
+
+.worker-foot {
+	flex: none;
+	min-width: 0;
+	padding: var(--space-3) var(--space-6);
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.worker-foot > .worker-ended {
+	padding: 0;
+}
+
+/* The Plan and Notes tabs: the library's plan detail and notes, padded as the panel. */
+.worker-pad {
 	padding: var(--space-3) var(--space-6) var(--space-6);
 }
 
@@ -4448,6 +4591,7 @@ body {
 	.worker-bubble,
 	.mention-list,
 	.agent-pane,
+	.worker-more,
 	.pane[data-overlay] {
 		background: var(--surface-solid-raised);
 	}
