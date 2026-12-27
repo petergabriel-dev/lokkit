@@ -5,7 +5,7 @@
 //
 // <root>/<first 32 hex of sha256(project path)>/
 //   project.json   { version, path }
-//   state.json     { version, threads, plans, notes, builds, setupCommand?, mcpAllowlist?, defaults? }, replaced atomically
+//   state.json     { version, threads, plans, notes, builds, setupCommand?, mcpAllowlist?, defaults?, offers?, orders? }, replaced atomically
 //   plans/<id>.md  each plan body, written once and never changed (invariant 9)
 //   conversations/<thread>.jsonl   each conversation's log, one chat event per line, appended (M8b)
 // <root>/models.json   { version, claude?, codex? }: each agent's last reported model list (M8b)
@@ -16,16 +16,17 @@ import { basename, isAbsolute, join } from "node:path";
 import { applyEdits, carryOver, checkPlan, type PlanEdit, type PlanTask } from "./plans.ts";
 import type { NotifyKind } from "./notify.ts";
 import { AWAY_MINUTES, conversationName, isAwayMinutes } from "../renderer/labels.ts";
-import { chatEvent, EFFORT, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOWLIST, MODEL_ID, PART_LIMITS, type BuildView, type ChatEvent, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
+import { chatEvent, EFFORT, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOWLIST, MODEL_ID, ORDER_ID, PART_LIMITS, type BuildView, type ChatEvent, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
 
 /**
  * state.json's version. Version 1 (M3) had no Builds; version 2 had no Code threads and no
  * model choices; version 3 had no Home threads and no defaults (M9a). Each is read as version 4
  * and written back as 4. An app before M9a refuses version 4 whole, so it never drops what it can't read.
- * Version 5 (M10a) added a planner's conversation (startedBy). Version 6 (M10c) adds the commit offers;
- * an older file is read as 6 with none, and an app before M10c refuses version 6 whole.
+ * Version 5 (M10a) added a planner's conversation (startedBy). Version 6 (M10c) added the commit offers.
+ * Version 7 (Orders, ADR-0041) adds the orders; an older file is read as 7 with none, and an app before
+ * Orders refuses version 7 whole.
  */
-export const STATE_VERSION = 6;
+export const STATE_VERSION = 7;
 /** models.json's version. */
 const MODELS_VERSION = 1;
 /** last.json's version. */
@@ -59,6 +60,11 @@ export const MAX_OFFER_FILES = 100;
 export const MAX_OFFER_PATH_BYTES = 4096;
 export const MAX_OFFER_MESSAGE = 2000;
 export const MAX_OFFERS = 500;
+/** Orders (ADR-0041): open orders per project (D9), orders kept per project, and the characters of `said` and `reason`. */
+export const MAX_OPEN_ORDERS = 50;
+export const MAX_ORDERS = 500;
+export const MAX_ORDER_SAID = 200;
+export const MAX_ORDER_REASON = 200;
 
 export type PlanStatus = "draft" | "active" | "completed" | "cleared";
 export type BuildStatus = "active" | "merged" | "discarded";
@@ -131,10 +137,10 @@ export interface BuildRecord {
 	/** The worktree's git directory, recorded before any agent ran there. */
 	gitDir: string;
 	createdAt: string;
-	/** One per task Lokkit committed, in the tracker's order. */
-	ticks: { task: string; commit: string; at: string }[];
+	/** One per task Lokkit committed, in the tracker's order. `unverified`: its summary began "unverified:" (ADR-0041). */
+	ticks: { task: string; commit: string; at: string; unverified?: true }[];
 	/** Commits for changes the user asked for after every task was done. */
-	followUps: { commit: string; summary: string; at: string }[];
+	followUps: { commit: string; summary: string; at: string; unverified?: true }[];
 	/** Changes the user asked for at review, until the agent signals them done. */
 	pendingChange?: { note: string; at: string };
 	/** The agent stopped and is waiting for the user. */
@@ -171,7 +177,39 @@ export interface ProjectState {
 	defaults?: Defaults;
 	/** M10c (ADR-0032): conversations' commit offers, oldest first. Absent means none. */
 	offers?: OfferRecord[];
+	/** Orders (ADR-0041): what the user ordered a conversation to build or merge, oldest first. Absent means none. */
+	orders?: OrderRecord[];
 }
+
+export type OrderState = "open" | "done" | "stopped" | "canceled";
+
+/**
+ * Orders (ADR-0041): the user's own message telling a conversation to build a plan, merge its Build, or both.
+ * Bound to one user message (`said`), one plan and its Build. Given before the plan existed, it names the
+ * planner and follows that planner's current draft. `head`: the commit a Build that was finished when the
+ * order was given is merged at; absent for an order to merge given ahead.
+ */
+export interface OrderRecord {
+	/** `r-<12 hex>`. */
+	id: string;
+	/** The conversation (a home thread) it was given to. */
+	conversation: string;
+	build: boolean;
+	merge: boolean;
+	planner?: string;
+	plan?: string;
+	buildId?: string;
+	head?: string;
+	said: string;
+	state: OrderState;
+	at: string;
+	endedAt?: string;
+	/** One line, only for "stopped". */
+	reason?: string;
+}
+
+/** What takeOrder records: the order's target and its words; the id, state and time are the store's. */
+export type OrderInput = Pick<OrderRecord, "conversation" | "build" | "merge" | "planner" | "plan" | "buildId" | "head" | "said">;
 
 export type OfferState = "offered" | "declined" | "committed" | "empty";
 
@@ -316,6 +354,8 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const BUILD_ID = /^b-[0-9a-f]{12}$/;
 export const OFFER_ID = /^o-[0-9a-f]{12}$/;
 const OFFER_STATES: readonly string[] = ["offered", "declined", "committed", "empty"];
+const ORDER_STATES: readonly string[] = ["open", "done", "stopped", "canceled"];
+const ORDER_KEYS: readonly string[] = ["id", "conversation", "build", "merge", "planner", "plan", "buildId", "head", "said", "state", "at", "endedAt", "reason"];
 const TASK_ID = /^task-[0-9a-f]{16}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
 const BUILD_STATUSES: readonly string[] = ["active", "merged", "discarded"];
@@ -393,6 +433,7 @@ export class Store {
 			if (previous.thread !== thread || previous.status !== "draft") continue;
 			Object.assign(previous, { status: "cleared", replacedBy: id });
 			delete previous.buildRequest;
+			this.#endOrders(state, (o) => o.plan === previous.id && o.buildId === undefined, "stopped", "The plan was replaced");
 		}
 		state.plans.push(plan);
 		if (waiting?.planChange) waiting.planChange.revision = id;
@@ -445,6 +486,7 @@ export class Store {
 		if (plan.status !== "draft") throw new StoreError(`Plan ${plan.id} is ${plan.status}; only a draft can be cleared.`);
 		plan.status = "cleared";
 		delete plan.buildRequest;
+		this.#endOrders(state, (o) => o.plan === plan.id && o.buildId === undefined, "stopped", "The plan was cleared");
 		this.#write(project, state);
 		return plan;
 	}
@@ -460,6 +502,7 @@ export class Store {
 			if (other.thread !== plan.thread || other.status !== "draft") continue;
 			other.status = "cleared";
 			delete other.buildRequest;
+			this.#endOrders(state, (o) => o.plan === other.id && o.buildId === undefined, "stopped", "The plan was replaced");
 		}
 		plan.status = "draft";
 		delete plan.replacedBy;
@@ -516,6 +559,13 @@ export class Store {
 		delete plan.buildRequest;
 		state.builds.push(build);
 		state.threads.push(thread);
+		// An open order for this plan, or for the planner whose current draft it is, now names the Build; one to
+		// build only is done. The user's own Approve Build counts too (D5).
+		for (const order of state.orders ?? []) {
+			if (order.state !== "open" || order.buildId !== undefined || (order.plan !== plan.id && (order.plan !== undefined || order.planner !== plan.thread))) continue;
+			Object.assign(order, { plan: plan.id, buildId: build.id });
+			if (!order.merge) endOrder(order, "done", at);
+		}
 		this.#write(project, state);
 		return { build, thread };
 	}
@@ -529,7 +579,7 @@ export class Store {
 	 * Records the commit Lokkit made for the tracker's next task. Any other task is refused, naming
 	 * the current one. The same task with the same commit again changes nothing.
 	 */
-	tick(project: string, buildId: string, taskId: string, commit: string): BuildRecord {
+	tick(project: string, buildId: string, taskId: string, commit: string, unverified = false): BuildRecord {
 		const state = this.#read(project);
 		const { build, tasks, next } = this.#tracker(project, state, buildId);
 		const done = build.ticks.find((t) => t.task === taskId);
@@ -543,18 +593,20 @@ export class Store {
 			const known = tasks.some((t) => t.id === taskId) ? "isn't the next task" : "isn't a task in this plan";
 			throw new StoreError(`${JSON.stringify(taskId)} ${known}. The current task is ${next.id}: ${next.title}`);
 		}
-		build.ticks.push({ task: next.id, commit, at: this.#now() });
+		build.ticks.push({ task: next.id, commit, at: this.#now(), ...(unverified ? { unverified: true as const } : {}) });
+		this.#movedPastHead(state, build);
 		this.#write(project, state);
 		return build;
 	}
 
 	/** Records a commit Lokkit made for changes the user asked for. */
-	addFollowUp(project: string, buildId: string, commit: string, summary = ""): BuildRecord {
+	addFollowUp(project: string, buildId: string, commit: string, summary = "", unverified = false): BuildRecord {
 		if (!COMMIT.test(String(commit))) throw new StoreError("A follow-up needs its full commit id.");
 		const line = summary === "" ? "" : words(summary, MAX_SUMMARY, "A summary");
-		return this.#change(project, buildId, (build) => {
+		return this.#change(project, buildId, (build, state) => {
 			if (build.planChange) throw new StoreError(PLAN_CHANGE_WAITING);
-			build.followUps.push({ commit, summary: line, at: this.#now() });
+			build.followUps.push({ commit, summary: line, at: this.#now(), ...(unverified ? { unverified: true as const } : {}) });
+			this.#movedPastHead(state, build);
 		});
 	}
 
@@ -567,9 +619,10 @@ export class Store {
 		if (!body || body.length > MAX_PLAN_CHANGE_PROPOSAL || UNSAFE.test(body) || !body.isWellFormed()) {
 			throw new StoreError(`A proposal is 1 to ${MAX_PLAN_CHANGE_PROPOSAL} characters of text.`);
 		}
-		return this.#change(project, buildId, (build) => {
+		return this.#change(project, buildId, (build, state) => {
 			if (build.planChange) throw new StoreError(PLAN_CHANGE_WAITING);
 			build.planChange = { reason: line, proposal: body, at: this.#now() };
+			this.#endOrders(state, ofBuild(build), "stopped", "The Build proposes a plan change");
 		});
 	}
 
@@ -603,6 +656,7 @@ export class Store {
 			revision.status = "active";
 			delete revision.buildRequest;
 			build.plan = revision.id;
+			for (const order of state.orders ?? []) if (order.state === "open" && order.buildId === build.id) order.plan = revision.id;
 			delete build.planChange;
 			delete build.needsUser;
 		});
@@ -643,7 +697,10 @@ export class Store {
 		if (typeof note !== "string" || !note.trim() || note.trim().length > MAX_CHANGE_NOTE || UNSAFE.test(note) || !note.isWellFormed()) {
 			throw new StoreError(`A change request is 1 to ${MAX_CHANGE_NOTE} characters of text.`);
 		}
-		return this.#change(project, buildId, (build) => void (build.pendingChange = { note: note.trim(), at: this.#now() }));
+		return this.#change(project, buildId, (build, state) => {
+			build.pendingChange = { note: note.trim(), at: this.#now() };
+			this.#endOrders(state, ofBuild(build), "stopped", "You asked for changes");
+		});
 	}
 
 	clearPendingChange(project: string, buildId: string): BuildRecord {
@@ -653,7 +710,10 @@ export class Store {
 	/** The agent stopped and waits for the user, with its one-line reason. */
 	setNeedsUser(project: string, buildId: string, reason: string): BuildRecord {
 		const line = words(reason, MAX_NEEDS_USER, "A reason");
-		return this.#change(project, buildId, (build) => void (build.needsUser = { reason: line, at: this.#now() }));
+		return this.#change(project, buildId, (build, state) => {
+			build.needsUser = { reason: line, at: this.#now() };
+			this.#endOrders(state, ofBuild(build), "stopped", "The Build needs you");
+		});
 	}
 
 	clearNeedsUser(project: string, buildId: string): BuildRecord {
@@ -674,6 +734,7 @@ export class Store {
 			Object.assign(build, { status: "merged", mergedAt: this.#now(), mergeCommit });
 			const plan = state.plans.find((p) => p.id === build.plan);
 			if (plan) plan.status = "completed";
+			this.#endOrders(state, ofBuild(build), "done");
 		});
 	}
 
@@ -690,6 +751,7 @@ export class Store {
 			delete build.planChange;
 			const plan = state.plans.find((p) => p.id === build.plan);
 			if (plan) plan.status = state.plans.some((p) => p.thread === plan.thread && p.status === "draft") ? "cleared" : "draft";
+			this.#endOrders(state, ofBuild(build), "stopped", "You discarded the Build");
 		});
 	}
 
@@ -1034,8 +1096,9 @@ export class Store {
 			throw new StoreError(`Lokkit can't read that saved project (${code(error)}).`);
 		}
 		const state = this.#read(project);
-		if (state.plans.length + old.plans.length > MAX_PLANS || state.notes.length + old.notes.length > MAX_NOTES || state.builds.length + old.builds.length > MAX_BUILDS) {
-			throw new StoreError("Together the two projects would pass Lokkit's limits on plans, notes or Builds.");
+		if (state.plans.length + old.plans.length > MAX_PLANS || state.notes.length + old.notes.length > MAX_NOTES || state.builds.length + old.builds.length > MAX_BUILDS
+			|| (state.offers?.length ?? 0) + (old.offers?.length ?? 0) > MAX_OFFERS || (state.orders?.length ?? 0) + (old.orders?.length ?? 0) > MAX_ORDERS) {
+			throw new StoreError("Together the two projects would pass Lokkit's limits on plans, notes, Builds, commit offers or orders.");
 		}
 		const dir = this.#dir(project, true);
 		mkdirSync(join(dir, "plans"), { recursive: true, mode: 0o700 });
@@ -1075,6 +1138,10 @@ export class Store {
 		};
 		const offers = merge(state.offers ?? [], old.offers ?? []);
 		if (offers.length) merged.offers = offers;
+		// A Build doesn't survive a move, so no order from the old folder goes on.
+		this.#endOrders(old, () => true, "stopped", "The project moved, so its Builds can't go on");
+		const orders = merge(state.orders ?? [], old.orders ?? []);
+		if (orders.length) merged.orders = orders;
 		this.#write(project, merged);
 		rmSync(from, { recursive: true, force: true });
 		return merged;
@@ -1218,6 +1285,86 @@ export class Store {
 		if (offer.state !== "offered" && offer.state !== "declined") throw new StoreError(offer.state === "committed" ? "That offer is already committed." : "That offer has nothing left to commit.");
 		if (change(offer, state) !== false) this.#write(project, state);
 		return offer;
+	}
+
+	// ── Orders (ADR-0041) ──
+
+	/**
+	 * Records an order. Its target must be in this project: a planner, a plan, or a plan's Build. An older open
+	 * order for the same planner, plan or Build stops, "Replaced by a newer order", in the same write. At most
+	 * MAX_OPEN_ORDERS stay open (D9); at MAX_ORDERS the oldest ended order goes. A refusal writes nothing.
+	 */
+	takeOrder(project: string, input: OrderInput): OrderRecord {
+		const state = this.#read(project);
+		const at = this.#now();
+		let id: string;
+		do id = `r-${randomBytes(6).toString("hex")}`; while (state.orders?.some((o) => o.id === id));
+		const order: OrderRecord = {
+			id, conversation: input.conversation, build: input.build, merge: input.merge,
+			...(input.planner !== undefined ? { planner: input.planner } : {}), ...(input.plan !== undefined ? { plan: input.plan } : {}),
+			...(input.buildId !== undefined ? { buildId: input.buildId } : {}), ...(input.head !== undefined ? { head: input.head } : {}),
+			said: input.said, state: "open", at,
+		};
+		if (!isOrder(order) || !state.threads.some((t) => t.id === order.conversation && t.mode === "home")) throw new StoreError("Lokkit can't record this order: its details aren't in the form Lokkit expects.");
+		if (order.planner !== undefined && !state.threads.some((t) => t.id === order.planner && t.mode === "plan")) throw new StoreError("There's no such planner in this project.");
+		if (order.plan !== undefined && !state.plans.some((p) => p.id === order.plan)) throw new StoreError(`There's no plan ${JSON.stringify(order.plan)} in this project.`);
+		if (order.buildId !== undefined && !state.builds.some((b) => b.id === order.buildId && b.plan === order.plan)) throw new StoreError(`There's no Build ${JSON.stringify(order.buildId)} of that plan in this project.`);
+		const orders = [...(state.orders ?? [])];
+		const replaced = orders.filter((o) => o.state === "open" && sameWork(state, o, order));
+		if (orders.filter((o) => o.state === "open").length - replaced.length >= MAX_OPEN_ORDERS) {
+			throw new StoreError(`This project already has ${MAX_OPEN_ORDERS} open orders. Cancel or finish some first.`);
+		}
+		if (orders.length >= MAX_ORDERS) {
+			const ended = orders.findIndex((o) => o.state !== "open");
+			if (ended < 0) throw new StoreError(`This project already keeps ${MAX_ORDERS} orders. Cancel or finish some first.`);
+			orders.splice(ended, 1);
+		}
+		for (const old of replaced) endOrder(old, "stopped", at, "Replaced by a newer order");
+		orders.push(order);
+		state.orders = orders;
+		this.#write(project, state);
+		return order;
+	}
+
+	/**
+	 * An open order's Build was started: it now names the plan and the Build, and an order to build only is done.
+	 * createBuild already does this in its own write; an order that already names this Build writes nothing.
+	 */
+	orderBuilt(project: string, id: string, plan: string, buildId: string): OrderRecord {
+		const state = this.#read(project);
+		const order = findOrder(state, id);
+		if (order.plan === plan && order.buildId === buildId) return order;
+		if (order.state !== "open") throw new StoreError("That order has already ended.");
+		if (order.buildId !== undefined || !state.builds.some((b) => b.id === buildId && b.plan === plan)) throw new StoreError("That Build isn't the one this order is for.");
+		Object.assign(order, { plan, buildId });
+		if (!order.merge) endOrder(order, "done", this.#now());
+		this.#write(project, state);
+		return order;
+	}
+
+	/** Ends an open order: done, canceled, or stopped with a one-line reason. An order that already ended is refused. */
+	endOrder(project: string, id: string, to: Exclude<OrderState, "open">, reason?: string): OrderRecord {
+		if (to !== "done" && to !== "stopped" && to !== "canceled") throw new StoreError("An order ends as done, stopped or canceled.");
+		if ((to === "stopped") !== (reason !== undefined)) throw new StoreError("A stopped order needs its reason, and only a stopped one has one.");
+		const line = reason === undefined ? undefined : words(reason, MAX_ORDER_REASON, "A reason");
+		const state = this.#read(project);
+		const order = findOrder(state, id);
+		if (order.state !== "open") throw new StoreError("That order has already ended.");
+		endOrder(order, to, this.#now(), line);
+		this.#write(project, state);
+		return order;
+	}
+
+	// Ends every open order `match` picks, in the caller's write.
+	#endOrders(state: ProjectState, match: (order: OrderRecord) => boolean, to: "done" | "stopped", reason?: string): void {
+		const at = this.#now();
+		for (const order of state.orders ?? []) if (order.state === "open" && match(order)) endOrder(order, to, at, reason);
+	}
+
+	// A commit recorded past an order's head: that order covered older code.
+	#movedPastHead(state: ProjectState, build: BuildRecord): void {
+		const head = lastRecorded(build);
+		this.#endOrders(state, (o) => ofBuild(build)(o) && o.head !== undefined && o.head !== head, "stopped", "The Build changed after your order");
 	}
 
 	// The path in last.json, or undefined for a file that's missing, damaged or of another version.
@@ -1370,19 +1517,25 @@ function parseState(text: string): ProjectState {
 	const data = JSON.parse(text) as (Omit<Partial<ProjectState>, "version"> & { version?: unknown }) | null;
 	// Version 1 (M3) had no Builds and no setup command, and carries neither.
 	const old = data?.version === 1 && data.builds === undefined && data.setupCommand === undefined && data.mcpAllowlist === undefined;
-	if (!data || !(old || data.version === 2 || data.version === 3 || data.version === 4 || data.version === 5 || data.version === STATE_VERSION) || !Array.isArray(data.threads) || !Array.isArray(data.plans) || !Array.isArray(data.notes)) {
+	if (!data || !(old || data.version === 2 || data.version === 3 || data.version === 4 || data.version === 5 || data.version === 6 || data.version === STATE_VERSION) || !Array.isArray(data.threads) || !Array.isArray(data.plans) || !Array.isArray(data.notes)) {
 		throw new Error("unknown state.json");
 	}
 	// Home threads and defaults came with version 4 (M9a): an older file holding them isn't one Lokkit wrote.
-	if (data.version !== 4 && data.version !== 5 && data.version !== STATE_VERSION && (data.defaults !== undefined || data.threads.some((t) => isObject(t) && t.mode === "home"))) throw new Error("unknown state.json");
+	if (data.version !== 4 && data.version !== 5 && data.version !== 6 && data.version !== STATE_VERSION && (data.defaults !== undefined || data.threads.some((t) => isObject(t) && t.mode === "home"))) throw new Error("unknown state.json");
 	const builds = old ? [] : data.builds;
 	if (!Array.isArray(builds) || !data.threads.every(isThread) || !data.plans.every(isPlan) || !data.notes.every(isNote) || !builds.every(isBuild)
 		|| !optional(data.setupCommand, isSetupCommand) || !optional(data.mcpAllowlist, isMcpAllowlist) || !optional(data.defaults, isDefaults)) throw new Error("bad record in state.json");
 	// Offers came with version 6 (M10c): each names a conversation of this file, and ids are unique.
 	if (data.offers !== undefined) {
 		const homes = new Set(data.threads.filter((t) => isObject(t) && t.mode === "home").map((t) => t.id));
-		if (data.version !== STATE_VERSION || !Array.isArray(data.offers) || data.offers.length > MAX_OFFERS || !data.offers.every((o) => isOffer(o) && homes.has(o.conversation))
+		if ((data.version !== 6 && data.version !== STATE_VERSION) || !Array.isArray(data.offers) || data.offers.length > MAX_OFFERS || !data.offers.every((o) => isOffer(o) && homes.has(o.conversation))
 			|| new Set(data.offers.map((o) => o.id)).size !== data.offers.length) throw new Error("bad offer in state.json");
+	}
+	// Orders came with version 7 (ADR-0041): each whole, naming a conversation of this file, and ids are unique.
+	if (data.orders !== undefined) {
+		const homes = new Set(data.threads.filter((t) => isObject(t) && t.mode === "home").map((t) => t.id));
+		if (data.version !== STATE_VERSION || !Array.isArray(data.orders) || data.orders.length > MAX_ORDERS || !data.orders.every((o) => isOrder(o) && homes.has(o.conversation))
+			|| new Set(data.orders.map((o) => o.id)).size !== data.orders.length) throw new Error("bad order in state.json");
 	}
 	// A Build thread names a Build that names it back, and no two Builds share an id.
 	const ids = new Set(builds.map((b) => b.id));
@@ -1393,10 +1546,10 @@ function parseState(text: string): ProjectState {
 	const homes = state.threads.filter(t => t.mode === "home");
 	const owners = new Set(homes.map(t => t.id));
 	for (const t of state.threads) {
-		if (t.startedBy !== undefined && ((data.version !== 5 && data.version !== STATE_VERSION) || t.mode !== "plan" || !owners.has(t.startedBy))) throw new Error("bad planner owner in state.json");
+		if (t.startedBy !== undefined && ((data.version !== 5 && data.version !== 6 && data.version !== STATE_VERSION) || t.mode !== "plan" || !owners.has(t.startedBy))) throw new Error("bad planner owner in state.json");
 	}
 	// Version 5 (M10a) adopted the open work; a version 5 file already did.
-	if (data.version !== 5 && data.version !== STATE_VERSION && homes.length) {
+	if (data.version !== 5 && data.version !== 6 && data.version !== STATE_VERSION && homes.length) {
 		adoptOpenWork(state, homes.reduce((a, b) => a.lastActiveAt >= b.lastActiveAt ? a : b).id);
 	}
 	return state;
@@ -1413,6 +1566,34 @@ function adoptOpenWork(state: ProjectState, owner: string): void {
 export function conversationOf(state: ProjectState, planId: string): string | undefined {
 	const thread = state.plans.find(p => p.id === planId)?.thread;
 	return state.threads.find(t => t.id === thread)?.startedBy;
+}
+
+/** The commit Lokkit left the Build's branch at: its last follow-up, else its last task, else where it started. */
+export function lastRecorded(build: BuildRecord): string {
+	return build.followUps.at(-1)?.commit ?? build.ticks.at(-1)?.commit ?? build.baseSha;
+}
+
+/** An order is for this Build: it names it, or names its plan before the Build was recorded. */
+const ofBuild = (build: BuildRecord) => (order: OrderRecord) => order.buildId === build.id || (order.buildId === undefined && order.plan === build.plan);
+
+/** Two orders are for the same work: one planner, plan or Build, or a planner and a plan it saved. */
+function sameWork(state: ProjectState, a: OrderRecord, b: OrderRecord): boolean {
+	const savedBy = (planId: string | undefined) => state.plans.find((p) => p.id === planId)?.thread;
+	return (a.plan !== undefined && a.plan === b.plan) || (a.buildId !== undefined && a.buildId === b.buildId) || (a.planner !== undefined && a.planner === b.planner)
+		|| (a.planner !== undefined && a.planner === savedBy(b.plan)) || (b.planner !== undefined && b.planner === savedBy(a.plan));
+}
+
+function endOrder(order: OrderRecord, to: Exclude<OrderState, "open">, at: string, reason?: string): void {
+	order.state = to;
+	order.endedAt = at;
+	if (to === "stopped" && reason !== undefined) order.reason = reason;
+	else delete order.reason;
+}
+
+function findOrder(state: ProjectState, id: string): OrderRecord {
+	const order = typeof id === "string" && ORDER_ID.test(id) ? state.orders?.find((o) => o.id === id) : undefined;
+	if (!order) throw new StoreError("That order is no longer kept.");
+	return order;
 }
 
 type Fields = Record<string, unknown>;
@@ -1439,9 +1620,9 @@ function isPlan(p: unknown): boolean {
 function isBuild(b: unknown): boolean {
 	return isObject(b) && matches(BUILD_ID)(b.id) && matches(PLAN_ID)(b.plan) && matches(UUID)(b.thread) && isCli(b.cli) && BUILD_STATUSES.includes(b.status as string)
 		&& isLine(b.baseBranch, 255) && matches(COMMIT)(b.baseSha) && b.branch === `lokkit/${b.id}` && isPath(b.worktree) && isPath(b.gitDir) && isText(b.createdAt)
-		&& Array.isArray(b.ticks) && b.ticks.every((t) => isObject(t) && matches(TASK_ID)(t.task) && matches(COMMIT)(t.commit) && isText(t.at))
+		&& Array.isArray(b.ticks) && b.ticks.every((t) => isObject(t) && matches(TASK_ID)(t.task) && matches(COMMIT)(t.commit) && isText(t.at) && optional(t.unverified, (v) => v === true))
 		&& new Set(b.ticks.map((t: Fields) => t.task)).size === b.ticks.length
-		&& Array.isArray(b.followUps) && b.followUps.every((f) => isObject(f) && matches(COMMIT)(f.commit) && (f.summary === "" || isLine(f.summary, MAX_SUMMARY)) && isText(f.at))
+		&& Array.isArray(b.followUps) && b.followUps.every((f) => isObject(f) && matches(COMMIT)(f.commit) && (f.summary === "" || isLine(f.summary, MAX_SUMMARY)) && isText(f.at) && optional(f.unverified, (v) => v === true))
 		&& optional(b.pendingChange, (c) => isObject(c) && isText(c.note) && (c.note as string).length >= 1 && (c.note as string).length <= MAX_CHANGE_NOTE && !UNSAFE.test(c.note as string) && isText(c.at))
 		&& optional(b.needsUser, (n) => isObject(n) && isLine(n.reason, MAX_NEEDS_USER) && isText(n.at))
 		&& optional(b.planChange, isPlanChange)
@@ -1519,6 +1700,21 @@ function isOffer(o: unknown): o is OfferRecord {
 		&& Array.isArray(o.taken) && o.taken.every((t) => isObject(t) && (o.files as unknown[]).includes(t.path) && matches(OFFER_ID)(t.offer) && matches(COMMIT)(t.sha))
 		&& optional(o.changed, (c) => areOfferFiles(o.files as unknown[], c)) && optional(o.clean, (c) => areOfferFiles(o.files as unknown[], c))
 		&& optional(o.prints, (p) => Array.isArray(p) && p.every((x) => isObject(x) && optional(x.offered, isContent) && optional(x.checked, isContent)) && areOfferFiles(o.files as unknown[], p.map((x: Fields) => x.path)));
+}
+
+/**
+ * An order as saved: exactly its keys, each in its form; `build` or `merge`; a planner or a plan; a Build only with its
+ * plan; a head only to merge; `endedAt` exactly when it ended, and a reason only when it stopped.
+ */
+function isOrder(o: unknown): o is OrderRecord {
+	return isObject(o) && Object.keys(o).every((key) => ORDER_KEYS.includes(key) && o[key] !== undefined)
+		&& matches(ORDER_ID)(o.id) && matches(UUID)(o.conversation) && typeof o.build === "boolean" && typeof o.merge === "boolean" && (o.build || o.merge)
+		&& optional(o.planner, matches(UUID)) && optional(o.plan, matches(PLAN_ID)) && (o.planner !== undefined || o.plan !== undefined)
+		&& optional(o.buildId, matches(BUILD_ID)) && (o.buildId === undefined || o.plan !== undefined)
+		&& optional(o.head, matches(COMMIT)) && (o.head === undefined || o.merge === true)
+		&& isLine(o.said, MAX_ORDER_SAID) && (o.said as string).isWellFormed() && ORDER_STATES.includes(o.state as string) && isText(o.at)
+		&& (o.state === "open") === (o.endedAt === undefined) && optional(o.endedAt, isText)
+		&& (o.state === "stopped") === (o.reason !== undefined) && optional(o.reason, (r) => isLine(r, MAX_ORDER_REASON) && (r as string).isWellFormed());
 }
 
 /** An offer's files, checked: 1 to 100 distinct repository-relative paths, kept in the agent's order. */

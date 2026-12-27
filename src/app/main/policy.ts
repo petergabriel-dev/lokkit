@@ -667,6 +667,9 @@ export type OfferResult = { ok: true } | { ok: false; error: string; canceled?: 
 /** M10c: a commit offer's id, as store.ts makes it. */
 export const OFFER_ID = /^o-[0-9a-f]{12}$/;
 
+/** Orders (ADR-0041): an order's id, as store.ts makes it (o- is taken by commit offers). */
+export const ORDER_ID = /^r-[0-9a-f]{12}$/;
+
 /** At most this many open (active) Builds per project, so at most this many Build sessions. No queue (M6). */
 export const MAX_OPEN_BUILDS = 3;
 export const BUILD_CAP_REASON = `${MAX_OPEN_BUILDS} Builds of this project are open. Merge or discard one, then start this Build.`;

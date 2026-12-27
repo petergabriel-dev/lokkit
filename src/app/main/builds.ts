@@ -28,7 +28,7 @@ import { GitError, type BuildTree, type Git } from "./git.ts";
 import { BUILD_ID, buildCap, checkWorktree, childEnv, pickBin, type Cli, type ModelOption, type StoreResult } from "./policy.ts";
 import type { NotifyKind } from "./notify.ts";
 import type { PlanTask } from "./plans.ts";
-import { MAX_SUMMARY, PLAN_CHANGE_WAITING, projectKey, type BuildRecord, type Store, type ThreadRecord, type Tracker } from "./store.ts";
+import { lastRecorded, MAX_SUMMARY, PLAN_CHANGE_WAITING, projectKey, type BuildRecord, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
 export const SETUP_TIMEOUT_MS = 10 * 60_000;
 /** How much of the setup command's output is kept: its last 4 KiB. */
@@ -791,11 +791,6 @@ export function runSetup(command: string, project: string, worktree: string, env
 		});
 		child.on("close", () => finish(false));
 	});
-}
-
-/** The commit Lokkit left the Build's branch at: its last follow-up, else its last task, else where it started. */
-function lastRecorded(build: BuildRecord): string {
-	return build.followUps.at(-1)?.commit ?? build.ticks.at(-1)?.commit ?? build.baseSha;
 }
 
 function notReady(tracker: Tracker): string {
