@@ -253,13 +253,16 @@ test("worker window: the Plan pane shows the saved text whole, Section 4 with it
 	assert.match(rule(".worker-doc-in"), /max-width: var\(--size-reading\);[\s\S]*margin-inline: auto;/);
 });
 
-test("M10b T10: Review in the modal: a section with the intro line, Merge only when the review allows it, no Back to conversation; merged and discarded read-only", async () => {
+test("M10b T10: Review in the modal: two panes in WorkerBody, no intro or summary line, Merge only when the review allows it, no Back to conversation; merged and discarded read-only", async () => {
 	const { BuildReview } = await import("./BuildReview.tsx");
 	const view = { id: "b1", status: "active" as const, baseBranch: "main", branch: "lokkit/b1", ready: true };
 	const review = { head: "a".repeat(40), title: "Plan", baseBranch: "main", branch: "lokkit/b1", baseMoved: false, commits: [], uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] }, merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } } as never;
 	const props = { build: view, title: "Plan", review, loading: false, onRefresh: noop, onMerge: noop, onRequestChanges: noop };
 	const html = render(BuildReview, props);
-	assert.match(html, /^<section class="review review-modal" data-mode="build" aria-label="Review: Plan"><p class="review-intro">Task by task, oldest first\. Merging takes the reviewed commits into main\.<\/p>/);
+	assert.match(html, /^<div class="worker-body"><div class="worker-scroll"><div class="worker-split worker-split-review review" data-mode="build" role="group" aria-label="Review: Plan"><section class="review-list" tabindex="0" aria-label="Finished tasks">/);
+	assert.match(html, /<section class="review-changes" tabindex="0" aria-label="Changes">/);
+	assert.match(html, /<\/div><\/div><div class="worker-foot"><div class="review-actions">/, "the actions in the bar");
+	assert.doesNotMatch(html, /review-intro|review-summary|lokkit\/b1/, "the branch is in \"…\"");
 	assert.deepEqual(buttons(html), ["Request changes", "Merge", "Refresh"]);
 	assert.doesNotMatch(html, /Back to conversation|panel-header/);
 	assert.match(html, /<button type="button" class="button button-small button-primary" aria-busy="false">Merge<\/button>/, "Merge enabled once the review allows it");

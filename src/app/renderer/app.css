@@ -3369,6 +3369,146 @@ body {
 
 /* --- BuildReview --- */
 
+/* The split Review: the finished tasks on the left, a hairline, the picked task's changes on the right; each pane
+   scrolls by itself and nothing sideways. The side is --size-review-side-narrow in a content box of 900 px or less,
+   else --size-review-side, and the changes' sides go from --space-4 to --space-6 (literal widths: container queries
+   can't read custom properties). */
+.worker-split-review {
+	grid-template-columns: var(--size-review-side-narrow) minmax(0, 1fr);
+}
+
+@container worker (width > 900px) {
+	.worker-split-review {
+		grid-template-columns: var(--size-review-side) minmax(0, 1fr);
+	}
+
+	.review-changes {
+		padding-inline: var(--space-6);
+	}
+}
+
+.review-list,
+.review-changes {
+	box-sizing: border-box;
+	min-width: 0;
+	overflow-x: hidden;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+	/* L32: room for a focused control's ring. */
+	scroll-padding: var(--space-4);
+}
+
+.review-list:focus-visible,
+.review-changes:focus-visible,
+.review-pick:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+}
+
+.review-list {
+	padding: var(--space-4) var(--space-3);
+	border-right: 1px solid var(--glass-stroke);
+}
+
+.review-list-head,
+.review-list-note,
+.review-togo {
+	margin: 0;
+	padding: 0 var(--space-3);
+	font: var(--type-caption);
+}
+
+.review-list-head {
+	margin-bottom: var(--space-2);
+}
+
+.review-list-note,
+.review-togo {
+	font-weight: 400;
+}
+
+.review-togo {
+	margin-top: var(--space-2);
+}
+
+.review-picks {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+/* A task: its title, then "2 files +7 −1"; the picked one on --float-selected with its title semibold. */
+.review-pick {
+	display: grid;
+	gap: calc(var(--space-1) / 2);
+	box-sizing: border-box;
+	width: 100%;
+	padding: var(--space-2) var(--space-3);
+	font: var(--type-body);
+	color: var(--ink);
+	text-align: left;
+	background: none;
+	border: 0;
+	border-radius: var(--radius-md);
+}
+
+.review-pick:hover {
+	background: var(--float-hover);
+}
+
+.review-pick[aria-current="true"] {
+	background: var(--float-selected);
+}
+
+.review-pick[aria-current="true"] > .review-pick-title {
+	font-weight: 600;
+}
+
+.review-pick-stats {
+	font: var(--type-caption);
+	font-weight: 400;
+	font-variant-numeric: tabular-nums;
+	color: var(--ink-muted);
+}
+
+.review-changes {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+	padding: var(--space-4) var(--space-4) var(--space-6);
+}
+
+.review-changes > p {
+	margin: 0;
+}
+
+/* The task's title and short commit on one line, --space-3 above its files. */
+.review-task {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--space-3);
+	margin-bottom: calc(var(--space-3) - var(--space-4));
+}
+
+.review-task-title {
+	margin: 0;
+	font: var(--type-title);
+}
+
+.review-empty {
+	margin: auto;
+	text-align: center;
+}
+
+.review-empty p {
+	margin: 0;
+}
+
+.review-empty-title {
+	font: var(--type-title);
+}
+
 .review-body {
 	display: flex;
 	flex: 1;

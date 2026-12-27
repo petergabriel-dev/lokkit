@@ -28,7 +28,7 @@ import {
 	isAnswered as isAnsweredIn, type Answered, type WorkerTab, type WorkItem, type WorkPlacement,
 } from "./work.ts";
 import { WorkRow, workStateWords } from "./Work.tsx";
-import { BuildActions, buildEndedLine, BuildResume, BuildTasksTab, PlannerActions, PlannerEnded, PlannerNotes, PlannerPlan, SavedLog, shownPlan, WorkerBody, WorkerModal, workerTab, type WaitingItem, type WorkerDetails } from "./WorkerModal.tsx";
+import { BuildActions, buildEndedLine, BuildResume, BuildTasksTab, PlannerActions, PlannerEnded, PlannerNotes, PlannerPlan, SavedLog, shownPlan, WorkerModal, workerTab, type WaitingItem, type WorkerDetails } from "./WorkerModal.tsx";
 import { isResumable, threadRows } from "./rows.ts";
 
 /** A Build's review in this window, for its WorkerModal's Review tab: what was last loaded. */
@@ -1600,9 +1600,9 @@ export function App() {
 				onApproveRevision={(_id, planId) => void working(build.id, "approve", () => approveRevision(build, planId))}
 				onDismiss={() => void refusable(build.id, "dismiss", () => dismissPlanChange(build))} />
 		) : tab === "review" ? (
-			<WorkerBody><BuildReview key={build.id} build={build} title={title} review={r?.review} loading={r?.loading ?? true} error={r?.error} notice={r?.notice} busy={r?.busy}
+			<BuildReview key={build.id} build={build} title={title} review={r?.review} loading={r?.loading ?? true} error={r?.error} notice={r?.notice} busy={r?.busy}
 				onRefresh={() => void loadReview(build.id)} onMerge={(head) => void mergeBuild(build.id, head)} onRequestChanges={(note) => void requestChanges(build, note)}
-				waiting={checkoutWait(state.checkout, { build: build.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} offers={offerProps} /></WorkerBody>
+				waiting={checkoutWait(state.checkout, { build: build.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} offers={offerProps} />
 		) : running ? panelFor(session, true, true) : <SavedLog events={logs[build.thread]} ended={buildEndedLine(build.status)} thumbs={window.lokkit.thumb} />;
 		const resumingNowBusy = resuming[build.thread]?.busy === true;
 		const refused = resuming[build.thread]?.error;

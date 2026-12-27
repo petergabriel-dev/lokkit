@@ -1488,10 +1488,10 @@ test("M10c T8: a merge refused for uncommitted changes lists the open offers wit
 	assert.equal(label({ state: "committed", commit: { sha: "3".repeat(40), branch: "main", files: ["a.ts"] } }), "One: 1 file. Committed 3333333 on main.");
 	assert.equal(label({ clean: ["a.ts", "b.ts"] }), "One: 1 file. Nothing left to commit.");
 
-	// Any other refusal shows as today.
+	// Any other refusal: at the top of the changes too, its title able to take focus.
 	const other = render(BuildReview, { ...props, review: review({ refused: "The project is on elsewhere, not main. Check out main, then merge.", files: [] }) });
-	assert.match(other, /<div class="muted review-reason">The project is on elsewhere/);
-	assert.doesNotMatch(other, /review-refused/);
+	assert.match(other, /<section class="review-changes"[^>]*><div class="review-refused" role="alert"><p class="review-refused-title" tabindex="-1">The project is on elsewhere/);
+	assert.doesNotMatch(other, /review-reason|offer-row/);
 	// One handler for the card and the row; an uncommitted refusal isn't said twice.
 	assert.ok(app.includes("onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} offers={offerProps} />"));
 	assert.ok(app.includes("void loadReview(buildId, result.uncommitted ? undefined : [result.error, ...(result.files ?? [])].join(\"\\n\"));"));
@@ -1500,21 +1500,68 @@ test("M10c T8: a merge refused for uncommitted changes lists the open offers wit
 
 // ── M11a T7: the Composer's attachments ──
 
-test("review commits fold: the first is open, or none when the merge is refused; each title is its button", async () => {
-	const { BuildReview } = await import("./BuildReview.tsx");
+test("review split: the first task is picked, also when refused; only the picked commit's diff is drawn, read once per sha; the pick is kept on reload; \"changes\" commits are listed; a merged Build gets the empty state", async () => {
+	const { BuildReview, pickCommit, readReview } = await import("./BuildReview.tsx");
 	const { render } = await import("./render.ts");
 	const noop = () => {};
-	const commit = (sha: string, title: string) => ({ sha, title, kind: "task" as const, files: [{ status: "M", path: `${title}.ts` }], diff: "+a", truncated: false });
-	const open = (refused: string | undefined) => render(BuildReview, {
-		build: { id: "b1", status: "active", ready: true, base: "main" } as never, title: "Plan", loading: false,
-		review: { commits: [commit("aaaaaaa1", "One"), commit("bbbbbbb1", "Two")], base: "main", merge: refused ? { refused } : { kind: "ff", regenerate: false, duplicateAdrs: [] }, uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] } } as never,
+	const diff = (path: string, lines: string[]) => [`diff --git a/${path} b/${path}`, "index 1111111..2222222 100644", `--- a/${path}`, `+++ b/${path}`, `@@ -1,${lines.filter((l) => !l.startsWith("+")).length} +1,${lines.filter((l) => !l.startsWith("-")).length} @@`, ...lines, ""].join("\n");
+	const commit = (sha: string, title: string, kind: "task" | "changes" = "task", extra: object = {}) => ({ sha: sha.padEnd(40, "0"), title, kind, files: [{ status: "M", path: `${title}.ts` }], diff: diff(`${title}.ts`, [" keep", "-old <b>", "+new <b>", "+more"]), truncated: false, ...extra });
+	const commits = [commit("aaaaaaa", "One"), commit("bbbbbbb", "Two"), commit("ccccccc", "Fix it", "changes", { truncated: true })];
+	const build = { id: "b1", status: "active" as const, baseBranch: "main", branch: "lokkit/b1", ready: false, done: 2, total: 5 };
+	const props = (merge: object, over: object = {}) => ({
+		build, title: "Plan", loading: false,
+		review: { head: "a".repeat(40), commits, merge, uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] } } as never,
 		offers: { offers: [], busy: {}, errors: {}, onCommit: noop, onDecline: noop, onCancelWait: noop },
-		onRefresh: noop, onMerge: noop, onRequestChanges: noop, onCancelMerge: noop,
-	} as never);
-	assert.deepEqual([...open(undefined).matchAll(/review-commit-toggle" aria-expanded="(true|false)"/g)].map((m) => m[1]), ["true", "false"]);
-	assert.match(open(undefined), /aria-label="Diff of One"/);
-	assert.doesNotMatch(open(undefined), /aria-label="Diff of Two"/);
-	assert.deepEqual([...open("The checkout has changes.").matchAll(/review-commit-toggle" aria-expanded="(true|false)"/g)].map((m) => m[1]), ["false", "false"]);
+		onRefresh: noop, onMerge: noop, onRequestChanges: noop, onCancelMerge: noop, ...over,
+	});
+	const ready = { kind: "ff", regenerate: false, duplicateAdrs: [] };
+	for (const merge of [ready, { refused: "The checkout has changes." }]) {
+		const html = render(BuildReview, props(merge));
+		assert.deepEqual([...html.matchAll(/<button type="button" class="review-pick"( aria-current="true")?>/g)].map((m) => m[1] !== undefined), [true, false, false], JSON.stringify(merge));
+		assert.match(html, /<section class="review-changes" tabindex="0" aria-label="Changes: One">/);
+		assert.match(html, /<div class="review-task"><h3 class="review-task-title">One<\/h3><span class="review-sha">aaaaaaa<\/span><\/div><section class="diff-file"/);
+		assert.equal(html.match(/class="diff-file"/g)?.length, 1, "only the picked commit is drawn");
+		assert.doesNotMatch(html, /Two\.ts|Fix it\.ts/);
+		assert.match(html, /<code data-in="0"><mark>old<\/mark> &lt;b&gt;<\/code>/, "the diff stays text");
+		assert.doesNotMatch(html, /<b>/);
+	}
+	const html = render(BuildReview, props(ready));
+	// The list: "N finished tasks" (tasks only), each "<n> files +a −d"; a changes commit says so; a cut diff has no counts.
+	assert.match(html, /<h3 class="review-list-head">2 finished tasks<\/h3>/);
+	assert.match(html, /<span class="review-pick-title">One<\/span><span class="review-pick-stats">1 file <span class="diff-plus">\+2<\/span> <span class="diff-minus">−1<\/span><\/span>/);
+	assert.match(html, /<span class="review-pick-title">Fix it<\/span><span class="review-pick-stats">changes · 1 file<\/span>/);
+	assert.match(html, /<p class="muted review-togo">3 more tasks to go<\/p>/);
+	assert.doesNotMatch(render(BuildReview, props(ready, { build: { ...build, ready: true } })), /to go/);
+	// The pick stays over a reload while its sha is there, else the first.
+	const two = commits[1]!.sha;
+	assert.equal(pickCommit(commits, two)?.title, "Two");
+	assert.equal(pickCommit(commits.filter((c) => c.sha !== two), two)?.title, "One");
+	assert.equal(pickCommit([], two), undefined);
+	// Read once per sha; only the review on screen is kept.
+	const first = readReview(commits);
+	const again = readReview(commits).get(commits[0]!.sha);
+	assert.equal(again, first.get(commits[0]!.sha), "the same read, not a new parse");
+	assert.deepEqual([...readReview(commits.slice(0, 1)).keys()], [commits[0]!.sha]);
+	// Nothing yet: the empty state. A merged or discarded Build: the server's words in its place, not an alert.
+	const empty = render(BuildReview, props(ready, { review: { head: "a".repeat(40), commits: [], merge: ready, uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] } } }));
+	assert.match(empty, /<div class="review-empty"><p class="review-empty-title">Nothing to review yet<\/p><p class="muted">Each finished task shows up here with its changes\.<\/p><\/div>/);
+	const merged = render(BuildReview, { ...props(ready, { build: { ...build, status: "merged" as const }, error: "Build b1 is merged, so there's nothing to review." }), review: undefined });
+	assert.match(merged, /<div class="review-empty"><p class="muted">Build b1 is merged, so there&#x27;s nothing to review\.<\/p><\/div>/);
+	assert.doesNotMatch(merged, /role="alert"/);
+	// Loading; and a diff that can't be read into files shows whole.
+	assert.match(render(BuildReview, { ...props(ready), review: undefined, loading: true }), /Loading review…/);
+	const odd = render(BuildReview, props(ready, { review: { head: "a".repeat(40), commits: [{ ...commits[0], diff: "not a diff at all" }], merge: ready, uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] } } }));
+	assert.match(odd, /<pre class="diff-raw">not a diff at all<\/pre>/);
+	// The panes: the side 240 px in a content box of 900 px or less, else 300; nothing scrolls sideways.
+	assert.match(rule(".worker-split-review"), /grid-template-columns: var\(--size-review-side-narrow\) minmax\(0, 1fr\);/);
+	assert.match(read("./app.css"), /@container worker \(width > 900px\) \{\s*\.worker-split-review \{\s*grid-template-columns: var\(--size-review-side\) minmax\(0, 1fr\);/);
+	assert.match(rule(".review-list,\n.review-changes"), /overflow-x: hidden;\s*overflow-y: auto;/);
+	assert.match(rule('.review-pick[aria-current="true"]'), /background: var\(--float-selected\);/);
+	assert.match(rule(".review-pick:hover"), /background: var\(--float-hover\);/);
+	// Picking scrolls the changes to their top at once; so does a refusal.
+	const source = read("./BuildReview.tsx");
+	assert.ok(source.includes("setPicked(commit.sha);\n\t\t\t\t\t\t\t\t\t\t\tif (changes.current) changes.current.scrollTop = 0;"));
+	assert.ok(source.includes("if (refusal && changes.current) changes.current.scrollTop = 0;"));
 });
 
 test("M11a T7: the bare composer's pills go with its draft: a refused start keeps them, success and the sign-in resend carry them", () => {
