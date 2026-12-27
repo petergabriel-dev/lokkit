@@ -10,7 +10,7 @@ import {
 	checkProject, childEnv, NO_TELEMETRY, withoutTelemetry, CLIS, CODEX_DISABLED_FEATURES,
 	CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, START_MODES, parseCodexServers,
 	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, searchPath, parseAuthStatus, MAX_THREAD_TITLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
-	tomlKey, viewOptions, windowOptions, parseTabId, parseTabReport, MAX_TAB_COUNT, STRIP_HEIGHT, type Form, type Mode,
+	tomlKey, viewOptions, windowOptions, parseNoteAction, parseTabId, parseTabReport, MAX_TAB_COUNT, STRIP_HEIGHT, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, relinkConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
@@ -865,7 +865,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.ok(main.includes("return !!shown && event.sender === shown.webContents && !!frame && frame === event.sender.mainFrame && isAllowedNavigation(frame.url, STRIP_URL);"));
 	assert.ok(main.includes("const stripOnly = (channel: string, handle: (payload: unknown) => void) => ipcMain.on(channel, (event, payload: unknown) => {\n\t\tif (!fromStrip(event)) return;"));
 	const tabChannels = [...main.matchAll(/"(tabs:[a-z-]+)"/g)].map((m) => m[1]!);
-	assert.deepEqual([...new Set(tabChannels)].sort(), ["tabs:add", "tabs:close", "tabs:menu", "tabs:select", "tabs:stop", "tabs:view"]);
+	assert.deepEqual([...new Set(tabChannels)].sort(), ["tabs:add", "tabs:close", "tabs:list", "tabs:menu", "tabs:select", "tabs:stop", "tabs:view"]);
 	for (const channel of tabChannels.filter((c) => c !== "tabs:view")) {
 		assert.equal(main.split(`"${channel}"`).length, 2, `${channel} is handled once`);
 		assert.ok(main.includes(`stripOnly("${channel}", `), `${channel} is the strip's only`);
@@ -883,7 +883,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		"\t\tconst report = parseTabReport(payload);",
 		"\t\tif (!tab || !report) {",
 	].join("\n")));
-	assert.ok(main.includes("\t\tsendStrip(tabs.apply(tab.id, report, Date.now()));"));
+	assert.ok(main.includes("\t\tconst announce = tabs.apply(tab.id, report, Date.now());"));
 	assert.equal(main.split('"tab:state"').length, 2);
 	assert.doesNotMatch(stripPreload, /"tab:state"/);
 	// Each page may load only its own URL.
@@ -2061,4 +2061,38 @@ test("project tabs: the File menu ends with Close Tab ⇧⌘W, Stop Agents and C
 	assert.ok(main.includes("tabs.setShown(true);") && main.includes("tabs.setShown(false);"));
 	// A hidden project's native confirm: its tab is selected and the window shown first.
 	assert.ok(main.includes("\tselectTab(tab);\n\tif (!shown.isVisible()) shown.show();\n\tconst { response } = await dialog.showMessageBox(shown, confirmOptions(confirmation));"));
+});
+
+test("invariant 10: the overlay's requests come only from the overlay's own page; project:recent is unchanged for project pages", () => {
+	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
+	assert.ok(main.includes("return !!overlay && event.sender === overlay.view.webContents && !!frame && frame === event.sender.mainFrame && isAllowedNavigation(frame.url, STRIP_URL);"));
+	assert.ok(main.includes("const overlayOnly = (channel: string, handle: (payload: unknown) => void) => ipcMain.on(channel, (event, payload: unknown) => {\n\t\tif (!fromOverlay(event)) return;"));
+	const channels = [...new Set([...main.matchAll(/"(overlay:[a-z-]+)"/g)].map((m) => m[1]!))].sort();
+	assert.deepEqual(channels, ["overlay:dismiss", "overlay:note", "overlay:open-another", "overlay:open-recent", "overlay:select", "overlay:stop"]);
+	for (const channel of channels) {
+		assert.equal(main.split(`"${channel}"`).length, 2, `${channel} is handled once`);
+		assert.ok(main.includes(`overlayOnly("${channel}", `), `${channel} is the overlay's only`);
+		assert.ok(!(WINDOW_METHODS as readonly string[]).includes(channel), channel);
+	}
+	// Each preload channel the overlay sends is one main handles that way; the project's preload has none.
+	const stripPreload = readFileSync(join(REPO, "src/app/preload/strip.ts"), "utf8");
+	assert.deepEqual([...new Set([...stripPreload.matchAll(/"(overlay:[a-z-]+)"/g)].map((m) => m[1]!))].sort(), channels);
+	assert.doesNotMatch(readFileSync(join(REPO, "src/app/preload/preload.ts"), "utf8"), /"overlay:/);
+	// The overlay loads strip.html, with the strip's preload, and may navigate only there.
+	assert.ok(main.includes("const view = new WebContentsView(viewOptions(STRIP_PRELOAD));") && main.includes('void contents.loadFile(STRIP, { hash: "overlay" });'));
+	assert.ok(main.includes("if (contents === live()?.webContents || contents === overlay?.view.webContents) return STRIP_URL;"));
+	// Main reads the recents itself and opens one by key; the page never names a path.
+	assert.ok(main.includes("const recents = fromRecent(await opening.saved().catch(() => []), homedir());"));
+	assert.ok(main.includes("void opening.openSaved(from, payload).then("));
+	const opening = readFileSync(join(REPO, "src/app/main/opening.ts"), "utf8");
+	assert.ok(opening.includes('async recent(tab: W, payload: unknown): Promise<RecentProjects> {\n\t\tif (tab.project || payload !== undefined) return { projects: [], error: REFUSED };'), "project:recent still refuses a tab with a project");
+	assert.ok(main.includes('ipcMain.handle("project:recent", (event, payload: unknown) => guard<RecentProjects>((error) => ({ projects: [], error }), () => {\n\t\tconst state = senderTab(event);\n\t\treturn state ? opening.recent(state, payload) : { projects: [], error: REFUSED };'));
+	// The note's action: exact keys, one of two words.
+	assert.equal(parseNoteAction({ action: "stop" }), "stop");
+	assert.equal(parseNoteAction({ action: "keep" }), "keep");
+	for (const bad of [undefined, null, "stop", {}, { action: "Stop" }, { action: "close" }, { action: "stop", id: 1 }, [{ action: "stop" }]]) assert.equal(parseNoteAction(bad), null, JSON.stringify(bad));
+	// It exists only while open: closed with webContents.close(), and the note when its tab comes back.
+	assert.ok(main.includes("live()?.contentView.removeChildView(view);\n\tif (!view.webContents.isDestroyed()) view.webContents.close();"));
+	assert.ok(main.includes("if (overlay?.note === tab.id && tab.open) closeOverlay();"));
+	assert.doesNotMatch(main, /loadURL|backdrop|vibrancy/);
 });

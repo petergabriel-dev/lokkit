@@ -100,6 +100,20 @@ export class Opening<W extends OpeningTab> {
 		return found.ok ? this.#openChecked(tab, found.path) : { status: "error", error: found.error };
 	}
 
+	/** The saved projects, for main's own list and menus: never through `project:recent`, which stays the open screen's. */
+	async saved(): Promise<RecentProject[]> {
+		const listed = await this.#calls.request("recent:list") as ({ ok: true } & RecentProjects) | { ok: false; error: string };
+		return listed.ok ? listed.projects : [];
+	}
+
+	/** A saved project by its `{ key }`, from main's list: opened from this tab, which may have a project; one tab per project still. */
+	async openSaved(tab: W, payload: unknown): Promise<OpenProjectResult> {
+		const key = parseProjectKey(payload);
+		if (key === null) return refusal();
+		const found = await this.#calls.request("recent:path", { key }) as { ok: true; path: string } | { ok: false; error: string };
+		return found.ok ? this.#openChecked(tab, found.path) : { status: "error", error: found.error };
+	}
+
 	/** `project:open-dropped`: `{ path }`, read from the dropped file by the preload, never by the page. */
 	async openDropped(tab: W, payload: unknown): Promise<OpenProjectResult> {
 		const path = parseDroppedPath(payload);

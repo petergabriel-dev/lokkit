@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { ProjectInfo, TabReport } from "./policy.ts";
-import { ANNOUNCE, QUIET, Tabs } from "./tabs.ts";
+import { ANNOUNCE, fromRecent, QUIET, Tabs } from "./tabs.ts";
 
 const project = (name: string): ProjectInfo => ({ path: `/Users/me/${name}`, name });
 
@@ -403,4 +403,23 @@ test("clear: as the window is destroyed (Quit), every tab, open or closed, is st
 		"owner:closed 3 true", "forget /Users/me/gamma", "close view 102",
 	]);
 	assert.equal(tabs.add(project("again")).id, 4, "ids never come back");
+});
+
+test("tab list with the server's recents: one in an open tab and one in a closed tab are left out; the rest are, with \"~\" expanded and missing folders dropped", () => {
+	const { tabs, b } = three();
+	tabs.close(b.id, Date.UTC(2026, 11, 27));
+	const server = [
+		{ key: "k-alpha", name: "alpha", path: "~/alpha", missing: false, lastActiveAt: "2026-12-26T00:00:00.000Z" },
+		{ key: "k-beta", name: "beta", path: "~/beta", missing: false, lastActiveAt: "2026-12-26T00:00:00.000Z" },
+		{ key: "k-gone", name: "gone", path: "~/gone", missing: true },
+		{ key: "k-out", name: "out", path: "/Volumes/work/out", missing: false, lastActiveAt: "2026-12-25T00:00:00.000Z" },
+		{ key: "k-home", name: "me", path: "~", missing: false },
+	];
+	const recents = fromRecent(server, "/Users/me");
+	assert.deepEqual(recents.map((r) => r.path), ["/Users/me/alpha", "/Users/me/beta", "/Volumes/work/out", "/Users/me"]);
+	assert.deepEqual(tabs.list(recents, 0).recent, [
+		{ id: b.id, name: "beta", lastActiveAt: "2026-12-27T00:00:00.000Z" },
+		{ key: "k-out", name: "out", lastActiveAt: "2026-12-25T00:00:00.000Z" },
+		{ key: "k-home", name: "me" },
+	], "alpha is open in a tab; beta is its closed tab, not its saved project again");
 });

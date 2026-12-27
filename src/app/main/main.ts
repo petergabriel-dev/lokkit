@@ -8,11 +8,12 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, WebContentsView, webContents, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { spawn } from "node:child_process";
 import { lstat, open, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import inspector from "node:inspector";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseSwitchMenu, parseTabId, parseTabReport, parseThumb, refused, REFUSED, STRIP_HEIGHT, switchMenuItems,
+	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseNoteAction, parseSwitchMenu, parseTabId, parseTabReport, parseThumb, refused, REFUSED, STRIP_HEIGHT, switchMenuItems,
 	viewOptions, WINDOW_METHODS, windowOptions, withoutTelemetry,
 	type AttachmentKind, type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type WindowMethod,
 } from "./policy.ts";
@@ -21,8 +22,8 @@ import { Notifier } from "./notify.ts";
 import { Opening, type RecentProjects } from "./opening.ts";
 import { Peer, processPort } from "./rpc.ts";
 import type { Orphan } from "./store.ts";
-import { tabLabel, Tabs, type Tab } from "./tabs.ts";
-import type { TabsView } from "../preload/strip.ts";
+import { fromRecent, tabLabel, Tabs, type NoteKind, type Recent, type Tab } from "./tabs.ts";
+import type { OverlayView, TabsView } from "../preload/strip.ts";
 // ponytail: readLoginPath lives in sessions.ts, so its chunk (and the Agent SDK it imports) still loads
 // in this process, as before M8a. Moving readLoginPath out of sessions.ts would drop it.
 import { readLoginPath } from "./sessions.ts";
@@ -59,6 +60,13 @@ const tabs = new Tabs<WebContentsView>({
 });
 
 const live = (): BrowserWindow | undefined => (win && !win.isDestroyed() ? win : undefined);
+
+// The list of projects or the note after a close: a see-through view over the project, on the strip page with the strip's
+// preload (strip.html#overlay). It exists only while one is open. `note`: the closed tab the note is about. `recents`: the
+// server's, read once when the list opens.
+let overlay: { view: WebContentsView; note?: number; model: OverlayView; recents: Recent[] } | undefined;
+/** A window under this tall shows one Recent row. */
+const SHORT_WINDOW = 700;
 
 function send(owner: number, channel: string, payload: unknown): void {
 	const tab = tabs.get(owner);
@@ -215,6 +223,7 @@ function tabsView(announce?: string): TabsView {
 		closed: { needs: closed.filter((state) => state === "needs").length, working: closed.filter((state) => state === "working").length },
 		fullScreen: live()?.isFullScreen() ?? false,
 		welcome: selected?.report.welcome ?? false,
+		listOpen: !!overlay && overlay.note === undefined,
 		...(announce ? { announce } : {}),
 	};
 }
@@ -223,6 +232,72 @@ function tabsView(announce?: string): TabsView {
 function sendStrip(announce?: string): void {
 	const shown = live();
 	if (shown && !shown.webContents.isDestroyed()) shown.webContents.send("tabs:view", tabsView(announce));
+	// An open list follows the tabs: a Stop, a close or a return shows there at once.
+	if (overlay && overlay.note === undefined) showOverlay({ list: tabs.list(overlay.recents, Date.now()), short: isShort() });
+}
+
+const isShort = (): boolean => (live()?.getContentSize()[1] ?? 0) < SHORT_WINDOW;
+
+/** The area under the strip, which the selected view and the overlay fill. */
+function underStrip(): Electron.Rectangle {
+	const [width = 0, height = 0] = live()?.getContentSize() ?? [];
+	return { x: 0, y: STRIP_HEIGHT, width, height: Math.max(0, height - STRIP_HEIGHT) };
+}
+
+/** Opens the overlay with the list or the note, or sends it the new one. Hidden until its page loads, so its field never flashes. */
+function showOverlay(model: OverlayView, recents: Recent[] = overlay?.recents ?? [], note?: number): void {
+	const shown = live();
+	if (!shown) return;
+	if (overlay) {
+		Object.assign(overlay, { model, recents, note });
+		if (!overlay.view.webContents.isLoading()) overlay.view.webContents.send("tabs:view", model);
+		return;
+	}
+	const view = new WebContentsView(viewOptions(STRIP_PRELOAD));
+	view.setBackgroundColor("#00000000");
+	view.setVisible(false);
+	overlay = { view, model, recents, note };
+	const contents = view.webContents;
+	contents.on("did-finish-load", () => {
+		if (overlay?.view !== view) return;
+		contents.send("tabs:view", overlay.model);
+		view.setBounds(underStrip());
+		view.setVisible(true);
+		contents.focus();
+	});
+	contents.on("render-process-gone", () => {
+		if (overlay?.view === view) closeOverlay();
+	});
+	// Added last, so it is on top of every project view.
+	shown.contentView.addChildView(view);
+	view.setBounds(underStrip());
+	void contents.loadFile(STRIP, { hash: "overlay" });
+	sendStrip();
+}
+
+/** Closes the overlay. The focus goes back to the Projects button after the list (the strip page keeps its own focus), or to the project after the note. */
+function closeOverlay(): void {
+	if (!overlay) return;
+	const { view, note } = overlay;
+	overlay = undefined;
+	live()?.contentView.removeChildView(view);
+	if (!view.webContents.isDestroyed()) view.webContents.close();
+	if (note === undefined) live()?.webContents.focus();
+	else focusSelected();
+	sendStrip();
+}
+
+/** The list of projects, with the server's recents read now; the strip's button opens or closes it. */
+async function toggleList(): Promise<void> {
+	if (overlay && overlay.note === undefined) return closeOverlay();
+	const recents = fromRecent(await opening.saved().catch(() => []), homedir());
+	if (!live()) return;
+	showOverlay({ list: tabs.list(recents, Date.now()), short: isShort() }, recents);
+}
+
+/** The note after closing a tab that is still working or needs the user. */
+function showNote(tab: ProjectTab, kind: NoteKind): void {
+	showOverlay({ note: { kind, name: tabLabel(tab), id: tab.id }, short: isShort() }, [], tab.id);
 }
 
 /** The selected view fills the window under the strip; the others are hidden, their pages kept. Views keep their old size on resize, so this runs then too. */
@@ -235,6 +310,7 @@ function layout(): void {
 		tab.view.setVisible(tab === selected);
 		if (tab === selected) tab.view.setBounds({ x: 0, y: STRIP_HEIGHT, width, height: Math.max(0, height - STRIP_HEIGHT) });
 	}
+	overlay?.view.setBounds(underStrip());
 }
 
 /** The selected view takes the keyboard: hiding a focused view, or loading another, leaves nothing focused. */
@@ -299,9 +375,11 @@ function afterClosing(was: ProjectTab | undefined, announce?: string): void {
 /** Close Tab: the project is hidden and keeps working; no owner:closed. */
 function closeTab(tab: ProjectTab): void {
 	const was = tabs.selected();
-	// ponytail: the note (`note`) shows in the overlay from plan task 13; until then only the announcement says it.
-	const { announce } = tabs.close(tab.id, Date.now());
+	const { note, announce } = tabs.close(tab.id, Date.now());
 	afterClosing(was, announce);
+	if (note) showNote(tab, note);
+	// The note was about another tab: it closes.
+	else if (overlay?.note !== undefined) closeOverlay();
 }
 
 /** Stop Agents and Close, or Stop (D11): the server ends the tab's sessions for good, then its page closes and it is dropped. */
@@ -350,6 +428,8 @@ function createWindow(project?: ProjectInfo): void {
 	});
 	shown.on("hide", () => {
 		tabs.setShown(false);
+		// The list and the note go with the window.
+		closeOverlay();
 		sendStrip();
 	});
 	// The strip's page: the tabs again once it loads, and a reload if it crashes.
@@ -359,6 +439,7 @@ function createWindow(project?: ProjectInfo): void {
 	});
 	shown.on("closed", () => {
 		if (win === shown) win = undefined;
+		closeOverlay();
 		// Every tab's agents stop. The views' pages outlive the window, so each is closed.
 		tabs.clear();
 	});
@@ -380,9 +461,15 @@ function fromStrip(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
 	return !!shown && event.sender === shown.webContents && !!frame && frame === event.sender.mainFrame && isAllowedNavigation(frame.url, STRIP_URL);
 }
 
-/** The one URL a webContents may load: a tab's page index.html, the strip strip.html; anything else none. */
+/** Whether the message came from the overlay's own page, in its main frame, at strip.html. No project page and not the strip. */
+function fromOverlay(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
+	const frame = event.senderFrame;
+	return !!overlay && event.sender === overlay.view.webContents && !!frame && frame === event.sender.mainFrame && isAllowedNavigation(frame.url, STRIP_URL);
+}
+
+/** The one URL a webContents may load: a tab's page index.html, the strip and the overlay strip.html; anything else none. */
 function urlOf(contents: Electron.WebContents): string {
-	if (contents === live()?.webContents) return STRIP_URL;
+	if (contents === live()?.webContents || contents === overlay?.view.webContents) return STRIP_URL;
 	return tabs.bySender(contents.id) ? INDEX_URL : "";
 }
 
@@ -683,7 +770,10 @@ function registerIpc(): void {
 			console.error("Lokkit ignored a tab state it couldn't check.");
 			return;
 		}
-		sendStrip(tabs.apply(tab.id, report, Date.now()));
+		const announce = tabs.apply(tab.id, report, Date.now());
+		// The note closes when its tab comes back.
+		if (overlay?.note === tab.id && tab.open) closeOverlay();
+		sendStrip(announce);
 	});
 
 	// The strip's requests: only from the strip's own page, never from a project's; a tab by its id, in main's own tabs.
@@ -702,7 +792,9 @@ function registerIpc(): void {
 	};
 	stripOnly("tabs:select", (payload) => {
 		const tab = tabOf(payload);
-		if (tab) selectTab(tab);
+		if (!tab) return;
+		closeOverlay();
+		selectTab(tab);
 	});
 	stripOnly("tabs:close", (payload) => {
 		const tab = tabOf(payload);
@@ -729,6 +821,56 @@ function registerIpc(): void {
 	});
 	stripOnly("tabs:add", (payload) => {
 		if (payload === undefined) selectTab(addTab(null));
+	});
+	stripOnly("tabs:list", (payload) => {
+		if (payload === undefined) void toggleList().catch((error) => console.error(error));
+	});
+
+	// The overlay's requests: only from the overlay's own page, never from a project's or the strip's (invariant 10).
+	const overlayOnly = (channel: string, handle: (payload: unknown) => void) => ipcMain.on(channel, (event, payload: unknown) => {
+		if (!fromOverlay(event)) return;
+		try {
+			handle(payload);
+		} catch (error) {
+			console.error(error);
+		}
+	});
+	// A row's tab, open or closed (an idle one under Recent too): the list closes and the tab is selected.
+	overlayOnly("overlay:select", (payload) => {
+		const tab = tabOf(payload);
+		if (!tab) return;
+		closeOverlay();
+		selectTab(tab);
+	});
+	// Stop on a closed row: task 9's Stop; the list stays, without the row.
+	overlayOnly("overlay:stop", (payload) => {
+		const tab = tabOf(payload);
+		if (tab && !tab.open) dropTab(tab);
+	});
+	// A saved project in no tab, by its key: the server knows its path, and #openChecked keeps one tab per project.
+	overlayOnly("overlay:open-recent", (payload) => {
+		const from = tabs.selected();
+		if (!from) return;
+		closeOverlay();
+		void opening.openSaved(from, payload).then((result) => {
+			if (result.status === "error") console.error(`Lokkit couldn't open that project: ${result.error}`);
+		}, (error) => console.error(error));
+	});
+	overlayOnly("overlay:open-another", (payload) => {
+		if (payload !== undefined) return;
+		closeOverlay();
+		selectTab(addTab(null));
+	});
+	overlayOnly("overlay:dismiss", (payload) => {
+		if (payload === undefined) closeOverlay();
+	});
+	// The note's buttons: Stop agents ends its tab's sessions; Keep closes the note.
+	overlayOnly("overlay:note", (payload) => {
+		const action = parseNoteAction(payload);
+		const tab = overlay?.note === undefined ? undefined : tabs.get(overlay.note);
+		if (!action || !tab) return;
+		closeOverlay();
+		if (action === "stop") dropTab(tab);
 	});
 }
 

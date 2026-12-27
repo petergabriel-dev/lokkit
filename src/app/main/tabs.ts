@@ -20,6 +20,13 @@ export interface Recent {
 	lastActiveAt?: string;
 }
 
+/** The server's recents for the list: their paths in full ("~" is the home folder), without a folder that is gone. */
+export function fromRecent(projects: readonly { key: string; name: string; path: string; missing: boolean; lastActiveAt?: string }[], home: string): Recent[] {
+	return projects.filter((p) => !p.missing).map(({ key, name, path, lastActiveAt }) => ({
+		key, name, path: path === "~" || path.startsWith("~/") ? `${home}${path.slice(1)}` : path, ...(lastActiveAt !== undefined ? { lastActiveAt } : {}),
+	}));
+}
+
 export interface ClosedRow { id: number; name: string; mark: "folder" | "ring"; agents: Cli[]; workingMs?: number; needs: boolean }
 export interface OpenRow { id: number; name: string; mark: "folder" | "ring"; state: TabState; current: boolean }
 export interface RecentRow { id?: number; key?: string; name: string; lastActiveAt?: string }

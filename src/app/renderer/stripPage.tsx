@@ -25,9 +25,8 @@ function StripPage() {
 		return () => window.removeEventListener("resize", resized);
 	}, []);
 	if (!view) return null;
-	// ponytail: the list's open state arrives with the overlay (plan task 13); until then the button reads closed.
 	return (
-		<Strip view={view} width={width} listOpen={false} onSelect={window.strip.select} onClose={window.strip.close} onAdd={window.strip.add}
+		<Strip view={view} width={width} listOpen={view.listOpen ?? false} onSelect={window.strip.select} onClose={window.strip.close} onAdd={window.strip.add}
 			onMenu={window.strip.showTabMenu} onToggleList={window.strip.toggleList} />
 	);
 }
@@ -37,7 +36,7 @@ function OverlayPage() {
 	useEffect(() => window.strip.onTabs<OverlayView>(setView), []);
 	if (!view) return null;
 	return (
-		<Overlay view={view} now={new Date()} onSelect={window.strip.select} onStop={window.strip.stop} onOpenRecent={window.strip.openRecent}
+		<Overlay view={view} now={new Date()} onSelect={window.strip.overlaySelect} onStop={window.strip.overlayStop} onOpenRecent={window.strip.openRecent}
 			onOpenAnother={window.strip.openAnother} onDismiss={window.strip.dismiss} onNote={window.strip.noteAction} />
 	);
 }

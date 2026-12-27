@@ -25,6 +25,8 @@ export interface TabsView {
 	fullScreen: boolean;
 	/** Welcome and agents is showing: the strip shows only the window-button space. */
 	welcome: boolean;
+	/** The list of projects is open: the ProjectsButton reads expanded. */
+	listOpen?: boolean;
 	/** Said once by the polite live region. */
 	announce?: string;
 }
@@ -89,6 +91,10 @@ const api = {
 	showTabMenu: (id: number): void => ipcRenderer.send("tabs:menu", { id }),
 	/** Opens or closes the list of projects. */
 	toggleList: (): void => ipcRenderer.send("tabs:list"),
+	/** The overlay: a row's tab, open or closed. Its own channel: the tabs:* channels are the strip's only. */
+	overlaySelect: (id: number): void => ipcRenderer.send("overlay:select", { id }),
+	/** The overlay: Stop on a closed row. */
+	overlayStop: (id: number): void => ipcRenderer.send("overlay:stop", { id }),
 	/** The overlay: a saved project in no tab, by its key. */
 	openRecent: (key: string): void => ipcRenderer.send("overlay:open-recent", { key }),
 	/** The overlay's "Open another project". */

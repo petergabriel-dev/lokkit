@@ -1035,6 +1035,12 @@ export function parseTabReport(value: unknown): TabReport | null {
 	return { needs: r.needs, failed: r.failed, working: r.working, agents: [...r.agents] as Cli[], welcome: r.welcome };
 }
 
+/** `{ action }` of the note's buttons, from the overlay: Stop agents or Keep. */
+export function parseNoteAction(value: unknown): "stop" | "keep" | null {
+	const r = record(value, ["action"]);
+	return r && (r.action === "stop" || r.action === "keep") ? r.action : null;
+}
+
 /** `{ id }` of a tab, from the strip: a positive whole number. Main looks it up in its own tabs. */
 export function parseTabId(value: unknown): number | null {
 	const r = record(value, ["id"]);
