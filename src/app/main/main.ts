@@ -21,8 +21,8 @@ import { parseCopy } from "./copy.ts";
 import { Notifier } from "./notify.ts";
 import { Opening, type RecentProjects } from "./opening.ts";
 import { Peer, processPort } from "./rpc.ts";
-import type { Orphan } from "./store.ts";
-import { fromRecent, tabLabel, Tabs, type NoteKind, type Recent, type Tab } from "./tabs.ts";
+import type { Orphan, RecentProject } from "./store.ts";
+import { fromRecent, QUIET, tabLabel, Tabs, type NoteKind, type Recent, type Tab } from "./tabs.ts";
 import type { OverlayView, TabsView } from "../preload/strip.ts";
 // ponytail: readLoginPath lives in sessions.ts, so its chunk (and the Agent SDK it imports) still loads
 // in this process, as before M8a. Moving readLoginPath out of sessions.ts would drop it.
@@ -326,17 +326,69 @@ function selectTab(tab: ProjectTab, announce?: string): void {
 	sendStrip(announce);
 	focusSelected();
 	if (!tab.project || quitting) return;
-	void opening.remember(tab.project);
+	remember(tab.project);
 	// M9c: a return to this project, once the user looks at it in a focused window; the window's own focus covers the rest.
 	if (!live()?.isFocused()) return;
 	const awayMs = notifier.focus(tab.project.path);
 	if (awayMs !== undefined) send(tab.id, "menu:command", { type: "returned", awayMs } satisfies MenuCommand);
 }
 
+/** Saves the project as the last one looked at; File → Open Recent follows the server's list, which that changes. */
+function remember(project: ProjectInfo): void {
+	void opening.remember(project).then(refreshMenu);
+}
+
+function refreshMenu(): void {
+	void opening.saved().then((projects) => setAppMenu(projects.filter((p) => !p.missing)), (error) => console.error(error));
+}
+
+/** The window shown, with no list or note over it: for a menu that acts on what the user sees. */
+function shownWindow(): BrowserWindow | undefined {
+	const shown = live();
+	if (shown && !shown.isVisible()) shown.show();
+	closeOverlay();
+	return shown;
+}
+
+// ⌘O's "Open a project" tab, made just now: its page is told once it reports its state, when its menu is listening.
+const awaitingOpen = new Set<number>();
+
+/** ⌘O: the "Open a project" tab, selected or made, opens the folder picker, as the open screen's button does. */
+function openFromEmpty(): void {
+	if (!shownWindow()) return createWindow();
+	const tab = addTab(null);
+	selectTab(tab);
+	if (tab.report === QUIET) awaitingOpen.add(tab.id);
+	else send(tab.id, "menu:command", { type: "open-project" } satisfies MenuCommand);
+}
+
+/** File → Open Recent: a saved project by its key, in its tab or a new one (opening.ts). */
+function openRecent(key: string): void {
+	const from = shownWindow() && tabs.selected();
+	if (!from) return;
+	void opening.openSaved(from, { key }).then((result) => {
+		if (result.status === "error") console.error(`Lokkit couldn't open that project: ${result.error}`);
+	}, (error) => console.error(error));
+}
+
+/** ⌃Tab and ⌃⇧Tab: the next or previous tab in strip order, round; ⌘1–⌘9: the nth, or the last for ⌘9 (D4), tabs that don't fit included. */
+function stepTab(step: 1 | -1): void {
+	const strip = tabs.strip();
+	const at = strip.findIndex((tab) => tab === tabs.selected());
+	const tab = strip[(at + step + strip.length) % strip.length];
+	if (tab && shownWindow()) selectTab(tab);
+}
+
+function pickTab(n: number): void {
+	const strip = tabs.strip();
+	const tab = n === 9 ? strip.at(-1) : strip[n - 1];
+	if (tab && shownWindow()) selectTab(tab);
+}
+
 function bindProject(tab: ProjectTab, project: ProjectInfo): void {
 	tab.project = project;
 	if (tab === tabs.selected()) live()?.setTitle(`${project.name} — Lokkit`);
-	void opening.remember(project);
+	remember(project);
 	sendStrip();
 }
 
@@ -360,7 +412,7 @@ function createView(id: number): WebContentsView {
 /** A new tab at the end of the strip. */
 function addTab(project: ProjectInfo | null): ProjectTab {
 	const tab = tabs.add(project);
-	if (project) void opening.remember(project);
+	if (project) remember(project);
 	sendStrip();
 	return tab;
 }
@@ -493,14 +545,11 @@ const opening = new Opening<ProjectTab>({
 
 // Every action has a menu path with an accelerator, so the keyboard can always leave a focused
 // field. Commands go to the selected tab of the one window, whose page acts on its own sessions.
-function setAppMenu(): void {
+function setAppMenu(recent: readonly RecentProject[] = []): void {
 	const toFocused = (command: MenuCommand) => () => {
 		const shown = live();
 		const tab = shown ? tabs.selected() : undefined;
-		if (!tab) {
-			if (command.type === "open-project") createWindow();
-			return;
-		}
+		if (!tab) return;
 		// A hidden window shows first: the command acts on a page the user can see.
 		if (!shown!.isVisible()) shown!.show();
 		send(tab.id, "menu:command", command);
@@ -516,7 +565,12 @@ function setAppMenu(): void {
 		{
 			label: "File",
 			submenu: [
-				{ label: "Open Project…", accelerator: "CmdOrCtrl+O", click: toFocused({ type: "open-project" }) },
+				// ⌘O goes to the "Open a project" tab, made if there is none, and opens the folder picker there.
+				{ label: "Open Project…", accelerator: "CmdOrCtrl+O", click: openFromEmpty },
+				// The server's recent projects, by key; names are plain text in a native menu.
+				{ label: "Open Recent", submenu: recent.length
+					? recent.map((project) => ({ label: project.name, click: () => openRecent(project.key) }))
+					: [{ label: "No Recent Projects", enabled: false }] },
 				{ label: "New Session", accelerator: "CmdOrCtrl+T", click: toFocused({ type: "new-conversation" }) },
 				// M11a: the active Composer opens the native dialog (attachment:pick), so a drop has a keyboard path.
 				{ label: "Attach Files…", accelerator: "Shift+CmdOrCtrl+A", click: toFocused({ type: "attach" }) },
@@ -588,7 +642,21 @@ function setAppMenu(): void {
 				{ role: "toggleDevTools", accelerator: "Alt+CmdOrCtrl+I" },
 			],
 		},
-		{ role: "windowMenu" },
+		{
+			// macOS's Window menu, with the tab shortcuts. ⌘1–⌘9 are hidden items that still work (D4).
+			label: "Window",
+			role: "window",
+			submenu: [
+				{ role: "minimize" },
+				{ role: "zoom" },
+				{ type: "separator" },
+				{ label: "Show Next Tab", accelerator: "Ctrl+Tab", click: () => stepTab(1) },
+				{ label: "Show Previous Tab", accelerator: "Ctrl+Shift+Tab", click: () => stepTab(-1) },
+				...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ label: n === 9 ? "Show Last Tab" : `Show Tab ${n}`, accelerator: `CmdOrCtrl+${n}`, visible: false, acceleratorWorksWhenHidden: true, click: () => pickTab(n) })),
+				{ type: "separator" },
+				{ role: "front" },
+			],
+		},
 	]));
 }
 
@@ -771,6 +839,8 @@ function registerIpc(): void {
 			return;
 		}
 		const announce = tabs.apply(tab.id, report, Date.now());
+		// ⌘O made this tab: its page's menu listens now, its first report sent from an effect after that subscription.
+		if (awaitingOpen.delete(tab.id)) send(tab.id, "menu:command", { type: "open-project" } satisfies MenuCommand);
 		// The note closes when its tab comes back.
 		if (overlay?.note === tab.id && tab.open) closeOverlay();
 		sendStrip(announce);
@@ -926,6 +996,7 @@ function start(): void {
 			return;
 		}
 		setAppMenu();
+		refreshMenu();
 		// Only this first window reopens the last project; its agents start only when the user sends (invariant 1).
 		createWindow(await opening.last());
 		// The Dock icon shows the hidden window; the window exists until Quit.
@@ -940,7 +1011,7 @@ function start(): void {
 	app.on("browser-window-focus", (_event, focused) => {
 		const state = focused === live() ? tabs.selected() : undefined;
 		// The project to reopen is the one last looked at. Not while quitting: windows closing pass the focus on.
-		if (state?.project && !quitting) void opening.remember(state.project);
+		if (state?.project && !quitting) remember(state.project);
 		// M9c: a return to the selected project after it changed while Lokkit was in the background.
 		const awayMs = notifier.focus(state?.project?.path);
 		if (state && awayMs !== undefined) send(state.id, "menu:command", { type: "returned", awayMs } satisfies MenuCommand);

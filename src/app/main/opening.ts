@@ -106,12 +106,16 @@ export class Opening<W extends OpeningTab> {
 		return listed.ok ? listed.projects : [];
 	}
 
-	/** A saved project by its `{ key }`, from main's list: opened from this tab, which may have a project; one tab per project still. */
+	/**
+	 * A saved project by its `{ key }`, from main's list or File → Open Recent, with `tab` selected. Its page didn't ask, so
+	 * it never takes the project: the project opens in a new tab, or its tab is selected; asked from the "Open a project"
+	 * tab, that tab goes.
+	 */
 	async openSaved(tab: W, payload: unknown): Promise<OpenProjectResult> {
 		const key = parseProjectKey(payload);
 		if (key === null) return refusal();
 		const found = await this.#calls.request("recent:path", { key }) as { ok: true; path: string } | { ok: false; error: string };
-		return found.ok ? this.#openChecked(tab, found.path) : { status: "error", error: found.error };
+		return found.ok ? this.#openChecked(tab, found.path, false) : { status: "error", error: found.error };
 	}
 
 	/** `project:open-dropped`: `{ path }`, read from the dropped file by the preload, never by the page. */
@@ -172,8 +176,11 @@ export class Opening<W extends OpeningTab> {
 		}
 	}
 
-	/** Checks the folder, then opens it: here, or where it already is, or in a new tab when this one has a project. */
-	#openChecked(tab: W, path: string): OpenProjectResult {
+	/**
+	 * Checks the folder, then opens it: here, or where it already is, or in a new tab when this one has a project.
+	 * `here` false: never here, since the tab's page didn't ask; a new tab instead.
+	 */
+	#openChecked(tab: W, path: string, here = true): OpenProjectResult {
 		if (this.#calls.gone(tab)) return { status: "canceled" };
 		const checked = checkProject(path);
 		if (!checked.ok) return refusedFolder(checked);
@@ -186,8 +193,9 @@ export class Opening<W extends OpeningTab> {
 			if (!tab.project) this.#calls.remove(tab);
 			return { status: "elsewhere" };
 		}
-		if (tab.project) {
+		if (tab.project || !here) {
 			this.#calls.create(project);
+			if (!tab.project) this.#calls.remove(tab);
 			return { status: "elsewhere" };
 		}
 		this.#calls.bind(tab, project);

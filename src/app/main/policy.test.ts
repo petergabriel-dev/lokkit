@@ -2096,3 +2096,32 @@ test("invariant 10: the overlay's requests come only from the overlay's own page
 	assert.ok(main.includes("if (overlay?.note === tab.id && tab.open) closeOverlay();"));
 	assert.doesNotMatch(main, /loadURL|backdrop|vibrancy/);
 });
+
+test("project tabs: File's order and accelerators, Open Recent by key, the Window menu's tab items, and ⌘T, ⌘W and ⇧⌘[ ] unchanged", () => {
+	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
+	const file = main.slice(main.indexOf('label: "File",'), main.indexOf('label: "Edit",'));
+	const lines = [...file.matchAll(/\{ (?:label: "([^"]+)"|role: "close", label: "([^"]+)")(?:, accelerator: "([^"]+)")?/g)].map((m) => [m[1] ?? m[2], m[3] ?? ""]);
+	assert.deepEqual(lines, [
+		["Open Project…", "CmdOrCtrl+O"], ["Open Recent", ""], ["No Recent Projects", ""],
+		["New Session", "CmdOrCtrl+T"], ["Attach Files…", "Shift+CmdOrCtrl+A"], ["Snippets…", ""], ["Save as Snippet…", "Alt+CmdOrCtrl+S"],
+		["Build Setup Command…", ""], ["MCP Servers…", ""], ["Defaults…", ""], ["Set Up Engineering Docs…", ""], ["Re-link Moved Project…", ""],
+		["Close Tab", "Shift+CmdOrCtrl+W"], ["Stop Agents and Close", "Alt+Shift+CmdOrCtrl+W"], ["Close Window", ""],
+	]);
+	// Open Recent: the server's projects by key, names as plain menu labels, rebuilt after each remember.
+	assert.ok(file.includes("? recent.map((project) => ({ label: project.name, click: () => openRecent(project.key) }))"));
+	assert.ok(main.includes("void opening.saved().then((projects) => setAppMenu(projects.filter((p) => !p.missing)), (error) => console.error(error));"));
+	// The Window menu: Minimize, Zoom, the tab items, ⌘1–⌘9 hidden but working, Bring All to Front.
+	const window = main.slice(main.indexOf('label: "Window",'), main.indexOf("]));", main.indexOf('label: "Window",')));
+	assert.ok(window.includes('role: "window",'));
+	const order = ['{ role: "minimize" }', '{ role: "zoom" }', '{ label: "Show Next Tab", accelerator: "Ctrl+Tab", click: () => stepTab(1) }', '{ label: "Show Previous Tab", accelerator: "Ctrl+Shift+Tab", click: () => stepTab(-1) }',
+		'...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ label: n === 9 ? "Show Last Tab" : `Show Tab ${n}`, accelerator: `CmdOrCtrl+${n}`, visible: false, acceleratorWorksWhenHidden: true, click: () => pickTab(n) })),', '{ role: "front" }'];
+	const at = order.map((line) => window.indexOf(line));
+	assert.ok(at.every((i, n) => i >= 0 && (n === 0 || i > at[n - 1]!)), JSON.stringify(at));
+	assert.ok(main.includes("const tab = n === 9 ? strip.at(-1) : strip[n - 1];"), "⌘9 the last; tabs that don't fit included: strip order, not the fit");
+	// Conversations keep their shortcuts.
+	assert.ok(main.includes('{ label: "New Session", accelerator: "CmdOrCtrl+T", click: toFocused({ type: "new-conversation" }) },'));
+	assert.ok(main.includes('{ label: "Close Session", accelerator: "CmdOrCtrl+W", click: toFocused({ type: "close-session" }) },'));
+	assert.ok(main.includes('{ label: "Next Session", accelerator: "Shift+CmdOrCtrl+]", click: toFocused({ type: "next-session" }) },'));
+	assert.ok(main.includes('{ label: "Previous Session", accelerator: "Shift+CmdOrCtrl+[", click: toFocused({ type: "previous-session" }) },'));
+	for (const key of ["CmdOrCtrl+T", "CmdOrCtrl+W", "Shift+CmdOrCtrl+]", "Shift+CmdOrCtrl+["]) assert.equal(main.split(`"${key}"`).length, 2, `${key} once`);
+});

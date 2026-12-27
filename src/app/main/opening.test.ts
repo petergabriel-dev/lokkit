@@ -135,6 +135,83 @@ test("opening, on real tabs: a project open in a tab, a closed one, a new one, a
 	assert.deepEqual(tabs.all().map((t) => t.id), [1, 2]);
 });
 
+test("⌘O from a project, on real tabs: the \"Open a project\" tab is selected or made, and its picker opens there; a project already in a tab is selected", async () => {
+	let views = 100;
+	const tabs = new Tabs<number>({ createView: () => views++, contentsId: (view) => view, ownerClosed: () => {}, forget: () => {}, closeView: () => {} });
+	const picks: (string | undefined)[] = [];
+	const opening = new Opening<Tab<number>>({
+		tabs: () => tabs.all(),
+		gone: (tab) => tabs.get(tab.id) !== tab,
+		focus: (tab) => void tabs.select(tab.id),
+		bind: (tab, project) => void (tab.project = project),
+		create: (project) => void tabs.select(tabs.add(project).id),
+		remove: (tab) => void tabs.stop(tab.id),
+		pickFolder: async () => picks.shift(),
+		confirm: async () => true,
+		request: async () => ({ ok: true, path: info("src").path }),
+	});
+	const names = () => tabs.strip().map((t) => `${t.project?.name ?? "open a project"}${t === tabs.selected() ? "*" : ""}`);
+	tabs.select(tabs.add(info("docs")).id);
+	// As main's openFromEmpty: the empty tab, made since there is none, then its page asks project:open, here opening.pick.
+	const empty = tabs.add(null);
+	tabs.select(empty.id);
+	assert.deepEqual(names(), ["docs", "open a project*"]);
+	picks.push(info("src").path);
+	assert.deepEqual(await opening.pick(empty), { status: "opened", project: info("src") }, "a new project opens in that tab");
+	assert.deepEqual(names(), ["docs", "src*"]);
+	// Again from src: the empty tab is made again; picking docs selects its tab, and the empty tab goes.
+	const again = tabs.add(null);
+	assert.equal(tabs.add(null), again, "at most one \"Open a project\" tab: ⌘O twice selects the same one");
+	tabs.select(again.id);
+	picks.push(info("docs").path);
+	assert.deepEqual(await opening.pick(again), { status: "elsewhere" });
+	assert.deepEqual(names(), ["docs*", "src"]);
+	assert.equal(tabs.get(again.id), undefined);
+	// Cancelled: nothing changes, the empty tab stays.
+	const third = tabs.add(null);
+	tabs.select(third.id);
+	assert.deepEqual(await opening.pick(third), { status: "canceled" });
+	assert.deepEqual(names(), ["docs", "src", "open a project*"]);
+	// main sends the command to that page, at once or after its first report.
+	const main = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
+	assert.ok(main.includes('const tab = addTab(null);\n\tselectTab(tab);\n\tif (tab.report === QUIET) awaitingOpen.add(tab.id);\n\telse send(tab.id, "menu:command", { type: "open-project" } satisfies MenuCommand);'));
+	assert.ok(main.includes('if (awaitingOpen.delete(tab.id)) send(tab.id, "menu:command", { type: "open-project" } satisfies MenuCommand);'));
+	assert.ok(main.includes('{ label: "Open Project…", accelerator: "CmdOrCtrl+O", click: openFromEmpty },'));
+});
+
+test("open recent from main (the list, File → Open Recent): never into a page that didn't ask: a new tab, or its tab; the empty tab it was asked from goes", async () => {
+	let views = 100;
+	const tabs = new Tabs<number>({ createView: () => views++, contentsId: (view) => view, ownerClosed: () => {}, forget: () => {}, closeView: () => {} });
+	const opening = new Opening<Tab<number>>({
+		tabs: () => tabs.all(),
+		gone: (tab) => tabs.get(tab.id) !== tab,
+		focus: (tab) => void tabs.select(tab.id),
+		bind: (tab, project) => void (tab.project = project),
+		create: (project) => void tabs.select(tabs.add(project).id),
+		remove: (tab) => void tabs.stop(tab.id),
+		pickFolder: async () => undefined,
+		confirm: async () => true,
+		request: async (method, params) => method === "recent:list"
+			? { ok: true, projects: [{ key: KEY, name: "src", path: "~/src", missing: false }] }
+			: { ok: true, path: (params as { key: string }).key === KEY ? info("src").path : info("docs").path },
+	});
+	const names = () => tabs.strip().map((t) => `${t.project?.name ?? "open a project"}${t === tabs.selected() ? "*" : ""}`);
+	assert.deepEqual((await opening.saved()).map((p) => p.key), [KEY]);
+	const empty = tabs.add(null);
+	tabs.select(empty.id);
+	assert.deepEqual(await opening.openSaved(empty, { key: KEY }), { status: "elsewhere" }, "not bound into the open screen");
+	assert.deepEqual(names(), ["src*"]);
+	assert.equal(tabs.get(empty.id), undefined);
+	const other = "fedcba9876543210fedcba9876543210";
+	assert.deepEqual(await opening.openSaved(tabs.selected()!, { key: other }), { status: "elsewhere" });
+	assert.deepEqual(names(), ["src", "docs*"]);
+	assert.deepEqual(await opening.openSaved(tabs.selected()!, { key: KEY }), { status: "elsewhere" });
+	assert.deepEqual(names(), ["src*", "docs"], "already in a tab: selected");
+	for (const bad of [undefined, { key: "x" }, { key: KEY, path: "/" }]) assert.deepEqual(await opening.openSaved(tabs.selected()!, bad), { status: "error", error: REFUSED });
+	// The open screen's own project:recent still refuses a tab that has a project.
+	assert.deepEqual(await opening.recent(tabs.selected()!, undefined), { projects: [], error: REFUSED });
+});
+
 test("opening: a refused folder opens nothing and says its name and reason; a dropped tab opens nothing", async () => {
 	const file = join(REPO, "package.json");
 	const refused = { status: "error", error: "Lokkit can't open “package.json”: It isn't a folder.", refused: { name: "package.json", reason: "It isn't a folder." } };
@@ -335,9 +412,11 @@ test("launch: a project tab's path is saved as the last project; a failure is lo
 	// main saves it whenever a tab gets a project, a tab is selected or the window is focused, and reopens it only at start.
 	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
 	const body = (name: string) => main.slice(main.indexOf(`function ${name}(`), main.indexOf("\n}\n", main.indexOf(`function ${name}(`)));
-	assert.ok(body("bindProject").includes("void opening.remember(project);"));
-	assert.ok(body("selectTab").includes("if (!tab.project || quitting) return;\n\tvoid opening.remember(tab.project);"));
-	assert.ok(main.includes("if (state?.project && !quitting) void opening.remember(state.project);"));
+	assert.ok(body("bindProject").includes("remember(project);"));
+	// Saving it refreshes File → Open Recent from the server's list.
+	assert.ok(body("remember").includes("void opening.remember(project).then(refreshMenu);"));
+	assert.ok(body("selectTab").includes("if (!tab.project || quitting) return;\n\tremember(tab.project);"));
+	assert.ok(main.includes("if (state?.project && !quitting) remember(state.project);"));
 	assert.equal(main.split("opening.last()").length, 2);
 	assert.ok(main.indexOf("await startServer()") < main.indexOf("createWindow(await opening.last());"));
 	// The Dock icon, a second start and ⌘O with no window still open one, on the "Open a project" tab.
@@ -345,6 +424,6 @@ test("launch: a project tab's path is saved as the last project; a failure is lo
 	assert.ok(main.includes('app.on("activate", () => {\n\t\t\tconst shown = live();\n\t\t\tif (shown) shown.show();\n\t\t\telse createWindow();\n\t\t});'));
 	assert.ok(main.includes("if (shown.isMinimized()) shown.restore();\n\t\t\tshown.show();\n\t\t\tshown.focus();\n\t\t} else if (app.isReady()) {\n\t\t\tcreateWindow();"));
 	assert.doesNotMatch(main, /getAllWindows/);
-	assert.ok(main.includes('if (!tab) {\n\t\t\tif (command.type === "open-project") createWindow();\n\t\t\treturn;\n\t\t}'));
+	assert.ok(main.includes("if (!shownWindow()) return createWindow();"), "⌘O with no window makes one");
 	assert.ok(body("createWindow").includes("selectTab(addTab(project ?? null));"));
 });
