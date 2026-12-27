@@ -1323,6 +1323,11 @@ export class Sessions {
 	}
 
 	/** Whether the session with this id has a running agent. */
+	/** ADR-0041: the window that owns a session, so a Build a conversation's order starts belongs to that window. */
+	ownerOf(id: string): number | undefined {
+		return this.#sessions.get(id)?.owner;
+	}
+
 	live(id: string): boolean {
 		return this.#sessions.get(id)?.driver !== undefined;
 	}

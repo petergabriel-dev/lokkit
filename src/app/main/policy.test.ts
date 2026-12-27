@@ -958,7 +958,12 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	const sink = api.slice(api.indexOf("callTool(store, session, tool, args, builds, {"), api.indexOf("}),", api.indexOf("callTool(store, session, tool, args, builds, {")));
 	// get_work's (M9c) reaches only the list of the project's running sessions: a read.
 	// claim_checkout's (M10a) reaches only the calling session's claim: a lock and nothing else.
-	assert.deepEqual(sink.match(/\bsessions\.\w+\(/g), ["sessions.proposalContext(", "sessions.postProposal(", "sessions.planHandoff(", "sessions.liveSessions(", "sessions.claim(", "sessions.postPlanSaved("]);
+	// ADR-0041: the order sink reads only the calling session's window, for the Build an order starts.
+	assert.deepEqual(sink.match(/\bsessions\.\w+\(/g), ["sessions.proposalContext(", "sessions.postProposal(", "sessions.planHandoff(", "sessions.liveSessions(", "sessions.claim(", "sessions.postPlanSaved(", "sessions.ownerOf(", "sessions.ownerOf("]);
+	// The order tools' sink reaches exactly these: taking, ending and listing its own orders, and the two ordered paths.
+	assert.deepEqual(sink.match(/\b(?:ordering|orders|actions)\.\w+\(/g), ["ordering.take(", "actions.approveOrdered(", "actions.mergeOrdered(", "ordering.end(", "ordering.list("]);
+	assert.ok(sink.includes("take: (id, input) => ordering.take(id, input),") && sink.includes("end: (id, input) => ordering.end(session.project, id, input),") && sink.includes("list: (id) => ordering.list(session.project, id),"));
+	assert.ok(sink.includes(": actions.approveOrdered(owner, session.project, id, plan);") && sink.includes(": actions.mergeOrdered(owner, session.project, id, plan, checked);"));
 	// save_plan's reaches only the notice that names the plan it saved: never an approval.
 	assert.ok(sink.includes("planSaved: (id, plan) => sessions.postPlanSaved(id, plan),"));
 	assert.ok(sink.includes("handoff: (id, choice) => sessions.planHandoff(undefined, id, choice),"));

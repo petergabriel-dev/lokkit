@@ -89,6 +89,8 @@ interface Ready {
 
 export type InitResult = { ok: true } | { ok: false; error: string };
 
+/** The order tools' refusal for a session that has ended. */
+const NOT_RUNNING = "This conversation isn't running.";
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -243,7 +245,11 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 					released: (project, id) => void offers?.released(project, id),
 					// D7: a conversation's turn ended; an order it took then and never acted on stops.
 					idle: (_owner, project, id, mode) => orders?.idle(project, id, mode),
-					event: (owner, id, event) => peer.emit("session:event", { owner, id, event }),
+					event: (owner, id, event) => {
+						// ADR-0041: get_work lists the orders that ended since the user's last message.
+						if (event.type === "user") orders?.messaged(id);
+						peer.emit("session:event", { owner, id, event });
+					},
 					exit: (owner, id, exitCode) => peer.emit("session:exit", { owner, id, exitCode }),
 					thread: (_owner, project, thread) => {
 						try {
@@ -299,6 +305,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders });
 			offers = new Offers({ store, git, sessions });
 			const offered = offers;
+			const ordering = orders;
 			const channel = new Channel<TokenSession>({
 				session: (token) => sessions.byToken(token),
 				// propose's sink (M8c): a running session's context and one checked card. Nothing else of Sessions.
@@ -327,6 +334,20 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				}, {
 					// save_plan's sink: the notice that names the saved plan, in the calling session's chat only.
 					planSaved: (id, plan) => sessions.postPlanSaved(id, plan),
+				}, {
+					// The order tools' sink (ADR-0041), for the calling session only: each path checks its own order,
+					// and a Build it starts belongs to the conversation's own window.
+					take: (id, input) => ordering.take(id, input),
+					approvePlan: async (id, plan) => {
+						const owner = sessions.ownerOf(id);
+						return owner === undefined ? { ok: false, error: NOT_RUNNING } : actions.approveOrdered(owner, session.project, id, plan);
+					},
+					mergeChecked: async (id, plan, checked) => {
+						const owner = sessions.ownerOf(id);
+						return owner === undefined ? { ok: false, error: NOT_RUNNING } : actions.mergeOrdered(owner, session.project, id, plan, checked);
+					},
+					end: (id, input) => ordering.end(session.project, id, input),
+					list: (id) => ordering.list(session.project, id),
 				}),
 			});
 			// Before any window: a session started without the channel would have tools that can't save.

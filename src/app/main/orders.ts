@@ -17,6 +17,7 @@ export interface OrderSessions {
 export interface OrdersOptions {
 	store: Pick<Store, "snapshot" | "takeOrder" | "endOrder" | "tracker">;
 	sessions: OrderSessions;
+	now?: () => Date;
 }
 
 export type OrderWhat = "build" | "merge" | "build_and_merge";
@@ -70,6 +71,8 @@ export class Orders {
 	/** Each conversation's orders taken in its current turn, for D7 when that turn ends. */
 	readonly #taken = new Map<string, Set<string>>();
 	/** Orders seen open, so one the store stops (a Discard, a change request) gets its notice once. */
+	/** When each conversation last got a message from the user: get_work lists the orders that ended since. */
+	readonly #messaged = new Map<string, string>();
 	// ponytail: only orders seen since Lokkit started; one taken before a restart and stopped by the store after it
 	// gets no notice. Seed this from each project's state on first read if that matters.
 	readonly #open = new Set<string>();
@@ -183,6 +186,21 @@ export class Orders {
 			return { ok: false, error: describe(error) };
 		}
 		return order ? this.#end(project, order, "stopped", reason) : { ok: false, error: "That order is no longer kept." };
+	}
+
+	/** The user sent the conversation a message (api.ts hears every user row). */
+	messaged(sessionId: string): void {
+		this.#messaged.set(sessionId, (this.#o.now?.() ?? new Date()).toISOString());
+	}
+
+	/**
+	 * get_work's orders: the conversation's open ones, and those that ended since the user's last message, oldest
+	 * first. ponytail: before a first message since Lokkit started, only the open ones.
+	 */
+	list(project: string, sessionId: string): OrderRecord[] {
+		const since = this.#messaged.get(sessionId);
+		return (this.#o.store.snapshot(project).orders ?? []).filter((o) => o.conversation === sessionId
+			&& (o.state === "open" || (since !== undefined && o.endedAt !== undefined && o.endedAt >= since)));
 	}
 
 	/** actions.ts marks an order while it approves or merges; false when it already is (a second call at once). */

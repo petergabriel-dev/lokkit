@@ -26,7 +26,10 @@ function fixture(t: TestContext) {
 	const project = join(base, "work", "app");
 	mkdirSync(project, { recursive: true });
 	let orders: Orders | undefined;
-	const store = new Store(join(base, "projects"), { onChange: (p) => orders?.changed(p), now: () => new Date("2026-12-10T12:00:00Z") });
+	// One clock for the store and Orders; `later` moves it on a second.
+	let clock = new Date("2026-12-10T12:00:00Z");
+	const later = () => void (clock = new Date(clock.getTime() + 1000));
+	const store = new Store(join(base, "projects"), { onChange: (p) => orders?.changed(p), now: () => clock });
 	store.upsertThread(project, thread(H));
 	store.upsertThread(project, thread(G));
 	for (const [id, by] of [[P1, H], [P2, H], [Q, G]] as const) store.upsertThread(project, thread(id, { mode: "plan", startedBy: by }));
@@ -45,7 +48,7 @@ function fixture(t: TestContext) {
 		live: (id: string) => live.has(id),
 		postNotice: (id: string, text: string) => void notices.push({ id, text }),
 	};
-	orders = new Orders({ store, sessions });
+	orders = new Orders({ store, sessions, now: () => clock });
 	const draft = (planner: string, title: string) => store.savePlan(project, planner, plan(title)).plan;
 	const path = join(base, "projects", projectKey(project), "state.json");
 	const read = () => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
@@ -56,7 +59,7 @@ function fixture(t: TestContext) {
 		assert.equal(read(), before, "a refusal writes nothing");
 	};
 	const open = () => (store.snapshot(project).orders ?? []).filter((o) => o.state === "open");
-	return { project, store, orders, say, marked, notices, live, draft, read, refused, open };
+	return { project, store, orders, say, marked, notices, live, draft, read, refused, open, later };
 }
 
 test("Orders T7: an immediate build order on the conversation's one draft is recorded, marks the message, and posts its notice", (t) => {
@@ -296,4 +299,24 @@ test("Orders T7: every notice's exact text", () => {
 	assert.equal(stoppedNotice({ build: true, merge: true }, "Gone", "T"), "Order stopped: Gone. Nothing was merged.");
 	assert.equal(stoppedNotice({ build: true, merge: true, buildId: "b" }, "Gone", "T"), "Order stopped: Gone. “T” was built, and nothing was merged.");
 	assert.equal(CANCELED_NOTICE, "Order canceled.");
+});
+
+test("Orders T9: list gives the conversation's open orders, and those that ended since the user's last message", (t) => {
+	const { project, orders, say, draft, later } = fixture(t);
+	const one = draft(P1, "Add search");
+	const two = draft(P2, "Fix login");
+	say(H, { named: [{ kind: "plan", id: one.id }] as OrderMessage["named"] });
+	const a = orders.take(H, { what: "build", plan: one.id });
+	assert.ok(a.ok);
+	orders.cancel(project, a.order.id);
+	assert.deepEqual(orders.list(project, H), [], "ended before any message Lokkit heard");
+	later();
+	orders.messaged(H);
+	say(H, { named: [{ kind: "plan", id: two.id }] as OrderMessage["named"] });
+	const b = orders.take(H, { what: "build", plan: two.id });
+	assert.ok(b.ok);
+	assert.deepEqual(orders.list(project, H).map((o) => o.id), [b.order.id]);
+	assert.deepEqual(orders.list(project, G), [], "another conversation's");
+	orders.end(project, H, { plan: two.id, why: "problem", reason: "Gone" });
+	assert.deepEqual(orders.list(project, H).map((o) => [o.id, o.state]), [[b.order.id, "stopped"]], "ended since the message");
 });
