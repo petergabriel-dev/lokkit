@@ -24,6 +24,12 @@ test("icons: all 19 are the handoff's shapes, inline, in the text's colour, and 
 	assert.match(render(Icon, { name: "x", size: "small" }), /data-size="small"/);
 });
 
+test("icons: copy is the chat previews handoff's shape, under Lucide's licence (DiffView.md)", () => {
+	const html = render(Icon, { name: "copy" });
+	assert.deepEqual(shapes(html), shapes(read("../../../docs/design/reference/chat-previews/icons/copy.svg")));
+	assert.ok(read("./Icon.tsx").includes(read("../../../docs/design/reference/chat-previews/icons/LICENSE.txt").split("\n---\n")[0]!.trim()));
+});
+
 test("icons: both licences are in the file", () => {
 	const source = read("./Icon.tsx"), [isc, mit] = read(`${HANDOFF}LICENSE.txt`).split("\n---\n");
 	assert.ok(source.includes(isc!.trim()));

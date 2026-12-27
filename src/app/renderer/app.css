@@ -2800,6 +2800,169 @@ body {
 	color: var(--ink-muted);
 }
 
+/* --- DiffView (DiffView.md, 2026-12-27): one file of a diff, its lines wrapping in place, never sideways --- */
+
+.diff-file {
+	min-width: 0;
+	font: var(--type-code-line);
+	color: var(--ink);
+	background: var(--code-ground);
+	border-radius: var(--radius-md);
+}
+
+.diff-file + .diff-file {
+	margin-top: var(--space-4);
+}
+
+.diff-head {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	min-height: var(--size-button);
+	padding: 2px 2px 2px var(--space-3);
+	border-bottom: 1px solid var(--glass-stroke);
+}
+
+.diff-path {
+	flex: 1;
+	min-width: 0;
+	margin: 0;
+	font: inherit;
+	overflow-wrap: anywhere;
+}
+
+.diff-label,
+.diff-counts {
+	flex: none;
+	font: var(--type-caption);
+	color: var(--ink-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.diff-plus {
+	color: var(--build);
+}
+
+.diff-minus {
+	color: var(--danger);
+}
+
+.diff-copy {
+	flex: none;
+}
+
+/* Long files: a block of at most 500 rows is laid out only near the view, and keeps its height meanwhile. */
+.diff-block {
+	content-visibility: auto;
+	contain-intrinsic-block-size: auto calc(attr(data-rows type(<number>), 0) * 1lh);
+	padding: var(--space-2) 0;
+}
+
+.diff-block + .diff-block {
+	padding-top: 0;
+}
+
+.diff-line {
+	display: grid;
+	grid-template-columns: 3ch 1ch minmax(0, 1fr);
+	column-gap: var(--space-2);
+	padding: 0 var(--space-3);
+}
+
+/* A wrapped line continues two characters in from its own indent, read from data-in: no style attribute. */
+.diff-line > code {
+	font: inherit;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	tab-size: 2;
+	padding-left: calc((attr(data-in type(<number>), 0) + 2) * 1ch);
+	text-indent: calc((attr(data-in type(<number>), 0) + 2) * -1ch);
+}
+
+/* A selection copies only code. */
+.diff-n,
+.diff-s {
+	user-select: none;
+}
+
+.diff-n {
+	color: var(--ink-muted);
+	text-align: right;
+}
+
+.diff-s {
+	font-weight: 600;
+}
+
+.diff-line[data-m="add"] {
+	background: var(--diff-add-fill);
+}
+
+.diff-line[data-m="add"] .diff-s {
+	color: var(--build);
+}
+
+.diff-line[data-m="del"] {
+	background: var(--diff-del-fill);
+}
+
+.diff-line[data-m="del"] .diff-s {
+	color: var(--danger);
+}
+
+.diff-line mark {
+	color: inherit;
+	border-radius: 3px;
+}
+
+.diff-line[data-m="add"] mark {
+	background: var(--diff-add-mark);
+}
+
+.diff-line[data-m="del"] mark {
+	background: var(--diff-del-mark);
+}
+
+.diff-line[data-m="ctx"] > code {
+	color: var(--ink-muted);
+}
+
+.diff-line[data-m="gap"],
+.diff-line[data-m="note"] {
+	padding-top: var(--space-1);
+	padding-bottom: var(--space-1);
+}
+
+.diff-line[data-m="gap"] > code,
+.diff-line[data-m="note"] > code {
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.diff-note {
+	margin: 0;
+	padding: var(--space-2) var(--space-3);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.diff-cut {
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.diff-raw {
+	min-width: 0;
+	margin: 0;
+	padding: var(--space-2) var(--space-3);
+	font: var(--type-code-line);
+	color: var(--ink);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	tab-size: 2;
+	background: var(--code-ground);
+	border-radius: var(--radius-md);
+}
+
 /* --- BuildReview --- */
 
 .review-body {
