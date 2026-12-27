@@ -830,6 +830,11 @@ Frozen in the chat previews plan (`p-8585ba6d6720`), task 2 (2026-12-27), for ta
 - A line that doesn't fit continues at its indent + 2ch. A leading space counts 1 and a tab counts 2.
 - The indent comes from the line's `data-in` through CSS `attr(data-in type(<number>), 0)`, never a `style` attribute (the app's CSP is `style-src 'self'`).
 
+### Cleanup (task 12)
+
+- **Removed**, with no use left in `src/` or `test/`: `.chat-prose pre` and `.chat-code` (the sideways-scrolling `pre`), `.chat-prose pre code`, `.chat-tool .chat-code`, `.plan-card .chat-prose pre:focus-visible`, and `ToolRow`'s `.chat-tool-summary`.
+- **Kept**: `.chat-tool`, `.chat-tool-line`, `.chat-tool-name`, `.chat-tool-state`, `.chat-tool-failed` and `.chat-command*`, which [CommandRow](#transcript-a-commands-row) still draws (D15); `.plan-card .chat-prose`'s own sideways scroll, for a wide Markdown table (A5).
+
 ### Icon: `copy` and `code` (task 7)
 
 - **File path:** src/app/renderer/Icon.tsx
