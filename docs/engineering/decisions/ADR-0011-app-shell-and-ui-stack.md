@@ -37,6 +37,8 @@ readWhen: changing the app's dependencies, build or windows; touching the render
 - **Two inline styles are allowed under `style-src 'self'`:** OpenUI's `<Renderer>` wrapper `div`s set `position: relative` and `opacity: 1; transition: opacity 0.2s` through the DOM, which the CSP permits. Lokkit's own components still set no `style`, and the CSP is unchanged.
 - **zod runs `jitless`,** set by `src/app/renderer/jitless.ts`, the renderer entry's first import, so it never tests for `eval`.
 
+**Amended by ADR-0040 for project tabs (2026-12-27; [ADR-0040](ADR-0040-project-tabs-in-one-window.md)):** one window holds every project, each in a tab that is its own sandboxed `WebContentsView` on `index.html`, with the renderer baseline above unchanged. A session belongs to the tab that started it, found by sender id. Closing a tab or the window hides it and ends no session; only Stop, a reload, a crash or Quit does.
+
 ## Why
 
 - The user chose the React and Vite renderer, xterm.js with node-pty, packaging in M6 and the scoped dependency rule on 2026-12-09, in the M2 discussion. The draft spec's Electron Forge is a packager, so it's M6's question.

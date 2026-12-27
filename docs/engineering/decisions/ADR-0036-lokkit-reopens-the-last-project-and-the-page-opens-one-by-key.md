@@ -22,6 +22,8 @@ readWhen: touching opening.ts, last.json, recentProjects or savedPath in store.t
   - Every way in ends in one `#openChecked`, which runs `checkProject` and keeps one window per project.
 - **Locate Folder… shares Re-link's confirmation.** For a saved project whose folder is gone, the user picks the folder, `checkProject` runs, the native confirmation shows, the saved state moves, and only then does the project open. File → Re-link Moved Project… uses the same confirm-and-apply (`Opening.relink`). The confirmation now also says how many unmerged Builds can't go on after the move.
 
+**Amended by ADR-0040 for project tabs (2026-12-27; [ADR-0040](ADR-0040-project-tabs-in-one-window.md)):** "window" above now means a project's tab in Lokkit's one window. `#openChecked` keeps one tab per project; the last project reopens in the first tab; a tab made later with no project begins on the open screen, and File → Open Recent opens a saved project by key, in a new tab, or selects its tab if it is open (`Opening.saved`, `Opening.openSaved`). Tabs aren't restored after quitting (D12).
+
 ## Why
 
 - The user wanted a restart to land back in the last project's latest conversation with no clicks (the plan and its handoff, approved 2026-12-23).
