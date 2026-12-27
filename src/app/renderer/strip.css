@@ -12,6 +12,12 @@ body {
 		var(--ambient-base);
 }
 
+/* The overlay page is see-through: the project shows around the list and the note. */
+html[data-page="overlay"],
+html[data-page="overlay"] body {
+	background: none;
+}
+
 /* --- Strip --- */
 
 /* The empty part moves the window; every tab and button doesn't. */
@@ -273,6 +279,162 @@ body {
 	outline-offset: -2px;
 }
 
+/* --- Overlay: the list of projects and the note, a float pane at the top right with no blur --- */
+
+/* The whole see-through page: a click on it, outside the pane, dismisses. */
+.overlay {
+	position: fixed;
+	inset: 0;
+}
+
+.overlay-pane {
+	position: absolute;
+	top: 0;
+	right: var(--space-2);
+	box-sizing: border-box;
+	width: var(--size-pane);
+	max-height: calc(100% - var(--space-8) - var(--space-6));
+	font: var(--type-body);
+	color: var(--ink);
+	background: linear-gradient(var(--glass-fill-modal), var(--glass-fill-modal)), var(--ambient-base);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-modal);
+}
+
+.overlay-list {
+	display: grid;
+	gap: var(--space-2);
+	padding: var(--space-2);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+
+.overlay-section + .overlay-section,
+.overlay-foot {
+	padding-top: var(--space-2);
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.overlay-section h3 {
+	margin: 0;
+	padding: var(--space-1) var(--space-2);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.overlay-section ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.overlay-section li {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1);
+}
+
+.overlay-row {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: var(--space-2);
+	box-sizing: border-box;
+	width: 100%;
+	min-width: 0;
+	min-height: var(--size-option);
+	padding: var(--space-1) var(--space-2);
+	font: var(--type-body);
+	color: var(--ink);
+	text-align: left;
+	background: none;
+	border: 0;
+	border-radius: var(--radius-sm);
+	transition: background-color var(--duration-fade) var(--ease-out);
+}
+
+.overlay-row:hover {
+	background: var(--float-hover);
+}
+
+.overlay-row:active {
+	background: var(--float-selected);
+}
+
+.overlay-row:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+}
+
+.overlay-mark {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: var(--size-icon);
+	height: var(--size-icon);
+	color: var(--ink-muted);
+}
+
+.overlay-mark[data-ring] .icon {
+	animation: tab-spin var(--duration-spin) linear infinite;
+}
+
+.overlay-name {
+	display: grid;
+	flex: 1;
+	min-width: 0;
+}
+
+.overlay-cut {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.overlay-line,
+.overlay-word {
+	flex: none;
+	font: var(--type-caption);
+}
+
+.overlay-line {
+	font-weight: 400;
+	color: var(--ink-muted);
+}
+
+.overlay-word[data-state="needs"] {
+	color: var(--attention);
+}
+
+.overlay-word[data-state="working"] {
+	color: var(--ink-muted);
+}
+
+.overlay-word[data-state="finished"] {
+	color: var(--build);
+}
+
+.overlay-note {
+	display: grid;
+	gap: var(--space-3);
+	padding: var(--space-4);
+}
+
+.overlay-note p {
+	margin: 0;
+}
+
+.overlay-note strong {
+	font: var(--type-body-strong);
+}
+
+.overlay-actions {
+	display: flex;
+	gap: var(--space-2);
+}
+
 /* --- Reduce transparency and reduced motion, for every rule above --- */
 
 @media (prefers-reduced-transparency: reduce) {
@@ -286,6 +448,10 @@ body {
 	}
 
 	.strip-projects[aria-expanded="true"] {
+		background: var(--surface-solid-raised);
+	}
+
+	.overlay-pane {
 		background: var(--surface-solid-raised);
 	}
 
@@ -305,13 +471,15 @@ body {
 @media (prefers-reduced-motion: reduce) {
 	.tab,
 	.tab-close,
-	.strip-projects {
+	.strip-projects,
+	.overlay-row {
 		transition: none;
 	}
 
 	/* The ring is still and the return instant. */
 	.tab[data-back],
-	.tab-mark[data-ring] .icon {
+	.tab-mark[data-ring] .icon,
+	.overlay-mark[data-ring] .icon {
 		animation: none;
 	}
 }

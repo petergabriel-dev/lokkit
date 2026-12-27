@@ -185,6 +185,13 @@ export function when(iso: string, format: Intl.DateTimeFormat = WHEN): string {
 	return Number.isNaN(date.getTime()) ? "" : format.format(date);
 }
 
+/** How long a run has been working, for the list of projects: "just now" under a minute, "N min" under an hour, then "N h". */
+export function duration(ms: number): string {
+	const minutes = Math.floor(Math.max(0, ms) / 60_000);
+	if (minutes < 1) return "just now";
+	return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`;
+}
+
 /** How long ago, for the open screen: minutes for the last hour, hours today, then "Yesterday" and the day. "" when it isn't a date. */
 export function ago(iso: string, now: Date, locale?: string, timeZone?: string): string {
 	const date = new Date(iso);

@@ -151,8 +151,8 @@ test("strip: its styles use tokens only, keep the inset ring, and list every tra
 	const motion = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
 	for (const selector of [".tab", ".tab-close"]) assert.ok(motion.includes(selector), selector);
 	// Every animation stops under Reduce motion: the ring is still, the return instant.
-	assert.match(motion, /\.tab\[data-back\],\s*\.tab-mark\[data-ring\] \.icon \{\s*animation: none;/);
-	assert.equal(css.match(/animation: tab-/g)?.length, 2, "the ring and the return, both listed");
+	assert.match(motion, /\.tab\[data-back\],\s*\.tab-mark\[data-ring\] \.icon,\s*\.overlay-mark\[data-ring\] \.icon \{\s*animation: none;/);
+	assert.equal(css.match(/animation: tab-/g)?.length, 3, "the ring on tabs and in the list, and the return, each listed");
 	const solid = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"), css.indexOf("@media (prefers-reduced-motion"));
 	for (const selector of [".tab:hover", ".tab[data-selected]", ".tab-close:hover"]) assert.ok(solid.includes(selector), selector);
 	// The state's tints sit on a solid ground there.

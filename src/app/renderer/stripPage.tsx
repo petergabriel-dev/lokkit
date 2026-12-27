@@ -1,9 +1,11 @@
 /// <reference types="vite/client" />
-// The window's own page: the strip, and the field behind every project (ProjectTabs.md).
+// The window's own page: the strip, and the field behind every project (ProjectTabs.md). As `strip.html#overlay`, the
+// see-through view over the project that draws the list of projects or the note.
 import "./strip.css";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { StripApi, TabsView } from "../preload/strip.ts";
+import type { OverlayView, StripApi, TabsView } from "../preload/strip.ts";
+import { Overlay } from "./Overlay.tsx";
 import { Strip } from "./Strip.tsx";
 
 declare global {
@@ -30,8 +32,22 @@ function StripPage() {
 	);
 }
 
+function OverlayPage() {
+	const [view, setView] = useState<OverlayView>();
+	useEffect(() => window.strip.onTabs<OverlayView>(setView), []);
+	if (!view) return null;
+	return (
+		<Overlay view={view} now={new Date()} onSelect={window.strip.select} onStop={window.strip.stop} onOpenRecent={window.strip.openRecent}
+			onOpenAnother={window.strip.openAnother} onDismiss={window.strip.dismiss} onNote={window.strip.noteAction} />
+	);
+}
+
+// Set before the first paint: the overlay page draws no field (strip.css), so the project shows through.
+const overlay = location.hash === "#overlay";
+if (overlay) document.documentElement.dataset.page = "overlay";
+
 createRoot(document.getElementById("root")!).render(
 	<StrictMode>
-		<StripPage />
+		{overlay ? <OverlayPage /> : <StripPage />}
 	</StrictMode>,
 );
