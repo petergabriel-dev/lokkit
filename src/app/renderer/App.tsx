@@ -1463,12 +1463,12 @@ export function App() {
 	};
 
 	// A session's panel: a conversation's in the centre, a worker's in the WorkerModal.
-	const panelFor = (session: SessionView, active: boolean) => {
+	const panelFor = (session: SessionView, active: boolean, inWindow = false) => {
 		const row = rows.find((r) => r.id === session.key);
 		const build = buildOf(session.id);
 		const chat = session.id ? chats[session.id] : undefined;
 		return (
-			<SessionPanel key={session.key} session={session} label={row ? threadLabel(row) : ""} active={active}
+			<SessionPanel key={session.key} session={session} label={row ? threadLabel(row) : ""} active={active} inWindow={inWindow}
 				{...(row && session.mode === "home" ? { name: conversationName(row), ...(row.checkout ? { checkout: row.checkout } : {}) } : {})}
 				onSwitch={(key, target) => void switchSession(key, target)}
 				rows={chat?.rows ?? []} hidden={chat?.hidden} questionErrors={session.id ? questionErrors[session.id] : undefined}
@@ -1559,7 +1559,7 @@ export function App() {
 					approving={approving} approveError={approveError?.text} buildCap={state.buildCap}
 					agent={plan?.buildRequest?.cli ?? record?.cli} models={state.models} connected={connected} />
 			) : tab === "notes" ? <PlannerNotes notes={state.notes} thread={thread} />
-				: session ? panelFor(session, true) : <SavedLog events={logs[thread]} ended="This planner has ended." plans={renderPlan} thumbs={window.lokkit.thumb} />;
+				: session ? panelFor(session, true, true) : <SavedLog events={logs[thread]} ended="This planner has ended." plans={renderPlan} thumbs={window.lokkit.thumb} />;
 			return {
 				menu: (
 					<PlannerActions key={thread} running={running} resumable={resumableThread(thread)} blocked={session?.status === "switching"}
@@ -1592,7 +1592,7 @@ export function App() {
 			<WorkerBody><BuildReview key={build.id} build={build} title={title} review={r?.review} loading={r?.loading ?? true} error={r?.error} notice={r?.notice} busy={r?.busy}
 				onRefresh={() => void loadReview(build.id)} onMerge={(head) => void mergeBuild(build.id, head)} onRequestChanges={(note) => void requestChanges(build, note)}
 				waiting={checkoutWait(state.checkout, { build: build.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} offers={offerProps} /></WorkerBody>
-		) : running ? panelFor(session, true) : <SavedLog events={logs[build.thread]} ended={buildEndedLine(build.status)} thumbs={window.lokkit.thumb} />;
+		) : running ? panelFor(session, true, true) : <SavedLog events={logs[build.thread]} ended={buildEndedLine(build.status)} thumbs={window.lokkit.thumb} />;
 		const resumingNowBusy = resuming[build.thread]?.busy === true;
 		const refused = resuming[build.thread]?.error;
 		return {

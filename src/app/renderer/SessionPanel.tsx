@@ -449,6 +449,11 @@ interface Props extends PlanChangeActions {
 	checkout?: "holds" | "waits";
 	/** The composer's picker: "Switch to <agent>" was pressed, with the model and effort picked for it. */
 	onSwitch?(key: string, target: AgentChoice): void;
+	/**
+	 * In the worker window: no header (its details are in the window's "…"), one quiet status line above the message
+	 * box, and a planner's model and agent in the bare picker there. A Build never gets a picker.
+	 */
+	inWindow?: boolean;
 }
 
 /** M10a: a conversation's name in its header, one line of at most 60 characters. */
@@ -460,7 +465,7 @@ export function headerName(name: string): string {
 export function SessionPanel({ checking,
 	session, label: name, active, rows, hidden, questionErrors, sendError, onEdited, onSend, onStop, onAnswer, onSwitchMenu, onSetModel, build, onStopBuild, onReview,
 	savedModels, connected, missing, resume, plannerDefault, proposalErrors, onProposal, onDismissProposal, offers, plans,
-	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, onSaveSnippet, onField, drop, ...planActions
+	login, onSignIn, onCheckSignIn, work, name: title, checkout, onSwitch, plansShown, onTogglePlans, attachments, mentions, skills, unavailable, objects, actions, snippets, commands, onSaveSnippet, onField, drop, inWindow = false, ...planActions
 }: Props) {
 	const composer = useRef<FieldHandle>(null);
 	// M11c: the handle goes to App too, so the File menu's Save as Snippet… reads this Composer's text.
@@ -509,6 +514,17 @@ export function SessionPanel({ checking,
 				working: "working…", waiting: "waiting for you", exited: "paused", switching: "restarting…", error: "failed",
 			}[session.status]
 			: { starting: "starting…", idle: "", working: "working…", waiting: "waiting for you", exited: "ended", switching: `switching to ${session.switchingTo ?? "another agent"}…`, error: "failed" }[session.status];
+	// D15: the window's state already says working, waiting, ready, ended or failed; this line says only what it doesn't.
+	const quiet = running && noticeShown && session.notice
+		? session.notice
+		: session.signedOut && session.status === "error"
+			? (login?.busy ? "waiting for sign-in…" : "not signed in")
+			: session.status === "starting" ? "starting…"
+			: switching ? (build ? "restarting…" : `switching to ${session.switchingTo ?? "another agent"}…`)
+			: "";
+	const quietLine = <p className="panel-quiet" aria-live="polite">{quiet}</p>;
+	// The bare picker: a conversation's, and in the window a planner's; never a Build's.
+	const picked = conversation || (inWindow && !build && session.mode === "plan");
 	const starting = !session.id || session.status === "starting" || switching;
 	const warn = session.expectedVersion !== undefined && session.version !== session.expectedVersion;
 	const chatStatus = agentStatus(session.status);
@@ -519,8 +535,8 @@ export function SessionPanel({ checking,
 		: "";
 
 	return (
-		<main className="panel" data-mode={session.mode} id={`panel-${session.key}`} hidden={!active} aria-label={name} {...drop}>
-			<div className="panel-header">
+		<main className={inWindow ? "panel panel-window" : "panel"} data-mode={session.mode} id={`panel-${session.key}`} hidden={!active} aria-label={name} {...drop}>
+			{!inWindow && <div className="panel-header">
 				{/* Only the limits shrink; the CLI and mode never do, and the progress, state and buttons wrap to a second line when they don't fit (row 51, MF11). */}
 				<span className="panel-what">
 					{conversation ? (
@@ -562,7 +578,7 @@ export function SessionPanel({ checking,
 						</button>
 					)}
 				</span>
-			</div>
+			</div>}
 			{warn && (
 				<div className="panel-warning" role="status">
 					{session.version
@@ -573,6 +589,7 @@ export function SessionPanel({ checking,
 			{build && <BuildLines build={build} actions={planActions} />}
 			{session.status === "error" && <p className="panel-error" role="alert">{session.error && <PathText text={session.error} />}</p>}
 			{session.status === "error" && session.signedOut && <SignIn cli={session.cli} login={login} onSignIn={onSignIn} onCheckSignIn={onCheckSignIn} />}
+			{inWindow && session.status === "error" && quietLine}
 			{session.status !== "error" && (
 				<>
 					<Transcript rows={rows} hidden={hidden} mode={session.mode} status={chatStatus} questionErrors={questionErrors} sent={sent} {...(attachments?.thumbs ? { thumbs: attachments.thumbs } : {})}
@@ -583,10 +600,12 @@ export function SessionPanel({ checking,
 							...(proposalErrors ? { errors: proposalErrors } : {}),
 							onAction: (cardId, action) => onProposal(session.key, cardId, action), onDismiss: (cardId) => onDismissProposal(session.key, cardId),
 						} : undefined} {...(session.mode === "home" && work ? { work } : {})} {...(session.mode === "home" && offers ? { offers } : {})} {...(plans ? { plans } : {})} />
+					{inWindow && quietLine}
 					<Composer agent={label} status={chatStatus} error={sendError} {...(onEdited ? { onEdited: () => onEdited(session.key) } : {})} fieldRef={field}
-						ended={{ line: session.mode === "plan" ? "This planner has ended." : "This conversation has ended.", ...(resume && !build ? { resume } : {}) }}
-						{...(conversation ? {
-							placeholder: "Write to this conversation, or say “plan …”",
+						ended={{ line: session.mode === "plan" ? "This planner has ended." : "This conversation has ended.", ...(resume && !build && !inWindow ? { resume } : {}) }}
+						{...(inWindow ? { stopName: "Stop this turn", placeholder: build ? "Message the Build" : "Message the planner" } : {})}
+						{...(picked ? {
+							...(conversation ? { placeholder: "Write to this conversation, or say “plan …”" } : {}),
 							// Only an idle conversation switches agents or sets its model and effort (Composer and picker spec).
 							...(session.status !== "exited" ? {
 								picker: <AgentPicker bare agents={pickerAgents(connected ?? [], missing, checking)}

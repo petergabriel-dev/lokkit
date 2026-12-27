@@ -1979,6 +1979,61 @@ body {
 	min-height: 0;
 }
 
+/* The Chat tab: messages, the quiet line and the message box in one centred column, min(100%, --size-composer),
+   --space-6 in from each side when narrower. The transcript stays full width, so its scrollbar is at the edge; each
+   row keeps its own --space-3. */
+.worker-panel .chat-transcript {
+	padding-inline: max(var(--space-6) - var(--space-3), (100% - var(--size-composer)) / 2 - var(--space-3));
+}
+
+.panel-window > .chat-composer,
+.panel-quiet {
+	box-sizing: border-box;
+	width: min(100% - 2 * var(--space-6), var(--size-composer));
+	margin-inline: auto;
+}
+
+/* D15: says only what the window's state doesn't; empty, it takes no room but stays for the screen reader. */
+.panel-quiet {
+	margin-block: 0;
+	padding: var(--space-1) var(--space-3) 0;
+	color: var(--ink-muted);
+	font: var(--type-caption);
+}
+
+.panel-quiet:empty {
+	padding: 0;
+}
+
+/* The Notes tab: one list, newest first, the type and time under each text, hairlines between. */
+.worker-notes {
+	margin: 0;
+	padding: var(--space-3) var(--space-6) var(--space-6);
+	list-style: none;
+}
+
+.worker-notes > li {
+	display: grid;
+	gap: var(--space-1);
+	padding-block: var(--space-3);
+	border-bottom: 1px solid var(--glass-stroke);
+}
+
+.worker-notes > li:last-child {
+	border-bottom: 0;
+}
+
+.worker-note-text {
+	color: var(--ink);
+	font: var(--type-body);
+	white-space: pre-wrap;
+}
+
+.worker-note-when {
+	color: var(--ink-muted);
+	font: var(--type-caption);
+}
+
 .worker-tab:focus-visible,
 .worker-count:focus-visible {
 	outline: 2px solid var(--focus);

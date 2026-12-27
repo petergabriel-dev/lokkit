@@ -152,6 +152,9 @@ test("the panel header shows the CLI and mode in full: only the limits shorten, 
 	assert.match(rule(".panel-limits"), /width: 0;[\s\S]*min-width: 0;[\s\S]*text-overflow: ellipsis;/, "the limits add nothing to the narrowest width and end in an ellipsis");
 	assert.match(rule(".panel-state"), /flex: none;[\s\S]*flex-wrap: wrap;[\s\S]*max-width: 100%;/);
 	assert.match(rule(".panel-header"), /flex-wrap: wrap;/);
+	// In the worker window a planner's and a Build's panel have no header: the limits are in "…" Access.
+	assert.ok(panel.includes("{!inWindow && <div className=\"panel-header\">"));
+	assert.ok(app.includes("panelFor(session, true, true)"), "a worker's panel is in the window");
 });
 
 test("the cap: Approve Build is disabled while capped, described by the reason, which shows only when capped", () => {
@@ -259,18 +262,19 @@ test("M8b T6: SessionPicker shows the saved model and effort, its loading, empty
 	assert.match(hostile, /&lt;img src=x onerror=alert\(1\)&gt;/);
 	assert.doesNotMatch(hostile, /<img/);
 
-	// In a planner's header: while running; none once the session has ended; a Build shows text.
+	// In the worker window: no header selects. A planner's model is in its message box's bare picker; a Build's is
+	// text in "…" Agent, and its message box has no picker.
 	const session = { key: "s1", id: "123e4567-e89b-42d3-a456-426614174000", cli: "claude" as const, mode: "plan" as const, status: "idle" as const, models, model: "opus", effort: "high" };
-	const props = { session, label: "Claude Code · Discuss", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSetModel: noop, onSignIn: noop, onCheckSignIn: noop };
+	const props = { session, label: "Claude Code · Discuss", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSetModel: noop, onSignIn: noop, onCheckSignIn: noop, inWindow: true, connected: ["claude" as const] };
 	const live = render(SessionPanel, props);
-	assert.match(live, /picker-select/);
-	assert.match(render(SessionPanel, { ...props, session: { ...session, status: "working" as const } }), /<select class="picker-select" disabled="" title="Wait for the turn to end\.">/);
-	assert.doesNotMatch(render(SessionPanel, { ...props, session: { ...session, status: "exited" as const } }), /picker/);
+	assert.doesNotMatch(live, /picker-select|panel-header/);
+	assert.match(live, /aria-label="Agent, model and effort: Claude Code · Opus 5\.5 · high"/);
 	const build = { id: "b-000000000001", done: 1, total: 3, ready: false, status: "active" as const };
 	const building = render(SessionPanel, { ...props, session: { ...session, mode: "build" as const }, build });
-	assert.doesNotMatch(building, /<select/);
-	assert.match(building, /<span class="panel-choice"> · Opus 5\.5 · high<\/span>/);
-	assert.doesNotMatch(render(SessionPanel, { ...props, session: { ...session, mode: "build" as const, model: undefined, effort: undefined }, build }), /panel-choice/, "the agent's default: nothing");
+	assert.doesNotMatch(building, /<select|agent-picker|panel-choice/);
+	const agent = app.slice(app.indexOf("const agentWords = (thread: string)"), app.indexOf("const detailsOf"));
+	assert.ok(agent.includes("(session?.models ?? state.models?.[cli])?.find((m) => m.id === model)?.label ?? model"), "the model's label, else its id");
+	assert.ok(agent.includes("...(effort !== undefined ? [effort] : [])"), "the agent's default: nothing");
 });
 
 test("M8b T6: App sends a choice with setModel, announces what the server answered, and keeps the list for a tab that learns its id later", () => {
@@ -1142,11 +1146,11 @@ test("M10a T14: a conversation's header shows its name and limits, its agent onc
 	// At most 60 characters, on one line.
 	assert.equal(headerName("x".repeat(80)), `${"x".repeat(59)}…`);
 	assert.equal(headerName("a\nb"), "a b");
-	// A planner's header is unchanged: its mode chip, its selects and Switch…, and never a chip.
-	const planner = render(SessionPanel, { ...props, session: { ...session, mode: "plan" as const }, checkout: "holds" });
-	assert.match(planner, /<span class="panel-who">Codex 0\.175\.0 · <span class="mode-word">Plan<\/span><\/span>/);
-	assert.match(planner, />Switch…<\/button>/);
-	assert.doesNotMatch(planner, /panel-checkout|Write to this conversation/);
+	// A planner's panel in the window has no header: no mode chip, selects, Switch… or chip; its agent, version and
+	// limits are in "…".
+	const planner = render(SessionPanel, { ...props, session: { ...session, mode: "plan" as const }, checkout: "holds", inWindow: true });
+	assert.doesNotMatch(planner, /panel-header|panel-who|mode-word|picker-select|Switch…|panel-checkout|Write to this conversation|full access/);
+	assert.ok(app.includes("details: detailsOf(conversationTitle(record?.startedBy ?? session?.startedBy), thread, { access: MODE_LIMITS.plan }),"));
 	// The window passes each conversation its name and its checkout from the list's row.
 	assert.ok(app.includes('{...(row && session.mode === "home" ? { name: conversationName(row), ...(row.checkout ? { checkout: row.checkout } : {}) } : {})}'));
 	// M10d: the checkout chip is a quiet Badge, as a worker's mode chip.
@@ -1179,6 +1183,43 @@ test("M10a T14: a conversation's composer carries the picker and its placeholder
 	// switchSession and setModel still refuse a session that isn't idle.
 	assert.ok(app.includes('if (!session?.id || session.mode === "build" || session.status !== "idle") return undefined;'));
 	assert.ok(app.includes('if (!session?.id || session.status !== "idle") return undefined;'));
+});
+
+test("worker window: a planner's message box has the bare picker and a Build's none; the quiet line says only what the state doesn't; the square is Stop this turn", async () => {
+	const { render } = await import("./render.ts");
+	const { SessionPanel } = await import("./SessionPanel.tsx");
+	const noop = () => {};
+	const models = [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }];
+	const session = { key: "s1", id: "p1", cli: "codex" as const, mode: "plan" as const, status: "idle" as const, models, model: "gpt-6", effort: "high" };
+	const props = { session, label: "Planner", active: true, rows: [], onSend: noop, onStop: noop, onAnswer: noop, onSignIn: noop, onCheckSignIn: noop, connected: ["codex" as const], inWindow: true };
+	const planner = render(SessionPanel, props);
+	assert.match(planner, /<div class="chat-composer-picker"><button type="button" class="button agent-picker agent-picker-bare"[^>]* aria-label="Agent, model and effort: Codex · GPT-6 · high">/);
+	assert.ok(planner.includes('placeholder="Message the planner"'));
+	assert.ok(render(SessionPanel, { ...props, session: { ...session, status: "working" as const } }).includes('disabled="" title="Wait for the turn to end."><span class="agent-picker-label">'), "off unless idle, with its reason");
+	const build = { id: "b-000000000001", done: 1, total: 3, ready: false, status: "active" as const };
+	const building = render(SessionPanel, { ...props, session: { ...session, mode: "build" as const }, build });
+	assert.doesNotMatch(building, /agent-picker/, "a Build's agent and model can't change here");
+	assert.ok(building.includes('placeholder="Message the Build"'));
+	// D15: one quiet line above the message box, only for what the window's state doesn't say.
+	const quiet = (extra: object, b?: typeof build) => render(SessionPanel, { ...props, session: { ...session, ...extra }, ...(b ? { build: b } : {}) }).match(/<p class="panel-quiet" aria-live="polite">([^<]*)<\/p>/)?.[1];
+	assert.equal(quiet({ status: "switching", switchingTo: "Claude Code" }), "switching to Claude Code…");
+	assert.equal(quiet({ status: "switching" }, build), "restarting…");
+	assert.equal(quiet({ status: "starting" }), "starting…");
+	for (const status of ["working", "waiting", "idle"] as const) assert.equal(quiet({ status }), "", status);
+	assert.equal(quiet({ status: "error", signedOut: true }), "not signed in");
+	// A notice shows once an effect marks it shown, which a static render doesn't run.
+	assert.ok(read("./SessionPanel.tsx").includes("const quiet = running && noticeShown && session.notice\n\t\t? session.notice"), "a shown notice");
+	assert.match(planner, /<p class="panel-quiet" aria-live="polite"><\/p><div class="chat-composer/, "above the message box");
+	// The square: "Stop this turn" in the window only; a conversation's keeps "Stop".
+	const working = render(SessionPanel, { ...props, session: { ...session, status: "working" as const } });
+	assert.match(working, /aria-label="Stop this turn"/);
+	assert.doesNotMatch(working, /aria-label="Stop"/);
+	const conversation = render(SessionPanel, { ...props, inWindow: false, session: { ...session, mode: "home" as const, status: "working" as const } });
+	assert.match(conversation, /aria-label="Stop"/);
+	assert.doesNotMatch(conversation, /Stop this turn|panel-quiet/);
+	// One centred column of --size-composer, --space-6 in from each side when narrower.
+	assert.match(rule(".panel-window > .chat-composer,\n.panel-quiet"), /width: min\(100% - 2 \* var\(--space-6\), var\(--size-composer\)\);\s*margin-inline: auto;/);
+	assert.match(rule(".worker-panel .chat-transcript"), /var\(--size-composer\)/);
 });
 
 test("M10a T15: a waiting merge shows its title, who is editing and Cancel merge, with Merge and Request changes disabled; Cancel sends the one request for that Build", async () => {
@@ -1555,6 +1596,7 @@ test("M11b T7: the / list's actions open the menu's own UI and send nothing; a w
 	assert.ok(actions.includes('{ id: "mcp", run: () => void openMcpServers() },'));
 	assert.doesNotMatch(actions, /window\.lokkit\.(send|startSession|sendParts|startParts)/);
 	assert.ok(app.includes('objects={objects} actions={actionsFor(session.key, session.mode !== "home" || build !== undefined)}'), "a planner's or Build's panel is a worker's");
+	assert.equal(app.split("panelFor(session, true, true)").length - 1, 2, "a planner's and a Build's Chat tab draw the panel in window mode");
 	assert.ok(app.includes("objects={objects} actions={actionsFor(START_KEY, false)}"));
 	// A Build's own thread is the Build: it isn't listed as a conversation (the server refuses its snapshot).
 	assert.ok(app.includes('state.threads.filter((thread) => thread.mode !== "build")'));
@@ -1596,6 +1638,10 @@ test("L1: an ended session's panel stays: its header reads ended, its transcript
 	// Nothing sent yet, so nothing is saved to resume.
 	assert.doesNotMatch(render(SessionPanel, props), />Resume</);
 	assert.match(render(SessionPanel, { ...props, session: { ...session, mode: "plan" }, resume }), /This planner has ended\.<\/p><button/);
+	// In the window, Resume planner is in "…": the message box only says it has ended.
+	const ended = render(SessionPanel, { ...props, session: { ...session, mode: "plan" }, resume, inWindow: true });
+	assert.match(ended, /<p class="chat-muted">This planner has ended\.<\/p><\/div>/);
+	assert.doesNotMatch(ended, />Resume<|aria-live="polite"> · ended/);
 	assert.ok(app.includes("if (!resumableThread(id)) return {};"));
 });
 

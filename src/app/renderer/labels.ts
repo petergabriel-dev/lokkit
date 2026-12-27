@@ -208,6 +208,22 @@ export function ago(iso: string, now: Date, locale?: string, timeZone?: string):
 	return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", ...(then.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }), timeZone }).format(date);
 }
 
+/**
+ * A note's time in the worker window: "Today, 14:02", "Yesterday, 9:05 AM", else when()'s "Dec 10, 4:10 PM". The
+ * clock is the locale's, as in dateFormat. "" when it isn't a date.
+ */
+export function noteWhen(iso: string, now: Date, locale?: string, timeZone?: string): string {
+	const date = new Date(iso);
+	if (Number.isNaN(date.getTime())) return "";
+	const day = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone });
+	const [then, today] = [day.format(date), day.format(now)];
+	const gap = Date.parse(today) - Date.parse(then);
+	if (gap !== 0 && gap !== 86_400_000) return when(iso, dateFormat(locale, timeZone));
+	const twelveHour = new Intl.DateTimeFormat(locale, { hour: "numeric", timeZone }).resolvedOptions().hour12;
+	const time = new Intl.DateTimeFormat(locale, { hour: twelveHour ? "numeric" : "2-digit", minute: "2-digit", timeZone }).format(date);
+	return `${gap === 0 ? "Today" : "Yesterday"}, ${time}`;
+}
+
 interface ThreadNaming {
 	cli: Cli;
 	mode: Mode | "discuss" | "code";

@@ -109,11 +109,20 @@ test("M10b T9: a planner's tabs: its saved log read-only with no composer; its l
 	assert.doesNotMatch(tab, /← Plans/);
 	assert.ok(buttons(tab).includes("Approve Build") && buttons(tab).includes("Clear draft"), buttons(tab).join());
 	assert.match(render(modal.PlannerPlan, { ...detail, plans, thread: "none" }), /No plan yet\. The planner saves one when it&#x27;s ready\./);
-	// Notes: its own, grouped.
-	const notes = [{ id: "n1", thread: "t1", type: "decision" as const, text: "Cap at <3>", createdAt: "2026-12-19T00:00:00.000Z" }, { id: "n2", thread: "t2", type: "decision" as const, text: "Other", createdAt: "2026-12-19T00:00:00.000Z" }];
+	// Notes: its own, one list, newest first, each text over "<Type> · <when>".
+	const today = new Date().toISOString();
+	const notes = [
+		{ id: "n1", thread: "t1", type: "decision" as const, text: "Cap at <3>", createdAt: "2026-12-19T00:00:00.000Z" },
+		{ id: "n2", thread: "t2", type: "decision" as const, text: "Other", createdAt: "2026-12-19T00:00:00.000Z" },
+		{ id: "n3", thread: "t1", type: "constraint" as const, text: "Keep it local", createdAt: today },
+	];
 	const own = render(modal.PlannerNotes, { notes, thread: "t1" });
-	assert.match(own, /<h2>Decisions \(1\)<\/h2>/);
-	assert.match(own, /Cap at &lt;3&gt;/);
+	assert.doesNotMatch(own, /<h2>/, "no type headings");
+	const items = [...own.matchAll(/<li><span class="worker-note-text">([^<]*)<\/span><span class="worker-note-when">([^<]*)<\/span><\/li>/g)].map((m) => [m[1], m[2]]);
+	assert.deepEqual(items.map((i) => i[0]), ["Keep it local", "Cap at &lt;3&gt;"], "newest first, plain text");
+	assert.match(items[0]![1]!, /^Constraint · Today, \d{1,2}:\d{2}( [AP]M)?$/);
+	assert.match(items[1]![1]!, /^Decision · Dec 19, /);
+	assert.match(own, /^<div class="worker-body"><div class="worker-scroll"><ul class="worker-notes">/, "a list");
 	assert.doesNotMatch(own, /Other/);
 	assert.match(render(modal.PlannerNotes, { notes, thread: "t3" }), /No notes yet\./);
 });

@@ -824,6 +824,8 @@ export interface ComposerProps {
 	ended?: { line: string; resume?: { busy: boolean; error?: string; onResume(): void } };
 	/** M11c: opens the SnippetsDialog's editor with this text; given, "Save as Snippet…" is the last action in the / list. */
 	onSaveSnippet?(text: string): void;
+	/** The square's name and tooltip: "Stop this turn" in the worker window, "Stop" elsewhere. */
+	stopName?: string;
 }
 
 // ── M11b: the field's DOM, read as draft positions (draft.ts) ──
@@ -868,7 +870,7 @@ export function editStep(way: "undo" | "redo"): void {
 	if (document.activeElement?.dispatchEvent(step)) document.execCommand(way);
 }
 
-export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, onEdited, busy = false, hold = false, attachments, mentions, skills, unavailable, objects, actions: given, snippets, commands, ended, onSaveSnippet }: ComposerProps) {
+export function Composer({ agent, status, error, onSend, onStop, fieldRef, placeholder, picker, draft: held, onDraft, onEdited, busy = false, hold = false, attachments, mentions, skills, unavailable, objects, actions: given, snippets, commands, ended, onSaveSnippet, stopName = "Stop" }: ComposerProps) {
 	const [own, setOwn] = useState<Draft>(EMPTY_DRAFT);
 	const draft = held ?? own;
 	const latest = useRef(draft);
@@ -1374,7 +1376,7 @@ export function Composer({ agent, status, error, onSend, onStop, fieldRef, place
 	};
 	const buttons = (
 		<div className="chat-composer-buttons">
-			{working && <IconButton icon="square" name="Stop" round className="chat-stop" onClick={onStop} />}
+			{working && <IconButton icon="square" name={stopName} round className="chat-stop" onClick={onStop} />}
 			<IconButton icon="arrow-up" name={busy ? "Starting…" : pending ? "Sending…" : "Send"} tone="primary" round
 				disabled={!canSend || pending} aria-busy={busy || pending || undefined} title={!canSend && problem ? problem : undefined} onClick={send} />
 		</div>

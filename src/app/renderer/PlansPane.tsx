@@ -50,7 +50,7 @@ const NOTE_HEADINGS: Record<NoteRecord["type"], string> = {
 	requirement: "Requirements", decision: "Decisions", constraint: "Constraints", question: "Questions",
 	preference: "Preferences", implementation: "Implementation", lesson: "Lessons",
 };
-const NOTE_WORDS: Record<NoteRecord["type"], string> = {
+export const NOTE_WORDS: Record<NoteRecord["type"], string> = {
 	requirement: "Requirement", decision: "Decision", constraint: "Constraint", question: "Question",
 	preference: "Preference", implementation: "Implementation", lesson: "Lesson",
 };

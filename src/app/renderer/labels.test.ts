@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { ago, buildState, duration, CHECKOUT_LABELS, conversationName, dateFormat, MODE_LABELS, MODE_LIMITS, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
+import { ago, buildState, duration, CHECKOUT_LABELS, conversationName, dateFormat, MODE_LABELS, MODE_LIMITS, noteWhen, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
 
 const MORNING = "2026-12-10T09:05:00Z";
 const AFTERNOON = "2026-12-10T16:10:00Z";
@@ -149,4 +149,14 @@ test("duration: just now under a minute, minutes under an hour, then whole hours
 	assert.deepEqual([0, 59_999, -5].map(duration), ["just now", "just now", "just now"], "a clock set back reads as just now");
 	assert.deepEqual([MIN, 12 * MIN + 30_000, 59 * MIN].map(duration), ["1 min", "12 min", "59 min"]);
 	assert.deepEqual([60 * MIN, 119 * MIN, 26 * 60 * MIN].map(duration), ["1 h", "1 h", "26 h"]);
+});
+
+test("noteWhen: Today or Yesterday with the locale's clock, then when()'s day and time", () => {
+	const at = (iso: string, locale = "en-GB") => noteWhen(iso, new Date("2026-12-27T15:00:00Z"), locale, "UTC");
+	assert.equal(at("2026-12-27T14:02:00Z"), "Today, 14:02");
+	assert.equal(at("2026-12-27T09:05:00Z"), "Today, 09:05");
+	assert.equal(at("2026-12-27T14:02:00Z", "en-US"), "Today, 2:02 PM");
+	assert.equal(at("2026-12-26T23:59:00Z"), "Yesterday, 23:59");
+	assert.equal(at("2026-12-25T10:00:00Z", "en-US"), "Dec 25, 10:00 AM");
+	assert.equal(at("not a date"), "");
 });

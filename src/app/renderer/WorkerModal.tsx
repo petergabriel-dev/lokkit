@@ -11,7 +11,8 @@ import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { Transcript, type Thumbs, type TranscriptPlans } from "./Chat.tsx";
 import { savedChat } from "./chat.ts";
 import { IconButton } from "./Icon.tsx";
-import { NoteGroups, PlanDetail, type PlanDetailProps } from "./PlansPane.tsx";
+import { noteWhen } from "./labels.ts";
+import { NOTE_WORDS, PlanDetail, type PlanDetailProps } from "./PlansPane.tsx";
 import { latestPlan, type WorkerTab } from "./work.ts";
 
 export type WorkerKind = "planner" | "build";
@@ -229,10 +230,25 @@ export function SavedLog({ events, ended, thumbs, plans }: { events: readonly Ch
 	);
 }
 
-/** The planner's Notes tab: its own notes, grouped by type. */
+/** The planner's Notes tab: its own notes, newest first, each text over "<Type> · <when>". A list. */
 export function PlannerNotes({ notes, thread }: { notes: readonly NoteRecord[]; thread: string | undefined }) {
-	const own = thread === undefined ? [] : notes.filter((n) => n.thread === thread);
-	return <WorkerBody>{own.length ? <div className="worker-pad"><NoteGroups notes={own} /></div> : <p className="muted worker-message">No notes yet.</p>}</WorkerBody>;
+	// Newest first; ISO times sort as text.
+	const own = thread === undefined ? [] : notes.filter((n) => n.thread === thread).sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+	const now = new Date();
+	return (
+		<WorkerBody>
+			{own.length ? (
+				<ul className="worker-notes">
+					{own.map((n) => (
+						<li key={n.id}>
+							<span className="worker-note-text">{n.text}</span>
+							<span className="worker-note-when">{[NOTE_WORDS[n.type], noteWhen(n.createdAt, now)].filter(Boolean).join(" · ")}</span>
+						</li>
+					))}
+				</ul>
+			) : <p className="muted worker-message">No notes yet.</p>}
+		</WorkerBody>
+	);
 }
 
 /** A Build's Chat when its session isn't running: the line in place of the composer. */
