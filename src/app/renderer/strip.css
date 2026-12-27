@@ -66,6 +66,25 @@ body {
 	border: 1px solid transparent;
 	border-radius: var(--radius-md);
 	transition: background-color var(--duration-fade) var(--ease-out);
+	/* Its own width decides wide or slim (@container below). */
+	container-type: inline-size;
+}
+
+/* A tab with a state draws its name in --ink. */
+.tab[data-state] {
+	color: var(--ink);
+}
+
+/* Came back from closed: it rises into place once, never taking the focus or the selection. */
+.tab[data-back] {
+	animation: tab-return var(--duration-reveal) var(--ease-out);
+}
+
+@keyframes tab-return {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
 }
 
 .tab:hover {
@@ -104,12 +123,77 @@ body {
 	height: var(--size-icon);
 }
 
+/* The ring: an agent is working. */
+.tab-mark[data-ring] .icon {
+	animation: tab-spin var(--duration-spin) linear infinite;
+}
+
+@keyframes tab-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
 .tab-name {
 	flex: 1;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+/* --- The state: a pill after the name; under 190 px, a 20 px mark in the same colours --- */
+
+.tab-state {
+	/* The board's pill and mark height. */
+	--tab-state-size: 20px;
+	display: grid;
+	flex: none;
+	font: var(--type-caption);
+}
+
+.tab-pill,
+.tab-slim {
+	box-sizing: border-box;
+	height: var(--tab-state-size);
+	border-radius: var(--radius-pill);
+}
+
+.tab-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 0 var(--space-2);
+	white-space: nowrap;
+}
+
+.tab-slim {
+	display: none;
+	place-items: center;
+	width: var(--tab-state-size);
+}
+
+.tab-state[data-state="needs"] .tab-pill,
+.tab-state[data-state="needs"] .tab-slim {
+	color: var(--attention);
+	background: var(--attention-tint);
+	border: 1px solid var(--attention);
+}
+
+.tab-state[data-state="finished"] .tab-pill,
+.tab-state[data-state="finished"] .tab-slim {
+	color: var(--build);
+	background: var(--build-tint);
+}
+
+/* @container can't read a custom property: 190px is written here and in ProjectTabs.md. */
+@container (width < 190px) {
+	.tab-pill {
+		display: none;
+	}
+
+	.tab-slim {
+		display: grid;
+	}
 }
 
 /* Over the mark, centred in the tab's height: shown on the selected tab, on hover, and with the keyboard on the tab. */
@@ -168,11 +252,28 @@ body {
 	.tab-close:hover {
 		background: var(--surface-solid-raised);
 	}
+
+	/* The tints over a solid ground, as app.css does. */
+	.tab-state[data-state="needs"] .tab-pill,
+	.tab-state[data-state="needs"] .tab-slim {
+		background: linear-gradient(var(--attention-tint), var(--attention-tint)), var(--surface-solid-raised);
+	}
+
+	.tab-state[data-state="finished"] .tab-pill,
+	.tab-state[data-state="finished"] .tab-slim {
+		background: linear-gradient(var(--build-tint), var(--build-tint)), var(--surface-solid-raised);
+	}
 }
 
 @media (prefers-reduced-motion: reduce) {
 	.tab,
 	.tab-close {
 		transition: none;
+	}
+
+	/* The ring is still and the return instant. */
+	.tab[data-back],
+	.tab-mark[data-ring] .icon {
+		animation: none;
 	}
 }

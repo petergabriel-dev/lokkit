@@ -21,7 +21,8 @@ test("strip: one tab, selected: the window buttons' space, a tablist named Proje
 		'<button type="button" role="tab" class="tab-main" aria-selected="true" tabindex="0" aria-label="tidepool" title="tidepool">',
 		'<span class="tab-mark" aria-hidden="true">[folder]</span><span class="tab-name">tidepool</span></button>',
 		'<button type="button" class="tab-close" aria-label="Close tidepool" tabindex="0">[x]</button></div></div>',
-		'<button type="button" class="button button-quiet button-icon strip-add">[plus] Open another project</button></div>',
+		'<button type="button" class="button button-quiet button-icon strip-add">[plus] Open another project</button>',
+		'<div class="visually-hidden" aria-live="polite"></div></div>',
 	].join(""));
 });
 
@@ -55,9 +56,59 @@ test("strip: invariant 10: worst-case names stay plain text, whole in the name, 
 	assert.match(html, /aria-label="ünïcødé · 名前 · 🚀"/);
 });
 
-test("strip: each tab's accessible name is its name; its state joins it in task 10", () => {
-	const html = draw(view([tab(1, "tidepool", { selected: true }), tab(2, "field-recorder")]));
-	assert.deepEqual(tabs(html).map((b) => /aria-label="([^"]+)"/.exec(b)![1]), ["tidepool", "field-recorder"]);
+test("strip: each tab's accessible name and title carry its state; working joins the name; colour is never the only signal", () => {
+	const html = draw(view([
+		tab(1, "tidepool", { selected: true, mark: "ring" }),
+		tab(2, "field-recorder", { state: "needs" }),
+		tab(3, "invoice-parser", { state: "needs", mark: "ring" }),
+		tab(4, "ledger", { state: "finished" }),
+		tab(5, "quiet"),
+	]));
+	assert.deepEqual(tabs(html).map((b) => [/aria-label="([^"]+)"/.exec(b)![1], /title="([^"]+)"/.exec(b)![1]]), [
+		["tidepool, working", "tidepool"],
+		["field-recorder, needs you", "field-recorder · Needs you"],
+		["invoice-parser, needs you, working", "invoice-parser · Needs you"],
+		["ledger, finished", "ledger · Finished"],
+		["quiet", "quiet"],
+	]);
+});
+
+test("strip: a state, wide and slim: the pill and the slim mark both draw, hidden from the accessible tree; CSS picks one at 190 px", () => {
+	const html = iconWords(draw(view([tab(1, "a", { selected: true }), tab(2, "beta", { state: "needs" }), tab(3, "gamma", { state: "finished" })])));
+	assert.ok(html.includes('<div class="tab" data-state="needs">'));
+	assert.ok(html.includes('<span class="tab-name">beta</span><span class="tab-state" data-state="needs" aria-hidden="true"><span class="tab-pill">Needs you</span><span class="tab-slim">!</span></span></button>'));
+	assert.ok(html.includes('<span class="tab-name">gamma</span><span class="tab-state" data-state="finished" aria-hidden="true"><span class="tab-pill">Finished</span><span class="tab-slim">[check]</span></span></button>'));
+	assert.equal(html.match(/class="tab-state"/g)?.length, 2, "no state, no pill");
+	const css = readFileSync(new URL("./strip.css", import.meta.url), "utf8");
+	assert.match(css, /\.tab \{[^}]*container-type: inline-size;/);
+	assert.match(css, /@container \(width < 190px\) \{\s*\.tab-pill \{\s*display: none;\s*\}\s*\.tab-slim \{\s*display: grid;/);
+	assert.match(css, /\.tab-state\[data-state="needs"\] \.tab-pill,\s*\.tab-state\[data-state="needs"\] \.tab-slim \{\s*color: var\(--attention\);\s*background: var\(--attention-tint\);\s*border: 1px solid var\(--attention\);/);
+	assert.match(css, /\.tab-state\[data-state="finished"\] \.tab-pill,\s*\.tab-state\[data-state="finished"\] \.tab-slim \{\s*color: var\(--build\);\s*background: var\(--build-tint\);/);
+	assert.match(css, /\.tab\[data-state\] \{\s*color: var\(--ink\);/);
+});
+
+test("strip: the ring replaces the folder while working, turning once per --duration-spin; a returning tab rises once", () => {
+	const html = iconWords(draw(view([tab(1, "a", { selected: true, mark: "ring" }), tab(2, "beta", { back: true }), tab(3, "gamma")])));
+	assert.ok(html.includes('<span class="tab-mark" data-ring="true" aria-hidden="true">[loader-circle]</span><span class="tab-name">a</span>'));
+	assert.ok(html.includes('<div class="tab" data-back="true">'));
+	assert.ok(html.includes('<span class="tab-mark" aria-hidden="true">[folder]</span><span class="tab-name">gamma</span>'));
+	assert.equal(html.match(/data-back/g)?.length, 1);
+	const css = readFileSync(new URL("./strip.css", import.meta.url), "utf8");
+	assert.match(css, /\.tab-mark\[data-ring\] \.icon \{\s*animation: tab-spin var\(--duration-spin\) linear infinite;/);
+	assert.match(css, /@keyframes tab-spin \{\s*to \{\s*transform: rotate\(360deg\);/);
+	assert.match(css, /\.tab\[data-back\] \{\s*animation: tab-return var\(--duration-reveal\) var\(--ease-out\);/);
+	assert.match(css, /@keyframes tab-return \{\s*from \{\s*opacity: 0;\s*transform: translateY\(4px\);/);
+});
+
+test("strip: an announcement is in the polite live region, once; Welcome shows only the window buttons' space", () => {
+	const said = draw(view([tab(1, "a", { selected: true })], { announce: "beta has finished." }));
+	assert.ok(said.endsWith('<div class="visually-hidden" aria-live="polite">beta has finished.</div></div>'));
+	assert.equal(said.match(/aria-live/g)?.length, 1);
+	const welcome = draw(view([tab(1, "Open a project", { project: false, selected: true })], { welcome: true }));
+	assert.equal(welcome, '<div class="strip"><div class="strip-buttons" aria-hidden="true"></div><div class="visually-hidden" aria-live="polite"></div></div>');
+	// Cleared after each message, so the next is said too.
+	const source = readFileSync(new URL("./Strip.tsx", import.meta.url), "utf8");
+	assert.match(source, /setSaid\(view\.announce\);\n\t\tconst timer = window\.setTimeout\(\(\) => setSaid\(""\), ANNOUNCE_MS\);\n\t\treturn \(\) => window\.clearTimeout\(timer\);\n\t\}, \[view\]\);/);
 });
 
 test("strip: its styles use tokens only, keep the inset ring, and list every transition and fill in the Reduce blocks", () => {
@@ -70,8 +121,17 @@ test("strip: its styles use tokens only, keep the inset ring, and list every tra
 	assert.match(css, /\.tab-main:focus-visible,\s*\.tab-close:focus-visible,\s*\.strip \.button:focus-visible \{\s*outline: 2px solid var\(--focus\);\s*outline-offset: -2px;/);
 	const motion = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
 	for (const selector of [".tab", ".tab-close"]) assert.ok(motion.includes(selector), selector);
+	// Every animation stops under Reduce motion: the ring is still, the return instant.
+	assert.match(motion, /\.tab\[data-back\],\s*\.tab-mark\[data-ring\] \.icon \{\s*animation: none;/);
+	assert.equal(css.match(/animation: tab-/g)?.length, 2, "the ring and the return, both listed");
 	const solid = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"), css.indexOf("@media (prefers-reduced-motion"));
 	for (const selector of [".tab:hover", ".tab[data-selected]", ".tab-close:hover"]) assert.ok(solid.includes(selector), selector);
+	// The state's tints sit on a solid ground there.
+	for (const state of ["needs", "finished"]) {
+		for (const part of ["tab-pill", "tab-slim"]) assert.ok(solid.includes(`.tab-state[data-state="${state}"] .${part}`), `${state} ${part}`);
+	}
+	assert.ok(solid.includes("linear-gradient(var(--attention-tint), var(--attention-tint)), var(--surface-solid-raised)"));
+	assert.ok(solid.includes("linear-gradient(var(--build-tint), var(--build-tint)), var(--surface-solid-raised)"));
 	assert.match(css, /\.strip \{[^}]*app-region: drag;/);
 	assert.match(css, /\.strip-add,\s*\.tab \{[^}]*app-region: no-drag;/);
 });
