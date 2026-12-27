@@ -154,7 +154,7 @@ test("M9c T3: blur, an event, focus: the time away comes back once, for that pro
 	assert.equal(none.focus("/p"), undefined);
 });
 
-test("M9c T3: two projects: each return waits for its own window's focus; another window's focus doesn't take it", () => {
+test("M9c T3: two projects: each return waits for its own tab in a focused window; another tab's look doesn't take it", () => {
 	const f = fake();
 	const notifier = new Notifier(f.calls);
 	notifier.blur();

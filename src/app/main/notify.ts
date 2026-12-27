@@ -103,8 +103,8 @@ export class Notifier {
 	/**
 	 * A Lokkit window was focused: the badge clears. M9c: each project that changed while Lokkit was in
 	 * the background gets a pending return holding the time away (the longest, if it already had one).
-	 * The focused window's project's return, if any, comes back once, in milliseconds; the others wait
-	 * for their own window's focus.
+	 * The selected tab's project's return, if any, comes back once, in milliseconds; the others wait
+	 * until their own tab is looked at in a focused window.
 	 */
 	focus(project?: string): number | undefined {
 		if (this.#awaySince !== undefined) {

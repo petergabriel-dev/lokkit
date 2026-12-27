@@ -755,7 +755,7 @@ function registerIpc(): void {
 		return state ? opening.locate(state, payload) : { status: "error", error: REFUSED };
 	}));
 
-	// From the git note: opens the top folder of this window's project's repository, in its own window.
+	// From the git note: opens the top folder of this tab's project's repository, in its own tab.
 	ipcMain.handle("project:open-top", (event, payload: unknown) => guard<OpenProjectResult>((error) => ({ status: "error", error }), () => {
 		const state = senderTab(event);
 		return state ? opening.openTop(state, payload) : { status: "error", error: REFUSED };
@@ -809,8 +809,8 @@ function registerIpc(): void {
 		return true;
 	}));
 
-	// Every other window request goes to the server, which checks its payload with policy.ts's parser
-	// and acts for this window's id and project only. The sender is checked here first (invariant 10).
+	// Every other project page request goes to the server, which checks its payload with policy.ts's parser
+	// and acts for this tab's id and project only. The sender is checked here first (invariant 10).
 	for (const method of WINDOW_METHODS) {
 		// Stop has no answer.
 		if (method === "session:stop") ipcMain.on(method, (event, payload: unknown) => void forward(method, event, payload));

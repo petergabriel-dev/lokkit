@@ -439,7 +439,7 @@ export function App() {
 				setError(result.error);
 				setRefusedFolder(result.refused && { ...result.refused, error: result.error });
 			}
-			// A folder may have gone, or a located project's state moved to another window's.
+			// A folder may have gone, or a located project's state moved to another tab's.
 			if (!current.current.project && (result.status === "error" || result.status === "elsewhere")) await readRecents();
 		} finally {
 			setOpening(undefined);
@@ -736,7 +736,7 @@ export function App() {
 	}
 
 	// Continues a past thread in a new tab, its earlier messages above. Main runs the launch checks and refuses a thread
-	// that's already open, in this window or another.
+	// that's already open, in this tab or another.
 	async function resumeThread(id: string) {
 		// An ended tab of the thread gives way in addSession (L31); a running or starting one is already open.
 		if (resumingNow.current.has(id) || current.current.sessions.some((s) => s.id === id && s.status !== "exited" && s.status !== "error")) return;

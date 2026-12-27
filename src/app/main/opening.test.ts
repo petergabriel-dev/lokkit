@@ -420,7 +420,7 @@ test("launch: a project tab's path is saved as the last project; a failure is lo
 	assert.equal(main.split("opening.last()").length, 2);
 	assert.ok(main.indexOf("await startServer()") < main.indexOf("createWindow(await opening.last());"));
 	// The Dock icon, a second start and ⌘O with no window still open one, on the "Open a project" tab.
-	// The Dock icon and a second start show the hidden window: it exists until Quit, so getAllWindows can't tell.
+	// The Dock icon and a second start show the hidden window: it exists until Quit, so counting windows can't tell.
 	assert.ok(main.includes('app.on("activate", () => {\n\t\t\tconst shown = live();\n\t\t\tif (shown) shown.show();\n\t\t\telse createWindow();\n\t\t});'));
 	assert.ok(main.includes("if (shown.isMinimized()) shown.restore();\n\t\t\tshown.show();\n\t\t\tshown.focus();\n\t\t} else if (app.isReady()) {\n\t\t\tcreateWindow();"));
 	assert.doesNotMatch(main, /getAllWindows/);

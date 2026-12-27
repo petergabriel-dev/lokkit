@@ -2895,7 +2895,7 @@ test("L24: a conversation's saved time is its own last message or turn's end: no
 	assert.deepEqual(order(), [three, one, two]);
 });
 
-test("L24, L29: a resume and a switch keep the saved time until something is said; a closed planner resumes once, still its conversation's, for its own window only", async (t) => {
+test("L24, L29: a resume and a switch keep the saved time until something is said; a closed planner resumes once, still its conversation's, for its own tab only", async (t) => {
 	const { sessions, last, store, launches } = setup(t, {}, { saves: true });
 	const saved = (id: string) => store.snapshot(PROJECT).threads.find((x) => x.id === id)!;
 	const home = await sessions.start(1, PROJECT, { cli: "claude", message: "Plan it" });

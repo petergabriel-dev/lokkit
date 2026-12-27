@@ -30,7 +30,7 @@ function pathFor(file: File): string {
 }
 
 const api = {
-	/** Shows the folder dialog in main. Resolves "elsewhere" when the project opened in another window. */
+	/** Shows the folder dialog in main. Resolves "elsewhere" when the project opened in another tab. */
 	openProject: (): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open"),
 	/** The saved projects for the open screen, newest first, and the last one's key. */
 	recentProjects: (): Promise<RecentProjects> => ipcRenderer.invoke("project:recent"),
@@ -40,9 +40,9 @@ const api = {
 	openDropped: (file: File): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-dropped", { path: pathFor(file) }),
 	/** A saved project whose folder is gone: main asks where it is now, confirms, moves its state there and opens it. */
 	locateProject: (key: string): Promise<OpenProjectResult> => ipcRenderer.invoke("project:locate", { key }),
-	/** Opens the top folder of the repository this window's project is inside, in its own window. A refusal says why. */
+	/** Opens the top folder of the repository this tab's project is inside, in its own tab. A refusal says why. */
 	openTopFolder: (): Promise<OpenProjectResult> => ipcRenderer.invoke("project:open-top"),
-	/** This window's project, or null. */
+	/** This tab's project, or null. */
 	getProject: (): Promise<ProjectInfo | null> => ipcRenderer.invoke("project:get"),
 	/** This page's tab state, for the strip: sent when it changes. Main checks it with parseTabReport. */
 	reportTab: (report: TabReport): void => ipcRenderer.send("tab:state", report),
@@ -83,7 +83,7 @@ const api = {
 	stop: (id: string): void => ipcRenderer.send("session:stop", { id }),
 	/** Answers the agent's question `questionId`, keyed by question text. False when it was refused. */
 	answer: (id: string, questionId: string, answers: Record<string, string>): Promise<boolean> => ipcRenderer.invoke("session:answer", { id, questionId, answers }),
-	/** M9c: asks this window's Home what's next, after the user came back. A skip is a refusal saying why. */
+	/** M9c: asks this tab's Home what's next, after the user came back. A skip is a refusal saying why. */
 	whatNow: (id: string): Promise<WhatNowResult> => ipcRenderer.invoke("session:what-now", { id }),
 	/** A running session's earlier messages, as chat events; null when it isn't running here. */
 	history: (id: string): Promise<ChatEvent[] | null> => ipcRenderer.invoke("session:history", { id }),
@@ -102,20 +102,20 @@ const api = {
 	copyCommand: (command: CommandName): Promise<boolean> => ipcRenderer.invoke("copy:command", { command }),
 	onAuthLine: (callback: (cli: Cli, text: string) => void): (() => void) =>
 		subscribe<{ cli: Cli; text: string }>("auth:line", ({ cli, text }) => callback(cli, text)),
-	/** Each chat event of this window's sessions, checked and capped in main (invariant 10). */
+	/** Each chat event of this tab's sessions, checked and capped in main (invariant 10). */
 	onEvent: (callback: (id: string, event: ChatEvent) => void): (() => void) =>
 		subscribe<{ id: string; event: ChatEvent }>("session:event", ({ id, event }) => callback(id, event)),
 	/** M9a: hands Home's discussion to a Plan conversation with the agent, model and effort picked on its card. */
 	planHandoff: (id: string, cli: Cli, model?: string, effort?: string): Promise<SessionResult> =>
 		ipcRenderer.invoke("session:plan-handoff", { id, cli, ...(model !== undefined ? { model } : {}), ...(model !== undefined && effort !== undefined ? { effort } : {}) }),
-	/** M9a: a session Lokkit opened for this window: a planner from Home's handoff. */
+	/** M9a: a session Lokkit opened for this tab: a planner from Home's handoff. */
 	onOpened: (callback: (session: SessionInfo) => void): (() => void) => subscribe<SessionInfo>("session:opened", callback),
 	onExit: (callback: (id: string, exitCode: number | null) => void): (() => void) =>
 		subscribe<{ id: string; exitCode: number | null }>("session:exit", ({ id, exitCode }) => callback(id, exitCode)),
 	onMenuCommand: (callback: (command: MenuCommand) => void): (() => void) => subscribe("menu:command", callback),
-	/** This window's project state: saved threads, plans and notes, or why they can't be read. */
+	/** This tab's project state: saved threads, plans and notes, or why they can't be read. */
 	getState: (): Promise<ProjectStateView> => ipcRenderer.invoke("state:get"),
-	/** Calls back with the whole state after every change to this window's project. */
+	/** Calls back with the whole state after every change to this tab's project. */
 	onState: (callback: (state: ProjectStateView) => void): (() => void) => subscribe("state:changed", callback),
 	getPlan: (id: string): Promise<PlanResult> => ipcRenderer.invoke("plan:get", { id }),
 	/** The plan against the plan it revises. */
@@ -169,7 +169,7 @@ const api = {
 	saveImage: (bytes: Uint8Array): Promise<SaveImageResult> => ipcRenderer.invoke("attachment:save-image", { bytes }),
 	/** M11a: the files and folders of the project, or of session `id`'s own folder, that match `query`: at most 50. */
 	searchFiles: (query: string, id?: string): Promise<FileSearchResult> => ipcRenderer.invoke("files:search", id === undefined ? { query } : { query, id }),
-	/** Whether this window's project can take a Build, and the first thing it needs: folder names only, never a path. */
+	/** Whether this tab's project can take a Build, and the first thing it needs: folder names only, never a path. */
 	gitCheck: (): Promise<GitCheckResult> => ipcRenderer.invoke("git:check"),
 	/** M11b: the skills an agent can be asked to use: session `id`'s, or `cli`'s in the window's project. Labels and opaque ids only. */
 	listSkills: (target: { cli: Cli } | { id: string }): Promise<SkillListResult> => ipcRenderer.invoke("skills:list", target),
