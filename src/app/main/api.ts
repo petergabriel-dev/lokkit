@@ -294,10 +294,11 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			});
 			// Builds: starting, merging and discarding go through `actions`, each behind the user's
 			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
-			const actions = new BuildActions({ store, builds, sessions, git, confirm });
+			orders = new Orders({ store, sessions });
+			// ADR-0041: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
+			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders });
 			offers = new Offers({ store, git, sessions });
 			const offered = offers;
-			orders = new Orders({ store, sessions });
 			const channel = new Channel<TokenSession>({
 				session: (token) => sessions.byToken(token),
 				// propose's sink (M8c): a running session's context and one checked card. Nothing else of Sessions.
@@ -805,9 +806,12 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 		return { ok: true as const };
 	}));
 
-	window("checkout:cancel-wait", ({ sessions }, { project, payload }) => guard(() => false, () => {
+	window("checkout:cancel-wait", ({ sessions, orders }, { project, payload }) => guard(() => false, () => {
 		const what = parseCancelWait(payload);
-		return what !== null && project !== undefined && sessions.cancelWait(project, what);
+		if (what === null || project === undefined || !sessions.cancelWait(project, what)) return false;
+		// ADR-0041: the user canceled a merge's wait, so an order to merge that Build is canceled with it.
+		if ("build" in what) orders.waitCanceled(project, what.build);
+		return true;
 	}));
 
 	window("setup-command:set", ({ actions }, { owner, project, payload }): Promise<SetupCommandResult> => {

@@ -9,6 +9,7 @@ import { applyInit, planInit } from "../../docs/docs.ts";
 import { BuildActions } from "./actions.ts";
 import { Builds, UNCOMMITTED_REFUSAL } from "./builds.ts";
 import { Git } from "./git.ts";
+import { Orders } from "./orders.ts";
 import { worktreesRoot, type ClaudeServer, type CodexServer, type Confirmation, type SessionResult } from "./policy.ts";
 import type { BuildTarget } from "./sessions.ts";
 import { projectKey, Store } from "./store.ts";
@@ -16,6 +17,8 @@ import { projectKey, Store } from "./store.ts";
 const run = promisify(execFile);
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
+/** The conversation that gives orders (ADR-0041). */
+const H = "33333333-3333-4333-8333-333333333333";
 const plan = (title = "Build it") => `# ${title}\n\n## Section 1 — NFRs\nx\n## Section 2 — Metrics\nx\n## Section 3 — Risks\nx\n## Section 4 — Tasks\n- [ ] first task\n- [ ] second task\n## Section 5 — Done\nx\n`;
 const SESSION: SessionResult = { ok: true, session: { id: A, cli: "codex", mode: "build", version: null, expectedVersion: "0" } };
 const CANCELED = { ok: false, error: "Canceled.", canceled: true };
@@ -42,7 +45,11 @@ async function fixture(t: TestContext) {
 	const root = worktreesRoot(home);
 	const store = new Store(join(base, "state"));
 	for (const id of [A, B]) store.upsertThread(project, { id, cli: "codex", mode: "plan", createdAt: "2026-12-11T00:00:00.000Z", lastActiveAt: "x" });
+	store.upsertThread(project, { id: H, cli: "codex", mode: "home", createdAt: "2026-12-11T00:00:00.000Z", lastActiveAt: "x" });
 	const saved = store.savePlan(project, A, plan()).plan;
+	// ADR-0041: Lokkit's notices and the agent's note, as Sessions posts them in the conversation.
+	const notices: { id: string; text: string; agent?: true }[] = [];
+	const orders = new Orders({ store, sessions: { orderMessage: () => "not here", markOrder: () => {}, live: () => false, postNotice: (id, text) => void notices.push({ id, text }) } });
 
 	// Every call that matters, in order.
 	const log: string[] = [];
@@ -123,7 +130,10 @@ async function fixture(t: TestContext) {
 				if (!state.claimed && !state.waits.length) return Promise.resolve(hold());
 				return new Promise((resolve) => state.waits.push({ key, owner, resolve }));
 			},
-			endBuild: async (thread) => void (log.push("sessions.endBuild"), calls.push({ name: "endBuild", args: [thread] })) },
+			endBuild: async (thread) => void (log.push("sessions.endBuild"), calls.push({ name: "endBuild", args: [thread] })),
+			postNotice: (id, text) => void notices.push({ id, text }),
+			postAgentNote: (id, text) => void notices.push({ id, text, agent: true }) },
+		orders,
 		confirm: async (owner, confirmation) => {
 			log.push("confirm");
 			shown.push(confirmation);
@@ -153,7 +163,7 @@ async function fixture(t: TestContext) {
 		return raw(project, "rev-parse", build.branch);
 	};
 	const count = (name: string) => log.filter((entry) => entry === name).length;
-	return { base, home, project, root, store, real, actions, saved, log, calls, shown, state, raw, start, finish, count, releaseClaim, cancelWait, waiting };
+	return { base, home, project, root, store, real, actions, saved, log, calls, shown, state, raw, start, finish, count, releaseClaim, cancelWait, waiting, orders, notices };
 }
 
 test("invariant 1: without the confirm button nothing starts, merges, discards or saves the setup command", async (t) => {
@@ -892,4 +902,207 @@ test("M10a T10: after the wait a moved branch or uncommitted tracked changes sti
 	assert.deepEqual(second, { ok: false, error: UNCOMMITTED_REFUSAL, files: ["tracked.txt"], uncommitted: true });
 	assert.equal(state.held, 0);
 	assert.notEqual(await raw(project, "rev-parse", "main"), newHead);
+});
+
+// ── Orders T8 (ADR-0041): approve and merge under the user's order ──
+
+/** Waits for a background step behind the tool's answer. */
+async function until(check: () => boolean, what: string) {
+	for (let i = 0; i < 400 && !check(); i++) await new Promise((r) => setTimeout(r, 5));
+	assert.ok(check(), what);
+}
+
+const NO_ORDER = "There's no open order from the user for that. Ask the user, and take their order with take_order first.";
+
+test("Orders T8: with no order, the wrong half of one, or an ended one, approve_build and merge_build do nothing", async (t) => {
+	const fx = await fixture(t);
+	const { project, store, actions, saved, log, calls } = fx;
+	const order = (extra: Record<string, unknown>) => store.takeOrder(project, { conversation: H, build: true, merge: false, said: "go", plan: saved.id, ...extra } as never);
+	log.length = 0;
+	assert.deepEqual(await actions.approveOrdered(9, project, H, saved.id), { ok: false, error: NO_ORDER });
+	const ended = order({});
+	store.endOrder(project, ended.id, "canceled");
+	assert.deepEqual(await actions.approveOrdered(9, project, H, saved.id), { ok: false, error: NO_ORDER }, "an ended order");
+	order({});
+	assert.deepEqual(await actions.approveOrdered(9, project, A, saved.id), { ok: false, error: NO_ORDER }, "another session's order");
+	assert.deepEqual(await actions.mergeOrdered(9, project, H, saved.id, { checked: "a".repeat(40), tests: "passed", note: "" }), { ok: false, error: NO_ORDER }, "an order to build only");
+	// A finished Build with an order to build only can't be merged on it.
+	const build = await fx.start();
+	const head = await fx.finish(build.id);
+	log.length = 0;
+	calls.length = 0;
+	assert.deepEqual(await actions.mergeOrdered(9, project, H, saved.id, { checked: head, tests: "passed", note: "" }), { ok: false, error: NO_ORDER });
+	assert.deepEqual([log, calls], [[], []], "nothing was read, asked, started or merged");
+	assert.notEqual(await fx.raw(project, "rev-parse", "main"), head);
+});
+
+test("Orders T8: approve_build starts the plan's Build on the order with no dialog, as the conversation's window, once", async (t) => {
+	const fx = await fixture(t);
+	const { project, store, actions, saved, log, calls, notices, orders } = fx;
+	const order = store.takeOrder(project, { conversation: H, build: true, merge: false, said: "build it", plan: saved.id });
+	log.length = 0;
+	// Two calls at once: one start.
+	const [first, second] = await Promise.all([actions.approveOrdered(9, project, H, saved.id), actions.approveOrdered(9, project, H, saved.id)]);
+	assert.deepEqual(first, { ok: true, text: "Lokkit is starting it." });
+	assert.deepEqual(second, { ok: false, error: "Lokkit is already acting on that order." });
+	await until(() => !orders.flying(order.id), "the start finished");
+	assert.equal(fx.count("builds.start"), 1);
+	assert.equal(fx.count("confirm"), 0, "no dialog on the ordered path");
+	const started = calls.find((c) => c.name === "startBuild")!;
+	assert.equal(started.args[0], 9, "the conversation's own window owns the Build's session");
+	const build = store.snapshot(project).builds.find((b) => b.plan === saved.id)!;
+	const after = store.snapshot(project).orders!.find((o) => o.id === order.id)!;
+	assert.deepEqual([after.state, after.plan, after.buildId], ["done", saved.id, build.id]);
+	assert.deepEqual(notices, [{ id: H, text: "Build of “Build it” started on your order." }]);
+	assert.deepEqual(await actions.approveOrdered(9, project, H, saved.id), { ok: false, error: NO_ORDER }, "the order is done");
+});
+
+test("Orders T8: a preflight refusal stops the order with Lokkit's own reason; a Cancel order while the preflight runs starts nothing", async (t) => {
+	const fx = await fixture(t);
+	const { project, store, actions, saved, notices, orders } = fx;
+	await fx.raw(project, "checkout", "-q", "--detach");
+	const order = store.takeOrder(project, { conversation: H, build: true, merge: false, said: "build it", plan: saved.id });
+	const refused = await actions.approveOrdered(9, project, H, saved.id);
+	assert.equal(refused.ok, false);
+	const stopped = store.snapshot(project).orders!.find((o) => o.id === order.id)!;
+	assert.equal(stopped.state, "stopped");
+	assert.match(stopped.reason!, /detached HEAD/);
+	assert.match(notices.at(-1)!.text, /^Order stopped: The project isn't on a branch \(detached HEAD\)\..* Nothing was built\.$/);
+	await fx.raw(project, "checkout", "-q", "main");
+	// Canceled between the answer and the start.
+	const again = store.takeOrder(project, { conversation: H, build: true, merge: false, said: "build it", plan: saved.id });
+	const answer = actions.approveOrdered(9, project, H, saved.id);
+	orders.cancel(project, again.id);
+	assert.equal((await answer).ok, true);
+	await until(() => !orders.flying(again.id), "the start finished");
+	assert.equal(fx.count("builds.start"), 0);
+	assert.deepEqual(store.snapshot(project).builds, []);
+});
+
+test("Orders T8: \"merge it\" binds the Build's commit: another commit is refused, and a newer commit ends the order", async (t) => {
+	const fx = await fixture(t);
+	const { project, store, actions, saved, orders } = fx;
+	const build = await fx.start();
+	const head = await fx.finish(build.id);
+	const order = store.takeOrder(project, { conversation: H, build: false, merge: true, said: "merge it", plan: saved.id, buildId: build.id, head });
+	fx.log.length = 0;
+	const other = await actions.mergeOrdered(9, project, H, saved.id, { checked: "b".repeat(40), tests: "none", note: "" });
+	assert.deepEqual(other, { ok: false, error: `The user's order is to merge the Build at ${head}, so Lokkit merges only that commit.` });
+	assert.equal(store.snapshot(project).orders!.find((o) => o.id === order.id)!.state, "open", "a wrong commit only refuses the call");
+	assert.equal(orders.flying(order.id), false);
+	// The Build moves past the commit the user ordered merged: the order covered the older code.
+	store.addFollowUp(project, build.id, "c".repeat(40), "later");
+	assert.deepEqual(store.snapshot(project).orders!.find((o) => o.id === order.id)!.reason, "The Build changed after your order");
+	assert.deepEqual(await actions.mergeOrdered(9, project, H, saved.id, { checked: "c".repeat(40), tests: "passed", note: "" }), { ok: false, error: NO_ORDER });
+	assert.deepEqual([fx.count("builds.merge"), fx.count("builds.mergePreflight")], [0, 0]);
+});
+
+test("Orders T8: an order given ahead merges nothing with tests \"none\", an unverified task, or a commit that isn't the head", async (t) => {
+	const fx = await fixture(t);
+	const { project, store, actions, saved, real, notices } = fx;
+	const build = await fx.start();
+	const ahead = () => store.takeOrder(project, { conversation: H, build: false, merge: true, said: "merge when done", plan: saved.id, buildId: build.id });
+	const state = (id: string) => store.snapshot(project).orders!.find((o) => o.id === id)!;
+	const a = ahead();
+	assert.deepEqual(await actions.mergeOrdered(9, project, H, saved.id, { checked: "a".repeat(40), tests: "passed", note: "" }), { ok: false, error: "The Build isn't finished yet, so there's nothing to merge." });
+	assert.equal(state(a.id).state, "open", "too early only refuses");
+	// The first task is committed unverified.
+	const { tasks } = store.tracker(project, build.id);
+	for (const [index, task] of tasks.entries()) {
+		writeFileSync(join(build.worktree, `task-${index}.txt`), "x\n");
+		assert.ok((await real.taskDone(project, build.id, task.id, index === 0 ? "unverified: no browser here" : "done")).ok);
+	}
+	const head = await fx.raw(project, "rev-parse", build.branch);
+	assert.deepEqual(await actions.mergeOrdered(9, project, H, saved.id, { checked: "d".repeat(40), tests: "passed", note: "" }), { ok: false, error: "A task was committed unverified. Lokkit stopped the order; tell the user." });
+	assert.deepEqual([state(a.id).state, state(a.id).reason], ["stopped", "A task was committed unverified"]);
+	assert.equal(notices.at(-1)!.text, "Order stopped: A task was committed unverified. Nothing was merged.");
+	const b = ahead();
+	assert.deepEqual(await actions.mergeOrdered(9, project, H, saved.id, { checked: head, tests: "none", note: "" }), { ok: false, error: "The tests didn't pass or couldn't run. Lokkit stopped the order; tell the user." });
+	assert.deepEqual([state(b.id).state, state(b.id).reason], ["stopped", "The tests didn't pass or couldn't run"]);
+	assert.equal(fx.count("builds.merge"), 0);
+	assert.notEqual(await fx.raw(project, "rev-parse", "main"), head);
+});
+
+test("Orders T8: an ahead order with a wrong commit only refuses; a conflict or uncommitted files stop it", async (t) => {
+	const fx = await fixture(t);
+	const { project, store, actions, saved } = fx;
+	const build = await fx.start();
+	const head = await fx.finish(build.id);
+	const order = store.takeOrder(project, { conversation: H, build: false, merge: true, said: "merge when done", plan: saved.id, buildId: build.id });
+	assert.deepEqual(await actions.mergeOrdered(9, project, H, saved.id, { checked: "e".repeat(40), tests: "passed", note: "" }), { ok: false, error: "That isn't the Build's last commit. Read it again with get_work." });
+	assert.equal(store.snapshot(project).orders!.find((o) => o.id === order.id)!.state, "open");
+	writeFileSync(join(project, "tracked.txt"), "changed\n");
+	const refused = await actions.mergeOrdered(9, project, H, saved.id, { checked: head, tests: "passed", note: "" });
+	assert.equal(refused.ok, false);
+	const stopped = store.snapshot(project).orders!.find((o) => o.id === order.id)!;
+	assert.equal(stopped.state, "stopped");
+	assert.ok(stopped.reason!.length <= 200);
+	assert.equal(fx.count("builds.merge"), 0);
+});
+
+test("Orders T8: a conversation holding the claim gets its answer at once, and the merge runs after its turn, with the note as agent text", async (t) => {
+	const fx = await fixture(t);
+	const { project, store, actions, saved, state, notices, orders, calls } = fx;
+	const build = await fx.start();
+	const head = await fx.finish(build.id);
+	const order = store.takeOrder(project, { conversation: H, build: false, merge: true, said: "merge it", plan: saved.id, buildId: build.id, head });
+	state.claimed = true;
+	fx.log.length = 0;
+	calls.length = 0;
+	const [first, second] = await Promise.all([
+		actions.mergeOrdered(9, project, H, saved.id, { checked: head, tests: "none", note: "Checked the diff." }),
+		actions.mergeOrdered(9, project, H, saved.id, { checked: head, tests: "none", note: "Checked the diff." }),
+	]);
+	assert.deepEqual(first, { ok: true, text: "Lokkit is merging it." });
+	assert.deepEqual(second, { ok: false, error: "Lokkit is already acting on that order." });
+	await fx.waiting();
+	assert.deepEqual(state.waits.map((w) => [w.key, w.owner]), [[build.id, 9]]);
+	assert.equal(fx.count("builds.merge"), 0, "nothing merges while the conversation holds the claim");
+	fx.releaseClaim();
+	await until(() => !orders.flying(order.id), "the merge finished");
+	assert.equal(await fx.raw(project, "rev-parse", "main"), head);
+	assert.deepEqual(fx.log.filter((e) => e !== "builds.mergePreflight"), ["sessions.waitForCheckout", "sessions.hold", "sessions.endBuild", "builds.merge", "sessions.release"]);
+	assert.equal(fx.count("confirm"), 0);
+	assert.equal(state.held, 0);
+	assert.equal(store.snapshot(project).orders!.find((o) => o.id === order.id)!.state, "done");
+	assert.deepEqual(notices.slice(-2), [{ id: H, text: `Merged “Build it” as ${head.slice(0, 7)} on your order: “merge it”` }, { id: H, text: "Checked the diff.", agent: true }]);
+});
+
+test("Orders T8: Cancel during the checkout wait merges nothing and cancels the order; a closed window leaves it open", async (t) => {
+	const fx = await fixture(t);
+	const { project, store, actions, saved, state, orders, cancelWait } = fx;
+	const build = await fx.start();
+	const head = await fx.finish(build.id);
+	const base = await fx.raw(project, "rev-parse", "main");
+	const take = () => store.takeOrder(project, { conversation: H, build: false, merge: true, said: "merge it", plan: saved.id, buildId: build.id, head });
+	for (const how of ["Cancel merge", "window closed"] as const) {
+		const order = take();
+		state.claimed = true;
+		assert.equal((await actions.mergeOrdered(9, project, H, saved.id, { checked: head, tests: "none", note: "" })).ok, true);
+		await fx.waiting();
+		// api.ts's checkout:cancel-wait: the wait ends, and the order to merge that Build is canceled with it.
+		if (how === "Cancel merge") {
+			cancelWait((w) => w.key === build.id);
+			orders.waitCanceled(project, build.id);
+		} else cancelWait((w) => w.owner === 9);
+		await until(() => !orders.flying(order.id), how);
+		assert.equal(fx.count("builds.merge"), 0, how);
+		assert.equal(await fx.raw(project, "rev-parse", "main"), base, how);
+		assert.equal(store.snapshot(project).orders!.find((o) => o.id === order.id)!.state, how === "Cancel merge" ? "canceled" : "open", how);
+	}
+});
+
+test("Orders T8: the buttons still ask the native dialog with an order open, and Cancel there changes nothing", async (t) => {
+	const fx = await fixture(t);
+	const { project, store, actions, saved } = fx;
+	store.takeOrder(project, { conversation: H, build: true, merge: true, said: "build and merge", plan: saved.id });
+	assert.deepEqual(await actions.approve(7, project, { planId: saved.id }), CANCELED);
+	assert.deepEqual([fx.count("confirm"), fx.count("builds.start")], [1, 0]);
+	const build = await fx.start();
+	const head = await fx.finish(build.id);
+	assert.deepEqual(await actions.merge(7, project, { buildId: build.id, head }), CANCELED);
+	assert.deepEqual([fx.count("confirm"), fx.count("builds.merge")], [3, 0]);
+	fx.state.answers.push(true);
+	assert.equal((await actions.merge(7, project, { buildId: build.id, head })).ok, true);
+	assert.equal(store.snapshot(project).orders![0]!.state, "done", "the user's Merge finishes the order");
 });

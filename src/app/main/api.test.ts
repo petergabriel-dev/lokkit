@@ -828,6 +828,21 @@ test("M10a T10: checkout:cancel-wait cancels only the window's own project's wai
 	assert.equal(await call("checkout:cancel-wait", 1, { docs: true }, null), false);
 });
 
+test("Orders T8: checkout:cancel-wait cancels a merge order only when a wait was canceled", async (t) => {
+	const { userData, electron, call } = setup(t);
+	await electron.request("init", { userData });
+	const store = new Store(join(userData, "projects"));
+	const home = "33333333-3333-4333-8333-333333333333";
+	const planner = "11111111-1111-4111-8111-111111111111";
+	store.upsertThread(PROJECT, { id: home, cli: "codex", mode: "home", createdAt: "2026-12-17T00:00:00.000Z", lastActiveAt: "x" });
+	store.upsertThread(PROJECT, { id: planner, cli: "codex", mode: "plan", createdAt: "2026-12-17T00:00:00.000Z", lastActiveAt: "x" });
+	const plan = store.savePlan(PROJECT, planner, "# Build it\n\n## Section 1 — NFRs\nx\n## Section 2 — Metrics\nx\n## Section 3 — Risks\nx\n## Section 4 — Tasks\n- [ ] first task\n## Section 5 — Done\nx\n").plan;
+	const { build } = store.createBuild(PROJECT, { id: "b-0000000000c9", plan: plan.id, cli: "codex", baseBranch: "main", baseSha: "a".repeat(40), worktree: "/worktrees/key/b-0000000000c9", gitDir: "/work/app/.git/worktrees/b-0000000000c9" });
+	const order = store.takeOrder(PROJECT, { conversation: home, build: false, merge: true, said: "merge it", plan: plan.id, buildId: build.id });
+	assert.equal(await call("checkout:cancel-wait", 1, { build: build.id }), false, "nothing waits");
+	assert.equal(store.snapshot(PROJECT).orders!.find((o) => o.id === order.id)!.state, "open", "so the order goes on");
+});
+
 test("M10a T12: session:start through the server: the message is the first user turn and is logged; an old mode payload or a bad message starts nothing", async (t) => {
 	const { userData, electron, call, launches, events, until } = setup(t);
 	await electron.request("init", { userData });

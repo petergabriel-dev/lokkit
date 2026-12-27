@@ -933,7 +933,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.ok(main.includes('peer.handle("confirm", (params) => {') && main.includes("return confirm(owner, confirmation);"));
 	// The server asks through confirmOver, where only a true answer is yes.
 	assert.ok(api.includes('return await peer.request("confirm", { owner, confirmation }) === true;'));
-	assert.ok(api.includes("new BuildActions({ store, builds, sessions, git, confirm })") && api.includes("const confirm = confirmOver(peer);"));
+	assert.ok(api.includes("new BuildActions({ store, builds, sessions, git, confirm, orders })") && api.includes("const confirm = confirmOver(peer);"));
 	// Docs setup: the window sends nothing, and the server reads its project; the state is sent again after.
 	const docs = api.slice(api.indexOf('window("docs:init"'), api.indexOf("\n\t});", api.indexOf('window("docs:init"')));
 	assert.ok(docs.includes("build(owner, project, payload === undefined, (owner, project) => actions.initDocs(owner, project))") && docs.includes("pushState(project)"), docs);
@@ -974,13 +974,29 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	const dir = join(REPO, "src/app/main");
 	const sources = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
 	const actions = read("main/actions.ts");
+	// ADR-0041: builds.start( and builds.merge( also appear once each in the ordered paths, after the open-order gate.
+	const ordered = new Set(["builds.start(", "builds.merge("]);
 	for (const [call, confirmation] of [["builds.start(", "approveConfirmation"], ["builds.merge(", "mergeConfirmation"], ["builds.discard(", "discardConfirmation"], ["store.setSetupCommand(", "setupConfirmation"],
 		["builds.switchPlan(", "revisionConfirmation"], ["store.setMcpAllowlist(", "mcpConfirmation"]] as const) {
 		const users = sources.filter((f) => readFileSync(join(dir, f), "utf8").includes(call));
 		assert.deepEqual(users, ["actions.ts"], call);
-		assert.equal(actions.split(call).length, 2, `${call} once`);
+		assert.equal(actions.split(call).length, ordered.has(call) ? 3 : 2, ordered.has(call) ? `${call} twice` : `${call} once`);
+		const first = actions.indexOf(call);
 		const asked = actions.indexOf(`if (!await confirm(owner, ${confirmation}(`);
-		assert.ok(asked > 0 && asked < actions.indexOf(call) && actions.slice(asked, actions.indexOf(call)).includes("return CANCELED;"), call);
+		assert.ok(asked > 0 && asked < first && actions.slice(asked, first).includes("return CANCELED;"), call);
+		if (!ordered.has(call)) continue;
+		// The second is in an ordered path: its open-order gate returns before the call, and no confirm sits between.
+		const second = actions.indexOf(call, first + call.length);
+		const gate = actions.lastIndexOf("if (!this.#stillOpen(project, order.id)) return;", second);
+		assert.ok(gate > first && !actions.slice(gate, second).includes("confirm("), `${call} in an ordered path is behind its open-order gate`);
+	}
+	// The gate reads the order from the store, and the ordered paths never ask the dialog.
+	assert.ok(actions.includes('return this.#o.store.snapshot(project).orders?.some((o) => o.id === orderId && o.state === "open") === true;'));
+	for (const path of ["approveOrdered(", "#startOrdered(", "mergeOrdered(", "#mergeOrdered("]) {
+		const at = actions.indexOf(`\t${path}`) >= 0 ? actions.indexOf(`\t${path}`) : actions.indexOf(`async ${path}`);
+		assert.ok(at > 0, path);
+		const end = actions.indexOf("\n\t}\n", at);
+		assert.doesNotMatch(actions.slice(at, end), /\bconfirm\(/, `${path} asks no dialog`);
 	}
 	// Only main.ts imports Electron in the main process; the server and the actions run under plain Node.
 	assert.deepEqual(sources.filter((f) => /from "electron"/.test(readFileSync(join(dir, f), "utf8"))), ["main.ts"]);

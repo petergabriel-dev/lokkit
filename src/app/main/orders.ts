@@ -65,6 +65,8 @@ export class Orders {
 	readonly #o: OrdersOptions;
 	/** Orders being approved or merged (actions.ts marks them): never undecided. */
 	readonly #flying = new Set<string>();
+	/** Orders whose approve or merge Lokkit took on (it answered "starting" or "merging"): D7 leaves them be. */
+	readonly #acted = new Set<string>();
 	/** Each conversation's orders taken in its current turn, for D7 when that turn ends. */
 	readonly #taken = new Map<string, Set<string>>();
 	/** Orders seen open, so one the store stops (a Discard, a change request) gets its notice once. */
@@ -190,6 +192,11 @@ export class Orders {
 		return true;
 	}
 
+	/** The approve or merge passed its checks and goes on behind the answer, so the order was decided. */
+	acted(id: string): void {
+		this.#acted.add(id);
+	}
+
 	landed(id: string): void {
 		this.#flying.delete(id);
 	}
@@ -199,8 +206,8 @@ export class Orders {
 	}
 
 	/**
-	 * D7: a conversation's turn ended. An open order it took in that turn, whose approve or merge never came and
-	 * isn't in flight, stops: an order must not hang.
+	 * D7: a conversation's turn ended. An open order it took in that turn, whose approve or merge was never taken on
+	 * and isn't in flight, stops: an order must not hang. A refused call leaves it undecided.
 	 */
 	idle(project: string, sessionId: string, mode: string): void {
 		if (mode !== "home") return;
@@ -215,8 +222,20 @@ export class Orders {
 			return;
 		}
 		for (const order of orders) {
-			if (taken.has(order.id) && order.state === "open" && !this.#flying.has(order.id)) this.#end(project, order, "stopped", UNDECIDED);
+			if (taken.has(order.id) && order.state === "open" && !this.#flying.has(order.id) && !this.#acted.has(order.id)) this.#end(project, order, "stopped", UNDECIDED);
 		}
+		for (const id of taken) this.#acted.delete(id);
+	}
+
+	/** The user pressed Cancel on a merge's wait for the checkout: an open order to merge that Build is canceled. */
+	waitCanceled(project: string, buildId: string): void {
+		let orders: OrderRecord[];
+		try {
+			orders = this.#o.store.snapshot(project).orders ?? [];
+		} catch {
+			return;
+		}
+		for (const order of orders) if (order.state === "open" && order.merge && order.buildId === buildId) this.#end(project, order, "canceled");
 	}
 
 	/** The store changed: an order it stopped (a Discard, a change request, a moved head…) gets its notice once. */
