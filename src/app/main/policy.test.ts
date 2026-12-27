@@ -865,7 +865,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.ok(main.includes("return !!shown && event.sender === shown.webContents && !!frame && frame === event.sender.mainFrame && isAllowedNavigation(frame.url, STRIP_URL);"));
 	assert.ok(main.includes("const stripOnly = (channel: string, handle: (payload: unknown) => void) => ipcMain.on(channel, (event, payload: unknown) => {\n\t\tif (!fromStrip(event)) return;"));
 	const tabChannels = [...main.matchAll(/"(tabs:[a-z-]+)"/g)].map((m) => m[1]!);
-	assert.deepEqual([...new Set(tabChannels)].sort(), ["tabs:add", "tabs:close", "tabs:select", "tabs:view"]);
+	assert.deepEqual([...new Set(tabChannels)].sort(), ["tabs:add", "tabs:close", "tabs:menu", "tabs:select", "tabs:stop", "tabs:view"]);
 	for (const channel of tabChannels.filter((c) => c !== "tabs:view")) {
 		assert.equal(main.split(`"${channel}"`).length, 2, `${channel} is handled once`);
 		assert.ok(main.includes(`stripOnly("${channel}", `), `${channel} is the strip's only`);
@@ -876,6 +876,16 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	for (const method of WINDOW_METHODS) assert.ok(!stripPreload.includes(`"${method}"`), method);
 	assert.doesNotMatch(stripPreload, /"project:|"attachment:|"copy:|"snippets:|"menu:/);
 	assert.doesNotMatch(read("preload/preload.ts"), /"tabs:|"overlay:/);
+	// A tab's state: only from that tab's own view (senderTab), parsed with exact keys, handled once; it can't come from the strip.
+	assert.ok(main.includes([
+		'\tipcMain.on("tab:state", (event, payload: unknown) => {',
+		"\t\tconst tab = senderTab(event);",
+		"\t\tconst report = parseTabReport(payload);",
+		"\t\tif (!tab || !report) {",
+	].join("\n")));
+	assert.ok(main.includes("\t\tsendStrip(tabs.apply(tab.id, report, Date.now()));"));
+	assert.equal(main.split('"tab:state"').length, 2);
+	assert.doesNotMatch(stripPreload, /"tab:state"/);
 	// Each page may load only its own URL.
 	assert.ok(main.includes("if (!isAllowedNavigation(event.url, urlOf(contents))) event.preventDefault();"));
 	assert.ok(main.includes("for (const method of WINDOW_METHODS) {"));
@@ -919,7 +929,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.match(main, /dialog\.showOpenDialog\(win, \{ title: "Attach Files"[^\n]*\}\);\n\t\tif \(choice\.canceled \|\| tabs\.get\(state\.id\) !== state\) return \[\];\n\t\tconst paths = choice\.filePaths\.filter\(isAttachmentPath\)\.slice\(0, ATTACHMENT_LIMITS\.count\);/);
 	assert.ok(main.includes('{ label: "Attach Files…", accelerator: "Shift+CmdOrCtrl+A", click: toFocused({ type: "attach" }) }'));
 	// The confirmation is a native dialog in main, on the one window with its tab selected first, and only its confirm button counts.
-	assert.match(main, /\tselectTab\(tab\);\n\tconst \{ response \} = await dialog\.showMessageBox\(shown, confirmOptions\(confirmation\)\);\n\treturn response === CONFIRM_BUTTON && !shown\.isDestroyed\(\) && tabs\.get\(owner\) === tab;/);
+	assert.match(main, /\tselectTab\(tab\);\n\tif \(!shown\.isVisible\(\)\) shown\.show\(\);\n\tconst \{ response \} = await dialog\.showMessageBox\(shown, confirmOptions\(confirmation\)\);\n\treturn response === CONFIRM_BUTTON && !shown\.isDestroyed\(\) && tabs\.get\(owner\) === tab;/);
 	assert.ok(main.includes('peer.handle("confirm", (params) => {') && main.includes("return confirm(owner, confirmation);"));
 	// The server asks through confirmOver, where only a true answer is yes.
 	assert.ok(api.includes('return await peer.request("confirm", { owner, confirmation }) === true;'));
@@ -2023,4 +2033,32 @@ test("invariant 10: a provider's name is one clean line of at most 40 characters
 	assert.equal(label(" \n\u200B"), undefined);
 	const many = Array.from({ length: 30 }, (_, i) => usageLimit("weekly", "Weekly", 1, null, `m${i >> 1}`));
 	assert.deepEqual(usageLimits([null, ...many]).map((l) => l.label), Array.from({ length: 12 }, (_, i) => `Weekly · m${i}`));
+});
+
+test("project tabs: the File menu ends with Close Tab ⇧⌘W, Stop Agents and Close ⌥⇧⌘W and Close Window with no shortcut; the tab menu is native", () => {
+	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
+	const file = main.slice(main.indexOf('label: "File",'), main.indexOf('label: "Edit",'));
+	const close = file.indexOf('{ label: "Close Tab", accelerator: "Shift+CmdOrCtrl+W", click: () => {\n\t\t\t\t\tconst tab = shownTab();\n\t\t\t\t\tif (tab) closeTab(tab);');
+	const stop = file.indexOf('{ label: "Stop Agents and Close", accelerator: "Alt+Shift+CmdOrCtrl+W", click: () => {\n\t\t\t\t\tconst tab = shownTab();\n\t\t\t\t\tif (tab) dropTab(tab);');
+	const window = file.indexOf('{ role: "close", label: "Close Window" },\n\t\t\t],');
+	assert.ok(close > 0 && close < stop && stop < window, "in that order, at the end");
+	assert.equal(main.match(/Shift\+CmdOrCtrl\+W/g)?.length, 2, "⇧⌘W is Close Tab's, and Close Window has none (D5)");
+	// The tab's right-click menu: Close Tab, Stop Agents and Close, a separator, Close Other Tabs.
+	assert.ok(main.includes([
+		'\t\t\t{ label: "Close Tab", click: still(closeTab) },',
+		'\t\t\t{ label: "Stop Agents and Close", click: still(dropTab) },',
+		'\t\t\t{ type: "separator" },',
+		'\t\t\t{ label: "Close Other Tabs", enabled: tabs.strip().length > 1, click: still(closeOthers) },',
+		"\t\t]).popup({ window: shown });",
+	].join("\n")));
+	// Close Tab hides and sends no owner:closed; only Stop does, through tabs.ts's calls (tabs.test.ts).
+	const body = (name: string) => main.slice(main.indexOf(`function ${name}(`), main.indexOf("\n}\n", main.indexOf(`function ${name}(`)));
+	assert.doesNotMatch(body("closeTab"), /ownerClosed|stop\(/);
+	assert.match(body("dropTab"), /tabs\.stop\(tab\.id\)/);
+	assert.equal(main.match(/ownerClosed\(id, false\)/g)?.length, 2, "a reload and a crash");
+	// Closing the window hides it, leaving full screen first; Quit is as before.
+	assert.ok(main.includes('shown.on("close", (event) => {\n\t\tif (quitting) return;\n\t\tevent.preventDefault();\n\t\tif (!shown.isFullScreen()) return shown.hide();\n\t\tshown.once("leave-full-screen", () => shown.hide());\n\t\tshown.setFullScreen(false);'));
+	assert.ok(main.includes("tabs.setShown(true);") && main.includes("tabs.setShown(false);"));
+	// A hidden project's native confirm: its tab is selected and the window shown first.
+	assert.ok(main.includes("\tselectTab(tab);\n\tif (!shown.isVisible()) shown.show();\n\tconst { response } = await dialog.showMessageBox(shown, confirmOptions(confirmation));"));
 });

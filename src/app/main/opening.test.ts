@@ -94,14 +94,14 @@ test("opening: one tab per project: the tab that has it is selected, and the emp
 
 test("opening, on real tabs: a project open in a tab, a closed one, a new one, and an existing project opened from the empty tab", async () => {
 	let views = 100;
-	const tabs = new Tabs<number>({ createView: () => views++, contentsId: (view) => view });
+	const tabs = new Tabs<number>({ createView: () => views++, contentsId: (view) => view, ownerClosed: () => {}, forget: () => {}, closeView: () => {} });
 	const opening = new Opening<Tab<number>>({
 		tabs: () => tabs.all(),
 		gone: (tab) => tabs.get(tab.id) !== tab,
 		focus: (tab) => void tabs.select(tab.id),
 		bind: (tab, project) => void (tab.project = project),
 		create: (project) => void tabs.select(tabs.add(project).id),
-		remove: (tab) => void tabs.remove(tab.id),
+		remove: (tab) => void tabs.stop(tab.id),
 		pickFolder: async () => undefined,
 		confirm: async () => true,
 		request: async (_method, params) => ({ ok: true, path: (params as { key: string }).key === KEY ? info("src").path : info("docs").path }),
@@ -341,8 +341,10 @@ test("launch: a project tab's path is saved as the last project; a failure is lo
 	assert.equal(main.split("opening.last()").length, 2);
 	assert.ok(main.indexOf("await startServer()") < main.indexOf("createWindow(await opening.last());"));
 	// The Dock icon, a second start and ⌘O with no window still open one, on the "Open a project" tab.
-	assert.ok(main.includes("if (!live()) createWindow();"));
-	assert.ok(main.includes("} else if (app.isReady()) {\n\t\t\tcreateWindow();"));
-	assert.ok(main.includes('else if (command.type === "open-project") createWindow();'));
+	// The Dock icon and a second start show the hidden window: it exists until Quit, so getAllWindows can't tell.
+	assert.ok(main.includes('app.on("activate", () => {\n\t\t\tconst shown = live();\n\t\t\tif (shown) shown.show();\n\t\t\telse createWindow();\n\t\t});'));
+	assert.ok(main.includes("if (shown.isMinimized()) shown.restore();\n\t\t\tshown.show();\n\t\t\tshown.focus();\n\t\t} else if (app.isReady()) {\n\t\t\tcreateWindow();"));
+	assert.doesNotMatch(main, /getAllWindows/);
+	assert.ok(main.includes('if (!tab) {\n\t\t\tif (command.type === "open-project") createWindow();\n\t\t\treturn;\n\t\t}'));
 	assert.ok(body("createWindow").includes("selectTab(addTab(project ?? null));"));
 });

@@ -12,7 +12,7 @@ import inspector from "node:inspector";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseSwitchMenu, parseTabId, parseThumb, refused, REFUSED, STRIP_HEIGHT, switchMenuItems,
+	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseSwitchMenu, parseTabId, parseTabReport, parseThumb, refused, REFUSED, STRIP_HEIGHT, switchMenuItems,
 	viewOptions, WINDOW_METHODS, windowOptions, withoutTelemetry,
 	type AttachmentKind, type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type WindowMethod,
 } from "./policy.ts";
@@ -21,7 +21,7 @@ import { Notifier } from "./notify.ts";
 import { Opening, type RecentProjects } from "./opening.ts";
 import { Peer, processPort } from "./rpc.ts";
 import type { Orphan } from "./store.ts";
-import { Tabs, type Tab } from "./tabs.ts";
+import { tabLabel, Tabs, type Tab } from "./tabs.ts";
 import type { TabsView } from "../preload/strip.ts";
 // ponytail: readLoginPath lives in sessions.ts, so its chunk (and the Agent SDK it imports) still loads
 // in this process, as before M8a. Moving readLoginPath out of sessions.ts would drop it.
@@ -45,8 +45,18 @@ type ProjectTab = Tab<WebContentsView>;
 
 // The one window, while it exists.
 let win: BrowserWindow | undefined;
-// Each tab's id is its owner for the server, and comes from a counter that is never reused.
-const tabs = new Tabs<WebContentsView>({ createView, contentsId: (view) => view.webContents.id });
+// Each tab's id is its owner for the server, and comes from a counter that is never reused. Closing a tab hides it;
+// only Stop, a reload, a crash or Quit end its sessions.
+const tabs = new Tabs<WebContentsView>({
+	createView,
+	contentsId: (view) => view.webContents.id,
+	ownerClosed,
+	forget: (path) => notifier.forget(path),
+	closeView: (view) => {
+		live()?.contentView.removeChildView(view);
+		if (!view.webContents.isDestroyed()) view.webContents.close();
+	},
+});
 
 const live = (): BrowserWindow | undefined => (win && !win.isDestroyed() ? win : undefined);
 
@@ -101,7 +111,9 @@ async function confirm(owner: number, confirmation: Confirmation): Promise<boole
 	const tab = tabs.get(owner);
 	const shown = live();
 	if (!tab || !shown) return false;
+	// A hidden project's question: its tab is selected and the window shown, so the user sees what they confirm.
 	selectTab(tab);
+	if (!shown.isVisible()) shown.show();
 	const { response } = await dialog.showMessageBox(shown, confirmOptions(confirmation));
 	return response === CONFIRM_BUTTON && !shown.isDestroyed() && tabs.get(owner) === tab;
 }
@@ -188,22 +200,29 @@ function ownerClosed(owner: number, final: boolean): void {
 	void server?.request("owner:closed", { owner, final }).catch(() => {});
 }
 
-/** What the strip draws: the open tabs, in order. */
-function tabsView(): TabsView {
+/** What the strip draws: the open tabs in order, each with its state (tabs.ts decides), and the closed ones' counts. */
+function tabsView(announce?: string): TabsView {
 	const selected = tabs.selected();
+	const closed = tabs.all().filter((tab) => !tab.open).map((tab) => tabs.state(tab));
 	return {
-		tabs: tabs.strip().map((tab) => ({
-			id: tab.id, name: tab.project?.name ?? "Open a project", project: tab.project !== null, selected: tab === selected, mark: "folder", state: "", back: false,
-		})),
-		closed: { needs: 0, working: 0 },
+		tabs: tabs.strip().map((tab) => {
+			const state = tabs.state(tab);
+			return {
+				id: tab.id, name: tabLabel(tab), project: tab.project !== null, selected: tab === selected, mark: tab.report.working ? "ring" : "folder",
+				state: state === "working" ? "" : state, back: tabs.takeBack(tab),
+			};
+		}),
+		closed: { needs: closed.filter((state) => state === "needs").length, working: closed.filter((state) => state === "working").length },
 		fullScreen: live()?.isFullScreen() ?? false,
-		welcome: false,
+		welcome: selected?.report.welcome ?? false,
+		...(announce ? { announce } : {}),
 	};
 }
 
-function sendStrip(): void {
+/** Sends the strip its tabs, never moving the focus: a tab that comes back doesn't take it (D1). */
+function sendStrip(announce?: string): void {
 	const shown = live();
-	if (shown && !shown.webContents.isDestroyed()) shown.webContents.send("tabs:view", tabsView());
+	if (shown && !shown.webContents.isDestroyed()) shown.webContents.send("tabs:view", tabsView(announce));
 }
 
 /** The selected view fills the window under the strip; the others are hidden, their pages kept. Views keep their old size on resize, so this runs then too. */
@@ -224,11 +243,11 @@ function focusSelected(): void {
 	if (live()?.isFocused() && view && !view.webContents.isDestroyed()) view.webContents.focus();
 }
 
-function selectTab(tab: ProjectTab): void {
+function selectTab(tab: ProjectTab, announce?: string): void {
 	if (!tabs.select(tab.id)) return;
 	layout();
 	live()?.setTitle(tab.project ? `${tab.project.name} — Lokkit` : "Lokkit");
-	sendStrip();
+	sendStrip(announce);
 	focusSelected();
 	if (!tab.project || quitting) return;
 	void opening.remember(tab.project);
@@ -270,16 +289,36 @@ function addTab(project: ProjectInfo | null): ProjectTab {
 	return tab;
 }
 
-/** Ends a tab: its agents stop, its return is forgotten, its page closes, and it is dropped. The view's page outlives removeChildView, so it is closed here. */
-function dropTab(tab: ProjectTab): void {
-	ownerClosed(tab.id, true);
-	if (tab.project) notifier.forget(tab.project.path);
-	live()?.contentView.removeChildView(tab.view);
-	if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
-	tabs.remove(tab.id);
+/** After tabs close or stop: a newly selected tab is shown and focused; else the strip is sent again. */
+function afterClosing(was: ProjectTab | undefined, announce?: string): void {
 	const selected = tabs.selected();
-	if (selected) selectTab(selected);
+	if (selected && selected !== was) selectTab(selected, announce);
+	else sendStrip(announce);
 }
+
+/** Close Tab: the project is hidden and keeps working; no owner:closed. */
+function closeTab(tab: ProjectTab): void {
+	const was = tabs.selected();
+	// ponytail: the note (`note`) shows in the overlay from plan task 13; until then only the announcement says it.
+	const { announce } = tabs.close(tab.id, Date.now());
+	afterClosing(was, announce);
+}
+
+/** Stop Agents and Close, or Stop (D11): the server ends the tab's sessions for good, then its page closes and it is dropped. */
+function dropTab(tab: ProjectTab): void {
+	const was = tabs.selected();
+	if (tabs.stop(tab.id)) afterClosing(was);
+}
+
+/** Close Other Tabs: each other tab is hidden as by Close Tab, with no note. */
+function closeOthers(tab: ProjectTab): void {
+	const was = tabs.selected();
+	tabs.closeOthers(tab.id, Date.now());
+	afterClosing(was);
+}
+
+/** The selected tab of the shown window, which the File menu's tab lines act on. */
+const shownTab = (): ProjectTab | undefined => (live()?.isVisible() ? tabs.selected() : undefined);
 
 function createWindow(project?: ProjectInfo): void {
 	const shown = new BrowserWindow(windowOptions(STRIP_PRELOAD));
@@ -294,19 +333,34 @@ function createWindow(project?: ProjectInfo): void {
 	shown.on("resize", fit);
 	shown.on("enter-full-screen", fit);
 	shown.on("leave-full-screen", fit);
+	// Closing the window hides it, its tabs and agents kept; Quit ends them. In full screen it leaves full screen
+	// first, or macOS can leave an empty black screen.
+	shown.on("close", (event) => {
+		if (quitting) return;
+		event.preventDefault();
+		if (!shown.isFullScreen()) return shown.hide();
+		shown.once("leave-full-screen", () => shown.hide());
+		shown.setFullScreen(false);
+	});
+	// Only a shown window has a tab in view; showing it is looking at that tab.
+	shown.on("show", () => {
+		tabs.setShown(true);
+		sendStrip();
+		focusSelected();
+	});
+	shown.on("hide", () => {
+		tabs.setShown(false);
+		sendStrip();
+	});
 	// The strip's page: the tabs again once it loads, and a reload if it crashes.
-	shown.webContents.on("did-finish-load", sendStrip);
+	shown.webContents.on("did-finish-load", () => sendStrip());
 	shown.webContents.on("render-process-gone", () => {
 		if (!shown.isDestroyed()) shown.webContents.reload();
 	});
 	shown.on("closed", () => {
 		if (win === shown) win = undefined;
-		// Every tab's agents stop. The views' pages outlive the window, so each is closed here.
-		for (const tab of tabs.clear()) {
-			ownerClosed(tab.id, true);
-			if (tab.project) notifier.forget(tab.project.path);
-			if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
-		}
+		// Every tab's agents stop. The views' pages outlive the window, so each is closed.
+		tabs.clear();
 	});
 	void shown.loadFile(STRIP);
 	selectTab(addTab(project ?? null));
@@ -354,9 +408,15 @@ const opening = new Opening<ProjectTab>({
 // field. Commands go to the selected tab of the one window, whose page acts on its own sessions.
 function setAppMenu(): void {
 	const toFocused = (command: MenuCommand) => () => {
-		const tab = live() ? tabs.selected() : undefined;
-		if (tab) send(tab.id, "menu:command", command);
-		else if (command.type === "open-project") createWindow();
+		const shown = live();
+		const tab = shown ? tabs.selected() : undefined;
+		if (!tab) {
+			if (command.type === "open-project") createWindow();
+			return;
+		}
+		// A hidden window shows first: the command acts on a page the user can see.
+		if (!shown!.isVisible()) shown!.show();
+		send(tab.id, "menu:command", command);
 	};
 	// The project's page undoes in its focused field; anywhere else (the strip, the developer tools), the browser does.
 	const editStep = (way: "undo" | "redo") => () => {
@@ -386,7 +446,16 @@ function setAppMenu(): void {
 					if (tab) void relinkProject(tab);
 				} },
 				{ type: "separator" },
-				{ role: "close", label: "Close Window", accelerator: "Shift+CmdOrCtrl+W" },
+				// D4, D5: ⇧⌘W closes the tab, hiding it; ⌥⇧⌘W stops its agents too; Close Window, which hides, loses its shortcut.
+				{ label: "Close Tab", accelerator: "Shift+CmdOrCtrl+W", click: () => {
+					const tab = shownTab();
+					if (tab) closeTab(tab);
+				} },
+				{ label: "Stop Agents and Close", accelerator: "Alt+Shift+CmdOrCtrl+W", click: () => {
+					const tab = shownTab();
+					if (tab) dropTab(tab);
+				} },
+				{ role: "close", label: "Close Window" },
 			],
 		},
 		{
@@ -605,6 +674,18 @@ function registerIpc(): void {
 		Menu.buildFromTemplate(items.map(({ label, command }) => ({ label, click: () => send(state.id, "menu:command", command) }))).popup({ window: win });
 	});
 
+	// A tab's state from its own page (task 7): only from that tab's view, exact keys, Lokkit's own counts. It changes
+	// what the strip shows and may bring a closed tab back, never selected or focused (D1); it approves and starts nothing.
+	ipcMain.on("tab:state", (event, payload: unknown) => {
+		const tab = senderTab(event);
+		const report = parseTabReport(payload);
+		if (!tab || !report) {
+			console.error("Lokkit ignored a tab state it couldn't check.");
+			return;
+		}
+		sendStrip(tabs.apply(tab.id, report, Date.now()));
+	});
+
 	// The strip's requests: only from the strip's own page, never from a project's; a tab by its id, in main's own tabs.
 	// Nothing throws across IPC: a failure is logged and ignored.
 	const stripOnly = (channel: string, handle: (payload: unknown) => void) => ipcMain.on(channel, (event, payload: unknown) => {
@@ -623,10 +704,28 @@ function registerIpc(): void {
 		const tab = tabOf(payload);
 		if (tab) selectTab(tab);
 	});
-	// ponytail: closing still stops the tab's agents until plan task 9 makes it hide.
 	stripOnly("tabs:close", (payload) => {
 		const tab = tabOf(payload);
+		if (tab) closeTab(tab);
+	});
+	stripOnly("tabs:stop", (payload) => {
+		const tab = tabOf(payload);
 		if (tab) dropTab(tab);
+	});
+	// The tab's native menu. Its clicks come later, so each checks the tab is still there.
+	stripOnly("tabs:menu", (payload) => {
+		const tab = tabOf(payload);
+		const shown = live();
+		if (!tab?.open || !shown) return;
+		const still = (act: (tab: ProjectTab) => void) => () => {
+			if (tabs.get(tab.id) === tab) act(tab);
+		};
+		Menu.buildFromTemplate([
+			{ label: "Close Tab", click: still(closeTab) },
+			{ label: "Stop Agents and Close", click: still(dropTab) },
+			{ type: "separator" },
+			{ label: "Close Other Tabs", enabled: tabs.strip().length > 1, click: still(closeOthers) },
+		]).popup({ window: shown });
 	});
 	stripOnly("tabs:add", (payload) => {
 		if (payload === undefined) selectTab(addTab(null));
@@ -643,6 +742,7 @@ function start(): void {
 		const shown = live();
 		if (shown) {
 			if (shown.isMinimized()) shown.restore();
+			shown.show();
 			shown.focus();
 		} else if (app.isReady()) {
 			createWindow();
@@ -686,8 +786,11 @@ function start(): void {
 		setAppMenu();
 		// Only this first window reopens the last project; its agents start only when the user sends (invariant 1).
 		createWindow(await opening.last());
+		// The Dock icon shows the hidden window; the window exists until Quit.
 		app.on("activate", () => {
-			if (!live()) createWindow();
+			const shown = live();
+			if (shown) shown.show();
+			else createWindow();
 		});
 	});
 

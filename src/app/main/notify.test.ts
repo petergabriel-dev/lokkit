@@ -103,7 +103,8 @@ test("notify.ts imports no Electron, and main posts no notification at start", (
 	assert.ok(main.includes('app.on("browser-window-blur", () => {\n\t\tnotifier.blur();\n\t});'));
 	assert.ok(main.includes("notifier.post(body, () => showProject(project), project);"));
 	// One tab per project: a tab that ends forgets its project's return.
-	assert.equal(main.split("if (tab.project) notifier.forget(tab.project.path);").length, 3, "a dropped tab, and each tab when the window closes");
+	assert.equal(main.match(/notifier\.forget\(/g)?.length, 1, "passed to tabs.ts, whose stop and clear call it (tabs.test.ts)");
+	assert.ok(main.includes("forget: (path) => notifier.forget(path),"));
 	assert.ok(main.includes("if (!Notification.isSupported()) return;"));
 	assert.ok(main.includes('app.dock?.bounce("informational")'));
 });

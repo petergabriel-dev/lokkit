@@ -63,6 +63,12 @@ export interface TabCalls<V> {
 	createView(id: number): V;
 	/** The id of the view's webContents, which IPC events name as their sender. */
 	contentsId(view: V): number;
+	/** The server ends the owner's sessions; `final` refuses that owner for good. */
+	ownerClosed(id: number, final: boolean): void;
+	/** The notifier forgets the project's return. */
+	forget(path: string): void;
+	/** Takes the view out of the window and closes its page, which outlives the view otherwise. */
+	closeView(view: V): void;
 }
 
 export class Tabs<V> {
@@ -179,13 +185,18 @@ export class Tabs<V> {
 	}
 
 	/**
-	 * Closes the tab: hidden, out of the strip, its page and agents kept. If it was selected, the next tab is, as for
-	 * `remove`. Working or needing the user, it is "Closed, not finished": answers the note's kind and the announcement.
-	 * Needing the user already, it doesn't come back for that (D3): only for something new.
+	 * Close Tab: hidden, out of the strip, its page and agents kept, and no `owner:closed`. If it was selected, the next
+	 * tab is, as for `remove`. Working or needing the user, it is "Closed, not finished": answers the note's kind and the
+	 * announcement. Needing the user already, it doesn't come back for that (D3): only for something new. The "Open a
+	 * project" tab has nothing to keep, so it is stopped, unless it is the only tab and would come straight back.
 	 */
 	close(id: number, now: number): { note?: NoteKind; announce?: string } {
 		const tab = this.get(id);
 		if (!tab?.open) return {};
+		if (!tab.project) {
+			if (this.strip().length > 1) this.stop(id);
+			return {};
+		}
 		const strip = this.strip();
 		tab.open = false;
 		tab.back = false;
@@ -194,6 +205,24 @@ export class Tabs<V> {
 		if (this.#selected === id) this.#selectNext(strip, strip.indexOf(tab));
 		const note = Tabs.#pending(tab) || undefined;
 		return note ? { note, announce: ANNOUNCE.closed(tabLabel(tab), note) } : {};
+	}
+
+	/** Close Other Tabs: each other open tab closes as by Close Tab, with no note; this one is selected. */
+	closeOthers(id: number, now: number): void {
+		if (!this.get(id)?.open) return;
+		for (const other of this.strip()) if (other.id !== id) this.close(other.id, now);
+		this.select(id);
+	}
+
+	/**
+	 * Stop Agents and Close, or Stop in the list (D11: no confirmation): the server ends the tab's sessions for good, its
+	 * return is forgotten, its page closes, and it is dropped. Saved work is kept: the server ends sessions, never Builds.
+	 */
+	stop(id: number): Tab<V> | undefined {
+		const tab = this.get(id);
+		if (!tab) return undefined;
+		this.#end(tab);
+		return this.remove(id);
 	}
 
 	/** Whether the tab has just come back, once: the strip plays its return once. */
@@ -225,7 +254,8 @@ export class Tabs<V> {
 
 	/**
 	 * Drops the tab. If it was selected, the tab to its right in the strip is selected, or else the one to its left.
-	 * Dropping the last open tab leaves one "Open a project" tab, selected. Answers the dropped tab; main ends its view.
+	 * Dropping the last open tab leaves one "Open a project" tab, selected. Answers the dropped tab. It doesn't end the
+	 * tab: `stop` does that first.
 	 */
 	remove(id: number): Tab<V> | undefined {
 		const tab = this.get(id);
@@ -245,10 +275,16 @@ export class Tabs<V> {
 		else if (!this.strip().length) this.select(this.add(null).id);
 	}
 
-	/** Drops every tab, as when the window closes; ids still never come back. Answers them; main ends their views. */
-	clear(): Tab<V>[] {
+	/** Stops and drops every tab, as when the window is destroyed; ids still never come back. */
+	clear(): void {
 		this.#selected = undefined;
-		return this.#tabs.splice(0);
+		for (const tab of this.#tabs.splice(0)) this.#end(tab);
+	}
+
+	#end(tab: Tab<V>): void {
+		this.#calls.ownerClosed(tab.id, true);
+		if (tab.project) this.#calls.forget(tab.project.path);
+		this.#calls.closeView(tab.view);
 	}
 
 	#show(tab: Tab<V>): Tab<V> {

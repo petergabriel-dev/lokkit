@@ -9,15 +9,20 @@ const project = (name: string): ProjectInfo => ({ path: `/Users/me/${name}`, nam
 function setup() {
 	let next = 100;
 	const made: number[] = [];
+	/** The calls that end a tab, in order. */
+	const ended: string[] = [];
 	const tabs = new Tabs<number>({
 		createView: (id) => {
 			made.push(id);
 			return next++;
 		},
 		contentsId: (view) => view,
+		ownerClosed: (id, final) => ended.push(`owner:closed ${id} ${final}`),
+		forget: (path) => ended.push(`forget ${path}`),
+		closeView: (view) => ended.push(`close view ${view}`),
 	});
 	const strip = () => tabs.strip().map((t) => `${t.project?.name ?? "open a project"}${t === tabs.selected() ? "*" : ""}`);
-	return { tabs, made, strip, STRIP: 1, OVERLAY: 2 };
+	return { tabs, made, ended, strip, STRIP: 1, OVERLAY: 2 };
 }
 
 test("tabs: ids count from 1 and are never reused after a removal; each tab holds its view, project, open and order", () => {
@@ -315,4 +320,87 @@ test("tab list: Closed, not finished in close order; Open in strip order; Recent
 	assert.deepEqual(list.recent.map((row) => row.name), ["new", "delta", "old", "never"], "alpha is in a tab; dateless last");
 	assert.deepEqual(list.recent[1], { id: d.id, name: "delta", lastActiveAt: "2026-12-20T00:00:00.000Z" });
 	assert.deepEqual(list.recent[0], { key: "k-new", name: "new", lastActiveAt: "2026-12-25T00:00:00.000Z" }, "the page never names a path");
+});
+
+// --- Closing hides; Stop ends (D11) ---
+
+test("close tab: the project is hidden and keeps working: no owner:closed, its view and page kept; the next tab is selected", () => {
+	const { tabs, ended, strip, a, b } = three();
+	tabs.apply(a.id, r({ working: true }), 0);
+	tabs.close(a.id, 0);
+	assert.deepEqual(ended, [], "no owner:closed, nothing forgotten, no page closed");
+	assert.deepEqual(strip(), ["beta*", "gamma"], "the tab to its right");
+	assert.equal(tabs.get(a.id)!.open, false);
+	assert.equal(tabs.get(a.id)!.view, 100, "its page kept, for when it comes back");
+	assert.equal(tabs.get(a.id)!.report.working, true, "still working");
+	assert.equal(tabs.selected(), tabs.get(b.id));
+});
+
+test("stop agents and close: owner:closed with final, then forget, then the page closes; the tab is dropped, with no confirmation", () => {
+	const { tabs, ended, strip, a, b } = three();
+	assert.equal(tabs.stop(a.id), a);
+	assert.deepEqual(ended, ["owner:closed 1 true", "forget /Users/me/alpha", "close view 100"]);
+	assert.equal(tabs.get(a.id), undefined);
+	assert.deepEqual(strip(), ["beta*", "gamma"]);
+	// Stop in the list, on a closed tab: the same.
+	ended.length = 0;
+	tabs.close(b.id, 0);
+	tabs.stop(b.id);
+	assert.deepEqual(ended, ["owner:closed 2 true", "forget /Users/me/beta", "close view 101"]);
+	assert.equal(tabs.stop(b.id), undefined, "gone: nothing again");
+	assert.deepEqual(ended.length, 3);
+});
+
+test("close other tabs: each other tab is hidden as by Close Tab, with no owner:closed; this one is selected", () => {
+	const { tabs, ended, strip, a, b, c } = three();
+	tabs.close(a.id, 0);
+	tabs.select(b.id);
+	tabs.apply(c.id, r({ working: true }), 0);
+	const d = tabs.add(project("delta"));
+	tabs.closeOthers(c.id, 0);
+	assert.deepEqual(strip(), ["gamma*"]);
+	assert.deepEqual(ended, []);
+	assert.deepEqual([a, b, d].map((t) => tabs.get(t.id)!.open), [false, false, false]);
+	assert.deepEqual(tabs.list([], 0).closed, [], "the others were idle: no note, nothing under Closed, not finished");
+	assert.deepEqual(tabs.list([], 0).recent.map((row) => row.name).sort(), ["alpha", "beta", "delta"]);
+});
+
+test("the \"Open a project\" tab: closing it destroys it; the last open tab closing leaves one; alone, it stays", () => {
+	const { tabs, ended, strip, a } = three();
+	const empty = tabs.add(null);
+	tabs.select(empty.id);
+	tabs.close(empty.id, 0);
+	assert.deepEqual(ended, [`owner:closed ${empty.id} true`, "close view 103"], "it has nothing to keep");
+	assert.equal(tabs.get(empty.id), undefined);
+	assert.deepEqual(strip(), ["alpha", "beta", "gamma*"], "the tab to its left");
+	// Closing every project tab leaves one "Open a project" tab, selected; the projects stay closed, not stopped.
+	ended.length = 0;
+	for (const tab of tabs.strip()) tabs.close(tab.id, 0);
+	assert.deepEqual(strip(), ["open a project*"]);
+	assert.deepEqual(ended, []);
+	assert.equal(tabs.get(a.id)!.open, false);
+	// Alone, closing it would bring it straight back: it stays.
+	const only = tabs.selected()!;
+	tabs.close(only.id, 0);
+	assert.equal(tabs.get(only.id), only);
+	assert.deepEqual(ended, []);
+	// With others open, Close Other Tabs from a project destroys it too.
+	tabs.select(a.id);
+	tabs.closeOthers(a.id, 0);
+	assert.equal(tabs.get(only.id), undefined);
+	assert.deepEqual(ended, [`owner:closed ${only.id} true`, "close view 104"]);
+});
+
+test("clear: as the window is destroyed (Quit), every tab, open or closed, is stopped and dropped", () => {
+	const { tabs, ended, b } = three();
+	tabs.close(b.id, 0);
+	tabs.clear();
+	assert.deepEqual(tabs.all(), []);
+	assert.equal(tabs.selected(), undefined);
+	assert.deepEqual(ended, [
+		"owner:closed 1 true", "forget /Users/me/alpha", "close view 100",
+		"owner:closed 2 true", "forget /Users/me/beta", "close view 101",
+		"owner:closed 3 true", "forget /Users/me/gamma", "close view 102",
+	]);
+	assert.equal(tabs.add(project("again")).id, 4, "ids never come back");
 });
