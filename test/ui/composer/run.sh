@@ -41,6 +41,8 @@ matrix usage "?app"
 matrix icons "?app"
 matrix picker "?app&usage=near,reached"
 matrix library "?app"
+# Chat previews: every row kind closed, opened, wrapped and copied (app.tsx PREVIEWS).
+matrix previews "?app&previews"
 # Project tabs: the strip and the overlay, each alone on fixtures (app.tsx).
 matrix strip "?strip"
 matrix overlay "?overlay"

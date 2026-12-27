@@ -8,6 +8,7 @@
 // `checking`, `signedout` and `missing` name the agents that start so ("claude,codex"), or they're ready; window.lk.agents
 // is what the next check finds. A sign-in waits for signed() or its Cancel. `git` is what git:check answers: "tools",
 // "repository", "top", "commit", "identity", "failed", or ready. `empty` leaves the project without conversations.
+// `previews` adds the chat previews' rows to "Fix the header" (PREVIEWS) and a saved plan with code to its planner.
 // `usage` is what each agent's limits are, Claude Code's then Codex's, of "ok", "near", "weekly", "low", "reached", "none", "failed" and "long"
 // ("ok,ok" without it); window.lk.usage is what the next read finds.
 import type { AuthStatus, Cli, GitCheckResult, LoginResult, UsageLimit, UsageResult } from "../../../src/app/main/policy.ts";
@@ -36,6 +37,27 @@ export const LOGIN = "123e4567-e89b-42d3-a456-426614174001";
 export const PLANNER = "123e4567-e89b-42d3-a456-426614174002";
 export const OTHER = "123e4567-e89b-42d3-a456-426614174003";
 const at = (minute: number) => `2026-12-22T09:${String(minute).padStart(2, "0")}:00.000Z`;
+
+// The chat previews' rows (Chat.md, "Chat previews"), one of each kind, with their ids for previews.js.
+const lines = (n: number, word = "line") => Array.from({ length: n }, (_, i) => `${word} ${i + 1}`).join("\n");
+const longCommand = `echo ${"checking every tide station for the clock change ".repeat(6)}`.trim();
+export const PREVIEW_PLAN = "p-0000000000aa";
+export const PREVIEW_CODE = `#!/usr/bin/env bash\nset -euo pipefail\n${lines(19, "echo station")}`;
+export const PREVIEWS: ChatEvent[] = [
+	{ type: "tool", id: "read", name: "Read", summary: "src/alerts/schedule.ts", state: "ok", detail: `export function nextAlert() {\n\t\t${"const offset = zoneOffset(zone, tide.at); ".repeat(4).trim()}\n}` },
+	{ type: "tool", id: "short", name: "Bash", summary: "ls -la", state: "ok", detail: "a.ts\nb.ts" },
+	{ type: "tool", id: "multi", name: "Bash", summary: "cd src && npm test", state: "ok", command: "cd src &&\nnpm test", detail: "ok" },
+	{ type: "tool", id: "long", name: "Bash", summary: `${longCommand.slice(0, 199)}…`, state: "ok", command: longCommand, detail: "done" },
+	{ type: "tool", id: "cut", name: "Shell", summary: "first part of a script…", state: "ok", command: "first part of a script\n… truncated", detail: "done" },
+	{ type: "tool", id: "edit", name: "Edit", summary: "src/alerts/schedule.ts", state: "ok", diff: "--- src/alerts/schedule.ts\n@@ -21,4 +21,4 @@\n export function nextAlert(id: string): Date {\n   const tide = tideOn(id, day);\n-  const offset = zoneOffset(zone, createdAt);\n+  const offset = zoneOffset(zone, tide.at);\n   return new Date(tide.at - offset);\n@@ -58,1 +58,2 @@\n export async function rescheduleAll() {\n+  log(\"Moved\");" },
+	{ type: "tool", id: "files", name: "Edit", summary: "src/a.ts, src/b.ts", state: "ok", diff: "--- src/a.ts\n@@ -1,1 +1,1 @@\n-const a = 1;\n+const a = 2;\n--- src/b.ts\n@@ -4,1 +4,1 @@\n-old\n+new" },
+	{ type: "tool", id: "new", name: "Write", summary: "tools/check.sh", state: "ok", diff: "--- tools/check.sh\n@@ -0,0 +1,3 @@\n+#!/bin/sh\n+set -e\n+echo ok" },
+	{ type: "tool", id: "failed", name: "Bash", summary: "npm test", state: "failed", detail: lines(30, "out") },
+	{ type: "tool", id: "failededit", name: "Edit", summary: "src/c.ts", state: "failed", detail: "old_string not found in src/c.ts", diff: "-x\n+y" },
+	{ type: "tool", id: "running", name: "Bash", summary: "npm run watch", state: "running" },
+	{ type: "text", id: "code", text: `One line:\n\n\`\`\`sh\nnpm test -- alerts\n\`\`\`\n\nSeventeen:\n\n\`\`\`\n${lines(17)}\n\`\`\`\n\nThe script:\n\n\`\`\`bash\n${PREVIEW_CODE}\n\`\`\`` },
+	{ type: "command", id: "context", name: "context", state: "done", detail: `Context usage\n${lines(20, "  tool")}` },
+];
 
 type Listener = (...args: any[]) => void;
 
@@ -116,6 +138,11 @@ function fixture() {
 		[PLANNER]: [{ type: "user", id: "u1", text: "Plan the header" }, { type: "text", id: "a1", text: "## Plan\n\n**Saved** the plan." }],
 		[OTHER]: [{ type: "user", id: "u1", text: "Plan the login" }, { type: "text", id: "a1", text: "Saved." }],
 	};
+	if (params.has("previews")) {
+		logs[HEADER]!.push(...PREVIEWS);
+		state.plans.push({ id: PREVIEW_PLAN, thread: PLANNER, title: "Check every station", status: "draft", sha256: "x", bytes: 1, taskCount: 1, createdAt: at(5) } as ProjectStateView["plans"][number]);
+		logs[PLANNER]!.push({ type: "notice", id: `plan-${PREVIEW_PLAN}`, level: "info", text: `Plan saved: Check every station (${PREVIEW_PLAN})`, plan: PREVIEW_PLAN });
+	}
 	const listeners: Record<string, Set<Listener>> = {};
 	const on = (name: string) => (callback: Listener) => {
 		(listeners[name] ??= new Set()).add(callback);
@@ -150,6 +177,7 @@ function fixture() {
 	const texts: Record<string, string> = {};
 	const diffs: Record<string, SectionDiff[]> = {};
 	const plan = (id: string) => state.plans.find((p) => p.id === id);
+	if (params.has("previews")) texts[PREVIEW_PLAN] = `# Check every station\n\n## Summary\n\nRun this:\n\n\`\`\`bash\n${PREVIEW_CODE}\n\`\`\``;
 	const lk = {
 		state, logs, calls, answers, open, texts, diffs, delay: 30,
 		push: () => say("state", structuredClone(state)),
