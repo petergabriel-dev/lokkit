@@ -24,7 +24,7 @@ import { checkoutWait, CLI_LABELS, CLIS, conversationName, planThreadName, threa
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
 import {
-	gatherWork, needsCount, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, workAnnouncement, workByConversation, workItems,
+	gatherWork, needsCount, NO_WORK, othersNeedingYou, placeWork, plansNeedingYou, pruneAnswered, returnAction, savedLabel, tabReport, workAnnouncement, workByConversation, workItems,
 	isAnswered as isAnsweredIn, type Answered, type WorkerTab, type WorkItem, type WorkPlacement,
 } from "./work.ts";
 import { WorkRow, workStateWords } from "./Work.tsx";
@@ -1284,6 +1284,18 @@ export function App() {
 		};
 	}, [pastConversation, modalLog]);
 
+	// Project tabs: this page's tab state, sent once each time it changes, from this effect: never from a timer or a frame,
+	// which a hidden page slows or stops.
+	const [welcome, setWelcome] = useState(false);
+	const report = useMemo(() => tabReport(sessions, needs, state.builds, welcome), [sessions, needs, state.builds, welcome]);
+	const tabReported = useRef("");
+	useEffect(() => {
+		const said = JSON.stringify(report);
+		if (said === tabReported.current) return;
+		tabReported.current = said;
+		window.lokkit.reportTab(report);
+	}, [report]);
+
 	// A waiting proposal goes to its planner with no click, once (ADR-0018).
 	useEffect(() => {
 		for (const build of state.builds) {
@@ -1404,7 +1416,7 @@ export function App() {
 		alert={refusedFolder && refusedFolder.error === error ? { title: `Lokkit can't open “${refusedFolder.name}”`, text: refusedFolder.reason }
 			: error !== undefined ? { text: error } : recents?.error !== undefined ? { text: recents.error } : undefined}
 		onOpen={() => void openProject()} onOpenRecent={(key, conversation) => void openProject(conversation ?? key, () => window.lokkit.openRecent(key), conversation)}
-		onLocate={(key) => void openProject(key, () => window.lokkit.locateProject(key))} onDrop={dropProject} />;
+		onLocate={(key) => void openProject(key, () => window.lokkit.locateProject(key))} onDrop={dropProject} onWelcome={setWelcome} />;
 
 	const rows = threadRows(sessions, state, started.current, needs);
 	const activeRow = rows.find((row) => row.id === activeKey);

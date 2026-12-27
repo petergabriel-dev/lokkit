@@ -10,7 +10,7 @@ import {
 	checkProject, childEnv, NO_TELEMETRY, withoutTelemetry, CLIS, CODEX_DISABLED_FEATURES,
 	CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, START_MODES, parseCodexServers,
 	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, searchPath, parseAuthStatus, MAX_THREAD_TITLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
-	tomlKey, viewOptions, windowOptions, parseTabId, STRIP_HEIGHT, type Form, type Mode,
+	tomlKey, viewOptions, windowOptions, parseTabId, parseTabReport, MAX_TAB_COUNT, STRIP_HEIGHT, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, relinkConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
@@ -474,6 +474,27 @@ test("invariant 10: windows get a sandboxed renderer with no Node access and no 
 	// A tab's id from the strip: exact keys, a positive whole number.
 	assert.equal(parseTabId({ id: 3 }), 3);
 	for (const bad of [undefined, null, 3, "3", {}, { id: 0 }, { id: -1 }, { id: 1.5 }, { id: "1" }, { id: Number.MAX_SAFE_INTEGER + 1 }, { id: 1, x: 1 }, [1]]) assert.equal(parseTabId(bad), null, JSON.stringify(bad));
+});
+
+test("invariant 10: a page's tab report is only counts, booleans and known agent ids, with exact keys", () => {
+	const good = { needs: 2, failed: 0, working: true, agents: ["claude", "codex"], welcome: false };
+	assert.deepEqual(parseTabReport(good), good);
+	assert.deepEqual(parseTabReport({ ...good, needs: MAX_TAB_COUNT, agents: [] }), { ...good, needs: MAX_TAB_COUNT, agents: [] });
+	for (const bad of [
+		undefined, null, "x", [], {},
+		{ ...good, extra: 1 },
+		(({ welcome: _w, ...rest }) => rest)(good),
+		{ ...good, needs: -1 }, { ...good, needs: 1.5 }, { ...good, needs: "2" }, { ...good, needs: MAX_TAB_COUNT + 1 }, { ...good, needs: Number.NaN },
+		{ ...good, failed: -1 }, { ...good, failed: null }, { ...good, failed: MAX_TAB_COUNT + 1 },
+		{ ...good, working: 1 }, { ...good, working: "true" },
+		{ ...good, welcome: 0 },
+		{ ...good, agents: "claude" }, { ...good, agents: ["claude", "claude"] }, { ...good, agents: ["gemini"] }, { ...good, agents: ["<img src=x>"] }, { ...good, agents: [1] },
+	]) assert.equal(parseTabReport(bad), null, JSON.stringify(bad));
+	// The renderer caps its counts at the parser's limit, so a busy project is shown, never refused.
+	assert.match(readFileSync(join(REPO, "src/app/renderer/work.ts"), "utf8"), new RegExp(`TAB_COUNT_CAP = ${MAX_TAB_COUNT};`));
+	// The report is a one-way send, not a window method a page could call for an answer.
+	assert.ok(!(WINDOW_METHODS as readonly string[]).includes("tab:state"));
+	assert.match(readFileSync(join(REPO, "src/app/preload/preload.ts"), "utf8"), /reportTab: \(report: TabReport\): void => ipcRenderer\.send\("tab:state", report\)/);
 });
 
 test("invariant 10: the renderer may navigate only to its own index.html", () => {

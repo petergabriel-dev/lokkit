@@ -1010,6 +1010,31 @@ export function parseProjectKey(value: unknown): string | null {
 	return r && typeof r.key === "string" && /^[0-9a-f]{32}$/.test(r.key) ? r.key : null;
 }
 
+/**
+ * What a project page reports of its tab (`tab:state`): how many things need the user, how many ended badly, whether
+ * an agent works and which, and whether Welcome and agents shows. Lokkit's own counts and known CLI ids only, never
+ * agent text (invariant 10).
+ */
+export interface TabReport {
+	needs: number;
+	failed: number;
+	working: boolean;
+	agents: Cli[];
+	welcome: boolean;
+}
+
+export const MAX_TAB_COUNT = 1000;
+
+/** `tab:state`'s payload, with exact keys: counts are whole numbers from 0 to 1000, agents distinct known CLIs. Anything else is refused whole. */
+export function parseTabReport(value: unknown): TabReport | null {
+	const r = record(value, ["needs", "failed", "working", "agents", "welcome"]);
+	if (!r) return null;
+	const count = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= MAX_TAB_COUNT;
+	if (!count(r.needs) || !count(r.failed) || typeof r.working !== "boolean" || typeof r.welcome !== "boolean") return null;
+	if (!Array.isArray(r.agents) || !r.agents.every((cli) => (CLIS as readonly unknown[]).includes(cli)) || new Set(r.agents).size !== r.agents.length) return null;
+	return { needs: r.needs, failed: r.failed, working: r.working, agents: [...r.agents] as Cli[], welcome: r.welcome };
+}
+
 /** `{ id }` of a tab, from the strip: a positive whole number. Main looks it up in its own tabs. */
 export function parseTabId(value: unknown): number | null {
 	const r = record(value, ["id"]);

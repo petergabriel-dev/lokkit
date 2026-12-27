@@ -2,10 +2,10 @@
 // approve item per draft plan a planner asked to build, derived from the window's own state. Lokkit
 // writes them, never an agent; they're never logged or sent to Home's agent. Pure, so `npm test`
 // covers it: no React and no I/O.
-import type { ChatRow, ProjectStateView } from "../main/policy.ts";
+import type { ChatRow, Cli, ProjectStateView, TabReport } from "../main/policy.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { endsStopped, isOpenQuestion, type ChatState } from "./chat.ts";
-import { AWAY_MINUTES, buildState, isAwayMinutes, planThreadName, threadLabel, type BuildState } from "./labels.ts";
+import { AWAY_MINUTES, buildState, CLIS, isAwayMinutes, planThreadName, threadLabel, type BuildState } from "./labels.ts";
 import type { SessionView } from "./SessionPanel.tsx";
 
 type BuildView = ProjectStateView["builds"][number];
@@ -622,4 +622,37 @@ export function workAnnouncement(previous: WorkPlacement, next: WorkPlacement): 
 		if (words) said = words;
 	}
 	return said;
+}
+
+/** The most a count in the report says: `MAX_TAB_COUNT` in policy.ts, whose parser refuses more. */
+export const TAB_COUNT_CAP = 1000;
+
+/** A session that ended badly: its agent exited with a failing or unknown code or an error, or it errored. A Stop or an End leaves no exit code. */
+const failedSession = (s: Pick<SessionView, "status" | "exitCode" | "error">): boolean =>
+	s.status === "error" || (s.status === "exited" && (s.exitCode === null || (s.exitCode !== undefined && s.exitCode !== 0) || s.error !== undefined));
+
+/**
+ * What this page reports of its tab, for the strip and the list (ProjectTabs.md). Lokkit's counts and CLI ids only.
+ * - `needs`: each conversation's count (planners, Builds and Build requests, `needsCount`), plus each conversation asking its own question.
+ * - `failed`: each session that ended badly after its agent exited by itself, plus each active Build that is neither running nor
+ *   ready whose own session ended by itself. A session the user stopped is gone from the list; one ended before a merge has no exit code.
+ * - `working`: a session starting, working or switching, or a running Build; `agents` are theirs, in CLIS order.
+ */
+export function tabReport(sessions: readonly SessionView[], needs: Readonly<Record<string, number>>, builds: readonly BuildView[], welcome: boolean): TabReport {
+	const asking = sessions.filter((s) => s.mode === "home" && s.status === "waiting").length;
+	const ended = new Map(sessions.filter((s) => s.id !== null).map((s) => [s.id!, s]));
+	const stalled = builds.filter((b) => {
+		const own = ended.get(b.thread);
+		return b.status === "active" && !b.live && !b.ready && own?.status === "exited" && own.exitCode !== undefined && !failedSession(own);
+	}).length;
+	const busy = sessions.filter((s) => s.status === "starting" || s.status === "working" || s.status === "switching");
+	const live = builds.filter((b) => b.status === "active" && b.live);
+	const using = new Set<Cli>([...busy.map((s) => s.cli), ...live.map((b) => b.cli)]);
+	return {
+		needs: Math.min(TAB_COUNT_CAP, Object.values(needs).reduce((sum, n) => sum + n, 0) + asking),
+		failed: Math.min(TAB_COUNT_CAP, sessions.filter(failedSession).length + stalled),
+		working: busy.length > 0 || live.length > 0,
+		agents: CLIS.filter((cli) => using.has(cli)),
+		welcome,
+	};
 }

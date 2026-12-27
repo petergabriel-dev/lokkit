@@ -1742,3 +1742,14 @@ test("usage: the left column holds Conversations over the Usage panel, and hides
 	assert.ok(app.includes('if ((was === "working" || was === "waiting") && event.status !== "working" && event.status !== "waiting") {'));
 	assert.ok(app.includes("if (cli) setTurns((all) => ({ ...all, [cli]: (all[cli] ?? 0) + 1 }));"));
 });
+
+test("project tabs: the page reports its tab state from an effect when it changes, never from a timer or a frame", () => {
+	const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
+	const effect = app.match(/useEffect\(\(\) => \{\n\t\tconst said = JSON\.stringify\(report\);[\s\S]*?\n\t\}, \[report\]\);/);
+	assert.ok(effect, "the report is sent from an effect on the report");
+	assert.match(effect[0], /window\.lokkit\.reportTab\(report\);/);
+	assert.doesNotMatch(effect[0], /setInterval|setTimeout|requestAnimationFrame/);
+	assert.equal(app.match(/reportTab\(/g)?.length, 1, "sent from that one place");
+	assert.match(app, /const report = useMemo\(\(\) => tabReport\(sessions, needs, state\.builds, welcome\), \[sessions, needs, state\.builds, welcome\]\);/);
+	assert.match(app, /onWelcome=\{setWelcome\}/);
+});

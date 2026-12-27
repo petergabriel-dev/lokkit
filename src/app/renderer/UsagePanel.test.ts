@@ -6,7 +6,7 @@ import type { Cli, UsageLimit, UsageResult } from "../main/policy.ts";
 import type { AgentUsage, Using } from "./UsagePanel.tsx";
 import { render } from "./render.ts";
 
-const { glanceLimits, leftWords, limitApplies, resetWords, usageDue, UsagePanel, UsageProvider, usageReads, UsageRows, useUsage } = await import("./UsagePanel.tsx");
+const { glanceLimits, whenShown, leftWords, limitApplies, resetWords, usageDue, UsagePanel, UsageProvider, usageReads, UsageRows, useUsage } = await import("./UsagePanel.tsx");
 
 const NOW = new Date("2026-12-26T12:00:00.000Z");
 const later = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString();
@@ -259,7 +259,8 @@ test("usage: the panel draws a row for each connected agent, and nothing with no
 	// The provider's timer and listener go with it.
 	const source = readFileSync(new URL("./UsagePanel.tsx", import.meta.url), "utf8");
 	assert.match(source, /return \(\) => \{\s*window\.clearTimeout\(timer\);\s*window\.removeEventListener\("focus", focused\);/);
-	assert.equal(source.match(/addEventListener|setInterval/g)?.length, 1);
+	// The focus listener and whenShown's visibilitychange one, each removed; no interval.
+	assert.equal(source.match(/addEventListener\(|setInterval/g)?.length, 2);
 });
 
 /**
@@ -375,4 +376,27 @@ test("usage: a hidden window reads nothing; a passed reset, Try again, a sign-ou
 	const count = w.asked.length;
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.equal(w.asked.length, count, "closed, nothing reads");
+});
+
+test("usage: the limits are read again when the page is shown, not while it is hidden; the remover stops it", () => {
+	const listeners = new Set<() => void>();
+	const page = {
+		visibilityState: "hidden" as DocumentVisibilityState,
+		addEventListener: (type: string, fn: () => void) => { assert.equal(type, "visibilitychange"); listeners.add(fn); },
+		removeEventListener: (type: string, fn: () => void) => { assert.equal(type, "visibilitychange"); listeners.delete(fn); },
+	};
+	const flip = (state: DocumentVisibilityState) => { page.visibilityState = state; for (const fn of listeners) fn(); };
+	let checks = 0;
+	const remove = whenShown(page as unknown as Document, () => checks++);
+	assert.equal(checks, 0, "nothing at once: the provider reads on mount itself");
+	flip("hidden");
+	assert.equal(checks, 0);
+	flip("visible");
+	assert.equal(checks, 1);
+	remove();
+	assert.equal(listeners.size, 0);
+	flip("visible");
+	assert.equal(checks, 1);
+	// The provider uses it, and removes it when it unmounts.
+	assert.match(readFileSync(new URL("./UsagePanel.tsx", import.meta.url), "utf8"), /const hidden = whenShown\(document, \(\) => check\.current\(\)\);[\s\S]*?hidden\(\);/);
 });

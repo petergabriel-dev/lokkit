@@ -131,6 +131,15 @@ export function usageReads(read: (cli: Cli) => Promise<UsageResult>, changed: ()
 	};
 }
 
+/** Checks again each time the page shows: a hidden tab's page reads nothing until then. Answers its removal. */
+export function whenShown(page: Pick<Document, "visibilityState" | "addEventListener" | "removeEventListener">, check: () => void): () => void {
+	const shown = () => {
+		if (page.visibilityState === "visible") check();
+	};
+	page.addEventListener("visibilitychange", shown);
+	return () => page.removeEventListener("visibilitychange", shown);
+}
+
 /** What the panel and the agent pickers show: the signed-in agents' limits, and the time they are told against. */
 interface Usage {
 	agents: readonly AgentUsage[];
@@ -174,9 +183,11 @@ export function UsageProvider({ connected, turns, children }: UsageProviderProps
 		}
 		const focused = () => check.current();
 		window.addEventListener("focus", focused);
+		const hidden = whenShown(document, () => check.current());
 		return () => {
 			window.clearTimeout(timer);
 			window.removeEventListener("focus", focused);
+			hidden();
 		};
 	}, []);
 	return <UsageContext value={{ agents: reads.agents(connected), now, retry: (cli) => reads.retry(cli, turns, Date.now()) }}>{children}</UsageContext>;

@@ -22,6 +22,8 @@ interface Props {
 	setup?: Omit<AgentsProps, "onContinue" | "overProject">;
 	/** What was dropped on First run; `droppedFolder` says what to do with it. */
 	onDrop(items: DroppedItem[]): void;
+	/** Welcome and agents shows, or leaves: the strip then shows only the window buttons. */
+	onWelcome?(showing: boolean): void;
 }
 
 /** The one thing a drop may open, or why it opens nothing. Main says so when it's a file. */
@@ -36,6 +38,12 @@ export function OpenProject(props: Props) {
 	const [welcomed, setWelcomed] = useState<"continued" | "message">();
 	// First run shows this screen's messages, and stays when the next try clears one.
 	if (props.alert && !welcomed) setWelcomed("message");
+	const welcome = props.recents.projects.length === 0 && Boolean(props.setup) && !welcomed;
+	const { onWelcome } = props;
+	useEffect(() => {
+		onWelcome?.(welcome);
+		return () => onWelcome?.(false);
+	}, [welcome, onWelcome]);
 	if (props.recents.projects.length > 0) return <Recents {...props} />;
 	return props.setup && !welcomed ? <Agents {...props.setup} onContinue={() => setWelcomed("continued")} /> : <FirstRun {...props} arriving={welcomed === "continued"} />;
 }

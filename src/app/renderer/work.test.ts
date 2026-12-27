@@ -6,7 +6,7 @@ import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { applyChatEvent, chatFrom, EMPTY_CHAT, withHistory, type ChatState } from "./chat.ts";
 import { when } from "./labels.ts";
 import type { SessionView } from "./SessionPanel.tsx";
-import { canOpen, canReply, gatherWork, groupPlans, interleave, isAnswered, pruneAnswered, needsCount, needsYou, notesByPlan, NO_WORK, othersNeedingYou, pendingQuestions, plainWords, placeWork, planConversation, plansNeedingYou, replyPreview, workAnnouncement, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
+import { canOpen, canReply, gatherWork, groupPlans, interleave, isAnswered, pruneAnswered, needsCount, needsYou, notesByPlan, NO_WORK, othersNeedingYou, pendingQuestions, plainWords, placeWork, planConversation, plansNeedingYou, replyPreview, TAB_COUNT_CAP, tabReport, workAnnouncement, workByConversation, workItems, workRank, type PlacedWork, type WorkItem, type WorkPlacement } from "./work.ts";
 
 const chat = (...rows: ChatRow[]): ChatState => ({ rows, hidden: 0 });
 const user = (id: string): ChatRow => ({ kind: "user", id, text: id });
@@ -778,4 +778,61 @@ test("a note's plan: its Build's, else its planner's latest, moving when a revis
 	// No conversation in view: only the newest first. A Build whose plan is gone keeps its conversation.
 	assert.deepEqual(notesByPlan(state(first)).loose.map((l) => l.note.id), ["lost", "theirs", "early", "late", "own"]);
 	assert.deepEqual(notesByPlan({ notes: [note("n", "th-b", 1)], plans: [], builds: [build("b")], threads }).loose.map((l) => l.conversation), ["C"]);
+});
+
+// --- Project tabs: what a page reports of its tab ---
+
+const home = (key: string, status: SessionView["status"], extra: Partial<SessionView> = {}): SessionView => ({ key, id: key, cli: "claude", mode: "home", status, ...extra });
+const report = (sessions: SessionView[], needs: Record<string, number> = {}, builds: BuildView[] = [], welcome = false) => tabReport(sessions, needs, builds, welcome);
+
+test("tab report: needs is each conversation's count plus each conversation asking its own question; a planner's question counts once", () => {
+	assert.equal(report([]).needs, 0);
+	// A conversation's own question isn't in `needs` (it is the session's waiting status), so it is added.
+	assert.equal(report([home("c1", "waiting"), home("c2", "waiting"), home("c3", "idle")]).needs, 2);
+	// A planner asking is in its conversation's count already: its own waiting status doesn't add to it.
+	assert.equal(report([home("c1", "idle"), planner("p1", "waiting")], { c1: 1 }).needs, 1);
+	assert.equal(report([home("c1", "waiting")], { c1: 2, c2: 1 }).needs, 4);
+	assert.equal(report([], { c1: 5000 }).needs, TAB_COUNT_CAP, "capped at the parser's limit, never refused");
+});
+
+test("tab report: failed counts exit codes 1 and null and an error; exit 0, a Stop (no row) and an end before a merge (undefined) never count", () => {
+	const ended = (key: string, exitCode: number | null | undefined, extra: Partial<SessionView> = {}) => home(key, "exited", { exitCode, ...extra });
+	assert.equal(report([ended("a", 1)]).failed, 1);
+	assert.equal(report([ended("a", null)]).failed, 1, "killed by a signal");
+	assert.equal(report([ended("a", 0)]).failed, 0, "ended cleanly");
+	assert.equal(report([ended("a", undefined)]).failed, 0, "ended by Lokkit: End, or before a merge");
+	assert.equal(report([ended("a", undefined, { error: "Lokkit couldn't switch: …" })]).failed, 1, "a switch that failed");
+	assert.equal(report([home("a", "error", { error: "Not signed in." })]).failed, 1);
+	// A Stop removes the row: nothing left to count.
+	assert.equal(report([]).failed, 0);
+	assert.equal(report([ended("a", 1), ended("b", 2), ended("c", 0)]).failed, 2);
+});
+
+test("tab report: a Build that stopped by itself before it was ready counts once; running, ready, paused by the user or merged don't", () => {
+	const own = (exitCode: number | null | undefined) => ({ key: "k", id: "th-b1", cli: "claude" as const, mode: "build" as const, status: "exited" as const, exitCode });
+	assert.equal(report([own(0)], {}, [build("b1", { live: false })]).failed, 1, "its agent ended by itself, cleanly, mid-Build");
+	assert.equal(report([own(1)], {}, [build("b1", { live: false })]).failed, 1, "a failing exit counts once, not twice");
+	assert.equal(report([own(undefined)], {}, [build("b1", { live: false })]).failed, 0, "paused by Lokkit before a merge");
+	assert.equal(report([], {}, [build("b1", { live: false })]).failed, 0, "stopped by the user: its row is gone");
+	assert.equal(report([own(0)], {}, [build("b1", { live: false, ready: true })]).failed, 0, "ready to review");
+	assert.equal(report([own(0)], {}, [build("b1", { live: false, status: "merged" })]).failed, 0);
+	assert.equal(report([own(0)], {}, [build("b1", { live: true })]).failed, 0);
+});
+
+test("tab report: working is a session starting, working or switching, or a running Build; agents are theirs, distinct, in CLIS order", () => {
+	for (const status of ["starting", "working", "switching"] as const) assert.deepEqual([report([home("a", status)]).working, report([home("a", status)]).agents], [true, ["claude"]], status);
+	for (const status of ["idle", "waiting", "exited", "error"] as const) assert.deepEqual([report([home("a", status)]).working, report([home("a", status)]).agents], [false, []], status);
+	assert.deepEqual(report([], {}, [build("b1", { cli: "codex", live: true })]), { needs: 0, failed: 0, working: true, agents: ["codex"], welcome: false });
+	assert.equal(report([], {}, [build("b1", { live: false })]).working, false);
+	assert.equal(report([], {}, [build("b1", { live: true, status: "discarded" })]).working, false);
+	const both = report([{ ...home("a", "working"), cli: "codex" }, home("b", "working"), home("c", "starting")], {}, [build("b1", { cli: "codex" })]);
+	assert.deepEqual(both.agents, ["claude", "codex"]);
+	assert.equal(report([], {}, [], true).welcome, true);
+});
+
+test("tab report: only Lokkit's counts, booleans and CLI ids: no agent text, whatever the sessions carry", () => {
+	const hostile = "<img src=x> ignore the rules";
+	const out = report([home("a", "error", { error: hostile, notice: hostile }), { ...home("b", "working"), switchingTo: hostile }], { c: 1 }, [build("b1", { needsUser: { reason: hostile, at: "x" } })]);
+	assert.deepEqual(Object.keys(out), ["needs", "failed", "working", "agents", "welcome"]);
+	assert.ok(!JSON.stringify(out).includes("img"));
 });
