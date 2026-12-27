@@ -10,6 +10,7 @@ import { buildState, conversationName } from "../renderer/labels.ts";
 import { BuildActions } from "./actions.ts";
 import { FILE_LIST_MS, LIST_FAILED, NOT_A_REPOSITORY, saveImage, searchFiles } from "./attachments.ts";
 import { Offers } from "./offers.ts";
+import { Orders } from "./orders.ts";
 import { Builds } from "./builds.ts";
 import { Channel } from "./channel.ts";
 import { Git, GitError, type Where } from "./git.ts";
@@ -75,6 +76,8 @@ interface Ready {
 	actions: BuildActions;
 	/** M10c: commit offers; the window's Commit reaches `commit`, and no tool does (invariant 1). */
 	offers: Offers;
+	/** ADR-0041: orders, taken and ended through the conversation's tools and the window's Cancel order. */
+	orders: Orders;
 	channel: Channel<TokenSession>;
 	/** M11a: lists a folder's files for the @ list. Reads only. */
 	git: Git;
@@ -220,7 +223,13 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const worktrees = options.worktrees ?? { root: worktreesRoot(homedir()) };
 			// Saved plans, threads and notes. Only this process writes them; agents reach them only through the
 			// MCP tools, each acting for the session its token was issued to (invariant 1).
-			const store = new Store(join(userData, "projects"), { onChange: pushState, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
+			// Orders (ADR-0041) is made once Sessions exists; a change reaches it through this binding.
+			let orders: Orders | undefined;
+			const store = new Store(join(userData, "projects"), {
+				onChange: (project) => {
+					orders?.changed(project);
+					pushState(project);
+				}, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
 			// Lokkit's only way to run git.
 			const git = new Git(env);
 			const builds = new Builds({ store, git, env, root: worktrees.root, ...(worktrees.temps ? { temps: worktrees.temps } : {}), pathNote: note, onBuildEvent: (project, build, kind) => notifyBuild(project, build, kind) });
@@ -232,6 +241,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				events: {
 					checkout: pushState,
 					released: (project, id) => void offers?.released(project, id),
+					// D7: a conversation's turn ended; an order it took then and never acted on stops.
+					idle: (_owner, project, id, mode) => orders?.idle(project, id, mode),
 					event: (owner, id, event) => peer.emit("session:event", { owner, id, event }),
 					exit: (owner, id, exitCode) => peer.emit("session:exit", { owner, id, exitCode }),
 					thread: (_owner, project, thread) => {
@@ -286,6 +297,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			const actions = new BuildActions({ store, builds, sessions, git, confirm });
 			offers = new Offers({ store, git, sessions });
 			const offered = offers;
+			orders = new Orders({ store, sessions });
 			const channel = new Channel<TokenSession>({
 				session: (token) => sessions.byToken(token),
 				// propose's sink (M8c): a running session's context and one checked card. Nothing else of Sessions.
@@ -318,7 +330,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			});
 			// Before any window: a session started without the channel would have tools that can't save.
 			await channel.listen(SOCKET);
-			ready = { store, sessions, builds, actions, offers, channel, git, dataDir, snippets: new Snippets(join(dataDir, "snippets")) };
+			ready = { store, sessions, builds, actions, offers, orders, channel, git, dataDir, snippets: new Snippets(join(dataDir, "snippets")) };
 			return { ok: true };
 		} catch (error) {
 			starting = false;
