@@ -10,7 +10,7 @@ import {
 	checkProject, childEnv, NO_TELEMETRY, withoutTelemetry, CLIS, CODEX_DISABLED_FEATURES,
 	CSP, isAllowedNavigation, launchPrompt, MAX_INPUT_BYTES, START_MODES, parseCodexServers,
 	LOGIN_PATH_MARKER, LOGIN_PATH_SCRIPT, loginShell, parseLoginPath, searchPath, parseAuthStatus, MAX_THREAD_TITLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parsePlanId, parseRename, parseSessionId, parseStartRequest, parseVersion, pickBin, planPrompt,
-	tomlKey, windowOptions, type Form, type Mode,
+	tomlKey, viewOptions, windowOptions, parseTabId, STRIP_HEIGHT, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, relinkConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
 	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, parseMcpAllowlist, readClaudeServers,
@@ -452,17 +452,28 @@ test("invariant 8: nothing under src/app or src/mcp imports Pi", () => {
 });
 
 test("invariant 10: windows get a sandboxed renderer with no Node access and no webviews", () => {
-	const options = windowOptions("/abs/out/preload/preload.cjs");
+	const options = windowOptions("/abs/out/preload/strip.cjs");
 	assert.deepEqual(options.webPreferences, {
-		preload: "/abs/out/preload/preload.cjs",
+		preload: "/abs/out/preload/strip.cjs",
 		sandbox: true,
 		contextIsolation: true,
 		nodeIntegration: false,
 		webviewTag: false,
 	});
-	assert.equal(options.minWidth, 900);
-	assert.equal(options.minHeight, 600);
-	assert.throws(() => windowOptions("out/preload/preload.cjs"), /absolute/);
+	assert.deepEqual([options.width, options.height, options.minWidth, options.minHeight], [1200, 800, 900, 600]);
+	assert.equal(options.titleBarStyle, "hidden");
+	assert.deepEqual(options.trafficLightPosition, { x: 16, y: 16 });
+	assert.throws(() => windowOptions("out/preload/strip.cjs"), /absolute/);
+	// Every view, a project's or the overlay, the same way.
+	assert.deepEqual(viewOptions("/abs/out/preload/preload.cjs"), {
+		webPreferences: { preload: "/abs/out/preload/preload.cjs", sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false },
+	});
+	assert.throws(() => viewOptions("preload.cjs"), /absolute/);
+	// The views sit under the strip, whose height is the token's.
+	assert.match(readFileSync(join(REPO, "src/app/renderer/tokens.css"), "utf8"), new RegExp(`--size-strip: ${STRIP_HEIGHT}px;`));
+	// A tab's id from the strip: exact keys, a positive whole number.
+	assert.equal(parseTabId({ id: 3 }), 3);
+	for (const bad of [undefined, null, 3, "3", {}, { id: 0 }, { id: -1 }, { id: 1.5 }, { id: "1" }, { id: Number.MAX_SAFE_INTEGER + 1 }, { id: 1, x: 1 }, [1]]) assert.equal(parseTabId(bad), null, JSON.stringify(bad));
 });
 
 test("invariant 10: the renderer may navigate only to its own index.html", () => {
@@ -814,19 +825,45 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.match(api, /const build = async [^\n]*\n\t\tif \(!valid\) return \{ ok: false, error: REFUSED \};\n\t\tif \(project === undefined\) return \{ ok: false, error: "Open a project first\." \};/);
 	// A window method is refused until init, for params main didn't shape, and after shutdown.
 	assert.ok(api.includes("if (!ready || !params || stopping) return refused(method);"));
-	// main passes a window's request only after checking its sender, with the owner and project from its own window state.
+	// main passes a tab's request only after finding its tab by the sender's own id, with the owner and project from that tab, never the payload.
 	assert.ok(main.includes([
-		"\tconst state = senderWindow(event);",
-		"\tif (!state || !server || server.closed) return Promise.resolve(refused(method));",
-		"\treturn server.request(method, { owner: state.id, project: state.project?.path, payload })",
+		"\tconst tab = senderTab(event);",
+		"\tif (!tab || !server || server.closed) return Promise.resolve(refused(method));",
+		"\treturn server.request(method, { owner: tab.id, project: tab.project?.path, payload })",
 	].join("\n")));
+	// The sender's tab: its main frame, at index.html, looked up by the sender's id; never by its window, which every view shares.
+	assert.ok(main.includes([
+		"function senderTab(event: IpcMainEvent | IpcMainInvokeEvent): ProjectTab | undefined {",
+		"\tconst frame = event.senderFrame;",
+		"\tif (!frame || frame !== event.sender.mainFrame || !isAllowedNavigation(frame.url, INDEX_URL)) return undefined;",
+		"\treturn tabs.bySender(event.sender.id);",
+		"}",
+	].join("\n")));
+	assert.doesNotMatch(main, /fromWebContents|senderWindow|getAllWindows/);
+	// The strip's requests: only from the strip's own webContents, main frame and URL; every tabs:* channel goes through stripOnly.
+	assert.ok(main.includes("return !!shown && event.sender === shown.webContents && !!frame && frame === event.sender.mainFrame && isAllowedNavigation(frame.url, STRIP_URL);"));
+	assert.ok(main.includes("const stripOnly = (channel: string, handle: (payload: unknown) => void) => ipcMain.on(channel, (event, payload: unknown) => {\n\t\tif (!fromStrip(event)) return;"));
+	const tabChannels = [...main.matchAll(/"(tabs:[a-z-]+)"/g)].map((m) => m[1]!);
+	assert.deepEqual([...new Set(tabChannels)].sort(), ["tabs:add", "tabs:close", "tabs:select", "tabs:view"]);
+	for (const channel of tabChannels.filter((c) => c !== "tabs:view")) {
+		assert.equal(main.split(`"${channel}"`).length, 2, `${channel} is handled once`);
+		assert.ok(main.includes(`stripOnly("${channel}", `), `${channel} is the strip's only`);
+		assert.ok(!(WINDOW_METHODS as readonly string[]).includes(channel), channel);
+	}
+	// The strip's preload has no project channel, and the project's has no strip channel.
+	const stripPreload = read("preload/strip.ts");
+	for (const method of WINDOW_METHODS) assert.ok(!stripPreload.includes(`"${method}"`), method);
+	assert.doesNotMatch(stripPreload, /"project:|"attachment:|"copy:|"snippets:|"menu:/);
+	assert.doesNotMatch(read("preload/preload.ts"), /"tabs:|"overlay:/);
+	// Each page may load only its own URL.
+	assert.ok(main.includes("if (!isAllowedNavigation(event.url, urlOf(contents))) event.preventDefault();"));
 	assert.ok(main.includes("for (const method of WINDOW_METHODS) {"));
 	// M11a: main answers the picker and the thumbnail itself, each only for its own page's sender.
 	// The open screen's four too: their window has no project to forward them with. open-top opens a window.
 	for (const own of ["attachment:pick", "attachment:thumb", "snippets:reveal", "copy:command", "project:recent", "project:open-recent", "project:open-dropped", "project:locate", "project:open-top"]) {
 		const at = main.indexOf(`ipcMain.handle("${own}"`);
 		assert.ok(at > 0 && main.split(`"${own}"`).length === 2, `${own} is handled once`);
-		assert.match(main.slice(at, main.indexOf("\n\t}));", at)), /senderWindow\(event\)/, own);
+		assert.match(main.slice(at, main.indexOf("\n\t}));", at)), /senderTab\(event\)/, own);
 		assert.ok(!(WINDOW_METHODS as readonly string[]).includes(own), own);
 	}
 	for (const [own, call] of [["recent", "recent(state, payload)"], ["open-recent", "openRecent(state, payload)"], ["open-dropped", "openDropped(state, payload)"], ["locate", "locate(state, payload)"], ["open-top", "openTop(state, payload)"]] as const) {
@@ -858,10 +895,10 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	const thumb = main.slice(main.indexOf('ipcMain.handle("attachment:thumb"'), main.indexOf("\n\t}));", main.indexOf('ipcMain.handle("attachment:thumb"')));
 	assert.ok(thumb.indexOf("parseThumb(payload)") < thumb.indexOf("imageInfo(header)") && thumb.indexOf("if (!imageInfo(header)) return null;") < thumb.indexOf("createThumbnailFromPath("), "checked, then sniffed, then drawn");
 	assert.ok(thumb.includes("thumb.toPNG()") && !thumb.includes("thumb.toDataURL()"), "L18: toDataURL squashes a macOS thumbnail into the square asked for");
-	assert.match(main, /dialog\.showOpenDialog\(state\.win, \{ title: "Attach Files"[^\n]*\}\);\n[^\n]*\n\t\tconst paths = choice\.filePaths\.filter\(isAttachmentPath\)\.slice\(0, ATTACHMENT_LIMITS\.count\);/);
+	assert.match(main, /dialog\.showOpenDialog\(win, \{ title: "Attach Files"[^\n]*\}\);\n\t\tif \(choice\.canceled \|\| tabs\.get\(state\.id\) !== state\) return \[\];\n\t\tconst paths = choice\.filePaths\.filter\(isAttachmentPath\)\.slice\(0, ATTACHMENT_LIMITS\.count\);/);
 	assert.ok(main.includes('{ label: "Attach Files…", accelerator: "Shift+CmdOrCtrl+A", click: toFocused({ type: "attach" }) }'));
-	// The confirmation is a native dialog in main, and only its confirm button counts.
-	assert.match(main, /const \{ response \} = await dialog\.showMessageBox\(state\.win, confirmOptions\(confirmation\)\);\n\treturn response === CONFIRM_BUTTON && !state\.win\.isDestroyed\(\);/);
+	// The confirmation is a native dialog in main, on the one window with its tab selected first, and only its confirm button counts.
+	assert.match(main, /\tselectTab\(tab\);\n\tconst \{ response \} = await dialog\.showMessageBox\(shown, confirmOptions\(confirmation\)\);\n\treturn response === CONFIRM_BUTTON && !shown\.isDestroyed\(\) && tabs\.get\(owner\) === tab;/);
 	assert.ok(main.includes('peer.handle("confirm", (params) => {') && main.includes("return confirm(owner, confirmation);"));
 	// The server asks through confirmOver, where only a true answer is yes.
 	assert.ok(api.includes('return await peer.request("confirm", { owner, confirmation }) === true;'));

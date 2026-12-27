@@ -323,7 +323,7 @@ test("launch: the last project opens the first window, unless there is none, its
 	assert.match(String(logged.mock.calls[0]!.arguments[0]), /couldn't find the last project: no store/);
 });
 
-test("launch: a project window's path is saved as the last project; a failure is logged and goes no further", async (t) => {
+test("launch: a project tab's path is saved as the last project; a failure is logged and goes no further", async (t) => {
 	const logged = t.mock.method(console, "error", () => {});
 	const fx = setup({ answers: { "last:set": { ok: true } } });
 	await fx.opening.remember(info("src"));
@@ -332,15 +332,17 @@ test("launch: a project window's path is saved as the last project; a failure is
 	await setup({ answers: { "last:set": { ok: false, error: "disk full" } } }).opening.remember(info("src"));
 	await setup().opening.remember(info("src"));
 	assert.equal(logged.mock.callCount(), 2);
-	// main saves it whenever a window gets a project or a project window is focused, and reopens it only at start.
+	// main saves it whenever a tab gets a project, a tab is selected or the window is focused, and reopens it only at start.
 	const main = readFileSync(join(REPO, "src/app/main/main.ts"), "utf8");
-	const bind = main.slice(main.indexOf("function bindProject("), main.indexOf("\n}\n", main.indexOf("function bindProject(")));
-	assert.ok(bind.includes("void opening.remember(project);"));
+	const body = (name: string) => main.slice(main.indexOf(`function ${name}(`), main.indexOf("\n}\n", main.indexOf(`function ${name}(`)));
+	assert.ok(body("bindProject").includes("void opening.remember(project);"));
+	assert.ok(body("selectTab").includes("if (!tab.project || quitting) return;\n\tvoid opening.remember(tab.project);"));
 	assert.ok(main.includes("if (state?.project && !quitting) void opening.remember(state.project);"));
 	assert.equal(main.split("opening.last()").length, 2);
 	assert.ok(main.indexOf("await startServer()") < main.indexOf("createWindow(await opening.last());"));
-	// The Dock icon, a second start and ⌘O with no window still open one with no project.
-	assert.ok(main.includes("if (BrowserWindow.getAllWindows().length === 0) createWindow();"));
+	// The Dock icon, a second start and ⌘O with no window still open one, on the "Open a project" tab.
+	assert.ok(main.includes("if (!live()) createWindow();"));
 	assert.ok(main.includes("} else if (app.isReady()) {\n\t\t\tcreateWindow();"));
 	assert.ok(main.includes('else if (command.type === "open-project") createWindow();'));
+	assert.ok(body("createWindow").includes("selectTab(addTab(project ?? null));"));
 });

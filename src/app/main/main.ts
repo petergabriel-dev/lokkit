@@ -1,16 +1,19 @@
 /// <reference types="vite/client" />
 // Electron main process. Loads the built renderer from disk: no dev server and no debugging port,
-// so Lokkit opens no TCP or UDP listener (invariant 7). Every window's renderer is sandboxed, can't
-// navigate or open windows, and gets no permissions. Every IPC message is checked: it must come from
-// the app's own page, carry a valid payload, and touch only its own window's sessions (invariant 10).
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, webContents, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+// so Lokkit opens no TCP or UDP listener (invariant 7). One window: its own page is the strip, and each
+// project is its own view under it (tabs.ts). Every page is sandboxed, can load only its own URL, can't
+// open windows, and gets no permissions. Every IPC message is checked: a project request must come from a
+// tab's own page, carry a valid payload, and touch only that tab's sessions; a strip request only from the
+// strip (invariant 10).
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, session, shell, WebContentsView, webContents, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { spawn } from "node:child_process";
 import { lstat, open, realpath, stat } from "node:fs/promises";
 import inspector from "node:inspector";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseSwitchMenu, parseThumb, refused, REFUSED, switchMenuItems, WINDOW_METHODS, windowOptions, withoutTelemetry,
+	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, isAllowedNavigation, parseSwitchMenu, parseTabId, parseThumb, refused, REFUSED, STRIP_HEIGHT, switchMenuItems,
+	viewOptions, WINDOW_METHODS, windowOptions, withoutTelemetry,
 	type AttachmentKind, type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type WindowMethod,
 } from "./policy.ts";
 import { parseCopy } from "./copy.ts";
@@ -18,6 +21,8 @@ import { Notifier } from "./notify.ts";
 import { Opening, type RecentProjects } from "./opening.ts";
 import { Peer, processPort } from "./rpc.ts";
 import type { Orphan } from "./store.ts";
+import { Tabs, type Tab } from "./tabs.ts";
+import type { TabsView } from "../preload/strip.ts";
 // ponytail: readLoginPath lives in sessions.ts, so its chunk (and the Agent SDK it imports) still loads
 // in this process, as before M8a. Moving readLoginPath out of sessions.ts would drop it.
 import { readLoginPath } from "./sessions.ts";
@@ -25,24 +30,29 @@ import { readLoginPath } from "./sessions.ts";
 const PRELOAD = join(import.meta.dirname, "../preload/preload.cjs");
 const INDEX = join(import.meta.dirname, "../renderer/index.html");
 const INDEX_URL = pathToFileURL(INDEX).href;
+// The window's own page: the strip, with its own preload and no project channel.
+const STRIP_PRELOAD = join(import.meta.dirname, "../preload/strip.cjs");
+const STRIP = join(import.meta.dirname, "../renderer/strip.html");
+const STRIP_URL = pathToFileURL(STRIP).href;
 // The server process (M8a): the store, sessions, Builds, git and the relays' socket. Started on this
 // same binary as Node, with a private IPC channel and no listener (invariant 7).
 const SERVER = join(import.meta.dirname, "server.js");
 const USER_DATA = app.getPath("userData");
 
 
-interface WindowState {
-	id: number;
-	win: BrowserWindow;
-	/** One project per window, opened by opening.ts. The page never names a path: a saved project goes by its key, a drop through the preload. */
-	project: ProjectInfo | null;
-}
+/** A project's tab: its view, and its project, opened by opening.ts. The page never names a path: a saved project goes by its key, a drop through the preload. */
+type ProjectTab = Tab<WebContentsView>;
 
-const windows = new Map<number, WindowState>();
+// The one window, while it exists.
+let win: BrowserWindow | undefined;
+// Each tab's id is its owner for the server, and comes from a counter that is never reused.
+const tabs = new Tabs<WebContentsView>({ createView, contentsId: (view) => view.webContents.id });
+
+const live = (): BrowserWindow | undefined => (win && !win.isDestroyed() ? win : undefined);
 
 function send(owner: number, channel: string, payload: unknown): void {
-	const state = windows.get(owner);
-	if (state && !state.win.isDestroyed()) state.win.webContents.send(channel, payload);
+	const tab = tabs.get(owner);
+	if (tab && !tab.view.webContents.isDestroyed()) tab.view.webContents.send(channel, payload);
 }
 
 // Why the login shell's PATH couldn't be read at start, if it couldn't (packaged app only). The server
@@ -75,21 +85,25 @@ const notifier = new Notifier({
 	badge: (count) => void app.setBadgeCount(count),
 });
 
-/** A notification's click: only shows and focuses the project's window, or the first window. */
+/** A notification's click: selects the project's tab and shows the window. */
 function showProject(project: string): void {
-	const win = [...windows.values()].find((w) => w.project?.path === project)?.win ?? BrowserWindow.getAllWindows()[0];
-	if (!win || win.isDestroyed()) return;
-	if (win.isMinimized()) win.restore();
-	win.show();
-	win.focus();
+	const shown = live();
+	if (!shown) return;
+	const tab = tabs.byProject(project);
+	if (tab) selectTab(tab);
+	if (shown.isMinimized()) shown.restore();
+	shown.show();
+	shown.focus();
 }
 
-/** A native dialog on the owner's window. True only when the user picks the confirm button. */
+/** A native dialog on the window, for the owner's tab, which is selected first. True only when the user picks the confirm button. */
 async function confirm(owner: number, confirmation: Confirmation): Promise<boolean> {
-	const state = windows.get(owner);
-	if (!state || state.win.isDestroyed()) return false;
-	const { response } = await dialog.showMessageBox(state.win, confirmOptions(confirmation));
-	return response === CONFIRM_BUTTON && !state.win.isDestroyed();
+	const tab = tabs.get(owner);
+	const shown = live();
+	if (!tab || !shown) return false;
+	selectTab(tab);
+	const { response } = await dialog.showMessageBox(shown, confirmOptions(confirmation));
+	return response === CONFIRM_BUTTON && !shown.isDestroyed() && tabs.get(owner) === tab;
 }
 
 function errorText(error: unknown): string {
@@ -109,7 +123,7 @@ async function startServer(): Promise<string | undefined> {
 	const child = spawn(process.execPath, [SERVER], { env, stdio: ["ignore", "inherit", "inherit", "ipc"], serialization: "advanced" });
 	const peer = new Peer(processPort(child));
 	server = peer;
-	// Events for a window: only the window that owns the session, or that shows the project.
+	// Events for a tab: only the tab that owns the session, or that has the project, open or closed.
 	peer.on("session:event", (payload) => {
 		const { owner, id, event } = payload as { owner: number; id: string; event: unknown };
 		send(owner, "session:event", { id, event });
@@ -118,7 +132,7 @@ async function startServer(): Promise<string | undefined> {
 		const { owner, id, exitCode } = payload as { owner: number; id: string; exitCode: number | null };
 		send(owner, "session:exit", { id, exitCode });
 	});
-	// M9a: a planner Home handed off to, for the window that owns Home.
+	// M9a: a planner Home handed off to, for the tab that owns Home.
 	peer.on("session:opened", (payload) => {
 		const { owner, session } = payload as { owner: number; session: unknown };
 		send(owner, "session:opened", session);
@@ -129,15 +143,15 @@ async function startServer(): Promise<string | undefined> {
 	});
 	peer.on("state:changed", (payload) => {
 		const { project, state } = payload as { project: string; state: unknown };
-		for (const w of windows.values()) if (w.project?.path === project) send(w.id, "state:changed", state);
+		for (const tab of tabs.all()) if (tab.project?.path === project) send(tab.id, "state:changed", state);
 	});
-	// A Build or (M9b) planner event, as Lokkit's own text: only for a project open in a window.
+	// A Build or (M9b) planner event, as Lokkit's own text: only for a project in a tab, open or closed.
 	peer.on("notify", (payload) => {
 		const { project, body } = payload as { project: string; body: string };
-		if (![...windows.values()].some((w) => w.project?.path === project)) return;
+		if (!tabs.byProject(project)) return;
 		notifier.post(body, () => showProject(project), project);
 	});
-	// The server asks; the user answers here, in a native dialog (invariants 1 and 10).
+	// The server asks; the user answers here, in a native dialog on the one window, its tab selected (invariants 1 and 10).
 	peer.handle("confirm", (params) => {
 		const { owner, confirmation } = params as { owner: number; confirmation: Confirmation };
 		return confirm(owner, confirmation);
@@ -159,69 +173,177 @@ async function startServer(): Promise<string | undefined> {
 	}
 }
 
-/** Passes a window's request to the server, with the owner and project from this window's state, never from the payload. */
+/** Passes a tab's request to the server, with the owner and project from this tab's state, never from the payload. */
 function forward(method: WindowMethod, event: IpcMainEvent | IpcMainInvokeEvent, payload: unknown): Promise<unknown> {
-	const state = senderWindow(event);
-	if (!state || !server || server.closed) return Promise.resolve(refused(method));
-	return server.request(method, { owner: state.id, project: state.project?.path, payload }).catch((error) => {
+	const tab = senderTab(event);
+	if (!tab || !server || server.closed) return Promise.resolve(refused(method));
+	return server.request(method, { owner: tab.id, project: tab.project?.path, payload }).catch((error) => {
 		console.error(error);
 		return refused(method);
 	});
 }
 
-/** A window closed or reloaded: the server ends its sessions. */
+/** A tab closed or reloaded: the server ends its sessions. */
 function ownerClosed(owner: number, final: boolean): void {
 	void server?.request("owner:closed", { owner, final }).catch(() => {});
 }
 
-function bindProject(state: WindowState, project: ProjectInfo): void {
-	state.project = project;
-	state.win.setTitle(`${project.name} — Lokkit`);
+/** What the strip draws: the open tabs, in order. */
+function tabsView(): TabsView {
+	const selected = tabs.selected();
+	return {
+		tabs: tabs.strip().map((tab) => ({
+			id: tab.id, name: tab.project?.name ?? "Open a project", project: tab.project !== null, selected: tab === selected, mark: "folder", state: "", back: false,
+		})),
+		closed: { needs: 0, working: 0 },
+		fullScreen: live()?.isFullScreen() ?? false,
+		welcome: false,
+	};
+}
+
+function sendStrip(): void {
+	const shown = live();
+	if (shown && !shown.webContents.isDestroyed()) shown.webContents.send("tabs:view", tabsView());
+}
+
+/** The selected view fills the window under the strip; the others are hidden, their pages kept. Views keep their old size on resize, so this runs then too. */
+function layout(): void {
+	const shown = live();
+	if (!shown) return;
+	const [width = 0, height = 0] = shown.getContentSize();
+	const selected = tabs.selected();
+	for (const tab of tabs.all()) {
+		tab.view.setVisible(tab === selected);
+		if (tab === selected) tab.view.setBounds({ x: 0, y: STRIP_HEIGHT, width, height: Math.max(0, height - STRIP_HEIGHT) });
+	}
+}
+
+/** The selected view takes the keyboard: hiding a focused view, or loading another, leaves nothing focused. */
+function focusSelected(): void {
+	const view = tabs.selected()?.view;
+	if (live()?.isFocused() && view && !view.webContents.isDestroyed()) view.webContents.focus();
+}
+
+function selectTab(tab: ProjectTab): void {
+	if (!tabs.select(tab.id)) return;
+	layout();
+	live()?.setTitle(tab.project ? `${tab.project.name} — Lokkit` : "Lokkit");
+	sendStrip();
+	focusSelected();
+	if (!tab.project || quitting) return;
+	void opening.remember(tab.project);
+	// M9c: a return to this project, once the user looks at it in a focused window; the window's own focus covers the rest.
+	if (!live()?.isFocused()) return;
+	const awayMs = notifier.focus(tab.project.path);
+	if (awayMs !== undefined) send(tab.id, "menu:command", { type: "returned", awayMs } satisfies MenuCommand);
+}
+
+function bindProject(tab: ProjectTab, project: ProjectInfo): void {
+	tab.project = project;
+	if (tab === tabs.selected()) live()?.setTitle(`${project.name} — Lokkit`);
 	void opening.remember(project);
+	sendStrip();
+}
+
+/** A tab's view: today's page and preload, see-through over the strip's field. Hidden until selected. */
+function createView(id: number): WebContentsView {
+	const view = new WebContentsView(viewOptions(PRELOAD));
+	view.setBackgroundColor("#00000000");
+	view.setVisible(false);
+	const contents = view.webContents;
+	// A reload or a crashed page loses its chats, so their sessions end. The project stays.
+	contents.on("did-start-navigation", (event) => {
+		if (event.isMainFrame && !event.isSameDocument) ownerClosed(id, false);
+	});
+	contents.on("render-process-gone", () => ownerClosed(id, false));
+	contents.on("did-finish-load", focusSelected);
+	live()?.contentView.addChildView(view);
+	void contents.loadFile(INDEX);
+	return view;
+}
+
+/** A new tab at the end of the strip. */
+function addTab(project: ProjectInfo | null): ProjectTab {
+	const tab = tabs.add(project);
+	if (project) void opening.remember(project);
+	sendStrip();
+	return tab;
+}
+
+/** Ends a tab: its agents stop, its return is forgotten, its page closes, and it is dropped. The view's page outlives removeChildView, so it is closed here. */
+function dropTab(tab: ProjectTab): void {
+	ownerClosed(tab.id, true);
+	if (tab.project) notifier.forget(tab.project.path);
+	live()?.contentView.removeChildView(tab.view);
+	if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+	tabs.remove(tab.id);
+	const selected = tabs.selected();
+	if (selected) selectTab(selected);
 }
 
 function createWindow(project?: ProjectInfo): void {
-	const win = new BrowserWindow(windowOptions(PRELOAD));
-	const state: WindowState = { id: win.id, win, project: null };
-	windows.set(state.id, state);
-	if (project) bindProject(state, project);
+	const shown = new BrowserWindow(windowOptions(STRIP_PRELOAD));
+	win = shown;
 	// Keep the title main sets, not the page's <title>.
-	win.on("page-title-updated", (event) => event.preventDefault());
-	win.once("ready-to-show", () => win.show());
-	// A reload or a crashed renderer loses its chats, so their sessions end. The project stays.
-	win.webContents.on("did-start-navigation", (event) => {
-		if (event.isMainFrame && !event.isSameDocument) ownerClosed(state.id, false);
+	shown.on("page-title-updated", (event) => event.preventDefault());
+	shown.once("ready-to-show", () => shown.show());
+	const fit = () => {
+		layout();
+		sendStrip();
+	};
+	shown.on("resize", fit);
+	shown.on("enter-full-screen", fit);
+	shown.on("leave-full-screen", fit);
+	// The strip's page: the tabs again once it loads, and a reload if it crashes.
+	shown.webContents.on("did-finish-load", sendStrip);
+	shown.webContents.on("render-process-gone", () => {
+		if (!shown.isDestroyed()) shown.webContents.reload();
 	});
-	win.webContents.on("render-process-gone", () => ownerClosed(state.id, false));
-	win.on("closed", () => {
-		windows.delete(state.id);
-		// M9c: a closed project window's return is forgotten, unless another window still has the project.
-		const path = state.project?.path;
-		if (path !== undefined && ![...windows.values()].some((w) => w.project?.path === path)) notifier.forget(path);
-		ownerClosed(state.id, true);
+	shown.on("closed", () => {
+		if (win === shown) win = undefined;
+		// Every tab's agents stop. The views' pages outlive the window, so each is closed here.
+		for (const tab of tabs.clear()) {
+			ownerClosed(tab.id, true);
+			if (tab.project) notifier.forget(tab.project.path);
+			if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+		}
 	});
-	void win.loadFile(INDEX);
+	void shown.loadFile(STRIP);
+	selectTab(addTab(project ?? null));
 }
 
-/** The sender's window, if the message came from the app's own page in its main frame; else nothing. */
-function senderWindow(event: IpcMainEvent | IpcMainInvokeEvent): WindowState | undefined {
+/** The sender's tab, if the message came from a tab's own page, in its main frame, at index.html. Looked up by the sender's id: every view shares the window, so the window can't tell them apart. */
+function senderTab(event: IpcMainEvent | IpcMainInvokeEvent): ProjectTab | undefined {
 	const frame = event.senderFrame;
 	if (!frame || frame !== event.sender.mainFrame || !isAllowedNavigation(frame.url, INDEX_URL)) return undefined;
-	const win = BrowserWindow.fromWebContents(event.sender);
-	return win ? windows.get(win.id) : undefined;
+	return tabs.bySender(event.sender.id);
 }
 
-// How a window gets its project: opening.ts holds the rules, and these are its windows, dialogs and requests.
-const opening = new Opening<WindowState>({
-	tabs: () => windows.values(),
-	gone: (state) => state.win.isDestroyed(),
-	focus: (state) => state.win.focus(),
+/** Whether the message came from the strip's own page, in its main frame, at strip.html. No project page passes. */
+function fromStrip(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
+	const frame = event.senderFrame;
+	const shown = live();
+	return !!shown && event.sender === shown.webContents && !!frame && frame === event.sender.mainFrame && isAllowedNavigation(frame.url, STRIP_URL);
+}
+
+/** The one URL a webContents may load: a tab's page index.html, the strip strip.html; anything else none. */
+function urlOf(contents: Electron.WebContents): string {
+	if (contents === live()?.webContents) return STRIP_URL;
+	return tabs.bySender(contents.id) ? INDEX_URL : "";
+}
+
+// How a tab gets its project: opening.ts holds the rules, and these are its tabs, dialogs and requests.
+const opening = new Opening<ProjectTab>({
+	tabs: () => tabs.all(),
+	gone: (state) => tabs.get(state.id) !== state || !live(),
+	focus: selectTab,
 	bind: bindProject,
-	create: createWindow,
-	// ponytail: until the window holds tabs (plan task 5), the empty window whose project opened elsewhere closes.
-	remove: (state) => state.win.close(),
-	pickFolder: async (state, title) => {
-		const choice = await dialog.showOpenDialog(state.win, { title, properties: ["openDirectory"] });
+	create: (project) => selectTab(addTab(project)),
+	remove: dropTab,
+	pickFolder: async (_state, title) => {
+		const shown = live();
+		if (!shown) return undefined;
+		const choice = await dialog.showOpenDialog(shown, { title, properties: ["openDirectory"] });
 		return choice.canceled || choice.filePaths.length !== 1 ? undefined : choice.filePaths[0];
 	},
 	confirm: (state, confirmation) => confirm(state.id, confirmation),
@@ -229,17 +351,17 @@ const opening = new Opening<WindowState>({
 });
 
 // Every action has a menu path with an accelerator, so the keyboard can always leave a focused
-// field. Commands go to the focused window, whose renderer acts on its own sessions.
+// field. Commands go to the selected tab of the one window, whose page acts on its own sessions.
 function setAppMenu(): void {
 	const toFocused = (command: MenuCommand) => () => {
-		const win = BrowserWindow.getFocusedWindow();
-		if (win) send(win.id, "menu:command", command);
+		const tab = live() ? tabs.selected() : undefined;
+		if (tab) send(tab.id, "menu:command", command);
 		else if (command.type === "open-project") createWindow();
 	};
-	// The page undoes in its focused field; outside a window's page (the developer tools), the browser does.
+	// The project's page undoes in its focused field; anywhere else (the strip, the developer tools), the browser does.
 	const editStep = (way: "undo" | "redo") => () => {
 		const focused = webContents.getFocusedWebContents();
-		if (!focused || [...windows.values()].some((w) => w.win.webContents === focused)) toFocused({ type: way })();
+		if (!focused || tabs.bySender(focused.id)) toFocused({ type: way })();
 		else focused[way]();
 	};
 	Menu.setApplicationMenu(Menu.buildFromTemplate([
@@ -260,9 +382,8 @@ function setAppMenu(): void {
 				{ label: "Defaults…", click: toFocused({ type: "defaults" }) },
 				{ label: "Set Up Engineering Docs…", click: toFocused({ type: "docs-init" }) },
 				{ label: "Re-link Moved Project…", click: () => {
-					const win = BrowserWindow.getFocusedWindow();
-					const state = win ? windows.get(win.id) : undefined;
-					if (state) void relinkProject(state);
+					const tab = live() ? tabs.selected() : undefined;
+					if (tab) void relinkProject(tab);
 				} },
 				{ type: "separator" },
 				{ role: "close", label: "Close Window", accelerator: "Shift+CmdOrCtrl+W" },
@@ -317,10 +438,11 @@ function setAppMenu(): void {
 
 /**
  * File → Re-link Moved Project…: saved state whose folder no longer exists, offered in a native menu,
- * confirmed in a native dialog, then moved into this window's project. All in main (invariant 10).
+ * confirmed in a native dialog, then moved into the selected tab's project. All in main (invariant 10).
  */
-async function relinkProject(state: WindowState): Promise<void> {
-	const { win } = state;
+async function relinkProject(state: ProjectTab): Promise<void> {
+	const win = live();
+	if (!win) return;
 	if (!state.project) {
 		await dialog.showMessageBox(win, { type: "info", message: "Open the project first.", detail: "Then choose File → Re-link Moved Project… to bring its saved plans, threads and notes from its old folder." });
 		return;
@@ -342,11 +464,12 @@ async function relinkProject(state: WindowState): Promise<void> {
 	}))).popup({ window: win });
 }
 
-async function confirmRelink(state: WindowState, orphan: Orphan): Promise<void> {
-	if (!state.project || state.win.isDestroyed()) return;
+async function confirmRelink(state: ProjectTab, orphan: Orphan): Promise<void> {
+	if (!state.project || !live()) return;
 	const moved = await opening.relink(state, orphan, state.project);
-	if (moved === "canceled" || moved.ok || state.win.isDestroyed()) return;
-	await dialog.showMessageBox(state.win, { type: "error", message: "Lokkit couldn't re-link that project.", detail: moved.error });
+	const win = live();
+	if (moved === "canceled" || moved.ok || !win) return;
+	await dialog.showMessageBox(win, { type: "error", message: "Lokkit couldn't re-link that project.", detail: moved.error });
 }
 
 /** M11a: a file's first bytes, enough for imageInfo to say whether it's an image. */
@@ -382,47 +505,48 @@ function registerIpc(): void {
 	};
 
 	ipcMain.handle("project:open", (event) => guard<OpenProjectResult>((error) => ({ status: "error", error }), () => {
-		const state = senderWindow(event);
+		const state = senderTab(event);
 		return state ? opening.pick(state) : { status: "error", error: REFUSED };
 	}));
 
 	// The open screen: the saved projects, opening one by its key or a dropped folder, and locating a moved one. Answered here, not
 	// through WINDOW_METHODS: the window has no project yet. opening.ts checks each payload.
 	ipcMain.handle("project:recent", (event, payload: unknown) => guard<RecentProjects>((error) => ({ projects: [], error }), () => {
-		const state = senderWindow(event);
+		const state = senderTab(event);
 		return state ? opening.recent(state, payload) : { projects: [], error: REFUSED };
 	}));
 
 	ipcMain.handle("project:open-recent", (event, payload: unknown) => guard<OpenProjectResult>((error) => ({ status: "error", error }), () => {
-		const state = senderWindow(event);
+		const state = senderTab(event);
 		return state ? opening.openRecent(state, payload) : { status: "error", error: REFUSED };
 	}));
 
 	ipcMain.handle("project:open-dropped", (event, payload: unknown) => guard<OpenProjectResult>((error) => ({ status: "error", error }), () => {
-		const state = senderWindow(event);
+		const state = senderTab(event);
 		return state ? opening.openDropped(state, payload) : { status: "error", error: REFUSED };
 	}));
 
 	ipcMain.handle("project:locate", (event, payload: unknown) => guard<OpenProjectResult>((error) => ({ status: "error", error }), () => {
-		const state = senderWindow(event);
+		const state = senderTab(event);
 		return state ? opening.locate(state, payload) : { status: "error", error: REFUSED };
 	}));
 
 	// From the git note: opens the top folder of this window's project's repository, in its own window.
 	ipcMain.handle("project:open-top", (event, payload: unknown) => guard<OpenProjectResult>((error) => ({ status: "error", error }), () => {
-		const state = senderWindow(event);
+		const state = senderTab(event);
 		return state ? opening.openTop(state, payload) : { status: "error", error: REFUSED };
 	}));
 
-	ipcMain.handle("project:get", (event) => guard<ProjectInfo | null>(() => null, () => senderWindow(event)?.project ?? null));
+	ipcMain.handle("project:get", (event) => guard<ProjectInfo | null>(() => null, () => senderTab(event)?.project ?? null));
 
 	// M11a (ADR-0033): files and folders to attach, picked in a native dialog. The paths go back to the
 	// window, which sends them with its message; the server reads them then. Answered here, never forwarded.
 	ipcMain.handle("attachment:pick", (event) => guard<{ path: string; kind: AttachmentKind }[]>(() => [], async () => {
-		const state = senderWindow(event);
-		if (!state) return [];
-		const choice = await dialog.showOpenDialog(state.win, { title: "Attach Files", buttonLabel: "Attach", properties: ["openFile", "openDirectory", "multiSelections"] });
-		if (choice.canceled || state.win.isDestroyed()) return [];
+		const state = senderTab(event);
+		const win = live();
+		if (!state || !win) return [];
+		const choice = await dialog.showOpenDialog(win, { title: "Attach Files", buttonLabel: "Attach", properties: ["openFile", "openDirectory", "multiSelections"] });
+		if (choice.canceled || tabs.get(state.id) !== state) return [];
 		const paths = choice.filePaths.filter(isAttachmentPath).slice(0, ATTACHMENT_LIMITS.count);
 		// Each one's kind, for its pill's words only: the server reads them again at send.
 		return Promise.all(paths.map(async (path) => ({ path, kind: await kindOf(path) })));
@@ -432,7 +556,7 @@ function registerIpc(): void {
 	// file whose own bytes are an image: never a file's icon or preview, and never the full image.
 	ipcMain.handle("attachment:thumb", (event, payload: unknown) => guard<string | null>(() => null, async () => {
 		const request = parseThumb(payload);
-		if (!senderWindow(event) || !request) return null;
+		if (!senderTab(event) || !request) return null;
 		const header = await headerOf(request.path);
 		if (!imageInfo(header)) return null;
 		const side = request.size === "pill" ? 56 : 640;
@@ -445,7 +569,7 @@ function registerIpc(): void {
 	// M11c: Show in Finder for the snippets folder, answered here: no payload, the one folder Lokkit
 	// keeps snippets in, only a real folder (never a link), opened in Finder, never run.
 	ipcMain.handle("snippets:reveal", (event, payload: unknown) => guard<{ ok: true } | { ok: false; error: string }>((error) => ({ ok: false, error }), async () => {
-		if (!senderWindow(event) || payload !== undefined) return { ok: false, error: REFUSED };
+		if (!senderTab(event) || payload !== undefined) return { ok: false, error: REFUSED };
 		const folder = join(await realpath(USER_DATA), "snippets");
 		const info = await lstat(folder).catch(() => undefined);
 		if (!info?.isDirectory()) return { ok: false, error: "The snippets folder isn't there yet. Save a snippet first." };
@@ -456,7 +580,7 @@ function registerIpc(): void {
 	// A command Lokkit shows, copied by its name: web permissions stay refused, and the page never sends the text.
 	ipcMain.handle("copy:command", (event, payload: unknown) => guard<boolean>(() => false, async () => {
 		const text = parseCopy(payload);
-		if (!senderWindow(event) || text === null) return false;
+		if (!senderTab(event) || text === null) return false;
 		await clipboard.writeText(text);
 		return true;
 	}));
@@ -472,12 +596,40 @@ function registerIpc(): void {
 	// M8b: the Switch… button's native menu. The payload picks the labels only; a choice is a menu command,
 	// which the window sends as session:switch, and the server decides whether it may.
 	ipcMain.on("menu:switch", (event, payload: unknown) => {
-		const state = senderWindow(event);
+		const state = senderTab(event);
 		const session = parseSwitchMenu(payload);
-		if (!state || !session) return;
+		const win = live();
+		if (!state || !session || !win) return;
 		const items = switchMenuItems(session.cli, session.mode);
 		if (!items.length) return;
-		Menu.buildFromTemplate(items.map(({ label, command }) => ({ label, click: () => send(state.id, "menu:command", command) }))).popup({ window: state.win });
+		Menu.buildFromTemplate(items.map(({ label, command }) => ({ label, click: () => send(state.id, "menu:command", command) }))).popup({ window: win });
+	});
+
+	// The strip's requests: only from the strip's own page, never from a project's; a tab by its id, in main's own tabs.
+	// Nothing throws across IPC: a failure is logged and ignored.
+	const stripOnly = (channel: string, handle: (payload: unknown) => void) => ipcMain.on(channel, (event, payload: unknown) => {
+		if (!fromStrip(event)) return;
+		try {
+			handle(payload);
+		} catch (error) {
+			console.error(error);
+		}
+	});
+	const tabOf = (payload: unknown) => {
+		const id = parseTabId(payload);
+		return id === null ? undefined : tabs.get(id);
+	};
+	stripOnly("tabs:select", (payload) => {
+		const tab = tabOf(payload);
+		if (tab) selectTab(tab);
+	});
+	// ponytail: closing still stops the tab's agents until plan task 9 makes it hide.
+	stripOnly("tabs:close", (payload) => {
+		const tab = tabOf(payload);
+		if (tab) dropTab(tab);
+	});
+	stripOnly("tabs:add", (payload) => {
+		if (payload === undefined) selectTab(addTab(null));
 	});
 }
 
@@ -488,18 +640,19 @@ function start(): void {
 		return;
 	}
 	app.on("second-instance", () => {
-		const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
-		if (win) {
-			if (win.isMinimized()) win.restore();
-			win.focus();
+		const shown = live();
+		if (shown) {
+			if (shown.isMinimized()) shown.restore();
+			shown.focus();
 		} else if (app.isReady()) {
 			createWindow();
 		}
 	});
 
+	// Each page may load only its own URL, never "either page".
 	app.on("web-contents-created", (_event, contents) => {
 		contents.on("will-navigate", (event) => {
-			if (!isAllowedNavigation(event.url, INDEX_URL)) event.preventDefault();
+			if (!isAllowedNavigation(event.url, urlOf(contents))) event.preventDefault();
 		});
 		contents.on("will-attach-webview", (event) => event.preventDefault());
 		contents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -534,16 +687,16 @@ function start(): void {
 		// Only this first window reopens the last project; its agents start only when the user sends (invariant 1).
 		createWindow(await opening.last());
 		app.on("activate", () => {
-			if (BrowserWindow.getAllWindows().length === 0) createWindow();
+			if (!live()) createWindow();
 		});
 	});
 
-	// Focusing any Lokkit window clears the badge.
-	app.on("browser-window-focus", (_event, win) => {
-		const state = windows.get(win.id);
+	// Focusing the Lokkit window clears the badge.
+	app.on("browser-window-focus", (_event, focused) => {
+		const state = focused === live() ? tabs.selected() : undefined;
 		// The project to reopen is the one last looked at. Not while quitting: windows closing pass the focus on.
 		if (state?.project && !quitting) void opening.remember(state.project);
-		// M9c: a return to this project after it changed while Lokkit was in the background.
+		// M9c: a return to the selected project after it changed while Lokkit was in the background.
 		const awayMs = notifier.focus(state?.project?.path);
 		if (state && awayMs !== undefined) send(state.id, "menu:command", { type: "returned", awayMs } satisfies MenuCommand);
 	});

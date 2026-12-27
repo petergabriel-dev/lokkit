@@ -94,14 +94,16 @@ test("notify.ts imports no Electron, and main posts no notification at start", (
 	assert.equal(api.match(/notifyBuild\(/g)?.length, 4, "the function, and its calls from Builds, the store and the sessions' stopped event");
 	assert.ok(api.includes('buildStopped: (_owner, project, build) => notifyBuild(project, build, "stopped"),'));
 	assert.ok(api.includes('peer.emit("notify", { project, body: notificationBody(basename(project), title, kind) });'));
-	// main posts only on the server's notify event, and only for a project open in a window.
+	// main posts only on the server's notify event, and only for a project in a tab, open or closed.
 	assert.equal(main.match(/notifier\.post\(/g)?.length, 1);
-	assert.ok(main.includes('peer.on("notify", (payload) => {') && main.includes("if (![...windows.values()].some((w) => w.project?.path === project)) return;"));
-	// M9c: focus hands the window its project's return, and blur marks Lokkit away.
+	assert.ok(main.includes('peer.on("notify", (payload) => {') && main.includes("if (!tabs.byProject(project)) return;"));
+	// M9c: the window's focus hands the selected tab its project's return, and so does selecting a tab in the focused window; blur marks Lokkit away.
 	assert.ok(main.includes('const awayMs = notifier.focus(state?.project?.path);\n\t\tif (state && awayMs !== undefined) send(state.id, "menu:command", { type: "returned", awayMs } satisfies MenuCommand);'));
+	assert.ok(main.includes('if (!live()?.isFocused()) return;\n\tconst awayMs = notifier.focus(tab.project.path);\n\tif (awayMs !== undefined) send(tab.id, "menu:command", { type: "returned", awayMs } satisfies MenuCommand);'));
 	assert.ok(main.includes('app.on("browser-window-blur", () => {\n\t\tnotifier.blur();\n\t});'));
 	assert.ok(main.includes("notifier.post(body, () => showProject(project), project);"));
-	assert.ok(main.includes("if (path !== undefined && ![...windows.values()].some((w) => w.project?.path === path)) notifier.forget(path);"));
+	// One tab per project: a tab that ends forgets its project's return.
+	assert.equal(main.split("if (tab.project) notifier.forget(tab.project.path);").length, 3, "a dropped tab, and each tab when the window closes");
 	assert.ok(main.includes("if (!Notification.isSupported()) return;"));
 	assert.ok(main.includes('app.dock?.bounce("informational")'));
 });

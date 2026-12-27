@@ -34,7 +34,7 @@ test("onboarding: the Electron process writes the clipboard for its own page onl
 	const at = main.indexOf('ipcMain.handle("copy:command"');
 	const body = main.slice(at, main.indexOf("\n\t}));", at));
 	assert.ok(body.includes("guard<boolean>(() => false"));
-	assert.ok(body.indexOf("!senderWindow(event) || text === null) return false;") > 0 && body.indexOf("return false;") < body.indexOf("await clipboard.writeText(text)"));
+	assert.ok(body.indexOf("!senderTab(event) || text === null) return false;") > 0 && body.indexOf("return false;") < body.indexOf("await clipboard.writeText(text)"));
 	assert.equal(main.split("clipboard.").length, 2, "one use");
 	assert.ok(main.includes("setPermissionCheckHandler(() => false)"));
 	assert.match(main, /setPermissionRequestHandler\(\([^)]*\) => \w+\(false\)\)/);

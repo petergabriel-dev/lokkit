@@ -101,6 +101,12 @@ export class Tabs<V> {
 		return tab;
 	}
 
+	/** Drops every tab, as when the window closes; ids still never come back. Answers them; main ends their views. */
+	clear(): Tab<V>[] {
+		this.#selected = undefined;
+		return this.#tabs.splice(0);
+	}
+
 	#show(tab: Tab<V>): Tab<V> {
 		if (!tab.open) {
 			tab.open = true;

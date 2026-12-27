@@ -62,11 +62,18 @@ export interface OverlayView {
 	short: boolean;
 }
 
+// Main sends the view once the page loads, which can be before the page subscribes: the last one is kept for it.
+let last: unknown;
+ipcRenderer.on("tabs:view", (_event: IpcRendererEvent, view: unknown) => {
+	last = view;
+});
+
 const api = {
-	/** What main sends this page: the tabs to the strip, the list or the note to the overlay. */
+	/** What main sends this page: the tabs to the strip, the list or the note to the overlay. The last one comes at once. */
 	onTabs: <T extends TabsView | OverlayView>(callback: (view: T) => void): (() => void) => {
 		const listener = (_event: IpcRendererEvent, view: T) => callback(view);
 		ipcRenderer.on("tabs:view", listener);
+		if (last !== undefined) callback(last as T);
 		return () => {
 			ipcRenderer.removeListener("tabs:view", listener);
 		};

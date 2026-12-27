@@ -416,6 +416,15 @@ export function checkWorktree(path: string, root: string, temps: readonly string
 // went with the terminal in M7, and no component sets a style attribute. No agent text is ever rendered as HTML.
 export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'";
 
+/** Every page Lokkit shows: sandboxed, isolated, no Node and no webview (invariant 10). */
+export interface PageWebPreferences {
+	preload: string;
+	sandbox: true;
+	contextIsolation: true;
+	nodeIntegration: false;
+	webviewTag: false;
+}
+
 export interface WindowOptions {
 	width: number;
 	height: number;
@@ -423,18 +432,19 @@ export interface WindowOptions {
 	minHeight: number;
 	show: boolean;
 	title: string;
-	webPreferences: {
-		preload: string;
-		sandbox: true;
-		contextIsolation: true;
-		nodeIntegration: false;
-		webviewTag: false;
-	};
+	/** Lokkit draws the strip where the title bar was; macOS keeps its window buttons in it. */
+	titleBarStyle: "hidden";
+	trafficLightPosition: { x: number; y: number };
+	webPreferences: PageWebPreferences;
 }
 
-/** BrowserWindow options: a sandboxed renderer with no Node access and no webviews. */
-export function windowOptions(preload: string): WindowOptions {
+function pagePreferences(preload: string): PageWebPreferences {
 	if (typeof preload !== "string" || !isAbsolute(preload)) throw new Error("preload must be an absolute path");
+	return { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false };
+}
+
+/** BrowserWindow options: the one window, whose own page is the strip (strip.cjs), with a sandboxed renderer. */
+export function windowOptions(preload: string): WindowOptions {
 	return {
 		width: 1200,
 		height: 800,
@@ -442,11 +452,21 @@ export function windowOptions(preload: string): WindowOptions {
 		minHeight: 600,
 		show: false,
 		title: "Lokkit",
-		webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false },
+		titleBarStyle: "hidden",
+		trafficLightPosition: { x: 16, y: 16 },
+		webPreferences: pagePreferences(preload),
 	};
 }
 
-/** The renderer may only navigate to its own built index.html; everything else is refused. */
+/** WebContentsView options: a project's page (preload.cjs), or the overlay (strip.cjs), sandboxed the same way. */
+export function viewOptions(preload: string): { webPreferences: PageWebPreferences } {
+	return { webPreferences: pagePreferences(preload) };
+}
+
+/** The strip's height, `--size-strip` in tokens.css: the selected view fills the window under it. */
+export const STRIP_HEIGHT = 40;
+
+/** A page may only navigate to its own one URL (`indexUrl`: a project's index.html, or strip.html for the strip and the overlay); everything else is refused. */
 export function isAllowedNavigation(url: string, indexUrl: string): boolean {
 	let target: URL;
 	let index: URL;
@@ -988,6 +1008,12 @@ const modelFields = (r: Record<string, unknown>): { model?: string; effort?: str
 export function parseProjectKey(value: unknown): string | null {
 	const r = record(value, ["key"]);
 	return r && typeof r.key === "string" && /^[0-9a-f]{32}$/.test(r.key) ? r.key : null;
+}
+
+/** `{ id }` of a tab, from the strip: a positive whole number. Main looks it up in its own tabs. */
+export function parseTabId(value: unknown): number | null {
+	const r = record(value, ["id"]);
+	return r && Number.isSafeInteger(r.id) && (r.id as number) > 0 ? r.id as number : null;
 }
 
 /** `{ path }` of a dropped file, as the preload read it: "" when it has none. checkProject decides whether it opens. */
