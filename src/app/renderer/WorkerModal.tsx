@@ -11,6 +11,7 @@ import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { Transcript, type Thumbs, type TranscriptPlans } from "./Chat.tsx";
 import { savedChat } from "./chat.ts";
 import { IconButton } from "./Icon.tsx";
+import { OrderLine, type OrderLineProps } from "./OrderLine.tsx";
 import { NoteGroups, PlanDetail, type PlanDetailProps } from "./PlansPane.tsx";
 import { latestPlan, type WorkerTab } from "./work.ts";
 
@@ -61,13 +62,15 @@ export interface WorkerModalProps {
 	actions?: ReactNode;
 	/** A refusal, under the header. */
 	error?: string;
+	/** Orders: the worker's order, as its line, between the refusal and the tabs on every tab, with the user's message. */
+	order?: Omit<OrderLineProps, "withSaid" | "focusAfter">;
 	/** The selected tab's panel. */
 	children: ReactNode;
 	onTab(tab: WorkerTab): void;
 	onClose(): void;
 }
 
-export function WorkerModal({ open, kind, state, conversation, title, tab, others, actions, error, children, onTab, onClose }: WorkerModalProps) {
+export function WorkerModal({ open, kind, state, conversation, title, tab, others, actions, error, order, children, onTab, onClose }: WorkerModalProps) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const tabs = useRef<HTMLDivElement>(null);
 	const opener = useRef<Element | null>(null);
@@ -132,6 +135,8 @@ export function WorkerModal({ open, kind, state, conversation, title, tab, other
 				</div>
 			</header>
 			{error && <p className="error worker-error" role="alert">{error}</p>}
+			{/* Once a button takes the line away, focus goes to the selected tab, never to the page. */}
+			{order && <OrderLine {...order} withSaid focusAfter={() => tabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()} />}
 			<div className="worker-tabs" role="tablist" aria-label={kind === "planner" ? "Planner" : "Build"} ref={tabs} onKeyDown={onTabKey}>
 				{list.map((t) => (
 					<button key={t.id} type="button" role="tab" id={`${ids}-tab-${t.id}`} className="worker-tab" aria-selected={selected === t.id}

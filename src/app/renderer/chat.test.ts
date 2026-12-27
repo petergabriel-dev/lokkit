@@ -1278,3 +1278,25 @@ test("a Build row's bar: one mark per task, done ones filled, hidden from screen
 	assert.equal(bar({ state: "discarded" }), undefined);
 	assert.equal(bar({ done: 0, total: 0 }), undefined);
 });
+
+test("Orders T13: the order line is the last line of the planner's, the Build's and the Build request's card, without the message; the Reply box opens under it", () => {
+	const order = { id: "r-0123456789ab", phase: "open" as const, build: false, merge: true, conversation: "Tide alerts", conversationId: "c1", said: "merge it" };
+	const record = { ...plainPlan, buildRequest: { cli: "codex" as const, at: "t" } };
+	const rows = [
+		buildRow(),
+		plannerRow({ preview: "Saved." }),
+		{ kind: "approve" as const, key: "approve:p", plan: record.id, title: record.title, request: record.buildRequest, record, attention: "" },
+	];
+	for (const item of rows) {
+		const html = render(work.WorkRow, { ...rowProps, item, order: { ...order, buildId: item.kind === "build" ? "b1" : undefined } });
+		// The line closes the card: nothing of the card follows it.
+		assert.match(html, /<div class="order"><div class="order-line"[^>]*>.*?<\/div><\/div><\/div><\/div>$/, item.kind);
+		assert.doesNotMatch(html, /order-beside/, `${item.kind}: no message on a row`);
+		assert.match(html, /title="From your message: “merge it”"/, `${item.kind}: the message in the title`);
+		assert.deepEqual(buttons(html).slice(-1), ["Cancel order"], item.kind);
+	}
+	assert.doesNotMatch(render(work.WorkRow, { ...rowProps, item: buildRow() }), /order-line/, "no order, no line");
+	// The Reply box (opened by Reply, so not in a static render) comes right after the line in the source.
+	const source = readFileSync(new URL("./Work.tsx", import.meta.url), "utf8");
+	assert.equal(source.match(/\{orderLine\}\s*\{replyBox\}/g)?.length, 2, "the Build's and the planner's card");
+});

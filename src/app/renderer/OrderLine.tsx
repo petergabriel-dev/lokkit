@@ -1,0 +1,79 @@
+// The order line (OrderLine.md, ADR-0041): what the user ordered a conversation to do with a plan or a Build, in
+// Lokkit's words, in the worker window and on the chat's rows. Main says the phase; the line never works one out.
+// `said`, `reason` and the conversation's name are plain React text: never markup, never a link (invariant 10).
+import { useId, useState } from "react";
+import type { OrderView } from "../main/policy.ts";
+import { Icon, type IconName } from "./Icon.tsx";
+
+export interface OrderLineProps {
+	order: OrderView;
+	/** The window shows the user's message beside the words; a row doesn't, as the message is right above it. */
+	withSaid: boolean;
+	/** Cancel order: resolves to Lokkit's refusal in words, or nothing once canceled. */
+	onCancel(id: string): Promise<string | undefined>;
+	/** Open conversation: closes the window, selects that conversation and resumes it if it isn't live. */
+	onOpen(conversationId: string): void;
+	/** Where focus goes once a button takes the line away: the selected tab, or the row's Open button. */
+	focusAfter(): void;
+}
+
+/** A phase's icon, words and the text of its own beside them (waits and stopped); `attention` for waits and stopped. */
+export function orderWords(order: OrderView): { icon: IconName; words: string; beside?: string; attention?: true } {
+	const onBuild = order.buildId !== undefined;
+	switch (order.phase) {
+		case "open":
+			return { icon: "git-merge", words: onBuild ? "Merges when it's done" : order.merge ? "Builds when the plan is saved, then merges when it's done" : "Builds when the plan is saved" };
+		case "next":
+			return { icon: "git-merge", words: `${order.conversation} checks it next` };
+		case "checks":
+			return { icon: "loader-circle", words: onBuild ? `${order.conversation} is checking it before it merges` : `${order.conversation} is checking the plan before it builds` };
+		case "waits":
+			return { icon: "clock", words: `Waits until you open ${order.conversation}`, beside: onBuild ? "It checks the Build there, then merges it." : "It checks the plan there, then builds it.", attention: true };
+		case "stopped": {
+			const reason = order.reason ?? "";
+			const sentence = !reason || /[.!?…]$/.test(reason) ? reason : `${reason}.`;
+			return { icon: "circle-alert", words: "Order stopped", beside: `${sentence ? `${sentence} ` : ""}${order.merge ? "Nothing was merged." : "Nothing was built."}`, attention: true };
+		}
+	}
+}
+
+export function OrderLine({ order, withSaid, onCancel, onOpen, focusAfter }: OrderLineProps) {
+	const id = useId();
+	const [pending, setPending] = useState(false);
+	const [error, setError] = useState<string>();
+	const { icon, words, beside, attention } = orderWords(order);
+	const said = `From your message: “${order.said}”`;
+	const text = beside ?? (withSaid ? `“${order.said}”` : undefined);
+	const cancel = async () => {
+		// aria-disabled, not disabled, so it keeps focus: a second press does nothing.
+		if (pending) return;
+		setPending(true);
+		setError(undefined);
+		const refused = await onCancel(order.id);
+		setPending(false);
+		if (refused === undefined) focusAfter();
+		else setError(refused);
+	};
+	return (
+		<div className="order">
+			<div className="order-line" role="status" data-phase={order.phase} data-attention={attention} title={said} aria-describedby={`${id}-said`}>
+				<Icon name={icon} size="line" />
+				<span className="order-words">{words}</span>
+				{text !== undefined && <span className="order-beside">{text}</span>}
+				<span id={`${id}-said`} className="visually-hidden">{said}</span>
+				{order.phase !== "stopped" && (
+					<span className="order-actions">
+						{order.phase === "waits" && (
+							<button type="button" className="button button-quiet" onClick={() => {
+								onOpen(order.conversationId);
+								focusAfter();
+							}}>Open conversation</button>
+						)}
+						<button type="button" className="button button-quiet" aria-disabled={pending || undefined} aria-busy={pending || undefined} onClick={() => void cancel()}>Cancel order</button>
+					</span>
+				)}
+			</div>
+			{error !== undefined && <p className="order-error" role="alert">{error}</p>}
+		</div>
+	);
+}

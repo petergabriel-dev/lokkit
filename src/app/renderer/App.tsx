@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import type { AgentStatus, AuthStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, ModelOption, OfferResult, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
+import type { AgentStatus, AuthStatus, BuildView, ChatEvent, Cli, McpServerView, MenuCommand, ModelOption, OfferResult, OpenProjectResult, OrderView, ProjectInfo, ProjectStateView, SessionInfo, SessionResult } from "../main/policy.ts";
 import type { RecentProjects } from "../main/opening.ts";
 import type { CommandName } from "../main/copy.ts";
 import { Agents, type AgentStatuses } from "./Agents.tsx";
@@ -1313,6 +1313,21 @@ export function App() {
 		}
 	}
 
+	/** Orders: Cancel order, at once and with no confirmation; resolves to Lokkit's refusal, or nothing. */
+	const cancelOrder = async (id: string): Promise<string | undefined> => {
+		const result = await window.lokkit.cancelOrder(id);
+		return result.ok ? undefined : result.error;
+	};
+	/** Orders: Open conversation closes the worker window, selects that conversation, and resumes it if it isn't live. */
+	const openConversation = (id: string) => {
+		setModal(undefined);
+		const session = current.current.sessions.find((s) => s.id === id);
+		setActiveKey(session?.key ?? id);
+		if (!session || !isRunning(session.status)) void resumeThread(id);
+	};
+	/** Orders: a row's order: a planner's by `planner`, a Build request's by `plan`, a Build's by `buildId`; the newest. */
+	const orderFor = (orders: readonly OrderView[], item: WorkItem): OrderView | undefined => orders.findLast((o) =>
+		item.kind === "build" ? o.buildId === item.build : item.kind === "planner" ? item.session !== null && o.planner === item.session : o.buildId === undefined && o.plan === item.plan);
 	// M10b: a row's buttons open its worker in the WorkerModal, on the tab asked for; nothing moves in the centre.
 	const openWorker = (worker: ModalWorker, tab?: WorkerTab) => {
 		const selected = workerTab(worker.kind, tab);
@@ -1388,8 +1403,9 @@ export function App() {
 				return build ? dismissPlanChange(build) : undefined;
 			}}
 			onAnswer={(session, questionId, answers) => void answer(session, questionId, answers).then((ok) => ok && markAnswered(item))}
-			onApprove={(planId, choice) => void approveBuild(planId, choice, false)} />
-	), [connected, state.models, state.buildCap, approving, approveError, questionErrors, answered]);
+			onApprove={(planId, choice) => void approveBuild(planId, choice, false)}
+			{...(orderFor(state.orders ?? [], item) ? { order: orderFor(state.orders ?? [], item)! } : {})} onCancelOrder={cancelOrder} onOpenConversation={openConversation} />
+	), [connected, state.models, state.buildCap, state.orders, approving, approveError, questionErrors, answered]);
 
 	// The stored plan a "Plan saved" notice names, in its planner's chat. Its key folds or opens it as it stops or starts being the draft.
 	const renderPlan = useCallback((planId: string, onSized: () => void) => {
@@ -1515,8 +1531,9 @@ export function App() {
 	})) : [];
 
 	/** M10b: the open worker's header, tabs and panel; undefined when it's gone. */
-	function renderWorker(worker: ModalWorker, tab: WorkerTab): { key: string; kind: "planner" | "build"; state: string; title: string; conversation?: string; actions?: ReactNode; error?: string; panel: ReactNode } | undefined {
+	function renderWorker(worker: ModalWorker, tab: WorkerTab): { key: string; kind: "planner" | "build"; state: string; title: string; conversation?: string; actions?: ReactNode; error?: string; order?: OrderView; panel: ReactNode } | undefined {
 		const flat = Object.values(allWork).flat();
+		const orders = state.orders ?? [];
 		if (worker.kind === "planner") {
 			const thread = worker.thread;
 			const session = sessions.find((s) => s.id === thread);
@@ -1525,6 +1542,8 @@ export function App() {
 			const running = session !== undefined && session.status !== "exited" && session.status !== "error";
 			const refused = resuming[thread]?.error ?? (running ? undefined : session?.error);
 			const plan = latestPlan(state.plans, thread);
+			// Its order: by the planner, or by its plan (the plan window) when no Build has it yet.
+			const order = orders.findLast((o) => o.planner === thread || (o.buildId === undefined && o.plan !== undefined && o.plan === (worker.plan ?? plan?.id)));
 			const panel = tab === "plan" ? (
 				<PlannerPlan key={worker.plan ?? thread} initial={worker.plan} plans={state.plans} thread={thread} builds={state.builds} threadName={(id) => planThreadName(state.threads.find((t) => t.id === id))}
 					onClear={async (id) => {
@@ -1551,6 +1570,7 @@ export function App() {
 						onEnd={() => void endPlanner(thread)} onResume={() => void resumeThread(thread)} />
 				),
 				...(refused ? { error: refused } : {}),
+				...(order ? { order } : {}),
 				key: item?.key ?? `planner-thread:${thread}`, kind: "planner", panel,
 				state: item ? workStateWords(item) : session ? "Ended" : "Closed",
 				title: item?.label ?? (record ? savedLabel(record) : "Planner"),
@@ -1587,6 +1607,7 @@ export function App() {
 					onDiscard={() => void working(build.id, "discard", () => discardBuild(build))} />
 			),
 			...(resuming[build.thread]?.error ? { error: resuming[build.thread]!.error! } : {}),
+			...(orders.some((o) => o.buildId === build.id) ? { order: orders.findLast((o) => o.buildId === build.id)! } : {}),
 		};
 	}
 
@@ -1636,6 +1657,7 @@ export function App() {
 			<WorkerModal open={workerModal !== undefined} kind={workerModal?.kind ?? "planner"} state={workerModal?.state ?? ""} title={workerModal?.title ?? ""}
 				{...(workerModal?.conversation !== undefined ? { conversation: workerModal.conversation } : {})} tab={modal?.tab ?? "chat"} others={others}
 				actions={workerModal?.actions} {...(workerModal?.error ? { error: workerModal.error } : {})}
+				{...(workerModal?.order ? { order: { order: workerModal.order, onCancel: cancelOrder, onOpen: openConversation } } : {})}
 				onTab={openWorkerTab} onClose={() => setModal(undefined)}>
 				{workerModal?.panel}
 			</WorkerModal>

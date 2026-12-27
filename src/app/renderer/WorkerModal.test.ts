@@ -182,3 +182,16 @@ test("L29: a planner's header action: End planner while it runs, Ending…, Resu
 	const html = render(modal.WorkerModal, { ...base, actions: createElement(modal.PlannerActions, { running: true, resumable: true, onEnd: noop, onResume: noop }), children: null });
 	assert.deepEqual(buttons(html).slice(0, 2), ["End planner", "[x] Close"]);
 });
+
+test("Orders T13: the order line sits after the refusal and before the tabs on every tab, with the user's message beside its words", () => {
+	const order = { order: { id: "r-0123456789ab", phase: "open" as const, build: false, merge: true, buildId: "b1", conversation: "Header work", conversationId: "c1", said: "merge it" }, onCancel: async () => undefined, onOpen: noop };
+	for (const [kind, tabs] of [["planner", ["chat", "plan", "notes"]], ["build", ["chat", "tasks", "review"]]] as const) {
+		for (const tab of tabs) {
+			const html = render(modal.WorkerModal, { ...base, kind, tab, error: "No.", order, children: "body" });
+			const error = html.indexOf('class="error worker-error"'), line = html.indexOf('class="order-line"'), list = html.indexOf('role="tablist"');
+			assert.ok(error > 0 && error < line && line < list, `${kind}/${tab}: error, then the line, then the tabs`);
+			assert.match(html, /<span class="order-beside">“merge it”<\/span>/);
+		}
+	}
+	assert.doesNotMatch(render(modal.WorkerModal, { ...base, children: "body" }), /order-line/);
+});
