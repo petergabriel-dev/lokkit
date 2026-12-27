@@ -1910,8 +1910,10 @@ body {
 	scroll-padding-bottom: calc(var(--space-8) + var(--space-1));
 }
 
-/* No longer the scroller: each tab's WorkerBody scrolls, and a split tab each pane by itself. */
+/* No longer the scroller: each tab's WorkerBody scrolls, and a split tab each pane by itself. The container the split
+   tabs' side widths read. */
 .worker-panel {
+	container: worker / inline-size;
 	display: flex;
 	flex: 1;
 	flex-direction: column;
@@ -2032,6 +2034,170 @@ body {
 .worker-note-when {
 	color: var(--ink-muted);
 	font: var(--type-caption);
+}
+
+/* Plan and Plan & tasks (WorkerPlan): the text and the task list side by side, each scrolling by itself, a hairline
+   between. The side is --size-plan-side-narrow in a content box of 900 px or less, else --size-plan-side; container
+   queries can't read custom properties, so the width is literal. */
+.worker-split {
+	display: grid;
+	flex: 1;
+	grid-template-rows: minmax(0, 1fr);
+	min-height: 0;
+}
+
+.worker-split-plan {
+	grid-template-columns: minmax(0, 1fr) var(--size-plan-side-narrow);
+}
+
+@container worker (width > 900px) {
+	.worker-split-plan {
+		grid-template-columns: minmax(0, 1fr) var(--size-plan-side);
+	}
+}
+
+.worker-doc,
+.worker-tasks {
+	box-sizing: border-box;
+	min-width: 0;
+	overflow-y: auto;
+}
+
+.worker-doc:focus-visible,
+.worker-tasks:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+}
+
+.worker-doc {
+	padding: var(--space-6);
+}
+
+.worker-doc-in {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+	max-width: var(--size-reading);
+	margin-inline: auto;
+}
+
+.worker-doc-in > p,
+.worker-doc-head {
+	margin: 0;
+}
+
+.worker-doc-status {
+	font: var(--type-caption);
+}
+
+.worker-doc-head {
+	font: var(--type-body-strong);
+}
+
+/* The plan's text: the reading size, headings at title size. */
+.worker-doc .chat-prose {
+	max-width: none;
+	color: var(--ink);
+	font: var(--type-reading);
+}
+
+.worker-doc .chat-prose :is(h1, h2, h3, h4, h5, h6) {
+	margin: var(--space-6) 0 var(--space-1);
+	font: var(--type-title);
+}
+
+.worker-doc .chat-prose > :is(h1, h2, h3, h4, h5, h6):first-child {
+	margin-top: 0;
+}
+
+/* A plan change, as the attention Alert: its title in --attention, the agent's reason in --ink. */
+.worker-change {
+	padding: var(--space-3) var(--space-4);
+	background: var(--attention-tint);
+	border: 1px solid var(--attention);
+	border-radius: var(--radius-md);
+}
+
+.worker-change > p {
+	margin: 0;
+}
+
+.worker-change-title {
+	color: var(--attention);
+	font: var(--type-body-strong);
+}
+
+.worker-tasks {
+	padding: var(--space-4) var(--space-3);
+	border-left: 1px solid var(--glass-stroke);
+}
+
+.worker-tasks-head {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--space-2);
+	margin: 0 0 var(--space-2);
+	padding: 0 var(--space-3);
+	font: var(--type-caption);
+}
+
+.worker-tasks-removed {
+	margin-top: var(--space-4);
+	color: var(--ink-muted);
+}
+
+.worker-tasks-none {
+	margin: 0;
+	padding: 0 var(--space-3);
+}
+
+.worker-task-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.worker-task-list > li {
+	display: grid;
+	grid-template-columns: var(--size-icon) minmax(0, 1fr) auto;
+	align-items: start;
+	gap: var(--space-2);
+	padding: var(--space-1) var(--space-3);
+}
+
+.worker-task-list > li:is([data-s="done"], [data-s="removed"]) {
+	color: var(--ink-muted);
+}
+
+.worker-task-mark {
+	display: grid;
+	place-items: center;
+	min-height: 20px;
+	color: var(--ink-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.worker-task-list > li:is([data-s="done"], [data-s="doing"]) .worker-task-mark {
+	color: var(--build);
+}
+
+.worker-task-list > li[data-s="doing"] .icon {
+	animation: worker-spin var(--duration-spin) linear infinite;
+}
+
+@keyframes worker-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+/* "New": a word on the attention Badge, never colour alone. */
+.worker-task-new {
+	padding: 0 var(--space-2);
+	color: var(--attention);
+	font: var(--type-caption);
+	background: var(--attention-tint);
+	border-radius: var(--radius-pill);
 }
 
 .worker-tab:focus-visible,
@@ -4677,6 +4843,11 @@ body {
 	.pane-fold > .icon,
 	.folder .folder-card {
 		transition: none;
+	}
+
+	/* A task being built is marked, still. */
+	.worker-task-list > li[data-s="doing"] .icon {
+		animation: none;
 	}
 
 	/* First run is just there. */

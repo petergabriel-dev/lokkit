@@ -6,14 +6,14 @@
 // Agent text (titles, plan bodies, notes, the transcript) is plain React text; every label is Lokkit's.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { BuildView, ChatEvent, PlanResult } from "../main/policy.ts";
-import type { PlanTask } from "../main/plans.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { Transcript, type Thumbs, type TranscriptPlans } from "./Chat.tsx";
 import { savedChat } from "./chat.ts";
 import { IconButton } from "./Icon.tsx";
 import { noteWhen } from "./labels.ts";
-import { NOTE_WORDS, PlanDetail, type PlanDetailProps } from "./PlansPane.tsx";
+import { buildOf, NOTE_WORDS } from "./PlansPane.tsx";
 import { latestPlan, type WorkerTab } from "./work.ts";
+import { PlanBar, usePlanBody, WorkerPlan, type PlanBarProps } from "./WorkerPlan.tsx";
 
 export type WorkerKind = "planner" | "build";
 
@@ -345,114 +345,65 @@ export function PlannerEnded({ running }: { running: boolean }) {
 	return <span className="visually-hidden" role="status">{said}</span>;
 }
 
-/** A revision's tasks against the Build's plan, by task id (stable for the same title): kept, added and removed. */
-export function taskChanges(current: readonly PlanTask[], revision: readonly PlanTask[]): { kept: PlanTask[]; added: PlanTask[]; removed: PlanTask[] } {
-	const before = new Set(current.map((t) => t.id));
-	const after = new Set(revision.map((t) => t.id));
-	return { kept: revision.filter((t) => before.has(t.id)), added: revision.filter((t) => !before.has(t.id)), removed: current.filter((t) => !after.has(t.id)) };
-}
-
 export interface BuildTasksProps {
 	build: Pick<BuildView, "id" | "status" | "ticks" | "planChange">;
 	/** The Build's plan, read with getPlan; undefined while it loads. */
 	plan: PlanResult | undefined;
 	/** The waiting revision, read with getPlan, when one waits. */
-	revision?: PlanResult;
+	revision?: PlanResult | undefined;
+	/** The project's plans and Builds, for the plan's status and lineage. */
+	plans: readonly PlanRecord[];
+	builds: BuildView[];
+	/** The Build's session is working: its next task turns. */
+	working?: boolean;
 	/** While Approve revision… or Dismiss is sending. */
 	busy?: "approve" | "dismiss";
 	onApproveRevision(buildId: string, planId: string): void;
 	onDismiss(buildId: string): void;
 }
 
-const TaskList = ({ tasks }: { tasks: readonly PlanTask[] }) => <ul className="plan-tasks">{tasks.map((t) => <li key={t.id}>{t.title}</li>)}</ul>;
-
 /**
- * A Build's Plan & tasks: each task with ✓ and its commit when done; while a revision waits, the Build's reason, the
- * revision's tasks as Kept, Added and Removed, Approve revision… (main's native confirmation) and Dismiss.
+ * A Build's Plan & tasks: the plan's whole text beside its one task list (WorkerPlan). While a plan change waits, the
+ * Build's reason above the text, the revised plan's text and list once it is saved, and Approve revision… (main's
+ * native confirmation) and Dismiss in the bar.
  */
-export function BuildTasks({ build, plan, revision, busy, onApproveRevision, onDismiss }: BuildTasksProps) {
+export function BuildTasks({ build, plan, revision, plans, builds, working, busy, onApproveRevision, onDismiss }: BuildTasksProps) {
 	const waiting = build.status === "active" ? build.planChange : undefined;
 	const revisionId = waiting?.revision;
-	const changes = plan?.ok && revision?.ok ? taskChanges(plan.tasks, revision.tasks) : undefined;
+	const record = plan?.ok ? plan.plan : undefined;
+	const foot = waiting && (
+		<>
+			{revision && !revision.ok && <p className="error" role="alert">{revision.error}</p>}
+			<p className="plan-actions">
+				{revisionId && (
+					<button type="button" className="button button-small" disabled={busy !== undefined} aria-busy={busy === "approve" || undefined}
+						onClick={() => onApproveRevision(build.id, revisionId)}>
+						{busy === "approve" ? "Approving…" : "Approve revision…"}
+					</button>
+				)}
+				<button type="button" className="button button-small" disabled={busy !== undefined} aria-busy={busy === "dismiss" || undefined} onClick={() => onDismiss(build.id)}>
+					{busy === "dismiss" ? "Dismissing…" : "Dismiss"}
+				</button>
+			</p>
+		</>
+	);
 	return (
-		<WorkerBody><div className="worker-pad">
-			{waiting && (
-				// The Build agent's reason is agent text: plain text only (invariant 10).
-				<section className="worker-revision" aria-label="Plan change">
-					<h3>Plan change</h3>
-					<p>{waiting.reason}</p>
-					{revisionId && !revision && <p className="muted" aria-live="polite">Loading…</p>}
-					{revision && !revision.ok && <p className="error" role="alert">{revision.error}</p>}
-					{changes && (
-						<>
-							{([["Kept", changes.kept], ["Added", changes.added], ["Removed", changes.removed]] as const).map(([heading, tasks]) => (
-								<div key={heading}>
-									<h3>{heading} ({tasks.length})</h3>
-									{tasks.length ? <TaskList tasks={tasks} /> : <p className="muted">None.</p>}
-								</div>
-							))}
-						</>
-					)}
-					<p className="plan-actions">
-						{revisionId && (
-							<button type="button" className="button button-small" disabled={busy !== undefined} aria-busy={busy === "approve" || undefined}
-								onClick={() => onApproveRevision(build.id, revisionId)}>
-								{busy === "approve" ? "Approving…" : "Approve revision…"}
-							</button>
-						)}
-						<button type="button" className="button button-small" disabled={busy !== undefined} aria-busy={busy === "dismiss" || undefined} onClick={() => onDismiss(build.id)}>
-							{busy === "dismiss" ? "Dismissing…" : "Dismiss"}
-						</button>
-					</p>
-				</section>
+		<WorkerBody foot={foot}>
+			{!plan && <p className="muted worker-message" aria-live="polite">Loading…</p>}
+			{plan && !plan.ok && <p className="error worker-message" role="alert">{plan.error}</p>}
+			{plan?.ok && record && (
+				<WorkerPlan body={plan} plan={record} plans={plans} builds={builds} ticks={build.ticks} working={working}
+					{...(waiting ? { change: { reason: waiting.reason, ...(revision?.ok ? { revision } : {}) } } : {})} />
 			)}
-			{!plan && <p className="muted" aria-live="polite">Loading…</p>}
-			{plan && !plan.ok && <p className="error" role="alert">{plan.error}</p>}
-			{plan?.ok && (
-				<>
-					<h3>Tasks ({plan.tasks.length})</h3>
-					{plan.tasks.length ? (
-						<ol className="plan-tasks">
-							{plan.tasks.map((t) => {
-								const commit = build.ticks.find((tick) => tick.task === t.id)?.commit;
-								return (
-									<li key={t.id} data-done={commit !== undefined || undefined}>
-										{t.title}
-										{commit !== undefined && (
-											<span className="plan-task-done"> <span aria-hidden="true">✓</span><span className="visually-hidden">done, commit</span> <code>{commit.slice(0, 7)}</code></span>
-										)}
-									</li>
-								);
-							})}
-						</ol>
-					) : <p className="muted">No tasks.</p>}
-				</>
-			)}
-		</div></WorkerBody>
+		</WorkerBody>
 	);
 }
 
 /** The Plan & tasks tab: reads the Build's plan and its waiting revision, then draws BuildTasks. */
 export function BuildTasksTab(props: Omit<BuildTasksProps, "plan" | "revision"> & { planId: string }) {
-	const [plan, setPlan] = useState<PlanResult>();
-	const [revision, setRevision] = useState<PlanResult>();
+	const plan = usePlanBody(props.planId);
 	const revisionId = props.build.status === "active" ? props.build.planChange?.revision : undefined;
-	useEffect(() => {
-		let live = true;
-		void window.lokkit.getPlan(props.planId).then((result) => live && setPlan(result));
-		return () => {
-			live = false;
-		};
-	}, [props.planId]);
-	useEffect(() => {
-		setRevision(undefined);
-		if (revisionId === undefined) return;
-		let live = true;
-		void window.lokkit.getPlan(revisionId).then((result) => live && setRevision(result));
-		return () => {
-			live = false;
-		};
-	}, [revisionId]);
+	const revision = usePlanBody(revisionId);
 	return <BuildTasks {...props} plan={plan} revision={revision} />;
 }
 
@@ -460,13 +411,21 @@ export function BuildTasksTab(props: Omit<BuildTasksProps, "plan" | "revision"> 
 export const NO_PLAN_YET = "No plan yet. The planner saves one when it's ready.";
 
 /**
- * The planner's Plan tab: its latest plan's detail (PlanDetail in the modal: no "← Plans", "Clear draft"), with
- * ApproveBuild while a Build is requested and Restore when cleared; "Based on" and "Replaced by" switch the plan shown.
+ * The planner's Plan tab: its latest plan, or the one the library opened, as WorkerPlan; "Based on" and "Replaced by"
+ * switch the plan shown. The bar: Approve Build while approvable, Approve revision… on a revision, Clear draft on a
+ * draft and Restore when cleared.
  */
-export function PlannerPlan({ plans, thread, initial, ...detail }: Omit<PlanDetailProps, "plan" | "plans" | "onOpen" | "inModal"> & { plans: PlanRecord[]; thread: string | undefined; initial?: string | undefined }) {
+export function PlannerPlan({ plans, thread, initial, ...bar }: Omit<PlanBarProps, "plan"> & { plans: PlanRecord[]; thread: string | undefined; initial?: string | undefined }) {
 	// The plan the library opened, else the latest.
 	const [shown, setShown] = useState<string | undefined>(initial);
 	const plan = plans.find((p) => p.id === shown) ?? latestPlan(plans, thread);
+	const body = usePlanBody(plan?.id);
 	if (!plan) return <WorkerBody><p className="muted worker-message">{NO_PLAN_YET}</p></WorkerBody>;
-	return <WorkerBody><div className="worker-pad"><PlanDetail key={plan.id} {...detail} plan={plan} plans={plans} onOpen={setShown} inModal /></div></WorkerBody>;
+	return (
+		<WorkerBody foot={(plan.status === "draft" || plan.status === "cleared") && <PlanBar key={plan.id} {...bar} plan={plan} />}>
+			{!body && <p className="muted worker-message" aria-live="polite">Loading…</p>}
+			{body && !body.ok && <p className="error worker-message" role="alert">{body.error}</p>}
+			{body?.ok && <WorkerPlan key={plan.id} body={body} plan={plan} plans={plans} builds={bar.builds} ticks={buildOf(bar.builds, plan)?.ticks} onOpen={setShown} />}
+		</WorkerBody>
+	);
 }

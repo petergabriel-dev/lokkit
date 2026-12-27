@@ -11,7 +11,7 @@ import { ApproveBuild, buildOf, Changes } from "./PlansPane.tsx";
 import { revisionOf } from "./work.ts";
 
 // A plan's text never changes, so its Markdown is drawn once, not again for each streamed chat update.
-const PlanText = memo(AgentText);
+export const PlanText = memo(AgentText);
 
 export interface PlanCardProps extends Omit<ComponentProps<typeof ApproveBuild>, "children"> {
 	/** The project's Builds: the plan's own, or the one it would revise. */

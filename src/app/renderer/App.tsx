@@ -20,7 +20,7 @@ import { McpServersDialog } from "./McpServersDialog.tsx";
 import { SetupCommandDialog } from "./SetupCommandDialog.tsx";
 import { SnippetsDialog, type SnippetsApi } from "./SnippetsDialog.tsx";
 import { DefaultsDialog, type DefaultsValue } from "./DefaultsDialog.tsx";
-import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, planThreadName, threadLabel } from "./labels.ts";
+import { checkoutWait, CLI_LABELS, CLIS, conversationName, MODE_LIMITS, threadLabel } from "./labels.ts";
 import { focusThreads, ThreadList } from "./ThreadList.tsx";
 import { UsagePanel, UsageProvider, type Using } from "./UsagePanel.tsx";
 import {
@@ -1542,7 +1542,7 @@ export function App() {
 			const refused = resuming[thread]?.error ?? (running ? undefined : session?.error);
 			const plan = latestPlan(state.plans, thread);
 			const panel = tab === "plan" ? (
-				<PlannerPlan key={worker.plan ?? thread} initial={worker.plan} plans={state.plans} thread={thread} builds={state.builds} threadName={(id) => planThreadName(state.threads.find((t) => t.id === id))}
+				<PlannerPlan key={worker.plan ?? thread} initial={worker.plan} plans={state.plans} thread={thread} builds={state.builds}
 					onClear={async (id) => {
 						const result = await window.lokkit.clearPlan(id);
 						return result.ok ? undefined : result.error;
@@ -1585,7 +1585,7 @@ export function App() {
 		const r = reviews[build.id];
 		const busy = workerBusy[build.id];
 		const panel = tab === "tasks" ? (
-			<BuildTasksTab build={build} planId={build.plan} busy={busy === "approve" || busy === "dismiss" ? busy : undefined}
+			<BuildTasksTab build={build} planId={build.plan} plans={state.plans} builds={state.builds} working={session?.status === "working"} busy={busy === "approve" || busy === "dismiss" ? busy : undefined}
 				onApproveRevision={(_id, planId) => void working(build.id, "approve", () => approveRevision(build, planId))}
 				onDismiss={() => void working(build.id, "dismiss", () => dismissPlanChange(build))} />
 		) : tab === "review" ? (

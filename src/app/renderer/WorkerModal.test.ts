@@ -66,9 +66,11 @@ test("M10b T9: one native modal: showModal, focus to the selected tab, back to t
 	assert.ok(source.includes(`tabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();`));
 	assert.ok(source.includes("(opener.current as HTMLElement | null)?.focus?.();"));
 	assert.equal((source.match(/<dialog/g) ?? []).length, 1, "one dialog");
-	// Only reads: the plans a tab shows. Every action is a callback the window confirms in main.
-	assert.deepEqual([...new Set(source.match(/window\.lokkit\.\w+/g))], ["window.lokkit.getPlan"]);
-	assert.doesNotMatch(source, /mergeBuild|discardBuild|approveBuild|dangerouslySetInnerHTML|style=/);
+	// Only reads: the plans a tab shows and their changes (WorkerPlan). Every action is a callback the window confirms in main.
+	assert.deepEqual([...new Set(source.match(/window\.lokkit\.\w+/g))], []);
+	const plan = read("./WorkerPlan.tsx").replace(/^\s*\/\/.*$/gm, "");
+	assert.deepEqual([...new Set(plan.match(/window\.lokkit\.\w+/g))].sort(), ["window.lokkit.diffPlan", "window.lokkit.getPlan"]);
+	for (const file of [source, plan]) assert.doesNotMatch(file, /mergeBuild|discardBuild|approveBuild|dangerouslySetInnerHTML|style=/);
 	const dialog = rule(".dialog.worker-modal");
 	// Worker window: inset --space-6, at most --size-modal wide and --size-modal-height high, centred, the same on every tab.
 	assert.match(dialog, /inset: 0;/);
@@ -103,11 +105,14 @@ test("M10b T9: a planner's tabs: its saved log read-only with no composer; its l
 	const plans = [plan("p-old", "2026-12-18T00:00:00.000Z"), plan("p-new", "2026-12-19T00:00:00.000Z", { buildRequest: { cli: "codex" as const, at: "t" } }), plan("p-other", "2026-12-20T00:00:00.000Z", { thread: "t2" })];
 	assert.equal(modal.latestPlan(plans, "t1")?.id, "p-new");
 	assert.equal(modal.latestPlan(plans, undefined), undefined);
-	const detail = { builds: [], threadName: () => "Planner", onClear: async () => undefined, onRestore: async () => undefined, onApprove: noop, connected: ["codex"] as const };
+	const detail = { builds: [], onClear: async () => undefined, onRestore: async () => undefined, onApprove: noop, connected: ["codex"] as const };
 	const tab = render(modal.PlannerPlan, { ...detail, plans, thread: "t1" });
-	assert.match(tab, /<h2 class="plan-title">Plan p-new<\/h2>/);
-	assert.doesNotMatch(tab, /← Plans/);
+	// The text loads with getPlan (an effect); the bar is there at once, in the foot.
+	assert.match(tab, /<div class="worker-scroll"><p class="muted worker-message" aria-live="polite">Loading…<\/p><\/div><div class="worker-foot">/);
+	assert.doesNotMatch(tab, /← Plans|plan-title/);
 	assert.ok(buttons(tab).includes("Approve Build") && buttons(tab).includes("Clear draft"), buttons(tab).join());
+	// A plan being built has no bar.
+	assert.doesNotMatch(render(modal.PlannerPlan, { ...detail, plans: [plan("p-on", "2026-12-19T00:00:00.000Z", { status: "active" })], thread: "t1" }), /worker-foot/);
 	assert.match(render(modal.PlannerPlan, { ...detail, plans, thread: "none" }), /No plan yet\. The planner saves one when it&#x27;s ready\./);
 	// Notes: its own, one list, newest first, each text over "<Type> · <when>".
 	const today = new Date().toISOString();
@@ -129,7 +134,8 @@ test("M10b T9: a planner's tabs: its saved log read-only with no composer; its l
 
 // ── M10b T10: a Build's tabs and header actions ──
 
-const ok = (tasks: { id: string; title: string }[]) => ({ ok: true as const, plan: {} as never, text: "", tasks: tasks.map((t) => ({ ...t, metadata: {} as never })), warnings: [] });
+const record = { id: "p1", thread: "t1", title: "Plan", status: "active" as const, sha256: "a".repeat(64), bytes: 1, taskCount: 3, createdAt: "2026-12-19T00:00:00.000Z" };
+const ok = (tasks: { id: string; title: string }[], text = "") => ({ ok: true as const, plan: record, text, tasks: tasks.map((t) => ({ ...t, metadata: {} })), warnings: [] as string[] });
 const build = (extra: object = {}) => ({ id: "b1", status: "active" as const, live: true, ticks: [{ task: "t1", commit: "abcdef1234" }], ...extra });
 
 test("worker window: \"…\" lists only the actions that apply: Pause Build and Discard Build… while running, Discard Build… while paused, none once merged or discarded; busy reads busy and turns the others off", () => {
@@ -183,25 +189,61 @@ test("worker window: WorkerBody is a scrolling area and a bar with no height cap
 	assert.doesNotMatch(rule(".worker-foot"), /height|overflow/);
 });
 
-test("M10b T10: Plan & tasks: each task with ✓ and its commit when done; a waiting revision shows the reason, Kept, Added and Removed, Approve revision… and Dismiss", () => {
-	const plan = ok([{ id: "t1", title: "Add <cap>" }, { id: "t2", title: "Wire it" }, { id: "t3", title: "Drop it" }]);
-	const plain = render(modal.BuildTasks, { build: build(), plan, onApproveRevision: noop, onDismiss: noop });
-	assert.match(plain, /<h3>Tasks \(3\)<\/h3><ol class="plan-tasks"><li data-done="true">Add &lt;cap&gt;<span class="plan-task-done"> <span aria-hidden="true">✓<\/span><span class="visually-hidden">done, commit<\/span> <code>abcdef1<\/code><\/span><\/li><li>Wire it<\/li>/);
-	assert.doesNotMatch(plain, /Plan change|<button/);
-	assert.match(render(modal.BuildTasks, { build: build(), plan: undefined, onApproveRevision: noop, onDismiss: noop }), /Loading…/);
-	const revision = ok([{ id: "t1", title: "Add <cap>" }, { id: "t2", title: "Wire it" }, { id: "t4", title: "Test it" }]);
+test("worker window: Plan & tasks is the plan's whole text beside one task list: a check when done, the spinner only while working, no commit ids; a plan change's reason, New and Removed, and Approve revision… and Dismiss in the bar", () => {
+	const plan = ok([{ id: "t1", title: "Add <cap>" }, { id: "t2", title: "Wire it" }, { id: "t3", title: "Drop it" }], "## Goal\nCap it.");
+	const props = { plans: [record], builds: [], onApproveRevision: noop, onDismiss: noop };
+	const plain = render(modal.BuildTasks, { ...props, build: build(), plan });
+	assert.match(plain, /<section class="worker-doc" tabindex="0" aria-label="Plan">/);
+	assert.match(plain, /<section class="worker-tasks" tabindex="0" aria-label="Tasks"><h3 class="worker-tasks-head"><span>3 tasks<\/span><span>1 done<\/span><\/h3><ol class="worker-task-list">/);
+	assert.match(plain, /<li data-s="done"><span class="worker-task-mark">\[check\]<span class="visually-hidden">done<\/span><\/span><span class="worker-task-title">Add &lt;cap&gt;<\/span><\/li>/);
+	assert.match(plain, /<li data-s="todo"><span class="worker-task-mark">2<\/span><span class="worker-task-title">Wire it<\/span><\/li>/);
+	assert.doesNotMatch(plain, /abcdef1|<code>|loader-circle|worker-foot|<button/, "no commit ids, no spinner unless working, no bar without a plan change");
+	assert.match(plain, /<h2>Goal<\/h2>\n?<p>Cap it\.<\/p>/);
+	// While the session works, the first task without a tick turns.
+	const working = render(modal.BuildTasks, { ...props, build: build(), plan, working: true });
+	assert.match(working, /<li data-s="doing"><span class="worker-task-mark">\[loader-circle\]<span class="visually-hidden">being built<\/span><\/span><span class="worker-task-title">Wire it<\/span>/);
+	assert.equal(working.match(/data-s="doing"/g)?.length, 1);
+	assert.match(render(modal.BuildTasks, { ...props, build: build(), plan: undefined }), /Loading…/);
+	// A plan change: the reason above the text; with a revision, its text and list, "New" on an added task, removed ones last.
+	const revision = ok([{ id: "t1", title: "Add <cap>" }, { id: "t2", title: "Wire it" }, { id: "t4", title: "Test it" }], "## Goal\nCap it, tested.");
 	const change = build({ planChange: { reason: "The <API> moved.", at: "t", delivered: true, revision: "p-rev" } });
-	const html = render(modal.BuildTasks, { build: change as never, plan, revision, onApproveRevision: noop, onDismiss: noop });
-	assert.match(html, /<section class="worker-revision" aria-label="Plan change"><h3>Plan change<\/h3><p>The &lt;API&gt; moved\.<\/p>/);
-	assert.match(html, /<h3>Kept \(2\)<\/h3><ul class="plan-tasks"><li>Add &lt;cap&gt;<\/li><li>Wire it<\/li><\/ul>/);
-	assert.match(html, /<h3>Added \(1\)<\/h3><ul class="plan-tasks"><li>Test it<\/li><\/ul>/);
-	assert.match(html, /<h3>Removed \(1\)<\/h3><ul class="plan-tasks"><li>Drop it<\/li><\/ul>/);
+	const html = render(modal.BuildTasks, { ...props, build: change as never, plan, revision });
+	assert.match(html, /<div class="worker-change" role="alert"><p class="worker-change-title">The Build wants to change this plan<\/p><p>The &lt;API&gt; moved\.<\/p><\/div>/);
+	assert.match(html, /Cap it, tested\./);
+	assert.doesNotMatch(html, /Cap it\.<|Kept|Added/);
+	assert.match(html, /<span class="worker-task-title">Test it<\/span><span class="worker-task-new">New<\/span><\/li><\/ol>/);
+	assert.match(html, /<h3 class="worker-tasks-head worker-tasks-removed">Removed<\/h3><ul class="worker-task-list" aria-label="Removed"><li data-s="removed"><span class="worker-task-mark" aria-hidden="true">–<\/span><span class="worker-task-title">Drop it<\/span><\/li><\/ul>/);
 	assert.deepEqual(buttons(html), ["Approve revision…", "Dismiss"]);
-	// A plan change with no revision yet: Dismiss only; Approve revision… only while a revision waits.
-	assert.deepEqual(buttons(render(modal.BuildTasks, { build: build({ planChange: { reason: "r", at: "t", delivered: false } }) as never, plan, onApproveRevision: noop, onDismiss: noop })), ["Dismiss"]);
-	assert.match(render(modal.BuildTasks, { build: change as never, plan, revision, busy: "approve", onApproveRevision: noop, onDismiss: noop }), /aria-busy="true">Approving…/);
+	assert.match(html, /<div class="worker-foot">/);
+	// No revised plan yet: the current plan, and Dismiss only.
+	const pending = render(modal.BuildTasks, { ...props, build: build({ planChange: { reason: "r", at: "t", delivered: false } }) as never, plan });
+	assert.deepEqual(buttons(pending), ["Dismiss"]);
+	assert.match(pending, /Cap it\./);
+	assert.match(render(modal.BuildTasks, { ...props, build: change as never, plan, revision, busy: "approve" }), /aria-busy="true">Approving…/);
 	// A merged Build's plan change is history: nothing to approve.
-	assert.deepEqual(buttons(render(modal.BuildTasks, { build: { ...change, status: "merged" } as never, plan, revision, onApproveRevision: noop, onDismiss: noop })), []);
+	assert.deepEqual(buttons(render(modal.BuildTasks, { ...props, build: { ...change, status: "merged" } as never, plan, revision })), []);
+});
+
+test("worker window: the Plan pane shows the saved text whole, Section 4 with its Given, When and Then included, and the plan's HTML stays text", async () => {
+	const { WorkerPlan } = await import("./WorkerPlan.tsx");
+	const text = [
+		"# Cap", "", "## 1. Goal", "", "Cap <script>alert(1)</script> it. <b>bold</b>", "",
+		"## Section 4 — Tasks", "", "- [ ] Add the cap", "  - **Given** a request **When** it runs **Then** it stops at 3", "",
+		...Array.from({ length: 200 }, (_, i) => `Line ${i + 1} of a long plan.`),
+	].join("\n");
+	const body = ok([{ id: "t1", title: "Add the cap" }], text);
+	const html = render(WorkerPlan, { body, plan: record, plans: [record], builds: [] });
+	assert.match(html, /Section 4 — Tasks/);
+	assert.match(html, /<strong>Given<\/strong> a request <strong>When<\/strong> it runs <strong>Then<\/strong> it stops at 3/);
+	assert.match(html, /Line 200 of a long plan\./, "never cut");
+	assert.doesNotMatch(html, /<details|<script|<b>/, "never folded; raw HTML stays text");
+	assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+	assert.doesNotMatch(html, /done<\/span><\/h3>/, "a planner's plan with no Build has no done count");
+	// Each pane scrolls by itself; the side is 272 px in a content box of 900 px or less, else 340.
+	assert.match(rule(".worker-split-plan"), /grid-template-columns: minmax\(0, 1fr\) var\(--size-plan-side-narrow\);/);
+	assert.match(read("./app.css"), /@container worker \(width > 900px\) \{\s*\.worker-split-plan \{\s*grid-template-columns: minmax\(0, 1fr\) var\(--size-plan-side\);/);
+	assert.match(rule(".worker-doc,\n.worker-tasks"), /overflow-y: auto;/);
+	assert.match(rule(".worker-doc-in"), /max-width: var\(--size-reading\);[\s\S]*margin-inline: auto;/);
 });
 
 test("M10b T10: Review in the modal: a section with the intro line, Merge only when the review allows it, no Back to conversation; merged and discarded read-only", async () => {
