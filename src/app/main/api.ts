@@ -171,7 +171,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// The cap (M6): counted here, so the window never counts on its own. Builds.start checks it again.
 			const cap = buildCap(state.builds);
 			const offers = offerViews(state);
-			const orders = ready.orders.views(state);
+			const orders = ready.orders.views(project, state);
 			return {
 				checkout: ready.sessions.checkout(project), threads, plans, notes, builds, ...(Object.keys(models).length ? { models } : {}), ...(setupCommand !== undefined ? { setupCommand } : {}), ...(defaults !== undefined ? { defaults } : {}), ...(docsMissing ? { docsMissing } : {}),
 				...(cap ? { buildCap: cap } : {}), ...(offers.length ? { offers } : {}), ...(orders.length ? { orders } : {}),
@@ -246,14 +246,19 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				events: {
 					checkout: pushState,
 					released: (project, id) => void offers?.released(project, id),
-					// D7: a conversation's turn ended; an order it took then and never acted on stops.
+					// D7: a conversation's turn ended; an order it took or was woken for and never acted on stops. Then
+					// Lokkit looks for what's due (a planner's turn ending makes its plan ready; a resume wakes once).
 					idle: (_owner, project, id, mode) => orders?.idle(project, id, mode),
 					event: (owner, id, event) => {
 						// ADR-0041: get_work lists the orders that ended since the user's last message.
 						if (event.type === "user") orders?.messaged(id);
 						peer.emit("session:event", { owner, id, event });
 					},
-					exit: (owner, id, exitCode) => peer.emit("session:exit", { owner, id, exitCode }),
+					exit: (owner, id, exitCode) => {
+						// ADR-0041: its wakes are forgotten, and a due order whose conversation closed now waits for the user.
+						orders?.exited(id);
+						peer.emit("session:exit", { owner, id, exitCode });
+					},
 					thread: (_owner, project, thread) => {
 						try {
 							store.upsertThread(project, thread);

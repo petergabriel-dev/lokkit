@@ -13,6 +13,7 @@ test("each kind's text: the folder name, the plan title in quotes, and Lokkit's 
 		// ADR-0041: never the order's reason.
 		orderMerged: "app: “Add the cap” was merged on your order",
 		orderStopped: "app: “Add the cap” order stopped",
+		orderWaits: "app: “Add the cap” is waiting for you to open its conversation",
 	};
 	for (const [kind, text] of Object.entries(words)) assert.equal(notificationBody("app", "Add the cap", kind as NotifyKind), text);
 });

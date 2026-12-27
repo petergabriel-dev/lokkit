@@ -49,7 +49,7 @@ async function fixture(t: TestContext) {
 	const saved = store.savePlan(project, A, plan()).plan;
 	// ADR-0041: Lokkit's notices and the agent's note, as Sessions posts them in the conversation.
 	const notices: { id: string; text: string; agent?: true }[] = [];
-	const orders = new Orders({ store, sessions: { orderMessage: () => "not here", markOrder: () => {}, live: () => false, postNotice: (id, text) => void notices.push({ id, text }) } });
+	const orders = new Orders({ store, sessions: { orderMessage: () => "not here", markOrder: () => {}, live: () => false, postNotice: (id, text) => void notices.push({ id, text }), liveSessions: () => [], orderWake: () => false } });
 
 	// Every call that matters, in order.
 	const log: string[] = [];

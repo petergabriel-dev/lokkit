@@ -6,9 +6,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { AHEAD, AMBIGUOUS, CANCELED_NOTICE, mergedNotice, NOT_OWN, Orders, startedNotice, stoppedNotice, takenNotice, UNDECIDED } from "./orders.ts";
+import { AMBIGUOUS, CANCELED_NOTICE, mergedNotice, NOT_OWN, Orders, startedNotice, stoppedNotice, takenNotice, UNDECIDED } from "./orders.ts";
 import type { OrderMessage } from "./sessions.ts";
-import { projectKey, Store, type ThreadRecord } from "./store.ts";
+import { ORDER_BUILD_NOTICE, ORDER_BUILD_READY, ORDER_PLAN_NOTICE, ORDER_PLAN_READY } from "./policy.ts";
+import { projectKey, Store, type PlanRecord, type ThreadRecord } from "./store.ts";
 
 const H = "33333333-3333-4333-8333-333333333333";
 const G = "55555555-5555-4555-8555-555555555555";
@@ -37,6 +38,9 @@ function fixture(t: TestContext) {
 	const marked: string[] = [];
 	const notices: { id: string; text: string }[] = [];
 	const live = new Set<string>();
+	// A live session's status (idle unless set), and the wakes Lokkit sent: only to a live, idle conversation.
+	const status = new Map<string, string>();
+	const wakes: { id: string; message: string; notice: string }[] = [];
 	const say = (id: string, message: Partial<OrderMessage> | string = {}) =>
 		messages.set(id, typeof message === "string" ? message : { owner: 1, project, userTurns: 1, named: [], text: "build it", said: "build it", ...message });
 	const sessions = {
@@ -47,8 +51,23 @@ function fixture(t: TestContext) {
 		},
 		live: (id: string) => live.has(id),
 		postNotice: (id: string, text: string) => void notices.push({ id, text }),
+		liveSessions: () => [...live].map((thread) => ({ thread, status: status.get(thread) ?? "idle" })),
+		orderWake: (id: string, message: string, notice: string) => {
+			if (!live.has(id) || (status.get(id) ?? "idle") !== "idle") return false;
+			wakes.push({ id, message, notice });
+			status.set(id, "working");
+			return true;
+		},
 	};
-	orders = new Orders({ store, sessions, now: () => clock });
+	const notified: unknown[][] = [];
+	const make = () => new Orders({ store, sessions, now: () => clock, notify: (...args) => void notified.push(args) });
+	orders = make();
+	/** Lokkit restarts: a new Orders on the same store, with nothing in memory and no session live. */
+	const restart = () => {
+		live.clear();
+		status.clear();
+		return (orders = make());
+	};
 	const draft = (planner: string, title: string) => store.savePlan(project, planner, plan(title)).plan;
 	const path = join(base, "projects", projectKey(project), "state.json");
 	const read = () => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
@@ -59,7 +78,16 @@ function fixture(t: TestContext) {
 		assert.equal(read(), before, "a refusal writes nothing");
 	};
 	const open = () => (store.snapshot(project).orders ?? []).filter((o) => o.state === "open");
-	return { project, store, orders, say, marked, notices, live, draft, read, refused, open, later };
+	/** A Build of `plan`, with every task ticked (finished) or none. */
+	const build = (plan: PlanRecord, id: string, finished = true) => {
+		const made = store.createBuild(project, { id, plan: plan.id, cli: "claude", baseBranch: "main", baseSha: "a".repeat(40), worktree: `/w/${id}`, gitDir: `/g/${id}` }).build;
+		if (finished) finish(id);
+		return made;
+	};
+	const finish = (id: string) => {
+		for (const [i, task] of store.tracker(project, id).tasks.entries()) store.tick(project, id, task.id, String(i + 1).repeat(40));
+	};
+	return { project, store, orders, say, marked, notices, live, status, wakes, notified, draft, read, refused, open, later, restart, build, finish };
 }
 
 test("Orders T7: an immediate build order on the conversation's one draft is recorded, marks the message, and posts its notice", (t) => {
@@ -155,25 +183,38 @@ test("Orders T7: a running planner with no draft counts as a candidate", (t) => 
 	assert.ok(orders.take(H, { what: "build", plan: one.id }).ok);
 });
 
-test("Orders T7: every order given ahead is refused until Task 15, and a planner with nothing to build is refused", (t) => {
-	const { project, store, orders, say, live, draft, read, refused } = fixture(t);
+test("Orders T15: the ahead forms are taken: a running planner's plan to build (and merge), a saved draft to build and merge, an unfinished Build to merge; a planner with nothing to build is refused", (t) => {
+	const { project, store, orders, say, live, notices, draft, read, refused, open } = fixture(t);
 	const one = draft(P1, "Add search");
 	say(H, { named: [{ kind: "plan", id: one.id }] as OrderMessage["named"] });
-	const before = read();
-	refused(orders.take(H, { what: "build_and_merge", plan: one.id }), AHEAD, before);
+	const both = orders.take(H, { what: "build_and_merge", plan: one.id });
+	assert.ok(both.ok);
+	assert.deepEqual([both.order.build, both.order.merge, both.order.plan, both.order.head], [true, true, one.id, undefined]);
+	assert.equal(both.text, `Lokkit recorded the order to build “Add search” and merge it when it's done. Call approve_build with plan ${one.id}.`);
+	assert.equal(notices.at(-1)!.text, "Order: build “Add search” and merge it when it's done. From your message: “build it”");
 	say(H, { named: [{ kind: "thread", id: P2 }] as OrderMessage["named"] });
+	const before = read();
 	refused(orders.take(H, { what: "build", planner: P2 }), "That planner isn't running and has no saved plan, so there's nothing to build.", before);
 	live.add(P2);
-	refused(orders.take(H, { what: "build", planner: P2 }), AHEAD, before);
-	refused(orders.take(H, { what: "build_and_merge", planner: P2 }), AHEAD, before);
 	refused(orders.take(H, { what: "merge", planner: P2 }), "A planner has no Build to merge. Name the plan of the Build.", before);
-	live.delete(P2);
-	// A running Build: merging it when it's done is an order given ahead.
+	const ahead = orders.take(H, { what: "build_and_merge", planner: P2 });
+	assert.ok(ahead.ok);
+	assert.deepEqual([ahead.order.planner, ahead.order.plan, ahead.order.build, ahead.order.merge], [P2, undefined, true, true]);
+	assert.equal(ahead.text, "Lokkit recorded the order to build the plan when it's saved, then merge it when it's done. Tell the user what you'll do and when: Lokkit messages you when it's time.");
+	assert.equal(notices.at(-1)!.text, "Order: build this plan when it's saved, then merge it. From your message: “build it”");
+	// A running Build: merging it when it's done holds no head.
 	store.createBuild(project, { id: "b-000000000001", plan: one.id, cli: "claude", baseBranch: "main", baseSha: "a".repeat(40), worktree: "/w/b-000000000001", gitDir: "/g/b-000000000001" });
+	say(H, { said: "merge it when it's done" });
+	const merge = orders.take(H, { what: "merge", plan: one.id });
+	assert.ok(merge.ok);
+	assert.deepEqual([merge.order.buildId, merge.order.head], ["b-000000000001", undefined]);
+	assert.equal(merge.text, "Lokkit recorded the order to merge “Add search” when it's done. Tell the user what you'll do and when: Lokkit messages you when it's time.");
+	assert.equal(notices.at(-1)!.text, "Order: merge “Add search” when it's done. From your message: “merge it when it's done”");
+	// build_and_merge only before a Build: the plan isn't a draft any more.
 	say(H);
 	const running = read();
-	refused(orders.take(H, { what: "merge", plan: one.id }), AHEAD, running);
-	refused(orders.take(H, { what: "build", plan: one.id }), "“Add search” isn't a saved draft, so there's nothing to build.", running);
+	refused(orders.take(H, { what: "build_and_merge", plan: one.id }), "“Add search” isn't a saved draft, so there's nothing to build.", running);
+	assert.equal(open().length, 2, "the planner's order and the merge (which replaced the first)");
 });
 
 test("Orders T7: an immediate merge order on a finished Build keeps the commit it's at", (t) => {
@@ -326,7 +367,7 @@ test("Orders T11: views say checks while the conversation is on a merge, and not
 	const notified: unknown[] = [];
 	const orders = new Orders({
 		store, now: () => new Date("2026-12-10T12:00:00Z"), notify: (...args) => void notified.push(args),
-		sessions: { orderMessage: () => ({ owner: 1, project, userTurns: 1, named: [], text: "merge it", said: "merge it" }), markOrder: () => {}, live: () => false, postNotice: () => {} },
+		sessions: { orderMessage: () => ({ owner: 1, project, userTurns: 1, named: [], text: "merge it", said: "merge it" }), markOrder: () => {}, live: () => false, postNotice: () => {}, liveSessions: () => [], orderWake: () => false },
 	});
 	const one = draft(P1, "Add search");
 	const build = store.createBuild(project, { id: "b-000000000001", plan: one.id, cli: "claude", baseBranch: "main", baseSha: "a".repeat(40), worktree: "/w/b-000000000001", gitDir: "/g/b-000000000001" }).build;
@@ -335,9 +376,9 @@ test("Orders T11: views say checks while the conversation is on a merge, and not
 	say(H);
 	const taken = orders.take(H, { what: "merge", plan: one.id });
 	assert.ok(taken.ok);
-	const phase = () => orders.views(store.snapshot(project)).map((v) => v.phase);
+	const phase = () => orders.views(project, store.snapshot(project)).map((v) => v.phase);
 	assert.deepEqual(phase(), ["checks"], "in the turn that took it");
-	assert.deepEqual(orders.views(store.snapshot(project))[0], { id: taken.order.id, phase: "checks", build: false, merge: true, plan: one.id, buildId: build.id, conversation: "Ship search", conversationId: H, said: "merge it" });
+	assert.deepEqual(orders.views(project, store.snapshot(project))[0], { id: taken.order.id, phase: "checks", build: false, merge: true, plan: one.id, buildId: build.id, conversation: "Ship search", conversationId: H, said: "merge it" });
 	orders.fly(taken.order.id);
 	orders.acted(taken.order.id);
 	orders.idle(project, H, "home");
@@ -355,5 +396,222 @@ test("Orders T11: views say checks while the conversation is on a merge, and not
 	assert.ok(next.ok);
 	orders.stop(project, next.order.id, "The tests fail in a secret way");
 	assert.deepEqual(notified.at(-1), [project, "Fix login", "orderStopped"]);
-	assert.deepEqual(orders.views(store.snapshot(project)).map((v) => [v.phase, v.reason, v.built]), [["stopped", "The tests fail in a secret way", undefined]]);
+	assert.deepEqual(orders.views(project, store.snapshot(project)).map((v) => [v.phase, v.reason, v.built]), [["stopped", "The tests fail in a secret way", undefined]]);
+});
+
+// ── Orders T15: orders given ahead: what's due, the wake and the phases ──
+
+const PLAN_WAKE = { message: ORDER_PLAN_READY, notice: ORDER_PLAN_NOTICE };
+const BUILD_WAKE = { message: ORDER_BUILD_READY, notice: ORDER_BUILD_NOTICE };
+
+test("Orders T15: each due rule: a planner's draft once its turn ends, a named draft at once, a finished Build; nothing in flight, and a paused Build keeps its order", (t) => {
+	const f = fixture(t);
+	const { project, store, say, live, status, notified, draft, build, finish } = f;
+	const phases = () => f.orders.views(project, store.snapshot(project)).map((v) => v.phase);
+	// A running planner with no draft: open until it saves and its turn ends.
+	live.add(P2);
+	status.set(P2, "working");
+	say(H, { named: [{ kind: "thread", id: P2 }] as OrderMessage["named"] });
+	const ahead = f.orders.take(H, { what: "build", planner: P2 });
+	assert.ok(ahead.ok);
+	f.orders.idle(project, H, "home");
+	assert.deepEqual([phases(), f.open().length], [["open"], 1], "given ahead: its turn's end doesn't stop it");
+	const v1 = draft(P2, "Fix login");
+	assert.deepEqual(phases(), ["open"], "saved, but the planner's turn hasn't ended");
+	status.set(P2, "waiting");
+	f.orders.look(project);
+	assert.deepEqual(phases(), ["open"], "a question waits");
+	status.set(P2, "idle");
+	f.orders.look(project);
+	assert.deepEqual(phases(), ["waits"], "its turn ended, and the conversation isn't live (D10)");
+	assert.deepEqual(notified, [[project, "Fix login", "orderWaits"]]);
+	f.orders.look(project);
+	assert.equal(notified.length, 1, "said once while it waits");
+	live.delete(P2);
+	assert.deepEqual(phases(), ["waits"], "a planner that isn't live has ended its turn too");
+	// A named draft is due at once.
+	say(H, { named: [{ kind: "plan", id: v1.id }] as OrderMessage["named"] });
+	const named = f.orders.take(H, { what: "build_and_merge", plan: v1.id });
+	assert.ok(named.ok);
+	assert.deepEqual(phases(), ["stopped", "checks"], "it replaced the planner's order, and taken in this turn and due, the conversation is on it");
+	// A Build: due once it's finished.
+	const one = draft(P1, "Add search");
+	const running = build(one, "b-000000000001", false);
+	say(H, { named: [{ kind: "plan", id: one.id }] as OrderMessage["named"] });
+	const merge = f.orders.take(H, { what: "merge", plan: one.id });
+	assert.ok(merge.ok);
+	const mergePhase = () => f.orders.views(project, store.snapshot(project)).find((v) => v.id === merge.order.id)!.phase;
+	f.orders.idle(project, H, "home");
+	assert.equal(mergePhase(), "open", "a running Build: open");
+	// Paused (no session) and unfinished: the order stays open.
+	assert.equal(store.snapshot(project).orders!.find((o) => o.id === merge.order.id)!.state, "open");
+	finish(running.id);
+	assert.equal(mergePhase(), "waits", "finished: due");
+	assert.deepEqual(notified.at(-1), [project, "Add search", "orderWaits"]);
+	// Nothing in flight is due.
+	f.orders.fly(merge.order.id);
+	assert.equal(mergePhase(), "checks");
+	live.add(H);
+	f.orders.look(project);
+	assert.equal(f.wakes.filter((w) => w.message === ORDER_BUILD_READY).length, 0, "in flight: no wake");
+});
+
+test("Orders T15: one wake per plan id and per head; next while busy, then a wake at turn end; checks until that turn ends", (t) => {
+	const f = fixture(t);
+	const { project, store, say, live, status, wakes, draft, build } = f;
+	const phase = (id: string) => f.orders.views(project, store.snapshot(project)).find((v) => v.id === id)?.phase;
+	live.add(H);
+	live.add(P2);
+	status.set(H, "working");
+	status.set(P2, "working");
+	say(H, { named: [{ kind: "thread", id: P2 }] as OrderMessage["named"] });
+	const order = f.orders.take(H, { what: "build_and_merge", planner: P2 });
+	assert.ok(order.ok);
+	status.set(H, "idle");
+	f.orders.idle(project, H, "home");
+	assert.deepEqual(wakes, [], "nothing due yet");
+	draft(P2, "Fix login");
+	status.set(P2, "idle");
+	f.orders.idle(project, P2, "plan");
+	assert.deepEqual(wakes, [{ id: H, ...PLAN_WAKE }], "the planner's turn ended: woken");
+	assert.equal(phase(order.order.id), "checks", "woken, and that turn hasn't ended");
+	// The conversation takes it on (approve_build answered), so its turn's end doesn't stop it.
+	f.orders.acted(order.order.id);
+	status.set(H, "idle");
+	f.orders.idle(project, H, "home");
+	f.orders.idle(project, P2, "plan");
+	f.orders.look(project);
+	assert.equal(wakes.length, 1, "once per plan id");
+	// A new version of the plan is a new plan id: woken again.
+	draft(P2, "Fix login, again");
+	f.orders.idle(project, P2, "plan");
+	assert.deepEqual(wakes.at(-1), { id: H, ...PLAN_WAKE });
+	assert.equal(wakes.length, 2);
+	f.orders.acted(order.order.id);
+	status.set(H, "idle");
+	f.orders.idle(project, H, "home");
+	// The Build is made from it; finished while the conversation is busy: next, then a wake at its turn's end.
+	const v2 = store.snapshot(project).plans.findLast((p) => p.thread === P2)!;
+	status.set(H, "working");
+	build(v2, "b-000000000002");
+	assert.equal(phase(order.order.id), "next", "finished, and the conversation is busy (D11)");
+	assert.equal(wakes.length, 2);
+	status.set(H, "idle");
+	f.orders.idle(project, H, "home");
+	assert.deepEqual(wakes.at(-1), { id: H, ...BUILD_WAKE });
+	assert.equal(phase(order.order.id), "checks");
+	f.orders.acted(order.order.id);
+	status.set(H, "idle");
+	f.orders.idle(project, H, "home");
+	assert.equal(wakes.length, 3, "once per head");
+	// A later commit is a new head: woken again.
+	store.addFollowUp(project, "b-000000000002", "9".repeat(40));
+	assert.deepEqual([wakes.length, wakes.at(-1)], [4, { id: H, ...BUILD_WAKE }]);
+});
+
+test("Orders T15: waits turns into checks when the conversation is opened; a restart keeps the order, starts nothing, and wakes once on open", (t) => {
+	const f = fixture(t);
+	const { project, store, say, live, status, wakes, draft, build } = f;
+	const one = draft(P1, "Add search");
+	build(one, "b-000000000001", false);
+	say(H);
+	const order = f.orders.take(H, { what: "merge", plan: one.id });
+	assert.ok(order.ok);
+	const orders = f.restart();
+	f.finish("b-000000000001");
+	const phase = () => orders.views(project, store.snapshot(project)).find((v) => v.id === order.order.id)?.phase;
+	assert.equal(store.snapshot(project).orders!.find((o) => o.id === order.order.id)!.state, "open", "kept across the restart");
+	assert.deepEqual([phase(), wakes], ["waits", []], "nothing starts by itself (D6)");
+	// Open conversation resumes it: its agent is ready and idle (Sessions' idle on a resume).
+	live.add(H);
+	assert.equal(phase(), "next");
+	orders.idle(project, H, "home");
+	assert.deepEqual(wakes, [{ id: H, ...BUILD_WAKE }]);
+	assert.equal(phase(), "checks");
+	orders.acted(order.order.id);
+	status.set(H, "idle");
+	orders.idle(project, H, "home");
+	assert.equal(wakes.length, 1, "once");
+	// Closed and opened again: its wakes went with its session, so it's woken once more.
+	live.delete(H);
+	orders.exited(H);
+	assert.equal(phase(), "waits");
+	live.add(H);
+	status.set(H, "idle");
+	orders.idle(project, H, "home");
+	assert.equal(wakes.length, 2);
+});
+
+test("Orders T15: D7 stops a woken order whose turn ends undecided; an order in flight is never stopped", (t) => {
+	const f = fixture(t);
+	const { project, store, say, live, status, wakes, notices, draft, build } = f;
+	const one = draft(P1, "Add search");
+	build(one, "b-000000000001", false);
+	live.add(H);
+	status.set(H, "working");
+	say(H);
+	const order = f.orders.take(H, { what: "merge", plan: one.id });
+	assert.ok(order.ok);
+	status.set(H, "idle");
+	f.orders.idle(project, H, "home");
+	f.finish("b-000000000001");
+	assert.deepEqual(wakes, [{ id: H, ...BUILD_WAKE }]);
+	// In flight when the woken turn ends: left open.
+	f.orders.fly(order.order.id);
+	status.set(H, "idle");
+	f.orders.idle(project, H, "home");
+	assert.equal(f.open().length, 1, "in flight");
+	f.orders.landed(order.order.id);
+	// Woken again (a new head), and the turn ends without deciding: stopped.
+	store.addFollowUp(project, "b-000000000001", "9".repeat(40));
+	assert.equal(wakes.length, 2);
+	status.set(H, "idle");
+	f.orders.idle(project, H, "home");
+	assert.deepEqual(f.open(), []);
+	assert.equal(notices.at(-1)!.text, `Order stopped: ${UNDECIDED}. Nothing was merged.`);
+});
+
+test("Orders T15: README §3.4 through orders.ts: built (no merge) done; merged done; canceled; plan change, needs you, Request changes, Discard, a refusal, a cleared or replaced plan, stop_order and D7 stopped; paused stays open", (t) => {
+	const f = fixture(t);
+	const { project, store, say, draft, build } = f;
+	const state = (id: string) => store.snapshot(project).orders!.find((o) => o.id === id)!;
+	const take = (what: "build" | "merge" | "build_and_merge", plan: PlanRecord) => {
+		say(H, { named: [{ kind: "plan", id: plan.id }] as OrderMessage["named"] });
+		const answer = f.orders.take(H, { what, plan: plan.id });
+		assert.ok(answer.ok, JSON.stringify(answer));
+		f.orders.acted(answer.order.id);
+		return answer.order.id;
+	};
+	const rows: [string, () => string, string, string?][] = [];
+	let n = 0;
+	const fresh = (title: string) => draft(n++ % 2 ? P1 : P2, `${title} ${n}`);
+	const id = () => `b-${String(++n).padStart(12, "0")}`;
+	rows.push(["built, no merge ordered", () => { const p = fresh("a"); const o = take("build", p); build(p, id(), false); return o; }, "done"]);
+	rows.push(["merged by the user", () => { const p = fresh("b"); const b = build(p, id()); const o = take("merge", p); store.finishMerge(project, b.id, "f".repeat(40)); return o; }, "done"]);
+	rows.push(["canceled by the user", () => { const p = fresh("c"); const o = take("build", p); f.orders.cancel(project, o); return o; }, "canceled"]);
+	rows.push(["stop_order, the user took it back", () => { const p = fresh("c2"); const o = take("build", p); f.orders.end(project, H, { plan: p.id, why: "user", reason: "x" }); return o; }, "canceled"]);
+	rows.push(["a plan change", () => { const p = fresh("d"); const b = build(p, id(), false); const o = take("merge", p); store.setPlanChange(project, b.id, "Split it", "x"); return o; }, "stopped", "The Build proposes a plan change"]);
+	rows.push(["the Build needs the user", () => { const p = fresh("e"); const b = build(p, id(), false); const o = take("merge", p); store.setNeedsUser(project, b.id, "Which?"); return o; }, "stopped", "The Build needs you"]);
+	rows.push(["Request changes", () => { const p = fresh("f"); const b = build(p, id()); const o = take("merge", p); store.setPendingChange(project, b.id, "Rename it"); return o; }, "stopped", "You asked for changes"]);
+	rows.push(["Discard", () => { const p = fresh("g"); const b = build(p, id(), false); const o = take("merge", p); store.discardBuild(project, b.id); return o; }, "stopped", "You discarded the Build"]);
+	rows.push(["a refusal the user must settle", () => { const p = fresh("h"); const o = take("build", p); f.orders.stop(project, o, "Three Builds are already running"); return o; }, "stopped", "Three Builds are already running"]);
+	rows.push(["the plan is cleared", () => { const p = fresh("i"); const o = take("build", p); store.clearPlan(project, p.id, "user"); return o; }, "stopped", "The plan was cleared"]);
+	rows.push(["stop_order for a problem", () => { const p = fresh("j"); const o = take("build", p); f.orders.end(project, H, { plan: p.id, why: "problem", reason: "It isn't what the user asked for" }); return o; }, "stopped", "It isn't what the user asked for"]);
+	rows.push(["paused, unfinished", () => { const p = fresh("k"); build(p, id(), false); return take("merge", p); }, "open"]);
+	for (const [what, run, to, reason] of rows) {
+		const order = state(run());
+		assert.deepEqual([order.state, order.reason], [to, reason], what);
+	}
+	// The plan it names is replaced: a newer version from the same planner.
+	const old = draft(P1, "Replace me");
+	const replaced = take("build", old);
+	draft(P1, "Replaced");
+	assert.deepEqual([state(replaced).state, state(replaced).reason], ["stopped", "The plan was replaced"]);
+	// D7: taken in this turn, due, and never acted on.
+	const p = draft(P2, "Undecided");
+	say(H, { named: [{ kind: "plan", id: p.id }] as OrderMessage["named"] });
+	const undecided = f.orders.take(H, { what: "build", plan: p.id });
+	assert.ok(undecided.ok);
+	f.orders.idle(project, H, "home");
+	assert.deepEqual([state(undecided.order.id).state, state(undecided.order.id).reason], ["stopped", UNDECIDED]);
 });

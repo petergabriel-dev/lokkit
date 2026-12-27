@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import type { CommandSpec } from "./commands.ts";
-import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type ProjectStateView, type SessionInfo, type UsageInput, type UsageResult } from "./policy.ts";
+import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AgentInput, type ChatEvent, type Cli, type ProjectStateView, type SessionInfo, type UsageInput, type UsageResult } from "./policy.ts";
 import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { readCodexUsage } from "./codex.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
@@ -3253,4 +3253,25 @@ test("Orders T6: postNotice and postAgentNote are logged before they're shown, c
 	sessions.postAgentNote(id, "after close");
 	assert.equal(events.get(id)!.filter((e) => (e as { text?: string }).text === "after close").length, 0);
 	assert.ok(events.get(id)!.length >= count);
+});
+
+test("Orders T15: what orders.ts reads: liveSessions gives a planner's status (working, a question waiting, idle) and drops it once closed; the wake sends the fixed text", async (t) => {
+	const { sessions, last } = setup(t);
+	const plan = await sessions.resume(1, PROJECT, savedThread({ cli: "claude", mode: "plan", claudeSessionId: randomUUID() }), "plan it");
+	assert.ok(plan.ok);
+	const id = plan.session.id;
+	const status = () => sessions.liveSessions(PROJECT).find((s) => s.thread === id)?.status;
+	for (const now of ["working", "waiting", "idle"] as const) {
+		last(id).emit({ type: "status", status: now });
+		assert.equal(status(), now);
+	}
+	await sessions.close(1, id);
+	assert.equal(status(), undefined, "not live: its turn has ended");
+	const home = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(home.ok);
+	sessions.send(1, home.session.id, "build it when it's saved");
+	last(home.session.id).emit({ type: "status", status: "working" });
+	last(home.session.id).emit({ type: "status", status: "idle" });
+	assert.equal(sessions.orderWake(home.session.id, ORDER_PLAN_READY, ORDER_PLAN_NOTICE), true);
+	assert.equal(last(home.session.id).sent.at(-1), ORDER_PLAN_READY);
 });
