@@ -17,6 +17,7 @@ import {
 	positionAt, record, redo, replaceRange, sliceDraft, textDraft, triggerIn, undo, withoutSent, type Draft, type DraftPart, type Edit, type EditKind, type FieldUnit, type History,
 } from "./draft.ts";
 import { when } from "./labels.ts";
+import { ToolPreview } from "./Preview.tsx";
 import { snippetSource } from "./snippetForm.ts";
 import { endsStopped, waitingMessages } from "./chat.ts";
 import { Icon, IconButton, type IconName } from "./Icon.tsx";
@@ -362,31 +363,11 @@ function Row({ row, onAnswer, error, status, cards, offers, thumbs, plans, onSiz
 const MESSAGE_WAITS = "This message waits for your answer to the question above.";
 const MessageWaits = () => <p className="chat-muted chat-waits">{MESSAGE_WAITS}</p>;
 
-/** A tool's icon, by the tool's own name; one Lokkit has none for is a wrench beside its name (D9). */
-export function toolIcon(name: string): IconName {
-	switch (name) {
-		case "Read": return "file";
-		case "Edit": case "Write": case "NotebookEdit": return "pencil";
-		case "Bash": case "Shell": return "square-terminal";
-		default: return "wrench";
-	}
-}
+export { toolIcon } from "./Preview.tsx";
 
+/** A tool call as a preview row (Chat.md, "Chat previews"). */
 function ToolRow({ row }: { row: Extract<ChatRow, { kind: "tool" }> }) {
-	const [open, setOpen] = useState(false);
-	const output = [row.diff, row.detail].filter(Boolean).join("\n\n");
-	const icon = toolIcon(row.name);
-	return (
-		<div className="chat-tool">
-			<button type="button" className={`chat-tool-line chat-tool-${row.state}`} aria-expanded={open} onClick={() => setOpen(!open)}>
-				<Icon name={icon} size="line" />
-				<span className={icon === "wrench" ? "chat-tool-name" : "visually-hidden"}>{row.name}</span>
-				<span className="chat-tool-summary">{row.summary}</span>
-				{row.state === "ok" ? <><Icon name="check" size="line" /><span className="visually-hidden">ok</span></> : <span className="chat-tool-state">{row.state}</span>}
-			</button>
-			{open && <pre className="chat-code">{output || "No output."}</pre>}
-		</div>
-	);
+	return <div className="chat-tool"><ToolPreview row={row} /></div>;
 }
 
 /**

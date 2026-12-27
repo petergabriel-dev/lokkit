@@ -3199,6 +3199,256 @@ body {
 	padding-block: var(--space-1);
 }
 
+/* --- Chat previews (2026-12-27; Chat.md, "Chat previews"): a command, edit, read or code block as one closed row
+   that opens in place. As wide as the message column, nothing scrolls sideways: long lines wrap with a hanging indent. */
+
+.chat-tool + .chat-tool {
+	margin-top: var(--space-1);
+}
+
+.preview {
+	min-width: 0;
+	font: var(--type-code-line);
+	color: var(--ink-muted);
+	background: var(--code-ground);
+	border-radius: var(--radius-md);
+}
+
+/* The line opens the row; Copy sits beside it, never inside it. */
+.preview-head {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-1);
+	padding: var(--space-half);
+	border-radius: inherit;
+}
+
+/* D7: open, the top line stays in reach while a long row scrolls past. Opaque, so no text shows through it. */
+.preview[data-open="true"] > .preview-head {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	background: linear-gradient(var(--glass-fill), var(--glass-fill)), var(--ambient-base);
+	border-bottom: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+.preview-line {
+	flex: 1;
+	min-width: 0;
+	min-height: var(--size-button);
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding: 0 var(--space-2);
+	font: inherit;
+	color: inherit;
+	text-align: left;
+	background: none;
+	border: 0;
+	border-radius: var(--radius-sm);
+	cursor: pointer;
+}
+
+.preview-line:hover,
+.preview-line:active {
+	color: var(--ink);
+	background: var(--glass-fill);
+}
+
+.preview-line:focus-visible,
+.preview-more:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+}
+
+.preview-name {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 600;
+}
+
+.preview-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--ink);
+}
+
+.preview-meta {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.preview-plus {
+	color: var(--build);
+}
+
+.preview-minus,
+.preview-failed {
+	color: var(--danger);
+}
+
+.preview-chevron {
+	display: inline-flex;
+	transition: transform var(--duration-fade) var(--ease-out);
+}
+
+.preview[data-open="true"] > .preview-head .preview-chevron {
+	transform: rotate(180deg);
+}
+
+.button.preview-copied,
+.button.preview-copied:hover:not(:disabled) {
+	color: var(--build);
+}
+
+.preview-block + .preview-block {
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.preview-label {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-height: var(--size-button);
+	padding: var(--space-half) var(--space-half) 0 var(--space-3);
+}
+
+.preview-label > span {
+	min-width: 0;
+	margin-right: auto;
+	overflow-wrap: anywhere;
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.preview-body {
+	padding: var(--space-2) 0;
+}
+
+.preview-label + .preview-body {
+	padding-top: 0;
+}
+
+/* A line that doesn't fit goes on below, two characters in from its own indent (data-in; a tab counts 2). */
+.preview-l,
+.diff-l {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	padding: 0 var(--space-3);
+	color: var(--ink);
+}
+
+.preview-l > code,
+.diff-l > code {
+	min-height: 1lh;
+	font: inherit;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	tab-size: 2;
+	padding-left: calc((attr(data-in type(<number>), 0) + 2) * 1ch);
+	text-indent: calc((attr(data-in type(<number>), 0) + 2) * -1ch);
+}
+
+/* The diff: number 3ch, sign 1ch, then the code. Numbers and signs aren't selected, so a selection copies only code. */
+.diff-l {
+	grid-template-columns: 3ch 1ch minmax(0, 1fr);
+	column-gap: var(--space-2);
+}
+
+.diff-n {
+	color: var(--ink-muted);
+	text-align: right;
+	user-select: none;
+}
+
+.diff-s {
+	font-weight: 600;
+	user-select: none;
+}
+
+.diff-l[data-m="add"] {
+	background: var(--diff-add);
+}
+
+.diff-l[data-m="add"] .diff-s {
+	color: var(--build);
+}
+
+.diff-l[data-m="del"] {
+	background: var(--diff-del);
+}
+
+.diff-l[data-m="del"] .diff-s {
+	color: var(--danger);
+}
+
+.diff-l mark {
+	color: inherit;
+	border-radius: var(--radius-xs);
+}
+
+.diff-l[data-m="add"] mark {
+	background: var(--diff-add-mark);
+}
+
+.diff-l[data-m="del"] mark {
+	background: var(--diff-del-mark);
+}
+
+.diff-l[data-m="ctx"] > code {
+	color: var(--ink-muted);
+}
+
+.diff-l[data-m="gap"] {
+	padding-block: var(--space-1);
+}
+
+.diff-l[data-m="gap"] > code,
+.diff-l[data-m="note"] > code,
+.preview-note > code {
+	font: var(--type-note);
+	color: var(--ink-muted);
+}
+
+.preview-more {
+	width: 100%;
+	min-height: var(--size-button);
+	padding: 0 var(--space-3);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+	text-align: left;
+	background: none;
+	border: 0;
+	border-top: 1px solid var(--glass-stroke);
+	border-radius: 0 0 var(--radius-md) var(--radius-md);
+	cursor: pointer;
+}
+
+/* D5: the last lines are shown, so "Show all" sits in the Output heading. */
+.preview-more-top {
+	width: auto;
+	min-height: var(--size-control);
+	padding: 0 var(--space-2);
+	border-top: 0;
+	border-radius: var(--radius-sm);
+}
+
+.preview-more:hover,
+.preview-more:active {
+	color: var(--ink);
+	background: var(--glass-fill);
+}
+
 /* --- Chat: Composer (Worklog, M7) --- */
 
 /* M10d: a strong glass pane docked at the column's foot; the focus ring goes round it as a whole. */
@@ -4300,6 +4550,9 @@ body {
 	.usage-summary:active {
 		background: var(--surface-solid-raised);
 	}
+	.preview[data-open="true"] > .preview-head {
+		background: var(--surface-solid-raised);
+	}
 }
 
 /* Nothing moves. */
@@ -4310,6 +4563,7 @@ body {
 	.thread-close,
 	.usage-summary,
 	.chat-tool-line,
+	.preview-chevron,
 	.dialog[open],
 	.worker-tab,
 	.pane-fold > .icon,

@@ -1,9 +1,9 @@
 import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createElement } from "react";
 import { iconWords, render as draw } from "./render.ts";
-import type { ChatEvent } from "../main/policy.ts";
+import type { ChatEvent, ChatRow } from "../main/policy.ts";
 import type { SkillHit } from "../main/skills.ts";
 import type { GitView } from "./SessionPanel.tsx";
 import { textDraft } from "./draft.ts";
@@ -118,7 +118,7 @@ test("the Transcript's states: empty, starting, working, hidden rows, tool rows,
 	assert.match(html, /chat-mode-build/);
 	assert.match(html, /Earlier rows hidden/);
 	assert.match(html, /<div class="chat-row chat-user">\*\*not bold\*\* &lt;b&gt;x&lt;\/b&gt;\nline two<\/div>/);
-	assert.match(html, /<button type="button" class="chat-tool-line chat-tool-failed" aria-expanded="false">\[square-terminal\]<span class="visually-hidden">Bash<\/span><span class="chat-tool-summary">ls -la<\/span><span class="chat-tool-state">failed<\/span><\/button>/);
+	assert.match(html, /<button type="button" class="preview-line" aria-expanded="false">\[square-terminal\]<span class="visually-hidden">Bash<\/span><span class="preview-text">ls -la<\/span><span class="preview-meta"><span class="preview-failed">failed<\/span><span class="preview-chevron">\[chevron-down\]<\/span><\/span><\/button><button type="button" class="button button-quiet button-icon">\[copy\] Copy command<\/button>/);
 	assert.match(html, /<p class="chat-row chat-notice error" role="alert">It broke\.<\/p>/);
 	assert.match(html, /<p class="chat-row chat-notice chat-muted">Stopped\.<\/p>/);
 	assert.match(html, /working…<\/p><\/div>/, "working… is the last line");
@@ -151,11 +151,57 @@ test("the Composer's rules: blank and over 64 KiB can't be sent; starting, ended
 
 test("tool lines: an icon stands for a tool Lokkit knows, a wrench stands beside any other name; only ok becomes a check", () => {
 	assert.deepEqual(["Read", "Edit", "Write", "NotebookEdit", "Bash", "Shell", "WebFetch", "read", "constructor", ""].map(toolIcon), ["file", "pencil", "pencil", "pencil", "square-terminal", "square-terminal", "wrench", "wrench", "wrench", "wrench"]);
-	const line = (name: string, state: "ok" | "running" | "failed") => render(Transcript, { rows: [{ kind: "tool", id: "t", name, summary: "src/a.ts", state }], hidden: 0, mode: "home", status: "idle", onAnswer: noop } as never).match(/<button[^>]*class="chat-tool-line.*?<\/button>/)![0].replace(/^<button[^>]*>|<\/button>$/g, "");
-	assert.equal(line("Edit", "ok"), '[pencil]<span class="visually-hidden">Edit</span><span class="chat-tool-summary">src/a.ts</span>[check]<span class="visually-hidden">ok</span>');
-	assert.equal(line("Read", "running"), '[file]<span class="visually-hidden">Read</span><span class="chat-tool-summary">src/a.ts</span><span class="chat-tool-state">running</span>');
+	const line = (name: string, state: "ok" | "running" | "failed") => render(Transcript, { rows: [{ kind: "tool", id: "t", name, summary: "src/a.ts", state }], hidden: 0, mode: "home", status: "idle", onAnswer: noop } as never).match(/<button[^>]*class="preview-line.*?<\/button>/)![0].replace(/^<button[^>]*>|<\/button>$/g, "");
+	const chevron = '<span class="preview-chevron">[chevron-down]</span>';
+	assert.equal(line("Edit", "ok"), `[pencil]<span class="visually-hidden">Edit</span><span class="preview-text">src/a.ts</span><span class="preview-meta">[check]<span class="visually-hidden">ok</span>${chevron}</span>`);
+	assert.equal(line("Read", "running"), `[file]<span class="visually-hidden">Read</span><span class="preview-text">src/a.ts</span><span class="preview-meta"><span>running</span>${chevron}</span>`);
 	// A tool's name comes from the agent: plain text (invariant 10).
-	assert.equal(line('<img src=x onerror="boom()">', "failed"), '[wrench]<span class="chat-tool-name">&lt;img src=x onerror=&quot;boom()&quot;&gt;</span><span class="chat-tool-summary">src/a.ts</span><span class="chat-tool-state">failed</span>');
+	assert.equal(line('<img src=x onerror="boom()">', "failed"), `[wrench]<span class="preview-name">&lt;img src=x onerror=&quot;boom()&quot;&gt;</span><span class="preview-text">src/a.ts</span><span class="preview-meta"><span class="preview-failed">failed</span>${chevron}</span>`);
+});
+
+test("chat previews: every tool row starts closed, a failed one too, with Copy named per the Copy table, and none when cut (D1, D9, D12)", () => {
+	const rows: Extract<ChatRow, { kind: "tool" }>[] = [
+		{ kind: "tool", id: "c", name: "Bash", summary: "npm test", state: "failed", command: "cd x &&\nnpm test", detail: "boom" },
+		{ kind: "tool", id: "e", name: "Edit", summary: "src/a.ts", state: "ok", diff: "--- src/a.ts\n@@ -1,1 +1,1 @@\n-x\n+y" },
+		{ kind: "tool", id: "r", name: "Read", summary: "a.md", state: "ok", detail: "text" },
+		{ kind: "tool", id: "g", name: "Grep", summary: "x", state: "running", detail: "hits" },
+		{ kind: "tool", id: "k", name: "Shell", summary: "a", state: "ok", command: "a\n… truncated" },
+		{ kind: "tool", id: "s", name: "Bash", summary: `${"x".repeat(199)}…`, state: "ok" },
+	];
+	const html = render(Transcript, { rows, hidden: 0, mode: "home", status: "idle", onAnswer: noop });
+	assert.equal(html.match(/class="preview-line" aria-expanded="false"/g)?.length, 6, "all closed");
+	assert.doesNotMatch(html, /aria-expanded="true"|preview-block/, "a closed row draws no body");
+	assert.deepEqual([...html.matchAll(/\[(?:copy|check)\] (Copy [a-z ]+)</g)].map((m) => m[1]), ["Copy command", "Copy new code", "Copy text", "Copy output"], "none for a cut command or a saved row cut to its summary");
+	assert.match(html, /<span class="preview-plus">\+1<\/span><span class="preview-minus">−1<\/span>/);
+	assert.equal(html.match(/role="status"/g)?.length, rows.length + 2, "one status region per row");
+});
+
+test("chat previews: invariant 10: HTML in a command, a path, a diff and output stays text; lines carry data-in and nothing sets style", async () => {
+	const { Block } = await import("./Preview.tsx");
+	const { DiffView } = await import("./DiffView.tsx");
+	const { readDiff } = await import("./previewText.ts");
+	const bad = '<img src=x onerror="alert(1)"><script>alert(2)</script>';
+	const html = [
+		render(Block, { label: "Command", lines: [bad, "\t\tindented"] }),
+		render(Block, { label: "Output", lines: [bad], copy: { name: "Copy output", text: bad } }),
+		render(DiffView, { lines: readDiff(`--- ${bad}\n@@ -1,1 +1,1 @@\n-  ${bad}\n+  ${bad}!`).files[0]!.lines }),
+		render(Transcript, { rows: [{ kind: "tool", id: "t", name: "Read", summary: bad, state: "ok", detail: bad }], hidden: 0, mode: "home", status: "idle", onAnswer: noop }),
+	].join("\n");
+	assert.doesNotMatch(html, /<(img|script)\b/i);
+	assert.doesNotMatch(html, /\s(src|onerror)="/);
+	assert.doesNotMatch(html, /style=/, "no style attribute: the indent comes from data-in");
+	assert.match(html, /<code data-in="4">\t\tindented<\/code>/);
+	assert.match(html, /<div class="diff-l" data-m="del"><span class="diff-n">1<\/span><span class="diff-s">−<\/span><code data-in="2">/);
+	assert.match(html, /<mark>!<\/mark>|<mark>/, "changed words are marked as elements around text");
+});
+
+test("chat previews: copying goes only through copyText's execCommand, never navigator.clipboard", () => {
+	const files = (dir: string): string[] => readdirSync(new URL(dir, import.meta.url), { withFileTypes: true })
+		.flatMap((e) => e.isDirectory() ? files(`${dir}${e.name}/`) : /\.tsx?$/.test(e.name) && !e.name.endsWith(".test.ts") ? [`${dir}${e.name}`] : []);
+	const sources = files("../").map((f) => readFileSync(new URL(f, import.meta.url), "utf8"));
+	assert.equal(sources.join("\n").split('execCommand("copy")').length - 1, 1);
+	assert.ok(sources.every((s) => !s.includes("navigator.clipboard")));
+	assert.ok(readFileSync(new URL("./Preview.tsx", import.meta.url), "utf8").includes('document.execCommand("copy")'));
 });
 
 test("the Composer's states render: default, working with Stop, closed, ended and error", () => {

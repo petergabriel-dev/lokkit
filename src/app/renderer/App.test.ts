@@ -228,7 +228,9 @@ test("invariant 10, M7 task 17: hostile agent text stays text in every chat comp
 	assert.doesNotMatch(html, /\s(href|src|onerror)="/, "no link, image or handler attribute");
 	assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/, "the markup shows as text");
 	// The tool's output only renders once expanded; it is a pre's text child, never markup.
-	assert.ok(read("./Chat.tsx").includes('{open && <pre className="chat-code">{output || "No output."}</pre>}'));
+	const preview = read("./Preview.tsx");
+	assert.ok(preview.includes("{open && data.blocks.map((block, i) => <Block key={i} {...block} />)}"));
+	assert.ok(preview.includes('<div key={i} className="preview-l"><code data-in={indentOf(line)}>{line}</code></div>'));
 });
 
 test("M8b T6: SessionPicker shows the saved model and effort, its loading, empty and disabled states, and a Build's choice as text", async () => {

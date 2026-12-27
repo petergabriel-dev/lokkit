@@ -192,7 +192,7 @@ export function previewOf(row: Extract<ChatRow, { kind: "tool" }>, icon: IconNam
 	const output = (label?: string, copies = true): PreviewBlock =>
 		detail === ""
 			? { ...(label ? { label } : {}), lines: [row.state === "running" ? "No output yet." : "No output."] }
-			: { ...(label ? { label } : {}), lines: linesOf(detail), ...(label && copies ? { copy: { name: "Copy output", text: detail } } : {}), ...(failed ? { tail: true } : {}) };
+			: { ...(label ? { label } : {}), lines: linesOf(detail), ...(label && copies ? { copy: { name: "Copy output", text: detail } } : {}), ...(failed && label ? { tail: true } : {}) };
 	const base = { kind, line: row.summary, state: row.state } as const;
 	if (kind === "command") {
 		// D12: Lokkit cut the command, or a saved row has only its cut summary: half a command must never be pasted.
