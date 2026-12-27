@@ -3375,3 +3375,22 @@ The eight earlier fixes were seen in the app before this branch. On it, their te
 | TB12 | Open a project with File → Open Recent, with ⌘O and with the strip's +. | Open Recent opens it in a tab. ⌘O and + reach the "Open a project" tab; ⌘O opens the folder picker there. | Not run. |
 | TB13 | With Usage open, hide the window for a few minutes, then show it. | Usage reads again when the window is shown. | Not run. |
 | TB14 | Right-click a tab and choose Close Other Tabs. | Every other tab closes as by Close Tab, with no note, and keeps its agents. | Not run. |
+
+## 35. Chat previews: closed rows, wrapping, line-numbered diffs and one-click Copy
+
+- **Purpose:** check on a Mac, with the real app and agents, what the Build of plan `p-8585ba6d6720` could only check in tests and on the fixture page (`?app&previews`): the drivers' `command`, `diff` and session-relative paths, and Copy in the packaged app (plan risk R1).
+- **When:** before that Build merges. **Not run yet.**
+- **Written:** 2026-12-27.
+- **Rules:** §14's.
+- **Data:** never your own data folder: a fixture repository, and Lokkit started from Terminal.app with its own `--user-data-dir` ([dev-workflow](../engineering/dev-workflow.md)). CP1–CP7 are handoff §8's (`docs/design/reference/chat-previews/README.md`).
+- **Where:** run each check with Claude Code and with Codex, each in a conversation, a Build and a saved conversation (reopened after a restart), and record a result for each.
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| CP1 | Ask for an edit of an existing file, a new file, and an edit of two files. With Codex, also ask it to delete a file. | Line numbers match the file. Paths are relative to the session's folder. Codex's new and deleted files show as all added or all removed lines, with no stray signs. | Not run. |
+| CP2 | Ask for a command with several lines. Open it, copy it, and paste it into a text editor. | The paste is the whole command, with no shell wrapper (Codex), character for character. | Not run. |
+| CP3 | Ask for a long script in a reply. Open it while the reply is still being written. | It stays open. | Not run. |
+| CP4 | Open a row at the end of the chat while the agent works. Then scroll to the end. | The view stays where it is; at the end, it follows again. | Not run. |
+| CP5 | Run something that fails with long output, and open it. | The error is in view: the last 14 lines are shown. | Not run. |
+| CP6 | At 900 × 600, in light and dark, and with Reduce transparency, open rows of each kind. | Nothing scrolls sideways, and no text shows through the top line. | Not run. |
+| CP7 | With the keyboard and VoiceOver: open, close, Copy, "Show all". | Each works from the keyboard. "Copied" is spoken once. | Not run. |

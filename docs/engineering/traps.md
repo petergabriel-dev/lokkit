@@ -1118,3 +1118,39 @@
 - **What goes wrong:** removing a view from the window, or destroying the window, kept its page alive, with its scripts and IPC.
 - **What to do:** after `removeChildView`, call `webContents.close()` yourself (`closeView` and `closeOverlay` in `src/app/main/main.ts`). A test pins the pair.
 - **Source:** `docs/design/reference/project-tabs/README.md`, section 4; `src/app/main/policy.test.ts`.
+
+### Codex's add and delete diffs are plain content
+
+- **What goes wrong:** a Codex file change of kind `add` (and, by analogy, `delete`) sends the file's content as its `diff`, with no `@@` header. Drawn as a diff, a content line that starts with `- ` or `+ ` (a Markdown list) looks like a removed or added line.
+- **What to do:** `changeDiff` in `src/app/main/codex.ts` turns an add or a delete with no `@@` line into one hunk with signs (`@@ -0,0 +1,N @@` or `@@ -1,N +0,0 @@`); an update is sent as it came. The delete's form is unobserved; live check CP1 ([§35](../checklists/live-sessions.md)) deletes one.
+- **Source:** `src/app/main/codex.test.ts` ("a Codex add and delete become one hunk…"); plan assumption A2.
+
+### Inside a hunk, count lines; never look for `---`
+
+- **What goes wrong:** a removed line whose text starts with `-- ` (a SQL comment, a Markdown rule) reads as `--- …`, so a reader that splits files at `---` cuts a file in two and numbers the rest wrongly.
+- **What to do:** `readDiff` in `src/app/renderer/previewText.ts` counts each hunk's old and new lines from its `@@` header, and treats `---` as a file header only once both counts are used up.
+- **Source:** `src/app/renderer/previewText.test.ts` ("two hunks have 'N unchanged lines'…; several files split at --- only outside a hunk").
+
+### Claude Code's history has no `tool_use_result`
+
+- **What goes wrong:** a live Edit or Write result carries `structuredPatch` in the message's `tool_use_result`, but the history Claude Code replays doesn't, so a driver that needs it draws nothing for a replayed edit.
+- **What to do:** `patchOf` in `src/app/main/claude.ts` uses `tool_use_result` only when the message has exactly one `tool_result`, and otherwise keeps today's text. A saved conversation reads its diffs from Lokkit's own log.
+- **Source:** `src/app/main/claude.test.ts` ("replayed history has no tool_use_result…", "…two results in one message, keeps today's text").
+
+### Codex's shell wrappers mix quote styles
+
+- **What goes wrong:** Codex reports a command inside its shell, as `/bin/zsh -lc 'ls -la'`, `/bin/bash -c pwd` or a script of adjacent single-quoted, double-quoted and plain chunks. Removing the wrapper with a pattern gets the quoting wrong, and a wrong unwrap puts a different command on the clipboard.
+- **What to do:** `unwrapShell` in `src/app/main/codex.ts` splits POSIX words and unwraps only an absolute `sh`, `bash` or `zsh`, then `-lc` or `-c`, then one script; a `$` or backtick in double quotes, an unbalanced quote or any other form keeps the command as sent.
+- **Source:** `src/app/main/codex.test.ts` ("unwrapShell removes only Codex's exact shell wrapper, and keeps anything else as sent").
+
+### `execCommand("copy")` is deprecated
+
+- **What goes wrong:** Copy uses `document.execCommand("copy")` with a copy listener (`copyText` in `src/app/renderer/Preview.tsx`), which the web platform marks deprecated. `navigator.clipboard` isn't a way out: `main.ts` refuses every web permission.
+- **What to do:** keep `copyText` the only copy path. If Electron drops `execCommand`, the replacement is a checked main-process `copy:text` channel, which loosens a deliberate rule (`copy:command` writes only named commands), so it needs Peter's approval before it's built.
+- **Source:** `src/app/renderer/chat.test.ts` ("copying goes only through copyText's execCommand, never navigator.clipboard"); `src/app/main/main.ts` (`setPermissionRequestHandler`, `copy:command`); plan risk R1.
+
+### File names that differ only by case clash on macOS
+
+- **What goes wrong:** macOS's disk is case-insensitive by default, so two files whose names differ only by case, such as `preview.ts` and `Preview.tsx`, overwrite each other.
+- **What to do:** give a pure module a different name from its component (`previewText.ts` beside `Preview.tsx`).
+- **Source:** the project tabs Build; plan risk R8.
