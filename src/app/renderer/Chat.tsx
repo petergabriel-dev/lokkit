@@ -17,7 +17,7 @@ import {
 	positionAt, record, redo, replaceRange, sliceDraft, textDraft, triggerIn, undo, withoutSent, type Draft, type DraftPart, type Edit, type EditKind, type FieldUnit, type History,
 } from "./draft.ts";
 import { when } from "./labels.ts";
-import { ToolPreview } from "./Preview.tsx";
+import { CodePreview, ToolPreview } from "./Preview.tsx";
 import { snippetSource } from "./snippetForm.ts";
 import { endsStopped, waitingMessages } from "./chat.ts";
 import { Icon, IconButton, type IconName } from "./Icon.tsx";
@@ -25,18 +25,26 @@ import { OfferAgain, OfferSlot, offerAnnouncement, offerState, type OfferProps }
 import { ProposalCard } from "./Proposal.tsx";
 import { interleave, newlyNeedingYou, type PlacedWork, type WorkItem } from "./work.ts";
 
-// Links show their text and images their alt text: nothing in agent text can navigate or load.
+/** The text inside a Markdown node: a code block's code. */
+type Hast = { type: string; value?: string; children?: Hast[] };
+const hastText = (node: Hast | undefined): string => node?.type === "text" ? node.value ?? "" : (node?.children ?? []).map(hastText).join("");
+
+// Links show their text and images their alt text: nothing in agent text can navigate or load. A code block is a
+// preview row (Chat.md, "Chat previews"), drawn from its code's text; inline code is unchanged.
 const MARKDOWN: Components = {
 	a: ({ children }) => <>{children}</>,
 	img: ({ alt }) => <>{alt ?? ""}</>,
+	pre: ({ node }) => <CodePreview code={hastText(node as Hast | undefined).replace(/\n$/, "")} />,
 };
+/** In a plan, code starts open (D14). */
+const MARKDOWN_OPEN: Components = { ...MARKDOWN, pre: ({ node }) => <CodePreview code={hastText(node as Hast | undefined).replace(/\n$/, "")} open /> };
 const PLUGINS = [remarkGfm];
 
-/** Agent text as Markdown; raw HTML in it stays text. */
-export function AgentText({ text }: { text: string }) {
+/** Agent text as Markdown; raw HTML in it stays text. `codeOpen`: its code blocks start open, as in a plan. */
+export function AgentText({ text, codeOpen }: { text: string; codeOpen?: boolean }) {
 	return (
 		<div className="chat-prose">
-			<Markdown remarkPlugins={PLUGINS} components={MARKDOWN} skipHtml={false}>
+			<Markdown remarkPlugins={PLUGINS} components={codeOpen ? MARKDOWN_OPEN : MARKDOWN} skipHtml={false}>
 				{text}
 			</Markdown>
 		</div>

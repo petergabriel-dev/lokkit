@@ -92,7 +92,31 @@ test("invariant 10: HTML, links and images in agent text come out as text, with 
 	assert.match(html, /a link/);
 	assert.match(html, /an image/);
 	// The rest of Markdown still renders.
-	assert.match(render(AgentText, { text: "**bold** and `code`\n\n```\nfn()\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |" }), /<strong>bold<\/strong>.*<code>code<\/code>.*<pre><code>fn\(\)\n<\/code><\/pre>.*<table>/s);
+	// A code block is a closed preview row with the code icon and its D3 line, as plain text (chat previews).
+	const md = render(AgentText, { text: "**bold** and `code`\n\n```sh\n#!/bin/sh\n<b>fn()</b>\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |" });
+	assert.match(md, /<strong>bold<\/strong>.*<code>code<\/code>.*<button type="button" class="preview-line" aria-expanded="false">\[code\]<span class="visually-hidden">Code<\/span><span class="preview-text">&lt;b&gt;fn\(\)&lt;\/b&gt;<\/span><span class="preview-meta"><span>2 lines<\/span>.*\[copy\] Copy code<\/button>.*<table>/s);
+	assert.doesNotMatch(md, /<pre|<b>/);
+});
+
+test("chat previews: code in a reply is closed with N lines; one line is whole with no toggle (D2); over 16 lines shows 14 (D4); a plan's code starts open (D14)", async () => {
+	const { CodePreview } = await import("./Preview.tsx");
+	const one = render(AgentText, { text: "```\nnpm test\n```" });
+	assert.match(one, /<div class="preview-line">\[code\]<span class="visually-hidden">Code<\/span><span class="preview-text preview-text-whole">npm test<\/span><\/div><button type="button" class="button button-quiet button-icon">\[copy\] Copy code<\/button>/);
+	assert.doesNotMatch(one, /aria-expanded/, "one line has no toggle");
+	const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n");
+	const long = render(CodePreview, { code: lines(17), open: true });
+	assert.equal(long.match(/class="preview-l"/g)?.length, 14);
+	assert.match(long, /<button type="button" class="preview-more">Show all 17 lines<\/button>/);
+	assert.equal(render(CodePreview, { code: lines(16), open: true }).match(/class="preview-l"/g)?.length, 16);
+	const plan = render(AgentText, { text: `\`\`\`\n${lines(3)}\n\`\`\``, codeOpen: true });
+	assert.match(plan, /aria-expanded="true"/);
+	assert.match(plan, /<code data-in="0">line 3<\/code>/);
+	assert.match(render(AgentText, { text: `\`\`\`\n${lines(3)}\n\`\`\`` }), /aria-expanded="false"/);
+	assert.doesNotMatch(render(CodePreview, { code: "" }), /Copy code/, "empty code has no Copy");
+	// R4: the pre component keys nothing by its text, so a block that streams in keeps its open state.
+	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
+	for (const line of source.split("\n").filter((l) => /\bpre: /.test(l))) assert.doesNotMatch(line, /key=/, line);
+	assert.match(readFileSync(new URL("./PlanCard.tsx", import.meta.url), "utf8"), /<PlanText text=\{body\.text\} codeOpen \/>/);
 });
 
 test("a saved plan's notice keeps the plan's id, live and from a log", () => {

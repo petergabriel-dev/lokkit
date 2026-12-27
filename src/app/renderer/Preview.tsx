@@ -5,7 +5,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import type { ChatRow } from "../main/policy.ts";
 import { DiffView } from "./DiffView.tsx";
 import { Icon, IconButton, type IconName } from "./Icon.tsx";
-import { indentOf, previewOf, visible, type PreviewBlock } from "./previewText.ts";
+import { codePreview, indentOf, previewOf, visible, type PreviewBlock } from "./previewText.ts";
 
 /** How long "Copied" shows after a copy. */
 const COPIED_MS = 1600;
@@ -133,6 +133,45 @@ export function ToolPreview({ row }: { row: Extract<ChatRow, { kind: "tool" }> }
 					{data.copy && <CopyButton name={data.copy.name} text={data.copy.text} />}
 				</div>
 				{open && data.blocks.map((block, i) => <Block key={i} {...block} />)}
+				<span className="visually-hidden" role="status">{said > 0 && <span key={said}>Copied</span>}</span>
+			</div>
+		</Said.Provider>
+	);
+}
+
+/**
+ * Code in a reply or a plan as a preview row: closed, with its D3 line and "N lines" (open in a plan, D14). One line is
+ * shown whole, with no toggle (D2). Never keyed by its text, so a block still streaming in keeps its open state.
+ */
+export function CodePreview({ code, open: startOpen = false }: { code: string; open?: boolean }) {
+	const [open, setOpen] = useState(startOpen);
+	const [said, setSaid] = useState(0);
+	const data = useMemo(() => codePreview(code), [code]);
+	const copy = code === "" ? null : <CopyButton name="Copy code" text={code} />;
+	return (
+		<Said.Provider value={() => setSaid((n) => n + 1)}>
+			<div className="preview" data-open={open && !data.whole}>
+				<div className="preview-head">
+					{data.whole ? (
+						<div className="preview-line">
+							<Icon name="code" size="line" />
+							<span className="visually-hidden">Code</span>
+							<span className="preview-text preview-text-whole">{data.line}</span>
+						</div>
+					) : (
+						<button type="button" className="preview-line" aria-expanded={open} onClick={() => setOpen(!open)}>
+							<Icon name="code" size="line" />
+							<span className="visually-hidden">Code</span>
+							<span className="preview-text">{data.line}</span>
+							<span className="preview-meta">
+								<span>{data.count}</span>
+								<span className="preview-chevron"><Icon name="chevron-down" size="line" /></span>
+							</span>
+						</button>
+					)}
+					{copy}
+				</div>
+				{open && !data.whole && <Block lines={data.lines} />}
 				<span className="visually-hidden" role="status">{said > 0 && <span key={said}>Copied</span>}</span>
 			</div>
 		</Said.Provider>

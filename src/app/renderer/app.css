@@ -3248,11 +3248,14 @@ body {
 	background: none;
 	border: 0;
 	border-radius: var(--radius-sm);
+}
+
+button.preview-line {
 	cursor: pointer;
 }
 
-.preview-line:hover,
-.preview-line:active {
+button.preview-line:hover,
+button.preview-line:active {
 	color: var(--ink);
 	background: var(--glass-fill);
 }
@@ -3279,6 +3282,26 @@ body {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	color: var(--ink);
+}
+
+/* D2: one line of code is shown whole, wrapping. */
+.preview-text-whole {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	padding-block: var(--space-1);
+}
+
+/* Code in a reply sits between paragraphs. */
+.chat-prose .preview {
+	margin-block: var(--space-3);
+}
+
+.chat-prose .preview:first-child {
+	margin-top: 0;
+}
+
+.chat-prose .preview:last-child {
+	margin-bottom: 0;
 }
 
 .preview-meta {
