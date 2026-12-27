@@ -83,7 +83,7 @@ test("Orders T13: a long reason wraps and a long message is cut: both CSS blocks
 	assert.match(solid, /\.order-line \{\s*background: var\(--surface-solid\);\s*\}/);
 	assert.match(solid, /\.order-line\[data-attention\] \{\s*background: linear-gradient\(var\(--attention-tint\), var\(--attention-tint\)\), var\(--surface-solid\);\s*\}/);
 	const still = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
-	assert.match(still, /\.order-line > \.icon \{\s*animation: none;\s*\}/);
+	assert.match(still, /\.order-line\[data-phase="checks"\] > \.icon \{\s*animation: none;\s*\}/);
 	// No raw value: every colour, space, size and duration in the line's rules is a token.
 	const own = css.match(/(?:^|\})\s*\.order[^{]*\{[^}]*\}/g)!.join("\n");
 	assert.doesNotMatch(own, /#[0-9a-f]{3,8}\b|rgba?\(|\d+px(?! solid)|\d+ms/i);
