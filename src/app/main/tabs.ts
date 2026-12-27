@@ -1,7 +1,37 @@
 // Project tabs in the one window: one tab per project, plus at most one "Open a project" tab with none.
 // No Electron here: main.ts passes the view calls in, as it does for opening.ts and notify.ts, so this runs
 // under plain Node. The lookup by the sender's webContents id is what keeps projects apart (invariant 10).
-import type { ProjectInfo } from "./policy.ts";
+// Each tab's state follows its page's report (handoff §5, D1–D10); the clock is passed in, and every word is Lokkit's.
+import type { Cli, ProjectInfo, TabReport } from "./policy.ts";
+
+/** What a tab shows out of view: "Needs you" wins over working, and working over "Finished". */
+export type TabState = "" | "needs" | "working" | "finished";
+/** Why a closed tab is "Closed, not finished", and which note shows. */
+export type NoteKind = "working" | "needs";
+
+/** A tab's page before it reports: nothing running, waiting or unseen. */
+export const QUIET: TabReport = { needs: 0, failed: 0, working: false, agents: [], welcome: false };
+
+/** A saved project from the server, its path in full (main expands "~"). */
+export interface Recent {
+	key: string;
+	name: string;
+	path: string;
+	lastActiveAt?: string;
+}
+
+export interface ClosedRow { id: number; name: string; mark: "folder" | "ring"; agents: Cli[]; workingMs?: number; needs: boolean }
+export interface OpenRow { id: number; name: string; mark: "folder" | "ring"; state: TabState; current: boolean }
+export interface RecentRow { id?: number; key?: string; name: string; lastActiveAt?: string }
+export interface TabList { closed: ClosedRow[]; open: OpenRow[]; recent: RecentRow[] }
+
+export const tabLabel = (tab: { project: ProjectInfo | null }): string => tab.project?.name ?? "Open a project";
+
+/** The words the strip's live region says once. */
+export const ANNOUNCE = {
+	closed: (name: string, kind: NoteKind) => kind === "needs" ? `${name} is closed and still needs you.` : `${name} is closed and still working.`,
+	back: (name: string, state: TabState) => state === "needs" ? `${name} needs you.` : `${name} has finished.`,
+};
 
 export interface Tab<V> {
 	/** From a counter that starts at 1 and is never reused: the server refuses a stopped owner for good. */
@@ -11,8 +41,20 @@ export interface Tab<V> {
 	project: ProjectInfo | null;
 	/** False once closed: hidden, out of the strip, its page kept. */
 	open: boolean;
-	/** Its place in the strip; a tab that comes back takes the next one, at the end. */
+	/** Its place in the strip; a tab that comes back takes the next one, at the end. While closed, its close order. */
 	order: number;
+	/** Its page's last report. */
+	report: TabReport;
+	/** Its work ended out of view with nothing needing the user; cleared when the user looks (D2). */
+	finished: boolean;
+	/** An agent failed out of view: Needs you until the user looks (D8). */
+	unseenError: boolean;
+	/** When the current working run started, for the list's time. */
+	workingSince?: number;
+	/** When it was closed, for Recent. */
+	closedAt?: number;
+	/** Came back from closed: the strip plays its return once (`takeBack`). */
+	back: boolean;
 }
 
 /** The view calls tabs make; main.ts passes them in. */
@@ -29,6 +71,8 @@ export class Tabs<V> {
 	#nextId = 1;
 	#nextOrder = 1;
 	#selected: number | undefined;
+	/** The window is shown: only then is the selected tab in view. */
+	#shown = true;
 
 	constructor(calls: TabCalls<V>) {
 		this.#calls = calls;
@@ -69,7 +113,7 @@ export class Tabs<V> {
 			if (empty) return this.#show(empty);
 		}
 		const id = this.#nextId++;
-		const tab: Tab<V> = { id, view: this.#calls.createView(id), project, open: true, order: this.#nextOrder++ };
+		const tab: Tab<V> = { id, view: this.#calls.createView(id), project, open: true, order: this.#nextOrder++, report: QUIET, finished: false, unseenError: false, back: false };
 		this.#tabs.push(tab);
 		return tab;
 	}
@@ -80,7 +124,103 @@ export class Tabs<V> {
 		if (!tab) return undefined;
 		this.#show(tab);
 		this.#selected = id;
+		if (this.#shown) this.#look(tab);
 		return tab;
+	}
+
+	/** The window was shown or hidden; showing it is looking at the selected tab. */
+	setShown(shown: boolean): void {
+		this.#shown = shown;
+		const tab = this.selected();
+		if (shown && tab) this.#look(tab);
+	}
+
+	/** In view: selected, in a shown window. */
+	inView(tab: Tab<V>): boolean {
+		return this.#shown && tab.open && tab.id === this.#selected;
+	}
+
+	/** What the tab shows: nothing in view; else "Needs you", working, "Finished", in that order. */
+	state(tab: Tab<V>): TabState {
+		if (this.inView(tab)) return "";
+		return Tabs.#pending(tab) || (tab.finished ? "finished" : "");
+	}
+
+	/** Something running, waiting or unseen: a closed tab with it is "Closed, not finished" (else Recent, D10). */
+	static #pending(tab: Tab<unknown>): "" | "needs" | "working" {
+		if (tab.report.needs > 0 || tab.unseenError) return "needs";
+		return tab.report.working ? "working" : "";
+	}
+
+	/**
+	 * Applies a page's report. Out of view, work ending with nothing needing the user flags Finished (D2), and a failure
+	 * is unseen (D8). A closed tab comes back when its last agent finishes (D7), a failure comes, or more needs the user
+	 * than its last report said (D9): at the end of the strip, never selected or focused (D1). Answers the announcement.
+	 */
+	apply(id: number, report: TabReport, now: number): string | undefined {
+		const tab = this.get(id);
+		if (!tab) return undefined;
+		const prev = tab.report;
+		tab.report = report;
+		const ended = prev.working && !report.working;
+		const failed = report.failed > prev.failed;
+		if (report.working) {
+			if (!prev.working) tab.workingSince = now;
+			tab.finished = false;
+		} else tab.workingSince = undefined;
+		if (!this.inView(tab)) {
+			if (ended && report.needs === 0) tab.finished = true;
+			if (failed) tab.unseenError = true;
+		}
+		if (tab.open || !(ended || failed || report.needs > prev.needs)) return undefined;
+		this.#show(tab);
+		tab.back = true;
+		return ANNOUNCE.back(tabLabel(tab), this.state(tab));
+	}
+
+	/**
+	 * Closes the tab: hidden, out of the strip, its page and agents kept. If it was selected, the next tab is, as for
+	 * `remove`. Working or needing the user, it is "Closed, not finished": answers the note's kind and the announcement.
+	 * Needing the user already, it doesn't come back for that (D3): only for something new.
+	 */
+	close(id: number, now: number): { note?: NoteKind; announce?: string } {
+		const tab = this.get(id);
+		if (!tab?.open) return {};
+		const strip = this.strip();
+		tab.open = false;
+		tab.back = false;
+		tab.order = this.#nextOrder++;
+		tab.closedAt = now;
+		if (this.#selected === id) this.#selectNext(strip, strip.indexOf(tab));
+		const note = Tabs.#pending(tab) || undefined;
+		return note ? { note, announce: ANNOUNCE.closed(tabLabel(tab), note) } : {};
+	}
+
+	/** Whether the tab has just come back, once: the strip plays its return once. */
+	takeBack(tab: Tab<V>): boolean {
+		const back = tab.back;
+		tab.back = false;
+		return back;
+	}
+
+	/**
+	 * The list: "Closed, not finished" in close order; Open in strip order; Recent, newest first: idle closed tabs (D10)
+	 * and the server's recents that are in no tab.
+	 */
+	list(recents: readonly Recent[], now: number): TabList {
+		const mark = (tab: Tab<V>) => tab.report.working ? "ring" as const : "folder" as const;
+		const closed = this.#tabs.filter((t) => !t.open).sort((a, b) => a.order - b.order);
+		return {
+			closed: closed.filter((t) => Tabs.#pending(t)).map((t) => ({
+				id: t.id, name: tabLabel(t), mark: mark(t), agents: [...t.report.agents], needs: Tabs.#pending(t) === "needs",
+				...(t.workingSince === undefined ? {} : { workingMs: Math.max(0, now - t.workingSince) }),
+			})),
+			open: this.strip().map((t) => ({ id: t.id, name: tabLabel(t), mark: mark(t), state: this.state(t), current: t.id === this.#selected })),
+			recent: [
+				...closed.filter((t) => t.project && !Tabs.#pending(t)).map((t): RecentRow => ({ id: t.id, name: tabLabel(t), lastActiveAt: new Date(t.closedAt ?? now).toISOString() })),
+				...recents.filter((r) => !this.byProject(r.path)).map((r): RecentRow => ({ key: r.key, name: r.name, ...(r.lastActiveAt ? { lastActiveAt: r.lastActiveAt } : {}) })),
+			].sort((a, b) => (Date.parse(b.lastActiveAt ?? "") || 0) - (Date.parse(a.lastActiveAt ?? "") || 0)),
+		};
 	}
 
 	/**
@@ -93,12 +233,16 @@ export class Tabs<V> {
 		const strip = this.strip();
 		const at = strip.indexOf(tab);
 		this.#tabs.splice(this.#tabs.indexOf(tab), 1);
-		if (this.#selected !== id) return tab;
+		if (this.#selected === id) this.#selectNext(strip, at);
+		return tab;
+	}
+
+	/** After the tab at `at` in `strip` leaves: the one to its right, or else its left; none left, an "Open a project" tab. */
+	#selectNext(strip: Tab<V>[], at: number): void {
 		this.#selected = undefined;
 		const next = at < 0 ? this.strip()[0] : strip[at + 1] ?? strip[at - 1];
 		if (next) this.select(next.id);
 		else if (!this.strip().length) this.select(this.add(null).id);
-		return tab;
 	}
 
 	/** Drops every tab, as when the window closes; ids still never come back. Answers them; main ends their views. */
@@ -111,7 +255,14 @@ export class Tabs<V> {
 		if (!tab.open) {
 			tab.open = true;
 			tab.order = this.#nextOrder++;
+			tab.closedAt = undefined;
 		}
 		return tab;
+	}
+
+	/** The user looks at the tab: Finished and an unseen failure clear; what needs them stays until answered (D2, D8). */
+	#look(tab: Tab<V>): void {
+		tab.finished = false;
+		tab.unseenError = false;
 	}
 }

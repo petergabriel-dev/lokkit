@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import type { ProjectInfo } from "./policy.ts";
-import { Tabs } from "./tabs.ts";
+import type { ProjectInfo, TabReport } from "./policy.ts";
+import { ANNOUNCE, QUIET, Tabs } from "./tabs.ts";
 
 const project = (name: string): ProjectInfo => ({ path: `/Users/me/${name}`, name });
 
@@ -25,7 +25,7 @@ test("tabs: ids count from 1 and are never reused after a removal; each tab hold
 	const a = tabs.add(project("a"));
 	const b = tabs.add(project("b"));
 	assert.deepEqual([a.id, b.id], [1, 2]);
-	assert.deepEqual(a, { id: 1, view: 100, project: project("a"), open: true, order: 1 });
+	assert.deepEqual(a, { id: 1, view: 100, project: project("a"), open: true, order: 1, report: QUIET, finished: false, unseenError: false, back: false });
 	tabs.remove(b.id);
 	tabs.remove(a.id);
 	const c = tabs.add(project("c"));
@@ -105,4 +105,214 @@ test("tabs: removing the last open tab leaves one \"Open a project\" tab, select
 	tabs.remove(b.id);
 	assert.deepEqual(strip(), ["open a project*"]);
 	assert.equal(tabs.get(c.id), c, "the closed tab is kept");
+});
+
+// --- Tab state rules (D1–D10): the clock is passed in ---
+
+const MIN = 60_000;
+const r = (extra: Partial<TabReport> = {}): TabReport => ({ ...QUIET, ...extra });
+/** Three projects, a selected; b and c out of view. */
+function three() {
+	const t = setup();
+	const [a, b, c] = ["alpha", "beta", "gamma"].map((name) => t.tabs.add(project(name)));
+	t.tabs.select(a!.id);
+	return { ...t, a: a!, b: b!, c: c! };
+}
+
+test("tab state order: Needs you wins over working, working over Finished; the tab in view, in a shown window, shows nothing", () => {
+	const { tabs, a, b } = three();
+	tabs.apply(b.id, r({ working: true }), 0);
+	assert.equal(tabs.state(b), "working");
+	tabs.apply(b.id, r({ working: true, needs: 1 }), 0);
+	assert.equal(tabs.state(b), "needs", "needs wins over working");
+	tabs.apply(b.id, r({ working: false, needs: 1 }), 0);
+	assert.equal(tabs.state(b), "needs");
+	tabs.apply(b.id, r({ working: true }), 0);
+	tabs.apply(b.id, r(), 0);
+	assert.equal(tabs.state(b), "finished");
+	tabs.apply(b.id, r({ working: true }), 0);
+	assert.equal(tabs.state(b), "working", "working again: the old Finished is gone");
+	tabs.apply(b.id, r({ failed: 1, working: true }), 0);
+	assert.equal(tabs.state(b), "needs", "an unseen failure is Needs you");
+	// In view: nothing, whatever it is doing.
+	tabs.apply(a.id, r({ needs: 3, working: true }), 0);
+	assert.equal(tabs.state(a), "");
+	// In a hidden window, the selected tab is out of view too.
+	tabs.setShown(false);
+	assert.equal(tabs.state(a), "needs");
+	assert.equal(tabs.inView(a), false);
+});
+
+test("tab state: Finished is work ending out of view with nothing needing the user; not in view, and not with something waiting", () => {
+	const { tabs, a, b, c } = three();
+	tabs.apply(b.id, r({ working: true }), 0);
+	assert.equal(tabs.apply(b.id, r(), MIN), undefined, "an open tab announces nothing");
+	assert.equal(tabs.get(b.id)!.finished, true);
+	tabs.apply(c.id, r({ working: true }), 0);
+	tabs.apply(c.id, r({ needs: 1 }), 0);
+	assert.equal(tabs.state(c), "needs", "ended with a question: Needs you, not Finished");
+	tabs.apply(c.id, r(), 0);
+	assert.equal(tabs.state(c), "", "answered: nothing, since it didn't finish out of view with nothing waiting");
+	tabs.apply(a.id, r({ working: true }), 0);
+	tabs.apply(a.id, r(), 0);
+	assert.equal(tabs.get(a.id)!.finished, false, "ended in view: the user saw it");
+	tabs.setShown(false);
+	tabs.apply(a.id, r({ working: true }), 0);
+	tabs.apply(a.id, r(), 0);
+	assert.equal(tabs.state(a), "finished", "ended while the window was hidden");
+});
+
+test("tab state D2: looking clears Finished, by selecting it or showing the window; Needs you stays until it's answered", () => {
+	const { tabs, a, b, c } = three();
+	tabs.apply(b.id, r({ working: true }), 0);
+	tabs.apply(b.id, r(), 0);
+	tabs.apply(c.id, r({ needs: 2 }), 0);
+	tabs.select(b.id);
+	tabs.select(c.id);
+	assert.equal(tabs.state(b), "", "looked at: Finished cleared");
+	tabs.select(a.id);
+	assert.equal(tabs.state(c), "needs", "looked at, not answered");
+	tabs.apply(c.id, r(), 0);
+	assert.equal(tabs.state(c), "", "answered");
+	// Hidden, the selected tab's Finished waits for the window to show.
+	tabs.setShown(false);
+	tabs.apply(a.id, r({ working: true }), 0);
+	tabs.apply(a.id, r(), 0);
+	tabs.setShown(true);
+	tabs.setShown(false);
+	assert.equal(tabs.state(a), "", "showing the window is looking at its selected tab");
+	// Selecting while the window is hidden isn't looking.
+	tabs.apply(b.id, r({ working: true }), 0);
+	tabs.apply(b.id, r(), 0);
+	tabs.select(b.id);
+	assert.equal(tabs.get(b.id)!.finished, true);
+});
+
+test("tab state D8: a failure out of view is Needs you until the user looks; in view, it isn't unseen", () => {
+	const { tabs, a, b } = three();
+	tabs.apply(b.id, r({ working: true }), 0);
+	tabs.apply(b.id, r({ failed: 1 }), 0);
+	assert.equal(tabs.state(b), "needs", "not Finished: that would be untrue");
+	tabs.apply(b.id, r({ failed: 1 }), 0);
+	assert.equal(tabs.state(b), "needs", "the same failure again stays unseen");
+	tabs.select(b.id);
+	tabs.select(a.id);
+	assert.equal(tabs.state(b), "", "looked at: cleared, though the failed row is still there");
+	tabs.apply(b.id, r({ failed: 2 }), 0);
+	assert.equal(tabs.state(b), "needs", "a new failure");
+	tabs.apply(a.id, r({ failed: 1 }), 0);
+	assert.equal(tabs.get(a.id)!.unseenError, false, "failed in view: seen");
+});
+
+test("tab state D1: a closed tab comes back at the end of the strip, not selected and not focused", () => {
+	const { tabs, strip, a, b } = three();
+	tabs.apply(b.id, r({ working: true }), 0);
+	tabs.close(b.id, 0);
+	assert.deepEqual(strip(), ["alpha*", "gamma"]);
+	const said = tabs.apply(b.id, r(), MIN);
+	assert.deepEqual(strip(), ["alpha*", "gamma", "beta"], "at the end, and alpha keeps the selection");
+	assert.equal(tabs.selected(), a);
+	assert.equal(said, "beta has finished.");
+	assert.equal(tabs.state(b), "finished");
+	assert.equal(tabs.takeBack(b), true, "the strip plays its return");
+	assert.equal(tabs.takeBack(b), false, "once");
+});
+
+test("tab state D3: a tab that needs the user when it closes waits in the list, and doesn't come back for that", () => {
+	const { tabs, strip, b } = three();
+	tabs.apply(b.id, r({ needs: 2 }), 0);
+	assert.deepEqual(tabs.close(b.id, 0), { note: "needs", announce: "beta is closed and still needs you." });
+	assert.equal(tabs.apply(b.id, r({ needs: 2 }), 0), undefined, "the same need, reported again");
+	assert.equal(tabs.apply(b.id, r({ needs: 1 }), 0), undefined, "one answered elsewhere");
+	assert.deepEqual(strip(), ["alpha*", "gamma"]);
+	assert.deepEqual(tabs.list([], 0).closed.map((row) => [row.name, row.needs]), [["beta", true]]);
+});
+
+test("tab state D7: with several agents, a closed tab comes back when the last one finishes, not the first", () => {
+	const { tabs, strip, b } = three();
+	tabs.apply(b.id, r({ working: true, agents: ["claude", "codex"] }), 0);
+	tabs.close(b.id, 0);
+	assert.equal(tabs.apply(b.id, r({ working: true, agents: ["codex"] }), MIN), undefined, "one of two finished");
+	assert.deepEqual(strip(), ["alpha*", "gamma"]);
+	assert.equal(tabs.apply(b.id, r(), 2 * MIN), "beta has finished.");
+	assert.deepEqual(strip(), ["alpha*", "gamma", "beta"]);
+});
+
+test("tab state D9: closed needing the user, it comes back for something new, a failure, or when its agents finish", () => {
+	const fresh = () => {
+		const t = three();
+		t.tabs.apply(t.b.id, r({ needs: 1, working: true }), 0);
+		t.tabs.close(t.b.id, 0);
+		return t;
+	};
+	let t = fresh();
+	assert.equal(t.tabs.apply(t.b.id, r({ needs: 2, working: true }), 0), "beta needs you.", "something new needs them");
+	assert.equal(t.tabs.get(t.b.id)!.open, true);
+	t = fresh();
+	assert.equal(t.tabs.apply(t.b.id, r({ needs: 1 }), 0), "beta needs you.", "its remaining agents finished; it still needs you");
+	t = fresh();
+	assert.equal(t.tabs.apply(t.b.id, r({ needs: 1, failed: 1, working: true }), 0), "beta needs you.", "an agent failed");
+	t = fresh();
+	assert.equal(t.tabs.apply(t.b.id, r({ needs: 0, working: true }), 0), undefined, "answered elsewhere: nothing new");
+	assert.equal(t.tabs.get(t.b.id)!.open, false);
+});
+
+test("tab state D10: closed with nothing running, waiting or unseen, a tab is under Recent and opens as it was left", () => {
+	const { tabs, b, c } = three();
+	assert.deepEqual(tabs.close(b.id, Date.UTC(2026, 11, 27, 10)), {}, "no note, nothing said");
+	const list = tabs.list([], 0);
+	assert.deepEqual(list.closed, []);
+	assert.deepEqual(list.recent, [{ id: b.id, name: "beta", lastActiveAt: "2026-12-27T10:00:00.000Z" }]);
+	// A finished tab, closed, is idle too; an unseen failure isn't.
+	tabs.apply(c.id, r({ failed: 1 }), 0);
+	assert.deepEqual(tabs.close(c.id, 0), { note: "needs", announce: "gamma is closed and still needs you." });
+	// Opening it again is the same tab: its view and page, never a new one.
+	const view = tabs.get(b.id)!.view;
+	assert.equal(tabs.select(b.id), tabs.get(b.id));
+	assert.equal(tabs.get(b.id)!.view, view);
+	assert.equal(tabs.get(b.id)!.closedAt, undefined);
+	assert.deepEqual(tabs.list([], 0).recent, []);
+});
+
+test("tab state: the announcement words are Lokkit's own, one per close and per return", () => {
+	assert.equal(ANNOUNCE.closed("tidepool", "working"), "tidepool is closed and still working.");
+	assert.equal(ANNOUNCE.closed("tidepool", "needs"), "tidepool is closed and still needs you.");
+	assert.equal(ANNOUNCE.back("tidepool", "needs"), "tidepool needs you.");
+	assert.equal(ANNOUNCE.back("tidepool", "finished"), "tidepool has finished.");
+	const { tabs, b, c } = three();
+	tabs.apply(b.id, r({ working: true }), 0);
+	assert.deepEqual(tabs.close(b.id, 0), { note: "working", announce: "beta is closed and still working." });
+	tabs.apply(c.id, r({ working: true, needs: 1 }), 0);
+	assert.equal(tabs.close(c.id, 0).note, "needs", "needs wins over working");
+	assert.equal(tabs.close(c.id, 0).announce, undefined, "closing a closed tab says nothing");
+	// Closing the selected tab selects the next, as removing does.
+	assert.equal(tabs.selected()?.project?.name, "alpha");
+	tabs.close(tabs.selected()!.id, 0);
+	assert.equal(tabs.selected()?.project, null, "the last open tab closing leaves an \"Open a project\" tab");
+});
+
+test("tab list: Closed, not finished in close order; Open in strip order; Recent, idle tabs and recents in no tab, newest first", () => {
+	const { tabs, a, b, c } = three();
+	const d = tabs.add(project("delta"));
+	tabs.apply(c.id, r({ working: true, agents: ["claude", "codex"] }), 10 * MIN);
+	tabs.apply(b.id, r({ needs: 1 }), 0);
+	tabs.close(c.id, 12 * MIN);
+	tabs.close(b.id, 13 * MIN);
+	tabs.close(d.id, Date.UTC(2026, 11, 20));
+	tabs.apply(a.id, r({ working: true }), 0);
+	const recents = [
+		{ key: "k-alpha", name: "alpha", path: "/Users/me/alpha", lastActiveAt: "2026-12-26T00:00:00.000Z" },
+		{ key: "k-old", name: "old", path: "/Users/me/old", lastActiveAt: "2026-12-01T00:00:00.000Z" },
+		{ key: "k-new", name: "new", path: "/Users/me/new", lastActiveAt: "2026-12-25T00:00:00.000Z" },
+		{ key: "k-never", name: "never", path: "/Users/me/never" },
+	];
+	const list = tabs.list(recents, 22 * MIN);
+	assert.deepEqual(list.closed, [
+		{ id: c.id, name: "gamma", mark: "ring", agents: ["claude", "codex"], needs: false, workingMs: 12 * MIN },
+		{ id: b.id, name: "beta", mark: "folder", agents: [], needs: true },
+	]);
+	assert.deepEqual(list.open, [{ id: a.id, name: "alpha", mark: "ring", state: "", current: true }]);
+	assert.deepEqual(list.recent.map((row) => row.name), ["new", "delta", "old", "never"], "alpha is in a tab; dateless last");
+	assert.deepEqual(list.recent[1], { id: d.id, name: "delta", lastActiveAt: "2026-12-20T00:00:00.000Z" });
+	assert.deepEqual(list.recent[0], { key: "k-new", name: "new", lastActiveAt: "2026-12-25T00:00:00.000Z" }, "the page never names a path");
 });
