@@ -10,7 +10,7 @@ import { sentText, userEvent, type SendExtras } from "./attachments.ts";
 import { checkArgs, claudeCommands, claudeCommandText, COMMAND_REFUSALS, COMMAND_TIMEOUT_MS, commandSpec, slashLeading, type CommandResult, type RunningCommand } from "./commands.ts";
 import { readUsage, type UsageDeps } from "./codex.ts";
 import {
-	chatEvent, claudeOptions, claudeUsageOptions, usageLimit, usageLimits, wrapCommand,
+	chatEvent, claudeOptions, claudeUsageOptions, sessionPath, summaryLine, usageLimit, usageLimits, wrapCommand,
 	type AgentInput, type ChatEvent, type ModelOption, type QuestionEnd, type UsageInput, type UsageLimit, type UsageResult,
 } from "./policy.ts";
 
@@ -130,7 +130,7 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 
 	const sdkOptions = { ...options, spawnClaudeCodeProcess, canUseTool, stderr: () => {} } as Options;
 	const q = (deps.query ?? query)({ prompt, options: sdkOptions });
-	const mapper = new Mapper(emit);
+	const mapper = new Mapper(emit, input.cwd);
 
 	// The models Claude offers (probe P15a): `value` is the id Lokkit saves and sends, `displayName` its label.
 	let models: ModelOption[] | undefined;
@@ -309,7 +309,7 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 			const replay = new Mapper((value) => {
 				const event = chatEvent(value);
 				if (event) events.push(event);
-			});
+			}, input.cwd);
 			for (const m of messages) {
 				if (m.parent_tool_use_id !== null) continue;
 				try {
@@ -422,9 +422,12 @@ class Mapper {
 	#streaming: string | undefined;
 	/** Each agent row's text so far, joined from its text blocks. */
 	#texts = new Map<string, string[]>();
-	#tools = new Map<string, { name: string; summary: string; diff?: string }>();
-	constructor(emit: (value: unknown) => void) {
+	#tools = new Map<string, { name: string; summary: string; diff?: string; command?: string; input: Block }>();
+	/** The session's folder, dropped from file paths (D10). */
+	#cwd: string;
+	constructor(emit: (value: unknown) => void, cwd: string) {
 		this.#emit = emit;
+		this.#cwd = cwd;
 	}
 
 	message(m: SDKMessage, replay = false): void {
@@ -447,10 +450,13 @@ class Mapper {
 				} else if (b.type === "tool_use") {
 					const name = str(b.name);
 					const toolInput = (b.input ?? {}) as Block;
-					const tool = { name, summary: summarize(name, toolInput), ...diffOf(name, toolInput) };
+					// The whole command, when its one-line summary doesn't show all of it (both events carry it).
+					const command = name === "Bash" && typeof toolInput.command === "string" && summaryLine(toolInput.command) !== toolInput.command ? { command: toolInput.command } : {};
+					const tool = { name, summary: summarize(name, toolInput, this.#cwd), ...diffOf(name, toolInput), ...command, input: toolInput };
 					this.#tools.set(str(b.id), tool);
 					// AskUserQuestion shows as its question card, not as a tool row.
-					if (name !== "AskUserQuestion") this.#emit({ type: "tool", id: str(b.id), ...tool, state: "running" });
+					const { input: _, ...shown } = tool;
+					if (name !== "AskUserQuestion") this.#emit({ type: "tool", id: str(b.id), ...shown, state: "running" });
 				}
 			}
 			return;
@@ -458,12 +464,17 @@ class Mapper {
 		if (m.type === "user") {
 			const content = (m.message as { content?: unknown } | null)?.content;
 			if (replay && typeof content === "string") this.#emit({ type: "user", id: m.uuid, text: content });
-			for (const [i, b] of blocks(m.message).entries()) {
+			const all = blocks(m.message);
+			// A1: the result's own data (structuredPatch) rides on a message with exactly one tool_result. Replayed history has none.
+			const result = all.filter((b) => b.type === "tool_result").length === 1 ? (m as { tool_use_result?: unknown }).tool_use_result : undefined;
+			for (const [i, b] of all.entries()) {
 				if (b.type === "text" && replay) this.#emit({ type: "user", id: `${m.uuid}.${i}`, text: str(b.text) });
 				if (b.type !== "tool_result") continue;
 				const tool = this.#tools.get(str(b.tool_use_id));
 				if (!tool || tool.name === "AskUserQuestion") continue;
-				this.#emit({ type: "tool", id: str(b.tool_use_id), ...tool, state: b.is_error === true ? "failed" : "ok", detail: resultText(b.content) });
+				const { input, ...shown } = tool;
+				const hunks = patchOf(tool.name, input, result, this.#cwd);
+				this.#emit({ type: "tool", id: str(b.tool_use_id), ...shown, ...(hunks ? { diff: hunks } : {}), state: b.is_error === true ? "failed" : "ok", detail: resultText(b.content) });
 			}
 		}
 	}
@@ -475,13 +486,43 @@ function resultText(content: unknown): string {
 	return content.map((part) => (part && typeof part === "object" && (part as Block).type === "text" ? str((part as Block).text) : "")).filter(Boolean).join("\n");
 }
 
-/** A tool call's one-line summary: its command, path, pattern or URL, else its first text field. */
-export function summarize(name: string, input: Record<string, unknown>): string {
+/** A tool call's one-line summary: its command, path (from the session's folder, D10), pattern or URL, else its first text field. */
+export function summarize(name: string, input: Record<string, unknown>, cwd = ""): string {
 	for (const key of ["command", "file_path", "notebook_path", "pattern", "url", "query", "description", "prompt"]) {
-		if (typeof input[key] === "string" && input[key]) return input[key] as string;
+		if (typeof input[key] === "string" && input[key]) return key.endsWith("_path") ? sessionPath(input[key] as string, cwd) : (input[key] as string);
 	}
 	const first = Object.values(input).find((v) => typeof v === "string" && v);
 	return typeof first === "string" ? first : name;
+}
+
+type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] };
+const isHunk = (h: unknown): h is Hunk => {
+	const o = h as Record<string, unknown> | null;
+	return typeof o === "object" && o !== null && ["oldStart", "oldLines", "newStart", "newLines"].every((k) => typeof o[k] === "number" && Number.isFinite(o[k]))
+		&& Array.isArray(o.lines) && o.lines.every((l) => typeof l === "string");
+};
+
+/**
+ * A finished Edit or Write as a unified diff with real line numbers, from Claude Code's `structuredPatch`: `--- path`,
+ * then each hunk verbatim. An empty patch for a new file is one all-added hunk. Anything else (empty, missing,
+ * malformed) is undefined, and the row keeps today's text.
+ */
+function patchOf(name: string, input: Block, result: unknown, cwd: string): string | undefined {
+	if (name !== "Edit" && name !== "Write") return undefined;
+	const r = result as Record<string, unknown> | null;
+	if (typeof r !== "object" || r === null || !Array.isArray(r.structuredPatch) || typeof input.file_path !== "string") return undefined;
+	const head = `--- ${sessionPath(input.file_path, cwd)}`;
+	if (r.structuredPatch.length > 0) {
+		if (!r.structuredPatch.every(isHunk)) return undefined;
+		return [head, ...(r.structuredPatch as Hunk[]).flatMap((h) => [`@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`, ...h.lines])].join("\n");
+	}
+	// ponytail: a Write update with originalFile null means "too large to diff" (sdk-tools.d.ts), not a new file, so only
+	// Write's own "create", or an Edit (no type) of a file that had no content, counts as new.
+	const created = r.type === "create" || (r.type === undefined && r.originalFile === null);
+	const text = name === "Write" ? input.content : input.new_string;
+	if (!created || typeof text !== "string" || text === "") return undefined;
+	const lines = (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
+	return [head, `@@ -0,0 +1,${lines.length} @@`, ...lines.map((l) => `+${l}`)].join("\n");
 }
 
 /** Edit and Write calls as lines removed and added; nothing for other tools. */

@@ -278,6 +278,87 @@ test("history reads the conversation's earlier messages as chat events", async (
 	await session.close();
 });
 
+const P = INPUT.cwd;
+/** A tool result carrying Claude Code's own data, as a live SDK user message does (A1). */
+const toolDone = (id: string, data: unknown, content: unknown = "ok", isError = false) => ({ ...toolResult(id, content, isError), tool_use_result: data });
+async function toolEvents(...messages: Out[]) {
+	const { fake, events, session } = run();
+	session.send("Go.");
+	fake.push(...messages, result());
+	await tick();
+	await session.close();
+	return events.filter((e) => e.type === "tool");
+}
+const hunk = (oldStart: number, oldLines: number, newStart: number, newLines: number, lines: string[]) => ({ oldStart, oldLines, newStart, newLines, lines });
+
+test("chat previews: a finished Edit or Write with structuredPatch is a unified diff with real line numbers, from the session's folder", async () => {
+	const edit = assistant("m1", { type: "tool_use", id: "e1", name: "Edit", input: { file_path: `${P}/src/a.ts`, old_string: "x", new_string: "y" } });
+	const one = await toolEvents(edit, toolDone("e1", { filePath: `${P}/src/a.ts`, originalFile: "a\nx\nb", structuredPatch: [hunk(1, 3, 1, 3, [" a", "-x", "+y", " b"])] }));
+	assert.deepEqual(one[0], { type: "tool", id: "e1", name: "Edit", summary: "src/a.ts", state: "running", diff: "-x\n+y" }, "the running event keeps today's text");
+	assert.equal(one[1]!.type === "tool" && one[1]!.diff, "--- src/a.ts\n@@ -1,3 +1,3 @@\n a\n-x\n+y\n b");
+	const two = await toolEvents(edit, toolDone("e1", { originalFile: "…", structuredPatch: [hunk(2, 1, 2, 1, ["-x", "+y"]), hunk(40, 2, 40, 1, ["-p", "-- q", "+r"])] }));
+	assert.equal(two[1]!.type === "tool" && two[1]!.diff, "--- src/a.ts\n@@ -2,1 +2,1 @@\n-x\n+y\n@@ -40,2 +40,1 @@\n-p\n-- q\n+r");
+	// A new file: an empty patch with type "create" (Write) or originalFile null (Edit) is one all-added hunk.
+	const write = assistant("m2", { type: "tool_use", id: "w1", name: "Write", input: { file_path: `${P}/new.sh`, content: "#!/bin/sh\necho hi\n" } });
+	const created = await toolEvents(write, toolDone("w1", { type: "create", filePath: `${P}/new.sh`, content: "", originalFile: null, structuredPatch: [] }));
+	assert.equal(created[1]!.type === "tool" && created[1]!.diff, "--- new.sh\n@@ -0,0 +1,2 @@\n+#!/bin/sh\n+echo hi");
+	const newEdit = await toolEvents(assistant("m3", { type: "tool_use", id: "e2", name: "Edit", input: { file_path: "/elsewhere/b.ts", old_string: "", new_string: "one" } }), toolDone("e2", { originalFile: null, structuredPatch: [] }));
+	assert.equal(newEdit[1]!.type === "tool" && newEdit[1]!.diff, "--- /elsewhere/b.ts\n@@ -0,0 +1,1 @@\n+one", "a path outside the folder stays whole");
+	assert.equal(newEdit[1]!.type === "tool" && newEdit[1]!.summary, "/elsewhere/b.ts");
+});
+
+test("chat previews: an empty, missing or malformed structuredPatch, or two results in one message, keeps today's text", async () => {
+	const edit = assistant("m1", { type: "tool_use", id: "e1", name: "Edit", input: { file_path: `${P}/a.ts`, old_string: "x", new_string: "y" } });
+	const today = "-x\n+y";
+	for (const data of [
+		{ originalFile: "x", structuredPatch: [] },
+		{ type: "update", originalFile: null, structuredPatch: [] },
+		{ originalFile: "x" },
+		undefined,
+		"Error: no such file",
+		{ structuredPatch: "@@ -1 +1 @@" },
+		{ structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, lines: ["-x"] }] },
+		{ structuredPatch: [hunk(1, 1, 1, 1, ["-x", 5 as unknown as string])] },
+	]) {
+		const events = await toolEvents(edit, toolDone("e1", data));
+		assert.equal(events[1]!.type === "tool" && events[1]!.diff, today, JSON.stringify(data));
+	}
+	// A Write update too large to diff (originalFile null, type "update") is not a new file.
+	const write = assistant("m2", { type: "tool_use", id: "w1", name: "Write", input: { file_path: `${P}/big.txt`, content: "a" } });
+	const big = await toolEvents(write, toolDone("w1", { type: "update", originalFile: null, structuredPatch: [] }));
+	assert.equal(big[1]!.type === "tool" && big[1]!.diff, "+a");
+	// Two tool_result blocks in one message: the data can't be matched to one, so neither uses it.
+	const both = { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "e1", content: "ok" }, { type: "tool_result", tool_use_id: "e3", content: "ok" }] }, parent_tool_use_id: null, uuid: uuid(), tool_use_result: { structuredPatch: [hunk(1, 1, 1, 1, ["-x", "+y"])] } };
+	const events = await toolEvents(edit, assistant("m3", { type: "tool_use", id: "e3", name: "Edit", input: { file_path: `${P}/c.ts`, old_string: "p", new_string: "q" } }), both);
+	assert.deepEqual(events.filter((e) => e.type === "tool" && e.state === "ok").map((e) => e.type === "tool" && e.diff), [today, "-p\n+q"]);
+});
+
+test("chat previews: Bash carries the whole command on both events when its summary line doesn't show all of it", async () => {
+	for (const command of ["cd src &&\nnpm test", "x".repeat(300), "echo  a", "echo\ta"]) {
+		const events = await toolEvents(assistant("m1", { type: "tool_use", id: "b1", name: "Bash", input: { command } }), toolResult("b1", "out"));
+		assert.deepEqual(events.map((e) => e.type === "tool" && e.state), ["running", "ok"]);
+		for (const e of events) assert.equal(e.type === "tool" && e.command, command, JSON.stringify(command));
+	}
+	const plain = await toolEvents(assistant("m1", { type: "tool_use", id: "b1", name: "Bash", input: { command: "ls -la" } }), toolResult("b1", "out"));
+	for (const e of plain) assert.ok(e.type === "tool" && !("command" in e), "no command when the summary is the command");
+	const read = await toolEvents(assistant("m1", { type: "tool_use", id: "r1", name: "Read", input: { file_path: `${P}/docs/a.md` } }), toolResult("r1", "text"));
+	assert.equal(read[0]!.type === "tool" && read[0]!.summary, "docs/a.md");
+	const nb = await toolEvents(assistant("m1", { type: "tool_use", id: "n1", name: "NotebookEdit", input: { notebook_path: `${P}/n.ipynb`, new_source: "x" } }), toolResult("n1", "ok"));
+	assert.equal(nb[0]!.type === "tool" && nb[0]!.summary, "n.ipynb");
+	assert.equal(summarize("Read", { file_path: "/p/ab/x" }, "/p/a"), "/p/ab/x");
+});
+
+test("chat previews: replayed history has no tool_use_result, so edits keep today's text, with paths from the session's folder", async () => {
+	const read = (async (id: string) => [
+		{ type: "assistant", uuid: uuid(), session_id: id, message: { id: "msg_h", content: [{ type: "tool_use", id: "toolu_e", name: "Edit", input: { file_path: `${P}/a.ts`, old_string: "x", new_string: "y" } }] }, parent_tool_use_id: null, parent_agent_id: null },
+		{ type: "user", uuid: uuid(), session_id: id, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_e", content: "ok" }] }, tool_use_result: { structuredPatch: [hunk(1, 1, 1, 1, ["-x", "+y"])] }, parent_tool_use_id: null, parent_agent_id: null },
+	]) as unknown as typeof getSessionMessages;
+	const { session } = run({ getSessionMessages: read });
+	const history = await session.history();
+	assert.deepEqual(history.at(-1), { type: "tool", id: "toolu_e", name: "Edit", summary: "a.ts", state: "ok", detail: "ok", diff: "-x\n+y" });
+	await session.close();
+});
+
 test("M8b: each launch puts its own random prefix on the ids it numbers, so two launches' rows never share an id", async () => {
 	const ids = [run({ launch: undefined }), run({ launch: undefined })].map(({ events, session }) => {
 		session.send("Same text");
