@@ -1465,3 +1465,37 @@ test("M9b T2: the preflight builds with the agent chosen beside Approve Build, c
 	assert.equal(started.build.cli, other);
 	assert.equal(store.snapshot(project).builds[0]!.cli, other);
 });
+
+// ── Orders (ADR-0041): "unverified" is kept ──
+
+test("Orders T5: a summary that starts with unverified: (any case) adds the Lokkit-Unverified trailer and marks the tick or follow-up; a later verified commit keeps the mark", async (t) => {
+	const fx = await building(t);
+	const { builds, project, build, first, second, wt, git } = fx;
+	const tree = { worktree: build.worktree, gitDir: build.gitDir };
+	writeFileSync(join(wt, "one.txt"), "one\n");
+	const marked = await builds.taskDone(project, build.id, first.id, "  UNVERIFIED: the browser check can't start here ");
+	assert.ok(marked.ok, JSON.stringify(marked));
+	writeFileSync(join(wt, "two.txt"), "two\n");
+	const plain = await builds.taskDone(project, build.id, second.id, "Checked it; not unverified: really");
+	assert.ok(plain.ok, JSON.stringify(plain));
+	const commits = await git.commits(tree, build.baseSha);
+	assert.deepEqual(commits.map((c) => c.trailers), [
+		{ "Lokkit-Build": build.id, "Lokkit-Unverified": "yes", "Lokkit-Task": first.id },
+		{ "Lokkit-Build": build.id, "Lokkit-Task": second.id },
+	]);
+	const messages = (await fx.log()).map((entry) => entry.message);
+	assert.equal(messages[0], `do it\n\nUNVERIFIED: the browser check can't start here\n\nLokkit-Build: ${build.id}\nLokkit-Unverified: yes\nLokkit-Task: ${first.id}`, "the subject and body rules are unchanged");
+	let saved = fx.store.snapshot(project).builds[0]!;
+	assert.deepEqual(saved.ticks.map((tick) => tick.unverified), [true, undefined], "the later verified tick keeps the earlier mark");
+
+	writeFileSync(join(wt, "fix.txt"), "fix\n");
+	const change = await builds.changesDone(project, build.id, "unverified:no tests for this");
+	assert.ok(change.ok && change.committed, JSON.stringify(change));
+	writeFileSync(join(wt, "fix2.txt"), "fix\n");
+	const after = await builds.changesDone(project, build.id, "Fixed the rest");
+	assert.ok(after.ok && after.committed);
+	saved = fx.store.snapshot(project).builds[0]!;
+	assert.deepEqual(saved.followUps.map((f) => f.unverified), [true, undefined]);
+	assert.deepEqual(saved.ticks.map((tick) => tick.unverified), [true, undefined]);
+	assert.deepEqual((await git.commits(tree, build.baseSha)).slice(2).map((c) => c.trailers["Lokkit-Unverified"]), ["yes", undefined]);
+});

@@ -488,8 +488,9 @@ export class Builds {
 					throw new Error(`${JSON.stringify(taskId)} ${known}, so nothing was committed. The current task is ${next.id}: ${next.title}`);
 				}
 				await this.#docs(tree);
-				const { commit, left } = await git.commitAll(tree, message(next.title, `Task ${next.id}`, summary, [["Lokkit-Build", build.id], ["Lokkit-Task", next.id]]));
-				store.tick(project, build.id, next.id, commit);
+				const unverified = isUnverified(summary);
+				const { commit, left } = await git.commitAll(tree, message(next.title, `Task ${next.id}`, summary, [["Lokkit-Build", build.id], ...unverifiedTrailer(unverified), ["Lokkit-Task", next.id]]));
+				store.tick(project, build.id, next.id, commit, unverified);
 				store.clearNeedsUser(project, build.id);
 				if (store.tracker(project, build.id).ready) this.#event(project, build.id, "ready");
 				return result({ commit }, false, left);
@@ -519,9 +520,10 @@ export class Builds {
 				const left = status.filter((entry) => entry.agentSettings).map((entry) => entry.path);
 				let commit: string | undefined;
 				if (status.length > left.length) {
-					const made = await git.commitAll(tree, message(summary ?? "", "Changes after review", undefined, [["Lokkit-Build", build.id], ["Lokkit-Change", String(tracker.build.followUps.length + 1)]]));
+					const unverified = isUnverified(summary);
+					const made = await git.commitAll(tree, message(summary ?? "", "Changes after review", undefined, [["Lokkit-Build", build.id], ...unverifiedTrailer(unverified), ["Lokkit-Change", String(tracker.build.followUps.length + 1)]]));
 					commit = made.commit;
-					store.addFollowUp(project, build.id, commit, line(summary, MAX_SUMMARY));
+					store.addFollowUp(project, build.id, commit, line(summary, MAX_SUMMARY), unverified);
 				}
 				store.clearPendingChange(project, build.id);
 				store.clearNeedsUser(project, build.id);
@@ -686,8 +688,9 @@ export class Builds {
 		const [found] = extra;
 		if (extra.length !== 1 || !found || found.sha !== head || found.trailers["Lokkit-Build"] !== build.id) throw moved;
 		const task = found.trailers["Lokkit-Task"];
-		if (task !== undefined && next && task === next.id) store.tick(project, build.id, task, head);
-		else if (task === undefined && !next && found.trailers["Lokkit-Change"] === String(build.followUps.length + 1)) store.addFollowUp(project, build.id, head, line(found.subject, MAX_SUMMARY));
+		const unverified = found.trailers["Lokkit-Unverified"] === "yes";
+		if (task !== undefined && next && task === next.id) store.tick(project, build.id, task, head, unverified);
+		else if (task === undefined && !next && found.trailers["Lokkit-Change"] === String(build.followUps.length + 1)) store.addFollowUp(project, build.id, head, line(found.subject, MAX_SUMMARY), unverified);
 		else throw moved;
 		return store.tracker(project, build.id);
 	}
@@ -818,6 +821,11 @@ function conflictText(base: string): string {
 function line(text: unknown, max: number): string {
 	return typeof text === "string" ? text.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max).trim() : "";
 }
+
+/** build.md: a summary that starts "unverified:" (any case) says the agent couldn't check something (ADR-0041). */
+const isUnverified = (summary: unknown): boolean => typeof summary === "string" && /^unverified:/i.test(summary.trim());
+/** The trailer that keeps that mark for git readers; the store keeps it on the tick or follow-up. */
+const unverifiedTrailer = (unverified: boolean): (readonly [string, string])[] => unverified ? [["Lokkit-Unverified", "yes"]] : [];
 
 /** A commit message: the subject, the agent's one-line summary when it adds something, then Lokkit's trailers. */
 function message(subject: string, fallback: string, summary: string | undefined, trailers: readonly (readonly [string, string])[]): string {
