@@ -3,13 +3,19 @@
 import { useEffect, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { TabsView, TabView } from "../preload/strip.ts";
 import { Icon, IconButton } from "./Icon.tsx";
+import { fitTabs, projectsSummary, type Summary } from "./stripFit.ts";
 
 export interface StripProps {
 	view: TabsView;
+	/** The strip's width: the tabs that fit show, the rest are in the list. */
+	width: number;
+	/** The list of projects is open. */
+	listOpen: boolean;
 	onSelect(id: number): void;
 	onClose(id: number): void;
 	onAdd(): void;
 	onMenu(id: number): void;
+	onToggleList(): void;
 }
 
 /** A state's words: in the pill, the title and the accessible name. */
@@ -36,7 +42,7 @@ function moveFocus(event: KeyboardEvent<HTMLElement>): void {
 	tabs[Math.max(0, Math.min(tabs.length - 1, to))]!.focus();
 }
 
-function Tab({ tab, onSelect, onClose, onMenu }: { tab: TabView } & Omit<StripProps, "view" | "onAdd">) {
+function Tab({ tab, onSelect, onClose, onMenu }: { tab: TabView } & Pick<StripProps, "onSelect" | "onClose" | "onMenu">) {
 	const menu = (event: MouseEvent | KeyboardEvent) => {
 		event.preventDefault();
 		onMenu(tab.id);
@@ -67,7 +73,19 @@ function Tab({ tab, onSelect, onClose, onMenu }: { tab: TabView } & Omit<StripPr
 	);
 }
 
-export function Strip({ view, onSelect, onClose, onAdd, onMenu }: StripProps) {
+/** Right-aligned: what is out of sight, in words, then the arrow; it opens the list of projects. */
+function ProjectsButton({ summary, expanded, onToggle }: { summary: Summary; expanded: boolean; onToggle(): void }) {
+	const words = projectsSummary(summary);
+	return (
+		<button type="button" className="button button-quiet strip-projects" aria-haspopup="dialog" aria-expanded={expanded} aria-label={words.name} onClick={onToggle}>
+			{words.needs && <span className="strip-projects-needs">{words.needs}</span>}
+			{words.words && <span>{words.words}</span>}
+			<Icon name="chevron-down" size="line" />
+		</button>
+	);
+}
+
+export function Strip({ view, width, listOpen, onSelect, onClose, onAdd, onMenu, onToggleList }: StripProps) {
 	// Each announcement is said once by the polite live region, then cleared so the next is said too.
 	const [said, setSaid] = useState(view.announce ?? "");
 	useEffect(() => {
@@ -86,13 +104,20 @@ export function Strip({ view, onSelect, onClose, onAdd, onMenu }: StripProps) {
 			</div>
 		);
 	}
+	// The tabs that fit, the selected one always; the rest, and the closed ones, are counted on the ProjectsButton.
+	const fit = fitTabs({
+		width, count: view.tabs.length, selected: view.tabs.findIndex((tab) => tab.selected), text: view.closed.needs + view.closed.working > 0, fullScreen: view.fullScreen,
+	});
+	const hidden = view.tabs.filter((_, i) => !fit.shown.includes(i));
+	const summary = { needs: hidden.filter((tab) => tab.state === "needs").length + view.closed.needs, more: hidden.length, background: view.closed.working };
 	return (
 		<div className="strip" data-full-screen={view.fullScreen || undefined}>
 			<div className="strip-buttons" aria-hidden="true" />
 			<div className="strip-tabs" role="tablist" aria-label="Projects" onKeyDown={moveFocus}>
-				{view.tabs.map((tab) => <Tab key={tab.id} tab={tab} onSelect={onSelect} onClose={onClose} onMenu={onMenu} />)}
+				{fit.shown.map((i) => view.tabs[i]!).map((tab) => <Tab key={tab.id} tab={tab} onSelect={onSelect} onClose={onClose} onMenu={onMenu} />)}
 			</div>
 			<IconButton icon="plus" name="Open another project" className="strip-add" onClick={onAdd} />
+			<ProjectsButton summary={summary} expanded={listOpen} onToggle={onToggleList} />
 			{live}
 		</div>
 	);

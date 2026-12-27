@@ -9,7 +9,8 @@ const { Strip } = await import("./Strip.tsx");
 const nothing = () => {};
 const tab = (id: number, name: string, extra: Partial<TabView> = {}): TabView => ({ id, name, project: true, selected: false, mark: "folder", state: "", back: false, ...extra });
 const view = (tabs: TabView[], extra: Partial<TabsView> = {}): TabsView => ({ tabs, closed: { needs: 0, working: 0 }, fullScreen: false, welcome: false, ...extra });
-const draw = (v: TabsView) => render(Strip, { view: v, onSelect: nothing, onClose: nothing, onAdd: nothing, onMenu: nothing });
+const draw = (v: TabsView, width = 1440, listOpen = false) => render(Strip, { view: v, width, listOpen, onSelect: nothing, onClose: nothing, onAdd: nothing, onMenu: nothing, onToggleList: nothing });
+const ARROW = '<button type="button" class="button button-quiet strip-projects" aria-haspopup="dialog" aria-expanded="false" aria-label="Projects">[chevron-down]</button>';
 const tabs = (html: string) => [...html.matchAll(/<button type="button" role="tab"[^>]*>/g)].map((m) => m[0]);
 
 test("strip: one tab, selected: the window buttons' space, a tablist named Projects, the tab with its close button, and +", () => {
@@ -22,6 +23,7 @@ test("strip: one tab, selected: the window buttons' space, a tablist named Proje
 		'<span class="tab-mark" aria-hidden="true">[folder]</span><span class="tab-name">tidepool</span></button>',
 		'<button type="button" class="tab-close" aria-label="Close tidepool" tabindex="0">[x]</button></div></div>',
 		'<button type="button" class="button button-quiet button-icon strip-add">[plus] Open another project</button>',
+		ARROW,
 		'<div class="visually-hidden" aria-live="polite"></div></div>',
 	].join(""));
 });
@@ -33,10 +35,37 @@ test("strip: three tabs: only the selected tab and its close button are in the T
 	assert.equal((html.match(/data-selected/g) ?? []).length, 1);
 });
 
-test("strip: twelve tabs all draw, in order; the fit rule (task 11) decides which show", () => {
-	const twelve = Array.from({ length: 12 }, (_, i) => tab(i + 1, `project-${i + 1}`, { selected: i === 11 }));
-	const html = draw(view(twelve));
-	assert.deepEqual(tabs(html).map((b) => /aria-label="([^"]+)"/.exec(b)![1]), twelve.map((t) => t.name));
+test("strip: twelve tabs: those that fit show, the selected one always, and the ProjectsButton counts the rest", () => {
+	const twelve = Array.from({ length: 12 }, (_, i) => tab(i + 1, `project-${i + 1}`, { selected: i === 11, ...(i === 9 ? { state: "needs" as const } : {}) }));
+	const names = (html: string) => tabs(html).map((b) => /aria-label="([^"]+)"/.exec(b)![1]);
+	assert.deepEqual(names(draw(view(twelve), 1440)), ["project-1", "project-2", "project-3", "project-4", "project-5", "project-6", "project-7", "project-12"]);
+	assert.deepEqual(names(draw(view(twelve), 900)), ["project-1", "project-2", "project-3", "project-12"]);
+	assert.ok(iconWords(draw(view(twelve), 900)).includes(
+		'<button type="button" class="button button-quiet strip-projects" aria-haspopup="dialog" aria-expanded="false" aria-label="Projects, 1 needs you, 8 more">'
+		+ '<span class="strip-projects-needs">1 needs you</span><span>8 more</span>[chevron-down]</button>',
+	), "project-10 needs you, out of sight");
+	// The roving tabindex runs over the tabs shown.
+	assert.equal(tabs(draw(view(twelve), 900)).filter((b) => b.includes('tabindex="0"')).length, 1);
+});
+
+test("strip: the ProjectsButton: just the arrow, closed tabs' words, and expanded", () => {
+	const one = [tab(1, "tidepool", { selected: true })];
+	assert.ok(iconWords(draw(view(one))).includes(ARROW), "nothing to say");
+	assert.ok(iconWords(draw(view(one, { closed: { needs: 2, working: 1 } }))).includes(
+		'aria-label="Projects, 2 need you, 1 working in background"><span class="strip-projects-needs">2 need you</span><span>1 working in background</span>[chevron-down]</button>',
+	));
+	assert.match(draw(view(one), 1440, true), /class="button button-quiet strip-projects" aria-haspopup="dialog" aria-expanded="true"/);
+	const css = readFileSync(new URL("./strip.css", import.meta.url), "utf8");
+	assert.match(css, /\.strip-projects \{[^}]*height: var\(--size-tab\);[^}]*margin-inline-start: auto;[^}]*font: var\(--type-caption\);[^}]*white-space: nowrap;/);
+	assert.match(css, /\.strip-projects\[aria-expanded="true"\] \{\s*color: var\(--ink\);\s*background: var\(--glass-fill\);/);
+	assert.match(css, /\.tab-state\[data-state="needs"\] \.tab-slim,\s*\.strip-projects-needs \{\s*color: var\(--attention\);/, "the Needs you pill, reused");
+	const solid = css.slice(css.indexOf("@media (prefers-reduced-transparency: reduce)"), css.indexOf("@media (prefers-reduced-motion"));
+	assert.ok(solid.includes('.strip-projects[aria-expanded="true"]') && solid.includes(".strip-projects-needs"));
+	assert.ok(css.slice(css.indexOf("@media (prefers-reduced-motion")).includes(".strip-projects"));
+	assert.match(css, /\.strip-add,\s*\.strip-projects,\s*\.tab \{[^}]*app-region: no-drag;/);
+	// The page fits again on each resize.
+	const page = readFileSync(new URL("./stripPage.tsx", import.meta.url), "utf8");
+	assert.ok(page.includes('window.addEventListener("resize", resized);') && page.includes('return () => window.removeEventListener("resize", resized);'));
 });
 
 test("strip: the empty \"Open a project\" tab, and full screen drops the window buttons' space", () => {
@@ -82,7 +111,7 @@ test("strip: a state, wide and slim: the pill and the slim mark both draw, hidde
 	const css = readFileSync(new URL("./strip.css", import.meta.url), "utf8");
 	assert.match(css, /\.tab \{[^}]*container-type: inline-size;/);
 	assert.match(css, /@container \(width < 190px\) \{\s*\.tab-pill \{\s*display: none;\s*\}\s*\.tab-slim \{\s*display: grid;/);
-	assert.match(css, /\.tab-state\[data-state="needs"\] \.tab-pill,\s*\.tab-state\[data-state="needs"\] \.tab-slim \{\s*color: var\(--attention\);\s*background: var\(--attention-tint\);\s*border: 1px solid var\(--attention\);/);
+	assert.match(css, /\.tab-state\[data-state="needs"\] \.tab-pill,\s*\.tab-state\[data-state="needs"\] \.tab-slim,\s*\.strip-projects-needs \{\s*color: var\(--attention\);\s*background: var\(--attention-tint\);\s*border: 1px solid var\(--attention\);/);
 	assert.match(css, /\.tab-state\[data-state="finished"\] \.tab-pill,\s*\.tab-state\[data-state="finished"\] \.tab-slim \{\s*color: var\(--build\);\s*background: var\(--build-tint\);/);
 	assert.match(css, /\.tab\[data-state\] \{\s*color: var\(--ink\);/);
 });
@@ -133,5 +162,5 @@ test("strip: its styles use tokens only, keep the inset ring, and list every tra
 	assert.ok(solid.includes("linear-gradient(var(--attention-tint), var(--attention-tint)), var(--surface-solid-raised)"));
 	assert.ok(solid.includes("linear-gradient(var(--build-tint), var(--build-tint)), var(--surface-solid-raised)"));
 	assert.match(css, /\.strip \{[^}]*app-region: drag;/);
-	assert.match(css, /\.strip-add,\s*\.tab \{[^}]*app-region: no-drag;/);
+	assert.match(css, /\.strip-add,\s*\.strip-projects,\s*\.tab \{[^}]*app-region: no-drag;/);
 });

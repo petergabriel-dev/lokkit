@@ -58,7 +58,7 @@ Projects open as tabs in one Lokkit window. The strip replaces macOS's title bar
 
 ## ProjectsButton
 
-- **File path:** `src/app/renderer/Strip.tsx`, with its words from `projectsSummary` in `src/app/renderer/strip.ts` (task 11).
+- **File path:** `src/app/renderer/Strip.tsx`, with its words from `projectsSummary` in `src/app/renderer/stripFit.ts` (task 11).
 - **Base component:** new, on `.button` (quiet); reuses the Needs you pill.
 - **Design delta:** no right-hand control → a right-aligned button.
 - **Props/types:** `{ summary: { needs: number; more: number; background: number }; expanded: boolean; onToggle() }`.
@@ -74,7 +74,7 @@ Projects open as tabs in one Lokkit window. The strip replaces macOS's title bar
 
 ## The fit rule (task 11)
 
-From `boards/Main.dc.html`. Every number is named in `strip.ts` and here:
+From `boards/Main.dc.html`. Every number is named in `stripFit.ts` and here:
 
 | Name | Value | What |
 |---|---|---|

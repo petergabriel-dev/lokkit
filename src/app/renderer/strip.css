@@ -22,6 +22,8 @@ body {
 	box-sizing: border-box;
 	height: var(--size-strip);
 	padding: var(--space-1) var(--space-2) 0 0;
+	/* The board's pill and mark height, on tabs and the ProjectsButton. */
+	--tab-state-size: 20px;
 	-webkit-app-region: drag;
 	app-region: drag;
 }
@@ -45,6 +47,7 @@ body {
 }
 
 .strip-add,
+.strip-projects,
 .tab {
 	-webkit-app-region: no-drag;
 	app-region: no-drag;
@@ -145,8 +148,6 @@ body {
 /* --- The state: a pill after the name; under 190 px, a 20 px mark in the same colours --- */
 
 .tab-state {
-	/* The board's pill and mark height. */
-	--tab-state-size: 20px;
 	display: grid;
 	flex: none;
 	font: var(--type-caption);
@@ -173,7 +174,8 @@ body {
 }
 
 .tab-state[data-state="needs"] .tab-pill,
-.tab-state[data-state="needs"] .tab-slim {
+.tab-state[data-state="needs"] .tab-slim,
+.strip-projects-needs {
 	color: var(--attention);
 	background: var(--attention-tint);
 	border: 1px solid var(--attention);
@@ -183,6 +185,36 @@ body {
 .tab-state[data-state="finished"] .tab-slim {
 	color: var(--build);
 	background: var(--build-tint);
+}
+
+/* --- ProjectsButton: right-aligned; what is out of sight, then the arrow --- */
+
+.strip-projects {
+	flex: none;
+	gap: var(--space-2);
+	min-height: 0;
+	height: var(--size-tab);
+	margin-inline-start: auto;
+	padding: 0 var(--space-2);
+	font: var(--type-caption);
+	white-space: nowrap;
+	border-radius: var(--radius-md);
+	transition: background-color var(--duration-fade) var(--ease-out);
+}
+
+.strip-projects[aria-expanded="true"] {
+	color: var(--ink);
+	background: var(--glass-fill);
+}
+
+/* The Needs you pill, as on a tab. */
+.strip-projects-needs {
+	display: inline-flex;
+	align-items: center;
+	box-sizing: border-box;
+	height: var(--tab-state-size);
+	padding: 0 var(--space-2);
+	border-radius: var(--radius-pill);
 }
 
 /* @container can't read a custom property: 190px is written here and in ProjectTabs.md. */
@@ -253,9 +285,14 @@ body {
 		background: var(--surface-solid-raised);
 	}
 
+	.strip-projects[aria-expanded="true"] {
+		background: var(--surface-solid-raised);
+	}
+
 	/* The tints over a solid ground, as app.css does. */
 	.tab-state[data-state="needs"] .tab-pill,
-	.tab-state[data-state="needs"] .tab-slim {
+	.tab-state[data-state="needs"] .tab-slim,
+	.strip-projects-needs {
 		background: linear-gradient(var(--attention-tint), var(--attention-tint)), var(--surface-solid-raised);
 	}
 
@@ -267,7 +304,8 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
 	.tab,
-	.tab-close {
+	.tab-close,
+	.strip-projects {
 		transition: none;
 	}
 

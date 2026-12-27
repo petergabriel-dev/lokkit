@@ -14,9 +14,20 @@ declare global {
 
 function StripPage() {
 	const [view, setView] = useState<TabsView>();
+	// The strip fits its tabs to the window's width, again on each resize.
+	const [width, setWidth] = useState(window.innerWidth);
 	useEffect(() => window.strip.onTabs<TabsView>(setView), []);
+	useEffect(() => {
+		const resized = () => setWidth(window.innerWidth);
+		window.addEventListener("resize", resized);
+		return () => window.removeEventListener("resize", resized);
+	}, []);
 	if (!view) return null;
-	return <Strip view={view} onSelect={window.strip.select} onClose={window.strip.close} onAdd={window.strip.add} onMenu={window.strip.showTabMenu} />;
+	// ponytail: the list's open state arrives with the overlay (plan task 13); until then the button reads closed.
+	return (
+		<Strip view={view} width={width} listOpen={false} onSelect={window.strip.select} onClose={window.strip.close} onAdd={window.strip.add}
+			onMenu={window.strip.showTabMenu} onToggleList={window.strip.toggleList} />
+	);
 }
 
 createRoot(document.getElementById("root")!).render(
