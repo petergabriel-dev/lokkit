@@ -2009,6 +2009,35 @@ body {
 	font: var(--type-body);
 }
 
+/* The Review bar's refusal: a short line in words, its reason at the top of the changes. */
+.review-bar-refused {
+	color: var(--danger);
+	font: var(--type-body-strong);
+}
+
+/* Request changes…, open in the bar: at most --size-composer wide and centred. */
+.worker-ask {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	box-sizing: border-box;
+	width: min(100%, var(--size-composer));
+	margin-inline: auto;
+}
+
+.worker-ask > p {
+	margin: 0;
+}
+
+.worker-ask-label {
+	font: var(--type-body-strong);
+}
+
+.worker-ask-hint {
+	font: var(--type-caption);
+	font-weight: 400;
+}
+
 /* The Plan and Notes tabs: the library's plan detail and notes, padded as the panel. */
 .worker-pad {
 	padding: var(--space-3) var(--space-6) var(--space-6);

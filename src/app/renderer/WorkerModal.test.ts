@@ -257,16 +257,18 @@ test("M10b T10: Review in the modal: two panes in WorkerBody, no intro or summar
 	const { BuildReview } = await import("./BuildReview.tsx");
 	const view = { id: "b1", status: "active" as const, baseBranch: "main", branch: "lokkit/b1", ready: true };
 	const review = { head: "a".repeat(40), title: "Plan", baseBranch: "main", branch: "lokkit/b1", baseMoved: false, commits: [], uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] }, merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } } as never;
-	const props = { build: view, title: "Plan", review, loading: false, onRefresh: noop, onMerge: noop, onRequestChanges: noop };
+	const props = { build: view, title: "Plan", review, loading: false, onRefresh: noop, onMerge: noop, onRequestChanges: noop, note: "", onNote: noop, asking: false, onAsk: noop };
 	const html = render(BuildReview, props);
 	assert.match(html, /^<div class="worker-body"><div class="worker-scroll"><div class="worker-split worker-split-review review" data-mode="build" role="group" aria-label="Review: Plan"><section class="review-list" tabindex="0" aria-label="Finished tasks">/);
 	assert.match(html, /<section class="review-changes" tabindex="0" aria-label="Changes">/);
-	assert.match(html, /<\/div><\/div><div class="worker-foot"><div class="review-actions">/, "the actions in the bar");
+	assert.match(html, /<\/div><\/div><div class="worker-foot"><div class="worker-bar">/, "the decision in the bar");
 	assert.doesNotMatch(html, /review-intro|review-summary|lokkit\/b1/, "the branch is in \"…\"");
-	assert.deepEqual(buttons(html), ["Request changes", "Merge", "Refresh"]);
+	assert.deepEqual(buttons(html), ["Request changes…", "Merge…"]);
 	assert.doesNotMatch(html, /Back to conversation|panel-header/);
-	assert.match(html, /<button type="button" class="button button-small button-primary" aria-busy="false">Merge<\/button>/, "Merge enabled once the review allows it");
-	assert.match(render(BuildReview, { ...props, review: { ...(review as object), merge: { refused: "Not yet." } } as never }), /disabled="" aria-busy="false">Merge</);
+	assert.match(html, /<button type="button" class="button button-small button-primary" aria-busy="false">Merge…<\/button>/, "Merge… enabled once the review allows it");
+	assert.match(render(BuildReview, { ...props, review: { ...(review as object), merge: { refused: "Not yet." } } as never }), /disabled="" aria-busy="false">Merge…</);
+	// D4: no bar while it is still building; merged or discarded, none.
+	assert.doesNotMatch(render(BuildReview, { ...props, build: { ...view, ready: false } }), /worker-foot|<button type="button" class="button/);
 	for (const status of ["merged", "discarded"] as const) assert.deepEqual(buttons(render(BuildReview, { ...props, build: { ...view, status } })), [], status);
 	// M10a's merge wait still shows, with Cancel merge.
 	assert.match(render(BuildReview, { ...props, waiting: { name: "Header work", line: "Header work is editing the checkout." }, onCancelMerge: noop }), /Merge waits for the checkout[\s\S]*Cancel merge/);
@@ -348,4 +350,76 @@ test("invariants 1 and 9, worker window: each Plan bar sends the id of the plan 
 	assert.match(menu({ clear: noop, busy: "clear" }), /aria-disabled="true">End planner<\/button><button type="button" class="worker-act" aria-disabled="true" aria-busy="true">Clearing…<\/button>/);
 	assert.deepEqual(buttons(menu({ running: false, resumable: false, clear: noop })), ["Clear draft"]);
 	assert.ok(app.includes('...(tab === "plan" && plan?.status === "draft" ? { clear: () => void refusable(thread, "clear", async () => {'));
+});
+
+test("invariant 4, worker window: the Review bar's rows; Merge… sends the reviewed head whichever task is picked; the note survives Cancel and a tab change and clears on close; Refresh changes only on Review, in \"…\"", async () => {
+	const { BuildReview, ReviewBar } = await import("./BuildReview.tsx");
+	const review = (merge: object, commits = 3) => ({ head: "h".repeat(40), title: "Plan", baseBranch: "main", branch: "lokkit/b1", baseMoved: false, commits: Array.from({ length: commits }, (_, i) => ({ sha: `${i}`.repeat(40), title: `T${i}`, kind: "task", files: [], diff: "", truncated: false })), uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] }, merge }) as never;
+	const ff = { kind: "ff", regenerate: false, duplicateAdrs: [] };
+	const refs = () => ({ cancel: { current: null }, merge: { current: null }, ask: { current: null }, box: { current: null }, fromMerge: { current: false }, cancelled: { current: false } });
+	const sent: unknown[][] = [];
+	const base = {
+		ids: "r", active: true, ready: true, review: review(ff), note: "", asking: false, canMerge: true, canRequest: false, refs: refs(),
+		onNote: (...a: unknown[]) => sent.push(["note", ...a]), onAsk: (...a: unknown[]) => sent.push(["ask", ...a]),
+		onMerge: (...a: unknown[]) => sent.push(["merge", ...a]), onRequestChanges: (...a: unknown[]) => sent.push(["changes", ...a]),
+	};
+	const bar = (props: object) => render(ReviewBar, { ...base, ...props });
+	const line = (html: string) => html.match(/<p class="(worker-bar-text[^"]*)">([^<]*)<span class="review-notice"/)?.slice(1);
+	// Each row: its sentence and buttons.
+	assert.deepEqual(line(bar({})), ["worker-bar-text", "3 commits, ready to go into main"]);
+	assert.deepEqual(buttons(bar({})), ["Request changes…", "Merge…"]);
+	assert.deepEqual(line(bar({ review: review({ kind: "merge", regenerate: true, duplicateAdrs: [] }) })), ["worker-bar-text", "3 commits. main has moved, so Lokkit will make a merge commit. Lokkit will rebuild the decisions index."]);
+	const uncommitted = bar({ review: review({ refused: "x", uncommitted: true }), canMerge: false });
+	assert.deepEqual(line(uncommitted), ["worker-bar-text review-bar-refused", "Merge refused. Commit the changes above first."]);
+	assert.match(uncommitted, /button-primary" disabled="" aria-busy="false">Merge…/);
+	assert.deepEqual(line(bar({ review: review({ refused: "x" }), canMerge: false })), ["worker-bar-text review-bar-refused", "Can&#x27;t merge yet. See why above."]);
+	const waiting = bar({ waiting: { name: "C", line: "C is editing." }, onCancelMerge: noop, busy: "merge" });
+	assert.match(waiting, /^<div class="worker-bar"><div class="checkout-wait" role="status">[^]*Cancel merge<\/button><\/div><div class="worker-bar-line">/);
+	assert.match(waiting, /disabled="">Request changes…<\/button><button type="button" class="button button-small button-primary" disabled="" aria-busy="false">Merge…/);
+	const merged = bar({ active: false, notice: "Merged as 1234567 (fast-forward)." });
+	assert.match(merged, /<p class="worker-bar-text"><span class="review-notice" aria-live="polite">Merged as 1234567 \(fast-forward\)\.<\/span><\/p>/);
+	assert.deepEqual(buttons(merged), []);
+	assert.match(read("./app.css"), /\.review-bar-refused \{\s*color: var\(--danger\);\s*font: var\(--type-body-strong\);/);
+	// Merge… sends the head of the review shown. The bar is never told which task is picked.
+	const clicks = (node: unknown): Record<string, () => void> => {
+		if (!node || typeof node !== "object") return {};
+		const props = (node as { props?: { onClick?: () => void; children?: unknown } }).props;
+		const kids = props?.children;
+		const label = typeof kids === "string" ? kids : Array.isArray(kids) ? kids.filter((k) => typeof k === "string").join("") : "";
+		return Object.assign({}, props?.onClick ? { [label]: props.onClick } : {}, ...(Array.isArray(kids) ? kids : [kids]).map(clicks));
+	};
+	clicks(ReviewBar(base))["Merge…"]!();
+	assert.deepEqual(sent.pop(), ["merge", "h".repeat(40)]);
+	const source = read("./BuildReview.tsx");
+	const passed = source.slice(source.indexOf("<ReviewBar "), source.indexOf("/>", source.indexOf("<ReviewBar ")));
+	assert.doesNotMatch(passed, /shown|picked|sha/, "the picked task can't change what Merge… sends");
+	// Request changes…: the box with its label, hint and the focus; Cancel keeps the note; empty, it can't be sent.
+	const open = bar({ asking: true, note: "Use <b>UTC</b>", canRequest: true, askError: "No <session>." });
+	assert.match(open, /<div class="worker-ask"><label class="worker-ask-label" for="r-note">What should change\?<\/label><textarea id="r-note" class="review-note" rows="3" maxLength="2000" aria-describedby="r-hint">Use &lt;b&gt;UTC&lt;\/b&gt;<\/textarea><p id="r-hint" class="muted worker-ask-hint">The Build gets this and carries on\.<\/p><p class="error" role="alert">No &lt;session&gt;\.<\/p>/);
+	assert.deepEqual(buttons(open), ["Cancel", "Request changes"]);
+	assert.match(bar({ asking: true, note: " " }), /disabled="" aria-busy="false">Request changes<\/button>/);
+	const box = ReviewBar({ ...base, asking: true, note: "Use UTC", canRequest: true });
+	sent.length = 0;
+	clicks(box).Cancel!();
+	assert.deepEqual(sent, [["ask", false]], "Cancel closes the box and leaves the note");
+	clicks(box)["Request changes"]!();
+	assert.deepEqual(sent.pop(), ["changes", "Use UTC"]);
+	assert.ok(source.includes("if (!asking && cancelled.current) ask.current?.focus();"), "Cancel: back to Request changes…");
+	assert.ok(source.includes("if (asking && !wasAsking.current) box.current?.focus();"), "open: the focus in the box");
+	// App holds the note per Build: a tab change keeps it, closing the window clears it, sending clears it.
+	const app = read("./App.tsx");
+	assert.ok(app.includes("note={asks[build.id]?.note ?? \"\"} onNote={(note) => patchAsk(build.id, { note })} asking={asks[build.id]?.open ?? false} onAsk={(open) => patchAsk(build.id, { open })}"));
+	assert.ok(app.includes("useEffect(() => {\n\t\tif (!modal) setAsks({});\n\t}, [modal === undefined]);"));
+	assert.ok(app.includes("// The note is saved: the box closes and clears.\n\t\t\tpatchAsk(build.id, { note: \"\", open: false });"));
+	// D4: none while building, through BuildReview.
+	const props = { build: { id: "b1", status: "active" as const, baseBranch: "main", branch: "b", ready: false }, title: "Plan", review: review(ff), loading: false, onRefresh: noop, onMerge: noop, onRequestChanges: noop, note: "", onNote: noop, asking: false, onAsk: noop };
+	assert.doesNotMatch(render(BuildReview, props), /worker-bar/);
+	// Refresh changes: first in "…", only on Review, "Refreshing…" while it runs, then the focus on "…" whatever happened.
+	const actions = (extra: object) => render(modal.BuildActions, { build: { status: "active", live: true }, onStop: noop, onDiscard: noop, ...extra });
+	assert.deepEqual(buttons(actions({})), ["Pause Build", "Discard Build…"]);
+	assert.deepEqual(buttons(actions({ refresh: { busy: false, onRefresh: noop } })), ["Refresh changes", "Pause Build", "Discard Build…"]);
+	assert.match(actions({ refresh: { busy: true, onRefresh: noop } }), /aria-disabled="true" aria-busy="true">Refreshing…<\/button><button type="button" class="worker-act" aria-disabled="true">Pause Build/);
+	assert.ok(app.includes('{...(tab === "review" ? { refresh: { busy: r?.loading === true, onRefresh: () => void loadReview(build.id) } } : {})}'));
+	assert.ok(read("./WorkerModal.tsx").includes("if (refreshing || !refreshed.current) return;\n\t\trefreshed.current = false;\n\t\tsettleFocus(\"more\");"));
+	assert.doesNotMatch(source, />Refresh</, "no Refresh button in the bar");
 });

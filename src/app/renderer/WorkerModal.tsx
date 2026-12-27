@@ -270,10 +270,20 @@ function Act({ label, busyLabel, busy, off, danger, run }: { label: string; busy
 /**
  * A Build's actions in "…", each only when it applies: Pause Build while its session runs (ends the session, which
  * pauses the Build; no confirmation), Discard Build… while active (main's native confirmation). A merged or discarded
- * Build has none, and a paused one's Resume is in the header (BuildResume). Focus after each: Pause → Resume in the
- * header; Resume → the message field (L29); Discard or a refusal → "…", with the pane closed.
+ * Build has none, and a paused one's Resume is in the header (BuildResume). On the Review tab, Refresh changes comes
+ * first (D13). Focus after each: Pause → Resume in the header; Resume → the message field (L29); Discard, Refresh
+ * changes (in every outcome, so a second Return never reaches Merge) or a refusal → "…", with the pane closed.
  */
-export function BuildActions({ build, busy, error, onStop, onDiscard }: { build: HeaderBuild; busy?: BuildBusy; error?: string; onStop(): void; onDiscard(): void }) {
+export function BuildActions({ build, busy, error, refresh, onStop, onDiscard }: {
+	build: HeaderBuild; busy?: BuildBusy; error?: string; refresh?: { busy: boolean; onRefresh(): void }; onStop(): void; onDiscard(): void;
+}) {
+	const refreshing = refresh?.busy === true;
+	const refreshed = useRef(false);
+	useEffect(() => {
+		if (refreshing || !refreshed.current) return;
+		refreshed.current = false;
+		settleFocus("more");
+	}, [refreshing]);
 	const running = build.live === true;
 	const pending = useRef<BuildBusy | undefined>(undefined);
 	if (busy !== undefined) pending.current = busy;
@@ -287,9 +297,13 @@ export function BuildActions({ build, busy, error, onStop, onDiscard }: { build:
 		pending.current = undefined;
 	}, [busy, running, error]);
 	if (build.status !== "active") return null;
-	const off = busy !== undefined;
+	const off = busy !== undefined || refreshing;
 	return (
 		<>
+			{refresh && <Act label="Refresh changes" busyLabel="Refreshing…" busy={refreshing} off={off} run={() => {
+				refreshed.current = true;
+				refresh.onRefresh();
+			}} />}
 			{running && <Act label="Pause Build" busyLabel="Pausing…" busy={busy === "stop"} off={off} run={onStop} />}
 			<Act label="Discard Build…" busyLabel="Discarding…" busy={busy === "discard"} off={off} danger run={onDiscard} />
 		</>

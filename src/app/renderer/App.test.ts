@@ -1236,9 +1236,10 @@ test("M10a T15: a waiting merge shows its title, who is editing and Cancel merge
 	assert.equal(checkoutWait(checkout, { build: "b-0000000000b2" }), undefined, "another Build's merge doesn't wait");
 	assert.equal(checkoutWait({ waiting: [], merges: [] }, { build: build.id }), undefined);
 	assert.deepEqual(checkoutWait({ holder: { lokkit: "merge" }, waiting: [], merges: [build.id] }, { build: build.id })?.line, "Lokkit is merging another Build. This merge starts when it ends; nothing has changed yet.");
-	const html = render(BuildReview, { build, title: "Plan", review, loading: false, busy: "merge", waiting, onRefresh: noop, onMerge: noop, onRequestChanges: noop, onCancelMerge: noop });
-	assert.match(html, /<div class="checkout-wait" role="status"><p class="checkout-wait-title">Merge waits for the checkout<\/p><p class="checkout-wait-line">Header work is editing\. This merge starts when the checkout is free; nothing has changed yet\.<\/p><button type="button" class="button button-small">Cancel merge<\/button><\/div><div class="review-buttons">/);
-	assert.match(html, /<button type="button" class="button button-small" disabled="" aria-busy="false">Request changes<\/button><button type="button" class="button button-small button-primary" disabled="" aria-busy="false">Merge<\/button>/);
+	const html = render(BuildReview, { build, title: "Plan", review, loading: false, busy: "merge", waiting, onRefresh: noop, onMerge: noop, onRequestChanges: noop, note: "", onNote: noop, asking: false, onAsk: noop, onCancelMerge: noop });
+	// D14: in the bar, above the buttons, both off.
+	assert.match(html, /<div class="worker-bar"><div class="checkout-wait" role="status"><p class="checkout-wait-title">Merge waits for the checkout<\/p><p class="checkout-wait-line">Header work is editing\. This merge starts when the checkout is free; nothing has changed yet\.<\/p><button type="button" class="button button-small">Cancel merge<\/button><\/div><div class="worker-bar-line">/);
+	assert.match(html, /<button type="button" class="button button-small" disabled="">Request changes…<\/button><button type="button" class="button button-small button-primary" disabled="" aria-busy="false">Merge…<\/button>/);
 	assert.doesNotMatch(html, /Merging…/);
 	// Cancel sends checkout:cancel-wait for this Build only; the window never decides the merge may run.
 	assert.ok(app.includes("waiting={checkoutWait(state.checkout, { build: build.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} offers={offerProps} />"));
@@ -1276,13 +1277,13 @@ test("M10a T15: when the wait ends the review shows the merge's own result or re
 	const noop = () => {};
 	const build = { id: "b-0000000000a1", status: "active" as const, baseBranch: "main", branch: "lokkit/b-0000000000a1", ready: true };
 	const review = { head: "a".repeat(40), title: "Plan", baseBranch: "main", branch: "lokkit/b-0000000000a1", baseMoved: false, commits: [], uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] }, merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } } as never;
-	const props = { build, title: "Plan", review, loading: false, onRefresh: noop, onMerge: noop, onRequestChanges: noop, onCancelMerge: noop };
+	const props = { build, title: "Plan", review, loading: false, onRefresh: noop, onMerge: noop, onRequestChanges: noop, note: "", onNote: noop, asking: false, onAsk: noop, onCancelMerge: noop };
 	// No longer waiting, still merging: "Merging…" as today, and no block.
 	const merging = render(BuildReview, { ...props, busy: "merge" });
 	assert.match(merging, /aria-busy="true">Merging…<\/button>/);
 	assert.doesNotMatch(merging, /checkout-wait/);
 	// The merge's result or refusal shows as today.
-	assert.match(render(BuildReview, { ...props, notice: "Merged as aaaaaaa (fast-forward)." }), /<p class="review-notice" aria-live="polite">Merged as aaaaaaa \(fast-forward\)\.<\/p>/);
+	assert.match(render(BuildReview, { ...props, notice: "Merged as aaaaaaa (fast-forward)." }), /<p class="worker-bar-text"><span class="review-notice" aria-live="polite">Merged as aaaaaaa \(fast-forward\)\.<\/span><\/p>/);
 	assert.match(render(BuildReview, { ...props, error: "The base branch moved." }), /<p class="error review-error" role="alert">The base branch moved\.<\/p>/);
 	// A canceled wait returns to ready: the merge's canceled result just clears busy.
 	assert.ok(app.includes("} else if (result.canceled) {\n\t\t\t\tpatchReview(buildId, { busy: undefined });"));
@@ -1448,7 +1449,7 @@ test("M10c T8: a merge refused for uncommitted changes lists the open offers wit
 	const newer = offer("o-00000000000b", "Docs pass", ["README.md", "a.ts"], { state: "declined", taken: [{ path: "a.ts", conversation: "x", sha: "1".repeat(40) }] });
 	const settled = offer("o-00000000000c", "Old", ["z.ts"], { state: "committed", commit: { sha: "2".repeat(40), branch: "main", files: ["z.ts"] } });
 	const offers = { offers: [older, newer, settled], busy: { [older.id]: true }, errors: { [newer.id]: "That offer has nothing left to commit." }, onCommit: noop, onDecline: noop, onCancelWait: noop };
-	const props = { build, title: "Plan", loading: false, onRefresh: noop, onMerge: noop, onRequestChanges: noop, onCancelMerge: noop, offers };
+	const props = { build, title: "Plan", loading: false, onRefresh: noop, onMerge: noop, onRequestChanges: noop, note: "", onNote: noop, asking: false, onAsk: noop, onCancelMerge: noop, offers };
 
 	const html = render(BuildReview, { ...props, review: review({ refused: refusal, files: ["a.ts", "README.md", "loose.txt"], uncommitted: true }) });
 	assert.match(html, /<div class="review-refused" role="alert"><p class="review-refused-title">Merge refused\. Nothing was changed\.<\/p><p class="review-refused-line">The checkout has changes that aren&#x27;t committed\. Commit them here or in each conversation, or with git, then merge again\.<\/p>/);
@@ -1512,7 +1513,7 @@ test("review split: the first task is picked, also when refused; only the picked
 		build, title: "Plan", loading: false,
 		review: { head: "a".repeat(40), commits, merge, uncommitted: [], leftOut: [], docs: { errors: [], warnings: [] } } as never,
 		offers: { offers: [], busy: {}, errors: {}, onCommit: noop, onDecline: noop, onCancelWait: noop },
-		onRefresh: noop, onMerge: noop, onRequestChanges: noop, onCancelMerge: noop, ...over,
+		onRefresh: noop, onMerge: noop, onRequestChanges: noop, note: "", onNote: noop, asking: false, onAsk: noop, onCancelMerge: noop, ...over,
 	});
 	const ready = { kind: "ff", regenerate: false, duplicateAdrs: [] };
 	for (const merge of [ready, { refused: "The checkout has changes." }]) {
@@ -1531,7 +1532,7 @@ test("review split: the first task is picked, also when refused; only the picked
 	assert.match(html, /<span class="review-pick-title">One<\/span><span class="review-pick-stats">1 file <span class="diff-plus">\+2<\/span> <span class="diff-minus">−1<\/span><\/span>/);
 	assert.match(html, /<span class="review-pick-title">Fix it<\/span><span class="review-pick-stats">changes · 1 file<\/span>/);
 	assert.match(html, /<p class="muted review-togo">3 more tasks to go<\/p>/);
-	assert.doesNotMatch(render(BuildReview, props(ready, { build: { ...build, ready: true } })), /to go/);
+	assert.doesNotMatch(render(BuildReview, props(ready, { build: { ...build, ready: true } })), /review-togo/);
 	// The pick stays over a reload while its sha is there, else the first.
 	const two = commits[1]!.sha;
 	assert.equal(pickCommit(commits, two)?.title, "Two");

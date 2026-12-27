@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type Ref } from "react";
+import { useEffect, useId, useRef, useState, type Ref, type RefObject } from "react";
 import type { BuildReview as ReviewData, ReviewCommit } from "../main/builds.ts";
 import type { BuildView } from "../main/policy.ts";
 import { commitStats, readCommitDiff, type CommitDiff } from "./diff.ts";
 import { DiffFileView, RawDiff } from "./Diff.tsx";
+import { reviewSummary } from "./labels.ts";
 import { MergeRefusedOffers, type OfferProps } from "./Offer.tsx";
 import { WorkerBody } from "./WorkerModal.tsx";
 
@@ -18,10 +19,18 @@ interface Props {
 	/** What the last Merge did, announced to screen readers. */
 	notice?: string;
 	busy?: "merge" | "changes";
+	/** Reloads the review: "…"'s Refresh changes, and L40's reload once the last refused offer is committed. */
 	onRefresh(): void;
-	/** Sends the request with the commit this review shows. The main process confirms with the user (invariant 10). */
+	/** Sends the request with the commit this review shows. The main process confirms with the user (invariant 4). */
 	onMerge(head: string): void;
 	onRequestChanges(note: string): void;
+	/** Request changes…: App holds the note and whether the box is open, for each Build, until the window closes. */
+	note: string;
+	onNote(text: string): void;
+	asking: boolean;
+	onAsk(open: boolean): void;
+	/** Why the last request for changes was refused: under the text box, which keeps the text. */
+	askError?: string;
 	/** M10a: the merge waits for the checkout: who holds it, and the block's line (checkoutWait). */
 	waiting?: { name: string; line: string };
 	/** M10a: Cancel merge: the window sends checkout:cancel-wait for this Build. */
@@ -90,12 +99,93 @@ function CommitChanges({ commit, read }: { commit: ReviewCommit; read: CommitDif
 	return <>{read.files.map((file) => <DiffFileView key={file.path} file={file} />)}</>;
 }
 
+export interface ReviewBarProps {
+	ids: string;
+	active: boolean;
+	ready: boolean;
+	review?: ReviewData;
+	notice?: string;
+	busy?: "merge" | "changes";
+	waiting?: { name: string; line: string };
+	onCancelMerge?(): void;
+	note: string;
+	onNote(text: string): void;
+	asking: boolean;
+	onAsk(open: boolean): void;
+	askError?: string;
+	canMerge: boolean;
+	canRequest: boolean;
+	refs: {
+		cancel: RefObject<HTMLButtonElement | null>; merge: RefObject<HTMLButtonElement | null>; ask: RefObject<HTMLButtonElement | null>;
+		box: RefObject<HTMLTextAreaElement | null>; fromMerge: RefObject<boolean>; cancelled: RefObject<boolean>;
+	};
+	onMerge(head: string): void;
+	onRequestChanges(note: string): void;
+}
+
+/**
+ * The Review bar: its sentence (plain text) or the refusal's short line, Request changes… and Merge…; the merge wait above
+ * them (D14); or the open Request changes box. Merge… sends the head of the review shown, never a picked task's commit
+ * (invariant 4); main confirms it natively. No hooks: BuildReview holds the state and the refs.
+ */
+export function ReviewBar({ ids, active, ready, review, notice, busy, waiting, onCancelMerge, note, onNote, asking, onAsk, askError, canMerge, canRequest, refs, onMerge, onRequestChanges }: ReviewBarProps) {
+	const refused = review !== undefined && "refused" in review.merge;
+	const waits = waiting !== undefined;
+	const sentence = review ? reviewSummary(review) : "";
+	return (
+		<div className="worker-bar">
+			{active && waiting && onCancelMerge && (
+				<CheckoutWaitBlock title="Merge waits for the checkout" line={waiting.line} cancel="Cancel merge" onCancel={onCancelMerge} buttonRef={refs.cancel} />
+			)}
+			{active && asking ? (
+				<div className="worker-ask">
+					<label className="worker-ask-label" htmlFor={`${ids}-note`}>What should change?</label>
+					<textarea id={`${ids}-note`} ref={refs.box} className="review-note" rows={3} maxLength={MAX_NOTE} value={note} aria-describedby={`${ids}-hint`}
+						onChange={(event) => onNote(event.target.value)} />
+					<p id={`${ids}-hint`} className="muted worker-ask-hint">The Build gets this and carries on.</p>
+					{askError && <p className="error" role="alert">{askError}</p>}
+					<div className="worker-bar-line">
+						<span className="worker-bar-acts">
+							<button type="button" className="button button-small" onClick={() => {
+								refs.cancelled.current = true;
+								onAsk(false);
+							}}>Cancel</button>
+							<button type="button" className="button button-small button-primary" disabled={!canRequest} aria-busy={busy === "changes"} onClick={() => onRequestChanges(note.trim())}>
+								{busy === "changes" ? "Sending…" : "Request changes"}
+							</button>
+						</span>
+					</div>
+				</div>
+			) : (
+				<div className="worker-bar-line">
+					<p className={refused ? "worker-bar-text review-bar-refused" : "worker-bar-text"}>
+						{!notice && sentence}
+						<span className="review-notice" aria-live="polite">{notice}</span>
+					</p>
+					{active && (
+						<span className="worker-bar-acts">
+							<button type="button" className="button button-small" ref={refs.ask} disabled={!ready || busy !== undefined || waits} onClick={() => onAsk(true)}>Request changes…</button>
+							<button type="button" className="button button-small button-primary" ref={refs.merge} disabled={!canMerge || waits} aria-busy={busy === "merge" && !waits} onClick={() => {
+								refs.fromMerge.current = true;
+								// The commit this review showed, whichever task is picked (invariant 4).
+								if (review) onMerge(review.head);
+							}}>
+								{busy === "merge" && !waits ? "Merging…" : "Merge…"}
+							</button>
+						</span>
+					)}
+				</div>
+			)}
+		</div>
+	);
+}
+
 // A Build's commits, task by task: the finished tasks on the left, the picked one's changes on the right, then Merge
 // and Request changes. Commit titles, file names, diffs, the setup command's output and the agent's findings are
 // agent-written: they render only as React text, never as markup or links (invariant 10).
 // M10b: the WorkerModal's Review tab; its Close and Esc take the user back (no Back to conversation).
-export function BuildReview({ build, title, review, loading, error, notice, busy, onRefresh, onMerge, onRequestChanges, waiting, onCancelMerge, offers }: Props) {
-	const [note, setNote] = useState("");
+export function BuildReview({ build, title, review, loading, error, notice, busy, onRefresh, onMerge, onRequestChanges, note, onNote, asking, onAsk, askError, waiting, onCancelMerge, offers }: Props) {
+	const ids = useId();
 	// Cancel merge takes focus when the wait starts only if Merge had it (the click that started it).
 	const cancel = useRef<HTMLButtonElement>(null);
 	const fromMerge = useRef(false);
@@ -105,22 +195,35 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 		if (!waits) fromMerge.current = false;
 	}, [waits]);
 	// L40: Merge is off until a review allows it, so once the last offer is committed the review reloads by itself. The
-	// refusal goes with it: the focus it held goes to Merge, which still asks before it merges, or to Refresh.
+	// refusal goes with it: the focus it held goes to Merge, which still asks before it merges, or to the refusal's title.
 	const merge = useRef<HTMLButtonElement>(null);
-	const refresh = useRef<HTMLButtonElement>(null);
 	const reloading = useRef(false);
 	useEffect(() => {
 		if (loading || !reloading.current) return;
 		reloading.current = false;
-		if (document.activeElement === document.body) (merge.current?.disabled ? refresh : merge).current?.focus();
+		if (document.activeElement !== document.body) return;
+		if (merge.current && !merge.current.disabled) return merge.current.focus();
+		const line = changes.current?.querySelector<HTMLElement>(".review-refused-title");
+		if (!line) return;
+		line.tabIndex = -1;
+		line.focus();
 	}, [loading]);
+	// Request changes…: the focus goes into the box when it opens, and back to Request changes… on Cancel.
+	const box = useRef<HTMLTextAreaElement>(null);
+	const ask = useRef<HTMLButtonElement>(null);
+	const wasAsking = useRef(asking);
+	const cancelled = useRef(false);
+	useEffect(() => {
+		if (asking && !wasAsking.current) box.current?.focus();
+		if (!asking && cancelled.current) ask.current?.focus();
+		cancelled.current = false;
+		wasAsking.current = asking;
+	}, [asking]);
 	const active = build.status === "active";
 	const refused = review && "refused" in review.merge ? review.merge : undefined;
 	const setup = review?.setup && (review.setup.timedOut || review.setup.exit !== 0) ? review.setup : undefined;
 	// Merge is of the commit shown here: nothing to send until a review has loaded and allows it.
 	const canMerge = active && review !== undefined && !refused && !loading && !busy;
-	// L42: Refresh isn't disabled while it can't run, which would drop the focus its press left there.
-	const off = loading || busy !== undefined;
 	const canRequest = active && build.ready && !busy && note.trim().length > 0;
 
 	// The picked commit: the first to begin with, also when the merge is refused; kept over a reload while its sha is there.
@@ -186,38 +289,15 @@ export function BuildReview({ build, title, review, loading, error, notice, busy
 		</>
 	);
 
-	const foot = (
-		<div className="review-actions">
-			<p className="review-notice" aria-live="polite">{notice}</p>
-			{active && (
-				<label className="review-field">
-					<span>Request changes</span>
-					<textarea className="review-note" rows={2} maxLength={MAX_NOTE} value={note} disabled={!build.ready || busy !== undefined}
-						onChange={(event) => setNote(event.target.value)} />
-				</label>
-			)}
-			{active && waiting && onCancelMerge && (
-				<CheckoutWaitBlock title="Merge waits for the checkout" line={waiting.line} cancel="Cancel merge" onCancel={onCancelMerge} buttonRef={cancel} />
-			)}
-			{active && (
-				<div className="review-buttons">
-					<button type="button" className="button button-small" disabled={!canRequest || waits} aria-busy={busy === "changes"} onClick={() => onRequestChanges(note.trim())}>
-						{busy === "changes" ? "Sending…" : "Request changes"}
-					</button>
-					<button type="button" className="button button-small button-primary" ref={merge} disabled={!canMerge || waits} aria-busy={busy === "merge" && !waits} onClick={() => {
-						fromMerge.current = true;
-						if (review) onMerge(review.head);
-					}}>
-						{busy === "merge" && !waits ? "Merging…" : "Merge"}
-					</button>
-					<button type="button" className="button button-small" ref={refresh} aria-disabled={off || undefined} onClick={() => !off && onRefresh()}>Refresh</button>
-				</div>
-			)}
-		</div>
-	);
+	// The bar (D4): only while the Build is active and ready, and once to say a merge went in.
+	const bar = (active && build.ready) || notice ? (
+		<ReviewBar ids={ids} active={active} ready={build.ready} review={review} notice={notice} busy={busy} waiting={waiting} onCancelMerge={onCancelMerge}
+			note={note} onNote={onNote} asking={asking} onAsk={onAsk} askError={askError} canMerge={canMerge} canRequest={canRequest}
+			refs={{ cancel, merge, ask, box, fromMerge, cancelled }} onMerge={onMerge} onRequestChanges={onRequestChanges} />
+	) : undefined;
 
 	return (
-		<WorkerBody foot={foot}>
+		<WorkerBody foot={bar}>
 			<div className="worker-split worker-split-review review" data-mode="build" role="group" aria-label={`Review: ${title}`}>
 				<section className="review-list" tabIndex={0} aria-label="Finished tasks">
 					{loading && !review && <p className="muted review-list-note" aria-live="polite">Loading review…</p>}

@@ -39,6 +39,8 @@ interface ReviewState {
 	/** What the last Merge did. */
 	notice?: string;
 	busy?: "merge" | "changes";
+	/** Why the last Request changes was refused: under its text box. */
+	askError?: string;
 }
 
 /** M10b: the worker the WorkerModal shows: a planner by its thread (a session id), or a Build. */
@@ -101,6 +103,13 @@ export function App() {
 	const [answered, setAnswered] = useState<Answered>(() => new Map());
 	const [logs, setLogs] = useState<Record<string, ChatEvent[] | null>>({});
 	const [workerBusy, setWorkerBusy] = useState<Record<string, "stop" | "end" | "discard" | "approve" | "dismiss" | "clear">>({});
+	/** Request changes… per Build: the note and whether its box is open, kept until the window closes. */
+	const [asks, setAsks] = useState<Record<string, { note: string; open: boolean }>>({});
+	useEffect(() => {
+		if (!modal) setAsks({});
+	}, [modal === undefined]);
+	const patchAsk = (buildId: string, change: Partial<{ note: string; open: boolean }>) =>
+		setAsks((all) => ({ ...all, [buildId]: { ...(all[buildId] ?? { note: "", open: false }), ...change } }));
 	/** A refused Clear draft (by planner thread) or Dismiss (by Build id), until the next try. */
 	const [workerErrors, setWorkerErrors] = useState<Record<string, string>>({});
 	// Each CLI's login in this window (M7 task 12).
@@ -846,18 +855,20 @@ export function App() {
 	async function requestChanges(build: BuildView, note: string) {
 		if (busyBuilds.current.has(build.id)) return;
 		busyBuilds.current.add(build.id);
-		patchReview(build.id, { busy: "changes", error: undefined, notice: undefined });
+		patchReview(build.id, { busy: "changes", error: undefined, notice: undefined, askError: undefined });
 		const held = current.current.sessions.find((s) => s.id === build.thread && isRunning(s.status));
 		if (!held) acceptChat(build.thread);
 		try {
 			const result = await window.lokkit.requestBuildChanges(build.id, note);
 			if (!result.ok) {
-				// Refused before anything was touched.
+				// Refused before anything was touched: the box keeps the text, with the reason under it.
 				if (!held) dropChat(build.thread);
-				return patchReview(build.id, { busy: undefined, error: result.error });
+				return patchReview(build.id, { busy: undefined, askError: result.error });
 			}
+			// The note is saved: the box closes and clears.
+			patchAsk(build.id, { note: "", open: false });
 			if (!result.session.ok) {
-				// The note is saved. The Build is paused, or its session didn't take the message: Resume carries the request.
+				// The Build is paused, or its session didn't take the message: Resume carries the request.
 				if (!held) dropChat(build.thread);
 				return patchReview(build.id, { busy: undefined, error: `Your request is saved, but the Build's session didn't get it: ${result.session.error}` });
 			}
@@ -1602,6 +1613,8 @@ export function App() {
 		) : tab === "review" ? (
 			<BuildReview key={build.id} build={build} title={title} review={r?.review} loading={r?.loading ?? true} error={r?.error} notice={r?.notice} busy={r?.busy}
 				onRefresh={() => void loadReview(build.id)} onMerge={(head) => void mergeBuild(build.id, head)} onRequestChanges={(note) => void requestChanges(build, note)}
+				note={asks[build.id]?.note ?? ""} onNote={(note) => patchAsk(build.id, { note })} asking={asks[build.id]?.open ?? false} onAsk={(open) => patchAsk(build.id, { open })}
+				{...(r?.askError ? { askError: r.askError } : {})}
 				waiting={checkoutWait(state.checkout, { build: build.id })} onCancelMerge={() => void window.lokkit.cancelMergeWait(build.id)} offers={offerProps} />
 		) : running ? panelFor(session, true, true) : <SavedLog events={logs[build.thread]} ended={buildEndedLine(build.status)} thumbs={window.lokkit.thumb} />;
 		const resumingNowBusy = resuming[build.thread]?.busy === true;
@@ -1614,6 +1627,7 @@ export function App() {
 			menu: (
 				<BuildActions build={{ status: build.status, live: running }} busy={resumingNowBusy ? "resume" : busy === "stop" || busy === "discard" ? busy : undefined}
 					{...(refused ? { error: refused } : {})}
+					{...(tab === "review" ? { refresh: { busy: r?.loading === true, onRefresh: () => void loadReview(build.id) } } : {})}
 					onStop={() => session && void working(build.id, "stop", () => closeSession(session.key))}
 					onDiscard={() => void working(build.id, "discard", () => discardBuild(build))} />
 			),

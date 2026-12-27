@@ -130,12 +130,15 @@ test("an active plan's status says what its Build waits for, and a revision says
 	assert.equal(planStatus({ status: "cleared" }, undefined, false), "Cleared");
 });
 
-test("a review's summary says how it merges, the index Lokkit rebuilds and any shared decision number", () => {
-	const review = { baseBranch: "main", branch: "lokkit/b-1", commits: [1, 2, 3] };
-	assert.equal(reviewSummary({ ...review, merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } }), "main ← lokkit/b-1 · 3 commits · Fast-forward");
-	assert.equal(reviewSummary({ ...review, commits: [1], merge: { kind: "merge", regenerate: true, duplicateAdrs: ["ADR-0019"] } }),
-		"main ← lokkit/b-1 · 1 commit · main has moved: Lokkit will make a merge commit · Lokkit will rebuild the decisions index · ADR-0019 would be used by two decision records: renumber one afterwards");
-	assert.equal(reviewSummary({ ...review, merge: { refused: "It conflicts with main." } }), "main ← lokkit/b-1 · 3 commits · Can't merge yet");
+test("the Review bar's sentence: how it merges, the index Lokkit rebuilds and any shared decision number; a refusal is a short line", () => {
+	const review = { baseBranch: "main", commits: [1, 2, 3] };
+	assert.equal(reviewSummary({ ...review, merge: { kind: "ff", regenerate: false, duplicateAdrs: [] } }), "3 commits, ready to go into main");
+	assert.equal(reviewSummary({ ...review, commits: [1], merge: { kind: "ff", regenerate: true, duplicateAdrs: [] } }), "1 commit, ready to go into main. Lokkit will rebuild the decisions index.");
+	assert.equal(reviewSummary({ ...review, merge: { kind: "merge", regenerate: false, duplicateAdrs: [] } }), "3 commits. main has moved, so Lokkit will make a merge commit.");
+	assert.equal(reviewSummary({ ...review, commits: [1], merge: { kind: "merge", regenerate: true, duplicateAdrs: ["ADR-0019", "ADR\u00070020"] } }),
+		"1 commit. main has moved, so Lokkit will make a merge commit. Lokkit will rebuild the decisions index. ADR-0019, ADR 0020 would be used by two decision records: renumber one afterwards.");
+	assert.equal(reviewSummary({ ...review, merge: { refused: "It conflicts with main." } }), "Can't merge yet. See why above.");
+	assert.equal(reviewSummary({ ...review, merge: { refused: "Merge refused.", uncommitted: true } }), "Merge refused. Commit the changes above first.");
 });
 
 test("M8b T13: a Code thread is named and labelled as the other modes, with its current agent", () => {

@@ -151,21 +151,23 @@ export function planStatus(
 }
 
 /**
- * The line under a review's title: "main ← lokkit/b-1 · 3 commits · Fast-forward", with how a merge
- * commit would go, the decisions index Lokkit rebuilds, and decision numbers that would be shared.
+ * The Review bar's sentence: "3 commits, ready to go into main", or that main has moved so Lokkit will make a merge
+ * commit, then the decisions index Lokkit rebuilds and decision numbers that would be shared. A refusal is a short
+ * line; its reason is at the top of the changes.
  */
 export function reviewSummary(review: {
-	baseBranch: string; branch: string; commits: readonly unknown[];
-	merge: { kind: "ff" | "merge"; regenerate: boolean; duplicateAdrs: string[] } | { refused: string };
+	baseBranch: string; commits: readonly unknown[];
+	merge: { kind: "ff" | "merge"; regenerate: boolean; duplicateAdrs: string[] } | { refused: string; uncommitted?: boolean };
 }): string {
+	if ("refused" in review.merge) return review.merge.uncommitted ? "Merge refused. Commit the changes above first." : "Can't merge yet. See why above.";
 	const commits = `${review.commits.length} commit${review.commits.length === 1 ? "" : "s"}`;
-	const parts = [`${review.baseBranch} ← ${review.branch}`, commits];
-	if ("refused" in review.merge) return [...parts, "Can't merge yet"].join(" · ");
-	parts.push(review.merge.kind === "ff" ? "Fast-forward" : `${review.baseBranch} has moved: Lokkit will make a merge commit`);
-	if (review.merge.regenerate) parts.push("Lokkit will rebuild the decisions index");
+	const first = review.merge.kind === "ff" ? `${commits}, ready to go into ${review.baseBranch}` : `${commits}. ${review.baseBranch} has moved, so Lokkit will make a merge commit.`;
 	const shared = review.merge.duplicateAdrs.map(plain);
-	if (shared.length) parts.push(`${shared.join(", ")} would be used by two decision records: renumber one afterwards`);
-	return parts.join(" · ");
+	const more = [
+		...(review.merge.regenerate ? ["Lokkit will rebuild the decisions index."] : []),
+		...(shared.length ? [`${shared.join(", ")} would be used by two decision records: renumber one afterwards.`] : []),
+	];
+	return more.length ? [first.endsWith(".") ? first : `${first}.`, ...more].join(" ") : first;
 }
 
 /**
