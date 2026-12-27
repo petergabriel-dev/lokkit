@@ -86,13 +86,14 @@ async page => {
   await agent("codex", { signedIn: false }); await page.keyboard.press("Enter"); await wait();
   check("installed: its help closes, and the focus is on Sign in…", [await row("codex"), await focus()], [["Not signed in", "Sign in…", "", ""], "Sign in: Codex"]);
 
-  await page.setViewportSize({ width: 900, height: 600 });
+  // The smallest page: the 900×600 window under the strip.
+  await page.setViewportSize({ width: 900, height: 560 });
   await load("open=none&signedout=claude&missing=codex");
   await answer("signIn", { signedIn: false, error: "x" });
   await button("Sign in: Claude Code").click(); await wait(10);
   await page.evaluate(() => { for (let n = 1; n < 30; n++) window.lk.line("claude", `Line ${n} from the login`); });
   await wait(); await press("How to install Codex");
-  check("900×600, long: only the list scrolls, its open help is in view, and so is the footer", await page.evaluate(() => {
+  check("900×560, long: only the list scrolls, its open help is in view, and so is the footer", await page.evaluate(() => {
     const inside = (el, r = el.getBoundingClientRect()) => r.top >= 0 && r.bottom <= innerHeight;
     const list = document.querySelector(".setup-agents"), help = document.querySelector('[data-agent="codex"] .setup-help').getBoundingClientRect(), box = list.getBoundingClientRect();
     return [list.scrollHeight > list.clientHeight, help.top >= box.top - 1 && help.bottom <= box.bottom + 1, inside(document.querySelector(".setup-card")), inside(document.querySelector(".setup-foot button")), document.documentElement.scrollHeight <= innerHeight];

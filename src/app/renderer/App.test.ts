@@ -93,7 +93,10 @@ test("MF11: the page itself never scrolls, and the grid's narrowest columns fit 
 
 test("M10d T4: the field, glass columns and Button, never frosted, with Reduce transparency and reduced motion", () => {
 	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
-	assert.match(rule("body"), /radial-gradient\([^;]*var\(--ambient-pool-cool\)[^;]*var\(--ambient-pool-glow\)[^;]*var\(--ambient-base\);/);
+	// Project tabs: the page is see-through and draws no field; the strip's page draws it once, behind every project (strip.css).
+	assert.doesNotMatch(rule("body"), /background|ambient/);
+	assert.doesNotMatch(read("./app.css").replace(/\/\*[\s\S]*?\*\//g, ""), /^\s*(html|body|#root)[^{]*\{[^}]*background/m);
+	assert.match(read("./strip.css"), /html,\nbody \{\n\tbackground:\n\t\tradial-gradient\([^;]*var\(--ambient-pool-cool\)[^;]*var\(--ambient-pool-glow\)[^;]*var\(--ambient-base\);/);
 	assert.match(rule(".threads,\n.usage,\n.centre,\n.pane"), /background: linear-gradient\(135deg, var\(--glass-sheen\), transparent 45%\), var\(--glass-fill\);\s*border: 1px solid var\(--glass-stroke\);\s*border-radius: var\(--radius-lg\);\s*box-shadow: var\(--shadow-glass\);/);
 	assert.match(rule(".button"), /min-height: var\(--size-button\);[\s\S]*font: var\(--type-body-strong\);[\s\S]*background: var\(--glass-fill\);[\s\S]*border-radius: var\(--radius-md\);/);
 	assert.match(rule(".button-small"), /min-height: var\(--size-control\);/, "24 px, the WCAG 2.2 minimum target");
@@ -978,6 +981,8 @@ test("first message: the suggestions' and the note's rules: ellipsis before the 
 test("onboarding: Welcome and agents' rules: tokens only, the card within the window with only its list scrolling, and solid under Reduce transparency", () => {
 	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
 	assert.match(rule(".setup"), /--scale: 0\.75;[\s\S]*var\(--size-setup-small\);\s*column-gap: 40px;/);
+	// Project tabs: taller than the 900×560 page, Welcome and agents scrolls inside, from its top.
+	assert.match(rule(".setup"), /align-items: safe center;\s*justify-content: safe center;[\s\S]*height: 100%;[\s\S]*overflow-y: auto;/);
 	assert.match(css, /@media \(min-width: 1000px\) \{\s*\.setup \{\s*--scale: 0\.9;\s*column-gap: 72px;[^}]*var\(--size-setup\);/);
 	assert.match(rule(".setup-intro"), /grid-template-columns: 100%;/, "the captions are as wide as the scaled cards");
 	assert.match(rule(".setup-card"), /max-height: calc\(100% - 2 \* var\(--space-2\)\);/);

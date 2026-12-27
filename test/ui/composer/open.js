@@ -75,8 +75,8 @@ async page => {
   await locate.click(); await wait(200);
   check("Locate, done: the project opens", await opened(), 1);
 
-  // The smallest window, six long names, an alert.
-  await page.setViewportSize({ width: 900, height: 600 });
+  // The smallest page (the 900×600 window under the strip), six long names, an alert.
+  await page.setViewportSize({ width: 900, height: 560 });
   await load("long");
   const fits = () => page.evaluate(() => {
     const card = document.querySelector(".open-project"), box = card.getBoundingClientRect(), bad = [];
@@ -88,7 +88,7 @@ async page => {
     for (const el of card.querySelectorAll("[title]")) if (el.title === "") bad.push("no full text");
     return [bad, box.top >= 0 && box.bottom <= innerHeight, card.scrollHeight <= card.clientHeight, card.scrollWidth <= card.clientWidth, document.querySelectorAll(".recent-list button").length];
   });
-  check("900×600, six long names", await fits(), [[], true, true, true, 6]);
+  check("900×560, six long names", await fits(), [[], true, true, true, 6]);
   await answer("openRecent", { status: "error", error: "x", refused: { name: "scratch", reason: "It's in a temporary folder (/private/tmp). Choose a folder somewhere else." } });
   await page.keyboard.press("Enter"); await wait(200);
   check("with an alert too", await fits(), [[], true, true, true, 6]);
