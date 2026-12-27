@@ -281,6 +281,8 @@ export interface ApproveBuildProps {
 	onApprove(planId: string, choice: BuildChoice): void;
 	/** More actions on Approve Build's line: the Plans pane's Clear. */
 	children?: ReactNode;
+	/** The worker window's bar: the cap's reason, the planner's suggestion and errors above one line of "Build with", the picker and the button. */
+	bar?: boolean;
 }
 
 /**
@@ -318,38 +320,58 @@ export function approveChoice({ plan, agent, models, connected, picked, choice }
  * pane and in Home's card. It only sends the request: main checks the choice against the agent's saved
  * list and confirms with the user in a native dialog that names them (invariants 1 and 10).
  */
-export function ApproveBuild({ plan, agent, models, connected, approving, error, buildCap, onApprove, children }: ApproveBuildProps) {
+export function ApproveBuild({ plan, agent, models, connected, approving, error, buildCap, onApprove, children, bar = false }: ApproveBuildProps) {
 	const ids = useId();
 	const [picked, setPicked] = useState<Cli>();
 	const [choice, setChoice] = useState<{ model?: string; effort?: string }>();
 	const { cli, agents, suggested, suggestedEffort, model, effort, send } = approveChoice({ plan, agent, models, connected, picked, choice });
 	const off = approving !== undefined || buildCap !== undefined;
 	const capped = buildCap !== undefined;
+	const label = <span className="picker-label" id={`${ids}-with`}>Build with</span>;
+	const picker = (
+		<AgentPicker agents={pickerAgents(connected, [], [], agents)} lists={models} value={{ cli: cli ?? AGENTS[0]!, ...(model !== undefined && { model }), ...(effort !== undefined && { effort }) }}
+			describedBy={`${ids}-with`} disabled={off} onChange={(next) => {
+				// A new agent resets the model and effort to its defaults. Only a picked agent goes with the request.
+				if (next.cli !== cli) setPicked(next.cli);
+				setChoice({ ...(next.model !== undefined ? { model: next.model } : {}), ...(next.effort !== undefined ? { effort: next.effort } : {}) });
+			}} />
+	);
+	const note = suggested && <p className="muted plan-choice-note">Suggested by the planner: {suggested.label}{suggestedEffort !== undefined ? ` · ${suggestedEffort}` : ""}</p>;
+	// Starting covers the setup command too, which can take minutes. At the cap, the reason is visible text and the
+	// button's description, not a tooltip. The confirmation, in main, names the agent, model and effort.
+	const button = (
+		<button type="button" className="button button-small button-primary" disabled={off || plan.taskCount === 0 || cli === undefined} aria-busy={approving === plan.id}
+			aria-describedby={capped ? `${ids}-cap` : undefined}
+			title={plan.taskCount === 0 ? "This plan has no tasks to build." : undefined} onClick={() => onApprove(plan.id, send)}>
+			{approving === plan.id ? "Starting…" : "Approve Build…"}
+		</button>
+	);
+	const cap = capped && <p id={`${ids}-cap`} className="muted plan-cap">{buildCap}</p>;
+	const failed = error && <p className="error" role="alert">{error}</p>;
+	if (bar) {
+		return (
+			<div className="worker-bar">
+				{cap}
+				{note}
+				{failed}
+				<div className="worker-bar-line">{label}{picker}<span className="worker-bar-acts">{children}{button}</span></div>
+			</div>
+		);
+	}
 	return (
 		<>
-			{/* The agent, model and effort, before the button that starts it: the confirmation names them. */}
+			{/* The agent, model and effort, before the button that starts it. */}
 			<div className="plan-choice">
-				<span className="picker-label" id={`${ids}-with`}>Build with</span>
-				<AgentPicker agents={pickerAgents(connected, [], [], agents)} lists={models} value={{ cli: cli ?? AGENTS[0]!, ...(model !== undefined && { model }), ...(effort !== undefined && { effort }) }}
-					describedBy={`${ids}-with`} disabled={off} onChange={(next) => {
-						// A new agent resets the model and effort to its defaults. Only a picked agent goes with the request.
-						if (next.cli !== cli) setPicked(next.cli);
-						setChoice({ ...(next.model !== undefined ? { model: next.model } : {}), ...(next.effort !== undefined ? { effort: next.effort } : {}) });
-					}} />
-				{suggested && <p className="muted plan-choice-note">Suggested by the planner: {suggested.label}{suggestedEffort !== undefined ? ` · ${suggestedEffort}` : ""}</p>}
+				{label}
+				{picker}
+				{note}
 			</div>
 			<p className="plan-actions">
-				{/* Starting covers the setup command too, which can take minutes. At the cap, the reason is visible
-				    text under the actions and the button's description, not a tooltip. */}
-				<button type="button" className="button button-small button-primary" disabled={off || plan.taskCount === 0 || cli === undefined} aria-busy={approving === plan.id}
-					aria-describedby={capped ? `${ids}-cap` : undefined}
-					title={plan.taskCount === 0 ? "This plan has no tasks to build." : undefined} onClick={() => onApprove(plan.id, send)}>
-					{approving === plan.id ? "Starting…" : "Approve Build"}
-				</button>
+				{button}
 				{children}
 			</p>
-			{capped && <p id={`${ids}-cap`} className="muted plan-cap">{buildCap}</p>}
-			{error && <p className="error" role="alert">{error}</p>}
+			{cap}
+			{failed}
 		</>
 	);
 }

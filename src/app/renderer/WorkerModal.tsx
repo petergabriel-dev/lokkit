@@ -13,7 +13,7 @@ import { IconButton } from "./Icon.tsx";
 import { noteWhen } from "./labels.ts";
 import { buildOf, NOTE_WORDS } from "./PlansPane.tsx";
 import { latestPlan, type WorkerTab } from "./work.ts";
-import { PlanBar, usePlanBody, WorkerPlan, type PlanBarProps } from "./WorkerPlan.tsx";
+import { ChangeBar, PlanBar, planBarKind, usePlanBody, WorkerPlan, type PlanBarProps } from "./WorkerPlan.tsx";
 
 export type WorkerKind = "planner" | "build";
 
@@ -309,27 +309,42 @@ export function BuildResume({ busy, off, onResume }: { busy: boolean; off: boole
  * confirmation, since the planner can be resumed); Resume planner once it has ended or was closed with a saved
  * conversation; neither with nothing saved. `blocked` holds End planner while the session restarts. Focus follows the
  * user's own click: to "…" after End planner, to the message field once the planner runs again, to "…" on a refusal.
+ * `clear`, while the Plan tab shows a draft: Clear draft (D9), after which focus is on "…" whatever the outcome.
  */
-export function PlannerActions({ running, resumable, busy, blocked = false, error, onEnd, onResume }: { running: boolean; resumable: boolean; busy?: "end" | "resume"; blocked?: boolean; error?: string; onEnd(): void; onResume(): void }) {
+export function PlannerActions({ running, resumable, busy, blocked = false, error, clear, onEnd, onResume }: {
+	running: boolean; resumable: boolean; busy?: "end" | "resume" | "clear"; blocked?: boolean; error?: string; clear?: () => void; onEnd(): void; onResume(): void;
+}) {
 	const was = useRef(running);
-	const clicked = useRef(false);
+	const clicked = useRef<"session" | "clear" | undefined>(undefined);
 	useEffect(() => {
 		if (busy !== undefined) return;
 		const mine = clicked.current;
-		clicked.current = false;
-		if (mine && error !== undefined) return settleFocus("more");
+		clicked.current = undefined;
+		if (mine === "clear" || (mine && error !== undefined)) return settleFocus("more");
 		if (was.current === running) return;
 		was.current = running;
 		if (mine) settleFocus(running ? "field" : "more");
 	}, [running, busy, error]);
-	if (!(running || resumable || busy !== undefined)) return null;
-	const off = busy !== undefined || (running && blocked);
+	const session = running || resumable || busy === "end" || busy === "resume";
+	if (!session && !clear) return null;
+	const off = busy !== undefined;
 	return (
-		<Act label={running ? "End planner" : "Resume planner"} busyLabel={busy === "end" ? "Ending…" : "Resuming…"} busy={busy !== undefined} off={off}
-			run={() => {
-				clicked.current = true;
-				(running ? onEnd : onResume)();
-			}} />
+		<>
+			{session && (
+				<Act label={running ? "End planner" : "Resume planner"} busyLabel={busy === "end" ? "Ending…" : "Resuming…"} busy={busy === "end" || busy === "resume"} off={off || (running && blocked)}
+					run={() => {
+						clicked.current = "session";
+						(running ? onEnd : onResume)();
+					}} />
+			)}
+			{clear && (
+				<Act label="Clear draft" busyLabel="Clearing…" busy={busy === "clear"} off={off}
+					run={() => {
+						clicked.current = "clear";
+						clear();
+					}} />
+			)}
+		</>
 	);
 }
 
@@ -358,6 +373,8 @@ export interface BuildTasksProps {
 	working?: boolean;
 	/** While Approve revision… or Dismiss is sending. */
 	busy?: "approve" | "dismiss";
+	/** Why the last Approve revision… or Dismiss was refused: in the bar. */
+	error?: string;
 	onApproveRevision(buildId: string, planId: string): void;
 	onDismiss(buildId: string): void;
 }
@@ -367,25 +384,17 @@ export interface BuildTasksProps {
  * Build's reason above the text, the revised plan's text and list once it is saved, and Approve revision… (main's
  * native confirmation) and Dismiss in the bar.
  */
-export function BuildTasks({ build, plan, revision, plans, builds, working, busy, onApproveRevision, onDismiss }: BuildTasksProps) {
+export function BuildTasks({ build, plan, revision, plans, builds, working, busy, error, onApproveRevision, onDismiss }: BuildTasksProps) {
 	const waiting = build.status === "active" ? build.planChange : undefined;
 	const revisionId = waiting?.revision;
 	const record = plan?.ok ? plan.plan : undefined;
+	// Approve revision… only with the revised text shown, and for the revision that waits (invariant 9).
+	const revised = revision?.ok && revision.plan.id === revisionId ? revision : undefined;
+	const refused = error ?? (revision && !revision.ok ? revision.error : undefined);
 	const foot = waiting && (
-		<>
-			{revision && !revision.ok && <p className="error" role="alert">{revision.error}</p>}
-			<p className="plan-actions">
-				{revisionId && (
-					<button type="button" className="button button-small" disabled={busy !== undefined} aria-busy={busy === "approve" || undefined}
-						onClick={() => onApproveRevision(build.id, revisionId)}>
-						{busy === "approve" ? "Approving…" : "Approve revision…"}
-					</button>
-				)}
-				<button type="button" className="button button-small" disabled={busy !== undefined} aria-busy={busy === "dismiss" || undefined} onClick={() => onDismiss(build.id)}>
-					{busy === "dismiss" ? "Dismissing…" : "Dismiss"}
-				</button>
-			</p>
-		</>
+		<ChangeBar buildId={build.id} {...(plan?.ok ? { body: plan } : {})} {...(revised ? { revision: revised } : {})} finished={new Set(build.ticks.map((t) => t.task)).size}
+			{...(busy ? { busy } : {})} {...(refused ? { error: refused } : {})}
+			onApproveRevision={onApproveRevision} onDismiss={onDismiss} />
 	);
 	return (
 		<WorkerBody foot={foot}>
@@ -393,7 +402,7 @@ export function BuildTasks({ build, plan, revision, plans, builds, working, busy
 			{plan && !plan.ok && <p className="error worker-message" role="alert">{plan.error}</p>}
 			{plan?.ok && record && (
 				<WorkerPlan body={plan} plan={record} plans={plans} builds={builds} ticks={build.ticks} working={working}
-					{...(waiting ? { change: { reason: waiting.reason, ...(revision?.ok ? { revision } : {}) } } : {})} />
+					{...(waiting ? { change: { reason: waiting.reason, ...(revised ? { revision: revised } : {}) } } : {})} />
 			)}
 		</WorkerBody>
 	);
@@ -410,22 +419,24 @@ export function BuildTasksTab(props: Omit<BuildTasksProps, "plan" | "revision"> 
 /** The planner's Plan tab when it has none yet. */
 export const NO_PLAN_YET = "No plan yet. The planner saves one when it's ready.";
 
+/** The plan a planner's Plan tab shows: the one asked for (the library's, or "Based on" and "Replaced by"), else its latest. */
+export const shownPlan = (plans: readonly PlanRecord[], thread: string | undefined, id: string | undefined): PlanRecord | undefined =>
+	(id === undefined ? undefined : plans.find((p) => p.id === id)) ?? latestPlan(plans as PlanRecord[], thread);
+
 /**
- * The planner's Plan tab: its latest plan, or the one the library opened, as WorkerPlan; "Based on" and "Replaced by"
- * switch the plan shown. The bar: Approve Build while approvable, Approve revision… on a revision, Clear draft on a
- * draft and Restore when cleared.
+ * The planner's Plan tab: the plan shown (App keeps which, so "…" and the bar act on it) as WorkerPlan; "Based on" and
+ * "Replaced by" switch it. The bar, once its text is shown: Approve Build… while approvable, Approve revision… on a
+ * revision and Restore when cleared (PlanBar). Clear draft is in "…".
  */
-export function PlannerPlan({ plans, thread, initial, ...bar }: Omit<PlanBarProps, "plan"> & { plans: PlanRecord[]; thread: string | undefined; initial?: string | undefined }) {
-	// The plan the library opened, else the latest.
-	const [shown, setShown] = useState<string | undefined>(initial);
-	const plan = plans.find((p) => p.id === shown) ?? latestPlan(plans, thread);
+export function PlannerPlan({ plan, plans, onShow, ...bar }: Omit<PlanBarProps, "plan"> & { plan: PlanRecord | undefined; plans: PlanRecord[]; onShow(id: string): void }) {
 	const body = usePlanBody(plan?.id);
 	if (!plan) return <WorkerBody><p className="muted worker-message">{NO_PLAN_YET}</p></WorkerBody>;
+	const kind = planBarKind(plan, bar.builds, bar.onApprove !== undefined);
 	return (
-		<WorkerBody foot={(plan.status === "draft" || plan.status === "cleared") && <PlanBar key={plan.id} {...bar} plan={plan} />}>
+		<WorkerBody foot={body?.ok && kind && <PlanBar key={plan.id} {...bar} plan={plan} />}>
 			{!body && <p className="muted worker-message" aria-live="polite">Loading…</p>}
 			{body && !body.ok && <p className="error worker-message" role="alert">{body.error}</p>}
-			{body?.ok && <WorkerPlan key={plan.id} body={body} plan={plan} plans={plans} builds={bar.builds} ticks={buildOf(bar.builds, plan)?.ticks} onOpen={setShown} />}
+			{body?.ok && <WorkerPlan key={plan.id} body={body} plan={plan} plans={plans} builds={bar.builds} ticks={buildOf(bar.builds, plan)?.ticks} onOpen={onShow} />}
 		</WorkerBody>
 	);
 }

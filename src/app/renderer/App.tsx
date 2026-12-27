@@ -28,7 +28,7 @@ import {
 	isAnswered as isAnsweredIn, type Answered, type WorkerTab, type WorkItem, type WorkPlacement,
 } from "./work.ts";
 import { WorkRow, workStateWords } from "./Work.tsx";
-import { BuildActions, buildEndedLine, BuildResume, BuildTasksTab, latestPlan, PlannerActions, PlannerEnded, PlannerNotes, PlannerPlan, SavedLog, WorkerBody, WorkerModal, workerTab, type WaitingItem, type WorkerDetails } from "./WorkerModal.tsx";
+import { BuildActions, buildEndedLine, BuildResume, BuildTasksTab, PlannerActions, PlannerEnded, PlannerNotes, PlannerPlan, SavedLog, shownPlan, WorkerBody, WorkerModal, workerTab, type WaitingItem, type WorkerDetails } from "./WorkerModal.tsx";
 import { isResumable, threadRows } from "./rows.ts";
 
 /** A Build's review in this window, for its WorkerModal's Review tab: what was last loaded. */
@@ -100,7 +100,9 @@ export function App() {
 	const [modal, setModal] = useState<{ worker: ModalWorker; tab: WorkerTab }>();
 	const [answered, setAnswered] = useState<Answered>(() => new Map());
 	const [logs, setLogs] = useState<Record<string, ChatEvent[] | null>>({});
-	const [workerBusy, setWorkerBusy] = useState<Record<string, "stop" | "end" | "discard" | "approve" | "dismiss">>({});
+	const [workerBusy, setWorkerBusy] = useState<Record<string, "stop" | "end" | "discard" | "approve" | "dismiss" | "clear">>({});
+	/** A refused Clear draft (by planner thread) or Dismiss (by Build id), until the next try. */
+	const [workerErrors, setWorkerErrors] = useState<Record<string, string>>({});
 	// Each CLI's login in this window (M7 task 12).
 	const [logins, setLogins] = useState<Partial<Record<Cli, LoginView>>>({});
 	const loggingIn = useRef(new Set<Cli>());
@@ -1304,7 +1306,7 @@ export function App() {
 	}, [state]);
 
 	/** M10b: runs a worker's header or plan-change action, marked busy meanwhile: by Build id, or a planner's thread id (L29). */
-	async function working(worker: string, what: "stop" | "end" | "discard" | "approve" | "dismiss", run: () => Promise<unknown>) {
+	async function working(worker: string, what: "stop" | "end" | "discard" | "approve" | "dismiss" | "clear", run: () => Promise<unknown>) {
 		setWorkerBusy((all) => ({ ...all, [worker]: what }));
 		try {
 			await run();
@@ -1312,6 +1314,12 @@ export function App() {
 			setWorkerBusy(({ [worker]: _done, ...rest }) => rest);
 		}
 	}
+
+	/** Runs a worker's Clear draft or Dismiss, keeping its refusal by worker until the next try. */
+	const refusable = (worker: string, what: "clear" | "dismiss", run: () => Promise<string | undefined>) => working(worker, what, async () => {
+		const refused = await run();
+		setWorkerErrors(({ [worker]: _was, ...rest }) => (refused === undefined ? rest : { ...rest, [worker]: refused }));
+	});
 
 	// M10b: a row's buttons open its worker in the WorkerModal, on the tab asked for; nothing moves in the centre.
 	const openWorker = (worker: ModalWorker, tab?: WorkerTab) => {
@@ -1539,14 +1547,12 @@ export function App() {
 			const record = state.threads.find((t) => t.id === thread);
 			const item = flat.find((i): i is Extract<WorkItem, { kind: "planner" }> => i.kind === "planner" && i.session === thread);
 			const running = session !== undefined && session.status !== "exited" && session.status !== "error";
-			const refused = resuming[thread]?.error ?? (running ? undefined : session?.error);
-			const plan = latestPlan(state.plans, thread);
+			const refused = workerErrors[thread] ?? resuming[thread]?.error ?? (running ? undefined : session?.error);
+			// The plan the Plan tab shows: Approve, the approve error, Clear draft and the agent are all that plan's.
+			const plan = shownPlan(state.plans, thread, worker.plan);
 			const panel = tab === "plan" ? (
-				<PlannerPlan key={worker.plan ?? thread} initial={worker.plan} plans={state.plans} thread={thread} builds={state.builds}
-					onClear={async (id) => {
-						const result = await window.lokkit.clearPlan(id);
-						return result.ok ? undefined : result.error;
-					}}
+				<PlannerPlan plan={plan} plans={state.plans} builds={state.builds}
+					onShow={(id) => setModal((open) => (open?.worker.kind === "planner" && open.worker.thread === thread ? { ...open, worker: { ...open.worker, plan: id } } : open))}
 					onRestore={async (id) => {
 						const result = await window.lokkit.restorePlan(id);
 						return result.ok ? undefined : result.error;
@@ -1556,15 +1562,19 @@ export function App() {
 						const build = state.builds.find((b) => b.id === buildId);
 						if (build) void approveRevision(build, planId);
 					}}
-					approving={approving} approveError={approveError?.text} buildCap={state.buildCap}
+					approving={approving} approveError={approveError && approveError.plan === plan?.id ? approveError.text : undefined} buildCap={state.buildCap}
 					agent={plan?.buildRequest?.cli ?? record?.cli} models={state.models} connected={connected} />
 			) : tab === "notes" ? <PlannerNotes notes={state.notes} thread={thread} />
 				: session ? panelFor(session, true, true) : <SavedLog events={logs[thread]} ended="This planner has ended." plans={renderPlan} thumbs={window.lokkit.thumb} />;
 			return {
 				menu: (
 					<PlannerActions key={thread} running={running} resumable={resumableThread(thread)} blocked={session?.status === "switching"}
-						{...(workerBusy[thread] === "end" ? { busy: "end" as const } : resuming[thread]?.busy ? { busy: "resume" as const } : {})}
+						{...(workerBusy[thread] === "end" || workerBusy[thread] === "clear" ? { busy: workerBusy[thread] } : resuming[thread]?.busy ? { busy: "resume" as const } : {})}
 						{...(refused ? { error: refused } : {})}
+						{...(tab === "plan" && plan?.status === "draft" ? { clear: () => void refusable(thread, "clear", async () => {
+							const result = await window.lokkit.clearPlan(plan.id);
+							return result.ok ? undefined : result.error;
+						}) } : {})}
 						onEnd={() => void endPlanner(thread)} onResume={() => void resumeThread(thread)} />
 				),
 				status: <PlannerEnded key={thread} running={running} />,
@@ -1585,9 +1595,10 @@ export function App() {
 		const r = reviews[build.id];
 		const busy = workerBusy[build.id];
 		const panel = tab === "tasks" ? (
-			<BuildTasksTab build={build} planId={build.plan} plans={state.plans} builds={state.builds} working={session?.status === "working"} busy={busy === "approve" || busy === "dismiss" ? busy : undefined}
+			<BuildTasksTab build={build} planId={build.plan} plans={state.plans} builds={state.builds} working={session?.status === "working"}
+				error={approveError && build.status === "active" && approveError.plan === build.planChange?.revision ? approveError.text : workerErrors[build.id]} busy={busy === "approve" || busy === "dismiss" ? busy : undefined}
 				onApproveRevision={(_id, planId) => void working(build.id, "approve", () => approveRevision(build, planId))}
-				onDismiss={() => void working(build.id, "dismiss", () => dismissPlanChange(build))} />
+				onDismiss={() => void refusable(build.id, "dismiss", () => dismissPlanChange(build))} />
 		) : tab === "review" ? (
 			<WorkerBody><BuildReview key={build.id} build={build} title={title} review={r?.review} loading={r?.loading ?? true} error={r?.error} notice={r?.notice} busy={r?.busy}
 				onRefresh={() => void loadReview(build.id)} onMerge={(head) => void mergeBuild(build.id, head)} onRequestChanges={(note) => void requestChanges(build, note)}

@@ -140,53 +140,112 @@ export function WorkerPlan({ body, plan, plans, builds, ticks, working = false, 
 	);
 }
 
-export type PlanBarProps = Pick<PlanDetailProps, "plan" | "builds" | "onClear" | "onRestore" | "onApprove" | "onApproveRevision" | "agent" | "connected" | "models" | "approving" | "approveError" | "buildCap">;
+export type PlanBarProps = Pick<PlanDetailProps, "plan" | "builds" | "onRestore" | "onApprove" | "onApproveRevision" | "agent" | "connected" | "models" | "approving" | "approveError" | "buildCap">;
+
+/** A planner's Plan bar for the plan it shows: Approve Build… on a draft, Approve revision… on a Build's revision, Restore when cleared, else none. */
+export function planBarKind(plan: PlanRecord, builds: readonly BuildView[], canApprove: boolean): "approve" | "revision" | "restore" | undefined {
+	if (plan.status === "cleared") return "restore";
+	if (plan.status !== "draft") return undefined;
+	if (revisionOf(builds, plan)) return "revision";
+	return canApprove ? "approve" : undefined;
+}
 
 /**
- * A planner's Plan bar: Approve Build with its picker on an approvable draft, Approve revision… on a Build's revision,
- * Restore on a cleared plan and Clear draft on a draft. Main confirms each approval natively (invariants 1 and 9).
+ * A planner's Plan bar (D9). Each approval sends the id of the plan shown, and main confirms it natively with the same
+ * words (invariants 1 and 9). `approveError` is the shown plan's only: App passes no other. Clear draft is in "…".
  */
-export function PlanBar({ plan, builds, onClear, onRestore, onApprove, onApproveRevision, agent, connected = [], models, approving, approveError, buildCap }: PlanBarProps) {
-	const revisionFor = revisionOf(builds, plan);
-	const approvable = plan.status === "draft" && !revisionFor && onApprove !== undefined;
+export function PlanBar({ plan, builds, onRestore, onApprove, onApproveRevision, agent, connected = [], models, approving, approveError, buildCap }: PlanBarProps) {
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string>();
-	const change = async (action: (id: string) => Promise<string | undefined>) => {
+	const kind = planBarKind(plan, builds, onApprove !== undefined);
+	if (kind === "approve") {
+		return <ApproveBuild bar plan={plan} agent={agent} models={models} connected={connected} approving={approving} error={approveError} buildCap={buildCap} onApprove={onApprove!} />;
+	}
+	const revisionFor = kind === "revision" ? revisionOf(builds, plan) : undefined;
+	if (revisionFor && onApproveRevision) {
+		return (
+			<div className="worker-bar">
+				{approveError && <p className="error" role="alert">{approveError}</p>}
+				<div className="worker-bar-line">
+					<span className="worker-bar-acts">
+						<button type="button" className="button button-small button-primary" disabled={approving !== undefined} aria-busy={approving === plan.id || undefined}
+							onClick={() => onApproveRevision(revisionFor.id, plan.id)}>
+							{approving === plan.id ? "Approving…" : "Approve revision…"}
+						</button>
+					</span>
+				</div>
+			</div>
+		);
+	}
+	if (kind !== "restore") return null;
+	const restore = async () => {
 		setBusy(true);
 		setError(undefined);
 		try {
-			setError(await action(plan.id));
+			setError(await onRestore(plan.id));
 		} finally {
 			setBusy(false);
 		}
 	};
-	const clear = plan.status === "cleared" ? (
-		<button type="button" className="button button-small" disabled={busy} aria-busy={busy} onClick={() => void change(onRestore)}>Restore</button>
-	) : plan.status === "draft" ? (
-		<button type="button" className="button button-small" disabled={busy || approving === plan.id} aria-busy={busy} onClick={() => void change(onClear)}>Clear draft</button>
-	) : null;
 	return (
-		<>
-			{approvable ? (
-				<ApproveBuild plan={plan} agent={agent} models={models} connected={connected} approving={approving} error={approveError} buildCap={buildCap} onApprove={onApprove!}>
-					{clear}
-				</ApproveBuild>
-			) : (
-				<>
-					<p className="plan-actions">
-						{revisionFor && onApproveRevision && (
-							<button type="button" className="button button-small" disabled={approving !== undefined} aria-busy={approving === plan.id || undefined}
-								onClick={() => onApproveRevision(revisionFor.id, plan.id)}>
-								{approving === plan.id ? "Approving…" : "Approve revision…"}
-							</button>
-						)}
-						{clear}
-					</p>
-					{approveError && plan.status === "draft" && <p className="error" role="alert">{approveError}</p>}
-				</>
-			)}
+		<div className="worker-bar">
 			{error && <p className="error" role="alert">{error}</p>}
-		</>
+			<div className="worker-bar-line">
+				<span className="worker-bar-acts">
+					<button type="button" className="button button-small" disabled={busy} aria-busy={busy} onClick={() => void restore()}>Restore</button>
+				</span>
+			</div>
+		</div>
+	);
+}
+
+const tasks = (n: number) => `${n} ${n === 1 ? "task" : "tasks"}`;
+
+/** A plan change's sentence, each part only when non-zero: "Adds 1 task. Removes 2 tasks. The 2 finished tasks stay as they are." */
+export function changeSentence(changes: { added: readonly unknown[]; removed: readonly unknown[] }, finished: number): string {
+	return [
+		changes.added.length > 0 && `Adds ${tasks(changes.added.length)}.`,
+		changes.removed.length > 0 && `Removes ${tasks(changes.removed.length)}.`,
+		finished > 0 && (finished === 1 ? "The 1 finished task stays as it is." : `The ${finished} finished tasks stay as they are.`),
+	].filter(Boolean).join(" ");
+}
+
+export interface ChangeBarProps {
+	buildId: string;
+	/** The Build's plan, and the revised plan once it is read; Approve revision… shows only with the revised text shown. */
+	body?: PlanBody;
+	revision?: PlanBody;
+	finished: number;
+	busy?: "approve" | "dismiss";
+	error?: string;
+	onApproveRevision(buildId: string, planId: string): void;
+	onDismiss(buildId: string): void;
+}
+
+/**
+ * A Build's Plan & tasks bar on a plan change: the sentence, Dismiss and Approve revision… (primary). Approve revision…
+ * sends the id of the revision whose text is shown; main confirms it natively (invariants 1 and 9).
+ */
+export function ChangeBar({ buildId, body, revision, finished, busy, error, onApproveRevision, onDismiss }: ChangeBarProps) {
+	const sentence = body && revision ? changeSentence(taskChanges(body.tasks, revision.tasks), finished) : "";
+	return (
+		<div className="worker-bar">
+			{error && <p className="error" role="alert">{error}</p>}
+			<div className="worker-bar-line">
+				{sentence && <p className="worker-bar-text">{sentence}</p>}
+				<span className="worker-bar-acts">
+					<button type="button" className="button button-small" disabled={busy !== undefined} aria-busy={busy === "dismiss" || undefined} onClick={() => onDismiss(buildId)}>
+						{busy === "dismiss" ? "Dismissing…" : "Dismiss"}
+					</button>
+					{revision && (
+						<button type="button" className="button button-small button-primary" disabled={busy !== undefined} aria-busy={busy === "approve" || undefined}
+							onClick={() => onApproveRevision(buildId, revision.plan.id)}>
+							{busy === "approve" ? "Approving…" : "Approve revision…"}
+						</button>
+					)}
+				</span>
+			</div>
+		</div>
 	);
 }
 

@@ -1969,6 +1969,46 @@ body {
 	padding: 0;
 }
 
+/* A Plan tab's bar: its messages above one line of actions. The line never wraps: the picker shrinks, the buttons
+   don't, and a sentence on the left wraps by itself. */
+.worker-bar {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+.worker-bar > p {
+	margin: 0;
+}
+
+.worker-bar-line {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	min-width: 0;
+}
+
+.worker-bar-line > .picker-label {
+	flex: none;
+}
+
+/* The buttons, at the line's end. */
+.worker-bar-acts {
+	display: flex;
+	flex: none;
+	gap: var(--space-2);
+	margin-inline-start: auto;
+}
+
+.worker-bar-text {
+	flex: 1;
+	min-width: 0;
+	margin: 0;
+	color: var(--ink-muted);
+	font: var(--type-body);
+}
+
 /* The Plan and Notes tabs: the library's plan detail and notes, padded as the panel. */
 .worker-pad {
 	padding: var(--space-3) var(--space-6) var(--space-6);

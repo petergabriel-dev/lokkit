@@ -547,7 +547,7 @@ test("M10b T7: the Build requested card: Build requested, the title, its tasks, 
 	const card = render(work.WorkRow, { ...rowProps, item, models });
 	assert.match(card, /<div class="work-card" data-mode="build" data-needs="true" role="group" aria-label="Build requested: Add the &lt;cap&gt;"><div class="work-line"><span class="work-label">Build requested<\/span><span class="work-title">Add the &lt;cap&gt;<\/span><span class="work-state">3 tasks<\/span><span class="work-actions"><button type="button" class="button button-small button-quiet">Read the plan<\/button><button type="button" class="button button-quiet button-icon">\[maximize-2\] Open<\/button><\/span><\/div><div class="work-body"><div class="plan-choice">/);
 	assert.match(card, /aria-label="Agent, model and effort: Codex · GPT B"/);
-	assert.deepEqual(buttons(card), ["Read the plan", "[maximize-2] Open", "Approve Build"]);
+	assert.deepEqual(buttons(card), ["Read the plan", "[maximize-2] Open", "Approve Build…"]);
 	assert.match(render(work.WorkRow, { ...rowProps, item: { ...item, record: { ...record, taskCount: 1 } } }), /<span class="work-state">1 task<\/span>/);
 	assert.match(render(work.WorkRow, { ...rowProps, item, approving: record.id }), /aria-busy="true">Starting…<\/button>/);
 	assert.match(render(work.WorkRow, { ...rowProps, item, buildCap: "Three Builds are open." }), /class="muted plan-cap">Three Builds are open\.<\/p>/);
@@ -562,7 +562,7 @@ test("M10b T7: no work row has a Merge, Discard or Resume control, and Work.tsx 
 	];
 	for (const item of items) {
 		const html = render(work.WorkRow, { ...rowProps, item } as never);
-		for (const label of buttons(html)) assert.ok(["[maximize-2] Open", "Open review", "Approve revision…", "Show changes", "Dismiss", "[reply] Reply", "Read the plan", "Approve Build"].includes(label!), `${item.key}: ${label}`);
+		for (const label of buttons(html)) assert.ok(["[maximize-2] Open", "Open review", "Approve revision…", "Show changes", "Dismiss", "[reply] Reply", "Read the plan", "Approve Build…"].includes(label!), `${item.key}: ${label}`);
 		assert.doesNotMatch(html, />(Merge|Discard|Resume)…?</, item.key);
 	}
 	const source = readFileSync(new URL("./Work.tsx", import.meta.url), "utf8").replace(/^\s*\/\/.*$/gm, "");

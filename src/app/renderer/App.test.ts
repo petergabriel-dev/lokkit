@@ -160,12 +160,12 @@ test("the panel header shows the CLI and mode in full: only the limits shorten, 
 test("the cap: Approve Build is disabled while capped, described by the reason, which shows only when capped", () => {
 	const pane = read("./PlansPane.tsx");
 	// M10b: Approve Build is in the planner's WorkerModal Plan tab, not the library.
-	assert.ok(app.includes("approving={approving} approveError={approveError?.text} buildCap={state.buildCap}"), "the reason comes from main's state; the window never counts");
+	assert.ok(app.includes("approving={approving} approveError={approveError && approveError.plan === plan?.id ? approveError.text : undefined} buildCap={state.buildCap}"), "the reason comes from main's state; the window never counts");
 	// M9b: in ApproveBuild, whose id is its own (useId), so the Plans pane's and Home's cards never share one.
 	assert.ok(pane.includes("const off = approving !== undefined || buildCap !== undefined;"));
 	assert.ok(pane.includes("disabled={off || plan.taskCount === 0 || cli === undefined}"), "disabled while capped, natively");
 	assert.ok(pane.includes("aria-describedby={capped ? `${ids}-cap` : undefined}"), "the reason is the button's description");
-	assert.ok(pane.includes("{capped && <p id={`${ids}-cap`} className=\"muted plan-cap\">{buildCap}</p>}"), "visible text, rendered only when capped");
+	assert.ok(pane.includes("const cap = capped && <p id={`${ids}-cap`} className=\"muted plan-cap\">{buildCap}</p>;"), "visible text, rendered only when capped");
 	assert.ok(pane.includes('const approvable = !readOnly && plan.status === "draft" && !revisionFor && onApprove !== undefined;'), "only where Approve Build shows, never in the library");
 	assert.match(rule(".plan-cap"), /margin: var\(--space-1\) 0 var\(--space-2\);/);
 });
@@ -332,7 +332,7 @@ test("M8c T7: the planner's suggestion prefills the picker and shows one line wi
 	// The user's own pick replaces the prefill and the line stays: the choice is held apart from the suggestion.
 	const pane = read("./PlansPane.tsx");
 	assert.ok(pane.includes("const current = choice ?? (suggested ?"));
-	assert.ok(pane.includes("{suggested && <p className=\"muted plan-choice-note\">Suggested by the planner: {suggested.label}"));
+	assert.ok(pane.includes("const note = suggested && <p className=\"muted plan-choice-note\">Suggested by the planner: {suggested.label}"));
 });
 
 test("M8b T8: above Approve Build, Build with and the picker, on the plan's agent and its default", async () => {
@@ -377,14 +377,14 @@ test("M9b T6: ApproveBuild's picker: signed-in agents plus the requested one, st
 	assert.deepEqual(pickerAgents(props.connected, [], [], agents).map((a) => [a.label, a.note]), [["Claude Code", undefined], ["Codex", "Not signed in"]]);
 	assert.ok(read("./PlansPane.tsx").includes("agents={pickerAgents(connected, [], [], agents)}"));
 	assert.match(shown, /Suggested by the planner: GPT B · high/);
-	assert.match(shown, /<button type="button" class="button button-small button-primary" aria-busy="false">Approve Build<\/button>/);
+	assert.match(shown, /<button type="button" class="button button-small button-primary" aria-busy="false">Approve Build…<\/button>/);
 	// No request: the planner's own agent; none of either: the first signed in.
 	assert.deepEqual(picks(render(ApproveBuild, { ...props, plan, agent: "claude" as const, connected: [] })), ["Claude Code · Default"]);
 	assert.deepEqual(picks(render(ApproveBuild, { ...props, plan, agent: undefined, connected: ["codex"] as const })), ["Codex · Default"]);
 	// Empty: no agent at all: the picker is off and says so, and Approve Build off.
 	const nobody = render(ApproveBuild, { ...props, plan, agent: undefined, connected: [] });
 	assert.deepEqual(picks(nobody), ["No agent signed in", "off"]);
-	assert.match(nobody, /<button type="button" class="button button-small button-primary" disabled="" aria-busy="false">Approve Build<\/button>/);
+	assert.match(nobody, /<button type="button" class="button button-small button-primary" disabled="" aria-busy="false">Approve Build…<\/button>/);
 	// Loading: Starting… and aria-busy; the picker off.
 	const starting = render(ApproveBuild, { ...props, approving: plan.id });
 	assert.match(starting, /<button type="button" class="button button-small button-primary" disabled="" aria-busy="true">Starting…<\/button>/);
@@ -399,7 +399,7 @@ test("M9b T6: ApproveBuild's picker: signed-in agents plus the requested one, st
 	assert.match(render(ApproveBuild, { ...props, error: "That model isn't in Codex's list." }), /<p class="error" role="alert">That model isn&#x27;t in Codex&#x27;s list\.<\/p>/);
 	// The Plans pane draws it with Clear on its line, and passes the signed-in agents.
 	const detail = render(PlanDetail, { ...props, plans: [props.plan], builds: [], threadName: () => "Codex · Plan", onOpen: noop, onClear: async () => undefined, onRestore: async () => undefined });
-	assert.match(detail, /Approve Build<\/button><button type="button" class="button button-small" aria-busy="false">Clear<\/button><\/p>/);
+	assert.match(detail, /Approve Build…<\/button><button type="button" class="button button-small" aria-busy="false">Clear<\/button><\/p>/);
 	assert.deepEqual(picks(detail), ["Codex · GPT B · high"]);
 	const pane = read("./PlansPane.tsx");
 	// M10b: the WorkerModal's Plan tab approves; the library never does.
@@ -1674,7 +1674,7 @@ test("PlanCard: a draft opens with its stored text and Approve Build at its end;
 	const draft = render(PlanCardView, base);
 	assert.equal(group(draft), "Plan: Add the picker, Draft");
 	assert.match(draft, /<details open=""><summary><span class="plan-card-head"><span class="mode-word">Plan<\/span><span class="plan-card-title">Add the picker<\/span><span class="plan-card-status">Draft<\/span><\/span><\/summary>/);
-	assert.ok(draft.indexOf("<strong>whole</strong>") < draft.indexOf("Approve Build</button>"), "the approval is at its end");
+	assert.ok(draft.indexOf("<strong>whole</strong>") < draft.indexOf("Approve Build…</button>"), "the approval is at its end");
 	assert.doesNotMatch(draft, /Changes from|Loading…/);
 
 	// A revision: its changes first, then the full plan, then the approval.
@@ -1682,7 +1682,7 @@ test("PlanCard: a draft opens with its stored text and Approve Build at its end;
 	const revision = { ...PLAN_A, basedOn: old.id };
 	const diff = { ok: true as const, base: old, plan: revision, sections: [{ heading: "## Section 4 — Tasks", change: "changed" as const, lines: ["- old", "+ new"] }] };
 	const revised = render(PlanCardView, { ...base, plan: revision, diff });
-	const order = ["Changes from The first try", "+ new", "<strong>whole</strong>", "Approve Build</button>"].map((part) => revised.indexOf(part));
+	const order = ["Changes from The first try", "+ new", "<strong>whole</strong>", "Approve Build…</button>"].map((part) => revised.indexOf(part));
 	assert.ok(order.every((at, i) => at > (order[i - 1] ?? -1)), JSON.stringify(order));
 
 	// A Build's revision: Approve revision…, never Approve Build.
