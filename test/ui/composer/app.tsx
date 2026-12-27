@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 // §28: the whole window in Chromium, on a stand-in for the preload's `window.lokkit`: no agent, no Electron, no
 // server. `?app` draws it (main.tsx). window.lk holds the fixture: `state` with push() to send it, emit() for a chat
 // event, exit() for a process that ended by itself, menu() for a menu command, `calls` for every request the window
@@ -14,12 +15,15 @@ import type { RecentProjects } from "../../../src/app/main/opening.ts";
 import type { ChatEvent, OpenProjectResult, ProjectInfo, ProjectStateView, SessionInfo } from "../../../src/app/main/policy.ts";
 import type { SectionDiff } from "../../../src/app/main/plans.ts";
 import type { LokkitApi } from "../../../src/app/preload/preload.ts";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AgentPicker, type AgentPickerProps } from "../../../src/app/renderer/AgentPicker.tsx";
 import { App } from "../../../src/app/renderer/App.tsx";
 import { UsageProvider } from "../../../src/app/renderer/UsagePanel.tsx";
 import { IconButton, type IconButtonProps } from "../../../src/app/renderer/Icon.tsx";
+import type { OverlayView, TabsView, TabView } from "../../../src/app/preload/strip.ts";
+import { Overlay } from "../../../src/app/renderer/Overlay.tsx";
+import { Strip } from "../../../src/app/renderer/Strip.tsx";
 
 declare global {
 	interface Window {
@@ -235,4 +239,93 @@ export function AppHarness() {
 export function install() {
 	const { lk, lokkit } = fixture();
 	Object.assign(window, { lk, lokkit });
+}
+
+// --- Project tabs: `?strip` and `?overlay` draw the strip page alone, or its overlay, on a stand-in for window.strip ---
+// window.sk holds the fixture: show(name) draws one of STRIP_VIEWS or OVERLAY_VIEWS, set(view) any view, `calls` every
+// request the page made, as [name, argument]. The strip fits to the page's width, as the strip page does.
+
+const stripTab = (id: number, name: string, extra: Partial<TabView> = {}): TabView => ({ id, name, project: true, selected: false, mark: "folder", state: "", back: false, ...extra });
+const stripView = (tabs: TabView[], extra: Partial<TabsView> = {}): TabsView => ({ tabs, closed: { needs: 0, working: 0 }, fullScreen: false, welcome: false, ...extra });
+const NAMES = ["tidepool", "field-recorder", "invoice-parser", "ledger", "atlas", "notes", "storefront", "pi-extensions", "lokkit", "harbor", "orchard", "quarry"];
+
+export const STRIP_VIEWS: Record<string, TabsView> = {
+	one: stripView([stripTab(1, "tidepool", { selected: true })]),
+	empty: stripView([stripTab(1, "Open a project", { project: false, selected: true })]),
+	three: stripView([stripTab(1, "tidepool", { selected: true, mark: "ring" }), stripTab(2, "field-recorder"), stripTab(3, "invoice-parser")]),
+	// Each state out of view: Needs you, working, Finished, a failure (Needs you), and one coming back.
+	states: stripView([
+		stripTab(1, "tidepool", { selected: true }), stripTab(2, "field-recorder", { state: "needs" }), stripTab(3, "invoice-parser", { mark: "ring" }),
+		stripTab(4, "ledger", { state: "finished" }), stripTab(5, "atlas", { state: "needs", mark: "ring", back: true }),
+	], { closed: { needs: 1, working: 1 } }),
+	twelve: stripView(NAMES.map((name, i) => stripTab(i + 1, name, { selected: i === 11, ...(i === 9 ? { state: "needs" as const } : {}) })), { closed: { needs: 0, working: 1 } }),
+	long: stripView([stripTab(1, "a-project-with-a-very-long-name-".repeat(4), { selected: true }), stripTab(2, "another-very-long-project-name-".repeat(4), { state: "needs" })]),
+	welcome: stripView([stripTab(1, "Open a project", { project: false, selected: true })], { welcome: true }),
+	full: stripView([stripTab(1, "tidepool", { selected: true }), stripTab(2, "field-recorder")], { fullScreen: true }),
+	announce: stripView([stripTab(1, "tidepool", { selected: true }), stripTab(2, "field-recorder", { state: "finished", back: true })], { announce: "field-recorder has finished." }),
+};
+
+const MIN = 60_000;
+const ago = (minutes: number) => new Date(Date.now() - minutes * MIN).toISOString();
+const projectsList = (open = 3): NonNullable<OverlayView["list"]> => ({
+	closed: [
+		{ id: 7, name: "harbor", mark: "ring", agents: ["claude", "codex"], workingMs: 12 * MIN, needs: false },
+		{ id: 8, name: "orchard", mark: "folder", agents: [], needs: true },
+	],
+	open: NAMES.slice(0, open).map((name, i) => ({ id: i + 1, name, mark: i === 2 ? "ring" : "folder", state: (["", "needs", "working", "finished"] as const)[i % 4]!, current: i === 0 })),
+	recent: [{ id: 9, name: "quarry", lastActiveAt: ago(5) }, { key: "1".repeat(32), name: "storefront", lastActiveAt: ago(26 * 60) }, { key: "2".repeat(32), name: "pi-extensions", lastActiveAt: ago(400 * 24 * 60) }, { key: "3".repeat(32), name: "older" }],
+});
+
+export const OVERLAY_VIEWS: Record<string, OverlayView> = {
+	list: { short: false, list: projectsList() },
+	short: { short: true, list: projectsList() },
+	many: { short: false, list: projectsList(6) },
+	open: { short: false, list: { closed: [], open: projectsList().open, recent: [] } },
+	working: { short: false, note: { kind: "working", name: "harbor", id: 7 } },
+	needs: { short: false, note: { kind: "needs", name: "orchard", id: 8 } },
+};
+
+/** The stand-in for window.strip's calls, recorded in window.sk.calls. */
+function stripCalls() {
+	const calls: [string, unknown][] = [];
+	const record = (name: string) => (arg?: unknown) => void calls.push([name, arg]);
+	return { calls, record };
+}
+
+export function StripHarness() {
+	const [view, setView] = useState<TabsView>(STRIP_VIEWS[new URLSearchParams(location.search).get("view") ?? "three"]!);
+	const [width, setWidth] = useState(window.innerWidth);
+	const [listOpen, setListOpen] = useState(false);
+	const { calls, record } = useState(stripCalls)[0];
+	Object.assign((window as any), { sk: { calls, show: (name: string) => setView(STRIP_VIEWS[name]!), set: setView, setListOpen } });
+	useEffect(() => {
+		const resized = () => setWidth(window.innerWidth);
+		window.addEventListener("resize", resized);
+		return () => window.removeEventListener("resize", resized);
+	}, []);
+	return (
+		<Strip view={view} width={width} listOpen={listOpen} onSelect={record("select")} onClose={record("close")} onAdd={record("add")} onMenu={record("menu")}
+			onToggleList={() => { record("toggleList")(); setListOpen((open) => !open); }} />
+	);
+}
+
+export function OverlayHarness() {
+	const [view, setView] = useState<OverlayView>(OVERLAY_VIEWS[new URLSearchParams(location.search).get("view") ?? "list"]!);
+	const [shown, setShown] = useState(true);
+	const { calls, record } = useState(stripCalls)[0];
+	// Each draw is a new overlay page, as main makes one for each list or note: its focus starts again.
+	const [page, setPage] = useState(0);
+	Object.assign((window as any), { sk: { calls, show: (name: string) => { setView(OVERLAY_VIEWS[name]!); setShown(true); setPage((n) => n + 1); }, set: setView } });
+	// Main closes the overlay on a dismiss; the fixture hides it.
+	const dismiss = () => { record("dismiss")(); setShown(false); };
+	return shown ? (
+		<Overlay key={page} view={view} now={new Date()} onSelect={record("select")} onStop={record("stop")} onOpenRecent={record("openRecent")} onOpenAnother={record("openAnother")}
+			onDismiss={dismiss} onNote={record("note")} />
+	) : null;
+}
+
+/** Loads the strip page's own styles, before the first draw; the overlay page draws no field of its own. */
+export async function installStrip(overlay: boolean) {
+	if (overlay) document.documentElement.dataset.page = "overlay";
+	await import("../../../src/app/renderer/strip.css");
 }
