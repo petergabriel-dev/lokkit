@@ -17,7 +17,7 @@ import { basename, isAbsolute, join } from "node:path";
 import { applyEdits, carryOver, checkPlan, type PlanEdit, type PlanTask } from "./plans.ts";
 import type { NotifyKind } from "./notify.ts";
 import { AWAY_MINUTES, conversationName, isAwayMinutes } from "../renderer/labels.ts";
-import { chatEvent, EFFORT, isAppSetting, isConnectorList, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOWLIST, MODEL_ID, ORDER_ID, PART_LIMITS, START_SETTINGS, type AppSetting, type AppSettingsView, type BuildView, type ChatEvent, type Connector, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
+import { chatEvent, EFFORT, isAppSetting, isServerList, isConnectorList, isLogged, isMcpAllowlist, isModelList, MAX_MCP_ALLOWLIST, MODEL_ID, ORDER_ID, PART_LIMITS, START_SETTINGS, type AddedServer, type AppSetting, type AppSettings, type AppSettingsView, type BuildView, type ChatEvent, type Connector, type LoggedEvent, type MessagePart, type ModelOption, type ObjectKind, type ObjectSnapshot } from "./policy.ts";
 
 /**
  * state.json's version. Version 1 (M3) had no Builds; version 2 had no Code threads and no
@@ -387,6 +387,9 @@ export function projectKey(path: string): string {
 }
 
 const refusedKey = (project: string, thread: string) => `${project}\u0000${thread}`;
+
+/** What settings.json holds of the MCP servers: those added in Lokkit, and the names on for all projects. */
+export interface Connections { servers: AddedServer[]; everywhere: string[] }
 
 export class Store {
 	readonly #root: string;
@@ -795,8 +798,8 @@ export class Store {
 	}
 
 	/**
-	 * The project's MCP allowlist (row 43). Only actions.setMcpAllowlist calls this, after the user
-	 * confirms (a test checks). An empty list removes it.
+	 * The project's own MCP servers (row 43). Only actions.ts calls this, after the user confirms a wider
+	 * choice (a test checks). An empty list removes it.
 	 */
 	setMcpAllowlist(project: string, names: readonly string[]): string[] {
 		if (!isMcpAllowlist(names)) {
@@ -1067,24 +1070,53 @@ export class Store {
 	 * holds anything Lokkit doesn't know gives the start values with an error, and stays as it is until the user's next change.
 	 */
 	appSettings(): AppSettingsView {
-		const start = { ...START_SETTINGS, quiet: [...START_SETTINGS.quiet] };
+		const { settings, error } = this.#settings();
+		return { ...settings, ...(error !== undefined ? { error } : {}) };
+	}
+
+	/** The servers added in Lokkit, their keys encrypted, and the names on for all projects. Never for a page: actions.ts makes its view. */
+	connections(): Connections {
+		const { servers, everywhere } = this.#settings();
+		return { servers, everywhere };
+	}
+
+	/** Saves both, in one write. Only actions.ts calls this, after the user confirms a wider choice (a test checks). */
+	setConnections({ servers, everywhere }: Connections): void {
+		if (!isServerList(servers) || !isMcpAllowlist(everywhere)) throw new StoreError("Lokkit can't save those servers.");
+		this.#writeSettings(this.#settings().settings, { servers, everywhere: [...everywhere].sort() });
+	}
+
+	/** Every saved project's own list of servers that are on, for "Also on in". One whose state can't be read has none here. */
+	allowlists(): { path: string; names: string[] }[] {
+		return this.#saved().flatMap(({ path, state }) => state?.mcpAllowlist ? [{ path, names: state.mcpAllowlist }] : []);
+	}
+
+	// settings.json, whole. Anything in it that Lokkit doesn't know makes all of it the start values: nothing is on for all projects.
+	#settings(): Connections & { settings: AppSettings; error?: string } {
+		const settings = { ...START_SETTINGS, quiet: [...START_SETTINGS.quiet] };
 		try {
 			const parsed: unknown = JSON.parse(readFileSync(join(this.#root, "settings.json"), "utf8"));
 			if (!isObject(parsed)) throw new Error("not an object");
-			const { version, ...saved } = parsed;
-			if (version !== SETTINGS_VERSION || !Object.entries(saved).every(([name, value]) => isAppSetting(name, value))) throw new Error("not known");
-			return { ...start, ...saved };
+			const { version, servers = [], everywhere = [], ...saved } = parsed;
+			if (version !== SETTINGS_VERSION || !Object.entries(saved).every(([name, value]) => isAppSetting(name, value)) || !isServerList(servers) || !isMcpAllowlist(everywhere)) throw new Error("not known");
+			return { settings: { ...settings, ...saved }, servers, everywhere };
 		} catch (error) {
-			return code(error) === "ENOENT" ? start : { ...start, error: SETTINGS_UNREAD };
+			return { settings, servers: [], everywhere: [], ...(code(error) === "ENOENT" ? {} : { error: SETTINGS_UNREAD }) };
 		}
+	}
+
+	#writeSettings(settings: AppSettings, { servers, everywhere }: Connections): void {
+		this.#writeRoot("settings.json", {
+			version: SETTINGS_VERSION, ...settings, ...(servers.length ? { servers } : {}), ...(everywhere.length ? { everywhere } : {}),
+		}, "your settings");
 	}
 
 	/** Saves one of the whole app's settings, and answers them all. A failed write leaves the file as it was. */
 	setAppSetting({ name, value }: AppSetting): AppSettingsView {
 		if (!isAppSetting(name, value)) throw new StoreError("That isn't a setting Lokkit has.");
-		const { error: _, ...saved } = this.appSettings();
-		const settings = { ...saved, [name]: value };
-		this.#writeRoot("settings.json", { version: SETTINGS_VERSION, ...settings }, "your settings");
+		const saved = this.#settings();
+		const settings = { ...saved.settings, [name]: value };
+		this.#writeSettings(settings, saved);
 		return settings;
 	}
 

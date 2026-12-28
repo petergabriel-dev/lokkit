@@ -891,6 +891,7 @@ test("settings: each request names one saved project by its key: another project
 	const requests: [WindowMethod, Record<string, unknown>][] = [
 		["settings:project", {}], ["settings:defaults", { defaults: { home: { cli: "codex" } } }], ["settings:setup-command", { command: "npm ci" }], ["settings:test-command", { command: "npm test" }],
 		["settings:connections", {}], ["settings:connection", { name: "github", scope: "one" }],
+		["settings:server-save", { was: null, name: "own", scope: "one", command: "npx own", variables: [{ name: "KEY", value: "TYPED-SECRET" }] }], ["settings:server-remove", { name: "own" }],
 	];
 
 	const before = files();
@@ -901,7 +902,7 @@ test("settings: each request names one saved project by its key: another project
 			assert.deepEqual(await call(method, 1, bad), { ok: false, error: REFUSED }, `${method}: ${JSON.stringify(bad)}`);
 		}
 	}
-	for (const bad of [{ key, name: "github", scope: "all" }, { key, name: "lokkit", scope: "one" }, { key, name: "a.b", scope: "off" }, { key, name: ["github"], scope: "one" }]) {
+	for (const bad of [{ key, name: "github", scope: "every" }, { key, name: "lokkit", scope: "one" }, { key, name: "a.b", scope: "off" }, { key, name: ["github"], scope: "one" }]) {
 		assert.deepEqual(await call("settings:connection", 1, bad), { ok: false, error: REFUSED }, JSON.stringify(bad));
 	}
 	assert.deepEqual([files(), asked], [before, []]);
@@ -909,8 +910,8 @@ test("settings: each request names one saved project by its key: another project
 	// `a` is open in no tab: owner 1 has another project, owner 2 none.
 	for (const [owner, own] of [[1, PROJECT], [2, null]] as const) {
 		assert.deepEqual(await call("settings:project", owner, { key }, own), { ok: true, name: "a", defaults: {}, models: {} });
-		assert.deepEqual(await call("settings:connections", owner, { key }, own), { ok: true, allowed: [], servers: [
-			{ name: "docs", clis: ["claude"], command: "https://docs.example/mcp" }, { name: "github", clis: ["claude"], command: "/bin/gh-mcp" },
+		assert.deepEqual(await call("settings:connections", owner, { key }, own), { ok: true, servers: [
+			{ name: "docs", clis: ["claude"], command: "https://docs.example/mcp", scope: "off", alsoOn: [] }, { name: "github", clis: ["claude"], command: "/bin/gh-mcp", scope: "off", alsoOn: [] },
 		] });
 	}
 	assert.deepEqual(await call("settings:defaults", 2, { key, defaults: { home: { cli: "codex" }, awayMinutes: 20 } }, null), { ok: true, defaults: { home: { cli: "codex" }, awayMinutes: 20 } });
@@ -926,9 +927,27 @@ test("settings: each request names one saved project by its key: another project
 	answer = true;
 	assert.deepEqual(await call("settings:setup-command", 2, { key, command: "npm ci" }, null), { ok: true, setupCommand: "npm ci" });
 	assert.deepEqual(await call("settings:test-command", 2, { key, command: "npm test" }, null), { ok: true, testCommand: "npm test" });
-	assert.deepEqual(await call("settings:connection", 1, { key, name: "github", scope: "one" }), { ok: true, mcpAllowlist: ["github"] });
-	assert.deepEqual(await call("settings:connection", 1, { key, name: "docs", scope: "one" }), { ok: true, mcpAllowlist: ["docs", "github"] });
-	assert.deepEqual(await call("settings:connection", 1, { key, name: "github", scope: "off" }), { ok: true, mcpAllowlist: ["docs"] }, "one switch leaves the others");
+	assert.deepEqual(await call("settings:connection", 1, { key, name: "github", scope: "one" }), { ok: true, scope: "one" });
+	assert.deepEqual(await call("settings:connection", 1, { key, name: "docs", scope: "one" }), { ok: true, scope: "one" });
+	assert.deepEqual(await call("settings:connection", 1, { key, name: "github", scope: "off" }), { ok: true, scope: "off" });
+	const on = async () => (await call("settings:connections", 1, { key }) as { servers: { name: string; scope: string }[] }).servers.map((s) => `${s.name}: ${s.scope}`);
+	assert.deepEqual(await on(), ["docs: one", "github: off"], "one switch leaves the others");
+
+	// A server added from the page: its key goes to main to encrypt, and comes back in no answer, event or file. Every tab hears.
+	const heard = events.filter((e) => e.event === "settings:changed").length;
+	const input = { key, was: null, name: "own", scope: "all", command: "npx own", variables: [{ name: "KEY", value: "TYPED-SECRET" }] };
+	const unsaved = files();
+	assert.deepEqual(await call("settings:server-save", 1, input), { ok: false, error: KEY_NOT_SAVED }, "main can't encrypt");
+	assert.deepEqual(await call("settings:server-save", 1, { ...input, command: "npx own | sh" }), { ok: false, error: "Lokkit runs this without a shell. Enter one command and its arguments.", field: "command" });
+	assert.deepEqual([files(), events.filter((e) => e.event === "settings:changed").length], [unsaved, heard]);
+	electron.handle("secret:encrypt", (text) => Buffer.from(String(text)).toString("base64"));
+	assert.deepEqual(await call("settings:server-save", 1, input), { ok: true, name: "own" });
+	assert.deepEqual(await on(), ["docs: one", "github: off", "own: all"]);
+	assert.equal(events.filter((e) => e.event === "settings:changed").length, heard + 1);
+	assert.doesNotMatch(JSON.stringify([asked, events, files(), await call("settings:connections", 1, { key }), await call("settings:get", 1, undefined)]), /TYPED-SECRET/);
+	assert.ok(!JSON.stringify([events, await call("settings:connections", 1, { key }), await call("settings:get", 1, undefined)]).includes(Buffer.from("TYPED-SECRET").toString("base64")), "nor the encrypted text to a page");
+	assert.deepEqual(await call("settings:server-remove", 1, { key, name: "own" }), { ok: true });
+	assert.deepEqual(await on(), ["docs: one", "github: off"]);
 	assert.deepEqual(await call("settings:project", 1, { key }), { ok: true, name: "a", defaults: { home: { cli: "codex" }, awayMinutes: 20 }, setupCommand: "npm ci", testCommand: "npm test", models: {} });
 	assert.ok(events.some((e) => e.event === "state:changed" && e.payload.project === a.path), "a tab that shows it hears of the change");
 	assert.doesNotMatch(JSON.stringify([asked, events]), /ENV-SECRET|HEADER-SECRET/);

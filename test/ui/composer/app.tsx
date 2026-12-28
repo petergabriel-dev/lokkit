@@ -314,11 +314,15 @@ function fixture() {
 		// Settings, by project key: what a save there would keep. A script steers one answer with lk.answers.
 		projectSettings: (key: string) => ({ ok: true, name: "project", defaults: structuredClone(lk.settings[key]?.defaults ?? {}), models: structuredClone(state.models), ...(lk.settings[key]?.setupCommand ? { setupCommand: lk.settings[key]!.setupCommand } : {}), ...(lk.settings[key]?.testCommand ? { testCommand: lk.settings[key]!.testCommand } : {}) }),
 		setDefaults: (key: string, defaults: object) => ({ ok: true, defaults: ((lk.settings[key] ??= {}).defaults = defaults) }),
-		getConnections: (key: string) => ({ ok: true, servers: lk.servers, allowed: lk.settings[key]?.allowed ?? [] }),
+		getConnections: (key: string) => {
+			const allowed = lk.settings[key]?.allowed ?? [];
+			const gone = allowed.filter((name) => !lk.servers.some((s) => s.name === name)).map((name) => ({ name, clis: [], command: "", gone: true }));
+			return { ok: true, servers: [...lk.servers, ...gone].map((s) => ({ ...s, scope: allowed.includes(s.name) ? "one" : "off", alsoOn: [] })) };
+		},
 		setConnection: (key: string, name: string, scope: string) => {
 			const own = (lk.settings[key] ??= {});
 			own.allowed = [...(own.allowed ?? []).filter((n) => n !== name), ...(scope === "one" ? [name] : [])];
-			return { ok: true, mcpAllowlist: own.allowed };
+			return { ok: true, scope };
 		},
 		setSetupCommand: (key: string, setupCommand: string) => ({ ok: true, setupCommand: ((lk.settings[key] ??= {}).setupCommand = setupCommand) }),
 		setTestCommand: (key: string, testCommand: string) => ({ ok: true, testCommand: ((lk.settings[key] ??= {}).testCommand = testCommand) }),

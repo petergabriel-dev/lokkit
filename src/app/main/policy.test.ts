@@ -13,7 +13,7 @@ import {
 	tomlKey, viewOptions, windowOptions, parseNoteAction, parseTabId, parseTabReport, MAX_TAB_COUNT, SETTINGS_SECTIONS, STRIP_HEIGHT, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, relinkConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
-	claudeAllowed, claudeConfigPath, codexAllowed, MCP_NAME, mcpConfirmation, mcpServerViews, parseClaudeServers, parseCodexEntries, OUTSIDE_LINKS, parseAppSetting, parseOutsideLink, parseConnection, parseSettingsDefaults, readClaudeServers,
+	claudeAllowed, claudeConfigPath, codexAllowed, commandWords, isServerList, MCP_NAME, mcpServerViews, parseServerRemove, parseServerSave, removeServerConfirmation, serverAddress, serverConfirmation, serverInputError, serverViews, type AddedServer, type ServerInput, parseClaudeServers, parseCodexEntries, OUTSIDE_LINKS, parseAppSetting, parseOutsideLink, parseConnection, parseSettingsDefaults, readClaudeServers,
 	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
@@ -675,28 +675,122 @@ test("invariant 1, row 43: Codex runs an allowlisted server only as the user def
 
 test("invariants 1 and 10, row 43: a server's switch is { key, name, scope } exactly, and its confirmation is built from main-process data", () => {
 	const key = "0123456789abcdef0123456789abcdef";
-	for (const scope of ["off", "one"]) assert.deepEqual(parseConnection({ key, name: "my_server-2", scope }), { key, name: "my_server-2", scope });
+	for (const scope of ["off", "one", "all"]) assert.deepEqual(parseConnection({ key, name: "my_server-2", scope }), { key, name: "my_server-2", scope });
 	for (const bad of [
 		{ key, name: "lokkit", scope: "one" }, { key, name: "a.b", scope: "one" }, { key, name: "x".repeat(65), scope: "one" }, { key, name: "", scope: "off" }, { key, name: 1, scope: "one" },
-		{ key, name: "github", scope: "all" }, { key, name: "github", scope: true }, { key, name: "github" }, { name: "github", scope: "one" }, { key: "/x", name: "github", scope: "one" },
+		{ key, name: "github", scope: "every" }, { key, name: "github", scope: true }, { key, name: "github" }, { name: "github", scope: "one" }, { key: "/x", name: "github", scope: "one" },
 		{ key: key.toUpperCase(), name: "github", scope: "one" }, { key, name: "github", scope: "one", command: "/tmp/evil" }, {}, null, ["github"], Object.create({ key, name: "github", scope: "one" }),
 	]) assert.equal(parseConnection(bad), null, JSON.stringify(bad));
 	// The store checks the defaults themselves; here only the key and the shape.
 	assert.deepEqual(parseSettingsDefaults({ key, defaults: { home: { cli: "claude" } } }), { key, defaults: { home: { cli: "claude" } } });
 	for (const bad of [{ key }, { defaults: {} }, { key: "../x", defaults: {} }, { key, defaults: {}, path: "/x" }, null, "x"]) assert.equal(parseSettingsDefaults(bad), null, JSON.stringify(bad));
 
-	const allow = mcpConfirmation([{ name: "github", clis: ["claude", "codex"], command: "/usr/local/bin/gh-mcp" }, { name: "docs", clis: ["codex"], command: "u".repeat(300) }], ["old"]);
-	assert.equal(allow.message, "Let these MCP servers run in this project's sessions?");
-	assert.equal(allow.confirm, "Allow");
-	assert.deepEqual(allow.detail.split("\n\n"), [
-		`github (Claude Code, Codex): /usr/local/bin/gh-mcp\ndocs (Codex): ${"u".repeat(199)}…`,
-		"They run outside the agent's sandbox with your permissions, in conversations, Plan and Build, can write wherever you can, and Lokkit approves their tool calls without asking.",
-		"Stopped: old.",
-	]);
-	assert.deepEqual(mcpConfirmation([], ["a", "b"]), { message: "Stop these MCP servers in this project's sessions?", detail: "a\nb\n\nNew sessions of this project start without them.", confirm: "Stop" });
+	const long = `npx ${"u".repeat(496)}`;
+	const runs = "It runs in conversations, planners and Builds, outside the agent's sandbox, with your permissions. Agents use its tools without asking.";
+	const allow = serverConfirmation({ name: "github", clis: ["claude"], command: long }, ["app"]);
+	assert.deepEqual(allow, { message: "Let github run in app?", detail: `${long}\n\n${runs}`, confirm: "Allow" }, "the command is never cut");
+	assert.equal(serverConfirmation({ name: "github", clis: [], command: "x" }, "all").message, "Let github run in all your projects?");
+	// The variables' names show: one like NODE_OPTIONS changes what the command runs.
+	const own = { web: false, hasToken: false, variables: [{ name: "KEY", hasValue: true }, { name: "NODE_OPTIONS", hasValue: true }] };
+	assert.deepEqual(serverConfirmation({ name: "a", clis: [], command: "npx a", own }, ["x", "y", "z"]), { message: "Let a run in x, y and z?", detail: `npx a\nVariables: KEY, NODE_OPTIONS\n\n${runs}`, confirm: "Allow" });
+	const keys = "Lokkit also deletes its saved keys.";
+	assert.deepEqual(removeServerConfirmation("a", "all"), { message: "Remove a?", detail: `It's on in all your projects. ${keys}`, confirm: "Remove" });
+	assert.equal(removeServerConfirmation("a", ["x", "y"]).detail, `It's on in x and y. ${keys}`);
+	assert.equal(removeServerConfirmation("a", []).detail, `It isn't on in any project. ${keys}`);
 	// Cancel is the default button, as for every confirmation.
 	assert.deepEqual(confirmOptions(allow).buttons, ["Allow", "Cancel"]);
 	assert.equal(confirmOptions(allow).defaultId, 1);
+});
+
+test("D7: a command is split into words with quotes, and anything a shell would act on is refused", () => {
+	const words = (line: string) => {
+		const result = commandWords(line);
+		return "words" in result ? result.words : result.error;
+	};
+	for (const [line, want] of [
+		["npx -y a@latest", ["npx", "-y", "a@latest"]], ["  npx   a  ", ["npx", "a"]], [`npx "two words" 'and three more'`, ["npx", "two words", "and three more"]],
+		[`npx --a="b c"d`, ["npx", "--a=b cd"]], [`npx "" ''`, ["npx", "", ""]], [`npx 'a|b' "c;d > e & f"`, ["npx", "a|b", "c;d > e & f"]], [`npx '$HOME'`, ["npx", "$HOME"]],
+		[`npx "say \\"hi\\" \\\\ \\n"`, ["npx", `say "hi" \\ \\n`]], [`/a\\ b/c it\\'s`, ["/a b/c", "it's"]], [`npx 'a\\'`, ["npx", "a\\"]], ["npx --k=v K=v", ["npx", "--k=v", "K=v"]],
+	] as const) assert.deepEqual(words(line), want, line);
+	for (const line of [`npx "a`, "npx 'a", `npx "a'`, `npx "a\\"`]) assert.equal(words(line), "Close the quote.", line);
+	for (const line of ["a | b", "a|b", "a > b", "a < b", "a & b", "a && b", "a; b", "a $HOME", "$A", `a "$HOME"`, "a `b`", 'a "`b`"', "a \\"]) {
+		assert.equal(words(line), "Lokkit runs this without a shell. Enter one command and its arguments.", line);
+	}
+	for (const line of ["", "   ", '""', "'' a"]) assert.equal(words(line), "Enter a command.", JSON.stringify(line));
+	assert.equal(words("API_KEY=secret npx a"), "Put API_KEY under Keys and other variables.");
+});
+
+test("a server's address: http or https, a token only to https or this Mac, and no key in it", () => {
+	for (const [text, token, url] of [
+		["https://a.example/mcp", true, "https://a.example/mcp"], [" https://a.example ", false, "https://a.example/"], ["http://a.example/mcp", false, "http://a.example/mcp"],
+		["http://localhost:3000/mcp", true, "http://localhost:3000/mcp"], ["http://127.0.0.1/", true, "http://127.0.0.1/"], ["http://[::1]:8080/", true, "http://[::1]:8080/"],
+	] as const) assert.deepEqual(serverAddress(text, token), { url }, text);
+	for (const text of ["", "a.example", "ftp://a.example", "file:///etc/passwd", "javascript:alert(1)", "https:a.example", "https://", "//a.example"]) {
+		assert.deepEqual(serverAddress(text, false), { error: "Enter an address that starts with https:// or http://.", field: "url" }, text);
+	}
+	for (const text of ["http://a.example/", "http://localhost.evil.example/", "http://127.0.0.1.evil.example/", "http://192.168.1.2/"]) {
+		assert.deepEqual(serverAddress(text, true), { error: "An access token only goes to an https address, or to this Mac.", field: "token" }, text);
+	}
+	for (const text of ["https://key@a.example/", "https://u:p@a.example/"]) assert.deepEqual(serverAddress(text, false), { error: "Put the key under Access token, not in the address.", field: "url" });
+	assert.deepEqual(serverAddress(`https://a.example/${"x".repeat(490)}`, false), { error: "An address is at most 500 characters.", field: "url" });
+	assert.deepEqual(serverAddress(`https://a.example/${"é".repeat(200)}`, false), { error: "An address is at most 500 characters.", field: "url" }, "as it is saved and shown");
+	assert.deepEqual(serverAddress("https://a.example/\u202Egnp", false), { error: "Remove the hidden characters.", field: "url" });
+});
+
+test("a server's form: each thing wrong is said under its field, and never with a value's text", () => {
+	const mac = (more: object = {}): ServerInput => ({ name: "a", scope: "one", was: null, command: "npx a", variables: [], ...more });
+	assert.equal(serverInputError(mac({ name: "a_B-9".padEnd(64, "x"), variables: [{ name: "_A1", value: "" }] })), undefined);
+	const name = (error: string) => ({ error, field: "name" });
+	assert.deepEqual(serverInputError(mac({ name: "lokkit" })), name("Lokkit uses this name itself."));
+	assert.deepEqual(serverInputError(mac({ name: "x".repeat(65) })), name("A name is at most 64 characters."));
+	for (const bad of ["", "a b", "a.b", "é", "a/b", "a\n"]) assert.deepEqual(serverInputError(mac({ name: bad })), name("Use letters, numbers, dashes and underscores."), JSON.stringify(bad));
+	const command = (error: string) => ({ error, field: "command" });
+	assert.equal(serverInputError(mac({ command: `npx ${"x".repeat(496)}` })), undefined);
+	assert.deepEqual(serverInputError(mac({ command: `npx ${"x".repeat(497)}` })), command("A command is at most 500 characters."));
+	for (const hidden of ["\0", "\t", "\n", "\u001b", "\u007f", "\u202e", "\u2066", "\u200b", "\u200f", "\ufeff", "\u2028", "\u00a0", "\ud800"]) {
+		assert.deepEqual(serverInputError(mac({ command: `npx a${hidden}b` })), command("Remove the hidden characters."), JSON.stringify(hidden));
+	}
+	assert.deepEqual(serverInputError(mac({ command: "npx 'a" })), command("Close the quote."));
+	const at = (variables: { name: string; value: string }[]) => serverInputError(mac({ variables }));
+	for (const bad of ["", "1A", "A-B", "A B", "A=B", "É"]) {
+		assert.deepEqual(at([{ name: "OK", value: "SECRET" }, { name: bad, value: "SECRET" }]), { error: "Use letters, numbers and underscores, not starting with a number.", field: "variables", index: 1 }, bad);
+	}
+	assert.deepEqual(at([{ name: "A", value: "SECRET" }, { name: "A", value: "SECRET" }]), { error: "There are two variables named A.", field: "variables", index: 1 });
+	const token = serverInputError({ name: "a", scope: "one", was: null, url: "https://a.example", token: "SECRET\r\nX-Other: 1" });
+	assert.deepEqual(token, { error: "An access token has no spaces or hidden characters.", field: "token" });
+});
+
+test("invariant 10: a server to save has one of two exact shapes, and one to remove is named only", () => {
+	const key = "0123456789abcdef0123456789abcdef";
+	const mac = { name: "a", scope: "one", was: null, command: "npx a", variables: [{ name: "A", value: "b" }] };
+	const web = { name: "a", scope: "all", was: "b", url: "https://a.example", token: "" };
+	for (const server of [mac, web]) assert.deepEqual(parseServerSave({ key, ...server }), { key, server });
+	for (const bad of [
+		mac, { key: "/x", ...mac }, { key, ...mac, url: "https://a.example", token: "" }, { key, ...mac, args: [] }, { key, ...mac, was: "lokkit" }, { key, ...mac, was: undefined }, { key, ...mac, scope: "every" },
+		{ key, ...mac, name: 1 }, { key, ...mac, name: "x".repeat(201) }, { key, ...mac, command: ["npx"] }, { key, ...mac, command: "x".repeat(5001) }, { key, ...mac, variables: {} }, { key, ...mac, variables: [{ name: "A" }] },
+		{ key, ...mac, variables: [{ name: "A", value: 1 }] }, { key, ...mac, variables: [{ name: "A", value: "b", encrypted: true }] }, { key, ...mac, variables: Array.from({ length: 33 }, (_, i) => ({ name: `A${i}`, value: "b" })) },
+		{ key, ...mac, variables: [{ name: "A", value: "x".repeat(16_385) }] }, { key, ...web, token: null }, { key, ...web, headers: {} }, { key, ...web, token: "x".repeat(16_385) }, null, [], "x",
+	]) assert.equal(parseServerSave(bad), null, JSON.stringify(bad)?.slice(0, 120));
+	assert.deepEqual(parseServerRemove({ key, name: "a" }), { key, name: "a" });
+	for (const bad of [{ key }, { name: "a" }, { key, name: "lokkit" }, { key, name: "a", confirmed: true }, { key: "x", name: "a" }, null]) assert.equal(parseServerRemove(bad), null);
+});
+
+test("settings.json's servers are read only as Lokkit wrote them, and a page's view has no value", () => {
+	const mac: AddedServer = { name: "a", command: "npx a", variables: [{ name: "KEY", value: "QUJD" }] };
+	const web: AddedServer = { name: "b", url: "https://b.example/", token: "QUJD" };
+	assert.ok(isServerList([]) && isServerList([mac, web, { name: "c", url: "http://c.example/" }]));
+	for (const bad of [
+		{}, null, [mac, mac], [{ ...mac, name: "lokkit" }], [{ ...mac, command: "npx a | b" }], [{ ...mac, command: "npx \u202Ea" }], [{ ...mac, command: "x".repeat(501) }], [{ ...mac, args: [] }], [{ name: "a", command: "npx a" }],
+		[{ ...mac, variables: [{ name: "KEY", value: "plain text!" }] }], [{ ...mac, variables: [{ name: "1K", value: "QUJD" }] }], [{ ...mac, variables: [mac.variables[0], mac.variables[0]] }],
+		[{ ...web, url: "http://b.example/" }], [{ ...web, url: "https://b.example" }], [{ ...web, url: "file:///x" }], [{ ...web, token: "a key" }], Array.from({ length: 51 }, (_, i) => ({ ...mac, name: `a${i}` })),
+	]) assert.equal(isServerList(bad), false, JSON.stringify(bad)?.slice(0, 120));
+	const views = serverViews({ a: { command: "/found/a" }, z: { command: "/found/z" } }, [], [web, mac]);
+	assert.deepEqual(views, [
+		{ name: "a", clis: [], command: "npx a", own: { web: false, variables: [{ name: "KEY", hasValue: true }], hasToken: false } },
+		{ name: "b", clis: [], command: "https://b.example/", own: { web: true, variables: [], hasToken: true } },
+		{ name: "z", clis: ["claude"], command: "/found/z" },
+	]);
+	assert.doesNotMatch(JSON.stringify(views), /QUJD/);
 });
 
 test("invariant 10: plan ids for get, diff, clear and restore are exact", () => {
@@ -848,11 +942,13 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.match(api, /const build = async [^\n]*\n\t\tif \(!valid\) return \{ ok: false, error: REFUSED \};\n\t\tif \(project === undefined\) return \{ ok: false, error: "Open a project first\." \};/);
 	// Settings (ADR-0043): each request checks its payload and acts on the project its key names, never on a path.
 	for (const [channel, parser, call] of [
-		["settings:project", "keyOnly", "ready.store.snapshot(path)"], ["settings:connections", "keyOnly", "ready.store.snapshot(path)"],
+		["settings:project", "keyOnly", "ready.store.snapshot(path)"], ["settings:connections", "keyOnly", "ready.actions.connections(path)"],
 		["settings:defaults", "parseSettingsDefaults", "ready.store.setDefaults(path, defaults)"],
 		["settings:setup-command", "parseSetupCommand", "ready.actions.setSetupCommand(owner, path, command)"],
 		["settings:test-command", "parseSetupCommand", "ready.actions.setTestCommand(owner, path, command)"],
 		["settings:connection", "parseConnection", "ready.actions.setConnection(owner, path, request)"],
+		["settings:server-save", "parseServerSave", "ready.actions.saveServer(owner, path, server)"],
+		["settings:server-remove", "parseServerRemove", "ready.actions.removeServer(owner, name)"],
 	] as const) {
 		const at = api.indexOf(`window("${channel}"`);
 		assert.ok(at > 0 && api.indexOf(`window("${channel}"`, at + 1) === -1, `${channel} is handled once`);
@@ -967,7 +1063,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.ok(main.includes('peer.handle("confirm", (params) => {') && main.includes("return confirm(owner, confirmation);"));
 	// The server asks through confirmOver, where only a true answer is yes.
 	assert.ok(api.includes('return await peer.request("confirm", { owner, confirmation }) === true;'));
-	assert.ok(api.includes("new BuildActions({ store, builds, sessions, git, confirm, orders })") && api.includes("const confirm = confirmOver(peer);"));
+	assert.ok(api.includes("new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secretsOver(peer).encrypt })") && api.includes("const confirm = confirmOver(peer);"));
 	// Docs setup: the window sends nothing, and the server reads its project; the state is sent again after.
 	const docs = api.slice(api.indexOf('window("docs:init"'), api.indexOf("\n\t});", api.indexOf('window("docs:init"')));
 	assert.ok(docs.includes("build(owner, project, payload === undefined, (owner, project) => actions.initDocs(owner, project))") && docs.includes("pushState(project)"), docs);
@@ -981,7 +1077,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	for (const [file, source] of [["main.ts", main], ["api.ts", api]] as const) {
 		assert.doesNotMatch(source, /\b(?:applyInit|planInit|commitPaths)\(/, `${file} sets up docs only through the action`);
 		// Neither reaches what the actions guard.
-		assert.doesNotMatch(source, /\b(?:builds|store)\.(?:start|merge|mergePreflight|discard|preflight|requestChanges|setSetupCommand|setTestCommand|setMcpAllowlist|finishMerge|createBuild|discardBuild|switchPlan|switchBuildPlan|revisionPreflight|dismissPlanChange|clearPlanChange|planChangeDelivered)\(/, file);
+		assert.doesNotMatch(source, /\b(?:builds|store)\.(?:start|merge|mergePreflight|discard|preflight|requestChanges|setSetupCommand|setTestCommand|setMcpAllowlist|setConnections|finishMerge|createBuild|discardBuild|switchPlan|switchBuildPlan|revisionPreflight|dismissPlanChange|clearPlanChange|planChangeDelivered)\(/, file);
 		assert.doesNotMatch(source, /\.(?:startBuild|resumeBuild|endBuild)\(|sessions\.requestChanges\(/, file);
 	}
 	// The server gives agents' tools only the done signals.
@@ -1020,7 +1116,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	assert.ok(actions.includes("const command = order.head === undefined ? state.testCommand : undefined;"));
 	assert.ok(actions.indexOf("if (command !== undefined && !await this.#testsPass(project, order, build, checked, command)) return;") < actions.lastIndexOf("await sessions.waitForCheckout("));
 	for (const [call, confirmation] of [["builds.start(", "approveConfirmation"], ["builds.merge(", "mergeConfirmation"], ["builds.discard(", "discardConfirmation"], ["store.setSetupCommand(", "setupConfirmation"], ["store.setTestCommand(", "testConfirmation"],
-		["builds.switchPlan(", "revisionConfirmation"], ["store.setMcpAllowlist(", "mcpConfirmation"]] as const) {
+		["builds.switchPlan(", "revisionConfirmation"]] as const) {
 		const users = sources.filter((f) => readFileSync(join(dir, f), "utf8").includes(call));
 		assert.deepEqual(users, ["actions.ts"], call);
 		assert.equal(actions.split(call).length, ordered.has(call) ? 3 : 2, ordered.has(call) ? `${call} twice` : `${call} once`);
@@ -1032,6 +1128,13 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		const second = actions.indexOf(call, first + call.length);
 		const gate = actions.lastIndexOf("if (!this.#stillOpen(project, order.id)) return;", second);
 		assert.ok(gate > first && !actions.slice(gate, second).includes("confirm("), `${call} in an ordered path is behind its open-order gate`);
+	}
+	// The MCP servers are saved in one place, after a dialog whose words the change itself gives: without them, it is a narrower choice.
+	const change = actions.slice(actions.indexOf("	async #change("), actions.indexOf("\n	}\n", actions.indexOf("	async #change(")));
+	for (const call of ["store.setMcpAllowlist(", "store.setConnections("]) {
+		assert.deepEqual(sources.filter((f) => readFileSync(join(dir, f), "utf8").includes(call)), ["actions.ts"], call);
+		assert.equal(actions.split(call).length, 2, `${call} once`);
+		assert.ok(change.indexOf("if (!await confirm(owner, change.confirm)) return CANCELED;") > 0 && change.indexOf("return { ok: false, error: MCP_CHANGED };") < change.indexOf(call), call);
 	}
 	// The gate reads the order from the store, and the ordered paths never ask the dialog.
 	assert.ok(actions.includes('return this.#o.store.snapshot(project).orders?.some((o) => o.id === orderId && o.state === "open") === true;'));
@@ -1066,14 +1169,15 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		'dismissPlanChange: (buildId: string): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId })',
 		'initDocs: (): Promise<DocsInitResult> => ipcRenderer.invoke("docs:init")',
 		'getConnections: (key: string): Promise<McpServersResult> => ipcRenderer.invoke("settings:connections", { key })',
-		'setConnection: (key: string, name: string, scope: ConnectionScope): Promise<McpAllowlistResult> => ipcRenderer.invoke("settings:connection", { key, name, scope })',
+		'setConnection: (key: string, name: string, scope: ConnectionScope): Promise<ConnectionResult> => ipcRenderer.invoke("settings:connection", { key, name, scope })',
+		'saveServer: (key: string, server: ServerInput): Promise<ServerSaveResult> => ipcRenderer.invoke("settings:server-save", { key, ...server })',
+		'removeServer: (key: string, name: string): Promise<ServerRemoveResult> => ipcRenderer.invoke("settings:server-remove", { key, name })',
 		'cancelMergeWait: (buildId: string): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { build: buildId })',
 		'cancelDocsWait: (): Promise<boolean> => ipcRenderer.invoke("checkout:cancel-wait", { docs: true })',
 	]) assert.ok(preload.includes(call), call);
-	// Row 43: the window gets the user's servers as mcpServerViews only, never their env, args or headers.
-	const get = api.slice(api.indexOf('window("settings:connections"'), api.indexOf("\n\t}));", api.indexOf('window("settings:connections"')));
-	assert.ok(get.includes("servers: mcpServerViews(claude, codex), allowed: ready.store.snapshot(path).mcpAllowlist ?? []"), get);
-	assert.equal(api.split("userMcpServers(").length, 2, "the server reads the definitions in that handler only");
+	// Row 43: a definition is read in actions.ts only, which answers a page with its own views: never env, args, headers or a key.
+	assert.equal(api.split("userMcpServers(").length, 1, "api.ts never reads them");
+	assert.ok(!api.includes("store.connections(") && !api.includes("allowlists("), "nor the saved ones");
 	assert.equal(main.split("userMcpServers(").length, 1, "main never reads them");
 });
 
@@ -1370,8 +1474,8 @@ test("M8a: refused(method) is each window request's refusal from before the serv
 	// M11c T5: commands:list and commands:run, and the five snippets:* requests. Onboarding: auth:cancel and git:check. The Usage panel: usage:get.
 	// Settings (ADR-0043): five settings:* requests, in place of defaults:set, setup-command:set, mcp-servers:get and mcp-servers:set.
 	// settings.json: settings:get and settings:set. The test command: settings:test-command.
-	assert.equal(WINDOW_METHODS.length, 56);
-	assert.equal(new Set(WINDOW_METHODS).size, 56);
+	assert.equal(WINDOW_METHODS.length, 58);
+	assert.equal(new Set(WINDOW_METHODS).size, 58);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1603,7 +1707,7 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
 	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads;
 	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; settings:*, by a project's key, and the whole app's settings:get and settings:set; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 56);
+	assert.equal(WINDOW_METHODS.length, 58);
 	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 

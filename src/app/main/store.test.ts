@@ -1229,6 +1229,30 @@ test("settings.json: a missing file gives the start values; a damaged one, anoth
 	assert.deepEqual(store.appSettings(), start);
 });
 
+test("settings.json: added servers and those on for all projects are kept beside the settings, never among them; anything unknown in them turns all of it off", (t) => {
+	const { root, store } = setup(t);
+	const path = join(root, "settings.json");
+	const start = { appearance: "system", keepAwake: false, quiet: [] };
+	const servers = [{ name: "a", command: "npx a", variables: [{ name: "KEY", value: "QUJD" }] }, { name: "b", url: "https://b.example/", token: "QUJD" }];
+	assert.deepEqual(store.connections(), { servers: [], everywhere: [] });
+	store.setConnections({ servers, everywhere: ["z", "a"] });
+	assert.deepEqual(store.appSettings(), start, "a page's settings hold none of it");
+	assert.deepEqual(store.setAppSetting({ name: "keepAwake", value: true }), { ...start, keepAwake: true });
+	assert.deepEqual(new Store(root).connections(), { servers, everywhere: ["a", "z"] }, "a setting's change keeps them");
+	store.setConnections({ servers: [], everywhere: [] });
+	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { version: 1, ...start, keepAwake: true }, "and theirs keeps the settings");
+	for (const bad of [{ servers, everywhere: ["lokkit"] }, { servers: [{ ...servers[0]!, command: "a | b" }], everywhere: [] }]) assert.throws(() => store.setConnections(bad as never), StoreError);
+	for (const more of [{ everywhere: ["a", "a"] }, { everywhere: "a" }, { everywhere: Array.from({ length: 17 }, (_, i) => `s${i}`) }, { servers: [{ ...servers[0], variables: [{ name: "KEY", value: "plain text" }] }], everywhere: ["a"] }]) {
+		writeFileSync(path, JSON.stringify({ version: 1, keepAwake: true, ...more }));
+		assert.deepEqual(store.connections(), { servers: [], everywhere: [] }, JSON.stringify(more));
+		assert.ok(store.appSettings().error);
+	}
+	// Each saved project's own list, for "Also on in".
+	store.setMcpAllowlist("/tmp/one", ["b", "a"]);
+	store.snapshot("/tmp/two");
+	assert.deepEqual(store.allowlists(), [{ path: "/tmp/one", names: ["a", "b"] }]);
+});
+
 test("timed: appending one event to a 10 MiB log takes under 5 ms; reading a 5 MiB log under 500 ms", (t) => {
 	const { project, store, dir } = setup(t);
 	store.appendConversation(project, A, { type: "user", id: "u-0", text: "start" });

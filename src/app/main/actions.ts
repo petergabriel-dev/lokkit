@@ -1,30 +1,31 @@
 // The user's Build actions: approve, resume, review, request changes, merge, discard, a plan change's
-// delivery, approval and dismissal, saving the setup command and the MCP allowlist, and setting up the engineering docs. `main.ts` calls them from its IPC handlers, always for the sender window's own
+// delivery, approval and dismissal, saving the setup command and the MCP servers, and setting up the engineering docs. `main.ts` calls them from its IPC handlers, always for the sender window's own
 // project. No Electron here, so tests drive every path with a fake confirmation.
 //
 // Invariants 1 and 10: starting, merging and discarding a Build, switching it to a revised plan, and
-// saving the setup command, the test command or the MCP allowlist each happen only after `confirm` resolves true, and so does docs setup,
+// saving the setup command, the test command or a wider choice of MCP servers each happen only after `confirm` resolves true, and so does docs setup,
 // which is invariant 4's second exception: the one commit Lokkit makes on the user's branch outside a merge. `main.ts` answers it from a
 // native dialog whose text is built in policy.ts from this process's own data. Nothing else in the app
-// calls Builds.start, merge, discard or switchPlan, or Store.setSetupCommand, setTestCommand or setMcpAllowlist (a test checks). Every
+// calls Builds.start, merge, discard or switchPlan, or Store.setSetupCommand, setTestCommand, setMcpAllowlist or setConnections (a test checks). Every
 // answer is a result: nothing throws.
 //
 // ADR-0042: the one other way to start or merge a Build is the user's order. `approveOrdered` and `mergeOrdered` run
 // only for an open order the user's own message gave (orders.ts), with no dialog: the order is the user's yes. Each
 // checks the order is still open just before `builds.start` or `builds.merge`, which re-run every check of their own.
+import { basename } from "node:path";
 import { applyInit, planInit, type InitPlan } from "../../docs/docs.ts";
 import { SPOKE_FILES } from "../../docs/format.ts";
 import type { Builds } from "./builds.ts";
 import type { Git } from "./git.ts";
 import { mergedNotice, startedNotice, type Orders } from "./orders.ts";
 import {
-	approveConfirmation, discardConfirmation, docsInitConfirmation, isMcpAllowlist, MAX_MCP_ALLOWLIST, mcpConfirmation, mcpServerViews, mergeConfirmation, revisionConfirmation, setupConfirmation, testConfirmation, type ConnectionScope,
-	type Cli, type McpAllowlistResult, type McpServerView,
+	approveConfirmation, discardConfirmation, docsInitConfirmation, MAX_ADDED_SERVERS, MAX_MCP_ALLOWLIST, mergeConfirmation, removeServerConfirmation, revisionConfirmation, serverAddress, serverConfirmation, serverInputError, serverViews, setupConfirmation, shownError, testConfirmation,
+	type AddedServer, type Cli, type ConnectionResult, type ConnectionScope, type McpServersResult, type McpServerView, type ServerField, type ServerInput, type ServerRemoveResult, type ServerSaveResult,
 	type ActionResult, type ApproveResult, type ChangesResult, type Confirmation, type DeliverResult, type DocsInitResult, type DiscardResult, type DismissResult, type MergeResult, type ReviewResult,
 	type RevisionResult, type SessionResult, type SetupCommandResult, type TestCommandResult,
 } from "./policy.ts";
 import type { BuildTarget, Sessions } from "./sessions.ts";
-import { commandError, lastRecorded, StoreError, type BuildRecord, type OrderRecord, type Store } from "./store.ts";
+import { commandError, lastRecorded, StoreError, type BuildRecord, type Connections, type OrderRecord, type Store } from "./store.ts";
 
 export interface ActionsOptions {
 	store: Store;
@@ -37,6 +38,8 @@ export interface ActionsOptions {
 	git: Pick<Git, "repoState" | "untracked" | "commitPaths">;
 	/** Asks the user in a native dialog on the owner's window. True only for the confirm button. */
 	confirm(owner: number, confirmation: Confirmation): Promise<boolean>;
+	/** A typed key's encrypted text, from the Electron process. The key itself is never kept. */
+	encrypt(text: string): Promise<{ ok: true; encrypted: string } | { ok: false; error: string }>;
 }
 
 const CANCELED = { ok: false, error: "Canceled.", canceled: true } as const;
@@ -46,7 +49,47 @@ const REVISION_CHANGED = "The revision or the Build changed while the confirmati
 const NO_ORDER = "There's no open order from the user for that. Ask the user, and take their order with take_order first.";
 const IN_FLIGHT = "Lokkit is already acting on that order.";
 const TESTING = "Lokkit is running the tests in this Build. Wait until they finish, or cancel the order, then resume it.";
-const MCP_CHANGED = "Your MCP servers or this project's list changed while the confirmation was open, so nothing was saved. Try again.";
+const MCP_CHANGED = "Your MCP servers changed while the confirmation was open, so nothing was saved. Try again.";
+
+/** What the user's own agents' settings hold now. */
+type Found = Awaited<ReturnType<Sessions["userMcpServers"]>>;
+/** Which servers are on where: each saved project's own list, and the one for all projects. */
+interface Lists { lists: readonly { path: string; names: readonly string[] }[]; everywhere: string[] }
+interface Now extends Connections, Lists { found: Found; views: McpServerView[] }
+interface Refusal { error: string; field?: ServerField; index?: number }
+/** What a change would save, what the user must agree to first, and the definition it was worked out from. */
+type Change = Refusal | { next: Connections & Lists; confirm?: Confirmation; seen: unknown };
+
+const listOf = ({ lists }: Lists, project: string): readonly string[] => lists.find((l) => l.path === project)?.names ?? [];
+/** Where a server runs: everywhere, or in these projects. */
+const places = ({ lists, everywhere }: Lists, name: string): "all" | string[] => everywhere.includes(name) ? "all" : lists.filter((l) => l.names.includes(name)).map((l) => l.path);
+const shownPlaces = (where: "all" | string[]): "all" | string[] => where === "all" ? where : where.map((path) => basename(path));
+/** Where it runs after a change and didn't before. */
+const wider = (before: "all" | string[], after: "all" | string[]): "all" | string[] =>
+	before === "all" ? [] : after === "all" ? "all" : after.filter((path) => !before.includes(path));
+
+/** The lists with one server off, on in one project, or on in all of them. "All" leaves the project lists alone, so turning it off brings them back. */
+function placed<T extends Lists>(now: T, project: string, name: string, scope: ConnectionScope): T {
+	const everywhere = now.everywhere.filter((n) => n !== name);
+	if (scope === "all") return { ...now, everywhere: [...everywhere, name] };
+	const names = listOf(now, project).filter((n) => n !== name);
+	return { ...now, everywhere, lists: [{ path: project, names: scope === "one" ? [...names, name].sort() : names }, ...now.lists.filter((l) => l.path !== project)] };
+}
+
+/** The lists with a server's name changed wherever it is on, or taken out of all of them. */
+function renamedIn<T extends Lists>(now: T, name: string, to?: string): T {
+	const swap = (names: readonly string[]) => names.includes(name) ? [...new Set([...names.filter((n) => n !== name), ...(to !== undefined ? [to] : [])])].sort() : [...names];
+	return { ...now, everywhere: swap(now.everywhere), lists: now.lists.map(({ path, names }) => ({ path, names: swap(names) })) };
+}
+
+function tooMany({ lists, everywhere }: Lists): Refusal | undefined {
+	const error = (where: string) => ({ error: `At most ${MAX_MCP_ALLOWLIST} servers can be on ${where}. Turn one off first.` });
+	return everywhere.length > MAX_MCP_ALLOWLIST ? error("for all projects") : lists.some((l) => l.names.length > MAX_MCP_ALLOWLIST) ? error("in one project") : undefined;
+}
+
+/** A server's whole definition as Lokkit reads it, arguments and all: compared around the dialog, and never shown, logged or sent on. */
+const definition = ({ servers, found }: Now, name: string): unknown =>
+	servers.find((s) => s.name === name) ?? [Object.hasOwn(found.claude, name) ? found.claude[name] : null, found.codex.filter((s) => s.name === name)];
 
 export class BuildActions {
 	readonly #o: ActionsOptions;
@@ -460,47 +503,129 @@ export class BuildActions {
 		});
 	}
 
-	/**
-	 * Saves the project's MCP allowlist (row 43): the user-level servers its sessions may run outside
-	 * the sandbox, in every mode. Read, confirm, read again: the user's servers and the project's list
-	 * are read before the dialog and again after it, and nothing is saved if either changed.
-	 */
-	setMcpAllowlist(owner: number, project: string, names: readonly string[]): Promise<McpAllowlistResult> {
-		return answer<McpAllowlistResult>(async () => {
-			const { store, sessions, confirm } = this.#o;
-			if (!isMcpAllowlist(names)) return { ok: false, error: `Pick at most ${MAX_MCP_ALLOWLIST} different MCP servers by name.` };
-			const wanted = [...names].sort();
-			const current = () => store.snapshot(project).mcpAllowlist ?? [];
-			const views = async () => {
-				const { claude, codex } = await sessions.userMcpServers();
-				return mcpServerViews(claude, codex);
+	/** What Settings shows of the MCP servers, seen from one project: the user's own, those added here, and any on but found nowhere. */
+	connections(project: string): Promise<McpServersResult> {
+		return answer<McpServersResult>(async () => {
+			const found = await this.#o.sessions.userMcpServers();
+			const now = this.#now(found);
+			const views = serverViews(found.claude, found.codex, now.servers);
+			const gone = [...new Set([...now.everywhere, ...listOf(now, project)])].filter((name) => !views.some((v) => v.name === name)).sort();
+			const row = (view: McpServerView) => {
+				const on = places(now, view.name);
+				return on === "all" ? { ...view, scope: "all" as const, alsoOn: [] }
+					: { ...view, scope: on.includes(project) ? "one" as const : "off" as const, alsoOn: on.filter((path) => path !== project).map((path) => basename(path)) };
 			};
-			// The list first, before any wait: setConnection built `names` from this same read.
-			const before = { current: current(), views: await views() };
-			const added = wanted.filter((name) => !before.current.includes(name));
-			const removed = before.current.filter((name) => !wanted.includes(name));
-			if (added.length === 0 && removed.length === 0) return { ok: true, mcpAllowlist: before.current };
-			const shown: McpServerView[] = [];
-			for (const name of added) {
-				const view = before.views.find((v) => v.name === name);
-				if (!view) return { ok: false, error: `There's no MCP server named ${name} in your Claude Code or Codex user settings.` };
-				shown.push(view);
-			}
-			if (!await confirm(owner, mcpConfirmation(shown, removed))) return CANCELED;
-			const after = { views: await views(), current: current() };
-			const same = JSON.stringify(after.current) === JSON.stringify(before.current)
-				&& JSON.stringify(added.map((name) => after.views.find((v) => v.name === name))) === JSON.stringify(shown);
-			if (!same) return { ok: false, error: MCP_CHANGED };
-			return { ok: true, mcpAllowlist: store.setMcpAllowlist(project, wanted) };
+			return { ok: true, servers: [...views.map(row), ...gone.map((name) => ({ ...row({ name, clis: [], command: "" }), gone: true as const }))] };
 		});
 	}
 
-	/** One server's switch in Settings: on in this project, or off. The others stay as they are. */
-	setConnection(owner: number, project: string, { name, scope }: { name: string; scope: ConnectionScope }): Promise<McpAllowlistResult> {
-		return answer<McpAllowlistResult>(() => {
-			const others = (this.#o.store.snapshot(project).mcpAllowlist ?? []).filter((n) => n !== name);
-			return this.setMcpAllowlist(owner, project, scope === "one" ? [...others, name] : others);
+	/** One server's switch: off, on in this project, or on in all. The project lists stay as they were under "all". */
+	setConnection(owner: number, project: string, { name, scope }: { name: string; scope: ConnectionScope }): Promise<ConnectionResult> {
+		return answer<ConnectionResult>(async () => {
+			const failed = await this.#change(owner, (now) => {
+				const view = now.views.find((v) => v.name === name);
+				if (scope !== "off") {
+					if (!view) return { error: `Lokkit can't find a server named ${name} now.` };
+					// One found in an agent's settings wasn't checked by the form: it is refused here if the dialog couldn't show it.
+					const hidden = shownError(view.command, "A command");
+					if (hidden) return { error: `Lokkit can't show what ${name} runs, so it stays off. ${hidden}` };
+				}
+				const next = placed(now, project, name, scope);
+				const where = wider(places(now, name), places(next, name));
+				return { next, ...(view && where.length ? { confirm: serverConfirmation(view, shownPlaces(where)) } : {}), seen: definition(now, name) };
+			});
+			return failed ?? { ok: true, scope };
 		});
+	}
+
+	/**
+	 * Adds a server, or edits the one named `was`: checked, its keys encrypted, asked about when it will run in more places
+	 * or as something else, then saved. An empty value or token keeps the saved one.
+	 */
+	saveServer(owner: number, project: string, input: ServerInput): Promise<ServerSaveResult> {
+		return answer<ServerSaveResult>(async () => {
+			const bad = serverInputError(input);
+			if (bad) return { ok: false, ...bad };
+			// Before the dialog, so nothing waits between the last read and the write.
+			const typed: string[] = [];
+			for (const text of "url" in input ? [input.token] : input.variables.map((v) => v.value)) {
+				const kept = text ? await this.#o.encrypt(text) : { ok: true as const, encrypted: "" };
+				if (!kept.ok) return kept;
+				typed.push(kept.encrypted);
+			}
+			const { name, was, scope } = input;
+			const failed = await this.#change(owner, (now) => {
+				const old = now.servers.find((s) => s.name === was);
+				if (was !== null && !old) return { error: `There's no server named ${was} added in Lokkit now.` };
+				if (name !== was && now.views.some((v) => v.name === name)) return { error: `There's already a server named ${name}.`, field: "name" };
+				if (!old && now.servers.length >= MAX_ADDED_SERVERS) return { error: `At most ${MAX_ADDED_SERVERS} servers can be added in Lokkit. Remove one first.` };
+				let server: AddedServer;
+				if ("url" in input) {
+					const token = typed[0] || (old && "url" in old ? old.token : undefined);
+					const address = serverAddress(input.url, token !== undefined);
+					if ("error" in address) return address;
+					server = { name, url: address.url, ...(token !== undefined ? { token } : {}) };
+				} else {
+					const saved = old && "command" in old ? old.variables : [];
+					const variables = input.variables.map((v, i) => ({ name: v.name, value: typed[i] || (saved.find((s) => s.name === v.name)?.value ?? "") }));
+					const index = variables.findIndex((v) => !v.value);
+					if (index >= 0) return { error: `Enter a value for ${variables[index]!.name}.`, field: "variables", index };
+					server = { name, command: input.command.trim(), variables };
+				}
+				const renamed = was === null ? now : renamedIn(now, was, name);
+				const next = placed({ ...renamed, servers: [...now.servers.filter((s) => s !== old), server] }, project, name, scope);
+				const after = places(next, name);
+				const where = JSON.stringify(old) === JSON.stringify(server) ? wider(places(now, name), after) : after;
+				return { next, ...(where.length ? { confirm: serverConfirmation(serverViews({}, [], [server])[0]!, shownPlaces(where)) } : {}), seen: old ?? null };
+			});
+			return failed ?? { ok: true, name };
+		});
+	}
+
+	/** Removes a server added here, its keys, and its name in every project's list. */
+	removeServer(owner: number, name: string): Promise<ServerRemoveResult> {
+		return answer<ServerRemoveResult>(async () => await this.#change(owner, (now) => {
+			const old = now.servers.find((s) => s.name === name);
+			if (!old) return { error: `There's no server named ${name} added in Lokkit now.` };
+			const next = renamedIn({ ...now, servers: now.servers.filter((s) => s !== old) }, name);
+			return { next, confirm: removeServerConfirmation(name, shownPlaces(places(now, name))), seen: old };
+		}) ?? { ok: true });
+	}
+
+	#now(found: Found): Now {
+		const { store } = this.#o;
+		const saved = store.connections();
+		return { ...saved, lists: store.allowlists(), found, views: serverViews(found.claude, found.codex, saved.servers) };
+	}
+
+	/**
+	 * Read, confirm, read again: `work` says what would change and what the user must agree to, once before the dialog and
+	 * once after it. Nothing is saved unless both say the same, down to the server's whole definition. The last read and the
+	 * write have no wait between them, so another change is never undone. Answers what stopped it, if anything did.
+	 */
+	async #change(owner: number, plan: (now: Now) => Change): Promise<(Refusal & { ok: false }) | typeof CANCELED | undefined> {
+		const { store, sessions, confirm } = this.#o;
+		const work = (now: Now): Change => {
+			const change = plan(now);
+			return "error" in change ? change : tooMany(change.next) ?? change;
+		};
+		let now = this.#now(await sessions.userMcpServers());
+		let change = work(now);
+		if ("error" in change) return { ok: false, ...change };
+		if (change.confirm) {
+			const shown = JSON.stringify([change.confirm, change.seen]);
+			if (!await confirm(owner, change.confirm)) return CANCELED;
+			now = this.#now(await sessions.userMcpServers());
+			change = work(now);
+			if ("error" in change || JSON.stringify([change.confirm, change.seen]) !== shown) return { ok: false, error: MCP_CHANGED };
+		}
+		const { next } = change;
+		// The lists first: stopped half way, a server is off somewhere it was to run, never on somewhere it wasn't.
+		for (const { path, names } of next.lists) {
+			if (JSON.stringify(names) !== JSON.stringify(listOf(now, path))) store.setMcpAllowlist(path, names);
+		}
+		if (JSON.stringify([next.servers, next.everywhere]) !== JSON.stringify([now.servers, now.everywhere])) store.setConnections(next);
+		return undefined;
 	}
 
 	/** A Build of this project, from the store. Another project's id isn't here. */

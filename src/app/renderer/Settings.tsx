@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import type { AppSetting, AppSettingsResult, AppSettingsView, Cli, ConnectionScope, DefaultsResult, McpAllowlistResult, McpServersResult, NotifySwitch, OutsideLink, ProjectSettingsResult, SettingsSection, SetupCommandResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved, TestCommandResult } from "../main/policy.ts";
+import type { AppSetting, AppSettingsResult, AppSettingsView, Cli, ConnectionScope, DefaultsResult, ConnectionResult, McpServersResult, NotifySwitch, OutsideLink, ProjectSettingsResult, SettingsSection, SetupCommandResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved, TestCommandResult } from "../main/policy.ts";
 import type { RecentProject } from "../main/store.ts";
 import { AgentList, type AgentListProps } from "./Agents.tsx";
 import { Icon, IconButton } from "./Icon.tsx";
@@ -38,7 +38,7 @@ export interface ProjectSettingsApi {
 	setTestCommand(key: string, command: string): Promise<TestCommandResult>;
 	getConnections(key: string): Promise<McpServersResult>;
 	/** Lokkit asks before it saves. */
-	setConnection(key: string, name: string, scope: ConnectionScope): Promise<McpAllowlistResult>;
+	setConnection(key: string, name: string, scope: ConnectionScope): Promise<ConnectionResult>;
 }
 
 /** The user's snippets: by name and the revision the page read, never a path. */

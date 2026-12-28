@@ -768,6 +768,8 @@ export const WINDOW_METHODS = [
 	"docs:init", "checkout:cancel-wait",
 	// Settings (ADR-0043): one project's settings, named by its key. No tool reaches a setter.
 	"settings:project", "settings:defaults", "settings:setup-command", "settings:test-command", "settings:connections", "settings:connection",
+	// The servers added in Lokkit: the form as typed, checked in the server process, and a name to remove.
+	"settings:server-save", "settings:server-remove",
 	// The whole app's settings (settings.json), for every project: read them, and change one by its name.
 	"settings:get", "settings:set",
 	"offer:commit", "offer:decline",
@@ -1394,9 +1396,18 @@ export interface CodexServer {
 /** What Settings → Connections shows of a server. */
 export interface McpServerView {
 	name: string;
+	/** The agents whose own settings have it; none for one added in Lokkit. */
 	clis: Cli[];
-	/** The stdio command's path or the http URL. */
+	/** The stdio command's path or the http URL; for one added in Lokkit, its whole command or address. */
 	command: string;
+	/** Added in Lokkit: what the form can edit. That a value is saved, never the value. */
+	own?: { web: boolean; variables: { name: string; hasValue: boolean }[]; hasToken: boolean };
+}
+/** A server in one project's list. `alsoOn`: the other projects whose own list has it. `gone`: on, but found nowhere now. */
+export interface McpServerRow extends McpServerView {
+	scope: ConnectionScope;
+	alsoOn: string[];
+	gone?: true;
 }
 
 /**
@@ -1500,45 +1511,190 @@ export function isConnectorList(value: unknown): value is Connector[] {
 	}) && new Set(value.map((c) => c.name)).size === value.length;
 }
 
-/** Where a server runs: nowhere, or in one project. */
-export type ConnectionScope = "off" | "one";
+/** Where a server runs, seen from one project: nowhere, in that project, or in every project, ones opened later included. */
+export type ConnectionScope = "off" | "one" | "all";
+const isScope = (value: unknown): value is ConnectionScope => value === "off" || value === "one" || value === "all";
 
 /** `settings:connection`: one server's switch, `{ key, name, scope }` exactly. A name, never a definition. */
 export function parseConnection(value: unknown): { key: string; name: string; scope: ConnectionScope } | null {
 	const r = record(value, ["key", "name", "scope"]);
-	return r && isProjectKey(r.key) && allowlistable(r.name) && (r.scope === "off" || r.scope === "one") ? { key: r.key, name: r.name, scope: r.scope } : null;
+	return r && isProjectKey(r.key) && allowlistable(r.name) && isScope(r.scope) ? { key: r.key, name: r.name, scope: r.scope } : null;
 }
 
-export type McpAllowlistResult = ActionResult<{ mcpAllowlist: string[] }>;
-/** `settings:connections` (row 43): the user's servers as McpServerView, never env, args or headers, and the project's allowlist. */
-export type McpServersResult = ActionResult<{ servers: McpServerView[]; allowed: string[] }>;
+export type ConnectionResult = ActionResult<{ scope: ConnectionScope }>;
+/** `settings:connections`: what a project's page shows of each server. Never env, args, headers, a value or a token. */
+export type McpServersResult = ActionResult<{ servers: McpServerRow[] }>;
 
-/** What a server runs, on one line of a dialog, cut at 200 characters. */
-const shownCommand = (command: string) => (command.length > 200 ? `${command.slice(0, 199)}…` : command);
+// --- Servers the user adds in Lokkit (settings README §5) ---
+
+/** One added server as settings.json keeps it. `command` is the line as approved; each value and the token are encrypted. */
+export type AddedServer =
+	| { name: string; command: string; variables: { name: string; value: string }[] }
+	| { name: string; url: string; token?: string };
+export const MAX_ADDED_SERVERS = 50;
+/** A command or an address the dialog shows whole. */
+export const MAX_SERVER_TARGET = 500;
+export const MAX_SERVER_VARIABLES = 32;
+
+const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+/** Control, text-direction and other unseen characters, and spaces that aren't the space bar's: what shows wouldn't be what runs. */
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]|(?! )\p{Zs}/u;
+const isEncrypted = (value: unknown): value is string => typeof value === "string" && value.length <= MAX_SECRET * 8 && /^[A-Za-z0-9+/]+={0,2}$/.test(value);
+
+/** Why a command or an address can't be shown whole and as it is, so it can't be approved. */
+export function shownError(text: string, what: "A command" | "An address"): string | undefined {
+	if (HIDDEN.test(text) || !text.isWellFormed()) return "Remove the hidden characters.";
+	return text.length > MAX_SERVER_TARGET ? `${what} is at most ${MAX_SERVER_TARGET} characters.` : undefined;
+}
 
 /**
- * The allowlist's confirmation (row 43), from the main process's own reading of the user's config:
- * each new server's name, CLIs and command, and what letting it run means. Removal-only changes ask
- * to stop the removed ones.
+ * A command line's words, as a shell splits them, without a shell: spaces, '…', "…" and \. Anything a shell would act
+ * on is refused, not passed on as text, so the line can't mean one thing to the user and another to the program.
  */
-export function mcpConfirmation(added: readonly McpServerView[], removed: readonly string[]): Confirmation {
-	if (added.length === 0) {
-		return {
-			message: `Stop these MCP servers in this project's sessions?`,
-			detail: `${removed.join("\n")}\n\nNew sessions of this project start without them.`,
-			confirm: "Stop",
-		};
+export function commandWords(line: string): { words: string[] } | { error: string } {
+	const shell = { error: "Lokkit runs this without a shell. Enter one command and its arguments." };
+	const words: string[] = [];
+	let word: string | undefined;
+	let quote = "";
+	for (let i = 0; i < line.length; i++) {
+		const c = line[i]!;
+		if (quote === "'" ? c === "'" : quote === "\"" && c === "\"") quote = "";
+		else if (quote === "'") word += c;
+		else if (c === "$" || c === "`") return shell;
+		// In "…" a backslash escapes only a quote or another backslash.
+		else if (c === "\\" && (!quote || line[i + 1] === "\"" || line[i + 1] === "\\")) {
+			if (i + 1 >= line.length) return shell;
+			word = (word ?? "") + line[++i];
+		} else if (quote) word += c;
+		else if (c === "'" || c === "\"") {
+			quote = c;
+			word ??= "";
+		} else if (c === " ") {
+			if (word !== undefined) words.push(word);
+			word = undefined;
+		} else if ("|><&;".includes(c)) return shell;
+		else word = (word ?? "") + c;
 	}
-	const lines = added.map((s) => `${s.name} (${s.clis.map((cli) => CLI_NAMES[cli]).join(", ")}): ${shownCommand(s.command)}`);
+	if (quote) return { error: "Close the quote." };
+	if (word !== undefined) words.push(word);
+	if (!words[0]) return { error: "Enter a command." };
+	// A shell's `KEY=value command`: the key would be saved as plain text, and nothing would start.
+	const set = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(words[0]);
+	return set ? { error: `Put ${set[1]} under Keys and other variables.` } : { words };
+}
+
+/** Plain http is fine without a token; with one, only to this Mac (D8). */
+const onThisMac = (url: URL) => url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+
+/** An address as Lokkit saves, shows and gives it: one text. No name or password in it, which would be a key in plain text. */
+export function serverAddress(typed: string, hasToken: boolean): { url: string } | { error: string; field: "url" | "token" } {
+	const text = typed.trim();
+	const hidden = shownError(text, "An address");
+	if (hidden) return { error: hidden, field: "url" };
+	const url = URL.parse(text);
+	if (!url || !/^https?:$/.test(url.protocol) || !/^https?:\/\//i.test(text)) return { error: "Enter an address that starts with https:// or http://.", field: "url" };
+	if (url.username || url.password) return { error: "Put the key under Access token, not in the address.", field: "url" };
+	if (hasToken && url.protocol !== "https:" && !onThisMac(url)) return { error: "An access token only goes to an https address, or to this Mac.", field: "token" };
+	const long = shownError(url.href, "An address");
+	return long ? { error: long, field: "url" } : { url: url.href };
+}
+
+/** Whether settings.json's list of added servers is one Lokkit wrote: every rule of the form again, and encrypted values only. */
+export function isServerList(value: unknown): value is AddedServer[] {
+	return Array.isArray(value) && value.length <= MAX_ADDED_SERVERS && value.every((server) => {
+		const web = record(server, ["name", "url", "token"]) ?? record(server, ["name", "url"]);
+		if (web) {
+			const checked = typeof web.url === "string" ? serverAddress(web.url, "token" in web) : { error: "" };
+			return allowlistable(web.name) && "url" in checked && checked.url === web.url && (!("token" in web) || isEncrypted(web.token));
+		}
+		const mac = record(server, ["name", "command", "variables"]);
+		return !!mac && allowlistable(mac.name) && typeof mac.command === "string" && !shownError(mac.command, "A command") && "words" in commandWords(mac.command)
+			&& Array.isArray(mac.variables) && mac.variables.length <= MAX_SERVER_VARIABLES && new Set(mac.variables.map((v) => isRecord(v) && v.name)).size === mac.variables.length
+			&& mac.variables.every((v) => {
+				const r = record(v, ["name", "value"]);
+				return !!r && typeof r.name === "string" && VARIABLE.test(r.name) && isEncrypted(r.value);
+			});
+	}) && new Set(value.map((s) => s.name)).size === value.length;
+}
+
+/** The form as typed. `was`: the server it edits. An empty value or token keeps the saved one. */
+export type ServerInput = { name: string; scope: ConnectionScope; was: string | null } & ({ command: string; variables: { name: string; value: string }[] } | { url: string; token: string });
+/** Which field an error is under; `index` for the variable it is about. */
+export type ServerField = "name" | "command" | "url" | "token" | "variables";
+export type ServerSaveResult = ActionResult<{ name: string }> & { field?: ServerField; index?: number };
+export type ServerRemoveResult = ActionResult<object>;
+
+/** `settings:server-save`: the shape and the sizes only. What's wrong with a field is said in words by serverInputError. */
+export function parseServerSave(value: unknown): { key: string; server: ServerInput } | null {
+	const base = ["key", "was", "name", "scope"];
+	const r = record(value, [...base, "command", "variables"]) ?? record(value, [...base, "url", "token"]);
+	const text = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
+	if (!r || !isProjectKey(r.key) || !(r.was === null || allowlistable(r.was)) || !text(r.name, 200) || !isScope(r.scope)) return null;
+	const common = { was: r.was, name: r.name, scope: r.scope };
+	if ("url" in r) return text(r.url, 5000) && text(r.token, MAX_SECRET) ? { key: r.key, server: { ...common, url: r.url, token: r.token } } : null;
+	if (!text(r.command, 5000) || !Array.isArray(r.variables) || r.variables.length > MAX_SERVER_VARIABLES) return null;
+	const variables = r.variables.map((v) => record(v, ["name", "value"]));
+	if (!variables.every((v) => v && text(v.name, 200) && text(v.value, MAX_SECRET))) return null;
+	return { key: r.key, server: { ...common, command: r.command, variables: variables.map((v) => ({ name: v!.name as string, value: v!.value as string })) } };
+}
+
+/** `settings:server-remove`: `{ key, name }` exactly. */
+export function parseServerRemove(value: unknown): { key: string; name: string } | null {
+	const r = record(value, ["key", "name"]);
+	return r && isProjectKey(r.key) && allowlistable(r.name) ? { key: r.key, name: r.name } : null;
+}
+
+/** What's wrong with the form, for the field it is under: the first thing, and never a value's text. */
+export function serverInputError(input: ServerInput): { error: string; field: ServerField; index?: number } | undefined {
+	const { name } = input;
+	if (name === MCP_SERVER) return { error: "Lokkit uses this name itself.", field: "name" };
+	if (!/^[A-Za-z0-9_-]+$/.test(name)) return { error: "Use letters, numbers, dashes and underscores.", field: "name" };
+	if (!MCP_NAME.test(name)) return { error: "A name is at most 64 characters.", field: "name" };
+	if ("url" in input) {
+		const address = serverAddress(input.url, input.token !== "");
+		if ("error" in address) return address;
+		return /[^\x21-\x7E]/.test(input.token) ? { error: "An access token has no spaces or hidden characters.", field: "token" } : undefined;
+	}
+	const shown = shownError(input.command, "A command");
+	if (shown) return { error: shown, field: "command" };
+	const words = commandWords(input.command);
+	if ("error" in words) return { error: words.error, field: "command" };
+	for (const [index, { name: variable, value }] of input.variables.entries()) {
+		if (!VARIABLE.test(variable)) return { error: "Use letters, numbers and underscores, not starting with a number.", field: "variables", index };
+		if (input.variables.findIndex((v) => v.name === variable) !== index) return { error: `There are two variables named ${variable}.`, field: "variables", index };
+		if (value.includes("\0")) return { error: `Enter a value for ${variable}.`, field: "variables", index };
+	}
+	return undefined;
+}
+
+/** "a", "a and b", "a, b and c". */
+const listed = (names: readonly string[]) => (names.length < 2 ? names.join() : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+/**
+ * A server will run in more places, or as something else: `where` is what's new, or every place it will run as something
+ * else. The command shows whole, with the names of the variables typed here: PATH or NODE_OPTIONS can change what it runs.
+ */
+export function serverConfirmation({ name, command, own }: McpServerView, where: "all" | readonly string[]): Confirmation {
+	const variables = own?.variables.length ? `\nVariables: ${own.variables.map((v) => v.name).join(", ")}` : "";
 	return {
-		message: "Let these MCP servers run in this project's sessions?",
-		detail: [
-			lines.join("\n"),
-			"They run outside the agent's sandbox with your permissions, in conversations, Plan and Build, can write wherever you can, and Lokkit approves their tool calls without asking.",
-			...(removed.length ? [`Stopped: ${removed.join(", ")}.`] : []),
-		].join("\n\n"),
+		message: `Let ${name} run in ${where === "all" ? "all your projects" : listed(where)}?`,
+		detail: `${command}${variables}\n\nIt runs in conversations, planners and Builds, outside the agent's sandbox, with your permissions. Agents use its tools without asking.`,
 		confirm: "Allow",
 	};
+}
+
+export function removeServerConfirmation(name: string, where: "all" | readonly string[]): Confirmation {
+	const on = where === "all" ? "It's on in all your projects." : where.length ? `It's on in ${listed(where)}.` : "It isn't on in any project.";
+	return { message: `Remove ${name}?`, detail: `${on} Lokkit also deletes its saved keys.`, confirm: "Remove" };
+}
+
+/** Every server the page can list: the user's own in their agents' settings, and those added here, which win over a found one of the same name. */
+export function serverViews(claude: Readonly<Record<string, ClaudeServer>>, codex: readonly CodexServer[], added: readonly AddedServer[]): McpServerView[] {
+	const own = added.map((s): McpServerView => ({
+		name: s.name, clis: [], command: "url" in s ? s.url : s.command,
+		own: "url" in s ? { web: true, variables: [], hasToken: s.token !== undefined } : { web: false, variables: s.variables.map((v) => ({ name: v.name, hasValue: true })), hasToken: false },
+	}));
+	return [...mcpServerViews(claude, codex).filter((v) => !added.some((s) => s.name === v.name)), ...own].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** The dialog's list: name, the CLIs that define it, and what it runs. Never env, args or headers. */

@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import type { Cli, ConnectionScope, McpServersResult, McpServerView } from "../main/policy.ts";
+import { useEffect, useState } from "react";
+import type { Cli, ConnectionScope, McpServerRow, McpServersResult } from "../main/policy.ts";
 import { Part, reached, Segmented, type ProjectSettingsApi } from "./Settings.tsx";
 
 /** Where Lokkit found a server. */
@@ -32,15 +32,14 @@ export interface ServersProps {
 }
 
 export function Servers({ read, onAgain, onSwitch }: ServersProps) {
-	const [saved, setSaved] = useState<readonly string[]>();
+	const [saved, setSaved] = useState<Readonly<Record<string, ConnectionScope>>>({});
 	const [error, setError] = useState<string>();
 	const [said, setSaid] = useState("");
-	const allowed = saved ?? (read?.ok ? read.allowed : []);
 	const pick = async (name: string, scope: ConnectionScope) => {
 		setError(undefined);
 		const result = await onSwitch(name, scope);
 		if (result.ok) {
-			setSaved(result.mcpAllowlist);
+			setSaved((now) => ({ ...now, [name]: result.scope }));
 			setSaid(scope === "off" ? `${name} is off.` : `${name} is on in this project.`);
 		} else if (!result.canceled) setError(result.error);
 	};
@@ -50,7 +49,7 @@ export function Servers({ read, onAgain, onSwitch }: ServersProps) {
 			<Part title="MCP servers" about="They run in conversations, planners and Builds, outside the agent's sandbox, with your permissions.">
 				{!read ? <p className="muted" role="status">Loading servers…</p>
 					: !read.ok ? <div className="settings-empty"><p className="error" role="alert">{read.error}</p><button type="button" className="button" onClick={onAgain}>Try again</button></div>
-					: <ServerList servers={read.servers} missing={read.allowed.filter((name) => !read.servers.some((s) => s.name === name))} allowed={allowed} onPick={pick} />}
+					: <ServerList servers={read.servers.map((s) => ({ ...s, scope: saved[s.name] ?? s.scope }))} onPick={pick} />}
 			</Part>
 			<p className="muted">Changes apply to conversations, planners and Builds you start next.</p>
 			<p className="visually-hidden" role="status">{said}</p>
@@ -58,22 +57,21 @@ export function Servers({ read, onAgain, onSwitch }: ServersProps) {
 	);
 }
 
-function ServerList({ servers, missing, allowed, onPick }: { servers: readonly McpServerView[]; missing: readonly string[]; allowed: readonly string[]; onPick(name: string, scope: ConnectionScope): Promise<void> }) {
-	if (!servers.length && !missing.length) return <div className="settings-empty"><p>No MCP servers yet. The ones you set up in Claude Code or Codex show here too.</p></div>;
-	const row = (name: string, line: ReactNode, options: readonly (typeof SCOPES)[number][]) => (
-		<li key={name} className="settings-row">
-			<div className="settings-row-name">
-				<p title={name} translate="no">{name}</p>
-				{line}
-			</div>
-			<Segmented<ConnectionScope> name={name} options={options} value={allowed.includes(name) ? "one" : "off"} on={(scope) => scope !== "off"} asks onPick={(scope) => onPick(name, scope)} />
-		</li>
-	);
+function ServerList({ servers, onPick }: { servers: readonly McpServerRow[]; onPick(name: string, scope: ConnectionScope): Promise<void> }) {
+	if (!servers.length) return <div className="settings-empty"><p>No MCP servers yet. The ones you set up in Claude Code or Codex show here too.</p></div>;
 	return (
 		<ul>
-			{servers.map((s) => row(s.name, <p className="settings-row-line"><span>{foundIn(s.clis)}</span> <code title={s.command} translate="no">{s.command}</code></p>, SCOPES))}
-			{/* On, but in neither agent's settings now: it can only be turned off. */}
-			{missing.map((name) => row(name, <p className="settings-row-line">Not in your Claude Code or Codex settings now.</p>, allowed.includes(name) ? SCOPES : SCOPES.slice(0, 1)))}
+			{servers.map(({ name, scope, clis, command, gone }) => (
+				<li key={name} className="settings-row">
+					<div className="settings-row-name">
+						<p title={name} translate="no">{name}</p>
+						{/* On, but in neither agent's settings now: it can only be turned off. */}
+						{gone ? <p className="settings-row-line">Not in your Claude Code or Codex settings now.</p>
+							: <p className="settings-row-line"><span>{foundIn(clis)}</span> <code title={command} translate="no">{command}</code></p>}
+					</div>
+					<Segmented<ConnectionScope> name={name} options={gone && scope === "off" ? SCOPES.slice(0, 1) : SCOPES} value={scope} on={(s) => s !== "off"} asks onPick={(s) => onPick(name, s)} />
+				</li>
+			))}
 		</ul>
 	);
 }

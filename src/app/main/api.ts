@@ -17,11 +17,11 @@ import { Git, GitError, type Where } from "./git.ts";
 import { notificationBody, plannerBody, type NotifyEvent, type NotifyKind } from "./notify.ts";
 import { diffPlans } from "./plans.ts";
 import {
-	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, mcpServerViews, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
+	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
-	KEY_NOT_SAVED, KEY_UNREADABLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseAppSetting, parseConnection, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
+	KEY_NOT_SAVED, KEY_UNREADABLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
-	type FileSearchResult, type GitCheckResult, type McpAllowlistResult, type McpServersResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
+	type FileSearchResult, type GitCheckResult, type ConnectionResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
@@ -338,7 +338,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				pluginDir: options.pluginDir,
 				skills: options.skills,
 				worktrees,
-				// Row 43: set only through actions.setMcpAllowlist, after the user confirms.
+				// Row 43: set only through actions.ts, after the user confirms a wider choice.
 				mcpAllowlist: (project) => store.snapshot(project).mcpAllowlist ?? [],
 				// M9a: what Home's PlanHandoff card offers first; set through the window's requests only.
 				plannerDefault: (project) => store.snapshot(project).defaults?.planner,
@@ -352,7 +352,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
 			orders = new Orders({ store, sessions, notify: (project, title, kind) => notify(project, kind, notificationBody(basename(project), title, kind)), push: pushState });
 			// ADR-0042: the ordered approve and merge mark what's in flight and stop orders through orders.ts.
-			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders });
+			const actions = new BuildActions({ store, builds, sessions, git, confirm, orders, encrypt: secretsOver(peer).encrypt });
 			offers = new Offers({ store, git, sessions });
 			const offered = offers;
 			const ordering = orders;
@@ -936,14 +936,25 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	window("settings:test-command", (ready, { owner, project, payload }): Promise<TestCommandResult> => settings(ready, project, parseSetupCommand(payload), (path, { command }) =>
 		ready.actions.setTestCommand(owner, path, command)));
 
-	// Row 43: the user's own MCP servers as names, CLIs and commands only (mcpServerViews), never env, args or headers.
-	window("settings:connections", (ready, { project, payload }): Promise<McpServersResult> => settings(ready, project, keyOnly(payload), async (path): Promise<McpServersResult> => {
-		const { claude, codex } = await ready.sessions.userMcpServers();
-		return { ok: true, servers: mcpServerViews(claude, codex), allowed: ready.store.snapshot(path).mcpAllowlist ?? [] };
-	}));
+	// The MCP servers, seen from one project: names, where they are on, commands, and variables' names. Never a value, env, args or headers.
+	window("settings:connections", (ready, { project, payload }): Promise<McpServersResult> => settings(ready, project, keyOnly(payload), (path) =>
+		ready.actions.connections(path)));
 
-	window("settings:connection", (ready, { owner, project, payload }): Promise<McpAllowlistResult> => settings(ready, project, parseConnection(payload), (path, request) =>
-		ready.actions.setConnection(owner, path, request)));
+	// Every tab hears of a change, so one that shows the servers reads them again.
+	const told = async <R extends { ok: boolean }>({ store }: Ready, work: Promise<R>): Promise<R> => {
+		const result = await work;
+		if (result.ok) peer.emit("settings:changed", store.appSettings());
+		return result;
+	};
+
+	window("settings:connection", (ready, { owner, project, payload }): Promise<ConnectionResult> => settings(ready, project, parseConnection(payload), (path, request) =>
+		told(ready, ready.actions.setConnection(owner, path, request))));
+
+	window("settings:server-save", (ready, { owner, project, payload }): Promise<ServerSaveResult> => settings(ready, project, parseServerSave(payload), (path, { server }) =>
+		told(ready, ready.actions.saveServer(owner, path, server))));
+
+	window("settings:server-remove", (ready, { owner, project, payload }): Promise<ServerRemoveResult> => settings(ready, project, parseServerRemove(payload), (_path, { name }) =>
+		told(ready, ready.actions.removeServer(owner, name))));
 
 	// The whole app's settings. A change is saved first, then told to main, which tells every tab: a failed write tells no one.
 	window("settings:get", ({ store }, { payload }): AppSettingsResult =>
