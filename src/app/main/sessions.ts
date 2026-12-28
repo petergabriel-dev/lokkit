@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { checkAttachments, fileName, type Checked, type SendExtras } from "./attachments.ts";
 import { authStatus, loginCommand, runLogin, STATUS_TIMEOUT_MS } from "./auth.ts";
 import { newToken } from "./channel.ts";
-import { readClaudeUsage, startClaude, type DriverSession, type OnServer } from "./claude.ts";
+import { readClaudeUsage, readConnectors, startClaude, type DriverSession, type OnServer } from "./claude.ts";
 import { readCodexUsage, startCodex, type UsageDeps } from "./codex.ts";
 import { checkArgs, COMMAND_REFUSALS, commandInfo, COMMANDS, type CommandSpec } from "./commands.ts";
 import { buildHandoff } from "./handoff.ts";
@@ -18,7 +18,7 @@ import {
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, summaryLine, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
 	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
-	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
+	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type ConnectorRead, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
 } from "./policy.ts";
 import type { PlannerKind } from "./notify.ts";
 import type { ModelLists, ProposalContext } from "./proposals.ts";
@@ -144,6 +144,8 @@ export interface HandoffChoice {
 /** Starts an agent: claude.ts's startClaude or codex.ts's startCodex, or a test's fake. */
 export type StartDriver = (input: AgentInput, onEvent: (event: ChatEvent) => void, onServer?: OnServer) => DriverSession;
 
+/** Lists the claude.ai account's connectors: claude.ts's, or a test's. */
+export type ReadConnectors = (input: UsageInput, deps: Pick<UsageDeps, "signal">) => Promise<ConnectorRead>;
 /** Reads an agent's plan limits: claude.ts's readClaudeUsage or codex.ts's readCodexUsage, or a test's fake. */
 export type ReadUsage = (input: UsageInput, deps: Pick<UsageDeps, "signal">) => Promise<UsageResult>;
 
@@ -186,6 +188,8 @@ export interface SessionOptions {
 	drivers?: Readonly<Record<Cli, StartDriver>>;
 	/** The usage readers; tests pass fakes. */
 	usage?: Readonly<Record<Cli, ReadUsage>>;
+	/** The connector reader; tests pass a fake. */
+	connectors?: ReadConnectors;
 	/**
 	 * M11b T4: the owner window's native dialog (api's confirmOver). Only `true` is yes; without it,
 	 * every question is no, so project skills are never used unasked.
@@ -209,6 +213,7 @@ export const skillsUnavailable = (cli: Cli) => `A skill in this message isn't av
 const USAGE_READERS: Readonly<Record<Cli, ReadUsage>> = { claude: readClaudeUsage, codex: readCodexUsage };
 /** How long an agent's limits are shared before they are read again. */
 export const USAGE_KEPT_MS = 30_000;
+const CONNECTORS_STOPPED: ConnectorRead = { ok: false, error: "Lokkit stopped reading your connectors." };
 const USAGE_STOPPED: UsageResult = { ok: false, error: "Lokkit stopped reading the limits." };
 
 const DRIVERS: Readonly<Record<Cli, StartDriver>> = {
@@ -365,6 +370,8 @@ export class Sessions {
 	readonly #logins = new Map<Cli, { result: Promise<LoginResult>; cancel: AbortController; ran?: Promise<unknown> }>();
 	/** Each agent's limits: being read, or read at `at`. Memory only; a failed read isn't kept. */
 	readonly #usage = new Map<Cli, { result: Promise<UsageResult>; cancel: AbortController; at?: number }>();
+	/** The read of the account's connectors under way, or the last one that worked. Memory only: the addresses and ids stay here. */
+	#connectors: { result: Promise<ConnectorRead>; cancel: AbortController; done?: true } | undefined;
 	#quitting = false;
 	readonly #locks = new Map<string, Checkout>();
 
@@ -1373,6 +1380,8 @@ export class Sessions {
 				read.cancel.abort();
 				return read.result;
 			}),
+			this.#connectors?.cancel.abort(),
+			this.#connectors?.result,
 		]);
 	}
 
@@ -1483,6 +1492,7 @@ export class Sessions {
 			this.#logins.delete(cli);
 			// The account may be another one now: what was read, or is being read, of the last one's limits goes.
 			this.#usage.get(cli)?.cancel.abort();
+			if (cli === "claude") this.#connectors?.cancel.abort();
 		});
 		this.#logins.set(cli, { result, cancel });
 		return result;
@@ -1520,6 +1530,30 @@ export class Sessions {
 		};
 		this.#usage.set(cli, entry);
 		return entry.result;
+	}
+
+	/**
+	 * The account's claude.ai connectors, read again each time: one read at a time, for every window that asks
+	 * meanwhile. A read cut short by a sign-in ends before the next one starts. It never rejects.
+	 */
+	connectors(): Promise<ConnectorRead> {
+		const last = this.#connectors;
+		if (last && !last.done && !last.cancel.signal.aborted) return last.result;
+		const cancel = new AbortController();
+		const { signal } = cancel;
+		const { env, dataDir, mcp, connectors = readConnectors } = this.#options;
+		const read = async (): Promise<ConnectorRead> => {
+			await last?.result;
+			if (this.#quitting) return CONNECTORS_STOPPED;
+			try {
+				const answer = await connectors({ bin: await this.#bin("claude"), cwd: dirname(mcp.socket), dataDir, env }, { signal });
+				return signal.aborted ? CONNECTORS_STOPPED : answer;
+			} catch (error) {
+				return { ok: false, error: message(error) };
+			}
+		};
+		const entry: { result: Promise<ConnectorRead>; cancel: AbortController; done?: true } = { cancel, result: read().finally(() => (entry.done = true)) };
+		return (this.#connectors = entry).result;
 	}
 
 	/** Cancels the CLI's running login, for every window that waits on it. False when there is none. */

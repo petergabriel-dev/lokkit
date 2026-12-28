@@ -7,7 +7,7 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { getSessionMessages, query } from "@anthropic-ai/claude-agent-sdk";
-import { claudeLimits, readClaudeUsage, startClaude, summarize } from "./claude.ts";
+import { claudeLimits, readClaudeUsage, readConnectors, startClaude, summarize } from "./claude.ts";
 import { SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from "./policy.ts";
 
 // The Claude driver against a fake `query`: no test starts `claude`.
@@ -920,6 +920,81 @@ test("usage: a missing SDK method, a malformed answer, an error, an early exit, 
 	const before = usageRun("hang", { signal: abort.signal });
 	assert.deepEqual(await before.result, failed);
 	assert.equal(before.seen.child, undefined, "an abort that came first starts nothing");
+});
+
+// ── The account's connectors: the same short process, against a fake SDK. No connector is loaded. ──
+
+const ACCOUNT = { email: "someone@example.com", organization: "Org", subscriptionType: "max", apiProvider: "firstParty" };
+const listed = (states: Record<string, string>) => Object.entries(states).map(([name, status]) => ({ name, status, source: "claudeai", scope: "claudeai", config: { type: "claudeai-proxy", url: `https://mcp.example/${name}`, id: `id-${name}` } }));
+const got = (states: Record<string, boolean>) => Object.entries(states).map(([name, needsSignIn]) => ({ name, url: `https://mcp.example/${name}`, id: `id-${name}`, needsSignIn }));
+
+/** `looks` is what each `mcpServerStatus()` gives, the last one again and again; "hang" never answers. */
+function connectorRun(looks: unknown[], { info = ACCOUNT as unknown, program = "exec /bin/sleep 60", limits = {}, signal }: { info?: unknown; program?: string; limits?: Parameters<typeof readConnectors>[1] extends { limits?: infer L } | undefined ? L : never; signal?: AbortSignal } = {}) {
+	const seen = { prompts: 0, looks: 0, closed: 0, options: {} as Options, spawned: [] as string[], child: undefined as ChildProcess | undefined };
+	const give = async (value: unknown) => {
+		if (value instanceof Error) throw value;
+		return value === "hang" ? new Promise(() => {}) : value;
+	};
+	const fakeQuery = ({ prompt, options }: { prompt: AsyncIterable<unknown>; options: Options }) => {
+		seen.options = options;
+		void (async () => {
+			for await (const _ of prompt) seen.prompts++;
+		})();
+		options.spawnClaudeCodeProcess({ command: options.pathToClaudeCodeExecutable, args: ["--print"], cwd: "/", env: options.env });
+		return { close: () => void seen.closed++, accountInfo: () => give(info), mcpServerStatus: () => give(looks[Math.min(seen.looks++, looks.length - 1)]) };
+	};
+	const result = readConnectors(USAGE_INPUT, {
+		limits: { everyMs: 5, noneMs: 60, settleMs: 200, timeoutMs: 5000, ...limits }, ...(signal ? { signal } : {}), query: fakeQuery as unknown as typeof query,
+		spawn: ((command: string, args: string[], options: object) => {
+			seen.spawned = [command, ...args];
+			return (seen.child = spawn("/bin/sh", ["-c", program], options));
+		}) as never,
+	});
+	const gone = () => {
+		assert.throws(() => process.kill(-seen.child!.pid!, 0), /ESRCH|EPERM/, "the read's process group has ended");
+		assert.deepEqual([seen.closed, seen.prompts], [1, 0]);
+	};
+	return { seen, result, gone };
+}
+
+test("connectors: late ones are waited for until none is connecting; no message is sent, nothing of the account comes back and the process ends", async () => {
+	const { seen, result, gone } = connectorRun([[], [], listed({ Gmail: "pending", Notes: "pending" }), listed({ Gmail: "connected", Notes: "pending" }), listed({ Gmail: "connected", Notes: "needs-auth" })]);
+	assert.deepEqual(await result, { ok: true, account: "account", connectors: got({ Gmail: false, Notes: true }) });
+	gone();
+	assert.equal(seen.looks, 5);
+	assert.deepEqual(seen.spawned, [SANDBOX_EXEC, "-p", sandboxProfile([DATA]), "/usr/local/bin/claude", "--print"], "invariant 2");
+	assert.deepEqual([seen.options.tools, seen.options.mcpServers, seen.options.persistSession, seen.options.settingSources, seen.options.strictMcpConfig], [[], {}, false, [], false]);
+});
+
+test("connectors: none after a while is none; one that never settles is listed as it is; an API key or no sign-in isn't asked for any", async () => {
+	const runs = {
+		none: [connectorRun([[]]), { ok: true, account: "account", connectors: [] }],
+		slow: [connectorRun([listed({ Gmail: "connected", Slow: "pending" })]), { ok: true, account: "account", connectors: got({ Gmail: false, Slow: false }) }],
+		key: [connectorRun(["hang"], { info: { tokenSource: "none", apiKeySource: "ANTHROPIC_API_KEY" } }), { ok: true, account: "key", connectors: [] }],
+		out: [connectorRun(["hang"], { info: { tokenSource: "none" } }), { ok: true, account: "none", connectors: [] }],
+	} as const;
+	for (const [name, [{ result, gone }, answer]] of Object.entries(runs)) {
+		assert.deepEqual(await result, answer, name);
+		gone();
+	}
+	assert.ok(runs.none[0].seen.looks > 1);
+	assert.deepEqual([runs.key[0].seen.looks, runs.out[0].seen.looks], [0, 0]);
+});
+
+test("connectors: an error, an early exit, the time limit and an abort each fail in Lokkit's words, and end the process", async () => {
+	const abort = new AbortController();
+	const runs = {
+		error: connectorRun([new Error("someone@example.com can't")]),
+		account: connectorRun([[]], { info: new Error("no") }),
+		exits: connectorRun([listed({ Gmail: "pending" })], { program: "exit 3" }),
+		timeout: connectorRun(["hang"], { program: "/bin/sleep 60 & exec /bin/sleep 60", limits: { timeoutMs: 100 } }),
+		abort: connectorRun([[]], { signal: abort.signal }),
+	};
+	abort.abort();
+	for (const [name, { result, gone }] of Object.entries(runs)) {
+		assert.deepEqual(await result, { ok: false, error: "Lokkit couldn't read your connectors from Claude Code." }, name);
+		gone();
+	}
 });
 
 // ── Emails (rule 1): made-up tools named as Gmail's, and a fake query. Nothing is sent. ──

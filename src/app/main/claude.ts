@@ -9,10 +9,10 @@ import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { sentText, userEvent, type SendExtras } from "./attachments.ts";
 import { checkArgs, claudeCommands, claudeCommandText, COMMAND_REFUSALS, COMMAND_TIMEOUT_MS, commandSpec, slashLeading, type CommandResult, type RunningCommand } from "./commands.ts";
-import { readUsage, type UsageDeps } from "./codex.ts";
+import { readUsage, shortRead, type UsageDeps } from "./codex.ts";
 import {
-	chatEvent, claudeOptions, claudeUsageOptions, emailCard, emailTool, LONG_EMAIL, sessionPath, summaryLine, usageLimit, usageLimits, wrapCommand,
-	type AgentInput, type ChatEvent, type EmailKind, type EmailState, type ModelOption, type QuestionEnd, type UsageInput, type UsageLimit, type UsageResult,
+	chatEvent, claudeAccount, claudeConnectorOptions, claudeOptions, claudeUsageOptions, connectorList, CONNECTOR_READ, emailCard, emailTool, LONG_EMAIL, sessionPath, summaryLine, usageLimit, usageLimits, wrapCommand,
+	type AgentInput, type ChatEvent, type ConnectorRead, type EmailKind, type EmailState, type ModelOption, type QuestionEnd, type UsageInput, type UsageLimit, type UsageResult,
 } from "./policy.ts";
 
 /** What Lokkit holds of a running agent, Claude's or Codex's. */
@@ -448,18 +448,19 @@ export function startClaude(input: AgentInput, deps: ClaudeDeps): DriverSession 
 	};
 }
 
-/** Claude Code's plan limits, from a process that gets no message and ends with the answer. */
-export function readClaudeUsage(input: UsageInput, deps: UsageDeps & Pick<ClaudeDeps, "query" | "spawn"> = {}): Promise<UsageResult> {
+type ShortDeps = UsageDeps & Pick<ClaudeDeps, "query" | "spawn">;
+
+/** A Claude Code that gets no message: `start` runs it, `failed` rejects when it stops, and `end` lets go of it and gives its process. */
+function shortClaude(deps: ShortDeps) {
 	let child: ChildProcess | undefined;
 	let q: ReturnType<typeof query> | undefined;
-	const read = async () => {
-		const { options, profile } = claudeUsageOptions(input);
+	const start = ({ options, profile }: { options: Record<string, unknown>; profile: string }) => {
 		const failed = Promise.withResolvers<never>();
 		// The process also exits once the read is over, when nothing waits on this.
 		failed.promise.catch(() => {});
 		const spawnClaudeCodeProcess = (opts: SpawnOptions) => {
 			const wrapped = wrapCommand(profile, opts.command, opts.args);
-			// readUsage ends the whole group, so the SDK's own signal isn't passed on.
+			// shortRead ends the whole group, so the SDK's own signal isn't passed on.
 			child = (deps.spawn ?? spawn)(wrapped.command, wrapped.args, { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"], detached: true });
 			child.once("error", failed.reject);
 			child.once("exit", () => failed.reject(new Error("Claude Code stopped")));
@@ -469,16 +470,48 @@ export function readClaudeUsage(input: UsageInput, deps: UsageDeps & Pick<Claude
 		};
 		// The prompt never yields: no message is sent, so no model turn runs.
 		q = (deps.query ?? query)({ prompt: new Prompt(), options: { ...options, spawnClaudeCodeProcess, stderr: () => {} } as Options });
-		// The SDK marks this call experimental. If it goes or changes shape, the read fails and nothing else does.
-		const limits = claudeLimits(await Promise.race([q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), failed.promise]));
-		if (!limits) throw new Error("Claude Code gave no limits");
-		return limits;
+		return { q, failed: failed.promise };
 	};
 	const end = () => {
 		q?.close();
 		return child;
 	};
-	return readUsage("Claude Code", read, end, deps);
+	return { start, end };
+}
+
+/** Claude Code's plan limits, from a process that gets no message and ends with the answer. */
+export function readClaudeUsage(input: UsageInput, deps: ShortDeps = {}): Promise<UsageResult> {
+	const claude = shortClaude(deps);
+	const read = async () => {
+		const { q, failed } = claude.start(claudeUsageOptions(input));
+		// The SDK marks this call experimental. If it goes or changes shape, the read fails and nothing else does.
+		const limits = claudeLimits(await Promise.race([q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), failed]));
+		if (!limits) throw new Error("Claude Code gave no limits");
+		return limits;
+	};
+	return readUsage("Claude Code", read, claude.end, deps);
+}
+
+/**
+ * The account's claude.ai connectors, from a process that gets no message and ends with the answer. Claude Code lists
+ * them a moment after it starts, and connects each one in its own time, so this looks until they have settled.
+ */
+export function readConnectors(input: UsageInput, deps: ShortDeps & { limits?: Partial<Record<keyof typeof CONNECTOR_READ, number>> } = {}): Promise<ConnectorRead> {
+	const claude = shortClaude(deps);
+	const { everyMs, noneMs, settleMs, timeoutMs } = { ...CONNECTOR_READ, ...deps.limits };
+	const read = async (): Promise<ConnectorRead> => {
+		const { q, failed } = claude.start(claudeConnectorOptions(input));
+		const account = claudeAccount(await Promise.race([q.accountInfo(), failed]));
+		if (account !== "account") return { ok: true, account, connectors: [] };
+		const started = performance.now();
+		for (;;) {
+			const { connectors, pending } = connectorList(await Promise.race([q.mcpServerStatus(), failed]));
+			const waited = performance.now() - started;
+			if (waited >= (connectors.length ? (pending ? settleMs : 0) : noneMs)) return { ok: true, account, connectors };
+			await Promise.race([delay(everyMs), failed]);
+		}
+	};
+	return shortRead("Lokkit couldn't read your connectors from Claude Code.", read, claude.end, { timeoutMs, ...(deps.signal ? { signal: deps.signal } : {}) });
 }
 
 /** Claude Code's usage answer as limits; every key not named here is dropped. Null when it isn't one. */

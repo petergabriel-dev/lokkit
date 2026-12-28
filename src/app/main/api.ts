@@ -21,11 +21,11 @@ import {
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
 	KEY_NOT_SAVED, KEY_UNREADABLE, parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
-	type FileSearchResult, type GitCheckResult, type ConnectionResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
+	type FileSearchResult, type GitCheckResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
 	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
-import { readLoginPath, Sessions, type ReadUsage, type StartDriver, type TokenSession } from "./sessions.ts";
+import { readLoginPath, Sessions, type ReadConnectors, type ReadUsage, type StartDriver, type TokenSession } from "./sessions.ts";
 import { findSkills, skillHit } from "./skills.ts";
 import { Snippets } from "./snippets.ts";
 import { buildViews, conversationOf, foreignRef, objectSnapshot, projectKey, shownPath, Store, StoreError, type ProjectState } from "./store.ts";
@@ -47,6 +47,8 @@ export interface ServeOptions {
 	drivers?: Readonly<Record<"claude" | "codex", StartDriver>>;
 	/** Tests only: fake usage readers. */
 	usage?: Readonly<Record<"claude" | "codex", ReadUsage>>;
+	/** Tests only: a fake connector reader. */
+	connectors?: ReadConnectors;
 	/** Tests only: where Build worktrees go, and the temp folders allowed there. */
 	worktrees?: { root: string; temps?: readonly string[] };
 	/** Tests only: where pasted images are saved. Otherwise `attachmentsRoot` of the user's home. */
@@ -350,6 +352,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				pathNote: note,
 				...(options.drivers ? { drivers: options.drivers } : {}),
 				...(options.usage ? { usage: options.usage } : {}),
+				...(options.connectors ? { connectors: options.connectors } : {}),
 				// M11b T4: project skills are used only after the owner's yes in a native dialog.
 				confirm,
 			});
@@ -950,6 +953,13 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	// The MCP servers, seen from one project: names, where they are on, commands, and variables' names. Never a value, env, args or headers.
 	window("settings:connections", (ready, { project, payload }): Promise<McpServersResult> => settings(ready, project, keyOnly(payload), (path) =>
 		ready.actions.connections(path)));
+
+	// The account's connectors, for every project: names and states. Their addresses and ids stay in this process.
+	window("settings:connectors", ({ sessions }, { payload }) => guard<ConnectorsResult>((error) => ({ ok: false, error }), async () => {
+		if (payload !== undefined) return refused("settings:connectors") as ConnectorsResult;
+		const read = await sessions.connectors();
+		return read.ok ? { ...read, connectors: read.connectors.map(({ name, needsSignIn }) => ({ name, needsSignIn })) } : read;
+	}));
 
 	// Every tab hears of a change, so one that shows the servers reads them again.
 	const told = async <R extends { ok: boolean }>({ store }: Ready, work: Promise<R>): Promise<R> => {

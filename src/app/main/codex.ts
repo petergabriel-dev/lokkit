@@ -576,15 +576,20 @@ export interface UsageDeps {
 	timeoutMs?: number;
 }
 
+/** Runs one usage read of the agent called `name`. */
+export function readUsage(name: string, read: () => Promise<UsageLimit[]>, end: () => ChildProcess | undefined, { signal, timeoutMs = USAGE_LIMITS.timeoutMs }: UsageDeps): Promise<UsageResult> {
+	return shortRead(`Lokkit couldn't read ${name}'s limits.`, async () => ({ ok: true as const, limits: await read(), at: new Date().toISOString() }), end, { signal, timeoutMs });
+}
+
 /**
- * Runs one usage read: its limits, or a failure when it throws, takes over 10 s or is aborted. It never
- * rejects, and the read's process group has ended when it answers. The error is Lokkit's own words: a
+ * Runs one short read of an agent: its answer, or `error` when it throws, takes over `timeoutMs` or is aborted. It
+ * never rejects, and the read's process group has ended when it answers. The error is Lokkit's own words: a
  * provider's can name the account (invariant 6). `end` lets go of the read and gives its process, if one started.
  */
-export async function readUsage(name: string, read: () => Promise<UsageLimit[]>, end: () => ChildProcess | undefined, { signal, timeoutMs = USAGE_LIMITS.timeoutMs }: UsageDeps): Promise<UsageResult> {
+export async function shortRead<T>(error: string, read: () => Promise<T>, end: () => ChildProcess | undefined, { signal, timeoutMs }: { signal?: AbortSignal; timeoutMs: number }): Promise<T | { ok: false; error: string }> {
 	let timer: NodeJS.Timeout | undefined;
 	let stop: (() => void) | undefined;
-	let result: UsageResult;
+	let result: T | { ok: false; error: string };
 	try {
 		signal?.throwIfAborted();
 		const cut = new Promise<never>((_, reject) => {
@@ -592,9 +597,9 @@ export async function readUsage(name: string, read: () => Promise<UsageLimit[]>,
 			timer = setTimeout(stop, timeoutMs);
 			signal?.addEventListener("abort", stop, { once: true });
 		});
-		result = { ok: true, limits: await Promise.race([read(), cut]), at: new Date().toISOString() };
+		result = await Promise.race([read(), cut]);
 	} catch {
-		result = { ok: false, error: `Lokkit couldn't read ${name}'s limits.` };
+		result = { ok: false, error };
 	}
 	clearTimeout(timer);
 	if (stop) signal?.removeEventListener("abort", stop);

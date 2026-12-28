@@ -770,6 +770,8 @@ export const WINDOW_METHODS = [
 	"settings:project", "settings:defaults", "settings:setup-command", "settings:test-command", "settings:connections", "settings:connection",
 	// The servers added in Lokkit: the form as typed, checked in the server process, and a name to remove.
 	"settings:server-save", "settings:server-remove",
+	// The user's claude.ai connectors: names and states, read by a short process. Never an address or an id.
+	"settings:connectors",
 	// The whole app's settings (settings.json), for every project: read them, and change one by its name.
 	"settings:get", "settings:set",
 	"offer:commit", "offer:decline",
@@ -1536,6 +1538,40 @@ export function isConnectorList(value: unknown): value is Connector[] {
 	}) && new Set(value.map((c) => c.name)).size === value.length;
 }
 
+/** What Lokkit may say of how Claude Code is signed in: a claude.ai account, an API key, or neither. Only an account has connectors. */
+export type ClaudeAccount = "account" | "key" | "none";
+/** A connector the account lists. `needsSignIn` when its service waits for a sign-in on claude.ai. */
+export interface ListedConnector extends Connector { needsSignIn: boolean }
+/** The server process's read of the account's connectors. The addresses and ids stay there. */
+export type ConnectorRead = { ok: true; account: ClaudeAccount; connectors: ListedConnector[] } | { ok: false; error: string };
+/** `settings:connectors`: names and states only. */
+export type ConnectorsResult = ActionResult<{ account: ClaudeAccount; connectors: { name: string; needsSignIn: boolean }[] }>;
+
+/** `everyMs` between looks. None after `noneMs` is none, and at `settleMs` one still connecting is listed as it is. */
+export const CONNECTOR_READ = { everyMs: 250, noneMs: 5000, settleMs: 28_000, timeoutMs: 30_000, max: 200 } as const;
+
+/** Claude Code's `accountInfo()` as the kind of sign-in; the email, organisation and plan in it are dropped (invariant 6). */
+export function claudeAccount(info: unknown): ClaudeAccount {
+	const { apiKeySource, apiProvider, tokenSource } = (info ?? {}) as Record<string, unknown>;
+	if (typeof apiKeySource === "string" && apiKeySource !== "none") return "key";
+	return tokenSource === "none" || (apiProvider !== undefined && apiProvider !== "firstParty") ? "none" : "account";
+}
+
+/** Claude Code's `mcpServerStatus()` as the account's connectors, by name, and whether one is still connecting. A server from anywhere else is no connector. */
+export function connectorList(statuses: unknown): { connectors: ListedConnector[]; pending: boolean } {
+	const found = new Map<string, ListedConnector>();
+	let pending = false;
+	for (const status of Array.isArray(statuses) ? statuses : []) {
+		const { name, source, status: state, config } = (status ?? {}) as Record<string, unknown>;
+		const { type, url, id } = (config ?? {}) as Record<string, unknown>;
+		const connector = { name, url, id };
+		if (source !== "claudeai" || type !== "claudeai-proxy" || !isConnectorList([connector]) || found.size >= CONNECTOR_READ.max) continue;
+		pending ||= state === "pending";
+		found.set(connector.name as string, { ...(connector as Connector), needsSignIn: state === "needs-auth" });
+	}
+	return { connectors: [...found.values()].sort((a, b) => a.name.localeCompare(b.name)), pending };
+}
+
 /** Where a server runs, seen from one project: nowhere, in that project, or in every project, ones opened later included. */
 export type ConnectionScope = "off" | "one" | "all";
 const isScope = (value: unknown): value is ConnectionScope => value === "off" || value === "one" || value === "all";
@@ -2001,6 +2037,15 @@ export function claudeUsageOptions({ bin, cwd, dataDir, env }: UsageInput): { op
 			persistSession: false,
 		},
 	};
+}
+
+/**
+ * Claude Code's options to list the account's connectors: as a usage read, but the connectors may load. `settingSources`
+ * is empty and only an `https` server is allowed, so none of the user's own servers or plugins starts.
+ */
+export function claudeConnectorOptions(input: UsageInput): { options: Record<string, unknown>; profile: string } {
+	const { options, profile } = claudeUsageOptions(input);
+	return { profile, options: { ...options, settingSources: [], strictMcpConfig: false, managedSettings: { allowManagedMcpServersOnly: true, allowedMcpServers: [{ serverUrl: "https://*" }] } } };
 }
 
 /** How a usage read starts `codex app-server`. It opens no thread, so none of the user's MCP servers start. */

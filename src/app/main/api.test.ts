@@ -143,6 +143,8 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 				throw new Error("boom");
 			},
 		},
+		// Nor lists a real account's connectors.
+		connectors: async () => ({ ok: true, account: "account", connectors: [{ name: "claude.ai Gmail", url: "https://mcp.example/1", id: "id-1", needsSignIn: false }, { name: "claude.ai Notes", url: "https://mcp.example/2", id: "id-2", needsSignIn: true }] }),
 		worktrees: { root: join(dir, "worktrees"), temps: [] },
 		attachments: join(dir, "attachments"),
 	});
@@ -297,6 +299,15 @@ test("api: usage:get answers an agent's limits for exactly { cli }, in any windo
 	assert.deepEqual(await call("usage:get", 2, { cli: "claude" }, null), answer, "a window with no project");
 	assert.deepEqual(await call("usage:get", 1, { cli: "codex" }), { ok: false, error: "boom" });
 	for (const bad of [undefined, null, "claude", {}, { cli: "pi" }, { cli: "claude", fresh: true }, ["claude"]]) assert.deepEqual(await call("usage:get", 1, bad), refused("usage:get"), JSON.stringify(bad));
+});
+
+test("api: settings:connectors answers names and states, never an address or an id, in any window and with no payload", async (t) => {
+	const { userData, electron, call } = setup(t);
+	await electron.request("init", { userData });
+	const answer = { ok: true, account: "account", connectors: [{ name: "claude.ai Gmail", needsSignIn: false }, { name: "claude.ai Notes", needsSignIn: true }] };
+	assert.deepEqual(await call("settings:connectors", 1), answer);
+	assert.deepEqual(await call("settings:connectors", 2, undefined, null), answer);
+	for (const bad of [null, {}, { key: "0".repeat(32) }, "x"]) assert.deepEqual(await call("settings:connectors", 1, bad), refused("settings:connectors"), JSON.stringify(bad));
 });
 
 test("onboarding: git:check answers one need at a time, in order, and names folders without a path", async (t) => {

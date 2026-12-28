@@ -17,7 +17,7 @@ import {
 	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
-	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, sessionPath, summaryLine, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseEmailAnswer, askRules, emailCard, emailTool, MAX_EMAIL, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
+	AUTH_COMMANDS, LOGIN_LIMITS, loginLine, CHAT_LIMITS, chatEvent, isLogged, sessionPath, summaryLine, LOGGED_EVENTS, MAX_PROPOSAL_UI, claudeOptions, codexLaunch, claudeUsageOptions, claudeConnectorOptions, claudeAccount, connectorList, codexUsageLaunch, usageLimit, usageLimits, isModelList, modelList, parseAnswer, parseEmailAnswer, askRules, emailCard, emailTool, MAX_EMAIL, parseAuthLogin, parseSend, parsePlanHandoff, parseSetModel, parseSwitch, MAX_HANDOFF_BYTES, SANDBOX_EXEC, sandboxProfile, wrapCommand, type AgentInput,
 	commandConfirmation, parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation,
 } from "./policy.ts";
 import { validatePlanDocsTags } from "./plans.ts";
@@ -1178,6 +1178,7 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 		'dismissPlanChange: (buildId: string): Promise<DismissResult> => ipcRenderer.invoke("build:dismiss-plan-change", { buildId })',
 		'initDocs: (): Promise<DocsInitResult> => ipcRenderer.invoke("docs:init")',
 		'getConnections: (key: string): Promise<McpServersResult> => ipcRenderer.invoke("settings:connections", { key })',
+		'getConnectors: (): Promise<ConnectorsResult> => ipcRenderer.invoke("settings:connectors")',
 		'setConnection: (key: string, name: string, scope: ConnectionScope): Promise<ConnectionResult> => ipcRenderer.invoke("settings:connection", { key, name, scope })',
 		'saveServer: (key: string, server: ServerInput): Promise<ServerSaveResult> => ipcRenderer.invoke("settings:server-save", { key, ...server })',
 		'removeServer: (key: string, name: string): Promise<ServerRemoveResult> => ipcRenderer.invoke("settings:server-remove", { key, name })',
@@ -1527,8 +1528,8 @@ test("M8a: refused(method) is each window request's refusal from before the serv
 	// M11c T5: commands:list and commands:run, and the five snippets:* requests. Onboarding: auth:cancel and git:check. The Usage panel: usage:get.
 	// Settings (ADR-0043): five settings:* requests, in place of defaults:set, setup-command:set, mcp-servers:get and mcp-servers:set.
 	// settings.json: settings:get and settings:set. The test command: settings:test-command.
-	assert.equal(WINDOW_METHODS.length, 59);
-	assert.equal(new Set(WINDOW_METHODS).size, 59);
+	assert.equal(WINDOW_METHODS.length, 60);
+	assert.equal(new Set(WINDOW_METHODS).size, 60);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1760,7 +1761,7 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
 	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads;
 	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; settings:*, by a project's key, and the whole app's settings:get and settings:set; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 59);
+	assert.equal(WINDOW_METHODS.length, 60);
 	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 
@@ -2360,7 +2361,38 @@ test("invariants 1, 2 and 6: a usage read runs under the data-folder rule, in Lo
 		args: ["-p", sandboxProfile([DATA]), USAGE.bin, "app-server", ...CODEX_DISABLED_FEATURES.flatMap((f) => ["--disable", f])],
 	});
 	assert.equal(childEnv(USAGE.env).CMUX_TOKEN, undefined);
-	for (const launch of [claudeUsageOptions, codexUsageLaunch]) assert.throws(() => launch({ ...USAGE, dataDir: "data" }), /can't protect/);
+	for (const launch of [claudeUsageOptions, claudeConnectorOptions, codexUsageLaunch]) assert.throws(() => launch({ ...USAGE, dataDir: "data" }), /can't protect/);
+});
+
+test("invariants 1, 2 and 6: listing connectors is a usage read that loads none of the user's settings, and lets no server in but one at an https address", () => {
+	const usage = claudeUsageOptions(USAGE), list = claudeConnectorOptions(USAGE);
+	assert.equal(list.profile, usage.profile);
+	assert.deepEqual(list.options, { ...usage.options, settingSources: [], strictMcpConfig: false, managedSettings: { allowManagedMcpServersOnly: true, allowedMcpServers: [{ serverUrl: "https://*" }] } });
+});
+
+test("connectors: the kind of sign-in, and nothing else of the account", () => {
+	for (const [info, kind] of [
+		[{ email: "someone@example.com", organization: "Org", subscriptionType: "max", apiProvider: "firstParty" }, "account"], [{ tokenSource: "CLAUDE_CODE_OAUTH_TOKEN" }, "account"],
+		[{ tokenSource: "none", apiProvider: "firstParty" }, "none"], [{ apiProvider: "bedrock" }, "none"],
+		// A key wins over the account, as in Claude Code: it then lists no connector.
+		[{ tokenSource: "none", apiKeySource: "ANTHROPIC_API_KEY" }, "key"], [{ tokenSource: "claude.ai", apiKeySource: "ANTHROPIC_API_KEY", apiProvider: "firstParty" }, "key"],
+	] as const) assert.equal(claudeAccount(info), kind, JSON.stringify(info));
+});
+
+test("connectors: only the account's own, each once and checked, with what still connects", () => {
+	const status = (name: string, state: string, config: object = {}, source = "claudeai") => ({ name, status: state, source, config: { type: "claudeai-proxy", url: `https://mcp.example/${encodeURIComponent(name)}`, id: `id-${name}`, ...config }, tools: [{ name: "t" }] });
+	assert.deepEqual(connectorList([
+		status("claude.ai Notes", "needs-auth"), status("claude.ai Gmail", "connected"), status("claude.ai Slow", "failed"), status("claude.ai Gmail", "connected"),
+		status("mine", "connected", {}, "user"), status("dyn", "pending", {}, "dynamic"), status("stdio", "connected", { type: "stdio" }), status("plain", "connected", { url: "http://mcp.example" }),
+		status("a\nb", "connected"), status("", "connected"), status("x".repeat(201), "connected"), status("noid", "connected", { id: 7 }), null, "x",
+	]), { pending: false, connectors: [
+		{ name: "claude.ai Gmail", url: "https://mcp.example/claude.ai%20Gmail", id: "id-claude.ai Gmail", needsSignIn: false },
+		{ name: "claude.ai Notes", url: "https://mcp.example/claude.ai%20Notes", id: "id-claude.ai Notes", needsSignIn: true },
+		{ name: "claude.ai Slow", url: "https://mcp.example/claude.ai%20Slow", id: "id-claude.ai Slow", needsSignIn: false },
+	] });
+	assert.equal(connectorList([status("a", "connected"), status("b", "pending")]).pending, true);
+	assert.equal(connectorList(Array.from({ length: 300 }, (_, i) => status(`c${i}`, "connected"))).connectors.length, 200);
+	for (const bad of [undefined, null, {}, "x"]) assert.deepEqual(connectorList(bad), { connectors: [], pending: false });
 });
 
 test("usage: what is left is 100 less what is used, rounded, and 0 only at 100% used", () => {

@@ -11,7 +11,7 @@ import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import type { CommandSpec } from "./commands.ts";
 import { claudeOptions, codexLaunch, FIRST_MESSAGES, parseSend, type Confirmation, type MessagePart, CHECKOUT_FREE, CHECKOUT_GRANTED, CHECKOUT_REFUSED, CHECKOUT_DOCS, CHECKOUT_MERGE, HOME_WHAT_NOW, ORDER_PLAN_NOTICE, ORDER_PLAN_READY, PLANNER_FIRST_MESSAGES, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type AddedServer, type AgentInput, type ChatEvent, type Cli, type ProjectStateView, type SessionInfo, type UsageInput, type UsageResult } from "./policy.ts";
-import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
+import { commandsIn, cwdOrphans, killGroup, parseCommands, parseCwd, parseTree, readLoginPath, COMMAND_GONE, SEND_GONE, Sessions, SKILL_CHANGED, SKILLS_CANCELED, type BuildTarget, type ReadConnectors, type ReadUsage, type StartDriver, type ThreadInfo, type TreeProc } from "./sessions.ts";
 import { readCodexUsage } from "./codex.ts";
 import { MAX_CONVERSATION_BYTES, projectKey, Store } from "./store.ts";
 import { buildHandoff, conversationRows } from "./handoff.ts";
@@ -98,7 +98,7 @@ interface Launch {
 	retried: string[][];
 }
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage }: { usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean | (() => boolean); confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage, connectors }: { connectors?: ReadConnectors; usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean | (() => boolean); confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	writeFileSync(join(dir, "claude"), FAKE_AGENT("9.9.9 (Claude Code)"));
 	writeFileSync(join(dir, "codex"), FAKE_AGENT("codex-cli 0.175.0"));
@@ -276,6 +276,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		...(statusTimeoutMs !== undefined ? { statusTimeoutMs } : {}),
 		// No test reads a real agent's limits.
 		usage: usage ?? { claude: async () => assert.fail("no usage reader"), codex: async () => assert.fail("no usage reader") },
+		connectors: connectors ?? (async () => assert.fail("no connector reader")),
 	});
 	t.after(async () => {
 		await sessions.closeAll();
@@ -3394,6 +3395,45 @@ test("usage: quitting ends a read's process and refuses later ones; an agent tha
 	child = undefined;
 	assert.deepEqual(await sessions.usage("codex"), { ok: false, error: "Lokkit stopped reading the limits." });
 	assert.equal(child, undefined, "nothing starts after quit");
+});
+
+// ── The account's claude.ai connectors ──
+
+test("connectors: pages that ask at once share one read, a later one reads again; a sign-in cuts a read short, quitting ends it", async (t) => {
+	const reads: { input: UsageInput; signal: AbortSignal; answer(name: string): void }[] = [];
+	const list = (name: string) => ({ ok: true as const, account: "account" as const, connectors: [{ name, url: "https://mcp.example/1", id: "1", needsSignIn: false }] });
+	const { dir, data, sessions } = setup(t, {}, { connectors: (input, { signal }) => new Promise((done) => {
+		reads.push({ input, signal: signal!, answer: (name) => done(list(name)) });
+		signal!.addEventListener("abort", () => done({ ok: false, error: "aborted" }));
+	}) });
+	const read = async (n: number) => {
+		await until(() => reads.length === n, `read ${n} never started`);
+		return reads[n - 1]!;
+	};
+	const both = [sessions.connectors(), sessions.connectors()];
+	(await read(1)).answer("one");
+	assert.deepEqual(await Promise.all(both), [list("one"), list("one")]);
+	assert.deepEqual([reads[0]!.input.bin, reads[0]!.input.cwd, reads[0]!.input.dataDir], [join(dir, "claude"), join(dir, "run"), data]);
+	const second = sessions.connectors();
+	(await read(2)).answer("two");
+	assert.deepEqual(await second, list("two"));
+
+	const cut = sessions.connectors();
+	await read(3);
+	assert.deepEqual(await sessions.login("codex", () => {}), { signedIn: true });
+	assert.equal(reads[2]!.signal.aborted, false, "another agent's sign-in changes nothing");
+	assert.deepEqual(await sessions.login("claude", () => {}), { signedIn: true });
+	const next = sessions.connectors();
+	assert.equal((await cut).ok, false, "the old account's read gives none");
+	(await read(4)).answer("three");
+	assert.deepEqual(await next, list("three"));
+
+	const last = sessions.connectors();
+	await read(5);
+	await sessions.closeAll();
+	assert.deepEqual([(await last).ok, reads[4]!.signal.aborted], [false, true]);
+	assert.deepEqual(await sessions.connectors(), { ok: false, error: "Lokkit stopped reading your connectors." });
+	assert.equal(reads.length, 5, "nothing starts after quit");
 });
 
 // ── Orders (ADR-0042): the message an order comes from, the idle signal, notices and the wake ──
