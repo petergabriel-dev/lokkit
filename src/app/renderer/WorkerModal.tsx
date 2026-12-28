@@ -5,12 +5,13 @@
 // (Approve Build, Approve revision, Merge, Discard) stay main's (invariants 1, 4 and 10).
 // Agent text (titles, plan bodies, notes, the transcript) is plain React text; every label is Lokkit's.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { BuildView, ChatEvent, PlanResult } from "../main/policy.ts";
+import type { BuildView, ChatEvent, PlanResult, ProjectStateView } from "../main/policy.ts";
 import type { NoteRecord, PlanRecord } from "../main/store.ts";
 import { Transcript, type Thumbs, type TranscriptPlans } from "./Chat.tsx";
 import { savedChat } from "./chat.ts";
 import { IconButton } from "./Icon.tsx";
 import { noteWhen } from "./labels.ts";
+import { OrderLine, type OrderLineProps } from "./OrderLine.tsx";
 import { buildOf, NOTE_WORDS } from "./PlansPane.tsx";
 import { latestPlan, type WorkerTab } from "./work.ts";
 import { ChangeBar, PlanBar, planBarKind, usePlanBody, WorkerPlan, type PlanBarProps } from "./WorkerPlan.tsx";
@@ -79,6 +80,8 @@ export interface WorkerModalProps {
 	status?: ReactNode;
 	/** A refusal, between the header and the tabs. */
 	error?: string;
+	/** Orders: the worker's order, as its line, between the refusal and the tabs on every tab, with the user's message. */
+	order?: Omit<OrderLineProps, "withSaid" | "focusAfter">;
 	/** The selected tab's panel. */
 	children: ReactNode;
 	onTab(tab: WorkerTab): void;
@@ -87,7 +90,7 @@ export interface WorkerModalProps {
 
 const DETAILS = [["From", "from"], ["Agent", "agent"], ["Branch", "branch"], ["Access", "access"]] as const;
 
-export function WorkerModal({ open, kind, state, attention, title, tab, others, details, menu, resume, status, error, children, onTab, onClose }: WorkerModalProps) {
+export function WorkerModal({ open, kind, state, attention, title, tab, others, details, menu, resume, status, error, order, children, onTab, onClose }: WorkerModalProps) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const tabs = useRef<HTMLDivElement>(null);
 	const pane = useRef<HTMLDivElement>(null);
@@ -163,6 +166,8 @@ export function WorkerModal({ open, kind, state, attention, title, tab, others, 
 				{status}
 			</header>
 			{error && <p className="error worker-error" role="alert">{error}</p>}
+			{/* Once a button takes the line away, focus goes to the selected tab, never to the page. */}
+			{order && <OrderLine {...order} withSaid focusAfter={() => tabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()} />}
 			<div className="worker-tabs" role="tablist" aria-label={kind === "planner" ? "Planner" : "Build"} ref={tabs} onKeyDown={onTabKey}>
 				{list.map((t) => (
 					<button key={t.id} type="button" role="tab" id={`${ids}-tab-${t.id}`} className="worker-tab" aria-selected={selected === t.id}
@@ -382,6 +387,8 @@ export interface BuildTasksProps {
 	/** The project's plans and Builds, for the plan's status and lineage. */
 	plans: readonly PlanRecord[];
 	builds: BuildView[];
+	/** Orders: for the plan's status words. */
+	orders?: ProjectStateView["orders"];
 	/** The Build's session is working: its next task turns. */
 	working?: boolean;
 	/** While Approve revision… or Dismiss is sending. */
@@ -397,7 +404,7 @@ export interface BuildTasksProps {
  * Build's reason above the text, the revised plan's text and list once it is saved, and Approve revision… (main's
  * native confirmation) and Dismiss in the bar.
  */
-export function BuildTasks({ build, plan, revision, plans, builds, working, busy, error, onApproveRevision, onDismiss }: BuildTasksProps) {
+export function BuildTasks({ build, plan, revision, plans, builds, orders, working, busy, error, onApproveRevision, onDismiss }: BuildTasksProps) {
 	const waiting = build.status === "active" ? build.planChange : undefined;
 	const revisionId = waiting?.revision;
 	const record = plan?.ok ? plan.plan : undefined;
@@ -414,7 +421,7 @@ export function BuildTasks({ build, plan, revision, plans, builds, working, busy
 			{!plan && <p className="muted worker-message" aria-live="polite">Loading…</p>}
 			{plan && !plan.ok && <p className="error worker-message" role="alert">{plan.error}</p>}
 			{plan?.ok && record && (
-				<WorkerPlan body={plan} plan={record} plans={plans} builds={builds} ticks={build.ticks} working={working}
+				<WorkerPlan body={plan} plan={record} plans={plans} builds={builds} orders={orders} ticks={build.ticks} working={working}
 					{...(waiting ? { change: { reason: waiting.reason, ...(revised ? { revision: revised } : {}) } } : {})} />
 			)}
 		</WorkerBody>
@@ -441,7 +448,7 @@ export const shownPlan = (plans: readonly PlanRecord[], thread: string | undefin
  * "Replaced by" switch it. The bar, once its text is shown: Approve Build… while approvable, Approve revision… on a
  * revision and Restore when cleared (PlanBar). Clear draft is in "…".
  */
-export function PlannerPlan({ plan, plans, onShow, ...bar }: Omit<PlanBarProps, "plan"> & { plan: PlanRecord | undefined; plans: PlanRecord[]; onShow(id: string): void }) {
+export function PlannerPlan({ plan, plans, orders, onShow, ...bar }: Omit<PlanBarProps, "plan"> & { plan: PlanRecord | undefined; plans: PlanRecord[]; orders?: ProjectStateView["orders"]; onShow(id: string): void }) {
 	const body = usePlanBody(plan?.id);
 	if (!plan) return <WorkerBody><p className="muted worker-message">{NO_PLAN_YET}</p></WorkerBody>;
 	const kind = planBarKind(plan, bar.builds, bar.onApprove !== undefined);
@@ -449,7 +456,7 @@ export function PlannerPlan({ plan, plans, onShow, ...bar }: Omit<PlanBarProps, 
 		<WorkerBody foot={body?.ok && kind && <PlanBar key={plan.id} {...bar} plan={plan} />}>
 			{!body && <p className="muted worker-message" aria-live="polite">Loading…</p>}
 			{body && !body.ok && <p className="error worker-message" role="alert">{body.error}</p>}
-			{body?.ok && <WorkerPlan key={plan.id} body={body} plan={plan} plans={plans} builds={bar.builds} ticks={buildOf(bar.builds, plan)?.ticks} onOpen={onShow} />}
+			{body?.ok && <WorkerPlan key={plan.id} body={body} plan={plan} plans={plans} builds={bar.builds} orders={orders} ticks={buildOf(bar.builds, plan)?.ticks} onOpen={onShow} />}
 		</WorkerBody>
 	);
 }

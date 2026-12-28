@@ -11,7 +11,7 @@ import { TOOL_NAMES, TOOLS } from "../../mcp/tools.ts";
 import { ALL_DONE, Builds } from "./builds.ts";
 import { Git } from "./git.ts";
 import { worktreesRoot, type Mode, type SessionResult } from "./policy.ts";
-import { callTool, handlers, MAX_EDITS, NOT_OWN_WORKER, OTHER_CONVERSATION, WORK_CAP, WORK_TEXT, type LiveConversation, type PlanSink, type ProposalSink, type ToolResult, type ToolSession, type WorkSink } from "./tools.ts";
+import { callTool, handlers, MAX_EDITS, NOT_OWN_WORKER, OTHER_CONVERSATION, WORK_CAP, WORK_TEXT, type LiveConversation, type OrderSink, type PlanSink, type ProposalSink, type ToolResult, type ToolSession, type WorkSink } from "./tools.ts";
 import type { ProposalContext } from "./proposals.ts";
 import { MAX_PLAN_CHANGE_PROPOSAL, PLAN_CHANGE_WAITING, Store, StoreError } from "./store.ts";
 
@@ -39,22 +39,26 @@ const error = (result: ToolResult) => {
 	return result.content[0]!.text;
 };
 
-test("invariant 1: agents get exactly these twenty-one tools, each with a handler, and none that approves, merges, discards, switches or commits", () => {
-	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "changes_done", "check_plan", "claim_checkout", "clear_plan", "diff_plans", "docs_check", "get_build", "get_notes", "get_plan", "get_work", "list_plans",
-		"needs_user", "propose", "propose_plan_change", "read_conversation", "request_build", "restore_plan", "save_plan", "start_plan", "task_done"]);
-	assert.equal(TOOL_NAMES.length, 21);
+test("invariant 1: agents get exactly these twenty-five tools, each with a handler, and none that discards, switches or commits; only approve_build and merge_build approve or merge, on the user's order", () => {
+	assert.deepEqual([...TOOL_NAMES].sort(), ["add_notes", "approve_build", "changes_done", "check_plan", "claim_checkout", "clear_plan", "diff_plans", "docs_check", "get_build", "get_notes", "get_plan", "get_work", "list_plans",
+		"merge_build", "needs_user", "propose", "propose_plan_change", "read_conversation", "request_build", "restore_plan", "save_plan", "start_plan", "stop_order", "take_order", "task_done"]);
+	assert.equal(TOOL_NAMES.length, 25);
 	assert.deepEqual(Object.keys(handlers).sort(), [...TOOL_NAMES].sort());
 	for (const tool of TOOLS) {
 		// M9a: start_plan is the one tool that starts anything, and only a Plan from its own Home (tested below).
-		assert.doesNotMatch(tool.name === "start_plan" ? "plan" : tool.name, /approve|start|merge|discard|tick|commit|activ|complet|limit|setup|review|switch|dismiss|deliver/);
+		// ADR-0042: approve_build and merge_build are exempt by name: each acts only on the user's open order (tested below).
+		if (tool.name !== "approve_build" && tool.name !== "merge_build") assert.doesNotMatch(tool.name === "start_plan" ? "plan" : tool.name, /approve|start|merge|discard|tick|commit|activ|complet|limit|setup|review|switch|dismiss|deliver/);
 		assert.equal(tool.inputSchema.additionalProperties, false);
 		assert.ok(tool.description.length > 20);
 		// No tool takes a Build's id, a commit, a branch or a path: a Build agent acts on its own Build only.
 		assert.deepEqual(Object.keys(tool.inputSchema.properties).filter((key) => /build|commit|branch|worktree|path|thread_id|session/i.test(key)), [], tool.name);
 	}
 	const props = (name: string) => Object.keys(TOOLS.find((tool) => tool.name === name)!.inputSchema.properties).sort();
-	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user"), props("propose_plan_change"), props("propose"), props("start_plan"), props("get_work"), props("read_conversation")],
-		[["cli", "effort", "model", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["proposal", "reason"], ["ui"], ["cli", "effort", "model"], ["plan"], ["offset", "row", "thread"]]);
+	assert.deepEqual([props("request_build"), props("get_build"), props("task_done"), props("changes_done"), props("needs_user"), props("propose_plan_change"), props("propose"), props("start_plan"), props("get_work"), props("read_conversation"),
+		props("take_order"), props("approve_build"), props("merge_build"), props("stop_order")],
+		[["cli", "effort", "model", "plan"], [], ["summary", "task"], ["summary"], ["reason"], ["proposal", "reason"], ["ui"], ["cli", "effort", "model"], ["plan"], ["offset", "row", "thread"],
+			["plan", "planner", "what"], ["plan"], ["checked", "note", "plan", "tests"], ["plan", "planner", "reason", "why"]]);
+	for (const name of ["take_order", "approve_build", "merge_build", "stop_order"]) assert.match(TOOLS.find((tool) => tool.name === name)!.description, /^Conversations only\./, name);
 });
 
 test("invariant 1: no tool call can make a plan active or completed, or change another thread's plan", async (t) => {
@@ -65,7 +69,7 @@ test("invariant 1: no tool call can make a plan active or completed, or change a
 	// The agent can't name a session or a status.
 	assert.match(error(await call(B, "clear_plan", { id: mine.id, thread: A })), /Unknown argument: thread/);
 	assert.match(error(await call(A, "save_plan", { text: plan("x"), status: "active" })), /Unknown argument: status/);
-	assert.match(error(await call(A, "approve_build", {})), /no tool named/);
+	assert.equal(error(await call(A, "approve_build", { plan: mine.id })), "approve_build is for conversations only. This is a plan session.");
 	assert.ok(store.snapshot(project).plans.every((p) => p.status === "draft" || p.status === "cleared"));
 	assert.equal(store.snapshot(project).plans.find((p) => p.id === mine.id)!.status, "draft");
 });
@@ -674,11 +678,11 @@ test("M9a T6: no tool but start_plan starts a session, and it starts only Plan f
 	assert.equal(source.match(/planner\.\w+\(/g)?.join(), "planner.handoff(");
 
 	// The calling session's id, never an argument; no agent named: the project's planner default, else nothing (Home's own).
-	assert.deepEqual(json(await callTool(store, home(), "start_plan", {}, undefined, undefined, sink)), { started: true, cli: "claude" });
+	assert.deepEqual(json(await callTool(store, home(), "start_plan", {}, undefined, undefined, sink)), { started: true, planner: B, cli: "claude" });
 	assert.deepEqual(calls.at(-1), { id: A, choice: {} });
 	store.setModels("codex", [{ id: "gpt-6", label: "GPT-6", efforts: ["low", "high"] }]);
 	store.setDefault(project, "planner", { cli: "codex", model: "gpt-6", effort: "high" });
-	assert.deepEqual(json(await callTool(store, home(B), "start_plan", {}, undefined, undefined, sink)), { started: true, cli: "codex", model: "gpt-6" });
+	assert.deepEqual(json(await callTool(store, home(B), "start_plan", {}, undefined, undefined, sink)), { started: true, planner: B, cli: "codex", model: "gpt-6" });
 	assert.deepEqual(calls.at(-1), { id: B, choice: { cli: "codex", model: "gpt-6", effort: "high" } });
 	// The user's named agent wins; a model needs its agent and an effort its model.
 	await callTool(store, home(), "start_plan", { cli: "claude", model: "m1" }, undefined, undefined, sink);
@@ -733,7 +737,7 @@ test("M9c T5: get_work lists open Builds in the window's words, its own running 
 	const work = (live: LiveConversation[], args: unknown = {}) => callTool(store, session(A, "home"), "get_work", args, undefined, undefined, undefined, workSink(live));
 	// Nothing yet: three empty lists.
 	const empty = await work([{ thread: A, cli: "claude", mode: "home", status: "idle" }]);
-	assert.deepEqual(json(empty), { builds: [], planners: [], requested: [] });
+	assert.deepEqual(json(empty), { builds: [], planners: [], requested: [], orders: [] });
 	assert.equal(empty.content[1]!.text, WORK_TEXT);
 	// A planner's plan built twice over (once still running, once paused), one requested, one plain draft.
 	const first = store.savePlan(project, B, TWO_TASKS).plan;
@@ -781,6 +785,7 @@ test("M9c T5: get_work with a plan gives its Build in detail: tasks and whether 
 		plan: { id: saved.id, title: saved.title }, thread: build.thread, agent: "codex", state: "Paused", done: 1, total: 2,
 		tasks: [{ title: tasks[0]!.title, done: true }, { title: tasks[1]!.title, done: false }],
 		current: { title: tasks[1]!.title }, needsYou: null, planChange: null, changeRequest: null,
+		order: null, base: "a".repeat(40), head: "b".repeat(40), worktree: build.worktree, unverified: [],
 	});
 	assert.equal(detail.content[1]!.text, WORK_TEXT);
 	store.setNeedsUser(project, build.id, "Which table?");
@@ -999,7 +1004,7 @@ test("M10c T6: propose's CommitOffer saves the offer through its sink before the
 	assert.match(error(await callTool(store, session(A, "home"), "propose", { ui }, undefined, sink)), /None of those files can be offered/);
 	assert.equal(posted.length, 1, "nothing posted");
 	assert.match(error(await callTool(store, session(A, "home"), "propose", { ui }, undefined, { ...sink, offer: undefined })), /can't keep a commit offer/);
-	assert.equal(TOOLS.length, 21, "no new tool: the offer rides on propose");
+	assert.ok(!TOOL_NAMES.some((name) => /offer|commit/.test(name)), "no new tool: the offer rides on propose");
 });
 
 // --- M10a T9: get_work and read_conversation's thread cover only the calling conversation's workers -----
@@ -1053,7 +1058,7 @@ test("M10a T9: get_work lists only the calling conversation's Builds, planners a
 	// A conversation that started nothing has three empty lists.
 	const { store: empty, project: p2, session: s2 } = setup(t);
 	conversations(empty, p2);
-	assert.deepEqual(json(await callTool(empty, s2(A, "home"), "get_work", {}, undefined, undefined, undefined, workSink([{ thread: A, cli: "claude", mode: "home", status: "idle" }]))), { builds: [], planners: [], requested: [] });
+	assert.deepEqual(json(await callTool(empty, s2(A, "home"), "get_work", {}, undefined, undefined, undefined, workSink([{ thread: A, cli: "claude", mode: "home", status: "idle" }]))), { builds: [], planners: [], requested: [], orders: [] });
 });
 
 test("M10a T9: read_conversation reads a planner or a Build of its own conversation under the fixed record line, and refuses another conversation's", async (t) => {
@@ -1076,4 +1081,117 @@ test("M10a T9: read_conversation reads a planner or a Build of its own conversat
 	// D reads its own and not A's.
 	assert.equal((await callTool(store, session(D, "home"), "read_conversation", { thread: PD })).isError, undefined);
 	assert.equal(error(await callTool(store, session(D, "home"), "read_conversation", { thread: PA })), NOT_OWN_WORKER);
+});
+
+// --- Orders T9 (ADR-0042): take_order, approve_build, merge_build and stop_order --------------------------
+
+/** A fake OrderSink: records each call with its checked arguments, and answers as the test sets. */
+function orderSink(store: Store, project: string, answer: { ok: true; text: string } | { ok: false; error: string } = { ok: true, text: "done" }) {
+	const calls: unknown[][] = [];
+	const sink: OrderSink = {
+		take: (...args) => (calls.push(["take", ...args]), answer),
+		approvePlan: async (...args) => (calls.push(["approvePlan", ...args]), answer),
+		mergeChecked: async (...args) => (calls.push(["mergeChecked", ...args]), answer),
+		end: (...args) => (calls.push(["end", ...args]), answer),
+		list: (id) => (store.snapshot(project).orders ?? []).filter((o) => o.conversation === id),
+	};
+	return { sink, calls };
+}
+const ORDER_TOOLS = { take_order: { what: "build", plan: "p-0123456789ab" }, approve_build: { plan: "p-0123456789ab" }, merge_build: { plan: "p-0123456789ab", checked: "a".repeat(40), tests: "passed", note: "" }, stop_order: { plan: "p-0123456789ab", why: "user", reason: "The user took it back" } };
+
+test("Orders T9: the four order tools are refused in Plan and Build as error results, and reach nothing there", async (t) => {
+	const { store, project } = setup(t);
+	const { sink, calls } = orderSink(store, project);
+	const before = JSON.stringify(store.snapshot(project));
+	for (const mode of ["plan", "build"] as const) {
+		for (const [name, args] of Object.entries(ORDER_TOOLS)) {
+			const result = await callTool(store, { id: A, project, mode, cwd: project }, name, args, undefined, undefined, undefined, undefined, undefined, undefined, sink);
+			assert.equal(error(result), `${name} is for conversations only. This is a ${mode} session.`);
+		}
+	}
+	assert.deepEqual(calls, []);
+	assert.equal(JSON.stringify(store.snapshot(project)), before, "no store change from a refused call");
+	// Without the sink, in a conversation, nothing is taken either.
+	assert.equal(error(await callTool(store, { id: A, project, mode: "home", cwd: project }, "take_order", ORDER_TOOLS.take_order)), "Lokkit can't take orders for this session.");
+});
+
+test("Orders T9: every argument is checked before the sink, which gets the calling session and only checked values", async (t) => {
+	const { store, project } = setup(t);
+	const { sink, calls } = orderSink(store, project);
+	const call = (name: string, args: unknown) => callTool(store, { id: A, project, mode: "home", cwd: project }, name, args, undefined, undefined, undefined, undefined, undefined, undefined, sink);
+	const P = "p-0123456789ab";
+	const refusals: [string, unknown, string | RegExp][] = [
+		["take_order", { plan: P }, "Missing argument: what."],
+		["take_order", { what: "ship", plan: P }, 'what must be "build", "merge" or "build_and_merge".'],
+		["take_order", { what: "build" }, "Pass exactly one of plan and planner."],
+		["take_order", { what: "build", plan: P, planner: B }, "Pass exactly one of plan and planner."],
+		["take_order", { what: "build", plan: "p-xyz" }, "plan must be a plan id, such as p-0123456789ab."],
+		["take_order", { what: "build", planner: "not-a-thread" }, "planner must be a planner's thread id, as start_plan or get_work gives it."],
+		["take_order", { what: "build", plan: P, session: B }, /^Unknown argument: session\./],
+		["approve_build", {}, "Missing argument: plan."],
+		["approve_build", { plan: 7 }, "plan must be a plan id, such as p-0123456789ab."],
+		["approve_build", { plan: P, build: "b-000000000001" }, /^Unknown argument: build\./],
+		["merge_build", { plan: P, checked: "a".repeat(40), tests: "passed" }, "Missing argument: note."],
+		["merge_build", { plan: P, checked: "a".repeat(39), tests: "passed", note: "" }, /^checked must be the full head/],
+		["merge_build", { plan: P, checked: "A".repeat(40), tests: "passed", note: "" }, /^checked must be the full head/],
+		["merge_build", { plan: P, checked: "a".repeat(40), tests: "yes", note: "" }, 'tests must be "passed" or "none".'],
+		["merge_build", { plan: P, checked: "a".repeat(40), tests: "passed", note: "x".repeat(201) }, "note must be one line of at most 200 characters."],
+		["merge_build", { plan: P, checked: "a".repeat(40), tests: "passed", note: "two\nlines" }, "note must be one line of at most 200 characters."],
+		["stop_order", { plan: P, why: "user" }, "Missing argument: reason."],
+		["stop_order", { plan: P, why: "bored", reason: "x" }, 'why must be "user" or "problem".'],
+		["stop_order", { plan: P, why: "user", reason: " " }, "reason must be one line of 1 to 200 characters."],
+		["stop_order", { plan: P, why: "user", reason: "a\u0007b" }, "reason must be one line of 1 to 200 characters."],
+		["stop_order", { why: "user", reason: "x" }, "Pass exactly one of plan and planner."],
+	];
+	for (const [name, args, message] of refusals) {
+		const text = error(await call(name, args));
+		if (typeof message === "string") assert.equal(text, message, `${name} ${JSON.stringify(args)}`);
+		else assert.match(text, message, `${name} ${JSON.stringify(args)}`);
+	}
+	assert.deepEqual(calls, [], "a refused argument reaches nothing");
+	// Checked values reach the sink for the calling session; a planner id is lowercased.
+	assert.equal((await call("take_order", { what: "build_and_merge", planner: B.toUpperCase() })).content[0]!.text, "done");
+	await call("approve_build", { plan: P });
+	await call("merge_build", { plan: P, checked: "c".repeat(40), tests: "none", note: "Read the diff." });
+	await call("stop_order", { planner: B, why: "problem", reason: "The plan leaves a question open" });
+	assert.deepEqual(calls, [
+		["take", A, { what: "build_and_merge", planner: B }],
+		["approvePlan", A, P],
+		["mergeChecked", A, P, { checked: "c".repeat(40), tests: "none", note: "Read the diff." }],
+		["end", A, { planner: B, why: "problem", reason: "The plan leaves a question open" }],
+	]);
+	// The sink's refusal comes back as the error result.
+	const refusing = orderSink(store, project, { ok: false, error: "There's no open order from the user for that." });
+	assert.equal(error(await callTool(store, { id: A, project, mode: "home", cwd: project }, "approve_build", { plan: P }, undefined, undefined, undefined, undefined, undefined, undefined, refusing.sink)), "There's no open order from the user for that.");
+});
+
+test("Orders T9: get_work lists the conversation's orders, and a plan's detail adds its order, base, head, worktree and unverified tasks", async (t) => {
+	const { store, project, session } = setup(t);
+	conversations(store, project);
+	planner(store, project, B);
+	planner(store, project, C, D);
+	const { sink } = orderSink(store, project);
+	const work = (id: string, args: unknown = {}) => callTool(store, session(id, "home"), "get_work", args, undefined, undefined, undefined, workSink([]), undefined, undefined, sink);
+	const saved = store.savePlan(project, B, TWO_TASKS).plan;
+	const ordered = store.takeOrder(project, { conversation: A, build: true, merge: true, said: "build it and merge it", plan: saved.id });
+	const theirs = store.savePlan(project, C, plan("theirs")).plan;
+	store.takeOrder(project, { conversation: D, build: true, merge: false, said: "build theirs", plan: theirs.id });
+	const listed = json(await work(A));
+	assert.deepEqual(listed.orders, [{ what: "build_and_merge", plan: saved.id, state: "open", said: "build it and merge it" }]);
+	assert.deepEqual(json(await work(D)).orders, [{ what: "build", plan: theirs.id, state: "open", said: "build theirs" }]);
+	const build = buildOf(store, project, saved.id);
+	const tasks = store.tracker(project, build.id).tasks;
+	store.tick(project, build.id, tasks[0]!.id, "b".repeat(40), true);
+	store.tick(project, build.id, tasks[1]!.id, "c".repeat(40));
+	store.addFollowUp(project, build.id, "d".repeat(40), "Renamed the helper", true);
+	const detail = json(await work(A, { plan: saved.id }));
+	assert.deepEqual(
+		[detail.order, detail.base, detail.head, detail.worktree, detail.unverified],
+		[{ what: "build_and_merge", plan: saved.id, state: "open", said: "build it and merge it" }, "a".repeat(40), "d".repeat(40), build.worktree, [tasks[0]!.title, "Requested changes: Renamed the helper"]],
+	);
+	assert.equal(store.snapshot(project).orders!.find((o) => o.id === ordered.id)!.buildId, build.id, "the order names the Build");
+	// An ended order shows its reason.
+	store.discardBuild(project, build.id);
+	const ended = json(await work(A)).orders[0];
+	assert.deepEqual([ended.state, ended.reason], ["stopped", "You discarded the Build"]);
 });

@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "ele
 import type {
 	ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
-	FileSearchResult, GitCheckResult, McpAllowlistResult, McpServersResult, OfferResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
+	FileSearchResult, GitCheckResult, McpAllowlistResult, McpServersResult, OfferResult, OrderCancelResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { CommandName } from "../main/copy.ts";
 import type { RecentProjects } from "../main/opening.ts";
@@ -163,6 +163,8 @@ const api = {
 	commitOffer: (id: string, message: string): Promise<OfferResult> => ipcRenderer.invoke("offer:commit", { id, message }),
 	/** M10c: Not now on an offer. The offer stays, with a single Commit. */
 	declineOffer: (id: string): Promise<OfferResult> => ipcRenderer.invoke("offer:decline", { id }),
+	// ADR-0042: the order line's Cancel order, for an order of this window's project.
+	cancelOrder: (id: string): Promise<OrderCancelResult> => ipcRenderer.invoke("order:cancel", { id }),
 	/** M11a (ADR-0033): saves a pasted image, at most 10 MiB, in Lokkit's attachments cache; the server checks it is one. */
 	saveImage: (bytes: Uint8Array): Promise<SaveImageResult> => ipcRenderer.invoke("attachment:save-image", { bytes }),
 	/** M11a: the files and folders of the project, or of session `id`'s own folder, that match `query`: at most 50. */

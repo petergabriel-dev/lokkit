@@ -60,9 +60,12 @@ const CHANGE: Record<SectionDiff["change"], string> = { same: "same", changed: "
 export const buildOf = (builds: BuildView[], plan: PlanRecord): BuildView | undefined =>
 	plan.status === "active" || plan.status === "completed" ? builds.find((b) => b.plan === plan.id && b.status !== "discarded") : undefined;
 
+/** Orders: a plan's Build with its order's phase, for `planStatus`'s words. */
+export const withOrder = (build: BuildView | undefined, orders: ProjectStateView["orders"]) => build && { ...build, order: orders?.findLast((o) => o.buildId === build.id)?.phase };
+
 /** A plan's status in words, with its Build's (labels.ts `planStatus`). */
-function PlanStatus({ plan, builds }: { plan: PlanRecord; builds: BuildView[] }) {
-	const words = planStatus(plan, buildOf(builds, plan), revisionOf(builds, plan) !== undefined);
+function PlanStatus({ plan, builds, orders }: { plan: PlanRecord; builds: BuildView[]; orders: ProjectStateView["orders"] }) {
+	const words = planStatus(plan, withOrder(buildOf(builds, plan), orders), revisionOf(builds, plan) !== undefined);
 	return plan.status === "active" ? <span className="plan-progress">{words}</span> : <>{words}</>;
 }
 
@@ -142,7 +145,7 @@ export function PlansPane({ state, needing, conversation, onOpenPlan, onOpenBuil
 			<div className="pane-body" ref={scroller}>
 				{state.error && <p className="error pane-message" role="alert">{state.error}</p>}
 				{plan
-					? <PlanDetail key={plan.id} plan={plan} plans={state.plans} builds={state.builds} threadName={threadName} onOpen={(id) => (id === undefined ? closePlan() : openPlan(id))} />
+					? <PlanDetail key={plan.id} plan={plan} plans={state.plans} builds={state.builds} orders={state.orders} threadName={threadName} onOpen={(id) => (id === undefined ? closePlan() : openPlan(id))} />
 					: (
 						<>
 							{state.docsMissing && (
@@ -164,7 +167,7 @@ export function PlansPane({ state, needing, conversation, onOpenPlan, onOpenBuil
 								<Group key={group} title={GROUP_HEADINGS[group]} count={plans.length} {...(group === "done" || group === "cleared" ? { open: unfolded.has(group), onToggle: () => toggle(group) } : {})}>
 									<ul className="pane-list">
 										{plans.map((p) => (
-											<PlanRow key={p.id} plan={p} builds={state.builds} needs={needing.has(p.id)} words={needing.get(p.id)} conversation={nameOf(planConversation(p, state.threads))}
+											<PlanRow key={p.id} plan={p} builds={state.builds} orders={state.orders} needs={needing.has(p.id)} words={needing.get(p.id)} conversation={nameOf(planConversation(p, state.threads))}
 												notes={notes.of.get(p.id) ?? []} open={unfolded.has(p.id)} onToggle={() => toggle(p.id)} onOpen={openPlan} onOpenBuild={onOpenBuild} />
 										))}
 									</ul>
@@ -222,6 +225,7 @@ export function TaskBar({ done, total }: { done: number; total: number }) {
 interface RowProps {
 	plan: PlanRecord;
 	builds: BuildView[];
+	orders: ProjectStateView["orders"];
 	needs: boolean;
 	/** In place of "Draft", while its planner waits for the user. */
 	words?: string;
@@ -235,7 +239,7 @@ interface RowProps {
 }
 
 /** A plan's title, then "<state> · <conversation>", its Build's bar and button, and its notes, folded. */
-function PlanRow({ plan, builds, needs, words, conversation, notes, open, onToggle, onOpen, onOpenBuild }: RowProps) {
+function PlanRow({ plan, builds, orders, needs, words, conversation, notes, open, onToggle, onOpen, onOpenBuild }: RowProps) {
 	const build = buildOf(builds, plan);
 	const count = `${notes.length} ${notes.length === 1 ? "note" : "notes"}`;
 	return (
@@ -243,7 +247,7 @@ function PlanRow({ plan, builds, needs, words, conversation, notes, open, onTogg
 			<button type="button" className="pane-row" data-plan-id={plan.id} onClick={() => onOpen(plan.id)}>
 				<span className="pane-row-title">{plan.title}</span>
 				<span className="pane-row-meta">
-					<span className="pane-row-state" data-needs={needs || undefined}>{words ?? planStatus(plan, build, revisionOf(builds, plan) !== undefined)}</span>
+					<span className="pane-row-state" data-needs={needs || undefined}>{words ?? planStatus(plan, withOrder(build, orders), revisionOf(builds, plan) !== undefined)}</span>
 					{conversation && ` · ${conversation}`}
 				</span>
 			</button>
@@ -376,6 +380,8 @@ export interface PlanDetailProps {
 	plan: PlanRecord;
 	plans: PlanRecord[];
 	builds: BuildView[];
+	/** Orders: for its Build's words (`planStatus`). */
+	orders?: ProjectStateView["orders"];
 	threadName(id: string): string;
 	onOpen(id: string | undefined): void;
 }
@@ -384,7 +390,7 @@ export interface PlanDetailProps {
  * M10b: a plan in the library, read-only: its status, lineage, changes, warnings, tasks and text. No action here: Approve
  * Build…, Approve revision…, Clear draft and Restore are in the planner's window (WorkerPlan).
  */
-export function PlanDetail({ plan, plans, builds, threadName, onOpen }: PlanDetailProps) {
+export function PlanDetail({ plan, plans, builds, orders, threadName, onOpen }: PlanDetailProps) {
 	const build = buildOf(builds, plan);
 	// A draft the planner saved as a Build's revision: its changes show first, as they are what the user approves.
 	const revisionFor = revisionOf(builds, plan);
@@ -416,7 +422,7 @@ export function PlanDetail({ plan, plans, builds, threadName, onOpen }: PlanDeta
 		<div className="plan">
 			<button type="button" className="button button-small" data-back onClick={() => onOpen(undefined)}>← Plans</button>
 			<h2 className="plan-title">{plan.title}</h2>
-			<p className="muted plan-meta"><PlanStatus plan={plan} builds={builds} /> · saved {when(plan.createdAt)} · {threadName(plan.thread)}</p>
+			<p className="muted plan-meta"><PlanStatus plan={plan} builds={builds} orders={orders} /> · saved {when(plan.createdAt)} · {threadName(plan.thread)}</p>
 			{build && <p className="plan-progress">{build.done} of {build.total} tasks done</p>}
 			{(plan.basedOn || plan.replacedBy) && (
 				<p className="plan-lineage">

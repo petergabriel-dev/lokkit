@@ -10,7 +10,7 @@ import { checkPlan, diffPlans, type PlanEdit, type PlanTask } from "./plans.ts";
 import { BUILD_STATE_WORDS, buildState } from "../renderer/labels.ts";
 import type { AgentStatus, Cli, Mode, SessionResult } from "./policy.ts";
 import { againSummary, offerSummary, parseProposal, proposalOptions, type ProposalContext } from "./proposals.ts";
-import { buildViews, conversationOf, MAX_NEEDS_USER, MAX_PLAN_CHANGE_PROPOSAL, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, StoreError, type BuildRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker } from "./store.ts";
+import { buildViews, conversationOf, lastRecorded, MAX_NEEDS_USER, MAX_PLAN_CHANGE_PROPOSAL, MAX_PLAN_CHANGE_REASON, MAX_SUMMARY, StoreError, type BuildRecord, type OrderRecord, type PlanRecord, type ProjectState, type Store, type ThreadRecord, type Tracker } from "./store.ts";
 
 export interface ToolSession {
 	/** The Lokkit session id, which is also its thread id. */
@@ -84,6 +84,23 @@ export interface SavedPlanSink {
 	planSaved(sessionId: string, plan: { id: string; title: string }): { ok: true } | { ok: false; error: string };
 }
 
+/**
+ * All that the order tools can reach (ADR-0042), for the calling session only: taking and ending its own orders
+ * (orders.ts), the ordered approve and merge (actions.ts), and its orders as get_work lists them. Each path checks
+ * its own order; none reaches a confirmed action (invariant 1).
+ */
+export interface OrderSink {
+	take(sessionId: string, input: { what: OrderWhat; plan?: string; planner?: string }): OrderAnswer;
+	approvePlan(sessionId: string, plan: string): Promise<OrderAnswer>;
+	mergeChecked(sessionId: string, plan: string, args: { checked: string; tests: "passed" | "none"; note: string }): Promise<OrderAnswer>;
+	end(sessionId: string, input: { plan?: string; planner?: string; why: "user" | "problem"; reason: string }): OrderAnswer;
+	/** The conversation's open orders, and those that ended since the user's last message. */
+	list(sessionId: string): OrderRecord[];
+}
+
+type OrderWhat = "build" | "merge" | "build_and_merge";
+type OrderAnswer = { ok: true; text: string } | { ok: false; error: string };
+
 export interface ToolResult {
 	content: { type: "text"; text: string }[];
 	isError?: true;
@@ -115,17 +132,17 @@ const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }],
 /**
  * Runs one tool for one session. Never throws. `builds` carries the done signals for Build sessions.
  */
-export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink, savedPlans?: SavedPlanSink): Promise<ToolResult> {
+export async function callTool(store: Store, session: ToolSession, name: unknown, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink, savedPlans?: SavedPlanSink, orders?: OrderSink): Promise<ToolResult> {
 	try {
 		if (typeof name !== "string" || !TOOL_NAMES.includes(name)) return fail(`Lokkit has no tool named ${JSON.stringify(name)}.`);
-		return await handlers[name]!(store, session, args ?? {}, builds, proposals, planner, work, checkout, savedPlans);
+		return await handlers[name]!(store, session, args ?? {}, builds, proposals, planner, work, checkout, savedPlans, orders);
 	} catch (error) {
 		if (error instanceof ArgumentError || error instanceof StoreError) return fail(error.message);
 		return fail(`Lokkit couldn't do that: ${error instanceof Error ? error.message : String(error)}`);
 	}
 }
 
-type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink, savedPlans?: SavedPlanSink) => Promise<ToolResult> | ToolResult;
+type Handler = (store: Store, session: ToolSession, args: unknown, builds?: BuildSignals, proposals?: ProposalSink, planner?: PlanSink, work?: WorkSink, checkout?: ClaimSink, savedPlans?: SavedPlanSink, orders?: OrderSink) => Promise<ToolResult> | ToolResult;
 
 // One handler per tool in src/mcp/tools.ts; a test checks the two lists match.
 export const handlers: Readonly<Record<string, Handler>> = {
@@ -330,7 +347,7 @@ export const handlers: Readonly<Record<string, Handler>> = {
 	},
 
 	// M9c (ADR-0030): Home's view of the project's work, as Lokkit records it. Reads only (invariant 1).
-	get_work(store, { id, project, mode }, raw, _builds, _proposals, _planner, work) {
+	get_work(store, { id, project, mode }, raw, _builds, _proposals, _planner, work, _checkout, _savedPlans, orders) {
 		const args = parse(raw, [], ["plan"]);
 		if (mode !== "home") throw new ArgumentError(`get_work is for conversations only. This is a ${mode} session.`);
 		if (!work) throw new ArgumentError("Lokkit can't list this project's work right now.");
@@ -341,6 +358,8 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		const views = buildViews(state);
 		// M10a: only this conversation's own work, through the planner that wrote each plan.
 		const own = (plan: string) => conversationOf(state, plan) === id;
+		// ADR-0042: the conversation's open orders, and those that ended since the user's last message.
+		const listed = orders?.list(id) ?? [];
 		if (args.plan !== undefined) {
 			const plan = planId(args.plan, "plan");
 			if (!state.plans.some((p) => p.id === plan)) throw new ArgumentError(`There's no plan ${plan} in this project.`);
@@ -349,12 +368,19 @@ export const handlers: Readonly<Record<string, Handler>> = {
 			const view = ofPlan.find((b) => b.status === "active") ?? ofPlan.at(-1);
 			if (!view) throw new ArgumentError(`Plan ${plan} has no Build in this project.`);
 			const { build, tasks, next } = store.tracker(project, view.id);
+			const savedBy = state.plans.find((p) => p.id === plan)?.thread;
+			const order = listed.findLast((o) => o.plan === plan || (o.plan === undefined && o.planner === savedBy));
+			// What a merge check reads, from the store with no git: the base, the last recorded commit, the
+			// worktree, and the tasks committed "unverified" (a later commit doesn't clear one).
+			const marked = [...build.ticks.filter((t) => t.unverified).map((t) => tasks.find((task) => task.id === t.task)?.title ?? t.task),
+				...build.followUps.filter((f) => f.unverified).map((f) => `Requested changes: ${f.summary}`)];
 			return ok({
 				plan: { id: plan, title: title(plan) }, thread: build.thread, agent: build.cli,
 				state: BUILD_STATE_WORDS[buildState(view, running.has(build.thread))], done: view.done, total: view.total,
 				tasks: tasks.map((task) => ({ title: task.title, done: task.done })),
 				current: build.status === "active" && next ? { title: next.title } : null,
 				needsYou: build.needsUser?.reason ?? null, planChange: build.planChange?.reason ?? null, changeRequest: build.pendingChange?.note ?? null,
+				order: order ? orderView(order) : null, base: build.baseSha, head: lastRecorded(build), worktree: build.worktree, unverified: marked,
 			}, WORK_TEXT);
 		}
 		const open = views.filter((b) => b.status === "active" && own(b.plan)).reverse();
@@ -367,6 +393,7 @@ export const handlers: Readonly<Record<string, Handler>> = {
 			})),
 			planners: planners.slice(0, WORK_CAP).map(({ thread, cli, status }) => ({ thread, agent: cli, status })),
 			requested: requested.slice(0, WORK_CAP).map((p) => ({ plan: p.id, title: p.title, agent: p.buildRequest!.cli, at: p.buildRequest!.at })),
+			orders: listed.slice(-WORK_CAP).reverse().map(orderView),
 			...(more ? { more: `Lokkit lists at most ${WORK_CAP} of each, newest first.` } : {}),
 		}, WORK_TEXT);
 	},
@@ -404,6 +431,43 @@ export const handlers: Readonly<Record<string, Handler>> = {
 			"The card is shown to the user in Lokkit. Nothing has changed: no agent, model or mode switches, and no conversation starts, unless the user clicks one of its actions. Don't say that anything has switched.");
 	},
 
+	// ADR-0042: the user's order, from their message in this turn. Orders.take makes every check of §3.2.
+	take_order(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
+		const args = parse(raw, ["what"], ["plan", "planner"]);
+		if (mode !== "home") throw new ArgumentError(`take_order is for conversations only. This is a ${mode} session.`);
+		if (args.what !== "build" && args.what !== "merge" && args.what !== "build_and_merge") throw new ArgumentError('what must be "build", "merge" or "build_and_merge".');
+		const target = orderTarget(args);
+		return answered(sink(orders).take(id, { what: args.what, ...target }));
+	},
+
+	// ADR-0042: starts a Build only on the caller's open order to build that plan (actions.ts checks it).
+	async approve_build(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
+		const args = parse(raw, ["plan"]);
+		if (mode !== "home") throw new ArgumentError(`approve_build is for conversations only. This is a ${mode} session.`);
+		return answered(await sink(orders).approvePlan(id, planId(args.plan, "plan")));
+	},
+
+	// ADR-0042: merges only on the caller's open order to merge that plan's Build (actions.ts checks it).
+	async merge_build(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
+		const args = parse(raw, ["plan", "checked", "tests", "note"]);
+		if (mode !== "home") throw new ArgumentError(`merge_build is for conversations only. This is a ${mode} session.`);
+		const plan = planId(args.plan, "plan");
+		if (typeof args.checked !== "string" || !/^[0-9a-f]{40}$/.test(args.checked)) throw new ArgumentError("checked must be the full head get_work gave: 40 lowercase hex characters.");
+		if (args.tests !== "passed" && args.tests !== "none") throw new ArgumentError('tests must be "passed" or "none".');
+		const note = textLine(args.note, "note", 200, false);
+		return answered(await sink(orders).mergeChecked(id, plan, { checked: args.checked, tests: args.tests, note }));
+	},
+
+	// ADR-0042: ends one of the caller's own open orders: canceled for the user, else stopped with the reason.
+	stop_order(_store, { id, mode }, raw, _builds, _proposals, _planner, _work, _checkout, _savedPlans, orders) {
+		const args = parse(raw, ["why", "reason"], ["plan", "planner"]);
+		if (mode !== "home") throw new ArgumentError(`stop_order is for conversations only. This is a ${mode} session.`);
+		if (args.why !== "user" && args.why !== "problem") throw new ArgumentError('why must be "user" or "problem".');
+		const reason = textLine(args.reason, "reason", 200, true);
+		const target = orderTarget(args);
+		return answered(sink(orders).end(id, { ...target, why: args.why, reason }));
+	},
+
 	// M9a: Home's one way to start a conversation: a Plan from its own record, after the user's yes.
 	async start_plan(store, { id, project, mode }, raw, _builds, _proposals, planner) {
 		const args = parse(raw, [], ["cli", "model", "effort"]);
@@ -421,7 +485,7 @@ export const handlers: Readonly<Record<string, Handler>> = {
 		const result = await planner.handoff(id, choice);
 		if (!result.ok) throw new ArgumentError(result.error);
 		const { cli, model, effort } = result.session;
-		return ok({ started: true, cli, ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) },
+		return ok({ started: true, planner: result.session.id, cli, ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) },
 			"A Plan conversation is open in Lokkit beside this one, and plans the work from a record of this conversation. Tell the user planning started there. Don't plan here, and don't call start_plan again for this message.");
 	},
 };
@@ -485,6 +549,39 @@ function signal(result: { ok: true; message: string } | { ok: false; error: stri
 	if (!result.ok) return fail(result.error);
 	const { ok: _ok, message, ...rest } = result;
 	return ok(rest, message);
+}
+
+/** An order's view for the agent: what was ordered, for which plan or planner, and how it stands. */
+function orderView(order: OrderRecord) {
+	return {
+		what: order.build && order.merge ? "build_and_merge" : order.build ? "build" : "merge",
+		...(order.plan !== undefined ? { plan: order.plan } : {}), ...(order.planner !== undefined ? { planner: order.planner } : {}),
+		state: order.state, said: order.said, ...(order.head !== undefined ? { head: order.head } : {}), ...(order.reason !== undefined ? { reason: order.reason } : {}),
+	};
+}
+
+/** Exactly one of plan and planner: a plan id, or a planner's thread id. */
+function orderTarget(args: Record<string, unknown>): { plan: string } | { planner: string } {
+	if ((args.plan === undefined) === (args.planner === undefined)) throw new ArgumentError("Pass exactly one of plan and planner.");
+	if (args.plan !== undefined) return { plan: planId(args.plan, "plan") };
+	const thread = args.planner;
+	if (typeof thread !== "string" || !THREAD_ID.test(thread)) throw new ArgumentError("planner must be a planner's thread id, as start_plan or get_work gives it.");
+	return { planner: thread.toLowerCase() };
+}
+
+function sink(orders: OrderSink | undefined): OrderSink {
+	if (!orders) throw new ArgumentError("Lokkit can't take orders for this session.");
+	return orders;
+}
+
+const answered = (answer: OrderAnswer): ToolResult => answer.ok ? { content: [{ type: "text", text: answer.text }] } : fail(answer.error);
+
+/** A one-line text argument of at most `max` characters: no line breaks or control characters. */
+function textLine(value: unknown, name: string, max: number, required: boolean): string {
+	if (typeof value !== "string" || value.length > max || /[\u0000-\u001F\u007F\u2028\u2029]/.test(value) || (required && !value.trim())) {
+		throw new ArgumentError(`${name} must be one line of ${required ? "1 to " : "at most "}${max} characters.`);
+	}
+	return value;
 }
 
 /** An optional argument that must be text of at most `max` characters. */

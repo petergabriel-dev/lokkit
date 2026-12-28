@@ -3,7 +3,9 @@ import { test } from "node:test";
 import { readCommitDiff, type DiffFile } from "./diff.ts";
 import { iconWords, render } from "./render.ts";
 
-const { DiffFileView, RawDiff, copyText } = await import("./Diff.tsx");
+const { DiffFileView, RawDiff } = await import("./Diff.tsx");
+// Since chat previews merged, Copy everywhere goes through Preview.tsx's copyText, the page's one execCommand.
+const { copyText } = await import("./Preview.tsx");
 
 /** The files of a hand-written diff in git's format (diff.test.ts reads real git output). */
 function read(files: { status: string; path: string }[], diff: string, truncated = false): DiffFile[] {
@@ -91,8 +93,8 @@ function fakeDocument(answer: boolean | Error) {
 	const did: string[] = [];
 	let listener: ((event: ClipboardEvent) => void) | undefined;
 	const doc = {
-		addEventListener: (type: string, fn: (event: ClipboardEvent) => void, options: { once: boolean }) => {
-			did.push(`add ${type} once=${options.once}`);
+		addEventListener: (type: string, fn: (event: ClipboardEvent) => void) => {
+			did.push(`add ${type}`);
 			listener = fn;
 		},
 		removeEventListener: (type: string, fn: unknown) => {
@@ -110,13 +112,22 @@ function fakeDocument(answer: boolean | Error) {
 }
 
 test("copyText: a one-time copy listener puts the text as text/plain, \\r kept, and is removed; false when the copy fails or throws", () => {
+	const g = globalThis as { document?: Document };
+	const copy = (text: string, doc: Document) => {
+		g.document = doc;
+		try {
+			return copyText(text);
+		} finally {
+			delete g.document;
+		}
+	};
 	const ok = fakeDocument(true);
-	assert.equal(copyText("one\r\ntwo", ok.doc), true);
-	assert.deepEqual(ok.did, ["add copy once=true", "exec copy", "prevented", 'set text/plain "one\\r\\ntwo"', "remove copy true"]);
+	assert.equal(copy("one\r\ntwo", ok.doc), true);
+	assert.deepEqual(ok.did, ["add copy", "exec copy", "prevented", 'set text/plain "one\\r\\ntwo"', "remove copy true"]);
 	const refused = fakeDocument(false);
-	assert.equal(copyText("x", refused.doc), false);
+	assert.equal(copy("x", refused.doc), false);
 	assert.equal(refused.did.at(-1), "remove copy true");
 	const thrown = fakeDocument(new Error("no"));
-	assert.equal(copyText("x", thrown.doc), false);
+	assert.equal(copy("x", thrown.doc), false);
 	assert.equal(thrown.did.at(-1), "remove copy true");
 });

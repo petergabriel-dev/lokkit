@@ -18,12 +18,12 @@ import {
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
 	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
-	type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
+	type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
 } from "./policy.ts";
 import type { PlannerKind } from "./notify.ts";
 import type { ModelLists, ProposalContext } from "./proposals.ts";
 import { needsConsent, promptText, readableText, resolveSkills, sameSkills, type FoundSkill, type ResolvedSkills, type SkillWhere } from "./skills.ts";
-import { LOG_FULL, projectKey, type Store } from "./store.ts";
+import { LOG_FULL, MAX_ORDER_SAID, projectKey, type Store } from "./store.ts";
 
 /** Where each conversation's log is kept: the store (ADR-0024). */
 export type ConversationLog = Pick<Store, "appendConversation" | "hasConversation" | "importConversation" | "readConversation">;
@@ -110,6 +110,26 @@ export interface SessionEvents {
 	 * question ("asks"), or a turn ended ("replied"). From Lokkit's status, never the agent's text.
 	 */
 	planner?(owner: number, project: string, kind: PlannerKind): void;
+	/**
+	 * Orders (ADR-0042): a session's turn ended with its agent idle, or a resumed conversation's agent is ready and
+	 * idle. Once each. orders.ts looks then for what is due.
+	 */
+	idle?(owner: number, project: string, id: string, mode: Mode): void;
+}
+
+/** Orders (ADR-0042): the user message an order would come from, read with no await before markOrder. */
+export interface OrderMessage {
+	owner: number;
+	project: string;
+	userTurns: number;
+	/** The Lokkit objects the message held, by kind and id. */
+	named: { kind: ObjectKind; id: string }[];
+	/** Its readable text. */
+	text: string;
+	/** One line of it, at most MAX_ORDER_SAID characters, for the chat and the order line. */
+	said: string;
+	/** The planner planHandoff started in this message's turn. */
+	handedTo?: string;
 }
 
 /** M9a: the agent, model and effort a Plan handoff names; with no cli, Home's own agent and its default model. */
@@ -264,6 +284,15 @@ interface Session {
 	lokkitTurn: number;
 	/** M9c: the driver's echo of Lokkit's own message is dropped, so it never shows or logs as the user's. */
 	muteUser: boolean;
+	/** Orders (ADR-0042): the user message (by userTurns) that last gave an order; -1 for none. Counted apart from handoffTurn. */
+	orderTurn: number;
+	/** Orders: the current user message's objects, readable text, one-line words and the planner it started. Never saved. */
+	named: { kind: ObjectKind; id: string }[];
+	messageText: string;
+	said: string;
+	handedTo: string | undefined;
+	/** Orders: resumed with no message, so its first idle is "ready" (SessionEvents.idle). */
+	resumed: boolean;
 	/** M11c: a command run is being checked, confirmed or is running: its turn's end isn't a planner's reply, and no second run starts. */
 	commanding?: "running" | "ended";
 	/** M11c: the running command's row, so a close can end it in the log. */
@@ -413,6 +442,7 @@ export class Sessions {
 		session.model = thread.model;
 		session.effort = thread.effort;
 		session.handoff = handoff;
+		session.resumed = message === undefined;
 		// A saved thread has a conversation, so it's saved again at exit.
 		session.messaged = true;
 		if (known) this.#holdForImport(session);
@@ -621,6 +651,7 @@ export class Sessions {
 			// Telling the window is main's job; the planner runs either way, and shows in the threads list.
 		}
 		this.#message(session, PLANNER_FIRST_MESSAGES.handoff);
+		if (home.handoffTurn === home.userTurns) home.handedTo = session.id;
 		const text = `Planning started with ${CLI_NAMES[cli]} · ${label ?? "Default model"}. It shows as a row here.`;
 		if (this.#sessions.get(home.id) === home) this.#deliver(home, { type: "notice", id: `handoff-${randomUUID()}`, level: "info", text });
 		return { ok: true, session: info(session) };
@@ -686,6 +717,11 @@ export class Sessions {
 		next.userTurns = session.userTurns;
 		next.handoffTurn = session.handoffTurn;
 		next.lokkitTurn = session.lokkitTurn;
+		next.orderTurn = session.orderTurn;
+		next.named = session.named;
+		next.messageText = session.messageText;
+		next.said = session.said;
+		next.handedTo = session.handedTo;
 		if (target.model !== undefined) {
 			next.model = target.model;
 			next.effort = target.effort;
@@ -982,7 +1018,8 @@ export class Sessions {
 				resolved = asked.resolved;
 			}
 			// No wait from here to the driver: what was checked is what goes.
-			this.#userMessage(session, readableText(parts, resolved.found), checked, promptText(parts, resolved.found, session.cli));
+			const named = parts.flatMap((part) => part.type === "object" ? [{ kind: part.kind, id: part.id }] : []);
+			this.#userMessage(session, readableText(parts, resolved.found), checked, promptText(parts, resolved.found, session.cli), named);
 			return { ok: true };
 		});
 	}
@@ -1026,7 +1063,7 @@ export class Sessions {
 	}
 
 	/** The user's own message to a running session: names a new conversation, counts the turn and clears a Build's "needs you". */
-	#userMessage(session: Session, text: string, checked?: Checked, prompt?: string): void {
+	#userMessage(session: Session, text: string, checked?: Checked, prompt?: string, named: Session["named"] = []): void {
 		if (session.mode === "home" && !session.messaged) {
 			// M11a: a first message with no text is named from the first thing attached.
 			const named = text.trim() === "" && checked?.attachments.length ? fileName(checked.attachments[0]!.path) : text;
@@ -1034,6 +1071,11 @@ export class Sessions {
 			session.title = shortTitle(line);
 		}
 		session.userTurns += 1;
+		// Orders: what this message holds, for this message only.
+		session.named = named;
+		session.messageText = text;
+		session.said = saidLine(text);
+		session.handedTo = undefined;
 		session.activeAt = new Date().toISOString();
 		if (session.build) {
 			try {
@@ -1073,6 +1115,56 @@ export class Sessions {
 		if (this.#locks.get(session.project)?.action) return { ok: false, error: "Skipped: Lokkit holds the checkout." };
 		this.#lokkitMessage(session, HOME_WHAT_NOW, WHAT_NOW_NOTICE);
 		return { ok: true, asked: true };
+	}
+
+	// ── Orders (ADR-0042) ──
+
+	/**
+	 * The user message an order would come from, or why there is none: a live conversation in its turn, after a
+	 * message the user sent in the window that hasn't given an order, in a turn Lokkit didn't start. Synchronous,
+	 * so a caller checks and then marks (markOrder) with no await between, as planHandoff does.
+	 */
+	orderMessage(id: string): OrderMessage | string {
+		const s = this.#sessions.get(id);
+		if (!s || s.mode !== "home") return "Only a conversation takes an order.";
+		if (!s.driver || s.ended || !this.#inTurn(s)) return "Lokkit takes an order only in the turn of the user's message.";
+		if (s.userTurns === 0) return "This conversation has no message from the user yet, so there's no order.";
+		if (s.lokkitTurn === s.userTurns) return "Lokkit started this turn, so it gives no order. Wait for the user's next message.";
+		if (s.orderTurn === s.userTurns) return "This message already gave an order. One message gives one order: wait for the user's next message.";
+		return { owner: s.owner, project: s.project, userTurns: s.userTurns, named: [...s.named], text: s.messageText, said: s.said, ...(s.handedTo ? { handedTo: s.handedTo } : {}) };
+	}
+
+	/** This message has given its order. */
+	markOrder(id: string): void {
+		const s = this.#sessions.get(id);
+		if (s) s.orderTurn = s.userTurns;
+	}
+
+	/** Lokkit's notice in a held session's chat: logged, capped and plain, as every event. Nothing when it isn't held. */
+	postNotice(id: string, text: string): void {
+		this.#post(id, { type: "notice", id: `order-${randomUUID()}`, level: "info", text });
+	}
+
+	/** An agent's note (merge_build's), as its own text row in a held session's chat. Nothing when it isn't held. */
+	postAgentNote(id: string, text: string): void {
+		this.#post(id, { type: "text", id: `order-note-${randomUUID()}`, text });
+	}
+
+	#post(id: string, event: ChatEvent): void {
+		const session = this.#sessions.get(id);
+		const clean = chatEvent(event);
+		if (session && clean) this.#deliver(session, clean);
+	}
+
+	/**
+	 * Wakes a conversation for a due order with Lokkit's fixed message: only a live one, idle, with nothing queued.
+	 * Shown as `notice`, it counts no user message and sets lokkitTurn, so the woken turn can't give an order.
+	 */
+	orderWake(id: string, message: string, notice: string): boolean {
+		const s = this.#sessions.get(id);
+		if (!s || s.mode !== "home" || !s.driver || s.ended || !this.#commandReady(s)) return false;
+		this.#lokkitMessage(s, message, notice);
+		return true;
 	}
 
 	#lokkitMessage(session: Session, message: string, text: string): void {
@@ -1231,6 +1323,11 @@ export class Sessions {
 	}
 
 	/** Whether the session with this id has a running agent. */
+	/** ADR-0042: the window that owns a session, so a Build a conversation's order starts belongs to that window. */
+	ownerOf(id: string): number | undefined {
+		return this.#sessions.get(id)?.owner;
+	}
+
 	live(id: string): boolean {
 		return this.#sessions.get(id)?.driver !== undefined;
 	}
@@ -1568,6 +1665,7 @@ export class Sessions {
 			}
 			// Codex names its thread when the driver opens it. The first name is kept: Resume continues that thread.
 			// The agent's model list: kept for set-model's checks and saved for Build approval.
+			const idleFrom = session.status;
 			if (event.type === "status" && current()) {
 				const before = session.status;
 				session.status = event.status;
@@ -1620,6 +1718,14 @@ export class Sessions {
 			}
 			this.#deliver(session, event);
 			if (event.type === "status" && session.mode === "home" && !this.#inTurn(session)) this.#advance(session.project, session);
+			if (event.type === "status" && current() && event.status === "idle" && (idleFrom === "working" || idleFrom === "waiting" || session.resumed)) {
+				session.resumed = false;
+				try {
+					events.idle?.(session.owner, session.project, session.id, session.mode);
+				} catch (error) {
+					console.error(`lokkit: couldn't report an idle session: ${error instanceof Error ? error.message : String(error)}`);
+				}
+			}
 		};
 		const driver = (this.#options.drivers ?? DRIVERS)[session.cli](input, onEvent);
 		session.driver = driver;
@@ -1765,7 +1871,7 @@ function placed(session: Session, event: ChatEvent): ChatEvent {
 }
 
 function newSession(base: Pick<Session, "id" | "owner" | "cli" | "mode" | "project" | "createdAt">): Session {
-	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, writing: new Map(), asked: new Set() };
+	return { ...base, activeAt: base.createdAt, bin: "", version: null, claudeSessionId: undefined, codexThreadId: undefined, driver: undefined, exited: Promise.resolve(), messaged: false, build: undefined, held: undefined, sending: undefined, skillGrants: new Map(), logStopped: false, models: undefined, model: undefined, effort: undefined, status: "starting", turnEnded: false, handoff: undefined, ended: false, startedFrom: undefined, userTurns: 0, handoffTurn: -1, stopping: false, lokkitTurn: -1, muteUser: false, orderTurn: -1, named: [], messageText: "", said: "", handedTo: undefined, resumed: false, writing: new Map(), asked: new Set() };
 }
 
 /**
@@ -1777,6 +1883,12 @@ function relayEnv(socket: string, token: string): Record<string, string> {
 }
 
 const ONLY_CONVERSATIONS = "Only a conversation can start here. A Build starts when you approve its plan.";
+
+/** Orders: a message as one line of at most MAX_ORDER_SAID characters, cut visibly; control characters become spaces. */
+function saidLine(text: string): string {
+	const line = text.replace(/[\p{Cc}\u2028\u2029\s]+/gu, " ").trim().toWellFormed();
+	return line.length <= MAX_ORDER_SAID ? line : `${line.slice(0, MAX_ORDER_SAID - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
+}
 
 /** Where a session runs: its project, or its Build's worktree. */
 function folder(session: Session): string {

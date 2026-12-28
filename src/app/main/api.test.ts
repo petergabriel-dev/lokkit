@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { execFile, spawn } from "node:child_process";
+import { connect } from "node:net";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,11 +12,12 @@ import { applyInit, planInit } from "../../docs/docs.ts";
 import { confirmOver, serve } from "./api.ts";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { EMPTY_PROJECT_STATE, HOME_WHAT_NOW, REFUSED, refused, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type WindowMethod } from "./policy.ts";
+import { EMPTY_PROJECT_STATE, HOME_WHAT_NOW, ORDER_BUILD_READY, ORDER_PLAN_READY, REFUSED, refused, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type WindowMethod } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
 import { ATTACH_REFUSED, NOT_A_REPOSITORY } from "./attachments.ts";
 import { OFFER_CHANGED } from "./offers.ts";
+import { mergeOrdered, Orders } from "./orders.ts";
 import { projectKey, Store } from "./store.ts";
 
 // The server's side of the protocol, driven as the Electron process drives it, over ports joined in
@@ -828,6 +830,21 @@ test("M10a T10: checkout:cancel-wait cancels only the window's own project's wai
 	assert.equal(await call("checkout:cancel-wait", 1, { docs: true }, null), false);
 });
 
+test("Orders T8: checkout:cancel-wait cancels a merge order only when a wait was canceled", async (t) => {
+	const { userData, electron, call } = setup(t);
+	await electron.request("init", { userData });
+	const store = new Store(join(userData, "projects"));
+	const home = "33333333-3333-4333-8333-333333333333";
+	const planner = "11111111-1111-4111-8111-111111111111";
+	store.upsertThread(PROJECT, { id: home, cli: "codex", mode: "home", createdAt: "2026-12-17T00:00:00.000Z", lastActiveAt: "x" });
+	store.upsertThread(PROJECT, { id: planner, cli: "codex", mode: "plan", createdAt: "2026-12-17T00:00:00.000Z", lastActiveAt: "x" });
+	const plan = store.savePlan(PROJECT, planner, "# Build it\n\n## Section 1 — NFRs\nx\n## Section 2 — Metrics\nx\n## Section 3 — Risks\nx\n## Section 4 — Tasks\n- [ ] first task\n## Section 5 — Done\nx\n").plan;
+	const { build } = store.createBuild(PROJECT, { id: "b-0000000000c9", plan: plan.id, cli: "codex", baseBranch: "main", baseSha: "a".repeat(40), worktree: "/worktrees/key/b-0000000000c9", gitDir: "/work/app/.git/worktrees/b-0000000000c9" });
+	const order = store.takeOrder(PROJECT, { conversation: home, build: false, merge: true, said: "merge it", plan: plan.id, buildId: build.id });
+	assert.equal(await call("checkout:cancel-wait", 1, { build: build.id }), false, "nothing waits");
+	assert.equal(store.snapshot(PROJECT).orders!.find((o) => o.id === order.id)!.state, "open", "so the order goes on");
+});
+
 test("M10a T12: session:start through the server: the message is the first user turn and is logged; an old mode payload or a bad message starts nothing", async (t) => {
 	const { userData, electron, call, launches, events, until } = setup(t);
 	await electron.request("init", { userData });
@@ -1188,4 +1205,133 @@ test("M11c T8, Section 2: a sentence saved in project A, edited outside Lokkit, 
 	const stale = await call("snippets:save", 2, { name: "greeting", revision: saved.revision, text: "again" }, b.path) as { ok: boolean; conflict?: boolean };
 	assert.deepEqual([stale.ok, stale.conflict], [false, true]);
 	assert.ok(!existsSync(join(folder, "greeting.md")), "nothing recreated it");
+});
+
+test("Orders T11: order:cancel refuses a bad payload, a missing project and another project's order; it cancels the window's own and pushes state, which lists the orders", async (t) => {
+	const { dir, home, userData, electron, call, events } = setup(t);
+	await electron.request("init", { userData });
+	const { path, store, plan } = await project(dir, home, userData);
+	const other = await project(dir, home, userData, "other");
+	const conversation = "22222222-2222-4222-8222-222222222222";
+	for (const where of [path, other.path]) store.upsertThread(where, { id: conversation, cli: "claude", mode: "home", title: "Ship search", createdAt: "2026-12-20T00:00:00.000Z", lastActiveAt: "2026-12-20T00:00:00.000Z" });
+	const order = store.takeOrder(path, { conversation, build: true, merge: false, said: "build it", plan: plan.id });
+	const theirs = store.takeOrder(other.path, { conversation, build: true, merge: false, said: "build that", plan: other.plan.id });
+	const orders = async (where: string) => (await call("state:get", 1, undefined, where) as { orders?: unknown[] }).orders;
+	// Orders T15: a saved draft is due at once, and its conversation isn't running, so the order waits for the user (D10).
+	assert.deepEqual(await orders(path), [{ id: order.id, phase: "waits", build: true, merge: false, plan: plan.id, conversation: "Ship search", conversationId: conversation, said: "build it" }]);
+	for (const bad of [undefined, {}, { id: "o-0123456789ab" }, { id: order.id, project: other.path }, order.id]) {
+		assert.deepEqual(await call("order:cancel", 1, bad, path), { ok: false, error: REFUSED }, JSON.stringify(bad));
+	}
+	assert.deepEqual(await call("order:cancel", 1, { id: order.id }, null), { ok: false, error: "Open a project first." });
+	assert.deepEqual(await call("order:cancel", 1, { id: theirs.id }, path), { ok: false, error: "That order is no longer kept." }, "another project's id");
+	assert.equal(store.snapshot(other.path).orders![0]!.state, "open");
+	const pushes = events.filter((e) => e.event === "state:changed" && e.payload.project === path).length;
+	assert.deepEqual(await call("order:cancel", 1, { id: order.id }, path), { ok: true });
+	assert.equal(store.snapshot(path).orders![0]!.state, "canceled");
+	assert.ok(events.filter((e) => e.event === "state:changed" && e.payload.project === path).length > pushes, "state pushed");
+	assert.equal(await orders(path), undefined, "a canceled order isn't sent");
+	assert.deepEqual(await call("order:cancel", 1, { id: order.id }, path), { ok: false, error: "That order has already ended." });
+});
+
+test("Orders T11: D8 and the stopped line: no \"ready\" for a Build ordered merged, and a stopped order is sent until the user acts", (t) => {
+	const base = mkdtempSync(join(tmpdir(), "lokkit-orders-view-"));
+	t.after(() => rmSync(base, { recursive: true, force: true }));
+	let clock = Date.parse("2026-12-20T00:00:00Z");
+	const store = new Store(join(base, "projects"), { now: () => new Date(clock += 1000) });
+	const conversation = "22222222-2222-4222-8222-222222222222";
+	store.upsertThread(PROJECT, { id: conversation, cli: "claude", mode: "home", createdAt: "2026-12-20T00:00:00.000Z", lastActiveAt: "x" });
+	store.upsertThread(PROJECT, { id: THREAD, cli: "codex", mode: "plan", createdAt: "2026-12-20T00:00:00.000Z", lastActiveAt: "x" });
+	const plan = store.savePlan(PROJECT, THREAD, PLAN_TEXT).plan;
+	const { build } = store.createBuild(PROJECT, { id: "b-0000000000c9", plan: plan.id, cli: "codex", baseBranch: "main", baseSha: "a".repeat(40), worktree: "/w/b-0000000000c9", gitDir: "/g/b-0000000000c9" });
+	assert.equal(mergeOrdered(store.snapshot(PROJECT), build.id), false);
+	const order = store.takeOrder(PROJECT, { conversation, build: false, merge: true, said: "merge it", plan: plan.id, buildId: build.id });
+	assert.equal(mergeOrdered(store.snapshot(PROJECT), build.id), true, "no ready notification while the order is open");
+	const views = new Orders({ store, sessions: { orderMessage: () => "x", markOrder: () => {}, live: () => false, postNotice: () => {}, liveSessions: () => [], orderWake: () => false } });
+	store.setNeedsUser(PROJECT, build.id, "Which table?");
+	assert.equal(mergeOrdered(store.snapshot(PROJECT), build.id), false, "stopped: the Build is the user's again");
+	assert.deepEqual(views.views(PROJECT, store.snapshot(PROJECT)).map((v) => [v.id, v.phase, v.reason]), [[order.id, "stopped", "The Build needs you"]]);
+	// The user acts on the Build: a change request after the stop hides the line.
+	store.setPendingChange(PROJECT, build.id, "Use the users table");
+	assert.deepEqual(views.views(PROJECT, store.snapshot(PROJECT)), []);
+	// The api reads D8 before every "ready".
+	const api = readFileSync(fileURLToPath(new URL("./api.ts", import.meta.url)), "utf8");
+	assert.ok(api.includes('if (kind === "ready" && mergeOrdered(state, buildId)) return;'));
+});
+
+/** One tool call over Lokkit's socket, as the relay makes it for the agent holding `token`. */
+function toolCall(userData: string, token: string, name: string, args: unknown): Promise<{ text: string; isError?: boolean }> {
+	return new Promise((resolve, reject) => {
+		const socket = connect(join(userData, "run", "mcp.sock"));
+		let data = "";
+		socket.setEncoding("utf8");
+		socket.on("error", reject);
+		socket.on("data", (chunk) => {
+			data += chunk;
+			if (!data.includes("\n")) return;
+			socket.end();
+			const reply = JSON.parse(data.slice(0, data.indexOf("\n"))) as { content?: { text: string }[]; isError?: boolean };
+			resolve({ text: reply.content?.[0]?.text ?? "", ...(reply.isError ? { isError: true } : {}) });
+		});
+		socket.on("connect", () => socket.write(`${JSON.stringify({ v: 1, token, tool: name, arguments: args })}\n`));
+	});
+}
+
+test("Orders T15: \"plan this, build it and merge it\" end to end with fake agents: the planner saves, a wake, approve_build, the Build finishes, a wake, merge_build, merged", async (t) => {
+	const { dir, home, userData, electron, call, launches, events, until } = setup(t);
+	await electron.request("init", { userData });
+	// A conversation can't start in a temporary folder, so this project lives in the repo's own ignored out/.
+	mkdirSync(join(PROJECT, "out"), { recursive: true });
+	const outside = mkdtempSync(join(PROJECT, "out", "orders-e2e-"));
+	t.after(() => rmSync(outside, { recursive: true, force: true }));
+	const { path, store } = await project(outside, home, userData);
+	const token = (launch: Launch) => launch.input.mcp.env.LOKKIT_TOKEN!;
+	const tool = async (launch: Launch, name: string, args: unknown) => {
+		const reply = await toolCall(userData, token(launch), name, args);
+		assert.ok(!reply.isError, `${name}: ${reply.text}`);
+		return reply.text;
+	};
+	const started = await call("session:start", 1, { cli: "claude", message: "Plan search, build it and merge it when it's done" }, path) as { ok: true; session: { id: string } };
+	assert.equal(started.ok, true, JSON.stringify(started));
+	const conversation = launches[0]!;
+	conversation.emit({ type: "status", status: "working" });
+	// 1. start_plan, then take_order for that planner.
+	const planner = (JSON.parse(await tool(conversation, "start_plan", {})) as { planner: string }).planner;
+	await until(() => launches.length === 2, "the planner");
+	const plannerAgent = launches[1]!;
+	assert.match(await tool(conversation, "take_order", { what: "build_and_merge", planner }), /build the plan when it's saved, then merge it/);
+	conversation.emit({ type: "status", status: "idle" });
+	const order = () => store.snapshot(path).orders!.at(-1)!;
+	assert.equal(order().state, "open", "given ahead: the turn's end leaves it open");
+	// 2. The planner saves its plan, and its turn ends: Lokkit wakes the conversation with its fixed message.
+	plannerAgent.emit({ type: "status", status: "working" });
+	assert.match(await tool(plannerAgent, "save_plan", { text: PLAN_TEXT.replace("# Build it", "# Add search") }), /"saved": true/);
+	assert.ok(!conversation.sent.includes(ORDER_PLAN_READY), "not while the planner works");
+	plannerAgent.emit({ type: "status", status: "idle" });
+	await until(() => conversation.sent.includes(ORDER_PLAN_READY), "the plan wake");
+	const plan = store.snapshot(path).plans.findLast((p) => p.thread === planner)!;
+	// 3. It reads the plan and approves: Lokkit starts the Build.
+	conversation.emit({ type: "status", status: "working" });
+	assert.match(await tool(conversation, "approve_build", { plan: plan.id }), /Lokkit is starting it/);
+	await until(() => launches.length === 3 && order().buildId !== undefined, "the Build");
+	conversation.emit({ type: "status", status: "idle" });
+	const buildId = order().buildId!;
+	const buildAgent = launches[2]!;
+	// 4. Every task is committed: Lokkit wakes it again.
+	const worktree = store.snapshot(path).builds.find((b) => b.id === buildId)!.worktree;
+	writeFileSync(join(worktree, "search.txt"), "search\n");
+	buildAgent.emit({ type: "status", status: "working" });
+	const task = store.tracker(path, buildId).tasks[0]!;
+	await tool(buildAgent, "task_done", { task: task.id, summary: "Added search" });
+	await until(() => conversation.sent.includes(ORDER_BUILD_READY), "the Build wake");
+	assert.equal(conversation.sent.filter((m) => m === ORDER_PLAN_READY).length, 1, "one wake per plan id");
+	// 5. It checks and calls merge_build with the commit it checked. 6. Lokkit merges that commit.
+	conversation.emit({ type: "status", status: "working" });
+	const head = JSON.parse(await tool(conversation, "get_work", { plan: plan.id })) as { head: string };
+	assert.match(await tool(conversation, "merge_build", { plan: plan.id, checked: head.head, tests: "passed", note: "Read the change and ran the tests." }), /Lokkit is merging it/);
+	conversation.emit({ type: "status", status: "idle" });
+	await until(() => store.snapshot(path).builds.find((b) => b.id === buildId)!.status === "merged", "the merge");
+	assert.equal(order().state, "done");
+	assert.equal(conversation.sent.filter((m) => m === ORDER_BUILD_READY).length, 1, "one wake per head");
+	await until(() => events.some((e) => e.event === "notify" && String(e.payload.body).endsWith("was merged on your order")), "the merged notification");
+	assert.ok(!events.some((e) => e.event === "notify" && String(e.payload.body).endsWith("is ready to review")), "D8");
 });

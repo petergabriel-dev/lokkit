@@ -1,9 +1,9 @@
 import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createElement } from "react";
 import { iconWords, render as draw } from "./render.ts";
-import type { ChatEvent } from "../main/policy.ts";
+import type { ChatEvent, ChatRow } from "../main/policy.ts";
 import type { SkillHit } from "../main/skills.ts";
 import type { GitView } from "./SessionPanel.tsx";
 import { textDraft } from "./draft.ts";
@@ -92,7 +92,31 @@ test("invariant 10: HTML, links and images in agent text come out as text, with 
 	assert.match(html, /a link/);
 	assert.match(html, /an image/);
 	// The rest of Markdown still renders.
-	assert.match(render(AgentText, { text: "**bold** and `code`\n\n```\nfn()\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |" }), /<strong>bold<\/strong>.*<code>code<\/code>.*<pre><code>fn\(\)\n<\/code><\/pre>.*<table>/s);
+	// A code block is a closed preview row with the code icon and its D3 line, as plain text (chat previews).
+	const md = render(AgentText, { text: "**bold** and `code`\n\n```sh\n#!/bin/sh\n<b>fn()</b>\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |" });
+	assert.match(md, /<strong>bold<\/strong>.*<code>code<\/code>.*<button type="button" class="preview-line" aria-expanded="false">\[code\]<span class="visually-hidden">Code<\/span><span class="preview-text">&lt;b&gt;fn\(\)&lt;\/b&gt;<\/span><span class="preview-meta"><span>2 lines<\/span>.*\[copy\] Copy code<\/button>.*<table>/s);
+	assert.doesNotMatch(md, /<pre|<b>/);
+});
+
+test("chat previews: code in a reply is closed with N lines; one line is whole with no toggle (D2); over 16 lines shows 14 (D4); a plan's code starts open (D14)", async () => {
+	const { CodePreview } = await import("./Preview.tsx");
+	const one = render(AgentText, { text: "```\nnpm test\n```" });
+	assert.match(one, /<div class="preview-line">\[code\]<span class="visually-hidden">Code<\/span><span class="preview-text preview-text-whole">npm test<\/span><\/div><button type="button" class="button button-quiet button-icon">\[copy\] Copy code<\/button>/);
+	assert.doesNotMatch(one, /aria-expanded/, "one line has no toggle");
+	const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n");
+	const long = render(CodePreview, { code: lines(17), open: true });
+	assert.equal(long.match(/class="preview-l"/g)?.length, 14);
+	assert.match(long, /<button type="button" class="preview-more">Show all 17 lines<\/button>/);
+	assert.equal(render(CodePreview, { code: lines(16), open: true }).match(/class="preview-l"/g)?.length, 16);
+	const plan = render(AgentText, { text: `\`\`\`\n${lines(3)}\n\`\`\``, codeOpen: true });
+	assert.match(plan, /aria-expanded="true"/);
+	assert.match(plan, /<code data-in="0">line 3<\/code>/);
+	assert.match(render(AgentText, { text: `\`\`\`\n${lines(3)}\n\`\`\`` }), /aria-expanded="false"/);
+	assert.doesNotMatch(render(CodePreview, { code: "" }), /Copy code/, "empty code has no Copy");
+	// R4: the pre component keys nothing by its text, so a block that streams in keeps its open state.
+	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
+	for (const line of source.split("\n").filter((l) => /\bpre: /.test(l))) assert.doesNotMatch(line, /key=/, line);
+	assert.match(readFileSync(new URL("./PlanCard.tsx", import.meta.url), "utf8"), /<PlanText text=\{body\.text\} codeOpen \/>/);
 });
 
 test("a saved plan's notice keeps the plan's id, live and from a log", () => {
@@ -118,7 +142,7 @@ test("the Transcript's states: empty, starting, working, hidden rows, tool rows,
 	assert.match(html, /chat-mode-build/);
 	assert.match(html, /Earlier rows hidden/);
 	assert.match(html, /<div class="chat-row chat-user">\*\*not bold\*\* &lt;b&gt;x&lt;\/b&gt;\nline two<\/div>/);
-	assert.match(html, /<button type="button" class="chat-tool-line chat-tool-failed" aria-expanded="false">\[square-terminal\]<span class="visually-hidden">Bash<\/span><span class="chat-tool-summary">ls -la<\/span><span class="chat-tool-state">failed<\/span><\/button>/);
+	assert.match(html, /<button type="button" class="preview-line" aria-expanded="false">\[square-terminal\]<span class="visually-hidden">Bash<\/span><span class="preview-text">ls -la<\/span><span class="preview-meta"><span class="preview-failed">failed<\/span><span class="preview-chevron">\[chevron-down\]<\/span><\/span><\/button><button type="button" class="button button-quiet button-icon">\[copy\] Copy command<\/button>/);
 	assert.match(html, /<p class="chat-row chat-notice error" role="alert">It broke\.<\/p>/);
 	assert.match(html, /<p class="chat-row chat-notice chat-muted">Stopped\.<\/p>/);
 	assert.match(html, /working…<\/p><\/div>/, "working… is the last line");
@@ -151,11 +175,71 @@ test("the Composer's rules: blank and over 64 KiB can't be sent; starting, ended
 
 test("tool lines: an icon stands for a tool Lokkit knows, a wrench stands beside any other name; only ok becomes a check", () => {
 	assert.deepEqual(["Read", "Edit", "Write", "NotebookEdit", "Bash", "Shell", "WebFetch", "read", "constructor", ""].map(toolIcon), ["file", "pencil", "pencil", "pencil", "square-terminal", "square-terminal", "wrench", "wrench", "wrench", "wrench"]);
-	const line = (name: string, state: "ok" | "running" | "failed") => render(Transcript, { rows: [{ kind: "tool", id: "t", name, summary: "src/a.ts", state }], hidden: 0, mode: "home", status: "idle", onAnswer: noop } as never).match(/<button[^>]*class="chat-tool-line.*?<\/button>/)![0].replace(/^<button[^>]*>|<\/button>$/g, "");
-	assert.equal(line("Edit", "ok"), '[pencil]<span class="visually-hidden">Edit</span><span class="chat-tool-summary">src/a.ts</span>[check]<span class="visually-hidden">ok</span>');
-	assert.equal(line("Read", "running"), '[file]<span class="visually-hidden">Read</span><span class="chat-tool-summary">src/a.ts</span><span class="chat-tool-state">running</span>');
+	const line = (name: string, state: "ok" | "running" | "failed") => render(Transcript, { rows: [{ kind: "tool", id: "t", name, summary: "src/a.ts", state }], hidden: 0, mode: "home", status: "idle", onAnswer: noop } as never).match(/<button[^>]*class="preview-line.*?<\/button>/)![0].replace(/^<button[^>]*>|<\/button>$/g, "");
+	const chevron = '<span class="preview-chevron">[chevron-down]</span>';
+	assert.equal(line("Edit", "ok"), `[pencil]<span class="visually-hidden">Edit</span><span class="preview-text">src/a.ts</span><span class="preview-meta">[check]<span class="visually-hidden">ok</span>${chevron}</span>`);
+	assert.equal(line("Read", "running"), `[file]<span class="visually-hidden">Read</span><span class="preview-text">src/a.ts</span><span class="preview-meta"><span>running</span>${chevron}</span>`);
 	// A tool's name comes from the agent: plain text (invariant 10).
-	assert.equal(line('<img src=x onerror="boom()">', "failed"), '[wrench]<span class="chat-tool-name">&lt;img src=x onerror=&quot;boom()&quot;&gt;</span><span class="chat-tool-summary">src/a.ts</span><span class="chat-tool-state">failed</span>');
+	assert.equal(line('<img src=x onerror="boom()">', "failed"), `[wrench]<span class="preview-name">&lt;img src=x onerror=&quot;boom()&quot;&gt;</span><span class="preview-text">src/a.ts</span><span class="preview-meta"><span class="preview-failed">failed</span>${chevron}</span>`);
+});
+
+test("chat previews: every tool row starts closed, a failed one too, with Copy named per the Copy table, and none when cut (D1, D9, D12)", () => {
+	const rows: Extract<ChatRow, { kind: "tool" }>[] = [
+		{ kind: "tool", id: "c", name: "Bash", summary: "npm test", state: "failed", command: "cd x &&\nnpm test", detail: "boom" },
+		{ kind: "tool", id: "e", name: "Edit", summary: "src/a.ts", state: "ok", diff: "--- src/a.ts\n@@ -1,1 +1,1 @@\n-x\n+y" },
+		{ kind: "tool", id: "r", name: "Read", summary: "a.md", state: "ok", detail: "text" },
+		{ kind: "tool", id: "g", name: "Grep", summary: "x", state: "running", detail: "hits" },
+		{ kind: "tool", id: "k", name: "Shell", summary: "a", state: "ok", command: "a\n… truncated" },
+		{ kind: "tool", id: "s", name: "Bash", summary: `${"x".repeat(199)}…`, state: "ok" },
+	];
+	const html = render(Transcript, { rows, hidden: 0, mode: "home", status: "idle", onAnswer: noop });
+	assert.equal(html.match(/class="preview-line" aria-expanded="false"/g)?.length, 6, "all closed");
+	assert.doesNotMatch(html, /aria-expanded="true"|preview-block/, "a closed row draws no body");
+	assert.deepEqual([...html.matchAll(/\[(?:copy|check)\] (Copy [a-z ]+)</g)].map((m) => m[1]), ["Copy command", "Copy new code", "Copy text", "Copy output"], "none for a cut command or a saved row cut to its summary");
+	assert.match(html, /<span class="preview-plus">\+1<\/span><span class="preview-minus">−1<\/span>/);
+	assert.equal(html.match(/role="status"/g)?.length, rows.length + 2, "one status region per row");
+});
+
+test("chat previews: invariant 10: HTML in a command, a path, a diff and output stays text; lines carry data-in and nothing sets style", async () => {
+	const { Block } = await import("./Preview.tsx");
+	const { DiffView } = await import("./DiffView.tsx");
+	const { readDiff } = await import("./previewText.ts");
+	const bad = '<img src=x onerror="alert(1)"><script>alert(2)</script>';
+	const html = [
+		render(Block, { label: "Command", lines: [bad, "\t\tindented"] }),
+		render(Block, { label: "Output", lines: [bad], copy: { name: "Copy output", text: bad } }),
+		render(DiffView, { lines: readDiff(`--- ${bad}\n@@ -1,1 +1,1 @@\n-  ${bad}\n+  ${bad}!`).files[0]!.lines }),
+		render(Transcript, { rows: [{ kind: "tool", id: "t", name: "Read", summary: bad, state: "ok", detail: bad }], hidden: 0, mode: "home", status: "idle", onAnswer: noop }),
+	].join("\n");
+	assert.doesNotMatch(html, /<(img|script)\b/i);
+	assert.doesNotMatch(html, /\s(src|onerror)="/);
+	assert.doesNotMatch(html, /style=/, "no style attribute: the indent comes from data-in");
+	assert.match(html, /<code data-in="4">\t\tindented<\/code>/);
+	assert.match(html, /<div class="diff-l" data-m="del"><span class="diff-n">1<\/span><span class="diff-s">−<\/span><code data-in="2">/);
+	assert.match(html, /<mark>!<\/mark>|<mark>/, "changed words are marked as elements around text");
+});
+
+test("chat previews, D16: a preview tells the Transcript when it opens or shows all; that stops the following only when the end left the view, never through onSized", () => {
+	const chat = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
+	const preview = readFileSync(new URL("./Preview.tsx", import.meta.url), "utf8");
+	const transcript = chat.slice(chat.indexOf("export function Transcript("), chat.indexOf("function Row("));
+	assert.ok(transcript.includes("<Following.Provider value={rowsFollowing}>"), "the Transcript provides the callback");
+	assert.ok(transcript.includes("if (!el || !following.current || el.scrollHeight - el.scrollTop - el.clientHeight < 8) return;\n\t\t\tsetFollowing(el, false);\n\t\t\ttop.current = el.scrollTop;\n\t\t\theight.current = el.scrollHeight;"));
+	assert.doesNotMatch(transcript.slice(transcript.indexOf("opened() {"), transcript.indexOf("}));")), /pin\(|scrollTop =|follow\(/, "one measurement, no scroll");
+	assert.ok(preview.includes("export const Following = createContext<{ opened(): void }>({ opened: () => {} });"), "outside a Transcript it does nothing");
+	assert.ok(preview.includes("if (mounted.current && open) opened();"), "never on mount: a plan's open code doesn't stop the following");
+	for (const user of ["useOpened(open);\n", "useOpened(all);\n"]) assert.ok(preview.includes(user), user);
+	assert.doesNotMatch(preview, /onSized|\bpin\b/);
+	assert.ok(chat.includes("const [open, setOpen] = useState(false);\n\tuseOpened(open);\n\tconst hint = useId();"), "a command row too");
+});
+
+test("chat previews: copying goes only through copyText's execCommand, never navigator.clipboard", () => {
+	const files = (dir: string): string[] => readdirSync(new URL(dir, import.meta.url), { withFileTypes: true })
+		.flatMap((e) => e.isDirectory() ? files(`${dir}${e.name}/`) : /\.tsx?$/.test(e.name) && !e.name.endsWith(".test.ts") ? [`${dir}${e.name}`] : []);
+	const sources = files("../").map((f) => readFileSync(new URL(f, import.meta.url), "utf8"));
+	assert.equal(sources.join("\n").split('execCommand("copy")').length - 1, 1);
+	assert.ok(sources.every((s) => !s.includes("navigator.clipboard")));
+	assert.ok(readFileSync(new URL("./Preview.tsx", import.meta.url), "utf8").includes('document.execCommand("copy")'));
 });
 
 test("the Composer's states render: default, working with Stop, closed, ended and error", () => {
@@ -1218,6 +1302,14 @@ test("M11c T6: the CommandPrompt: its title and description, each field labelled
 	assert.match(transcript, /<p class="chat-tool-line chat-command chat-tool-running"><span class="chat-tool-name">\/compact<\/span><span class="chat-tool-state">· running…<\/span><\/p>/);
 	assert.match(transcript, /chat-tool-failed"><span class="chat-tool-name">\/review<\/span><span class="chat-tool-state">· failed<\/span><span class="chat-command-error">· Codex refused \/review: busy\.<\/span>/);
 	assert.doesNotMatch(transcript, /<b>/, "output is never HTML");
+	// D15: open, the output is an "Output" block with Copy, wrapping lines, and HTML in it stays text.
+	const source = readFileSync(new URL("./Chat.tsx", import.meta.url), "utf8");
+	assert.ok(source.includes('{open && <div className="preview chat-command-output"><Block label="Output" lines={linesOf(row.detail)} copy={{ name: "Copy output", text: row.detail }} /></div>}'));
+	const { Block } = await import("./Preview.tsx");
+	const output = render(Block, { label: "Output", lines: ["<b>12%</b> used", "\tnext"], copy: { name: "Copy output", text: "<b>12%</b> used\n\tnext" } });
+	assert.match(output, /<div class="preview-label"><span>Output<\/span><button type="button" class="button button-quiet button-icon">\[copy\] Copy output<\/button><span class="visually-hidden" role="status"><\/span><\/div>/);
+	assert.match(output, /<div class="preview-l"><code data-in="0">&lt;b&gt;12%&lt;\/b&gt; used<\/code><\/div><div class="preview-l"><code data-in="2">\tnext<\/code><\/div>/);
+	assert.doesNotMatch(output, /<b>|style=/);
 });
 
 test("L6, L7: a command's end is said in Lokkit's words, never at the pick; one from a log is marked, so it isn't said at all", async () => {
@@ -1277,4 +1369,26 @@ test("a Build row's bar: one mark per task, done ones filled, hidden from screen
 	assert.equal(bar({ done: 2, total: 3 }), '<i data-done="true"></i><i data-done="true"></i><i></i>');
 	assert.equal(bar({ state: "discarded" }), undefined);
 	assert.equal(bar({ done: 0, total: 0 }), undefined);
+});
+
+test("Orders T13: the order line is the last line of the planner's, the Build's and the Build request's card, without the message; the Reply box opens under it", () => {
+	const order = { id: "r-0123456789ab", phase: "open" as const, build: false, merge: true, conversation: "Tide alerts", conversationId: "c1", said: "merge it" };
+	const record = { ...plainPlan, buildRequest: { cli: "codex" as const, at: "t" } };
+	const rows = [
+		buildRow(),
+		plannerRow({ preview: "Saved." }),
+		{ kind: "approve" as const, key: "approve:p", plan: record.id, title: record.title, request: record.buildRequest, record, attention: "" },
+	];
+	for (const item of rows) {
+		const html = render(work.WorkRow, { ...rowProps, item, order: { ...order, buildId: item.kind === "build" ? "b1" : undefined } });
+		// The line closes the card: nothing of the card follows it.
+		assert.match(html, /<div class="order"><div class="order-line"[^>]*>.*?<\/div><\/div><\/div><\/div>$/, item.kind);
+		assert.doesNotMatch(html, /order-beside/, `${item.kind}: no message on a row`);
+		assert.match(html, /title="From your message: “merge it”"/, `${item.kind}: the message in the title`);
+		assert.deepEqual(buttons(html).slice(-1), ["Cancel order"], item.kind);
+	}
+	assert.doesNotMatch(render(work.WorkRow, { ...rowProps, item: buildRow() }), /order-line/, "no order, no line");
+	// The Reply box (opened by Reply, so not in a static render) comes right after the line in the source.
+	const source = readFileSync(new URL("./Work.tsx", import.meta.url), "utf8");
+	assert.equal(source.match(/\{orderLine\}\s*\{replyBox\}/g)?.length, 2, "the Build's and the planner's card");
 });

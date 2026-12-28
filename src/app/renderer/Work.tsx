@@ -5,10 +5,11 @@
 // native confirmation (invariant 10). The conversation's agent gets nothing from a row.
 // Agent text (titles, labels, questions, previews) is plain React text: never markup, never a link (invariant 10).
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import type { Cli, ProjectStateView } from "../main/policy.ts";
+import type { Cli, OrderView, ProjectStateView } from "../main/policy.ts";
 import { MAX_MESSAGE_BYTES, QuestionCard } from "./Chat.tsx";
 import { IconButton } from "./Icon.tsx";
-import { BUILD_STATE_WORDS } from "./labels.ts";
+import { buildWords } from "./labels.ts";
+import { OrderLine } from "./OrderLine.tsx";
 import { ApproveBuild, TaskBar, type BuildChoice } from "./PlansPane.tsx";
 import { canOpen, canReply, needsYou, PLANNER_STATE_WORDS, type WorkerTab, type WorkItem } from "./work.ts";
 
@@ -36,13 +37,19 @@ export interface WorkRowProps {
 	/** A planner's question, answered here: its own answer, through the window's session:answer. */
 	onAnswer(session: string, questionId: string, answers: Record<string, string>): void;
 	onApprove(planId: string, choice: BuildChoice): void;
+	/** Orders: this row's order (a planner's by `planner`, a Build request's by `plan`, a Build's by `buildId`), as its last line. */
+	order?: OrderView;
+	/** Cancel order: resolves to Lokkit's refusal in words, or nothing once canceled. */
+	onCancelOrder?(id: string): Promise<string | undefined>;
+	/** Open conversation: selects that conversation and resumes it if it isn't live. */
+	onOpenConversation?(id: string): void;
 }
 
 /** One work row's state in words, as its group's label says it. */
 export function workStateWords(item: WorkItem): string {
 	switch (item.kind) {
 		case "build":
-			return `${BUILD_STATE_WORDS[item.state]} · ${item.done}/${item.total}`;
+			return `${buildWords(item.state, item.order?.phase)} · ${item.done}/${item.total}`;
 		case "planner":
 			return PLANNER_STATE_WORDS[item.state];
 		case "approve":
@@ -116,6 +123,7 @@ export function WorkRow(props: WorkRowProps) {
 	const [replying, setReplying] = useState(false);
 	const [changing, setChanging] = useState(false);
 	const replyButton = useRef<HTMLButtonElement>(null);
+	const openButton = useRef<HTMLButtonElement>(null);
 	const answered = props.answered === true && item.kind !== "approve";
 	const needs = needsYou(item) && !answered;
 	const words = answered ? "answered" : workStateWords(item);
@@ -138,7 +146,12 @@ export function WorkRow(props: WorkRowProps) {
 	const reply = canReply(item) && (own
 		? <button ref={replyButton} type="button" className="button button-small button-quiet" aria-expanded={replying} onClick={() => setReplying(true)}>Reply in your own words</button>
 		: <IconButton ref={replyButton} icon="reply" name="Reply" aria-expanded={replying} onClick={() => setReplying(true)} />);
-	const open = <IconButton icon="maximize-2" name="Open" onClick={() => props.onOpen(item)} />;
+	const open = <IconButton ref={openButton} icon="maximize-2" name="Open" onClick={() => props.onOpen(item)} />;
+	// The card's last line; once a button takes it away, focus goes to the row's Open button.
+	const orderLine = props.order && (
+		<OrderLine order={props.order} withSaid={false} onCancel={props.onCancelOrder ?? (async () => undefined)} onOpen={props.onOpenConversation ?? (() => {})}
+			focusAfter={() => requestAnimationFrame(() => openButton.current?.focus())} />
+	);
 	const replyBox = replying && <ReplyBox kind={kind} title={title} onSend={(text) => props.onReply(item, text)} onClose={closeReply} />;
 	const state = <span className="work-state" data-answered={answered || undefined}>{words}</span>;
 
@@ -161,6 +174,7 @@ export function WorkRow(props: WorkRowProps) {
 							</span>
 						</div>
 						{item.state !== "discarded" && <TaskBar done={item.done} total={item.total} />}
+						{orderLine}
 						{replyBox}
 					</div>
 				</div>
@@ -193,6 +207,7 @@ export function WorkRow(props: WorkRowProps) {
 							</div>
 						)}
 						{item.preview !== undefined && <p className="work-preview">{item.preview}</p>}
+						{orderLine}
 						{replyBox}
 					</div>
 				</div>
@@ -215,6 +230,7 @@ export function WorkRow(props: WorkRowProps) {
 							<ApproveBuild plan={item.record} agent={item.request.cli} models={props.models} connected={props.connected} approving={props.approving}
 								error={props.approveError} buildCap={props.buildCap} onApprove={props.onApprove} />
 						</div>
+						{orderLine}
 					</div>
 				</div>
 			);

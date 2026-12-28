@@ -1837,6 +1837,11 @@ body {
 	color: var(--danger);
 }
 
+/* Orders (OrderLine.md): the order line, between the refusal and the tabs, on every tab. */
+.worker-modal .order {
+	margin: 0 var(--space-6) var(--space-2);
+}
+
 .worker-tabs {
 	display: flex;
 	flex: none;
@@ -3258,7 +3263,7 @@ body {
 }
 
 .diff-line[data-m="add"] {
-	background: var(--diff-add-fill);
+	background: var(--diff-add);
 }
 
 .diff-line[data-m="add"] .diff-s {
@@ -3266,7 +3271,7 @@ body {
 }
 
 .diff-line[data-m="del"] {
-	background: var(--diff-del-fill);
+	background: var(--diff-del);
 }
 
 .diff-line[data-m="del"] .diff-s {
@@ -3279,11 +3284,11 @@ body {
 }
 
 .diff-line[data-m="add"] mark {
-	background: var(--diff-add-mark);
+	background: var(--diff-add-word);
 }
 
 .diff-line[data-m="del"] mark {
-	background: var(--diff-del-mark);
+	background: var(--diff-del-word);
 }
 
 .diff-line[data-m="ctx"] > code {
@@ -3658,21 +3663,6 @@ body {
 	padding: 0 var(--space-1);
 }
 
-.chat-prose pre,
-.chat-code {
-	margin: 0;
-	padding: var(--space-2) var(--space-3);
-	overflow-x: auto;
-	font: var(--type-code);
-	background: var(--code-ground);
-	border-radius: var(--radius-sm);
-}
-
-.chat-prose pre code {
-	padding: 0;
-	background: none;
-}
-
 .chat-prose table {
 	border-collapse: collapse;
 }
@@ -3692,12 +3682,8 @@ body {
 	padding: 0 var(--space-3);
 }
 
-.chat-tool .chat-code {
-	margin: 0 0 var(--space-2);
-}
-
-/* One line: the name, the summary cut with an ellipsis, then the state in words. M10d: as wide as it needs, on the
-   code ground, never under the 24 px target. */
+/* A command's row (CommandRow): one line, the name then the state in words. M10d: as wide as it needs, on the
+   code ground, never under the 24 px target. Tool rows are previews (below). */
 .chat-tool-line {
 	display: flex;
 	align-items: center;
@@ -3735,14 +3721,6 @@ body {
 	font-weight: 600;
 }
 
-.chat-tool-summary {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
 .chat-tool-state {
 	flex: none;
 }
@@ -3760,6 +3738,11 @@ body {
 	background: var(--code-ground);
 }
 
+/* D15: its output is a preview block under the line. */
+.chat-command-output {
+	margin-top: var(--space-1);
+}
+
 /* The reason wraps: it is the only place it shows. */
 .chat-command-error {
 	min-width: 0;
@@ -3772,6 +3755,279 @@ body {
 	box-sizing: border-box;
 	align-items: baseline;
 	padding-block: var(--space-1);
+}
+
+/* --- Chat previews (2026-12-27; Chat.md, "Chat previews"): a command, edit, read or code block as one closed row
+   that opens in place. As wide as the message column, nothing scrolls sideways: long lines wrap with a hanging indent. */
+
+.chat-tool + .chat-tool {
+	margin-top: var(--space-1);
+}
+
+.preview {
+	min-width: 0;
+	font: var(--type-code-line);
+	color: var(--ink-muted);
+	background: var(--code-ground);
+	border-radius: var(--radius-md);
+}
+
+/* The line opens the row; Copy sits beside it, never inside it. */
+.preview-head {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-1);
+	padding: var(--space-half);
+	border-radius: inherit;
+}
+
+/* D7: open, the top line stays in reach while a long row scrolls past. Opaque, so no text shows through it. */
+.preview[data-open="true"] > .preview-head {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	background: linear-gradient(var(--glass-fill), var(--glass-fill)), var(--ambient-base);
+	border-bottom: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+
+.preview-line {
+	flex: 1;
+	min-width: 0;
+	min-height: var(--size-button);
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding: 0 var(--space-2);
+	font: inherit;
+	color: inherit;
+	text-align: left;
+	background: none;
+	border: 0;
+	border-radius: var(--radius-sm);
+}
+
+button.preview-line {
+	cursor: pointer;
+}
+
+button.preview-line:hover,
+button.preview-line:active {
+	color: var(--ink);
+	background: var(--glass-fill);
+}
+
+.preview-line:focus-visible,
+.preview-more:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
+}
+
+.preview-name {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 600;
+}
+
+.preview-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--ink);
+}
+
+/* D2: one line of code is shown whole, wrapping. */
+.preview-text-whole {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	padding-block: var(--space-1);
+}
+
+/* Code in a reply sits between paragraphs. */
+.chat-prose .preview {
+	margin-block: var(--space-3);
+}
+
+.chat-prose .preview:first-child {
+	margin-top: 0;
+}
+
+.chat-prose .preview:last-child {
+	margin-bottom: 0;
+}
+
+.preview-meta {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.preview-plus {
+	color: var(--build);
+}
+
+.preview-minus,
+.preview-failed {
+	color: var(--danger);
+}
+
+.preview-chevron {
+	display: inline-flex;
+	transition: transform var(--duration-fade) var(--ease-out);
+}
+
+.preview[data-open="true"] > .preview-head .preview-chevron {
+	transform: rotate(180deg);
+}
+
+.button.preview-copied,
+.button.preview-copied:hover:not(:disabled) {
+	color: var(--build);
+}
+
+.preview-block + .preview-block {
+	border-top: 1px solid var(--glass-stroke);
+}
+
+.preview-label {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-height: var(--size-button);
+	padding: var(--space-half) var(--space-half) 0 var(--space-3);
+}
+
+.preview-label > span {
+	min-width: 0;
+	margin-right: auto;
+	overflow-wrap: anywhere;
+	font: var(--type-caption);
+	color: var(--ink-muted);
+}
+
+.preview-body {
+	padding: var(--space-2) 0;
+}
+
+.preview-label + .preview-body {
+	padding-top: 0;
+}
+
+/* A line that doesn't fit goes on below, two characters in from its own indent (data-in; a tab counts 2). */
+.preview-l,
+.diff-l {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	padding: 0 var(--space-3);
+	color: var(--ink);
+}
+
+.preview-l > code,
+.diff-l > code {
+	min-height: 1lh;
+	font: inherit;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	tab-size: 2;
+	padding-left: calc((attr(data-in type(<number>), 0) + 2) * 1ch);
+	text-indent: calc((attr(data-in type(<number>), 0) + 2) * -1ch);
+}
+
+/* The diff: number 3ch, sign 1ch, then the code. Numbers and signs aren't selected, so a selection copies only code. */
+.diff-l {
+	grid-template-columns: 3ch 1ch minmax(0, 1fr);
+	column-gap: var(--space-2);
+}
+
+.diff-n {
+	color: var(--ink-muted);
+	text-align: right;
+	user-select: none;
+}
+
+.diff-s {
+	font-weight: 600;
+	user-select: none;
+}
+
+.diff-l[data-m="add"] {
+	background: var(--diff-add);
+}
+
+.diff-l[data-m="add"] .diff-s {
+	color: var(--build);
+}
+
+.diff-l[data-m="del"] {
+	background: var(--diff-del);
+}
+
+.diff-l[data-m="del"] .diff-s {
+	color: var(--danger);
+}
+
+.diff-l mark {
+	color: inherit;
+	border-radius: var(--radius-xs);
+}
+
+.diff-l[data-m="add"] mark {
+	background: var(--diff-add-mark);
+}
+
+.diff-l[data-m="del"] mark {
+	background: var(--diff-del-mark);
+}
+
+.diff-l[data-m="ctx"] > code {
+	color: var(--ink-muted);
+}
+
+.diff-l[data-m="gap"] {
+	padding-block: var(--space-1);
+}
+
+.diff-l[data-m="gap"] > code,
+.diff-l[data-m="note"] > code,
+.preview-note > code {
+	font: var(--type-note);
+	color: var(--ink-muted);
+}
+
+.preview-more {
+	width: 100%;
+	min-height: var(--size-button);
+	padding: 0 var(--space-3);
+	font: var(--type-caption);
+	color: var(--ink-muted);
+	text-align: left;
+	background: none;
+	border: 0;
+	border-top: 1px solid var(--glass-stroke);
+	border-radius: 0 0 var(--radius-md) var(--radius-md);
+	cursor: pointer;
+}
+
+/* D5: the last lines are shown, so "Show all" sits in the Output heading. */
+.preview-more-top {
+	width: auto;
+	min-height: var(--size-control);
+	padding: 0 var(--space-2);
+	border-top: 0;
+	border-radius: var(--radius-sm);
+}
+
+.preview-more:hover,
+.preview-more:active {
+	color: var(--ink);
+	background: var(--glass-fill);
 }
 
 /* --- Chat: Composer (Worklog, M7) --- */
@@ -4468,6 +4724,91 @@ body {
 	overflow-wrap: break-word;
 }
 
+/* Orders (OrderLine.md, ADR-0042): one flex row, the icon, the words (never cut), the text beside them (filling the
+   rest, cut first), then the buttons. Waits and stopped take the attention colours, and their text wraps. On a row
+   it's the card's last line, across its inner width, with the Reply box under it. */
+.work-card .order {
+	margin-top: var(--space-2);
+}
+
+.order-line {
+	display: flex;
+	gap: var(--space-2);
+	align-items: center;
+	box-sizing: border-box;
+	min-height: var(--size-button-large);
+	padding: 0 var(--space-1) 0 var(--space-3);
+	background: var(--order-fill);
+	border: 1px solid var(--glass-stroke);
+	border-radius: var(--radius-md);
+}
+
+.order-line > .icon {
+	flex: none;
+	color: var(--ink-muted);
+}
+
+.order-words {
+	flex: 0 1 auto;
+	min-width: 0;
+	padding: var(--space-1) 0;
+	font: var(--type-body-strong);
+	color: var(--ink);
+	overflow-wrap: anywhere;
+}
+
+.order-beside {
+	flex: 1 1 0;
+	min-width: 0;
+	padding: var(--space-1) 0;
+	overflow: hidden;
+	font: var(--type-body);
+	color: var(--ink-muted);
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.order-line[data-attention] {
+	background: var(--attention-tint);
+	border-color: var(--attention);
+}
+
+.order-line[data-attention] > .icon,
+.order-line[data-attention] .order-words {
+	color: var(--attention);
+}
+
+.order-line[data-attention] .order-beside {
+	min-width: 12ch;
+	overflow: visible;
+	color: var(--ink);
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.order-actions {
+	display: flex;
+	flex: none;
+	gap: var(--space-1);
+	margin-left: auto;
+}
+
+.order-line[data-phase="checks"] > .icon {
+	animation: order-spin var(--duration-spin) linear infinite;
+}
+
+@keyframes order-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.order-error {
+	margin: var(--space-1) 0 0;
+	font: var(--type-body);
+	color: var(--danger);
+}
+
 /* M8c: a proposal card (docs/design/components/Chat.md#proposalcard-m8c). OpenUI's two wrapper divs
    set their own inline position and opacity (accepted 2026-12-16); nothing here relies on them. */
 .chat-proposal {
@@ -4560,8 +4901,7 @@ body {
 }
 
 .plan-card summary:focus-visible,
-.plan-card .chat-prose:focus-visible,
-.plan-card .chat-prose pre:focus-visible {
+.plan-card .chat-prose:focus-visible {
 	outline: 2px solid var(--focus);
 	outline-offset: 2px;
 }
@@ -4604,7 +4944,7 @@ body {
 	font: var(--type-body-strong);
 }
 
-/* A table wider than the card scrolls here; code scrolls in its own box. */
+/* A table wider than the card scrolls here (A5); code wraps in its preview row. */
 .plan-card .chat-prose {
 	overflow-x: auto;
 }
@@ -4869,11 +5209,22 @@ body {
 		background: linear-gradient(var(--attention-tint), var(--attention-tint)), var(--surface-solid-raised);
 	}
 
+	.order-line {
+		background: var(--surface-solid);
+	}
+
+	.order-line[data-attention] {
+		background: linear-gradient(var(--attention-tint), var(--attention-tint)), var(--surface-solid);
+	}
+
 	.thread-item[data-selected],
 	.thread-item:hover,
 	.thread-close:hover,
 	.usage-summary:hover,
 	.usage-summary:active {
+		background: var(--surface-solid-raised);
+	}
+	.preview[data-open="true"] > .preview-head {
 		background: var(--surface-solid-raised);
 	}
 }
@@ -4886,6 +5237,7 @@ body {
 	.thread-close,
 	.usage-summary,
 	.chat-tool-line,
+	.preview-chevron,
 	.dialog[open],
 	.worker-tab,
 	.pane-fold > .icon,
@@ -4893,8 +5245,10 @@ body {
 		transition: none;
 	}
 
-	/* A task being built is marked, still. */
-	.worker-task-list > li[data-s="doing"] .icon {
+	/* A task being built is marked, still; the order line's checking icon stands still (each as specific as the rule
+	   that turns it). */
+	.worker-task-list > li[data-s="doing"] .icon,
+	.order-line[data-phase="checks"] > .icon {
 		animation: none;
 	}
 

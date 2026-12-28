@@ -409,6 +409,36 @@
 - **What to do:** never log a token or put one in evidence. Don't treat the token as protection against your own processes; it only routes a call to its session ([ADR-0014](decisions/ADR-0014-state-in-app-data-reached-over-unix-socket.md)).
 - **Source:** `src/app/main/sessions.ts:291`, `:381`; `src/app/main/policy.ts:130`, `:162`.
 
+### An order given ahead stops in a project whose tests can't run in a session
+
+- **What goes wrong (by design, D3):** an order to merge a Build that wasn't finished yet merges only with `tests: "passed"`. The conversation runs the tests inside its session's sandbox, where a test that starts its own sandbox, a browser, `swift build`, a Unix-socket server or node-pty can fail ([Sandboxed tools can't start inside another Seatbelt sandbox](#sandboxed-tools-cant-start-inside-another-seatbelt-sandbox)). Then the tests don't pass, and the order stops with "The tests didn't pass or couldn't run". Lokkit's own project is one: some process-tree tests in `sessions.test.ts` and `codex.test.ts` fail inside a session.
+- **What to do:** nothing in code; ADR-0042 accepts it. The user merges such a Build with the Merge button after review. An order given once the Build was finished binds its head and needs no tests.
+- **Source:** [ADR-0042](decisions/ADR-0042-the-orchestrator-approves-and-merges-on-the-users-order.md) (D3, Consequences); `actions.ts` `mergeOrdered`.
+
+### An order covers only Lokkit's merge
+
+- **What goes wrong:** agents have full access, so any of them can run `git merge` or `git commit` without Lokkit. An order, its checks and the open-order gate guard only the merge Lokkit makes. A planner's or a Build's agent could also claim a check passed.
+- **What to do:** keep the prompts' rule (never merge or commit with git) and the trust boundary as ADR-0042 records it. Don't describe an order as stopping an agent's own git.
+- **Source:** [ADR-0042](decisions/ADR-0042-the-orchestrator-approves-and-merges-on-the-users-order.md) (Consequences).
+
+### An order tool must answer within the relay's 60 seconds
+
+- **What goes wrong:** the MCP relay gives up on a call after `REPLY_MS` (60 s, `src/mcp/server.ts`) and tells the agent Lokkit can't be reached. A merge that waits for the checkout can wait far longer.
+- **What to do:** `approve_build` and `merge_build` answer once their preflight passes ("Lokkit is starting it.", "Lokkit is merging it.") and carry on behind the answer, marked in flight. The result reaches the conversation as a notice, and a failure stops the order with its reason. Never await the checkout, `builds.start` or `builds.merge` inside a tool's answer.
+- **Source:** `actions.ts` `approveOrdered`, `mergeOrdered`; `actions.test.ts` "Orders T8: a conversation holding the claim gets its answer at once, and the merge runs after its turn, with the note as agent text".
+
+### `waitForCheckout` returns `undefined` for three different reasons
+
+- **What goes wrong:** an ordered merge gets no release in three cases, which look the same: the user pressed Cancel on the wait, the user's own Merge of the same Build is already waiting, or the window closed.
+- **What to do:** merge nothing in each, and decide the order elsewhere. Cancel on the wait cancels the order (`checkout:cancel-wait` calls `Orders.waitCanceled`); the user's own Merge goes on, and its merge ends the order as done; a closed window leaves the order open. Don't stop or cancel the order in `#mergeOrdered` when the release is missing.
+- **Source:** `actions.ts` `#mergeOrdered`; `api.ts` `checkout:cancel-wait`; `actions.test.ts` "Orders T8: Cancel during the checkout wait merges nothing and cancels the order; a closed window leaves it open".
+
+### `parseState` names each `state.json` version inline
+
+- **What goes wrong:** `store.ts` `parseState` names the versions it reads in four checks: the versions it accepts (`data.version === 2 || … || data.version === 6 || data.version === STATE_VERSION`), Home threads and defaults (4 and up), offers (6 and up) and orders (`data.version !== STATE_VERSION`). Only `STATE_VERSION` moves by itself. When it goes to 8, a version 7 file would be refused whole as "unknown state.json", and its offers and orders as "bad offer" and "bad order", unless 7 is added to each check.
+- **What to do:** at the next version, add the old number to every inline check, and add a test that reads a file of the old version with offers and orders.
+- **Source:** `store.ts` `parseState`; `store.test.ts` "Orders T4: a version 6 file with offers and planners reads as 7 with no orders; orders come only with version 7".
+
 ### A long app-data path stops Lokkit from starting
 
 - **What goes wrong:** macOS limits a Unix socket's path to 104 bytes. Lokkit's socket is `<userData>/run/mcp.sock`, and `channel.ts` refuses a path over 100 bytes. Lokkit then shows "Lokkit can't start" and exits with code 1. The default, `~/Library/Application Support/Lokkit/run/mcp.sock`, fits unless the home folder's path is very long.
@@ -1130,3 +1160,39 @@
 - **What goes wrong:** removing a view from the window, or destroying the window, kept its page alive, with its scripts and IPC.
 - **What to do:** after `removeChildView`, call `webContents.close()` yourself (`closeView` and `closeOverlay` in `src/app/main/main.ts`). A test pins the pair.
 - **Source:** `docs/design/reference/project-tabs/README.md`, section 4; `src/app/main/policy.test.ts`.
+
+### Codex's add and delete diffs are plain content
+
+- **What goes wrong:** a Codex file change of kind `add` (and, by analogy, `delete`) sends the file's content as its `diff`, with no `@@` header. Drawn as a diff, a content line that starts with `- ` or `+ ` (a Markdown list) looks like a removed or added line.
+- **What to do:** `changeDiff` in `src/app/main/codex.ts` turns an add or a delete with no `@@` line into one hunk with signs (`@@ -0,0 +1,N @@` or `@@ -1,N +0,0 @@`); an update is sent as it came. The delete's form is unobserved; live check CP1 ([§35](../checklists/live-sessions.md)) deletes one.
+- **Source:** `src/app/main/codex.test.ts` ("a Codex add and delete become one hunk…"); plan assumption A2.
+
+### Inside a hunk, count lines; never look for `---`
+
+- **What goes wrong:** a removed line whose text starts with `-- ` (a SQL comment, a Markdown rule) reads as `--- …`, so a reader that splits files at `---` cuts a file in two and numbers the rest wrongly.
+- **What to do:** `readDiff` in `src/app/renderer/previewText.ts` counts each hunk's old and new lines from its `@@` header, and treats `---` as a file header only once both counts are used up.
+- **Source:** `src/app/renderer/previewText.test.ts` ("two hunks have 'N unchanged lines'…; several files split at --- only outside a hunk").
+
+### Claude Code's history has no `tool_use_result`
+
+- **What goes wrong:** a live Edit or Write result carries `structuredPatch` in the message's `tool_use_result`, but the history Claude Code replays doesn't, so a driver that needs it draws nothing for a replayed edit.
+- **What to do:** `patchOf` in `src/app/main/claude.ts` uses `tool_use_result` only when the message has exactly one `tool_result`, and otherwise keeps today's text. A saved conversation reads its diffs from Lokkit's own log.
+- **Source:** `src/app/main/claude.test.ts` ("replayed history has no tool_use_result…", "…two results in one message, keeps today's text").
+
+### Codex's shell wrappers mix quote styles
+
+- **What goes wrong:** Codex reports a command inside its shell, as `/bin/zsh -lc 'ls -la'`, `/bin/bash -c pwd` or a script of adjacent single-quoted, double-quoted and plain chunks. Removing the wrapper with a pattern gets the quoting wrong, and a wrong unwrap puts a different command on the clipboard.
+- **What to do:** `unwrapShell` in `src/app/main/codex.ts` splits POSIX words and unwraps only an absolute `sh`, `bash` or `zsh`, then `-lc` or `-c`, then one script; a `$` or backtick in double quotes, an unbalanced quote or any other form keeps the command as sent.
+- **Source:** `src/app/main/codex.test.ts` ("unwrapShell removes only Codex's exact shell wrapper, and keeps anything else as sent").
+
+### `execCommand("copy")` is deprecated
+
+- **What goes wrong:** Copy uses `document.execCommand("copy")` with a copy listener (`copyText` in `src/app/renderer/Preview.tsx`), which the web platform marks deprecated. `navigator.clipboard` isn't a way out: `main.ts` refuses every web permission.
+- **What to do:** keep `copyText` the only copy path. If Electron drops `execCommand`, the replacement is a checked main-process `copy:text` channel, which loosens a deliberate rule (`copy:command` writes only named commands), so it needs Peter's approval before it's built.
+- **Source:** `src/app/renderer/chat.test.ts` ("copying goes only through copyText's execCommand, never navigator.clipboard"); `src/app/main/main.ts` (`setPermissionRequestHandler`, `copy:command`); plan risk R1.
+
+### File names that differ only by case clash on macOS
+
+- **What goes wrong:** macOS's disk is case-insensitive by default, so two files whose names differ only by case, such as `preview.ts` and `Preview.tsx`, overwrite each other.
+- **What to do:** give a pure module a different name from its component (`previewText.ts` beside `Preview.tsx`).
+- **Source:** the project tabs Build; plan risk R8.

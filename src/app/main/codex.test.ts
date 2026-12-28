@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { asyncCard, codexLimits, itemEvents, readCodexUsage, startCodex, type CodexDeps } from "./codex.ts";
+import { asyncCard, codexLimits, itemEvents, readCodexUsage, startCodex, unwrapShell, type CodexDeps } from "./codex.ts";
 import { commandsBelow, endProcesses } from "./sessions.ts";
 import { CODEX_DISABLED_FEATURES, SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from "./policy.ts";
 
@@ -34,9 +34,10 @@ async function turn(id, text, params) {
 		note("item/agentMessage/delta", { turnId: id, itemId: "msg-" + id, delta: "lo" });
 		say(id, "Hello.");
 	} else if (text === "tool") {
-		item(id, { type: "commandExecution", id: "cmd-1", command: "ls -la", cwd: "/p", commandActions: [], status: "completed", exitCode: 0, aggregatedOutput: "a\nb" });
+		item(id, { type: "commandExecution", id: "cmd-1", command: "/bin/zsh -lc 'ls -la'", cwd: "/p", commandActions: [], status: "completed", exitCode: 0, aggregatedOutput: "a\nb" });
 		item(id, { type: "commandExecution", id: "cmd-2", command: "false", cwd: "/p", commandActions: [], status: "completed", exitCode: 1, aggregatedOutput: "" });
 		item(id, { type: "fileChange", id: "fc-1", status: "completed", changes: [{ path: "/p/a.ts", kind: { type: "update" }, diff: "-x\n+y" }] });
+		item(id, { type: "commandExecution", id: "cmd-4", command: "/bin/zsh -lc \"cd src &&\nnpm test\"", cwd: "/p", commandActions: [], status: "completed", exitCode: 0, aggregatedOutput: "" });
 	} else if (text === "approve") {
 		const a = await ask("item/commandExecution/requestApproval", { threadId: THREAD, turnId: id, itemId: "cmd-3" });
 		const b = await ask("account/chatgptAuthTokens/refresh", { reason: "unauthorized" });
@@ -144,7 +145,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 		{ type: "userMessage", id: "u0", content: [{ type: "text", text: "Earlier question" }] },
 		{ type: "agentMessage", id: "m0", text: "Earlier answer" },
 		{ type: "reasoning", id: "r0" },
-		{ type: "commandExecution", id: "c0", command: "pwd", cwd: "/p", commandActions: [], status: "completed", exitCode: 0, aggregatedOutput: "/p" },
+		{ type: "commandExecution", id: "c0", command: "/bin/bash -c pwd", cwd: "/p", commandActions: [], status: "completed", exitCode: 0, aggregatedOutput: "/p" },
 	] }] } } });
 	if (m.method === "turn/start") { const id = "turn-" + ++turns; out({ id: m.id, result: { turn: { id, status: "inProgress", items: [] } } }); return void turn(id, m.params.input[0].text, m.params); }
 	if (m.method === "turn/interrupt") { out({ id: m.id, result: {} }); if (m.params.turnId === "review-response") return; if (process.argv.includes("deaf") && !heard) return void (heard = true); return interrupt?.(); }
@@ -230,8 +231,49 @@ test("tool items open running and close ok or failed, with output or a diff", as
 		{ type: "tool", id: "cmd-2", name: "Shell", summary: "false", state: "failed" },
 		{ type: "tool", id: "fc-1", name: "Edit", summary: "/p/a.ts", state: "running", diff: "--- /p/a.ts\n-x\n+y" },
 		{ type: "tool", id: "fc-1", name: "Edit", summary: "/p/a.ts", state: "ok", diff: "--- /p/a.ts\n-x\n+y" },
+		{ type: "tool", id: "cmd-4", name: "Shell", summary: "cd src && npm test", state: "running", command: "cd src &&\nnpm test" },
+		{ type: "tool", id: "cmd-4", name: "Shell", summary: "cd src && npm test", state: "ok", command: "cd src &&\nnpm test" },
 	]);
 	await session.close();
+});
+
+test("chat previews: unwrapShell removes only Codex's exact shell wrapper, and keeps anything else as sent", () => {
+	// Matched.
+	assert.equal(unwrapShell("/bin/zsh -lc 'npm test -- --watch'"), "npm test -- --watch");
+	assert.equal(unwrapShell('/bin/zsh -lc "git log --oneline -3"'), "git log --oneline -3");
+	assert.equal(unwrapShell("/bin/bash -c 'echo \"hi\" | wc -c'"), 'echo "hi" | wc -c');
+	assert.equal(unwrapShell(`/bin/zsh -lc "rg -n '"'^10'"\\\\.' docs"`), "rg -n '^10\\.' docs", "the logged adjacent chunks");
+	assert.equal(unwrapShell('/bin/zsh -lc "echo \\$HOME \\`x\\` \\" \\\\"'), 'echo $HOME `x` " \\');
+	assert.equal(unwrapShell('/bin/zsh -lc "a \\\nb"'), "a b", "backslash-newline is removed");
+	assert.equal(unwrapShell('/bin/zsh -lc "a\\nb"'), "a\\nb", "any other backslash stays");
+	assert.equal(unwrapShell("/usr/bin/sh -c 'x'"), "x");
+	assert.equal(unwrapShell("/bin/zsh  -lc\t'cd src &&\nnpm test'"), "cd src &&\nnpm test");
+	// Not matched: kept as sent.
+	for (const command of [
+		"bash -lc 'x'", "/bin/zsh -lc 'a' b", "/bin/fish -c 'x'", "/bin/zsh -i -c 'x'", '/bin/zsh -lc "echo $HOME"', '/bin/zsh -lc "echo `date`"',
+		"/bin/zsh -lc 'unbalanced", '/bin/zsh -lc "unbalanced', "/bin/zsh -lc 'a';ls", "/bin/zsh -lc x\\ y", "/bin/zsh -lc ''", "/bin/zsh -lc", "/bin/zshx -c 'x'",
+		"/bin/zsh -lc 'x' > out", "ls -la", "",
+	]) assert.equal(unwrapShell(command), command, JSON.stringify(command));
+});
+
+test("chat previews: a Codex add and delete become one hunk, an update or a move is sent as it is, paths from the session's folder", () => {
+	const change = (path: string, kind: unknown, diff: string) => itemEvents({ type: "fileChange", id: "f", status: "completed", changes: [{ path, kind, diff }] }, true, false, "/p/a");
+	assert.deepEqual(change("/p/a/new.sh", { type: "add" }, "#!/bin/sh\n- not removed\n"), [{ type: "tool", id: "f", name: "Edit", summary: "new.sh", state: "ok", diff: "--- new.sh\n@@ -0,0 +1,2 @@\n+#!/bin/sh\n+- not removed" }]);
+	assert.deepEqual(change("/p/a/old.txt", { type: "delete" }, "one\ntwo"), [{ type: "tool", id: "f", name: "Edit", summary: "old.txt", state: "ok", diff: "--- old.txt\n@@ -1,2 +0,0 @@\n-one\n-two" }]);
+	const update = "@@ -1,1 +1,1 @@\n-x\n+y";
+	assert.deepEqual(change("/p/a/src/x.ts", { type: "update", move_path: null }, update), [{ type: "tool", id: "f", name: "Edit", summary: "src/x.ts", state: "ok", diff: `--- src/x.ts\n${update}` }]);
+	const moved = `${update}\nMoved to: /p/a/src/y.ts`;
+	assert.equal((change("/p/a/src/x.ts", { type: "update", move_path: "/p/a/src/y.ts" }, moved)[0] as { diff: string }).diff, `--- src/x.ts\n${moved}`);
+	assert.equal((change("/p/a/x", { type: "add" }, "@@ -0,0 +1,1 @@\n+x")[0] as { diff: string }).diff, "--- x\n@@ -0,0 +1,1 @@\n+x", "an add that already has a hunk is sent as it is");
+	for (const kind of [undefined, { type: "rename" }, "add"]) assert.equal((change("/p/a/x", kind, "plain")[0] as { diff: string }).diff, "--- x\nplain", JSON.stringify(kind));
+	assert.deepEqual(change("/p/ab/x", { type: "add" }, "y"), [{ type: "tool", id: "f", name: "Edit", summary: "/p/ab/x", state: "ok", diff: "--- /p/ab/x\n@@ -0,0 +1,1 @@\n+y" }], "a sibling folder stays whole");
+	const two = itemEvents({ type: "fileChange", id: "f", status: "completed", changes: [{ path: "/p/a/a", kind: { type: "add" }, diff: "a" }, { path: "/q/b", kind: { type: "delete" }, diff: "b\n" }] }, true, false, "/p/a");
+	assert.deepEqual(two, [{ type: "tool", id: "f", name: "Edit", summary: "a, /q/b", state: "ok", diff: "--- a\n@@ -0,0 +1,1 @@\n+a\n--- /q/b\n@@ -1,1 +0,0 @@\n-b" }]);
+	// A command keeps its summary unwrapped and carries the whole text only when the line doesn't show it all.
+	const run = (command: string) => itemEvents({ type: "commandExecution", id: "c", command, status: "inProgress" }, false, false, "/p/a")[0];
+	assert.deepEqual(run("/bin/zsh -lc 'ls -la'"), { type: "tool", id: "c", name: "Shell", summary: "ls -la", state: "running" });
+	assert.deepEqual(run("/bin/zsh -lc 'echo  a'"), { type: "tool", id: "c", name: "Shell", summary: "echo  a", state: "running", command: "echo  a" });
+	assert.deepEqual(run("bash -lc 'x\ny'"), { type: "tool", id: "c", name: "Shell", summary: "bash -lc 'x\ny'", state: "running", command: "bash -lc 'x\ny'" });
 });
 
 test("invariant 6: an approval request is declined with a notice, and a credentials request gets an error", async () => {

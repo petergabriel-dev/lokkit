@@ -3,30 +3,10 @@
 import { useEffect, useId, useState } from "react";
 import type { DiffFile, DiffPart } from "./diff.ts";
 import { IconButton } from "./Icon.tsx";
+import { copyText } from "./Preview.tsx";
 
 /** Lines per block: each block is laid out only when near the view (content-visibility). */
 const BLOCK = 500;
-
-/**
- * Puts `text` on the clipboard as plain text, from the page: `navigator.clipboard` is refused in Lokkit and
- * `copy:command` takes only fixed names (DiffView.md, "Copy"). The only way the page copies text.
- */
-export function copyText(text: string, doc: Document = document): boolean {
-	const put = (event: ClipboardEvent) => {
-		event.preventDefault();
-		event.clipboardData?.setData("text/plain", text);
-	};
-	doc.addEventListener("copy", put, { once: true });
-	try {
-		// ponytail: execCommand is deprecated on the web; if Electron drops it, the replacement is a checked
-		// `copy:text` channel in main, which loosens a deliberate rule, so ask first (chat previews handoff §4.3).
-		return doc.execCommand("copy");
-	} catch {
-		return false;
-	} finally {
-		doc.removeEventListener("copy", put);
-	}
-}
 
 /** Copy, as a quiet icon button: "Copied" with a check, or "Couldn't copy", for 1.6 s. */
 export function CopyButton({ text, name }: { text: string; name: string }) {

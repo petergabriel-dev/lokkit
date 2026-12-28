@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { ago, buildState, duration, CHECKOUT_LABELS, conversationName, dateFormat, MODE_LABELS, MODE_LIMITS, noteWhen, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
+import { ago, buildState, buildWords, BUILD_STATE_WORDS, duration, CHECKOUT_LABELS, conversationName, dateFormat, MODE_LABELS, MODE_LIMITS, noteWhen, planChangeLine, planStatus, planThreadName, reviewSummary, setupWarning, threadLabel, when, type BuildProgress } from "./labels.ts";
 
 const MORNING = "2026-12-10T09:05:00Z";
 const AFTERNOON = "2026-12-10T16:10:00Z";
@@ -162,4 +162,20 @@ test("noteWhen: Today or Yesterday with the locale's clock, then when()'s day an
 	assert.equal(at("2026-12-26T23:59:00Z"), "Yesterday, 23:59");
 	assert.equal(at("2026-12-25T10:00:00Z", "en-US"), "Dec 25, 10:00 AM");
 	assert.equal(at("not a date"), "");
+});
+
+test("Orders T14: a finished Build's words with its order: Done (open, next, checks), Waiting for you (waits), Ready to review (stopped); planStatus says the same", () => {
+	const ready = { done: 3, total: 3, ready: true, status: "active" as const };
+	const active = { status: "active" as const };
+	const words = { open: "Done", next: "Done", checks: "Done", waits: "Waiting for you", stopped: "Ready to review" } as const;
+	for (const [phase, word] of Object.entries(words) as [keyof typeof words, string][]) {
+		assert.equal(buildWords("ready to review", phase), word, phase);
+		assert.equal(planStatus(active, { ...ready, order: phase }, false), `${word} · 3/3`, phase);
+	}
+	assert.equal(planStatus(active, { ...ready, order: undefined }, false), "Ready to review · 3/3", "no order: unchanged");
+	// Only a finished Build's words change: building, needing you or paused under an order read as they did.
+	assert.equal(planStatus(active, { ...ready, done: 2, ready: false, live: true, order: "open" }, false), "Building · 2/3");
+	assert.equal(planStatus(active, { ...ready, done: 2, ready: false, live: true, needsUser: { reason: "x" }, order: "stopped" }, false), "Needs you · 2/3");
+	// get_work's words stay as they are.
+	assert.equal(BUILD_STATE_WORDS["ready to review"], "Ready to review");
 });

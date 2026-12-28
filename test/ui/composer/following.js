@@ -63,6 +63,29 @@ async page => {
   for (let i = 0; i < 5; i++) { await row(`n${i}`, "one more\n\n".repeat(3)); await wait(60); }
   check("past the row limit it still follows", [await gap(), await page.getByText("Earlier rows hidden").count()], [0, 1]);
 
+  // D16: opening a row at the end while rows arrive keeps the view on it; "Show all" too; scrolling to the end follows again.
+  await start();
+  const lines = (n) => Array.from({ length: n }, (_, i) => `out ${i}`).join("\n");
+  await page.evaluate(([h, detail]) => window.lk.emit(h, { type: "tool", id: "d16", name: "Bash", summary: "npm test", state: "ok", detail }), [HEADER, lines(12)]);
+  await wait();
+  check("D16: a closed row at the end is followed", await gap(), 0);
+  await pane.locator(".preview-line").last().click(); await wait();
+  at = await top();
+  const pushed = await gap();
+  await row("d1", "after\n\n".repeat(6)); await wait();
+  check("D16: opening it pushed the end out, and the next row leaves the view there", [pushed >= 8, await top()], [true, at]);
+  await by(9999); await wait(); await row("d2"); await wait();
+  check("D16: scrolled to the end, it follows again", await gap(), 0);
+  await page.evaluate(([h, detail]) => window.lk.emit(h, { type: "tool", id: "d17", name: "Read", summary: "a.md", state: "ok", detail }), [HEADER, lines(40)]);
+  await wait();
+  await pane.locator(".preview-line").last().click(); await wait();
+  await by(9999); await wait();
+  check("D16: an open row at the end, scrolled to, is followed", await gap(), 0);
+  await pane.getByRole("button", { name: "Show all 40 lines" }).click(); await wait();
+  at = await top();
+  await row("d3"); await wait();
+  check("D16: Show all pushed the end out: the next row leaves the view there", [await top(), (await gap()) >= 8], [at, true]);
+
   // L19, L3: how each question ended, by its own id; after a reopen the same, in the same order.
   await start();
   await page.evaluate((h) => {

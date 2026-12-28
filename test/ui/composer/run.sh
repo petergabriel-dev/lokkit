@@ -9,11 +9,13 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
 port=${PORT:-47813}
+# SESSION and PORT keep two runs on one Mac (two worktrees) from closing each other's browser or page.
+session=${SESSION:-m11c}
 cd "$root"
 npx vite build --config "$here/vite.config.ts" --logLevel error
 python3 -m http.server "$port" --bind 127.0.0.1 --directory "$root/out/ui-composer" >/dev/null 2>&1 &
 server=$!
-trap 'status=$?; kill "$server" 2>/dev/null; wait "$server" 2>/dev/null || true; playwright-cli -s=m11c close >/dev/null 2>&1 || true; exit "$status"' EXIT
+trap 'status=$?; kill "$server" 2>/dev/null; wait "$server" 2>/dev/null || true; playwright-cli -s="$session" close >/dev/null 2>&1 || true; exit "$status"' EXIT
 sleep 1
 # playwright-cli keeps its logs in the folder it runs from: out/, never the checkout.
 cd "$root/out/ui-composer"
@@ -21,17 +23,17 @@ page="http://127.0.0.1:$port/index.html"
 # matrix <name> <query>: runs <name>.js on a fresh page.
 matrix() {
 	[ -z "${ONLY:-}" ] || [ "$ONLY" = "$1" ] || return 0
-	playwright-cli -s=m11c goto "about:blank" >/dev/null
-	playwright-cli -s=m11c goto "$page$2" >/dev/null
-	result=$(playwright-cli -s=m11c run-code "$(cat "$here/$1.js")" | sed -n 2p | sed 's/^"//; s/"$//; s/\\n/\
+	playwright-cli -s="$session" goto "about:blank" >/dev/null
+	playwright-cli -s="$session" goto "$page$2" >/dev/null
+	result=$(playwright-cli -s="$session" run-code "$(cat "$here/$1.js")" | sed -n 2p | sed 's/^"//; s/"$//; s/\\n/\
 /g; s/\\"/"/g')
 	printf '── %s\n%s\n' "$1" "$result"
 	case "$result" in *FAIL*) failed=1 ;; *PASS*) ;; *) failed=1 ;; esac
 }
-if [ -n "${NESTED:-}" ]; then playwright-cli -s=m11c open "about:blank" --config "$here/nested.json" >/dev/null
-else playwright-cli -s=m11c open "about:blank" >/dev/null; fi
+if [ -n "${NESTED:-}" ]; then playwright-cli -s="$session" open "about:blank" --config "$here/nested.json" >/dev/null
+else playwright-cli -s="$session" open "about:blank" >/dev/null; fi
 failed=0
-for run in "held|#held" "own|" "lists|" "working|?status=working" "snippets|" "slow|?slow" "dialog|?dialog" "escape|?dialog" "edit|?edit" "sessions|?app" "offers|?app" "following|?app" "commands|?app" "foot|?app" "open|?app&open=saved" "plan|?app"; do
+for run in "held|#held" "own|" "lists|" "working|?status=working" "snippets|" "slow|?slow" "dialog|?dialog" "escape|?dialog" "edit|?edit" "sessions|?app" "offers|?app" "following|?app" "commands|?app" "foot|?app" "open|?app&open=saved" "plan|?app" "orders|?app"; do
 	name=${run%%|*}
 	matrix "$name" "${run#*|}"
 done
@@ -43,6 +45,8 @@ matrix picker "?app&usage=near,reached"
 matrix library "?app"
 # The worker window on its own fixtures (app.tsx's `?app&window`), with its screenshots in out/ui-composer/shots.
 matrix window "?app&window"
+# Chat previews: every row kind closed, opened, wrapped and copied (app.tsx PREVIEWS).
+matrix previews "?app&previews"
 # Project tabs: the strip and the overlay, each alone on fixtures (app.tsx).
 matrix strip "?strip"
 matrix overlay "?overlay"

@@ -8,7 +8,7 @@ import { sentText, userEvent } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
 import { checkArgs, codexCommands, COMMAND_REFUSALS, COMMAND_TIMEOUT_MS, commandSpec, type RunningCommand } from "./commands.ts";
 import {
-	CHAT_LIMITS, chatEvent, codexLaunch, codexUsageLaunch, usageLimit, usageLimits, USAGE_LIMITS,
+	CHAT_LIMITS, chatEvent, codexLaunch, codexUsageLaunch, sessionPath, summaryLine, usageLimit, usageLimits, USAGE_LIMITS,
 	type AgentInput, type ChatEvent, type ModelOption, type QuestionEnd, type UsageInput, type UsageLimit, type UsageResult,
 } from "./policy.ts";
 
@@ -211,12 +211,12 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 				const card = method === "item/completed" ? asyncCard(item, `${prefix}-ask-${counter + 1}`) : null;
 				if (card) {
 					counter++;
-					if (streamed.has(str(item.id))) for (const event of itemEvents(item, true)) emit(event);
+					if (streamed.has(str(item.id))) for (const event of itemEvents(item, true, false, launch.cwd)) emit(event);
 					questions.set(card.id, { rpc: undefined, items: card.questions.map((q) => ({ id: "", question: q.question })), async: true });
 					deps.onEvent(card);
 					return status("waiting");
 				}
-				const events = itemEvents(item, method === "item/completed");
+				const events = itemEvents(item, method === "item/completed", false, launch.cwd);
 				if (method === "item/completed") open.delete(str(item.id));
 				else if (events.some((e) => obj(e).type === "tool")) open.set(str(item.id), item);
 				for (const event of events) emit(event);
@@ -228,7 +228,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 			case "turn/completed": {
 				const turn = obj(params.turn);
 				// A tool the turn left open didn't finish: its row reads failed, not running.
-				for (const item of open.values()) for (const event of itemEvents({ ...item, status: "failed" }, true)) emit(event);
+				for (const item of open.values()) for (const event of itemEvents({ ...item, status: "failed" }, true, false, launch.cwd)) emit(event);
 				open.clear();
 				if (command) {
 					// M11c: the command's end is its row's: done, stopped (the user's Stop), or failed with why.
@@ -506,7 +506,7 @@ export function startCodex(input: AgentInput, deps: CodexDeps): DriverSession {
 				const items = obj(turn).items;
 				for (const item of Array.isArray(items) ? items.map(obj) : []) {
 					try {
-						for (const value of itemEvents(item, true, true)) {
+						for (const value of itemEvents(item, true, true, launch.cwd)) {
 							const event = chatEvent(value);
 							if (event) events.push(event);
 						}
@@ -696,8 +696,64 @@ export function asyncCard(item: Json, id: string): Extract<ChatEvent, { type: "q
 	return event?.type === "question" ? event : null;
 }
 
-/** One thread item as raw chat events: agent text, a tool row, or, when replaying, the user's message. */
-export function itemEvents(item: Json, completed: boolean, replay = false): unknown[] {
+/**
+ * The script inside Codex's shell wrapper (D11), e.g. `/bin/zsh -lc 'npm test'` → `npm test`. Only an exact match is
+ * unwrapped: a POSIX split into exactly three words, an absolute path ending in sh, bash or zsh, then `-lc` or `-c`,
+ * then a script of adjacent single-quoted, double-quoted or plain chunks. A wrong unwrap would change what the user
+ * pastes into a terminal, so anything else (an unescaped `$` or backtick in double quotes, an unbalanced quote, any
+ * other unquoted character, another word count) keeps the command as sent.
+ */
+export function unwrapShell(command: string): string {
+	const words: string[] = [];
+	let word: string | undefined;
+	for (let i = 0; i < command.length; ) {
+		const c = command[i]!;
+		if (c === " " || c === "\t") {
+			if (word !== undefined) words.push(word);
+			word = undefined;
+			i++;
+		} else if (c === "'") {
+			const end = command.indexOf("'", i + 1);
+			if (end === -1) return command;
+			word = (word ?? "") + command.slice(i + 1, end);
+			i = end + 1;
+		} else if (c === '"') {
+			let text = "";
+			for (i++; ; i++) {
+				if (i >= command.length) return command;
+				const d = command[i]!;
+				if (d === '"') break;
+				if (d === "$" || d === "`") return command;
+				if (d === "\\" && i + 1 < command.length && '\\"$`\n'.includes(command[i + 1]!)) {
+					if (command[i + 1] !== "\n") text += command[i + 1];
+					i++;
+				} else text += d;
+			}
+			word = (word ?? "") + text;
+			i++;
+		} else if (/[A-Za-z0-9_@%+=:,./-]/.test(c)) {
+			word = (word ?? "") + c;
+			i++;
+		} else return command;
+	}
+	if (word !== undefined) words.push(word);
+	const [shell, flag, script] = words;
+	return words.length === 3 && /^\/(?:.*\/)?(?:sh|bash|zsh)$/.test(shell!) && (flag === "-lc" || flag === "-c") && script ? script : command;
+}
+
+/** Codex's add and delete send the plain content (A2): it becomes one hunk with signs; an update is sent as it is. */
+function changeDiff(change: Json): string {
+	const diff = str(change.diff);
+	const kind = str(obj(change.kind).type);
+	if ((kind !== "add" && kind !== "delete") || diff === "" || /^@@/m.test(diff)) return diff;
+	const lines = (diff.endsWith("\n") ? diff.slice(0, -1) : diff).split("\n");
+	return kind === "add"
+		? [`@@ -0,0 +1,${lines.length} @@`, ...lines.map((l) => `+${l}`)].join("\n")
+		: [`@@ -1,${lines.length} +0,0 @@`, ...lines.map((l) => `-${l}`)].join("\n");
+}
+
+/** One thread item as raw chat events: agent text, a tool row, or, when replaying, the user's message. Paths are shown from `cwd` (D10). */
+export function itemEvents(item: Json, completed: boolean, replay = false, cwd = ""): unknown[] {
 	const id = str(item.id);
 	const state = !completed || item.status === "inProgress" ? "running" : item.status === "failed" || item.status === "declined" ? "failed" : "ok";
 	const tool = (name: string, summary: string, extra: Json = {}) => [{ type: "tool", id, name, summary: summary || name, state, ...extra }];
@@ -717,12 +773,14 @@ export function itemEvents(item: Json, completed: boolean, replay = false): unkn
 		case "commandExecution": {
 			const exit = item.exitCode;
 			const failed = completed && typeof exit === "number" && exit !== 0;
-			return [{ ...tool("Shell", str(item.command), str(item.aggregatedOutput) ? { detail: str(item.aggregatedOutput) } : {})[0] as Json, ...(failed ? { state: "failed" } : {}) }];
+			const text = unwrapShell(str(item.command));
+			const extra = { ...(str(item.aggregatedOutput) ? { detail: str(item.aggregatedOutput) } : {}), ...(summaryLine(text) !== text ? { command: text } : {}) };
+			return [{ ...tool("Shell", text, extra)[0] as Json, ...(failed ? { state: "failed" } : {}) }];
 		}
 		case "fileChange": {
 			const changes = Array.isArray(item.changes) ? item.changes.map(obj) : [];
-			const diff = changes.map((c) => `--- ${str(c.path)}\n${str(c.diff)}`).join("\n");
-			return tool("Edit", changes.map((c) => str(c.path)).join(", "), diff ? { diff } : {});
+			const diff = changes.map((c) => `--- ${sessionPath(str(c.path), cwd)}\n${changeDiff(c)}`).join("\n");
+			return tool("Edit", changes.map((c) => sessionPath(str(c.path), cwd)).join(", "), diff ? { diff } : {});
 		}
 		case "mcpToolCall": {
 			const error = str(obj(item.error).message);

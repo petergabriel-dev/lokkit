@@ -8,7 +8,7 @@ import type { PlanRecord } from "../main/store.ts";
 import { Icon } from "./Icon.tsx";
 import { planStatus } from "./labels.ts";
 import { PlanText } from "./PlanCard.tsx";
-import { ApproveBuild, buildOf, Changes, type BuildChoice } from "./PlansPane.tsx";
+import { ApproveBuild, buildOf, Changes, withOrder, type BuildChoice } from "./PlansPane.tsx";
 import { revisionOf } from "./work.ts";
 
 /** A plan read with getPlan. */
@@ -27,6 +27,8 @@ export interface WorkerPlanProps {
 	plans: readonly PlanRecord[];
 	/** For the plan's status line and whether it is a Build's revision. */
 	builds: BuildView[];
+	/** Orders: for its Build's words in the status line (`planStatus`). */
+	orders?: ProjectStateView["orders"];
 	/** The Build's ticks: a ticked task is done. */
 	ticks?: readonly { task: string; commit: string }[];
 	/** The Build's session is working: its first task without a tick turns. */
@@ -38,7 +40,7 @@ export interface WorkerPlanProps {
 }
 
 /** The two panes: "Plan", the text with what's said about it above, and "Tasks", the list with each task's progress. */
-export function WorkerPlan({ body, plan, plans, builds, ticks, working = false, change, onOpen }: WorkerPlanProps) {
+export function WorkerPlan({ body, plan, plans, builds, orders, ticks, working = false, change, onOpen }: WorkerPlanProps) {
 	const revisionFor = revisionOf(builds, plan);
 	// A revision opens with its changes shown: they are what the user approves.
 	const [showChanges, setShowChanges] = useState(revisionFor !== undefined);
@@ -65,7 +67,7 @@ export function WorkerPlan({ body, plan, plans, builds, ticks, working = false, 
 		<div className="worker-split worker-split-plan">
 			<section className="worker-doc" tabIndex={0} aria-label="Plan">
 				<div className="worker-doc-in">
-					<p className="muted worker-doc-status">{planStatus(plan, buildOf(builds, plan), revisionFor !== undefined)}</p>
+					<p className="muted worker-doc-status">{planStatus(plan, withOrder(buildOf(builds, plan), orders), revisionFor !== undefined)}</p>
 					{(plan.basedOn || plan.replacedBy) && onOpen && (
 						<p className="plan-lineage">
 							{plan.basedOn && <button type="button" className="pane-link" onClick={() => onOpen(plan.basedOn!)}>Based on {title(plan.basedOn)}</button>}

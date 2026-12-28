@@ -382,3 +382,12 @@ Frozen in the worker window plan (`p-e0c76082914d`), task 2 (2026-12-27), for ta
 ### Cleanup (2026-12-28)
 
 Worker window plan, task 12. `PlanDetail` is only the Plans pane's read-only view: its window path (`inModal`), its Approve Build, Clear and Restore, and their props are removed, and "← Plans" always shows. `ApproveBuild` loses its `children` slot (the Plans pane's Clear was its only user); `PlanCard`, the work row and the window's Plan bar keep it.
+
+## Orders (2026-12-27)
+
+Frozen in the Orders plan (`p-5f7496e2275b`), task 2 (2026-12-27), from the handoff's section 6.2 ([`reference/orders/`](../reference/orders/README.md)). Everything not named here stays as above.
+
+- **The state words** (`planStatus`) are the rows' and the worker window's: a Build that is ready to review reads "Done" with an order in `open`, `next` or `checks`, "Waiting for you" with one in `waits`, and stays "Ready to review" with a stopped one.
+- **Needs you:** a plan whose item has an order in `waits` or `stopped` is in "Needs you"; one whose order is `open`, `next` or `checks` isn't, because the conversations' count leaves it out.
+- **No order line** here: the list stays read-only, with no Cancel order.
+- **Tokens, layout, motion:** unchanged.

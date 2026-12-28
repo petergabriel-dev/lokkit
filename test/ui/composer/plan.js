@@ -13,6 +13,8 @@ async page => {
   const summary = (id) => card(id).locator("summary");
   const label = (id) => card(id).getAttribute("aria-label");
   const isOpen = (id) => card(id).locator("details").evaluate((el) => el.open);
+  // The card's own buttons: a code block's toggle and Copy (chat previews, D14) aren't its actions.
+  const actions = (id) => card(id).locator("button:not(.preview button)");
   const gap = () => pane.evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
   const row = page.locator(".centre main:not([hidden])").getByRole("group", { name: /^Planner: Plan the header/ });
   const needs = async () => [await row.getAttribute("aria-label"), await row.getAttribute("data-needs")];
@@ -42,7 +44,7 @@ async page => {
   // A closed planner's saved log draws the same card, with its approval.
   await lk(([id, event]) => window.lk.logs[id].push(event), [PLANNER, notice(ONE, "Fix the header's height")]);
   await row.getByRole("button", { name: "Open" }).click(); await wait(250);
-  check("a saved log: the draft, open, with its approval", [await label(ONE), await isOpen(ONE), await card(ONE).getByRole("button").allTextContents()], ["Plan: Fix the header's height, Draft", true, ["Claude Code · Default", "Approve Build…"]]);
+  check("a saved log: the draft, open, with its approval", [await label(ONE), await isOpen(ONE), await actions(ONE).allTextContents()], ["Plan: Fix the header's height, Draft", true, ["Claude Code · Default", "Approve Build…"]]);
   await lk((id) => { window.lk.logs[id].pop(); }, PLANNER);
   await modal.getByRole("button", { name: "Details and actions" }).click();
   await modal.locator(".worker-more").getByRole("button", { name: "Resume planner" }).click(); await wait(300);
@@ -69,7 +71,7 @@ async page => {
   await pane.evaluate((el) => { el.scrollTop = el.scrollHeight; }); await wait();
   await lk((id) => window.lk.save(id, 2), TWO);
   await turn(notice(TWO, "Fix the header's height"), { type: "text", id: "t3", text: "Task 2 changed." }); await wait(300);
-  check("the earlier version folds, with no approval", [await label(ONE), await isOpen(ONE), await card(ONE).getByRole("button").count()], ["Plan: Fix the header's height, Replaced by a newer version", false, 0]);
+  check("the earlier version folds, with no approval", [await label(ONE), await isOpen(ONE), await actions(ONE).count()], ["Plan: Fix the header's height, Replaced by a newer version", false, 0]);
   check("the revision: changes first, then the plan", [await label(TWO), await isOpen(TWO), await card(TWO).evaluate((el) => { const top = (s) => el.querySelector(s).getBoundingClientRect().top; return top(".plan-changes") < top(".chat-prose") && top(".chat-prose") < top(".button-primary"); })], ["Plan: Fix the header's height, Draft", true, true]);
   check("still at the bottom; a new version asks again", [await gap(), (await needs())[1]], [0, "true"]);
 
@@ -82,7 +84,7 @@ async page => {
   const top = () => summary(ONE).evaluate((el) => Math.round(el.getBoundingClientRect().top));
   const at = await top();
   await page.keyboard.press("Enter"); await wait(250);
-  check("Enter opens it and reads it then; the view stays", [await isOpen(ONE), await reads() - before, await card(ONE).getByText("The last line.").count(), await card(ONE).getByRole("button").count(), await top()], [true, 1, 1, 0, at]);
+  check("Enter opens it and reads it then; the view stays", [await isOpen(ONE), await reads() - before, await card(ONE).getByText("The last line.").count(), await actions(ONE).count(), await top()], [true, 1, 1, 0, at]);
   await page.keyboard.press("Space"); await wait();
   check("Space folds it", [await isOpen(ONE), await top()], [false, at]);
   await summary(TWO).focus();
@@ -92,10 +94,10 @@ async page => {
 
   // An approval sends this card's own plan; Cancel in Lokkit's confirmation says nothing.
   await lk(() => { window.lk.answers.approveBuild = () => new Promise((resolve) => setTimeout(() => resolve({ ok: false, error: "Canceled.", canceled: true }), 300)); });
-  await page.keyboard.press("Enter"); await page.keyboard.press("Enter"); const starting = await card(TWO).getByRole("button").last().textContent(); await shot("starting"); await wait(450);
+  await page.keyboard.press("Enter"); await page.keyboard.press("Enter"); const starting = await actions(TWO).last().textContent(); await shot("starting"); await wait(450);
   check("while it starts", starting, "Starting…");
   check("one request, for this plan, with no agent: nothing was picked", await sent("approveBuild"), [[TWO, {}]]);
-  check("canceled: as it was", [await card(TWO).getByRole("button").allTextContents(), await card(TWO).getByRole("alert").count()], [["Claude Code · Default", "Approve Build…"], 0]);
+  check("canceled: as it was", [await actions(TWO).allTextContents(), await card(TWO).getByRole("alert").count()], [["Claude Code · Default", "Approve Build…"], 0]);
 
   // The picker: choosing sends nothing; Approve Build sends what it shows. A new agent resets the model and effort.
   const picker = card(TWO).locator(".agent-picker"), open = page.locator(".agent-pane:popover-open");
@@ -131,8 +133,8 @@ async page => {
     lk.push();
   }, { HEADER, BUILT, BUILD, THREE });
   await wait();
-  check("a Build's revision", [await label(THREE), await card(THREE).getByRole("button").allTextContents()], ["Plan: Fix the header's height, Revision for a Build · waiting for your approval", ["Approve revision…"]]);
-  await card(THREE).getByRole("button").scrollIntoViewIfNeeded(); await shot("build-revision");
+  check("a Build's revision", [await label(THREE), await actions(THREE).allTextContents()], ["Plan: Fix the header's height, Revision for a Build · waiting for your approval", ["Approve revision…"]]);
+  await actions(THREE).scrollIntoViewIfNeeded(); await shot("build-revision");
   await card(THREE).getByRole("button", { name: "Approve revision…" }).click(); await wait();
   check("sends that Build and this plan", await sent("approveRevision"), [[BUILD, THREE]]);
   await lk(() => { window.lk.state.builds = []; window.lk.push(); }); await wait(250);

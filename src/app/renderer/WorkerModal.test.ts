@@ -423,3 +423,16 @@ test("invariant 4, worker window: the Review bar's rows; Merge… sends the revi
 	assert.ok(read("./WorkerModal.tsx").includes("if (refreshing || !refreshed.current) return;\n\t\trefreshed.current = false;\n\t\tsettleFocus(\"more\");"));
 	assert.doesNotMatch(source, />Refresh</, "no Refresh button in the bar");
 });
+
+test("Orders T13: the order line sits after the refusal and before the tabs on every tab, with the user's message beside its words", () => {
+	const order = { order: { id: "r-0123456789ab", phase: "open" as const, build: false, merge: true, buildId: "b1", conversation: "Header work", conversationId: "c1", said: "merge it" }, onCancel: async () => undefined, onOpen: noop };
+	for (const [kind, tabs] of [["planner", ["chat", "plan", "notes"]], ["build", ["chat", "tasks", "review"]]] as const) {
+		for (const tab of tabs) {
+			const html = render(modal.WorkerModal, { ...base, kind, tab, error: "No.", order, children: "body" });
+			const error = html.indexOf('class="error worker-error"'), line = html.indexOf('class="order-line"'), list = html.indexOf('role="tablist"');
+			assert.ok(error > 0 && error < line && line < list, `${kind}/${tab}: error, then the line, then the tabs`);
+			assert.match(html, /<span class="order-beside">“merge it”<\/span>/);
+		}
+	}
+	assert.doesNotMatch(render(modal.WorkerModal, { ...base, children: "body" }), /order-line/);
+});

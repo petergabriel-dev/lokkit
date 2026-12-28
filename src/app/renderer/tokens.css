@@ -49,6 +49,7 @@
 	--black-a75: rgb(0 0 0 / 0.75);
 	--steel-990-a92: rgb(4 6 10 / 0.92);
 	--steel-900-a28: rgb(31 45 61 / 0.28);
+	--steel-950-a04: rgb(14 22 33 / 0.04);
 	--steel-950-a05: rgb(14 22 33 / 0.05);
 	--steel-950-a07: rgb(14 22 33 / 0.07);
 	--steel-950-a10: rgb(14 22 33 / 0.10);
@@ -60,13 +61,20 @@
 	--green-800-a12: rgb(15 93 52 / 0.12);
 	--amber-200-a08: rgb(246 212 136 / 0.08);
 	--amber-850-a12: rgb(109 70 0 / 0.12);
-	/* The diff's tints (DiffView.md): --build's and --danger's bases at 11%. A changed word lays the same 11% again over its
-	   line's, about 21% in all; the handoff's 26% missed AA for --ink-muted, --build and --danger (tokens.test.ts). */
+	/* Chat previews (2026-12-27): a diff line's tint (11%) and its changed words (26%). The worker window's diff marks a
+	   changed word at 11% again over its line's, about 21% in all; 26% there missed AA for --ink-muted, --build and
+	   --danger (DiffView.md, tokens.test.ts). */
 	--green-800-a11: rgb(15 93 52 / 0.11);
+	--green-800-a26: rgb(15 93 52 / 0.26);
 	--green-250-a11: rgb(134 230 178 / 0.11);
+	--green-250-a26: rgb(134 230 178 / 0.26);
 	--red-700-a11: rgb(179 38 30 / 0.11);
+	--red-700-a26: rgb(179 38 30 / 0.26);
 	--red-200-a11: rgb(255 165 156 / 0.11);
+	--red-200-a26: rgb(255 165 156 / 0.26);
 
+	/* An open preview row's top-line inset (Chat.md, Chat previews). */
+	--space-half: 2px;
 	--space-1: 4px;
 	--space-2: 8px;
 	--space-3: 12px;
@@ -85,6 +93,8 @@
 
 	/* --size-row is a conversation row (44); every other row is --size-button (28) or --size-control (24). */
 	--space-8: 32px;
+	/* A changed word's mark in a diff. */
+	--radius-xs: 3px;
 	--radius-sm: 6px;
 	--radius-md: 10px;
 	--radius-lg: 14px;
@@ -142,9 +152,10 @@
 	--type-caption: 600 12px/16px var(--font-sans);
 	--type-code: 400 13px/20px var(--font-mono);
 	--type-code-caption: 400 12px/16px var(--font-mono);
-	/* A plan's text in the worker window, and a line of a diff (DiffView.md). */
+	/* A plan's text in the worker window; a line of a diff (DiffView.md, Chat previews); "N unchanged lines". */
 	--type-reading: 400 14px/22px var(--font-sans);
 	--type-code-line: 400 12px/18px var(--font-mono);
+	--type-note: 400 12px/18px var(--font-sans);
 	--duration-modal: 200ms;
 	/* The cards' slide from Welcome and agents into First run's folder, and the folder's fade behind them. */
 	--duration-slide: 480ms;
@@ -169,6 +180,8 @@
 	/* A selected or hovered row on a float pane, where the strong fill would be white on white. */
 	--float-selected: var(--steel-950-a07);
 	--float-hover: var(--steel-950-a05);
+	/* The order line's ground (OrderLine.md), in the worker window and on a chat card. */
+	--order-fill: var(--steel-950-a04);
 	--glass-edge: var(--white-a95);
 	--glass-stroke: var(--steel-950-a10);
 	--scrim: var(--steel-950-a30);
@@ -188,11 +201,14 @@
 	--attention: var(--amber-850);
 	--attention-tint: var(--amber-850-a12);
 	--danger: var(--red-700);
-	/* A diff's added and removed lines, and a changed word in each (DiffView.md). */
-	--diff-add-fill: var(--green-800-a11);
-	--diff-add-mark: var(--green-800-a11);
-	--diff-del-fill: var(--red-700-a11);
-	--diff-del-mark: var(--red-700-a11);
+	/* A diff's added and removed lines, and their changed words (Chat.md, Chat previews). The worker window's diff
+	   (DiffView.md) uses the same lines and its own lighter words. */
+	--diff-add: var(--green-800-a11);
+	--diff-add-mark: var(--green-800-a26);
+	--diff-add-word: var(--green-800-a11);
+	--diff-del: var(--red-700-a11);
+	--diff-del-mark: var(--red-700-a26);
+	--diff-del-word: var(--red-700-a11);
 	--shadow-glass: 0 1px 0 0 var(--glass-edge) inset, 0 12px 32px -16px var(--steel-900-a28);
 	--shadow-modal: 0 1px 0 0 var(--white) inset, 0 32px 80px -24px var(--steel-950-a35);
 }
@@ -209,6 +225,7 @@
 		--glass-sheen: var(--white-a04);
 		--float-selected: var(--white-a10);
 		--float-hover: var(--white-a06);
+		--order-fill: var(--white-a06);
 		--glass-edge: var(--white-a22);
 		--glass-stroke: var(--white-a10);
 		--scrim: var(--steel-990-a92);
@@ -227,10 +244,12 @@
 		--attention: var(--amber-200);
 		--attention-tint: var(--amber-200-a08);
 		--danger: var(--red-200);
-		--diff-add-fill: var(--green-250-a11);
-		--diff-add-mark: var(--green-250-a11);
-		--diff-del-fill: var(--red-200-a11);
-		--diff-del-mark: var(--red-200-a11);
+		--diff-add: var(--green-250-a11);
+		--diff-add-mark: var(--green-250-a26);
+		--diff-add-word: var(--green-250-a11);
+		--diff-del: var(--red-200-a11);
+		--diff-del-mark: var(--red-200-a26);
+		--diff-del-word: var(--red-200-a11);
 		--shadow-glass: 0 1px 0 0 var(--glass-edge) inset, 0 12px 32px -14px var(--black-a60);
 		--shadow-modal: 0 1px 0 0 var(--white-a26) inset, 0 32px 80px -20px var(--black-a75);
 	}

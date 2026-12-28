@@ -51,7 +51,7 @@ export function PlanCardView({ open, body, diff, onFold, onOpen, builds, onAppro
 						{plan.basedOn && <Changes diff={diff} />}
 						{!body && <p className="muted" aria-live="polite">Loading…</p>}
 						{body && !body.ok && <p className="error" role="alert">{body.error}</p>}
-						{body?.ok && <PlanText text={body.text} />}
+						{body?.ok && <PlanText text={body.text} codeOpen />}
 						{current && (
 							<div className="plan-card-approve">
 								{revisionFor ? (

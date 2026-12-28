@@ -184,6 +184,38 @@ test("a selected and a hovered row on a float pane: every colour on them meets W
 	}
 });
 
+test("the order line: its words and the text beside them meet WCAG 2.2 AA on --order-fill, and on --attention-tint for waits and stopped, light and dark", (t) => {
+	// The line sits in the worker window (a modal pane and its sheen) and on a chat card (no fill, on a column on the
+	// field). Its own fill is composited over each; waits and stopped lay --attention-tint there instead. Under Reduce
+	// transparency it is --surface-solid, which the pairs above already cover.
+	const PAIRS: [string, string][] = [
+		["--ink", "--order-fill"],
+		["--ink-muted", "--order-fill"],
+		["--attention", "--order-fill"],
+		["--ink", "--attention-tint"],
+		["--attention", "--attention-tint"],
+	];
+	const under = (tokens: Record<string, string>) => {
+		const g = (name: string) => rgba(tokens, name);
+		const pane = over(g("--glass-fill-modal"), g("--ambient-base"));
+		const out: Record<string, Rgba> = { "the worker window": pane, "its sheen": over(g("--glass-sheen"), pane) };
+		for (const field of ["--ambient-base", "--ambient-pool-cool", "--ambient-pool-glow"]) {
+			out[`a card on a column on ${field.replace("--ambient-", "")}`] = over(g("--glass-fill"), g(field));
+		}
+		return out;
+	};
+	for (const [fg, layer] of PAIRS) {
+		const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
+			const [ratio, ground] = Object.entries(under(tokens))
+				.map(([name, on]) => [contrast(rgba(tokens, fg), over(rgba(tokens, layer), on)), name] as const)
+				.sort((a, b) => a[0] - b[0])[0]!;
+			assert.ok(ratio >= 4.5, `${theme}: ${fg} on ${layer} over ${ground} is ${ratio.toFixed(2)}, needs 4.5`);
+			return `${ratio.toFixed(2)} (${ground})`;
+		});
+		t.diagnostic(`| \`${fg}\` on \`${layer}\` | ${cells.join(" | ")} |`);
+	}
+});
+
 test("project tabs: the strip's text, pills and focus ring meet WCAG 2.2 AA on the bare field, a hovered tab and the selected tab, light and dark", (t) => {
 	// Tabs sit on the field, not on a column: a hovered tab is --glass-fill over it, the selected one --glass-fill-strong.
 	// Under Reduce transparency they are --surface-solid and --surface-solid-raised, which the pairs above already cover.
@@ -231,7 +263,7 @@ test("project tabs: the strip's text, pills and focus ring meet WCAG 2.2 AA on t
 
 test("worker window: every colour on a diff's added and removed lines and on their changed words meets WCAG 2.2 AA, light and dark, Reduce transparency included", (t) => {
 	// A line's fill lies on --code-ground in the modal; a changed word's mark lies on its line's fill (DiffView.md).
-	for (const [fill, mark] of [["--diff-add-fill", "--diff-add-mark"], ["--diff-del-fill", "--diff-del-mark"]] as const) {
+	for (const [fill, mark] of [["--diff-add", "--diff-add-word"], ["--diff-del", "--diff-del-word"]] as const) {
 		for (const [on, layers] of [[fill, [fill]], [mark, [fill, mark]]] as const) {
 			for (const fg of ["--ink", "--ink-muted", "--build", "--danger"]) {
 				const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
@@ -248,5 +280,38 @@ test("worker window: every colour on a diff's added and removed lines and on the
 				t.diagnostic(`| \`${fg}\` on \`${on}\` | ${cells.join(" | ")} |`);
 			}
 		}
+	}
+});
+
+test("chat previews: a diff's lines, their marks and the sticky top line meet WCAG 2.2 AA on every ground, light and dark", (t) => {
+	// A diff line is its tint over --code-ground over the column (or a solid surface); a changed word adds its mark.
+	// The sticky top line is --glass-fill over --ambient-base. Each pair counts its worst ground.
+	const PAIRS: [string, string[]][] = [
+		["--ink", ["--code-ground", "--diff-add"]],
+		["--ink-muted", ["--code-ground", "--diff-add"]],
+		["--ink", ["--code-ground", "--diff-del"]],
+		["--ink-muted", ["--code-ground", "--diff-del"]],
+		["--ink", ["--code-ground", "--diff-add", "--diff-add-mark"]],
+		["--ink", ["--code-ground", "--diff-del", "--diff-del-mark"]],
+		["--build", ["--code-ground", "--diff-add"]],
+		["--danger", ["--code-ground", "--diff-del"]],
+	];
+	for (const [fg, layers] of PAIRS) {
+		const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
+			const [ratio, ground] = Object.entries(grounds(tokens))
+				.map(([name, on]) => [contrast(rgba(tokens, fg), layers.reduce((under, layer) => over(rgba(tokens, layer), under), on)), name] as const)
+				.sort((a, b) => a[0] - b[0])[0]!;
+			assert.ok(ratio >= 4.5, `${theme}: ${fg} on ${layers.join(" + ")} over ${ground} is ${ratio.toFixed(2)}, needs 4.5`);
+			return `${ratio.toFixed(2)} (${ground})`;
+		});
+		t.diagnostic(`| \`${fg}\` on ${layers.slice(1).map((l) => `\`${l}\``).join(" + ")} | ${cells.join(" | ")} |`);
+	}
+	for (const fg of ["--ink", "--ink-muted"]) {
+		const cells = ([["light", light], ["dark", dark]] as const).map(([theme, tokens]) => {
+			const ratio = contrast(rgba(tokens, fg), over(rgba(tokens, "--glass-fill"), rgba(tokens, "--ambient-base")));
+			assert.ok(ratio >= 4.5, `${theme}: ${fg} on the sticky top line is ${ratio.toFixed(2)}, needs 4.5`);
+			return ratio.toFixed(2);
+		});
+		t.diagnostic(`| \`${fg}\` on the sticky top line | ${cells.join(" | ")} |`);
 	}
 });

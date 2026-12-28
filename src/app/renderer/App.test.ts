@@ -229,7 +229,9 @@ test("invariant 10, M7 task 17: hostile agent text stays text in every chat comp
 	assert.doesNotMatch(html, /\s(href|src|onerror)="/, "no link, image or handler attribute");
 	assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/, "the markup shows as text");
 	// The tool's output only renders once expanded; it is a pre's text child, never markup.
-	assert.ok(read("./Chat.tsx").includes('{open && <pre className="chat-code">{output || "No output."}</pre>}'));
+	const preview = read("./Preview.tsx");
+	assert.ok(preview.includes("{open && data.blocks.map((block, i) => <Block key={i} {...block} />)}"));
+	assert.ok(preview.includes('<div key={i} className="preview-l"><code data-in={indentOf(line)}>{line}</code></div>'));
 });
 
 test("M8b T6, worker window: no header selects; a planner's model is in its message box, a Build's in \"…\"", async () => {
@@ -829,7 +831,7 @@ test("M9b T8 (M10b): a conversation's rows: answers reach the planner's own sess
 	assert.ok(app.includes("approveError={item.kind === \"approve\" && approveError?.plan === item.plan ? approveError.text : undefined}"), "a refusal shows under its own card");
 	assert.ok(app.includes("onOpen={openWork} onReply={replyTo}"));
 	// The render callback changes only with what a row shows (and what's answered), so a conversation's delta re-renders none.
-	assert.ok(app.includes("), [connected, state.models, state.buildCap, approving, approveError, questionErrors, answered]);"));
+	assert.ok(app.includes("), [connected, state.models, state.buildCap, state.orders, approving, approveError, questionErrors, answered]);"));
 	// Hooks before the window's early return.
 	assert.ok(app.indexOf("const renderWork = useCallback(") < app.indexOf("if (!project) return <OpenProject"));
 });
@@ -1338,7 +1340,7 @@ test("the library: groups with their counts, each plan's state and conversation,
 	assert.match(overlay, /^<aside class="pane" data-overlay="true" aria-label="Plans and notes" tabindex="-1"><div class="pane-head"><h2 class="pane-title">Plans and notes<\/h2><button type="button" class="button button-quiet button-icon">\[x\] Hide plans and notes<\/button><\/div>/);
 	const pane = read("./PlansPane.tsx");
 	assert.ok(pane.includes('if (id !== undefined && threads.get(state.plans.find((p) => p.id === id)?.thread ?? "")?.mode === "plan") return onOpenPlan(id);'), "a planner's plan opens its WorkerModal");
-	assert.ok(pane.includes("<PlanDetail key={plan.id} plan={plan} plans={state.plans} builds={state.builds} threadName={threadName} onOpen="), "a plan without a planner reads in place, read-only");
+	assert.ok(pane.includes("<PlanDetail key={plan.id} plan={plan} plans={state.plans} builds={state.builds} orders={state.orders} threadName={threadName} onOpen="), "a plan without a planner reads in place, read-only");
 	assert.ok(app.includes('if (plan) openWorker({ kind: "planner", thread: plan.thread, plan: plan.id }, "plan");'));
 	assert.ok(app.includes('onOpenBuild={(buildId) => openWorker({ kind: "build", build: buildId })}'));
 	assert.ok(app.includes("const needingPlans = useMemo(() => plansNeedingYou(allWork, answered, state), [allWork, answered, state]);"), "from what the conversations' counts count");
@@ -1827,4 +1829,37 @@ test("project tabs: the page reports its tab state from an effect when it change
 	assert.equal(app.match(/reportTab\(/g)?.length, 1, "sent from that one place");
 	assert.match(app, /const report = useMemo\(\(\) => tabReport\(sessions, needs, state\.builds, welcome\), \[sessions, needs, state\.builds, welcome\]\);/);
 	assert.match(app, /onWelcome=\{setWelcome\}/);
+});
+
+test("Orders T13: the order line joins both blocks: solid ground (the attention tint over solid) with Reduce transparency, and a still icon with reduced motion", () => {
+	const css = read("./app.css").replace(/\/\*[\s\S]*?\*\//g, "");
+	/** One `@media` block's body, by its braces. */
+	const block = (query: string) => {
+		const start = css.indexOf(`@media (${query}) {`);
+		assert.ok(start >= 0, query);
+		let depth = 0;
+		for (let i = css.indexOf("{", start); i < css.length; i++) {
+			if (css[i] === "{") depth++;
+			else if (css[i] === "}" && --depth === 0) return css.slice(start, i);
+		}
+		assert.fail(`${query} is closed`);
+	};
+	const solid = block("prefers-reduced-transparency: reduce");
+	assert.match(solid, /\.order-line \{\s*background: var\(--surface-solid\);\s*\}/);
+	assert.match(solid, /\.order-line\[data-attention\] \{\s*background: linear-gradient\(var\(--attention-tint\), var\(--attention-tint\)\), var\(--surface-solid\);\s*\}/);
+	assert.match(block("prefers-reduced-motion: reduce"), /\.order-line\[data-phase="checks"\] > \.icon \{\s*animation: none;\s*\}/);
+	// The only motion is the turning icon in checks, as strip.css's tab-spin.
+	assert.match(css, /@keyframes order-spin \{\s*to \{\s*transform: rotate\(360deg\);\s*\}\s*\}/);
+	assert.match(read("./strip.css"), /@keyframes tab-spin \{\s*to \{\s*transform: rotate\(360deg\);\s*\}\s*\}/);
+});
+
+test("Orders T14: the window's header and the rows say the order's word; a row's order line is the one workItems matched; the Plans pane says the same", () => {
+	const work = read("./Work.tsx");
+	assert.ok(work.includes("return `${buildWords(item.state, item.order?.phase)} · ${item.done}/${item.total}`;"), "the row's words");
+	const worker = app.slice(app.indexOf("function renderWorker("), app.indexOf("// Every agent was checked and none is ready."));
+	assert.equal(worker.match(/state: item \? workStateWords\(item\)/g)?.length, 2, "both headers: the row's own words");
+	assert.ok(app.includes("const orderFor = (orders: readonly OrderView[], item: WorkItem): OrderView | undefined => (item.order ? orders.find((o) => o.id === item.order!.id) : undefined);"));
+	const plans = read("./PlansPane.tsx");
+	assert.equal(plans.match(/planStatus\(plan, withOrder\(/g)?.length, 2, "the row and the plan's page");
+	assert.doesNotMatch(plans, /planStatus\(plan, (build|buildOf\(builds, plan\)),/);
 });

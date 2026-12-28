@@ -175,10 +175,10 @@ async page => {
   await page.locator(".threads .thread").nth(1).click(); await wait(); await page.locator(".threads .thread").first().click(); await wait(200);
   const longNames = () => page.evaluate(() => {
     const main = document.querySelector(".centre main:not([hidden])"), edge = main.getBoundingClientRect().right;
-    const past = [...main.querySelectorAll(".panel-who, .panel-name, .panel-state, .plan-choice, .agent-picker, .chat-tool-name, .chat-tool-state")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > edge).map((el) => el.className);
+    const past = [...main.querySelectorAll(".panel-who, .panel-name, .panel-state, .plan-choice, .agent-picker, .preview-name, .preview-meta")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > edge).map((el) => el.className);
     const cut = (s) => { const el = main.querySelector(s); return el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis"; };
     const pane = main.querySelector(".chat-transcript");
-    return [past, pane.scrollWidth <= pane.clientWidth, [".panel-name", ".plan-choice .agent-picker-label", ".chat-tool-name"].map(cut)];
+    return [past, pane.scrollWidth <= pane.clientWidth, [".panel-name", ".plan-choice .agent-picker-label", ".preview-name"].map(cut)];
   });
   const fits = [[], true, [true, true, true]];
   check("the longest names shorten, in an ended conversation", await longNames(), fits);

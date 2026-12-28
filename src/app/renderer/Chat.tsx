@@ -17,6 +17,8 @@ import {
 	positionAt, record, redo, replaceRange, sliceDraft, textDraft, triggerIn, undo, withoutSent, type Draft, type DraftPart, type Edit, type EditKind, type FieldUnit, type History,
 } from "./draft.ts";
 import { when } from "./labels.ts";
+import { Block, CodePreview, Following, ToolPreview, useOpened } from "./Preview.tsx";
+import { linesOf } from "./previewText.ts";
 import { snippetSource } from "./snippetForm.ts";
 import { endsStopped, waitingMessages } from "./chat.ts";
 import { Icon, IconButton, type IconName } from "./Icon.tsx";
@@ -24,18 +26,26 @@ import { OfferAgain, OfferSlot, offerAnnouncement, offerState, type OfferProps }
 import { ProposalCard } from "./Proposal.tsx";
 import { interleave, newlyNeedingYou, type PlacedWork, type WorkItem } from "./work.ts";
 
-// Links show their text and images their alt text: nothing in agent text can navigate or load.
+/** The text inside a Markdown node: a code block's code. */
+type Hast = { type: string; value?: string; children?: Hast[] };
+const hastText = (node: Hast | undefined): string => node?.type === "text" ? node.value ?? "" : (node?.children ?? []).map(hastText).join("");
+
+// Links show their text and images their alt text: nothing in agent text can navigate or load. A code block is a
+// preview row (Chat.md, "Chat previews"), drawn from its code's text; inline code is unchanged.
 const MARKDOWN: Components = {
 	a: ({ children }) => <>{children}</>,
 	img: ({ alt }) => <>{alt ?? ""}</>,
+	pre: ({ node }) => <CodePreview code={hastText(node as Hast | undefined).replace(/\n$/, "")} />,
 };
+/** In a plan, code starts open (D14). */
+const MARKDOWN_OPEN: Components = { ...MARKDOWN, pre: ({ node }) => <CodePreview code={hastText(node as Hast | undefined).replace(/\n$/, "")} open /> };
 const PLUGINS = [remarkGfm];
 
-/** Agent text as Markdown; raw HTML in it stays text. */
-export function AgentText({ text }: { text: string }) {
+/** Agent text as Markdown; raw HTML in it stays text. `codeOpen`: its code blocks start open, as in a plan. */
+export function AgentText({ text, codeOpen }: { text: string; codeOpen?: boolean }) {
 	return (
 		<div className="chat-prose">
-			<Markdown remarkPlugins={PLUGINS} components={MARKDOWN} skipHtml={false}>
+			<Markdown remarkPlugins={PLUGINS} components={codeOpen ? MARKDOWN_OPEN : MARKDOWN} skipHtml={false}>
 				{text}
 			</Markdown>
 		</div>
@@ -135,6 +145,17 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 		top.current = 0;
 		pin();
 	};
+	// D16: a row the user opened (or showed all of) that pushes the end out of view stops the following, so the next row
+	// can't pull the view away from it. One measurement, no scroll. Scrolling back to the end follows again (onScroll).
+	const [rowsFollowing] = useState(() => ({
+		opened() {
+			const el = scroller.current;
+			if (!el || !following.current || el.scrollHeight - el.scrollTop - el.clientHeight < 8) return;
+			setFollowing(el, false);
+			top.current = el.scrollTop;
+			height.current = el.scrollHeight;
+		},
+	}));
 	const [announcement, setAnnouncement] = useState("");
 	const previous = useRef(status);
 
@@ -279,6 +300,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 	const empty = rows.length === 0 && hidden === 0;
 	return (
 		<>
+			<Following.Provider value={rowsFollowing}>
 			<div className={`chat-transcript chat-mode-${mode}`} ref={scroller} onScroll={onScroll} tabIndex={0} aria-label="Conversation" role="region">
 				{hidden > 0 && <p className="chat-row chat-muted">Earlier rows hidden</p>}
 				{status === "starting" ? (
@@ -300,6 +322,7 @@ export function Transcript({ rows, hidden = 0, mode, status, onAnswer, questionE
 				{status === "working" && <p className="chat-row chat-muted">working…</p>}
 				{marker !== undefined && <button type="button" className="work-marker" onClick={toMarked}>needs you ↓</button>}
 			</div>
+			</Following.Provider>
 			<div className="visually-hidden" role="status">
 				{announcement}
 			</div>
@@ -362,39 +385,21 @@ function Row({ row, onAnswer, error, status, cards, offers, thumbs, plans, onSiz
 const MESSAGE_WAITS = "This message waits for your answer to the question above.";
 const MessageWaits = () => <p className="chat-muted chat-waits">{MESSAGE_WAITS}</p>;
 
-/** A tool's icon, by the tool's own name; one Lokkit has none for is a wrench beside its name (D9). */
-export function toolIcon(name: string): IconName {
-	switch (name) {
-		case "Read": return "file";
-		case "Edit": case "Write": case "NotebookEdit": return "pencil";
-		case "Bash": case "Shell": return "square-terminal";
-		default: return "wrench";
-	}
-}
+export { toolIcon } from "./Preview.tsx";
 
+/** A tool call as a preview row (Chat.md, "Chat previews"). */
 function ToolRow({ row }: { row: Extract<ChatRow, { kind: "tool" }> }) {
-	const [open, setOpen] = useState(false);
-	const output = [row.diff, row.detail].filter(Boolean).join("\n\n");
-	const icon = toolIcon(row.name);
-	return (
-		<div className="chat-tool">
-			<button type="button" className={`chat-tool-line chat-tool-${row.state}`} aria-expanded={open} onClick={() => setOpen(!open)}>
-				<Icon name={icon} size="line" />
-				<span className={icon === "wrench" ? "chat-tool-name" : "visually-hidden"}>{row.name}</span>
-				<span className="chat-tool-summary">{row.summary}</span>
-				{row.state === "ok" ? <><Icon name="check" size="line" /><span className="visually-hidden">ok</span></> : <span className="chat-tool-state">{row.state}</span>}
-			</button>
-			{open && <pre className="chat-code">{output || "No output."}</pre>}
-		</div>
-	);
+	return <div className="chat-tool"><ToolPreview row={row} /></div>;
 }
 
 /**
  * M11c: a command Lokkit ran, drawn as a tool line (Chat.md "Transcript: a command's row"): "/<name> ·
- * <state>", the reason in --danger when it failed, and its output, when there is any, as plain text.
+ * <state>", the reason in --danger when it failed, and its output, when there is any, as plain text: since the chat
+ * previews (D15), an "Output" block that wraps, shows 14 of more than 16 lines, and copies in one click.
  */
 function CommandRow({ row }: { row: Extract<ChatRow, { kind: "command" }> }) {
 	const [open, setOpen] = useState(false);
+	useOpened(open);
 	const hint = useId();
 	const line = (
 		<>
@@ -410,7 +415,7 @@ function CommandRow({ row }: { row: Extract<ChatRow, { kind: "command" }> }) {
 				{line}
 			</button>
 			<span id={hint} className="visually-hidden">{open ? "Hide output" : "Show output"}</span>
-			{open && <pre className="chat-code">{row.detail}</pre>}
+			{open && <div className="preview chat-command-output"><Block label="Output" lines={linesOf(row.detail)} copy={{ name: "Copy output", text: row.detail }} /></div>}
 		</div>
 	);
 }
