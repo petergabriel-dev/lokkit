@@ -98,7 +98,7 @@ interface Launch {
 	retried: string[][];
 }
 
-function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage, connectors, connectorsOn }: { connectors?: ReadConnectors; connectorsOn?: Connector[]; usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean | (() => boolean); confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
+function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, string> = {}, { worktrees = true, mcpAllowlist, addedServers, decrypt, failStart, confirm, skillsFolder, commands, saves, statusTimeoutMs, usage, connectors, connectorsOn, signInTimes }: { signInTimes?: (name: string, cli: Cli) => number; connectors?: ReadConnectors; connectorsOn?: Connector[]; usage?: Readonly<Record<Cli, ReadUsage>>; statusTimeoutMs?: number; /** Threads go to the store too, as in the app. */ saves?: boolean; worktrees?: boolean; mcpAllowlist?: string[]; addedServers?: AddedServer[]; decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>; failStart?: boolean | (() => boolean); confirm?: (owner: number, confirmation: Confirmation) => Promise<boolean>; skillsFolder?: string; commands?: readonly CommandSpec[] } = {}) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lokkit-sessions-")));
 	writeFileSync(join(dir, "claude"), FAKE_AGENT("9.9.9 (Claude Code)"));
 	writeFileSync(join(dir, "codex"), FAKE_AGENT("codex-cli 0.175.0"));
@@ -270,6 +270,7 @@ function setup(t: { after(fn: () => unknown): void }, envExtra: Record<string, s
 		...(addedServers ? { addedServers: () => addedServers } : {}),
 		...(connectorsOn ? { connectorsOn: () => connectorsOn } : {}),
 		...(decrypt ? { decrypt } : {}),
+		...(signInTimes ? { signInTimes } : {}),
 		drivers: { claude: fake("claude"), codex: fake("codex") },
 		...(confirm ? { confirm } : {}),
 		...(skillsFolder ? { skillsFolder } : {}),
@@ -564,7 +565,7 @@ test("a server added in Lokkit reaches both agents with its keys read just befor
 });
 
 /** Turns a server on for the project, as Settings does: the same list, changed. */
-function serverSetup(t: { after(fn: () => unknown): void }, extra: { failStart?: () => boolean } = {}) {
+function serverSetup(t: { after(fn: () => unknown): void }, extra: { failStart?: () => boolean; signInTimes?: (name: string, cli: Cli) => number } = {}) {
 	const list: string[] = [];
 	const added: AddedServer[] = [{ name: "weather", command: "npx weather", variables: [{ name: "API_KEY", value: "S0VZ" }] }];
 	const all = setup(t, {}, { mcpAllowlist: list, addedServers: added, decrypt: async (value) => ({ ok: true, text: Buffer.from(value, "base64").toString() }), ...extra });
@@ -768,6 +769,47 @@ test("servers changed since the launch: a Build keeps its own until it is resume
 		assert.ok(resumed.ok, JSON.stringify(resumed));
 		assert.deepEqual([last(build.thread).input.form, names(build.thread)], ["resume", ["weather"]], cli);
 	}
+});
+
+test("a finished browser sign-in or sign-out is a change for that agent's sessions with the server on, and for no other", async (t) => {
+	const times: Record<string, number> = {};
+	const { sessions, launches, list, added } = serverSetup(t, { signInTimes: (name, cli) => times[`${cli} ${name}`] ?? 0 });
+	added.push({ name: "notes", url: "https://mcp.example/mcp" });
+	list.push("notes");
+	const started = await sessions.start(1, PROJECT, { cli: "claude" });
+	assert.ok(started.ok);
+	const { id } = started.session;
+	sessions.send(1, id, "one");
+	times["codex notes"] = times["claude weather"] = 1;
+	assert.equal(sessions.send(1, id, "two"), true, "another agent's, and one that is off");
+	assert.equal(launches.length, 1);
+	for (const now of [1, 2]) {
+		times["claude notes"] = now;
+		assert.equal(await sessions.send(1, id, "again"), true);
+		assert.deepEqual([launches.length, launches[0]!.overlapped], [now + 1, false]);
+	}
+});
+
+test("a sign-in runs with the server exactly as a session gets it; one on this Mac or with a token takes none", async (t) => {
+	const { dir, sessions, added } = serverSetup(t);
+	added.push({ name: "notes", url: "https://mcp.example/mcp" }, { name: "keyed", url: "https://keyed.example/mcp", token: "S0VZ" });
+	mkdirSync(join(dir, "run"), { mode: 0o700 });
+	mkdirSync(join(dir, "claude-config"), { recursive: true });
+	const team = { type: "http", url: "https://team.example/mcp", headers: { "X-Team": "a" } };
+	writeFileSync(join(dir, "claude-config", ".claude.json"), JSON.stringify({ mcpServers: { team, github: { command: "/bin/gh" } } }));
+	writeFileSync(join(dir, "servers.json"), JSON.stringify([{ name: "mine", transport: { type: "stdio", command: "/bin/mine" } }, { name: "crew", transport: { type: "streamable_http", url: "https://crew.example/mcp" } }]));
+	const pick = async (name: string, cli: Cli) => {
+		const input = await sessions.signInInput(name, cli);
+		return input && { url: input.url, found: input.found, codexServers: input.codexServers, bin: input.bin === join(dir, cli), cwd: input.cwd === join(dir, "run") };
+	};
+	const mine = { bin: true, cwd: true };
+	assert.deepEqual(await pick("notes", "claude"), { ...mine, url: "https://mcp.example/mcp", found: undefined, codexServers: undefined });
+	assert.deepEqual(await pick("notes", "codex"), { ...mine, url: "https://mcp.example/mcp", found: undefined, codexServers: ["mine", "crew"] });
+	assert.deepEqual(await pick("team", "claude"), { ...mine, url: undefined, found: team, codexServers: undefined });
+	assert.deepEqual(await pick("crew", "codex"), { ...mine, url: undefined, found: undefined, codexServers: ["mine", "crew"] });
+	for (const [name, cli] of [["weather", "claude"], ["keyed", "codex"], ["github", "claude"], ["mine", "codex"]] as const) assert.equal(await pick(name, cli), null, name);
+	await assert.rejects(pick("crew", "claude"), /can't find crew in Claude Code's settings now/);
+	await assert.rejects(pick("team", "codex"), /can't find team in Codex's settings now/);
 });
 
 test("a server that only failed is asked for again at a message, which doesn't wait; Codex only while its own list is as it was", async (t) => {

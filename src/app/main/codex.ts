@@ -4,12 +4,14 @@
 // credentials: an auth-token refresh, like any request it doesn't know, gets an error (invariant 6).
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { sentText, userEvent } from "./attachments.ts";
 import type { DriverSession, OnServer } from "./claude.ts";
+import type { AgentSignIn } from "./signins.ts";
 import { checkArgs, codexCommands, COMMAND_REFUSALS, COMMAND_TIMEOUT_MS, commandSpec, type RunningCommand } from "./commands.ts";
 import {
-	CHAT_LIMITS, chatEvent, codexLaunch, codexUsageLaunch, sessionPath, summaryLine, usageLimit, usageLimits, USAGE_LIMITS,
-	type AgentInput, type ChatEvent, type ModelOption, type QuestionEnd, type UsageInput, type UsageLimit, type UsageResult,
+	CHAT_LIMITS, chatEvent, childEnv, codexLaunch, codexLogoutCommand, codexSignInLaunch, codexUsageLaunch, sessionPath, summaryLine, usageLimit, usageLimits, USAGE_LIMITS,
+	type AgentInput, type ChatEvent, type ModelOption, type QuestionEnd, type SignInInput, type UsageInput, type UsageLimit, type UsageResult,
 } from "./policy.ts";
 
 export interface CodexDeps {
@@ -608,7 +610,7 @@ export async function shortRead<T>(error: string, read: () => Promise<T>, end: (
 }
 
 /** Ends a process and its group: SIGTERM, then SIGKILL after 3 s, and for whatever it left. Resolves once they have ended. */
-async function endGroup(child: ChildProcess | undefined): Promise<void> {
+export async function endGroup(child: ChildProcess | undefined): Promise<void> {
 	const group = child?.pid;
 	// Never 0 or 1: Lokkit's own group, and every process the user owns.
 	if (!child || group === undefined || group <= 1) return;
@@ -672,6 +674,99 @@ export function readCodexUsage(input: UsageInput, deps: UsageDeps & Pick<CodexDe
 		write({ id: 1, method: "initialize", params: { clientInfo: { name: "lokkit", version: deps.version ?? "0.0.0" } } });
 	});
 	return readUsage("Codex", read, () => child, deps);
+}
+
+/**
+ * One sign-in to a web server through `codex app-server` (settings README §9): a thread that is never saved, with that
+ * server only. Codex listens on this Mac for the browser's answer and keeps the result itself, so the process must live
+ * until `done` settles.
+ */
+export function codexSignIn(input: SignInInput, deps: Pick<CodexDeps, "spawn" | "version"> & { everyMs?: number } = {}): AgentSignIn {
+	const children: ChildProcess[] = [];
+	const heard: { completed?: (params: Json) => void } = {};
+	const run = (command: string, args: string[]) => {
+		const child = (deps.spawn ?? spawn)(command, args, { cwd: input.cwd, env: childEnv(input.env), stdio: ["pipe", "pipe", "pipe"], detached: true }) as ChildProcessWithoutNullStreams;
+		children.push(child);
+		// Either can carry an address or an account; what isn't read is dropped.
+		child.stderr.resume();
+		return child;
+	};
+	let opened: Promise<{ ask(method: string, params: Json): Promise<Json>; threadId: string; failed: Promise<never> }> | undefined;
+	const open = () => opened ??= (async () => {
+		const { command, args, params } = codexSignInLaunch(input);
+		const server = run(command, args);
+		const failed = Promise.withResolvers<never>();
+		failed.promise.catch(() => {});
+		server.once("error", failed.reject);
+		server.once("exit", () => failed.reject(new Error("Codex stopped")));
+		server.stdin.on("error", failed.reject);
+		const write = (message: Json) => server.stdin.write(`${JSON.stringify(message)}\n`);
+		const waiting = new Map<number, PromiseWithResolvers<Json>>();
+		readLines(server.stdout, (line) => {
+			let message: Json;
+			try {
+				message = obj(JSON.parse(line));
+			} catch {
+				return;
+			}
+			if (typeof message.method === "string") {
+				if (message.id !== undefined) write({ id: message.id, error: { code: -32601, message: `Lokkit doesn't handle ${message.method}` } });
+				else if (message.method === "mcpServer/oauthLogin/completed" && obj(message.params).name === input.name) heard.completed?.(obj(message.params));
+				return;
+			}
+			const answer = waiting.get(message.id as number);
+			waiting.delete(message.id as number);
+			if (message.error === undefined) answer?.resolve(obj(message.result));
+			else answer?.reject(new Error(str(obj(message.error).message)));
+		});
+		let next = 0;
+		const ask = (method: string, asked: Json) => {
+			const answer = Promise.withResolvers<Json>();
+			waiting.set(++next, answer);
+			write({ id: next, method, params: asked });
+			return Promise.race([answer.promise, failed.promise]);
+		};
+		await ask("initialize", { clientInfo: { name: "lokkit", version: deps.version ?? "0.0.0" } });
+		write({ method: "initialized" });
+		return { ask, threadId: str(obj((await ask("thread/start", params)).thread).id), failed: failed.promise };
+	})();
+	const state = async (): Promise<"none" | "needed" | "signedIn"> => {
+		const { ask, threadId } = await open();
+		for (;;) {
+			const { data } = await ask("mcpServerStatus/list", { threadId, serverName: input.name, detail: "toolsAndAuthOnly" });
+			const { authStatus, runtimeStatus } = obj((Array.isArray(data) ? data : []).find((s) => obj(s).name === input.name));
+			if (runtimeStatus === "starting" || runtimeStatus === "notStarted") await delay(deps.everyMs ?? 200);
+			// A sign-in that ran out is still kept, and still reads as one.
+			else if (authStatus === "notLoggedIn" || runtimeStatus === "authenticationRequired") return "needed";
+			else if (authStatus === "oAuth") return "signedIn";
+			else if (authStatus === "unsupported" || authStatus === "bearerToken") return "none";
+			else throw new Error("Codex couldn't check this server.");
+		}
+	};
+	return {
+		state,
+		async start() {
+			const { ask, threadId, failed } = await open();
+			if (await state() === "signedIn") return { done: Promise.resolve() };
+			const completed = Promise.withResolvers<void>();
+			heard.completed = ({ success, error }) => (success === true ? completed.resolve() : completed.reject(new Error(str(error))));
+			const { authorizationUrl } = await ask("mcpServer/oauth/login", { name: input.name, threadId });
+			return { address: str(authorizationUrl), done: Promise.race([completed.promise, failed]) };
+		},
+		async out() {
+			const { command, args } = codexLogoutCommand(input);
+			const child = run(command, args);
+			child.stdout.resume();
+			const code = await new Promise((resolve, reject) => {
+				child.once("error", reject);
+				child.once("exit", resolve);
+			});
+			if (code !== 0) throw new Error(`Codex's sign-out ended with code ${String(code)}.`);
+		},
+		async end() {
+			await Promise.all(children.map(endGroup));
+		},
+	};
 }
 
 /** Codex's answer as limits: the `codex` bucket's first, then the others' under their names. Null when it isn't one. */

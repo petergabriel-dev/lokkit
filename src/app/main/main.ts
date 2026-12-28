@@ -13,7 +13,7 @@ import inspector from "node:inspector";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, decryptSecret, encryptSecret, isAllowedNavigation, OUTSIDE_LINKS, parseNoteAction, parseOutsideLink, parseSwitchMenu, parseTabId, parseTabReport, parseThumb, refused, REFUSED, STRIP_HEIGHT, switchMenuItems,
+	ATTACHMENT_LIMITS, imageInfo, isAttachmentPath, loginShell, CONFIRM_BUTTON, confirmOptions, decryptSecret, encryptSecret, isAllowedNavigation, OUTSIDE_LINKS, parseNoteAction, parseOutsideLink, parseSwitchMenu, parseTabId, parseTabReport, parseThumb, refused, REFUSED, signInAddress, STRIP_HEIGHT, switchMenuItems,
 	START_SETTINGS, viewOptions, WINDOW_METHODS, windowOptions, withoutTelemetry,
 	type AppSettings, type AttachmentKind, type Cli, type Confirmation, type MenuCommand, type OpenProjectResult, type ProjectInfo, type WindowMethod,
 } from "./policy.ts";
@@ -200,6 +200,12 @@ async function startServer(): Promise<string | undefined> {
 	// server can ask: no page's request reaches this channel by name (rule 6).
 	peer.handle("secret:encrypt", (text) => encryptSecret(safeStorage, text));
 	peer.handle("secret:decrypt", (encrypted) => decryptSecret(safeStorage, encrypted));
+	// A server's sign-in page, from the agent's CLI by way of the server process: never from a page, and never logged.
+	peer.handle("signin:open", async (value) => {
+		const address = signInAddress(value);
+		if (address === undefined) return false;
+		return shell.openExternal(address).then(() => true, () => false);
+	});
 	// The server gone, or never started: the app can't work without it.
 	const lost = (why: string) => {
 		if (quitting) return;

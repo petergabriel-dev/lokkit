@@ -19,13 +19,16 @@ import { diffPlans } from "./plans.ts";
 import {
 	attachmentsRoot, buildCap, EMPTY_PROJECT_STATE, parseFileSearch, parseObjectRef, parseSaveImage, parseSkillList, parseAnswer, parseConnectionCard, parseEmailAnswer, parseAuthLogin, parseAuthStatus, loginShell, searchPath, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseThreadResume,
 	parseCommandList, parseCommandRun, parseSnippetCreate, parseSnippetName, parseSnippetRemove, parseSnippetSave, snippetDeleteConfirmation, type CommandListResult, type CommandRunResult, type SnippetListResult, type SnippetRead, type SnippetRemoved, type SnippetSaved,
-	KEY_NOT_SAVED, KEY_UNREADABLE, showsEmail, parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
+	KEY_NOT_SAVED, KEY_UNREADABLE, showsEmail, parseCancelWait, parseOfferCommit, parseOfferDecline, parseOrderCancel, parseAppSetting, parseConnection, parseServerRemove, parseServerSave, parseSignIn, parseProjectKey, parseSettingsDefaults, parsePlanId, parseRename, parseRevisionApprove, parseSend, parseSessionId, parsePlanHandoff, parseSetModel, parseSetupCommand, parseSwitch, parseStartRequest, refused, REFUSED, worktreesRoot,
 	type AppSettingsResult, type AppSettingsView, type ApproveResult, type AuthStatus, type ChangesResult, type Cli, type Confirmation, type DeliverResult, type DiffResult, type DiscardResult, type DismissResult, type DocsInitResult,
 	type FileSearchResult, type GitCheckResult, type ConnectionCardResult, type ConnectionResult, type ConnectorsResult, type McpServersResult, type ServerRemoveResult, type ServerSaveResult, type SaveImageResult, type MergeResult, type PlanChangeResult, type PlanResult, type Prompts, type ProjectStateView, type ReviewResult,
-	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
+	type DefaultsResult, type ProjectSettingsResult, type OfferResult, type OfferView, type OrderCancelResult, type RevisionResult, type SessionResult, type SendResult, type SetupCommandResult, type SignInResult, type TestCommandResult, type SkillListResult, type SnapshotResult, type Skills, type StoreResult, type ThreadResult, type UsageResult, type WhatNowResult, type WindowMethod,
 } from "./policy.ts";
 import { Peer, type Port } from "./rpc.ts";
 import { readLoginPath, Sessions, type ReadConnectors, type ReadUsage, type StartDriver, type TokenSession } from "./sessions.ts";
+import { claudeSignIn } from "./claude.ts";
+import { codexSignIn } from "./codex.ts";
+import { SignIns, type SignInsOptions } from "./signins.ts";
 import { findSkills, skillHit } from "./skills.ts";
 import { Snippets } from "./snippets.ts";
 import { buildViews, conversationOf, foreignRef, objectSnapshot, projectKey, shownPath, Store, StoreError, type ProjectState } from "./store.ts";
@@ -49,6 +52,8 @@ export interface ServeOptions {
 	usage?: Readonly<Record<"claude" | "codex", ReadUsage>>;
 	/** Tests only: a fake connector reader. */
 	connectors?: ReadConnectors;
+	/** Tests only: fake sign-in processes. */
+	signIns?: SignInsOptions["agents"];
 	/** Tests only: where Build worktrees go, and the temp folders allowed there. */
 	worktrees?: { root: string; temps?: readonly string[] };
 	/** Tests only: where pasted images are saved. Otherwise `attachmentsRoot` of the user's home. */
@@ -85,6 +90,8 @@ interface Ready {
 	git: Git;
 	/** M11b: Lokkit's app data folder, real path: no skill is read from it. */
 	dataDir: string;
+	/** Browser sign-ins to servers, one per server while it runs. The window's requests only: no tool reaches it (rule 1). */
+	signIns: SignIns;
 	/** M11c: the user's snippets, in `<dataDir>/snippets`: one library for every project and window. */
 	snippets: Snippets;
 }
@@ -275,6 +282,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			// MCP tools, each acting for the session its token was issued to (invariant 1).
 			// Orders (ADR-0042) is made once Sessions exists; a change reaches it through this binding.
 			let orders: Orders | undefined;
+			let signIns: SignIns | undefined;
 			const store = new Store(join(userData, "projects"), {
 				onChange: (project) => {
 					orders?.changed(project);
@@ -346,6 +354,8 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				// Row 43: set only through actions.ts, after the user confirms a wider choice.
 				mcpAllowlist: (project) => store.serversOn(project),
 				addedServers: () => store.connections().servers,
+				signInTimes: (name, cli) => signIns?.times(name, cli) ?? 0,
+				serverChanged: (name) => signIns?.forget(name),
 				decrypt: secrets.decrypt,
 				connectorsOn: (project) => store.connectorsOn(project),
 				// M9a: what Home's PlanHandoff card offers first; set through the window's requests only.
@@ -356,6 +366,14 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 				...(options.connectors ? { connectors: options.connectors } : {}),
 				// M11b T4: project skills are used only after the owner's yes in a native dialog.
 				confirm,
+			});
+			// Browser sign-ins to servers: only the window's own requests below reach this, never a tool (rule 1).
+			signIns = new SignIns({
+				input: (name, cli) => sessions.signInInput(name, cli),
+				on: (name) => store.serverOn(name),
+				agents: options.signIns ?? { claude: claudeSignIn, codex: codexSignIn },
+				open: async (address) => await peer.request("signin:open", address).catch(() => false) === true,
+				changed: () => peer.emit("settings:changed", store.appSettings()),
 			});
 			// Builds: starting, merging and discarding go through `actions`, each behind the user's
 			// confirmation in a native dialog in the Electron process (invariants 1 and 10).
@@ -415,7 +433,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			});
 			// Before any window: a session started without the channel would have tools that can't save.
 			await channel.listen(SOCKET);
-			ready = { store, sessions, builds, actions, offers, orders, channel, git, dataDir, snippets: new Snippets(join(dataDir, "snippets")) };
+			ready = { store, sessions, builds, actions, offers, orders, channel, git, dataDir, snippets: new Snippets(join(dataDir, "snippets")), signIns };
 			// Main needs them before the first window: its theme.
 			return { ok: true, settings: store.appSettings() };
 		} catch (error) {
@@ -429,7 +447,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 			if (!ready) return;
 			const { sessions, builds, channel } = ready;
 			// No orphan agents or test commands: end every session and test run, then close the socket.
-			await Promise.all([sessions.closeAll(), builds.closeTests()]).finally(() => channel.close());
+			await Promise.all([sessions.closeAll(), builds.closeTests(), ready.signIns.closeAll()]).finally(() => channel.close());
 		})();
 		return stopping;
 	}
@@ -458,7 +476,7 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 	peer.handle("owner:closed", async (value) => {
 		const { owner, final } = (value ?? {}) as { owner?: unknown; final?: unknown };
 		if (!ready || !Number.isSafeInteger(owner) || typeof final !== "boolean") return false;
-		await ready.sessions.closeOwner(owner as number, { final });
+		await Promise.all([ready.sessions.closeOwner(owner as number, { final }), ready.signIns.closeOwner(owner as number)]);
 		return true;
 	});
 
@@ -992,6 +1010,18 @@ export function serve(options: ServeOptions): { peer: Peer; shutdown(): Promise<
 
 	window("settings:server-remove", (ready, { owner, project, payload }): Promise<ServerRemoveResult> => settings(ready, project, parseServerRemove(payload), (_path, { name }) =>
 		told(ready, ready.actions.removeServer(owner, name))));
+
+	// A server's browser sign-in, by one agent's own CLI (settings README §9). The answers hold a state and the CLI's reason, never an address.
+	const signIn = (method: WindowMethod, work: (signIns: SignIns, request: { name: string; cli: Cli }, owner: number) => Promise<SignInResult>) =>
+		window(method, async ({ signIns }, { owner, payload }) => {
+			const request = parseSignIn(payload);
+			return request ? work(signIns, request, owner) : refused(method);
+		});
+	signIn("signin:status", (all, { name, cli }) => all.status(name, cli));
+	signIn("signin:start", (all, { name, cli }, owner) => all.start(owner, name, cli));
+	signIn("signin:open-again", (all, { name, cli }, owner) => all.openAgain(owner, name, cli));
+	signIn("signin:cancel", (all, { name, cli }, owner) => all.cancel(owner, name, cli));
+	signIn("signin:out", (all, { name, cli }) => all.out(name, cli));
 
 	// The whole app's settings. A change is saved first, then told to main, which tells every tab: a failed write tells no one.
 	window("settings:get", ({ store }, { payload }): AppSettingsResult =>

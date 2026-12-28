@@ -13,7 +13,7 @@ import {
 	tomlKey, viewOptions, windowOptions, parseNoteAction, parseTabId, parseTabReport, MAX_TAB_COUNT, SETTINGS_SECTIONS, STRIP_HEIGHT, type Form, type Mode,
 	approveConfirmation, CONFIRM_BUTTON, confirmOptions, discardConfirmation, mergeConfirmation, relinkConfirmation, parseBuildApprove, parseBuildChanges, parseBuildId, parseBuildMerge, parseBuildResume, parseBuildResumeReply, parseRevisionApprove, parseThreadResume,
 	parseSetupCommand, setupConfirmation, readSkills, skillsSection,
-	claudeAllowed, claudeConfigPath, codexAllowed, commandWords, isServerList, MCP_NAME, mcpServerViews, parseServerRemove, parseServerSave, removeServerConfirmation, serverAddress, serverConfirmation, serverInputError, serverViews, type AddedServer, type OpenServer, type ServerInput, parseClaudeServers, parseCodexEntries, OUTSIDE_LINKS, parseAppSetting, parseOutsideLink, parseConnection, parseSettingsDefaults, readClaudeServers,
+	claudeAllowed, parseSignIn, refusedApp, signInAddress, signInReason, claudeConfigPath, codexAllowed, commandWords, isServerList, MCP_NAME, mcpServerViews, parseServerRemove, parseServerSave, removeServerConfirmation, serverAddress, serverConfirmation, serverInputError, serverViews, type AddedServer, type OpenServer, type ServerInput, parseClaudeServers, parseCodexEntries, OUTSIDE_LINKS, parseAppSetting, parseOutsideLink, parseConnection, parseSettingsDefaults, readClaudeServers,
 	EMPTY_PROJECT_STATE, isObjectSnapshot, PART_LIMITS, skillsConfirmation, parseObjectRef, parseSkillList, REFUSED, refused, WINDOW_METHODS,
 	parseSwitchMenu, switchMenuItems,
 	ATTACHMENT_LIMITS, attachmentsRoot, IMAGE_EXTENSIONS, imageInfo, isAttachmentPath, parseFileSearch, parseSaveImage, parseThumb,
@@ -1067,7 +1067,10 @@ test("invariants 1 and 10: main.ts checks each sender, and the server starts, me
 	// Settings' links: main opens a fixed address by its name, and no other.
 	const link = main.slice(main.indexOf('ipcMain.handle("settings:link"'), main.indexOf("\n\t}));", main.indexOf('ipcMain.handle("settings:link"')));
 	assert.ok(link.includes("const name = parseOutsideLink(payload);\n\t\tif (!senderTab(event) || name === null) return { ok: false, error: REFUSED };\n\t\tawait shell.openExternal(OUTSIDE_LINKS[name]);"), link);
-	assert.equal(main.match(/openExternal/g)?.length, 1);
+	// The one other address is a server's sign-in page, which only the server process sends, checked here.
+	assert.ok(main.includes('peer.handle("signin:open", async (value) => {\n\t\tconst address = signInAddress(value);\n\t\tif (address === undefined) return false;\n\t\treturn shell.openExternal(address).then(() => true, () => false);'));
+	assert.equal(main.match(/openExternal/g)?.length, 2);
+	assert.ok(!main.includes('ipcMain.handle("signin:open"') && !(WINDOW_METHODS as readonly string[]).includes("signin:open"));
 	assert.deepEqual(OUTSIDE_LINKS, { connectors: "https://claude.ai/customize/connectors", notifications: "x-apple.systempreferences:com.apple.Notifications-Settings.extension" });
 	for (const name of ["connectors", "notifications"]) assert.equal(parseOutsideLink({ name }), name);
 	for (const bad of [undefined, null, "connectors", {}, { name: "https://example.com" }, { name: "constructor" }, { name: "__proto__" }, { name: 1 }, { name: "connectors", url: "https://example.com" }]) assert.equal(parseOutsideLink(bad), null, JSON.stringify(bad));
@@ -1553,8 +1556,9 @@ test("M8a: refused(method) is each window request's refusal from before the serv
 	// M11c T5: commands:list and commands:run, and the five snippets:* requests. Onboarding: auth:cancel and git:check. The Usage panel: usage:get.
 	// Settings (ADR-0043): five settings:* requests, in place of defaults:set, setup-command:set, mcp-servers:get and mcp-servers:set.
 	// settings.json: settings:get and settings:set. The test command: settings:test-command.
-	assert.equal(WINDOW_METHODS.length, 62);
-	assert.equal(new Set(WINDOW_METHODS).size, 62);
+	// A server's browser sign-in: five signin:* requests.
+	assert.equal(WINDOW_METHODS.length, 67);
+	assert.equal(new Set(WINDOW_METHODS).size, 67);
 	// Every forwarded method was a handler in main.ts before M8a, under the same channel name.
 	const preload = readFileSync(fileURLToPath(new URL("../preload/preload.ts", import.meta.url)), "utf8");
 	for (const method of WINDOW_METHODS) assert.ok(preload.includes(`"${method}"`), method);
@@ -1789,7 +1793,7 @@ test("M10a T4: a window starts only a conversation; no request, menu or card nam
 	assert.doesNotMatch(JSON.stringify(ALLOWED), /switch-to-|new-thread/);
 	// M10b T3 adds thread:log, a read; M10c T6 offer:commit and offer:decline; M11a T2 attachment:save-image and files:search; M11b T2 skills:list and T3 object:snapshot, reads;
 	// M11c T5 commands:list, commands:run and snippets:*; onboarding auth:cancel and git:check, a read; the Usage panel usage:get, a read; settings:*, by a project's key, and the whole app's settings:get and settings:set; still no mode switch.
-	assert.equal(WINDOW_METHODS.length, 62);
+	assert.equal(WINDOW_METHODS.length, 67);
 	assert.ok(!WINDOW_METHODS.some((m) => /(^|[:-])mode($|[:-])|switch-to/.test(m)), "no mode request (set-model is the model picker)");
 });
 
@@ -2694,4 +2698,22 @@ test("a connection card's end: its state, the names of what it needs, and reques
 	// A server that waits for a key is one Lokkit may have saved; any other text in a value's place isn't.
 	const server = (value: unknown) => [{ name: "w", command: "npx w", variables: [{ name: "KEY", value }] }];
 	assert.deepEqual([server(""), server("U0VD"), server("plain key!"), server(undefined)].map(isServerList), [true, true, false, false]);
+});
+
+test("a sign-in request is a server's name and an agent, and nothing else", () => {
+	assert.deepEqual(parseSignIn({ name: "notes", cli: "codex" }), { name: "notes", cli: "codex" });
+	for (const bad of [{ name: "notes" }, { name: "notes", cli: "pi" }, { name: "lokkit", cli: "claude" }, { name: "a b", cli: "claude" }, { name: "notes", cli: "claude", url: "https://x.example" }, null, []]) assert.equal(parseSignIn(bad), null, JSON.stringify(bad));
+});
+
+test("a sign-in page's address: https anywhere, http on this Mac only, and nothing that names a user", () => {
+	for (const good of ["https://auth.example/a?b=c", "http://127.0.0.1:4810/authorize", "http://localhost/x", "http://[::1]:9/x"]) assert.equal(signInAddress(good), good);
+	for (const bad of ["http://auth.example/", "http://localhost.example/", "http://127.0.0.1.example/", "file:///etc/hosts", "javascript:alert(1)", "lokkit://x", "https://a:b@auth.example/", "https://a@auth.example/", "", "x", 3, undefined, `https://auth.example/${"x".repeat(17_000)}`]) assert.equal(signInAddress(bad), undefined, String(bad).slice(0, 60));
+});
+
+test("why a sign-in failed: the CLI's words on one line, cut at 300, with no address; only a refused registration says the server doesn't accept the agent", () => {
+	assert.equal(signInReason("Couldn't reach https://auth.example/a?code=x&state=y\u202e\n(see http://127.0.0.1:9/z)"), "Couldn't reach (an address) (see (an address)");
+	assert.equal(Array.from(signInReason("😀".repeat(500))).length, 300);
+	// The words both CLIs gave on 2026-12-28.
+	for (const text of ["SDK auth failed: Dynamic Client Registration rejected (HTTP 403): { error : access_denied }", 'failed to login to MCP server \'x\': Registration failed: Dynamic registration failed: Registration failed: HTTP 403 Forbidden: {"error":"access_denied"}', "client registration was refused"]) assert.equal(refusedApp(text), true, text);
+	for (const text of ["Registration failed: HTTP 503 Service Unavailable", "Dynamic Client Registration rejected (HTTP 500)", "HTTP 403 Forbidden", "The user denied access", "Dynamic registration failed: connection reset", ""]) assert.equal(refusedApp(text), false, text);
 });

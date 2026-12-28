@@ -9,10 +9,11 @@ import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { sentText, userEvent, type SendExtras } from "./attachments.ts";
 import { checkArgs, claudeCommands, claudeCommandText, COMMAND_REFUSALS, COMMAND_TIMEOUT_MS, commandSpec, slashLeading, type CommandResult, type RunningCommand } from "./commands.ts";
-import { readUsage, shortRead, type UsageDeps } from "./codex.ts";
+import { endGroup, readUsage, shortRead, type UsageDeps } from "./codex.ts";
+import { CantSignIn, type AgentSignIn } from "./signins.ts";
 import {
-	chatEvent, claudeAccount, claudeConnectorOptions, claudeOptions, claudeUsageOptions, connectorList, CONNECTOR_READ, emailCard, emailTool, LONG_EMAIL, sessionPath, summaryLine, usageLimit, usageLimits, wrapCommand,
-	type AgentInput, type ChatEvent, type ConnectorRead, type EmailKind, type EmailState, type ModelOption, type QuestionEnd, type UsageInput, type UsageLimit, type UsageResult,
+	chatEvent, childEnv, claudeAccount, claudeConnectorOptions, claudeLoginCommand, claudeOptions, claudeSignInOptions, claudeUsageOptions, connectorList, CONNECTOR_READ, emailCard, emailTool, LONG_EMAIL, sessionPath, summaryLine, usageLimit, usageLimits, wrapCommand,
+	type AgentInput, type ChatEvent, type ConnectorRead, type EmailKind, type EmailState, type ModelOption, type QuestionEnd, type SignInInput, type UsageInput, type UsageLimit, type UsageResult,
 } from "./policy.ts";
 
 /** What Lokkit holds of a running agent, Claude's or Codex's. */
@@ -512,6 +513,73 @@ export function readConnectors(input: UsageInput, deps: ShortDeps & { limits?: P
 		}
 	};
 	return shortRead("Lokkit couldn't read your connectors from Claude Code.", read, claude.end, { timeoutMs, ...(deps.signal ? { signal: deps.signal } : {}) });
+}
+
+/**
+ * One sign-in to a web server through a Claude Code that gets no message (settings README §9). It listens on this Mac
+ * for the browser's answer and keeps the result itself, so the process must live until `done` settles.
+ */
+export function claudeSignIn(input: SignInInput, deps: ShortDeps & { everyMs?: number } = {}): AgentSignIn {
+	const claude = shortClaude(deps);
+	const { everyMs = 300 } = deps;
+	let login: ChildProcess | undefined;
+	let started: ReturnType<typeof claude.start> | undefined;
+	const running = () => started ??= claude.start(claudeSignInOptions(input));
+	const state = async (): Promise<"needed" | "signedIn"> => {
+		const { q, failed } = running();
+		for (;;) {
+			const server = (await Promise.race([q.mcpServerStatus(), failed])).find((s) => s.name === input.name);
+			if (server?.status === "needs-auth") return "needed";
+			// ponytail: Claude Code doesn't say whether a server it reached wanted a sign-in at all; Codex does, and the page asks both.
+			if (server?.status === "connected") return "signedIn";
+			if (server && server.status !== "pending") throw new Error(server.error ?? "Claude Code couldn't reach this server.");
+			await Promise.race([delay(everyMs), failed]);
+		}
+	};
+	/**
+	 * The one place that uses the two calls the SDK has and its types don't: `mcpAuthenticate` and `mcpClearAuth`. Gone
+	 * from the SDK, or unknown to the user's Claude Code, both read as CantSignIn.
+	 */
+	const auth = async (call: "mcpAuthenticate" | "mcpClearAuth"): Promise<Block> => {
+		const { q, failed } = running();
+		const run = (q as unknown as Block)[call];
+		if (typeof run !== "function") throw new CantSignIn();
+		try {
+			return (await Promise.race([run.call(q, input.name), failed]) ?? {}) as Block;
+		} catch (error) {
+			throw error instanceof Error && /unsupported control request/i.test(error.message) ? new CantSignIn() : error;
+		}
+	};
+	/** `claude mcp login`, for a server in the user's own settings. Its output holds the address, so none of it is read. */
+	const ownLogin = () => new Promise<void>((resolve, reject) => {
+		const { command, args } = claudeLoginCommand(input);
+		login = (deps.spawn ?? spawn)(command, args, { cwd: input.cwd, env: childEnv(input.env), stdio: ["ignore", "ignore", "ignore"], detached: true });
+		login.once("error", reject);
+		login.once("exit", (code) => (code === 0 ? resolve() : reject(new Error(`Claude Code's sign-in ended with code ${code}.`))));
+	});
+	return {
+		state,
+		async start() {
+			if (await state() === "signedIn") return { done: Promise.resolve() };
+			let answer: Block;
+			try {
+				answer = await auth("mcpAuthenticate");
+			} catch (error) {
+				if (error instanceof CantSignIn && input.found) return { done: ownLogin() };
+				throw error;
+			}
+			const done = (async () => {
+				while (await state() === "needed") await delay(everyMs);
+			})();
+			return { ...(typeof answer.authUrl === "string" ? { address: answer.authUrl } : {}), done };
+		},
+		async out() {
+			await auth("mcpClearAuth");
+		},
+		async end() {
+			await Promise.all([endGroup(claude.end()), endGroup(login)]);
+		},
+	};
 }
 
 /** Claude Code's usage answer as limits; every key not named here is dropped. Null when it isn't one. */

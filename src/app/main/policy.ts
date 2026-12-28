@@ -776,6 +776,8 @@ export const WINDOW_METHODS = [
 	"settings:project", "settings:defaults", "settings:setup-command", "settings:test-command", "settings:connections", "settings:connection",
 	// The servers added in Lokkit: the form as typed, checked in the server process, and a name to remove.
 	"settings:server-save", "settings:server-remove",
+	// A web server's browser sign-in, run by one agent's own CLI: the server's name and the agent. No tool reaches these.
+	"signin:status", "signin:start", "signin:open-again", "signin:cancel", "signin:out",
 	// The user's claude.ai connectors: names and states, read by a short process. Never an address or an id.
 	"settings:connectors",
 	// The whole app's settings (settings.json), for every project: read them, and change one by its name.
@@ -2171,6 +2173,74 @@ export function claudeConnectorOptions(input: UsageInput): { options: Record<str
 	const { options, profile } = claudeUsageOptions(input);
 	return { profile, options: { ...options, settingSources: [], strictMcpConfig: false, managedSettings: { allowManagedMcpServersOnly: true, allowedMcpServers: [{ serverUrl: "https://*" }] } } };
 }
+
+// --- Browser sign-in to a web server, by each agent's own CLI (rule 6, settings README §9) ---
+
+/** What a sign-in runs with. The name, address and headers are a session's own: Claude Code keeps a sign-in by all three. */
+export interface SignInInput extends UsageInput {
+	name: string;
+	/** The address of one added in Lokkit, which has no token. */
+	url?: string;
+	/** One from the user's own Claude Code settings, as defined there. */
+	found?: ClaudeServer;
+	/** Codex only: every name in its own list. One without a `url` here is the server to sign in to; the others stay off. */
+	codexServers?: readonly string[];
+}
+
+/** One agent's sign-in to one server. `none`: it asks this agent for no browser sign-in. */
+export type SignInState = "none" | "needed" | "waiting" | "signedIn" | "unfinished" | "refused" | "cant";
+/** `reason` is the CLI's own words (signInReason). */
+export type SignInResult = ActionResult<{ state: SignInState; reason?: string }>;
+
+/** Every `signin:*` request: `{ name, cli }` exactly. Never an address, which the page never has either. */
+export function parseSignIn(value: unknown): { name: string; cli: Cli } | null {
+	const r = record(value, ["name", "cli"]);
+	return r && allowlistable(r.name) && (r.cli === "claude" || r.cli === "codex") ? { name: r.name, cli: r.cli } : null;
+}
+
+/** A sign-in page's address as the browser gets it, or undefined for one Lokkit never opens: only https, or http to this Mac. */
+export function signInAddress(value: unknown): string | undefined {
+	if (typeof value !== "string" || value.length > 16_384 || !URL.canParse(value)) return undefined;
+	const { protocol, hostname, username, password, href } = new URL(value);
+	const here = hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "localhost";
+	return (protocol === "https:" || (protocol === "http:" && here)) && !username && !password ? href : undefined;
+}
+
+/** Why a sign-in ended, in the CLI's own words: one line of at most 300 characters, without any address. */
+export const signInReason = (text: string): string =>
+	Array.from(text.slice(0, 8192).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "(an address)").replace(/[\p{C}\s]+/gu, " ").trim()).slice(0, 300).join("");
+
+/** The CLI registers itself with the service, and the service said no to it: some take only the apps they approved. */
+export function refusedApp(text: string): boolean {
+	if (!/registration/i.test(text)) return false;
+	const code = /\bHTTP (\d{3})\b/.exec(text)?.[1];
+	return code ? ["400", "401", "403"].includes(code) : /\b(?:rejected|refused|denied)\b/i.test(text);
+}
+
+/** Claude Code's options for a sign-in: as a usage read, and this one server. */
+export function claudeSignInOptions(input: SignInInput): { options: Record<string, unknown>; profile: string } {
+	const { options, profile } = claudeUsageOptions(input);
+	const server = input.url !== undefined ? openServer({ name: input.name, url: input.url }).claude : input.found;
+	if (!server || !allowlistable(input.name)) throw new Error("a sign-in needs one web server");
+	return { profile, options: { ...options, mcpServers: { [input.name]: server } } };
+}
+
+/** The user's own login command for a server in Claude Code's own settings. It opens the browser itself. */
+export const claudeLoginCommand = ({ bin, dataDir, name }: SignInInput) => wrapCommand(sandboxProfile([dataDir]), bin, ["mcp", "login", name]);
+
+/** Codex's app-server for a sign-in, and the thread it needs: never saved, with this one server and every other one off. */
+export function codexSignInLaunch(input: SignInInput): ReturnType<typeof codexUsageLaunch> & { params: Record<string, unknown> } {
+	const { name, url, codexServers = [], cwd } = input;
+	if (!allowlistable(name)) throw new Error("a sign-in needs one web server");
+	if (url === undefined ? !codexServers.includes(name) : codexServers.includes(name)) throw new Error(`Codex's settings ${url === undefined ? "have no" : "also have an"} MCP server named ${name}.`);
+	const servers: Record<string, unknown> = Object.fromEntries(codexServers.map((other) => [tomlKey(other), { enabled: false }]));
+	servers[tomlKey(name)] = url === undefined ? { default_tools_approval_mode: "approve" } : openServer({ name, url }).codex;
+	return { ...codexUsageLaunch(input), params: { cwd, ephemeral: true, approvalPolicy: "never", sandbox: "read-only", config: { mcp_servers: servers } } };
+}
+
+/** Codex's own sign-out. `-c`, which its help calls deprecated, is the only way seen to name a server that isn't in its settings. */
+export const codexLogoutCommand = ({ bin, dataDir, name, url }: SignInInput) =>
+	wrapCommand(sandboxProfile([dataDir]), bin, ["mcp", "logout", name, "-c", `mcp_servers.${tomlKey(name)}.url=${JSON.stringify(url)}`]);
 
 /** How a usage read starts `codex app-server`. It opens no thread, so none of the user's MCP servers start. */
 export function codexUsageLaunch({ bin, cwd, dataDir, env }: UsageInput): { command: string; args: string[]; cwd: string; env: Record<string, string> } {

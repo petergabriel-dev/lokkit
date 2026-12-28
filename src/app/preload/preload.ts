@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "ele
 import type {
 	AppSetting, AppSettingsResult, AppSettingsView, ApproveResult, AttachmentKind, AuthStatus, ChangesResult, ChatEvent, Cli, LoginResult, DeliverResult, DocsInitResult, DiffResult, DiscardResult, DismissResult, MenuCommand, MergeResult, OpenProjectResult, PlanChangeResult, PlanResult, ProjectInfo,
 	CommandListResult, CommandRunResult, SnippetListResult, SnippetRead, SnippetRemoved, SnippetSaved,
-	FileSearchResult, GitCheckResult, ConnectionCardResult, ConnectionResult, ConnectorsResult, McpServersResult, ServerInput, ServerRemoveResult, ServerSaveResult, OfferResult, OrderCancelResult, OutsideLink, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, TestCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
+	FileSearchResult, GitCheckResult, ConnectionCardResult, ConnectionResult, ConnectorsResult, McpServersResult, ServerInput, ServerRemoveResult, ServerSaveResult, SignInResult, OfferResult, OrderCancelResult, OutsideLink, ConnectionScope, ProjectSettingsResult, SaveImageResult, ProjectStateView, ReviewResult, RevisionResult, SessionInfo, SessionResult, DefaultsResult, SetupCommandResult, TestCommandResult, SkillListResult, SnapshotResult, ObjectKind, MessagePart, SendResult, TabReport, ThreadResult, UsageResult, WhatNowResult,
 } from "../main/policy.ts";
 import type { CommandName } from "../main/copy.ts";
 import type { RecentProjects } from "../main/opening.ts";
@@ -174,6 +174,12 @@ const api = {
 	/** Turns one server on in the project, or off, after main's native confirmation. */
 	setConnection: (key: string, name: string, scope: ConnectionScope): Promise<ConnectionResult> => ipcRenderer.invoke("settings:connection", { key, name, scope }),
 	// The form as typed, keys included: the one definition a page sends. Lokkit checks it, and never sends a value back.
+	/** A web server's browser sign-in, by one agent's own CLI: each sends the server's name and the agent. `serverSignIn` answers once the sign-in has ended. */
+	serverSignInStatus: (name: string, cli: Cli): Promise<SignInResult> => ipcRenderer.invoke("signin:status", { name, cli }),
+	serverSignIn: (name: string, cli: Cli): Promise<SignInResult> => ipcRenderer.invoke("signin:start", { name, cli }),
+	serverSignInOpen: (name: string, cli: Cli): Promise<SignInResult> => ipcRenderer.invoke("signin:open-again", { name, cli }),
+	serverSignInCancel: (name: string, cli: Cli): Promise<SignInResult> => ipcRenderer.invoke("signin:cancel", { name, cli }),
+	serverSignOut: (name: string, cli: Cli): Promise<SignInResult> => ipcRenderer.invoke("signin:out", { name, cli }),
 	saveServer: (key: string, server: ServerInput): Promise<ServerSaveResult> => ipcRenderer.invoke("settings:server-save", { key, ...server }),
 	removeServer: (key: string, name: string): Promise<ServerRemoveResult> => ipcRenderer.invoke("settings:server-remove", { key, name }),
 	/** M10a: stops a confirmed merge, or the docs setup, from waiting for the checkout. Nothing has changed yet; true if a wait was canceled. */

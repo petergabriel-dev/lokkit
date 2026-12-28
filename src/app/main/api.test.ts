@@ -12,7 +12,8 @@ import { applyInit, planInit } from "../../docs/docs.ts";
 import { confirmOver, secretsOver, serve } from "./api.ts";
 import type { SendExtras } from "./attachments.ts";
 import type { DriverSession } from "./claude.ts";
-import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type SecretStorage, type WindowMethod } from "./policy.ts";
+import { CONNECTIONS_APPROVED, decryptSecret, EMPTY_PROJECT_STATE, encryptSecret, HOME_WHAT_NOW, KEY_NOT_SAVED, KEY_UNREADABLE, MAX_SECRET, ORDER_BUILD_READY, ORDER_BUILD_READY_TESTED, ORDER_PLAN_READY, REFUSED, refused, START_SETTINGS, WHAT_NOW_NOTICE, WINDOW_METHODS, type AgentInput, type ChatEvent, type Cli, type SecretStorage, type SignInInput, type WindowMethod } from "./policy.ts";
+import type { AgentSignIn } from "./signins.ts";
 import { Peer, type Port } from "./rpc.ts";
 import type { StartDriver } from "./sessions.ts";
 import { ATTACH_REFUSED, NOT_A_REPOSITORY } from "./attachments.ts";
@@ -70,6 +71,8 @@ interface Launch {
 	emit(event: ChatEvent): void;
 }
 
+const SIGN_IN_PAGE = "https://auth.example/authorize?state=hush";
+
 function setup(t: TestContext, envExtra: (dir: string) => Record<string, string | undefined> = () => ({})) {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "lk-api-")));
 	// A home of its own, with a git identity for Builds.
@@ -81,6 +84,13 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 		chmodSync(join(dir, name), 0o755);
 	}
 	const launches: Launch[] = [];
+	// No test signs in to a real server: `signing.done` settles the fake CLI's.
+	const signing = { done: Promise.withResolvers<void>(), left: 0, asked: [] as string[] };
+	const signer = (cli: Cli) => (input: SignInInput): AgentSignIn => {
+		signing.asked.push(`${cli} ${input.name} ${input.url}`);
+		signing.left++;
+		return { state: async () => "needed", start: async () => ({ address: SIGN_IN_PAGE, done: signing.done.promise }), out: async () => {}, end: async () => void signing.left-- };
+	};
 	const fake = (cli: Cli): StartDriver => (input, onEvent) => {
 		const child = spawn(input.bin, [], { cwd: input.cwd, detached: true, stdio: ["pipe", "ignore", "ignore"] });
 		let exitCode: number | null = null;
@@ -145,6 +155,7 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 		},
 		// Nor lists a real account's connectors.
 		connectors: async () => ({ ok: true, account: "account", connectors: [{ name: "claude.ai Gmail", url: "https://mcp.example/1", id: "id-1", needsSignIn: false }, { name: "claude.ai Notes", url: "https://mcp.example/2", id: "id-2", needsSignIn: true }] }),
+		signIns: { claude: signer("claude"), codex: signer("codex") },
 		worktrees: { root: join(dir, "worktrees"), temps: [] },
 		attachments: join(dir, "attachments"),
 	});
@@ -168,7 +179,7 @@ function setup(t: TestContext, envExtra: (dir: string) => Record<string, string 
 		}
 		assert.fail(`timed out waiting for ${what}`);
 	};
-	return { dir, home, userData, electron, server, close, launches, events, call, until };
+	return { dir, home, userData, electron, server, close, launches, events, call, until, signing };
 }
 
 const alive = (pid: number) => {
@@ -312,6 +323,49 @@ test("api: settings:connectors answers names and states, never an address or an 
 	assert.deepEqual(await call("settings:connectors", 1), answer);
 	assert.deepEqual(await call("settings:connectors", 2, undefined, null), answer);
 	for (const bad of [null, {}, { key: "0".repeat(32) }, "x"]) assert.deepEqual(await call("settings:connectors", 1, bad), refused("settings:connectors"), JSON.stringify(bad));
+});
+
+test("api: a server's sign-in and sign-out: the page sends a name and an agent, main alone gets the address, and every window hears of the end", async (t) => {
+	const { dir, home, userData, electron, server, call, events, until, signing } = setup(t);
+	await electron.request("init", { userData });
+	const { path } = await project(dir, home, userData, "a");
+	const key = projectKey(path);
+	electron.handle("confirm", () => true);
+	const opened: unknown[] = [];
+	electron.handle("signin:open", (address) => Boolean(opened.push(address)));
+	const logged: unknown[] = [];
+	const { error } = console;
+	console.error = (...args) => void logged.push(args);
+	t.after(() => void (console.error = error));
+
+	const notes = { name: "notes", cli: "claude" };
+	const all = ["signin:status", "signin:start", "signin:open-again", "signin:cancel", "signin:out"] as const;
+	for (const method of all) for (const bad of [undefined, { name: "notes" }, { ...notes, url: SIGN_IN_PAGE }, { ...notes, key }]) assert.deepEqual(await call(method, 1, bad), { ok: false, error: REFUSED }, method);
+	assert.equal((await call("signin:start", 1, notes) as { ok: boolean }).ok, false, "not on");
+	assert.deepEqual(await call("settings:server-save", 1, { key, was: null, name: "notes", scope: "one", url: "https://mcp.example/mcp", token: "" }), { ok: true, name: "notes" });
+
+	assert.deepEqual(await call("signin:status", 1, notes), { ok: true, state: "needed" });
+	const before = events.length;
+	const answer = call("signin:start", 1, notes);
+	await until(() => opened.length === 1, "the page to open");
+	assert.deepEqual(await call("signin:open-again", 1, notes), { ok: true, state: "waiting" });
+	assert.equal((await call("signin:open-again", 2, notes) as { ok: boolean }).ok, false, "another window's");
+	assert.deepEqual(opened, [SIGN_IN_PAGE, SIGN_IN_PAGE]);
+	signing.done.resolve();
+	assert.deepEqual(await answer, { ok: true, state: "signedIn" });
+	assert.deepEqual(events.slice(before).map((e) => e.event), ["settings:changed"]);
+	assert.deepEqual(await call("signin:out", 1, notes), { ok: true, state: "needed" });
+
+	// A reload and a quit end the one that waits.
+	for (const end of [() => electron.request("owner:closed", { owner: 1, final: false }), () => server.shutdown()]) {
+		signing.done = Promise.withResolvers();
+		const waiting = call("signin:start", 1, notes);
+		await until(() => signing.left === 1, "a sign-in");
+		await end();
+		assert.deepEqual([await waiting, signing.left], [{ ok: true, state: "needed" }, 0]);
+	}
+	assert.deepEqual([...new Set(signing.asked)], ["claude notes https://mcp.example/mcp"]);
+	assert.doesNotMatch(JSON.stringify([events, logged, readFileSync(join(userData, "projects", "settings.json"), "utf8")]), /auth\.example|hush/, "in no event, log or file");
 });
 
 test("api: a connector's switch takes its name only, asks nothing, and tells every window; the address and id it saves are the server's own", async (t) => {

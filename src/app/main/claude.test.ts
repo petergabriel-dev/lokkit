@@ -7,8 +7,9 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { getSessionMessages, query } from "@anthropic-ai/claude-agent-sdk";
-import { claudeLimits, readClaudeUsage, readConnectors, startClaude, summarize } from "./claude.ts";
-import { SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from "./policy.ts";
+import { CantSignIn } from "./signins.ts";
+import { claudeLimits, claudeSignIn, readClaudeUsage, readConnectors, startClaude, summarize } from "./claude.ts";
+import { claudeOptions, SANDBOX_EXEC, sandboxProfile, type AgentInput, type ChatEvent } from "./policy.ts";
 
 // The Claude driver against a fake `query`: no test starts `claude`.
 const CONVERSATION = "123e4567-e89b-42d3-a456-426614174000";
@@ -995,6 +996,96 @@ test("connectors: an error, an early exit, the time limit and an abort each fail
 		assert.deepEqual(await result, { ok: false, error: "Lokkit couldn't read your connectors from Claude Code." }, name);
 		gone();
 	}
+});
+
+// ── Browser sign-ins (settings README §9): the same short process, against a fake SDK. No browser opens. ──
+
+const WEB = { ...USAGE_INPUT, name: "notes", url: "https://mcp.example/mcp" };
+/** `looks` as in connectorRun, for the one server; `calls` are the SDK's two untyped calls. */
+function signInRun(looks: string[], calls: Record<string, unknown> = {}, input: Partial<Parameters<typeof claudeSignIn>[0]> = {}, exit = 0) {
+	const seen = { asked: [] as string[], prompts: 0, looks: 0, options: {} as Options, spawned: [] as string[][], children: [] as ChildProcess[] };
+	const fakeQuery = ({ prompt, options }: { prompt: AsyncIterable<unknown>; options: Options }) => {
+		seen.options = options;
+		void (async () => {
+			for await (const _ of prompt) seen.prompts++;
+		})();
+		options.spawnClaudeCodeProcess({ command: options.pathToClaudeCodeExecutable, args: ["--print"], cwd: "/", env: options.env });
+		const recorded = Object.fromEntries(Object.entries(calls).map(([call, answer]) => [call, async (name: string) => {
+			seen.asked.push(`${call} ${name}`);
+			if (answer instanceof Error) throw answer;
+			return answer;
+		}]));
+		return { close: () => {}, mcpServerStatus: async () => [{ name: "notes", status: looks[Math.min(seen.looks++, looks.length - 1)], error: "It said no." }], ...recorded };
+	};
+	const agent = claudeSignIn({ ...WEB, ...input }, {
+		everyMs: 2, query: fakeQuery as unknown as typeof query,
+		spawn: ((command: string, args: string[], options: object) => {
+			seen.spawned.push([command, ...args]);
+			const child = spawn("/bin/sh", ["-c", args.includes("login") ? `exit ${exit}` : "exec /bin/sleep 60"], options);
+			seen.children.push(child);
+			return child;
+		}) as never,
+	});
+	const ended = async () => {
+		await agent.end();
+		for (const child of seen.children) assert.throws(() => process.kill(-child.pid!, 0), /ESRCH|EPERM/, "its process group has ended");
+		assert.equal(seen.prompts, 0, "no message is sent");
+	};
+	return { agent, seen, ended };
+}
+
+test("sign-in, Claude Code: needed, started, finished once it connects, and signed out, with one server under the session's own name and address", async () => {
+	const { agent, seen, ended } = signInRun(["pending", "needs-auth", "needs-auth", "needs-auth", "needs-auth", "connected"], { mcpAuthenticate: { authUrl: "https://auth.example/a", requiresUserAction: true }, mcpClearAuth: {} });
+	assert.equal(await agent.state(), "needed");
+	const { address, done } = await agent.start();
+	assert.equal(address, "https://auth.example/a");
+	await done;
+	assert.equal(await agent.state(), "signedIn");
+	await agent.out();
+	assert.deepEqual(seen.asked, ["mcpAuthenticate notes", "mcpClearAuth notes"]);
+	const session = claudeOptions({ ...INPUT, addedServers: [{ name: "notes", url: WEB.url }] }).options as Options;
+	assert.deepEqual(seen.options.mcpServers, { notes: session.mcpServers!.notes }, "as a session gets it");
+	assert.deepEqual([seen.options.tools, seen.options.persistSession, seen.options.strictMcpConfig], [[], false, true]);
+	assert.deepEqual(seen.spawned, [[SANDBOX_EXEC, "-p", sandboxProfile([DATA]), "/usr/local/bin/claude", "--print"]], "invariant 2, and one process for all of it");
+	await ended();
+});
+
+test("sign-in, Claude Code: one already signed in opens nothing; a server it can't reach, a refusal and a process that stops fail with its words", async () => {
+	const already = signInRun(["connected"], { mcpAuthenticate: {} });
+	assert.equal((await already.agent.start()).address, undefined);
+	assert.deepEqual(already.seen.asked, []);
+	await already.ended();
+	const down = signInRun(["failed"]);
+	await assert.rejects(down.agent.state(), /It said no\./);
+	await down.ended();
+	const refused = signInRun(["needs-auth"], { mcpAuthenticate: new Error("Dynamic Client Registration rejected (HTTP 403)") });
+	await assert.rejects(refused.agent.start(), /rejected \(HTTP 403\)/);
+	await refused.ended();
+	const stopped = signInRun(["pending"]);
+	const state = stopped.agent.state();
+	stopped.seen.children[0]!.kill("SIGKILL");
+	await assert.rejects(state, /Claude Code stopped/);
+	await stopped.ended();
+});
+
+test("sign-in, Claude Code: without the SDK's call, or a CLI that doesn't know it, it can't; a server from the user's own settings uses `claude mcp login`", async () => {
+	for (const calls of [{}, { mcpAuthenticate: new Error("Unsupported control request subtype: mcp_authenticate"), mcpClearAuth: new Error("Unsupported control request subtype: mcp_clear_auth") }]) {
+		const { agent, ended } = signInRun(["needs-auth"], calls);
+		await assert.rejects(agent.start(), CantSignIn);
+		await assert.rejects(agent.out(), CantSignIn);
+		await ended();
+		const found = { type: "http", url: "https://mcp.example/mcp", headers: { "X-Team": "a" } };
+		for (const code of [0, 1]) {
+			const own = signInRun(["needs-auth"], calls, { url: undefined, found }, code);
+			const { address, done } = await own.agent.start();
+			assert.equal(address, undefined, "the CLI opens the browser itself");
+			await (code === 0 ? done : assert.rejects(done, /ended with code 1/));
+			assert.deepEqual(own.seen.options.mcpServers, { notes: found }, "headers included");
+			assert.deepEqual(own.seen.spawned[1], [SANDBOX_EXEC, "-p", sandboxProfile([DATA]), "/usr/local/bin/claude", "mcp", "login", "notes"]);
+			await own.ended();
+		}
+	}
+	assert.equal(readFileSync(new URL("./claude.ts", import.meta.url), "utf8").match(/as unknown as Block\)\[call\]/g)?.length, 1, "one place calls them");
 });
 
 // ── Emails (rule 1): made-up tools named as Gmail's, and a fake query. Nothing is sent. ──

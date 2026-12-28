@@ -18,7 +18,7 @@ import {
 	BUILD_ID, chatEvent, CLI_NAMES, checkProject, isLogged, summaryLine, checkWorktree, childEnv, claudeAllowed, codexAllowed, EXPECTED_VERSIONS, FIRST_MESSAGES, launchPrompt, START_MODES, parseCodexServers,
 	isInside, LOGIN_PATH_SCRIPT, LOGIN_PATH_TIMEOUT_MS, parseCodexEntries, parseLoginPath, parseVersion, pickBin, PLANNER_FIRST_MESSAGES, readClaudeServers, UUID, CONNECTIONS_APPROVED, CONNECTIONS_UNCHANGED, HOME_WHAT_NOW, WHAT_NOW_NOTICE, WHAT_NOW_NO_PLAN, type WhatNowResult,
 	skillsConfirmation, commandConfirmation, type CommandListResult, type CommandRunResult, type Confirmation, type MessagePart, type SendResult, type StartParts,
-	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type ConnectionAction, type ConnectionChange, type ConnectionRequest, type ConnectionsEnd, type Connector, type ConnectorRead, type ListedConnector, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
+	type AddedServer, type OpenServer, type ServerTrouble, type ObjectKind, type AgentInput, type AgentStatus, type AuthStatus, type ChatEvent, type ClaudeServer, type Cli, type CodexServer, type ConnectionAction, type ConnectionChange, type ConnectionRequest, type ConnectionsEnd, type Connector, type ConnectorRead, type ListedConnector, type Form, type Kick, type LoggedEvent, type LoginResult, type Mode, type ModelOption, type Prompts, type SessionInfo, type SessionResult, type SignInInput, type Skills, type StartMode, type StartRequest, type SwitchTarget, type UsageInput, type UsageResult,
 } from "./policy.ts";
 import type { PlannerKind } from "./notify.ts";
 import type { ModelLists, ProposalContext } from "./proposals.ts";
@@ -186,6 +186,10 @@ export interface SessionOptions {
 	/** The servers added in Lokkit, their keys encrypted, and the Electron process's way to read one (ADR-0045). */
 	addedServers?: () => readonly AddedServer[];
 	decrypt?: (encrypted: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>;
+	/** How often this agent's browser sign-in to a server finished or was undone since Lokkit started (signins.ts). */
+	signInTimes?: (name: string, cli: Cli) => number;
+	/** The user edited, removed or switched this server. */
+	serverChanged?: (name: string) => void;
 	/** The claude.ai connectors on in the project, for it or for all (rule 2). */
 	connectorsOn?: (project: string) => readonly Connector[];
 	/** Why the login shell's PATH couldn't be read the last time, for a CLI that isn't found (M6). */
@@ -1861,6 +1865,29 @@ export class Sessions {
 		}
 	}
 
+	/**
+	 * What an agent's own CLI needs to sign in to a web server (settings README §9): exactly the name, address and headers
+	 * a session gives it. Null for a server that takes no browser sign-in: one on this Mac, or one with an access token.
+	 */
+	async signInInput(name: string, cli: Cli): Promise<SignInInput | null> {
+		const { env, dataDir, mcp } = this.#options;
+		const run = { name, bin: await this.#bin(cli), cwd: dirname(mcp.socket), dataDir, env };
+		const added = this.#options.addedServers?.().find((s) => s.name === name);
+		if (added && (!("url" in added) || added.token !== undefined)) return null;
+		const url = added && "url" in added ? { url: added.url } : {};
+		const missing = new Error(`Lokkit can't find ${name} in ${CLI_NAMES[cli]}'s settings now.`);
+		if (cli === "claude") {
+			if (added) return { ...run, ...url };
+			const found = (await readClaudeServers(env))[name];
+			if (!found) throw missing;
+			return typeof found.url === "string" ? { ...run, found } : null;
+		}
+		const listed = await listCodexServers(run.bin, run.cwd, env);
+		const found = listed.entries.find((s) => s.name === name);
+		if (!added && !found) throw missing;
+		return added || typeof found!.transport.url === "string" ? { ...run, ...url, codexServers: listed.names } : null;
+	}
+
 	/** What's wrong with a project's servers, as of its last launch or turn: Settings shows it for those that are on. */
 	#troubleIn(project: string): Map<string, ServerTrouble> {
 		let found = this.#trouble.get(project);
@@ -1875,11 +1902,13 @@ export class Sessions {
 	/** The user changed this server, so what was wrong with it may not be now. */
 	serverChanged(name: string): void {
 		for (const found of this.#trouble.values()) found.delete(name);
+		this.#options.serverChanged?.(name);
 	}
 
 	/**
 	 * The servers and connectors a session runs with now. `key` is the same while none of it changes: moving one from this
-	 * project to all doesn't. Connectors are for a conversation on Claude Code only (rule 2).
+	 * project to all doesn't. Connectors are for a conversation on Claude Code only (rule 2). A browser sign-in or
+	 * sign-out that finished since is a change too: the agent reads it only as it starts.
 	 */
 	#serversOn({ project, mode, cli }: Session): { on: readonly string[]; added: AddedServer[]; connectors: readonly Connector[]; key: string } {
 		const on = this.#options.mcpAllowlist?.(project) ?? [];
@@ -1887,7 +1916,11 @@ export class Sessions {
 		const added = (this.#options.addedServers?.() ?? []).filter((s) => on.includes(s.name));
 		// ponytail: a found server is known by its name; its own agent's file changing isn't noticed until the next launch, as ever.
 		const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : 1);
-		return { on, added, connectors, key: JSON.stringify([[...on].sort(), [...added].sort(byName), [...connectors].sort(byName)]) };
+		const signIns = [...on].sort().flatMap((name) => {
+			const times = this.#options.signInTimes?.(name, cli) ?? 0;
+			return times ? [[name, times]] : [];
+		});
+		return { on, added, connectors, key: JSON.stringify([[...on].sort(), [...added].sort(byName), [...connectors].sort(byName), signIns]) };
 	}
 
 	/** An idle conversation or planner launched with other servers than it should have now, or whose restart failed. A Build keeps its own until it is resumed. */
